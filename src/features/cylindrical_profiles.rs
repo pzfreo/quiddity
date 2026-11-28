@@ -17,6 +17,7 @@ use crate::kernel::py;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
+#[non_exhaustive]
 pub enum ProfileAxis {
     Principal(char),
     Direction(V3),

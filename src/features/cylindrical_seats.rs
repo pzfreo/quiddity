@@ -28,6 +28,7 @@ use crate::kernel::sweep::extrude_face;
 /// solid, the frame along the axis through the section's centroid, the open arc section as two
 /// vertices (the first carrying the arc's bulge) and the axial interval.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct CylindricalSeatProof {
     pub walls: Vec<usize>,
     pub context: Vec<usize>,
@@ -40,6 +41,7 @@ pub struct CylindricalSeatProof {
 /// A native cylinder as the proof reads it (`_Cylinder`): radius, canonical axis direction and
 /// the located axis point.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct SeatCylinder {
     pub radius: f64,
     pub axis: V3,

@@ -23,6 +23,7 @@ use super::rays::{RayCaster, polyline_distance};
 
 /// How a projected curve arises (OpenCascade's sharp `V`/`H`, `Rg1Line` and `OutLine`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Class {
     Sharp,
     Smooth,
@@ -47,6 +48,8 @@ pub enum ProjectionOrigin {
 
 /// One stretch of a curve as seen: in view coordinates, and visible or hidden.
 #[derive(Clone, Debug)]
+// draftwright builds it with a struct literal; a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct Projected {
     pub class: Class,
     pub visible: bool,
@@ -58,6 +61,7 @@ pub struct Projected {
 
 /// A projected curve exactly, in view coordinates, from its first point to its last.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Exact {
     Line([f64; 2], [f64; 2]),
     /// `centre + radii[0] cos t x_axis + radii[1] sin t y_axis`, for t from `t0` to `t1`
@@ -229,6 +233,7 @@ fn conic(view: &View, centre: V3, a: V3, b: V3, t0: f64, t1: f64) -> Option<Exac
 /// An orthographic view: looking along `-toward` (`toward` points at the viewer), with `up`
 /// the view's y.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct View {
     pub x: V3,
     pub y: V3,
@@ -256,6 +261,7 @@ const CONTOUR_GRID: usize = 64;
 
 /// A cutting plane: the material kept lies on the side `normal` points to.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct Plane {
     pub origin: V3,
     pub normal: V3,
@@ -283,6 +289,8 @@ impl Plane {
 /// `faces` are those faces and `edges` the stretch's edge (none for a silhouette or a section's
 /// outline).
 #[derive(Clone, Debug, PartialEq, Eq)]
+// draftwright builds it with a struct literal; a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct Unresolved {
     pub faces: Vec<usize>,
     pub edges: Vec<usize>,

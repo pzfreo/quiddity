@@ -584,14 +584,8 @@ fn editable_note_accents_and_micrometre_units_are_drawn() {
 fn multiline_general_notes_keep_their_lines_and_clear_neighboring_rows() {
     use presentation::notes::{self, Row, Source};
     let rows = [
-        Row {
-            source: Source::Attribute(0),
-            text: "First line\nSecond line".into(),
-        },
-        Row {
-            source: Source::Attribute(1),
-            text: "café".into(),
-        },
+        Row::new(Source::Attribute(0), "First line\nSecond line"),
+        Row::new(Source::Attribute(1), "café"),
     ];
     let block = notes::notes_block(&rows);
     assert_eq!(block.runs[1].text, "1  First line\n   Second line");
@@ -754,20 +748,14 @@ fn leading_and_trailing_blank_note_lines_keep_their_actual_stations() {
     use presentation::notes::{self, Row, Source};
     let rows: Vec<_> = ["A", "\nB", "C\n", "D"]
         .into_iter()
-        .map(|text| Row {
-            source: Source::Material,
-            text: text.into(),
-        })
+        .map(|text| Row::new(Source::Material, text))
         .collect();
     let block = notes::notes_block(&rows);
     let centres: Vec<_> = block.letters.iter().skip(1).map(|t| t.at[1]).collect();
     for (pair, expected) in centres.windows(2).zip([9.6, 4.8, 9.6]) {
         assert!((pair[0] - pair[1] - expected).abs() < 1e-12);
     }
-    let block = notes::notes_block(&[Row {
-        source: Source::Attribute(0),
-        text: "\n \t\nVisible\n".into(),
-    }]);
+    let block = notes::notes_block(&[Row::new(Source::Attribute(0), "\n \t\nVisible\n")]);
     assert_eq!(block.cells[1], "\n \t\n1  Visible\n");
 }
 

@@ -254,6 +254,7 @@ impl SegmentIndex {
 
 /// One loop of a face in its surface's (u, v) space, unwrapped across periodic parameters.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct UvLoop {
     pub points: Vec<(f64, f64)>,
     /// Per edge of the loop, where each run of its regular samples (not at a pole or apex)

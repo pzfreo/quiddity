@@ -200,6 +200,8 @@ fn certified_curve(curve: &Curve, bounds: Bounds, tol: f64) -> bool {
                     })
                 })
         }
+        // A curve kind this check does not know is not certified.
+        _ => false,
     }
 }
 

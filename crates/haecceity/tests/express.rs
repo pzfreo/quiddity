@@ -118,6 +118,7 @@ fn tables_are_complete_sorted_and_closed() {
                 TypeDef::Select(m) => used.extend(m.iter().copied()),
                 TypeDef::Defined(ty) => names(*ty, &mut used),
                 TypeDef::Enumeration(_) => {}
+                _ => {}
             }
         }
         for e in ed.entities {

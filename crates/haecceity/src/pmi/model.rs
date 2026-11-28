@@ -17,6 +17,8 @@ use std::fmt;
 
 /// Why a model value or a part's PMI is not valid.
 #[derive(Clone, Debug, PartialEq, Eq)]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct ModelError(pub String);
 
 impl fmt::Display for ModelError {
@@ -308,6 +310,8 @@ impl Exact {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+// Mirrored one-to-one by the versioned pmi_json schema; a new variant is a schema change.
+#[allow(clippy::exhaustive_enums)]
 pub enum LengthUnit {
     Millimetre,
     Micrometre,
@@ -379,6 +383,8 @@ impl LengthUnit {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+// Mirrored one-to-one by the versioned pmi_json schema; a new variant is a schema change.
+#[allow(clippy::exhaustive_enums)]
 pub enum AngleUnit {
     Radian,
     Degree,
@@ -406,6 +412,8 @@ impl AngleUnit {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct Length {
     pub value: Decimal,
     pub unit: LengthUnit,
@@ -424,6 +432,8 @@ impl Length {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct Angle {
     pub value: Decimal,
     pub unit: AngleUnit,
@@ -441,6 +451,8 @@ impl Angle {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+// Mirrored one-to-one by the versioned pmi_json schema; a new variant is a schema change.
+#[allow(clippy::exhaustive_enums)]
 pub enum Quantity {
     Length(Length),
     Angle(Angle),
@@ -495,6 +507,8 @@ impl Quantity {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct Value {
     pub quantity: Quantity,
     pub decimal_places: Option<u8>,
@@ -542,12 +556,16 @@ impl Value {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
+// A closed value newtype that callers build directly.
+#[allow(clippy::exhaustive_structs)]
 pub struct Ratio(pub Decimal);
 
 /// A count (`count_measure`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
+// A closed value type (a `u32`) that callers build directly.
+#[allow(clippy::exhaustive_structs)]
 pub struct Count(pub u32);
 
 /// An upper and a lower value of one kind (both lengths or both angles), `upper > lower`, with
@@ -607,6 +625,8 @@ macro_rules! id {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
         #[cfg_attr(feature = "json", derive(serde::Serialize))]
         #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
+        // Index newtypes are closed (a `usize`) and callers build them directly.
+        #[allow(clippy::exhaustive_structs)]
         pub struct $name(pub usize);
     )*};
 }
@@ -641,6 +661,8 @@ id!(
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+// Mirrored one-to-one by the versioned pmi_json schema; a new variant is a schema change.
+#[allow(clippy::exhaustive_enums)]
 pub enum Anchor {
     Face(FaceIndex),
     Edge(EdgeIndex),
@@ -653,6 +675,8 @@ pub enum Anchor {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct Geometry {
     pub item: GeometryItem,
     pub length_unit: Option<LengthUnit>,
@@ -664,6 +688,8 @@ pub struct Geometry {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct GeometryItem {
     pub leaves: Vec<(String, Vec<GeometryValue>)>,
 }
@@ -685,6 +711,8 @@ impl GeometryItem {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+// Mirrored one-to-one by the versioned pmi_json schema; a new variant is a schema change.
+#[allow(clippy::exhaustive_enums)]
 pub enum GeometryValue {
     Real(Decimal),
     Integer(i64),
@@ -712,6 +740,8 @@ pub enum GeometryValue {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+// Mirrored one-to-one by the versioned pmi_json schema; a new variant is a schema change.
+#[allow(clippy::exhaustive_enums)]
 pub enum Feature {
     /// One feature made of one or more faces or edges (§5.1 Figure 5, §6.5.1).
     Items(Vec<Anchor>),
@@ -737,6 +767,8 @@ pub enum Feature {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct DerivedGeometry {
     pub kind: DerivedGeometryKind,
     pub deriving_faces: Vec<FaceIndex>,
@@ -754,6 +786,8 @@ pub struct DerivedGeometry {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+// Mirrored one-to-one by the versioned pmi_json schema; a new variant is a schema change.
+#[allow(clippy::exhaustive_enums)]
 pub enum DerivedGeometryKind {
     Axis,
     /// One face's own plane, or the median of two parallel deriving faces.
@@ -765,6 +799,8 @@ pub enum DerivedGeometryKind {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+// Mirrored one-to-one by the versioned pmi_json schema; a new variant is a schema change.
+#[allow(clippy::exhaustive_enums)]
 pub enum GroupKind {
     /// `composite_group_shape_aspect` 'multiple elements' (§6.4).
     #[cfg_attr(feature = "json", serde(rename = "multiple elements"))]
@@ -788,6 +824,7 @@ pub enum GroupKind {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum DerivedKind {
     /// Plain `derived_shape_aspect`.
     #[cfg_attr(feature = "json", serde(rename = "derived_shape_aspect"))]
@@ -914,6 +951,8 @@ impl Datum {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct Placement {
     pub origin: [Length; 3],
     /// The Z axis, when stated.
@@ -926,6 +965,8 @@ pub struct Placement {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
+// A closed value newtype that callers build directly.
+#[allow(clippy::exhaustive_structs)]
 pub struct Direction(pub [Decimal; 3]);
 
 /// The shape of a datum target (§6.6.1 Table 10, §6.6.2 Table 11).
@@ -933,6 +974,8 @@ pub struct Direction(pub [Decimal; 3]);
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+// Mirrored one-to-one by the versioned pmi_json schema; a new variant is a schema change.
+#[allow(clippy::exhaustive_enums)]
 pub enum TargetShape {
     Point,
     Line {
@@ -1034,6 +1077,8 @@ impl DatumTarget {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+// Mirrored one-to-one by the versioned pmi_json schema; a new variant is a schema change.
+#[allow(clippy::exhaustive_enums)]
 pub enum DatumModifier {
     Simple(SimpleDatumModifier),
     /// `datum_reference_modifier_with_value` (Figure 65).
@@ -1048,6 +1093,7 @@ pub enum DatumModifier {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum SimpleDatumModifier {
     #[cfg_attr(feature = "json", serde(rename = "free_state"))]
     FreeState,
@@ -1100,6 +1146,7 @@ pub enum SimpleDatumModifier {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum DatumModifierType {
     CircularOrCylindrical,
     Spherical,
@@ -1112,6 +1159,8 @@ pub enum DatumModifierType {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct DatumReference {
     pub datum: DatumId,
     pub modifiers: Vec<DatumModifier>,
@@ -1123,6 +1172,8 @@ pub struct DatumReference {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct Compartment {
     pub references: Vec<DatumReference>,
     pub modifiers: Vec<DatumModifier>,
@@ -1167,6 +1218,8 @@ impl DatumSystem {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct Dimension {
     pub kind: DimensionKind,
     /// A length, or an angle for an angular dimension. `None` only where a file states no
@@ -1188,6 +1241,8 @@ pub struct Dimension {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+// Mirrored one-to-one by the versioned pmi_json schema; a new variant is a schema change.
+#[allow(clippy::exhaustive_enums)]
 pub enum DimensionKind {
     /// `dimensional_size` (§5.1.5), `angular_size` (§5.1.6, with `angle`), with path (§5.1.7).
     Size {
@@ -1213,6 +1268,7 @@ pub enum DimensionKind {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum AngleSelection {
     Equal,
     Large,
@@ -1224,6 +1280,7 @@ pub enum AngleSelection {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum SizeKind {
     #[cfg_attr(feature = "json", serde(rename = "curve length"))]
     CurveLength,
@@ -1314,6 +1371,7 @@ impl SizeKind {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum LocationKind {
     #[cfg_attr(feature = "json", serde(rename = "curved distance"))]
     CurvedDistance,
@@ -1411,6 +1469,8 @@ impl LocationKind {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+// Mirrored one-to-one by the versioned pmi_json schema; a new variant is a schema change.
+#[allow(clippy::exhaustive_enums)]
 pub enum DimTolerance {
     /// A nominal value only.
     None,
@@ -1433,6 +1493,7 @@ pub enum DimTolerance {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum Principle {
     Independency,
     #[cfg_attr(feature = "json", serde(rename = "envelope requirement"))]
@@ -1444,6 +1505,7 @@ pub enum Principle {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum Qualifier {
     Maximum,
     Minimum,
@@ -1469,6 +1531,7 @@ impl Qualifier {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum DimensionModifier {
     /// Reference (ASME) / auxiliary (ISO), Table 7.
     Reference,
@@ -1626,6 +1689,8 @@ impl DimensionModifier {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct Iso286Class {
     pub deviation: FundamentalDeviation,
     pub grade: ToleranceGrade,
@@ -1643,6 +1708,8 @@ impl fmt::Display for Iso286Class {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct FundamentalDeviation {
     pub letter: DeviationLetter,
     pub of: FitFeature,
@@ -1653,6 +1720,7 @@ pub struct FundamentalDeviation {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum FitFeature {
     Hole,
     Shaft,
@@ -1663,6 +1731,7 @@ pub enum FitFeature {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum DeviationLetter {
     #[cfg_attr(feature = "json", serde(rename = "a"))]
     A,
@@ -1792,6 +1861,7 @@ impl fmt::Display for FundamentalDeviation {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum ToleranceGrade {
     #[cfg_attr(feature = "json", serde(rename = "01"))]
     It01,
@@ -1888,6 +1958,8 @@ impl ToleranceGrade {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct GeometricTolerance {
     pub kind: ToleranceKind,
     pub target: ToleranceTarget,
@@ -1915,6 +1987,7 @@ pub struct GeometricTolerance {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum ToleranceKind {
     #[cfg_attr(feature = "json", serde(rename = "angularity_tolerance"))]
     Angularity,
@@ -1953,6 +2026,7 @@ pub enum ToleranceKind {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum DatumRequirement {
     Required,
     Optional,
@@ -2025,6 +2099,8 @@ impl ToleranceKind {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+// Mirrored one-to-one by the versioned pmi_json schema; a new variant is a schema change.
+#[allow(clippy::exhaustive_enums)]
 pub enum ToleranceTarget {
     /// A shape aspect (§6.1).
     Feature(FeatureId),
@@ -2045,6 +2121,8 @@ pub enum ToleranceTarget {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct Zone {
     /// `tolerance_zone_form.name` (Table 13).
     pub form: ZoneForm,
@@ -2065,6 +2143,7 @@ pub struct Zone {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum AffectedPlaneKind {
     IntersectionLine,
     IntersectionPlane,
@@ -2085,6 +2164,8 @@ impl AffectedPlaneKind {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct ProjectedZone {
     /// The feature the projection starts from; `None` where a file's projection end names no
     /// geometry (read through, reported).
@@ -2097,6 +2178,7 @@ pub struct ProjectedZone {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum ZoneForm {
     #[cfg_attr(feature = "json", serde(rename = "within a circle"))]
     WithinACircle,
@@ -2246,6 +2328,7 @@ impl ZoneForm {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum ToleranceModifier {
     #[cfg_attr(feature = "json", serde(rename = "any_cross_section"))]
     AnyCrossSection,
@@ -2579,6 +2662,8 @@ impl DatumModifierType {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct UnitBasis {
     pub size: Value,
     pub area: Option<UnitArea>,
@@ -2589,6 +2674,8 @@ pub struct UnitBasis {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct UnitArea {
     pub shape: AreaShape,
     pub second: Option<Value>,
@@ -2599,6 +2686,7 @@ pub struct UnitArea {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum AreaShape {
     Circular,
     Square,
@@ -2612,6 +2700,7 @@ pub enum AreaShape {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum AuxiliaryClassification {
     AllOver,
     UnlessOtherwiseSpecified,
@@ -2622,6 +2711,8 @@ pub enum AuxiliaryClassification {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct ToleranceRelation {
     pub kind: RelationKind,
     /// The upper frame of a composite.
@@ -2635,6 +2726,7 @@ pub struct ToleranceRelation {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum RelationKind {
     Composite,
     Precedence,
@@ -2650,6 +2742,8 @@ pub enum RelationKind {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct Standard {
     /// The standard's document (`document.id`, else the `product.id` it is equivalent to),
     /// e.g. 'ASME Y14.5', 'ISO 1101'.
@@ -2664,6 +2758,7 @@ pub struct Standard {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum StandardBody {
     Asme,
     Iso,
@@ -2688,6 +2783,8 @@ impl Standard {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+// Mirrored one-to-one by the versioned pmi_json schema; a new variant is a schema change.
+#[allow(clippy::exhaustive_enums)]
 pub enum GeneralTolerance {
     /// A tolerance class as stated ('tolerance class' item of the 'default tolerances'
     /// representation), and the ISO 2768 classes recognised in it.
@@ -2707,6 +2804,8 @@ pub enum GeneralTolerance {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct ToleranceCell {
     pub items: Vec<(String, CellValue)>,
 }
@@ -2731,6 +2830,8 @@ impl ToleranceCell {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+// Mirrored one-to-one by the versioned pmi_json schema; a new variant is a schema change.
+#[allow(clippy::exhaustive_enums)]
 pub enum CellValue {
     Value(Value),
     Count(Decimal),
@@ -2742,6 +2843,8 @@ pub enum CellValue {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct Thread {
     /// 'applied shape' (WR13).
     pub feature: FeatureId,
@@ -2784,6 +2887,7 @@ pub struct Thread {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum ThreadSide {
     Internal,
     External,
@@ -2793,6 +2897,7 @@ pub enum ThreadSide {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum Hand {
     Left,
     Right,
@@ -2803,6 +2908,8 @@ pub enum Hand {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct Knurl {
     pub feature: FeatureId,
     /// `description`: diamond, diagonal, straight (WR1).
@@ -2823,6 +2930,7 @@ pub struct Knurl {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum KnurlPattern {
     Diamond,
     Diagonal,
@@ -2835,6 +2943,8 @@ pub enum KnurlPattern {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct Hole {
     /// The occurrence: its faces.
     pub feature: FeatureId,
@@ -2851,6 +2961,8 @@ pub struct Hole {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct RoundHole {
     /// The definition's name (`characterized_object.name`: 'Hole.2').
     pub name: String,
@@ -2871,6 +2983,8 @@ pub struct RoundHole {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct Material {
     /// The material identification (`descriptive_representation_item.name`, §4.1:
     /// 'AMS4928'); specify-core's files state the material's name here.
@@ -2888,6 +3002,8 @@ pub struct Material {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct Density {
     pub value: Decimal,
     /// The unit, as `(unit name, exponent)` pairs of the `derived_unit`, e.g.
@@ -2900,6 +3016,8 @@ pub struct Density {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct Note {
     /// What the note is (the property's name, e.g. 'semantic text' for editable text, §7.4,
     /// or 'manufacturing requirement' with its kind).
@@ -2921,6 +3039,8 @@ pub struct Note {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct Callout {
     /// The callout's name (e.g. 'External thread requirement'), decoded.
     pub name: String,
@@ -2935,6 +3055,8 @@ pub struct Callout {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+// Mirrored one-to-one by the versioned pmi_json schema; a new variant is a schema change.
+#[allow(clippy::exhaustive_enums)]
 pub enum NoteOwner {
     Feature(FeatureId),
     Dimension(DimensionId),
@@ -2950,6 +3072,8 @@ pub enum NoteOwner {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct SurfaceTexture {
     /// The faces it applies to; `None` for the part as a whole (a default for its surfaces).
     pub on: Option<FeatureId>,
@@ -2965,6 +3089,7 @@ pub struct SurfaceTexture {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum MaterialRemoval {
     /// 'any process allowed': the basic symbol.
     #[cfg_attr(feature = "json", serde(rename = "any process allowed"))]
@@ -3005,6 +3130,8 @@ impl MaterialRemoval {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct SurfaceTextureParameter {
     /// The characteristic as ISO 1302 names it ('Ra', 'Rz', 'Wt', …; ISO 4287, ISO 12085,
     /// ISO 13565), as stated.
@@ -3018,6 +3145,8 @@ pub struct SurfaceTextureParameter {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct AttributeSet {
     /// The attribute's name (`property_definition.name`).
     pub name: String,
@@ -3042,6 +3171,8 @@ pub struct AttributeSet {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct GeneralProperty {
     /// `general_property.id`, decoded.
     pub id: String,
@@ -3057,6 +3188,8 @@ pub struct GeneralProperty {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+// Mirrored one-to-one by the versioned pmi_json schema; a new variant is a schema change.
+#[allow(clippy::exhaustive_enums)]
 pub enum AttributeValue {
     Text(String),
     Integer(i64),
@@ -3078,6 +3211,8 @@ pub enum AttributeValue {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// The authoring model: callers build it with struct literals, so a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct PartPmi {
     /// The standards applied to the part's GD&T (§4 Figure 1), in the file's order: a file may
     /// apply several (NIST STC-07: ASME Y14.5, Y14.41M, ANSI B4.2, Y14.36M).

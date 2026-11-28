@@ -76,6 +76,8 @@ use crate::p21::{Attribute, Document, Edit, RawEntity, visit_attributes};
 
 /// What to do with presentation and validation properties that reference removed instances.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+// Mirrored one-to-one by the versioned pmi_json schema; a new variant is a schema change.
+#[allow(clippy::exhaustive_enums)]
 pub enum PresentationPolicy {
     /// Refuse the removal, naming them.
     #[default]
@@ -203,6 +205,7 @@ impl std::error::Error for RemovalRefusal {}
 
 /// A container rewritten without some members.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Rewrite {
     pub id: u64,
     pub entity: String,
@@ -210,6 +213,20 @@ pub struct Rewrite {
     pub attribute: String,
     /// The removed members dropped from it, ascending.
     pub dropped: Vec<u64>,
+}
+
+impl Rewrite {
+    /// A rewrite of container `id` (an `entity`) at `attribute` (`entity.attribute`) that
+    /// dropped the members `dropped`.
+    #[must_use]
+    pub fn new(id: u64, entity: &str, attribute: &str, dropped: Vec<u64>) -> Rewrite {
+        Rewrite {
+            id,
+            entity: entity.to_string(),
+            attribute: attribute.to_string(),
+            dropped,
+        }
+    }
 }
 
 /// What a plan does, for the caller's report.

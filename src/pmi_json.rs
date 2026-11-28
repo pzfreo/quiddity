@@ -52,6 +52,7 @@ pub const READER: &str = "haecceity-pmi-read/19";
 
 /// Why a JSON document was refused: the JSON path and the reason.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct JsonError {
     pub path: String,
     pub message: String,
@@ -76,6 +77,7 @@ fn fail<T>(path: &str, message: impl Into<String>) -> R<T> {
 
 /// What a document's anchors are numbered against: the STEP text and the reader.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Binding {
     /// Lower-case hex sha256 of the STEP text (after gunzip for a `.gz` file).
     pub sha256: String,
@@ -97,6 +99,7 @@ impl Binding {
 
 /// One part's PMI in a document.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DocumentPart {
     pub part: PartId,
     /// The product's name, as `read_part_definitions` gives it (informative; checked against
@@ -108,10 +111,31 @@ pub struct DocumentPart {
 /// A PMI document: the binding and the PMI of some parts of one file, and the reader's findings
 /// (output only: read back, not interpreted).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Document {
     pub binding: Binding,
     pub parts: Vec<DocumentPart>,
     pub findings: Vec<Finding>,
+}
+
+impl Document {
+    /// A document of `parts` bound to `binding`, with `findings`.
+    #[must_use]
+    pub fn new(binding: Binding, parts: Vec<DocumentPart>, findings: Vec<Finding>) -> Document {
+        Document {
+            binding,
+            parts,
+            findings,
+        }
+    }
+}
+
+impl DocumentPart {
+    /// One part's PMI: its id, its product name if known, and the model.
+    #[must_use]
+    pub fn new(part: PartId, name: Option<String>, pmi: PartPmi) -> DocumentPart {
+        DocumentPart { part, name, pmi }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -32,6 +32,7 @@ fn main() {
                         quiddity::kernel::geom::Curve::Circle { .. } => "circle",
                         quiddity::kernel::geom::Curve::Ellipse { .. } => "ellipse",
                         quiddity::kernel::geom::Curve::Nurbs(_) => "nurbs",
+                        _ => "curve",
                     };
                     println!(
                         "   edge {e} {kind} fwd={fwd} same_sense={} {:?} -> {:?} ({} samples)",

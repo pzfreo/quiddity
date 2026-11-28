@@ -30,6 +30,8 @@ pub mod streaming;
 
 /// One attribute value of a Part 21 record.
 #[derive(Debug, Clone, PartialEq)]
+// The Part 21 parameter grammar (ISO 10303-21) fixes these value kinds.
+#[allow(clippy::exhaustive_enums)]
 pub enum Attribute {
     Integer(i64),
     Real(f64),
@@ -49,6 +51,8 @@ pub enum Attribute {
 
 /// One leaf part of a complex Part 21 instance.
 #[derive(Debug, Clone, PartialEq)]
+// Part 21 complex-instance part: a name and its attributes, fixed by ISO 10303-21.
+#[allow(clippy::exhaustive_structs)]
 pub struct RawEntityPart {
     pub name: String,
     pub attributes: Vec<Attribute>,
@@ -56,6 +60,8 @@ pub struct RawEntityPart {
 
 /// One parsed Part 21 record (a header entity or a DATA instance).
 #[derive(Debug, Clone, PartialEq)]
+// Part 21 defines exactly simple and complex entity instances (ISO 10303-21).
+#[allow(clippy::exhaustive_enums)]
 pub enum RawEntity {
     Simple {
         id: u64,
@@ -564,6 +570,7 @@ impl Edit {
 
 /// An applied edit: the new file and the id each added instance was given.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct Written {
     pub bytes: Vec<u8>,
     pub ids: BTreeMap<NewId, u64>,

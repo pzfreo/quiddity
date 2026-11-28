@@ -14,6 +14,7 @@ use super::{Alignment, Thresholds, multiset_distance, same_value};
 
 /// A proper rigid motion: `p ↦ R p + t`.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Motion {
     pub r: [[f64; 3]; 3],
     pub t: V3,

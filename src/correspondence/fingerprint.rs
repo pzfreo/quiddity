@@ -26,6 +26,7 @@ pub const READABLE_VERSIONS: [&str; 1] = ["quiddity-rust/fingerprint/4"];
 
 /// The fingerprints of one recognition result.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Fingerprints {
     pub fingerprint_version: String,
     /// The part's size, mm: the square root of its faces' total area (unchanged by motion,
@@ -106,6 +107,7 @@ pub struct FaceFingerprint {
 
 /// What a record field is to a feature's fingerprint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Role {
     /// An intrinsic size, under its path (`cbore.diameter`). Several numbers (a list, or a field
     /// of each item of a list) are ordered by the frame or the record's canonical order, so they
@@ -132,6 +134,7 @@ pub enum Role {
 }
 
 /// How one family's records are fingerprinted.
+#[non_exhaustive]
 pub struct FamilyFingerprint {
     /// The family's field in [`Features`], its serde JSON key.
     pub family: &'static str,
@@ -2128,6 +2131,7 @@ fn surface_name(s: &Surface) -> String {
         Surface::Sphere { .. } => "sphere".into(),
         Surface::Torus { .. } => "torus".into(),
         Surface::Freeform { kind, .. } | Surface::Other { kind } => kind.to_lowercase(),
+        _ => "other".into(),
     }
 }
 

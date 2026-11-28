@@ -40,6 +40,7 @@ pub type Bounds3 = [(f64, f64); 3];
 /// the footprint's centre, which run end is the bore (0 low, 1 high), the bore's axis point,
 /// direction and radius, and the cell's volume.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct CylindricalChannelProof {
     pub supports: Vec<usize>,
     pub cylinder: usize,

@@ -5,6 +5,7 @@ use super::*;
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub struct Plane {
     pub id: String,
     pub name: String,
@@ -44,6 +45,7 @@ pub struct TextPlacement {
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub struct View {
     pub id: String,
     pub name: String,

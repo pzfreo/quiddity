@@ -13,6 +13,16 @@ Pending version: 0.7.0
 - `Correspondence` gains the `verdict` and `alternatives` fields and is now `#[non_exhaustive]`,
   so later fields will not break code that reads it. Code that built a `Correspondence` literal
   must now get one from `correspond`.
+- Public structs and enums in quiddity and haecceity are now `#[non_exhaustive]`, so later fields
+  and variants will not be breaking (clippy's `exhaustive_structs` and `exhaustive_enums` now
+  guard this in CI). Get these types from the crates' functions or constructors, and give a
+  `match` on their enums a `_` arm. New constructors: `pmi_json::Document::new` and
+  `DocumentPart::new`, `removal::Rewrite::new`, `presentation::notes::Row::new`,
+  `json::Anchors::new` and `json::Error::new`. Kept exhaustive, each with a stated reason: the
+  PMI authoring-model structs (`pmi::model`), the B-rep input structs (`Solid`, `Face`, `Loop`,
+  `Edge`, `Frame`, `Bounds`, `Prism`), `hlr::Projected` and `Unresolved`, `dimensioning::Datum`
+  and `Required`, the Part 21 grammar types, the id and value newtypes, and the enums that
+  `pmi_json` mirrors one-to-one.
 
 ### Correspondence
 

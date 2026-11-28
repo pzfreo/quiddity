@@ -118,6 +118,8 @@ pub struct CalloutLink {
 
 /// A part-qualified reference into the returned semantic model.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+// Callers build it with a struct literal; a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct CalloutTarget {
     pub part: PartId,
     pub item: PresentedItem,
@@ -126,6 +128,7 @@ pub struct CalloutTarget {
 /// The semantic item a graphical annotation presents. A datum feature names its `Feature`
 /// and any `Datum` it establishes. Plain shape aspects name features only.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
 pub enum PresentedItem {
     Feature(FeatureId),
     Dimension(DimensionId),

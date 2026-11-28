@@ -19,6 +19,7 @@ impl Types<'_> {
     }
 }
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct Instance<'a> {
     pub id: u64,
     pub offset: u64,
@@ -27,6 +28,7 @@ pub struct Instance<'a> {
     pub types: Types<'a>,
     pub references: &'a [u64],
 }
+#[non_exhaustive]
 pub enum Event<'a> {
     Instance(Instance<'a>, &'a [u8]),
     Header(&'a str, u64, &'a [u8]),

@@ -5,6 +5,10 @@
 //! [`kernel`]. [`pmi_json`] is the versioned JSON form of the kernel's semantic PMI model, the
 //! `quiddity parts` / `quiddity pmi` process boundary.
 
+// Public types are `#[non_exhaustive]` so a new field or variant is not a breaking change; a type
+// that must stay exhaustive carries an `allow` stating why.
+#![cfg_attr(not(test), warn(clippy::exhaustive_structs, clippy::exhaustive_enums))]
+
 mod engine;
 pub use engine::*;
 

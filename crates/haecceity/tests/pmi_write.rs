@@ -3537,6 +3537,7 @@ fn occt_tol_type(k: ToleranceKind) -> &'static str {
         ToleranceKind::SurfaceProfile => "ProfileOfSurface",
         ToleranceKind::Symmetry => "Symmetry",
         ToleranceKind::TotalRunout => "TotalRunout",
+        other => panic!("no OpenCascade name for {other:?}"),
     }
 }
 
@@ -5019,14 +5020,8 @@ fn opencascade_puts_a_parts_pmi_on_its_prototype() {
         assert_eq!(refs_of(&f.doc, blocks[0]).len(), 2);
         use haecceity::presentation::notes::{Row, Source, notes_block};
         let expected = notes_block(&[
-            Row {
-                source: Source::General(0),
-                text: "GENERAL TOLERANCES ISO 2768-f".into(),
-            },
-            Row {
-                source: Source::Material,
-                text: "MATERIAL: Steel C45".into(),
-            },
+            Row::new(Source::General(0), "GENERAL TOLERANCES ISO 2768-f"),
+            Row::new(Source::Material, "MATERIAL: Steel C45"),
         ]);
         assert_general_notes_names(&f.doc, blocks[0], &expected);
     }
@@ -5759,6 +5754,7 @@ fn affected_plane_variants_and_ambiguous_refusal() {
                 };
                 "representative line element"
             }
+            other => panic!("unhandled affected plane kind {other:?}"),
         };
         let f = gap_spool();
         let w = written(&f, &p);
@@ -7844,6 +7840,7 @@ fn written_settings_have_one_notes_block_and_face_texture_symbols_with_valid_lin
                 assert_eq!(w.read.parts[0].attributes[i].items, p.attributes[i].items);
                 &provenance.attributes[i]
             }
+            other => panic!("unhandled note source {other:?}"),
         };
         root(&w.doc, ids, &["property_definition"])
     };

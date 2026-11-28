@@ -8,6 +8,7 @@ use super::model::Decimal;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
+#[non_exhaustive]
 pub enum LinearClass {
     /// f, fine.
     #[cfg_attr(feature = "json", serde(rename = "f"))]
@@ -27,6 +28,7 @@ pub enum LinearClass {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
+#[non_exhaustive]
 pub enum GeometricClass {
     H,
     K,
@@ -38,6 +40,8 @@ pub enum GeometricClass {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+// Callers build it with a struct literal; a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct Iso2768 {
     pub linear: LinearClass,
     pub geometric: Option<GeometricClass>,

@@ -245,11 +245,7 @@ fn repeated_and_empty_source_identifiers_do_not_become_ambiguous_wire_ids() {
     assert!(r.findings.iter().any(|f| f.ids.contains(&1102)
         && f.ids.contains(&1105)
         && f.detail.contains("empty source identifier")));
-    let anchors = Anchors {
-        names: vec![None; 500],
-        edge_count: 500,
-        ..Anchors::default()
-    };
+    let anchors = Anchors::new(vec![None; 500], vec![], 500);
     let decoded = json::from_value(&wire, &anchors).unwrap();
     assert_eq!(json::to_value(&decoded).unwrap(), wire);
     assert_eq!(decoded.pmi, model);
@@ -326,11 +322,11 @@ fn every_nist_file_exports_and_preserves_its_source_identifiers_and_references()
                 }
             }
         }
-        let anchors = Anchors {
-            names: vec![None; parts[0].faces.len()],
-            edge_count: parts[0].edges.len(),
-            ..Anchors::default()
-        };
+        let anchors = Anchors::new(
+            vec![None; parts[0].faces.len()],
+            vec![],
+            parts[0].edges.len(),
+        );
         let decoded = json::from_value(&wire, &anchors).unwrap();
         assert_eq!(decoded.pmi, *p, "{}", path.display());
         assert_eq!(json::to_value(&decoded).unwrap(), wire);

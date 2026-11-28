@@ -25,6 +25,7 @@ pub enum BevelReject {
 
 /// A single-axis oblique planar bevel (`classify_bevel`).
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct Bevel {
     /// The axis the bevelled edge runs along.
     pub edge_axis: usize,

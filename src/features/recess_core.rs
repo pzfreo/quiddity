@@ -712,6 +712,7 @@ fn rectangular_boundary(scan: &Scan<'_, '_>, p: &Proposal<Pocket>) -> bool {
 /// One channel with its two side walls (low then high along the width axis) and its floor
 /// (`_ChannelProposal`).
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct ChannelProposal {
     pub record: Channel,
     pub low_wall: usize,

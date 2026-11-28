@@ -55,6 +55,7 @@ impl Default for SheetMetalOptions {
 
 /// A non-finite K-factor or one outside (0, 1].
 #[derive(Debug, PartialEq)]
+#[non_exhaustive]
 pub struct InvalidKFactor(pub f64);
 
 impl std::fmt::Display for InvalidKFactor {

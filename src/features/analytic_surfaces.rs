@@ -13,6 +13,7 @@ const ANGLE_GAP: f64 = 1e-9;
 
 /// `SurfaceKind`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
 pub enum SurfaceKind {
     Plane,
     Cylinder,
@@ -26,6 +27,7 @@ pub enum SurfaceKind {
 /// semi-angle; a sphere's centre and radius. `native` is `SurfaceProvenance.NATIVE` (and with
 /// it `NATIVE_ORIENTED`); a recovered surface is unoriented.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct AnalyticFact {
     pub kind: SurfaceKind,
     pub parameters: Vec<f64>,

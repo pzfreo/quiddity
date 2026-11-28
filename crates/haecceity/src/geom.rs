@@ -43,6 +43,8 @@ pub fn dist(a: V3, b: V3) -> f64 {
 
 /// An axis-aligned box.
 #[derive(Clone, Copy, Debug, PartialEq)]
+// Callers build it with a struct literal; a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct Bounds {
     pub min: V3,
     pub max: V3,
@@ -129,6 +131,8 @@ pub fn default_x_axis(z: V3) -> V3 {
 
 /// A right-handed placement: origin plus three unit axes.
 #[derive(Clone, Copy, Debug, PartialEq)]
+// Callers build it with a struct literal; a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct Frame {
     pub origin: V3,
     pub x: V3,
@@ -168,6 +172,7 @@ impl Frame {
 /// The analytic surface kinds the recognisers read. Anything else is carried by name so a
 /// caller can refuse it explicitly rather than mistake it for a supported surface.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum Surface {
     Plane {
         frame: Frame,
@@ -202,6 +207,7 @@ pub enum Surface {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SurfaceType {
     Plane,
     Cylinder,
@@ -710,6 +716,7 @@ impl Conic {
 
 /// The curve under an edge.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Curve {
     Line {
         origin: V3,

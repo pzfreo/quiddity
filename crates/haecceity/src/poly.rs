@@ -5,6 +5,7 @@
 
 /// A root and whether the polynomial only touches zero there (a double root: a tangency).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Root {
     pub x: f64,
     pub touching: bool,

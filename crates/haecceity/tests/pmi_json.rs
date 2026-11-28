@@ -39,11 +39,11 @@ fn test_model() -> PartPmi {
     }
 }
 fn anchors() -> Anchors {
-    Anchors {
-        names: vec![Some("top".into())],
-        fingerprints: vec![Some("support-key".into())],
-        edge_count: 0,
-    }
+    Anchors::new(
+        vec![Some("top".into())],
+        vec![Some("support-key".into())],
+        0,
+    )
 }
 #[test]
 fn all_anchor_forms_and_precise_units() {
@@ -193,11 +193,7 @@ mod gaps;
 #[test]
 fn full_model_and_schema_reference_closure() {
     let p = gaps::every_kind();
-    let a = Anchors {
-        names: vec![None; 2],
-        fingerprints: vec![],
-        edge_count: 0,
-    };
+    let a = Anchors::new(vec![None; 2], vec![], 0);
     let encoded = json::to_value(&json::identify(p.clone(), None).unwrap()).unwrap();
     assert_eq!(json::from_value(&encoded, &a).unwrap().pmi, p);
     let s: serde_json::Value = serde_json::from_str(json::PMI_SCHEMA).unwrap();

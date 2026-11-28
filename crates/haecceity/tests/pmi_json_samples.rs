@@ -112,8 +112,8 @@ fn write_sfa_samples_from_json() {
             if !haecceity::express::validate_document(&candidate).is_empty()
                 || !haecceity::express_rules::check_all(&candidate).is_empty()
             {
-                return Err(json::Error(
-                    "the full subset needs the existing writer's practice/schema exceptions".into(),
+                return Err(json::Error::new(
+                    "the full subset needs the existing writer's practice/schema exceptions",
                 ));
             }
             Ok((bytes, report))

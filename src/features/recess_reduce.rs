@@ -18,6 +18,7 @@ use crate::kernel::py;
 /// walls, cylindrical cap groups and floors apart, since each family decides which roles define
 /// it; `constituent` is a pocket's complete inner region where one is proved.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Proposal<R> {
     pub record: R,
     pub planar: BTreeSet<usize>,

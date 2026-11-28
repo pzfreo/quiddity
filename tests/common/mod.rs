@@ -300,6 +300,7 @@ fn type_name(t: SurfaceType) -> &'static str {
         SurfaceType::Sphere => "SPHERE",
         SurfaceType::Torus => "TORUS",
         SurfaceType::Freeform | SurfaceType::Other => "OTHER",
+        _ => "OTHER",
     }
 }
 

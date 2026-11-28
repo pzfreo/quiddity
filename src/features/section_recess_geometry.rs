@@ -69,6 +69,7 @@ fn refuse<T>(message: &'static str) -> Checked<T> {
 /// faces (sorted, but a seat's walls in their proof order), the mouth face, the solid, the
 /// public geometry and its classification.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Candidate {
     pub defining_faces: Vec<usize>,
     pub constituent_faces: Vec<usize>,
@@ -81,6 +82,7 @@ pub struct Candidate {
 
 /// The cylinder a cylindrical end lies on: the three cylindrical proofs' common fields.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct CylinderEnd {
     pub axis_point: V3,
     pub axis_direction: V3,

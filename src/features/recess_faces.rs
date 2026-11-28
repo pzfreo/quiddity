@@ -26,6 +26,7 @@ pub fn dominant_axis(n: V3) -> Option<usize> {
 /// A planar face reduced to what the recognisers decide by (`_Face`). `axis` is `None` for an
 /// oblique face, which is carried so the family that cannot pair it is the one to decline it.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Face {
     pub normal: V3,
     pub axis: Option<usize>,
@@ -160,6 +161,7 @@ pub fn has_floor<R: Recess>(faces: &[Face], s: &R) -> bool {
 /// or rounded corner. `location` is a point on its axis; `concave` that it bounds a void (its
 /// frame does not point out of the material) rather than added material.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Cylinder {
     pub radius: f64,
     pub axis: usize,

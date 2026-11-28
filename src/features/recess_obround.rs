@@ -27,6 +27,7 @@ const CAP_CLUSTER_FRAC: f64 = 0.075;
 /// half-cylinder (`_obround_end`'s tuple). `flat` is the axis position along the long axis
 /// (the straight-wall junction) and `direction` the side the cap bulges to.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct End {
     pub width_axis: usize,
     pub long_axis: usize,
@@ -168,6 +169,7 @@ fn matching_end_groups<R: Recess>(ends: &[End], record: &R, coord: f64) -> Vec<B
 
 /// Two cap clusters compete for one end of a record: which faces end it is undecided.
 #[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CompetingCaps;
 
 internal_entry! {

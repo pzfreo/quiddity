@@ -591,6 +591,7 @@ fn model_dim(p: &PartPmi, d: &pmi::Dimension) -> DimF {
             Some(Qualifier::Minimum) => Some("minimum".into()),
             Some(Qualifier::Average) => Some("average".into()),
             Some(Qualifier::Other(o)) => Some(o.clone()),
+            Some(other) => panic!("unhandled qualifier {other:?}"),
             None => None,
         },
         reference: d.modifiers.contains(&DimensionModifier::Reference),
@@ -1149,6 +1150,7 @@ fn occt_tol_type(k: ToleranceKind) -> &'static str {
         ToleranceKind::SurfaceProfile => "ProfileOfSurface",
         ToleranceKind::Symmetry => "Symmetry",
         ToleranceKind::TotalRunout => "TotalRunout",
+        other => panic!("no OpenCascade name for {other:?}"),
     }
 }
 

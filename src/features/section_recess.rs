@@ -29,6 +29,7 @@ use crate::kernel::py;
 
 /// A refusal, with the Python implementation's `ValueError` message.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SectionRecessError(pub &'static str);
 
 impl fmt::Display for SectionRecessError {

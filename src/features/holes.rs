@@ -87,6 +87,7 @@ pub struct MouthChamfer {
 /// What closes a hole's deep end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Bottom {
     Through,
     Flat,

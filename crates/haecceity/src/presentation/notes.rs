@@ -12,6 +12,7 @@ fn width(s: &str, height: f64) -> f64 {
 
 /// The written property supplying a row; indices are in the submitted PartPmi only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
 pub enum Source {
     Material,
     General(usize),
@@ -20,9 +21,21 @@ pub enum Source {
     Note(usize),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Row {
     pub source: Source,
     pub text: String,
+}
+
+impl Row {
+    /// A notes-block row of `text` from `source`.
+    #[must_use]
+    pub fn new(source: Source, text: impl Into<String>) -> Row {
+        Row {
+            source,
+            text: text.into(),
+        }
+    }
 }
 
 /// Surface parameters in their stated units and decimal precision.

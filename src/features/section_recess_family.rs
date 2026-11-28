@@ -64,6 +64,7 @@ use crate::kernel::sweep::extrude_face;
 /// Failure of the unified projection. Standalone projection APIs return it; aggregate
 /// recognition and evidence report it in the family failure ledger.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SectionRecessFamilyError(pub String);
 
 impl fmt::Display for SectionRecessFamilyError {
