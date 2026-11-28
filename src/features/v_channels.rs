@@ -447,38 +447,31 @@ mod tests {
                 let j = (i + 1) % points.len();
                 let (start, end) = (points[i], points[j]);
                 boundary.push((edges.len(), true));
-                edges.push(Edge {
-                    curve: Curve::Line {
+                edges.push(Edge::new(
+                    Curve::Line {
                         origin: start,
                         dir: geom::sub(end, start),
                     },
                     start,
                     end,
-                    vertices: (vertex_base + i, vertex_base + j),
-                    same_sense: true,
-                    samples: vec![start, end],
-                });
+                    (vertex_base + i, vertex_base + j),
+                    true,
+                    vec![start, end],
+                ));
             }
-            loops.push(Loop {
-                edges: boundary,
-                vertex: None,
-            });
+            loops.push(Loop::new(boundary));
             vertex_base += points.len();
         }
         let section = Part::new(
-            vec![Face {
-                surface: Surface::Plane {
-                    frame: Frame {
-                        origin: [0.; 3],
-                        x: [1., 0., 0.],
-                        y: [0., 1., 0.],
-                        z: [0., 0., 1.],
+            vec![{
+                let mut built = Face::new(
+                    Surface::Plane {
+                        frame: Frame::new([0.; 3], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]),
                     },
-                },
-                reversed: false,
-                loops,
-                solid: None,
-                pcurves: Vec::new(),
+                    loops,
+                );
+                built.reversed = false;
+                built
             }],
             edges,
             Vec::new(),

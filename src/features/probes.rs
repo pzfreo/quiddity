@@ -14,6 +14,7 @@ const UV_PROBES: [(f64, f64); 5] = [
 ];
 
 /// A point on a face with its parameters.
+#[non_exhaustive]
 pub struct Sample {
     pub point: V3,
     pub uv: (f64, f64),

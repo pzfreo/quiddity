@@ -318,30 +318,25 @@ fn contradictory_equal_distance_end_supports_report_unknown_under_motion() {
             [0, 1, 2].map(|i| at[i][3] + (0..3).map(|j| at[i][j] * p[j]).sum::<f64>())
         };
         let dir = |p: [f64; 3]| [0, 1, 2].map(|i| (0..3).map(|j| at[i][j] * p[j]).sum::<f64>());
-        let frame = Frame {
-            origin: point([0.; 3]),
-            x: dir([1., 0., 0.]),
-            y: dir([0., 1., 0.]),
-            z: dir([0., 0., 1.]),
-        };
-        let edge = Edge {
-            curve: Curve::Circle { frame, radius: 2. },
-            start: point([2., 0., 0.]),
-            end: point([2., 0., 0.]),
-            vertices: (0, 0),
-            same_sense: true,
-            samples: vec![point([2., 0., 0.]), point([-2., 0., 0.])],
-        };
+        let frame = Frame::new(
+            point([0.; 3]),
+            dir([1., 0., 0.]),
+            dir([0., 1., 0.]),
+            dir([0., 0., 1.]),
+        );
+        let edge = Edge::new(
+            Curve::Circle { frame, radius: 2. },
+            point([2., 0., 0.]),
+            point([2., 0., 0.]),
+            (0, 0),
+            true,
+            vec![point([2., 0., 0.]), point([-2., 0., 0.])],
+        );
         for reverse in [false, true] {
-            let face = |surface, reversed| Face {
-                surface,
-                reversed,
-                loops: vec![Loop {
-                    edges: vec![(0, true)],
-                    vertex: None,
-                }],
-                solid: None,
-                pcurves: vec![],
+            let face = |surface, reversed| {
+                let mut built = Face::new(surface, vec![Loop::new(vec![(0, true)])]);
+                built.reversed = reversed;
+                built
             };
             let part = Part::new(
                 vec![

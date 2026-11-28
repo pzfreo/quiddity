@@ -54,6 +54,7 @@ pub static EDITIONS: [&Edition; 2] = [&AP242_ED1, &AP242_ED4];
 
 /// One edition's schema.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct Edition {
     /// The `FILE_SCHEMA` identifier of the edition.
     pub file_schema: &'static str,
@@ -67,6 +68,7 @@ pub struct Edition {
 
 /// A TYPE declaration (names lower case, as all names in the table).
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct TypeDecl {
     pub name: &'static str,
     pub def: TypeDef,
@@ -75,6 +77,7 @@ pub struct TypeDecl {
 }
 
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum TypeDef {
     /// Member type names, sorted.
     Select(&'static [&'static str]),
@@ -84,6 +87,7 @@ pub enum TypeDef {
 
 /// An attribute or element type.
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub enum Ty {
     Integer,
     Real,
@@ -98,6 +102,7 @@ pub enum Ty {
 }
 
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct Aggregate {
     pub kind: AggregateKind,
     /// `None` when the bound is not a literal (an expression); not checked then.
@@ -111,6 +116,7 @@ pub struct Aggregate {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AggregateKind {
     List,
     Set,
@@ -120,6 +126,7 @@ pub enum AggregateKind {
 
 /// An ENTITY declaration.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct EntityDecl {
     pub name: &'static str,
     pub is_abstract: bool,
@@ -137,6 +144,7 @@ pub struct EntityDecl {
 
 /// A supertype expression.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Sx {
     Entity(&'static str),
     OneOf(&'static [Sx]),
@@ -145,6 +153,7 @@ pub enum Sx {
 }
 
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct Attribute {
     pub name: &'static str,
     pub optional: bool,
@@ -154,6 +163,7 @@ pub struct Attribute {
 /// An inherited explicit attribute redeclared in a subtype: with a narrower type, or (`derived`)
 /// as a derived attribute, written `*` in Part 21.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct Redeclared {
     /// The entity declaring the attribute.
     pub entity: &'static str,
@@ -166,6 +176,7 @@ pub struct Redeclared {
 /// An explicit attribute as an instance writes it: its declaration and the redeclarations that
 /// apply to the instance's type.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Slot {
     /// The entity declaring it.
     pub entity: &'static str,
@@ -181,6 +192,7 @@ pub struct Slot {
 
 /// The family of an entity type: what a PMI edit does with an instance of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum Family {
     SemanticPmi,
     Presentation,
@@ -320,6 +332,7 @@ pub const VALIDATION_PROPERTY_NAMES: &[&str] = &[
 
 /// What is wrong with an instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum Kind {
     /// The name is not an entity type of the edition.
     Undeclared,

@@ -118,14 +118,24 @@ pub struct CalloutLink {
 
 /// A part-qualified reference into the returned semantic model.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
 pub struct CalloutTarget {
     pub part: PartId,
     pub item: PresentedItem,
 }
 
+impl CalloutTarget {
+    /// A `CalloutTarget` from its required fields; the others start empty.
+    #[must_use]
+    pub fn new(part: PartId, item: PresentedItem) -> Self {
+        Self { part, item }
+    }
+}
+
 /// The semantic item a graphical annotation presents. A datum feature names its `Feature`
 /// and any `Datum` it establishes. Plain shape aspects name features only.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
 pub enum PresentedItem {
     Feature(FeatureId),
     Dimension(DimensionId),

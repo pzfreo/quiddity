@@ -11,6 +11,7 @@ use crate::kernel::py;
 
 /// What lies beyond one axial end of a segment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum End {
     Open,
     Flat,

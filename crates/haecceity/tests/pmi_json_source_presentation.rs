@@ -449,21 +449,16 @@ fn two_placements_on_a_shared_datum_symbol_are_refused() {
 fn asymmetric_gdt_ink_honours_the_supplied_alignment() {
     let (doc, defs, semantic) = cube();
     let mut model = semantic.pmi;
-    model.tolerances.push(GeometricTolerance {
-        kind: ToleranceKind::LineProfile,
-        target: ToleranceTarget::Feature(FeatureId(0)),
-        magnitude: Some(Value::length(
+    model.tolerances.push({
+        let mut built = GeometricTolerance::new(
+            ToleranceKind::LineProfile,
+            ToleranceTarget::Feature(FeatureId(0)),
+        );
+        built.magnitude = Some(Value::length(
             Decimal::parse("0.02").unwrap(),
             LengthUnit::Millimetre,
-        )),
-        zone: None,
-        modifiers: vec![],
-        unit_basis: None,
-        maximum: None,
-        unequal: None,
-        datums: None,
-        auxiliary: vec![],
-        description: None,
+        ));
+        built
     });
     let semantic = json::identify(model, None).unwrap();
     let id = &semantic.ids["tolerances"][0];
@@ -550,31 +545,18 @@ fn ctc_01_notes_block_clears_kept_callout_ink() {
     let defs = read_part_definitions(&bytes).unwrap();
     let doc = Document::parse(bytes).unwrap();
     // Part settings from the committed nist_ctc_01_merge Specify intent.
-    let pmi = PartPmi {
-        material: Some(Material {
-            id: "Aluminium 6082-T6".into(),
-            name: None,
-            density: None,
-        }),
-        general: vec![GeneralTolerance::Class {
+    let pmi = {
+        let mut built = haecceity::pmi::PartPmi::default();
+        built.material = Some(Material::new("Aluminium 6082-T6".into()));
+        built.general = vec![GeneralTolerance::Class {
             text: "ISO 2768-m".into(),
             standard: pmi::standards::Iso2768::recognise("ISO 2768-m"),
-        }],
-        notes: vec![
-            Note {
-                kind: "surface finish".into(),
-                text: "Ra 3.2".into(),
-                on: None,
-                callouts: vec![],
-            },
-            Note {
-                kind: "edge condition".into(),
-                text: "Break sharp edges 0.2 max".into(),
-                on: None,
-                callouts: vec![],
-            },
-        ],
-        ..Default::default()
+        }];
+        built.notes = vec![
+            Note::new("surface finish".into(), "Ra 3.2".into()),
+            Note::new("edge condition".into(), "Break sharp edges 0.2 max".into()),
+        ];
+        built
     };
     let mut rebuilt = pmi::read(&doc, &defs).unwrap().parts.remove(0);
     // The source has four nominal-less dimensions the typed writer refuses;
@@ -741,13 +723,10 @@ fn notes_block_moves_past_a_kept_dimension_in_its_old_slot() {
     let mut source = input(&semantic);
     semantic.pmi.notes.clear();
     semantic = json::identify(semantic.pmi, None).unwrap();
-    let settings = PartPmi {
-        material: Some(Material {
-            id: "Steel".into(),
-            name: None,
-            density: None,
-        }),
-        ..Default::default()
+    let settings = {
+        let mut built = haecceity::pmi::PartPmi::default();
+        built.material = Some(Material::new("Steel".into()));
+        built
     };
     let part = haecceity::step::read_part(doc.bytes(), &defs[0]).unwrap();
     let mut layout = haecceity::presentation::placement::Layout::new(part.bounds());

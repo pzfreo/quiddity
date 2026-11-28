@@ -30,6 +30,7 @@ pub fn unresolved(read: &PmiRead) -> BTreeSet<(PartId, String)> {
                         Feature::Group { members, .. } | Feature::Derived { from: members, .. } => {
                             pending.extend(members);
                         }
+                        _ => panic!("unhandled variant"),
                     }
                 }
                 Some((PartId(pi), datum.label().to_string()))

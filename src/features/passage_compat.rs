@@ -15,6 +15,7 @@ use crate::kernel::py;
 /// count, length and centre to 3 decimals, and the section's corners in the two other axes to 3
 /// decimals, canonical.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct PrincipalProjection {
     pub axis: &'static str,
     pub sides: usize,

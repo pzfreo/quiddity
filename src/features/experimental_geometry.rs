@@ -25,6 +25,7 @@ use crate::kernel::geom::V3;
 /// support regions, its proved side and radius, and every original edge occurrence that
 /// bounds it (spring, internal and terminal, `BlendFact.boundary`).
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct BlendFact {
     /// Ascending.
     pub blend_faces: Vec<usize>,
@@ -40,6 +41,7 @@ pub struct BlendFact {
 /// (`CollapsedBridge`): its kind (the chain's side as an arc) and its provenance, the faces and
 /// original edge occurrences it stands for.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct CollapsedBridge {
     /// The supports of the chain asked about.
     pub supports: (usize, usize),

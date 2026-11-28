@@ -7,6 +7,7 @@ use crate::p21::{Attribute as A, Document, RawEntity};
 
 /// Whether the exporter measures all surface data or only surfaces wetting material.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AreaKind {
     Surface,
     Wetted,

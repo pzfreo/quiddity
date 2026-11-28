@@ -26,6 +26,7 @@ pub type Point = [f64; 3];
 
 /// A physical support in the input's part frame. Plane identities include all coplanar faces.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Support {
     pub feature: FeatureId,
     pub faces: Vec<usize>,
@@ -34,8 +35,23 @@ pub struct Support {
     pub plane: bool,
 }
 
+impl Support {
+    /// A support of `faces` at `at`; `body` starts unset.
+    #[must_use]
+    pub fn new(feature: FeatureId, faces: Vec<usize>, at: Point, plane: bool) -> Self {
+        Self {
+            feature,
+            faces,
+            body: None,
+            at,
+            plane,
+        }
+    }
+}
+
 /// Hole specifications preserve every machined quantity, independently of printed callouts.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Hole {
     pub support: Support,
     pub direction: Point,
@@ -50,26 +66,42 @@ pub struct Hole {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Size {
     /// e.g. bore.diameter, counterbore.depth, countersink.angle.
     pub role: String,
     pub nominal: f64,
     pub kind: SizeKind,
 }
+
+impl Size {
+    /// A size of `nominal` for `role`.
+    #[must_use]
+    pub fn new(role: String, nominal: f64, kind: SizeKind) -> Self {
+        Self {
+            role,
+            nominal,
+            kind,
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum SizeKind {
     Diameter,
     Length,
     Angle,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Pattern {
     pub members: Vec<FeatureId>,
     pub arrangement: Arrangement,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Arrangement {
     Grid,
     Line,
@@ -77,6 +109,7 @@ pub enum Arrangement {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Plane {
     pub support: Support,
     pub axis: usize,
@@ -85,6 +118,7 @@ pub struct Plane {
 }
 /// Recognised step supports after feature ownership, in the part's height direction.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct StepLevels {
     pub axis: usize,
     pub heights: Vec<Support>,
@@ -101,18 +135,29 @@ impl Default for StepLevels {
 }
 /// An explicit boundary of this slice, anchored to physical faces where available.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Deferred {
     pub id: Id,
     pub faces: Vec<usize>,
     pub family: String,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Datum {
     pub label: String,
     pub faces: Vec<usize>,
 }
+
+impl Datum {
+    /// A `Datum` from its required fields; the others start empty.
+    #[must_use]
+    pub fn new(label: String, faces: Vec<usize>) -> Self {
+        Self { label, faces }
+    }
+}
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Origin {
     #[default]
     Automatic,
@@ -121,6 +166,7 @@ pub enum Origin {
     Datum(String),
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Policy {
     pub origins: [Origin; 3],
     pub general_tolerance: bool,
@@ -138,6 +184,7 @@ impl Default for Policy {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Tolerance {
     Untoleranced,
     General,
@@ -149,6 +196,7 @@ pub enum Tolerance {
 /// Typed input; all positions and axes are in `frame` coordinates, lengths in millimetres.
 /// `specified` contains already stated requirements; these win over generated equivalents.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Input {
     pub frame: crate::frames::PartFrame,
     pub bounds: [Point; 2],
@@ -168,6 +216,7 @@ pub struct Input {
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Kind {
     Size {
         feature: FeatureId,
@@ -182,12 +231,14 @@ pub enum Kind {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum PatternRole {
     FirstMember,
     Centre,
     Pitch { intervals: usize },
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Required {
     pub id: Id,
     pub kind: Kind,
@@ -199,7 +250,25 @@ pub struct Required {
     /// All quantities stated by this requirement, including displaced coincident claims.
     pub covers: Vec<FeatureId>,
 }
+
+impl Required {
+    /// A `Required` from its required fields; the others start empty.
+    #[must_use]
+    pub fn new(id: Id, kind: Kind, nominal: f64, count: usize, tolerance: Tolerance) -> Self {
+        Self {
+            id,
+            kind,
+            nominal,
+            count,
+            pattern: None,
+            tolerance,
+            reference: None,
+            covers: Vec::new(),
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Conveyed {
     pub id: Id,
     /// Empty only for explicit later-slice deferrals (why starts with "deferred:").

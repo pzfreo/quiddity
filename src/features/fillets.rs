@@ -59,6 +59,7 @@ pub struct Fillet {
 /// full-precision unit direction, canonical with its dominant component positive.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
+#[non_exhaustive]
 pub enum FilletAxis {
     Principal(char),
     Direction(V3),

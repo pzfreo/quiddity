@@ -204,6 +204,7 @@ impl Bodies {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Package {
     pub name: String,
     pub version: String,

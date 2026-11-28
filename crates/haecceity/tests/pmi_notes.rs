@@ -207,11 +207,7 @@ fn specify_core_notes_carry_their_callouts_and_faces() {
 /// sets are described 'user defined attribute', their general property named as the attribute.
 #[test]
 fn attribute_sets_carry_their_description_and_general_property() {
-    let uda = |name: &str| GeneralProperty {
-        id: String::new(),
-        name: name.into(),
-        description: None,
-    };
+    let uda = |name: &str| GeneralProperty::new(String::new(), name.into());
     // (file, property definition, its name; associations in each case's comment): each
     // property definition's description is 'pmi-assist', each general property
     // ('', 'user defined attribute', $).
@@ -365,10 +361,10 @@ fn a_general_property_that_is_not_one_is_reported() {
     // One, stated in full.
     assert_eq!(
         attribute(&r, 0, 2042).general_property,
-        Some(GeneralProperty {
-            id: "g3".into(),
-            name: "check".into(),
-            description: Some("a ring gauge".into()),
+        Some({
+            let mut built = GeneralProperty::new("g3".into(), "check".into());
+            built.description = Some("a ring gauge".into());
+            built
         })
     );
 }

@@ -320,6 +320,7 @@ fn sample_wire(
                 Curve::Circle { .. } => "CIRCLE",
                 Curve::Ellipse { .. } => "ELLIPSE",
                 Curve::Nurbs(_) => "BSPLINE",
+                _ => return None,
             };
             Some(CurveEvidence {
                 kind,
@@ -375,6 +376,7 @@ impl<'a> ArcLength<'a> {
                 }
                 params.extend(inner);
             }
+            _ => {}
         }
         params.push(b);
         let mut cuts = vec![(a, 0.0)];

@@ -118,9 +118,7 @@ pub(crate) mod tests {
         for &(_, hole) in holes.iter().rev() {
             part.faces.remove(hole);
         }
-        let solid = Solid {
-            faces: (0..part.faces.len()).collect(),
-        };
+        let solid = Solid::new((0..part.faces.len()).collect());
         Part::new(part.faces, part.edges, vec![solid])
     }
 

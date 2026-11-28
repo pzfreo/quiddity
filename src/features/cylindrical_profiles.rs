@@ -17,6 +17,7 @@ use crate::kernel::py;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
+#[non_exhaustive]
 pub enum ProfileAxis {
     Principal(char),
     Direction(V3),
@@ -271,12 +272,7 @@ mod tests {
     use crate::kernel::geom::Curve;
 
     fn frame(origin: V3) -> Frame {
-        Frame {
-            origin,
-            x: [1., 0., 0.],
-            y: [0., 1., 0.],
-            z: [0., 0., 1.],
-        }
+        Frame::new(origin, [1., 0., 0.], [0., 1., 0.], [0., 0., 1.])
     }
 
     /// Analytic rectangular cylinder patches, sharing an edge exactly when split.
@@ -311,9 +307,10 @@ mod tests {
                 let e = edges.len();
                 let curve = if a.1 == b.1 {
                     Curve::Circle {
-                        frame: Frame {
-                            origin: geom::add(frame.origin, geom::scale(frame.z, a.1)),
-                            ..frame
+                        frame: {
+                            let mut built = frame;
+                            built.origin = geom::add(frame.origin, geom::scale(frame.z, a.1));
+                            built
                         },
                         radius,
                     }
@@ -329,30 +326,24 @@ mod tests {
                         surface.value(a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)
                     })
                     .collect();
-                edges.push(Edge {
+                edges.push(Edge::new(
                     curve,
                     start,
                     end,
-                    vertices: (2 * e, 2 * e + 1),
-                    // Top arcs run against the circle parameter; transformed Parts
-                    // resample from this sense rather than our explicit samples.
-                    same_sense: a.1 != b.1 || b.0 > a.0,
+                    (2 * e, 2 * e + 1),
+                    a.1 != b.1 || b.0 > a.0,
                     samples,
-                });
+                ));
                 (e, true)
             });
             uses.push((e, forward));
             pcurves.push((e, Pcurve::Poles(vec![a, b])));
         }
-        faces.push(Face {
-            surface,
-            reversed: concave,
-            loops: vec![Loop {
-                edges: uses,
-                vertex: None,
-            }],
-            solid: None,
-            pcurves,
+        faces.push({
+            let mut built = Face::new(surface, vec![Loop::new(uses)]);
+            built.reversed = concave;
+            built.pcurves = pcurves;
+            built
         });
     }
 

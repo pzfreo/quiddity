@@ -44,6 +44,7 @@ const COMPONENT_EPS: f64 = 1e-12;
 /// axes are representatives of the gauge, not material directions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum FrameGauge {
     Full,
     Orthogonal,
@@ -655,6 +656,7 @@ pub fn working_part(
 /// Where a recognition's records were found, as the recognition document reports it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "kebab-case")]
+#[non_exhaustive]
 pub enum RecordFrame {
     /// Recognised in the part's own frame ([`infer_part_frame`]) and carried back to the file's
     /// coordinates. This frame is provenance; published record bases are self-contained.

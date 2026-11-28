@@ -17,6 +17,7 @@ use std::fmt;
 
 /// Why a model value or a part's PMI is not valid.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ModelError(pub String);
 
 impl fmt::Display for ModelError {
@@ -308,6 +309,7 @@ impl Exact {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum LengthUnit {
     Millimetre,
     Micrometre,
@@ -379,6 +381,7 @@ impl LengthUnit {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum AngleUnit {
     Radian,
     Degree,
@@ -406,9 +409,18 @@ impl AngleUnit {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct Length {
     pub value: Decimal,
     pub unit: LengthUnit,
+}
+
+impl Length {
+    /// A `Length` with the given required fields; the optional fields start empty.
+    #[must_use]
+    pub fn new(value: Decimal, unit: LengthUnit) -> Self {
+        Self { value, unit }
+    }
 }
 
 impl Length {
@@ -424,9 +436,18 @@ impl Length {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct Angle {
     pub value: Decimal,
     pub unit: AngleUnit,
+}
+
+impl Angle {
+    /// A `Angle` with the given required fields; the optional fields start empty.
+    #[must_use]
+    pub fn new(value: Decimal, unit: AngleUnit) -> Self {
+        Self { value, unit }
+    }
 }
 
 impl Angle {
@@ -441,6 +462,7 @@ impl Angle {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum Quantity {
     Length(Length),
     Angle(Angle),
@@ -495,9 +517,21 @@ impl Quantity {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct Value {
     pub quantity: Quantity,
     pub decimal_places: Option<u8>,
+}
+
+impl Value {
+    /// A `Value` with the given required fields; the optional fields start empty.
+    #[must_use]
+    pub fn new(quantity: Quantity) -> Self {
+        Self {
+            quantity,
+            decimal_places: None,
+        }
+    }
 }
 
 impl Value {
@@ -542,12 +576,16 @@ impl Value {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
+// A closed value newtype that callers build directly.
+#[allow(clippy::exhaustive_structs)]
 pub struct Ratio(pub Decimal);
 
 /// A count (`count_measure`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
+// A closed value type (a `u32`) that callers build directly.
+#[allow(clippy::exhaustive_structs)]
 pub struct Count(pub u32);
 
 /// An upper and a lower value of one kind (both lengths or both angles), `upper > lower`, with
@@ -607,6 +645,8 @@ macro_rules! id {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
         #[cfg_attr(feature = "json", derive(serde::Serialize))]
         #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
+        // Index newtypes are closed (a `usize`) and callers build them directly.
+        #[allow(clippy::exhaustive_structs)]
         pub struct $name(pub usize);
     )*};
 }
@@ -641,6 +681,7 @@ id!(
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum Anchor {
     Face(FaceIndex),
     Edge(EdgeIndex),
@@ -653,17 +694,30 @@ pub enum Anchor {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct Geometry {
     pub item: GeometryItem,
     pub length_unit: Option<LengthUnit>,
 }
 
+impl Geometry {
+    /// A `Geometry` with the given required fields; the optional fields start empty.
+    #[must_use]
+    pub fn new(item: GeometryItem) -> Self {
+        Self {
+            item,
+            length_unit: None,
+        }
+    }
+}
+
 /// One geometric item: its entity (one leaf, or the leaves of a complex instance in the
 /// external mapping's order), each with its own attribute values.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct GeometryItem {
     pub leaves: Vec<(String, Vec<GeometryValue>)>,
 }
@@ -685,6 +739,7 @@ impl GeometryItem {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum GeometryValue {
     Real(Decimal),
     Integer(i64),
@@ -712,6 +767,7 @@ pub enum GeometryValue {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum Feature {
     /// One feature made of one or more faces or edges (§5.1 Figure 5, §6.5.1).
     Items(Vec<Anchor>),
@@ -737,6 +793,7 @@ pub enum Feature {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct DerivedGeometry {
     pub kind: DerivedGeometryKind,
     pub deriving_faces: Vec<FaceIndex>,
@@ -750,10 +807,26 @@ pub struct DerivedGeometry {
     pub supplemental: Vec<GeometryId>,
 }
 
+impl DerivedGeometry {
+    /// A `DerivedGeometry` with the given required fields; the optional fields start empty.
+    #[must_use]
+    pub fn new(kind: DerivedGeometryKind, point: [Length; 3], direction: Direction) -> Self {
+        Self {
+            kind,
+            deriving_faces: Vec::new(),
+            point,
+            direction,
+            radius: None,
+            supplemental: Vec::new(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum DerivedGeometryKind {
     Axis,
     /// One face's own plane, or the median of two parallel deriving faces.
@@ -765,6 +838,7 @@ pub enum DerivedGeometryKind {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum GroupKind {
     /// `composite_group_shape_aspect` 'multiple elements' (§6.4).
     #[cfg_attr(feature = "json", serde(rename = "multiple elements"))]
@@ -788,6 +862,7 @@ pub enum GroupKind {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum DerivedKind {
     /// Plain `derived_shape_aspect`.
     #[cfg_attr(feature = "json", serde(rename = "derived_shape_aspect"))]
@@ -914,6 +989,7 @@ impl Datum {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct Placement {
     pub origin: [Length; 3],
     /// The Z axis, when stated.
@@ -922,10 +998,24 @@ pub struct Placement {
     pub ref_direction: Option<Direction>,
 }
 
+impl Placement {
+    /// A `Placement` with the given required fields; the optional fields start empty.
+    #[must_use]
+    pub fn new(origin: [Length; 3]) -> Self {
+        Self {
+            origin,
+            axis: None,
+            ref_direction: None,
+        }
+    }
+}
+
 /// A direction's ratios as stated.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
+// A closed value newtype that callers build directly.
+#[allow(clippy::exhaustive_structs)]
 pub struct Direction(pub [Decimal; 3]);
 
 /// The shape of a datum target (§6.6.1 Table 10, §6.6.2 Table 11).
@@ -933,6 +1023,7 @@ pub struct Direction(pub [Decimal; 3]);
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum TargetShape {
     Point,
     Line {
@@ -1034,6 +1125,7 @@ impl DatumTarget {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum DatumModifier {
     Simple(SimpleDatumModifier),
     /// `datum_reference_modifier_with_value` (Figure 65).
@@ -1048,6 +1140,7 @@ pub enum DatumModifier {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum SimpleDatumModifier {
     #[cfg_attr(feature = "json", serde(rename = "free_state"))]
     FreeState,
@@ -1100,6 +1193,7 @@ pub enum SimpleDatumModifier {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum DatumModifierType {
     CircularOrCylindrical,
     Spherical,
@@ -1112,17 +1206,30 @@ pub enum DatumModifierType {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct DatumReference {
     pub datum: DatumId,
     pub modifiers: Vec<DatumModifier>,
 }
 
+impl DatumReference {
+    /// A `DatumReference` with the given required fields; the optional fields start empty.
+    #[must_use]
+    pub fn new(datum: DatumId) -> Self {
+        Self {
+            datum,
+            modifiers: Vec::new(),
+        }
+    }
+}
+
 /// One compartment of a datum system: one datum, or several of equal weight (a common datum,
 /// A–B, §6.9.8), and the modifiers of the compartment as a whole.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct Compartment {
     pub references: Vec<DatumReference>,
     pub modifiers: Vec<DatumModifier>,
@@ -1167,6 +1274,7 @@ impl DatumSystem {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct Dimension {
     pub kind: DimensionKind,
     /// A length, or an angle for an angular dimension. `None` only where a file states no
@@ -1183,11 +1291,27 @@ pub struct Dimension {
     pub principle: Option<Principle>,
 }
 
+impl Dimension {
+    /// A `Dimension` with the given required fields; the optional fields start empty.
+    #[must_use]
+    pub fn new(kind: DimensionKind, tolerance: DimTolerance) -> Self {
+        Self {
+            kind,
+            nominal: None,
+            tolerance,
+            qualifier: None,
+            modifiers: Vec::new(),
+            principle: None,
+        }
+    }
+}
+
 /// What a dimension measures.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum DimensionKind {
     /// `dimensional_size` (§5.1.5), `angular_size` (§5.1.6, with `angle`), with path (§5.1.7).
     Size {
@@ -1213,6 +1337,7 @@ pub enum DimensionKind {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum AngleSelection {
     Equal,
     Large,
@@ -1224,6 +1349,7 @@ pub enum AngleSelection {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum SizeKind {
     #[cfg_attr(feature = "json", serde(rename = "curve length"))]
     CurveLength,
@@ -1314,6 +1440,7 @@ impl SizeKind {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum LocationKind {
     #[cfg_attr(feature = "json", serde(rename = "curved distance"))]
     CurvedDistance,
@@ -1411,6 +1538,7 @@ impl LocationKind {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum DimTolerance {
     /// A nominal value only.
     None,
@@ -1433,6 +1561,7 @@ pub enum DimTolerance {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum Principle {
     Independency,
     #[cfg_attr(feature = "json", serde(rename = "envelope requirement"))]
@@ -1444,6 +1573,7 @@ pub enum Principle {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum Qualifier {
     Maximum,
     Minimum,
@@ -1469,6 +1599,7 @@ impl Qualifier {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum DimensionModifier {
     /// Reference (ASME) / auxiliary (ISO), Table 7.
     Reference,
@@ -1626,9 +1757,18 @@ impl DimensionModifier {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct Iso286Class {
     pub deviation: FundamentalDeviation,
     pub grade: ToleranceGrade,
+}
+
+impl Iso286Class {
+    /// A `Iso286Class` with the given required fields; the optional fields start empty.
+    #[must_use]
+    pub fn new(deviation: FundamentalDeviation, grade: ToleranceGrade) -> Self {
+        Self { deviation, grade }
+    }
 }
 
 impl fmt::Display for Iso286Class {
@@ -1643,9 +1783,18 @@ impl fmt::Display for Iso286Class {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct FundamentalDeviation {
     pub letter: DeviationLetter,
     pub of: FitFeature,
+}
+
+impl FundamentalDeviation {
+    /// A `FundamentalDeviation` with the given required fields; the optional fields start empty.
+    #[must_use]
+    pub fn new(letter: DeviationLetter, of: FitFeature) -> Self {
+        Self { letter, of }
+    }
 }
 
 /// Hole (internal feature, upper case) or shaft (external feature, lower case).
@@ -1653,6 +1802,7 @@ pub struct FundamentalDeviation {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum FitFeature {
     Hole,
     Shaft,
@@ -1663,6 +1813,7 @@ pub enum FitFeature {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum DeviationLetter {
     #[cfg_attr(feature = "json", serde(rename = "a"))]
     A,
@@ -1792,6 +1943,7 @@ impl fmt::Display for FundamentalDeviation {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum ToleranceGrade {
     #[cfg_attr(feature = "json", serde(rename = "01"))]
     It01,
@@ -1888,6 +2040,7 @@ impl ToleranceGrade {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct GeometricTolerance {
     pub kind: ToleranceKind,
     pub target: ToleranceTarget,
@@ -1910,11 +2063,32 @@ pub struct GeometricTolerance {
     pub description: Option<String>,
 }
 
+impl GeometricTolerance {
+    /// A `GeometricTolerance` with the given required fields; the optional fields start empty.
+    #[must_use]
+    pub fn new(kind: ToleranceKind, target: ToleranceTarget) -> Self {
+        Self {
+            kind,
+            target,
+            magnitude: None,
+            zone: None,
+            modifiers: Vec::new(),
+            unit_basis: None,
+            maximum: None,
+            unequal: None,
+            datums: None,
+            auxiliary: Vec::new(),
+            description: None,
+        }
+    }
+}
+
 /// The tolerance types (§6.8 Table 12).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum ToleranceKind {
     #[cfg_attr(feature = "json", serde(rename = "angularity_tolerance"))]
     Angularity,
@@ -1953,6 +2127,7 @@ pub enum ToleranceKind {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum DatumRequirement {
     Required,
     Optional,
@@ -2025,6 +2200,7 @@ impl ToleranceKind {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum ToleranceTarget {
     /// A shape aspect (§6.1).
     Feature(FeatureId),
@@ -2045,6 +2221,7 @@ pub enum ToleranceTarget {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct Zone {
     /// `tolerance_zone_form.name` (Table 13).
     pub form: ZoneForm,
@@ -2060,11 +2237,27 @@ pub struct Zone {
     pub affected_plane_kind: Option<AffectedPlaneKind>,
 }
 
+impl Zone {
+    /// A `Zone` with the given required fields; the optional fields start empty.
+    #[must_use]
+    pub fn new(form: ZoneForm) -> Self {
+        Self {
+            form,
+            projected: None,
+            non_uniform: None,
+            runout_angle: None,
+            affected_plane: None,
+            affected_plane_kind: None,
+        }
+    }
+}
+
 /// Affected plane variants in §6.9.2.1 Figures 53–54.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum AffectedPlaneKind {
     IntersectionLine,
     IntersectionPlane,
@@ -2085,6 +2278,7 @@ impl AffectedPlaneKind {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct ProjectedZone {
     /// The feature the projection starts from; `None` where a file's projection end names no
     /// geometry (read through, reported).
@@ -2092,11 +2286,20 @@ pub struct ProjectedZone {
     pub length: Value,
 }
 
+impl ProjectedZone {
+    /// A `ProjectedZone` with the given required fields; the optional fields start empty.
+    #[must_use]
+    pub fn new(length: Value) -> Self {
+        Self { end: None, length }
+    }
+}
+
 /// `tolerance_zone_form.name` (§6.9.2 Table 13).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum ZoneForm {
     #[cfg_attr(feature = "json", serde(rename = "within a circle"))]
     WithinACircle,
@@ -2246,6 +2449,7 @@ impl ZoneForm {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum ToleranceModifier {
     #[cfg_attr(feature = "json", serde(rename = "any_cross_section"))]
     AnyCrossSection,
@@ -2579,9 +2783,18 @@ impl DatumModifierType {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct UnitBasis {
     pub size: Value,
     pub area: Option<UnitArea>,
+}
+
+impl UnitBasis {
+    /// A `UnitBasis` with the given required fields; the optional fields start empty.
+    #[must_use]
+    pub fn new(size: Value) -> Self {
+        Self { size, area: None }
+    }
 }
 
 /// `geometric_tolerance_with_defined_area_unit`.
@@ -2589,9 +2802,21 @@ pub struct UnitBasis {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct UnitArea {
     pub shape: AreaShape,
     pub second: Option<Value>,
+}
+
+impl UnitArea {
+    /// A `UnitArea` with the given required fields; the optional fields start empty.
+    #[must_use]
+    pub fn new(shape: AreaShape) -> Self {
+        Self {
+            shape,
+            second: None,
+        }
+    }
 }
 
 /// Schema `area_unit_type`.
@@ -2599,6 +2824,7 @@ pub struct UnitArea {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum AreaShape {
     Circular,
     Square,
@@ -2612,6 +2838,7 @@ pub enum AreaShape {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum AuxiliaryClassification {
     AllOver,
     UnlessOtherwiseSpecified,
@@ -2622,6 +2849,7 @@ pub enum AuxiliaryClassification {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct ToleranceRelation {
     pub kind: RelationKind,
     /// The upper frame of a composite.
@@ -2630,11 +2858,24 @@ pub struct ToleranceRelation {
     pub related: ToleranceId,
 }
 
+impl ToleranceRelation {
+    /// A `ToleranceRelation` with the given required fields; the optional fields start empty.
+    #[must_use]
+    pub fn new(kind: RelationKind, relating: ToleranceId, related: ToleranceId) -> Self {
+        Self {
+            kind,
+            relating,
+            related,
+        }
+    }
+}
+
 /// `geometric_tolerance_relationship.name` (§6.9.9).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum RelationKind {
     Composite,
     Precedence,
@@ -2650,6 +2891,7 @@ pub enum RelationKind {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct Standard {
     /// The standard's document (`document.id`, else the `product.id` it is equivalent to),
     /// e.g. 'ASME Y14.5', 'ISO 1101'.
@@ -2659,11 +2901,24 @@ pub struct Standard {
     pub body: StandardBody,
 }
 
+impl Standard {
+    /// A `Standard` with the given required fields; the optional fields start empty.
+    #[must_use]
+    pub fn new(document: String, body: StandardBody) -> Self {
+        Self {
+            document,
+            edition: None,
+            body,
+        }
+    }
+}
+
 /// Whose standard: the default tolerance principle follows from it (§4 note, Table 5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum StandardBody {
     Asme,
     Iso,
@@ -2688,6 +2943,7 @@ impl Standard {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum GeneralTolerance {
     /// A tolerance class as stated ('tolerance class' item of the 'default tolerances'
     /// representation), and the ISO 2768 classes recognised in it.
@@ -2703,10 +2959,11 @@ pub enum GeneralTolerance {
 }
 
 /// One `default_tolerance_table_cell`: its items by name, as stated.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct ToleranceCell {
     pub items: Vec<(String, CellValue)>,
 }
@@ -2731,6 +2988,7 @@ impl ToleranceCell {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum CellValue {
     Value(Value),
     Count(Decimal),
@@ -2742,6 +3000,7 @@ pub enum CellValue {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct Thread {
     /// 'applied shape' (WR13).
     pub feature: FeatureId,
@@ -2780,10 +3039,43 @@ pub struct Thread {
     pub runout: Option<FeatureId>,
 }
 
+impl Thread {
+    /// A `Thread` with the given required fields; the optional fields start empty.
+    #[must_use]
+    pub fn new(
+        feature: FeatureId,
+        side: ThreadSide,
+        major_diameter: Length,
+        number_of_threads: Ratio,
+        form: String,
+        fit_class: String,
+        hand: Hand,
+    ) -> Self {
+        Self {
+            feature,
+            partial_area: None,
+            side,
+            major_diameter,
+            minor_diameter: None,
+            pitch_diameter: None,
+            number_of_threads,
+            form,
+            fit_class,
+            fit_class_2: None,
+            hand,
+            crest: None,
+            qualifier: None,
+            nominal_size: None,
+            runout: None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum ThreadSide {
     Internal,
     External,
@@ -2793,6 +3085,7 @@ pub enum ThreadSide {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum Hand {
     Left,
     Right,
@@ -2803,6 +3096,7 @@ pub enum Hand {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct Knurl {
     pub feature: FeatureId,
     /// `description`: diamond, diagonal, straight (WR1).
@@ -2819,10 +3113,36 @@ pub struct Knurl {
     pub helix_hand: Option<Hand>,
 }
 
+impl Knurl {
+    /// A `Knurl` with the given required fields; the optional fields start empty.
+    #[must_use]
+    pub fn new(
+        feature: FeatureId,
+        pattern: KnurlPattern,
+        major_diameter: Length,
+        nominal_diameter: Length,
+        diametral_pitch: Length,
+    ) -> Self {
+        Self {
+            feature,
+            pattern,
+            major_diameter,
+            nominal_diameter,
+            diametral_pitch,
+            number_of_teeth: None,
+            tooth_depth: None,
+            root_fillet: None,
+            helix_angle: None,
+            helix_hand: None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum KnurlPattern {
     Diamond,
     Diagonal,
@@ -2835,6 +3155,7 @@ pub enum KnurlPattern {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct Hole {
     /// The occurrence: its faces.
     pub feature: FeatureId,
@@ -2845,12 +3166,25 @@ pub struct Hole {
     pub placement: Option<Placement>,
 }
 
+impl Hole {
+    /// A `Hole` with the given required fields; the optional fields start empty.
+    #[must_use]
+    pub fn new(feature: FeatureId, definition: RoundHole) -> Self {
+        Self {
+            feature,
+            definition,
+            placement: None,
+        }
+    }
+}
+
 /// A `basic_round_hole`, exactly its schema attributes (WR1–WR8). A definition is shared by
 /// its occurrences; each [`Hole`] holds it by value.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct RoundHole {
     /// The definition's name (`characterized_object.name`: 'Hole.2').
     pub name: String,
@@ -2866,11 +3200,28 @@ pub struct RoundHole {
     pub placement: Placement,
 }
 
+impl RoundHole {
+    /// A `RoundHole` with the given required fields; the optional fields start empty.
+    #[must_use]
+    pub fn new(name: String, diameter: Length, through: bool, placement: Placement) -> Self {
+        Self {
+            name,
+            diameter,
+            diameter_tolerance: None,
+            depth: None,
+            depth_tolerance: None,
+            through,
+            placement,
+        }
+    }
+}
+
 /// The part's material (CAx-IF *Material Identification and Density* §4.1–4.2).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct Material {
     /// The material identification (`descriptive_representation_item.name`, §4.1:
     /// 'AMS4928'); specify-core's files state the material's name here.
@@ -2883,11 +3234,24 @@ pub struct Material {
     pub density: Option<Density>,
 }
 
+impl Material {
+    /// A `Material` with the given required fields; the optional fields start empty.
+    #[must_use]
+    pub fn new(id: String) -> Self {
+        Self {
+            id,
+            name: None,
+            density: None,
+        }
+    }
+}
+
 /// A density as stated: the value and its derived unit's elements (unit and exponent).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct Density {
     pub value: Decimal,
     /// The unit, as `(unit name, exponent)` pairs of the `derived_unit`, e.g.
@@ -2895,11 +3259,20 @@ pub struct Density {
     pub unit: Vec<(String, Decimal)>,
 }
 
+impl Density {
+    /// A `Density` with the given required fields; the optional fields start empty.
+    #[must_use]
+    pub fn new(value: Decimal, unit: Vec<(String, Decimal)>) -> Self {
+        Self { value, unit }
+    }
+}
+
 /// A note: descriptive text of a requirement, on the part or on a feature.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct Note {
     /// What the note is (the property's name, e.g. 'semantic text' for editable text, §7.4,
     /// or 'manufacturing requirement' with its kind).
@@ -2912,15 +3285,29 @@ pub struct Note {
     pub callouts: Vec<Callout>,
 }
 
+impl Note {
+    /// A `Note` with the given required fields; the optional fields start empty.
+    #[must_use]
+    pub fn new(kind: String, text: String) -> Self {
+        Self {
+            kind,
+            text,
+            on: None,
+            callouts: Vec::new(),
+        }
+    }
+}
+
 /// A presentation of a note: a `draughting_callout` (or an annotation occurrence) that a
 /// `draughting_model_item_association` relates to the note (PMI practice §7.3, the link from
 /// semantic PMI to its presentation): to the note's property definition, or to a shape aspect
 /// that is the note's alone (the aspect it is on, which nothing refers to but its usages, its
 /// presentation and the note: specify-core's notes on faces).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct Callout {
     /// The callout's name (e.g. 'External thread requirement'), decoded.
     pub name: String,
@@ -2935,6 +3322,7 @@ pub struct Callout {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum NoteOwner {
     Feature(FeatureId),
     Dimension(DimensionId),
@@ -2950,6 +3338,7 @@ pub enum NoteOwner {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct SurfaceTexture {
     /// The faces it applies to; `None` for the part as a whole (a default for its surfaces).
     pub on: Option<FeatureId>,
@@ -2959,12 +3348,25 @@ pub struct SurfaceTexture {
     pub parameters: Vec<SurfaceTextureParameter>,
 }
 
+impl SurfaceTexture {
+    /// A `SurfaceTexture` with the given required fields; the optional fields start empty.
+    #[must_use]
+    pub fn new(material_removal: MaterialRemoval) -> Self {
+        Self {
+            on: None,
+            material_removal,
+            parameters: Vec::new(),
+        }
+    }
+}
+
 /// ISO 1302's material removal condition (ISO 10303-1110
 /// `surface_texture_material_removal_condition_enumeration`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum MaterialRemoval {
     /// 'any process allowed': the basic symbol.
     #[cfg_attr(feature = "json", serde(rename = "any process allowed"))]
@@ -3005,6 +3407,7 @@ impl MaterialRemoval {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct SurfaceTextureParameter {
     /// The characteristic as ISO 1302 names it ('Ra', 'Rz', 'Wt', …; ISO 4287, ISO 12085,
     /// ISO 13565), as stated.
@@ -3013,11 +3416,23 @@ pub struct SurfaceTextureParameter {
     pub value: Length,
 }
 
+impl SurfaceTextureParameter {
+    /// A `SurfaceTextureParameter` with the given required fields; the optional fields start empty.
+    #[must_use]
+    pub fn new(characteristic: String, value: Length) -> Self {
+        Self {
+            characteristic,
+            value,
+        }
+    }
+}
+
 /// A user defined attribute set (UDA practice §5–7): the attribute's name and its values.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct AttributeSet {
     /// The attribute's name (`property_definition.name`).
     pub name: String,
@@ -3042,6 +3457,7 @@ pub struct AttributeSet {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct GeneralProperty {
     /// `general_property.id`, decoded.
     pub id: String,
@@ -3052,11 +3468,24 @@ pub struct GeneralProperty {
     pub description: Option<String>,
 }
 
+impl GeneralProperty {
+    /// A `GeneralProperty` with the given required fields; the optional fields start empty.
+    #[must_use]
+    pub fn new(id: String, name: String) -> Self {
+        Self {
+            id,
+            name,
+            description: None,
+        }
+    }
+}
+
 /// One value of a user defined attribute (UDA practice §7).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum AttributeValue {
     Text(String),
     Integer(i64),
@@ -3078,6 +3507,7 @@ pub enum AttributeValue {
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[cfg_attr(feature = "json", serde(deny_unknown_fields))]
+#[non_exhaustive]
 pub struct PartPmi {
     /// The standards applied to the part's GD&T (§4 Figure 1), in the file's order: a file may
     /// apply several (NIST STC-07: ASME Y14.5, Y14.41M, ANSI B4.2, Y14.36M).

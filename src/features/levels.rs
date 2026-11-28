@@ -29,9 +29,9 @@ const STRUCTURAL_RAMP_MIN_FRAC: f64 = 0.1;
 const BOUNDED_RISER_AREA_FRAC: f64 = 0.5;
 /// The default end exclusion of a step level, absolute (`STEP_LADDER_BOUNDARY_MARGIN`, ADR
 /// 0006)...
-const STEP_LADDER_BOUNDARY_MARGIN: f64 = 0.6;
+pub const STEP_LADDER_BOUNDARY_MARGIN: f64 = 0.6;
 /// ...but never more than this fraction of the span (`_END_MARGIN_MAX_FRAC`, ADR 0008).
-const END_MARGIN_MAX_FRAC: f64 = 0.25;
+pub const END_MARGIN_MAX_FRAC: f64 = 0.25;
 /// The aggregate's riser area floor (`_discover_risers`' `min_area_frac`).
 const AGGREGATE_RISER_MIN_AREA_FRAC: f64 = 0.15;
 
@@ -290,9 +290,9 @@ pub fn recognise_face_levels(part: &Part, opts: &FaceLevelOptions) -> Vec<FaceLe
 }
 }
 
-internal_entry! {
 /// `recognise_face_levels`' levels, each with the faces it was read from (not an evidence
-/// path: the invariance test compares them).
+/// path: the invariance test compares them). Reads the part as given: heights are along its
+/// own z axis, in the caller's frame.
 pub fn face_levels_with_faces(
     part: &Part,
     opts: &FaceLevelOptions,
@@ -305,7 +305,6 @@ pub fn face_levels_with_faces(
         .collect();
     out.sort_by(|a, b| a.0.order(&b.0));
     out
-}
 }
 
 /// The scope's interior step levels along frame axis *height* with their faces: area-filtered,
@@ -331,11 +330,17 @@ fn body_levels(part: &Part, scope: &Scope, tol: f64) -> Vec<FaceLevel> {
         .collect()
 }
 
+/// The end exclusion of a step level over a span: [`STEP_LADDER_BOUNDARY_MARGIN`], but never
+/// more than [`END_MARGIN_MAX_FRAC`] of the span.
+pub fn step_level_end_margin(span: f64) -> f64 {
+    STEP_LADDER_BOUNDARY_MARGIN.min(span.max(0.0) * END_MARGIN_MAX_FRAC)
+}
+
 internal_entry! {
 /// The end exclusion for a span (`bounded_end_margin`): absolute, but never more than a quarter
 /// of it.
 pub fn bounded_end_margin(span: f64) -> f64 {
-    STEP_LADDER_BOUNDARY_MARGIN.min(span.max(0.0) * END_MARGIN_MAX_FRAC)
+    step_level_end_margin(span)
 }
 }
 
@@ -433,14 +438,13 @@ pub fn proved<R>(
 }
 }
 
-internal_entry! {
-/// `recognise_risers`.
+/// `recognise_risers`. Reads the part as given: heights are along its own z axis, in the
+/// caller's frame.
 pub fn recognise_risers(part: &Part, opts: &RiserOptions) -> Vec<RiserEvidence> {
     risers_with_faces(part, opts)
         .into_iter()
         .map(|(riser, _)| riser)
         .collect()
-}
 }
 
 internal_entry! {

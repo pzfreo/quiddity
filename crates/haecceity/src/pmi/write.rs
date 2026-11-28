@@ -115,6 +115,7 @@ pub const MAX_STRING_LITERAL_BYTES: usize = super::text::MAX_LITERAL_BYTES;
 
 /// What [`write`] does with each named part's existing PMI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Mode {
     /// Append while preserving original DATA, except for updating an owned Notes view
     /// and its private camera support. Foreign views are unchanged. The header gains the
@@ -132,6 +133,7 @@ pub enum Mode {
 
 /// An item of a part's PMI, by its index in the [`PartPmi`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum ItemRef {
     Standard(usize),
     DecimalPlaces,
@@ -297,6 +299,7 @@ impl From<P21Error> for WriteError {
 
 /// What happened to the file's `FILE_SCHEMA`.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SchemaChange {
     /// Kept as it was.
     Kept(Vec<String>),
@@ -1938,6 +1941,7 @@ fn si_prefix(p: &str) -> Option<i64> {
 
 /// An instance a record references: one of the file's, or one the edit adds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum InstanceRef {
     Old(u64),
     New(NewId),

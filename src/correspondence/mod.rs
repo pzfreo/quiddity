@@ -455,6 +455,7 @@ impl Default for Thresholds {
 /// How an old feature or face fares in the new revision.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum Class {
     /// The same, unchanged. In an unaligned result (`Alignment::found` false) placement is not
     /// compared, since there is no frame to compare it in: carried then means unchanged in
@@ -472,6 +473,7 @@ pub enum Class {
 
 /// The alignment found (or not) between the revisions.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Alignment {
     pub found: bool,
     /// Rows of the rotation taking the old revision's frame to the new one's.
@@ -531,6 +533,7 @@ pub struct Entry<T> {
 /// The plain answer to "is this the same part?".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum Verdict {
     /// Every old feature and face is carried and nothing is new, and either no other alignment
     /// gives a different face map or the chosen motion does not turn the part (an unmoved or

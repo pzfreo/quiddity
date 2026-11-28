@@ -12,6 +12,7 @@ use super::uv::{FaceDomain, UvLoop, touches_singular_point};
 const AXES: [V3; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Edge {
     pub curve: Curve,
     pub start: V3,
@@ -25,7 +26,30 @@ pub struct Edge {
     pub samples: Vec<V3>,
 }
 
+impl Edge {
+    /// A `Edge` from its required fields; the others start empty.
+    #[must_use]
+    pub fn new(
+        curve: Curve,
+        start: V3,
+        end: V3,
+        vertices: (usize, usize),
+        same_sense: bool,
+        samples: Vec<V3>,
+    ) -> Self {
+        Self {
+            curve,
+            start,
+            end,
+            vertices,
+            same_sense,
+            samples,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Loop {
     /// Edge indices with their use direction in this loop (`true` = start → end).
     pub edges: Vec<(usize, bool)>,
@@ -33,7 +57,19 @@ pub struct Loop {
     pub vertex: Option<V3>,
 }
 
+impl Loop {
+    /// A `Loop` from its required fields; the others start empty.
+    #[must_use]
+    pub fn new(edges: Vec<(usize, bool)>) -> Self {
+        Self {
+            edges,
+            vertex: None,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Face {
     pub surface: Surface,
     /// `TopAbs_REVERSED`: the face's material side is against the surface normal.
@@ -46,8 +82,23 @@ pub struct Face {
     pub pcurves: Vec<(usize, Pcurve)>,
 }
 
+impl Face {
+    /// A `Face` from its required fields; the others start empty.
+    #[must_use]
+    pub fn new(surface: Surface, loops: Vec<Loop>) -> Self {
+        Self {
+            surface,
+            reversed: false,
+            loops,
+            solid: None,
+            pcurves: Vec::new(),
+        }
+    }
+}
+
 /// How a solid turns where two faces meet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Arc {
     /// The material forms a wedge at the edge.
     Convex,
@@ -60,6 +111,7 @@ pub enum Arc {
 
 /// A pcurve, reduced to what sizing a parameter range needs.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum Pcurve {
     /// A B-spline spanning exactly its edge: its control polygon (OpenCascade boxes poles).
     Poles(Vec<(f64, f64)>),
@@ -262,8 +314,17 @@ pub(crate) enum RawProfile {
 }
 
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Solid {
     pub faces: Vec<usize>,
+}
+
+impl Solid {
+    /// A `Solid` from its required fields; the others start empty.
+    #[must_use]
+    pub fn new(faces: Vec<usize>) -> Self {
+        Self { faces }
+    }
 }
 
 /// One assembly level's placement as the file states it, when its `from` frame is the
@@ -435,6 +496,7 @@ pub(super) fn holds(domain: &FaceDomain, u: f64, v: f64, (hu, hv): (f64, f64)) -
 /// The file instance a face or edge of a [`Part`] was read from: the `#N` of its
 /// `ADVANCED_FACE` (or `FACE_SURFACE`) or `EDGE_CURVE`, and the placed instance it belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct Source {
     /// The instance id (`#N`) in the file.
     pub entity: u64,

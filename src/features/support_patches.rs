@@ -60,43 +60,23 @@ pub fn polygon_part(points: &[V3], faces: &[Vec<usize>], closed: bool) -> Option
             let index = keys.iter().position(|&k| k == key).unwrap_or_else(|| {
                 let (start, end) = (points[key.0], points[key.1]);
                 keys.push(key);
-                edges.push(Edge {
-                    curve: Curve::Line {
+                edges.push(Edge::new(Curve::Line {
                         origin: start,
                         dir: geom::sub(end, start),
-                    },
-                    start,
-                    end,
-                    vertices: key,
-                    same_sense: true,
-                    samples: vec![start, end],
-                });
+                    }, start, end, key, true, vec![start, end]));
                 edges.len() - 1
             });
             uses.push((index, a < b));
         }
-        built.push(Face {
-            surface: Surface::Plane {
-                frame: Frame {
-                    origin,
-                    x,
-                    y: geom::cross(z, x),
-                    z,
-                },
-            },
-            reversed: false,
-            loops: vec![Loop {
-                edges: uses,
-                vertex: None,
-            }],
-            solid: closed.then_some(0),
-            pcurves: Vec::new(),
-        });
+        built.push({ let mut built = Face::new(Surface::Plane {
+                frame: Frame::new(origin, x, geom::cross(z, x), z),
+            }, vec![Loop::new(uses)]);
+built.reversed = false;
+built.solid = closed.then_some(0);
+built });
     }
     let solids = if closed {
-        vec![Solid {
-            faces: (0..built.len()).collect(),
-        }]
+        vec![Solid::new((0..built.len()).collect())]
     } else {
         Vec::new()
     };

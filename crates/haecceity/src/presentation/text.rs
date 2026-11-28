@@ -4,12 +4,15 @@
 use super::gdt;
 pub type P = [f64; 2];
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Laid {
     pub lines: Vec<Vec<P>>,
     pub min: P,
     pub max: P,
     pub missing: Vec<char>,
 }
+// A unit struct callers use as a value (`Font.supports`); it has no fields to add.
+#[allow(clippy::exhaustive_structs)]
 pub struct Font;
 
 fn ring(c: P, r: f64) -> Vec<P> {

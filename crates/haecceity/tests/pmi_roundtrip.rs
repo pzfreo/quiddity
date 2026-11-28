@@ -279,6 +279,7 @@ fn roundtrip(
                             "{stem}: Notes requires the edition upgrade"
                         );
                     }
+                    _ => panic!("unhandled variant"),
                 }
                 for (id, _) in &report.presentation_removed {
                     assert!(
@@ -606,13 +607,11 @@ fn practice_targets_and_precision_roundtrip_into_a_clean_copy() {
     )
     .unwrap();
     let clean = Document::parse(original_doc.apply(&remove).unwrap().bytes).unwrap();
-    for original in [
-        common::pmi_targets::every_kind(),
-        PartPmi {
-            decimal_places: Some(3),
-            ..PartPmi::default()
-        },
-    ] {
+    for original in [common::pmi_targets::every_kind(), {
+        let mut built = PartPmi::default();
+        built.decimal_places = Some(3);
+        built
+    }] {
         let (edit, report) = pmi::write(
             &clean,
             &parts,

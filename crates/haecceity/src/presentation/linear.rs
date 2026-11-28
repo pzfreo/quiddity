@@ -199,6 +199,7 @@ pub fn is_linear(d: &Dimension) -> bool {
 }
 /// Two real witness feet, the measured direction and an outward direction, in millimetres.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Measurement {
     pub feet: [V3; 2],
     pub direction: V3,
@@ -497,6 +498,7 @@ fn measurements_with_edges(
 }
 
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct LinearPlaced {
     pub placed: Placed,
     pub feet: [V3; 2],

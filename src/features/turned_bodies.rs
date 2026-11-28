@@ -127,12 +127,7 @@ fn support(part: &Part, face: usize) -> Option<Surface> {
                 return None;
             }
             Some(Surface::Plane {
-                frame: geom::Frame {
-                    origin,
-                    x,
-                    y: geom::cross(z, x),
-                    z,
-                },
+                frame: geom::Frame::new(origin, x, geom::cross(z, x), z),
             })
         }
         Surface::Other { .. } => None,

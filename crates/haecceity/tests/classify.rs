@@ -60,6 +60,7 @@ fn letter(state: State) -> char {
         State::Out => 'O',
         State::On => 'N',
         State::Unknown => 'U',
+        _ => '?',
     }
 }
 

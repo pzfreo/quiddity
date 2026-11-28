@@ -5,14 +5,12 @@ fn d(s: &str) -> Decimal {
     Decimal::parse(s).unwrap()
 }
 fn length(s: &str) -> Length {
-    Length {
-        value: d(s),
-        unit: LengthUnit::Millimetre,
-    }
+    Length::new(d(s), LengthUnit::Millimetre)
 }
 fn point(x: &str) -> GeometryItem {
-    GeometryItem {
-        leaves: vec![(
+    {
+        let mut built = GeometryItem::default();
+        built.leaves = vec![(
             "CARTESIAN_POINT".into(),
             vec![
                 GeometryValue::Text("".into()),
@@ -22,19 +20,23 @@ fn point(x: &str) -> GeometryItem {
                     GeometryValue::Real(d("0.")),
                 ]),
             ],
-        )],
+        )];
+        built
     }
 }
 pub fn decimal_cell() -> ToleranceCell {
-    ToleranceCell {
-        items: vec![("number of decimal places".into(), CellValue::Count(d("3")))],
+    {
+        let mut built = ToleranceCell::default();
+        built.items = vec![("number of decimal places".into(), CellValue::Count(d("3")))];
+        built
     }
 }
 pub fn every_kind() -> PartPmi {
-    let placement = Placement {
-        origin: [length("1."), length("2."), length("3.")],
-        axis: Some(Direction([d("0."), d("0."), d("1.")])),
-        ref_direction: Some(Direction([d("1."), d("0."), d("0.")])),
+    let placement = {
+        let mut built = Placement::new([length("1."), length("2."), length("3.")]);
+        built.axis = Some(Direction([d("0."), d("0."), d("1.")]));
+        built.ref_direction = Some(Direction([d("1."), d("0."), d("0.")]));
+        built
     };
     let shapes = [
         TargetShape::Point,
@@ -77,23 +79,23 @@ pub fn every_kind() -> PartPmi {
         )
         .unwrap(),
     ];
-    let system = DatumSystem::new(vec![Compartment {
-        references: vec![DatumReference {
-            datum: DatumId(0),
-            modifiers: vec![],
-        }],
-        modifiers: vec![],
+    let system = DatumSystem::new(vec![{
+        let mut built = Compartment::default();
+        built.references = vec![DatumReference::new(DatumId(0))];
+        built
     }])
     .unwrap();
-    PartPmi {
-        features: vec![
+    {
+        let mut built = PartPmi::default();
+        built.features = vec![
             Feature::Items(vec![Anchor::Face(FaceIndex(0))]),
             Feature::Items(vec![Anchor::Face(FaceIndex(1))]),
             Feature::Items(vec![Anchor::Geometry(GeometryId(0))]),
-        ],
-        geometry: vec![Geometry {
-            item: GeometryItem {
-                leaves: vec![(
+        ];
+        built.geometry = vec![{
+            let mut built = Geometry::new({
+                let mut built = GeometryItem::default();
+                built.leaves = vec![(
                     "POLYLINE".into(),
                     vec![
                         GeometryValue::Text("".into()),
@@ -102,31 +104,29 @@ pub fn every_kind() -> PartPmi {
                             GeometryValue::Item(Box::new(point("10."))),
                         ]),
                     ],
-                )],
-            },
-            length_unit: Some(LengthUnit::Millimetre),
-        }],
-        datum_targets: targets,
-        datums,
-        tolerances: vec![GeometricTolerance {
-            kind: ToleranceKind::Position,
-            target: ToleranceTarget::Feature(FeatureId(0)),
-            magnitude: Some(Value::length(d("0.05"), LengthUnit::Millimetre)),
-            zone: None,
-            modifiers: vec![],
-            datums: Some(system),
-            unit_basis: None,
-            maximum: None,
-            unequal: None,
-            auxiliary: vec![],
-            description: None,
-        }],
-        decimal_places: Some(3),
-        general: vec![GeneralTolerance::Table {
+                )];
+                built
+            });
+            built.length_unit = Some(LengthUnit::Millimetre);
+            built
+        }];
+        built.datum_targets = targets;
+        built.datums = datums;
+        built.tolerances = vec![{
+            let mut built = GeometricTolerance::new(
+                ToleranceKind::Position,
+                ToleranceTarget::Feature(FeatureId(0)),
+            );
+            built.magnitude = Some(Value::length(d("0.05"), LengthUnit::Millimetre));
+            built.datums = Some(system);
+            built
+        }];
+        built.decimal_places = Some(3);
+        built.general = vec![GeneralTolerance::Table {
             name: "precision".into(),
             cells: vec![decimal_cell()],
-        }],
-        ..PartPmi::default()
+        }];
+        built
     }
 }
 
@@ -181,6 +181,7 @@ pub fn from_read(p: &PartPmi) -> PartPmi {
                 from: from.iter().map(|f| map[&f.0]).collect(),
                 geometry: *geometry,
             },
+            _ => panic!("unhandled variant"),
         })
         .collect();
     let datum_targets = p
@@ -212,13 +213,14 @@ pub fn from_read(p: &PartPmi) -> PartPmi {
             .unwrap()
         })
         .collect();
-    PartPmi {
-        features,
-        geometry: p.geometry.clone(),
-        derived_geometry: p.derived_geometry.clone(),
-        datum_targets,
-        datums,
-        ..PartPmi::default()
+    {
+        let mut built = PartPmi::default();
+        built.features = features;
+        built.geometry = p.geometry.clone();
+        built.derived_geometry = p.derived_geometry.clone();
+        built.datum_targets = datum_targets;
+        built.datums = datums;
+        built
     }
 }
 
@@ -229,27 +231,19 @@ pub fn with_occt_probes(mut p: PartPmi) -> PartPmi {
     p.features
         .push(Feature::Items(vec![Anchor::Face(FaceIndex(0))]));
     p.tolerances = (0..p.datums.len())
-        .map(|i| GeometricTolerance {
-            kind: ToleranceKind::Position,
-            target: ToleranceTarget::Feature(f),
-            magnitude: Some(Value::length(d("0.1"), LengthUnit::Millimetre)),
-            datums: Some(
-                DatumSystem::new(vec![Compartment {
-                    references: vec![DatumReference {
-                        datum: DatumId(i),
-                        modifiers: vec![],
-                    }],
-                    modifiers: vec![],
+        .map(|i| {
+            let mut built =
+                GeometricTolerance::new(ToleranceKind::Position, ToleranceTarget::Feature(f));
+            built.magnitude = Some(Value::length(d("0.1"), LengthUnit::Millimetre));
+            built.datums = Some(
+                DatumSystem::new(vec![{
+                    let mut built = Compartment::default();
+                    built.references = vec![DatumReference::new(DatumId(i))];
+                    built
                 }])
                 .unwrap(),
-            ),
-            zone: None,
-            modifiers: vec![],
-            unit_basis: None,
-            maximum: None,
-            unequal: None,
-            auxiliary: vec![],
-            description: None,
+            );
+            built
         })
         .collect();
     p

@@ -45,6 +45,7 @@ type Junction = (usize, usize, V3);
 /// order, the solid, the faces it is made of (empty for a wall cycle), and for sloped mouths the
 /// termination planes' gradients across the section.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct SectionRingProposal {
     pub occurrence: SectionOccurrence,
     pub nodes: Vec<usize>,

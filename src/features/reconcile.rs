@@ -32,6 +32,7 @@ use super::{Context, Defining, Features, Occurrence, levels, pockets};
 
 /// A disposition's outcome (`Outcome`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[non_exhaustive]
 pub enum Outcome {
     #[serde(rename = "accepted")]
     Accepted,
@@ -211,6 +212,7 @@ pub struct Disposition {
 /// A refusal, with Python's message: the inputs do not describe one run, or two rules decided
 /// one candidate (`ReconciliationResult.complete` raises there, refusing the whole inventory).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ReconcileError(pub String);
 
 impl fmt::Display for ReconcileError {
@@ -234,6 +236,7 @@ impl From<PassageError> for ReconcileError {
 /// aggregate's options (`_discover_risers`: `min_area_frac` 0.15, the default tolerance; the
 /// body levels it attaches change no record's faces).
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Evidence {
     pub pocket_constituent: Vec<Vec<usize>>,
     pub pocket_floor_fillets: Vec<Vec<usize>>,

@@ -84,30 +84,21 @@ fn tolerance(
     magnitude: &str,
     datum: Option<usize>,
 ) -> GeometricTolerance {
-    GeometricTolerance {
-        kind,
-        target: ToleranceTarget::Feature(FeatureId(feature)),
-        magnitude: Some(Value::length(
+    {
+        let mut built = GeometricTolerance::new(kind, ToleranceTarget::Feature(FeatureId(feature)));
+        built.magnitude = Some(Value::length(
             Decimal::parse(magnitude).unwrap(),
             LengthUnit::Millimetre,
-        )),
-        zone: None,
-        modifiers: Vec::new(),
-        unit_basis: None,
-        maximum: None,
-        unequal: None,
-        datums: datum.map(|d| {
-            DatumSystem::new(vec![Compartment {
-                references: vec![DatumReference {
-                    datum: DatumId(d),
-                    modifiers: Vec::new(),
-                }],
-                modifiers: Vec::new(),
+        ));
+        built.datums = datum.map(|d| {
+            DatumSystem::new(vec![{
+                let mut built = Compartment::default();
+                built.references = vec![DatumReference::new(DatumId(d))];
+                built
             }])
             .unwrap()
-        }),
-        auxiliary: Vec::new(),
-        description: None,
+        });
+        built
     }
 }
 
@@ -144,11 +135,12 @@ fn spool_addition(f: &File) -> PartPmi {
         .find(|d| d.label().as_str() == "A")
         .expect("datum A");
     let fa = old.features[a.feature().unwrap().0].clone();
-    PartPmi {
-        features: vec![fa, faces(&free_faces(f, 0, 1))],
-        datums: vec![datum("A", 0)],
-        tolerances: vec![tolerance(ToleranceKind::Parallelism, 1, "0.04", Some(0))],
-        ..PartPmi::default()
+    {
+        let mut built = PartPmi::default();
+        built.features = vec![fa, faces(&free_faces(f, 0, 1))];
+        built.datums = vec![datum("A", 0)];
+        built.tolerances = vec![tolerance(ToleranceKind::Parallelism, 1, "0.04", Some(0))];
+        built
     }
 }
 
@@ -298,14 +290,12 @@ fn other_parts_and_findings_are_as_before() {
     let f = File::fixture("ap242/specify/assembly_plate_pin.step.gz");
     assert!(f.defs.len() >= 2, "an assembly of two parts");
     let free = free_faces(&f, 1, 1);
-    let add = vec![(
-        PartId(1),
-        PartPmi {
-            features: vec![faces(&free)],
-            tolerances: vec![tolerance(ToleranceKind::Flatness, 0, "0.01", None)],
-            ..PartPmi::default()
-        },
-    )];
+    let add = vec![(PartId(1), {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&free)];
+        built.tolerances = vec![tolerance(ToleranceKind::Flatness, 0, "0.01", None)];
+        built
+    })];
     let w = f.written(&add, Mode::Add);
     assert_eq!(verified(&f, &add, Mode::Add, &w), Verification::default());
 

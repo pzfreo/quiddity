@@ -118,6 +118,7 @@ fn tables_are_complete_sorted_and_closed() {
                 TypeDef::Select(m) => used.extend(m.iter().copied()),
                 TypeDef::Defined(ty) => names(*ty, &mut used),
                 TypeDef::Enumeration(_) => {}
+                _ => {}
             }
         }
         for e in ed.entities {
@@ -713,17 +714,18 @@ fn corpus_upgrades_are_pinned() {
         } else {
             use haecceity::pmi::{self, *};
             let parts = haecceity::step::read_part_definitions(doc.bytes()).unwrap();
-            let pmi = PartPmi {
-                features: vec![Feature::Items(vec![Anchor::Face(FaceIndex(0))])],
-                datums: vec![
+            let pmi = {
+                let mut built = PartPmi::default();
+                built.features = vec![Feature::Items(vec![Anchor::Face(FaceIndex(0))])];
+                built.datums = vec![
                     Datum::new(
                         DatumLabel::new("Z").unwrap(),
                         Some(FeatureId(0)),
                         Vec::new(),
                     )
                     .unwrap(),
-                ],
-                ..PartPmi::default()
+                ];
+                built
             };
             let requested = [(PartId(0), pmi)];
             match pmi::write(

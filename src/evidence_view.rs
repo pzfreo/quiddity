@@ -155,6 +155,7 @@ impl EvidenceCandidate {
 
 /// The view's refusal: the reconciliation's, or evidence that does not describe one run.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct EvidenceViewError(pub String);
 
 impl fmt::Display for EvidenceViewError {
@@ -897,6 +898,7 @@ pub struct EvidenceDocument {
 /// STEP identity of one face or edge. Names on these entities can bind an export to live CAD
 /// faces and edges.
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct EvidenceFaceSource {
     pub entity: u64,
     pub instance: usize,

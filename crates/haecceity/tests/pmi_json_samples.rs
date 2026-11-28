@@ -112,8 +112,8 @@ fn write_sfa_samples_from_json() {
             if !haecceity::express::validate_document(&candidate).is_empty()
                 || !haecceity::express_rules::check_all(&candidate).is_empty()
             {
-                return Err(json::Error(
-                    "the full subset needs the existing writer's practice/schema exceptions".into(),
+                return Err(json::Error::new(
+                    "the full subset needs the existing writer's practice/schema exceptions",
                 ));
             }
             Ok((bytes, report))
@@ -216,6 +216,7 @@ fn one_source_dimension(original: &pmi::PartPmi) -> pmi::PartPmi {
                     .collect(),
                 geometry: *geometry,
             },
+            _ => panic!("unhandled variant"),
         };
         let existing = output.features.iter().position(|f| match (f, &value) {
             (Feature::Items(a), Feature::Items(b)) => {
@@ -234,10 +235,11 @@ fn one_source_dimension(original: &pmi::PartPmi) -> pmi::PartPmi {
         map.insert(old.0, id);
         id
     }
-    let mut output = pmi::PartPmi {
-        geometry: original.geometry.clone(),
-        derived_geometry: original.derived_geometry.clone(),
-        ..pmi::PartPmi::default()
+    let mut output = {
+        let mut built = pmi::PartPmi::default();
+        built.geometry = original.geometry.clone();
+        built.derived_geometry = original.derived_geometry.clone();
+        built
     };
     let mut dimension = original
         .dimensions
@@ -262,6 +264,7 @@ fn one_source_dimension(original: &pmi::PartPmi) -> pmi::PartPmi {
                 *p = feature(*p, original, &mut output, &mut map);
             }
         }
+        _ => panic!("unhandled variant"),
     }
     output.dimensions.push(dimension);
     // This sample is the support closure of one source dimension, rather than

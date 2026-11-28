@@ -32,6 +32,9 @@
 //!
 //! A document ([`Document`]) adds the format name and version and the binding (the STEP text's
 //! sha256 and the reader version) that the anchors are numbered against.
+// The haecceity enums are non_exhaustive, so each match ends in a `_` arm; this lint keeps the
+// compile-time check that every known variant is mapped.
+#![deny(clippy::wildcard_enum_match_arm)]
 
 use std::fmt;
 
@@ -52,6 +55,7 @@ pub const READER: &str = "haecceity-pmi-read/19";
 
 /// Why a JSON document was refused: the JSON path and the reason.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct JsonError {
     pub path: String,
     pub message: String,
@@ -76,6 +80,7 @@ fn fail<T>(path: &str, message: impl Into<String>) -> R<T> {
 
 /// What a document's anchors are numbered against: the STEP text and the reader.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Binding {
     /// Lower-case hex sha256 of the STEP text (after gunzip for a `.gz` file).
     pub sha256: String,
@@ -97,6 +102,7 @@ impl Binding {
 
 /// One part's PMI in a document.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DocumentPart {
     pub part: PartId,
     /// The product's name, as `read_part_definitions` gives it (informative; checked against
@@ -108,10 +114,31 @@ pub struct DocumentPart {
 /// A PMI document: the binding and the PMI of some parts of one file, and the reader's findings
 /// (output only: read back, not interpreted).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Document {
     pub binding: Binding,
     pub parts: Vec<DocumentPart>,
     pub findings: Vec<Finding>,
+}
+
+impl Document {
+    /// A document of `parts` bound to `binding`, with `findings`.
+    #[must_use]
+    pub fn new(binding: Binding, parts: Vec<DocumentPart>, findings: Vec<Finding>) -> Document {
+        Document {
+            binding,
+            parts,
+            findings,
+        }
+    }
+}
+
+impl DocumentPart {
+    /// One part's PMI: its id, its product name if known, and the model.
+    #[must_use]
+    pub fn new(part: PartId, name: Option<String>, pmi: PartPmi) -> DocumentPart {
+        DocumentPart { part, name, pmi }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -590,6 +617,7 @@ fn length_unit_json(u: &LengthUnit) -> Json {
         LengthUnit::Other { name, metres } => {
             return json!({"name": name, "metres": metres.as_str()});
         }
+        _ => unreachable!("haecceity is pinned exactly; every variant is mapped"),
     };
     json!(name_of(&LENGTH_UNITS, tag))
 }
@@ -599,6 +627,7 @@ fn angle_unit_json(u: &AngleUnit) -> Json {
         AngleUnit::Radian => json!("rad"),
         AngleUnit::Degree => json!("deg"),
         AngleUnit::Other { name, radians } => json!({"name": name, "radians": radians.as_str()}),
+        _ => unreachable!("haecceity is pinned exactly; every variant is mapped"),
     }
 }
 
@@ -606,6 +635,7 @@ fn quantity_json(q: &Quantity) -> (Json, Json) {
     match q {
         Quantity::Length(l) => (json!(l.value.as_str()), length_unit_json(&l.unit)),
         Quantity::Angle(a) => (json!(a.value.as_str()), angle_unit_json(&a.unit)),
+        _ => unreachable!("haecceity is pinned exactly; every variant is mapped"),
     }
 }
 
@@ -669,16 +699,17 @@ fn unit_from(v: &Json, path: &str) -> R<Result<LengthUnit, AngleUnit>> {
 fn quantity_from(o: &Obj) -> R<Quantity> {
     let value = o.req_with("value", decimal)?;
     Ok(match o.req_with("unit", unit_from)? {
-        Ok(unit) => Quantity::Length(Length { value, unit }),
-        Err(unit) => Quantity::Angle(Angle { value, unit }),
+        Ok(unit) => Quantity::Length(Length::new(value, unit)),
+        Err(unit) => Quantity::Angle(Angle::new(value, unit)),
     })
 }
 
 fn value_from(v: &Json, path: &str) -> R<Value> {
     let o = object(v, path, &["value", "unit", "decimal_places"])?;
-    Ok(Value {
-        quantity: quantity_from(&o)?,
-        decimal_places: o.opt_with("decimal_places", uint::<u8>)?,
+    Ok({
+        let mut built = Value::new(quantity_from(&o)?);
+        built.decimal_places = o.opt_with("decimal_places", uint::<u8>)?;
+        built
     })
 }
 
@@ -695,6 +726,7 @@ fn length_from(v: &Json, path: &str) -> R<Length> {
     match quantity_from(&o)? {
         Quantity::Length(l) => Ok(l),
         Quantity::Angle(_) => fail(&field(path, "unit"), "expected a length unit"),
+        _ => unreachable!("haecceity is pinned exactly; every variant is mapped"),
     }
 }
 
@@ -703,6 +735,7 @@ fn angle_from(v: &Json, path: &str) -> R<Angle> {
     match quantity_from(&o)? {
         Quantity::Angle(a) => Ok(a),
         Quantity::Length(_) => fail(&field(path, "unit"), "expected an angle unit"),
+        _ => unreachable!("haecceity is pinned exactly; every variant is mapped"),
     }
 }
 
@@ -726,6 +759,7 @@ fn anchor_json(a: &Anchor) -> Json {
         Anchor::Face(f) => one("face", json!(f.0)),
         Anchor::Edge(e) => one("edge", json!(e.0)),
         Anchor::Geometry(g) => one("geometry", json!(g.0)),
+        _ => unreachable!("haecceity is pinned exactly; every variant is mapped"),
     }
 }
 
@@ -768,6 +802,7 @@ fn geometry_value_json(v: &GeometryValue) -> Json {
         ),
         GeometryValue::Unset => json!("unset"),
         GeometryValue::Derived => json!("derived"),
+        _ => unreachable!("haecceity is pinned exactly; every variant is mapped"),
     }
 }
 
@@ -786,7 +821,11 @@ fn geometry_item_from(v: &Json, path: &str) -> R<GeometryItem> {
             "a geometric item has at least one leaf",
         );
     }
-    Ok(GeometryItem { leaves })
+    Ok({
+        let mut built = GeometryItem::default();
+        built.leaves = leaves;
+        built
+    })
 }
 
 fn geometry_value_from(v: &Json, path: &str) -> R<GeometryValue> {
@@ -832,12 +871,13 @@ fn geometry_json(g: &Geometry) -> Json {
 
 fn geometry_from(v: &Json, path: &str) -> R<Geometry> {
     let o = object(v, path, &["item", "length_unit"])?;
-    Ok(Geometry {
-        item: o.req_with("item", geometry_item_from)?,
-        length_unit: o.opt_with("length_unit", |x, p| match unit_from(x, p)? {
+    Ok({
+        let mut built = Geometry::new(o.req_with("item", geometry_item_from)?);
+        built.length_unit = o.opt_with("length_unit", |x, p| match unit_from(x, p)? {
             Ok(u) => Ok(u),
             Err(_) => fail(p, "expected a length unit"),
-        })?,
+        })?;
+        built
     })
 }
 
@@ -848,6 +888,7 @@ fn derived_geometry_json(g: &DerivedGeometry) -> Json {
             json!(match g.kind {
                 DerivedGeometryKind::Axis => "axis",
                 DerivedGeometryKind::MedianPlane => "median_plane",
+                _ => unreachable!("haecceity is pinned exactly; every variant is mapped"),
             }),
         )
         .put("deriving_faces", json!(ids(&g.deriving_faces, |f| f.0)))
@@ -879,17 +920,20 @@ fn derived_geometry_from(v: &Json, path: &str) -> R<DerivedGeometry> {
         path: o.path("point"),
         message: "a point has three coordinates".into(),
     })?;
-    Ok(DerivedGeometry {
-        kind: o.req_with("kind", |x, p| match string(x, p)?.as_str() {
-            "axis" => Ok(DerivedGeometryKind::Axis),
-            "median_plane" => Ok(DerivedGeometryKind::MedianPlane),
-            s => fail(p, format!("unknown derived geometry kind {s:?}")),
-        })?,
-        deriving_faces: o.list("deriving_faces", |x, p| uint(x, p).map(FaceIndex))?,
-        point,
-        direction: o.req_with("direction", direction_from)?,
-        radius: o.opt_with("radius", length_from)?,
-        supplemental: o.list("supplemental", |x, p| uint(x, p).map(GeometryId))?,
+    Ok({
+        let mut built = DerivedGeometry::new(
+            o.req_with("kind", |x, p| match string(x, p)?.as_str() {
+                "axis" => Ok(DerivedGeometryKind::Axis),
+                "median_plane" => Ok(DerivedGeometryKind::MedianPlane),
+                s => fail(p, format!("unknown derived geometry kind {s:?}")),
+            })?,
+            point,
+            o.req_with("direction", direction_from)?,
+        );
+        built.deriving_faces = o.list("deriving_faces", |x, p| uint(x, p).map(FaceIndex))?;
+        built.radius = o.opt_with("radius", length_from)?;
+        built.supplemental = o.list("supplemental", |x, p| uint(x, p).map(GeometryId))?;
+        built
     })
 }
 
@@ -910,6 +954,7 @@ fn feature_json(f: &Feature) -> Json {
                 GroupKind::AllAround => GroupKindTag::AllAround,
                 GroupKind::Between => GroupKindTag::Between,
                 GroupKind::Unstated => GroupKindTag::Unstated,
+                _ => unreachable!("haecceity is pinned exactly; every variant is mapped"),
             };
             one(
                 "group",
@@ -928,6 +973,7 @@ fn feature_json(f: &Feature) -> Json {
                 .opt("geometry", geometry.map(|g| json!(g.0)))
                 .done(),
         ),
+        _ => unreachable!("haecceity is pinned exactly; every variant is mapped"),
     }
 }
 
@@ -1000,10 +1046,11 @@ fn placement_from(v: &Json, path: &str) -> R<Placement> {
     let Ok(origin) = <[Length; 3]>::try_from(origin) else {
         return fail(&o.path("origin"), "an origin has three coordinates");
     };
-    Ok(Placement {
-        origin,
-        axis: o.opt_with("axis", direction_from)?,
-        ref_direction: o.opt_with("ref_direction", direction_from)?,
+    Ok({
+        let mut built = Placement::new(origin);
+        built.axis = o.opt_with("axis", direction_from)?;
+        built.ref_direction = o.opt_with("ref_direction", direction_from)?;
+        built
     })
 }
 
@@ -1023,6 +1070,7 @@ fn target_shape_json(s: &TargetShape) -> Json {
         }
         TargetShape::Area(f) => one("area", json!(f.0)),
         TargetShape::Curve(f) => one("curve", json!(f.0)),
+        _ => unreachable!("haecceity is pinned exactly; every variant is mapped"),
     }
 }
 
@@ -1126,6 +1174,7 @@ fn datum_modifier_json(m: &DatumModifier) -> Json {
             "kind": schema_name(&MODIFIER_TYPES, *kind),
             "value": value_json(value),
         }),
+        _ => unreachable!("haecceity is pinned exactly; every variant is mapped"),
     }
 }
 
@@ -1176,17 +1225,22 @@ fn datum_system_json(s: &DatumSystem) -> Json {
 fn datum_system_from(v: &Json, path: &str) -> R<DatumSystem> {
     let compartments = list(v, path, |x, p| {
         let o = object(x, p, &["references", "modifiers"])?;
-        Ok(Compartment {
-            references: o.req_with("references", |x, p| {
+        Ok({
+            let mut built = Compartment::default();
+            built.references = o.req_with("references", |x, p| {
                 list(x, p, |x, p| {
                     let r = object(x, p, &["datum", "modifiers"])?;
-                    Ok(DatumReference {
-                        datum: r.req_with("datum", |x, p| uint(x, p).map(DatumId))?,
-                        modifiers: r.list("modifiers", datum_modifier_from)?,
+                    Ok({
+                        let mut built = DatumReference::new(
+                            r.req_with("datum", |x, p| uint(x, p).map(DatumId))?,
+                        );
+                        built.modifiers = r.list("modifiers", datum_modifier_from)?;
+                        built
                     })
                 })
-            })?,
-            modifiers: o.list("modifiers", datum_modifier_from)?,
+            })?;
+            built.modifiers = o.list("modifiers", datum_modifier_from)?;
+            built
         })
     })?;
     model(DatumSystem::new(compartments), path)
@@ -1228,6 +1282,7 @@ fn dimension_modifier_from(v: &Json, path: &str) -> R<DimensionModifier> {
     }
 }
 
+#[allow(clippy::wildcard_enum_match_arm)] // the named kinds are all in the table
 fn qualifier_json(q: &Qualifier) -> Json {
     match q {
         Qualifier::Other(s) => open_term_json(s, true),
@@ -1288,6 +1343,7 @@ fn dimension_kind_json(k: &DimensionKind) -> Json {
                 )
                 .done(),
         ),
+        _ => unreachable!("haecceity is pinned exactly; every variant is mapped"),
     }
 }
 
@@ -1343,6 +1399,7 @@ fn dim_tolerance_json(t: &DimTolerance) -> Json {
                     .done(),
             )
         }
+        _ => unreachable!("haecceity is pinned exactly; every variant is mapped"),
     }
 }
 
@@ -1378,7 +1435,7 @@ fn dim_tolerance_from(v: &Json, path: &str) -> R<DimTolerance> {
                 model(ToleranceGrade::parse(&s), p)
             })?;
             DimTolerance::Fit {
-                class: Iso286Class { deviation, grade },
+                class: Iso286Class::new(deviation, grade),
                 limits: o.opt_with("limits", bounds_from)?,
             }
         }
@@ -1415,15 +1472,18 @@ fn dimension_from(v: &Json, path: &str) -> R<Dimension> {
         "principle",
     ];
     let o = object(v, path, &keys)?;
-    Ok(Dimension {
-        kind: o.req_with("kind", dimension_kind_from)?,
-        nominal: o.opt_with("nominal", value_from)?,
-        tolerance: o.req_with("tolerance", dim_tolerance_from)?,
-        qualifier: o.opt_with("qualifier", |x, p| {
+    Ok({
+        let mut built = Dimension::new(
+            o.req_with("kind", dimension_kind_from)?,
+            o.req_with("tolerance", dim_tolerance_from)?,
+        );
+        built.nominal = o.opt_with("nominal", value_from)?;
+        built.qualifier = o.opt_with("qualifier", |x, p| {
             open_term(&QUALIFIERS, Qualifier::Other, x, p)
-        })?,
-        modifiers: o.list("modifiers", dimension_modifier_from)?,
-        principle: o.opt_with("principle", |x, p| term(&PRINCIPLES, x, p))?,
+        })?;
+        built.modifiers = o.list("modifiers", dimension_modifier_from)?;
+        built.principle = o.opt_with("principle", |x, p| term(&PRINCIPLES, x, p))?;
+        built
     })
 }
 
@@ -1444,6 +1504,7 @@ fn target_json(t: &ToleranceTarget) -> Json {
             json!({"relating": relating.0, "related": related.0, "name": name}),
         ),
         ToleranceTarget::WholePart => json!("whole part"),
+        _ => unreachable!("haecceity is pinned exactly; every variant is mapped"),
     }
 }
 
@@ -1473,6 +1534,7 @@ fn target_from(v: &Json, path: &str) -> R<ToleranceTarget> {
     })
 }
 
+#[allow(clippy::wildcard_enum_match_arm)] // the named kinds are all in the table
 fn zone_form_json(f: &ZoneForm) -> Json {
     match f {
         ZoneForm::Other(s) => open_term_json(s, true),
@@ -1530,23 +1592,25 @@ fn zone_from(v: &Json, path: &str) -> R<Zone> {
         "affected_plane_kind",
     ];
     let o = object(v, path, &keys)?;
-    Ok(Zone {
-        form: o.req_with("form", |x, p| {
+    Ok({
+        let mut built = Zone::new(o.req_with("form", |x, p| {
             open_term(&ZoneForm::TABLE, ZoneForm::Other, x, p)
-        })?,
-        projected: o.opt_with("projected", |x, p| {
+        })?);
+        built.projected = o.opt_with("projected", |x, p| {
             let o = object(x, p, &["end", "length"])?;
-            Ok(ProjectedZone {
-                end: o.opt_with("end", feature_id)?,
-                length: o.req_with("length", value_from)?,
+            Ok({
+                let mut built = ProjectedZone::new(o.req_with("length", value_from)?);
+                built.end = o.opt_with("end", feature_id)?;
+                built
             })
-        })?,
-        non_uniform: o.opt_with("non_uniform", |x, p| list(x, p, feature_id))?,
-        runout_angle: o.opt_with("runout_angle", value_from)?,
-        affected_plane: o.opt_with("affected_plane", feature_id)?,
-        affected_plane_kind: o.opt_with("affected_plane_kind", |x, p| {
+        })?;
+        built.non_uniform = o.opt_with("non_uniform", |x, p| list(x, p, feature_id))?;
+        built.runout_angle = o.opt_with("runout_angle", value_from)?;
+        built.affected_plane = o.opt_with("affected_plane", feature_id)?;
+        built.affected_plane_kind = o.opt_with("affected_plane_kind", |x, p| {
             term(&AFFECTED_PLANE_KINDS, x, p)
-        })?,
+        })?;
+        built
     })
 }
 
@@ -1609,32 +1673,39 @@ fn tolerance_from(v: &Json, path: &str) -> R<GeometricTolerance> {
         "description",
     ];
     let o = object(v, path, &keys)?;
-    Ok(GeometricTolerance {
-        kind: o.req_with("kind", |x, p| term(&TOLERANCE_KINDS, x, p))?,
-        target: o.req_with("target", target_from)?,
-        magnitude: o.opt_with("magnitude", length_value_from)?,
-        zone: o.opt_with("zone", zone_from)?,
-        modifiers: o.list("modifiers", |x, p| {
+    Ok({
+        let mut built = GeometricTolerance::new(
+            o.req_with("kind", |x, p| term(&TOLERANCE_KINDS, x, p))?,
+            o.req_with("target", target_from)?,
+        );
+        built.magnitude = o.opt_with("magnitude", length_value_from)?;
+        built.zone = o.opt_with("zone", zone_from)?;
+        built.modifiers = o.list("modifiers", |x, p| {
             schema_enum(&ToleranceModifier::ALL, x, p)
-        })?,
-        unit_basis: o.opt_with("unit_basis", |x, p| {
+        })?;
+        built.unit_basis = o.opt_with("unit_basis", |x, p| {
             let o = object(x, p, &["size", "area"])?;
-            Ok(UnitBasis {
-                size: o.req_with("size", value_from)?,
-                area: o.opt_with("area", |x, p| {
+            Ok({
+                let mut built = UnitBasis::new(o.req_with("size", value_from)?);
+                built.area = o.opt_with("area", |x, p| {
                     let o = object(x, p, &["shape", "second"])?;
-                    Ok(UnitArea {
-                        shape: o.req_with("shape", |x, p| schema_enum(&AREA_SHAPES, x, p))?,
-                        second: o.opt_with("second", value_from)?,
+                    Ok({
+                        let mut built = UnitArea::new(
+                            o.req_with("shape", |x, p| schema_enum(&AREA_SHAPES, x, p))?,
+                        );
+                        built.second = o.opt_with("second", value_from)?;
+                        built
                     })
-                })?,
+                })?;
+                built
             })
-        })?,
-        maximum: o.opt_with("maximum", length_value_from)?,
-        unequal: o.opt_with("unequal", length_value_from)?,
-        datums: o.opt_with("datums", datum_system_from)?,
-        auxiliary: o.list("auxiliary", |x, p| schema_enum(&AUXILIARY, x, p))?,
-        description: o.opt_with("description", string)?,
+        })?;
+        built.maximum = o.opt_with("maximum", length_value_from)?;
+        built.unequal = o.opt_with("unequal", length_value_from)?;
+        built.datums = o.opt_with("datums", datum_system_from)?;
+        built.auxiliary = o.list("auxiliary", |x, p| schema_enum(&AUXILIARY, x, p))?;
+        built.description = o.opt_with("description", string)?;
+        built
     })
 }
 
@@ -1648,11 +1719,11 @@ fn relation_json(r: &ToleranceRelation) -> Json {
 
 fn relation_from(v: &Json, path: &str) -> R<ToleranceRelation> {
     let o = object(v, path, &["kind", "relating", "related"])?;
-    Ok(ToleranceRelation {
-        kind: o.req_with("kind", |x, p| term(&RELATION_KINDS, x, p))?,
-        relating: o.req_with("relating", |x, p| uint(x, p).map(ToleranceId))?,
-        related: o.req_with("related", |x, p| uint(x, p).map(ToleranceId))?,
-    })
+    Ok(ToleranceRelation::new(
+        o.req_with("kind", |x, p| term(&RELATION_KINDS, x, p))?,
+        o.req_with("relating", |x, p| uint(x, p).map(ToleranceId))?,
+        o.req_with("related", |x, p| uint(x, p).map(ToleranceId))?,
+    ))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1669,10 +1740,13 @@ fn standard_json(s: &Standard) -> Json {
 
 fn standard_from(v: &Json, path: &str) -> R<Standard> {
     let o = object(v, path, &["document", "edition", "body"])?;
-    Ok(Standard {
-        document: o.req_with("document", string)?,
-        edition: o.opt_with("edition", string)?,
-        body: o.req_with("body", |x, p| term(&STANDARD_BODIES, x, p))?,
+    Ok({
+        let mut built = Standard::new(
+            o.req_with("document", string)?,
+            o.req_with("body", |x, p| term(&STANDARD_BODIES, x, p))?,
+        );
+        built.edition = o.opt_with("edition", string)?;
+        built
     })
 }
 
@@ -1698,19 +1772,21 @@ fn general_json(g: &GeneralTolerance) -> Json {
         GeneralTolerance::Table { name, cells } => one(
             "table",
             json!({
-                "name": name,
-                "cells": cells.iter().map(|c| json!({
-                    "items": c.items.iter().map(|(n, v)| {
-                        let (k, x) = match v {
-                            CellValue::Value(v) => ("measure", value_json(v)),
-                            CellValue::Count(d) => ("count", json!(d.as_str())),
-                            CellValue::Text(s) => ("text", json!(s)),
-                        };
-                        Out::new().put("name", json!(n)).put(k, x).done()
-                    }).collect::<Vec<_>>()
-                })).collect::<Vec<_>>(),
-            }),
+                            "name": name,
+                            "cells": cells.iter().map(|c| json!({
+                                "items": c.items.iter().map(|(n, v)| {
+                                    let (k, x) = match v {
+                                        CellValue::Value(v) => ("measure", value_json(v)),
+                                        CellValue::Count(d) => ("count", json!(d.as_str())),
+                                        CellValue::Text(s) => ("text", json!(s)),
+            _ => unreachable!("haecceity is pinned exactly; every variant is mapped"),
+            };
+                                    Out::new().put("name", json!(n)).put(k, x).done()
+                                }).collect::<Vec<_>>()
+                            })).collect::<Vec<_>>(),
+                        }),
         ),
+        _ => unreachable!("haecceity is pinned exactly; every variant is mapped"),
     }
 }
 
@@ -1744,8 +1820,9 @@ fn general_from(v: &Json, path: &str) -> R<GeneralTolerance> {
         name: o.req_with("name", string)?,
         cells: o.list("cells", |x, p| {
             let c = object(x, p, &["items"])?;
-            Ok(ToleranceCell {
-                items: c.list("items", |x, p| {
+            Ok({
+                let mut built = ToleranceCell::default();
+                built.items = c.list("items", |x, p| {
                     let i = object(x, p, &["name", "measure", "count", "text"])?;
                     let name = i.req_with("name", string)?;
                     let value = match (i.opt("measure"), i.opt("count"), i.opt("text")) {
@@ -1762,7 +1839,8 @@ fn general_from(v: &Json, path: &str) -> R<GeneralTolerance> {
                         }
                     };
                     Ok((name, value))
-                })?,
+                })?;
+                built
             })
         })?,
     })
@@ -1807,22 +1885,25 @@ fn thread_from(v: &Json, path: &str) -> R<Thread> {
         "runout",
     ];
     let o = object(v, path, &keys)?;
-    Ok(Thread {
-        feature: o.req_with("feature", feature_id)?,
-        partial_area: o.opt_with("partial_area", feature_id)?,
-        side: o.req_with("side", |x, p| term(&THREAD_SIDES, x, p))?,
-        major_diameter: o.req_with("major_diameter", length_from)?,
-        minor_diameter: o.opt_with("minor_diameter", length_from)?,
-        pitch_diameter: o.opt_with("pitch_diameter", length_from)?,
-        number_of_threads: Ratio(o.req_with("number_of_threads", decimal)?),
-        form: o.req_with("form", string)?,
-        fit_class: o.req_with("fit_class", string)?,
-        fit_class_2: o.opt_with("fit_class_2", string)?,
-        hand: o.req_with("hand", |x, p| term(&HANDS, x, p))?,
-        crest: o.opt_with("crest", length_from)?,
-        qualifier: o.opt_with("qualifier", string)?,
-        nominal_size: o.opt_with("nominal_size", length_from)?,
-        runout: o.opt_with("runout", feature_id)?,
+    Ok({
+        let mut built = Thread::new(
+            o.req_with("feature", feature_id)?,
+            o.req_with("side", |x, p| term(&THREAD_SIDES, x, p))?,
+            o.req_with("major_diameter", length_from)?,
+            Ratio(o.req_with("number_of_threads", decimal)?),
+            o.req_with("form", string)?,
+            o.req_with("fit_class", string)?,
+            o.req_with("hand", |x, p| term(&HANDS, x, p))?,
+        );
+        built.partial_area = o.opt_with("partial_area", feature_id)?;
+        built.minor_diameter = o.opt_with("minor_diameter", length_from)?;
+        built.pitch_diameter = o.opt_with("pitch_diameter", length_from)?;
+        built.fit_class_2 = o.opt_with("fit_class_2", string)?;
+        built.crest = o.opt_with("crest", length_from)?;
+        built.qualifier = o.opt_with("qualifier", string)?;
+        built.nominal_size = o.opt_with("nominal_size", length_from)?;
+        built.runout = o.opt_with("runout", feature_id)?;
+        built
     })
 }
 
@@ -1858,17 +1939,20 @@ fn knurl_from(v: &Json, path: &str) -> R<Knurl> {
         "helix_hand",
     ];
     let o = object(v, path, &keys)?;
-    Ok(Knurl {
-        feature: o.req_with("feature", feature_id)?,
-        pattern: o.req_with("pattern", |x, p| term(&KNURL_PATTERNS, x, p))?,
-        major_diameter: o.req_with("major_diameter", length_from)?,
-        nominal_diameter: o.req_with("nominal_diameter", length_from)?,
-        diametral_pitch: o.req_with("diametral_pitch", length_from)?,
-        number_of_teeth: o.opt_with("number_of_teeth", |x, p| uint(x, p).map(Count))?,
-        tooth_depth: o.opt_with("tooth_depth", length_from)?,
-        root_fillet: o.opt_with("root_fillet", length_from)?,
-        helix_angle: o.opt_with("helix_angle", angle_from)?,
-        helix_hand: o.opt_with("helix_hand", |x, p| term(&HANDS, x, p))?,
+    Ok({
+        let mut built = Knurl::new(
+            o.req_with("feature", feature_id)?,
+            o.req_with("pattern", |x, p| term(&KNURL_PATTERNS, x, p))?,
+            o.req_with("major_diameter", length_from)?,
+            o.req_with("nominal_diameter", length_from)?,
+            o.req_with("diametral_pitch", length_from)?,
+        );
+        built.number_of_teeth = o.opt_with("number_of_teeth", |x, p| uint(x, p).map(Count))?;
+        built.tooth_depth = o.opt_with("tooth_depth", length_from)?;
+        built.root_fillet = o.opt_with("root_fillet", length_from)?;
+        built.helix_angle = o.opt_with("helix_angle", angle_from)?;
+        built.helix_hand = o.opt_with("helix_hand", |x, p| term(&HANDS, x, p))?;
+        built
     })
 }
 
@@ -1909,20 +1993,23 @@ fn hole_from(v: &Json, path: &str) -> R<Hole> {
             "placement",
         ];
         let d = object(x, p, &keys)?;
-        Ok(RoundHole {
-            name: d.req_with("name", string)?,
-            diameter: d.req_with("diameter", length_from)?,
-            diameter_tolerance: d.opt_with("diameter_tolerance", bounds_from)?,
-            depth: d.opt_with("depth", length_from)?,
-            depth_tolerance: d.opt_with("depth_tolerance", bounds_from)?,
-            through: d.req_with("through", boolean)?,
-            placement: d.req_with("placement", placement_from)?,
+        Ok({
+            let mut built = RoundHole::new(
+                d.req_with("name", string)?,
+                d.req_with("diameter", length_from)?,
+                d.req_with("through", boolean)?,
+                d.req_with("placement", placement_from)?,
+            );
+            built.diameter_tolerance = d.opt_with("diameter_tolerance", bounds_from)?;
+            built.depth = d.opt_with("depth", length_from)?;
+            built.depth_tolerance = d.opt_with("depth_tolerance", bounds_from)?;
+            built
         })
     })?;
-    Ok(Hole {
-        feature: o.req_with("feature", feature_id)?,
-        definition,
-        placement: o.opt_with("placement", placement_from)?,
+    Ok({
+        let mut built = Hole::new(o.req_with("feature", feature_id)?, definition);
+        built.placement = o.opt_with("placement", placement_from)?;
+        built
     })
 }
 
@@ -1944,22 +2031,23 @@ fn material_json(m: &Material) -> Json {
 
 fn material_from(v: &Json, path: &str) -> R<Material> {
     let o = object(v, path, &["id", "name", "density"])?;
-    Ok(Material {
-        id: o.req_with("id", string)?,
-        name: o.opt_with("name", string)?,
-        density: o.opt_with("density", |x, p| {
+    Ok({
+        let mut built = Material::new(o.req_with("id", string)?);
+        built.name = o.opt_with("name", string)?;
+        built.density = o.opt_with("density", |x, p| {
             let o = object(x, p, &["value", "unit"])?;
-            Ok(Density {
-                value: o.req_with("value", decimal)?,
-                unit: o.list("unit", |x, p| {
+            Ok(Density::new(
+                o.req_with("value", decimal)?,
+                o.list("unit", |x, p| {
                     let u = object(x, p, &["unit", "exponent"])?;
                     Ok((
                         u.req_with("unit", string)?,
                         u.req_with("exponent", decimal)?,
                     ))
                 })?,
-            })
-        })?,
+            ))
+        })?;
+        built
     })
 }
 
@@ -1969,6 +2057,7 @@ fn owner_json(o: &NoteOwner) -> Json {
         NoteOwner::Dimension(d) => one("dimension", json!(d.0)),
         NoteOwner::Tolerance(t) => one("tolerance", json!(t.0)),
         NoteOwner::DatumTarget(t) => one("datum_target", json!(t.0)),
+        _ => unreachable!("haecceity is pinned exactly; every variant is mapped"),
     }
 }
 
@@ -2009,17 +2098,19 @@ fn note_json(n: &Note) -> Json {
 
 fn note_from(v: &Json, path: &str) -> R<Note> {
     let o = object(v, path, &["kind", "text", "on", "callouts"])?;
-    Ok(Note {
-        kind: o.req_with("kind", string)?,
-        text: o.req_with("text", string)?,
-        on: o.opt_with("on", owner_from)?,
-        callouts: o.list("callouts", |x, p| {
+    Ok({
+        let mut built = Note::new(o.req_with("kind", string)?, o.req_with("text", string)?);
+        built.on = o.opt_with("on", owner_from)?;
+        built.callouts = o.list("callouts", |x, p| {
             let c = object(x, p, &["name", "features"])?;
-            Ok(Callout {
-                name: c.req_with("name", string)?,
-                features: c.list("features", feature_id)?,
+            Ok({
+                let mut built = Callout::default();
+                built.name = c.req_with("name", string)?;
+                built.features = c.list("features", feature_id)?;
+                built
             })
-        })?,
+        })?;
+        built
     })
 }
 
@@ -2038,6 +2129,7 @@ fn attribute_value_json(v: &AttributeValue) -> (&'static str, Json) {
             "other_measure",
             json!({"measure": measure, "value": value.as_str(), "unit": unit}),
         ),
+        _ => unreachable!("haecceity is pinned exactly; every variant is mapped"),
     }
 }
 
@@ -2083,10 +2175,11 @@ fn attributes_from(v: &Json, path: &str) -> R<AttributeSet> {
         "measure",
         "other_measure",
     ];
-    Ok(AttributeSet {
-        name: o.req_with("name", string)?,
-        on: o.opt_with("on", owner_from)?,
-        items: o.list("items", |x, p| {
+    Ok({
+        let mut built = AttributeSet::default();
+        built.name = o.req_with("name", string)?;
+        built.on = o.opt_with("on", owner_from)?;
+        built.items = o.list("items", |x, p| {
             let mut keys = vec!["name"];
             keys.extend(kinds);
             let i = object(x, p, &keys)?;
@@ -2121,16 +2214,18 @@ fn attributes_from(v: &Json, path: &str) -> R<AttributeSet> {
                 })?,
             };
             Ok((name, value))
-        })?,
-        description: o.opt_with("description", string)?,
-        general_property: o.opt_with("general_property", |x, p| {
+        })?;
+        built.description = o.opt_with("description", string)?;
+        built.general_property = o.opt_with("general_property", |x, p| {
             let g = object(x, p, &["id", "name", "description"])?;
-            Ok(GeneralProperty {
-                id: g.req_with("id", string)?,
-                name: g.req_with("name", string)?,
-                description: g.opt_with("description", string)?,
+            Ok({
+                let mut built =
+                    GeneralProperty::new(g.req_with("id", string)?, g.req_with("name", string)?);
+                built.description = g.opt_with("description", string)?;
+                built
             })
-        })?,
+        })?;
+        built
     })
 }
 
@@ -2155,16 +2250,19 @@ fn surface_texture_json(s: &SurfaceTexture) -> Json {
 
 fn surface_texture_from(v: &Json, path: &str) -> R<SurfaceTexture> {
     let o = object(v, path, &["on", "material_removal", "parameters"])?;
-    Ok(SurfaceTexture {
-        on: o.opt_with("on", |x, p| uint(x, p).map(FeatureId))?,
-        material_removal: o.req_with("material_removal", |x, p| term(&MATERIAL_REMOVALS, x, p))?,
-        parameters: o.list("parameters", |x, p| {
+    Ok({
+        let mut built = SurfaceTexture::new(
+            o.req_with("material_removal", |x, p| term(&MATERIAL_REMOVALS, x, p))?,
+        );
+        built.on = o.opt_with("on", |x, p| uint(x, p).map(FeatureId))?;
+        built.parameters = o.list("parameters", |x, p| {
             let q = object(x, p, &["characteristic", "value"])?;
-            Ok(SurfaceTextureParameter {
-                characteristic: q.req_with("characteristic", string)?,
-                value: q.req_with("value", length_from)?,
-            })
-        })?,
+            Ok(SurfaceTextureParameter::new(
+                q.req_with("characteristic", string)?,
+                q.req_with("value", length_from)?,
+            ))
+        })?;
+        built
     })
 }
 
@@ -2249,25 +2347,27 @@ pub fn from_json(v: &Json, path: &str) -> Result<PartPmi, JsonError> {
         "derived_geometry",
     ];
     let o = object(v, path, &keys)?;
-    let pmi = PartPmi {
-        standards: o.list("standards", standard_from)?,
-        decimal_places: o.opt_with("decimal_places", uint::<u8>)?,
-        features: o.list("features", feature_from)?,
-        datum_targets: o.list("datum_targets", datum_target_from)?,
-        datums: o.list("datums", datum_from)?,
-        dimensions: o.list("dimensions", dimension_from)?,
-        tolerances: o.list("tolerances", tolerance_from)?,
-        tolerance_relations: o.list("tolerance_relations", relation_from)?,
-        general: o.list("general", general_from)?,
-        threads: o.list("threads", thread_from)?,
-        knurls: o.list("knurls", knurl_from)?,
-        holes: o.list("holes", hole_from)?,
-        material: o.opt_with("material", material_from)?,
-        notes: o.list("notes", note_from)?,
-        surface_textures: o.list("surface_textures", surface_texture_from)?,
-        attributes: o.list("attributes", attributes_from)?,
-        geometry: o.list("geometry", geometry_from)?,
-        derived_geometry: o.list("derived_geometry", derived_geometry_from)?,
+    let pmi = {
+        let mut built = PartPmi::default();
+        built.standards = o.list("standards", standard_from)?;
+        built.decimal_places = o.opt_with("decimal_places", uint::<u8>)?;
+        built.features = o.list("features", feature_from)?;
+        built.datum_targets = o.list("datum_targets", datum_target_from)?;
+        built.datums = o.list("datums", datum_from)?;
+        built.dimensions = o.list("dimensions", dimension_from)?;
+        built.tolerances = o.list("tolerances", tolerance_from)?;
+        built.tolerance_relations = o.list("tolerance_relations", relation_from)?;
+        built.general = o.list("general", general_from)?;
+        built.threads = o.list("threads", thread_from)?;
+        built.knurls = o.list("knurls", knurl_from)?;
+        built.holes = o.list("holes", hole_from)?;
+        built.material = o.opt_with("material", material_from)?;
+        built.notes = o.list("notes", note_from)?;
+        built.surface_textures = o.list("surface_textures", surface_texture_from)?;
+        built.attributes = o.list("attributes", attributes_from)?;
+        built.geometry = o.list("geometry", geometry_from)?;
+        built.derived_geometry = o.list("derived_geometry", derived_geometry_from)?;
+        built
     };
     if let Err(errors) = pmi.validate() {
         let why: Vec<String> = errors.into_iter().map(|e| e.0).collect();
@@ -2507,6 +2607,8 @@ pub fn check_against(d: &Document, step: &[u8], parts: &[PartDefinition]) -> Res
             let Feature::Items(items) = f else { continue };
             for (ai, a) in items.iter().enumerate() {
                 let at = format!("{path}.pmi.features[{fi}].items[{ai}]");
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // only the bounds-checked kinds need a case
                 match a {
                     Anchor::Face(n) if n.0 >= def.faces.len() => {
                         return fail(
@@ -2592,6 +2694,31 @@ pub fn parts_json(parts: &[PartDefinition], binding: &Binding) -> Json {
 /// The format name of a write's report (`quiddity pmi write`).
 pub const WRITE_FORMAT: &str = "quiddity-pmi-write";
 
+fn mode_name(mode: write::Mode) -> &'static str {
+    match mode {
+        write::Mode::Add => "add",
+        write::Mode::Replace => "replace",
+        write::Mode::Remove => "remove",
+        _ => unreachable!("haecceity is pinned exactly; every variant is mapped"),
+    }
+}
+
+fn presentation_policy_name(policy: write::PresentationPolicy) -> &'static str {
+    match policy {
+        write::PresentationPolicy::Refuse => "refuse",
+        write::PresentationPolicy::RemovePresentation => "remove",
+        _ => unreachable!("haecceity is pinned exactly; every variant is mapped"),
+    }
+}
+
+fn schema_change_json(schema: &write::SchemaChange) -> Json {
+    match schema {
+        write::SchemaChange::Kept(s) => json!({"kept": s}),
+        write::SchemaChange::Upgraded { from, to } => json!({"from": from, "to": to}),
+        _ => unreachable!("haecceity is pinned exactly; every variant is mapped"),
+    }
+}
+
 /// The report of a verified write: the mode and presentation policy, the parts written, the
 /// input's and the output's bindings, instance counts (added; replaced, i.e. kept presentation
 /// containers rewritten without removed members; removed), the presentation removed by id and
@@ -2609,19 +2736,9 @@ pub fn write_report_json(
     report: &write::WriteReport,
     findings: &[Finding],
 ) -> Json {
-    let mode = match mode {
-        write::Mode::Add => "add",
-        write::Mode::Replace => "replace",
-        write::Mode::Remove => "remove",
-    };
-    let presentation = match policy {
-        write::PresentationPolicy::Refuse => "refuse",
-        write::PresentationPolicy::RemovePresentation => "remove",
-    };
-    let schema = match &report.schema {
-        write::SchemaChange::Kept(s) => json!({"kept": s}),
-        write::SchemaChange::Upgraded { from, to } => json!({"from": from, "to": to}),
-    };
+    let mode = mode_name(mode);
+    let presentation = presentation_policy_name(policy);
+    let schema = schema_change_json(&report.schema);
     let typed = |v: &[(u64, String)]| {
         v.iter()
             .map(|(id, entity)| json!({"id": id, "entity": entity}))
@@ -2784,12 +2901,13 @@ mod tests {
 
     #[test]
     fn values_keep_their_text_and_unit() {
-        let v = Value {
-            quantity: Quantity::Length(Length {
-                value: Decimal::parse("0.0030").unwrap(),
-                unit: LengthUnit::Inch,
-            }),
-            decimal_places: Some(4),
+        let v = {
+            let mut built = Value::new(Quantity::Length(Length::new(
+                Decimal::parse("0.0030").unwrap(),
+                LengthUnit::Inch,
+            )));
+            built.decimal_places = Some(4);
+            built
         };
         let j = value_json(&v);
         assert_eq!(
@@ -2810,10 +2928,10 @@ mod tests {
     #[test]
     fn a_fit_is_a_deviation_and_a_grade() {
         let t = DimTolerance::Fit {
-            class: Iso286Class {
-                deviation: FundamentalDeviation::parse("g").unwrap(),
-                grade: ToleranceGrade::It6,
-            },
+            class: Iso286Class::new(
+                FundamentalDeviation::parse("g").unwrap(),
+                ToleranceGrade::It6,
+            ),
             limits: None,
         };
         let j = dim_tolerance_json(&t);
@@ -2864,12 +2982,98 @@ mod tests {
         }
     }
 
+    /// `haecceity` is pinned exactly, so the `_` arms of the encoders are unreachable; this
+    /// walks the variants the broader round trip leaves out, so a forgotten mapping fails here.
+    #[test]
+    fn every_variant_of_the_mirrored_enums_is_mapped() {
+        use haecceity::pmi::write::{Mode, PresentationPolicy, SchemaChange};
+        let other_len = LengthUnit::Other {
+            name: "furlong".into(),
+            metres: d("201.168"),
+        };
+        for u in [
+            LengthUnit::Millimetre,
+            LengthUnit::Micrometre,
+            LengthUnit::Centimetre,
+            LengthUnit::Metre,
+            LengthUnit::Inch,
+            LengthUnit::Foot,
+            other_len,
+        ] {
+            assert_eq!(unit_from(&length_unit_json(&u), "u").unwrap(), Ok(u));
+        }
+        for u in [
+            AngleUnit::Radian,
+            AngleUnit::Degree,
+            AngleUnit::Other {
+                name: "grad".into(),
+                radians: d("0.015707963267948967"),
+            },
+        ] {
+            assert_eq!(unit_from(&angle_unit_json(&u), "u").unwrap(), Err(u));
+        }
+        for kind in [
+            GroupKind::MultipleElements,
+            GroupKind::PatternOfFeatures,
+            GroupKind::AllAround,
+            GroupKind::Between,
+            GroupKind::Unstated,
+        ] {
+            let f = Feature::Group {
+                members: vec![FeatureId(0), FeatureId(1)],
+                kind,
+            };
+            assert_eq!(feature_from(&feature_json(&f), "f").unwrap(), f);
+        }
+        let bounds = Bounds::new(
+            Value::length(d("0.1"), LengthUnit::Millimetre),
+            Value::length(d("-0.1"), LengthUnit::Millimetre),
+        )
+        .unwrap();
+        for t in [
+            DimTolerance::None,
+            DimTolerance::Basic,
+            DimTolerance::Deviations(bounds.clone()),
+            DimTolerance::Limits(bounds),
+        ] {
+            assert_eq!(dim_tolerance_from(&dim_tolerance_json(&t), "t").unwrap(), t);
+        }
+        let t = ToleranceTarget::WholePart;
+        assert_eq!(target_from(&target_json(&t), "t").unwrap(), t);
+        for (m, name) in [
+            (Mode::Add, "add"),
+            (Mode::Replace, "replace"),
+            (Mode::Remove, "remove"),
+        ] {
+            assert_eq!(mode_name(m), name);
+        }
+        assert_eq!(
+            presentation_policy_name(PresentationPolicy::Refuse),
+            "refuse"
+        );
+        assert_eq!(
+            presentation_policy_name(PresentationPolicy::RemovePresentation),
+            "remove"
+        );
+        assert_eq!(
+            schema_change_json(&SchemaChange::Kept(vec!["S".into()])),
+            json!({"kept": ["S"]})
+        );
+        assert_eq!(
+            schema_change_json(&SchemaChange::Upgraded {
+                from: vec!["A".into()],
+                to: "B".into()
+            }),
+            json!({"from": ["A"], "to": "B"})
+        );
+    }
+
     fn d(t: &str) -> Decimal {
         Decimal::parse(t).unwrap()
     }
 
     fn len(t: &str, unit: LengthUnit) -> Length {
-        Length { value: d(t), unit }
+        Length::new(d(t), unit)
     }
 
     /// Every variant no file at hand carries (threads, knurls, tables, the rarer zone and
@@ -2886,15 +3090,17 @@ mod tests {
             name: "grad".into(),
             radians: d("0.015707963267948967"),
         };
-        let placement = Placement {
-            origin: [len("1.", inch()), len("0.", inch()), len("-2.5", inch())],
-            axis: Some(Direction([d("0."), d("0."), d("1.")])),
-            ref_direction: None,
+        let placement = {
+            let mut built =
+                Placement::new([len("1.", inch()), len("0.", inch()), len("-2.5", inch())]);
+            built.axis = Some(Direction([d("0."), d("0."), d("1.")]));
+            built
         };
         let target =
             |n, shape, placement| DatumTarget::new(n, shape, placement, None, None).unwrap();
-        let item = GeometryItem {
-            leaves: vec![(
+        let item = {
+            let mut built = GeometryItem::default();
+            built.leaves = vec![(
                 "CARTESIAN_POINT".into(),
                 vec![
                     GeometryValue::Text("p".into()),
@@ -2904,8 +3110,10 @@ mod tests {
                     ]),
                     GeometryValue::Enum("T".into()),
                     GeometryValue::Binary("0F".into()),
-                    GeometryValue::Item(Box::new(GeometryItem {
-                        leaves: vec![("DIRECTION".into(), vec![GeometryValue::Unset])],
+                    GeometryValue::Item(Box::new({
+                        let mut built = GeometryItem::default();
+                        built.leaves = vec![("DIRECTION".into(), vec![GeometryValue::Unset])];
+                        built
                     })),
                     GeometryValue::Typed {
                         type_name: "LENGTH_MEASURE".into(),
@@ -2913,16 +3121,18 @@ mod tests {
                     },
                     GeometryValue::Derived,
                 ],
-            )],
+            )];
+            built
         };
-        let p = PartPmi {
-            standards: vec![Standard {
-                document: "ISO 1101".into(),
-                edition: Some("ISO 1101:2017".into()),
-                body: StandardBody::Iso,
-            }],
-            decimal_places: Some(3),
-            features: vec![
+        let p = {
+            let mut built = PartPmi::default();
+            built.standards = vec![{
+                let mut built = Standard::new("ISO 1101".into(), StandardBody::Iso);
+                built.edition = Some("ISO 1101:2017".into());
+                built
+            }];
+            built.decimal_places = Some(3);
+            built.features = vec![
                 Feature::Items(vec![Anchor::Face(FaceIndex(0)), Anchor::Edge(EdgeIndex(2))]),
                 Feature::Items(vec![Anchor::Geometry(GeometryId(0))]),
                 Feature::Group {
@@ -2935,8 +3145,8 @@ mod tests {
                     from: vec![FeatureId(0)],
                 },
                 Feature::Items(vec![Anchor::Face(FaceIndex(5))]),
-            ],
-            datum_targets: vec![
+            ];
+            built.datum_targets = vec![
                 target(1, TargetShape::Point, Some(placement.clone())),
                 target(
                     2,
@@ -2972,8 +3182,8 @@ mod tests {
                 .unwrap(),
                 target(6, TargetShape::Area(FeatureId(4)), None),
                 target(7, TargetShape::Curve(FeatureId(0)), None),
-            ],
-            datums: vec![
+            ];
+            built.datums = vec![
                 Datum::new(DatumLabel::new("A").unwrap(), Some(FeatureId(0)), vec![]).unwrap(),
                 Datum::new(
                     DatumLabel::new("B").unwrap(),
@@ -2981,263 +3191,264 @@ mod tests {
                     (0..7).map(DatumTargetId).collect(),
                 )
                 .unwrap(),
-            ],
-            dimensions: vec![
-                Dimension {
-                    kind: DimensionKind::Size {
-                        feature: FeatureId(4),
-                        kind: SizeKind::Other("angle".into()),
-                        path: Some(FeatureId(0)),
-                        angle: Some(AngleSelection::Large),
-                    },
-                    nominal: Some(Value::angle(d("30"), deg.clone())),
-                    tolerance: DimTolerance::Limits(
-                        Bounds::new(
-                            Value::angle(d("30.5"), deg.clone()),
-                            Value::angle(d("29.5"), deg.clone()),
-                        )
-                        .unwrap(),
-                    ),
-                    qualifier: Some(Qualifier::Other("nominal".into())),
-                    modifiers: vec![DimensionModifier::Reference, DimensionModifier::Square],
-                    principle: Some(Principle::EnvelopeRequirement),
-                },
-                Dimension {
-                    kind: DimensionKind::Location {
-                        from: FeatureId(0),
-                        to: FeatureId(4),
-                        kind: LocationKind::LinearDistanceInnerOuter,
-                        path: None,
-                        directed: true,
-                        angle: None,
-                    },
-                    nominal: Some(Value::length(d("20"), LengthUnit::Millimetre)),
-                    tolerance: DimTolerance::Fit {
-                        class: Iso286Class {
-                            deviation: FundamentalDeviation::parse("JS").unwrap(),
-                            grade: ToleranceGrade::It01,
+            ];
+            built.dimensions = vec![
+                {
+                    let mut built = Dimension::new(
+                        DimensionKind::Size {
+                            feature: FeatureId(4),
+                            kind: SizeKind::Other("angle".into()),
+                            path: Some(FeatureId(0)),
+                            angle: Some(AngleSelection::Large),
                         },
-                        limits: Some(Bounds::new(mm("20.021"), mm("20.000")).unwrap()),
-                    },
-                    qualifier: Some(Qualifier::Maximum),
-                    modifiers: vec![],
-                    principle: None,
+                        DimTolerance::Limits(
+                            Bounds::new(
+                                Value::angle(d("30.5"), deg.clone()),
+                                Value::angle(d("29.5"), deg.clone()),
+                            )
+                            .unwrap(),
+                        ),
+                    );
+                    built.nominal = Some(Value::angle(d("30"), deg.clone()));
+                    built.qualifier = Some(Qualifier::Other("nominal".into()));
+                    built.modifiers = vec![DimensionModifier::Reference, DimensionModifier::Square];
+                    built.principle = Some(Principle::EnvelopeRequirement);
+                    built
                 },
-                Dimension {
-                    kind: DimensionKind::Size {
+                {
+                    let mut built = Dimension::new(
+                        DimensionKind::Location {
+                            from: FeatureId(0),
+                            to: FeatureId(4),
+                            kind: LocationKind::LinearDistanceInnerOuter,
+                            path: None,
+                            directed: true,
+                            angle: None,
+                        },
+                        DimTolerance::Fit {
+                            class: Iso286Class::new(
+                                FundamentalDeviation::parse("JS").unwrap(),
+                                ToleranceGrade::It01,
+                            ),
+                            limits: Some(Bounds::new(mm("20.021"), mm("20.000")).unwrap()),
+                        },
+                    );
+                    built.nominal = Some(Value::length(d("20"), LengthUnit::Millimetre));
+                    built.qualifier = Some(Qualifier::Maximum);
+                    built
+                },
+                Dimension::new(
+                    DimensionKind::Size {
                         feature: FeatureId(4),
                         kind: SizeKind::Thickness,
                         path: None,
                         angle: None,
                     },
-                    nominal: None,
-                    tolerance: DimTolerance::Basic,
-                    qualifier: None,
-                    modifiers: vec![],
-                    principle: None,
-                },
-            ],
-            tolerances: vec![
-                GeometricTolerance {
-                    kind: ToleranceKind::Position,
-                    target: ToleranceTarget::Relation {
-                        relating: FeatureId(0),
-                        related: FeatureId(4),
-                        name: "r".into(),
-                    },
-                    magnitude: Some(Value::length(d("1"), other_len.clone())),
-                    zone: Some(Zone {
-                        form: ZoneForm::Other(String::new()),
-                        projected: Some(ProjectedZone {
-                            end: None,
-                            length: mm("10"),
-                        }),
-                        non_uniform: Some(vec![]),
-                        runout_angle: Some(Value::angle(d("100"), other_angle)),
-                        affected_plane: Some(FeatureId(0)),
-                        affected_plane_kind: Some(AffectedPlaneKind::IntersectionPlane),
-                    }),
-                    modifiers: vec![ToleranceModifier::LeastMaterialRequirement],
-                    unit_basis: Some(UnitBasis {
-                        size: mm("25"),
-                        area: Some(UnitArea {
-                            shape: AreaShape::Rectangular,
-                            second: Some(mm("50")),
-                        }),
-                    }),
-                    maximum: Some(mm("0.5")),
-                    unequal: Some(mm("-0.1")),
-                    datums: Some(
-                        DatumSystem::new(vec![Compartment {
-                            references: vec![
-                                DatumReference {
-                                    datum: DatumId(0),
-                                    modifiers: vec![DatumModifier::WithValue {
+                    DimTolerance::Basic,
+                ),
+            ];
+            built.tolerances = vec![
+                {
+                    let mut built = GeometricTolerance::new(
+                        ToleranceKind::Position,
+                        ToleranceTarget::Relation {
+                            relating: FeatureId(0),
+                            related: FeatureId(4),
+                            name: "r".into(),
+                        },
+                    );
+                    built.magnitude = Some(Value::length(d("1"), other_len.clone()));
+                    built.zone = Some({
+                        let mut built = Zone::new(ZoneForm::Other(String::new()));
+                        built.projected = Some(ProjectedZone::new(mm("10")));
+                        built.non_uniform = Some(vec![]);
+                        built.runout_angle = Some(Value::angle(d("100"), other_angle));
+                        built.affected_plane = Some(FeatureId(0));
+                        built.affected_plane_kind = Some(AffectedPlaneKind::IntersectionPlane);
+                        built
+                    });
+                    built.modifiers = vec![ToleranceModifier::LeastMaterialRequirement];
+                    built.unit_basis = Some({
+                        let mut built = UnitBasis::new(mm("25"));
+                        built.area = Some({
+                            let mut built = UnitArea::new(AreaShape::Rectangular);
+                            built.second = Some(mm("50"));
+                            built
+                        });
+                        built
+                    });
+                    built.maximum = Some(mm("0.5"));
+                    built.unequal = Some(mm("-0.1"));
+                    built.datums = Some(
+                        DatumSystem::new(vec![{
+                            let mut built = Compartment::default();
+                            built.references = vec![
+                                {
+                                    let mut built = DatumReference::new(DatumId(0));
+                                    built.modifiers = vec![DatumModifier::WithValue {
                                         kind: DatumModifierType::Projected,
                                         value: mm("5"),
-                                    }],
+                                    }];
+                                    built
                                 },
-                                DatumReference {
-                                    datum: DatumId(1),
-                                    modifiers: vec![],
-                                },
-                            ],
-                            modifiers: vec![DatumModifier::Simple(
+                                DatumReference::new(DatumId(1)),
+                            ];
+                            built.modifiers = vec![DatumModifier::Simple(
                                 SimpleDatumModifier::DegreeOfFreedomConstraintW,
-                            )],
+                            )];
+                            built
                         }])
                         .unwrap(),
-                    ),
-                    auxiliary: vec![AuxiliaryClassification::UnlessOtherwiseSpecified],
-                    description: Some("\u{d8} \"x\"".into()),
+                    );
+                    built.auxiliary = vec![AuxiliaryClassification::UnlessOtherwiseSpecified];
+                    built.description = Some("\u{d8} \"x\"".into());
+                    built
                 },
-                GeometricTolerance {
-                    kind: ToleranceKind::Position,
-                    target: ToleranceTarget::Relation {
-                        relating: FeatureId(0),
-                        related: FeatureId(4),
-                        name: "r".into(),
-                    },
-                    magnitude: Some(mm("0.1")),
-                    zone: None,
-                    modifiers: vec![],
-                    unit_basis: None,
-                    maximum: None,
-                    unequal: None,
-                    datums: None,
-                    auxiliary: vec![],
-                    description: None,
+                {
+                    let mut built = GeometricTolerance::new(
+                        ToleranceKind::Position,
+                        ToleranceTarget::Relation {
+                            relating: FeatureId(0),
+                            related: FeatureId(4),
+                            name: "r".into(),
+                        },
+                    );
+                    built.magnitude = Some(mm("0.1"));
+                    built
                 },
-                GeometricTolerance {
-                    kind: ToleranceKind::TotalRunout,
-                    target: ToleranceTarget::Dimension(DimensionId(2)),
-                    magnitude: None,
-                    zone: None,
-                    modifiers: vec![],
-                    unit_basis: None,
-                    maximum: None,
-                    unequal: None,
-                    datums: Some(
-                        DatumSystem::new(vec![Compartment {
-                            references: vec![DatumReference {
-                                datum: DatumId(0),
-                                modifiers: vec![],
-                            }],
-                            modifiers: vec![],
+                {
+                    let mut built = GeometricTolerance::new(
+                        ToleranceKind::TotalRunout,
+                        ToleranceTarget::Dimension(DimensionId(2)),
+                    );
+                    built.datums = Some(
+                        DatumSystem::new(vec![{
+                            let mut built = Compartment::default();
+                            built.references = vec![DatumReference::new(DatumId(0))];
+                            built
                         }])
                         .unwrap(),
-                    ),
-                    auxiliary: vec![],
-                    description: None,
+                    );
+                    built
                 },
-            ],
-            tolerance_relations: vec![ToleranceRelation {
-                kind: RelationKind::Composite,
-                relating: ToleranceId(0),
-                related: ToleranceId(1),
-            }],
-            general: vec![
+            ];
+            built.tolerance_relations = vec![ToleranceRelation::new(
+                RelationKind::Composite,
+                ToleranceId(0),
+                ToleranceId(1),
+            )];
+            built.general = vec![
                 GeneralTolerance::Class {
                     text: "per drawing".into(),
                     standard: None,
                 },
                 GeneralTolerance::Table {
                     name: "ISO 2768-1".into(),
-                    cells: vec![ToleranceCell {
-                        items: vec![
+                    cells: vec![{
+                        let mut built = ToleranceCell::default();
+                        built.items = vec![
                             ("upper".into(), CellValue::Value(mm("0.1"))),
                             ("significant digits".into(), CellValue::Count(d("2"))),
                             ("class".into(), CellValue::Text("m".into())),
-                        ],
+                        ];
+                        built
                     }],
                 },
-            ],
-            threads: vec![Thread {
-                feature: FeatureId(4),
-                partial_area: Some(FeatureId(0)),
-                side: ThreadSide::Internal,
-                major_diameter: len("6", LengthUnit::Millimetre),
-                minor_diameter: Some(len("4.917", LengthUnit::Millimetre)),
-                pitch_diameter: None,
-                number_of_threads: Ratio(d("1.")),
-                form: "M".into(),
-                fit_class: "6H".into(),
-                fit_class_2: Some("6g".into()),
-                hand: Hand::Left,
-                crest: None,
-                qualifier: Some("coarse".into()),
-                nominal_size: Some(len("6", LengthUnit::Millimetre)),
-                runout: Some(FeatureId(0)),
-            }],
-            knurls: vec![Knurl {
-                feature: FeatureId(4),
-                pattern: KnurlPattern::Diagonal,
-                major_diameter: len("20", LengthUnit::Millimetre),
-                nominal_diameter: len("19.8", LengthUnit::Millimetre),
-                diametral_pitch: len("0.8", LengthUnit::Millimetre),
-                number_of_teeth: Some(Count(78)),
-                tooth_depth: Some(len("0.3", LengthUnit::Millimetre)),
-                root_fillet: None,
-                helix_angle: Some(Angle {
-                    value: d("30"),
-                    unit: AngleUnit::Degree,
-                }),
-                helix_hand: Some(Hand::Right),
-            }],
-            holes: vec![Hole {
-                feature: FeatureId(4),
-                definition: RoundHole {
-                    name: "Hole.2".into(),
-                    diameter: len("0.25", inch()),
-                    diameter_tolerance: Some(
+            ];
+            built.threads = vec![{
+                let mut built = Thread::new(
+                    FeatureId(4),
+                    ThreadSide::Internal,
+                    len("6", LengthUnit::Millimetre),
+                    Ratio(d("1.")),
+                    "M".into(),
+                    "6H".into(),
+                    Hand::Left,
+                );
+                built.partial_area = Some(FeatureId(0));
+                built.minor_diameter = Some(len("4.917", LengthUnit::Millimetre));
+                built.fit_class_2 = Some("6g".into());
+                built.qualifier = Some("coarse".into());
+                built.nominal_size = Some(len("6", LengthUnit::Millimetre));
+                built.runout = Some(FeatureId(0));
+                built
+            }];
+            built.knurls = vec![{
+                let mut built = Knurl::new(
+                    FeatureId(4),
+                    KnurlPattern::Diagonal,
+                    len("20", LengthUnit::Millimetre),
+                    len("19.8", LengthUnit::Millimetre),
+                    len("0.8", LengthUnit::Millimetre),
+                );
+                built.number_of_teeth = Some(Count(78));
+                built.tooth_depth = Some(len("0.3", LengthUnit::Millimetre));
+                built.helix_angle = Some(Angle::new(d("30"), AngleUnit::Degree));
+                built.helix_hand = Some(Hand::Right);
+                built
+            }];
+            built.holes = vec![{
+                let mut built = Hole::new(FeatureId(4), {
+                    let mut built = RoundHole::new(
+                        "Hole.2".into(),
+                        len("0.25", inch()),
+                        false,
+                        placement.clone(),
+                    );
+                    built.diameter_tolerance = Some(
                         Bounds::new(
                             Value::length(d("0.003"), inch()),
                             Value::length(d("-0.0"), inch()),
                         )
                         .unwrap(),
-                    ),
-                    depth: Some(len("0.5", inch())),
-                    depth_tolerance: None,
-                    through: false,
-                    placement: placement.clone(),
-                },
-                placement: Some(placement.clone()),
-            }],
-            material: Some(Material {
-                id: "AMS4928".into(),
-                name: Some("Titanium 6-4".into()),
-                density: Some(Density {
-                    value: d("4.43"),
-                    unit: vec![("gram".into(), d("1")), ("centimetre".into(), d("-3"))],
-                }),
-            }),
-            notes: vec![Note {
-                kind: "semantic text".into(),
-                text: "#10-32 UNF".into(),
-                on: Some(NoteOwner::DatumTarget(DatumTargetId(0))),
-                callouts: vec![
-                    Callout {
-                        name: "Text.1".into(),
-                        features: vec![FeatureId(0), FeatureId(4)],
+                    );
+                    built.depth = Some(len("0.5", inch()));
+                    built
+                });
+                built.placement = Some(placement.clone());
+                built
+            }];
+            built.material = Some({
+                let mut built = Material::new("AMS4928".into());
+                built.name = Some("Titanium 6-4".into());
+                built.density = Some(Density::new(
+                    d("4.43"),
+                    vec![("gram".into(), d("1")), ("centimetre".into(), d("-3"))],
+                ));
+                built
+            });
+            built.notes = vec![{
+                let mut built = Note::new("semantic text".into(), "#10-32 UNF".into());
+                built.on = Some(NoteOwner::DatumTarget(DatumTargetId(0)));
+                built.callouts = vec![
+                    {
+                        let mut built = Callout::default();
+                        built.name = "Text.1".into();
+                        built.features = vec![FeatureId(0), FeatureId(4)];
+                        built
                     },
-                    Callout {
-                        name: String::new(),
-                        features: vec![],
+                    {
+                        let mut built = Callout::default();
+                        built.name = String::new();
+                        built
                     },
-                ],
-            }],
-            surface_textures: vec![SurfaceTexture {
-                on: Some(FeatureId(0)),
-                material_removal: MaterialRemoval::Required,
-                parameters: vec![SurfaceTextureParameter {
-                    characteristic: "Ra".into(),
-                    value: len("0.8", LengthUnit::Micrometre),
-                }],
-            }],
-            attributes: vec![AttributeSet {
-                name: "specify-core".into(),
-                on: Some(NoteOwner::Tolerance(ToleranceId(2))),
-                items: vec![
+                ];
+                built
+            }];
+            built.surface_textures = vec![{
+                let mut built = SurfaceTexture::new(MaterialRemoval::Required);
+                built.on = Some(FeatureId(0));
+                built.parameters = vec![SurfaceTextureParameter::new(
+                    "Ra".into(),
+                    len("0.8", LengthUnit::Micrometre),
+                )];
+                built
+            }];
+            built.attributes = vec![{
+                let mut built = AttributeSet::default();
+                built.name = "specify-core".into();
+                built.on = Some(NoteOwner::Tolerance(ToleranceId(2)));
+                built.items = vec![
                     ("a".into(), AttributeValue::Text("x".into())),
                     ("b".into(), AttributeValue::Integer(-7)),
                     ("c".into(), AttributeValue::Real(d("1.25E-3"))),
@@ -3251,19 +3462,20 @@ mod tests {
                             unit: "kilogram".into(),
                         },
                     ),
-                ],
-                description: Some("pmi-assist".into()),
-                general_property: Some(GeneralProperty {
-                    id: "g1".into(),
-                    name: "user defined attribute".into(),
-                    description: None,
-                }),
-            }],
-            derived_geometry: Vec::new(),
-            geometry: vec![Geometry {
-                item,
-                length_unit: Some(other_len),
-            }],
+                ];
+                built.description = Some("pmi-assist".into());
+                built.general_property = Some(GeneralProperty::new(
+                    "g1".into(),
+                    "user defined attribute".into(),
+                ));
+                built
+            }];
+            built.geometry = vec![{
+                let mut built = Geometry::new(item);
+                built.length_unit = Some(other_len);
+                built
+            }];
+            built
         };
         p.validate().unwrap();
         let j = to_json(&p);
@@ -3276,28 +3488,28 @@ mod tests {
     }
     #[test]
     fn derived_geometry_records_round_trip_and_validate_references() {
-        let mut p = PartPmi {
-            features: vec![
+        let mut p = {
+            let mut built = PartPmi::default();
+            built.features = vec![
                 Feature::Items(vec![Anchor::Face(FaceIndex(0))]),
                 Feature::Derived {
                     kind: DerivedKind::Derived,
                     from: vec![FeatureId(0)],
                     geometry: Some(DerivedGeometryId(0)),
                 },
-            ],
-            ..PartPmi::default()
+            ];
+            built
         };
-        let length = |n| Length {
-            value: d(n),
-            unit: LengthUnit::Millimetre,
-        };
-        p.derived_geometry.push(DerivedGeometry {
-            kind: DerivedGeometryKind::Axis,
-            deriving_faces: vec![FaceIndex(0)],
-            point: [length("1"), length("2"), length("3")],
-            direction: Direction([d("0"), d("0"), d("1")]),
-            radius: Some(length("2")),
-            supplemental: Vec::new(),
+        let length = |n| Length::new(d(n), LengthUnit::Millimetre);
+        p.derived_geometry.push({
+            let mut built = DerivedGeometry::new(
+                DerivedGeometryKind::Axis,
+                [length("1"), length("2"), length("3")],
+                Direction([d("0"), d("0"), d("1")]),
+            );
+            built.deriving_faces = vec![FaceIndex(0)];
+            built.radius = Some(length("2"));
+            built
         });
         let j = to_json(&p);
         assert_eq!(j["features"][1]["derived"]["geometry"], 0);

@@ -139,6 +139,7 @@ impl OuterProfileRefusalReason {
 
 /// `RefusedPlanarOuterProfile`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct RefusedPlanarOuterProfile {
     pub reason: OuterProfileRefusalReason,
 }
@@ -146,6 +147,7 @@ pub struct RefusedPlanarOuterProfile {
 /// `PlanarOuterProfileEvidence`: one profile bound to its source in this part. Body identity is
 /// the exact face roster, so equal-valued bodies have distinct `body_faces`.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct PlanarOuterProfileEvidence {
     pub profile: PlanarOuterProfile,
     /// The inspected face.

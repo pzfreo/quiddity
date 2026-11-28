@@ -21,6 +21,23 @@ Pending version: 0.7.0
   document stays `bad_document`). Python still raises `ValueError` with the same text.
 - `Fingerprints` has a new `producer` field, `Thresholds` a new `cross_family_overlap` and
   `Correspondence` a new `edges`.
+- Public structs and enums in quiddity and haecceity are now `#[non_exhaustive]`, so later fields
+  and variants will not be breaking (clippy's `exhaustive_structs` and `exhaustive_enums` guard this
+  in CI). Code that built these structs with a literal must use the constructors (below) or
+  `Default` plus field assignment, and a `match` on their enums needs a `_` arm. New `Default`:
+  `GeometryItem`, `Compartment`, `ToleranceCell`, `Callout`, `AttributeSet`, `hlr::Unresolved`. New
+  `new`: the haecceity PMI model structs with required fields (`Length`, `Angle`, `Value`,
+  `Geometry`, `DerivedGeometry`, `Placement`, `DatumReference`, `Dimension`, `Iso286Class`,
+  `FundamentalDeviation`, `GeometricTolerance`, `Zone`, `ProjectedZone`, `UnitBasis`, `UnitArea`,
+  `ToleranceRelation`, `Standard`, `Thread`, `Knurl`, `Hole`, `RoundHole`, `Material`, `Density`,
+  `Note`, `SurfaceTexture`, `SurfaceTextureParameter`, `GeneralProperty`), `brep::{Edge, Loop, Face,
+  Solid}`, `geom::Frame` (`const`), `hlr::Projected`, `pmi::CalloutTarget`,
+  `presentation::notes::Row`, `removal::Rewrite`, `json::Anchors`, `json::Error`,
+  `pmi_json::{Document, DocumentPart}` and `dimensioning::{Datum, Required, Size, Support}` and
+  `json::presentation_layout::View`. Kept exhaustive, each with a stated reason: the Part 21 grammar
+  types (`RawEntity`, `RawEntityPart`, `Attribute`), `geom::Bounds`, `volume::{Prism, PrismEdge}`,
+  `framed_records::Rigid`, `pmi::standards::Iso2768`, the unit struct `presentation::text::Font`,
+  and the plain id and value newtypes (`Count`, `Ratio`, `Direction`, the ids).
 
 ### Breaking (Python)
 
@@ -29,15 +46,16 @@ Pending version: 0.7.0
   `step_entities` and `capabilities` give a dict (a list for `anchors` and `step_entities`; `None`
   for a missing solid in `solid_inertia`). Drop the `json.loads` around them. `parts` and
   `capabilities` no longer end in a newline, as there is no text. `correspond` also takes the
-  dict a call returned for a revision, beside STEP and JSON text.- `correspond(old_step, new_step)` is `correspond(old, new)`: the parameters take fingerprints
+  dict a call returned for a revision, beside STEP and JSON text.
+- `correspond(old_step, new_step)` is `correspond(old, new)`: the parameters take fingerprints
   as well as STEP.
-- Every refusal raises `QuiddityError` (except `quiddity.pmi`, which raises `PmiError`), now a `ValueError` subclass (it was a `RuntimeError` for
-  caught panics only; the other refusals were bare `ValueError`s), with a `code` attribute that
-  is one of `quiddity serve`'s error codes (`bad_request`, `unreadable`, `broken_step`,
-  `broken_f3d`, `bad_document`, `internal`). `except ValueError` keeps working; code that caught
-  panics with `except RuntimeError` must catch `QuiddityError`. Manifest functions raise it with
-  `bad_request`. Error messages of calls that read a STEP file now begin with the path (`<bytes>:`
-  for bytes).
+- Every refusal raises `QuiddityError` (except `quiddity.pmi`, which raises `PmiError`), now a
+  `ValueError` subclass (it was a `RuntimeError` for caught panics only; the other refusals were
+  bare `ValueError`s), with a `code` attribute that is one of `quiddity serve`'s error codes
+  (`bad_request`, `unreadable`, `broken_step`, `broken_f3d`, `bad_document`, `internal`). `except
+  ValueError` keeps working; code that caught panics with `except RuntimeError` must catch
+  `QuiddityError`. Manifest functions raise it with `bad_request`. Error messages of calls that read
+  a STEP file now begin with the path (`<bytes>:` for bytes).
 
 ### Python: one part of an assembly, in the caller's frame
 
@@ -72,6 +90,18 @@ Pending version: 0.7.0
 - Added `serve::{recognise_file_part, recognise_bytes_part, fingerprints_file_part,
   read_selected_part, load_part_file, load_part_bytes, parse_part}` and
   `file_api::{evidence_file_part, fingerprints_file_part}`.
+
+### Added
+
+- `features::levels::face_levels_with_faces` and `recognise_risers`, and
+  `features::wire_seed::inner_wires`, are public; each reads the part as given, in the caller's
+  frame. The level end-margin rule is public as `levels::step_level_end_margin(span)` with
+  `STEP_LADDER_BOUNDARY_MARGIN` and `END_MARGIN_MAX_FRAC`. `FaceLevelOptions` and `RiserOptions`
+  are built with `Default` and field assignment.
+- `presentation::tolerance::iso286_class(code)` reads any ISO 286 class (every letter set,
+  either case, grades 01 and 0 to 18) without the deviation table; `fit` still checks the table.
+- haecceity `hlr::Exact` and `hlr::Class` derive `Serialize` (feature `json`) and `Deserialize`
+  (`json-import`) in serde's default form, so saved projections need no mirror types.
 
 ### Correspondence
 

@@ -22,6 +22,7 @@ use crate::kernel::py;
 /// `axis` (canonical: anticlockwise from the least corner), its span along `axis`, and the
 /// neighbouring faces that fill each end.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Ring {
     /// The walls, ascending (Python's component order is unspecified).
     pub nodes: Vec<usize>,

@@ -1555,31 +1555,28 @@ fn pmi_write_source_presentation_positions_and_atomic_refusal() {
     use quiddity::kernel::json::{self as wire, presentation};
     let step = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ties/cube.step");
     let bytes = std::fs::read(&step).unwrap();
-    let model = pmi::PartPmi {
-        features: vec![pmi::Feature::Items(vec![pmi::Anchor::Face(
+    let model = {
+        let mut built = pmi::PartPmi::default();
+        built.features = vec![pmi::Feature::Items(vec![pmi::Anchor::Face(
             pmi::FaceIndex(0),
-        )])],
-        datums: vec![
+        )])];
+        built.datums = vec![
             pmi::Datum::new(
                 pmi::DatumLabel::new("A").unwrap(),
                 Some(pmi::FeatureId(0)),
                 vec![],
             )
             .unwrap(),
-        ],
-        ..Default::default()
+        ];
+        built
     };
     let semantic = wire::identify(pmi::write::standard_form(&model), None).unwrap();
     let id = &semantic.ids["datums"][0];
-    let document = pmi_json::Document {
-        binding: Binding::of(&bytes),
-        parts: vec![pmi_json::DocumentPart {
-            part: pmi::PartId(0),
-            name: None,
-            pmi: model,
-        }],
-        findings: vec![],
-    };
+    let document = pmi_json::Document::new(
+        Binding::of(&bytes),
+        vec![pmi_json::DocumentPart::new(pmi::PartId(0), None, model)],
+        vec![],
+    );
     let path = scratch().join("source-presentation-companion.json");
     let mut source = json!({"schema":"haecceity.presentation/1","length_unit":"millimetre","semantic_ids":[],"items":{
         id.clone(): [{"source":"file","name":"A","polylines":[],"triangles":[],"text":[],"step_ids":[],"unsupported":[],"plane_id":"main","leader":[1.,2.,3.],"text_placements":[{"origin":[80.,90.,70.],"x_axis":[1.,0.,0.],"normal":[0.,0.,1.]}]}]

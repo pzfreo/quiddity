@@ -14,36 +14,36 @@ fn cube() -> Vec<u8> {
     .unwrap()
 }
 fn test_model() -> PartPmi {
-    PartPmi {
-        features: vec![Feature::Items(vec![Anchor::Face(FaceIndex(0))])],
-        datums: vec![
-            Datum::new(DatumLabel::new("A").unwrap(), Some(FeatureId(0)), vec![]).unwrap(),
-        ],
-        dimensions: vec![Dimension {
-            kind: DimensionKind::Size {
-                feature: FeatureId(0),
-                kind: SizeKind::Thickness,
-                path: None,
-                angle: None,
-            },
-            nominal: Some(Value::length(
+    {
+        let mut built = PartPmi::default();
+        built.features = vec![Feature::Items(vec![Anchor::Face(FaceIndex(0))])];
+        built.datums =
+            vec![Datum::new(DatumLabel::new("A").unwrap(), Some(FeatureId(0)), vec![]).unwrap()];
+        built.dimensions = vec![{
+            let mut built = Dimension::new(
+                DimensionKind::Size {
+                    feature: FeatureId(0),
+                    kind: SizeKind::Thickness,
+                    path: None,
+                    angle: None,
+                },
+                DimTolerance::Basic,
+            );
+            built.nominal = Some(Value::length(
                 Decimal::parse("10.000").unwrap(),
                 LengthUnit::Millimetre,
-            )),
-            tolerance: DimTolerance::Basic,
-            qualifier: None,
-            modifiers: vec![],
-            principle: None,
-        }],
-        ..PartPmi::default()
+            ));
+            built
+        }];
+        built
     }
 }
 fn anchors() -> Anchors {
-    Anchors {
-        names: vec![Some("top".into())],
-        fingerprints: vec![Some("support-key".into())],
-        edge_count: 0,
-    }
+    Anchors::new(
+        vec![Some("top".into())],
+        vec![Some("support-key".into())],
+        0,
+    )
 }
 #[test]
 fn all_anchor_forms_and_precise_units() {
@@ -141,27 +141,20 @@ fn caller_ids_survive_step_write() {
 #[test]
 fn undefined_datums_and_disallowed_feature_roles() {
     let mut p = test_model();
-    p.tolerances.push(GeometricTolerance {
-        kind: ToleranceKind::Position,
-        target: ToleranceTarget::Feature(FeatureId(0)),
-        magnitude: None,
-        zone: None,
-        modifiers: vec![],
-        unit_basis: None,
-        maximum: None,
-        unequal: None,
-        datums: Some(
-            DatumSystem::new(vec![Compartment {
-                references: vec![DatumReference {
-                    datum: DatumId(0),
-                    modifiers: vec![],
-                }],
-                modifiers: vec![],
+    p.tolerances.push({
+        let mut built = GeometricTolerance::new(
+            ToleranceKind::Position,
+            ToleranceTarget::Feature(FeatureId(0)),
+        );
+        built.datums = Some(
+            DatumSystem::new(vec![{
+                let mut built = Compartment::default();
+                built.references = vec![DatumReference::new(DatumId(0))];
+                built
             }])
             .unwrap(),
-        ),
-        auxiliary: vec![],
-        description: None,
+        );
+        built
     });
     let mut v = json::to_value(&json::identify(p, None).unwrap()).unwrap();
     v["pmi"]["tolerances"][0]["value"]["datums"][0]["references"][0]["datum"] =
@@ -193,11 +186,7 @@ mod gaps;
 #[test]
 fn full_model_and_schema_reference_closure() {
     let p = gaps::every_kind();
-    let a = Anchors {
-        names: vec![None; 2],
-        fingerprints: vec![],
-        edge_count: 0,
-    };
+    let a = Anchors::new(vec![None; 2], vec![], 0);
     let encoded = json::to_value(&json::identify(p.clone(), None).unwrap()).unwrap();
     assert_eq!(json::from_value(&encoded, &a).unwrap().pmi, p);
     let s: serde_json::Value = serde_json::from_str(json::PMI_SCHEMA).unwrap();
@@ -343,38 +332,30 @@ fn every_written_kind_keeps_its_caller_id_through_migration() {
 #[test]
 fn read_only_extensions_mixed_units_and_iso_classes_are_lossless() {
     let mut p = test_model();
-    let length = |text: &str| Length {
-        value: Decimal::parse(text).unwrap(),
-        unit: LengthUnit::Foot,
-    };
-    let placement = Placement {
-        origin: [length("0.000"), length("1.25"), length("-2.5")],
-        axis: None,
-        ref_direction: None,
-    };
-    p.holes.push(Hole {
-        feature: FeatureId(0),
-        definition: RoundHole {
-            name: "source hole".into(),
-            diameter: length("0.5"),
-            diameter_tolerance: None,
-            depth: Some(length("1.0")),
-            depth_tolerance: None,
-            through: false,
-            placement: placement.clone(),
-        },
-        placement: Some(placement),
+    let length = |text: &str| Length::new(Decimal::parse(text).unwrap(), LengthUnit::Foot);
+    let placement = Placement::new([length("0.000"), length("1.25"), length("-2.5")]);
+    p.holes.push({
+        let mut built = Hole::new(FeatureId(0), {
+            let mut built = RoundHole::new(
+                "source hole".into(),
+                length("0.5"),
+                false,
+                placement.clone(),
+            );
+            built.depth = Some(length("1.0"));
+            built
+        });
+        built.placement = Some(placement);
+        built
     });
     p.general.push(GeneralTolerance::Class {
         text: "ISO 2768-mK".into(),
         standard: standards::Iso2768::recognise("ISO 2768-mK"),
     });
-    p.attributes.push(AttributeSet {
-        name: "custom units".into(),
-        on: None,
-        description: None,
-        general_property: None,
-        items: vec![
+    p.attributes.push({
+        let mut built = AttributeSet::default();
+        built.name = "custom units".into();
+        built.items = vec![
             (
                 "length".into(),
                 AttributeValue::Measure(Value::length(
@@ -395,7 +376,8 @@ fn read_only_extensions_mixed_units_and_iso_classes_are_lossless() {
                     },
                 )),
             ),
-        ],
+        ];
+        built
     });
     let v = json::to_value(&json::identify(p.clone(), None).unwrap()).unwrap();
     assert_eq!(json::from_value(&v, &anchors()).unwrap().pmi, p);
@@ -562,27 +544,22 @@ fn identity_differences_detect_projection_order_attribute_fields_and_note_reclas
     p.features
         .push(Feature::Items(vec![Anchor::Face(FaceIndex(1))]));
     p.attributes = vec![
-        AttributeSet {
-            name: "a".into(),
-            on: None,
-            items: vec![("value".into(), AttributeValue::Text("x".into()))],
-            description: None,
-            general_property: None,
+        {
+            let mut built = AttributeSet::default();
+            built.name = "a".into();
+            built.items = vec![("value".into(), AttributeValue::Text("x".into()))];
+            built
         },
-        AttributeSet {
-            name: "b".into(),
-            on: None,
-            items: vec![("value".into(), AttributeValue::Text("y".into()))],
-            description: Some("".into()),
-            general_property: None,
+        {
+            let mut built = AttributeSet::default();
+            built.name = "b".into();
+            built.items = vec![("value".into(), AttributeValue::Text("y".into()))];
+            built.description = Some("".into());
+            built
         },
     ];
-    p.notes.push(Note {
-        kind: "semantic text".into(),
-        text: "Remove all burrs".into(),
-        on: None,
-        callouts: vec![],
-    });
+    p.notes
+        .push(Note::new("semantic text".into(), "Remove all burrs".into()));
     let mut changed = p.clone();
     changed.features.swap(0, 1);
     assert!(!json::identity_differences(&p, &changed).is_empty());
@@ -600,22 +577,23 @@ fn identity_differences_detect_projection_order_attribute_fields_and_note_reclas
             .any(|d| d.starts_with("dimensions:"))
     );
     let mut changed = p.clone();
-    changed.notes[0].callouts.push(Callout {
-        name: "Observed ink".into(),
-        features: vec![FeatureId(0)],
+    changed.notes[0].callouts.push({
+        let mut built = Callout::default();
+        built.name = "Observed ink".into();
+        built.features = vec![FeatureId(0)];
+        built
     });
     assert!(!json::identity_differences(&p, &changed).is_empty());
     let mut changed = p.clone();
     changed.notes.clear();
-    changed.attributes.push(AttributeSet {
-        name: "semantic text".into(),
-        on: None,
-        items: vec![(
+    changed.attributes.push({
+        let mut built = AttributeSet::default();
+        built.name = "semantic text".into();
+        built.items = vec![(
             "semantic text".into(),
             AttributeValue::Text("Remove all burrs".into()),
-        )],
-        description: None,
-        general_property: None,
+        )];
+        built
     });
     assert!(!json::identity_differences(&p, &changed).is_empty());
 }
@@ -631,14 +609,9 @@ fn all_note_kinds_owners_and_optional_attribute_fields_are_identity() {
         DatumTarget::new(
             1,
             TargetShape::Point,
-            Some(Placement {
-                origin: std::array::from_fn(|_| Length {
-                    value: Decimal::parse("0.").unwrap(),
-                    unit: LengthUnit::Millimetre,
-                }),
-                axis: None,
-                ref_direction: None,
-            }),
+            Some(Placement::new(std::array::from_fn(|_| {
+                Length::new(Decimal::parse("0.").unwrap(), LengthUnit::Millimetre)
+            }))),
             None,
             None,
         )
@@ -662,21 +635,20 @@ fn all_note_kinds_owners_and_optional_attribute_fields_are_identity() {
             Some(NoteOwner::Tolerance(ToleranceId(0))),
             Some(NoteOwner::DatumTarget(DatumTargetId(0))),
         ] {
-            p.notes.push(Note {
-                kind: kind.into(),
-                text: "Remove all burrs…".into(),
-                on,
-                callouts: vec![],
+            p.notes.push({
+                let mut built = Note::new(kind.into(), "Remove all burrs…".into());
+                built.on = on;
+                built
             });
         }
     }
     for description in [None, Some("".into()), Some("description".into())] {
-        p.attributes.push(AttributeSet {
-            name: "custom attribute".into(),
-            on: None,
-            description,
-            general_property: None,
-            items: vec![("field".into(), AttributeValue::Text("stated".into()))],
+        p.attributes.push({
+            let mut built = AttributeSet::default();
+            built.name = "custom attribute".into();
+            built.description = description;
+            built.items = vec![("field".into(), AttributeValue::Text("stated".into()))];
+            built
         });
     }
     let semantic = json::identify(p, None).unwrap();
@@ -704,12 +676,13 @@ fn one_identified_property_with_two_tolerance_classes_has_distinct_ids() {
     let bytes = cube();
     let doc = Document::parse(bytes.clone()).unwrap();
     let parts = read_part_definitions(&bytes).unwrap();
-    let p = PartPmi {
-        general: vec![GeneralTolerance::Class {
+    let p = {
+        let mut built = PartPmi::default();
+        built.general = vec![GeneralTolerance::Class {
             text: "ISO 2768-m".into(),
             standard: standards::Iso2768::recognise("ISO 2768-m"),
-        }],
-        ..PartPmi::default()
+        }];
+        built
     };
     let (edit, _) = pmi::write(
         &doc,
@@ -938,9 +911,10 @@ fn unused_supplemental_geometry_roundtrips_as_native_geometry() {
     let parts = read_part_definitions(&bytes).unwrap();
     let geometry = gaps::every_kind().geometry;
     let input = json::identify(
-        PartPmi {
-            geometry,
-            ..Default::default()
+        {
+            let mut built = haecceity::pmi::PartPmi::default();
+            built.geometry = geometry;
+            built
         },
         None,
     )
@@ -965,11 +939,10 @@ fn native_reference_to_an_equal_valued_twin_is_not_repaired_by_metadata() {
     let parts = read_part_definitions(&bytes).unwrap();
     let mut model = test_model();
     model.dimensions.push(model.dimensions[0].clone());
-    model.notes.push(Note {
-        kind: "semantic text".into(),
-        text: "Inspect first dimension".into(),
-        on: Some(NoteOwner::Dimension(DimensionId(0))),
-        callouts: vec![],
+    model.notes.push({
+        let mut built = Note::new("semantic text".into(), "Inspect first dimension".into());
+        built.on = Some(NoteOwner::Dimension(DimensionId(0)));
+        built
     });
     let mut semantic = json::identify(model, None).unwrap();
     semantic
@@ -1073,12 +1046,10 @@ fn integer_mantissas_are_identity_in_every_writer_kind_including_real_attributes
     }
     mantissas(&mut raw);
     let mut pmi: PartPmi = serde_json::from_value(raw).unwrap();
-    pmi.attributes.push(AttributeSet {
-        name: "REAL path coverage".into(),
-        on: None,
-        description: None,
-        general_property: None,
-        items: vec![
+    pmi.attributes.push({
+        let mut built = AttributeSet::default();
+        built.name = "REAL path coverage".into();
+        built.items = vec![
             (
                 "integer REAL".into(),
                 AttributeValue::Real(Decimal::parse("42").unwrap()),
@@ -1111,7 +1082,8 @@ fn integer_mantissas_are_identity_in_every_writer_kind_including_real_attributes
                     },
                 )),
             ),
-        ],
+        ];
+        built
     });
     let input = json::identify(pmi, None).unwrap();
     let expected = json::to_value(&input).unwrap();

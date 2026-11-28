@@ -56,7 +56,16 @@ pub(crate) const COLLECTIONS: &[&str] = &[
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Error(pub String);
+
+impl Error {
+    /// An error with `message`.
+    #[must_use]
+    pub fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
@@ -82,6 +91,7 @@ fn pmi_schema() -> &'static Value {
 
 /// The decoded model and its external requirement ids, kept apart like `PmiRead.identifiers`.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Semantic {
     pub pmi: PartPmi,
     pub ids: BTreeMap<String, Vec<String>>,
@@ -97,12 +107,27 @@ pub struct Semantic {
 /// Caller-provided face fingerprint support keys, in the kernel's face order.
 /// Keys may be shared; ambiguous input is refused, never resolved by choosing a face.
 #[derive(Clone, Debug, Default)]
+#[non_exhaustive]
 pub struct Anchors {
     pub names: Vec<Option<String>>,
     pub fingerprints: Vec<Option<String>>,
     pub edge_count: usize,
 }
 impl Anchors {
+    /// Support keys for the faces (`names`, `fingerprints`) and the part's `edge_count`.
+    #[must_use]
+    pub fn new(
+        names: Vec<Option<String>>,
+        fingerprints: Vec<Option<String>>,
+        edge_count: usize,
+    ) -> Self {
+        Self {
+            names,
+            fingerprints,
+            edge_count,
+        }
+    }
+
     /// Read face names directly from the STEP representation items. Fingerprint keys
     /// belong to the consumer's snapshot layer and can be filled without a dependency
     /// on quiddity recognition or Specify.

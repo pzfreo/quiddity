@@ -52,6 +52,7 @@ pub struct CounterSink {
 }
 
 /// What `countersink_matches_hole` reads of a hole.
+#[non_exhaustive]
 pub struct HoleMouth {
     pub axis: V3,
     pub location: V3,

@@ -15,6 +15,7 @@ use super::evidence::{EvidenceError, Occurrence, common_valid_solid};
 use super::experimental_geometry::GeometryGraph;
 
 /// `GeometryEvidenceBridge`.
+#[non_exhaustive]
 pub struct GeometryEvidence<'g, 'a> {
     pub geometry: &'g GeometryGraph<'a>,
 }

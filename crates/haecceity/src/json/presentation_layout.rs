@@ -5,6 +5,7 @@ use super::*;
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub struct Plane {
     pub id: String,
     pub name: String,
@@ -44,6 +45,7 @@ pub struct TextPlacement {
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub struct View {
     pub id: String,
     pub name: String,
@@ -52,6 +54,20 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub up: Option<[f64; 3]>,
     pub graphics: Vec<String>,
+}
+
+impl View {
+    /// A view of `graphics`; its direction and up vector start unset.
+    #[must_use]
+    pub fn new(id: String, name: String, graphics: Vec<String>) -> Self {
+        Self {
+            id,
+            name,
+            direction: None,
+            up: None,
+            graphics,
+        }
+    }
 }
 
 impl TextPlacement {

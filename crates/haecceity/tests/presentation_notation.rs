@@ -8,18 +8,18 @@ fn mm(s: &str) -> Value {
     Value::length(decimal(s), LengthUnit::Millimetre)
 }
 fn dimension(tolerance: DimTolerance) -> Dimension {
-    Dimension {
-        kind: DimensionKind::Size {
-            feature: FeatureId(0),
-            kind: SizeKind::Diameter,
-            path: None,
-            angle: None,
-        },
-        nominal: Some(mm("10.0")),
-        tolerance,
-        qualifier: None,
-        modifiers: vec![],
-        principle: None,
+    {
+        let mut built = Dimension::new(
+            DimensionKind::Size {
+                feature: FeatureId(0),
+                kind: SizeKind::Diameter,
+                path: None,
+                angle: None,
+            },
+            tolerance,
+        );
+        built.nominal = Some(mm("10.0"));
+        built
     }
 }
 #[test]
@@ -45,10 +45,10 @@ fn stated_precision_fit_classes_and_limits_are_not_sheet_rounded() {
         Bounds::new(mm("0.0000100"), mm("-0.0000100")).unwrap(),
     ));
     assert_eq!(presentation::dimension_text(&d), "⌀10.0 ±0.0000100");
-    let class = Iso286Class {
-        deviation: FundamentalDeviation::parse("H").unwrap(),
-        grade: ToleranceGrade::It7,
-    };
+    let class = Iso286Class::new(
+        FundamentalDeviation::parse("H").unwrap(),
+        ToleranceGrade::It7,
+    );
     assert_eq!(
         presentation::dimension_text(&dimension(DimTolerance::Fit {
             class,
@@ -149,10 +149,10 @@ fn names_use_full_notation_without_steps_terminal_decimal_point() {
     d.kind = dimension(DimTolerance::None).kind;
     d.nominal = Some(mm("3.3"));
     d.tolerance = DimTolerance::Fit {
-        class: Iso286Class {
-            deviation: FundamentalDeviation::parse("H").unwrap(),
-            grade: ToleranceGrade::It11,
-        },
+        class: Iso286Class::new(
+            FundamentalDeviation::parse("H").unwrap(),
+            ToleranceGrade::It11,
+        ),
         limits: None,
     };
     assert_eq!(presentation::dimension(&d).notation(), "⌀3.3 H11");
@@ -175,27 +175,22 @@ fn qualifiers_and_stated_fit_limits_follow_draftwright_pmi_labels() {
         );
     }
     let d = dimension(DimTolerance::Fit {
-        class: Iso286Class {
-            deviation: FundamentalDeviation::parse("H").unwrap(),
-            grade: ToleranceGrade::It7,
-        },
+        class: Iso286Class::new(
+            FundamentalDeviation::parse("H").unwrap(),
+            ToleranceGrade::It7,
+        ),
         limits: Some(Bounds::new(mm("10.015"), mm("10.000")).unwrap()),
     });
     assert_eq!(presentation::dimension(&d).notation(), "⌀10.000 - ⌀10.015");
 }
 fn profile() -> GeometricTolerance {
-    GeometricTolerance {
-        kind: ToleranceKind::SurfaceProfile,
-        target: ToleranceTarget::Feature(FeatureId(0)),
-        magnitude: Some(mm("0.1")),
-        zone: None,
-        modifiers: vec![],
-        unit_basis: None,
-        maximum: None,
-        unequal: None,
-        datums: None,
-        auxiliary: vec![],
-        description: None,
+    {
+        let mut built = GeometricTolerance::new(
+            ToleranceKind::SurfaceProfile,
+            ToleranceTarget::Feature(FeatureId(0)),
+        );
+        built.magnitude = Some(mm("0.1"));
+        built
     }
 }
 #[test]
@@ -204,15 +199,16 @@ fn scope_rings_follow_draftwright_at_a_bend_clear_of_the_frame() {
         geom::{self, Bounds as Box3},
         presentation::placement::Layout,
     };
-    let mut p = PartPmi {
-        features: vec![
+    let mut p = {
+        let mut built = PartPmi::default();
+        built.features = vec![
             Feature::Group {
                 kind: GroupKind::AllAround,
                 members: vec![FeatureId(1)],
             },
             Feature::Items(vec![]),
-        ],
-        ..PartPmi::default()
+        ];
+        built
     };
     for (target, auxiliary, rings) in [
         (ToleranceTarget::Feature(FeatureId(0)), vec![], 1),
@@ -285,9 +281,10 @@ fn unprinted_draftwright_fields_remain_semantic_only() {
     let mut d = dimension(DimTolerance::None);
     d.qualifier = Some(Qualifier::Other("arbitrary".into()));
     assert_eq!(presentation::dimension(&d).notation(), expected);
-    let p = PartPmi {
-        features: vec![Feature::Items(vec![])],
-        ..PartPmi::default()
+    let p = {
+        let mut built = PartPmi::default();
+        built.features = vec![Feature::Items(vec![])];
+        built
     };
     for (_, m) in ToleranceModifier::ALL {
         let mut t = profile();
@@ -307,25 +304,16 @@ fn unprinted_draftwright_fields_remain_semantic_only() {
         let mut t = profile();
         match field {
             "projected" => {
-                t.zone = Some(Zone {
-                    form: ZoneForm::BetweenTwoEquidistantComplexSurfacesOrTwoParallelPlanes,
-                    projected: Some(ProjectedZone {
-                        end: None,
-                        length: mm("10.0"),
-                    }),
-                    non_uniform: None,
-                    runout_angle: None,
-                    affected_plane: None,
-                    affected_plane_kind: None,
+                t.zone = Some({
+                    let mut built = Zone::new(
+                        ZoneForm::BetweenTwoEquidistantComplexSurfacesOrTwoParallelPlanes,
+                    );
+                    built.projected = Some(ProjectedZone::new(mm("10.0")));
+                    built
                 })
             }
             "unequal" => t.unequal = Some(mm("0.02")),
-            "unit_basis" => {
-                t.unit_basis = Some(UnitBasis {
-                    size: mm("100.0"),
-                    area: None,
-                })
-            }
+            "unit_basis" => t.unit_basis = Some(UnitBasis::new(mm("100.0"))),
             _ => t.maximum = Some(mm("0.5")),
         }
         assert_eq!(
@@ -341,16 +329,19 @@ fn unprinted_draftwright_fields_remain_semantic_only() {
         let mut t = profile();
         let modifier = DatumModifier::Simple(SimpleDatumModifier::MaximumMaterialRequirement);
         t.datums = Some(
-            DatumSystem::new(vec![Compartment {
-                references: vec![DatumReference {
-                    datum: DatumId(0),
-                    modifiers: if at_reference {
+            DatumSystem::new(vec![{
+                let mut built = Compartment::default();
+                built.references = vec![{
+                    let mut built = DatumReference::new(DatumId(0));
+                    built.modifiers = if at_reference {
                         vec![modifier.clone()]
                     } else {
                         vec![]
-                    },
-                }],
-                modifiers: if at_reference { vec![] } else { vec![modifier] },
+                    };
+                    built
+                }];
+                built.modifiers = if at_reference { vec![] } else { vec![modifier] };
+                built
             }])
             .unwrap(),
         );
@@ -383,25 +374,20 @@ fn physical_text_height_is_legible_across_small_and_large_parts_and_units() {
 #[test]
 fn surface_texture_uses_draftwrights_iso_1302_legs_bar_and_removal_marks() {
     use presentation::notes;
-    let mut t = SurfaceTexture {
-        on: Some(FeatureId(0)),
-        material_removal: MaterialRemoval::AnyProcessAllowed,
-        parameters: vec![
-            SurfaceTextureParameter {
-                characteristic: "Ra".into(),
-                value: Length {
-                    value: decimal("3.2"),
-                    unit: LengthUnit::Micrometre,
-                },
-            },
-            SurfaceTextureParameter {
-                characteristic: "Rz".into(),
-                value: Length {
-                    value: decimal("0.004"),
-                    unit: LengthUnit::Millimetre,
-                },
-            },
-        ],
+    let mut t = {
+        let mut built = SurfaceTexture::new(MaterialRemoval::AnyProcessAllowed);
+        built.on = Some(FeatureId(0));
+        built.parameters = vec![
+            SurfaceTextureParameter::new(
+                "Ra".into(),
+                Length::new(decimal("3.2"), LengthUnit::Micrometre),
+            ),
+            SurfaceTextureParameter::new(
+                "Rz".into(),
+                Length::new(decimal("0.004"), LengthUnit::Millimetre),
+            ),
+        ];
+        built
     };
     assert_eq!(notes::texture_parameters(&t), ["Ra 3.2", "Rz 0.004 mm"]);
     let basic = notes::surface_texture(&t);
@@ -449,45 +435,38 @@ fn surface_texture_uses_draftwrights_iso_1302_legs_bar_and_removal_marks() {
 #[test]
 fn part_settings_have_shared_wording_and_indexed_general_notes() {
     use presentation::notes::{self, Source};
-    let attribute = |kind: &str, text: &str, index| AttributeSet {
-        name: "semantic text".into(),
-        on: None,
-        description: None,
-        general_property: None,
-        items: vec![
+    let attribute = |kind: &str, text: &str, index| {
+        let mut built = AttributeSet::default();
+        built.name = "semantic text".into();
+        built.items = vec![
             (kind.into(), AttributeValue::Text(text.into())),
             ("note index".into(), AttributeValue::Integer(index)),
-        ],
+        ];
+        built
     };
-    let p = PartPmi {
-        material: Some(Material {
-            id: "6082-T6".into(),
-            name: None,
-            density: None,
-        }),
-        general: vec![GeneralTolerance::Class {
+    let p = {
+        let mut built = PartPmi::default();
+        built.material = Some(Material::new("6082-T6".into()));
+        built.general = vec![GeneralTolerance::Class {
             text: "ISO 2768-m".into(),
             standard: None,
-        }],
-        surface_textures: vec![SurfaceTexture {
-            on: None,
-            material_removal: MaterialRemoval::AnyProcessAllowed,
-            parameters: vec![SurfaceTextureParameter {
-                characteristic: "Ra".into(),
-                value: Length {
-                    value: decimal("3.2"),
-                    unit: LengthUnit::Micrometre,
-                },
-            }],
-        }],
-        attributes: vec![
+        }];
+        built.surface_textures = vec![{
+            let mut built = SurfaceTexture::new(MaterialRemoval::AnyProcessAllowed);
+            built.parameters = vec![SurfaceTextureParameter::new(
+                "Ra".into(),
+                Length::new(decimal("3.2"), LengthUnit::Micrometre),
+            )];
+            built
+        }];
+        built.attributes = vec![
             attribute("general note", "Second note", 2),
             attribute("heat treatment", "T6", 0),
             attribute("edge condition", "Break sharp edges 0.2 max", 0),
             attribute("surface treatment", "Black", 0),
             attribute("general note", "First note", 1),
-        ],
-        ..PartPmi::default()
+        ];
+        built
     };
     let rows = notes::general_notes(&p);
     assert_eq!(
@@ -532,9 +511,10 @@ fn part_settings_have_shared_wording_and_indexed_general_notes() {
     assert!(notes::general_notes(&PartPmi::default()).is_empty());
     let mut unindexed = attribute("general note", "Unindexed", 0);
     unindexed.items.retain(|(key, _)| key != "note index");
-    let mixed = PartPmi {
-        attributes: vec![unindexed, attribute("general note", "Indexed", 1)],
-        ..PartPmi::default()
+    let mixed = {
+        let mut built = PartPmi::default();
+        built.attributes = vec![unindexed, attribute("general note", "Indexed", 1)];
+        built
     };
     assert_eq!(
         notes::general_notes(&mixed)
@@ -543,12 +523,13 @@ fn part_settings_have_shared_wording_and_indexed_general_notes() {
             .collect::<Vec<_>>(),
         ["Indexed", "Unindexed"]
     );
-    let aliases = PartPmi {
-        attributes: vec![
+    let aliases = {
+        let mut built = PartPmi::default();
+        built.attributes = vec![
             attribute("coating", "Black", 0),
             attribute("edges", "Deburr", 0),
-        ],
-        ..PartPmi::default()
+        ];
+        built
     };
     assert_eq!(
         notes::general_notes(&aliases)
@@ -584,14 +565,8 @@ fn editable_note_accents_and_micrometre_units_are_drawn() {
 fn multiline_general_notes_keep_their_lines_and_clear_neighboring_rows() {
     use presentation::notes::{self, Row, Source};
     let rows = [
-        Row {
-            source: Source::Attribute(0),
-            text: "First line\nSecond line".into(),
-        },
-        Row {
-            source: Source::Attribute(1),
-            text: "café".into(),
-        },
+        Row::new(Source::Attribute(0), "First line\nSecond line"),
+        Row::new(Source::Attribute(1), "café"),
     ];
     let block = notes::notes_block(&rows);
     assert_eq!(block.runs[1].text, "1  First line\n   Second line");
@@ -696,16 +671,13 @@ fn public_label_and_finish_use_supplied_widths_and_removal_marks() {
         presentation::label("Plex").size[0],
         presentation::text_width("Plex", 3.) + 3.6
     );
-    let texture = SurfaceTexture {
-        on: None,
-        material_removal: MaterialRemoval::Required,
-        parameters: vec![SurfaceTextureParameter {
-            characteristic: "Ra".into(),
-            value: Length {
-                value: decimal("3.2"),
-                unit: LengthUnit::Micrometre,
-            },
-        }],
+    let texture = {
+        let mut built = SurfaceTexture::new(MaterialRemoval::Required);
+        built.parameters = vec![SurfaceTextureParameter::new(
+            "Ra".into(),
+            Length::new(decimal("3.2"), LengthUnit::Micrometre),
+        )];
+        built
     };
     let a = notes::surface_texture_with_width(&texture, &|s, h| {
         assert_eq!((s, h), ("Ra 3.2", 3.));
@@ -754,20 +726,14 @@ fn leading_and_trailing_blank_note_lines_keep_their_actual_stations() {
     use presentation::notes::{self, Row, Source};
     let rows: Vec<_> = ["A", "\nB", "C\n", "D"]
         .into_iter()
-        .map(|text| Row {
-            source: Source::Material,
-            text: text.into(),
-        })
+        .map(|text| Row::new(Source::Material, text))
         .collect();
     let block = notes::notes_block(&rows);
     let centres: Vec<_> = block.letters.iter().skip(1).map(|t| t.at[1]).collect();
     for (pair, expected) in centres.windows(2).zip([9.6, 4.8, 9.6]) {
         assert!((pair[0] - pair[1] - expected).abs() < 1e-12);
     }
-    let block = notes::notes_block(&[Row {
-        source: Source::Attribute(0),
-        text: "\n \t\nVisible\n".into(),
-    }]);
+    let block = notes::notes_block(&[Row::new(Source::Attribute(0), "\n \t\nVisible\n")]);
     assert_eq!(block.cells[1], "\n \t\n1  Visible\n");
 }
 
@@ -779,19 +745,18 @@ fn surface_texture_keeps_stated_decimals_and_units_without_float_noise() {
         "50", "25", "12.5", "6.3", "3.2", "1.6", "0.8", "0.4", "0.2", "0.1", "0.05", "0.025",
         "10.4", "10.400", "1.04E1",
     ];
-    let mut texture = SurfaceTexture {
-        on: None,
-        material_removal: MaterialRemoval::AnyProcessAllowed,
-        parameters: values
+    let mut texture = {
+        let mut built = SurfaceTexture::new(MaterialRemoval::AnyProcessAllowed);
+        built.parameters = values
             .iter()
-            .map(|s| SurfaceTextureParameter {
-                characteristic: "Ra".into(),
-                value: Length {
-                    value: decimal(s),
-                    unit: LengthUnit::Micrometre,
-                },
+            .map(|s| {
+                SurfaceTextureParameter::new(
+                    "Ra".into(),
+                    Length::new(decimal(s), LengthUnit::Micrometre),
+                )
             })
-            .collect(),
+            .collect();
+        built
     };
     let expected: Vec<_> = values.iter().map(|s| format!("Ra {s}")).collect();
     assert_eq!(notes::texture_parameters(&texture), expected);
@@ -818,13 +783,10 @@ fn surface_texture_keeps_stated_decimals_and_units_without_float_noise() {
             "custom",
         ),
     ] {
-        texture.parameters = vec![SurfaceTextureParameter {
-            characteristic: "Ra".into(),
-            value: Length {
-                value: decimal("0.010400"),
-                unit,
-            },
-        }];
+        texture.parameters = vec![SurfaceTextureParameter::new(
+            "Ra".into(),
+            Length::new(decimal("0.010400"), unit),
+        )];
         let expected = format!("Ra 0.010400 {suffix}");
         assert_eq!(
             notes::texture_parameters(&texture),

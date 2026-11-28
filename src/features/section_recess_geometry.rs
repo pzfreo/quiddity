@@ -69,6 +69,7 @@ fn refuse<T>(message: &'static str) -> Checked<T> {
 /// faces (sorted, but a seat's walls in their proof order), the mouth face, the solid, the
 /// public geometry and its classification.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Candidate {
     pub defining_faces: Vec<usize>,
     pub constituent_faces: Vec<usize>,
@@ -81,6 +82,7 @@ pub struct Candidate {
 
 /// The cylinder a cylindrical end lies on: the three cylindrical proofs' common fields.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct CylinderEnd {
     pub axis_point: V3,
     pub axis_direction: V3,
@@ -464,12 +466,7 @@ fn obround_prism(
     // The walk is counter-clockwise about `depth` (`direction` × `width` = `depth`), each arc
     // about its centre at `low` from −width through ±direction to +width.
     let circle = |center: V3| Curve::Circle {
-        frame: Frame {
-            origin: at_low(center),
-            x: direction,
-            y: width,
-            z: depth,
-        },
+        frame: Frame::new(at_low(center), direction, width, depth),
         radius,
     };
     let curves = [
@@ -489,32 +486,21 @@ fn obround_prism(
         .enumerate()
         .map(|(i, curve)| {
             let (start, end) = (corners[i], corners[(i + 1) % 4]);
-            Edge {
-                samples: sample_edge(&curve, start, end, true, false),
-                curve,
-                start,
-                end,
-                vertices: (i, (i + 1) % 4),
-                same_sense: true,
+            {
+                let samples = sample_edge(&curve, start, end, true, false);
+                Edge::new(curve, start, end, (i, (i + 1) % 4), true, samples)
             }
         })
         .collect();
-    let face = Face {
-        surface: Surface::Plane {
-            frame: Frame {
-                origin: corners[0],
-                x: direction,
-                y: width,
-                z: depth,
+    let face = {
+        let mut built = Face::new(
+            Surface::Plane {
+                frame: Frame::new(corners[0], direction, width, depth),
             },
-        },
-        reversed: false,
-        loops: vec![Loop {
-            edges: (0..4).map(|e| (e, true)).collect(),
-            vertex: None,
-        }],
-        solid: None,
-        pcurves: Vec::new(),
+            vec![Loop::new((0..4).map(|e| (e, true)).collect())],
+        );
+        built.reversed = false;
+        built
     };
     let section = Part::new(vec![face], edges, Vec::new());
     extrude_face(&section, 0, [0.0; 3], scale(depth, high - low))

@@ -28,6 +28,7 @@ use crate::kernel::sweep::extrude_face;
 /// solid, the frame along the axis through the section's centroid, the open arc section as two
 /// vertices (the first carrying the arc's bulge) and the axial interval.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct CylindricalSeatProof {
     pub walls: Vec<usize>,
     pub context: Vec<usize>,
@@ -40,6 +41,7 @@ pub struct CylindricalSeatProof {
 /// A native cylinder as the proof reads it (`_Cylinder`): radius, canonical axis direction and
 /// the located axis point.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct SeatCylinder {
     pub radius: f64,
     pub axis: V3,
@@ -112,32 +114,19 @@ fn segment_face(frame: Frame, radius: f64, start: V3, end: V3) -> Part {
         dir: geom::sub(start, end),
     };
     let edges = vec![
-        Edge {
-            samples: sample_edge(&arc, start, end, true, false),
-            curve: arc,
-            start,
-            end,
-            vertices: (0, 1),
-            same_sense: true,
+        {
+            let samples = sample_edge(&arc, start, end, true, false);
+            Edge::new(arc, start, end, (0, 1), true, samples)
         },
-        Edge {
-            curve: chord,
-            start: end,
-            end: start,
-            vertices: (1, 0),
-            same_sense: true,
-            samples: vec![end, start],
-        },
+        Edge::new(chord, end, start, (1, 0), true, vec![end, start]),
     ];
-    let face = Face {
-        surface: Surface::Plane { frame },
-        reversed: false,
-        loops: vec![Loop {
-            edges: vec![(0, true), (1, true)],
-            vertex: None,
-        }],
-        solid: None,
-        pcurves: Vec::new(),
+    let face = {
+        let mut built = Face::new(
+            Surface::Plane { frame },
+            vec![Loop::new(vec![(0, true), (1, true)])],
+        );
+        built.reversed = false;
+        built
     };
     Part::new(vec![face], edges, Vec::new())
 }
@@ -291,12 +280,7 @@ pub fn prove(
         return None;
     }
     let x = geom::unit(geom::sub(start, arc_centre))?;
-    let frame = Frame {
-        origin: arc_centre,
-        x,
-        y: geom::cross(arc_normal, x),
-        z: arc_normal,
-    };
+    let frame = Frame::new(arc_centre, x, geom::cross(arc_normal, x), arc_normal);
     let section = segment_face(frame, arc_radius, start, end);
     let length = high - low;
     let prism = extrude_face(&section, 0, [0.0; 3], geom::scale(axis, length))?;
