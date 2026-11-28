@@ -14,15 +14,33 @@ Pending version: 0.7.0
   so later fields will not break code that reads it. Code that built a `Correspondence` literal
   must now get one from `correspond`.
 - Public structs and enums in quiddity and haecceity are now `#[non_exhaustive]`, so later fields
-  and variants will not be breaking (clippy's `exhaustive_structs` and `exhaustive_enums` now
-  guard this in CI). Get these types from the crates' functions or constructors, and give a
-  `match` on their enums a `_` arm. New constructors: `pmi_json::Document::new` and
-  `DocumentPart::new`, `removal::Rewrite::new`, `presentation::notes::Row::new`,
-  `json::Anchors::new` and `json::Error::new`. Kept exhaustive, each with a stated reason: the
-  PMI authoring-model structs (`pmi::model`), the B-rep input structs (`Solid`, `Face`, `Loop`,
-  `Edge`, `Frame`, `Bounds`, `Prism`), `hlr::Projected` and `Unresolved`, `dimensioning::Datum`
-  and `Required`, the Part 21 grammar types, the id and value newtypes, and the enums that
-  `pmi_json` mirrors one-to-one.
+  and variants will not be breaking (clippy's `exhaustive_structs` and `exhaustive_enums` guard
+  this in CI). Code that built these structs with a literal must use the constructors (below) or
+  `Default` plus field assignment, and a `match` on their enums needs a `_` arm.
+  New `Default`: `GeometryItem`, `Compartment`, `ToleranceCell`, `Callout`, `AttributeSet`,
+  `hlr::Unresolved`. New `new`: the haecceity PMI model structs with required fields
+  (`Length`, `Angle`, `Value`, `Geometry`, `DerivedGeometry`, `Placement`, `DatumReference`,
+  `Dimension`, `Iso286Class`, `FundamentalDeviation`, `GeometricTolerance`, `Zone`,
+  `ProjectedZone`, `UnitBasis`, `UnitArea`, `ToleranceRelation`, `Standard`, `Thread`, `Knurl`,
+  `Hole`, `RoundHole`, `Material`, `Density`, `Note`, `SurfaceTexture`,
+  `SurfaceTextureParameter`, `GeneralProperty`), `brep::{Edge, Loop, Face, Solid}`,
+  `geom::Frame` (`const`), `hlr::Projected`, `pmi::CalloutTarget`, `presentation::notes::Row`,
+  `removal::Rewrite`, `json::Anchors`, `json::Error`, `pmi_json::{Document, DocumentPart}` and
+  `dimensioning::{Datum, Required, Size, Support}` and `json::presentation_layout::View`. Kept exhaustive, each with a stated reason: the Part 21
+  grammar types (`RawEntity`, `RawEntityPart`, `Attribute`), `geom::Bounds`,
+  `volume::{Prism, PrismEdge}`, `framed_records::Rigid`, `pmi::standards::Iso2768`, the unit
+  struct `presentation::text::Font`, and the plain id and value newtypes (`Count`, `Ratio`,
+  `Direction`, the ids).
+
+### Added
+
+- `features::levels::face_levels_with_faces` and `recognise_risers`, and
+  `features::wire_seed::inner_wires`, are public; each reads the part as given, in the caller's
+  frame. The level end-margin rule is public as `levels::step_level_end_margin(span)` with
+  `STEP_LADDER_BOUNDARY_MARGIN` and `END_MARGIN_MAX_FRAC`. `FaceLevelOptions` and `RiserOptions`
+  are built with `Default` and field assignment.
+- `presentation::tolerance::iso286_class(code)` reads any ISO 286 class (every letter set,
+  either case, grades 01 and 0 to 18) without the deviation table; `fit` still checks the table.
 
 ### Correspondence
 

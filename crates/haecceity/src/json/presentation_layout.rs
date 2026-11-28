@@ -56,6 +56,20 @@ pub struct View {
     pub graphics: Vec<String>,
 }
 
+impl View {
+    /// A view of `graphics`; its direction and up vector start unset.
+    #[must_use]
+    pub fn new(id: String, name: String, graphics: Vec<String>) -> Self {
+        Self {
+            id,
+            name,
+            direction: None,
+            up: None,
+            graphics,
+        }
+    }
+}
+
 impl TextPlacement {
     /// Text aligned in a caller-supplied frame; optional layout metadata starts absent.
     pub fn new(origin: [f64; 3], x_axis: [f64; 3], normal: [f64; 3]) -> Self {

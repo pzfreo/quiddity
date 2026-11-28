@@ -2687,6 +2687,31 @@ pub fn parts_json(parts: &[PartDefinition], binding: &Binding) -> Json {
 /// The format name of a write's report (`quiddity pmi write`).
 pub const WRITE_FORMAT: &str = "quiddity-pmi-write";
 
+fn mode_name(mode: write::Mode) -> &'static str {
+    match mode {
+        write::Mode::Add => "add",
+        write::Mode::Replace => "replace",
+        write::Mode::Remove => "remove",
+        _ => unreachable!("haecceity is pinned exactly; every variant is mapped"),
+    }
+}
+
+fn presentation_policy_name(policy: write::PresentationPolicy) -> &'static str {
+    match policy {
+        write::PresentationPolicy::Refuse => "refuse",
+        write::PresentationPolicy::RemovePresentation => "remove",
+        _ => unreachable!("haecceity is pinned exactly; every variant is mapped"),
+    }
+}
+
+fn schema_change_json(schema: &write::SchemaChange) -> Json {
+    match schema {
+        write::SchemaChange::Kept(s) => json!({"kept": s}),
+        write::SchemaChange::Upgraded { from, to } => json!({"from": from, "to": to}),
+        _ => unreachable!("haecceity is pinned exactly; every variant is mapped"),
+    }
+}
+
 /// The report of a verified write: the mode and presentation policy, the parts written, the
 /// input's and the output's bindings, instance counts (added; replaced, i.e. kept presentation
 /// containers rewritten without removed members; removed), the presentation removed by id and
@@ -2704,22 +2729,9 @@ pub fn write_report_json(
     report: &write::WriteReport,
     findings: &[Finding],
 ) -> Json {
-    let mode = match mode {
-        write::Mode::Add => "add",
-        write::Mode::Replace => "replace",
-        write::Mode::Remove => "remove",
-        _ => unreachable!("haecceity is pinned exactly; every variant is mapped"),
-    };
-    let presentation = match policy {
-        write::PresentationPolicy::Refuse => "refuse",
-        write::PresentationPolicy::RemovePresentation => "remove",
-        _ => unreachable!("haecceity is pinned exactly; every variant is mapped"),
-    };
-    let schema = match &report.schema {
-        write::SchemaChange::Kept(s) => json!({"kept": s}),
-        write::SchemaChange::Upgraded { from, to } => json!({"from": from, "to": to}),
-        _ => unreachable!("haecceity is pinned exactly; every variant is mapped"),
-    };
+    let mode = mode_name(mode);
+    let presentation = presentation_policy_name(policy);
+    let schema = schema_change_json(&report.schema);
     let typed = |v: &[(u64, String)]| {
         v.iter()
             .map(|(id, entity)| json!({"id": id, "entity": entity}))
@@ -2961,6 +2973,92 @@ mod tests {
             let f = Finding::new(k, None, vec![1], "x".into(), String::new());
             assert_eq!(finding_from(&finding_json(&f), "f").unwrap(), f);
         }
+    }
+
+    /// `haecceity` is pinned exactly, so the `_` arms of the encoders are unreachable; this
+    /// walks the variants the broader round trip leaves out, so a forgotten mapping fails here.
+    #[test]
+    fn every_variant_of_the_mirrored_enums_is_mapped() {
+        use haecceity::pmi::write::{Mode, PresentationPolicy, SchemaChange};
+        let other_len = LengthUnit::Other {
+            name: "furlong".into(),
+            metres: d("201.168"),
+        };
+        for u in [
+            LengthUnit::Millimetre,
+            LengthUnit::Micrometre,
+            LengthUnit::Centimetre,
+            LengthUnit::Metre,
+            LengthUnit::Inch,
+            LengthUnit::Foot,
+            other_len,
+        ] {
+            assert_eq!(unit_from(&length_unit_json(&u), "u").unwrap(), Ok(u));
+        }
+        for u in [
+            AngleUnit::Radian,
+            AngleUnit::Degree,
+            AngleUnit::Other {
+                name: "grad".into(),
+                radians: d("0.015707963267948967"),
+            },
+        ] {
+            assert_eq!(unit_from(&angle_unit_json(&u), "u").unwrap(), Err(u));
+        }
+        for kind in [
+            GroupKind::MultipleElements,
+            GroupKind::PatternOfFeatures,
+            GroupKind::AllAround,
+            GroupKind::Between,
+            GroupKind::Unstated,
+        ] {
+            let f = Feature::Group {
+                members: vec![FeatureId(0), FeatureId(1)],
+                kind,
+            };
+            assert_eq!(feature_from(&feature_json(&f), "f").unwrap(), f);
+        }
+        let bounds = Bounds::new(
+            Value::length(d("0.1"), LengthUnit::Millimetre),
+            Value::length(d("-0.1"), LengthUnit::Millimetre),
+        )
+        .unwrap();
+        for t in [
+            DimTolerance::None,
+            DimTolerance::Basic,
+            DimTolerance::Deviations(bounds.clone()),
+            DimTolerance::Limits(bounds),
+        ] {
+            assert_eq!(dim_tolerance_from(&dim_tolerance_json(&t), "t").unwrap(), t);
+        }
+        let t = ToleranceTarget::WholePart;
+        assert_eq!(target_from(&target_json(&t), "t").unwrap(), t);
+        for (m, name) in [
+            (Mode::Add, "add"),
+            (Mode::Replace, "replace"),
+            (Mode::Remove, "remove"),
+        ] {
+            assert_eq!(mode_name(m), name);
+        }
+        assert_eq!(
+            presentation_policy_name(PresentationPolicy::Refuse),
+            "refuse"
+        );
+        assert_eq!(
+            presentation_policy_name(PresentationPolicy::RemovePresentation),
+            "remove"
+        );
+        assert_eq!(
+            schema_change_json(&SchemaChange::Kept(vec!["S".into()])),
+            json!({"kept": ["S"]})
+        );
+        assert_eq!(
+            schema_change_json(&SchemaChange::Upgraded {
+                from: vec!["A".into()],
+                to: "B".into()
+            }),
+            json!({"from": ["A"], "to": "B"})
+        );
     }
 
     fn d(t: &str) -> Decimal {

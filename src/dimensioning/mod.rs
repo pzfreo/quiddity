@@ -35,6 +35,20 @@ pub struct Support {
     pub plane: bool,
 }
 
+impl Support {
+    /// A support of `faces` at `at`; `body` starts unset.
+    #[must_use]
+    pub fn new(feature: FeatureId, faces: Vec<usize>, at: Point, plane: bool) -> Self {
+        Self {
+            feature,
+            faces,
+            body: None,
+            at,
+            plane,
+        }
+    }
+}
+
 /// Hole specifications preserve every machined quantity, independently of printed callouts.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -58,6 +72,18 @@ pub struct Size {
     pub role: String,
     pub nominal: f64,
     pub kind: SizeKind,
+}
+
+impl Size {
+    /// A size of `nominal` for `role`.
+    #[must_use]
+    pub fn new(role: String, nominal: f64, kind: SizeKind) -> Self {
+        Self {
+            role,
+            nominal,
+            kind,
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
