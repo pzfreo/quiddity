@@ -12,8 +12,9 @@ macro_rules! internal_entry {
 #[path = "body.rs"]
 pub(crate) mod body;
 #[cfg(feature = "cli")]
+// The implementation of the `quiddity` binary and the Python wheel, not a library API.
+#[doc(hidden)]
 #[path = "cli.rs"]
-#[doc(hidden)] // the implementation of the `quiddity` binary and the Python wheel, not a library API
 pub mod cli;
 #[path = "correspondence/mod.rs"]
 pub mod correspondence;
@@ -35,8 +36,9 @@ pub mod pmi_json;
 pub(crate) mod published_records;
 #[path = "recognition.rs"]
 pub mod recognition;
+// The implementation of `quiddity serve` and the Python wheel, not a library API.
+#[doc(hidden)]
 #[path = "serve.rs"]
-#[doc(hidden)] // the implementation of `quiddity serve` and the Python wheel, not a library API
 pub mod serve;
 /// The geometry kernel, [`haecceity`], under the name the recognisers use.
 pub use haecceity as kernel;

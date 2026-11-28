@@ -1153,7 +1153,8 @@ fn oblique_counterbore_depth_starts_at_the_axis_entry_plane_intersection() {
     let hole = i
         .holes
         .iter()
-        .find(|h| h.support.feature == "hole:98.99.101.102")
+        // 374 and 375 are the far step's faces (far_steps), part of the hole.
+        .find(|h| h.support.feature == "hole:98.99.101.102.374.375")
         .unwrap();
     let depth = hole
         .details
@@ -1165,7 +1166,7 @@ fn oblique_counterbore_depth_starts_at_the_axis_entry_plane_intersection() {
     let required = plan(&i)
         .0
         .into_iter()
-        .find(|r| r.id == "dim:hole:98.99.101.102/counterbore.depth")
+        .find(|r| r.id == "dim:hole:98.99.101.102.374.375/counterbore.depth")
         .unwrap();
     assert_eq!(
         required.kind,

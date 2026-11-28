@@ -589,11 +589,14 @@ fn ctc01_e1_accounting_records_and_main_correspondence() {
     );
     let correspondence = correspondence::correspond(&old, new).unwrap();
     for entry in &correspondence.features {
-        // #127 moves between families: correspondence orphans the exact old
-        // blends and reports their proved fillet replacements as new features.
-        if promoted.iter().any(|(id, _, _, _)| *id == entry.old) {
-            assert!(entry.new.is_none(), "{entry:?}");
-            assert_eq!(entry.class, correspondence::Class::Orphaned, "{entry:?}");
+        // #127 moves between families: across versions, correspondence pairs each
+        // old blend with its proved fillet replacement (the same face), adapted with
+        // the family change.
+        if let Some((_, new_id, _, _)) = promoted.iter().find(|(id, _, _, _)| *id == entry.old) {
+            assert_eq!(entry.new.as_deref(), Some(*new_id), "{entry:?}");
+            assert_eq!(entry.class, correspondence::Class::Adapted, "{entry:?}");
+            assert_eq!(entry.changes["family"].old, "blends", "{entry:?}");
+            assert_eq!(entry.changes["family"].new, "fillets", "{entry:?}");
         } else {
             assert_eq!(entry.new.as_deref(), Some(entry.old.as_str()), "{entry:?}");
         }
@@ -605,7 +608,11 @@ fn ctc01_e1_accounting_records_and_main_correspondence() {
         .map(String::as_str)
         .collect();
     unmatched.sort_unstable();
-    let mut expected_unmatched = added.clone();
+    let mut expected_unmatched: Vec<_> = added
+        .iter()
+        .copied()
+        .filter(|id| !promoted.iter().any(|(_, new_id, _, _)| new_id == id))
+        .collect();
     expected_unmatched.sort_unstable();
     assert_eq!(unmatched, expected_unmatched);
     let (sz, cz) = 17_f64.to_radians().sin_cos();
