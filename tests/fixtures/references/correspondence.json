@@ -183,8 +183,22 @@
   },
   {
     "test": "revisions",
+    "case": "whole_part_moved",
+    "check": "other new risers/0",
+    "verdict": "not-applicable",
+    "reason": "The whole part is turned (Rot(90, 0, 90): the file's z becomes horizontal). Caller-space recognition reads step levels and risers along world Z by specification (quiddity.levels; tests/invariance.rs WORLD_Z), so the turned part's are other faces' readings: the old level has no counterpart and the turned part's vertical walls give a riser. Not a correspondence question."
+  },
+  {
+    "test": "revisions",
     "case": "part_and_hole_moved",
     "check": "other step_levels/0: carried",
+    "verdict": "not-applicable",
+    "reason": "The whole part is turned (Rot(90, 0, 90): the file's z becomes horizontal). Caller-space recognition reads step levels and risers along world Z by specification (quiddity.levels; tests/invariance.rs WORLD_Z), so the turned part's are other faces' readings: the old level has no counterpart and the turned part's vertical walls give a riser. Not a correspondence question."
+  },
+  {
+    "test": "revisions",
+    "case": "part_and_hole_moved",
+    "check": "other new risers/0",
     "verdict": "not-applicable",
     "reason": "The whole part is turned (Rot(90, 0, 90): the file's z becomes horizontal). Caller-space recognition reads step levels and risers along world Z by specification (quiddity.levels; tests/invariance.rs WORLD_Z), so the turned part's are other faces' readings: the old level has no counterpart and the turned part's vertical walls give a riser. Not a correspondence question."
   },

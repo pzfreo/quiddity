@@ -351,32 +351,41 @@ fn edges_follow_the_face_map() {
     let c = correspondence::correspond(&old, &new).unwrap();
     let map = c.face_map();
     let pairs: usize = old.faces.iter().map(|x| x.neighbours.len()).sum::<usize>() / 2;
-    assert_eq!(c.edges.len(), pairs);
-    let (mut mapped, mut unmapped) = (0, 0);
+    let edge_map = c.edge_map(&old);
+    // Every old adjacency is either mapped or listed with its reason, never both.
+    assert_eq!(edge_map.len() + c.edges.len(), pairs);
     for e in &c.edges {
-        match e.fate {
-            correspondence::EdgeFate::Mapped => {
-                mapped += 1;
-                let [a, b] = e.old;
-                let (x, y) = (map[a].unwrap(), map[b].unwrap());
-                assert_eq!(e.new, Some([x.min(y), x.max(y)]));
-                let label = new.faces[x]
-                    .neighbours
-                    .iter()
-                    .find(|(g, _)| *g == y)
-                    .unwrap();
-                assert_eq!(label.1, e.convexity);
-            }
-            correspondence::EdgeFate::FaceUnmapped => {
-                unmapped += 1;
-                assert!(e.new.is_none() && e.old.iter().any(|&g| map[g].is_none()));
-            }
-            _ => assert!(e.new.is_none()),
+        assert!(!edge_map.contains_key(&e.old));
+        assert_ne!(e.fate, correspondence::EdgeFate::Mapped);
+        assert!(e.new.is_none());
+        if e.fate == correspondence::EdgeFate::FaceUnmapped {
+            assert!(e.old.iter().any(|&g| map[g].is_none()));
         }
     }
+    for (&[a, b], &[x, y]) in &edge_map {
+        assert_eq!(
+            [x, y],
+            [
+                map[a].unwrap().min(map[b].unwrap()),
+                map[a].unwrap().max(map[b].unwrap())
+            ]
+        );
+        let label = |f: &Fingerprints, p: usize, q: usize| {
+            f.faces[p]
+                .neighbours
+                .iter()
+                .find(|(g, _)| *g == q)
+                .unwrap()
+                .1
+                .clone()
+        };
+        assert_eq!(label(&old, a, b), label(&new, x, y));
+    }
     assert!(
-        mapped > 0 && unmapped > 0,
-        "{mapped} mapped, {unmapped} unmapped"
+        !edge_map.is_empty() && !c.edges.is_empty(),
+        "{} mapped, {} unmapped",
+        edge_map.len(),
+        c.edges.len()
     );
 }
 
@@ -394,14 +403,62 @@ fn face_key_is_the_persisted_feature_id() {
     }
 }
 
-/// A shaft with a chamfer on each end is its own mirror: `correspond` says symmetric and gives
-/// the map with the two ends swapped, as well as the one it chose.
+/// A shaft with a chamfer on each end is its own mirror. Unmoved it is unchanged; turned, `correspond`
+/// says symmetric and gives the map with the two ends swapped, as well as the one it chose.
 #[test]
 fn a_shaft_with_alike_chamfers_is_symmetric_with_an_end_swap_alternative() {
     let part = quiddity::read_step_file(&common::fixtures().join("bar_chamfered.step.gz")).unwrap();
     let f = correspondence::recognise(&part).fingerprints;
+    // Unmoved, every face is still where it was: unchanged, though the end swap fits as well.
     let c = correspondence::correspond(&f, &f).unwrap();
-    assert_eq!(c.verdict, correspondence::Verdict::Symmetric);
+    assert_eq!(
+        c.verdict,
+        correspondence::Verdict::Unchanged,
+        "{:?}",
+        c.alignment
+    );
+    assert!(!c.alternatives.is_empty());
+    // Turned a quarter revolution about an axis across the bar: both the turn and the turn
+    // followed by the end swap fit, neither keeps the faces in place, so which end is which is a
+    // choice. (A half turn across the bar is the bar's own symmetry: unchanged.)
+    let a = f
+        .features
+        .iter()
+        .find(|x| x.family == "chamfers")
+        .and_then(|x| x.axis)
+        .unwrap();
+    let k = if a[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    let p = [
+        a[1] * k[2] - a[2] * k[1],
+        a[2] * k[0] - a[0] * k[2],
+        a[0] * k[1] - a[1] * k[0],
+    ];
+    let n = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+    let p = p.map(|x| x / n);
+    // A quarter turn about p: R = p p^T + [p]x.
+    let r = |i: usize, j: usize| {
+        let cross = [[0.0, -p[2], p[1]], [p[2], 0.0, -p[0]], [-p[1], p[0], 0.0]];
+        p[i] * p[j] + cross[i][j]
+    };
+    let turned = part
+        .transformed(&[
+            [r(0, 0), r(0, 1), r(0, 2), 0.0],
+            [r(1, 0), r(1, 1), r(1, 2), 0.0],
+            [r(2, 0), r(2, 1), r(2, 2), 0.0],
+        ])
+        .unwrap();
+    let g = correspondence::recognise(&turned).fingerprints;
+    let c = correspondence::correspond(&f, &g).unwrap();
+    assert_eq!(
+        c.verdict,
+        correspondence::Verdict::Symmetric,
+        "{:?}",
+        c.alignment
+    );
     let ends: Vec<usize> = f
         .features
         .iter()

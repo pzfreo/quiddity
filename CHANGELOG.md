@@ -40,17 +40,21 @@ Pending version: 0.7.0
 - Fingerprints record the quiddity that made them (`producer`, `quiddity 0.7.0`). Two sets whose
   versions or producers differ get the cross-version tolerance (a missing producer differs from
   a present one), so a later accuracy fix that keeps the format does not read every stored part
-  as changed. Equal producers compare strictly as before. Embedded fingerprints in the recognition
-  document and snapshots gain the field, so a snapshot that holds fingerprints carries the
-  version again.
+  as changed. Equal producers compare strictly as before. Recognition output and fingerprint files gain the field.
 - `FeatureFingerprint::face_key()` gives a feature's persisted `family:i.j.k` form (Specify's
   ids), so the rule lives in quiddity.
-- `correspond` pairs an orphaned old feature with a new unmatched feature of another family when
+- When the revisions' versions or producers differ, `correspond` pairs an orphaned old feature
+  with a new unmatched feature of another family when
   their faces overlap under the face map (Jaccard at least 0.5, best for both): the feature is
   `adapted` with a `family` change and no longer new. `Correspondence::feature_map()` gives the
-  old to new feature ids, cross-family pairs included, and `Correspondence::edges` maps each old
-  edge (a pair of adjacent faces) through the face map, with the reason when it has no
-  counterpart. 0.5.4's blends now map to the fillets of 0.5.5 and later.
+  old to new feature ids, cross-family pairs included, and `Correspondence::edges` lists the old edges (pairs
+  of adjacent faces) with no counterpart, with the reason; `Correspondence::edge_map(&old)` gives
+  every edge's map. 0.5.4's blends now map to the fillets of 0.5.5 and later.
+- A symmetric part that was not turned (unmoved, or only translated; on a turned part, any turn
+  about its axis) is `unchanged`: every face is still where it was. `symmetric` is for a turned
+  symmetric part, where which copy is which is a choice.
+- A variant record's `shape` trait sorts its field names, so it no longer depends on map order
+  (a consumer built with serde_json's `preserve_order` read stored fingerprints as changed).
 - Python `correspond(old, new)` also takes fingerprints JSON (or a recognition result holding
   them) for either revision.
 

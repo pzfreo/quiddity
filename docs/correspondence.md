@@ -105,9 +105,11 @@ The Correspondence holds:
 - the `verdict`, the plain answer to "is this the same part?":
   - `unchanged`: every old feature and face is carried and nothing is new, and no other
     alignment gives a different face map. This includes a part that was only moved rigidly
-    (`whole_part_moved`), and a turned part whose only freedom is the turn about its axis;
-  - `symmetric`: as unchanged, but another alignment fits as well and maps the faces
-    differently (the part's own symmetry). The
+    (`whole_part_moved`), a turned part whose only freedom is the turn about its axis, and a
+    symmetric part that was not turned (the chosen motion is a translation at most, so every
+    face is still where it was; `alternatives` still lists the other maps);
+  - `symmetric`: as unchanged, but the part was turned and another alignment fits as well and
+    maps the faces differently (the part's own symmetry). The
     chosen alignment's face map is in `faces`; `alternatives` lists the old to new face map (by
     old face index, `null` where an old face has no partner) under each other equally good
     alignment, so a caller can ask which symmetric copy it meant. `Correspondence::face_map()`
@@ -127,7 +129,9 @@ joined by `.`). Specify's ids differ in two cases: a hole pattern is `hole_patte
 there (the kind is not in the fingerprint) and its own `hole_patterns.set` groups have no
 fingerprint.
 
-**Cross-family pairing.** After the faces are matched, an orphaned old feature is paired with a
+**Cross-family pairing.** Only when the revisions' versions or producers differ (a saved
+revision from an older quiddity, whose families changed; within one build a family change is a
+reading of other faces, not a successor). After the faces are matched, an orphaned old feature is paired with a
 new feature of *another* family that nothing was matched to, when most of its faces map onto that
 feature's: the Jaccard overlap of the old feature's mapped faces and the new feature's faces is at
 least `Thresholds::cross_family_overlap` (0.5), and strictly the best for both features (a tie
@@ -139,10 +143,12 @@ seed it. The verdict stays `changed`: a pair is a change of family.
 
 **Edge map.** An old edge is the sorted pair of faces it joins (the fingerprints keep one
 neighbour entry per face pair, however many edges the two share, so a pair joined by several
-edges stands for all of them). Each `EdgeEntry` has `old`, the old convexity, and either `new`
-(the sorted pair of mapped faces) with `fate: mapped`, when both faces are mapped, are adjacent
-in the new revision and turn the same way; or a `fate` of `face_unmapped`, `not_adjacent` or
-`convexity_changed`.
+edges stands for all of them). `Correspondence::edges` lists only the old edges with no
+counterpart, each an `EdgeEntry` with `old`, its convexity and a `fate` of `face_unmapped`
+(a face has no counterpart), `not_adjacent` (the mapped faces no longer meet) or
+`convexity_changed`. `Correspondence::edge_map(&old_fingerprints)` gives the rest: every old
+adjacency not listed, mapped through the face map to the sorted pair of mapped faces, which meet
+in the new revision and turn the same way.
 
 It is exposed in the library, in the CLI (`quiddity correspond old.json new.json`) and in the
 JSON-lines and MCP surface beside recognition.

@@ -91,10 +91,10 @@ impl FeatureFingerprint {
     /// specify-core `src/features.rs`), unlike [`id`](Self::id), which is the record's place
     /// in the family's list and so stable within one result only. The key follows the feature's
     /// faces, so it changes when they do; `Correspondence::feature_map` gives its successor.
-    /// Two differences from Specify's ids: a hole pattern's family is `hole_patterns` here,
-    /// where Specify writes `hole_patterns.<kind>` (the kind is not in the fingerprint, only the
-    /// record's field names, as the `shape` trait), and Specify's own `hole_patterns.set` groups
-    /// have no fingerprint.
+    /// Hole patterns differ: Specify writes `hole_patterns.<kind>:...` (and has its own
+    /// `hole_patterns.set` groups, which have no fingerprint), while the fingerprint knows only
+    /// the record's field names (the `shape` trait). So Specify should keep building its pattern
+    /// ids itself and use this for the other families.
     pub fn face_key(&self) -> String {
         let faces: Vec<String> = self.faces.iter().map(usize::to_string).collect();
         format!("{}:{}", self.family, faces.join("."))
@@ -1625,6 +1625,14 @@ fn trait_text(v: &Value) -> String {
     }
 }
 
+/// A variant record's shape: its field names, sorted, so it does not depend on the map's order (a
+/// consumer built with serde_json's `preserve_order` keeps record order).
+fn shape<'a>(keys: impl Iterator<Item = &'a str>) -> String {
+    let mut keys: Vec<&str> = keys.collect();
+    keys.sort_unstable();
+    keys.join(",")
+}
+
 fn joined<'a>(items: impl Iterator<Item = &'a Value>) -> String {
     let mut texts: Vec<String> = items.map(trait_text).collect();
     texts.sort();
@@ -1968,8 +1976,7 @@ fn feature(
     if table.variants
         && let Some(fields) = record.as_object()
     {
-        let keys: Vec<&str> = fields.keys().map(String::as_str).collect();
-        traits.insert("shape".into(), keys.join(","));
+        traits.insert("shape".into(), shape(fields.keys().map(String::as_str)));
     }
     for &(path, role) in table.fields {
         let values = at(record, path);
@@ -2261,5 +2268,24 @@ fn face(part: &Part, i: usize, measured: Option<FaceMeasure>) -> FaceFingerprint
         normal,
         neighbours,
         adjacency,
+    }
+}
+
+#[cfg(test)]
+mod shape_tests {
+    /// A record's field order (kept by serde_json's `preserve_order`) does not change its shape.
+    #[test]
+    fn a_shape_is_independent_of_field_order() {
+        let record = ["holes", "center", "width", "height", "angle"];
+        let mut sorted = record;
+        sorted.sort_unstable();
+        assert_eq!(
+            super::shape(record.into_iter()),
+            super::shape(sorted.into_iter())
+        );
+        assert_eq!(
+            super::shape(record.into_iter()),
+            "angle,center,height,holes,width"
+        );
     }
 }

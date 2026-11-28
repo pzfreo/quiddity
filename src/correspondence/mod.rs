@@ -33,8 +33,8 @@ use crate::published_records::PublishedFeatures;
 pub use align::Motion;
 pub use congruent::{congruent, congruent_with};
 pub use fingerprint::{
-    FINGERPRINT_VERSION, FaceFingerprint, FeatureFingerprint, Fingerprints, READABLE_VERSIONS,
-    fingerprint,
+    FINGERPRINT_VERSION, FaceFingerprint, FeatureFingerprint, Fingerprints, PRODUCER,
+    READABLE_VERSIONS, fingerprint,
 };
 
 /// A recognition result with its fingerprints: what `quiddity part.step` writes. The families'
@@ -532,11 +532,13 @@ pub struct Entry<T> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Verdict {
-    /// Every old feature and face is carried and nothing is new, and no other alignment gives a
-    /// different face map. A part only moved rigidly is unchanged.
+    /// Every old feature and face is carried and nothing is new, and either no other alignment
+    /// gives a different face map or the chosen motion does not turn the part (an unmoved or
+    /// only translated symmetric part keeps every face where it was, so its map is not a guess;
+    /// `alternatives` still lists the others). A part only moved rigidly is unchanged.
     Unchanged,
-    /// As unchanged, but the part is symmetric: another alignment fits as well and maps the
-    /// faces differently, so which old face is which new one is a choice. `faces` holds the chosen one and
+    /// As unchanged, but the part is symmetric and turned: another alignment fits as well and
+    /// maps the faces differently, so which old face is which new one is a choice. `faces` holds the chosen one and
     /// `Correspondence::alternatives` the face map under each other equally good alignment.
     Symmetric,
     /// Anything else: something was adapted, ambiguous, orphaned or added.
@@ -563,7 +565,9 @@ pub struct Correspondence {
     /// equally good alignment, besides the chosen one in `faces`. At most [`MAX_ALTERNATIVES`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alternatives: Vec<Vec<Option<usize>>>,
-    /// One entry per old edge, found through the face map: see [`EdgeEntry`].
+    /// The old edges that have no counterpart, each with the reason (see [`EdgeEntry`]). Edges
+    /// that map are not listed, to keep the document small: [`Correspondence::edge_map`] gives
+    /// them all.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub edges: Vec<EdgeEntry>,
 }
@@ -609,6 +613,27 @@ impl Correspondence {
     /// each carried or adapted face, `None` for any other.
     pub fn face_map(&self) -> Vec<Option<usize>> {
         face_map(&self.faces)
+    }
+
+    /// The old edge to new edge map, as sorted face pairs: every old adjacency of *old* (the
+    /// old fingerprints this was made from) not listed in `edges`, mapped through the face map.
+    /// An old edge absent from the map is in `edges` with its reason.
+    pub fn edge_map(&self, old: &Fingerprints) -> BTreeMap<[usize; 2], [usize; 2]> {
+        let map = self.face_map();
+        let lost: BTreeSet<[usize; 2]> = self.edges.iter().map(|e| e.old).collect();
+        let mut out = BTreeMap::new();
+        for face in &old.faces {
+            for (g, _) in &face.neighbours {
+                let key = [face.index, *g];
+                if *g <= face.index || lost.contains(&key) {
+                    continue;
+                }
+                if let (Some(Some(x)), Some(Some(y))) = (map.get(face.index), map.get(*g)) {
+                    out.insert(key, [(*x).min(*y), (*x).max(*y)]);
+                }
+            }
+        }
+        out
     }
 
     /// The old feature id to new feature id map: every carried or adapted feature, including
@@ -688,8 +713,8 @@ fn pair_across_families(
     }
 }
 
-/// Map each old edge (a pair of adjacent faces) through *face_map* to the new edge joining the
-/// mapped faces.
+/// The old edges (pairs of adjacent faces) with no counterpart under *face_map*: a face is
+/// unmapped, the mapped faces no longer meet, or they meet turning another way.
 fn map_edges(old: &Fingerprints, new: &Fingerprints, face_map: &[Option<usize>]) -> Vec<EdgeEntry> {
     let label = |f: &Fingerprints, a: usize, b: usize| {
         f.faces[a]
@@ -720,7 +745,9 @@ fn map_edges(old: &Fingerprints, new: &Fingerprints, face_map: &[Option<usize>])
                     }
                 };
             }
-            out.push(entry);
+            if entry.fate != EdgeFate::Mapped {
+                out.push(entry);
+            }
         }
     }
     out
@@ -793,7 +820,11 @@ pub fn correspond_with(
     let (faces, new_faces) = chosen.match_faces(&features, &coincident, &mut questions);
     // Pairing needs the face map, which is made from the per-family matches above.
     let chosen_map = face_map(&faces);
-    pair_across_families(old, new, th, &chosen_map, &mut features, &mut new_features);
+    // Only across versions or producers: within one build a family change (a level read as a
+    // riser after a turn) is the recognition's reading of other faces, not a successor.
+    if cross_version {
+        pair_across_families(old, new, th, &chosen_map, &mut features, &mut new_features);
+    }
     let edges = map_edges(old, new, &chosen_map);
     // Aggregates (fillet chains and groups) were added to the recognition without a format
     // change: an earlier format has none, so a new one beside an old part is not a change.
@@ -825,9 +856,26 @@ pub fn correspond_with(
             }
         }
     }
-    // Symmetric only when another face map exists: a turned part whose only freedom is the turn
-    // about its axis (no face changes with it) is unchanged.
-    let verdict = match (same, alternatives.is_empty()) {
+    // Symmetric only when another face map exists (a turned part whose only freedom is the turn
+    // about its axis, which changes no face, is unchanged) and the part turned: when the chosen
+    // motion is a translation at most, every face is still where it was, so the map that keeps
+    // it there is not a guess.
+    // On an axisymmetric part the turn about the axis is arbitrary and moves no face, so there
+    // the part is unturned when the axis keeps its direction.
+    let r = alignment.rotation;
+    let unrotated = alignment.found
+        && match (alignment.axisymmetric, alignment.axis) {
+            (true, Some([_, d])) => {
+                let rd: [f64; 3] = std::array::from_fn(|i| (0..3).map(|j| r[i][j] * d[j]).sum());
+                (0..3).all(|i| (rd[i] - d[i]).abs() <= th.angle_tol)
+            }
+            _ => r.iter().enumerate().all(|(i, row)| {
+                row.iter()
+                    .enumerate()
+                    .all(|(j, &x)| (x - f64::from(u8::from(i == j))).abs() <= th.angle_tol)
+            }),
+        };
+    let verdict = match (same, alternatives.is_empty() || unrotated) {
         (true, true) => Verdict::Unchanged,
         (true, false) => Verdict::Symmetric,
         _ => Verdict::Changed,
