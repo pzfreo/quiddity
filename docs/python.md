@@ -380,7 +380,8 @@ python -m pytest tests/python -q
 
 `.github/workflows/python.yml` builds abi3 wheels for Linux x86_64/aarch64,
 macOS arm64/x86_64 and Windows x64, plus an sdist. Each wheel runs the smoke
-suite on CPython 3.11; Linux x86_64 also tests a newer CPython. A separate Linux
+suite on CPython 3.11; Linux x86_64 also tests a newer CPython. Recognition results are held to
+the corpus snapshot only on Linux and macOS; on Windows only the Python tests run. A separate Linux
 job installs the sdist and runs the same smoke suite. The corpus test
 skips without `QUIDDITY_CORPUS` and fails if required corpus inputs are missing.
 **A published GitHub release publishes to PyPI.** After all builds and tests pass, the

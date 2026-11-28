@@ -536,13 +536,16 @@ pub struct Entry<T> {
 #[non_exhaustive]
 pub enum Verdict {
     /// Every old feature and face is carried and nothing is new, and either no other alignment
-    /// gives a different face map or the chosen motion does not turn the part (an unmoved or
-    /// only translated symmetric part keeps every face where it was, so its map is not a guess;
-    /// `alternatives` still lists the others). A part only moved rigidly is unchanged.
+    /// gives a different face map, or the chosen motion does not turn the part and keeps every
+    /// face's number (an unmoved or only translated symmetric part, saved as it was, so its map
+    /// is not a guess; `alternatives` still lists the others). A part only moved rigidly is
+    /// unchanged.
     Unchanged,
-    /// As unchanged, but the part is symmetric and turned: another alignment fits as well and
-    /// maps the faces differently, so which old face is which new one is a choice. `faces` holds the chosen one and
-    /// `Correspondence::alternatives` the face map under each other equally good alignment.
+    /// As unchanged, but the part is symmetric and another alignment fits as well and maps the
+    /// faces differently, so which old face is which new one is a choice: the part turned, or
+    /// it fills the same space with its faces numbered otherwise (alike end for end, saved
+    /// flipped). `faces` holds the chosen map and `Correspondence::alternatives` the face map
+    /// under each other equally good alignment.
     Symmetric,
     /// Anything else: something was adapted, ambiguous, orphaned or added.
     Changed,
@@ -865,8 +868,13 @@ pub fn correspond_with(
     // it there is not a guess.
     // On an axisymmetric part the turn about the axis is arbitrary and moves no face, so there
     // the part is unturned when the axis keeps its direction.
+    // Unturned is not enough when the chosen map renumbers faces: a part that is alike end for
+    // end, saved flipped, fills the same space with its faces in the other order, and nothing in
+    // the geometry says which end is which. So the chosen map must also keep every face's number.
+    let keeps_numbers = chosen_map.iter().enumerate().all(|(i, &m)| m == Some(i));
     let r = alignment.rotation;
-    let unrotated = alignment.found
+    let unrotated = keeps_numbers
+        && alignment.found
         && match (alignment.axisymmetric, alignment.axis) {
             (true, Some([_, d])) => {
                 let rd: [f64; 3] = std::array::from_fn(|i| (0..3).map(|j| r[i][j] * d[j]).sum());

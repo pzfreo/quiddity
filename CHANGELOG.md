@@ -103,6 +103,11 @@ Pending version: 0.7.0
 - haecceity `hlr::Exact` and `hlr::Class` derive `Serialize` (feature `json`) and `Deserialize`
   (`json-import`) in serde's default form, so saved projections need no mirror types.
 
+### Documentation
+
+- The README no longer claims the same results on Windows: Windows wheels are built and the
+  Python tests run there, but recognition results are checked only on Linux and macOS (#345).
+
 ### Correspondence
 
 - `correspond` gives a `verdict`: `unchanged`, `symmetric` or `changed`. For a symmetric part
@@ -132,8 +137,9 @@ Pending version: 0.7.0
   of adjacent faces) with no counterpart, with the reason; `Correspondence::edge_map(&old)` gives
   every edge's map. 0.5.4's blends now map to the fillets of 0.5.5 and later.
 - A symmetric part that was not turned (unmoved, or only translated; on a turned part, any turn
-  about its axis) is `unchanged`: every face is still where it was. `symmetric` is for a turned
-  symmetric part, where which copy is which is a choice.
+  about its axis) and keeps its face numbers is `unchanged`. `symmetric` is for a symmetric part
+  that turned, or whose faces were renumbered in the same space (a part alike end for end,
+  saved flipped), where which copy is which is a choice.
 - A variant record's `shape` trait sorts its field names, so it no longer depends on map order
   (a consumer built with serde_json's `preserve_order` read stored fingerprints as changed).
 - Python `correspond(old, new)` also takes fingerprints JSON (or a recognition result holding

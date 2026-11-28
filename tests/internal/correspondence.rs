@@ -420,7 +420,7 @@ fn a_shaft_with_alike_chamfers_is_symmetric_with_an_end_swap_alternative() {
     assert!(!c.alternatives.is_empty());
     // Turned a quarter revolution about an axis across the bar: both the turn and the turn
     // followed by the end swap fit, neither keeps the faces in place, so which end is which is a
-    // choice. (A half turn across the bar is the bar's own symmetry: unchanged.)
+    // choice.
     let a = f
         .features
         .iter()
@@ -472,6 +472,31 @@ fn a_shaft_with_alike_chamfers_is_symmetric_with_an_end_swap_alternative() {
         .any(|map| map[ends[0]] == Some(ends[1]) && map[ends[1]] == Some(ends[0]));
     assert!(swapped, "{:?}", c.alternatives);
     assert_eq!(c.face_map()[ends[0]], Some(ends[0]));
+    // Turned a half revolution across the bar (saved flipped end for end): it fills the same
+    // space, so the motion that fits best moves nothing, but each face now holds the other end's
+    // number. Which end is which is a choice: symmetric, not unchanged (Specify's flipped
+    // face_grooves, where a flatness on one end was carried to the other).
+    let h = |i: usize, j: usize| 2.0 * p[i] * p[j] - f64::from(u8::from(i == j));
+    let flipped = part
+        .transformed(&[
+            [h(0, 0), h(0, 1), h(0, 2), 0.0],
+            [h(1, 0), h(1, 1), h(1, 2), 0.0],
+            [h(2, 0), h(2, 1), h(2, 2), 0.0],
+        ])
+        .unwrap();
+    let g = correspondence::recognise(&flipped).fingerprints;
+    let c = correspondence::correspond(&f, &g).unwrap();
+    assert_eq!(
+        c.verdict,
+        correspondence::Verdict::Symmetric,
+        "{:?} {:?}",
+        c.alignment,
+        c.face_map()
+    );
+    let maps: Vec<Vec<Option<usize>>> =
+        std::iter::once(c.face_map()).chain(c.alternatives.iter().cloned()).collect();
+    assert!(maps.iter().any(|m| m[ends[0]] == Some(ends[0])), "{maps:?}");
+    assert!(maps.iter().any(|m| m[ends[0]] == Some(ends[1])), "{maps:?}");
 }
 
 /// The cross-version tolerance covers measured face values only: a hole moved 0.3 mm is a

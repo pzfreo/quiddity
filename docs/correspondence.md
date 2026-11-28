@@ -106,10 +106,12 @@ The Correspondence holds:
   - `unchanged`: every old feature and face is carried and nothing is new, and no other
     alignment gives a different face map. This includes a part that was only moved rigidly
     (`whole_part_moved`), a turned part whose only freedom is the turn about its axis, and a
-    symmetric part that was not turned (the chosen motion is a translation at most, so every
-    face is still where it was; `alternatives` still lists the other maps);
-  - `symmetric`: as unchanged, but the part was turned and another alignment fits as well and
-    maps the faces differently (the part's own symmetry). The
+    symmetric part that was not turned and keeps its face numbers (the chosen motion is a
+    translation at most and maps every face to the same index; `alternatives` still lists the
+    other maps);
+  - `symmetric`: as unchanged, but another alignment fits as well and maps the faces
+    differently (the part's own symmetry), and the part was turned or its faces renumbered (a
+    part alike end for end, saved flipped, fills the same space). The
     chosen alignment's face map is in `faces`; `alternatives` lists the old to new face map (by
     old face index, `null` where an old face has no partner) under each other equally good
     alignment, so a caller can ask which symmetric copy it meant. `Correspondence::face_map()`
