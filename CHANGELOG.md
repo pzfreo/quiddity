@@ -102,7 +102,6 @@ Pending version: 0.7.0
   holes. Draftwright and Specify will see a new optional `far_steps` on hole records. In the
   corpus only `nist/nist_ctc_02_asme1_rc.stp` changes (unexplained faces 113 to 101); the
   fixtures `radial_fin_housing.step.gz` and `ties/asymmetric_double_mouth.step` change too.
-  Rust code building `HoleRecord` literals must supply `far_steps` (normally `Vec::new()`).
 - `features::levels::face_levels_with_faces` and `recognise_risers`, and
   `features::wire_seed::inner_wires`, are public; each reads the part as given, in the caller's
   frame. The level end-margin rule is public as `levels::step_level_end_margin(span)` with
