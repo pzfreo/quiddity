@@ -295,14 +295,62 @@ fn stored_earlier_fingerprints_of_an_unchanged_part_give_verdict_unchanged() {
     );
 }
 
-/// A shaft with a chamfer on each end is its own mirror: `correspond` says symmetric and gives
-/// the map with the two ends swapped, as well as the one it chose.
+/// A shaft with a chamfer on each end is its own mirror. Unmoved it is unchanged; turned, `correspond`
+/// says symmetric and gives the map with the two ends swapped, as well as the one it chose.
 #[test]
 fn a_shaft_with_alike_chamfers_is_symmetric_with_an_end_swap_alternative() {
     let part = quiddity::read_step_file(&common::fixtures().join("bar_chamfered.step.gz")).unwrap();
     let f = correspondence::recognise(&part).fingerprints;
+    // Unmoved, every face is still where it was: unchanged, though the end swap fits as well.
     let c = correspondence::correspond(&f, &f).unwrap();
-    assert_eq!(c.verdict, correspondence::Verdict::Symmetric);
+    assert_eq!(
+        c.verdict,
+        correspondence::Verdict::Unchanged,
+        "{:?}",
+        c.alignment
+    );
+    assert!(!c.alternatives.is_empty());
+    // Turned a quarter revolution about an axis across the bar: both the turn and the turn
+    // followed by the end swap fit, neither keeps the faces in place, so which end is which is a
+    // choice. (A half turn across the bar is the bar's own symmetry: unchanged.)
+    let a = f
+        .features
+        .iter()
+        .find(|x| x.family == "chamfers")
+        .and_then(|x| x.axis)
+        .unwrap();
+    let k = if a[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    let p = [
+        a[1] * k[2] - a[2] * k[1],
+        a[2] * k[0] - a[0] * k[2],
+        a[0] * k[1] - a[1] * k[0],
+    ];
+    let n = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+    let p = p.map(|x| x / n);
+    // A quarter turn about p: R = p p^T + [p]x.
+    let r = |i: usize, j: usize| {
+        let cross = [[0.0, -p[2], p[1]], [p[2], 0.0, -p[0]], [-p[1], p[0], 0.0]];
+        p[i] * p[j] + cross[i][j]
+    };
+    let turned = part
+        .transformed(&[
+            [r(0, 0), r(0, 1), r(0, 2), 0.0],
+            [r(1, 0), r(1, 1), r(1, 2), 0.0],
+            [r(2, 0), r(2, 1), r(2, 2), 0.0],
+        ])
+        .unwrap();
+    let g = correspondence::recognise(&turned).fingerprints;
+    let c = correspondence::correspond(&f, &g).unwrap();
+    assert_eq!(
+        c.verdict,
+        correspondence::Verdict::Symmetric,
+        "{:?}",
+        c.alignment
+    );
     let ends: Vec<usize> = f
         .features
         .iter()

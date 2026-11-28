@@ -57,6 +57,11 @@ Pending version: 0.7.0
   which is its face's centroid. Every other feature size, axis and position stays strict. `/3`
   and unknown versions are still refused. Fillet chains and groups, which `/4` fingerprints
   lack, are not counted as new features across versions.
+- A symmetric part that was not turned (unmoved, or only translated; on a turned part, any turn
+  about its axis) is `unchanged`: every face is still where it was. `symmetric` is for a turned
+  symmetric part, where which copy is which is a choice.
+- A variant record's `shape` trait sorts its field names, so it no longer depends on map order
+  (a consumer built with serde_json's `preserve_order` read stored fingerprints as changed).
 - Python `correspond(old, new)` also takes fingerprints JSON (or a recognition result holding
   them) for either revision.
 
