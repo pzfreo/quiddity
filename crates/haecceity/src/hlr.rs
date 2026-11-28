@@ -23,6 +23,8 @@ use super::rays::{RayCaster, polyline_distance};
 
 /// How a projected curve arises (OpenCascade's sharp `V`/`H`, `Rg1Line` and `OutLine`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "json", derive(serde::Serialize))]
+#[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[non_exhaustive]
 pub enum Class {
     Sharp,
@@ -73,6 +75,8 @@ impl Projected {
 
 /// A projected curve exactly, in view coordinates, from its first point to its last.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "json", derive(serde::Serialize))]
+#[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[non_exhaustive]
 pub enum Exact {
     Line([f64; 2], [f64; 2]),
@@ -1712,5 +1716,27 @@ mod tests {
         // A stretch not known is returned, with where it was judged.
         let unknown = pieces(&points, &cuts, (&view, 1e-9), &|p: V3| Err(p));
         assert_eq!(unknown.unwrap_err(), [2.5, 0.0, 0.0]);
+    }
+}
+
+#[cfg(all(test, feature = "json-import"))]
+mod serde_tests {
+    use super::*;
+
+    /// The externally tagged form draftwright's stored projections already use.
+    #[test]
+    fn exact_and_class_keep_the_stored_serde_form() {
+        let line = Exact::Line([0., 1.], [2., 3.]);
+        let j = serde_json::to_string(&line).unwrap();
+        assert_eq!(j, r#"{"Line":[[0.0,1.0],[2.0,3.0]]}"#);
+        assert_eq!(serde_json::from_str::<Exact>(&j).unwrap(), line);
+        assert_eq!(
+            serde_json::to_string(&Class::Outline).unwrap(),
+            r#""Outline""#
+        );
+        assert_eq!(
+            serde_json::from_str::<Class>(r#""Sharp""#).unwrap(),
+            Class::Sharp
+        );
     }
 }
