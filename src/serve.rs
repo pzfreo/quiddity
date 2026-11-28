@@ -27,8 +27,9 @@
 //! type, an unknown field), `missing_field`, `unknown_op`, `unreadable` (a file cannot be
 //! read), `broken_step` (the kernel refuses the STEP file: [`StepError`]'s parse, unsupported
 //! and incomplete refusals), `broken_f3d` (Fusion conversion refused or the feature is disabled),
-//! `bad_document` (a revision without valid fingerprints, or
-//! fingerprints `correspond` refuses) and `internal` (a panic, caught per request; the server
+//! `bad_document` (a revision without valid fingerprints, or fingerprints `correspond` finds
+//! malformed), `unreadable_version` (fingerprints of a format this quiddity does not read:
+//! re-fingerprint the part from its geometry) and `internal` (a panic, caught per request; the server
 //! keeps serving). Blank lines are skipped.
 //!
 //! Output is deterministic: the same request gives the same bytes.
@@ -358,7 +359,13 @@ pub fn correspond(
     old: &Fingerprints,
     new: &Fingerprints,
 ) -> Result<correspondence::Correspondence, Failure> {
-    correspondence::correspond(old, new).map_err(|e| Failure::new("bad_document", e))
+    correspondence::correspond(old, new).map_err(|e| {
+        let code = match e {
+            correspondence::CorrespondError::UnreadableVersion { .. } => "unreadable_version",
+            _ => "bad_document",
+        };
+        Failure::new(code, e.to_string())
+    })
 }
 
 /// A request's `id`, checked: a string or an integer.

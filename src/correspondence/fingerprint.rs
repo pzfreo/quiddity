@@ -20,14 +20,22 @@ use crate::kernel::py;
 /// are re-made from the geometry, never migrated (#254).
 pub const FINGERPRINT_VERSION: &str = "quiddity-rust/fingerprint/5";
 
+/// What [`Fingerprints::producer`] is set to: this quiddity.
+pub const PRODUCER: &str = concat!("quiddity ", env!("CARGO_PKG_VERSION"));
+
 /// The earlier formats `correspond` still reads, besides [`FINGERPRINT_VERSION`]. `/4` differs
 /// from `/5` only in some measured values (0.5.6 measured faces on the STEP-selected boundary).
-pub const READABLE_VERSIONS: [&str; 1] = ["quiddity-rust/fingerprint/4"];
+pub const READABLE_VERSIONS: &[&str] = &["quiddity-rust/fingerprint/4"];
 
 /// The fingerprints of one recognition result.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Fingerprints {
     pub fingerprint_version: String,
+    /// The quiddity that measured them, `quiddity <version>`. The format version changes only
+    /// when the format does, so this is what tells `correspond` that two same-format sets may
+    /// differ in measured values. Absent in fingerprints stored before it was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub producer: Option<String>,
     /// The part's size, mm: the square root of its faces' total area (unchanged by motion,
     /// unlike a box). Tolerances and placement costs are relative to it.
     pub scale: f64,
@@ -39,6 +47,7 @@ impl Fingerprints {
     pub fn new(scale: f64) -> Self {
         Self {
             fingerprint_version: FINGERPRINT_VERSION.into(),
+            producer: Some(PRODUCER.into()),
             scale,
             features: Vec::new(),
             faces: Vec::new(),
@@ -74,6 +83,22 @@ pub struct FeatureFingerprint {
     /// sorted: its subgraph of the attributed adjacency graph, in draftwright's bridge format (with
     /// the arc labels of `arc_label`, which differ from the bridge's on nearly tangent edges).
     pub neighbourhood: Vec<String>,
+}
+
+impl FeatureFingerprint {
+    /// The feature's persisted key, `family:i.j.k`: its family and its faces' indices, ascending
+    /// and joined by `.` (`holes:3.5`). This is the form Specify stores (`feature_id` in
+    /// specify-core `src/features.rs`), unlike [`id`](Self::id), which is the record's place
+    /// in the family's list and so stable within one result only. The key follows the feature's
+    /// faces, so it changes when they do; `Correspondence::feature_map` gives its successor.
+    /// Two differences from Specify's ids: a hole pattern's family is `hole_patterns` here,
+    /// where Specify writes `hole_patterns.<kind>` (the kind is not in the fingerprint, only the
+    /// record's field names, as the `shape` trait), and Specify's own `hole_patterns.set` groups
+    /// have no fingerprint.
+    pub fn face_key(&self) -> String {
+        let faces: Vec<String> = self.faces.iter().map(usize::to_string).collect();
+        format!("{}:{}", self.family, faces.join("."))
+    }
 }
 
 /// A face of the part.
@@ -1424,6 +1449,7 @@ fn fingerprint_with_axes(
     }
     Fingerprints {
         fingerprint_version: FINGERPRINT_VERSION.into(),
+        producer: Some(PRODUCER.into()),
         scale,
         features: out,
         faces,
