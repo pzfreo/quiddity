@@ -1,13 +1,55 @@
 //! CPython abi3 boundary. Geometry work runs with the GIL released.
-use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
+//!
+//! Every function here returns JSON text; the `quiddity` Python package turns it into dicts
+//! and lists. Every failure is a `QuiddityError` (a `ValueError`) whose `code` is one of
+//! `quiddity serve`'s error codes.
+use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyString};
+use pyo3::types::{PyBool, PyBytes, PyInt, PyString};
 use quiddity::{Part, RecognitionOptions, file_api, kernel::step, serve};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 mod pmi;
 
-pyo3::create_exception!(quiddity, QuiddityError, PyRuntimeError);
+pyo3::create_exception!(
+    quiddity,
+    QuiddityError,
+    PyValueError,
+    "A refused call. `code` is the serve error code: bad_request, unreadable, broken_step, \
+     broken_f3d, bad_document, internal, ..."
+);
+
+/// A failure with its serve error code.
+struct Fail {
+    code: &'static str,
+    message: String,
+}
+
+impl Fail {
+    /// A refused argument or operation (`bad_request`).
+    fn bad(message: impl Into<String>) -> Self {
+        Self {
+            code: "bad_request",
+            message: message.into(),
+        }
+    }
+}
+
+impl From<serve::Failure> for Fail {
+    fn from(failure: serve::Failure) -> Self {
+        Self {
+            code: failure.code,
+            message: failure.message,
+        }
+    }
+}
+
+fn raise(py: Python<'_>, fail: Fail) -> PyErr {
+    let err = QuiddityError::new_err(fail.message);
+    // A `QuiddityError` is a plain Python exception, so setting `code` cannot fail.
+    let _ = err.value(py).setattr("code", fail.code);
+    err
+}
 
 /// Catch before PyO3 can turn an unwind into a BaseException. All off-GIL
 /// work, including manifest and PMI operations, goes through this boundary.
@@ -18,8 +60,44 @@ fn detached<T: Send>(py: Python<'_>, work: impl FnOnce() -> T + Send) -> PyResul
             .map(String::as_str)
             .or_else(|| payload.downcast_ref::<&str>().copied())
             .unwrap_or("non-string panic payload");
-        QuiddityError::new_err(format!("internal: {message}"))
+        raise(
+            py,
+            Fail {
+                code: "internal",
+                message: format!("internal: {message}"),
+            },
+        )
     })
+}
+
+/// [`detached`] work that can fail with a [`Fail`], raised as a `QuiddityError`.
+fn run<T: Send>(py: Python<'_>, work: impl FnOnce() -> Result<T, Fail> + Send) -> PyResult<T> {
+    detached(py, work)?.map_err(|fail| raise(py, fail))
+}
+
+/// A part argument: an integer, or `"7"`/`"p7"` text (`serve::parse_part`); `None` for the
+/// whole file.
+fn part_arg(py: Python<'_>, value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<usize>> {
+    let Some(value) = value.filter(|v| !v.is_none()) else {
+        return Ok(None);
+    };
+    if value.is_instance_of::<PyBool>() {
+        return Err(PyTypeError::new_err(
+            "part must be an int or \"pN\", not a bool",
+        ));
+    }
+    if value.is_instance_of::<PyInt>() {
+        return value
+            .extract::<usize>()
+            .map(Some)
+            .map_err(|_| raise(py, Fail::bad("part must be a non-negative index")));
+    }
+    if let Ok(text) = value.cast::<PyString>() {
+        return serve::parse_part(text.to_str()?)
+            .map(Some)
+            .map_err(|e| raise(py, Fail::bad(e)));
+    }
+    Err(PyTypeError::new_err("part must be an int or \"pN\""))
 }
 
 #[derive(Clone)]
@@ -41,68 +119,90 @@ impl Input {
         ))
     }
 
-    fn load(&self) -> Result<Part, String> {
+    /// The whole placed file, or its distinct part *part*.
+    fn load(&self, part: Option<usize>) -> Result<Part, Fail> {
         match self {
-            Self::Path(path) => {
-                step::read_step_file(std::path::Path::new(path)).map_err(|e| e.to_string())
-            }
-            Self::Bytes(bytes) => step::read_step(bytes).map_err(|e| e.to_string()),
+            Self::Path(path) => serve::load_part_file(path, part),
+            Self::Bytes(bytes) => serve::load_part_bytes("<bytes>", bytes.clone(), part),
         }
+        .map_err(Fail::from)
     }
 
     /// The STEP text: a path's bytes, gunzipped when the name ends in `.gz`.
-    fn bytes(self) -> Result<Vec<u8>, String> {
+    fn bytes(self) -> Result<Vec<u8>, Fail> {
         match self {
             Self::Path(path) => {
-                let raw = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
-                step::decode_step_file_bytes(std::path::Path::new(&path), raw)
-                    .map_err(|e| format!("{path}: {e}"))
+                let unreadable = |e: std::io::Error| Fail {
+                    code: "unreadable",
+                    message: format!("{path}: {e}"),
+                };
+                let raw = std::fs::read(&path).map_err(unreadable)?;
+                step::decode_step_file_bytes(std::path::Path::new(&path), raw).map_err(unreadable)
             }
             Self::Bytes(bytes) => Ok(bytes),
         }
     }
 
-    fn recognise(self, options: &RecognitionOptions) -> Result<String, String> {
+    fn recognition(
+        self,
+        part: Option<usize>,
+        options: &RecognitionOptions,
+    ) -> Result<serve::RecognitionOutput, Fail> {
         match self {
-            Self::Path(path) => file_api::recognise_file_with(&path, options),
-            Self::Bytes(bytes) => file_api::recognise_bytes_with(bytes, options),
+            Self::Path(path) => serve::recognise_file_part(&path, part, options),
+            Self::Bytes(bytes) => serve::recognise_bytes_part("<bytes>", bytes, part, options),
         }
+        .map(|(output, _)| output)
+        .map_err(Fail::from)
     }
 
-    fn fingerprints(self, options: &RecognitionOptions) -> Result<quiddity::Fingerprints, String> {
-        let output = match self {
-            Self::Path(path) => serve::recognise_file_with(&path, options),
-            Self::Bytes(bytes) => serve::recognise_bytes_with("<bytes>", bytes, options),
-        }
-        .map_err(|e| e.to_string())?;
-        Ok(output.0.recognition.fingerprints)
+    fn fingerprints(
+        self,
+        part: Option<usize>,
+        options: &RecognitionOptions,
+    ) -> Result<quiddity::Fingerprints, Fail> {
+        Ok(self.recognition(part, options)?.recognition.fingerprints)
     }
+}
+
+/// A `file_api` result that failed for a reason of the call's arguments.
+fn api<T>(result: Result<T, String>) -> Result<T, Fail> {
+    result.map_err(Fail::bad)
 }
 
 /// The options of one call: ``integration_budget`` is the most work units (integrand
 /// evaluations) one face's integration may take; a face that would take more is refused.
-fn options(integration_budget: Option<u64>, k_factor: Option<f64>) -> PyResult<RecognitionOptions> {
+fn options(
+    py: Python<'_>,
+    integration_budget: Option<u64>,
+    k_factor: Option<f64>,
+) -> PyResult<RecognitionOptions> {
     let mut options = RecognitionOptions::default();
     options.integration_budget = integration_budget;
     if let Some(k_factor) = k_factor {
         options
             .set_k_factor(k_factor)
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+            .map_err(|e| raise(py, Fail::bad(e.to_string())))?;
     }
     Ok(options)
 }
 
 #[pyfunction]
-#[pyo3(signature = (step, integration_budget=None, *, k_factor=None))]
+#[pyo3(signature = (step, integration_budget=None, *, k_factor=None, part=None))]
 fn recognise(
     py: Python<'_>,
     step: &Bound<'_, PyAny>,
     integration_budget: Option<u64>,
     k_factor: Option<f64>,
+    part: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<String> {
     let input = Input::extract(step)?;
-    let options = options(integration_budget, k_factor)?;
-    detached(py, || input.recognise(&options))?.map_err(PyValueError::new_err)
+    let part = part_arg(py, part)?;
+    let options = options(py, integration_budget, k_factor)?;
+    run(py, || {
+        let output = input.recognition(part, &options)?;
+        api(file_api::json(&output))
+    })
 }
 
 /// Return complete recognition and evidence as JSON from shared analysis.
@@ -121,58 +221,82 @@ fn recognise_with_evidence(
     k_factor: Option<f64>,
 ) -> PyResult<String> {
     let input = Input::extract(step)?;
-    let options = options(None, k_factor)?;
-    detached(py, || match input {
-        Input::Path(path) => file_api::recognise_with_evidence_file_options(&path, &options),
-        Input::Bytes(bytes) => file_api::recognise_with_evidence_bytes_options(bytes, &options),
-    })?
-    .map_err(PyValueError::new_err)
+    let options = options(py, None, k_factor)?;
+    run(py, || {
+        api(match input {
+            Input::Path(path) => file_api::recognise_with_evidence_file_options(&path, &options),
+            Input::Bytes(bytes) => file_api::recognise_with_evidence_bytes_options(bytes, &options),
+        })
+    })
 }
 
 #[pyfunction]
-#[pyo3(signature = (step, framed=false, integration_budget=None, *, k_factor=None))]
+#[pyo3(signature = (step, framed=false, integration_budget=None, *, k_factor=None, part=None))]
 fn evidence(
     py: Python<'_>,
     step: &Bound<'_, PyAny>,
     framed: bool,
     integration_budget: Option<u64>,
     k_factor: Option<f64>,
+    part: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<String> {
     let input = Input::extract(step)?;
-    let options = options(integration_budget, k_factor)?;
-    detached(py, || {
-        file_api::evidence_with(&input.load()?, framed, &options)
-    })?
-    .map_err(PyValueError::new_err)
+    let part = part_arg(py, part)?;
+    let options = options(py, integration_budget, k_factor)?;
+    run(py, || {
+        api(file_api::evidence_with(
+            &input.load(part)?,
+            framed,
+            &options,
+        ))
+    })
 }
 
 #[pyfunction]
-fn anchor(py: Python<'_>, step: &Bound<'_, PyAny>, face: usize) -> PyResult<String> {
+#[pyo3(signature = (step, face, *, part=None))]
+fn anchor(
+    py: Python<'_>,
+    step: &Bound<'_, PyAny>,
+    face: usize,
+    part: Option<&Bound<'_, PyAny>>,
+) -> PyResult<String> {
     let input = Input::extract(step)?;
-    detached(py, || file_api::anchor(&input.load()?, face))?.map_err(PyValueError::new_err)
+    let part = part_arg(py, part)?;
+    run(py, || api(file_api::anchor(&input.load(part)?, face)))
 }
 
 /// Anchors of several faces from one parse: a JSON array of ``anchor`` results, in the order
 /// asked (all faces in index order when ``faces`` is omitted). A face with no provable point
 /// has ``point`` and ``uv`` null and the reason in ``refused``.
 #[pyfunction]
-#[pyo3(signature = (step, faces=None))]
-fn anchors(py: Python<'_>, step: &Bound<'_, PyAny>, faces: Option<Vec<usize>>) -> PyResult<String> {
+#[pyo3(signature = (step, faces=None, *, part=None))]
+fn anchors(
+    py: Python<'_>,
+    step: &Bound<'_, PyAny>,
+    faces: Option<Vec<usize>>,
+    part: Option<&Bound<'_, PyAny>>,
+) -> PyResult<String> {
     let input = Input::extract(step)?;
-    detached(py, || file_api::anchors(&input.load()?, faces.as_deref()))?
-        .map_err(PyValueError::new_err)
+    let part = part_arg(py, part)?;
+    run(py, || {
+        api(file_api::anchors(&input.load(part)?, faces.as_deref()))
+    })
 }
 
 #[pyfunction]
-#[pyo3(signature = (step, integration_budget=None))]
+#[pyo3(signature = (step, integration_budget=None, *, part=None))]
 fn fingerprints(
     py: Python<'_>,
     step: &Bound<'_, PyAny>,
     integration_budget: Option<u64>,
+    part: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<String> {
     let input = Input::extract(step)?;
-    let options = options(integration_budget, None)?;
-    detached(py, || file_api::json(&input.fingerprints(&options)?))?.map_err(PyValueError::new_err)
+    let part = part_arg(py, part)?;
+    let options = options(py, integration_budget, None)?;
+    run(py, || {
+        api(file_api::json(&input.fingerprints(part, &options)?))
+    })
 }
 
 /// One revision for ``correspond``: STEP (a path or bytes), or fingerprints already made, as the
@@ -201,14 +325,24 @@ impl Revision {
         Input::extract(value).map(Self::Step)
     }
 
-    fn fingerprints(self, which: &str) -> Result<quiddity::Fingerprints, String> {
+    fn fingerprints(
+        self,
+        which: &str,
+        part: Option<usize>,
+    ) -> Result<quiddity::Fingerprints, Fail> {
         match self {
-            Self::Step(input) => input.fingerprints(&RecognitionOptions::default()),
+            Self::Step(input) => input.fingerprints(part, &RecognitionOptions::default()),
+            Self::Fingerprints(_) if part.is_some() => Err(Fail::bad(format!(
+                "the {which} revision is fingerprints already made; a part applies only to a \
+                 STEP file"
+            ))),
             Self::Fingerprints(text) => {
-                let value = serde_json::from_str(&text)
-                    .map_err(|e| format!("the {which} revision is not JSON: {e}"))?;
+                let value = serde_json::from_str(&text).map_err(|e| Fail {
+                    code: "bad_document",
+                    message: format!("the {which} revision is not JSON: {e}"),
+                })?;
                 serve::fingerprints_value(value, &format!("the {which} revision"))
-                    .map_err(|e| e.to_string())
+                    .map_err(Fail::from)
             }
         }
     }
@@ -217,31 +351,48 @@ impl Revision {
 /// Match the old revision's features and faces to the new one's, as JSON. Each revision is STEP
 /// (a path or bytes) or fingerprints JSON (``fingerprints``' output, or a recognition result
 /// holding them). The result's ``verdict`` is ``unchanged``, ``symmetric`` or ``changed``.
+/// ``part`` is the distinct part of both revisions, or ``old_part`` and ``new_part`` of each,
+/// when the revision is STEP.
 #[pyfunction]
+#[pyo3(signature = (old, new, *, part=None, old_part=None, new_part=None))]
 fn correspond(
     py: Python<'_>,
-    old_step: &Bound<'_, PyAny>,
-    new_step: &Bound<'_, PyAny>,
+    old: &Bound<'_, PyAny>,
+    new: &Bound<'_, PyAny>,
+    part: Option<&Bound<'_, PyAny>>,
+    old_part: Option<&Bound<'_, PyAny>>,
+    new_part: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<String> {
-    let old = Revision::extract(old_step)?;
-    let new = Revision::extract(new_step)?;
-    detached(py, || {
-        let result = serve::correspond(&old.fingerprints("old")?, &new.fingerprints("new")?)
-            .map_err(|e| e.to_string())?;
-        file_api::json(&result)
-    })?
-    .map_err(PyValueError::new_err)
+    let old = Revision::extract(old)?;
+    let new = Revision::extract(new)?;
+    let (both, old_part, new_part) = (
+        part_arg(py, part)?,
+        part_arg(py, old_part)?,
+        part_arg(py, new_part)?,
+    );
+    if both.is_some() && (old_part.is_some() || new_part.is_some()) {
+        return Err(raise(
+            py,
+            Fail::bad("part is the part of both revisions; give it, or old_part and new_part"),
+        ));
+    }
+    run(py, || {
+        let result = serve::correspond(
+            &old.fingerprints("old", old_part.or(both))?,
+            &new.fingerprints("new", new_part.or(both))?,
+        )?;
+        api(file_api::json(&result))
+    })
 }
 
 /// `quiddity parts`, with the CLI's trailing newline.
 #[pyfunction]
 fn parts(py: Python<'_>, step: &Bound<'_, PyAny>) -> PyResult<String> {
     let input = Input::extract(step)?;
-    detached(py, || {
+    run(py, || {
         let bytes = input.bytes()?;
-        file_api::parts(&bytes, &bytes).map(|json| format!("{json}\n"))
-    })?
-    .map_err(PyValueError::new_err)
+        api(file_api::parts(&bytes, &bytes))
+    })
 }
 
 /// Signed volume, centroid and inertia tensor of one solid, as JSON.
@@ -255,40 +406,40 @@ fn solid_inertia(
 ) -> PyResult<String> {
     let input = Input::extract(step)?;
     if point.is_some_and(|p| p.iter().any(|x| !x.is_finite())) {
-        return Err(PyValueError::new_err("point must have finite coordinates"));
+        return Err(raise(py, Fail::bad("point must have finite coordinates")));
     }
-    detached(py, || {
-        let part = input.load()?;
-        file_api::json(&part.solid_inertia(solid).map(|inertia| {
+    run(py, || {
+        let part = input.load(None)?;
+        api(file_api::json(&part.solid_inertia(solid).map(|inertia| {
             serde_json::json!({
                 "volume": inertia.volume,
                 "centroid": inertia.centroid,
                 "tensor": point.map_or(inertia.tensor, |p| inertia.about(p)),
             })
-        }))
-    })?
-    .map_err(PyValueError::new_err)
+        })))
+    })
 }
 
 #[pyfunction]
 fn step_entities(py: Python<'_>, step: &Bound<'_, PyAny>) -> PyResult<String> {
     let input = Input::extract(step)?;
-    detached(py, || file_api::step_entities(input.bytes()?))?.map_err(PyValueError::new_err)
+    run(py, || api(file_api::step_entities(input.bytes()?)))
 }
 
 /// JSON conversion belongs to the small Python facade; scanning/reading stays off the GIL.
 #[pyfunction]
 #[pyo3(signature = (path, out=None))]
 fn _manifest(py: Python<'_>, path: String, out: Option<String>) -> PyResult<String> {
-    detached(py, || {
-        let manifest = file_api::manifest(&path, &Default::default())?;
-        let json = file_api::json(&manifest)?;
-        if let Some(out) = out {
-            std::fs::write(&out, &json).map_err(|e| format!("{out}: {e}"))?;
-        }
-        Ok::<_, String>(json)
-    })?
-    .map_err(PyValueError::new_err)
+    run(py, || {
+        api((|| {
+            let manifest = file_api::manifest(&path, &Default::default())?;
+            let json = file_api::json(&manifest)?;
+            if let Some(out) = out {
+                std::fs::write(&out, &json).map_err(|e| format!("{out}: {e}"))?;
+            }
+            Ok::<_, String>(json)
+        })())
+    })
 }
 
 /// One immutable parsed manifest, reused across a lazy Python iteration.
@@ -303,13 +454,13 @@ impl ManifestHandle {
     #[new]
     #[pyo3(signature = (manifest_json, *, k_factor=None))]
     fn new(py: Python<'_>, manifest_json: String, k_factor: Option<f64>) -> PyResult<Self> {
-        let options = options(None, k_factor)?;
+        let options = options(py, None, k_factor)?;
         detached(py, || {
             serde_json::from_str(&manifest_json)
                 .map(|manifest| Self { manifest, options })
                 .map_err(|e| e.to_string())
         })?
-        .map_err(PyValueError::new_err)
+        .map_err(|e| raise(py, Fail::bad(e)))
     }
 
     #[staticmethod]
@@ -320,7 +471,7 @@ impl ManifestHandle {
         parts: Option<Vec<String>>,
         k_factor: Option<f64>,
     ) -> PyResult<Self> {
-        let options = options(None, k_factor)?;
+        let options = options(py, None, k_factor)?;
         detached(py, || -> Result<Self, String> {
             let input =
                 std::io::BufReader::new(std::fs::File::open(&path).map_err(|e| e.to_string())?);
@@ -332,7 +483,7 @@ impl ManifestHandle {
             };
             Ok(Self { manifest, options })
         })?
-        .map_err(PyValueError::new_err)
+        .map_err(|e| raise(py, Fail::bad(e)))
     }
 
     #[pyo3(signature = (parts=None))]
@@ -340,7 +491,7 @@ impl ManifestHandle {
         detached(py, || {
             file_api::product_ids(&self.manifest, parts.as_deref())
         })?
-        .map_err(PyValueError::new_err)
+        .map_err(|e| raise(py, Fail::bad(e)))
     }
 
     fn recognise(&self, py: Python<'_>, path: String, product_id: String) -> PyResult<String> {
@@ -353,7 +504,7 @@ impl ManifestHandle {
             )
             .map(|(json, _)| json)
         })?
-        .map_err(PyValueError::new_err)
+        .map_err(|e| raise(py, Fail::bad(e)))
     }
 }
 

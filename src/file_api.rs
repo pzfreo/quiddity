@@ -139,12 +139,19 @@ pub fn evidence_file_with(
     framed: bool,
     options: &RecognitionOptions,
 ) -> Result<String, String> {
-    evidence_with(
-        &step::read_step_file(std::path::Path::new(path)).map_err(|e| e.to_string())?,
-        framed,
-        options,
-    )
-    .map(|s| s.trim_end_matches('\n').to_owned())
+    evidence_file_part(path, None, framed, options)
+}
+
+/// [`evidence_file_with`] of one distinct part (`serve::read_selected_part`: Specify's frame and
+/// face numbering) instead of the whole placed file; `None` is the whole file.
+pub fn evidence_file_part(
+    path: &str,
+    part: Option<usize>,
+    framed: bool,
+    options: &RecognitionOptions,
+) -> Result<String, String> {
+    let part = serve::load_part_file(path, part).map_err(|e| e.to_string())?;
+    evidence_with(&part, framed, options).map(|s| s.trim_end_matches('\n').to_owned())
 }
 
 /// A proved point on a face; out-of-range indices are refused before entering the kernel.
@@ -197,6 +204,16 @@ pub fn fingerprints_file(path: &str) -> Result<String, String> {
 
 /// [`fingerprints_file`] under *options* ([`crate::fingerprints_with`]).
 pub fn fingerprints_file_with(path: &str, options: &RecognitionOptions) -> Result<String, String> {
+    fingerprints_file_part(path, None, options)
+}
+
+/// [`fingerprints_file_with`] of one distinct part (`serve::read_selected_part`); `None` is the
+/// whole file.
+pub fn fingerprints_file_part(
+    path: &str,
+    part: Option<usize>,
+    options: &RecognitionOptions,
+) -> Result<String, String> {
     if options.integration_budget.is_some()
         && !(serve::is_step(path) || crate::part_input::is_f3d(path))
     {
@@ -205,7 +222,7 @@ pub fn fingerprints_file_with(path: &str, options: &RecognitionOptions) -> Resul
              fingerprints read from JSON"
         ));
     }
-    let (output, _) = serve::recognise_file_with(path, options).map_err(|e| e.to_string())?;
+    let (output, _) = serve::recognise_file_part(path, part, options).map_err(|e| e.to_string())?;
     serde_json::to_string_pretty(&output.recognition.fingerprints).map_err(|e| e.to_string())
 }
 

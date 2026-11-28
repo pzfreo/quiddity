@@ -143,8 +143,8 @@ for product_id, result in quiddity.recognise_products(
 
 All paths accept `str` or `os.PathLike`. A `manifest` argument accepts a dict or a
 JSON file path, not inline JSON text. Recognition returns the same envelope as
-`json.loads(quiddity.recognise(...))` for that part; existing `recognise` continues
-to return JSON text. `recognise_products` is a lazy iterator of `(id, result_dict)`
+`quiddity.recognise(..., part=N)` would give for that part (the part's own frame); `recognise`
+also returns a dict. `recognise_products` is a lazy iterator of `(id, result_dict)`
 in manifest order: it validates the selection before reading the first product,
 then reads and recognises one at each iteration. Path manifests are read through a
 Rust buffered reader; selections retain only requested products. The immutable

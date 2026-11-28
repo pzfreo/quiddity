@@ -26,12 +26,12 @@ def cli(*args):
 @pytest.mark.parametrize("fixture", ["filleted_plate_with_holes.step", "turned_body_disc.step", "golden_oriented_slots.step"])
 def test_recognise_matches_cli(fixture):
     path = FIXTURES / fixture
-    text = quiddity.recognise(str(path))
+    data = quiddity.recognise(str(path))
     run = cli(path)
     assert run.returncode == 0, run.stderr
-    assert text.encode() == run.stdout
-    assert quiddity.recognise(path.read_bytes()) == text
-    document = json.loads(text)["document"]
+    assert data == json.loads(run.stdout)
+    assert quiddity.recognise(path.read_bytes()) == data
+    document = data["document"]
     assert document["schema_version"] == "quiddity-rust/recognition/6"
     assert document["coordinate_space"] == "file"
     assert document["source_sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
@@ -39,13 +39,13 @@ def test_recognise_matches_cli(fixture):
     native_cli = os.environ.get("QUIDDITY_CLI")
     if native_cli:
         native = subprocess.run([native_cli, str(path)], capture_output=True, check=True)
-        assert text.encode() == native.stdout
+        assert data == json.loads(native.stdout)
 
 
 @pytest.mark.parametrize("framed", [False, True])
 def test_evidence(framed):
-    data = json.loads(quiddity.evidence(PLATE.read_bytes(), framed=framed))
-    assert data == json.loads(quiddity.evidence(str(PLATE), framed=framed))
+    data = quiddity.evidence(PLATE.read_bytes(), framed=framed)
+    assert data == quiddity.evidence(str(PLATE), framed=framed)
     assert data["schema_version"] == "quiddity-rust/evidence/1"
     assert data["coordinate_space"] == ("part" if framed else "file")
     assert (data["frame"] is not None) == framed
@@ -71,9 +71,9 @@ def test_evidence(framed):
 
 
 def test_evidence_sources_name_step_entities():
-    data = json.loads(quiddity.evidence(str(PLATE)))
-    types = {row["id"]: row["types"] for row in json.loads(quiddity.step_entities(str(PLATE)))}
-    (part,) = json.loads(quiddity.parts(str(PLATE)))["parts"]
+    data = quiddity.evidence(str(PLATE))
+    types = {row["id"]: row["types"] for row in quiddity.step_entities(str(PLATE))}
+    (part,) = quiddity.parts(str(PLATE))["parts"]
     assert len(data["edge_sources"]) == part["edges"] and part["edges"] > 0
     assert len(data["face_sources"]) == part["faces"]
     assert all(types[source["entity"]] == ["ADVANCED_FACE"] for source in data["face_sources"])
@@ -84,34 +84,33 @@ def test_evidence_sources_name_step_entities():
 
 @pytest.mark.parametrize("fixture", [PLATE, FIXTURES / "ap242/specify/assembly_plate_pin.step.gz"])
 def test_parts_matches_cli(fixture):
-    text = quiddity.parts(str(fixture))
+    data = quiddity.parts(str(fixture))
     run = cli("parts", fixture)
     assert run.returncode == 0, run.stderr
-    assert text.encode() == run.stdout
-    data = json.loads(text)
+    assert data == json.loads(run.stdout)
     assert data["format"] == "quiddity-parts"
     assert [p["part"] for p in data["parts"]] == list(range(len(data["parts"])))
     raw = fixture.read_bytes()
-    assert quiddity.parts(gzip.decompress(raw) if fixture.suffix == ".gz" else raw) == text
+    assert quiddity.parts(gzip.decompress(raw) if fixture.suffix == ".gz" else raw) == data
 
 
 def test_solid_inertia_uses_the_signed_volume_and_parallel_axis():
     cube = FIXTURES / "ties/cube.step"
-    centroidal = json.loads(quiddity.solid_inertia(str(cube)))
+    centroidal = quiddity.solid_inertia(str(cube))
     assert centroidal["volume"] == pytest.approx(1000.0, rel=1e-12)
     assert centroidal["centroid"] == pytest.approx([0.0, 0.0, 0.0], abs=1e-12)
     i = 1000.0 * 200.0 / 12.0
     for row, expected in zip(centroidal["tensor"], [[i, 0, 0], [0, i, 0], [0, 0, i]], strict=True):
         assert row == pytest.approx(expected, rel=1e-12, abs=1e-10)
-    shifted = json.loads(quiddity.solid_inertia(cube.read_bytes(), point=(2.0, 3.0, -4.0)))
+    shifted = quiddity.solid_inertia(cube.read_bytes(), point=(2.0, 3.0, -4.0))
     assert shifted["tensor"][0] == pytest.approx([i + 25000.0, -6000.0, 8000.0], rel=1e-12)
-    assert json.loads(quiddity.solid_inertia(str(cube), solid=1)) is None
+    assert quiddity.solid_inertia(str(cube), solid=1) is None
 
 
 def test_step_entities_in_file_order():
     text = PLATE.read_bytes()
-    rows = json.loads(quiddity.step_entities(str(PLATE)))
-    assert rows == json.loads(quiddity.step_entities(text))
+    rows = quiddity.step_entities(str(PLATE))
+    assert rows == quiddity.step_entities(text)
     # An independent scan, with strings emptied (this fixture has no comments).
     data = re.sub(rb"'(?:[^']|'')*'", b"''", text[text.index(b"\nDATA;") + 6:text.rindex(b"ENDSEC;")])
     scanned = re.findall(rb"#(\d+)\s*=\s*([^;]*);", data)
@@ -137,7 +136,7 @@ DATA;
 ENDSEC;
 END-ISO-10303-21;
 """
-    assert json.loads(quiddity.step_entities(small)) == [
+    assert quiddity.step_entities(small) == [
         {"id": 5, "types": ["CARTESIAN_POINT"], "refs": []},
         {"id": 2, "types": ["LENGTH_UNIT", "NAMED_UNIT", "SI_UNIT"], "refs": []},
         {"id": 3, "types": ["VERTEX_POINT"], "refs": [5]},
@@ -152,14 +151,14 @@ def test_framed_evidence_refusal():
 
 
 def test_anchor_and_fingerprints():
-    anchor = json.loads(quiddity.anchor(str(PLATE), 0))
-    assert anchor == json.loads(quiddity.anchor(PLATE.read_bytes(), 0))
+    anchor = quiddity.anchor(str(PLATE), 0)
+    assert anchor == quiddity.anchor(PLATE.read_bytes(), 0)
     assert anchor["face"] == 0
     assert len(anchor["point"]) == 3 and len(anchor["uv"]) == 2
-    fp = json.loads(quiddity.fingerprints(str(PLATE)))
+    fp = quiddity.fingerprints(str(PLATE))
     assert fp["fingerprint_version"] == "quiddity-rust/fingerprint/5"
-    assert fp == json.loads(quiddity.fingerprints(PLATE.read_bytes()))
-    assert fp == json.loads(quiddity.recognise(str(PLATE)))["fingerprints"]
+    assert fp == quiddity.fingerprints(PLATE.read_bytes())
+    assert fp == quiddity.recognise(str(PLATE))["fingerprints"]
     assert fp == json.loads(cli("fingerprints", PLATE).stdout)
     with pytest.raises(ValueError, match="out of range"):
         quiddity.anchor(str(PLATE), 100000)
@@ -168,15 +167,15 @@ def test_anchor_and_fingerprints():
 
 
 def test_anchors_batch_equals_single_calls():
-    rows = json.loads(quiddity.anchors(str(PLATE)))
+    rows = quiddity.anchors(str(PLATE))
     assert len(rows) > 10
-    assert rows == json.loads(quiddity.anchors(PLATE.read_bytes()))
+    assert rows == quiddity.anchors(PLATE.read_bytes())
     for face, row in enumerate(rows):
-        assert row == json.loads(quiddity.anchor(str(PLATE), face))
-    picked = json.loads(quiddity.anchors(str(PLATE), [3, 0, 3]))
+        assert row == quiddity.anchor(str(PLATE), face)
+    picked = quiddity.anchors(str(PLATE), [3, 0, 3])
     assert [r["face"] for r in picked] == [3, 0, 3]
     assert picked == [rows[3], rows[0], rows[3]]
-    assert json.loads(quiddity.anchors(str(PLATE), [])) == []
+    assert quiddity.anchors(str(PLATE), []) == []
     with pytest.raises(ValueError, match="out of range"):
         quiddity.anchors(str(PLATE), [0, 100000])
     with pytest.raises(OverflowError):
@@ -187,7 +186,7 @@ def test_anchors_refused_face_row():
     open_step = FIXTURES / "unmeasured_face_open.step"
     with pytest.raises(ValueError) as why:
         quiddity.anchor(str(open_step), 6)
-    (row,) = json.loads(quiddity.anchors(str(open_step), [6]))
+    (row,) = quiddity.anchors(str(open_step), [6])
     assert row == {"face": 6, "point": None, "uv": None, "refused": str(why.value)}
 
 
@@ -195,24 +194,24 @@ def test_integration_budget_round_trip():
     sheet = FIXTURES / "integration_budget_sheet.step.gz"
     plain = quiddity.recognise(str(sheet))
     assert quiddity.recognise(str(sheet), integration_budget=None) == plain
-    assert "budget" not in json.loads(plain)["document"]
+    assert "budget" not in plain["document"]
     # The B-spline sheet (face 2) takes far more work than the bore or the planes.
-    budgeted = json.loads(quiddity.recognise(gzip.decompress(sheet.read_bytes()), integration_budget=400_000))
+    budgeted = quiddity.recognise(gzip.decompress(sheet.read_bytes()), integration_budget=400_000)
     assert budgeted["document"]["budget"] == {"limit": 400_000, "refused_faces": [2], "count": 1, "frame_refused": True}
     (refusal,) = [r for r in budgeted["document"]["records"] if r["family"] == "integration_budget_refusals"]
     assert refusal["faces"] == [2] and refusal["parameters"]["reason"] == "integration_budget"
     run = cli(sheet, "--integration-budget", 400_000)
     assert run.returncode == 0, run.stderr
     assert json.loads(run.stdout)["document"]["budget"] == budgeted["document"]["budget"]
-    evidence = json.loads(quiddity.evidence(str(sheet), integration_budget=400_000))
+    evidence = quiddity.evidence(str(sheet), integration_budget=400_000)
     assert evidence["budget"]["refused_faces"] == [2]
-    assert json.loads(quiddity.fingerprints(str(sheet), integration_budget=400_000)) == budgeted["fingerprints"]
+    assert quiddity.fingerprints(str(sheet), integration_budget=400_000) == budgeted["fingerprints"]
     assert quiddity.fingerprints(str(sheet)) == quiddity.fingerprints(str(sheet), integration_budget=None)
 
 
 def test_k_factor_sets_bend_allowance():
     path = FIXTURES / "sheet-metal/coaxial-flanges.step.gz"
-    result = json.loads(quiddity.recognise(str(path), k_factor=0.45))
+    result = quiddity.recognise(str(path), k_factor=0.45)
     (sheet,) = result["sheet_metal_bodies"]
     assert sheet["flat_pattern"]["k_factor"] == 0.45
     assert len(sheet["bends"]) == 4
@@ -224,7 +223,7 @@ def test_k_factor_sets_bend_allowance():
 def test_correspond():
     before = gzip.decompress((FIXTURES / "revisions/hole_moved.old.step.gz").read_bytes())
     after = gzip.decompress((FIXTURES / "revisions/hole_moved.new.step.gz").read_bytes())
-    result = json.loads(quiddity.correspond(before, after))
+    result = quiddity.correspond(before, after)
     assert result == json.loads(cli("correspond", FIXTURES / "revisions/hole_moved.old.step.gz", FIXTURES / "revisions/hole_moved.new.step.gz").stdout)
     assert result["features"]
     assert result["verdict"] == "changed"
@@ -233,12 +232,15 @@ def test_correspond():
 def test_correspond_takes_fingerprints_json_or_a_recognition_result():
     old = FIXTURES / "revisions/hole_moved.old.step.gz"
     new = FIXTURES / "revisions/hole_moved.new.step.gz"
-    expected = json.loads(quiddity.correspond(str(old), str(new)))
+    expected = quiddity.correspond(str(old), str(new))
     stored = quiddity.fingerprints(str(old))
     recognition = quiddity.recognise(str(new))
-    assert json.loads(quiddity.correspond(stored, str(new))) == expected
-    assert json.loads(quiddity.correspond(stored.encode(), recognition)) == expected
-    same = json.loads(quiddity.correspond(stored, stored))
+    # A revision is the dict a call returned, or its JSON text.
+    assert quiddity.correspond(stored, str(new)) == expected
+    assert quiddity.correspond(json.dumps(stored), str(new)) == expected
+    assert quiddity.correspond(json.dumps(stored).encode(), recognition) == expected
+    assert quiddity.correspond(json.dumps(stored).encode(), json.dumps(recognition)) == expected
+    same = quiddity.correspond(stored, stored)
     assert same["verdict"] == "unchanged"
 
 
@@ -246,7 +248,7 @@ def test_capabilities_version_and_console_script():
     assert quiddity.__version__ == "0.6.0"
     assert not importlib.metadata.requires("quiddity")
     assert importlib.metadata.metadata("quiddity")["Requires-Python"] == ">=3.11"
-    caps = json.loads(quiddity.capabilities())
+    caps = quiddity.capabilities()
     assert caps["evidence"] == "quiddity-rust/evidence/1"
     assert caps["fingerprints"] == "quiddity-rust/fingerprint/5"
     assert caps["pmi_json_import"] is True
@@ -282,14 +284,14 @@ def test_nist_ctc_counts():
     assert len(cases) == 5
     for item in cases:
         expected = Counter(feature["family"] for feature in item["view"]["Ok"]["features"])
-        actual = json.loads(quiddity.evidence(str(Path(corpus) / item["file"])))
+        actual = quiddity.evidence(str(Path(corpus) / item["file"]))
         assert Counter(feature["family"] for feature in actual["features"]) == expected, item["file"]
-        recognised = json.loads(quiddity.recognise(str(Path(corpus) / item["file"])))
+        recognised = quiddity.recognise(str(Path(corpus) / item["file"]))
         assert recognised["document"]["face_count"] == actual["face_count"]
 
 
 def test_helical_spring_record():
-    data = json.loads(quiddity.recognise(str(FIXTURES / "helical_springs/segmented.step.gz")))
+    data = quiddity.recognise(str(FIXTURES / "helical_springs/segmented.step.gz"))
     spring, = data["helical_springs"]
     assert spring["wire_diameter"] == pytest.approx(1.5)
     assert spring["mean_diameter"] == pytest.approx(24)
@@ -344,3 +346,78 @@ def test_internal_panic_is_an_exception():
             assert str(error) == f"internal: {message}"
         else:
             pytest.fail("internal panic did not raise QuiddityError")
+
+
+ASSEMBLY = FIXTURES / "ap242/specify/assembly_plate_pin.step.gz"
+
+
+def test_a_part_of_an_assembly_is_read_in_its_own_frame_and_numbering():
+    listed = quiddity.parts(str(ASSEMBLY))["parts"]
+    assert len(listed) > 1
+    for entry in listed:
+        n = entry["part"]
+        whole = quiddity.recognise(str(ASSEMBLY), part=n)
+        # The face count and numbering are the part's own (`quiddity parts`, Specify's read_part).
+        assert whole["document"]["face_count"] == entry["faces"]
+        evidence = quiddity.evidence(str(ASSEMBLY), part=n)
+        assert len(evidence["face_sources"]) == entry["faces"]
+        rows = quiddity.anchors(str(ASSEMBLY), part=n)
+        assert [row["face"] for row in rows] == list(range(entry["faces"]))
+        # "pN" and N name the same part, whatever the call.
+        assert quiddity.recognise(str(ASSEMBLY), part=f"p{n}") == whole
+        assert quiddity.recognise(str(ASSEMBLY), part=str(n)) == whole
+        assert quiddity.evidence(str(ASSEMBLY), part=f"p{n}") == evidence
+        assert quiddity.anchors(str(ASSEMBLY), part=f"p{n}") == rows
+        assert quiddity.anchor(str(ASSEMBLY), 0, part=n) == quiddity.anchor(str(ASSEMBLY), 0, part=f"p{n}") == rows[0]
+        fp = quiddity.fingerprints(str(ASSEMBLY), part=n)
+        assert fp == whole["fingerprints"] == quiddity.fingerprints(str(ASSEMBLY), part=f"p{n}")
+        # The same through the CLI.
+        run = cli(ASSEMBLY, "--part", f"p{n}")
+        assert run.returncode == 0, run.stderr
+        assert json.loads(run.stdout) == whole
+
+
+def test_part_is_refused_when_absent_or_malformed():
+    count = len(quiddity.parts(str(ASSEMBLY))["parts"])
+    for bad in (count, f"p{count}"):
+        with pytest.raises(quiddity.QuiddityError, match="no part") as why:
+            quiddity.recognise(str(ASSEMBLY), part=bad)
+        assert why.value.code == "bad_request"
+    for bad in ("seven", "p", -1):
+        with pytest.raises(quiddity.QuiddityError) as why:
+            quiddity.fingerprints(str(ASSEMBLY), part=bad)
+        assert why.value.code == "bad_request"
+    with pytest.raises(TypeError):
+        quiddity.recognise(str(ASSEMBLY), part=1.5)
+    with pytest.raises(TypeError):
+        quiddity.recognise(str(ASSEMBLY), part=True)
+
+
+def test_correspond_parts():
+    expected = quiddity.correspond(str(ASSEMBLY), str(ASSEMBLY), part=1)
+    assert expected["verdict"] == "unchanged"
+    assert quiddity.correspond(str(ASSEMBLY), str(ASSEMBLY), old_part="p1", new_part=1) == expected
+    stored = quiddity.fingerprints(str(ASSEMBLY), part=1)
+    assert quiddity.correspond(stored, str(ASSEMBLY), new_part="p1") == expected
+    with pytest.raises(quiddity.QuiddityError, match="both") as why:
+        quiddity.correspond(str(ASSEMBLY), str(ASSEMBLY), part=1, old_part=1)
+    assert why.value.code == "bad_request"
+    with pytest.raises(quiddity.QuiddityError, match="already made") as why:
+        quiddity.correspond(stored, str(ASSEMBLY), part=1)
+    assert why.value.code == "bad_request"
+
+
+def test_errors_are_quiddity_errors_with_serve_codes():
+    assert issubclass(quiddity.QuiddityError, ValueError)
+    cases = [
+        (lambda: quiddity.recognise(str(FIXTURES / "does-not-exist.step")), "unreadable"),
+        (lambda: quiddity.recognise(b"this is not STEP"), "broken_step"),
+        (lambda: quiddity.anchor(str(PLATE), 100000), "bad_request"),
+        (lambda: quiddity.correspond("{}", str(PLATE)), "bad_document"),
+    ]
+    for call, code in cases:
+        with pytest.raises(quiddity.QuiddityError) as why:
+            call()
+        assert why.value.code == code, why.value
+        with pytest.raises(ValueError):
+            call()

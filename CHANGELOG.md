@@ -14,6 +14,57 @@ Pending version: 0.7.0
   so later fields will not break code that reads it. Code that built a `Correspondence` literal
   must now get one from `correspond`.
 
+### Breaking (Python)
+
+- Every function returns Python objects, not JSON text: `recognise`, `recognise_with_evidence`,
+  `evidence`, `anchor`, `anchors`, `fingerprints`, `correspond`, `parts`, `solid_inertia`,
+  `step_entities` and `capabilities` give a dict (a list for `anchors` and `step_entities`; `None`
+  for a missing solid in `solid_inertia`). Drop the `json.loads` around them. `parts` and
+  `capabilities` no longer end in a newline, as there is no text. `correspond` also takes the
+  dict a call returned for a revision, beside STEP and JSON text. Specify, draftwright and
+  draftwright-mcp callers that `json.loads` a result need the change (listed in the 0.7.0 notes).
+- `correspond(old_step, new_step)` is `correspond(old, new)`: the parameters take fingerprints
+  as well as STEP.
+- Every refusal raises `QuiddityError`, now a `ValueError` subclass (it was a `RuntimeError` for
+  caught panics only; the other refusals were bare `ValueError`s), with a `code` attribute that
+  is one of `quiddity serve`'s error codes (`bad_request`, `unreadable`, `broken_step`,
+  `broken_f3d`, `bad_document`, `internal`). `except ValueError` keeps working; code that caught
+  panics with `except RuntimeError` must catch `QuiddityError`. Manifest functions raise it with
+  `bad_request`. Error messages of calls that read a STEP file now begin with the path (`<bytes>:`
+  for bytes).
+
+### Python: one part of an assembly, in the caller's frame
+
+- `recognise`, `fingerprints`, `evidence`, `anchor`, `anchors` and `correspond` take an optional
+  `part=`, so one part of an assembly is recognised in its own frame and face numbering, as
+  Specify reads it with `haecceity::step::read_part`, instead of the whole placed file.
+  `correspond` takes `part=` for both revisions, or `old_part=` and `new_part=`. A part is its
+  index in `parts()` as an integer or `"pN"` (the manifest's product id); a missing part is
+  `QuiddityError` `bad_request`, as is a part for a revision that is already fingerprints.
+  Without a part nothing changes. See `docs/python.md`.
+- An integer is accepted wherever `"pN"` is, and the reverse: `recognise_product` and
+  `recognise_products` take `7` for `"p7"`, and `quiddity.pmi`'s `part` takes `"p7"` for `7`.
+
+### CLI: `--part`
+
+- `quiddity <file> --part N`, `quiddity evidence --part N`, `quiddity fingerprints --part N`
+  and `quiddity correspond --part N` (or `--old-part N --new-part M`) work on one distinct part
+  as `quiddity parts` lists it, read as Specify reads it. `N` is `7` or `p7`. `--part` with a
+  JSON revision, or with `--old-part` or `--new-part`, is a usage error. `quiddity recognise
+  --parts` takes `7` for `p7` and `quiddity pmi read --part` takes `p7` for `7`.
+
+### Serve: `part`
+
+- `recognise` takes an optional `part` and `correspond` takes `part` (both revisions), or
+  `old_part` and `new_part`: an integer or `"pN"`. A missing part, a malformed one, both forms
+  together, or a part for a revision given as fingerprints is `bad_request`.
+
+### Rust API
+
+- Added `serve::{recognise_file_part, recognise_bytes_part, fingerprints_file_part,
+  read_selected_part, load_part_file, load_part_bytes, parse_part}` and
+  `file_api::{evidence_file_part, fingerprints_file_part}`.
+
 ### Correspondence
 
 - `correspond` gives a `verdict`: `unchanged`, `symmetric` or `changed`. For a symmetric part

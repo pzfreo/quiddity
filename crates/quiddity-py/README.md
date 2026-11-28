@@ -4,9 +4,9 @@ Rust-built STEP manufacturing feature recognition for CPython 3.11+, with no Pyt
 runtime dependencies. This replaces Python quiddity 0.3.11 with a new file-based API.
 
 ```python
-import json, quiddity
-result = json.loads(quiddity.recognise("part.step"))
-features = json.loads(quiddity.evidence("part.step"))["features"]
+import quiddity
+result = quiddity.recognise("part.step")
+features = quiddity.evidence("part.step")["features"]
 ```
 
 Pass `k_factor=0.45` to use that K-factor for sheet-metal flat patterns. It

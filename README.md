@@ -203,9 +203,9 @@ Either side can also be saved recognition JSON. In Rust, use
 ## Python and Rust
 
 ```python
-import json, quiddity
+import quiddity
 
-document = json.loads(quiddity.recognise("part.step"))["document"]
+document = quiddity.recognise("part.step")["document"]
 for feature in document["records"]:
     print(feature["family"], feature["parameters"], feature["faces"])
 ```

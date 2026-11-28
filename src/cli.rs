@@ -10,6 +10,12 @@
 //! Each revision is a recognition result written by `quiddity <file.step>`, or a STEP file
 //! (recognised on the spot).
 //!
+//! `--part N` (or `p7`) on `quiddity <file.step>`, `evidence`, `fingerprints` and `correspond`
+//! works on one distinct part of an assembly, as `quiddity parts` lists it: read as Specify
+//! reads it (`haecceity::step::read_part`), in the part's own frame and face numbering, rather
+//! than the whole placed file. `correspond` takes `--part` for both revisions, or `--old-part`
+//! and `--new-part`; a part for a revision that is a JSON file is refused.
+//!
 //! `quiddity parts <file.step>`: the file's distinct parts (index, name, face and edge counts,
 //! placements) and the binding (the STEP text's sha256 and the PMI reader version) that face
 //! and edge numbers refer to.
@@ -104,8 +110,34 @@ struct Cli {
     file: Option<String>,
     #[command(flatten)]
     recognition: RecognitionArgs,
+    #[command(flatten)]
+    part: PartArg,
     #[command(subcommand)]
     command: Option<Command>,
+}
+
+/// `--part`, on the commands that read a STEP file as a whole.
+#[derive(Args, Default)]
+struct PartArg {
+    /// work on one distinct part (`quiddity parts` index N or pN), in its own frame and face
+    /// numbering, instead of the whole placed file
+    #[arg(long, value_name = "N", allow_hyphen_values = true)]
+    part: Option<String>,
+}
+
+/// A part argument's index; a usage error of the command at *path* when it is not one.
+fn part_index(path: &[&str], text: Option<&str>, flag: &str) -> Result<Option<usize>, u8> {
+    text.map(|t| serve::parse_part(t).map_err(|e| usage_error(path, &format!("{flag}: {e}"))))
+        .transpose()
+}
+
+/// A manifest product id: `p7`, or the integer 7 for the same product.
+fn product_id(text: &str) -> String {
+    if text.bytes().all(|b| b.is_ascii_digit()) && !text.is_empty() {
+        format!("p{text}")
+    } else {
+        text.to_owned()
+    }
 }
 
 #[derive(Args)]
@@ -153,7 +185,7 @@ enum Command {
         manifest: String,
         #[arg(long, value_name = "DIR")]
         out_dir: PathBuf,
-        #[arg(long, value_delimiter = ',', value_name = "p0,p7,…")]
+        #[arg(long, value_delimiter = ',', value_name = "p0,7,…")]
         parts: Option<Vec<String>>,
         /// also read and hash the entire source
         #[arg(long)]
@@ -176,6 +208,15 @@ enum Command {
         /// the new revision, likewise
         #[arg(value_name = "NEW.JSON|NEW.STEP", allow_hyphen_values = true)]
         new: String,
+        /// the part of both revisions, when STEP (`quiddity parts` index N or pN)
+        #[arg(long, value_name = "N", allow_hyphen_values = true)]
+        part: Option<String>,
+        /// the part of the old revision, when STEP; not with --part
+        #[arg(long, value_name = "N", allow_hyphen_values = true)]
+        old_part: Option<String>,
+        /// the part of the new revision, when STEP; not with --part
+        #[arg(long, value_name = "N", allow_hyphen_values = true)]
+        new_part: Option<String>,
     },
     /// print the part's recognition evidence as JSON
     Evidence {
@@ -186,6 +227,8 @@ enum Command {
         framed: bool,
         #[command(flatten)]
         recognition: RecognitionArgs,
+        #[command(flatten)]
+        part: PartArg,
     },
     /// print the part's feature fingerprints as JSON
     Fingerprints {
@@ -194,6 +237,8 @@ enum Command {
         /// refuse any face whose integration would take more than N work units
         #[arg(long, value_name = "N")]
         integration_budget: Option<u64>,
+        #[command(flatten)]
+        part: PartArg,
     },
     /// print this build's versioned capabilities as JSON
     Capabilities,
@@ -275,9 +320,17 @@ pub fn main(args: &[String]) -> u8 {
     };
     let command = match (cli.file, cli.command) {
         (Some(path), _) => {
+            let part = match part_index(&[], cli.part.part.as_deref(), "--part") {
+                Ok(part) => part,
+                Err(code) => return code,
+            };
             return print(
-                recognise(&path, &cli.recognition.options()).map_err(|failure| failure.to_string()),
+                recognise(&path, part, &cli.recognition.options())
+                    .map_err(|failure| failure.to_string()),
             );
+        }
+        (None, None) if cli.part.part.is_some() => {
+            return usage_error(&[], "--part needs a STEP file");
         }
         (None, None) if cli.recognition.integration_budget.is_some() => {
             return usage_error(&[], "--integration-budget needs a STEP file");
@@ -306,6 +359,8 @@ pub fn main(args: &[String]) -> u8 {
             fallback_whole_file,
             recognition,
         } => {
+            // `7` names the product `p7`.
+            let parts = parts.map(|ids| ids.iter().map(|id| product_id(id)).collect::<Vec<_>>());
             return finish(manifest_recognise(
                 &file,
                 &manifest,
@@ -339,20 +394,61 @@ pub fn main(args: &[String]) -> u8 {
         Command::Fingerprints {
             file,
             integration_budget,
-        } => crate::file_api::fingerprints_file_with(
-            &file,
-            &crate::RecognitionOptions {
-                integration_budget,
-                ..Default::default()
-            },
-        ),
+            part,
+        } => {
+            let part = match part_index(&["fingerprints"], part.part.as_deref(), "--part") {
+                Ok(part) => part,
+                Err(code) => return code,
+            };
+            crate::file_api::fingerprints_file_part(
+                &file,
+                part,
+                &crate::RecognitionOptions {
+                    integration_budget,
+                    ..Default::default()
+                },
+            )
+        }
         Command::Evidence {
             file,
             framed,
             recognition,
-        } => crate::file_api::evidence_file_with(&file, framed, &recognition.options()),
-        Command::Correspond { old, new } => {
-            correspond(&old, &new).map_err(|failure| failure.to_string())
+            part,
+        } => {
+            let part = match part_index(&["evidence"], part.part.as_deref(), "--part") {
+                Ok(part) => part,
+                Err(code) => return code,
+            };
+            crate::file_api::evidence_file_part(&file, part, framed, &recognition.options())
+        }
+        Command::Correspond {
+            old,
+            new,
+            part,
+            old_part,
+            new_part,
+        } => {
+            let path = ["correspond"];
+            if part.is_some() && (old_part.is_some() || new_part.is_some()) {
+                return usage_error(
+                    &path,
+                    "--part is the part of both revisions; give it, or --old-part and --new-part",
+                );
+            }
+            let parse = |text: &Option<String>, flag| part_index(&path, text.as_deref(), flag);
+            let both = match parse(&part, "--part") {
+                Ok(p) => p,
+                Err(code) => return code,
+            };
+            let old_part = match parse(&old_part, "--old-part") {
+                Ok(p) => p.or(both),
+                Err(code) => return code,
+            };
+            let new_part = match parse(&new_part, "--new-part") {
+                Ok(p) => p.or(both),
+                Err(code) => return code,
+            };
+            correspond(&old, old_part, &new, new_part).map_err(|failure| failure.to_string())
         }
         Command::Parts { file } => parts(&file),
         Command::Brep(b) => brep(&b),
@@ -362,7 +458,10 @@ pub fn main(args: &[String]) -> u8 {
         } => pmi_interchange::run(command),
         Command::Pmi {
             command: Pmi::Read { file, part },
-        } => match part.map(|n| n.parse::<usize>().map_err(|_| n)).transpose() {
+        } => match part
+            .map(|n| serve::parse_part(&n).map_err(|_| n))
+            .transpose()
+        {
             Ok(part) => pmi_read(&file, part),
             Err(n) => {
                 return usage_error(
@@ -405,19 +504,29 @@ fn warn(warnings: Vec<String>) {
     }
 }
 
-fn recognise(path: &str, options: &crate::RecognitionOptions) -> Result<String, Failure> {
-    let (output, warning) = serve::recognise_file_with(path, options)?;
+fn recognise(
+    path: &str,
+    part: Option<usize>,
+    options: &crate::RecognitionOptions,
+) -> Result<String, Failure> {
+    let (output, warning) = serve::recognise_file_part(path, part, options)?;
     warn(warning);
     Ok(serde_json::to_string_pretty(&output).expect("records serialise"))
 }
 
-fn correspond(old: &str, new: &str) -> Result<String, Failure> {
-    let revision = |path| {
-        let (fingerprints, warning) = serve::fingerprints_file(path)?;
+fn correspond(
+    old: &str,
+    old_part: Option<usize>,
+    new: &str,
+    new_part: Option<usize>,
+) -> Result<String, Failure> {
+    let revision = |path, part| {
+        let (fingerprints, warning) =
+            serve::fingerprints_file_part(path, part, &crate::RecognitionOptions::default())?;
         warn(warning);
         Ok::<_, Failure>(fingerprints)
     };
-    let c = serve::correspond(&revision(old)?, &revision(new)?)?;
+    let c = serve::correspond(&revision(old, old_part)?, &revision(new, new_part)?)?;
     Ok(serde_json::to_string_pretty(&c).expect("a correspondence serialises"))
 }
 

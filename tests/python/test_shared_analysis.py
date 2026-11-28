@@ -25,12 +25,10 @@ FIXTURES = ROOT / "tests" / "fixtures"
 def test_shared_analysis_matches_both_public_calls(fixture, as_bytes):
     path = FIXTURES / fixture
     step = path.read_bytes() if as_bytes else str(path)
-    recognition = json.loads(quiddity.recognise(step))
+    recognition = quiddity.recognise(step)
     framed = recognition["document"]["frame"]["status"] == "inferred"
-    evidence = json.loads(quiddity.evidence(step, framed=framed))
-    raw = quiddity.recognise_with_evidence(step)
-    result = json.loads(raw)
-    assert raw.endswith("\n")
+    evidence = quiddity.evidence(step, framed=framed)
+    result = quiddity.recognise_with_evidence(step)
     assert result == {
         "schema_version": "quiddity-rust/analysis/1",
         "recognition": recognition,
@@ -46,11 +44,11 @@ def test_shared_analysis_gzip_preserves_file_digest(tmp_path):
     payload = (FIXTURES / "golden_simple_through_hole.step").read_bytes()
     path = tmp_path / "part.step.gz"
     path.write_bytes(gzip.compress(payload, mtime=0))
-    result = json.loads(quiddity.recognise_with_evidence(str(path)))
-    assert result["recognition"] == json.loads(quiddity.recognise(str(path)))
+    result = quiddity.recognise_with_evidence(str(path))
+    assert result["recognition"] == quiddity.recognise(str(path))
     assert result["recognition"]["document"]["source_sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
     framed = result["recognition"]["document"]["frame"]["status"] == "inferred"
-    assert result["evidence"] == json.loads(quiddity.evidence(str(path), framed=framed))
+    assert result["evidence"] == quiddity.evidence(str(path), framed=framed)
     assert result["evidence_error"] is None
 
 
@@ -69,11 +67,11 @@ def test_shared_analysis_keeps_local_refusal_and_independent_evidence(tmp_path, 
     path = tmp_path / "unowned-open-pocket.step"
     path.write_bytes(payload)
     step = payload if as_bytes else str(path)
-    recognition = json.loads(quiddity.recognise(step))
+    recognition = quiddity.recognise(step)
     assert recognition["document"]["frame"]["status"] == "refused"
     assert recognition["document"]["records"]
-    evidence = json.loads(quiddity.evidence(step, framed=False))
-    result = json.loads(quiddity.recognise_with_evidence(step))
+    evidence = quiddity.evidence(step, framed=False)
+    result = quiddity.recognise_with_evidence(step)
     assert result["recognition"] == recognition
     assert result["evidence"] == evidence
     assert result["evidence_error"] is None
@@ -108,11 +106,11 @@ def test_shared_analysis_rejects_other_input_types(payload):
 
 def test_shared_analysis_export_and_type_stub_agree():
     assert "recognise_with_evidence" in quiddity.__all__
-    capabilities = json.loads(quiddity.capabilities())
+    capabilities = quiddity.capabilities()
     assert "recognise_with_evidence" in capabilities["functions"]
     assert capabilities["analysis"] == "quiddity-rust/analysis/1"
     stub = Path(quiddity.__file__).with_suffix(".pyi")
     functions = {node.name: node for node in ast.parse(stub.read_text()).body if isinstance(node, ast.FunctionDef)}
     signature = functions["recognise_with_evidence"]
     assert ast.unparse(signature.args.args[0].annotation) == "str | bytes"
-    assert ast.unparse(signature.returns) == "str"
+    assert ast.unparse(signature.returns) == "dict[str, Any]"

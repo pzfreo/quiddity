@@ -6,31 +6,29 @@ build123d nor OCP. The Rust binding crate is `crates/quiddity-py` (`publish = fa
 for crates.io); its Python distribution and import name are both `quiddity`.
 
 ```python
-import json
 import quiddity
 
-text = quiddity.recognise("part.step")
-result = json.loads(text)
+result = quiddity.recognise("part.step")  # a dict
 document = result["document"]  # quiddity-rust/recognition/6
 for feature in document["records"]:
     print(feature["family"], feature["parameters"], feature["faces"])
 
 with open("part.step", "rb") as stream:
-    evidence = json.loads(quiddity.evidence(stream.read()))
+    evidence = quiddity.evidence(stream.read())
 ```
 
-| API | Result (JSON string) |
+| API | Result (a Python object) |
 | --- | --- |
-| `recognise(step: str \| bytes)` | Exactly the Rust CLI recognition envelope: family arrays, `fingerprints`, and the `/6` `document`, including stdout's trailing newline |
+| `recognise(step: str \| bytes, integration_budget=None, *, k_factor=None, part=None)` | A dict: exactly the Rust CLI recognition envelope: family arrays, `fingerprints`, and the `/6` `document` |
 | `recognise_with_evidence(step: str \| bytes)` | [Shared analysis](shared-analysis.md): complete recognition, evidence and an explicit evidence error from one shared analysis |
-| `evidence(step, framed=False)` | [Evidence/1](evidence.md): family, record, defining/constituent faces, instance groups, hosts, pattern members and rejected candidates |
-| `anchor(step, face: int)` | `{face, point: [x,y,z], uv: [u,v]}` from haecceity's proved trimmed-face anchor, in file coordinates |
-| `anchors(step, faces=None)` | `anchor` for many faces from one parse: a JSON array of `{face, point, uv}` in the order asked (every face in index order when `faces` is omitted; each result equals the single `anchor` call's). A face with no provable point gets `point` and `uv` null and the reason in `refused`; an out-of-range index raises `ValueError` for the whole call. Use it instead of looping over `anchor`, which parses the file on every call |
-| `fingerprints(step)` | The existing fingerprints/3 document |
-| `correspond(old_step, new_step)` | The Rust revision correspondence document, with its `verdict` (`unchanged`, `symmetric`, `changed`). Each argument is STEP (path or bytes) or fingerprints JSON (a `str` or `bytes` starting with `{`: `fingerprints`' output or a recognition result holding them), so fingerprints stored by an earlier quiddity (`/4`) compare without the STEP |
-| `parts(step)` | Exactly `quiddity parts`: each distinct part's index, name, face and edge counts and placements, and the binding, including stdout's trailing newline |
-| `solid_inertia(step, solid=0, point=None)` | Signed `volume` (mm³), `centroid` (mm), and symmetric `tensor` (mm⁵) for the zero-based solid, or JSON `null` if unavailable |
-| `step_entities(step)` | Every DATA instance in file order, as compact JSON `[{id, types, refs}]`: `id` is the `#N`, `types` the upper-case entity name (each leaf of a complex instance, in written order) and `refs` the referenced `#N`s in attribute order, repeats kept |
+| `evidence(step, framed=False, integration_budget=None, *, k_factor=None, part=None)` | [Evidence/1](evidence.md): family, record, defining/constituent faces, instance groups, hosts, pattern members and rejected candidates |
+| `anchor(step, face: int, *, part=None)` | `{face, point: [x,y,z], uv: [u,v]}` from haecceity's proved trimmed-face anchor, in file coordinates |
+| `anchors(step, faces=None, *, part=None)` | `anchor` for many faces from one parse: a list of `{face, point, uv}` in the order asked (every face in index order when `faces` is omitted; each result equals the single `anchor` call's). A face with no provable point gets `point` and `uv` null and the reason in `refused`; an out-of-range index raises `QuiddityError` for the whole call. Use it instead of looping over `anchor`, which parses the file on every call |
+| `fingerprints(step, integration_budget=None, *, part=None)` | The existing fingerprints/3 document |
+| `correspond(old, new, *, part=None, old_part=None, new_part=None)` | The Rust revision correspondence document, with its `verdict` (`unchanged`, `symmetric`, `changed`). Each argument is STEP (path or bytes) or fingerprints already made: the dict `fingerprints` or `recognise` returned, or its JSON text (a `str` or `bytes` starting with `{`), so fingerprints stored by an earlier quiddity (`/4`) compare without the STEP |
+| `parts(step)` | Exactly `quiddity parts`, as a dict: each distinct part's index, name, face and edge counts and placements, and the binding |
+| `solid_inertia(step, solid=0, point=None)` | Signed `volume` (mm³), `centroid` (mm), and symmetric `tensor` (mm⁵) for the zero-based solid, or `None` if unavailable |
+| `step_entities(step)` | Every DATA instance in file order, as a list of `{id, types, refs}`: `id` is the `#N`, `types` the upper-case entity name (each leaf of a complex instance, in written order) and `refs` the referenced `#N`s in attribute order, repeats kept |
 | `capabilities()` | Versioned supported formats, inputs, operations and PMI import availability |
 | `__version__` | the package version, e.g. `"0.5.5"` (a Python string) |
 
@@ -38,11 +36,30 @@ Every geometry argument accepts a string path or STEP bytes. A string is always 
 path, never inline STEP text. Path inputs also accept the existing `.step.gz` /
 `.stp.gz` reader. Byte inputs are uncompressed STEP. File and byte recognition of
 the same uncompressed input have identical source digests and JSON. Geometry
-work releases the GIL. Rust input/refusal messages become `ValueError`; wrong input
-types raise `TypeError`, and negative face indices raise `OverflowError`.
-Internal Rust panics become `quiddity.QuiddityError`, a `RuntimeError` subclass
-caught by `except Exception`, with the panic message. This boundary covers
-recognition, evidence, correspondence, manifests, PMI and the CLI.
+work releases the GIL. Every refusal of a call raises `quiddity.QuiddityError`, a
+`ValueError` subclass (so `except ValueError` still catches it), whose `code` is one
+of `quiddity serve`'s error codes: `bad_request` (an argument or request the call
+refuses, such as an out-of-range face or part, or a manifest id it lacks), `unreadable`,
+`broken_step`, `broken_f3d`, `bad_document` (fingerprints correspondence refuses) and
+`internal` (a caught Rust panic; the message is the panic's). Wrong input types
+raise `TypeError`, and negative face indices raise `OverflowError`. PMI refusals stay
+`quiddity.PmiError`, also a `ValueError`. The boundary covers recognition, evidence,
+correspondence, manifests, PMI and the CLI.
+
+### One part of an assembly
+
+`part=` (a keyword on `recognise`, `fingerprints`, `evidence`, `anchor` and `anchors`)
+works on one distinct part in its own frame and face numbering, exactly as Specify reads it
+(`haecceity::step::read_part`), instead of the whole placed file. A part is its index in
+`parts(step)["parts"]`, as the integer `7` or `"p7"` (the id the assembly manifest gives the
+same part; `"7"` is accepted too). So face indices, `face_sources` and coordinates from
+these calls agree with Specify's. Without `part` the whole file is read as placed, as before.
+`correspond` takes `part=` for both revisions or `old_part=` and `new_part=`, not both; only a
+STEP revision can take one. The CLI has `--part N`, `--old-part` and `--new-part`, and serve
+has the request fields `part`, `old_part` and `new_part`, with the same meaning. A part the
+file lacks raises `QuiddityError` with code `bad_request`. The manifest functions and
+`quiddity recognise --parts` likewise take `7` for `"p7"`, and `quiddity.pmi`'s `part`
+takes `"p7"` for `7`.
 
 Pass the keyword `k_factor=0.45` to `recognise`, `recognise_with_evidence` or
 `evidence` to set the neutral-axis fraction for sheet-metal flat patterns.
@@ -61,8 +78,8 @@ the same K and pass the two saved JSON results to `quiddity correspond`.
 ## Solid inertia
 
 ```python
-centroidal = json.loads(quiddity.solid_inertia("part.step"))
-about_origin = json.loads(quiddity.solid_inertia("part.step", point=(0, 0, 0)))
+centroidal = quiddity.solid_inertia("part.step")
+about_origin = quiddity.solid_inertia("part.step", point=(0, 0, 0))
 ```
 
 The tensor uses uniform density 1 and the STEP coordinate axes. Its diagonal
@@ -80,9 +97,9 @@ and volume.
 `recognise_products(path, manifest, parts=None)` lazily yields `(id, dict)` in
 manifest order, reading one product at a time and reusing one parsed Rust manifest. Paths accept `str` or `PathLike`;
 the manifest argument accepts a dict or a JSON file path. These new functions
-return dicts; the existing `recognise` continues to return JSON text. Scanning,
+return dicts, as does every other function. Scanning,
 reading and recognition release the GIL. Unknown ids and refusals raise
-`ValueError`; compressed product reads and shared geometry are refused.
+`QuiddityError`; compressed product reads and shared geometry are refused.
 Both product recognition functions also accept the `k_factor` keyword.
 
 See [assembly manifests](assemblies.md) for format, staleness checks, placements,
@@ -277,7 +294,7 @@ New commands include `evidence <step> [--framed]`, `fingerprints <step>` and
 
 - Live build123d/OCP inputs, per-family `recognise_*` functions, and exported
   dataclasses are removed. Export to STEP and call the file-based API.
-- Results are JSON strings (decode with `json.loads`), replacing dataclasses,
+- Results are dicts and lists (JSON-shaped), replacing dataclasses,
   `RecognitionResult`, and format-3 dictionaries. Recognition/6 is inside the
   CLI envelope's `document` field.
 - Recognition coordinates are in file space, rather than a local working frame.
