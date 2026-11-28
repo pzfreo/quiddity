@@ -13,6 +13,7 @@ macro_rules! internal_entry {
 pub(crate) mod body;
 #[cfg(feature = "cli")]
 #[path = "cli.rs"]
+#[doc(hidden)] // the implementation of the `quiddity` binary and the Python wheel, not a library API
 pub mod cli;
 #[path = "correspondence/mod.rs"]
 pub mod correspondence;
@@ -27,14 +28,15 @@ pub mod framed_records;
 #[path = "frames.rs"]
 pub mod frames;
 #[path = "part_input.rs"]
-pub mod part_input;
+pub(crate) mod part_input;
 #[path = "pmi_json.rs"]
 pub mod pmi_json;
 #[path = "published_records.rs"]
-pub mod published_records;
+pub(crate) mod published_records;
 #[path = "recognition.rs"]
 pub mod recognition;
 #[path = "serve.rs"]
+#[doc(hidden)] // the implementation of `quiddity serve` and the Python wheel, not a library API
 pub mod serve;
 /// The geometry kernel, [`haecceity`], under the name the recognisers use.
 pub use haecceity as kernel;

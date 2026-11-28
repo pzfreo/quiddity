@@ -36,6 +36,10 @@ in [docs/alpha1.md](docs/alpha1.md).
   types (`RawEntity`, `RawEntityPart`, `Attribute`), `geom::Bounds`, `volume::{Prism, PrismEdge}`,
   `framed_records::Rigid`, `pmi::standards::Iso2768`, the unit struct `presentation::text::Font`,
   and the plain id and value newtypes (`Count`, `Ratio`, `Direction`, the ids).
+- `part_input` and `published_records` are no longer public (no caller outside quiddity used
+  them). `cli` and `serve` stay public for the binary and the Python wheel but are hidden from
+  the documentation: they are not a library API, and `quiddity serve`'s JSON lines are the
+  stable interface.
 
 ### Breaking (Python)
 
