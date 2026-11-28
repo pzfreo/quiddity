@@ -414,6 +414,11 @@ def test_errors_are_quiddity_errors_with_serve_codes():
         (lambda: quiddity.recognise(b"this is not STEP"), "broken_step"),
         (lambda: quiddity.anchor(str(PLATE), 100000), "bad_request"),
         (lambda: quiddity.correspond("{}", str(PLATE)), "bad_document"),
+        (lambda: quiddity.recognise_with_evidence(str(FIXTURES / "nope.step")), "unreadable"),
+        (lambda: quiddity.step_entities(str(FIXTURES / "nope.step")), "unreadable"),
+        (lambda: quiddity.step_entities(b"garbage"), "broken_step"),
+        (lambda: quiddity.recognise_with_evidence(b"garbage"), "broken_step"),
+        (lambda: quiddity.parts(b"garbage"), "broken_step"),
     ]
     for call, code in cases:
         with pytest.raises(quiddity.QuiddityError) as why:

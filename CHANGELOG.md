@@ -21,11 +21,9 @@ Pending version: 0.7.0
   `step_entities` and `capabilities` give a dict (a list for `anchors` and `step_entities`; `None`
   for a missing solid in `solid_inertia`). Drop the `json.loads` around them. `parts` and
   `capabilities` no longer end in a newline, as there is no text. `correspond` also takes the
-  dict a call returned for a revision, beside STEP and JSON text. Specify, draftwright and
-  draftwright-mcp callers that `json.loads` a result need the change (listed in the 0.7.0 notes).
-- `correspond(old_step, new_step)` is `correspond(old, new)`: the parameters take fingerprints
+  dict a call returned for a revision, beside STEP and JSON text.- `correspond(old_step, new_step)` is `correspond(old, new)`: the parameters take fingerprints
   as well as STEP.
-- Every refusal raises `QuiddityError`, now a `ValueError` subclass (it was a `RuntimeError` for
+- Every refusal raises `QuiddityError` (except `quiddity.pmi`, which raises `PmiError`), now a `ValueError` subclass (it was a `RuntimeError` for
   caught panics only; the other refusals were bare `ValueError`s), with a `code` attribute that
   is one of `quiddity serve`'s error codes (`bad_request`, `unreadable`, `broken_step`,
   `broken_f3d`, `bad_document`, `internal`). `except ValueError` keeps working; code that caught
@@ -52,6 +50,8 @@ Pending version: 0.7.0
   as `quiddity parts` lists it, read as Specify reads it. `N` is `7` or `p7`. `--part` with a
   JSON revision, or with `--old-part` or `--new-part`, is a usage error. `quiddity recognise
   --parts` takes `7` for `p7` and `quiddity pmi read --part` takes `p7` for `7`.
+- The stderr of `quiddity evidence` and `quiddity fingerprints` for an unreadable or broken
+  STEP file now begins with the path: `quiddity: <path>: <reason>` (it was `quiddity: <reason>`).
 
 ### Serve: `part`
 

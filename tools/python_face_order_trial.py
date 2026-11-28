@@ -43,13 +43,13 @@ def trial(name, shape, directory):
     assert b.export_step(shape, stream)
     step = stream.getvalue()
     (directory / f"{name}.step").write_bytes(step)
-    result = json.loads(quiddity.recognise(step))
+    result = quiddity.recognise(step)
     recognition = result["document"]
-    evidence = json.loads(quiddity.evidence(step))
+    evidence = quiddity.evidence(step)
     assert recognition["face_count"] == evidence["face_count"] == len(faces)
     mapping = []
     for face_index in range(len(faces)):
-        anchor = json.loads(quiddity.anchor(step, face_index))
+        anchor = quiddity.anchor(step, face_index)
         vertex = BRepBuilderAPI_MakeVertex(gp_Pnt(*anchor["point"])).Vertex()
         distances = [BRepExtrema_DistShapeShape(vertex, face.wrapped).Value() for face in faces]
         matches = [index for index, distance in enumerate(distances) if distance < 1e-6]
@@ -66,7 +66,7 @@ def trial(name, shape, directory):
 
     print(f"{name}: standard mapping {mapping}", flush=True)
     named, missing = named_export(shape, faces, directory / f"{name}.named.step")
-    named_evidence = json.loads(quiddity.evidence(named))
+    named_evidence = quiddity.evidence(named)
     names = {
         int(entity): int(index)
         for entity, index in re.findall(
@@ -79,7 +79,7 @@ def trial(name, shape, directory):
     for index, original in enumerate(named_mapping):
         if original is None:
             continue
-        point = json.loads(quiddity.anchor(named, index))["point"]
+        point = quiddity.anchor(named, index)["point"]
         vertex = BRepBuilderAPI_MakeVertex(gp_Pnt(*point)).Vertex()
         assert BRepExtrema_DistShapeShape(vertex, faces[original].wrapped).Value() < 1e-6
     return {

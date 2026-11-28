@@ -167,7 +167,16 @@ impl Input {
 
 /// A `file_api` result that failed for a reason of the call's arguments.
 fn api<T>(result: Result<T, String>) -> Result<T, Fail> {
-    result.map_err(Fail::bad)
+    api_code("bad_request", result)
+}
+
+/// A `file_api` result whose failure is the kernel refusing the STEP text (`broken_step`).
+fn api_step<T>(result: Result<T, String>) -> Result<T, Fail> {
+    api_code("broken_step", result)
+}
+
+fn api_code<T>(code: &'static str, result: Result<T, String>) -> Result<T, Fail> {
+    result.map_err(|message| Fail { code, message })
 }
 
 /// The options of one call: ``integration_budget`` is the most work units (integrand
@@ -223,7 +232,14 @@ fn recognise_with_evidence(
     let input = Input::extract(step)?;
     let options = options(py, None, k_factor)?;
     run(py, || {
-        api(match input {
+        if let Input::Path(path) = &input {
+            // Separate "cannot be read" from a refusal of what was read.
+            std::fs::read(path).map_err(|e| Fail {
+                code: "unreadable",
+                message: format!("{path}: {e}"),
+            })?;
+        }
+        api_step(match input {
             Input::Path(path) => file_api::recognise_with_evidence_file_options(&path, &options),
             Input::Bytes(bytes) => file_api::recognise_with_evidence_bytes_options(bytes, &options),
         })
@@ -391,7 +407,7 @@ fn parts(py: Python<'_>, step: &Bound<'_, PyAny>) -> PyResult<String> {
     let input = Input::extract(step)?;
     run(py, || {
         let bytes = input.bytes()?;
-        api(file_api::parts(&bytes, &bytes))
+        api_step(file_api::parts(&bytes, &bytes))
     })
 }
 
@@ -423,7 +439,7 @@ fn solid_inertia(
 #[pyfunction]
 fn step_entities(py: Python<'_>, step: &Bound<'_, PyAny>) -> PyResult<String> {
     let input = Input::extract(step)?;
-    run(py, || api(file_api::step_entities(input.bytes()?)))
+    run(py, || api_step(file_api::step_entities(input.bytes()?)))
 }
 
 /// JSON conversion belongs to the small Python facade; scanning/reading stays off the GIL.
