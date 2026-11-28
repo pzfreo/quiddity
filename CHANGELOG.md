@@ -4,9 +4,7 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
-## Unreleased
-
-Pending version: 0.7.0
+## 0.7.0 (2026-11-28)
 
 ### Breaking (Rust API)
 
