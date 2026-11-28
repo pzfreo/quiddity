@@ -12,15 +12,31 @@ use crate::kernel::brep::{Arc, Part};
 use crate::kernel::geom::{self, Surface, V3};
 use crate::kernel::py;
 
-/// Fingerprint format version: correspondence refuses different formats.
-/// Any change to a fingerprint value bumps this version; stored fingerprints of another
-/// version are re-fingerprinted from their geometry, never migrated (#254).
+/// Fingerprint format version. It changes only when the *format* changes (a field added,
+/// removed or given another meaning); a change that only moves measured values (a face's area,
+/// centroid or normal) does not bump it. `correspond` reads every format in
+/// [`READABLE_VERSIONS`] and compares measured fields across versions at the looser
+/// `Thresholds::cross_version_rel`; a version outside the list is refused, and its fingerprints
+/// are re-made from the geometry, never migrated (#254).
 pub const FINGERPRINT_VERSION: &str = "quiddity-rust/fingerprint/5";
+
+/// What [`Fingerprints::producer`] is set to: this quiddity.
+pub const PRODUCER: &str = concat!("quiddity ", env!("CARGO_PKG_VERSION"));
+
+/// The earlier formats `correspond` still reads, besides [`FINGERPRINT_VERSION`]. `/4` differs
+/// from `/5` only in some measured values (0.5.6 measured faces on the STEP-selected boundary).
+pub const READABLE_VERSIONS: &[&str] = &["quiddity-rust/fingerprint/4"];
 
 /// The fingerprints of one recognition result.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Fingerprints {
     pub fingerprint_version: String,
+    /// The quiddity that measured them, `quiddity <version>`. The format version changes only
+    /// when the format does, so this is what tells `correspond` that two same-format sets may
+    /// differ in measured values. Absent in fingerprints stored before it was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub producer: Option<String>,
     /// The part's size, mm: the square root of its faces' total area (unchanged by motion,
     /// unlike a box). Tolerances and placement costs are relative to it.
     pub scale: f64,
@@ -32,6 +48,7 @@ impl Fingerprints {
     pub fn new(scale: f64) -> Self {
         Self {
             fingerprint_version: FINGERPRINT_VERSION.into(),
+            producer: Some(PRODUCER.into()),
             scale,
             features: Vec::new(),
             faces: Vec::new(),
@@ -69,6 +86,22 @@ pub struct FeatureFingerprint {
     pub neighbourhood: Vec<String>,
 }
 
+impl FeatureFingerprint {
+    /// The feature's persisted key, `family:i.j.k`: its family and its faces' indices, ascending
+    /// and joined by `.` (`holes:3.5`). This is the form Specify stores (`feature_id` in
+    /// specify-core `src/features.rs`), unlike [`id`](Self::id), which is the record's place
+    /// in the family's list and so stable within one result only. The key follows the feature's
+    /// faces, so it changes when they do; `Correspondence::feature_map` gives its successor.
+    /// Hole patterns differ: Specify writes `hole_patterns.<kind>:...` (and has its own
+    /// `hole_patterns.set` groups, which have no fingerprint), while the fingerprint knows only
+    /// the record's field names (the `shape` trait). So Specify should keep building its pattern
+    /// ids itself and use this for the other families.
+    pub fn face_key(&self) -> String {
+        let faces: Vec<String> = self.faces.iter().map(usize::to_string).collect();
+        format!("{}:{}", self.family, faces.join("."))
+    }
+}
+
 /// A face of the part.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -99,6 +132,7 @@ pub struct FaceFingerprint {
 
 /// What a record field is to a feature's fingerprint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Role {
     /// An intrinsic size, under its path (`cbore.diameter`). Several numbers (a list, or a field
     /// of each item of a list) are ordered by the frame or the record's canonical order, so they
@@ -125,6 +159,7 @@ pub enum Role {
 }
 
 /// How one family's records are fingerprinted.
+#[non_exhaustive]
 pub struct FamilyFingerprint {
     /// The family's field in [`Features`], its serde JSON key.
     pub family: &'static str,
@@ -340,6 +375,8 @@ pub const FAMILIES: &[FamilyFingerprint] = &[
             // Keep each diameter paired with its depth in canonical mouth-to-bore order.
             ("outer_steps", Derived),
             ("outer_steps[].faces", Ignored),
+            ("far_steps", Derived),
+            ("far_steps[].faces", Ignored),
             // Edge-break annotations do not redefine the cylindrical hole's identity.
             ("mouth_chamfers", Ignored),
             ("exit_obstructions", Derived),
@@ -1417,6 +1454,7 @@ fn fingerprint_with_axes(
     }
     Fingerprints {
         fingerprint_version: FINGERPRINT_VERSION.into(),
+        producer: Some(PRODUCER.into()),
         scale,
         features: out,
         faces,
@@ -1592,6 +1630,14 @@ fn trait_text(v: &Value) -> String {
     }
 }
 
+/// A variant record's shape: its field names, sorted, so it does not depend on the map's order (a
+/// consumer built with serde_json's `preserve_order` keeps record order).
+fn shape<'a>(keys: impl Iterator<Item = &'a str>) -> String {
+    let mut keys: Vec<&str> = keys.collect();
+    keys.sort_unstable();
+    keys.join(",")
+}
+
 fn joined<'a>(items: impl Iterator<Item = &'a Value>) -> String {
     let mut texts: Vec<String> = items.map(trait_text).collect();
     texts.sort();
@@ -1647,14 +1693,16 @@ fn derived_sizes(family: &str, r: &Value, sizes: &mut BTreeMap<String, f64>) {
     };
     match family {
         "holes" => {
-            if let Some(steps) = r.get("outer_steps").and_then(Value::as_array) {
-                put("outer_steps.count", Some(steps.len() as f64));
-                for (i, step) in steps.iter().enumerate() {
-                    for dimension in ["diameter", "depth"] {
-                        put(
-                            &format!("outer_steps.{i}.{dimension}"),
-                            step[dimension].as_f64(),
-                        );
+            for field in ["outer_steps", "far_steps"] {
+                if let Some(steps) = r.get(field).and_then(Value::as_array) {
+                    put(&format!("{field}.count"), Some(steps.len() as f64));
+                    for (i, step) in steps.iter().enumerate() {
+                        for dimension in ["diameter", "depth"] {
+                            put(
+                                &format!("{field}.{i}.{dimension}"),
+                                step[dimension].as_f64(),
+                            );
+                        }
                     }
                 }
             }
@@ -1935,8 +1983,7 @@ fn feature(
     if table.variants
         && let Some(fields) = record.as_object()
     {
-        let keys: Vec<&str> = fields.keys().map(String::as_str).collect();
-        traits.insert("shape".into(), keys.join(","));
+        traits.insert("shape".into(), shape(fields.keys().map(String::as_str)));
     }
     for &(path, role) in table.fields {
         let values = at(record, path);
@@ -2121,6 +2168,7 @@ fn surface_name(s: &Surface) -> String {
         Surface::Sphere { .. } => "sphere".into(),
         Surface::Torus { .. } => "torus".into(),
         Surface::Freeform { kind, .. } | Surface::Other { kind } => kind.to_lowercase(),
+        _ => "other".into(),
     }
 }
 
@@ -2228,5 +2276,24 @@ fn face(part: &Part, i: usize, measured: Option<FaceMeasure>) -> FaceFingerprint
         normal,
         neighbours,
         adjacency,
+    }
+}
+
+#[cfg(test)]
+mod shape_tests {
+    /// A record's field order (kept by serde_json's `preserve_order`) does not change its shape.
+    #[test]
+    fn a_shape_is_independent_of_field_order() {
+        let record = ["holes", "center", "width", "height", "angle"];
+        let mut sorted = record;
+        sorted.sort_unstable();
+        assert_eq!(
+            super::shape(record.into_iter()),
+            super::shape(sorted.into_iter())
+        );
+        assert_eq!(
+            super::shape(record.into_iter()),
+            "angle,center,height,holes,width"
+        );
     }
 }

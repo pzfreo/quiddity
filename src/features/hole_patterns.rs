@@ -105,6 +105,7 @@ struct HoleSpec {
     cbore: Option<(f64, f64)>,
     spotface: Option<(f64, f64)>,
     outer_steps: Vec<(f64, f64)>,
+    far_steps: Vec<(f64, f64)>,
     csink: Option<(f64, f64)>,
 }
 
@@ -129,6 +130,7 @@ impl HoleSpec {
             cbore: h.cbore.as_ref().map(size),
             spotface: h.spotface.as_ref().map(size),
             outer_steps: h.outer_steps.iter().map(size).collect(),
+            far_steps: h.far_steps.iter().map(size).collect(),
             csink: h
                 .csink
                 .as_ref()

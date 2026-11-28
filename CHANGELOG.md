@@ -4,6 +4,158 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## 0.7.0-rc.1 (2026-11-28)
+
+### Breaking (Rust API)
+
+- `Correspondence` gains the `verdict` and `alternatives` fields and is now `#[non_exhaustive]`,
+  so later fields will not break code that reads it. Code that built a `Correspondence` literal
+  must now get one from `correspond`.
+- `correspond` and `correspond_with` return `Result<_, CorrespondError>` instead of
+  `Result<_, String>`: `UnreadableVersion { which, found, readable }` or `Malformed { which,
+  reason }` (both `#[non_exhaustive]`, with `Display` giving the old text, and
+  `std::error::Error`). `READABLE_VERSIONS` is now `&[&str]`, not `[&str; 1]`. The JSON-lines
+  service reports an unreadable version as the new code `unreadable_version` (a malformed
+  document stays `bad_document`). Python still raises `ValueError` with the same text.
+- `Fingerprints` has a new `producer` field, `Thresholds` a new `cross_family_overlap` and
+  `Correspondence` a new `edges`.
+- Public structs and enums in quiddity and haecceity are now `#[non_exhaustive]`, so later fields
+  and variants will not be breaking (clippy's `exhaustive_structs` and `exhaustive_enums` guard this
+  in CI). Code that built these structs with a literal must use the constructors (below) or
+  `Default` plus field assignment, and a `match` on their enums needs a `_` arm. New `Default`:
+  `GeometryItem`, `Compartment`, `ToleranceCell`, `Callout`, `AttributeSet`, `hlr::Unresolved`. New
+  `new`: the haecceity PMI model structs with required fields (`Length`, `Angle`, `Value`,
+  `Geometry`, `DerivedGeometry`, `Placement`, `DatumReference`, `Dimension`, `Iso286Class`,
+  `FundamentalDeviation`, `GeometricTolerance`, `Zone`, `ProjectedZone`, `UnitBasis`, `UnitArea`,
+  `ToleranceRelation`, `Standard`, `Thread`, `Knurl`, `Hole`, `RoundHole`, `Material`, `Density`,
+  `Note`, `SurfaceTexture`, `SurfaceTextureParameter`, `GeneralProperty`), `brep::{Edge, Loop, Face,
+  Solid}`, `geom::Frame` (`const`), `hlr::Projected`, `pmi::CalloutTarget`,
+  `presentation::notes::Row`, `removal::Rewrite`, `json::Anchors`, `json::Error`,
+  `pmi_json::{Document, DocumentPart}` and `dimensioning::{Datum, Required, Size, Support}` and
+  `json::presentation_layout::View`. Kept exhaustive, each with a stated reason: the Part 21 grammar
+  types (`RawEntity`, `RawEntityPart`, `Attribute`), `geom::Bounds`, `volume::{Prism, PrismEdge}`,
+  `framed_records::Rigid`, `pmi::standards::Iso2768`, the unit struct `presentation::text::Font`,
+  and the plain id and value newtypes (`Count`, `Ratio`, `Direction`, the ids).
+- `part_input` and `published_records` are no longer public (no caller outside quiddity used
+  them). `cli` and `serve` stay public for the binary and the Python wheel but are hidden from
+  the documentation: they are not a library API, and `quiddity serve`'s JSON lines are the
+  stable interface.
+
+### Breaking (Python)
+
+- Every function returns Python objects, not JSON text: `recognise`, `recognise_with_evidence`,
+  `evidence`, `anchor`, `anchors`, `fingerprints`, `correspond`, `parts`, `solid_inertia`,
+  `step_entities` and `capabilities` give a dict (a list for `anchors` and `step_entities`; `None`
+  for a missing solid in `solid_inertia`). Drop the `json.loads` around them. `parts` and
+  `capabilities` no longer end in a newline, as there is no text. `correspond` also takes the
+  dict a call returned for a revision, beside STEP and JSON text.
+- `correspond(old_step, new_step)` is `correspond(old, new)`: the parameters take fingerprints
+  as well as STEP.
+- Every refusal raises `QuiddityError` (except `quiddity.pmi`, which raises `PmiError`), now a
+  `ValueError` subclass (it was a `RuntimeError` for caught panics only; the other refusals were
+  bare `ValueError`s), with a `code` attribute that is one of `quiddity serve`'s error codes
+  (`bad_request`, `unreadable`, `broken_step`, `broken_f3d`, `bad_document`, `internal`). `except
+  ValueError` keeps working; code that caught panics with `except RuntimeError` must catch
+  `QuiddityError`. Manifest functions raise it with `bad_request`. Error messages of calls that read
+  a STEP file now begin with the path (`<bytes>:` for bytes).
+
+### Python: one part of an assembly, in the caller's frame
+
+- `recognise`, `fingerprints`, `evidence`, `anchor`, `anchors` and `correspond` take an optional
+  `part=`, so one part of an assembly is recognised in its own frame and face numbering, as
+  Specify reads it with `haecceity::step::read_part`, instead of the whole placed file.
+  `correspond` takes `part=` for both revisions, or `old_part=` and `new_part=`. A part is its
+  index in `parts()` as an integer or `"pN"` (the manifest's product id); a missing part is
+  `QuiddityError` `bad_request`, as is a part for a revision that is already fingerprints.
+  Without a part nothing changes. See `docs/python.md`.
+- An integer is accepted wherever `"pN"` is, and the reverse: `recognise_product` and
+  `recognise_products` take `7` for `"p7"`, and `quiddity.pmi`'s `part` takes `"p7"` for `7`.
+
+### CLI: `--part`
+
+- `quiddity <file> --part N`, `quiddity evidence --part N`, `quiddity fingerprints --part N`
+  and `quiddity correspond --part N` (or `--old-part N --new-part M`) work on one distinct part
+  as `quiddity parts` lists it, read as Specify reads it. `N` is `7` or `p7`. `--part` with a
+  JSON revision, or with `--old-part` or `--new-part`, is a usage error. `quiddity recognise
+  --parts` takes `7` for `p7` and `quiddity pmi read --part` takes `p7` for `7`.
+- The stderr of `quiddity evidence` and `quiddity fingerprints` for an unreadable or broken
+  STEP file now begins with the path: `quiddity: <path>: <reason>` (it was `quiddity: <reason>`).
+
+### Serve: `part`
+
+- `recognise` takes an optional `part` and `correspond` takes `part` (both revisions), or
+  `old_part` and `new_part`: an integer or `"pN"`. A missing part, a malformed one, both forms
+  together, or a part for a revision given as fingerprints is `bad_request`.
+
+### Rust API
+
+- Added `serve::{recognise_file_part, recognise_bytes_part, fingerprints_file_part,
+  read_selected_part, load_part_file, load_part_bytes, parse_part}` and
+  `file_api::{evidence_file_part, fingerprints_file_part}`.
+
+### Added
+
+- Holes gain an optional `far_steps` list (`{diameter, depth, faces}`, widest first): the
+  counterbore- and spotface-class enlargements at the far end of a through hole, opposite the
+  drilled end. They were previously read from neither end, so their faces stayed unexplained.
+  The faces are now defining faces of the hole. The field is omitted when empty, is carried by
+  framed records, hole-pattern grouping, dimensioning and the fingerprint (`far_steps.count`,
+  `far_steps.<i>.diameter|depth`), and is not set for blind holes or interchangeable-mouth
+  holes. Draftwright and Specify will see a new optional `far_steps` on hole records. In the
+  corpus only `nist/nist_ctc_02_asme1_rc.stp` changes (unexplained faces 113 to 101); the
+  fixtures `radial_fin_housing.step.gz` and `ties/asymmetric_double_mouth.step` change too.
+- `features::levels::face_levels_with_faces` and `recognise_risers`, and
+  `features::wire_seed::inner_wires`, are public; each reads the part as given, in the caller's
+  frame. The level end-margin rule is public as `levels::step_level_end_margin(span)` with
+  `STEP_LADDER_BOUNDARY_MARGIN` and `END_MARGIN_MAX_FRAC`. `FaceLevelOptions` and `RiserOptions`
+  are built with `Default` and field assignment.
+- `presentation::tolerance::iso286_class(code)` reads any ISO 286 class (every letter set,
+  either case, grades 01 and 0 to 18) without the deviation table; `fit` still checks the table.
+- haecceity `hlr::Exact` and `hlr::Class` derive `Serialize` (feature `json`) and `Deserialize`
+  (`json-import`) in serde's default form, so saved projections need no mirror types.
+
+### Documentation
+
+- The README no longer claims the same results on Windows: Windows wheels are built and the
+  Python tests run there, but recognition results are checked only on Linux and macOS (#345).
+
+### Correspondence
+
+- `correspond` gives a `verdict`: `unchanged`, `symmetric` or `changed`. For a symmetric part
+  (another alignment fits as well) `alternatives` lists the old to new face map under each other
+  equally good alignment, for example the end-for-end flip of a shaft; `Correspondence::face_map()`
+  gives the chosen map. `unchanged` includes a part only moved rigidly. See
+  `docs/correspondence.md`.
+- `correspond` reads fingerprints of `quiddity-rust/fingerprint/4` as well as `/5`
+  (Specify #271: fingerprints stored by 0.5.5 were refused although the part was unchanged).
+  The fingerprint version now changes only when the format changes. Across versions, measured
+  face values (area, centroid, mean normal) compare at the new
+  `Thresholds::cross_version_rel` (0.03), and so does a freeform surface feature's position,
+  which is its face's centroid. Every other feature size, axis and position stays strict. `/3`
+  and unknown versions are still refused. Fillet chains and groups, which `/4` fingerprints
+  lack, are not counted as new features across versions.
+- Fingerprints record the quiddity that made them (`producer`, `quiddity 0.7.0`). Two sets whose
+  versions or producers differ get the cross-version tolerance (a missing producer differs from
+  a present one), so a later accuracy fix that keeps the format does not read every stored part
+  as changed. Equal producers compare strictly as before. Recognition output and fingerprint files gain the field.
+- `FeatureFingerprint::face_key()` gives a feature's persisted `family:i.j.k` form (Specify's
+  ids), so the rule lives in quiddity.
+- When the revisions' versions or producers differ, `correspond` pairs an orphaned old feature
+  with a new unmatched feature of another family when
+  their faces overlap under the face map (Jaccard at least 0.5, best for both): the feature is
+  `adapted` with a `family` change and no longer new. `Correspondence::feature_map()` gives the
+  old to new feature ids, cross-family pairs included, and `Correspondence::edges` lists the old edges (pairs
+  of adjacent faces) with no counterpart, with the reason; `Correspondence::edge_map(&old)` gives
+  every edge's map. 0.5.4's blends now map to the fillets of 0.5.5 and later.
+- A symmetric part that was not turned (unmoved, or only translated; on a turned part, any turn
+  about its axis) and keeps its face numbers is `unchanged`. `symmetric` is for a symmetric part
+  that turned, or whose faces were renumbered in the same space (a part alike end for end,
+  saved flipped), where which copy is which is a choice.
+- A variant record's `shape` trait sorts its field names, so it no longer depends on map order
+  (a consumer built with serde_json's `preserve_order` read stored fingerprints as changed).
+- Python `correspond(old, new)` also takes fingerprints JSON (or a recognition result holding
+  them) for either revision.
+
 ## 0.6.0 (2026-11-27)
 
 ### Breaking (Rust API)

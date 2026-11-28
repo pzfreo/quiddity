@@ -22,31 +22,27 @@ fn scratch() -> PathBuf {
     dir
 }
 fn model() -> PartPmi {
-    PartPmi {
-        features: vec![Feature::Items(vec![Anchor::Face(FaceIndex(0))])],
-        dimensions: vec![Dimension {
-            kind: DimensionKind::Size {
-                feature: FeatureId(0),
-                kind: SizeKind::Thickness,
-                path: None,
-                angle: None,
-            },
-            nominal: Some(Value::length(
+    {
+        let mut built = PartPmi::default();
+        built.features = vec![Feature::Items(vec![Anchor::Face(FaceIndex(0))])];
+        built.dimensions = vec![{
+            let mut built = Dimension::new(
+                DimensionKind::Size {
+                    feature: FeatureId(0),
+                    kind: SizeKind::Thickness,
+                    path: None,
+                    angle: None,
+                },
+                DimTolerance::Basic,
+            );
+            built.nominal = Some(Value::length(
                 Decimal::parse("10.000").unwrap(),
                 LengthUnit::Millimetre,
-            )),
-            tolerance: DimTolerance::Basic,
-            qualifier: None,
-            modifiers: vec![],
-            principle: None,
-        }],
-        notes: vec![Note {
-            kind: "general note".into(),
-            text: "Deburr all edges".into(),
-            on: None,
-            callouts: vec![],
-        }],
-        ..PartPmi::default()
+            ));
+            built
+        }];
+        built.notes = vec![Note::new("general note".into(), "Deburr all edges".into())];
+        built
     }
 }
 #[test]

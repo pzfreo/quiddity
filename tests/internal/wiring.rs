@@ -373,3 +373,31 @@ fn original_spotface_fixture_proves_optional_hole_fingerprint_fields() {
     assert_eq!(fp.sizes["outer_steps.0.diameter"], 20.);
     assert_eq!(fp.sizes["outer_steps.0.depth"], 2.);
 }
+
+#[test]
+fn far_end_recess_of_a_through_hole_is_a_far_step_with_claimed_faces() {
+    // A through bore counterbored from one end and recessed from the other: the far recess
+    // is read from the far mouth and its faces are the hole's, not unexplained.
+    let part =
+        quiddity::read_step_file(&common::fixtures().join("diff_end_recesses.step")).unwrap();
+    let features = features::recognise(&part);
+    assert_eq!(features.holes.len(), 1);
+    let hole = &features.holes[0];
+    assert_eq!(hole.diameter, 6.);
+    assert_eq!(
+        hole.cbore.as_ref().map(|c| (c.diameter, c.depth)),
+        Some((14., 4.))
+    );
+    assert_eq!(
+        hole.far_steps
+            .iter()
+            .map(|c| (c.diameter, c.depth))
+            .collect::<Vec<_>>(),
+        [(10., 2.)]
+    );
+    let claimed = &features.defining["holes"][0];
+    for face in &hole.far_steps[0].faces {
+        assert!(claimed.contains(face));
+    }
+    assert!(!hole.far_steps[0].faces.is_empty());
+}

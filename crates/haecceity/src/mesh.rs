@@ -75,6 +75,7 @@ const CROSSES: &str = "its boundary crosses itself in parameter space";
 /// the part (the least-numbered one at its point), or a point of an edge's discretisation (its
 /// index along the edge, from the start).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum BoundaryPoint {
     Vertex(usize),
     Edge { edge: usize, index: usize },

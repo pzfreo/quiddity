@@ -33,6 +33,7 @@ pub type PlaneTerm = (f64, V2);
 /// solid, the frame through the section's centroid, the centred section, the run interval, which
 /// end is the roof envelope (0 low, 1 high), the two roof terms in order and the cell's volume.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct PlaneEnvelopePassageProof {
     pub walls: Vec<usize>,
     pub planar_context: usize,

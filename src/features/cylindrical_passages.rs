@@ -32,6 +32,7 @@ use crate::kernel::geom::{self, Surface, V3};
 /// interval from the mouth to the branch over that centroid, which end is the bore (0 low,
 /// 1 high), the bore's axis point, direction and radius, and the cell's volume.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct CylindricalPassageProof {
     pub walls: Vec<usize>,
     pub cylinder: usize,

@@ -37,6 +37,7 @@ pub struct HelicalSpring {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[non_exhaustive]
 pub struct SpringTolerances {
     pub wire_radius: f64,
     pub helix_radius: f64,

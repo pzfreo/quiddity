@@ -27,7 +27,9 @@ def _step(step: str | os.PathLike | bytes) -> str | bytes:
     return step if isinstance(step, bytes) else os.fsdecode(os.fspath(step))
 
 
-def _part(part: int | None) -> int | None:
+def _part(part: "int | str | None") -> int | None:
+    if isinstance(part, str) and part[:1] == "p" and part[1:].isascii() and part[1:].isdigit():
+        part = int(part[1:])  # the manifest's id for the same part
     if part is not None and (type(part) is not int or not 0 <= part < 2**64):
         failure = PmiError("part must be a non-negative part index")
         failure.findings = []
@@ -56,7 +58,7 @@ def _writer_findings(writer: dict) -> list[dict]:
     return findings
 
 
-def write(geometry: str | os.PathLike | bytes, document: str | dict, *, part: int | None = None, report: bool = False, presentation: str | dict | None = None) -> bytes | tuple[bytes, dict]:
+def write(geometry: str | os.PathLike | bytes, document: str | dict, *, part: int | str | None = None, report: bool = False, presentation: str | dict | None = None) -> bytes | tuple[bytes, dict]:
     """Return verified AP242 bytes, or (bytes, import-report dict) with report=True; no files written."""
     output, details = pmi_write(_step(geometry), _document(document), _part(part), report, None if presentation is None else _document(presentation))
     if not report:
@@ -66,7 +68,7 @@ def write(geometry: str | os.PathLike | bytes, document: str | dict, *, part: in
     return output, details
 
 
-def read(step: str | os.PathLike | bytes, *, part: int | None = None, anchors: str = "index", findings: bool = False) -> dict | tuple[dict, list[dict]]:
+def read(step: str | os.PathLike | bytes, *, part: int | str | None = None, anchors: str = "index", findings: bool = False) -> dict | tuple[dict, list[dict]]:
     """Read haecceity.pmi/1. Name mode refuses missing or ambiguous referenced face names.
 
     With findings=True, return (document, findings): the reader's findings on this part or on
@@ -80,7 +82,7 @@ def read(step: str | os.PathLike | bytes, *, part: int | None = None, anchors: s
     return (document, json.loads(found)) if findings else document
 
 
-def presentation(step: str | os.PathLike | bytes, *, part: int | None = None) -> dict:
+def presentation(step: str | os.PathLike | bytes, *, part: int | str | None = None) -> dict:
     """Read the file's haecceity.presentation/1 document, including generated callouts."""
     return json.loads(pmi_read(_step(step), _part(part), presentation=True)[0])
 

@@ -484,6 +484,7 @@ fn kind_name(surface: &Surface) -> &'static str {
         Surface::Sphere { .. } => "SPHERE",
         Surface::Torus { .. } => "TORUS",
         Surface::Freeform { kind, .. } | Surface::Other { kind } => kind,
+        _ => "OTHER",
     }
 }
 

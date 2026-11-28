@@ -62,6 +62,7 @@ pub struct ModelledThread {
 
 /// Acceptance bounds in millimetres, including interpolation error in the STEP support.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[non_exhaustive]
 pub struct ThreadTolerances {
     pub diameter: f64,
     pub pitch: f64,
@@ -79,6 +80,7 @@ pub struct ModelledThreadRefusal {
 
 /// A recogniser run's measurements and explicit refusals.
 #[derive(Clone, Debug, Default)]
+#[non_exhaustive]
 pub struct ThreadAnalysis {
     pub threads: Vec<Occurrence<ModelledThread>>,
     pub refusals: Vec<ModelledThreadRefusal>,

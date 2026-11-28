@@ -90,10 +90,7 @@ fn grm_all_ten_dimensions_resolve_and_match_unchanged_nominals_and_qualifiers() 
         (1216, vec![1206, 1210], "20."),
     ] {
         let d = dimension(&r, id);
-        let expected = Length {
-            value: Decimal::parse(nominal).unwrap(),
-            unit: LengthUnit::Millimetre,
-        };
+        let expected = Length::new(Decimal::parse(nominal).unwrap(), LengthUnit::Millimetre);
         assert_eq!(
             d.nominal.as_ref().unwrap().quantity,
             Quantity::Length(expected.clone()),
@@ -430,19 +427,21 @@ fn writer_preserves_cross_checked_supplemental_geometry_and_verifies_computed_re
         panic!()
     };
     *feature = FeatureId(1);
-    let p = PartPmi {
-        features: vec![
+    let p = {
+        let mut built = PartPmi::default();
+        built.features = vec![
             Feature::Items(vec![Anchor::Face(g.deriving_faces[0])]),
             Feature::Derived {
                 kind: DerivedKind::Derived,
                 from: vec![FeatureId(0)],
                 geometry: Some(DerivedGeometryId(0)),
             },
-        ],
-        derived_geometry: vec![g],
-        geometry: vec![source.geometry[geometry(&before, 835).unwrap().supplemental[0].0].clone()],
-        dimensions: vec![dim],
-        ..PartPmi::default()
+        ];
+        built.derived_geometry = vec![g];
+        built.geometry =
+            vec![source.geometry[geometry(&before, 835).unwrap().supplemental[0].0].clone()];
+        built.dimensions = vec![dim];
+        built
     };
     let parts = read_part_definitions(text.as_bytes()).unwrap();
     let doc = Document::parse(text.into_bytes()).unwrap();

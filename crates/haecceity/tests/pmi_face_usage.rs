@@ -385,8 +385,9 @@ fn legacy_json_group_forwarders_keep_all_consumed_provenance() {
     let faces = |i| Feature::Items(vec![Anchor::Face(FaceIndex(i))]);
     let datum =
         |name, f| Datum::new(DatumLabel::new(name).unwrap(), Some(FeatureId(f)), vec![]).unwrap();
-    let p = PartPmi {
-        features: vec![
+    let p = {
+        let mut built = PartPmi::default();
+        built.features = vec![
             faces(0),
             faces(1),
             Feature::Group {
@@ -394,27 +395,27 @@ fn legacy_json_group_forwarders_keep_all_consumed_provenance() {
                 members: vec![FeatureId(0), FeatureId(1)],
             },
             faces(2),
-        ],
-        datums: vec![datum("A", 0), datum("B", 1), datum("C", 2)],
-        dimensions: vec![Dimension {
-            kind: DimensionKind::Location {
-                from: FeatureId(2),
-                to: FeatureId(3),
-                kind: LocationKind::LinearDistance,
-                path: None,
-                directed: false,
-                angle: None,
-            },
-            nominal: Some(Value::length(
+        ];
+        built.datums = vec![datum("A", 0), datum("B", 1), datum("C", 2)];
+        built.dimensions = vec![{
+            let mut built = Dimension::new(
+                DimensionKind::Location {
+                    from: FeatureId(2),
+                    to: FeatureId(3),
+                    kind: LocationKind::LinearDistance,
+                    path: None,
+                    directed: false,
+                    angle: None,
+                },
+                DimTolerance::Basic,
+            );
+            built.nominal = Some(Value::length(
                 Decimal::parse("10.").unwrap(),
                 LengthUnit::Millimetre,
-            )),
-            tolerance: DimTolerance::Basic,
-            qualifier: None,
-            modifiers: vec![],
-            principle: None,
-        }],
-        ..PartPmi::default()
+            ));
+            built
+        }];
+        built
     };
     let (output, _) = json::write(
         &doc,

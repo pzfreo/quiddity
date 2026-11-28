@@ -114,10 +114,11 @@ fn reversed_limits_are_read_with_nonfatal_instance_evidence_and_write_ascending(
     };
     let source = *feature;
     *feature = FeatureId(0);
-    let requested = PartPmi {
-        features: vec![r.parts[0].features[source.0].clone()],
-        dimensions: vec![d],
-        ..PartPmi::default()
+    let requested = {
+        let mut built = PartPmi::default();
+        built.features = vec![r.parts[0].features[source.0].clone()];
+        built.dimensions = vec![d];
+        built
     };
     let (edit, _) = pmi::write(
         &doc,
@@ -444,10 +445,10 @@ fn presented_datum_constituents_keep_their_own_features() {
                 .unwrap();
             assert_eq!(
                 link.targets,
-                vec![pmi::CalloutTarget {
-                    part: PartId(0),
-                    item: pmi::PresentedItem::Feature(FeatureId(i)),
-                }]
+                vec![pmi::CalloutTarget::new(
+                    PartId(0),
+                    pmi::PresentedItem::Feature(FeatureId(i))
+                )]
             );
         }
     }

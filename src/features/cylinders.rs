@@ -12,6 +12,7 @@ use crate::kernel::py;
 use crate::kernel::recover;
 
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct CylinderEvidence {
     pub face: usize,
     pub solid: usize,
@@ -184,6 +185,7 @@ const FULL_CYL_MIN_EXTENT: f64 = std::f64::consts::PI * 1.05;
 /// A coaxial segment: patches of one axis line and diameter over one contiguous axial range,
 /// merged (`SegmentEvidence`). Its identity fields are the first patch's.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Segment {
     pub solid: usize,
     pub diameter: f64,

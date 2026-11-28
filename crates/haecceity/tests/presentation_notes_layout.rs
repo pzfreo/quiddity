@@ -309,19 +309,18 @@ fn spindle_numbered_notes_share_one_block_and_keep_each_requirement_link() {
     let defs = step::read_part_definitions(doc.bytes()).unwrap();
     let read = pmi::read(&doc, &defs).unwrap();
     let source = &read.parts[0];
-    let settings = pmi::PartPmi {
-        general: source.general.clone(),
-        surface_textures: source
+    let settings = {
+        let mut built = pmi::PartPmi::default();
+        built.general = source.general.clone();
+        built.surface_textures = source
             .surface_textures
             .iter()
             .filter(|t| t.on.is_none())
             .cloned()
-            .collect(),
-        attributes: source
+            .collect();
+        built.attributes = source
             .attributes
             .iter()
-            // Submit the three defaults; the file's additional authored note
-            // stays retained, and is covered by the byte-preservation check.
             .filter(|a| {
                 a.on.is_none()
                     && a.name == "semantic text"
@@ -330,8 +329,8 @@ fn spindle_numbered_notes_share_one_block_and_keep_each_requirement_link() {
                         .any(|(key, _)| matches!(key.as_str(), "edge condition" | "edges"))
             })
             .cloned()
-            .collect(),
-        ..pmi::PartPmi::default()
+            .collect();
+        built
     };
     assert_eq!(
         notes::general_notes(&settings)
@@ -486,20 +485,19 @@ fn unstructured_part_notes_keep_native_ids_and_join_the_same_block() {
         (Some("Ra 3.20 µm"), false),
         (None, true),
     ] {
-        let mut model = pmi::PartPmi {
-            notes: vec![pmi::Note {
-                kind: "general tolerances".into(),
-                text: "ISO 2768-m".into(),
-                on: None,
-                callouts: vec![],
-            }],
-            surface_textures: original
+        let mut model = {
+            let mut built = pmi::PartPmi::default();
+            built.notes = vec![pmi::Note::new(
+                "general tolerances".into(),
+                "ISO 2768-m".into(),
+            )];
+            built.surface_textures = original
                 .surface_textures
                 .iter()
                 .filter(|t| t.on.is_none())
                 .cloned()
-                .collect(),
-            attributes: original
+                .collect();
+            built.attributes = original
                 .attributes
                 .iter()
                 .filter(|a| {
@@ -510,17 +508,14 @@ fn unstructured_part_notes_keep_native_ids_and_join_the_same_block() {
                             .any(|(key, _)| matches!(key.as_str(), "edge condition" | "edges"))
                 })
                 .cloned()
-                .collect(),
-            ..pmi::PartPmi::default()
+                .collect();
+            built
         };
         if let Some(text) = finish_text {
             model.surface_textures.clear();
-            model.notes.push(pmi::Note {
-                kind: "surface finish".into(),
-                text: text.into(),
-                on: None,
-                callouts: vec![],
-            });
+            model
+                .notes
+                .push(pmi::Note::new("surface finish".into(), text.into()));
         }
         if feature_note {
             model
@@ -528,11 +523,10 @@ fn unstructured_part_notes_keep_native_ids_and_join_the_same_block() {
                 .push(pmi::Feature::Items(vec![pmi::Anchor::Face(
                     pmi::FaceIndex(0),
                 )]));
-            model.notes.push(pmi::Note {
-                kind: "semantic text".into(),
-                text: "Face instruction".into(),
-                on: Some(pmi::NoteOwner::Feature(pmi::FeatureId(0))),
-                callouts: vec![],
+            model.notes.push({
+                let mut built = pmi::Note::new("semantic text".into(), "Face instruction".into());
+                built.on = Some(pmi::NoteOwner::Feature(pmi::FeatureId(0)));
+                built
             });
         }
         let semantic = json::identify(model.clone(), None).unwrap();

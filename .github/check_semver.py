@@ -24,11 +24,22 @@ def breaks(text):
     return bool(breaking and re.sub(r"[\s*`#_\-]", "", breaking.group(1)))
 
 
+SEMVER = r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?"
+
+
+def version(text):
+    """The release a version belongs to: 0.7.0-rc.1 is a candidate for 0.7.0, so it is held to
+    0.7.0's rules. The pre-release part must be well formed but does not change the release."""
+    match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?", text)
+    if not match:
+        raise ValueError(f"not a semantic version: {text!r}")
+    return tuple(map(int, match.groups()))
+
+
 def release_override(current, baseline, changelog):
-    version = lambda text: tuple(map(int, text.split(".")))
     text = unreleased(changelog)
     if breaks(text):
-        pending = re.search(r"^Pending version: (\d+\.\d+\.\d+)\s*$", text, re.M)
+        pending = re.search(rf"^Pending version: ({SEMVER})\s*$", text, re.M)
         if not pending:
             raise ValueError("Breaking (Rust API) requires 'Pending version: X.Y.Z' under Unreleased")
         pending = pending.group(1)

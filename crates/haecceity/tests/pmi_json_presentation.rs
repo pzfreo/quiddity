@@ -258,19 +258,20 @@ fn step_generated_marker_reads_back_as_generated() {
     .unwrap();
     let doc = Document::parse(cube.clone()).unwrap();
     let parts = read_part_definitions(&cube).unwrap();
-    let model = haecceity::pmi::PartPmi {
-        features: vec![haecceity::pmi::Feature::Items(vec![
+    let model = {
+        let mut built = haecceity::pmi::PartPmi::default();
+        built.features = vec![haecceity::pmi::Feature::Items(vec![
             haecceity::pmi::Anchor::Face(haecceity::pmi::FaceIndex(0)),
-        ])],
-        datums: vec![
+        ])];
+        built.datums = vec![
             haecceity::pmi::Datum::new(
                 haecceity::pmi::DatumLabel::new("A").unwrap(),
                 Some(haecceity::pmi::FeatureId(0)),
                 vec![],
             )
             .unwrap(),
-        ],
-        ..Default::default()
+        ];
+        built
     };
     let semantic = json::identify(model, None).unwrap();
     let (output, _) = json::write_preserving(&doc, &parts, &[(PartId(0), semantic)]).unwrap();
@@ -300,28 +301,28 @@ fn import_keeps_unchanged_foreign_callouts_and_reports_replaced_ones() {
     .unwrap();
     let doc = Document::parse(bytes.clone()).unwrap();
     let parts = read_part_definitions(&bytes).unwrap();
-    let model = PartPmi {
-        features: vec![Feature::Items(vec![Anchor::Face(FaceIndex(0))])],
-        datums: vec![
-            Datum::new(DatumLabel::new("A").unwrap(), Some(FeatureId(0)), vec![]).unwrap(),
-        ],
-        dimensions: vec![Dimension {
-            kind: DimensionKind::Size {
-                feature: FeatureId(0),
-                kind: SizeKind::Thickness,
-                path: None,
-                angle: None,
-            },
-            nominal: Some(Value::length(
+    let model = {
+        let mut built = haecceity::pmi::PartPmi::default();
+        built.features = vec![Feature::Items(vec![Anchor::Face(FaceIndex(0))])];
+        built.datums =
+            vec![Datum::new(DatumLabel::new("A").unwrap(), Some(FeatureId(0)), vec![]).unwrap()];
+        built.dimensions = vec![{
+            let mut built = Dimension::new(
+                DimensionKind::Size {
+                    feature: FeatureId(0),
+                    kind: SizeKind::Thickness,
+                    path: None,
+                    angle: None,
+                },
+                DimTolerance::Basic,
+            );
+            built.nominal = Some(Value::length(
                 Decimal::parse("10.").unwrap(),
                 LengthUnit::Millimetre,
-            )),
-            tolerance: DimTolerance::Basic,
-            qualifier: None,
-            modifiers: vec![],
-            principle: None,
-        }],
-        ..Default::default()
+            ));
+            built
+        }];
+        built
     };
     let semantic = json::identify(model, None).unwrap();
     let dimension_id = semantic.ids["dimensions"][0].clone();
@@ -392,15 +393,15 @@ fn replacing_a_note_removes_its_support_only_foreign_text() {
     .unwrap();
     let doc = Document::parse(bytes.clone()).unwrap();
     let parts = read_part_definitions(&bytes).unwrap();
-    let model = PartPmi {
-        features: vec![Feature::Items(vec![Anchor::Face(FaceIndex(0))])],
-        notes: vec![Note {
-            kind: "semantic text".into(),
-            text: "Old note".into(),
-            on: Some(NoteOwner::Feature(FeatureId(0))),
-            callouts: vec![],
-        }],
-        ..Default::default()
+    let model = {
+        let mut built = haecceity::pmi::PartPmi::default();
+        built.features = vec![Feature::Items(vec![Anchor::Face(FaceIndex(0))])];
+        built.notes = vec![{
+            let mut built = Note::new("semantic text".into(), "Old note".into());
+            built.on = Some(NoteOwner::Feature(FeatureId(0)));
+            built
+        }];
+        built
     };
     let semantic = json::identify(model, None).unwrap();
     let (bytes, _) = json::write_preserving(&doc, &parts, &[(PartId(0), semantic)]).unwrap();

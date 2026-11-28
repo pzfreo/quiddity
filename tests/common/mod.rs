@@ -300,6 +300,7 @@ fn type_name(t: SurfaceType) -> &'static str {
         SurfaceType::Sphere => "SPHERE",
         SurfaceType::Torus => "TORUS",
         SurfaceType::Freeform | SurfaceType::Other => "OTHER",
+        _ => "OTHER",
     }
 }
 
@@ -488,4 +489,29 @@ pub fn same_kernel_snapshot(a: &Value, b: &Value) -> bool {
                 }
                 _ => a == b,
             })
+}
+
+/// Masks what names the build, not the recognition, so a release (or a release candidate) does
+/// not change a snapshot: every `package.version` (checked to be this crate's) and every
+/// fingerprint `producer` (checked to be `PRODUCER`). The corpus snapshot does the same.
+pub fn mask_build(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            if let Some(Value::Object(package)) = map.get_mut("package")
+                && let Some(version) = package.get_mut("version")
+            {
+                assert_eq!(version.as_str(), Some(env!("CARGO_PKG_VERSION")));
+                *version = Value::from("(package version)");
+            }
+            if let Some(producer) = map.get_mut("producer")
+                && producer.is_string()
+            {
+                assert_eq!(producer.as_str(), Some(quiddity::correspondence::PRODUCER));
+                *producer = Value::from("(producer)");
+            }
+            map.values_mut().for_each(mask_build);
+        }
+        Value::Array(items) => items.iter_mut().for_each(mask_build),
+        _ => {}
+    }
 }

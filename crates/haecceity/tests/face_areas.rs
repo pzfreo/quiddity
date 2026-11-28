@@ -191,6 +191,7 @@ fn misaligned(part: &Part, inventory: &[Value]) -> Option<String> {
             SurfaceType::Sphere => "SPHERE",
             SurfaceType::Torus => "TORUS",
             SurfaceType::Freeform | SurfaceType::Other => "OTHER",
+            _ => "OTHER",
         };
         let kind = want["type"].as_str().unwrap();
         let analytic = ["PLANE", "CYLINDER", "CONE", "SPHERE", "TORUS"].contains(&kind);

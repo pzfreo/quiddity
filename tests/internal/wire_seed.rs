@@ -21,43 +21,33 @@ fn reference(part: &Part, opening: usize, wire: &[usize]) -> BTreeSet<usize> {
 }
 
 fn topology(face_loops: Vec<Vec<Vec<(usize, bool)>>>, edge_count: usize) -> Part {
-    let frame = Frame {
-        origin: [0.; 3],
-        x: [1., 0., 0.],
-        y: [0., 1., 0.],
-        z: [0., 0., 1.],
-    };
+    let frame = Frame::new([0.; 3], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
     let faces = face_loops
         .into_iter()
-        .map(|loops| Face {
-            surface: Surface::Plane { frame },
-            reversed: false,
-            loops: loops
-                .into_iter()
-                .map(|edges| Loop {
-                    edges,
-                    vertex: None,
-                })
-                .collect(),
-            solid: None,
-            pcurves: vec![],
+        .map(|loops| {
+            let mut built = Face::new(
+                Surface::Plane { frame },
+                loops.into_iter().map(Loop::new).collect(),
+            );
+            built.reversed = false;
+            built
         })
         .collect();
     let edges = (0..edge_count)
         .map(|i| {
             let start = [i as f64, 0., 0.];
             let end = [i as f64, 1., 0.];
-            Edge {
-                curve: Curve::Line {
+            Edge::new(
+                Curve::Line {
                     origin: start,
                     dir: [0., 1., 0.],
                 },
                 start,
                 end,
-                vertices: (2 * i, 2 * i + 1),
-                same_sense: true,
-                samples: vec![start, end],
-            }
+                (2 * i, 2 * i + 1),
+                true,
+                vec![start, end],
+            )
         })
         .collect();
     Part::new(faces, edges, vec![])

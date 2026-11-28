@@ -51,6 +51,7 @@ pub const MATERIAL_SIDE_AUTHORITY: &str =
 
 /// `SurfaceProvenance`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SurfaceProvenance {
     Native,
     Recovered,
@@ -124,6 +125,7 @@ impl MaterialSideRefusalReason {
 /// `AnalyticSurfaceFact`: the face's kind, validated parameters and provenance, and for a
 /// recovered surface the tolerance it was certified within (zero for a native one).
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct SurfaceFact {
     pub face: usize,
     pub analytic: AnalyticFact,
@@ -164,6 +166,7 @@ pub type EffectiveSurfaceFact = Result<SurfaceFact, SurfaceRefusalReason>;
 /// one valid solid. `outward` is the plane's normal times the sign, or a cylinder's first
 /// sample's radial direction times it; consumers classify a cylinder by the sign.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct MaterialSideCertificate {
     pub face: usize,
     pub solid: usize,
@@ -180,6 +183,7 @@ pub struct MaterialSideCertificate {
 
 /// `SurfaceUse`: the provenance a consumer retains for one face.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct SurfaceUse {
     pub face: usize,
     pub surface: SurfaceFact,
@@ -188,6 +192,7 @@ pub struct SurfaceUse {
 
 /// `SurfaceUseRefusal`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SurfaceUseRefusal {
     pub face: usize,
     pub reason: MaterialSideRefusalReason,
@@ -475,7 +480,8 @@ fn derive(part: &Part, face: usize) -> EffectiveSurfaceFact {
             (kind, parameters, false, tolerance)
         }
         Surface::Freeform { .. } => return Err(R::UnsupportedKind),
-        Surface::Other { .. } => return Err(R::InvalidInput),
+        // `Other`, and any kind a later kernel adds.
+        _ => return Err(R::InvalidInput),
     };
     Ok(SurfaceFact {
         face,

@@ -20,6 +20,7 @@ use crate::kernel::volume::{Probe, common_volume, fills_at_most, probe_volume};
 
 /// The bevels that explain a ring's entry, and the stock faces they meet (`EntryTreatmentProof`).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct EntryTreatmentProof {
     pub treatments: BTreeSet<usize>,
     pub stock: BTreeSet<usize>,

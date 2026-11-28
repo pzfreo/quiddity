@@ -101,6 +101,8 @@ use crate::kernel::step::Placement;
 
 /// A rigid motion, `p ↦ rotation · p + translation`.
 #[derive(Clone, Copy, Debug, PartialEq)]
+// A closed mathematical value (rotation and translation) that callers build directly.
+#[allow(clippy::exhaustive_structs)]
 pub struct Rigid {
     pub rotation: [[f64; 3]; 3],
     pub translation: V3,
@@ -213,6 +215,7 @@ impl Rigid {
 }
 
 /// Records carried through a motion, with self-contained file-coordinate payloads.
+#[non_exhaustive]
 pub struct Mapped {
     pub features: crate::published_records::PublishedFeatures,
     /// Exact-motion view for intrinsic fingerprints, without publication rounding.
@@ -1233,6 +1236,7 @@ fn hole(out: &mut Out, r: HoleRecord) -> HoleRecord {
         cbore,
         spotface,
         outer_steps,
+        far_steps,
         csink,
         mouth_chamfers,
         exit_obstructions,
@@ -1247,6 +1251,7 @@ fn hole(out: &mut Out, r: HoleRecord) -> HoleRecord {
         cbore: cbore.map(counterbore),
         spotface: spotface.map(counterbore),
         outer_steps: outer_steps.into_iter().map(counterbore).collect(),
+        far_steps: far_steps.into_iter().map(counterbore).collect(),
         csink: csink.map(|c| countersink(out, c)),
         mouth_chamfers: mouth_chamfers
             .into_iter()

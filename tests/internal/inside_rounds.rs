@@ -48,12 +48,7 @@ impl Builder {
                     let x = geom::unit(geom::sub(p, c)).unwrap();
                     let end = geom::unit(geom::sub(q, c)).unwrap();
                     let z = geom::unit(geom::cross(x, end)).unwrap();
-                    let frame = Frame {
-                        origin: c,
-                        x,
-                        y: geom::cross(z, x),
-                        z,
-                    };
+                    let frame = Frame::new(c, x, geom::cross(z, x), z);
                     let radius = geom::norm(geom::sub(p, c));
                     let angle = geom::norm(geom::cross(x, end)).atan2(geom::dot(x, end));
                     let curve = Curve::Circle { frame, radius };
@@ -70,14 +65,8 @@ impl Builder {
                         vec![p, q],
                     )
                 };
-                self.edges.push(Edge {
-                    curve,
-                    start: p,
-                    end: q,
-                    vertices: (a, b),
-                    same_sense: true,
-                    samples,
-                });
+                self.edges
+                    .push(Edge::new(curve, p, q, (a, b), true, samples));
                 self.edges.len() - 1
             });
             let forward = self.edges[e].vertices == (a, b);
@@ -115,15 +104,11 @@ impl Builder {
                 *forward = !*forward;
             }
         }
-        self.faces.push(Face {
-            surface,
-            reversed: inward,
-            solid: Some(solid),
-            loops: vec![Loop {
-                edges: uses,
-                vertex: None,
-            }],
-            pcurves: vec![],
+        self.faces.push({
+            let mut built = Face::new(surface, vec![Loop::new(uses)]);
+            built.reversed = inward;
+            built.solid = Some(solid);
+            built
         });
     }
     fn planes(&mut self, origin: V3, half: f64, radius: f64, inward: bool, solid: usize) {
@@ -143,12 +128,12 @@ impl Builder {
                     .collect();
                 self.patch(
                     Surface::Plane {
-                        frame: Frame {
-                            origin: centre,
-                            x: XYZ[b],
-                            y: geom::scale(XYZ[c], sign),
-                            z: geom::scale(axis, sign),
-                        },
+                        frame: Frame::new(
+                            centre,
+                            XYZ[b],
+                            geom::scale(XYZ[c], sign),
+                            geom::scale(axis, sign),
+                        ),
                     },
                     inward,
                     solid,
@@ -170,12 +155,7 @@ impl Builder {
                     centre[c] += sc * h;
                     let x = geom::scale(XYZ[b], sb);
                     let y = geom::scale(XYZ[c], sc);
-                    let frame = Frame {
-                        origin: centre,
-                        x,
-                        y,
-                        z: geom::cross(x, y),
-                    };
+                    let frame = Frame::new(centre, x, y, geom::cross(x, y));
                     let lo = geom::sub(centre, geom::scale(axis, h));
                     let hi = geom::add(centre, geom::scale(axis, h));
                     self.patch(
@@ -203,12 +183,7 @@ impl Builder {
                         .collect();
                     self.patch(
                         Surface::Sphere {
-                            frame: Frame {
-                                origin: centre,
-                                x: XYZ[0],
-                                y: XYZ[1],
-                                z: XYZ[2],
-                            },
+                            frame: Frame::new(centre, XYZ[0], XYZ[1], XYZ[2]),
                             radius: r,
                         },
                         inward,
@@ -240,12 +215,12 @@ impl Builder {
             centres[0] = Some([60., 0., if z < 0. { 0. } else { 4. }]);
             self.patch(
                 Surface::Plane {
-                    frame: Frame {
-                        origin: points[0],
-                        x: XYZ[0],
-                        y: geom::scale(XYZ[1], z),
-                        z: geom::scale(XYZ[2], z),
-                    },
+                    frame: Frame::new(
+                        points[0],
+                        XYZ[0],
+                        geom::scale(XYZ[1], z),
+                        geom::scale(XYZ[2], z),
+                    ),
                 },
                 false,
                 solid,
@@ -260,12 +235,7 @@ impl Builder {
             if i == 0 {
                 self.patch(
                     Surface::Cylinder {
-                        frame: Frame {
-                            origin,
-                            x: XYZ[0],
-                            y: XYZ[1],
-                            z: XYZ[2],
-                        },
+                        frame: Frame::new(origin, XYZ[0], XYZ[1], XYZ[2]),
                         radius: 1.,
                     },
                     true,
@@ -278,12 +248,7 @@ impl Builder {
                 let z = geom::cross(x, XYZ[2]);
                 self.patch(
                     Surface::Plane {
-                        frame: Frame {
-                            origin: low[i],
-                            x,
-                            y: XYZ[2],
-                            z,
-                        },
+                        frame: Frame::new(low[i], x, XYZ[2], z),
                     },
                     false,
                     solid,
@@ -297,10 +262,12 @@ impl Builder {
     fn part(self) -> Part {
         let count = self.faces.iter().map(|f| f.solid.unwrap()).max().unwrap() + 1;
         let solids = (0..count)
-            .map(|s| Solid {
-                faces: (0..self.faces.len())
-                    .filter(|&f| self.faces[f].solid == Some(s))
-                    .collect(),
+            .map(|s| {
+                Solid::new(
+                    (0..self.faces.len())
+                        .filter(|&f| self.faces[f].solid == Some(s))
+                        .collect(),
+                )
             })
             .collect();
         Part::new(self.faces, self.edges, solids)

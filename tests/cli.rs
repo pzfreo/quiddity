@@ -83,7 +83,7 @@ fn help_prints_usage_and_succeeds() {
     for (command, expected) in [
         (
             &["correspond"][..],
-            &["Usage: quiddity correspond <OLD.JSON|OLD.STEP> <NEW.JSON|NEW.STEP>"][..],
+            &["Usage: quiddity correspond [OPTIONS] <OLD.JSON|OLD.STEP> <NEW.JSON|NEW.STEP>"][..],
         ),
         (&["parts"], &["Usage: quiddity parts <FILE.STEP>"]),
         (

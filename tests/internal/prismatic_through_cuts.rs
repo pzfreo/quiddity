@@ -149,9 +149,7 @@ fn control_scaled(sides: usize, blind: bool, scale: f64) -> (Part, Vec<usize>, f
     }
     let offset = usize::from(!blind);
     let walls = (start - offset..start + sides - offset).collect();
-    let solid = Solid {
-        faces: (0..faces.len()).collect(),
-    };
+    let solid = Solid::new((0..faces.len()).collect());
     let part = Part::new(faces, shell.edges, vec![solid]);
     let expected = 865. - area(&left) * (10. - floor) - area(&right) * (7. - floor);
     (part, walls, expected * scale.powi(3))

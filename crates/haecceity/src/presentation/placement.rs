@@ -4,6 +4,7 @@ use crate::geom::{self, Bounds, V3};
 pub use crate::pmi::sites::{face_site, feature_site, surface_sites, text_height};
 
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Placed {
     pub anchor: V3,
     pub origin: V3,

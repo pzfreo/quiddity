@@ -259,3 +259,304 @@ fn check_expectation(
     let changes_ok = changes.keys().all(|k| e.changes.contains_key(*k));
     (class_ok && partner_ok && changes_ok, got)
 }
+
+/// Specify #271: fingerprints stored by quiddity 0.5.5 (`fingerprint/4`, made as
+/// `tests/fixtures/correspondence/README.md` says) are read by this quiddity, and the unchanged
+/// part is reported unchanged.
+#[test]
+fn stored_earlier_fingerprints_of_an_unchanged_part_give_verdict_unchanged() {
+    let Some(dir) = common::corpus_dir() else {
+        assert!(std::env::var_os("QUIDDITY_CORPUS_REQUIRED").is_none());
+        return;
+    };
+    let mut stored = String::new();
+    std::io::Read::read_to_string(
+        &mut flate2::read::GzDecoder::new(
+            &include_bytes!("../fixtures/correspondence/cgb217.fingerprint4.json.gz")[..],
+        ),
+        &mut stored,
+    )
+    .unwrap();
+    let old: Fingerprints = serde_json::from_str(&stored).unwrap();
+    assert_eq!(old.fingerprint_version, "quiddity-rust/fingerprint/4");
+    let part = quiddity::read_step_file(&dir.join("cadgenbench_inputs/cgb217.step.gz")).unwrap();
+    let new = correspondence::recognise(&part).fingerprints;
+    let c = correspondence::correspond(&old, &new).unwrap();
+    assert_eq!(c.fingerprint_version, correspondence::FINGERPRINT_VERSION);
+    assert_eq!(
+        c.verdict,
+        correspondence::Verdict::Unchanged,
+        "{:?}",
+        c.alignment
+    );
+    assert_eq!(
+        c.face_map(),
+        (0..old.faces.len()).map(Some).collect::<Vec<_>>()
+    );
+}
+
+/// quiddity 0.5.4 recognised blends where 0.5.5 and later recognise fillets: each stored blend
+/// is paired with its fillet across families, as an adapted feature with a `family` change.
+#[test]
+fn string_post_blends_of_0_5_4_map_to_fillets() {
+    let Some(dir) = common::corpus_dir() else {
+        assert!(std::env::var_os("QUIDDITY_CORPUS_REQUIRED").is_none());
+        return;
+    };
+    let mut stored = String::new();
+    std::io::Read::read_to_string(
+        &mut flate2::read::GzDecoder::new(
+            &include_bytes!("../fixtures/correspondence/string_post.fingerprint4.json.gz")[..],
+        ),
+        &mut stored,
+    )
+    .unwrap();
+    let old: Fingerprints = serde_json::from_str(&stored).unwrap();
+    let part = quiddity::read_step_file(&dir.join("gramel/string_post.step")).unwrap();
+    let new = correspondence::recognise(&part).fingerprints;
+    let c = correspondence::correspond(&old, &new).unwrap();
+    assert_eq!(c.verdict, correspondence::Verdict::Changed);
+    let map = c.feature_map();
+    let blends: Vec<_> = old
+        .features
+        .iter()
+        .filter(|f| f.family == "blends")
+        .collect();
+    assert!(!blends.is_empty());
+    for blend in blends {
+        let target = map
+            .get(&blend.id)
+            .unwrap_or_else(|| panic!("{} unmapped: {:?}", blend.id, c.features));
+        let fillet = new.features.iter().find(|f| &f.id == target).unwrap();
+        assert_eq!(fillet.family, "fillets", "{} -> {target}", blend.id);
+        let entry = c.features.iter().find(|e| e.old == blend.id).unwrap();
+        assert_eq!(entry.class, Class::Adapted);
+        assert_eq!(entry.changes["family"].old, "blends");
+        assert_eq!(entry.changes["family"].new, "fillets");
+        assert!(!c.new_features.contains(target));
+    }
+}
+
+/// An edge maps through the face map to the edge between the mapped faces, with its convexity;
+/// the edges of a removed hole's faces have no counterpart.
+#[test]
+fn edges_follow_the_face_map() {
+    let root = common::fixtures().join("revisions");
+    let read = |which: &str| {
+        let part =
+            quiddity::read_step_file(&root.join(format!("hole_removed.{which}.step.gz"))).unwrap();
+        correspondence::caller_space_recognise(&part).fingerprints
+    };
+    let (old, new) = (read("old"), read("new"));
+    let c = correspondence::correspond(&old, &new).unwrap();
+    let map = c.face_map();
+    let pairs: usize = old.faces.iter().map(|x| x.neighbours.len()).sum::<usize>() / 2;
+    let edge_map = c.edge_map(&old);
+    // Every old adjacency is either mapped or listed with its reason, never both.
+    assert_eq!(edge_map.len() + c.edges.len(), pairs);
+    for e in &c.edges {
+        assert!(!edge_map.contains_key(&e.old));
+        assert_ne!(e.fate, correspondence::EdgeFate::Mapped);
+        assert!(e.new.is_none());
+        if e.fate == correspondence::EdgeFate::FaceUnmapped {
+            assert!(e.old.iter().any(|&g| map[g].is_none()));
+        }
+    }
+    for (&[a, b], &[x, y]) in &edge_map {
+        assert_eq!(
+            [x, y],
+            [
+                map[a].unwrap().min(map[b].unwrap()),
+                map[a].unwrap().max(map[b].unwrap())
+            ]
+        );
+        let label = |f: &Fingerprints, p: usize, q: usize| {
+            f.faces[p]
+                .neighbours
+                .iter()
+                .find(|(g, _)| *g == q)
+                .unwrap()
+                .1
+                .clone()
+        };
+        assert_eq!(label(&old, a, b), label(&new, x, y));
+    }
+    assert!(
+        !edge_map.is_empty() && !c.edges.is_empty(),
+        "{} mapped, {} unmapped",
+        edge_map.len(),
+        c.edges.len()
+    );
+}
+
+/// A feature's persisted key is its family and its faces, in Specify's `family:i.j.k` form.
+#[test]
+fn face_key_is_the_persisted_feature_id() {
+    let part = quiddity::read_step_file(&common::fixtures().join("filleted_plate_with_holes.step"))
+        .unwrap();
+    for feature in correspondence::recognise(&part).fingerprints.features {
+        let faces: Vec<String> = feature.faces.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            feature.face_key(),
+            format!("{}:{}", feature.family, faces.join("."))
+        );
+    }
+}
+
+/// A shaft with a chamfer on each end is its own mirror. Unmoved it is unchanged; turned, `correspond`
+/// says symmetric and gives the map with the two ends swapped, as well as the one it chose.
+#[test]
+fn a_shaft_with_alike_chamfers_is_symmetric_with_an_end_swap_alternative() {
+    let part = quiddity::read_step_file(&common::fixtures().join("bar_chamfered.step.gz")).unwrap();
+    let f = correspondence::recognise(&part).fingerprints;
+    // Unmoved, every face is still where it was: unchanged, though the end swap fits as well.
+    let c = correspondence::correspond(&f, &f).unwrap();
+    assert_eq!(
+        c.verdict,
+        correspondence::Verdict::Unchanged,
+        "{:?}",
+        c.alignment
+    );
+    assert!(!c.alternatives.is_empty());
+    // Turned a quarter revolution about an axis across the bar: both the turn and the turn
+    // followed by the end swap fit, neither keeps the faces in place, so which end is which is a
+    // choice.
+    let a = f
+        .features
+        .iter()
+        .find(|x| x.family == "chamfers")
+        .and_then(|x| x.axis)
+        .unwrap();
+    let k = if a[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    let p = [
+        a[1] * k[2] - a[2] * k[1],
+        a[2] * k[0] - a[0] * k[2],
+        a[0] * k[1] - a[1] * k[0],
+    ];
+    let n = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+    let p = p.map(|x| x / n);
+    // A quarter turn about p: R = p p^T + [p]x.
+    let r = |i: usize, j: usize| {
+        let cross = [[0.0, -p[2], p[1]], [p[2], 0.0, -p[0]], [-p[1], p[0], 0.0]];
+        p[i] * p[j] + cross[i][j]
+    };
+    let turned = part
+        .transformed(&[
+            [r(0, 0), r(0, 1), r(0, 2), 0.0],
+            [r(1, 0), r(1, 1), r(1, 2), 0.0],
+            [r(2, 0), r(2, 1), r(2, 2), 0.0],
+        ])
+        .unwrap();
+    let g = correspondence::recognise(&turned).fingerprints;
+    let c = correspondence::correspond(&f, &g).unwrap();
+    assert_eq!(
+        c.verdict,
+        correspondence::Verdict::Symmetric,
+        "{:?}",
+        c.alignment
+    );
+    let ends: Vec<usize> = f
+        .features
+        .iter()
+        .filter(|x| x.family == "chamfers")
+        .map(|x| x.faces[0])
+        .collect();
+    assert_eq!(ends.len(), 2);
+    let swapped = c
+        .alternatives
+        .iter()
+        .any(|map| map[ends[0]] == Some(ends[1]) && map[ends[1]] == Some(ends[0]));
+    assert!(swapped, "{:?}", c.alternatives);
+    assert_eq!(c.face_map()[ends[0]], Some(ends[0]));
+    // Turned a half revolution across the bar (saved flipped end for end): it fills the same
+    // space, so the motion that fits best moves nothing, but each face now holds the other end's
+    // number. Which end is which is a choice: symmetric, not unchanged (Specify's flipped
+    // face_grooves, where a flatness on one end was carried to the other).
+    let h = |i: usize, j: usize| 2.0 * p[i] * p[j] - f64::from(u8::from(i == j));
+    let flipped = part
+        .transformed(&[
+            [h(0, 0), h(0, 1), h(0, 2), 0.0],
+            [h(1, 0), h(1, 1), h(1, 2), 0.0],
+            [h(2, 0), h(2, 1), h(2, 2), 0.0],
+        ])
+        .unwrap();
+    let g = correspondence::recognise(&flipped).fingerprints;
+    let c = correspondence::correspond(&f, &g).unwrap();
+    assert_eq!(
+        c.verdict,
+        correspondence::Verdict::Symmetric,
+        "{:?} {:?}",
+        c.alignment,
+        c.face_map()
+    );
+    let maps: Vec<Vec<Option<usize>>> = std::iter::once(c.face_map())
+        .chain(c.alternatives.iter().cloned())
+        .collect();
+    assert!(maps.iter().any(|m| m[ends[0]] == Some(ends[0])), "{maps:?}");
+    assert!(maps.iter().any(|m| m[ends[0]] == Some(ends[1])), "{maps:?}");
+}
+
+/// The cross-version tolerance covers measured face values only: a hole moved 0.3 mm is a
+/// change even when the old side is an earlier version.
+#[test]
+fn a_moved_hole_is_changed_across_versions() {
+    let part = quiddity::read_step_file(&common::fixtures().join("filleted_plate_with_holes.step"))
+        .unwrap();
+    let new = correspondence::recognise(&part).fingerprints;
+    let mut old = new.clone();
+    old.fingerprint_version = "quiddity-rust/fingerprint/4".into();
+    assert_ne!(
+        correspondence::correspond(&old, &new).unwrap().verdict,
+        correspondence::Verdict::Changed
+    );
+    let hole = old
+        .features
+        .iter_mut()
+        .find(|f| f.family == "holes")
+        .unwrap();
+    hole.position.as_mut().unwrap()[0] += 0.3;
+    let c = correspondence::correspond(&old, &new).unwrap();
+    assert_eq!(c.verdict, correspondence::Verdict::Changed);
+}
+
+/// Two sets of the same format measured by different quiddities compare measured face values at
+/// the cross-version tolerance; the same measurement difference from one producer is a change.
+#[test]
+fn producers_that_differ_get_the_cross_version_tolerance() {
+    let part = quiddity::read_step_file(&common::fixtures().join("filleted_plate_with_holes.step"))
+        .unwrap();
+    let new = correspondence::recognise(&part).fingerprints;
+    assert!(new.producer.as_deref().unwrap().starts_with("quiddity "));
+    let mut old = new.clone();
+    let face = old.faces.iter_mut().find(|f| f.area.is_some()).unwrap();
+    *face.area.as_mut().unwrap() *= 1.015;
+    let verdict = |old: &correspondence::Fingerprints, new: &correspondence::Fingerprints| {
+        correspondence::correspond(old, new).unwrap().verdict
+    };
+    // Equal producers: a changed measurement is a change.
+    assert_eq!(verdict(&old, &new), correspondence::Verdict::Changed);
+    // Different producers, or one missing: tolerated.
+    old.producer = Some("quiddity 0.5.5".into());
+    assert_ne!(verdict(&old, &new), correspondence::Verdict::Changed);
+    old.producer = None;
+    assert_ne!(verdict(&old, &new), correspondence::Verdict::Changed);
+    // Both missing, same version: strict again.
+    let mut bare = new.clone();
+    bare.producer = None;
+    assert_eq!(verdict(&old, &bare), correspondence::Verdict::Changed);
+}
+
+/// A turned part with no symmetry beyond its free turn is unchanged, not symmetric.
+#[test]
+fn a_stepped_shaft_against_itself_is_unchanged() {
+    let part =
+        quiddity::read_step_file(&common::fixtures().join("filleted_stepped_shaft.step")).unwrap();
+    let f = correspondence::recognise(&part).fingerprints;
+    let c = correspondence::correspond(&f, &f).unwrap();
+    assert_eq!(c.verdict, correspondence::Verdict::Unchanged);
+    assert!(c.alternatives.is_empty());
+}

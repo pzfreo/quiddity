@@ -16,7 +16,7 @@ and `evidence` APIs and their respective outputs remain unchanged.
 import json
 import quiddity
 
-analysis = json.loads(quiddity.recognise_with_evidence("part.step"))
+analysis = quiddity.recognise_with_evidence("part.step")
 recognition = analysis["recognition"]
 if analysis["evidence_error"] is not None:
     raise RuntimeError(analysis["evidence_error"])

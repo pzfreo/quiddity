@@ -33,6 +33,35 @@ pub fn fit(code: &str) -> Result<(&str, u32), String> {
     Ok((letters, grade))
 }
 
+/// An ISO 286 class by its letters and grade alone, independent of the deviation table: any
+/// hole letter set (A, B, C, CD, D, E, EF, F, FG, G, H, J, JS, K, M, N, P, R, S, T, U, V, X, Y,
+/// Z, ZA, ZB, ZC) or its lower-case shaft form, in one case, with a grade of 01, 0 or 1 to 18.
+/// Returns the letters as given and the grade number (`01` reads as 1, as the draftwright
+/// reader it replaces did). [`fit`] is the stricter check against the deviation table.
+pub fn iso286_class(code: &str) -> Result<(&str, u32), String> {
+    const LETTERS: [&str; 28] = [
+        "A", "B", "C", "CD", "D", "E", "EF", "F", "FG", "G", "H", "JS", "J", "K", "M", "N", "P",
+        "R", "S", "T", "U", "V", "X", "Y", "Z", "ZA", "ZB", "ZC",
+    ];
+    let n = code
+        .find(|c: char| c.is_ascii_digit())
+        .unwrap_or(code.len());
+    let (letters, grade) = code.split_at(n);
+    let one_case = letters.bytes().all(|c| c.is_ascii_uppercase())
+        || letters.bytes().all(|c| c.is_ascii_lowercase());
+    let known = LETTERS.iter().any(|l| l.eq_ignore_ascii_case(letters));
+    let parsed = grade
+        .parse::<u32>()
+        .ok()
+        .filter(|g| *g <= 18 && (grade == "01" || grade == g.to_string()));
+    match parsed {
+        Some(g) if one_case && known => Ok((letters, g)),
+        _ => Err(format!(
+            "{code:?} is not an ISO 286 fit class; use a class such as H7, N9 or js9."
+        )),
+    }
+}
+
 /// ISO 286 nominal size bands: the upper bound, mm, of each "over the previous, up to and
 /// including this" step (draftwright's `fits._BANDS`).
 const BANDS: [f64; 10] = [
@@ -203,6 +232,22 @@ mod tests {
         assert_eq!(band(1.0, -1.0), "±1.0");
         assert_eq!(band(-0.014, -0.039), "-0.014/-0.039");
         assert_eq!(band(0.039, 0.014), "+0.039/+0.014");
+    }
+
+    #[test]
+    fn iso286_class_reads_every_letter_set_and_grade() {
+        assert_eq!(iso286_class("H7"), Ok(("H", 7)));
+        assert_eq!(iso286_class("js9"), Ok(("js", 9)));
+        assert_eq!(iso286_class("JS6"), Ok(("JS", 6)));
+        assert_eq!(iso286_class("ZC18"), Ok(("ZC", 18)));
+        assert_eq!(iso286_class("cd01"), Ok(("cd", 1)));
+        assert_eq!(iso286_class("EF0"), Ok(("EF", 0)));
+        // Mixed case, an unknown letter set, grade 19 and a padded grade are not classes.
+        for bad in ["Hs7", "Q7", "H19", "H07", "H", "7", ""] {
+            assert!(iso286_class(bad).is_err(), "{bad}");
+        }
+        // The table check stays narrower: a class outside the table is a class, not a fit.
+        assert!(fit("ZC18").is_err());
     }
 
     #[test]

@@ -48,9 +48,9 @@ pub fn wire_seed(part: &Part, opening: usize, wire: &[usize]) -> BTreeSet<usize>
 }
 }
 
-internal_entry! {
 /// The edges of each of the face's inner loops (`face.inner_wires()`): every loop but the outer
 /// one. A face whose outer loop cannot be told has none read, so nothing is seeded from it.
+/// Reads the part as given (its own face and loop numbering, in the caller's frame).
 pub fn inner_wires(part: &Part, face: usize) -> Vec<Vec<usize>> {
     let loops = &part.faces[face].loops;
     if loops.len() < 2 {
@@ -65,5 +65,4 @@ pub fn inner_wires(part: &Part, face: usize) -> Vec<Vec<usize>> {
         .filter(|&(l, lp)| l != outer && !lp.edges.is_empty())
         .map(|(_, lp)| lp.edges.iter().map(|&(e, _)| e).collect())
         .collect()
-}
 }

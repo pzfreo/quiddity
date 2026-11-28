@@ -377,12 +377,7 @@ mod tests {
     }
 
     fn seal_housing_with_core_height(core_height: f64) -> Part {
-        let frame = |z| Frame {
-            origin: [0., 0., z],
-            x: [1., 0., 0.],
-            y: [0., 1., 0.],
-            z: [0., 0., 1.],
-        };
+        let frame = |z| Frame::new([0., 0., z], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
         let rings = [
             (12., 0.),
             (12., 10.),
@@ -399,44 +394,34 @@ mod tests {
                     frame: frame(z),
                     radius,
                 };
-                Edge {
-                    start: curve.value(0.),
-                    end: curve.value(0.),
-                    samples: (0..=32)
+                {
+                    let start = curve.value(0.);
+                    let samples = (0..=32)
                         .map(|j| curve.value(TAU * j as f64 / 32.))
-                        .collect(),
-                    curve,
-                    vertices: (i, i),
-                    same_sense: true,
+                        .collect();
+                    Edge::new(curve, start, start, (i, i), true, samples)
                 }
             })
             .collect();
         for (bottom, top) in [(0, 1), (3, 2), (5, 4)] {
             let (start, end) = (edges[bottom].start, edges[top].start);
-            edges.push(Edge {
-                curve: Curve::Line {
+            edges.push(Edge::new(
+                Curve::Line {
                     origin: start,
                     dir: [0., 0., 1.],
                 },
                 start,
                 end,
-                vertices: (bottom, top),
-                same_sense: true,
-                samples: vec![start, end],
-            });
+                (bottom, top),
+                true,
+                vec![start, end],
+            ));
         }
-        let face = |surface, reversed, boundaries: Vec<Vec<(usize, bool)>>| Face {
-            surface,
-            reversed,
-            solid: Some(0),
-            pcurves: Vec::new(),
-            loops: boundaries
-                .into_iter()
-                .map(|edges| Loop {
-                    edges,
-                    vertex: None,
-                })
-                .collect(),
+        let face = |surface, reversed, boundaries: Vec<Vec<(usize, bool)>>| {
+            let mut built = Face::new(surface, boundaries.into_iter().map(Loop::new).collect());
+            built.reversed = reversed;
+            built.solid = Some(0);
+            built
         };
         let cylinder = |radius| Surface::Cylinder {
             frame: frame(0.),
@@ -464,13 +449,7 @@ mod tests {
             face(plane(core_height), false, vec![vec![(4, true)]]),
             face(plane(0.), true, vec![vec![(0, false)]]),
         ];
-        Part::new(
-            faces,
-            edges,
-            vec![Solid {
-                faces: (0..7).collect(),
-            }],
-        )
+        Part::new(faces, edges, vec![Solid::new((0..7).collect())])
     }
 
     #[test]
@@ -556,20 +535,10 @@ mod tests {
 
     #[test]
     fn a_double_covered_semicircle_is_not_a_complete_rim() {
-        let frame = Frame {
-            origin: [0.; 3],
-            x: [1., 0., 0.],
-            y: [0., 1., 0.],
-            z: [0., 0., 1.],
-        };
+        let frame = Frame::new([0.; 3], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
         let curve = Curve::Circle { frame, radius: 8. };
-        let edge = |a, b, vertices, same_sense| Edge {
-            curve: curve.clone(),
-            start: a,
-            end: b,
-            vertices,
-            same_sense,
-            samples: Vec::new(),
+        let edge = |a, b, vertices, same_sense| {
+            Edge::new(curve.clone(), a, b, vertices, same_sense, Vec::new())
         };
         for (sense, complete) in [(false, false), (true, true)] {
             let part = Part::new(
@@ -593,18 +562,20 @@ mod tests {
             unreachable!()
         };
         let angle = (-0.75_f64).acos();
-        let arc = |lo: f64, hi: f64, vertices| Edge {
-            curve: Curve::Circle { frame, radius },
-            start: frame.to_world([radius * lo.cos(), radius * lo.sin(), 0.]),
-            end: frame.to_world([radius * hi.cos(), radius * hi.sin(), 0.]),
-            vertices,
-            same_sense: true,
-            samples: (0..=32)
-                .map(|i| {
-                    let a = lo + (hi - lo) * i as f64 / 32.;
-                    frame.to_world([radius * a.cos(), radius * a.sin(), 0.])
-                })
-                .collect(),
+        let arc = |lo: f64, hi: f64, vertices| {
+            Edge::new(
+                Curve::Circle { frame, radius },
+                frame.to_world([radius * lo.cos(), radius * lo.sin(), 0.]),
+                frame.to_world([radius * hi.cos(), radius * hi.sin(), 0.]),
+                vertices,
+                true,
+                (0..=32)
+                    .map(|i| {
+                        let a = lo + (hi - lo) * i as f64 / 32.;
+                        frame.to_world([radius * a.cos(), radius * a.sin(), 0.])
+                    })
+                    .collect(),
+            )
         };
         edges[3] = arc(0., angle, (3, 6));
         let b = edges.len();
@@ -613,17 +584,17 @@ mod tests {
         edges.push(arc(TAU - angle, TAU, (7, 3)));
         let (start, end) = (edges[3].end, edges[b].end);
         let chord = edges.len();
-        edges.push(Edge {
-            curve: Curve::Line {
+        edges.push(Edge::new(
+            Curve::Line {
                 origin: start,
                 dir: geom::sub(end, start),
             },
             start,
             end,
-            vertices: (6, 7),
-            same_sense: true,
-            samples: vec![start, end],
-        });
+            (6, 7),
+            true,
+            vec![start, end],
+        ));
         faces[2].loops[0].edges = vec![
             (c, false),
             (b, false),
@@ -634,18 +605,9 @@ mod tests {
         ];
         faces[3].loops[0].edges = vec![(3, true), (chord, true), (c, true)];
         let mut patch = faces[3].clone();
-        patch.loops = vec![Loop {
-            edges: vec![(b, true), (chord, false)],
-            vertex: None,
-        }];
+        patch.loops = vec![Loop::new(vec![(b, true), (chord, false)])];
         faces.push(patch);
-        let part = Part::new(
-            faces,
-            edges,
-            vec![Solid {
-                faces: (0..8).collect(),
-            }],
-        );
+        let part = Part::new(faces, edges, vec![Solid::new((0..8).collect())]);
         assert!(part.solid_is_geometrically_valid(0));
         let (s, c) = 0.37_f64.sin_cos();
         for motion in [

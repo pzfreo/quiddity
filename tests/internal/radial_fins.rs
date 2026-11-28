@@ -88,7 +88,7 @@ fn a_gear_is_still_one_profile_on_its_end_faces() {
 }
 
 #[test]
-fn housing_rims_are_body_standoff_tops_supporting_and_the_rest_unexplained() {
+fn housing_rims_are_body_standoff_tops_supporting_and_the_rear_recess_a_far_step() {
     use quiddity::recognition::{BodyReason, FaceAccounting};
     let p = part("radial_fin_housing.step.gz");
     let recognition = quiddity::correspondence::recognise(&p);
@@ -125,11 +125,22 @@ fn housing_rims_are_body_standoff_tops_supporting_and_the_rest_unexplained() {
     }
     // Standoff tops are boss caps: consulted, not claimed, by the boss record, so they read
     // `supporting` with that boss. The sleeve's end is a step level, so it stays a feature.
-    // The rear recess's floor ring carries islands no family describes.
+    // The rear recess, ⌀92×9 at the far end of the through bore, is that hole's far step, so
+    // no face is left unexplained.
     let unexplained: Vec<usize> = (0..p.faces.len())
         .filter(|&f| groups[f] == FaceAccounting::Unexplained)
         .collect();
-    assert_eq!(unexplained.len(), 1);
+    assert_eq!(unexplained, Vec::<usize>::new());
+    let holes = features::recognise(&p).holes;
+    let far: Vec<(f64, f64)> = holes
+        .iter()
+        .flat_map(|h| h.far_steps.iter().map(|c| (c.diameter, c.depth)))
+        .collect();
+    assert!(
+        far.iter()
+            .any(|&(d, h)| (d - 92.0).abs() < 1e-6 && (h - 9.0).abs() < 1e-6),
+        "{far:?}"
+    );
     let document = quiddity::recognition::document(&recognition, p.faces.len());
     let supporting: Vec<(usize, &Vec<String>)> = groups
         .iter()
@@ -195,7 +206,7 @@ fn housing_rims_are_body_standoff_tops_supporting_and_the_rest_unexplained() {
             .iter()
             .all(|l| l.faces.iter().all(|f| !fins.contains(f)))
     );
-    // The rear recess's cylinder wall (r46, z -31..-22) is unexplained as well.
+    // The rear recess's cylinder wall (r46, z -31..-22) is the far step's wall: a hole's.
     let wall: Vec<usize> = (0..p.faces.len())
         .filter(|&f| {
             let b = p.face_bounds(f);
@@ -208,7 +219,14 @@ fn housing_rims_are_body_standoff_tops_supporting_and_the_rest_unexplained() {
         })
         .collect();
     assert_eq!(wall.len(), 1);
-    assert_eq!(groups[wall[0]], FaceAccounting::Unexplained);
+    assert!(
+        document
+            .records
+            .iter()
+            .any(|r| r.family == "holes" && r.claimed_faces().any(|c| c == wall[0])),
+        "{:?}",
+        groups[wall[0]]
+    );
 }
 
 #[test]

@@ -200,6 +200,8 @@ fn certified_curve(curve: &Curve, bounds: Bounds, tol: f64) -> bool {
                     })
                 })
         }
+        // A curve kind this check does not know is not certified.
+        _ => false,
     }
 }
 
@@ -644,49 +646,42 @@ mod tests {
         let mut edges: Vec<Edge> = (0..vertices.len())
             .map(|i| {
                 let j = (i + 1) % vertices.len();
-                Edge {
-                    curve: Curve::Line {
+                Edge::new(
+                    Curve::Line {
                         origin: vertices[i],
                         dir: sub(vertices[j], vertices[i]),
                     },
-                    start: vertices[i],
-                    end: vertices[j],
-                    vertices: (i, j),
-                    same_sense: true,
-                    samples: vec![vertices[i], vertices[j]],
-                }
+                    vertices[i],
+                    vertices[j],
+                    (i, j),
+                    true,
+                    vec![vertices[i], vertices[j]],
+                )
             })
             .collect();
         for &(e, centre) in arcs {
             let origin = [centre[0], 0., centre[1]];
             edges[e].curve = Curve::Circle {
-                frame: Frame {
-                    origin,
-                    x: [1., 0., 0.],
-                    y: [0., 0., 1.],
-                    z: [0., -1., 0.],
-                },
+                frame: Frame::new(origin, [1., 0., 0.], [0., 0., 1.], [0., -1., 0.]),
                 radius: crate::kernel::geom::dist(origin, edges[e].start),
             };
             edges[e].same_sense = false;
         }
         let source = Part::new(
-            vec![Face {
-                surface: Surface::Plane {
-                    frame: Frame {
-                        origin: [0.0; 3],
-                        x: [1.0, 0.0, 0.0],
-                        y: [0.0, 0.0, 1.0],
-                        z: [0.0, -1.0, 0.0],
+            vec![{
+                let mut built = Face::new(
+                    Surface::Plane {
+                        frame: Frame::new(
+                            [0.0; 3],
+                            [1.0, 0.0, 0.0],
+                            [0.0, 0.0, 1.0],
+                            [0.0, -1.0, 0.0],
+                        ),
                     },
-                },
-                reversed: false,
-                loops: vec![Loop {
-                    edges: (0..vertices.len()).map(|e| (e, true)).collect(),
-                    vertex: None,
-                }],
-                solid: None,
-                pcurves: vec![],
+                    vec![Loop::new((0..vertices.len()).map(|e| (e, true)).collect())],
+                );
+                built.reversed = false;
+                built
             }],
             edges,
             vec![],

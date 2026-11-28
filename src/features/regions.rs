@@ -116,6 +116,7 @@ pub fn same_span(part: &Part, regions: &[&Region], axis: usize) -> Option<(f64, 
 
 /// One edge of a boundary wire, run in the wire's direction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct WireEdge {
     pub edge: usize,
     pub forward: bool,
@@ -149,6 +150,7 @@ impl WireEdge {
 
 /// What a boundary run is made of (`GeomType.LINE` / `GeomType.CIRCLE`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RunKind {
     Line,
     Circle,

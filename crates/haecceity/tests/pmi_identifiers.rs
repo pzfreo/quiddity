@@ -299,18 +299,18 @@ fn writer_append_preserves_identifiers_and_their_original_records() {
     let text = plate();
     let (doc, before) = read(&text);
     let parts = read_part_definitions(doc.bytes()).unwrap();
-    let extra = PartPmi {
-        attributes: vec![pmi::AttributeSet {
-            name: "append test".into(),
-            on: None,
-            items: vec![(
+    let extra = {
+        let mut built = PartPmi::default();
+        built.attributes = vec![{
+            let mut built = pmi::AttributeSet::default();
+            built.name = "append test".into();
+            built.items = vec![(
                 "value".into(),
                 pmi::AttributeValue::Text("new metadata".into()),
-            )],
-            description: None,
-            general_property: None,
-        }],
-        ..PartPmi::default()
+            )];
+            built
+        }];
+        built
     };
     let (edit, _) = pmi::write(
         &doc,

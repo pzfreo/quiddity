@@ -20,6 +20,7 @@ fn main() {
                 );
             }
             Pcurve::Line { point, dir } => println!("edge {e} line {point:?} dir {dir:?}"),
+            _ => println!("edge {e} other pcurve"),
         }
     }
     for e in part.face_edges(face) {

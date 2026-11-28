@@ -469,12 +469,12 @@ fn remove_presentation_removes_the_callout_and_rewrites_its_model() {
     assert_eq!(plan.rewritten.keys().copied().collect::<Vec<_>>(), vec![50]);
     assert_eq!(
         plan.report.rewrites,
-        vec![removal::Rewrite {
-            id: 50,
-            entity: "draughting_model".into(),
-            attribute: "representation.items".into(),
-            dropped: vec![30, 55],
-        }]
+        vec![removal::Rewrite::new(
+            50,
+            "draughting_model",
+            "representation.items",
+            vec![30, 55],
+        )]
     );
     // The model only the removed association referenced stays, reported.
     assert_eq!(

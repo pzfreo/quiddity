@@ -471,25 +471,26 @@ fn generated_text_metadata_matches_the_placed_glyph_ink() {
     ))
     .unwrap();
     let parts = read_part_definitions(&bytes).unwrap();
-    let model = PartPmi {
-        features: vec![Feature::Items(vec![Anchor::Face(FaceIndex(0))])],
-        dimensions: vec![Dimension {
-            kind: DimensionKind::Size {
-                feature: FeatureId(0),
-                kind: SizeKind::Thickness,
-                path: None,
-                angle: None,
-            },
-            nominal: Some(haecceity::pmi::Value::length(
+    let model = {
+        let mut built = PartPmi::default();
+        built.features = vec![Feature::Items(vec![Anchor::Face(FaceIndex(0))])];
+        built.dimensions = vec![{
+            let mut built = Dimension::new(
+                DimensionKind::Size {
+                    feature: FeatureId(0),
+                    kind: SizeKind::Thickness,
+                    path: None,
+                    angle: None,
+                },
+                DimTolerance::None,
+            );
+            built.nominal = Some(haecceity::pmi::Value::length(
                 Decimal::parse("10.").unwrap(),
                 LengthUnit::Millimetre,
-            )),
-            tolerance: DimTolerance::None,
-            qualifier: None,
-            modifiers: vec![],
-            principle: None,
-        }],
-        ..PartPmi::default()
+            ));
+            built
+        }];
+        built
     };
     let callout = haecceity::presentation::dimension(&model.dimensions[0]);
     let semantic = json::identify(model, None).unwrap();

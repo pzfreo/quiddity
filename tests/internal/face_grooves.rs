@@ -6,12 +6,7 @@ use quiddity::kernel::step::IDENTITY;
 use std::f64::consts::TAU;
 
 fn frame(z: f64) -> Frame {
-    Frame {
-        origin: [0., 0., z],
-        x: [1., 0., 0.],
-        y: [0., 1., 0.],
-        z: [0., 0., 1.],
-    }
+    Frame::new([0., 0., z], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.])
 }
 
 /// Revolve a clockwise meridian polygon. Optional toroidal segments specify the centre
@@ -25,15 +20,14 @@ fn revolve(points: &[(f64, f64)], rounds: &[(usize, f64, f64, f64)]) -> Part {
                 frame: frame(z),
                 radius: r,
             };
-            Edge {
-                start: curve.value(0.),
-                end: curve.value(0.),
-                samples: (0..=64)
-                    .map(|j| curve.value(TAU * j as f64 / 64.))
-                    .collect(),
-                curve,
-                vertices: (i, i),
-                same_sense: true,
+            {
+                let (start, samples) = (
+                    curve.value(0.),
+                    (0..=64)
+                        .map(|j| curve.value(TAU * j as f64 / 64.))
+                        .collect(),
+                );
+                Edge::new(curve, start, start, (i, i), true, samples)
             }
         })
         .collect();
@@ -46,16 +40,7 @@ fn revolve(points: &[(f64, f64)], rounds: &[(usize, f64, f64, f64)]) -> Part {
             (
                 Surface::Plane { frame: frame(z) },
                 dr > 0.,
-                vec![
-                    Loop {
-                        edges: vec![(i, true)],
-                        vertex: None,
-                    },
-                    Loop {
-                        edges: vec![(j, false)],
-                        vertex: None,
-                    },
-                ],
+                vec![Loop::new(vec![(i, true)]), Loop::new(vec![(j, false)])],
             )
         } else {
             let start = edges[i].start;
@@ -68,12 +53,12 @@ fn revolve(points: &[(f64, f64)], rounds: &[(usize, f64, f64, f64)]) -> Part {
                 let span = (b - a + std::f64::consts::PI).rem_euclid(TAU) - std::f64::consts::PI;
                 assert!(span.abs() > 0. && span.abs() < std::f64::consts::PI);
                 let curve = Curve::Circle {
-                    frame: Frame {
-                        origin: [major, 0., centre],
-                        x: [1., 0., 0.],
-                        y: [0., 0., 1.],
-                        z: [0., -1., 0.],
-                    },
+                    frame: Frame::new(
+                        [major, 0., centre],
+                        [1., 0., 0.],
+                        [0., 0., 1.],
+                        [0., -1., 0.],
+                    ),
                     radius: minor,
                 };
                 let samples = (0..=32)
@@ -127,38 +112,26 @@ fn revolve(points: &[(f64, f64)], rounds: &[(usize, f64, f64, f64)]) -> Part {
             } else {
                 true
             };
-            edges.push(Edge {
-                curve,
-                start,
-                end,
-                samples,
-                vertices: (i, j),
-                same_sense,
-            });
+            edges.push(Edge::new(curve, start, end, (i, j), same_sense, samples));
             (
                 surface,
                 reversed,
-                vec![Loop {
-                    edges: vec![(i, true), (seam, true), (j, false), (seam, false)],
-                    vertex: None,
-                }],
+                vec![Loop::new(vec![
+                    (i, true),
+                    (seam, true),
+                    (j, false),
+                    (seam, false),
+                ])],
             )
         };
-        faces.push(Face {
-            surface,
-            reversed,
-            solid: Some(0),
-            pcurves: vec![],
-            loops,
+        faces.push({
+            let mut built = Face::new(surface, loops);
+            built.reversed = reversed;
+            built.solid = Some(0);
+            built
         });
     }
-    Part::new(
-        faces,
-        edges,
-        vec![Solid {
-            faces: (0..points.len()).collect(),
-        }],
-    )
+    Part::new(faces, edges, vec![Solid::new((0..points.len()).collect())])
 }
 
 pub(super) fn two_ends() -> Part {
@@ -196,34 +169,34 @@ fn prismatic_host() -> Part {
             let start = [corners[i][0], corners[i][1], z];
             let end = [corners[j][0], corners[j][1], z];
             rings[k].push(edges.len());
-            edges.push(Edge {
-                curve: Curve::Line {
+            edges.push(Edge::new(
+                Curve::Line {
                     origin: start,
                     dir: geom::sub(end, start),
                 },
                 start,
                 end,
-                samples: vec![start, end],
-                vertices: (100 + k * 4 + i, 100 + k * 4 + j),
-                same_sense: true,
-            });
+                (100 + k * 4 + i, 100 + k * 4 + j),
+                true,
+                vec![start, end],
+            ));
         }
     }
     for (i, p) in corners.into_iter().enumerate() {
         let start = [p[0], p[1], -3.5];
         let end = [p[0], p[1], 3.5];
         verticals.push(edges.len());
-        edges.push(Edge {
-            curve: Curve::Line {
+        edges.push(Edge::new(
+            Curve::Line {
                 origin: start,
                 dir: geom::sub(end, start),
             },
             start,
             end,
-            samples: vec![start, end],
-            vertices: (100 + i, 104 + i),
-            same_sense: true,
-        });
+            (100 + i, 104 + i),
+            true,
+            vec![start, end],
+        ));
     }
     faces[1].loops[0].edges = rings[1].iter().map(|&e| (e, true)).collect();
     faces[11].loops[1].edges = rings[0].iter().rev().map(|&e| (e, false)).collect();
@@ -231,27 +204,21 @@ fn prismatic_host() -> Part {
         let edge = &edges[rings[0][i]];
         let x = geom::unit(geom::sub(edge.end, edge.start)).unwrap();
         let y = [0., 0., 1.];
-        let f = Face {
-            surface: Surface::Plane {
-                frame: Frame {
-                    origin: edge.start,
-                    x,
-                    y,
-                    z: geom::cross(x, y),
+        let f = {
+            let mut built = Face::new(
+                Surface::Plane {
+                    frame: Frame::new(edge.start, x, y, geom::cross(x, y)),
                 },
-            },
-            reversed: false,
-            solid: Some(0),
-            pcurves: vec![],
-            loops: vec![Loop {
-                edges: vec![
+                vec![Loop::new(vec![
                     (rings[0][i], true),
                     (verticals[(i + 1) % 4], true),
                     (rings[1][i], false),
                     (verticals[i], false),
-                ],
-                vertex: None,
-            }],
+                ])],
+            );
+            built.reversed = false;
+            built.solid = Some(0);
+            built
         };
         if i == 0 {
             faces[0] = f;
@@ -260,13 +227,7 @@ fn prismatic_host() -> Part {
         }
     }
     let count = faces.len();
-    Part::new(
-        faces,
-        edges,
-        vec![Solid {
-            faces: (0..count).collect(),
-        }],
-    )
+    Part::new(faces, edges, vec![Solid::new((0..count).collect())])
 }
 
 #[test]
@@ -294,18 +255,20 @@ fn coplanar_floor_splits_and_split_circular_boundaries_preserve_the_groove() {
         panic!()
     };
     let angle = (-0.9_f64).acos();
-    let arc = |a: f64, b: f64, vertices| Edge {
-        curve: Curve::Circle { frame, radius },
-        start: frame.to_world([radius * a.cos(), radius * a.sin(), 0.]),
-        end: frame.to_world([radius * b.cos(), radius * b.sin(), 0.]),
-        samples: (0..=32)
-            .map(|j| {
-                let t = a + (b - a) * j as f64 / 32.;
-                frame.to_world([radius * t.cos(), radius * t.sin(), 0.])
-            })
-            .collect(),
-        vertices,
-        same_sense: true,
+    let arc = |a: f64, b: f64, vertices| {
+        Edge::new(
+            Curve::Circle { frame, radius },
+            frame.to_world([radius * a.cos(), radius * a.sin(), 0.]),
+            frame.to_world([radius * b.cos(), radius * b.sin(), 0.]),
+            vertices,
+            true,
+            (0..=32)
+                .map(|j| {
+                    let t = a + (b - a) * j as f64 / 32.;
+                    frame.to_world([radius * t.cos(), radius * t.sin(), 0.])
+                })
+                .collect(),
+        )
     };
     edges[3] = arc(0., angle, (3, 100));
     let b = edges.len();
@@ -314,35 +277,26 @@ fn coplanar_floor_splits_and_split_circular_boundaries_preserve_the_groove() {
     edges.push(arc(TAU - angle, TAU, (101, 3)));
     let (start, end) = (edges[3].end, edges[b].end);
     let chord = edges.len();
-    edges.push(Edge {
-        curve: Curve::Line {
+    edges.push(Edge::new(
+        Curve::Line {
             origin: start,
             dir: geom::sub(end, start),
         },
         start,
         end,
-        samples: vec![start, end],
-        vertices: (100, 101),
-        same_sense: true,
-    });
+        (100, 101),
+        true,
+        vec![start, end],
+    ));
     let wall = &mut faces[2].loops[0].edges;
     let at = wall.iter().position(|&(e, _)| e == 3).unwrap();
     wall.splice(at..=at, [(c, false), (b, false), (3, false)]);
     faces[3].loops[0].edges = vec![(3, true), (chord, true), (c, true)];
     let mut patch = faces[3].clone();
-    patch.loops = vec![Loop {
-        edges: vec![(b, true), (chord, false)],
-        vertex: None,
-    }];
+    patch.loops = vec![Loop::new(vec![(b, true), (chord, false)])];
     faces.push(patch);
     let count = faces.len();
-    let part = Part::new(
-        faces,
-        edges,
-        vec![Solid {
-            faces: (0..count).collect(),
-        }],
-    );
+    let part = Part::new(faces, edges, vec![Solid::new((0..count).collect())]);
     assert!(part.solid_is_geometrically_valid(0));
     let raw = face_grooves::discover(&Context::new(&part));
     assert_eq!(raw.len(), 2);

@@ -45,6 +45,16 @@ class BreakingOverride(unittest.TestCase):
         with self.assertRaises(ValueError):
             release_override("0.4.10", "0.4.9", released.replace("0.5.0", "0.4.10"))
 
+    def test_a_release_candidate_is_held_to_its_release(self):
+        candidate = "## 0.7.0-rc.1 (2026-11-28)\n\n### Breaking (Rust API)\n\n- Open result types.\n\n## 0.6.0\n"
+        self.assertEqual(release_override("0.7.0-rc.1", "0.6.0", candidate), "0.7.0-rc.1")
+        self.assertEqual(release_override("0.7.0-rc.1", "0.6.0", changelog("0.7.0-rc.1")), "0.7.0-rc.1")
+        # A candidate of a patch release cannot carry a break.
+        with self.assertRaises(ValueError):
+            release_override("0.6.1-rc.1", "0.6.0", candidate.replace("0.7.0-rc.1", "0.6.1-rc.1"))
+        with self.assertRaises(ValueError):
+            release_override("0.7.0-rc..1", "0.6.0", candidate)
+
     def test_pending_patch_or_missing_version_is_rejected(self):
         for current, baseline, text in [
             ("0.4.9", "0.4.9", changelog("0.4.10")),

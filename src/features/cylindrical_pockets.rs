@@ -28,6 +28,7 @@ use crate::kernel::geom::{self, Curve, V3};
 /// stock cylinder, the solid, the cylinder's axis point (moved along the axis level with the
 /// floor's centroid), direction and radius, the floor's normal and the cell's volume.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct CylindricalPocketProof {
     pub floor: usize,
     pub walls: Vec<usize>,

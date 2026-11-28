@@ -87,6 +87,7 @@ pub struct MouthChamfer {
 /// What closes a hole's deep end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Bottom {
     Through,
     Flat,
@@ -133,6 +134,12 @@ pub struct HoleRecord {
     /// is that cylinder's own mouth-to-floor span, not cumulative from the hole mouth.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outer_steps: Vec<CounterBore>,
+    /// Counterbore-class and spotface-class enlargements at the far end of a through hole,
+    /// opposite the drilled end, outermost (widest) first. Each depth is that cylinder's own
+    /// span. Absent for blind holes and for interchangeable-mouth holes, whose two ends are
+    /// read by the near-side fields.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub far_steps: Vec<CounterBore>,
     pub csink: Option<CounterSink>,
     /// Exterior edge breaks, independently located so both ends of a through hole can
     /// be described without turning its presentation gauge into a drilling-entry claim.
@@ -1141,6 +1148,18 @@ pub fn discover(
                 steps = NearSideSteps::default();
             }
         }
+        let mut far_steps = Vec::new();
+        let mut far_faces = Vec::new();
+        if bottom == Bottom::Through && !presentation {
+            let opposite = ordered_from(&stack, !from_hi);
+            let other_bore_i = py::first_min(&opposite, |s| s.diameter);
+            let far = near_side_steps(&opposite[..other_bore_i]);
+            far_faces = far.faces;
+            far_steps.extend(far.cbore);
+            far_steps.extend(far.spotface);
+            far_steps.extend(far.outer_steps);
+            far_steps.sort_by(|a, b| b.diameter.total_cmp(&a.diameter));
+        }
         let NearSideSteps {
             cbore,
             spotface,
@@ -1154,6 +1173,7 @@ pub fn discover(
             from_hi,
         );
         defining.extend(step_faces);
+        defining.extend(far_faces);
         // A face counts once however many selections name it (Python resolves them to a set).
         let mut seen = std::collections::BTreeSet::new();
         defining.retain(|f| seen.insert(*f));
@@ -1175,6 +1195,7 @@ pub fn discover(
             cbore,
             spotface,
             outer_steps,
+            far_steps,
             csink: None,
             mouth_chamfers: Vec::new(),
             exit_obstructions,
@@ -1463,12 +1484,7 @@ mod tests {
 
     /// Close a hand-written radial/axial profile with analytic circle and seam edges.
     fn turned_ring(rings: &[(f64, f64)]) -> Part {
-        let frame = |z| Frame {
-            origin: [0., 0., z],
-            x: [1., 0., 0.],
-            y: [0., 1., 0.],
-            z: [0., 0., 1.],
-        };
+        let frame = |z| Frame::new([0., 0., z], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
         let mut edges: Vec<_> = rings
             .iter()
             .enumerate()
@@ -1477,15 +1493,12 @@ mod tests {
                     frame: frame(z),
                     radius,
                 };
-                Edge {
-                    start: curve.value(0.),
-                    end: curve.value(0.),
-                    samples: (0..=32)
+                {
+                    let start = curve.value(0.);
+                    let samples = (0..=32)
                         .map(|j| curve.value(TAU * j as f64 / 32.))
-                        .collect(),
-                    curve,
-                    vertices: (i, i),
-                    same_sense: true,
+                        .collect();
+                    Edge::new(curve, start, start, (i, i), true, samples)
                 }
             })
             .collect();
@@ -1497,17 +1510,17 @@ mod tests {
                 let (bottom, top) = if z < next_z { (i, j) } else { (j, i) };
                 let seam = edges.len();
                 let (start, end) = (edges[bottom].start, edges[top].start);
-                edges.push(Edge {
-                    curve: Curve::Line {
+                edges.push(Edge::new(
+                    Curve::Line {
                         origin: start,
                         dir: [0., 0., 1.],
                     },
                     start,
                     end,
-                    vertices: (bottom, top),
-                    same_sense: true,
-                    samples: vec![start, end],
-                });
+                    (bottom, top),
+                    true,
+                    vec![start, end],
+                ));
                 (
                     Surface::Cylinder {
                         frame: frame(0.),
@@ -1527,17 +1540,17 @@ mod tests {
                 let (high_r, high_z) = rings[top];
                 let seam = edges.len();
                 let (start, end) = (edges[bottom].start, edges[top].start);
-                edges.push(Edge {
-                    curve: Curve::Line {
+                edges.push(Edge::new(
+                    Curve::Line {
                         origin: start,
                         dir: geom::unit(geom::sub(end, start)).unwrap(),
                     },
                     start,
                     end,
-                    vertices: (bottom, top),
-                    same_sense: true,
-                    samples: vec![start, end],
-                });
+                    (bottom, top),
+                    true,
+                    vec![start, end],
+                ));
                 (
                     Surface::Cone {
                         frame: frame(low_z),
@@ -1561,27 +1574,14 @@ mod tests {
                     vec![vec![(i, true)], vec![(j, false)]],
                 )
             };
-            faces.push(Face {
-                surface,
-                reversed,
-                solid: Some(0),
-                pcurves: Vec::new(),
-                loops: boundaries
-                    .into_iter()
-                    .map(|edges| Loop {
-                        edges,
-                        vertex: None,
-                    })
-                    .collect(),
+            faces.push({
+                let mut built = Face::new(surface, boundaries.into_iter().map(Loop::new).collect());
+                built.reversed = reversed;
+                built.solid = Some(0);
+                built
             });
         }
-        Part::new(
-            faces,
-            edges,
-            vec![Solid {
-                faces: (0..rings.len()).collect(),
-            }],
-        )
+        Part::new(faces, edges, vec![Solid::new((0..rings.len()).collect())])
     }
 
     /// A turned plate section with an optional boss and counterbore. The radial
@@ -1974,17 +1974,17 @@ mod tests {
         let pi_seam = edges.len();
         let start = edges[low].end;
         let end = edges[high].end;
-        edges.push(Edge {
-            curve: Curve::Line {
+        edges.push(Edge::new(
+            Curve::Line {
                 origin: start,
                 dir: geom::unit(geom::sub(end, start)).unwrap(),
             },
             start,
             end,
-            vertices: (edges[low].vertices.1, edges[high].vertices.1),
-            same_sense: true,
-            samples: vec![start, end],
-        });
+            (edges[low].vertices.1, edges[high].vertices.1),
+            true,
+            vec![start, end],
+        ));
         let mut other = faces[cone].clone();
         // Closed circles in the original helper are direction-exempt; these
         // open arcs must run opposite their cylinder/plane neighbours.

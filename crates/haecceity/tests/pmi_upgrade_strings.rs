@@ -146,13 +146,10 @@ fn refs(ids: &[u64]) -> String {
         .join(",")
 }
 fn pmi() -> PartPmi {
-    PartPmi {
-        material: Some(Material {
-            id: "synthetic material".into(),
-            name: None,
-            density: None,
-        }),
-        ..Default::default()
+    {
+        let mut built = haecceity::pmi::PartPmi::default();
+        built.material = Some(Material::new("synthetic material".into()));
+        built
     }
 }
 fn write(doc: &Document, mode: Mode) -> Result<(Edit, pmi::write::WriteReport), WriteError> {
@@ -308,19 +305,20 @@ fn ap242_in_its_own_edition_keeps_defects_as_preexisting_violations() {
         for mode in [Mode::Add, Mode::Replace] {
             let doc = f.builder.document(schema);
             // A face datum needs no general Notes view or edition upgrade.
-            let content = PartPmi {
-                features: vec![pmi::Feature::Items(vec![pmi::Anchor::Face(
+            let content = {
+                let mut built = haecceity::pmi::PartPmi::default();
+                built.features = vec![pmi::Feature::Items(vec![pmi::Anchor::Face(
                     pmi::FaceIndex(0),
-                )])],
-                datums: vec![
+                )])];
+                built.datums = vec![
                     pmi::Datum::new(
                         pmi::DatumLabel::new("Z").unwrap(),
                         Some(pmi::FeatureId(0)),
                         vec![],
                     )
                     .unwrap(),
-                ],
-                ..Default::default()
+                ];
+                built
             };
             let (edit, report) = write_pmi(&doc, mode, content).unwrap();
             assert!(report.repairs.is_empty());

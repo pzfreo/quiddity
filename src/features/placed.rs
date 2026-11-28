@@ -21,6 +21,7 @@ use crate::kernel::py;
 
 /// How a position is published.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Grid {
     /// `round(x, digits)`.
     Decimals(u8),

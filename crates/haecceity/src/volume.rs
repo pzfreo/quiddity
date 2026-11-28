@@ -21,6 +21,7 @@ use super::rays::{RayCaster, ray_meets_box};
 
 /// A probe region: an axis-aligned box, a solid (its part's first solid), or a planar region
 /// swept along a coordinate axis (`Solid.extrude(face, ...)`).
+#[non_exhaustive]
 pub enum Probe<'a> {
     Box(Bounds),
     Solid(RayCaster<'a>),
@@ -30,6 +31,8 @@ pub enum Probe<'a> {
 /// A planar region normal to coordinate *axis*, swept from `lo` to `hi` along it. The region is
 /// given by its boundary loops (outer and holes alike, any orientation: inside is decided by
 /// crossing parity); only the two coordinates across *axis* of their points are read.
+// Callers build it with a struct literal; a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct Prism {
     pub axis: usize,
     pub lo: f64,
@@ -39,6 +42,8 @@ pub struct Prism {
 
 /// One boundary edge of a prism's region, as its samples in order, and whether it is a
 /// straight segment.
+// Callers build it with a struct literal; a new field is a breaking change.
+#[allow(clippy::exhaustive_structs)]
 pub struct PrismEdge {
     pub points: Vec<V3>,
     pub straight: bool,

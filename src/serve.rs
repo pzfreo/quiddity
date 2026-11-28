@@ -16,6 +16,12 @@
 //!   (recognised at K = 0.5) or to a JSON file `quiddity <file.step>` wrote, or a recognise
 //!   `result` (or bare fingerprints) inline.
 //!
+//! `recognise` and `correspond` take an optional `part`: one distinct part of an assembly,
+//! numbered as `quiddity parts` and Specify number them, an integer or `"pN"`. It is then read
+//! with `haecceity::step::read_part` (its own frame and face numbering) instead of the whole
+//! placed file. `correspond` takes `part` (both revisions) or `old_part` and `new_part`, not
+//! both; a part for a revision that is JSON, not STEP, or one the file lacks, is `bad_request`.
+//!
 //! `ID` is a string or an integer, echoed as given. Paths are relative to the server's working
 //! directory. A success carries `"warnings"` (after `result`) when a STEP file's geometry did
 //! not all resolve, or no frame could be inferred for it (it was then recognised as placed in
@@ -27,8 +33,9 @@
 //! type, an unknown field), `missing_field`, `unknown_op`, `unreadable` (a file cannot be
 //! read), `broken_step` (the kernel refuses the STEP file: [`StepError`]'s parse, unsupported
 //! and incomplete refusals), `broken_f3d` (Fusion conversion refused or the feature is disabled),
-//! `bad_document` (a revision without valid fingerprints, or
-//! fingerprints `correspond` refuses) and `internal` (a panic, caught per request; the server
+//! `bad_document` (a revision without valid fingerprints, or fingerprints `correspond` finds
+//! malformed), `unreadable_version` (fingerprints of a format this quiddity does not read:
+//! re-fingerprint the part from its geometry) and `internal` (a panic, caught per request; the server
 //! keeps serving). Blank lines are skipped.
 //!
 //! Output is deterministic: the same request gives the same bytes.
@@ -51,7 +58,8 @@ use crate::correspondence::{self, Fingerprints, Recognition, RecognitionOptions}
 use crate::frames::RecordFrame;
 use crate::kernel::brep::Part;
 use crate::kernel::step::{
-    IDENTITY, Placement, StepError, decode_step_file_bytes, read_step_placed_owned,
+    IDENTITY, Placement, StepError, decode_step_file_bytes, read_part, read_part_definitions,
+    read_step_placed_owned,
 };
 use crate::part_input;
 use crate::recognition::{self, RecognitionDocument};
@@ -107,6 +115,58 @@ fn read_failure(path: &str, e: &(dyn std::error::Error + 'static)) -> Failure {
     Failure::new(code, format!("{path}: {e}"))
 }
 
+/// Parse a part selector: the index of a distinct part as `quiddity parts` and Specify number
+/// them, written `7` or `p7` (the manifest's product id for the same part).
+pub fn parse_part(text: &str) -> Result<usize, String> {
+    let digits = text.strip_prefix('p').unwrap_or(text);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(format!("a part is an index like 7 or p7, not {text:?}"));
+    }
+    digits
+        .parse()
+        .map_err(|_| format!("part {text:?} is out of range"))
+}
+
+/// The distinct part *part* of the STEP text *step*, read as Specify reads it: with
+/// `haecceity::step::read_part`, in the part's own frame and its own face numbering. Refused
+/// as `bad_request` when the file has no such part.
+pub fn read_selected_part(path: &str, step: &[u8], part: usize) -> Result<Part, Failure> {
+    let definitions = read_part_definitions(step).map_err(|e| read_failure(path, &e))?;
+    let definition = definitions.get(part).ok_or_else(|| {
+        Failure::new(
+            "bad_request",
+            format!(
+                "{path}: the file has {} part(s) (0 to {}); there is no part {part}",
+                definitions.len(),
+                definitions.len().saturating_sub(1)
+            ),
+        )
+    })?;
+    read_part(step, definition).map_err(|e| read_failure(path, &e))
+}
+
+/// The part of the file *path*, whose bytes are *bytes*: the whole file as placed (`part`
+/// `None`), or one distinct part as [`read_selected_part`] reads it.
+pub fn load_part_bytes(path: &str, bytes: Vec<u8>, part: Option<usize>) -> Result<Part, Failure> {
+    let step = if part_input::is_f3d(path) {
+        part_input::fusion_step(&bytes)
+            .map_err(|e| Failure::new("broken_f3d", format!("{path}: {e}")))?
+    } else {
+        decode_step_file_bytes(std::path::Path::new(path), bytes)
+            .map_err(|e| read_failure(path, &e))?
+    };
+    match part {
+        None => read_step_placed_owned(step, &IDENTITY).map_err(|e| read_failure(path, &e)),
+        Some(n) => read_selected_part(path, &step, n),
+    }
+}
+
+/// [`load_part_bytes`] of the file at *path*.
+pub fn load_part_file(path: &str, part: Option<usize>) -> Result<Part, Failure> {
+    let bytes = std::fs::read(path).map_err(|e| read_failure(path, &e))?;
+    load_part_bytes(path, bytes, part)
+}
+
 /// Diagnostics of what this run actually retained, rather than promising a family was dropped.
 fn trust_warning(path: &str, part: &Part, document: &RecognitionDocument) -> Option<String> {
     let mut reasons = Vec::new();
@@ -158,7 +218,7 @@ pub fn recognise_step(
 ) -> Result<(Part, Recognition, Vec<String>), Failure> {
     // Even fingerprint-only callers need the published document's types and statuses for warnings.
     let (part, recognition, _, warnings) =
-        recognise_step_document(path, placement, &RecognitionOptions::default())?;
+        recognise_step_document(path, placement, None, &RecognitionOptions::default())?;
     Ok((part, recognition, warnings))
 }
 
@@ -168,11 +228,12 @@ type StepRecognition = (Part, Recognition, RecognitionDocument, Vec<String>);
 fn recognise_step_document(
     path: &str,
     placement: &Placement,
+    part: Option<usize>,
     options: &RecognitionOptions,
 ) -> Result<StepRecognition, Failure> {
     // Hash and parse one snapshot: a file changed during frame inference cannot mix sources.
     let bytes = std::fs::read(path).map_err(|e| read_failure(path, &e))?;
-    recognise_bytes_placed(path, bytes, placement, options)
+    recognise_bytes_placed(path, bytes, placement, part, options)
 }
 
 /// Recognise a STEP byte snapshot. The source digest covers these exact bytes.
@@ -189,8 +250,20 @@ pub fn recognise_bytes_with(
     bytes: Vec<u8>,
     options: &RecognitionOptions,
 ) -> Result<(RecognitionOutput, Vec<String>), Failure> {
+    recognise_bytes_part(path, bytes, None, options)
+}
+
+/// [`recognise_bytes_with`] of one distinct part (*part*, as [`read_selected_part`] reads it)
+/// instead of the whole placed file; `None` is the whole file. The source digest still covers
+/// the whole file.
+pub fn recognise_bytes_part(
+    path: &str,
+    bytes: Vec<u8>,
+    part: Option<usize>,
+    options: &RecognitionOptions,
+) -> Result<(RecognitionOutput, Vec<String>), Failure> {
     let (_, recognition, document, warnings) =
-        recognise_bytes_placed(path, bytes, &IDENTITY, options)?;
+        recognise_bytes_placed(path, bytes, &IDENTITY, part, options)?;
     Ok((
         RecognitionOutput {
             recognition,
@@ -204,6 +277,7 @@ fn recognise_bytes_placed(
     path: &str,
     bytes: Vec<u8>,
     placement: &Placement,
+    selected: Option<usize>,
     options: &RecognitionOptions,
 ) -> Result<StepRecognition, Failure> {
     let source_sha256 = Sha256::digest(&bytes)
@@ -218,9 +292,13 @@ fn recognise_bytes_placed(
         decode_step_file_bytes(std::path::Path::new(path), bytes)
             .map_err(|e| read_failure(path, &e))?
     };
-    let mut part = read_step_placed_owned(step_bytes, placement)
-        .map_err(|e| read_failure(path, &e))?
-        .into_recognition_part();
+    let mut part = match selected {
+        None => {
+            read_step_placed_owned(step_bytes, placement).map_err(|e| read_failure(path, &e))?
+        }
+        Some(n) => read_selected_part(path, &step_bytes, n)?,
+    }
+    .into_recognition_part();
     if let Some(limit) = options.integration_budget {
         part = part.with_integration_budget(limit);
     }
@@ -289,7 +367,17 @@ pub fn recognise_file_with(
     path: &str,
     options: &RecognitionOptions,
 ) -> Result<(RecognitionOutput, Vec<String>), Failure> {
-    let (_, recognition, document, warnings) = recognise_step_document(path, &IDENTITY, options)?;
+    recognise_file_part(path, None, options)
+}
+
+/// [`recognise_file_with`] of one distinct part ([`recognise_bytes_part`]).
+pub fn recognise_file_part(
+    path: &str,
+    part: Option<usize>,
+    options: &RecognitionOptions,
+) -> Result<(RecognitionOutput, Vec<String>), Failure> {
+    let (_, recognition, document, warnings) =
+        recognise_step_document(path, &IDENTITY, part, options)?;
     let output = RecognitionOutput {
         recognition,
         document,
@@ -333,9 +421,29 @@ pub fn fingerprints_file_with(
     path: &str,
     options: &RecognitionOptions,
 ) -> Result<(Fingerprints, Vec<String>), Failure> {
+    fingerprints_file_part(path, None, options)
+}
+
+/// [`fingerprints_file_with`] of one distinct part ([`recognise_bytes_part`]). A part applies
+/// only to a STEP file recognised, so it is refused for a JSON document.
+pub fn fingerprints_file_part(
+    path: &str,
+    part: Option<usize>,
+    options: &RecognitionOptions,
+) -> Result<(Fingerprints, Vec<String>), Failure> {
     if is_step(path) || part_input::is_f3d(path) {
-        let (_, recognition, _, warnings) = recognise_step_document(path, &IDENTITY, options)?;
+        let (_, recognition, _, warnings) =
+            recognise_step_document(path, &IDENTITY, part, options)?;
         return Ok((recognition.fingerprints, warnings));
+    }
+    if part.is_some() {
+        return Err(Failure::new(
+            "bad_request",
+            format!(
+                "{path}: a part applies only to a STEP file recognised, not to fingerprints \
+                 read from JSON"
+            ),
+        ));
     }
     if options.integration_budget.is_some() {
         return Err(Failure::new(
@@ -358,7 +466,13 @@ pub fn correspond(
     old: &Fingerprints,
     new: &Fingerprints,
 ) -> Result<correspondence::Correspondence, Failure> {
-    correspondence::correspond(old, new).map_err(|e| Failure::new("bad_document", e))
+    correspondence::correspond(old, new).map_err(|e| {
+        let code = match e {
+            correspondence::CorrespondError::UnreadableVersion { .. } => "unreadable_version",
+            _ => "bad_document",
+        };
+        Failure::new(code, e.to_string())
+    })
 }
 
 /// A request's `id`, checked: a string or an integer.
@@ -397,6 +511,28 @@ fn closed(request: &Map<String, Value>, op: &str, fields: &[&str]) -> Result<(),
     Ok(())
 }
 
+/// The optional part field *name* of a request: an integer, or text as [`parse_part`].
+fn part_field(request: &Map<String, Value>, name: &str) -> Result<Option<usize>, Failure> {
+    let bad = || {
+        Failure::new(
+            "bad_request",
+            format!("`{name}` must be a non-negative integer or \"pN\""),
+        )
+    };
+    match request.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(n)) => n
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .map(Some)
+            .ok_or_else(bad),
+        Some(Value::String(text)) => parse_part(text)
+            .map(Some)
+            .map_err(|e| Failure::new("bad_request", format!("`{name}`: {e}"))),
+        Some(_) => Err(bad()),
+    }
+}
+
 /// A path field's value.
 fn path_field<'a>(request: &'a Map<String, Value>, name: &str) -> Result<&'a str, Failure> {
     field(request, name)?
@@ -404,18 +540,25 @@ fn path_field<'a>(request: &'a Map<String, Value>, name: &str) -> Result<&'a str
         .ok_or_else(|| Failure::new("bad_request", format!("`{name}` must be a path (a string)")))
 }
 
-/// A correspond revision: a path, or a recognise result (or bare fingerprints) inline.
+/// A correspond revision: a path, or a recognise result (or bare fingerprints) inline. *part*
+/// is the distinct part of a STEP file to recognise; a revision that is JSON refuses one.
 fn revision(
     request: &Map<String, Value>,
     name: &str,
+    part: Option<usize>,
     warnings: &mut Vec<String>,
 ) -> Result<Fingerprints, Failure> {
     match field(request, name)? {
         Value::String(path) => {
-            let (fingerprints, warning) = fingerprints_file(path)?;
+            let (fingerprints, warning) =
+                fingerprints_file_part(path, part, &RecognitionOptions::default())?;
             warnings.extend(warning);
             Ok(fingerprints)
         }
+        Value::Object(_) if part.is_some() => Err(Failure::new(
+            "bad_request",
+            format!("`{name}` is fingerprints already made; a part applies only to a STEP file"),
+        )),
         value @ Value::Object(_) => fingerprints_value(value.clone(), &format!("`{name}`")),
         _ => Err(Failure::new(
             "bad_request",
@@ -432,7 +575,11 @@ fn execute(request: &Map<String, Value>) -> Result<(String, Vec<String>), Failur
     let mut warnings = Vec::new();
     let json = match op {
         "recognise" => {
-            closed(request, op, &["step", "integration_budget", "k_factor"])?;
+            closed(
+                request,
+                op,
+                &["step", "integration_budget", "k_factor", "part"],
+            )?;
             let integration_budget = match request.get("integration_budget") {
                 None | Some(Value::Null) => None,
                 Some(value) => Some(value.as_u64().ok_or_else(|| {
@@ -454,14 +601,28 @@ fn execute(request: &Map<String, Value>) -> Result<(String, Vec<String>), Failur
                     .set_k_factor(k)
                     .map_err(|e| Failure::new("bad_request", e.to_string()))?;
             }
-            let (output, warning) = recognise_file_with(path_field(request, "step")?, &options)?;
+            let part = part_field(request, "part")?;
+            let (output, warning) =
+                recognise_file_part(path_field(request, "step")?, part, &options)?;
             warnings.extend(warning);
             serde_json::to_string(&output).expect("records serialise")
         }
         "correspond" => {
-            closed(request, op, &["old", "new"])?;
-            let old = revision(request, "old", &mut warnings)?;
-            let new = revision(request, "new", &mut warnings)?;
+            closed(request, op, &["old", "new", "part", "old_part", "new_part"])?;
+            let both = part_field(request, "part")?;
+            let (old_part, new_part) = (
+                part_field(request, "old_part")?,
+                part_field(request, "new_part")?,
+            );
+            if both.is_some() && (old_part.is_some() || new_part.is_some()) {
+                return Err(Failure::new(
+                    "bad_request",
+                    "`part` names the part of both revisions; give it, or `old_part` and \
+                     `new_part`, not both",
+                ));
+            }
+            let old = revision(request, "old", old_part.or(both), &mut warnings)?;
+            let new = revision(request, "new", new_part.or(both), &mut warnings)?;
             serde_json::to_string(&correspond(&old, &new)?).expect("a correspondence serialises")
         }
         _ => {
@@ -619,8 +780,9 @@ mod tests {
             integration_budget: Some(1),
             ..Default::default()
         };
-        let (file, _, _, _) = recognise_step_document(path, &IDENTITY, &options).unwrap();
-        let (placed, _, doc, _) = recognise_step_document(path, &translated, &options).unwrap();
+        let (file, _, _, _) = recognise_step_document(path, &IDENTITY, None, &options).unwrap();
+        let (placed, _, doc, _) =
+            recognise_step_document(path, &translated, None, &options).unwrap();
         let work = placed.integration_budget().unwrap();
         let face = 2;
         assert_eq!(placed.face_source(face).unwrap().entity, 1315);

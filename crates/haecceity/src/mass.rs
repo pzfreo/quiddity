@@ -2468,6 +2468,7 @@ fn centroid_density(p: V3, n: V3, length: f64) -> [f64; 26] {
 
 /// A face's area, first and second moments.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct FaceMoments {
     pub area: f64,
     /// The area-weighted mean point of the face (on a curved face, generally off it).

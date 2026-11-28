@@ -31,6 +31,7 @@ const SIDE_SAMPLES: [f64; 3] = [0.25, 0.5, 0.75];
 /// One use of an edge in a face's boundary (`EdgeOccurrenceRef`): the face, the loop (wire)
 /// and position in it, and the use's direction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
 pub struct Half {
     pub face: usize,
     pub wire: usize,
@@ -42,6 +43,7 @@ pub struct Half {
 /// Two faces' uses of one edge, paired (`SharedEdgeOccurrenceRef`): `endpoints` lower face
 /// first, `halves` in the same order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Shared {
     pub endpoints: (usize, usize),
     pub halves: (Half, Half),
@@ -65,6 +67,7 @@ impl Shared {
 
 /// `SmoothSide`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
 pub enum SmoothSide {
     Neutral,
     Convex,
@@ -271,7 +274,8 @@ fn second_partials(surface: &Surface, u: f64, v: f64) -> Option<(V3, V3, V3)> {
             let (_, dvv) = difference(v0, v1, v, false);
             (duu, dvv, dvu)
         }
-        Surface::Other { .. } => return None,
+        // `Other`, and any kind a later kernel adds: no exact partials.
+        _ => return None,
     })
 }
 
@@ -546,6 +550,7 @@ impl<'a> BlendGraph<'a> {
 
 /// A complete native cylindrical blend chain (`BlendChain`), reduced to what `blends` reads.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct BlendChain {
     /// Ascending.
     pub blend_nodes: Vec<usize>,

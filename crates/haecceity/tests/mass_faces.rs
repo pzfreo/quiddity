@@ -219,32 +219,28 @@ fn torus_band_with_hole(winds_u: bool, reversed: bool) -> haecceity::Part {
     use haecceity::brep::{Edge, Face, Loop};
     use std::f64::consts::TAU;
 
-    let frame = Frame {
-        origin: [0.0; 3],
-        x: [1.0, 0.0, 0.0],
-        y: [0.0, 1.0, 0.0],
-        z: [0.0, 0.0, 1.0],
-    };
+    let frame = Frame::new([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
     let mut edges = Vec::new();
     // Isoparametric curves of S(u,v)=((10+2cos v)cos u,(10+2cos v)sin u,2sin v).
     let mut arc = |vary_u: bool, fixed: f64, a: f64, b: f64, closed: bool| {
         let curve = if vary_u {
             Curve::Circle {
-                frame: Frame {
-                    origin: [0.0, 0.0, 2.0 * fixed.sin()],
-                    ..frame
+                frame: {
+                    let mut built = frame;
+                    built.origin = [0.0, 0.0, 2.0 * fixed.sin()];
+                    built
                 },
                 radius: 10.0 + 2.0 * fixed.cos(),
             }
         } else {
             let (s, c) = fixed.sin_cos();
             Curve::Circle {
-                frame: Frame {
-                    origin: [10.0 * c, 10.0 * s, 0.0],
-                    x: [c, s, 0.0],
-                    y: [0.0, 0.0, 1.0],
-                    z: [s, -c, 0.0],
-                },
+                frame: Frame::new(
+                    [10.0 * c, 10.0 * s, 0.0],
+                    [c, s, 0.0],
+                    [0.0, 0.0, 1.0],
+                    [s, -c, 0.0],
+                ),
                 radius: 2.0,
             }
         };
@@ -253,14 +249,14 @@ fn torus_band_with_hole(winds_u: bool, reversed: bool) -> haecceity::Part {
         let same_sense = b > a;
         let samples = haecceity::sampling::sample_edge(&curve, start, end, same_sense, closed);
         let e = edges.len();
-        edges.push(Edge {
+        edges.push(Edge::new(
             curve,
             start,
             end,
+            (2 * e, 2 * e + usize::from(!closed)),
             same_sense,
             samples,
-            vertices: (2 * e, 2 * e + usize::from(!closed)),
-        });
+        ));
         (e, true)
     };
     let turn = if winds_u == reversed { -TAU } else { TAU };
@@ -288,29 +284,17 @@ fn torus_band_with_hole(winds_u: bool, reversed: bool) -> haecceity::Part {
         }
     }
     haecceity::Part::new(
-        vec![Face {
-            surface: Surface::Torus {
-                frame,
-                major: 10.0,
-                minor: 2.0,
-            },
-            reversed,
-            solid: None,
-            pcurves: Vec::new(),
-            loops: vec![
-                Loop {
-                    edges: vec![low],
-                    vertex: None,
+        vec![{
+            let mut built = Face::new(
+                Surface::Torus {
+                    frame,
+                    major: 10.0,
+                    minor: 2.0,
                 },
-                Loop {
-                    edges: vec![high],
-                    vertex: None,
-                },
-                Loop {
-                    edges: hole,
-                    vertex: None,
-                },
-            ],
+                vec![Loop::new(vec![low]), Loop::new(vec![high]), Loop::new(hole)],
+            );
+            built.reversed = reversed;
+            built
         }],
         edges,
         Vec::new(),
@@ -412,31 +396,29 @@ fn rational_parameter_stretch_preserves_rectangle_integrals() {
         .map(|i| {
             let j = (i + 1) % 4;
             let (start, end) = (points[i], points[j]);
-            Edge {
-                curve: Curve::Line {
+            Edge::new(
+                Curve::Line {
                     origin: start,
                     dir: geom::sub(end, start),
                 },
                 start,
                 end,
-                vertices: (i, j),
-                same_sense: true,
-                samples: vec![start, end],
-            }
+                (i, j),
+                true,
+                vec![start, end],
+            )
         })
         .collect();
-    let face = Face {
-        surface: Surface::Freeform {
-            kind: "BSPLINE",
-            surface: Box::new(surface),
-        },
-        reversed: false,
-        solid: None,
-        loops: vec![Loop {
-            edges: (0..4).map(|i| (i, true)).collect(),
-            vertex: None,
-        }],
-        pcurves: Vec::new(),
+    let face = {
+        let mut built = Face::new(
+            Surface::Freeform {
+                kind: "BSPLINE",
+                surface: Box::new(surface),
+            },
+            vec![Loop::new((0..4).map(|i| (i, true)).collect())],
+        );
+        built.reversed = false;
+        built
     };
     let part = haecceity::Part::new(vec![face], edges, vec![]);
     let [area, flux] = part.face_mass(0).unwrap();
@@ -1026,12 +1008,12 @@ fn shallow_dome(radius: f64, plate: bool) -> haecceity::Part {
     let z = top - (radius * radius - rim2).sqrt();
     let sign = if part.faces[roof].reversed { -1.0 } else { 1.0 };
     part.faces[roof].surface = geom::Surface::Sphere {
-        frame: geom::Frame {
-            origin: [0.0, 0.0, z],
-            x: [1.0, 0.0, 0.0],
-            y: [0.0, sign, 0.0],
-            z: [0.0, 0.0, 1.0],
-        },
+        frame: geom::Frame::new(
+            [0.0, 0.0, z],
+            [1.0, 0.0, 0.0],
+            [0.0, sign, 0.0],
+            [0.0, 0.0, 1.0],
+        ),
         radius,
     };
     if plate {
@@ -1045,12 +1027,7 @@ fn shallow_dome(radius: f64, plate: bool) -> haecceity::Part {
             normal[fixed] = 1.0;
             let y = geom::cross(normal, x);
             edge.curve = geom::Curve::Circle {
-                frame: geom::Frame {
-                    origin: centre,
-                    x,
-                    y,
-                    z: normal,
-                },
+                frame: geom::Frame::new(centre, x, y, normal),
                 radius: (radius * radius - 25.0).sqrt(),
             };
             edge.same_sense = geom::dot(geom::sub(edge.end, centre), y) > 0.0;

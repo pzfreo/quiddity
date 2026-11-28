@@ -18,6 +18,7 @@ pub mod tolerance;
 
 /// Text centred on its ink bounds, at a local point, with size in drawing units.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Text {
     pub text: String,
     pub at: [f64; 2],

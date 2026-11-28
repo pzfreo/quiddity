@@ -71,7 +71,13 @@ impl Input {
                     h.outer_steps
                         .iter()
                         .enumerate()
-                        .map(|(i, r)| (format!("outer_steps.{i}"), Some(r))),
+                        .map(|(i, r)| (format!("outer_steps.{i}"), Some(r)))
+                        .chain(
+                            h.far_steps
+                                .iter()
+                                .enumerate()
+                                .map(|(i, r)| (format!("far_steps.{i}"), Some(r))),
+                        ),
                 ) {
                     if let Some(r) = r {
                         details.push(Size {

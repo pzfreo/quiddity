@@ -77,9 +77,7 @@ fn measure(part: &Part, faces: &[usize], whole: bool) -> Value {
         Part::new(
             part.faces.clone(),
             part.edges.clone(),
-            vec![haecceity::brep::Solid {
-                faces: faces.to_vec(),
-            }],
+            vec![haecceity::brep::Solid::new(faces.to_vec())],
         )
         .volume_centroid()
     };
@@ -209,7 +207,7 @@ pub fn file(path: &Path) -> Result<Value, Box<dyn std::error::Error>> {
                         .try_fold(0.0, |a, &f| part.face_mass(f).map(|m| a + m[0]))
                 );
             }
-            validations.push(json!({"area_kind":match p.area_kind {Some(gvp::AreaKind::Wetted)=>Some("wetted"),Some(gvp::AreaKind::Surface)=>Some("surface"),None=>None},"property":p.property,"target":p.target,"items":p.items,"faces":faces,"sheet_faces":sheet_faces,"reference":{"volume":p.volume,"area":p.area,"independent_area":p.independent_area,"centroid":p.centroid},"ours":ours,"association":if surface_data {"legacy surface-data aspect: independent sheets of owning product"} else {"explicit STEP owner/geometry"},"scope":if whole {"product"} else {"aspect"}}));
+            validations.push(json!({"area_kind":match p.area_kind {Some(gvp::AreaKind::Wetted)=>Some("wetted"),Some(gvp::AreaKind::Surface)=>Some("surface"),_=>None},"property":p.property,"target":p.target,"items":p.items,"faces":faces,"sheet_faces":sheet_faces,"reference":{"volume":p.volume,"area":p.area,"independent_area":p.independent_area,"centroid":p.centroid},"ours":ours,"association":if surface_data {"legacy surface-data aspect: independent sheets of owning product"} else {"explicit STEP owner/geometry"},"scope":if whole {"product"} else {"aspect"}}));
         }
         parts.push(json!({"part":i,"name":def.name,"product_definition":def.product_definition,"faces":def.faces,"placements":def.placements.iter().map(|p|p.placement).collect::<Vec<_>>(),"ours":whole_ours,"gvp":validations}));
     }
@@ -223,7 +221,7 @@ pub fn file(path: &Path) -> Result<Value, Box<dyn std::error::Error>> {
                 .filter_map(|p| p["property"].as_u64())
         })
         .collect();
-    let unattached:Vec<_>=properties.iter().filter(|p|!attached.contains(&p.property)).map(|p|json!({"area_kind":match p.area_kind {Some(gvp::AreaKind::Wetted)=>Some("wetted"),Some(gvp::AreaKind::Surface)=>Some("surface"),None=>None},"property":p.property,"target":p.target,"product_definition":p.product_definition,"occurrence":p.occurrence,"reference":{"volume":p.volume,"area":p.area,"independent_area":p.independent_area,"centroid":p.centroid}})).collect();
+    let unattached:Vec<_>=properties.iter().filter(|p|!attached.contains(&p.property)).map(|p|json!({"area_kind":match p.area_kind {Some(gvp::AreaKind::Wetted)=>Some("wetted"),Some(gvp::AreaKind::Surface)=>Some("surface"),_=>None},"property":p.property,"target":p.target,"product_definition":p.product_definition,"occurrence":p.occurrence,"reference":{"volume":p.volume,"area":p.area,"independent_area":p.independent_area,"centroid":p.centroid}})).collect();
     Ok(
         json!({"file":path,"parts":parts,"unattached_gvp":unattached,"geometric_properties":properties.len()}),
     )

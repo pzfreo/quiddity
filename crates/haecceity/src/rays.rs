@@ -32,6 +32,7 @@ const OVERSHOOT_BANDS: f64 = 4.0;
 
 /// One meeting of a ray with a face, `t` along the (unit) direction.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Hit {
     pub t: f64,
     pub face: usize,

@@ -59,11 +59,9 @@ fn rust_snapshot_unowned_recesses() {
             serde_json::json!({"name": name, "recognition": recognition, "evidence": evidence})
         })
         .collect();
-    common::snapshot::check(
-        &common::fixtures(),
-        "unowned_recesses",
-        &serde_json::json!(runs),
-    );
+    let mut runs = serde_json::json!(runs);
+    common::mask_build(&mut runs);
+    common::snapshot::check(&common::fixtures(), "unowned_recesses", &runs);
 }
 
 #[test]

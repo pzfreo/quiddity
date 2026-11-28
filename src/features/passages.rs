@@ -38,6 +38,7 @@ const SECTION_SERIALIZATION_LIMIT: f64 = 0.002;
 
 /// A refusal, with the Python implementation's `ValueError` message.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PassageError(pub &'static str);
 
 impl fmt::Display for PassageError {

@@ -242,7 +242,9 @@ fn rust_snapshot_pocket_floor_fillets() {
         )
     })
     .collect();
-    common::snapshot::check(&common::fixtures(), "pocket_floor_fillets", &actual.into());
+    let mut actual: serde_json::Value = actual.into();
+    common::mask_build(&mut actual);
+    common::snapshot::check(&common::fixtures(), "pocket_floor_fillets", &actual);
 }
 
 #[test]

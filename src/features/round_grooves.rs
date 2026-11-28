@@ -18,6 +18,7 @@ use crate::kernel::geom::{self, Surface, V3};
 /// What the groove is cut into.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum RoundGrooveHost {
     /// The wall of a cylindrical bore: the groove widens the bore outwards.
     Bore,

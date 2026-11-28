@@ -156,12 +156,13 @@ fn import_report(
     before: &pmi::PmiRead,
     report: &pmi::write::WriteReport,
 ) -> json::Result<Value> {
-    let after_doc = Document::parse(output.to_vec()).map_err(|e| json::Error(e.to_string()))?;
-    let after_parts = read_part_definitions(output).map_err(|e| json::Error(e.to_string()))?;
-    let after = pmi::read(&after_doc, &after_parts).map_err(|e| json::Error(e.to_string()))?;
+    let after_doc =
+        Document::parse(output.to_vec()).map_err(|e| json::Error::new(e.to_string()))?;
+    let after_parts = read_part_definitions(output).map_err(|e| json::Error::new(e.to_string()))?;
+    let after = pmi::read(&after_doc, &after_parts).map_err(|e| json::Error::new(e.to_string()))?;
     let differences = json::identity_differences(expected, &after.parts[selected]);
     if !differences.is_empty() {
-        return Err(json::Error(format!(
+        return Err(json::Error::new(format!(
             "output does not verify: {differences:?}"
         )));
     }

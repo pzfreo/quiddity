@@ -40,6 +40,7 @@ pub type Bounds3 = [(f64, f64); 3];
 /// the footprint's centre, which run end is the bore (0 low, 1 high), the bore's axis point,
 /// direction and radius, and the cell's volume.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct CylindricalChannelProof {
     pub supports: Vec<usize>,
     pub cylinder: usize,
@@ -171,12 +172,7 @@ fn cap_curve(cap: &Cap, run: V3, fp: V3, fq: V3, p: V3, q: V3) -> Option<(Curve,
     let curve = if 1.0 - ka.abs() <= 1e-12 {
         let x = geom::unit(geom::sub(p, origin))?;
         Curve::Circle {
-            frame: Frame {
-                origin,
-                x,
-                y: geom::cross(n, x),
-                z: n,
-            },
+            frame: Frame::new(origin, x, geom::cross(n, x), n),
             radius,
         }
     } else {
@@ -184,12 +180,7 @@ fn cap_curve(cap: &Cap, run: V3, fp: V3, fq: V3, p: V3, q: V3) -> Option<(Curve,
         let minor = geom::unit(geom::cross(axis, n))?;
         let major = geom::cross(n, minor);
         Curve::Ellipse {
-            frame: Frame {
-                origin,
-                x: major,
-                y: minor,
-                z: geom::cross(major, minor),
-            },
+            frame: Frame::new(origin, major, minor, geom::cross(major, minor)),
             major: radius / ka.abs(),
             minor: radius,
         }
@@ -210,19 +201,11 @@ fn cap_face(
     edges: Vec<(usize, bool)>,
 ) -> Option<Face> {
     let outward = if low { geom::scale(run, -1.0) } else { run };
-    let loops = vec![Loop {
-        edges,
-        vertex: None,
-    }];
+    let loops = vec![Loop::new(edges)];
     let (surface, reversed) = match *cap {
         Cap::Plane(_) => (
             Surface::Plane {
-                frame: Frame {
-                    origin: at,
-                    x,
-                    y: geom::cross(outward, x),
-                    z: outward,
-                },
+                frame: Frame::new(at, x, geom::cross(outward, x), outward),
             },
             false,
         ),
@@ -236,12 +219,7 @@ fn cap_face(
             let up = geom::unit(geom::sub(run, geom::scale(axis, geom::dot(run, axis))))?;
             let x = geom::scale(up, -sign);
             let surface = Surface::Cylinder {
-                frame: Frame {
-                    origin: centre,
-                    x,
-                    y: geom::cross(axis, x),
-                    z: axis,
-                },
+                frame: Frame::new(centre, x, geom::cross(axis, x), axis),
                 radius,
             };
             let (u, v) = surface.parameters(at, None)?;
@@ -249,12 +227,11 @@ fn cap_face(
             (surface, geom::dot(natural, outward) < 0.0)
         }
     };
-    Some(Face {
-        surface,
-        reversed,
-        loops,
-        solid: Some(0),
-        pcurves: Vec::new(),
+    Some({
+        let mut built = Face::new(surface, loops);
+        built.reversed = reversed;
+        built.solid = Some(0);
+        built
     })
 }
 
@@ -296,29 +273,32 @@ pub(crate) fn capped_prism(run: V3, footprint: &[V3], low: Cap, high: Cap) -> Op
             let j = (i + 1) % n;
             let (start, end) = (corners[i], corners[j]);
             let (curve, same_sense) = cap_curve(cap, run, feet[i], feet[j], start, end)?;
-            edges.push(Edge {
-                samples: sample_edge(&curve, start, end, same_sense, false),
-                curve,
-                start,
-                end,
-                vertices: (level + i, level + j),
-                same_sense,
+            edges.push({
+                let samples = sample_edge(&curve, start, end, same_sense, false);
+                Edge::new(
+                    curve,
+                    start,
+                    end,
+                    (level + i, level + j),
+                    same_sense,
+                    samples,
+                )
             });
         }
     }
     for i in 0..n {
         let (start, end) = (bottom[i], top[i]);
-        edges.push(Edge {
-            curve: Curve::Line {
+        edges.push(Edge::new(
+            Curve::Line {
                 origin: start,
                 dir: geom::sub(end, start),
             },
             start,
             end,
-            vertices: (i, n + i),
-            same_sense: true,
-            samples: vec![start, end],
-        });
+            (i, n + i),
+            true,
+            vec![start, end],
+        ));
     }
     let x = geom::unit(geom::sub(feet[1], feet[0]))?;
     let middle = |e: &Edge| e.samples[e.samples.len() / 2];
@@ -348,32 +328,24 @@ pub(crate) fn capped_prism(run: V3, footprint: &[V3], low: Cap, high: Cap) -> Op
         // constant second parameter, across which each cap curve is single-valued, so a
         // sampled curve errs across the line by no more than its chord tolerance (scanned the
         // other way, a nearly level arc's sag would be magnified at its crest).
-        faces.push(Face {
-            surface: Surface::Plane {
-                frame: Frame {
-                    origin: bottom[i],
-                    x: run,
-                    y: geom::cross(z, run),
-                    z,
+        faces.push({
+            let mut built = Face::new(
+                Surface::Plane {
+                    frame: Frame::new(bottom[i], run, geom::cross(z, run), z),
                 },
-            },
-            reversed: false,
-            loops: vec![Loop {
-                edges: vec![
+                vec![Loop::new(vec![
                     (i, true),
                     (2 * n + j, true),
                     (n + i, false),
                     (2 * n + i, false),
-                ],
-                vertex: None,
-            }],
-            solid: Some(0),
-            pcurves: Vec::new(),
+                ])],
+            );
+            built.reversed = false;
+            built.solid = Some(0);
+            built
         });
     }
-    let solid = Solid {
-        faces: (0..faces.len()).collect(),
-    };
+    let solid = Solid::new((0..faces.len()).collect());
     let part = Part::new(faces, edges, vec![solid]);
     part.solid_is_valid(0).then_some(part)
 }
@@ -415,26 +387,24 @@ fn along_run(part: &Part, face: usize, run: V3) -> Option<Part> {
     let used = part.face_edges(face);
     let edges: Vec<Edge> = used.iter().map(|&e| part.edges[e].clone()).collect();
     let renumber = |e: usize| used.iter().position(|&u| u == e).expect("face edge");
-    let copy = Face {
-        surface: Surface::Plane {
-            frame: Frame {
-                origin: frame.origin,
-                x,
-                y: geom::cross(frame.z, x),
-                z: frame.z,
+    let copy = {
+        let mut built = Face::new(
+            Surface::Plane {
+                frame: Frame::new(frame.origin, x, geom::cross(frame.z, x), frame.z),
             },
-        },
-        reversed: source.reversed,
-        loops: source
-            .loops
-            .iter()
-            .map(|lp| Loop {
-                edges: lp.edges.iter().map(|&(e, f)| (renumber(e), f)).collect(),
-                vertex: lp.vertex,
-            })
-            .collect(),
-        solid: None,
-        pcurves: Vec::new(),
+            source
+                .loops
+                .iter()
+                .map(|lp| {
+                    let mut built =
+                        Loop::new(lp.edges.iter().map(|&(e, f)| (renumber(e), f)).collect());
+                    built.vertex = lp.vertex;
+                    built
+                })
+                .collect(),
+        );
+        built.reversed = source.reversed;
+        built
     };
     Some(Part::new(vec![copy], edges, Vec::new()))
 }

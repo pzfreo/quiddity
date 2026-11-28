@@ -31,6 +31,7 @@ const BULGE_DIGITS: usize = 12;
 
 /// A refusal, with the Python implementation's `ValueError` message.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SectionError(pub &'static str);
 
 impl fmt::Display for SectionError {
@@ -154,6 +155,7 @@ impl LocalFrame {
 /// A 2-D vertex whose bulge describes the edge to the next vertex (`SectionVertex`): zero for a
 /// line. Negative zeros are cleared.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct SectionVertex {
     pub point: V2,
     pub bulge: f64,

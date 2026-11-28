@@ -124,12 +124,10 @@ fn cube_recognition_parts_correspond_service_and_pmi_export() {
     assert_eq!(pmi.parts.len(), 1);
     assert_eq!(pmi.binding.sha256, hash);
     assert_eq!(pmi.parts[0].pmi, PartPmi::default());
-    pmi.parts[0].pmi.notes.push(Note {
-        kind: "manufacturing requirement".into(),
-        text: "Deburr all edges".into(),
-        on: None,
-        callouts: vec![],
-    });
+    pmi.parts[0].pmi.notes.push(Note::new(
+        "manufacturing requirement".into(),
+        "Deburr all edges".into(),
+    ));
     let json_path = dir.join("cube-pmi.json");
     std::fs::write(
         &json_path,

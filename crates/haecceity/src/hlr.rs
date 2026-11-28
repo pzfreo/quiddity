@@ -23,6 +23,9 @@ use super::rays::{RayCaster, polyline_distance};
 
 /// How a projected curve arises (OpenCascade's sharp `V`/`H`, `Rg1Line` and `OutLine`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "json", derive(serde::Serialize))]
+#[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
+#[non_exhaustive]
 pub enum Class {
     Sharp,
     Smooth,
@@ -47,6 +50,7 @@ pub enum ProjectionOrigin {
 
 /// One stretch of a curve as seen: in view coordinates, and visible or hidden.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Projected {
     pub class: Class,
     pub visible: bool,
@@ -56,8 +60,24 @@ pub struct Projected {
     pub exact: Option<Exact>,
 }
 
+impl Projected {
+    /// A `Projected` from its required fields; the others start empty.
+    #[must_use]
+    pub fn new(class: Class, visible: bool, points: Vec<[f64; 2]>) -> Self {
+        Self {
+            class,
+            visible,
+            points,
+            exact: None,
+        }
+    }
+}
+
 /// A projected curve exactly, in view coordinates, from its first point to its last.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "json", derive(serde::Serialize))]
+#[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
+#[non_exhaustive]
 pub enum Exact {
     Line([f64; 2], [f64; 2]),
     /// `centre + radii[0] cos t x_axis + radii[1] sin t y_axis`, for t from `t0` to `t1`
@@ -229,6 +249,7 @@ fn conic(view: &View, centre: V3, a: V3, b: V3, t0: f64, t1: f64) -> Option<Exac
 /// An orthographic view: looking along `-toward` (`toward` points at the viewer), with `up`
 /// the view's y.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct View {
     pub x: V3,
     pub y: V3,
@@ -256,6 +277,7 @@ const CONTOUR_GRID: usize = 64;
 
 /// A cutting plane: the material kept lies on the side `normal` points to.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct Plane {
     pub origin: V3,
     pub normal: V3,
@@ -282,7 +304,8 @@ impl Plane {
 /// reaches a face the kernel cannot intersect, and nothing it can intersect stops it): then
 /// `faces` are those faces and `edges` the stretch's edge (none for a silhouette or a section's
 /// outline).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Unresolved {
     pub faces: Vec<usize>,
     pub edges: Vec<usize>,
@@ -1693,5 +1716,27 @@ mod tests {
         // A stretch not known is returned, with where it was judged.
         let unknown = pieces(&points, &cuts, (&view, 1e-9), &|p: V3| Err(p));
         assert_eq!(unknown.unwrap_err(), [2.5, 0.0, 0.0]);
+    }
+}
+
+#[cfg(all(test, feature = "json-import"))]
+mod serde_tests {
+    use super::*;
+
+    /// The externally tagged form draftwright's stored projections already use.
+    #[test]
+    fn exact_and_class_keep_the_stored_serde_form() {
+        let line = Exact::Line([0., 1.], [2., 3.]);
+        let j = serde_json::to_string(&line).unwrap();
+        assert_eq!(j, r#"{"Line":[[0.0,1.0],[2.0,3.0]]}"#);
+        assert_eq!(serde_json::from_str::<Exact>(&j).unwrap(), line);
+        assert_eq!(
+            serde_json::to_string(&Class::Outline).unwrap(),
+            r#""Outline""#
+        );
+        assert_eq!(
+            serde_json::from_str::<Class>(r#""Sharp""#).unwrap(),
+            Class::Sharp
+        );
     }
 }
