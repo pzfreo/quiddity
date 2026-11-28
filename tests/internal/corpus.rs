@@ -353,7 +353,15 @@ fn rust_snapshot_corpus() {
             "{file}"
         );
         document["package"]["version"] = Value::from("(package version)");
-        serde_json::json!({"file":file,"results":results,"document":document,"fingerprints":recognised.fingerprints})
+        // The same for the producer, which names the build.
+        assert_eq!(
+            recognised.fingerprints.producer.as_deref(),
+            Some(quiddity::correspondence::PRODUCER),
+            "{file}"
+        );
+        let mut fingerprints = serde_json::to_value(&recognised.fingerprints).unwrap();
+        fingerprints["producer"] = Value::from("(producer)");
+        serde_json::json!({"file":file,"results":results,"document":document,"fingerprints":fingerprints})
     });
     common::snapshot::check(&common::fixtures(), "corpus", &serde_json::json!(actual));
 }

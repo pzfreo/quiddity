@@ -71,6 +71,20 @@ fn failure(response: &Value, id: Value, code: &str) -> String {
 }
 
 #[test]
+fn fingerprints_of_an_unreadable_version_have_their_own_code() {
+    let step = fixture("rejected_cylinder.step");
+    let recognised = ask(&json!({"id": 0, "op": "recognise", "step": step}))["result"].clone();
+    let mut old = recognised["fingerprints"].clone();
+    old["fingerprint_version"] = json!("quiddity-rust/fingerprint/3");
+    let message = failure(
+        &ask(&json!({"id": 1, "op": "correspond", "old": old, "new": recognised})),
+        json!(1),
+        "unreadable_version",
+    );
+    assert!(message.contains("re-fingerprint the part"), "{message}");
+}
+
+#[test]
 fn recognise_returns_what_the_cli_writes() {
     for name in ["filleted_plate_with_holes.step", "rejected_cylinder.step"] {
         let path = fixture(name);

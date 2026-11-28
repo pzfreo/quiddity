@@ -33,8 +33,8 @@ use crate::published_records::PublishedFeatures;
 pub use align::Motion;
 pub use congruent::{congruent, congruent_with};
 pub use fingerprint::{
-    FINGERPRINT_VERSION, FaceFingerprint, FeatureFingerprint, Fingerprints, READABLE_VERSIONS,
-    fingerprint,
+    FINGERPRINT_VERSION, FaceFingerprint, FeatureFingerprint, Fingerprints, PRODUCER,
+    READABLE_VERSIONS, fingerprint,
 };
 
 /// A recognition result with its fingerprints: what `quiddity part.step` writes. The families'
@@ -416,6 +416,12 @@ pub struct Thresholds {
     /// sphere, area 0.061) with a margin of 1.6 on the next largest (0.0192); those two are
     /// reported adapted rather than hidden by a tolerance wide enough for them.
     pub cross_version_rel: f64,
+    /// An orphaned old feature and a new feature of another family are paired when the Jaccard
+    /// overlap of their faces under the face map (the old feature's faces mapped onto the new
+    /// feature's, over the faces of either that are not shared) is at least this. 0.5 is "most
+    /// of the faces": a blend and the fillet that replaced it share all of theirs (1.0), while
+    /// two features that merely touch share a minority.
+    pub cross_family_overlap: f64,
 }
 
 impl Default for Thresholds {
@@ -441,6 +447,7 @@ impl Default for Thresholds {
             resolves: 200,
             overlap: 0.8,
             cross_version_rel: 0.03,
+            cross_family_overlap: 0.5,
         }
     }
 }
@@ -558,6 +565,44 @@ pub struct Correspondence {
     /// equally good alignment, besides the chosen one in `faces`. At most [`MAX_ALTERNATIVES`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alternatives: Vec<Vec<Option<usize>>>,
+    /// The old edges that have no counterpart, each with the reason (see [`EdgeEntry`]). Edges
+    /// that map are not listed, to keep the document small: [`Correspondence::edge_map`] gives
+    /// them all.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub edges: Vec<EdgeEntry>,
+}
+
+/// What became of one old edge. The fingerprints identify an edge by the two faces it joins
+/// (`FaceFingerprint::neighbours` has one entry per neighbouring face, however many edges
+/// the two share), so `old` is that sorted pair and an edge of a pair joined by several edges
+/// stands for all of them together: the map is from adjacency to adjacency.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct EdgeEntry {
+    /// The old edge's two faces, ascending.
+    pub old: [usize; 2],
+    /// How the solid turns there: `convex`, `concave`, `smooth` or `unknown`.
+    pub convexity: String,
+    /// The new edge's two faces, ascending: where both old faces are mapped, they are adjacent
+    /// in the new revision, and the new edge turns the same way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new: Option<[usize; 2]>,
+    pub fate: EdgeFate,
+}
+
+/// Whether an old edge has a counterpart, and if not, why.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum EdgeFate {
+    /// Both faces are mapped and meet in the new revision, turning the same way.
+    Mapped,
+    /// A face of the edge has no counterpart (it is not carried or adapted).
+    FaceUnmapped,
+    /// Both faces are mapped but no longer meet.
+    NotAdjacent,
+    /// They meet, but the edge turns another way (convex to concave, say).
+    ConvexityChanged,
 }
 
 /// The most alternative alignments `correspond` reports for a symmetric part.
@@ -569,6 +614,143 @@ impl Correspondence {
     pub fn face_map(&self) -> Vec<Option<usize>> {
         face_map(&self.faces)
     }
+
+    /// The old edge to new edge map, as sorted face pairs: every old adjacency of *old* (the
+    /// old fingerprints this was made from) not listed in `edges`, mapped through the face map.
+    /// An old edge absent from the map is in `edges` with its reason.
+    pub fn edge_map(&self, old: &Fingerprints) -> BTreeMap<[usize; 2], [usize; 2]> {
+        let map = self.face_map();
+        let lost: BTreeSet<[usize; 2]> = self.edges.iter().map(|e| e.old).collect();
+        let mut out = BTreeMap::new();
+        for face in &old.faces {
+            for (g, _) in &face.neighbours {
+                let key = [face.index, *g];
+                if *g <= face.index || lost.contains(&key) {
+                    continue;
+                }
+                if let (Some(Some(x)), Some(Some(y))) = (map.get(face.index), map.get(*g)) {
+                    out.insert(key, [(*x).min(*y), (*x).max(*y)]);
+                }
+            }
+        }
+        out
+    }
+
+    /// The old feature id to new feature id map: every carried or adapted feature, including
+    /// one paired with a feature of another family (whose entry has a `family` change).
+    /// Ambiguous, orphaned and unmatched features are absent. Ids are
+    /// `FeatureFingerprint::id`; `FeatureFingerprint::face_key` gives the persisted form.
+    pub fn feature_map(&self) -> BTreeMap<String, String> {
+        self.features
+            .iter()
+            .filter(|e| matches!(e.class, Class::Carried | Class::Adapted))
+            .filter_map(|e| Some((e.old.clone(), e.new.clone()?)))
+            .collect()
+    }
+}
+
+/// Pair each orphaned old feature with a new, unmatched feature of another family when most of
+/// its faces map onto that feature's faces (the Jaccard overlap, at least
+/// `Thresholds::cross_family_overlap`): a blend recognised as a fillet by a later quiddity. A
+/// pair is made only when its overlap is strictly the best for both features, so a tie pairs
+/// neither. The old entry becomes `Adapted` with a `family` change.
+fn pair_across_families(
+    old: &Fingerprints,
+    new: &Fingerprints,
+    th: &Thresholds,
+    face_map: &[Option<usize>],
+    entries: &mut [Entry<String>],
+    new_features: &mut Vec<String>,
+) {
+    let free: Vec<usize> = (0..new.features.len())
+        .filter(|&j| new_features.contains(&new.features[j].id))
+        .collect();
+    let mut scored: Vec<(f64, usize, usize)> = Vec::new();
+    for (i, entry) in entries.iter().enumerate() {
+        if entry.class != Class::Orphaned {
+            continue;
+        }
+        let a = &old.features[i];
+        let mapped: BTreeSet<usize> = a.faces.iter().filter_map(|&f| face_map[f]).collect();
+        for &j in &free {
+            let b = &new.features[j];
+            // Fillet chains and groups only aggregate fillets: a fillet's counterpart is the
+            // fillet, not the chain or group built over it.
+            if b.family == a.family
+                || features::is_fillet_aggregate(&a.family)
+                || features::is_fillet_aggregate(&b.family)
+            {
+                continue;
+            }
+            let shared = b.faces.iter().filter(|f| mapped.contains(f)).count();
+            let union = a.faces.len() + b.faces.len() - shared;
+            if shared > 0 && shared as f64 / union as f64 >= th.cross_family_overlap {
+                scored.push((shared as f64 / union as f64, i, j));
+            }
+        }
+    }
+    for &(score, i, j) in &scored {
+        let rivals = scored
+            .iter()
+            .filter(|&&(s, i2, j2)| (i2 == i) != (j2 == j) && s >= score - 1e-12)
+            .count();
+        if rivals > 0 {
+            continue;
+        }
+        let (a, b) = (&old.features[i], &new.features[j]);
+        let entry = &mut entries[i];
+        entry.class = Class::Adapted;
+        entry.new = Some(b.id.clone());
+        entry.changes.insert(
+            "family".into(),
+            Change {
+                old: Value::String(a.family.clone()),
+                new: Value::String(b.family.clone()),
+            },
+        );
+        entry.cost = Some(round(1.0 - score));
+        new_features.retain(|id| *id != b.id);
+    }
+}
+
+/// The old edges (pairs of adjacent faces) with no counterpart under *face_map*: a face is
+/// unmapped, the mapped faces no longer meet, or they meet turning another way.
+fn map_edges(old: &Fingerprints, new: &Fingerprints, face_map: &[Option<usize>]) -> Vec<EdgeEntry> {
+    let label = |f: &Fingerprints, a: usize, b: usize| {
+        f.faces[a]
+            .neighbours
+            .iter()
+            .find(|(g, _)| *g == b)
+            .map(|(_, arc)| arc.clone())
+    };
+    let mut out = Vec::new();
+    for face in &old.faces {
+        for (g, arc) in &face.neighbours {
+            if *g <= face.index {
+                continue;
+            }
+            let mut entry = EdgeEntry {
+                old: [face.index, *g],
+                convexity: arc.clone(),
+                new: None,
+                fate: EdgeFate::FaceUnmapped,
+            };
+            if let (Some(x), Some(y)) = (face_map[face.index], face_map[*g]) {
+                entry.fate = match label(new, x, y) {
+                    None => EdgeFate::NotAdjacent,
+                    Some(l) if l != *arc => EdgeFate::ConvexityChanged,
+                    Some(_) => {
+                        entry.new = Some([x.min(y), x.max(y)]);
+                        EdgeFate::Mapped
+                    }
+                };
+            }
+            if entry.fate != EdgeFate::Mapped {
+                out.push(entry);
+            }
+        }
+    }
+    out
 }
 
 fn face_map(faces: &[Entry<usize>]) -> Vec<Option<usize>> {
@@ -582,7 +764,10 @@ fn face_map(faces: &[Entry<usize>]) -> Vec<Option<usize>> {
 }
 
 /// Matches the *old* revision's features and faces to the *new* one's.
-pub fn correspond(old: &Fingerprints, new: &Fingerprints) -> Result<Correspondence, String> {
+pub fn correspond(
+    old: &Fingerprints,
+    new: &Fingerprints,
+) -> Result<Correspondence, CorrespondError> {
     correspond_with(old, new, &Thresholds::default())
 }
 
@@ -591,7 +776,7 @@ pub fn correspond_with(
     old: &Fingerprints,
     new: &Fingerprints,
     th: &Thresholds,
-) -> Result<Correspondence, String> {
+) -> Result<Correspondence, CorrespondError> {
     let merged = |f: &Fingerprints| {
         (f.fingerprint_version == FINGERPRINT_VERSION
             && f.features.iter().any(|feature| {
@@ -610,11 +795,14 @@ pub fn correspond_with(
     let new_merged = merged(new);
     let old = old_merged.as_ref().unwrap_or(old);
     let new = new_merged.as_ref().unwrap_or(new);
-    for (which, f) in [("old", old), ("new", new)] {
-        validate(f).map_err(|e| format!("the {which} fingerprints {e}"))?;
+    for (which, f) in [(Revision::Old, old), (Revision::New, new)] {
+        validate(which, f)?;
     }
     let (motion, alignment, rivals) = align::align_all(old, new, th);
-    let cross_version = old.fingerprint_version != new.fingerprint_version;
+    // Measured values may differ when the formats do, or when different quiddities measured
+    // them (a missing producer differs from a present one; two missing ones are the same).
+    let cross_version =
+        old.fingerprint_version != new.fingerprint_version || old.producer != new.producer;
     let ctx = |motion: Motion| Ctx {
         old,
         new,
@@ -628,8 +816,16 @@ pub fn correspond_with(
     let chosen = ctx(motion);
     let coincident = chosen.coincident_faces();
     let mut questions = Vec::new();
-    let (features, new_features) = chosen.match_features(&coincident, &mut questions);
+    let (mut features, mut new_features) = chosen.match_features(&coincident, &mut questions);
     let (faces, new_faces) = chosen.match_faces(&features, &coincident, &mut questions);
+    // Pairing needs the face map, which is made from the per-family matches above.
+    let chosen_map = face_map(&faces);
+    // Only across versions or producers: within one build a family change (a level read as a
+    // riser after a turn) is the recognition's reading of other faces, not a successor.
+    if cross_version {
+        pair_across_families(old, new, th, &chosen_map, &mut features, &mut new_features);
+    }
+    let edges = map_edges(old, new, &chosen_map);
     // Aggregates (fillet chains and groups) were added to the recognition without a format
     // change: an earlier format has none, so a new one beside an old part is not a change.
     let derived = |id: &String| {
@@ -694,45 +890,111 @@ pub fn correspond_with(
         new_faces,
         questions,
         alternatives,
+        edges,
     })
 }
+
+/// Which revision's fingerprints a [`CorrespondError`] is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Revision {
+    Old,
+    New,
+}
+
+impl std::fmt::Display for Revision {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Revision::Old => "old",
+            Revision::New => "new",
+        })
+    }
+}
+
+/// Why [`correspond`] refused a revision's fingerprints.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CorrespondError {
+    /// The fingerprints are of a format this quiddity does not read: re-fingerprint the part
+    /// from its geometry (fingerprints are never migrated).
+    UnreadableVersion {
+        which: Revision,
+        /// The `fingerprint_version` the file carries.
+        found: String,
+        /// The versions this quiddity reads: [`FINGERPRINT_VERSION`] first, then
+        /// [`READABLE_VERSIONS`].
+        readable: Vec<String>,
+    },
+    /// The fingerprints do not hold together (a bad scale, face index or neighbour).
+    Malformed { which: Revision, reason: String },
+}
+
+impl std::fmt::Display for CorrespondError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CorrespondError::UnreadableVersion {
+                which,
+                found,
+                readable,
+            } => write!(
+                f,
+                "the {which} fingerprints are version {found:?}, not {FINGERPRINT_VERSION:?} or an \
+                 earlier one this quiddity reads ({}); fingerprints are not migrated between \
+                 versions: re-fingerprint the part from its geometry with this quiddity",
+                readable.get(1..).unwrap_or_default().join(", ")
+            ),
+            CorrespondError::Malformed { which, reason } => {
+                write!(f, "the {which} fingerprints {reason}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for CorrespondError {}
 
 /// Whether fingerprints read from a file can be compared: of this version, with a finite
 /// positive scale, each face at its own index, and every face a feature or a face names among
 /// them. A hand-edited or truncated file is refused here rather than indexed out of range.
-fn validate(f: &Fingerprints) -> Result<(), String> {
+fn validate(which: Revision, f: &Fingerprints) -> Result<(), CorrespondError> {
+    let malformed = |reason: String| CorrespondError::Malformed { which, reason };
     if f.fingerprint_version != FINGERPRINT_VERSION
         && !READABLE_VERSIONS.contains(&f.fingerprint_version.as_str())
     {
-        return Err(format!(
-            "are version {:?}, not {FINGERPRINT_VERSION:?} or an earlier one this quiddity reads \
-             ({}); fingerprints are not migrated between versions: re-fingerprint the part from \
-             its geometry with this quiddity",
-            f.fingerprint_version,
-            READABLE_VERSIONS.join(", ")
-        ));
+        return Err(CorrespondError::UnreadableVersion {
+            which,
+            found: f.fingerprint_version.clone(),
+            readable: std::iter::once(FINGERPRINT_VERSION)
+                .chain(READABLE_VERSIONS.iter().copied())
+                .map(String::from)
+                .collect(),
+        });
     }
     if !(f.scale.is_finite() && f.scale > 0.0) {
-        return Err(format!(
+        return Err(malformed(format!(
             "have scale {}, not a finite positive size",
             f.scale
-        ));
+        )));
     }
     let n = f.faces.len();
     for (i, face) in f.faces.iter().enumerate() {
         if face.index != i {
-            return Err(format!("list face {} at position {i}", face.index));
+            return Err(malformed(format!(
+                "list face {} at position {i}",
+                face.index
+            )));
         }
         if let Some((g, _)) = face.neighbours.iter().find(|(g, _)| *g >= n) {
-            return Err(format!("give face {i} neighbour {g}, beyond the {n} faces"));
+            return Err(malformed(format!(
+                "give face {i} neighbour {g}, beyond the {n} faces"
+            )));
         }
     }
     for feature in &f.features {
         if let Some(g) = feature.faces.iter().find(|&&g| g >= n) {
-            return Err(format!(
+            return Err(malformed(format!(
                 "give feature {} face {g}, beyond the {n} faces",
                 feature.id
-            ));
+            )));
         }
     }
     Ok(())
@@ -825,8 +1087,8 @@ struct Ctx<'a> {
     /// The line about which an axisymmetric alignment's turn is free.
     axis: Option<(V3, V3)>,
     scale: f64,
-    /// The revisions' fingerprints are of different versions: measured fields compare at
-    /// `Thresholds::cross_version_rel`.
+    /// The revisions' fingerprints are of different versions or producers: measured fields
+    /// compare at `Thresholds::cross_version_rel`.
     cross_version: bool,
 }
 
@@ -1304,7 +1566,7 @@ mod tests {
             let f = serde_json::from_str(&serde_json::to_string(&f).unwrap()).unwrap_or(f);
             for (old, new) in [(&f, &good), (&good, &f)] {
                 let error = correspond(old, new).unwrap_err();
-                assert!(error.contains(expected), "{expected}: {error}");
+                assert!(error.to_string().contains(expected), "{expected}: {error}");
             }
         }
     }

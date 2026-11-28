@@ -118,7 +118,37 @@ The Correspondence holds:
 - the alignment, and whether it was found;
 - per old feature and face: its class, its match or candidates, and what changed;
 - the new features and faces;
-- a list of questions for the ambiguous entries.
+- a list of questions for the ambiguous entries;
+- `edges`, one entry per old edge: see below.
+
+**Feature map.** `Correspondence::feature_map()` is the old feature id to new feature id of every
+carried or adapted feature, beside `face_map()`. A feature's id (`holes/2`) is its place in the
+family's list, stable within one result only; `FeatureFingerprint::face_key()` gives the
+persisted form Specify stores, `family:i.j.k` (the family and the feature's faces, ascending,
+joined by `.`). Specify's ids differ in two cases: a hole pattern is `hole_patterns.<kind>:...`
+there (the kind is not in the fingerprint) and its own `hole_patterns.set` groups have no
+fingerprint.
+
+**Cross-family pairing.** Only when the revisions' versions or producers differ (a saved
+revision from an older quiddity, whose families changed; within one build a family change is a
+reading of other faces, not a successor). After the faces are matched, an orphaned old feature is paired with a
+new feature of *another* family that nothing was matched to, when most of its faces map onto that
+feature's: the Jaccard overlap of the old feature's mapped faces and the new feature's faces is at
+least `Thresholds::cross_family_overlap` (0.5), and strictly the best for both features (a tie
+pairs neither). Fillet chains and groups are not paired (they aggregate fillets; a blend's
+counterpart is the fillet). The old entry is then `adapted`, with a `family` change (old and new family), and
+the new feature is no longer in `new_features`. This is the blend that a later quiddity
+recognises as a fillet (0.5.4 and 0.5.5). The face map is made first, so the pairing does not
+seed it. The verdict stays `changed`: a pair is a change of family.
+
+**Edge map.** An old edge is the sorted pair of faces it joins (the fingerprints keep one
+neighbour entry per face pair, however many edges the two share, so a pair joined by several
+edges stands for all of them). `Correspondence::edges` lists only the old edges with no
+counterpart, each an `EdgeEntry` with `old`, its convexity and a `fate` of `face_unmapped`
+(a face has no counterpart), `not_adjacent` (the mapped faces no longer meet) or
+`convexity_changed`. `Correspondence::edge_map(&old_fingerprints)` gives the rest: every old
+adjacency not listed, mapped through the face map to the sorted pair of mapped faces, which meet
+in the new revision and turn the same way.
 
 It is exposed in the library, in the CLI (`quiddity correspond old.json new.json`) and in the
 JSON-lines and MCP surface beside recognition.
@@ -316,7 +346,11 @@ derived from them) moved.
 **Rule.** The version changes only when the *format* changes: a field added, removed or given
 another meaning. A change that only moves measured values does not bump it. `correspond` reads
 every format in `READABLE_VERSIONS` (now `/4`, besides the current `/5`), so fingerprints stored
-by an older quiddity compare without being made again. When the two revisions' versions differ,
+by an older quiddity compare without being made again. Fingerprints also record their
+`producer` (`quiddity <version>`, absent in sets stored before it was added), because a fix that
+keeps the format still moves measured values. The looser comparison below applies when the two
+revisions' versions differ *or* their producers differ (a missing producer differs from a present
+one; two missing producers of the same version do not). Then
 three fields of a *face* compare at the looser `Thresholds::cross_version_rel` (0.03; chosen from
 `/4` and `/5` of the same files, see its documentation: only a few curved, trimmed faces moved,
 by up to 2% in area on most parts, 11% on one): its area (relative 0.03), its mean normal (0.03
@@ -328,6 +362,11 @@ face's centroid and takes the centroid tolerance. A face's support is not compar
 point on it). The result's `fingerprint_version` is always the
 current one. A format outside the list (`/3`, or one this build does not know) is refused with
 an error asking for the part to be re-fingerprinted from its geometry; there is no migration.
+The refusals are typed: `CorrespondError::UnreadableVersion { which, found, readable }` for a
+format this quiddity does not read and `CorrespondError::Malformed { which, reason }` for
+fingerprints that do not hold together (a bad scale, a face index out of range). The JSON-lines
+service reports them as the codes `unreadable_version` and `bad_document`; the Python module
+raises `ValueError` with the same text for both. `READABLE_VERSIONS` is a `&[&str]`.
 A new feature family that an earlier version did not produce (fillet chains and groups) is not
 counted as a change when the old side has none of it.
 The Rust snapshot owns the regression record; independent geometry and motion references
