@@ -118,11 +118,18 @@ pub struct CalloutLink {
 
 /// A part-qualified reference into the returned semantic model.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-// Callers build it with a struct literal; a new field is a breaking change.
-#[allow(clippy::exhaustive_structs)]
+#[non_exhaustive]
 pub struct CalloutTarget {
     pub part: PartId,
     pub item: PresentedItem,
+}
+
+impl CalloutTarget {
+    /// A `CalloutTarget` from its required fields; the others start empty.
+    #[must_use]
+    pub fn new(part: PartId, item: PresentedItem) -> Self {
+        Self { part, item }
+    }
 }
 
 /// The semantic item a graphical annotation presents. A datum feature names its `Feature`

@@ -519,23 +519,16 @@ mod tests {
             edges.extend(patch.edges);
             walls.push(wall);
         }
-        let mut faces = vec![Face {
-            surface: crate::kernel::geom::Surface::Cylinder {
-                frame: Frame {
-                    origin: [0.; 3],
-                    x: [1., 0., 0.],
-                    y: [0., 1., 0.],
-                    z: run,
+        let mut faces = vec![{
+            let mut built = Face::new(
+                crate::kernel::geom::Surface::Cylinder {
+                    frame: Frame::new([0.; 3], [1., 0., 0.], [0., 1., 0.], run),
+                    radius: 10.,
                 },
-                radius: 10.,
-            },
-            reversed: false,
-            solid: None,
-            pcurves: vec![],
-            loops: vec![Loop {
-                edges: shared,
-                vertex: None,
-            }],
+                vec![Loop::new(shared)],
+            );
+            built.reversed = false;
+            built
         }];
         faces.extend(walls);
         Part::new(faces, edges, vec![])

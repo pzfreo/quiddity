@@ -589,34 +589,31 @@ mod tests {
     use crate::kernel::brep::{Face, Loop};
     use crate::kernel::nurbs::NurbsCurve;
 
-    const FRAME: Frame = Frame {
-        origin: [0., 0., 0.],
-        x: [1., 0., 0.],
-        y: [0., 1., 0.],
-        z: [0., 0., 1.],
-    };
+    const FRAME: Frame = Frame::new([0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
 
     // Only the shared edges matter to this proof. Feed the analytic patches directly
     // to the chain pass, whose production input comes from legacy fillet recognition.
     fn patches(radii: &[f64], edges: Vec<([usize; 2], Edge)>) -> (Part, Vec<Fillet>) {
         let (mut faces, mut fillets) = (Vec::new(), Vec::new());
         for (i, &radius) in radii.iter().enumerate() {
-            faces.push(Face {
-                surface: Surface::Cylinder {
-                    frame: FRAME,
-                    radius,
-                },
-                reversed: false,
-                loops: vec![Loop {
-                    edges: edges
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(e, (pair, _))| pair.contains(&i).then_some((e, pair[0] == i)))
-                        .collect(),
-                    vertex: None,
-                }],
-                solid: None,
-                pcurves: Vec::new(),
+            faces.push({
+                let mut built = Face::new(
+                    Surface::Cylinder {
+                        frame: FRAME,
+                        radius,
+                    },
+                    vec![Loop::new(
+                        edges
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(e, (pair, _))| {
+                                pair.contains(&i).then_some((e, pair[0] == i))
+                            })
+                            .collect(),
+                    )],
+                );
+                built.reversed = false;
+                built
             });
             fillets.push(Fillet {
                 axis: FilletAxis::Principal('z'),
@@ -649,24 +646,25 @@ mod tests {
     #[test]
     fn tangent_equal_radius_patches_on_opposite_sides_stay_separate() {
         let (start, end) = ([2., 0., 0.], [2., 0., 1.]);
-        let line = Edge {
-            curve: Curve::Line {
+        let line = Edge::new(
+            Curve::Line {
                 origin: start,
                 dir: FRAME.z,
             },
             start,
             end,
-            vertices: (0, 1),
-            same_sense: true,
-            samples: vec![start, end],
-        };
+            (0, 1),
+            true,
+            vec![start, end],
+        );
         let (mut part, mut fillets) = patches(&[2., 2.], vec![([0, 1], line)]);
         // The second axis is across the common generator. Its reversed face keeps the
         // oriented normals aligned even though its material side is concave.
         part.faces[1].surface = Surface::Cylinder {
-            frame: Frame {
-                origin: [4., 0., 0.],
-                ..FRAME
+            frame: {
+                let mut built = FRAME;
+                built.origin = [4., 0., 0.];
+                built
             },
             radius: 2.,
         };
@@ -691,14 +689,7 @@ mod tests {
     #[test]
     fn sampled_smooth_spline_requires_a_whole_edge_proof() {
         let (start, end) = ([2., 0., 0.], [2., 0., 1.]);
-        let edge = |curve| Edge {
-            curve,
-            start,
-            end,
-            vertices: (0, 1),
-            same_sense: true,
-            samples: vec![start, end],
-        };
+        let edge = |curve| Edge::new(curve, start, end, (0, 1), true, vec![start, end]);
         let line = edge(Curve::Line {
             origin: start,
             dir: FRAME.z,
@@ -732,9 +723,10 @@ mod tests {
         let radii = [2., 2. + 0.75 * tol, 2. + 1.5 * tol];
         let circle = |i: usize| {
             let radius = f64::midpoint(radii[i], radii[i + 1]);
-            let frame = Frame {
-                origin: [0., 0., i as f64],
-                ..FRAME
+            let frame = {
+                let mut built = FRAME;
+                built.origin = [0., 0., i as f64];
+                built
             };
             let (start, end) = (
                 frame.to_world([radius, 0., 0.]),
@@ -742,14 +734,14 @@ mod tests {
             );
             (
                 [i, i + 1],
-                Edge {
-                    curve: Curve::Circle { frame, radius },
+                Edge::new(
+                    Curve::Circle { frame, radius },
                     start,
                     end,
-                    vertices: (2 * i, 2 * i + 1),
-                    same_sense: true,
-                    samples: vec![start, end],
-                },
+                    (2 * i, 2 * i + 1),
+                    true,
+                    vec![start, end],
+                ),
             )
         };
         for order in [[0, 1], [1, 0]] {

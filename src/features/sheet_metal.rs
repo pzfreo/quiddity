@@ -2335,12 +2335,12 @@ mod tests {
             let (a, b) = (point(a), point(b));
             let curve = if circle {
                 Curve::Circle {
-                    frame: Frame {
-                        origin: point([0., a[1] / scale, 3.]),
-                        x: [mirror, 0., 0.],
-                        y: [0., 0., -1.],
-                        z: [0., mirror, 0.],
-                    },
+                    frame: Frame::new(
+                        point([0., a[1] / scale, 3.]),
+                        [mirror, 0., 0.],
+                        [0., 0., -1.],
+                        [0., mirror, 0.],
+                    ),
                     radius: 3. * scale,
                 }
             } else {
@@ -2352,14 +2352,14 @@ mod tests {
             let same_sense = !circle || a[0].abs() > b[0].abs();
             let samples = crate::kernel::sampling::sample_edge(&curve, a, b, same_sense, false);
             let id = edges.len();
-            edges.push(Edge {
+            edges.push(Edge::new(
                 curve,
-                start: a,
-                end: b,
-                vertices: (2 * id, 2 * id + 1),
+                a,
+                b,
+                (2 * id, 2 * id + 1),
                 same_sense,
                 samples,
-            });
+            ));
             id
         };
         let mut ring = |points: &[V3]| -> Vec<(usize, bool)> {
@@ -2410,24 +2410,11 @@ mod tests {
                 false,
             );
         }
-        let frame = |origin: V3, x: V3, z: V3| Frame {
-            origin: point(origin),
-            x,
-            y: geom::cross(z, x),
-            z,
-        };
-        let face = |surface, rings: Vec<Vec<(usize, bool)>>| Face {
-            surface,
-            reversed: false,
-            loops: rings
-                .into_iter()
-                .map(|edges| Loop {
-                    edges,
-                    vertex: None,
-                })
-                .collect(),
-            solid: None,
-            pcurves: vec![],
+        let frame = |origin: V3, x: V3, z: V3| Frame::new(point(origin), x, geom::cross(z, x), z);
+        let face = |surface, rings: Vec<Vec<(usize, bool)>>| {
+            let mut built = Face::new(surface, rings.into_iter().map(Loop::new).collect());
+            built.reversed = false;
+            built
         };
         let faces = vec![
             face(
@@ -2703,24 +2690,19 @@ mod tests {
     fn independently_sampled_coincident_circles_do_not_overlap_the_window_rim() {
         use crate::kernel::brep::{Edge, Face, Loop};
         use crate::kernel::geom::Frame;
-        let frame = Frame {
-            origin: [0.; 3],
-            x: [1., 0., 0.],
-            y: [0., 1., 0.],
-            z: [0., 0., 1.],
-        };
+        let frame = Frame::new([0.; 3], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
         let mut edges = Vec::new();
         let mut add = |curve: Curve, start: V3, end: V3, closed: bool| {
             let id = edges.len();
             let samples = crate::kernel::sampling::sample_edge(&curve, start, end, true, closed);
-            edges.push(Edge {
+            edges.push(Edge::new(
                 curve,
                 start,
                 end,
-                vertices: (2 * id, if closed { 2 * id } else { 2 * id + 1 }),
-                same_sense: true,
+                (2 * id, if closed { 2 * id } else { 2 * id + 1 }),
+                true,
                 samples,
-            });
+            ));
             (id, true)
         };
         let points = [
@@ -2749,18 +2731,13 @@ mod tests {
             add(circle.clone(), [8., 0., 0.], [-8., 0., 0.], false),
             add(circle, [-8., 0., 0.], [8., 0., 0.], false),
         ];
-        let face = |rings: Vec<Vec<(usize, bool)>>| Face {
-            surface: Surface::Plane { frame },
-            reversed: false,
-            loops: rings
-                .into_iter()
-                .map(|edges| Loop {
-                    edges,
-                    vertex: None,
-                })
-                .collect(),
-            solid: None,
-            pcurves: vec![],
+        let face = |rings: Vec<Vec<(usize, bool)>>| {
+            let mut built = Face::new(
+                Surface::Plane { frame },
+                rings.into_iter().map(Loop::new).collect(),
+            );
+            built.reversed = false;
+            built
         };
         let part = Part::new(
             vec![face(vec![outer, hole]), face(vec![tab])],

@@ -1577,23 +1577,18 @@ fn disk_part(curve: &Curve, start: V3) -> Option<Part> {
     let &Curve::Circle { frame, .. } = curve else {
         return None;
     };
-    let edge = Edge {
-        samples: sample_edge(curve, start, start, true, true),
-        curve: curve.clone(),
+    let edge = Edge::new(
+        curve.clone(),
         start,
-        end: start,
-        vertices: (0, 0),
-        same_sense: true,
-    };
-    let face = Face {
-        surface: Surface::Plane { frame },
-        reversed: false,
-        loops: vec![Loop {
-            edges: vec![(0, true)],
-            vertex: None,
-        }],
-        solid: None,
-        pcurves: Vec::new(),
+        start,
+        (0, 0),
+        true,
+        sample_edge(curve, start, start, true, true),
+    );
+    let face = {
+        let mut built = Face::new(Surface::Plane { frame }, vec![Loop::new(vec![(0, true)])]);
+        built.reversed = false;
+        built
     };
     Some(Part::new(vec![face], vec![edge], Vec::new()))
 }
@@ -1747,56 +1742,51 @@ fn axis_frame(base: V3, axis: V3) -> Option<Frame> {
         [0.0, 1.0, 0.0]
     };
     let x = geom::unit(geom::sub(seed, geom::scale(axis, geom::dot(seed, axis))))?;
-    Some(Frame {
-        origin: base,
-        x,
-        y: geom::cross(axis, x),
-        z: axis,
-    })
+    Some(Frame::new(base, x, geom::cross(axis, x), axis))
 }
 
 /// A one-face part: the cylindrical band of *radius* from *base* along the unit *axis* for
 /// *height*, bounded by its two rings and joined by one seam walked both ways.
 fn band_face(base: V3, axis: V3, radius: f64, height: f64) -> Option<Part> {
     let low = axis_frame(base, axis)?;
-    let high = Frame {
-        origin: geom::add(base, geom::scale(axis, height)),
-        ..low
+    let high = {
+        let mut built = low;
+        built.origin = geom::add(base, geom::scale(axis, height));
+        built
     };
     let at = |f: &Frame| geom::add(f.origin, geom::scale(f.x, radius));
     let ring = |f: Frame, vertex: usize| {
         let curve = Curve::Circle { frame: f, radius };
         let start = at(&f);
-        Edge {
-            samples: sample_edge(&curve, start, start, true, true),
-            curve,
-            start,
-            end: start,
-            vertices: (vertex, vertex),
-            same_sense: true,
+        {
+            let samples = sample_edge(&curve, start, start, true, true);
+            Edge::new(curve, start, start, (vertex, vertex), true, samples)
         }
     };
     let (bottom, top) = (at(&low), at(&high));
-    let seam = Edge {
-        curve: Curve::Line {
+    let seam = Edge::new(
+        Curve::Line {
             origin: bottom,
             dir: geom::sub(top, bottom),
         },
-        start: bottom,
-        end: top,
-        vertices: (0, 1),
-        same_sense: true,
-        samples: vec![bottom, top],
-    };
-    let face = Face {
-        surface: Surface::Cylinder { frame: low, radius },
-        reversed: false,
-        loops: vec![Loop {
-            edges: vec![(0, true), (2, true), (1, false), (2, false)],
-            vertex: None,
-        }],
-        solid: None,
-        pcurves: Vec::new(),
+        bottom,
+        top,
+        (0, 1),
+        true,
+        vec![bottom, top],
+    );
+    let face = {
+        let mut built = Face::new(
+            Surface::Cylinder { frame: low, radius },
+            vec![Loop::new(vec![
+                (0, true),
+                (2, true),
+                (1, false),
+                (2, false),
+            ])],
+        );
+        built.reversed = false;
+        built
     };
     Some(Part::new(
         vec![face],

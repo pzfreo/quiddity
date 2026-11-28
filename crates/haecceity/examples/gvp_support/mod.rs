@@ -77,9 +77,7 @@ fn measure(part: &Part, faces: &[usize], whole: bool) -> Value {
         Part::new(
             part.faces.clone(),
             part.edges.clone(),
-            vec![haecceity::brep::Solid {
-                faces: faces.to_vec(),
-            }],
+            vec![haecceity::brep::Solid::new(faces.to_vec())],
         )
         .volume_centroid()
     };

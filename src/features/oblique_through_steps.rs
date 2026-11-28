@@ -556,9 +556,7 @@ mod tests {
                 faces.push(face);
             }
         }
-        let solid = crate::kernel::brep::Solid {
-            faces: (0..faces.len()).collect(),
-        };
+        let solid = crate::kernel::brep::Solid::new((0..faces.len()).collect());
         let drilled = Part::new(faces, edges, vec![solid]);
         assert!(
             drilled.solid_is_geometrically_valid(0),
@@ -627,9 +625,7 @@ mod tests {
                 }
             }
         }
-        let solid = crate::kernel::brep::Solid {
-            faces: (0..faces.len()).collect(),
-        };
+        let solid = crate::kernel::brep::Solid::new((0..faces.len()).collect());
         let split = Part::new(faces, edges, vec![solid]);
         assert!(split.solid_is_geometrically_valid(0));
         let found = discover(&Context::new(&split));

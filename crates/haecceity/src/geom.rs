@@ -131,13 +131,20 @@ pub fn default_x_axis(z: V3) -> V3 {
 
 /// A right-handed placement: origin plus three unit axes.
 #[derive(Clone, Copy, Debug, PartialEq)]
-// Callers build it with a struct literal; a new field is a breaking change.
-#[allow(clippy::exhaustive_structs)]
+#[non_exhaustive]
 pub struct Frame {
     pub origin: V3,
     pub x: V3,
     pub y: V3,
     pub z: V3,
+}
+
+impl Frame {
+    /// A `Frame` from its required fields; the others start empty.
+    #[must_use]
+    pub const fn new(origin: V3, x: V3, y: V3, z: V3) -> Self {
+        Self { origin, x, y, z }
+    }
 }
 
 impl Frame {

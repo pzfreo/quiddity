@@ -203,11 +203,12 @@ fn repeated_and_empty_source_identifiers_do_not_become_ambiguous_wire_ids() {
 #1114=DIMENSIONAL_CHARACTERISTIC_REPRESENTATION(#1102,#1111);"));
     // Trim unrelated bolt attributes/notes: this fixture exercises dimension identity,
     // including native STEP transport, without extending the writer's attribute support.
-    let model = pmi::PartPmi {
-        features: r.parts[0].features.clone(),
-        dimensions: r.parts[0].dimensions.clone(),
-        geometry: r.parts[0].geometry.clone(),
-        ..pmi::PartPmi::default()
+    let model = {
+        let mut built = pmi::PartPmi::default();
+        built.features = r.parts[0].features.clone();
+        built.dimensions = r.parts[0].dimensions.clone();
+        built.geometry = r.parts[0].geometry.clone();
+        built
     };
     let semantic = json::identify(model.clone(), Some(&r.identifiers.parts[0])).unwrap();
     let wire = json::to_value(&semantic).unwrap();

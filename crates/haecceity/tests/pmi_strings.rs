@@ -73,23 +73,23 @@ fn long_attribute_and_material_text_round_trip_and_replace_without_orphan_chunks
     let doc = fixture("ap242/specify/spool_fits.step.gz");
     let text = "'\\⌀é\n😀".repeat(1800);
     let material = "a".repeat(10000);
-    let model = PartPmi {
-        attributes: vec![AttributeSet {
-            name: "payload".into(),
-            on: None,
-            items: vec![(
+    let model = {
+        let mut built = PartPmi::default();
+        built.attributes = vec![{
+            let mut built = AttributeSet::default();
+            built.name = "payload".into();
+            built.items = vec![(
                 "JSON or provenance".into(),
                 AttributeValue::Text(text.clone()),
-            )],
-            description: None,
-            general_property: None,
-        }],
-        material: Some(Material {
-            id: "metal".into(),
-            name: Some(material.clone()),
-            density: None,
-        }),
-        ..PartPmi::default()
+            )];
+            built
+        }];
+        built.material = Some({
+            let mut built = Material::new("metal".into());
+            built.name = Some(material.clone());
+            built
+        });
+        built
     };
     let after = write(&doc, &model);
     let chunks = chunk_ids(&after);
@@ -117,15 +117,15 @@ fn long_attribute_and_material_text_round_trip_and_replace_without_orphan_chunks
 fn generated_long_note_label_keeps_its_full_semantic_wording() {
     let doc = fixture("ap242/specify/spool_fits.step.gz");
     let text = "Break edges. ".repeat(700);
-    let model = PartPmi {
-        attributes: vec![AttributeSet {
-            name: "semantic text".into(),
-            on: None,
-            items: vec![("edges".into(), AttributeValue::Text(text.clone()))],
-            description: None,
-            general_property: None,
-        }],
-        ..PartPmi::default()
+    let model = {
+        let mut built = PartPmi::default();
+        built.attributes = vec![{
+            let mut built = AttributeSet::default();
+            built.name = "semantic text".into();
+            built.items = vec![("edges".into(), AttributeValue::Text(text.clone()))];
+            built
+        }];
+        built
     };
     let after = write(&doc, &model);
     let read = pmi::read(&after, &read_part_definitions(after.bytes()).unwrap()).unwrap();
@@ -139,15 +139,14 @@ fn generated_long_note_label_keeps_its_full_semantic_wording() {
 #[test]
 fn generated_names_are_refused_but_retained_long_source_text_is_reported() {
     let doc = fixture("ap242/specify/spool_fits.step.gz");
-    let mut model = PartPmi {
-        attributes: vec![AttributeSet {
-            name: "x".repeat(pmi::write::MAX_STRING_LITERAL_BYTES),
-            on: None,
-            items: vec![],
-            description: None,
-            general_property: None,
-        }],
-        ..PartPmi::default()
+    let mut model = {
+        let mut built = PartPmi::default();
+        built.attributes = vec![{
+            let mut built = AttributeSet::default();
+            built.name = "x".repeat(pmi::write::MAX_STRING_LITERAL_BYTES);
+            built
+        }];
+        built
     };
     let parts = read_part_definitions(doc.bytes()).unwrap();
     let error = pmi::write(
@@ -414,18 +413,18 @@ fn geometry_writer_preserves_oversized_source_labels_and_reports_them() {
 fn add_preserves_other_legacy_haecceity_descriptive_payloads() {
     use haecceity::json;
     let doc = fixture("ap242/specify/spool_fits.step.gz");
-    let model = PartPmi {
-        attributes: vec![AttributeSet {
-            name: "metadata".into(),
-            on: None,
-            items: vec![(
+    let model = {
+        let mut built = PartPmi::default();
+        built.attributes = vec![{
+            let mut built = AttributeSet::default();
+            built.name = "metadata".into();
+            built.items = vec![(
                 "payload".into(),
                 AttributeValue::Text("legacy JSON/provenance ".repeat(1000)),
-            )],
-            description: None,
-            general_property: None,
-        }],
-        ..PartPmi::default()
+            )];
+            built
+        }];
+        built
     };
     let expected = json::identify(model, None).unwrap();
     let parts = read_part_definitions(doc.bytes()).unwrap();

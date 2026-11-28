@@ -76,8 +76,7 @@ use crate::p21::{Attribute, Document, Edit, RawEntity, visit_attributes};
 
 /// What to do with presentation and validation properties that reference removed instances.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-// Mirrored one-to-one by the versioned pmi_json schema; a new variant is a schema change.
-#[allow(clippy::exhaustive_enums)]
+#[non_exhaustive]
 pub enum PresentationPolicy {
     /// Refuse the removal, naming them.
     #[default]

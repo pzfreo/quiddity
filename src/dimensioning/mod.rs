@@ -116,11 +116,18 @@ pub struct Deferred {
     pub family: String,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-// specify-core builds it with a struct literal; a new field is a breaking change.
-#[allow(clippy::exhaustive_structs)]
+#[non_exhaustive]
 pub struct Datum {
     pub label: String,
     pub faces: Vec<usize>,
+}
+
+impl Datum {
+    /// A `Datum` from its required fields; the others start empty.
+    #[must_use]
+    pub fn new(label: String, faces: Vec<usize>) -> Self {
+        Self { label, faces }
+    }
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -205,8 +212,7 @@ pub enum PatternRole {
     Pitch { intervals: usize },
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-// specify-core builds it with a struct literal; a new field is a breaking change.
-#[allow(clippy::exhaustive_structs)]
+#[non_exhaustive]
 pub struct Required {
     pub id: Id,
     pub kind: Kind,
@@ -217,6 +223,23 @@ pub struct Required {
     pub reference: Option<Vec<Id>>,
     /// All quantities stated by this requirement, including displaced coincident claims.
     pub covers: Vec<FeatureId>,
+}
+
+impl Required {
+    /// A `Required` from its required fields; the others start empty.
+    #[must_use]
+    pub fn new(id: Id, kind: Kind, nominal: f64, count: usize, tolerance: Tolerance) -> Self {
+        Self {
+            id,
+            kind,
+            nominal,
+            count,
+            pattern: None,
+            tolerance,
+            reference: None,
+            covers: Vec::new(),
+        }
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]

@@ -19,48 +19,38 @@ pub fn cube() -> (
     .unwrap();
     let defs = read_part_definitions(&bytes).unwrap();
     let doc = Document::parse(bytes).unwrap();
-    let p = PartPmi {
-        features: vec![Feature::Items(vec![Anchor::Face(FaceIndex(0))])],
-        datums: vec![
-            Datum::new(DatumLabel::new("A").unwrap(), Some(FeatureId(0)), vec![]).unwrap(),
-        ],
-        dimensions: vec![Dimension {
-            kind: DimensionKind::Size {
-                feature: FeatureId(0),
-                kind: SizeKind::Thickness,
-                path: None,
-                angle: None,
-            },
-            nominal: Some(Value::length(
+    let p = {
+        let mut built = haecceity::pmi::PartPmi::default();
+        built.features = vec![Feature::Items(vec![Anchor::Face(FaceIndex(0))])];
+        built.datums =
+            vec![Datum::new(DatumLabel::new("A").unwrap(), Some(FeatureId(0)), vec![]).unwrap()];
+        built.dimensions = vec![{
+            let mut built = Dimension::new(
+                DimensionKind::Size {
+                    feature: FeatureId(0),
+                    kind: SizeKind::Thickness,
+                    path: None,
+                    angle: None,
+                },
+                DimTolerance::Basic,
+            );
+            built.nominal = Some(Value::length(
                 Decimal::parse("10.000").unwrap(),
                 LengthUnit::Millimetre,
-            )),
-            tolerance: DimTolerance::Basic,
-            qualifier: None,
-            modifiers: vec![],
-            principle: None,
-        }],
-        notes: vec![
-            Note {
-                kind: "general note".into(),
-                text: "FLAG 1 MASK BEFORE COATING".into(),
-                on: Some(NoteOwner::Feature(FeatureId(0))),
-                callouts: vec![],
+            ));
+            built
+        }];
+        built.notes = vec![
+            {
+                let mut built =
+                    Note::new("general note".into(), "FLAG 1 MASK BEFORE COATING".into());
+                built.on = Some(NoteOwner::Feature(FeatureId(0)));
+                built
             },
-            Note {
-                kind: "general note".into(),
-                text: "PLACED GENERAL NOTE".into(),
-                on: None,
-                callouts: vec![],
-            },
-            Note {
-                kind: "general note".into(),
-                text: "UNPLACED GENERAL NOTE".into(),
-                on: None,
-                callouts: vec![],
-            },
-        ],
-        ..Default::default()
+            Note::new("general note".into(), "PLACED GENERAL NOTE".into()),
+            Note::new("general note".into(), "UNPLACED GENERAL NOTE".into()),
+        ];
+        built
     };
     (doc, defs, json::identify(p, None).unwrap())
 }

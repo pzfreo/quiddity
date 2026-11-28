@@ -66,10 +66,7 @@ fn mm(t: &str) -> Value {
 }
 
 fn length(t: &str, unit: LengthUnit) -> Length {
-    Length {
-        value: dec(t),
-        unit,
-    }
+    Length::new(dec(t), unit)
 }
 
 fn faces(f: &[usize]) -> Feature {
@@ -88,12 +85,10 @@ fn system(datums: &[usize]) -> DatumSystem {
     DatumSystem::new(
         datums
             .iter()
-            .map(|&d| Compartment {
-                references: vec![DatumReference {
-                    datum: DatumId(d),
-                    modifiers: Vec::new(),
-                }],
-                modifiers: Vec::new(),
+            .map(|&d| {
+                let mut built = Compartment::default();
+                built.references = vec![DatumReference::new(DatumId(d))];
+                built
             })
             .collect(),
     )
@@ -101,34 +96,26 @@ fn system(datums: &[usize]) -> DatumSystem {
 }
 
 fn tolerance(kind: ToleranceKind, target: ToleranceTarget, magnitude: &str) -> GeometricTolerance {
-    GeometricTolerance {
-        kind,
-        target,
-        magnitude: Some(mm(magnitude)),
-        zone: None,
-        modifiers: Vec::new(),
-        unit_basis: None,
-        maximum: None,
-        unequal: None,
-        datums: None,
-        auxiliary: Vec::new(),
-        description: None,
+    {
+        let mut built = GeometricTolerance::new(kind, target);
+        built.magnitude = Some(mm(magnitude));
+        built
     }
 }
 
 fn size(feature: usize, nominal: &str, tolerance: DimTolerance) -> Dimension {
-    Dimension {
-        kind: DimensionKind::Size {
-            feature: FeatureId(feature),
-            kind: SizeKind::Diameter,
-            path: None,
-            angle: None,
-        },
-        nominal: Some(mm(nominal)),
-        tolerance,
-        qualifier: None,
-        modifiers: Vec::new(),
-        principle: None,
+    {
+        let mut built = Dimension::new(
+            DimensionKind::Size {
+                feature: FeatureId(feature),
+                kind: SizeKind::Diameter,
+                path: None,
+                angle: None,
+            },
+            tolerance,
+        );
+        built.nominal = Some(mm(nominal));
+        built
     }
 }
 
@@ -138,10 +125,10 @@ fn bounds(upper: &str, lower: &str) -> Bounds {
 
 fn fit(class: &str) -> Iso286Class {
     let split = class.find(|c: char| c.is_ascii_digit()).unwrap();
-    Iso286Class {
-        deviation: FundamentalDeviation::parse(&class[..split]).unwrap(),
-        grade: ToleranceGrade::parse(&class[split..]).unwrap(),
-    }
+    Iso286Class::new(
+        FundamentalDeviation::parse(&class[..split]).unwrap(),
+        ToleranceGrade::parse(&class[split..]).unwrap(),
+    )
 }
 
 struct Written {
@@ -330,10 +317,11 @@ fn assert_reads_back(w: &Written, part: PartId, p: &PartPmi) {
 
 /// Four planar features, datums A–D on them.
 fn four_datums() -> PartPmi {
-    PartPmi {
-        features: vec![faces(&[0]), faces(&[1]), faces(&[2]), faces(&[3])],
-        datums: vec![datum("A", 0), datum("B", 1), datum("C", 2), datum("D", 3)],
-        ..PartPmi::default()
+    {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[0]), faces(&[1]), faces(&[2]), faces(&[3])];
+        built.datums = vec![datum("A", 0), datum("B", 1), datum("C", 2), datum("D", 3)];
+        built
     }
 }
 
@@ -392,17 +380,18 @@ fn datum_precedence_is_the_systems_not_the_datums() {
 /// offsets.
 #[test]
 fn lower_deviations_keep_their_sign() {
-    let p = PartPmi {
-        features: vec![faces(&[0]), faces(&[1])],
-        dimensions: vec![
+    let p = {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[0]), faces(&[1])];
+        built.dimensions = vec![
             size(0, "20.", DimTolerance::Deviations(bounds("0.1", "-0.05"))),
             size(
                 1,
                 "70.",
                 DimTolerance::Deviations(bounds("-0.009", "-0.025")),
             ),
-        ],
-        ..PartPmi::default()
+        ];
+        built
     };
     let w = written(&spool(), &p);
     let values: Vec<String> = w
@@ -441,9 +430,10 @@ fn lower_deviations_keep_their_sign() {
 /// Both deviations below nominal unreadable: g6 and f7 (−0.020/−0.041) are written and read.
 #[test]
 fn deviations_both_below_nominal_are_written_and_read() {
-    let p = PartPmi {
-        features: vec![faces(&[0]), faces(&[1])],
-        dimensions: vec![
+    let p = {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[0]), faces(&[1])];
+        built.dimensions = vec![
             size(
                 0,
                 "70.",
@@ -454,8 +444,8 @@ fn deviations_both_below_nominal_are_written_and_read() {
                 "20.",
                 DimTolerance::Deviations(bounds("-0.020", "-0.041")),
             ),
-        ],
-        ..PartPmi::default()
+        ];
+        built
     };
     written(&spool(), &p);
 }
@@ -464,9 +454,10 @@ fn deviations_both_below_nominal_are_written_and_read() {
 /// (20.000/20.021) read back as fits, `LIMITS_AND_FITS('H','hole','7','')`.
 #[test]
 fn iso286_fits_are_written_as_fits() {
-    let p = PartPmi {
-        features: vec![faces(&[0]), faces(&[1]), faces(&[2])],
-        dimensions: vec![
+    let p = {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[0]), faces(&[1]), faces(&[2])];
+        built.dimensions = vec![
             size(
                 0,
                 "20.",
@@ -491,8 +482,8 @@ fn iso286_fits_are_written_as_fits() {
                     limits: Some(bounds("20.021", "20.000")),
                 },
             ),
-        ],
-        ..PartPmi::default()
+        ];
+        built
     };
     let w = written(&spool(), &p);
     let fits: Vec<String> = w
@@ -548,19 +539,20 @@ fn tolerance_units_are_each_values_own() {
     // Millimetre values onto an inch part, beside its own PMI.
     let f = fixture("ap242/nist/nist_stc_06_asme1_ap242-e3.stp.gz");
     let free = free_faces(&f, 0, 2);
-    let new = PartPmi {
-        features: vec![faces(&[free[0]]), faces(&[free[1]])],
-        dimensions: vec![size(
+    let new = {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[free[0]]), faces(&[free[1]])];
+        built.dimensions = vec![size(
             1,
             "12.5",
             DimTolerance::Deviations(bounds("0.1", "-0.05")),
-        )],
-        tolerances: vec![tolerance(
+        )];
+        built.tolerances = vec![tolerance(
             ToleranceKind::Flatness,
             ToleranceTarget::Feature(FeatureId(0)),
             "0.0030",
-        )],
-        ..PartPmi::default()
+        )];
+        built
     };
     let w = write(&f, &[(PartId(0), new.clone())], Mode::Add).unwrap_or_else(|e| panic!("{e}"));
     let after = &w.read.parts[0];
@@ -602,25 +594,27 @@ fn tolerance_units_are_each_values_own() {
 /// conversion or shortest-form printing would change.
 #[test]
 fn values_keep_their_stated_text() {
-    let p = PartPmi {
-        features: vec![faces(&[0]), faces(&[1])],
-        dimensions: vec![Dimension {
-            nominal: Some(Value::length(dec("0.3750"), LengthUnit::Inch)),
-            tolerance: DimTolerance::Deviations(
+    let p = {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[0]), faces(&[1])];
+        built.dimensions = vec![{
+            let mut built = size(0, "1.", DimTolerance::None);
+            built.nominal = Some(Value::length(dec("0.3750"), LengthUnit::Inch));
+            built.tolerance = DimTolerance::Deviations(
                 Bounds::new(
                     Value::length(dec("0.0030"), LengthUnit::Inch),
                     Value::length(dec("-0.0010"), LengthUnit::Inch),
                 )
                 .unwrap(),
-            ),
-            ..size(0, "1.", DimTolerance::None)
-        }],
-        tolerances: vec![tolerance(
+            );
+            built
+        }];
+        built.tolerances = vec![tolerance(
             ToleranceKind::Flatness,
             ToleranceTarget::Feature(FeatureId(1)),
             "2.50E-02",
-        )],
-        ..PartPmi::default()
+        )];
+        built
     };
     let w = written(&spool(), &p);
     let text: String = w.added().into_iter().map(|id| w.text(id)).collect();
@@ -665,13 +659,10 @@ fn runout_zone_definitions_have_their_three_attributes() {
         "0.02",
     );
     t.datums = Some(system(&[0]));
-    t.zone = Some(Zone {
-        form: ZoneForm::Other(String::new()),
-        projected: None,
-        non_uniform: None,
-        runout_angle: Some(Value::angle(dec("30."), AngleUnit::Degree)),
-        affected_plane: None,
-        affected_plane_kind: None,
+    t.zone = Some({
+        let mut built = Zone::new(ZoneForm::Other(String::new()));
+        built.runout_angle = Some(Value::angle(dec("30."), AngleUnit::Degree));
+        built
     });
     p.tolerances.push(t);
     let mut plain = tolerance(
@@ -680,14 +671,7 @@ fn runout_zone_definitions_have_their_three_attributes() {
         "0.03",
     );
     plain.datums = Some(system(&[0]));
-    plain.zone = Some(Zone {
-        form: ZoneForm::Other(String::new()),
-        projected: None,
-        non_uniform: None,
-        runout_angle: None,
-        affected_plane: None,
-        affected_plane_kind: None,
-    });
+    plain.zone = Some(Zone::new(ZoneForm::Other(String::new())));
     p.tolerances.push(plain);
     let w = written(&spool(), &p);
     let zones: Vec<u64> = w
@@ -840,10 +824,11 @@ fn complex_instances_only_where_required() {
 /// Datums imported only when referenced: a datum no tolerance references reads back.
 #[test]
 fn unreferenced_datums_are_written_and_read() {
-    let p = PartPmi {
-        features: vec![faces(&[0]), faces(&[5, 6])],
-        datums: vec![datum("E", 0), datum("F", 1)],
-        ..PartPmi::default()
+    let p = {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[0]), faces(&[5, 6])];
+        built.datums = vec![datum("E", 0), datum("F", 1)];
+        built
     };
     written(&spool(), &p);
 }
@@ -968,10 +953,11 @@ fn datum_feature_symbols_go_with_their_datums() {
         doc: Document::parse(w.doc.bytes().to_vec()).unwrap(),
     };
     // Replace with datum A only: the other three symbols go with their datums.
-    let only_a = PartPmi {
-        features: vec![faces(&[0])],
-        datums: vec![datum("A", 0)],
-        ..PartPmi::default()
+    let only_a = {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[0])];
+        built.datums = vec![datum("A", 0)];
+        built
     };
     let w2 = written(&again, &only_a);
     assert_eq!(datum_symbols(&w2), ["A"]);
@@ -1017,16 +1003,16 @@ fn datum_feature_symbols_go_with_their_datums() {
 #[test]
 fn a_feature_of_several_faces_has_a_usage_per_face() {
     let f = spool();
-    let p = PartPmi {
-        // Feature 1 shares face 10 with feature 2, which is a datum feature of its own.
-        features: vec![faces(&[0]), faces(&[9, 10]), faces(&[10]), faces(&[5, 6])],
-        datums: vec![datum("A", 0), datum("B", 2)],
-        dimensions: vec![size(
+    let p = {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[0]), faces(&[9, 10]), faces(&[10]), faces(&[5, 6])];
+        built.datums = vec![datum("A", 0), datum("B", 2)];
+        built.dimensions = vec![size(
             3,
             "20.",
             DimTolerance::Deviations(bounds("0.1", "-0.1")),
-        )],
-        tolerances: vec![{
+        )];
+        built.tolerances = vec![{
             let mut t = tolerance(
                 ToleranceKind::SurfaceProfile,
                 ToleranceTarget::Feature(FeatureId(1)),
@@ -1034,8 +1020,8 @@ fn a_feature_of_several_faces_has_a_usage_per_face() {
             );
             t.datums = Some(system(&[0, 1]));
             t
-        }],
-        ..PartPmi::default()
+        }];
+        built
     };
     let w = written(&f, &p);
     assert_verified(&f, &w, &p);
@@ -1116,14 +1102,15 @@ fn add_reuses_an_aspect_of_exactly_the_features_faces() {
         ),
     );
     let g = open_bytes(text.into_bytes());
-    let add = PartPmi {
-        features: vec![faces(&[9, 10])],
-        tolerances: vec![tolerance(
+    let add = {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[9, 10])];
+        built.tolerances = vec![tolerance(
             ToleranceKind::SurfaceProfile,
             ToleranceTarget::Feature(FeatureId(0)),
             "0.1",
-        )],
-        ..PartPmi::default()
+        )];
+        built
     };
     let w = write(&g, &[(PartId(0), add)], Mode::Add).unwrap_or_else(|e| panic!("{e}"));
     let added = w.added();
@@ -1177,10 +1164,11 @@ fn add_datum_preserves_the_kept_geometric_carrier() {
         (&[9, 10][..], true),
     ] {
         let f = spool();
-        let first = PartPmi {
-            features: vec![faces(face_set)],
-            dimensions: vec![size(0, "10.", DimTolerance::Basic)],
-            ..PartPmi::default()
+        let first = {
+            let mut built = PartPmi::default();
+            built.features = vec![faces(face_set)];
+            built.dimensions = vec![size(0, "10.", DimTolerance::Basic)];
+            built
         };
         let w = written(&f, &first);
         let first_dim = root(
@@ -1209,15 +1197,16 @@ fn add_datum_preserves_the_kept_geometric_carrier() {
         } else {
             open_bytes(w.doc.bytes().to_vec())
         };
-        let add = PartPmi {
-            features: vec![faces(face_set)],
-            datums: vec![datum("Z", 0)],
-            tolerances: vec![tolerance(
+        let add = {
+            let mut built = PartPmi::default();
+            built.features = vec![faces(face_set)];
+            built.datums = vec![datum("Z", 0)];
+            built.tolerances = vec![tolerance(
                 ToleranceKind::SurfaceProfile,
                 ToleranceTarget::Feature(FeatureId(0)),
                 "0.1",
-            )],
-            ..PartPmi::default()
+            )];
+            built
         };
         let w = write(&g, &[(PartId(0), add)], Mode::Add).unwrap();
         assert!(!common::pmi_usage::is_a(&w.doc, owner, "datum_feature"));
@@ -1323,15 +1312,12 @@ fn ctc01_add_datums_preserve_foreign_perpendicularity_and_location() {
             .position(|id| *id == face)
             .unwrap();
         assert_eq!(p.features[f.0], faces(&[face_index]));
-        let add = PartPmi {
-            features: vec![p.features[f.0].clone()],
-            datums: vec![datum("D", 0)],
-            material: Some(Material {
-                id: "6061-T6".into(),
-                name: None,
-                density: None,
-            }),
-            ..PartPmi::default()
+        let add = {
+            let mut built = PartPmi::default();
+            built.features = vec![p.features[f.0].clone()];
+            built.datums = vec![datum("D", 0)];
+            built.material = Some(Material::new("6061-T6".into()));
+            built
         };
         let w = write(&input, &[(PartId(0), add.clone())], Mode::Add).unwrap();
         assert_verified_as(&input, &w, &add, Mode::Add);
@@ -1501,10 +1487,11 @@ fn ctc01_multi_face_datums_report_only_the_kept_face_members() {
         (vec![index(788), index(805)], vec![298, 322]),
         (vec![index(788), 0], vec![298]),
     ] {
-        let add = PartPmi {
-            features: vec![faces(&set)],
-            datums: vec![datum("D", 0)],
-            ..PartPmi::default()
+        let add = {
+            let mut built = PartPmi::default();
+            built.features = vec![faces(&set)];
+            built.datums = vec![datum("D", 0)];
+            built
         };
         let w = write(&input, &[(PartId(0), add.clone())], Mode::Add).unwrap();
         assert_verified_as(&input, &w, &add, Mode::Add);
@@ -1596,19 +1583,20 @@ fn add_set_subset_is_independent_and_reported_with_or_without_datums() {
     let text = String::from_utf8(clean.doc.bytes().to_vec()).unwrap();
     let input=open_bytes(appended(&text,&format!("#{owner}=SHAPE_ASPECT('foreign','',#{},.T.);\n#{usage}=ITEM_IDENTIFIED_REPRESENTATION_USAGE('','',#{owner},#{rep},SET_REPRESENTATION_ITEM((#{},#{})));",spool().parts[0].shape,spool().parts[0].faces[0],spool().parts[0].faces[1])).into_bytes());
     for with_datum in [false, true] {
-        let add = PartPmi {
-            features: vec![faces(&[2]), faces(&[0])],
-            datums: if with_datum {
+        let add = {
+            let mut built = PartPmi::default();
+            built.features = vec![faces(&[2]), faces(&[0])];
+            built.datums = if with_datum {
                 vec![datum("Z", 0)]
             } else {
                 vec![]
-            },
-            tolerances: vec![tolerance(
+            };
+            built.tolerances = vec![tolerance(
                 ToleranceKind::Flatness,
                 ToleranceTarget::Feature(FeatureId(1)),
                 "0.01",
-            )],
-            ..PartPmi::default()
+            )];
+            built
         };
         let w = write(&input, &[(PartId(0), add.clone())], Mode::Add).unwrap();
         assert_verified_as(&input, &w, &add, Mode::Add);
@@ -1660,14 +1648,15 @@ fn add_set_subset_is_independent_and_reported_with_or_without_datums() {
         // Reopen: the independent carrier is now safe to reuse. Add must not
         // create yet another GISU merely because its representation is fresh.
         let reopened = open_bytes(w.doc.bytes().to_vec());
-        let again = PartPmi {
-            features: vec![faces(&[0])],
-            tolerances: vec![tolerance(
+        let again = {
+            let mut built = PartPmi::default();
+            built.features = vec![faces(&[0])];
+            built.tolerances = vec![tolerance(
                 ToleranceKind::Flatness,
                 ToleranceTarget::Feature(FeatureId(0)),
                 "0.02",
-            )],
-            ..PartPmi::default()
+            )];
+            built
         };
         let next = write(&reopened, &[(PartId(0), again.clone())], Mode::Add).unwrap();
         assert_verified_as(&reopened, &next, &again, Mode::Add);
@@ -1722,11 +1711,12 @@ fn ctc01_added_datums_attach_in_live_occt_without_changing_foreign_pmi() {
             "0.01",
         );
         control.datums = Some(system(&[0]));
-        let add = PartPmi {
-            features: vec![faces(&set), faces(&[target])],
-            datums: vec![datum("D", 0)],
-            tolerances: vec![control],
-            ..PartPmi::default()
+        let add = {
+            let mut built = PartPmi::default();
+            built.features = vec![faces(&set), faces(&[target])];
+            built.datums = vec![datum("D", 0)];
+            built.tolerances = vec![control];
+            built
         };
         let w = write(&input, &[(PartId(0), add.clone())], Mode::Add).unwrap();
         assert_verified_as(&input, &w, &add, Mode::Add);
@@ -1791,10 +1781,11 @@ fn false_product_definitional_carrier_is_never_promoted() {
             .into_bytes(),
         );
         // Add keeps the carrier. Replace may consume it, but must never promote it.
-        let add = PartPmi {
-            features: vec![faces(&[0])],
-            datums: vec![datum("Z", 0)],
-            ..PartPmi::default()
+        let add = {
+            let mut built = PartPmi::default();
+            built.features = vec![faces(&[0])];
+            built.datums = vec![datum("Z", 0)];
+            built
         };
         for mode in [Mode::Add, Mode::Replace] {
             let w = write(&input, &[(PartId(0), add.clone())], mode).unwrap();
@@ -1853,12 +1844,11 @@ fn part_notes() -> Vec<AttributeSet> {
         ("edges", "Break sharp edges 0.2 max"),
     ]
     .into_iter()
-    .map(|(k, v)| AttributeSet {
-        name: "semantic text".into(),
-        on: None,
-        items: vec![(k.into(), AttributeValue::Text(v.into()))],
-        description: None,
-        general_property: None,
+    .map(|(k, v)| {
+        let mut built = AttributeSet::default();
+        built.name = "semantic text".into();
+        built.items = vec![(k.into(), AttributeValue::Text(v.into()))];
+        built
     })
     .collect()
 }
@@ -1867,28 +1857,20 @@ fn part_notes() -> Vec<AttributeSet> {
 /// required).
 fn textures(faces: Option<FeatureId>) -> Vec<SurfaceTexture> {
     let um = |t| length(t, LengthUnit::Micrometre);
-    let mut out = vec![SurfaceTexture {
-        on: None,
-        material_removal: MaterialRemoval::AnyProcessAllowed,
-        parameters: vec![SurfaceTextureParameter {
-            characteristic: "Ra".into(),
-            value: um("3.2"),
-        }],
+    let mut out = vec![{
+        let mut built = SurfaceTexture::new(MaterialRemoval::AnyProcessAllowed);
+        built.parameters = vec![SurfaceTextureParameter::new("Ra".into(), um("3.2"))];
+        built
     }];
     if let Some(f) = faces {
-        out.push(SurfaceTexture {
-            on: Some(f),
-            material_removal: MaterialRemoval::Required,
-            parameters: vec![
-                SurfaceTextureParameter {
-                    characteristic: "Ra".into(),
-                    value: um("0.8"),
-                },
-                SurfaceTextureParameter {
-                    characteristic: "Rz".into(),
-                    value: um("4."),
-                },
-            ],
+        out.push({
+            let mut built = SurfaceTexture::new(MaterialRemoval::Required);
+            built.on = Some(f);
+            built.parameters = vec![
+                SurfaceTextureParameter::new("Ra".into(), um("0.8")),
+                SurfaceTextureParameter::new("Rz".into(), um("4.")),
+            ];
+            built
         });
     }
     out
@@ -1923,11 +1905,12 @@ fn appended(text: &str, line: &str) -> String {
 #[test]
 fn notes_and_surface_textures_are_standard_forms() {
     let f = spool();
-    let mut p = PartPmi {
-        features: vec![faces(&[9, 10])],
-        attributes: part_notes(),
-        surface_textures: textures(Some(FeatureId(0))),
-        ..PartPmi::default()
+    let mut p = {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[9, 10])];
+        built.attributes = part_notes();
+        built.surface_textures = textures(Some(FeatureId(0)));
+        built
     };
     let w = written(&f, &p);
     assert_verified(&f, &w, &p);
@@ -2162,10 +2145,11 @@ fn notes_and_surface_textures_are_standard_forms() {
 fn datums_belong_to_their_part() {
     let f = fixture("ap242/assembly/assembly.step");
     assert_eq!(f.parts.len(), 2);
-    let a = |faces_: &[usize], m: &str| PartPmi {
-        features: vec![faces(faces_), faces(&[faces_[0] + 1])],
-        datums: vec![datum("A", 0)],
-        tolerances: vec![{
+    let a = |faces_: &[usize], m: &str| {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(faces_), faces(&[faces_[0] + 1])];
+        built.datums = vec![datum("A", 0)];
+        built.tolerances = vec![{
             let mut t = tolerance(
                 ToleranceKind::Perpendicularity,
                 ToleranceTarget::Feature(FeatureId(1)),
@@ -2173,8 +2157,8 @@ fn datums_belong_to_their_part() {
             );
             t.datums = Some(system(&[0]));
             t
-        }],
-        ..PartPmi::default()
+        }];
+        built
     };
     let (p0, p1) = (a(&[0], "0.05"), a(&[1], "0.07"));
     let w = write(
@@ -2302,45 +2286,43 @@ fn open_bytes(bytes: Vec<u8>) -> File {
 /// 2768-1 or an ASME-style one) is read, not written (decision 3): refused by name.
 #[test]
 fn threads_knurls_and_general_tolerances_are_standard_entities() {
-    let p = PartPmi {
-        features: vec![faces(&[0]), faces(&[1]), faces(&[2])],
-        threads: vec![Thread {
-            feature: FeatureId(0),
-            partial_area: Some(FeatureId(0)),
-            side: ThreadSide::Internal,
-            major_diameter: length("8.", LengthUnit::Millimetre),
-            minor_diameter: Some(length("6.647", LengthUnit::Millimetre)),
-            pitch_diameter: Some(length("7.188", LengthUnit::Millimetre)),
-            number_of_threads: Ratio(dec("1.")),
-            form: "M".into(),
-            fit_class: "6H".into(),
-            fit_class_2: None,
-            hand: Hand::Right,
-            crest: None,
-            qualifier: None,
-            nominal_size: None,
-            runout: Some(FeatureId(1)),
-        }],
-        knurls: vec![Knurl {
-            feature: FeatureId(2),
-            pattern: KnurlPattern::Diamond,
-            major_diameter: length("20.", LengthUnit::Millimetre),
-            nominal_diameter: length("19.8", LengthUnit::Millimetre),
-            diametral_pitch: length("0.8", LengthUnit::Millimetre),
-            number_of_teeth: Some(Count(78)),
-            tooth_depth: Some(length("0.4", LengthUnit::Millimetre)),
-            root_fillet: None,
-            helix_angle: Some(Angle {
-                value: dec("30."),
-                unit: AngleUnit::Degree,
-            }),
-            helix_hand: None,
-        }],
-        general: vec![GeneralTolerance::Class {
+    let p = {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[0]), faces(&[1]), faces(&[2])];
+        built.threads = vec![{
+            let mut built = Thread::new(
+                FeatureId(0),
+                ThreadSide::Internal,
+                length("8.", LengthUnit::Millimetre),
+                Ratio(dec("1.")),
+                "M".into(),
+                "6H".into(),
+                Hand::Right,
+            );
+            built.partial_area = Some(FeatureId(0));
+            built.minor_diameter = Some(length("6.647", LengthUnit::Millimetre));
+            built.pitch_diameter = Some(length("7.188", LengthUnit::Millimetre));
+            built.runout = Some(FeatureId(1));
+            built
+        }];
+        built.knurls = vec![{
+            let mut built = Knurl::new(
+                FeatureId(2),
+                KnurlPattern::Diamond,
+                length("20.", LengthUnit::Millimetre),
+                length("19.8", LengthUnit::Millimetre),
+                length("0.8", LengthUnit::Millimetre),
+            );
+            built.number_of_teeth = Some(Count(78));
+            built.tooth_depth = Some(length("0.4", LengthUnit::Millimetre));
+            built.helix_angle = Some(Angle::new(dec("30."), AngleUnit::Degree));
+            built
+        }];
+        built.general = vec![GeneralTolerance::Class {
             text: "ISO 2768-mK".into(),
             standard: pmi::standards::Iso2768::recognise("ISO 2768-mK"),
-        }],
-        ..PartPmi::default()
+        }];
+        built
     };
     let w = written(&spool(), &p);
     let names: BTreeSet<Vec<String>> = w.added().into_iter().map(|id| w.names(id)).collect();
@@ -2358,9 +2340,10 @@ fn threads_knurls_and_general_tolerances_are_standard_entities() {
             cells: Vec::new(),
         },
     ] {
-        let p = PartPmi {
-            general: vec![table],
-            ..PartPmi::default()
+        let p = {
+            let mut built = PartPmi::default();
+            built.general = vec![table];
+            built
         };
         match write(&spool(), &[(PartId(0), p)], Mode::Replace) {
             Err(WriteError::Refused(r)) => {
@@ -2374,27 +2357,26 @@ fn threads_knurls_and_general_tolerances_are_standard_entities() {
 }
 
 fn thread_on(feature: usize, side: ThreadSide, runout: Option<usize>) -> Thread {
-    Thread {
-        feature: FeatureId(feature),
-        partial_area: Some(FeatureId(feature)),
-        side,
-        major_diameter: length("6.", LengthUnit::Millimetre),
-        minor_diameter: Some(length("4.917", LengthUnit::Millimetre)),
-        pitch_diameter: Some(length("5.35", LengthUnit::Millimetre)),
-        number_of_threads: Ratio(dec("1.")),
-        form: "M".into(),
-        fit_class: if side == ThreadSide::Internal {
-            "6H"
-        } else {
-            "6g"
-        }
-        .into(),
-        fit_class_2: None,
-        hand: Hand::Right,
-        crest: None,
-        qualifier: None,
-        nominal_size: None,
-        runout: runout.map(FeatureId),
+    {
+        let mut built = Thread::new(
+            FeatureId(feature),
+            side,
+            length("6.", LengthUnit::Millimetre),
+            Ratio(dec("1.")),
+            "M".into(),
+            if side == ThreadSide::Internal {
+                "6H"
+            } else {
+                "6g"
+            }
+            .into(),
+            Hand::Right,
+        );
+        built.partial_area = Some(FeatureId(feature));
+        built.minor_diameter = Some(length("4.917", LengthUnit::Millimetre));
+        built.pitch_diameter = Some(length("5.35", LengthUnit::Millimetre));
+        built.runout = runout.map(FeatureId);
+        built
     }
 }
 
@@ -2445,36 +2427,40 @@ struct ThreadSets {
 fn thread_sets(f: &File) -> ThreadSets {
     let free = free_faces(f, 0, 4);
     ThreadSets {
-        internal: PartPmi {
-            features: vec![faces(&[free[0]])],
-            threads: vec![thread_on(0, ThreadSide::Internal, None)],
-            ..PartPmi::default()
+        internal: {
+            let mut built = PartPmi::default();
+            built.features = vec![faces(&[free[0]])];
+            built.threads = vec![thread_on(0, ThreadSide::Internal, None)];
+            built
         },
-        external_and_knurl: PartPmi {
-            features: vec![faces(&[free[0]]), faces(&[free[1]]), faces(&[free[2]])],
-            threads: vec![thread_on(0, ThreadSide::External, Some(1))],
-            knurls: vec![Knurl {
-                feature: FeatureId(2),
-                pattern: KnurlPattern::Straight,
-                major_diameter: length("20.", LengthUnit::Millimetre),
-                nominal_diameter: length("19.8", LengthUnit::Millimetre),
-                diametral_pitch: length("0.8", LengthUnit::Millimetre),
-                number_of_teeth: Some(Count(78)),
-                tooth_depth: Some(length("0.4", LengthUnit::Millimetre)),
-                root_fillet: Some(length("0.1", LengthUnit::Millimetre)),
-                helix_angle: None,
-                helix_hand: None,
-            }],
-            ..PartPmi::default()
+        external_and_knurl: {
+            let mut built = PartPmi::default();
+            built.features = vec![faces(&[free[0]]), faces(&[free[1]]), faces(&[free[2]])];
+            built.threads = vec![thread_on(0, ThreadSide::External, Some(1))];
+            built.knurls = vec![{
+                let mut built = Knurl::new(
+                    FeatureId(2),
+                    KnurlPattern::Straight,
+                    length("20.", LengthUnit::Millimetre),
+                    length("19.8", LengthUnit::Millimetre),
+                    length("0.8", LengthUnit::Millimetre),
+                );
+                built.number_of_teeth = Some(Count(78));
+                built.tooth_depth = Some(length("0.4", LengthUnit::Millimetre));
+                built.root_fillet = Some(length("0.1", LengthUnit::Millimetre));
+                built
+            }];
+            built
         },
-        other: PartPmi {
-            features: vec![faces(&[free[3]])],
-            tolerances: vec![tolerance(
+        other: {
+            let mut built = PartPmi::default();
+            built.features = vec![faces(&[free[3]])];
+            built.tolerances = vec![tolerance(
                 ToleranceKind::Flatness,
                 ToleranceTarget::Feature(FeatureId(0)),
                 "0.05",
-            )],
-            ..PartPmi::default()
+            )];
+            built
         },
     }
 }
@@ -2541,10 +2527,11 @@ fn removal_takes_a_feature_definitions_shape_only_with_its_feature() {
     use haecceity::removal::{self, PresentationPolicy as Policy};
     let f = spool();
     let free = free_faces(&f, 0, 1);
-    let p = PartPmi {
-        features: vec![faces(&[free[0]])],
-        threads: vec![thread_on(0, ThreadSide::Internal, None)],
-        ..PartPmi::default()
+    let p = {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[free[0]])];
+        built.threads = vec![thread_on(0, ThreadSide::Internal, None)];
+        built
     };
     let w = written(&f, &p);
     let g = open_bytes(w.doc.bytes().to_vec());
@@ -2653,19 +2640,20 @@ fn addition(f: &File, part: usize, existing: &PartPmi) -> PartPmi {
         "0.05",
     );
     perp.datums = Some(system(&[0]));
-    PartPmi {
-        features: vec![faces(&[free[0]]), faces(&[free[1]])],
-        datums: vec![datum(&l, 0)],
-        dimensions: vec![size(
+    {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[free[0]]), faces(&[free[1]])];
+        built.datums = vec![datum(&l, 0)];
+        built.dimensions = vec![size(
             1,
             "10.",
             DimTolerance::Fit {
                 class: fit("H7"),
                 limits: None,
             },
-        )],
-        tolerances: vec![perp],
-        ..PartPmi::default()
+        )];
+        built.tolerances = vec![perp];
+        built
     }
 }
 
@@ -2780,16 +2768,19 @@ fn merge(a: &mut PartPmi, b: &PartPmi) {
                 DatumSystem::new(
                     s.compartments()
                         .iter()
-                        .map(|c| Compartment {
-                            references: c
+                        .map(|c| {
+                            let mut built = Compartment::default();
+                            built.references = c
                                 .references
                                 .iter()
-                                .map(|r| DatumReference {
-                                    datum: DatumId(r.datum.0 + nd),
-                                    modifiers: r.modifiers.clone(),
+                                .map(|r| {
+                                    let mut built = DatumReference::new(DatumId(r.datum.0 + nd));
+                                    built.modifiers = r.modifiers.clone();
+                                    built
                                 })
-                                .collect(),
-                            modifiers: c.modifiers.clone(),
+                                .collect();
+                            built.modifiers = c.modifiers.clone();
+                            built
                         })
                         .collect(),
                 )
@@ -2820,11 +2811,12 @@ fn add_resolves_an_existing_datum_label() {
         "0.04",
     );
     t.datums = Some(system(&[0]));
-    let add = PartPmi {
-        features: vec![fa, faces(&free)],
-        datums: vec![datum("A", 0)],
-        tolerances: vec![t],
-        ..PartPmi::default()
+    let add = {
+        let mut built = PartPmi::default();
+        built.features = vec![fa, faces(&free)];
+        built.datums = vec![datum("A", 0)];
+        built.tolerances = vec![t];
+        built
     };
     let w = write(&f, &[(PartId(0), add)], Mode::Add).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(w.report.reused_datums.len(), 1);
@@ -2844,10 +2836,11 @@ fn add_resolves_an_existing_datum_label() {
         "A"
     );
 
-    let other = PartPmi {
-        features: vec![faces(&free)],
-        datums: vec![datum("A", 0)],
-        ..PartPmi::default()
+    let other = {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&free)];
+        built.datums = vec![datum("A", 0)];
+        built
     };
     match write(&f, &[(PartId(0), other)], Mode::Add) {
         Err(WriteError::Refused(r)) => {
@@ -2908,55 +2901,47 @@ fn remove_takes_exactly_the_parts_pmi() {
 #[test]
 fn refusals_name_every_item() {
     let f = spool();
-    let p = PartPmi {
-        features: vec![
+    let p = {
+        let mut built = PartPmi::default();
+        built.features = vec![
             faces(&[0]),
             Feature::Group {
                 members: vec![FeatureId(0)],
                 kind: GroupKind::Unstated,
             },
-        ],
-        datum_targets: vec![
+        ];
+        built.datum_targets = vec![
             DatumTarget::new(
                 1,
                 TargetShape::Line {
                     length: length("-1.", LengthUnit::Millimetre),
                 },
-                Some(Placement {
-                    origin: std::array::from_fn(|_| length("0.", LengthUnit::Millimetre)),
-                    axis: None,
-                    ref_direction: None,
-                }),
+                Some(Placement::new(std::array::from_fn(|_| {
+                    length("0.", LengthUnit::Millimetre)
+                }))),
                 None,
                 None,
             )
             .unwrap(),
-        ],
-        datums: vec![Datum::new(label("A"), None, vec![DatumTargetId(0)]).unwrap()],
-        notes: vec![Note {
-            kind: "surface texture".into(),
-            text: "Ra 1.6".into(),
-            on: None,
-            callouts: Vec::new(),
-        }],
-        material: Some(Material {
-            id: "steel".into(),
-            name: None,
-            density: Some(Density {
-                value: dec("7.85"),
-                unit: vec![("gram".into(), dec("1."))],
-            }),
-        }),
-        decimal_places: Some(4),
-        general: vec![GeneralTolerance::Table {
+        ];
+        built.datums = vec![Datum::new(label("A"), None, vec![DatumTargetId(0)]).unwrap()];
+        built.notes = vec![Note::new("surface texture".into(), "Ra 1.6".into())];
+        built.material = Some({
+            let mut built = Material::new("steel".into());
+            built.density = Some(Density::new(dec("7.85"), vec![("gram".into(), dec("1."))]));
+            built
+        });
+        built.decimal_places = Some(4);
+        built.general = vec![GeneralTolerance::Table {
             name: "precision".into(),
             cells: vec![common::pmi_targets::decimal_cell()],
-        }],
-        dimensions: vec![Dimension {
-            nominal: Some(Value::length(dec("35"), LengthUnit::Millimetre)),
-            ..size(0, "1.", DimTolerance::None)
-        }],
-        ..PartPmi::default()
+        }];
+        built.dimensions = vec![{
+            let mut built = size(0, "1.", DimTolerance::None);
+            built.nominal = Some(Value::length(dec("35"), LengthUnit::Millimetre));
+            built
+        }];
+        built
     };
     match write(&f, &[(PartId(0), p)], Mode::Replace) {
         Err(WriteError::Refused(r)) => {
@@ -3092,32 +3077,33 @@ fn intent_pmi(intent: &Json) -> (PartPmi, Vec<String>) {
                     ),
                     None => DimTolerance::None,
                 };
-                p.dimensions.push(Dimension {
-                    nominal: Some(mm_n(&r["nominal"])),
-                    ..size(f.0, "1.", tolerance)
+                p.dimensions.push({
+                    let mut built = size(f.0, "1.", tolerance);
+                    built.nominal = Some(mm_n(&r["nominal"]));
+                    built
                 });
             }
             "location" => {
                 let to = feature(&mut p, &r["faces"]);
                 let from = feature(&mut p, &r["reference"]);
-                p.dimensions.push(Dimension {
-                    kind: DimensionKind::Location {
-                        from,
-                        to,
-                        kind: LocationKind::LinearDistance,
-                        path: None,
-                        directed: false,
-                        angle: None,
-                    },
-                    nominal: Some(mm_n(&r["distance"])),
-                    tolerance: if r["basic"].as_bool() == Some(true) {
-                        DimTolerance::Basic
-                    } else {
-                        DimTolerance::None
-                    },
-                    qualifier: None,
-                    modifiers: Vec::new(),
-                    principle: None,
+                p.dimensions.push({
+                    let mut built = Dimension::new(
+                        DimensionKind::Location {
+                            from,
+                            to,
+                            kind: LocationKind::LinearDistance,
+                            path: None,
+                            directed: false,
+                            angle: None,
+                        },
+                        if r["basic"].as_bool() == Some(true) {
+                            DimTolerance::Basic
+                        } else {
+                            DimTolerance::None
+                        },
+                    );
+                    built.nominal = Some(mm_n(&r["distance"]));
+                    built
                 });
             }
             "position" | "runout" | "flatness" | "perpendicularity" | "parallelism" | "profile" => {
@@ -3134,14 +3120,7 @@ fn intent_pmi(intent: &Json) -> (PartPmi, Vec<String>) {
                 t.magnitude = Some(mm_n(&r["tolerance"]));
                 t.datums = datums(r);
                 if r["diametral"].as_bool() == Some(true) {
-                    t.zone = Some(Zone {
-                        form: ZoneForm::CylindricalOrCircular,
-                        projected: None,
-                        non_uniform: None,
-                        runout_angle: None,
-                        affected_plane: None,
-                        affected_plane_kind: None,
-                    });
+                    t.zone = Some(Zone::new(ZoneForm::CylindricalOrCircular));
                 }
                 if r["mmc"].as_bool() == Some(true) {
                     t.modifiers
@@ -3155,36 +3134,28 @@ fn intent_pmi(intent: &Json) -> (PartPmi, Vec<String>) {
                 let major = num(&r.get("nominal").cloned().unwrap_or_else(|| {
                     serde_json::from_str(designation.trim_start_matches('M')).unwrap()
                 }));
-                p.threads.push(Thread {
-                    feature: f,
-                    partial_area: Some(f),
-                    side: if r["side"] == "internal" {
-                        ThreadSide::Internal
-                    } else {
-                        ThreadSide::External
-                    },
-                    major_diameter: Length {
-                        value: major.clone(),
-                        unit: LengthUnit::Millimetre,
-                    },
-                    minor_diameter: None,
-                    pitch_diameter: None,
-                    number_of_threads: Ratio(dec("1.")),
-                    form: "M".into(),
-                    fit_class: r["class"].as_str().unwrap().into(),
-                    fit_class_2: None,
-                    hand: if r["hand"] == "LH" {
-                        Hand::Left
-                    } else {
-                        Hand::Right
-                    },
-                    crest: None,
-                    qualifier: Some(r["spec"].as_str().unwrap().into()),
-                    nominal_size: Some(Length {
-                        value: major,
-                        unit: LengthUnit::Millimetre,
-                    }),
-                    runout: None,
+                p.threads.push({
+                    let mut built = Thread::new(
+                        f,
+                        if r["side"] == "internal" {
+                            ThreadSide::Internal
+                        } else {
+                            ThreadSide::External
+                        },
+                        Length::new(major.clone(), LengthUnit::Millimetre),
+                        Ratio(dec("1.")),
+                        "M".into(),
+                        r["class"].as_str().unwrap().into(),
+                        if r["hand"] == "LH" {
+                            Hand::Left
+                        } else {
+                            Hand::Right
+                        },
+                    );
+                    built.partial_area = Some(f);
+                    built.qualifier = Some(r["spec"].as_str().unwrap().into());
+                    built.nominal_size = Some(Length::new(major, LengthUnit::Millimetre));
+                    built
                 });
                 // Pitch, tapping drill and depths are not thread semantics (design: Threads
                 // and knurls): a user defined attribute set on the thread's feature.
@@ -3208,12 +3179,12 @@ fn intent_pmi(intent: &Json) -> (PartPmi, Vec<String>) {
                         r["faces"]
                     ));
                 }
-                p.attributes.push(AttributeSet {
-                    name: "thread manufacturing".into(),
-                    on: Some(NoteOwner::Feature(f)),
-                    items,
-                    description: None,
-                    general_property: None,
+                p.attributes.push({
+                    let mut built = AttributeSet::default();
+                    built.name = "thread manufacturing".into();
+                    built.on = Some(NoteOwner::Feature(f));
+                    built.items = items;
+                    built
                 });
             }
             other => not_written.push(format!(
@@ -3224,11 +3195,7 @@ fn intent_pmi(intent: &Json) -> (PartPmi, Vec<String>) {
     }
     let part = &intent["part"];
     if let Some(m) = part["material"].as_str() {
-        p.material = Some(Material {
-            id: m.into(),
-            name: None,
-            density: None,
-        });
+        p.material = Some(Material::new(m.into()));
     }
     if let Some(g) = part["general_tolerance"].as_str() {
         p.general.push(GeneralTolerance::Class {
@@ -3430,6 +3397,7 @@ fn cover(p: &PartPmi, f: pmi::FeatureId) -> Vec<pmi::Anchor> {
             Feature::Items(a) => out.extend(a.iter().copied()),
             Feature::Group { members, .. } => stack.extend(members.iter().copied()),
             Feature::Derived { from, .. } => stack.extend(from.iter().copied()),
+            _ => panic!("unhandled variant"),
         }
     }
     out.sort();
@@ -3443,6 +3411,7 @@ fn target_feature(p: &PartPmi, t: &ToleranceTarget) -> Option<pmi::FeatureId> {
         ToleranceTarget::Dimension(d) => match &p.dimensions[d.0].kind {
             DimensionKind::Size { feature, .. } => Some(*feature),
             DimensionKind::Location { .. } => None,
+            _ => panic!("unhandled variant"),
         },
         _ => None,
     }
@@ -3455,6 +3424,7 @@ fn occt_value(occt: f64, v: &pmi::Value) -> Option<&'static str> {
     let si = match &v.quantity {
         pmi::Quantity::Length(l) => l.mm(),
         pmi::Quantity::Angle(a) => a.rad().to_degrees(),
+        _ => panic!("unhandled variant"),
     };
     if close(occt, si) {
         None
@@ -3472,6 +3442,7 @@ fn face_cover(p: &PartPmi, f: pmi::FeatureId) -> Vec<usize> {
             pmi::Anchor::Face(i) => i.0,
             pmi::Anchor::Edge(e) => usize::MAX - e.0,
             pmi::Anchor::Geometry(g) => usize::MAX / 2 - g.0,
+            _ => panic!("unhandled variant"),
         })
         .collect();
     v.sort_unstable();
@@ -3517,6 +3488,7 @@ fn occt_dim_type(d: &pmi::Dimension) -> String {
                 }
             }
         },
+        _ => panic!("unhandled variant"),
     }
 }
 
@@ -3583,6 +3555,7 @@ fn occt_dim_fields(o: &Json, p: &PartPmi, d: &pmi::Dimension) -> Vec<String> {
                 match &mut lower.quantity {
                     pmi::Quantity::Length(l) => l.value = neg,
                     pmi::Quantity::Angle(a) => a.value = neg,
+                    _ => panic!("unhandled variant"),
                 }
                 out.extend(cmp("lower_tol", num("lower_tol"), &lower));
             }
@@ -3618,6 +3591,7 @@ fn occt_dim_fields(o: &Json, p: &PartPmi, d: &pmi::Dimension) -> Vec<String> {
                 out.push("toleranced in OpenCascade".into());
             }
         }
+        _ => panic!("unhandled variant"),
     }
     out
 }
@@ -3626,6 +3600,7 @@ fn unit_name(v: &pmi::Value) -> String {
     match &v.quantity {
         pmi::Quantity::Length(l) => format!("{:?}", l.unit),
         pmi::Quantity::Angle(a) => format!("{:?}", a.unit),
+        _ => panic!("unhandled variant"),
     }
 }
 
@@ -3815,6 +3790,7 @@ fn compare_occt(
                         let (a, b) = (face_cover(p, *from), face_cover(p, *to));
                         (a == f1 && b == f2) || (a == f2 && b == f1)
                     }
+                    _ => panic!("unhandled variant"),
                 })
                 .collect();
             let mut best = candidates
@@ -3833,6 +3809,7 @@ fn compare_occt(
                             f1.iter().all(|x| c.contains(x))
                         }
                         DimensionKind::Location { .. } => false,
+                        _ => panic!("unhandled variant"),
                     })
                     .min_by_key(|&i| occt_dim_fields(o, p, &p.dimensions[i]).len());
                 subset = best.is_some();
@@ -3845,6 +3822,7 @@ fn compare_occt(
                         let c = match &p.dimensions[i].kind {
                             DimensionKind::Size { feature, .. } => face_cover(p, *feature),
                             DimensionKind::Location { .. } => Vec::new(),
+                            _ => panic!("unhandled variant"),
                         };
                         diff.insert(
                             0,
@@ -4021,6 +3999,7 @@ fn compare_occt(
                 TargetShape::CircularCurve { .. } => "CircularCurve",
                 TargetShape::Area(_) => "Area",
                 TargetShape::Curve(_) => "Curve",
+                _ => panic!("unhandled variant"),
             };
             let mut detail = Vec::new();
             if target["type"].as_str() != Some(expected_type) {
@@ -4087,6 +4066,7 @@ fn compare_occt(
                         Anchor::Face(f) => parts[pi].faces[f.0],
                         Anchor::Edge(e) => parts[pi].edges[e.0],
                         Anchor::Geometry(g) => prov.geometry_items[g.0],
+                        _ => panic!("unhandled variant"),
                     })
                     .collect();
                 let mut actual: Vec<_> = o["faces"]
@@ -4505,13 +4485,13 @@ fn written_cases() -> Vec<(String, Option<Vec<u8>>)> {
         ),
     ));
     let mut gram = common::pmi_gaps::every_kind();
-    gram.material.as_mut().unwrap().density = Some(Density {
-        value: dec("7.85"),
-        unit: vec![
+    gram.material.as_mut().unwrap().density = Some(Density::new(
+        dec("7.85"),
+        vec![
             ("gram".into(), dec("1.")),
             ("centimetre".into(), dec("-3.")),
         ],
-    });
+    ));
     out.push((
         "pmi_gaps_gram".into(),
         Some(written(&gap_spool(), &gram).doc.bytes().to_vec()),
@@ -4546,30 +4526,23 @@ fn written_cases() -> Vec<(String, Option<Vec<u8>>)> {
             },
         ),
         size(7, "12.", DimTolerance::Limits(bounds("12.1", "11.9"))),
-        Dimension {
-            kind: DimensionKind::Location {
-                from: FeatureId(0),
-                to: FeatureId(8),
-                kind: LocationKind::LinearDistance,
-                path: None,
-                directed: false,
-                angle: None,
-            },
-            nominal: Some(mm("30.")),
-            tolerance: DimTolerance::Basic,
-            qualifier: None,
-            modifiers: Vec::new(),
-            principle: None,
+        {
+            let mut built = Dimension::new(
+                DimensionKind::Location {
+                    from: FeatureId(0),
+                    to: FeatureId(8),
+                    kind: LocationKind::LinearDistance,
+                    path: None,
+                    directed: false,
+                    angle: None,
+                },
+                DimTolerance::Basic,
+            );
+            built.nominal = Some(mm("30."));
+            built
         },
     ];
-    let zone = |form: ZoneForm| Zone {
-        form,
-        projected: None,
-        non_uniform: None,
-        runout_angle: None,
-        affected_plane: None,
-        affected_plane_kind: None,
-    };
+    let zone = |form: ZoneForm| Zone::new(form);
     let mut pos = tolerance(
         ToleranceKind::Position,
         ToleranceTarget::Dimension(DimensionId(0)),
@@ -4625,17 +4598,13 @@ fn written_cases() -> Vec<(String, Option<Vec<u8>>)> {
         text: "ISO 2768-mK".into(),
         standard: pmi::standards::Iso2768::recognise("ISO 2768-mK"),
     }];
-    p.material = Some(Material {
-        id: "Aluminium 6082-T6".into(),
-        name: None,
-        density: None,
-    });
-    p.attributes = vec![AttributeSet {
-        name: "inspection".into(),
-        on: Some(NoteOwner::Feature(FeatureId(4))),
-        items: vec![("gauge".into(), AttributeValue::Text("plug".into()))],
-        description: None,
-        general_property: None,
+    p.material = Some(Material::new("Aluminium 6082-T6".into()));
+    p.attributes = vec![{
+        let mut built = AttributeSet::default();
+        built.name = "inspection".into();
+        built.on = Some(NoteOwner::Feature(FeatureId(4)));
+        built.items = vec![("gauge".into(), AttributeValue::Text("plug".into()))];
+        built
     }];
     p.attributes.extend(part_notes());
     p.surface_textures = textures(Some(FeatureId(9)));
@@ -4662,13 +4631,11 @@ fn written_cases() -> Vec<(String, Option<Vec<u8>>)> {
             "datum_targets_shared_support",
             common::pmi_targets::every_kind(),
         ),
-        (
-            "decimal_default",
-            PartPmi {
-                decimal_places: Some(3),
-                ..PartPmi::default()
-            },
-        ),
+        ("decimal_default", {
+            let mut built = PartPmi::default();
+            built.decimal_places = Some(3);
+            built
+        }),
     ] {
         out.push((name.into(), Some(written(&f, &p).doc.bytes().to_vec())));
     }
@@ -4714,14 +4681,15 @@ fn written_cases() -> Vec<(String, Option<Vec<u8>>)> {
     let dir = common::fixtures().join("ap242/specify");
     let f = canonical_thumbwheel_input(open(&dir.join("thumbwheel_thread_knurl.step.gz")));
     let free = free_faces(&f, 0, 1);
-    let flat = PartPmi {
-        features: vec![faces(&[free[0]])],
-        tolerances: vec![tolerance(
+    let flat = {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[free[0]])];
+        built.tolerances = vec![tolerance(
             ToleranceKind::Flatness,
             ToleranceTarget::Feature(FeatureId(0)),
             "0.05",
-        )],
-        ..PartPmi::default()
+        )];
+        built
     };
     let w = write(&f, &[(PartId(0), flat)], Mode::Add).unwrap_or_else(|e| panic!("{e}"));
     let anchored = w.read.parts[0]
@@ -5103,10 +5071,11 @@ fn nist_ap203_upgrade_repairs() {
         let empty = write(&f, &[(PartId(0), PartPmi::default())], Mode::Add).unwrap();
         assert_eq!(empty.doc.bytes(), f.doc.bytes(), "{name}: empty add");
         assert!(empty.report.repairs.is_empty());
-        let p = PartPmi {
-            features: vec![faces(&[0])],
-            datums: vec![datum("Z", 0)],
-            ..PartPmi::default()
+        let p = {
+            let mut built = PartPmi::default();
+            built.features = vec![faces(&[0])];
+            built.datums = vec![datum("Z", 0)];
+            built
         };
         let refusal = write(&f, &[(PartId(0), p.clone())], Mode::Add)
             .err()
@@ -5154,10 +5123,11 @@ fn ap214_with_records(records: &str) -> File {
 }
 
 fn upgrade_datum() -> PartPmi {
-    PartPmi {
-        features: vec![faces(&[0])],
-        datums: vec![datum("Z", 0)],
-        ..PartPmi::default()
+    {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[0])];
+        built.datums = vec![datum("Z", 0)];
+        built
     }
 }
 
@@ -5214,15 +5184,14 @@ fn conversion_dimensions_reuse_and_follow_conversion_and_derived_units() {
     assert_eq!(empty.doc.bytes(), f.doc.bytes());
     let mut p = upgrade_datum();
     // The repair must also share exponents the PMI emitter just added, using its provisional id.
-    p.attributes.push(AttributeSet {
-        name: "inspection angle".into(),
-        on: None,
-        items: vec![(
+    p.attributes.push({
+        let mut built = AttributeSet::default();
+        built.name = "inspection angle".into();
+        built.items = vec![(
             "angle".into(),
             AttributeValue::Measure(Value::angle(dec("30."), AngleUnit::Degree)),
-        )],
-        description: None,
-        general_property: None,
+        )];
+        built
     });
     assert!(matches!(
         write(&f, &[(PartId(0), p.clone())], Mode::Add),
@@ -5437,21 +5406,24 @@ fn five_numbered_part_notes_keep_order_on_replace_and_resume() {
             .map(|(_, v)| v.clone())
             .collect::<Vec<_>>()
     };
-    let p = PartPmi {
-        attributes: notes[..3].to_vec(),
-        ..PartPmi::default()
+    let p = {
+        let mut built = PartPmi::default();
+        built.attributes = notes[..3].to_vec();
+        built
     };
     let first = written(&spool(), &p);
     let f = open_bytes(first.doc.bytes().to_vec());
-    let rest = PartPmi {
-        attributes: notes[3..].to_vec(),
-        ..PartPmi::default()
+    let rest = {
+        let mut built = PartPmi::default();
+        built.attributes = notes[3..].to_vec();
+        built
     };
     let resumed = write(&f, &[(PartId(0), rest.clone())], Mode::Add).unwrap();
     assert_verified_as(&f, &resumed, &rest, Mode::Add);
-    let expected = PartPmi {
-        attributes: notes,
-        ..PartPmi::default()
+    let expected = {
+        let mut built = PartPmi::default();
+        built.attributes = notes;
+        built
     };
     assert_eq!(text(&resumed.read.parts[0]), text(&expected));
     let replaced = written(
@@ -5489,16 +5461,14 @@ fn python_requirements_replace_as_standard_requirements() {
             .iter()
             .enumerate()
             .map(|(i, p)| {
-                (
-                    PartId(i),
-                    PartPmi {
-                        features: p.features.clone(),
-                        geometry: p.geometry.clone(),
-                        derived_geometry: p.derived_geometry.clone(),
-                        notes: p.notes.clone(),
-                        ..PartPmi::default()
-                    },
-                )
+                (PartId(i), {
+                    let mut built = PartPmi::default();
+                    built.features = p.features.clone();
+                    built.geometry = p.geometry.clone();
+                    built.derived_geometry = p.derived_geometry.clone();
+                    built.notes = p.notes.clone();
+                    built
+                })
             })
             .collect();
         let w = write(&f, &requests, Mode::Replace).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -5604,37 +5574,37 @@ fn tolerance_table_counts_are_numbers_and_values_keep_qualifiers() {
 
 #[test]
 fn a_refused_migrated_note_names_the_original_input_item() {
-    let note = |kind: &str, text: &str, feature| Note {
-        kind: kind.into(),
-        text: text.into(),
-        on: Some(NoteOwner::Feature(FeatureId(feature))),
-        callouts: Vec::new(),
+    let note = |kind: &str, text: &str, feature| {
+        let mut built = Note::new(kind.into(), text.into());
+        built.on = Some(NoteOwner::Feature(FeatureId(feature)));
+        built
     };
-    let mut p = PartPmi {
-        features: vec![
+    let mut p = {
+        let mut built = PartPmi::default();
+        built.features = vec![
             faces(&[0]),
             Feature::Group {
                 members: vec![FeatureId(0)],
                 kind: GroupKind::Unstated,
             },
-        ],
-        attributes: vec![AttributeSet {
-            name: "existing attribute".into(),
-            on: Some(NoteOwner::Feature(FeatureId(0))),
-            items: vec![(
+        ];
+        built.attributes = vec![{
+            let mut built = AttributeSet::default();
+            built.name = "existing attribute".into();
+            built.on = Some(NoteOwner::Feature(FeatureId(0)));
+            built.items = vec![(
                 "instruction".into(),
                 AttributeValue::Text("Keep clean.".into()),
-            )],
-            description: None,
-            general_property: None,
-        }],
-        notes: vec![
+            )];
+            built
+        }];
+        built.notes = vec![
             note("surface finish", "Ra 1.6 µm", 0),
             note("instruction", "Keep clean.", 0),
             note("instruction", "Protect this group.", 1),
             note("surface finish", "Ra 3.2 µm", 1),
-        ],
-        ..PartPmi::default()
+        ];
+        built
     };
     // Offset both destination lists, and interleave migrations to exercise both filters.
     p.surface_textures
@@ -5654,19 +5624,18 @@ fn a_refused_migrated_note_names_the_original_input_item() {
 
 #[test]
 fn a_legacy_target_note_migrates_to_semantic_text() {
-    let p = PartPmi {
-        features: vec![faces(&[0])],
-        datum_targets: vec![
-            DatumTarget::new(1, TargetShape::Area(FeatureId(0)), None, None, None).unwrap(),
-        ],
-        datums: vec![Datum::new(label("A"), None, vec![DatumTargetId(0)]).unwrap()],
-        notes: vec![Note {
-            kind: "target note".into(),
-            text: "Keep this target clean.".into(),
-            on: Some(NoteOwner::DatumTarget(DatumTargetId(0))),
-            callouts: Vec::new(),
-        }],
-        ..PartPmi::default()
+    let p = {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[0])];
+        built.datum_targets =
+            vec![DatumTarget::new(1, TargetShape::Area(FeatureId(0)), None, None, None).unwrap()];
+        built.datums = vec![Datum::new(label("A"), None, vec![DatumTargetId(0)]).unwrap()];
+        built.notes = vec![{
+            let mut built = Note::new("target note".into(), "Keep this target clean.".into());
+            built.on = Some(NoteOwner::DatumTarget(DatumTargetId(0)));
+            built
+        }];
+        built
     };
     let f = gap_spool();
     let w = written(&f, &p);
@@ -5679,15 +5648,15 @@ fn a_legacy_target_note_migrates_to_semantic_text() {
 #[test]
 fn legacy_finish_numbers_migrate_without_refusing_the_note() {
     for (text, textures) in [("Ra 3e0 µm", 1), ("Ra 1e9999 µm", 0), ("Ra 32", 0)] {
-        let p = PartPmi {
-            features: vec![faces(&[0])],
-            notes: vec![Note {
-                kind: "surface finish".into(),
-                text: text.into(),
-                on: Some(NoteOwner::Feature(FeatureId(0))),
-                callouts: Vec::new(),
-            }],
-            ..PartPmi::default()
+        let p = {
+            let mut built = PartPmi::default();
+            built.features = vec![faces(&[0])];
+            built.notes = vec![{
+                let mut built = Note::new("surface finish".into(), text.into());
+                built.on = Some(NoteOwner::Feature(FeatureId(0)));
+                built
+            }];
+            built
         };
         let w = written(&gap_spool(), &p);
         assert_eq!(w.read.parts[0].surface_textures.len(), textures);
@@ -5706,11 +5675,11 @@ fn legacy_finish_numbers_migrate_without_refusing_the_note() {
 fn tolerance_relationship_cycles_are_refused_by_name() {
     let mut p = common::pmi_gaps::every_kind();
     // Opposite directions with different names must still be acyclic.
-    p.tolerance_relations.push(ToleranceRelation {
-        kind: RelationKind::Precedence,
-        relating: ToleranceId(1),
-        related: ToleranceId(0),
-    });
+    p.tolerance_relations.push(ToleranceRelation::new(
+        RelationKind::Precedence,
+        ToleranceId(1),
+        ToleranceId(0),
+    ));
     let Err(WriteError::Invalid { errors, .. }) =
         write(&gap_spool(), &[(PartId(0), p)], Mode::Replace)
     else {
@@ -5743,14 +5712,16 @@ fn affected_plane_variants_and_ambiguous_refusal() {
                 {
                     coords[0] = GeometryValue::Real(dec("10."));
                 }
-                p.geometry[0].item = GeometryItem {
-                    leaves: vec![(
+                p.geometry[0].item = {
+                    let mut built = GeometryItem::default();
+                    built.leaves = vec![(
                         "POLYLINE".into(),
                         vec![
                             GeometryValue::Text("".into()),
                             GeometryValue::List(vec![point, second]),
                         ],
-                    )],
+                    )];
+                    built
                 };
                 "representative line element"
             }
@@ -5812,15 +5783,15 @@ fn isolated_relationship_endpoints_keep_occt_tolerances_on_their_faces() {
 #[test]
 fn unitless_roughness_on_an_inch_part_keeps_its_words() {
     let f = fixture("ap242/nist/nist_stc_06_asme1_ap242-e3.stp.gz");
-    let p = PartPmi {
-        features: vec![faces(&[0])],
-        notes: vec![Note {
-            kind: "surface finish".into(),
-            text: "Ra 32".into(),
-            on: Some(NoteOwner::Feature(FeatureId(0))),
-            callouts: Vec::new(),
-        }],
-        ..PartPmi::default()
+    let p = {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[0])];
+        built.notes = vec![{
+            let mut built = Note::new("surface finish".into(), "Ra 32".into());
+            built.on = Some(NoteOwner::Feature(FeatureId(0)));
+            built
+        }];
+        built
     };
     let w = written(&f, &p);
     assert!(w.read.parts[0].surface_textures.is_empty());
@@ -5917,17 +5888,19 @@ fn practice_targets_and_decimal_cells_have_only_reported_conflicts() {
 fn decimal_only_default_and_named_cell_roundtrip() {
     let f = gap_spool();
     for p in [
-        PartPmi {
-            decimal_places: Some(3),
-            ..PartPmi::default()
+        {
+            let mut built = PartPmi::default();
+            built.decimal_places = Some(3);
+            built
         },
-        PartPmi {
-            decimal_places: Some(3),
-            general: vec![GeneralTolerance::Table {
+        {
+            let mut built = PartPmi::default();
+            built.decimal_places = Some(3);
+            built.general = vec![GeneralTolerance::Table {
                 name: "precision".into(),
                 cells: vec![common::pmi_targets::decimal_cell()],
-            }],
-            ..PartPmi::default()
+            }];
+            built
         },
     ] {
         let w = written(&f, &p);
@@ -5973,9 +5946,10 @@ fn only_authorized_target_rules_are_exempted() {
 
 #[test]
 fn anonymous_decimal_carriers_keep_original_refusal_indices() {
-    let p = PartPmi {
-        decimal_places: Some(3),
-        general: vec![
+    let p = {
+        let mut built = PartPmi::default();
+        built.decimal_places = Some(3);
+        built.general = vec![
             GeneralTolerance::Table {
                 name: "".into(),
                 cells: vec![common::pmi_targets::decimal_cell()],
@@ -5984,8 +5958,8 @@ fn anonymous_decimal_carriers_keep_original_refusal_indices() {
                 name: "invalid".into(),
                 cells: vec![],
             },
-        ],
-        ..PartPmi::default()
+        ];
+        built
     };
     let Err(WriteError::Refused(r)) = write(&spool(), &[(PartId(0), p)], Mode::Replace) else {
         panic!("invalid second table");
@@ -6073,12 +6047,12 @@ fn occt_reads_supported_targets_without_moving_the_controlled_feature() {
 #[test]
 fn a_location_dimensions_reference_feature_is_shared() {
     let f = spool();
-    let pmi = |tolerance: DimTolerance| PartPmi {
-        features: vec![faces(&[0]), faces(&[1])],
-        dimensions: vec![
-            size(0, "8.", tolerance.clone()),
-            Dimension {
-                kind: DimensionKind::Location {
+    let pmi = |tolerance: DimTolerance| {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[0]), faces(&[1])];
+        built.dimensions = vec![size(0, "8.", tolerance.clone()), {
+            let mut built = Dimension::new(
+                DimensionKind::Location {
                     from: FeatureId(1),
                     to: FeatureId(0),
                     kind: LocationKind::LinearDistance,
@@ -6086,28 +6060,27 @@ fn a_location_dimensions_reference_feature_is_shared() {
                     directed: false,
                     angle: None,
                 },
-                nominal: Some(mm("10.")),
                 tolerance,
-                qualifier: None,
-                modifiers: Vec::new(),
-                principle: None,
-            },
-        ],
-        ..PartPmi::default()
+            );
+            built.nominal = Some(mm("10."));
+            built
+        }];
+        built
     };
-    let other = PartPmi {
-        features: vec![faces(&[0]), faces(&[1])],
-        dimensions: vec![size(
+    let other = {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[0]), faces(&[1])];
+        built.dimensions = vec![size(
             0,
             "8.",
             DimTolerance::Deviations(bounds("0.1", "-0.1")),
-        )],
-        tolerances: vec![tolerance(
+        )];
+        built.tolerances = vec![tolerance(
             ToleranceKind::Flatness,
             ToleranceTarget::Feature(FeatureId(1)),
             "0.02",
-        )],
-        ..PartPmi::default()
+        )];
+        built
     };
     for (case, first) in [
         (
@@ -6145,20 +6118,20 @@ fn every_requirement_has_a_callout() {
             },
         ),
         size(2, "12.0", DimTolerance::Limits(bounds("12.1", "11.9"))),
-        Dimension {
-            kind: DimensionKind::Location {
-                from: FeatureId(0),
-                to: FeatureId(1),
-                kind: LocationKind::LinearDistance,
-                path: None,
-                directed: false,
-                angle: None,
-            },
-            nominal: Some(mm("30.0")),
-            tolerance: DimTolerance::Basic,
-            qualifier: None,
-            modifiers: vec![],
-            principle: None,
+        {
+            let mut built = Dimension::new(
+                DimensionKind::Location {
+                    from: FeatureId(0),
+                    to: FeatureId(1),
+                    kind: LocationKind::LinearDistance,
+                    path: None,
+                    directed: false,
+                    angle: None,
+                },
+                DimTolerance::Basic,
+            );
+            built.nominal = Some(mm("30.0"));
+            built
         },
     ];
     for (_, kind) in ToleranceKind::ALL {
@@ -6171,14 +6144,7 @@ fn every_requirement_has_a_callout() {
     // Also cover a semantic dimension as the tolerance's target, shared target features,
     // and the ringed material and cylindrical zone symbols.
     p.tolerances[9].target = ToleranceTarget::Dimension(DimensionId(0));
-    p.tolerances[9].zone = Some(Zone {
-        form: ZoneForm::WithinACylinder,
-        projected: None,
-        non_uniform: None,
-        runout_angle: None,
-        affected_plane: None,
-        affected_plane_kind: None,
-    });
+    p.tolerances[9].zone = Some(Zone::new(ZoneForm::WithinACylinder));
     p.tolerances[9]
         .modifiers
         .push(ToleranceModifier::MaximumMaterialRequirement);
@@ -6642,6 +6608,7 @@ fn sample_datums_and_frames(doc: &Document, read: &PmiRead, def: &PartDefinition
                     faces(p, *f, depth + 1, out);
                 }
             }
+            _ => panic!("unhandled variant"),
         }
     }
     for (i, d) in p.datums.iter().enumerate() {
@@ -6745,6 +6712,7 @@ fn sample_datums_and_frames(doc: &Document, read: &PmiRead, def: &PartDefinition
                     faces(p, from, 0, &mut fs);
                     faces(p, to, 0, &mut fs);
                 }
+                _ => panic!("unhandled variant"),
             },
             ToleranceTarget::Relation {
                 relating, related, ..
@@ -6753,6 +6721,7 @@ fn sample_datums_and_frames(doc: &Document, read: &PmiRead, def: &PartDefinition
                 faces(p, related, 0, &mut fs);
             }
             ToleranceTarget::WholePart => fs.extend(0..part.faces.len()),
+            _ => panic!("unhandled variant"),
         }
         let mut feature_bounds = geom::Bounds::empty();
         for f in fs {
@@ -6846,10 +6815,12 @@ fn measured_foot(
                     .any(|p| geom::dist(*p, q) < 1e-7)
             }
             Anchor::Geometry(_) => false,
+            _ => panic!("unhandled variant"),
         }),
         Feature::Group { members, .. } | Feature::Derived { from: members, .. } => {
             members.iter().any(|f| measured_foot(part, def, p, *f, q))
         }
+        _ => panic!("unhandled variant"),
     }
 }
 #[cfg(feature = "presentation")]
@@ -6975,6 +6946,7 @@ fn sample_linear_dimensions(doc: &Document, read: &PmiRead, def: &PartDefinition
         let (from, to) = match d.kind {
             DimensionKind::Location { from, to, .. } => (from, to),
             DimensionKind::Size { feature, .. } => (feature, feature),
+            _ => panic!("unhandled variant"),
         };
         assert!(
             measured_foot(&part, def, p, from, feet[0]),
@@ -7169,20 +7141,20 @@ fn linear_sizes_use_opposed_faces_and_axis_locations_use_both_centrelines() {
     if let DimensionKind::Size { kind, .. } = &mut thickness.kind {
         *kind = SizeKind::Thickness;
     }
-    let between_axes = Dimension {
-        kind: DimensionKind::Location {
-            from: FeatureId(5),
-            to: FeatureId(6),
-            kind: LocationKind::LinearDistance,
-            path: None,
-            directed: false,
-            angle: None,
-        },
-        nominal: Some(mm("30.")),
-        tolerance: DimTolerance::Basic,
-        qualifier: None,
-        modifiers: vec![],
-        principle: None,
+    let between_axes = {
+        let mut built = Dimension::new(
+            DimensionKind::Location {
+                from: FeatureId(5),
+                to: FeatureId(6),
+                kind: LocationKind::LinearDistance,
+                path: None,
+                directed: false,
+                angle: None,
+            },
+            DimTolerance::Basic,
+        );
+        built.nominal = Some(mm("30."));
+        built
     };
     p.dimensions = vec![thickness, between_axes];
     let w = written(&f, &p);
@@ -7220,11 +7192,12 @@ fn nist_edge_witnesses_follow_semantic_entities_not_loop_order() {
                 .curve
                 .value(part.edges[i].curve.parameter(part.edges[i].midpoint()))
         };
-        let mut p = PartPmi {
-            features: (0..def.edges.len())
+        let mut p = {
+            let mut built = PartPmi::default();
+            built.features = (0..def.edges.len())
                 .map(|i| Feature::Items(vec![Anchor::Edge(EdgeIndex(i))]))
-                .collect(),
-            ..PartPmi::default()
+                .collect();
+            built
         };
         for (i, &id) in def.edges.iter().enumerate() {
             let a = midpoint(id);
@@ -7233,20 +7206,20 @@ fn nist_edge_witnesses_follow_semantic_entities_not_loop_order() {
                 .iter()
                 .position(|&id| geom::dist(a, midpoint(id)) > 1e-6)
                 .unwrap();
-            p.dimensions.push(Dimension {
-                kind: DimensionKind::Location {
-                    from: FeatureId(i),
-                    to: FeatureId(j),
-                    kind: LocationKind::LinearDistance,
-                    path: None,
-                    directed: false,
-                    angle: None,
-                },
-                nominal: Some(mm(&geom::dist(a, midpoint(def.edges[j])).to_string())),
-                tolerance: DimTolerance::None,
-                qualifier: None,
-                modifiers: vec![],
-                principle: None,
+            p.dimensions.push({
+                let mut built = Dimension::new(
+                    DimensionKind::Location {
+                        from: FeatureId(i),
+                        to: FeatureId(j),
+                        kind: LocationKind::LinearDistance,
+                        path: None,
+                        directed: false,
+                        angle: None,
+                    },
+                    DimTolerance::None,
+                );
+                built.nominal = Some(mm(&geom::dist(a, midpoint(def.edges[j])).to_string()));
+                built
             });
         }
         let measurements = linear::measurements(&part, def, &p);
@@ -7255,6 +7228,7 @@ fn nist_edge_witnesses_follow_semantic_entities_not_loop_order() {
             let features = match d.kind {
                 DimensionKind::Location { from, to, .. } => [from, to],
                 DimensionKind::Size { feature, .. } => [feature; 2],
+                _ => panic!("unhandled variant"),
             };
             let drawn = linear::Ladder::new(part.bounds()).draw(&m, &presentation::dimension(d));
             for (i, feature) in features.into_iter().enumerate() {
@@ -7288,9 +7262,10 @@ fn nist_edge_witnesses_follow_semantic_entities_not_loop_order() {
 #[test]
 fn read_back_deviations_use_notation_numbers() {
     let f = spool();
-    let mut p = PartPmi {
-        features: vec![faces(&[0])],
-        ..PartPmi::default()
+    let mut p = {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[0])];
+        built
     };
     for (upper, lower) in [("1.", "-1."), ("0.5", "-1."), ("1.E-2", "0.")] {
         p.dimensions.push(size(
@@ -7331,15 +7306,16 @@ fn scope_symbols_survive_the_written_entity_graph() {
         ),
         (ToleranceTarget::WholePart, vec![], 2),
     ] {
-        let mut p = PartPmi {
-            features: vec![
+        let mut p = {
+            let mut built = PartPmi::default();
+            built.features = vec![
                 faces(&[0]),
                 Feature::Group {
                     kind: GroupKind::AllAround,
                     members: vec![FeatureId(0)],
                 },
-            ],
-            ..PartPmi::default()
+            ];
+            built
         };
         let mut t = tolerance(ToleranceKind::SurfaceProfile, target, "0.1");
         t.auxiliary = auxiliary;
@@ -7548,13 +7524,13 @@ fn composite_features_and_locations_reuse_their_geometry_carriers() {
 #[test]
 fn a_multi_face_area_target_is_composite_with_per_face_usages() {
     let f = gap_spool();
-    let p = PartPmi {
-        features: vec![faces(&[0, 1])],
-        datum_targets: vec![
-            DatumTarget::new(1, TargetShape::Area(FeatureId(0)), None, None, None).unwrap(),
-        ],
-        datums: vec![Datum::new(label("A"), None, vec![DatumTargetId(0)]).unwrap()],
-        ..PartPmi::default()
+    let p = {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[0, 1])];
+        built.datum_targets =
+            vec![DatumTarget::new(1, TargetShape::Area(FeatureId(0)), None, None, None).unwrap()];
+        built.datums = vec![Datum::new(label("A"), None, vec![DatumTargetId(0)]).unwrap()];
+        built
     };
     let w = written(&f, &p);
     assert_verified(&f, &w, &p);
@@ -7612,8 +7588,9 @@ fn a_location_on_a_datum_group_shares_its_datum_members_geometry_once() {
         directed: false,
         angle: None,
     };
-    let p = PartPmi {
-        features: vec![
+    let p = {
+        let mut built = PartPmi::default();
+        built.features = vec![
             faces(&[0]),
             faces(&[1]),
             Feature::Group {
@@ -7621,10 +7598,10 @@ fn a_location_on_a_datum_group_shares_its_datum_members_geometry_once() {
                 kind: GroupKind::PatternOfFeatures,
             },
             faces(&[2]),
-        ],
-        datums: vec![datum("A", 0), datum("B", 1), datum("C", 2)],
-        dimensions: vec![d],
-        ..PartPmi::default()
+        ];
+        built.datums = vec![datum("A", 0), datum("B", 1), datum("C", 2)];
+        built.dimensions = vec![d];
+        built
     };
     let w = written(&f, &p);
     assert_verified(&f, &w, &p);
@@ -7693,11 +7670,12 @@ fn add_locations_reuse_foreign_datum_features_directly() {
         .find(|d| matches!(d.kind, DimensionKind::Location { from, .. } if from == b))
         .unwrap()
         .clone();
-    let addition = PartPmi {
-        features: p.features.clone(),
-        datums: p.datums.clone(),
-        dimensions: vec![d],
-        ..PartPmi::default()
+    let addition = {
+        let mut built = PartPmi::default();
+        built.features = p.features.clone();
+        built.datums = p.datums.clone();
+        built.dimensions = vec![d];
+        built
     };
     let w = write(&f, &[(PartId(0), addition.clone())], Mode::Add).unwrap();
     assert_verified_as(&f, &w, &addition, Mode::Add);
@@ -7761,37 +7739,33 @@ fn add_locations_reuse_foreign_datum_features_directly() {
 
 #[cfg(feature = "presentation")]
 fn settings_pmi() -> PartPmi {
-    let note = |kind: &str, text: &str, index| AttributeSet {
-        name: "semantic text".into(),
-        on: None,
-        description: None,
-        general_property: None,
-        items: vec![
+    let note = |kind: &str, text: &str, index| {
+        let mut built = AttributeSet::default();
+        built.name = "semantic text".into();
+        built.items = vec![
             (kind.into(), AttributeValue::Text(text.into())),
             ("note index".into(), AttributeValue::Integer(index)),
-        ],
+        ];
+        built
     };
-    PartPmi {
-        features: vec![faces(&[0])],
-        datums: vec![datum("A", 0)],
-        material: Some(Material {
-            id: "6082-T6".into(),
-            name: None,
-            density: None,
-        }),
-        general: vec![GeneralTolerance::Class {
+    {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[0])];
+        built.datums = vec![datum("A", 0)];
+        built.material = Some(Material::new("6082-T6".into()));
+        built.general = vec![GeneralTolerance::Class {
             text: "ISO 2768-m".into(),
             standard: Some(pmi::standards::Iso2768::recognise("ISO 2768-m").unwrap()),
-        }],
-        surface_textures: textures(Some(FeatureId(0))),
-        attributes: vec![
+        }];
+        built.surface_textures = textures(Some(FeatureId(0)));
+        built.attributes = vec![
             note("general note", "Second note", 2),
             note("heat treatment", "T6", 0),
             note("surface treatment", "Anodise black", 0),
             note("edge condition", "Break sharp edges 0.2 max", 0),
             note("general note", "First note", 1),
-        ],
-        ..PartPmi::default()
+        ];
+        built
     }
 }
 
@@ -7973,18 +7947,18 @@ fn absent_settings_add_no_notes_and_append_does_not_restate_foreign_settings() {
     let no_settings = PartPmi::default();
     let unchanged = write(&carried, &[(PartId(0), no_settings)], Mode::Add).unwrap();
     assert_eq!(unchanged.doc.bytes(), carried.doc.bytes());
-    let new = PartPmi {
-        attributes: vec![AttributeSet {
-            name: "semantic text".into(),
-            on: None,
-            description: None,
-            general_property: None,
-            items: vec![(
+    let new = {
+        let mut built = PartPmi::default();
+        built.attributes = vec![{
+            let mut built = AttributeSet::default();
+            built.name = "semantic text".into();
+            built.items = vec![(
                 "general note".into(),
                 AttributeValue::Text("Added only".into()),
-            )],
-        }],
-        ..PartPmi::default()
+            )];
+            built
+        }];
+        built
     };
     let w = write(&carried, &[(PartId(0), new.clone())], Mode::Add).unwrap();
     assert_verified_as(&carried, &w, &new, Mode::Add);
@@ -8221,28 +8195,29 @@ fn assert_texture_tip(
 // Native STEP may renumber support aspects and reorder properties without changing meaning.
 #[test]
 fn differences_accept_native_feature_aliases_and_attribute_canonicalization() {
-    let p = PartPmi {
-        features: vec![
+    let p = {
+        let mut built = PartPmi::default();
+        built.features = vec![
             Feature::Items(vec![Anchor::Face(FaceIndex(0))]),
             Feature::Items(vec![Anchor::Face(FaceIndex(1))]),
-        ],
-        attributes: vec![
-            AttributeSet {
-                name: "a".into(),
-                on: Some(NoteOwner::Feature(FeatureId(0))),
-                items: vec![("value".into(), AttributeValue::Text("x".into()))],
-                description: None,
-                general_property: None,
+        ];
+        built.attributes = vec![
+            {
+                let mut built = AttributeSet::default();
+                built.name = "a".into();
+                built.on = Some(NoteOwner::Feature(FeatureId(0)));
+                built.items = vec![("value".into(), AttributeValue::Text("x".into()))];
+                built
             },
-            AttributeSet {
-                name: "b".into(),
-                on: Some(NoteOwner::Feature(FeatureId(1))),
-                items: vec![("value".into(), AttributeValue::Text("y".into()))],
-                description: None,
-                general_property: None,
+            {
+                let mut built = AttributeSet::default();
+                built.name = "b".into();
+                built.on = Some(NoteOwner::Feature(FeatureId(1)));
+                built.items = vec![("value".into(), AttributeValue::Text("y".into()))];
+                built
             },
-        ],
-        ..PartPmi::default()
+        ];
+        built
     };
     let mut canonicalized = p.clone();
     canonicalized.features.swap(0, 1);
@@ -8271,15 +8246,14 @@ fn blank_notes_emit_no_empty_curves_and_keep_row_spacing() {
         .iter()
         .enumerate()
     {
-        p.attributes.push(AttributeSet {
-            name: "semantic text".into(),
-            on: None,
-            description: None,
-            general_property: None,
-            items: vec![
+        p.attributes.push({
+            let mut built = AttributeSet::default();
+            built.name = "semantic text".into();
+            built.items = vec![
                 ("general note".into(), AttributeValue::Text((*text).into())),
                 ("note index".into(), AttributeValue::Integer(i as i64 + 1)),
-            ],
+            ];
+            built
         });
     }
     let block = notes::notes_block(&notes::general_notes(&p));
@@ -8500,13 +8474,13 @@ fn occt_density_plate_reads_with_findings_and_writes_practice_form() {
     assert_eq!(material.id, "Alu_G6061_T6");
     assert_eq!(
         material.density,
-        Some(Density {
-            value: dec("2.7"),
-            unit: vec![
+        Some(Density::new(
+            dec("2.7"),
+            vec![
                 ("gram".into(), dec("1.")),
                 ("centimetre".into(), dec("-3."))
-            ],
-        })
+            ]
+        ))
     );
     for detail in [
         "OCCT writes mass^3 · length^2",
@@ -8678,20 +8652,16 @@ fn ap214_product_type_attribute_contract() {
 }
 
 fn product_type_pmi() -> PartPmi {
-    PartPmi {
-        // Face 3 of the original analytic disc is its upper annular plane.
-        features: vec![faces(&[3])],
-        tolerances: vec![tolerance(
+    {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[3])];
+        built.tolerances = vec![tolerance(
             ToleranceKind::Flatness,
             ToleranceTarget::Feature(FeatureId(0)),
             "0.05",
-        )],
-        material: Some(Material {
-            id: "6061-T6".into(),
-            name: None,
-            density: None,
-        }),
-        ..PartPmi::default()
+        )];
+        built.material = Some(Material::new("6061-T6".into()));
+        built
     }
 }
 
@@ -8828,14 +8798,15 @@ fn add_plain_requirements_do_not_inherit_specialized_aspect_meaning() {
                 continue; // A unit composite needs multiple constituents.
             }
             let input = spool();
-            let base = PartPmi {
-                features: vec![faces(&[0])],
-                tolerances: vec![tolerance(
+            let base = {
+                let mut built = PartPmi::default();
+                built.features = vec![faces(&[0])];
+                built.tolerances = vec![tolerance(
                     ToleranceKind::Flatness,
                     ToleranceTarget::Feature(FeatureId(0)),
                     "0.1",
-                )],
-                ..PartPmi::default()
+                )];
+                built
             };
             let clean = written(&input, &base);
             let f = open_bytes(clean.doc.bytes().to_vec());
@@ -8933,15 +8904,16 @@ fn add_plain_requirements_do_not_inherit_specialized_aspect_meaning() {
                 })
                 .unwrap();
             let before = geometry(&g.doc, owner);
-            let add = PartPmi {
-                features: vec![faces(&free[..count])],
-                dimensions: vec![size(0, "10.", DimTolerance::Basic)],
-                tolerances: vec![tolerance(
+            let add = {
+                let mut built = PartPmi::default();
+                built.features = vec![faces(&free[..count])];
+                built.dimensions = vec![size(0, "10.", DimTolerance::Basic)];
+                built.tolerances = vec![tolerance(
                     ToleranceKind::Flatness,
                     ToleranceTarget::Feature(FeatureId(0)),
                     "0.1",
-                )],
-                ..PartPmi::default()
+                )];
+                built
             };
             let w = write(&g, &[(PartId(0), add)], Mode::Add)
                 .unwrap_or_else(|e| panic!("{kind} {count}: {e}"));
@@ -8990,9 +8962,10 @@ fn unrelated_note_on_a_legacy_part_adds_no_classification_entities() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/xcaf/plate-legacy-datum-location.step.gz");
     let input = open(&path);
-    let add = PartPmi {
-        attributes: part_notes(),
-        ..PartPmi::default()
+    let add = {
+        let mut built = PartPmi::default();
+        built.attributes = part_notes();
+        built
     };
     let output = write(&input, &[(PartId(0), add.clone())], Mode::Add).unwrap();
     assert_verified_as(&input, &output, &add, Mode::Add);
@@ -9036,10 +9009,11 @@ fn add_on_legacy_plate_preserves_datums_and_forwarders() {
         .feature()
         .unwrap();
     let feature = old.parts[0].features[b.0].clone();
-    let conflict = PartPmi {
-        features: vec![feature.clone()],
-        datums: vec![datum("Z", 0)],
-        ..PartPmi::default()
+    let conflict = {
+        let mut built = PartPmi::default();
+        built.features = vec![feature.clone()];
+        built.datums = vec![datum("Z", 0)];
+        built
     };
     assert!(matches!(
         write(&f, &[(PartId(0), conflict)], Mode::Add),
@@ -9065,16 +9039,17 @@ fn add_on_legacy_plate_preserves_datums_and_forwarders() {
         ),
     );
     let f = open_bytes(f.doc.apply(&edit).unwrap().bytes);
-    let p = PartPmi {
-        features: vec![feature],
-        datums: vec![datum("Z", 0)],
-        dimensions: vec![size(0, "30.", DimTolerance::Basic)],
-        tolerances: vec![tolerance(
+    let p = {
+        let mut built = PartPmi::default();
+        built.features = vec![feature];
+        built.datums = vec![datum("Z", 0)];
+        built.dimensions = vec![size(0, "30.", DimTolerance::Basic)];
+        built.tolerances = vec![tolerance(
             ToleranceKind::Flatness,
             ToleranceTarget::Feature(FeatureId(0)),
             "0.1",
-        )],
-        ..PartPmi::default()
+        )];
+        built
     };
     let w = write(&f, &[(PartId(0), p)], Mode::Add).unwrap();
     assert!(is_a(&w.doc, 1100, "datum_feature"));
@@ -9133,21 +9108,22 @@ fn add_on_legacy_plate_preserves_datums_and_forwarders() {
 #[test]
 fn add_a_datum_to_a_kept_pattern_with_a_position_tolerance() {
     use common::pmi_usage::{geometry, is_a, violations};
-    let initial = PartPmi {
-        features: vec![
+    let initial = {
+        let mut built = PartPmi::default();
+        built.features = vec![
             faces(&[0]),
             faces(&[1]),
             Feature::Group {
                 members: vec![FeatureId(0), FeatureId(1)],
                 kind: GroupKind::PatternOfFeatures,
             },
-        ],
-        tolerances: vec![tolerance(
+        ];
+        built.tolerances = vec![tolerance(
             ToleranceKind::Position,
             ToleranceTarget::Feature(FeatureId(2)),
             "0.1",
-        )],
-        ..PartPmi::default()
+        )];
+        built
     };
     let first = written(&spool(), &initial);
     let group = first
@@ -9156,10 +9132,11 @@ fn add_a_datum_to_a_kept_pattern_with_a_position_tolerance() {
         .find(|id| is_a(&first.doc, *id, "composite_group_shape_aspect"))
         .unwrap();
     let input = open_bytes(first.doc.bytes().to_vec());
-    let add = PartPmi {
-        features: initial.features.clone(),
-        datums: vec![datum("C", 2)],
-        ..PartPmi::default()
+    let add = {
+        let mut built = PartPmi::default();
+        built.features = initial.features.clone();
+        built.datums = vec![datum("C", 2)];
+        built
     };
     let w = write(&input, &[(PartId(0), add.clone())], Mode::Add).unwrap();
     assert_verified_as(&input, &w, &add, Mode::Add);
@@ -9214,14 +9191,15 @@ fn add_a_datum_to_a_kept_pattern_with_a_position_tolerance() {
 #[test]
 fn add_a_datum_and_size_to_a_kept_flatness_face() {
     use common::pmi_usage::{is_a, reference, violations};
-    let initial = PartPmi {
-        features: vec![faces(&[0])],
-        tolerances: vec![tolerance(
+    let initial = {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[0])];
+        built.tolerances = vec![tolerance(
             ToleranceKind::Flatness,
             ToleranceTarget::Feature(FeatureId(0)),
             "0.1",
-        )],
-        ..PartPmi::default()
+        )];
+        built
     };
     let first = written(&spool(), &initial);
     for scoped in [false, true] {
@@ -9249,11 +9227,12 @@ fn add_a_datum_and_size_to_a_kept_flatness_face() {
             );
             input = open_bytes(input.doc.apply(&edit).unwrap().bytes);
         }
-        let add = PartPmi {
-            features: initial.features.clone(),
-            datums: vec![datum("A", 0)],
-            dimensions: vec![size(0, "30.", DimTolerance::Basic)],
-            ..PartPmi::default()
+        let add = {
+            let mut built = PartPmi::default();
+            built.features = initial.features.clone();
+            built.datums = vec![datum("A", 0)];
+            built.dimensions = vec![size(0, "30.", DimTolerance::Basic)];
+            built
         };
         let w = write(&input, &[(PartId(0), add.clone())], Mode::Add).unwrap();
         assert_verified_as(&input, &w, &add, Mode::Add);
@@ -9312,11 +9291,12 @@ fn add_a_datum_and_size_to_a_kept_flatness_face() {
     }
     // §6.5.3 does not combine a datum with a size on another feature.
     let input = open_bytes(first.doc.bytes().to_vec());
-    let add = PartPmi {
-        features: vec![faces(&[0]), faces(&[1])],
-        datums: vec![datum("A", 0)],
-        dimensions: vec![size(1, "30.", DimTolerance::Basic)],
-        ..PartPmi::default()
+    let add = {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[0]), faces(&[1])];
+        built.datums = vec![datum("A", 0)];
+        built.dimensions = vec![size(1, "30.", DimTolerance::Basic)];
+        built
     };
     let w = write(&input, &[(PartId(0), add.clone())], Mode::Add).unwrap();
     assert_verified_as(&input, &w, &add, Mode::Add);
@@ -9476,14 +9456,15 @@ fn shared_carrier_isolation_tracks_add_sharing_and_datum_promotion() {
     let initial = written(&f, &pair);
     assert!(initial.report.geometry_carrier_exemptions.is_empty());
     let input = open_bytes(initial.doc.bytes().to_vec());
-    let add = PartPmi {
-        features: vec![faces(&[0])],
-        tolerances: vec![tolerance(
+    let add = {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[0])];
+        built.tolerances = vec![tolerance(
             ToleranceKind::Flatness,
             ToleranceTarget::Feature(FeatureId(0)),
             "0.1",
-        )],
-        ..PartPmi::default()
+        )];
+        built
     };
     let shared = write(&input, &[(PartId(0), add.clone())], Mode::Add).unwrap();
     assert_verified_as(&input, &shared, &add, Mode::Add);
@@ -9503,12 +9484,12 @@ fn shared_carrier_isolation_tracks_add_sharing_and_datum_promotion() {
     );
     // A new datum composes the true kept carrier; functional endpoints survive unchanged.
     let input = open_bytes(shared.doc.bytes().to_vec());
-    let add = PartPmi {
-        features: vec![faces(&[0])],
-        datums: vec![
-            Datum::new(DatumLabel::new("Z").unwrap(), Some(FeatureId(0)), vec![]).unwrap(),
-        ],
-        ..PartPmi::default()
+    let add = {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[0])];
+        built.datums =
+            vec![Datum::new(DatumLabel::new("Z").unwrap(), Some(FeatureId(0)), vec![]).unwrap()];
+        built
     };
     let promoted = write(&input, &[(PartId(0), add.clone())], Mode::Add).unwrap();
     assert_verified_as(&input, &promoted, &add, Mode::Add);
@@ -9527,18 +9508,16 @@ fn shared_carrier_isolation_tracks_add_sharing_and_datum_promotion() {
         assert!(promoted.doc.get(e.aspect).is_some());
     }
     // A new target must respect a characteristic already kept on its support.
-    let initial = written(
-        &f,
-        &PartPmi {
-            features: vec![faces(&[0])],
-            tolerances: vec![tolerance(
-                ToleranceKind::Flatness,
-                ToleranceTarget::Feature(FeatureId(0)),
-                "0.1",
-            )],
-            ..PartPmi::default()
-        },
-    );
+    let initial = written(&f, &{
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[0])];
+        built.tolerances = vec![tolerance(
+            ToleranceKind::Flatness,
+            ToleranceTarget::Feature(FeatureId(0)),
+            "0.1",
+        )];
+        built
+    });
     let input = open_bytes(initial.doc.bytes().to_vec());
     let mut add = common::pmi_targets::every_kind();
     add.tolerances.clear();
@@ -9556,14 +9535,15 @@ fn shared_carrier_isolation_tracks_add_sharing_and_datum_promotion() {
         &common::pmi_targets::separate_support(common::pmi_targets::every_kind()),
     );
     let input = open_bytes(initial.doc.bytes().to_vec());
-    let add = PartPmi {
-        features: vec![faces(&[1])],
-        tolerances: vec![tolerance(
+    let add = {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[1])];
+        built.tolerances = vec![tolerance(
             ToleranceKind::Flatness,
             ToleranceTarget::Feature(FeatureId(0)),
             "0.1",
-        )],
-        ..PartPmi::default()
+        )];
+        built
     };
     let support = write(&input, &[(PartId(0), add.clone())], Mode::Add).unwrap();
     assert_verified_as(&input, &support, &add, Mode::Add);
@@ -9666,13 +9646,10 @@ fn shared_carrier_isolation_tracks_add_sharing_and_datum_promotion() {
     attributes[2] = shell.to_ref();
     edit.replace(pair, record);
     let input = open_bytes(initial.doc.apply(&edit).unwrap().bytes);
-    let add = PartPmi {
-        material: Some(Material {
-            id: "6061-T6".into(),
-            name: None,
-            density: None,
-        }),
-        ..PartPmi::default()
+    let add = {
+        let mut built = PartPmi::default();
+        built.material = Some(Material::new("6061-T6".into()));
+        built
     };
     let retained = write(&input, &[(PartId(0), add.clone())], Mode::Add).unwrap();
     assert_verified_as(&input, &retained, &add, Mode::Add);
@@ -9708,10 +9685,11 @@ fn valueless_dimension_keeps_principle_and_qualifier_without_a_measure() {
         d.nominal = None;
         d.principle = Some(Principle::EnvelopeRequirement);
         d.qualifier = qualifier;
-        let p = PartPmi {
-            features: vec![faces(&[0])],
-            dimensions: vec![d],
-            ..PartPmi::default()
+        let p = {
+            let mut built = PartPmi::default();
+            built.features = vec![faces(&[0])];
+            built.dimensions = vec![d];
+            built
         };
         let w = written(&spool(), &p);
         assert_eq!(w.read.parts[0].dimensions, p.dimensions);
@@ -9842,13 +9820,10 @@ fn header_fixture(description: Option<&str>) -> File {
     open_bytes(bytes)
 }
 fn header_material() -> PartPmi {
-    PartPmi {
-        material: Some(Material {
-            id: "synthetic material".into(),
-            name: None,
-            density: None,
-        }),
-        ..Default::default()
+    {
+        let mut built = PartPmi::default();
+        built.material = Some(Material::new("synthetic material".into()));
+        built
     }
 }
 fn description_text(doc: &Document) -> Option<String> {
@@ -10222,9 +10197,10 @@ fn notes_add_keeps_existing_default_and_reports_an_ordinary_view() {
     let mut edit = haecceity::p21::Edit::new();
     edit.replace(model, haecceity::p21::simple(name, values));
     let before = open_bytes(w.doc.apply(&edit).unwrap().bytes);
-    let p = PartPmi {
-        attributes: part_notes(),
-        ..PartPmi::default()
+    let p = {
+        let mut built = PartPmi::default();
+        built.attributes = part_notes();
+        built
     };
     let added = write(&before, &[(PartId(0), p)], Mode::Add).unwrap();
     for id in before.doc.ids() {
@@ -10285,9 +10261,10 @@ fn notes_on_several_planes_leave_add_views_unchanged_and_report_a_fact() {
         ),
     );
     let before = open_bytes(w.doc.apply(&edit).unwrap().bytes);
-    let p = PartPmi {
-        attributes: part_notes(),
-        ..PartPmi::default()
+    let p = {
+        let mut built = PartPmi::default();
+        built.attributes = part_notes();
+        built
     };
     let added = write(&before, &[(PartId(0), p)], Mode::Add).unwrap();
     for id in before.doc.ids() {
@@ -10568,13 +10545,11 @@ fn add_reuses_owned_notes_model_and_camera_up_is_upright() {
     let before = open_bytes(w.doc.bytes().to_vec());
     let added = write(
         &before,
-        &[(
-            PartId(0),
-            PartPmi {
-                attributes: part_notes(),
-                ..Default::default()
-            },
-        )],
+        &[(PartId(0), {
+            let mut built = PartPmi::default();
+            built.attributes = part_notes();
+            built
+        })],
         Mode::Add,
     )
     .unwrap();
@@ -10619,13 +10594,11 @@ fn edition_one_add_notes_succeeds_without_upgrading_or_repairing_source() {
     let f = fixture("ap242/nist/nist_ctc_01_asme1_ap242-e1.stp.gz");
     let added = write(
         &f,
-        &[(
-            PartId(0),
-            PartPmi {
-                attributes: part_notes(),
-                ..Default::default()
-            },
-        )],
+        &[(PartId(0), {
+            let mut built = PartPmi::default();
+            built.attributes = part_notes();
+            built
+        })],
         Mode::Add,
     )
     .unwrap();
@@ -10727,9 +10700,10 @@ fn edition_one_replace_skips_optional_view_when_upgrade_cannot_validate() {
         &format!("#{id}=INTEGER_REPRESENTATION_ITEM('legacy',1.5);\n"),
     );
     let f = open_bytes(text.into_bytes());
-    let p = PartPmi {
-        attributes: part_notes(),
-        ..Default::default()
+    let p = {
+        let mut built = PartPmi::default();
+        built.attributes = part_notes();
+        built
     };
     let w = write(&f, &[(PartId(0), p)], Mode::Replace).unwrap();
     assert_eq!(w.doc.file_schema().unwrap(), f.doc.file_schema().unwrap());
@@ -10803,13 +10777,11 @@ fn edition_one_replace_without_a_notes_view_keeps_schema_and_literals() {
         let input = open_bytes(text.into_bytes());
         let w = write(
             &input,
-            &[(
-                PartId(0),
-                PartPmi {
-                    attributes: part_notes(),
-                    ..Default::default()
-                },
-            )],
+            &[(PartId(0), {
+                let mut built = PartPmi::default();
+                built.attributes = part_notes();
+                built
+            })],
             Mode::Replace,
         )
         .unwrap();
@@ -10861,13 +10833,14 @@ fn edition_one_replace_without_a_notes_view_keeps_schema_and_literals() {
 #[test]
 fn material_identifier_fallback_is_nonempty_and_preserves_separate_name_presence() {
     for name in [None, Some("Alu_G6061_T6"), Some("Aluminium 6061 T6")] {
-        let p = PartPmi {
-            material: Some(Material {
-                id: "Alu_G6061_T6".into(),
-                name: name.map(str::to_owned),
-                density: None,
-            }),
-            ..Default::default()
+        let p = {
+            let mut built = PartPmi::default();
+            built.material = Some({
+                let mut built = Material::new("Alu_G6061_T6".into());
+                built.name = name.map(str::to_owned);
+                built
+            });
+            built
         };
         let w = written(&gap_spool(), &p);
         assert_eq!(w.read.parts[0].material, p.material);

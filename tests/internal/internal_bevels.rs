@@ -233,9 +233,7 @@ fn an_air_void_inside_the_virtual_wedge_invalidates_the_whole_treatment() {
     let hollow = Part::new(
         faces,
         edges,
-        vec![quiddity::kernel::brep::Solid {
-            faces: (0..count).collect(),
-        }],
+        vec![quiddity::kernel::brep::Solid::new((0..count).collect())],
     );
     assert!(hollow.solid_is_geometrically_valid(0));
     assert!((hollow.solid_mass(0).unwrap().0 - 34029.84).abs() < 1e-6);

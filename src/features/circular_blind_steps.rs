@@ -773,9 +773,7 @@ mod tests {
                 faces.push(face);
             }
         }
-        let solid = crate::kernel::brep::Solid {
-            faces: (0..faces.len()).collect(),
-        };
+        let solid = crate::kernel::brep::Solid::new((0..faces.len()).collect());
         let extended = Part::new(faces, edges, vec![solid]);
         assert!(
             extended.solid_is_geometrically_valid(0),
@@ -919,12 +917,7 @@ mod tests {
         let shell = polygon_part(&points, &polygons, true).unwrap();
         let mut faces = shell.faces.clone();
         let mut edges = shell.edges.clone();
-        let frame = Frame {
-            origin: [18., 15., 10.],
-            x: [0., 0., -1.],
-            y: [0., 1., 0.],
-            z: [1., 0., 0.],
-        };
+        let frame = Frame::new([18., 15., 10.], [0., 0., -1.], [0., 1., 0.], [1., 0., 0.]);
         faces[7].surface = Surface::Cylinder {
             frame,
             radius: wall_radius,

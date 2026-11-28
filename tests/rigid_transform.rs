@@ -484,34 +484,36 @@ fn refuses_reflection_scale_shear_and_nonfinite_placements() {
 #[test]
 fn constructed_geometry_keeps_line_parameters_and_indirect_frames() {
     use quiddity::kernel::brep::{Edge, Face, Loop};
-    let frame = Frame {
-        origin: [1.0, 2.0, 3.0],
-        x: [1.0, 0.0, 0.0],
-        y: [0.0, -1.0, 0.0],
-        z: [0.0, 0.0, 1.0],
-    };
+    let frame = Frame::new(
+        [1.0, 2.0, 3.0],
+        [1.0, 0.0, 0.0],
+        [0.0, -1.0, 0.0],
+        [0.0, 0.0, 1.0],
+    );
     let part = Part::new(
-        vec![Face {
-            surface: Surface::Plane { frame },
-            reversed: false,
-            loops: vec![Loop {
-                edges: vec![(0, true)],
-                vertex: Some([1.0, 2.0, 3.0]),
-            }],
-            solid: None,
-            pcurves: vec![],
+        vec![{
+            let mut built = Face::new(
+                Surface::Plane { frame },
+                vec![{
+                    let mut built = Loop::new(vec![(0, true)]);
+                    built.vertex = Some([1.0, 2.0, 3.0]);
+                    built
+                }],
+            );
+            built.reversed = false;
+            built
         }],
-        vec![Edge {
-            curve: Curve::Line {
+        vec![Edge::new(
+            Curve::Line {
                 origin: [1.0, 2.0, 3.0],
                 dir: [2.0, 0.0, 0.0],
             },
-            start: [1.0, 2.0, 3.0],
-            end: [5.0, 2.0, 3.0],
-            vertices: (0, 1),
-            same_sense: true,
-            samples: vec![[1.0, 2.0, 3.0], [5.0, 2.0, 3.0]],
-        }],
+            [1.0, 2.0, 3.0],
+            [5.0, 2.0, 3.0],
+            (0, 1),
+            true,
+            vec![[1.0, 2.0, 3.0], [5.0, 2.0, 3.0]],
+        )],
         vec![],
     );
     let moved = part

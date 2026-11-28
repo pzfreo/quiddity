@@ -193,32 +193,32 @@ fn transport_aliases_keep_callout_targets_in_returned_model_order() {
     let parts = read_part_definitions(&bytes).unwrap();
     let doc = Document::parse(bytes).unwrap();
     let feature = Feature::Items(vec![Anchor::Face(FaceIndex(0))]);
-    let model = PartPmi {
-        features: vec![feature.clone(), feature],
-        datums: vec![
-            Datum::new(DatumLabel::new("A").unwrap(), Some(FeatureId(1)), vec![]).unwrap(),
-        ],
-        dimensions: [1, 0]
+    let model = {
+        let mut built = PartPmi::default();
+        built.features = vec![feature.clone(), feature];
+        built.datums =
+            vec![Datum::new(DatumLabel::new("A").unwrap(), Some(FeatureId(1)), vec![]).unwrap()];
+        built.dimensions = [1, 0]
             .into_iter()
             .enumerate()
-            .map(|(i, f)| Dimension {
-                kind: DimensionKind::Size {
-                    feature: FeatureId(f),
-                    kind: SizeKind::Thickness,
-                    path: None,
-                    angle: None,
-                },
-                nominal: Some(Value::length(
+            .map(|(i, f)| {
+                let mut built = Dimension::new(
+                    DimensionKind::Size {
+                        feature: FeatureId(f),
+                        kind: SizeKind::Thickness,
+                        path: None,
+                        angle: None,
+                    },
+                    DimTolerance::Basic,
+                );
+                built.nominal = Some(Value::length(
                     Decimal::parse(if i == 0 { "10.0" } else { "20.0" }).unwrap(),
                     LengthUnit::Millimetre,
-                )),
-                tolerance: DimTolerance::Basic,
-                qualifier: None,
-                modifiers: vec![],
-                principle: None,
+                ));
+                built
             })
-            .collect(),
-        ..PartPmi::default()
+            .collect();
+        built
     };
     let semantic = json::identify(model.clone(), None).unwrap();
     let (bytes, _) = json::write(

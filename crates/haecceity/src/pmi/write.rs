@@ -115,8 +115,7 @@ pub const MAX_STRING_LITERAL_BYTES: usize = super::text::MAX_LITERAL_BYTES;
 
 /// What [`write`] does with each named part's existing PMI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-// Mirrored one-to-one by the versioned pmi_json schema; a new variant is a schema change.
-#[allow(clippy::exhaustive_enums)]
+#[non_exhaustive]
 pub enum Mode {
     /// Append while preserving original DATA, except for updating an owned Notes view
     /// and its private camera support. Foreign views are unchanged. The header gains the
@@ -300,8 +299,7 @@ impl From<P21Error> for WriteError {
 
 /// What happened to the file's `FILE_SCHEMA`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-// Mirrored one-to-one by the versioned pmi_json schema; a new variant is a schema change.
-#[allow(clippy::exhaustive_enums)]
+#[non_exhaustive]
 pub enum SchemaChange {
     /// Kept as it was.
     Kept(Vec<String>),

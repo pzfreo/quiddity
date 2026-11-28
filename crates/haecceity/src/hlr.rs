@@ -48,8 +48,7 @@ pub enum ProjectionOrigin {
 
 /// One stretch of a curve as seen: in view coordinates, and visible or hidden.
 #[derive(Clone, Debug)]
-// draftwright builds it with a struct literal; a new field is a breaking change.
-#[allow(clippy::exhaustive_structs)]
+#[non_exhaustive]
 pub struct Projected {
     pub class: Class,
     pub visible: bool,
@@ -57,6 +56,19 @@ pub struct Projected {
     /// The stretch exactly, when it is a stretch of an edge whose curve projects to a curve of
     /// its own kind (silhouettes and section outlines are traced, and have only their points).
     pub exact: Option<Exact>,
+}
+
+impl Projected {
+    /// A `Projected` from its required fields; the others start empty.
+    #[must_use]
+    pub fn new(class: Class, visible: bool, points: Vec<[f64; 2]>) -> Self {
+        Self {
+            class,
+            visible,
+            points,
+            exact: None,
+        }
+    }
 }
 
 /// A projected curve exactly, in view coordinates, from its first point to its last.
@@ -288,9 +300,8 @@ impl Plane {
 /// reaches a face the kernel cannot intersect, and nothing it can intersect stops it): then
 /// `faces` are those faces and `edges` the stretch's edge (none for a silhouette or a section's
 /// outline).
-#[derive(Clone, Debug, PartialEq, Eq)]
-// draftwright builds it with a struct literal; a new field is a breaking change.
-#[allow(clippy::exhaustive_structs)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Unresolved {
     pub faces: Vec<usize>,
     pub edges: Vec<usize>,

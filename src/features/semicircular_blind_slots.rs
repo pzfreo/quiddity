@@ -233,12 +233,7 @@ mod tests {
         let mut edges = Vec::new();
         let mut ids = BTreeMap::new();
         let mut faces = Vec::new();
-        let circle_frame = |z| Frame {
-            origin: [15., 15., z],
-            x: [1., 0., 0.],
-            y: [0., 1., 0.],
-            z: [0., 0., 1.],
-        };
+        let circle_frame = |z| Frame::new([15., 15., z], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
         let mut add = |vertices: &[usize], n: V3, cylinder: bool| {
             let mut boundary = Vec::new();
             for i in 0..vertices.len() {
@@ -266,13 +261,9 @@ mod tests {
                             true,
                         )
                     };
-                    edges.push(Edge {
-                        samples: sample_edge(&curve, start, end, same_sense, false),
-                        curve,
-                        start,
-                        end,
-                        vertices: (a, b),
-                        same_sense,
+                    edges.push({
+                        let samples = sample_edge(&curve, start, end, same_sense, false);
+                        Edge::new(curve, start, end, (a, b), same_sense, samples)
                     });
                     ids.insert(key, (e, a));
                     (e, true)
@@ -287,23 +278,14 @@ mod tests {
             } else {
                 let x = geom::default_x_axis(n);
                 Surface::Plane {
-                    frame: Frame {
-                        origin: points[vertices[0]],
-                        x,
-                        y: geom::cross(n, x),
-                        z: n,
-                    },
+                    frame: Frame::new(points[vertices[0]], x, geom::cross(n, x), n),
                 }
             };
-            faces.push(Face {
-                surface,
-                reversed: cylinder,
-                loops: vec![Loop {
-                    edges: boundary,
-                    vertex: None,
-                }],
-                solid: Some(0),
-                pcurves: Vec::new(),
+            faces.push({
+                let mut built = Face::new(surface, vec![Loop::new(boundary)]);
+                built.reversed = cylinder;
+                built.solid = Some(0);
+                built
             });
         };
         add(&[0, 3, 8, 9, 10, 11, 2, 1], [0., 0., -1.], false);
@@ -316,13 +298,7 @@ mod tests {
         add(&[10, 9, 13, 14], [0.; 3], true);
         add(&[8, 12, 13, 9], [1., 0., 0.], false);
         add(&[11, 10, 14, 15], [-1., 0., 0.], false);
-        Part::new(
-            faces,
-            edges,
-            vec![Solid {
-                faces: (0..10).collect(),
-            }],
-        )
+        Part::new(faces, edges, vec![Solid::new((0..10).collect())])
     }
 
     #[test]

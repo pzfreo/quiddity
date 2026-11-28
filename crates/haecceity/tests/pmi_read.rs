@@ -64,6 +64,7 @@ fn v(x: &pmi::Value) -> String {
     let unit = match &x.quantity {
         pmi::Quantity::Length(l) => format!("{:?}", l.unit),
         pmi::Quantity::Angle(a) => format!("{:?}", a.unit),
+        _ => panic!("unhandled variant"),
     };
     match x.decimal_places {
         Some(p) => format!("{}{unit}/{p}", x.decimal()),
@@ -542,6 +543,7 @@ fn datum_mod(m: &DatumModifier) -> String {
         DatumModifier::Simple(SimpleDatumModifier::FreeState) => "Ⓕ".into(),
         DatumModifier::Simple(s) => format!("[{s:?}]"),
         DatumModifier::WithValue { kind, value } => format!("[{kind:?} {}]", value.decimal()),
+        _ => panic!("unhandled variant"),
     }
 }
 
@@ -561,6 +563,7 @@ fn model_dim(p: &PartPmi, d: &pmi::Dimension) -> DimF {
             angle.is_some(),
         ),
         DimensionKind::Location { angle, .. } => ("", angle.is_some()),
+        _ => panic!("unhandled variant"),
     };
     let _ = p;
     let mut nominal = d.nominal.as_ref().map(shown);
@@ -580,6 +583,7 @@ fn model_dim(p: &PartPmi, d: &pmi::Dimension) -> DimF {
             TolF::Limits(shown(b.lower()), shown(b.upper()))
         }
         DimTolerance::Fit { class, .. } => TolF::Fit(class.to_string()),
+        _ => panic!("unhandled variant"),
     };
     DimF {
         sym: sym.into(),
@@ -608,6 +612,7 @@ fn cover(p: &PartPmi, f: pmi::FeatureId) -> Vec<pmi::Anchor> {
             Feature::Items(a) => out.extend(a.iter().copied()),
             Feature::Group { members, .. } => stack.extend(members.iter().copied()),
             Feature::Derived { from, .. } => stack.extend(from.iter().copied()),
+            _ => panic!("unhandled variant"),
         }
     }
     out.sort();
@@ -621,6 +626,7 @@ fn target_feature(p: &PartPmi, t: &ToleranceTarget) -> Option<pmi::FeatureId> {
         ToleranceTarget::Dimension(d) => match &p.dimensions[d.0].kind {
             DimensionKind::Size { feature, .. } => Some(*feature),
             DimensionKind::Location { .. } => None,
+            _ => panic!("unhandled variant"),
         },
         _ => None,
     }
@@ -704,16 +710,12 @@ fn model_target(p: &PartPmi, t: &pmi::DatumTarget) -> TargetF {
         TargetShape::CircularCurve { diameter } => ("circular curve", Some(diameter)),
         TargetShape::Area(_) => ("area", None),
         TargetShape::Curve(_) => ("curve", None),
+        _ => panic!("unhandled variant"),
     };
     TargetF {
         label: format!("{label}{}", t.number()),
         shape: shape.into(),
-        size: size.map(|l| {
-            shown(&pmi::Value {
-                quantity: pmi::Quantity::Length(l.clone()),
-                decimal_places: None,
-            })
-        }),
+        size: size.map(|l| shown(&pmi::Value::new(pmi::Quantity::Length(l.clone())))),
         movable: t.movable().is_some(),
     }
 }
@@ -849,6 +851,7 @@ fn compare_nist(
                             let fs: Vec<pmi::FeatureId> = match &d.kind {
                                 DimensionKind::Size { feature, .. } => vec![*feature],
                                 DimensionKind::Location { from, to, .. } => vec![*from, *to],
+                                _ => panic!("unhandled variant"),
                             };
                             model_dim(p, d) == wd
                                 && fs
@@ -1068,6 +1071,7 @@ fn occt_value(occt: f64, v: &pmi::Value) -> Option<&'static str> {
     let si = match &v.quantity {
         pmi::Quantity::Length(l) => l.mm(),
         pmi::Quantity::Angle(a) => a.rad().to_degrees(),
+        _ => panic!("unhandled variant"),
     };
     if close(occt, si) {
         None
@@ -1085,6 +1089,7 @@ fn face_cover(p: &PartPmi, f: pmi::FeatureId) -> Vec<usize> {
             pmi::Anchor::Face(i) => i.0,
             pmi::Anchor::Edge(e) => usize::MAX - e.0,
             pmi::Anchor::Geometry(g) => usize::MAX / 2 - g.0,
+            _ => panic!("unhandled variant"),
         })
         .collect();
     v.sort_unstable();
@@ -1130,6 +1135,7 @@ fn occt_dim_type(d: &pmi::Dimension) -> String {
                 }
             }
         },
+        _ => panic!("unhandled variant"),
     }
 }
 
@@ -1196,6 +1202,7 @@ fn occt_dim_fields(o: &Json, p: &PartPmi, d: &pmi::Dimension) -> Vec<String> {
                 match &mut lower.quantity {
                     pmi::Quantity::Length(l) => l.value = neg,
                     pmi::Quantity::Angle(a) => a.value = neg,
+                    _ => panic!("unhandled variant"),
                 }
                 out.extend(cmp("lower_tol", num("lower_tol"), &lower));
             }
@@ -1231,6 +1238,7 @@ fn occt_dim_fields(o: &Json, p: &PartPmi, d: &pmi::Dimension) -> Vec<String> {
                 out.push("toleranced in OpenCascade".into());
             }
         }
+        _ => panic!("unhandled variant"),
     }
     out
 }
@@ -1239,6 +1247,7 @@ fn unit_name(v: &pmi::Value) -> String {
     match &v.quantity {
         pmi::Quantity::Length(l) => format!("{:?}", l.unit),
         pmi::Quantity::Angle(a) => format!("{:?}", a.unit),
+        _ => panic!("unhandled variant"),
     }
 }
 
@@ -1424,6 +1433,7 @@ fn compare_occt(
                         let (a, b) = (face_cover(p, *from), face_cover(p, *to));
                         (a == f1 && b == f2) || (a == f2 && b == f1)
                     }
+                    _ => panic!("unhandled variant"),
                 })
                 .collect();
             let mut best = candidates
@@ -1442,6 +1452,7 @@ fn compare_occt(
                             f1.iter().all(|x| c.contains(x))
                         }
                         DimensionKind::Location { .. } => false,
+                        _ => panic!("unhandled variant"),
                     })
                     .min_by_key(|&i| occt_dim_fields(o, p, &p.dimensions[i]).len());
                 subset = best.is_some();
@@ -1454,6 +1465,7 @@ fn compare_occt(
                         let c = match &p.dimensions[i].kind {
                             DimensionKind::Size { feature, .. } => face_cover(p, *feature),
                             DimensionKind::Location { .. } => Vec::new(),
+                            _ => panic!("unhandled variant"),
                         };
                         diff.insert(
                             0,
@@ -2023,6 +2035,7 @@ fn compare_specify(case: &str, intent: &Json, p: &PartPmi, pi: usize) -> Vec<(St
     let class = p.general.iter().find_map(|g| match g {
         pmi::GeneralTolerance::Class { text, .. } => Some(text.clone()),
         pmi::GeneralTolerance::Table { .. } => None,
+        _ => panic!("unhandled variant"),
     });
     if class.as_deref() != part["general_tolerance"].as_str() {
         out.push((
@@ -2694,10 +2707,10 @@ fn model_invariants() {
     // Mixed units compare by size: 0.001 in > 0.02 mm.
     assert!(Bounds::new(Value::length(d("0.001"), LengthUnit::Inch), mm("0.02")).is_ok());
     // ISO 286 classes: two enums, case gives hole or shaft.
-    let h7 = Iso286Class {
-        deviation: FundamentalDeviation::parse("H").unwrap(),
-        grade: ToleranceGrade::parse("7").unwrap(),
-    };
+    let h7 = Iso286Class::new(
+        FundamentalDeviation::parse("H").unwrap(),
+        ToleranceGrade::parse("7").unwrap(),
+    );
     assert_eq!(h7.to_string(), "H7");
     assert_eq!(
         FundamentalDeviation::parse("js").unwrap().of,
@@ -2716,38 +2729,30 @@ fn model_invariants() {
     assert!(DatumTarget::new(0, TargetShape::Area(FeatureId(0)), None, None, None).is_err());
     assert!(DatumTarget::new(1, TargetShape::Point, None, None, None).is_err());
     assert!(DatumSystem::new(vec![]).is_err());
-    let comp = |d: usize| Compartment {
-        references: vec![DatumReference {
-            datum: DatumId(d),
-            modifiers: vec![],
-        }],
-        modifiers: vec![],
+    let comp = |d: usize| {
+        let mut built = Compartment::default();
+        built.references = vec![DatumReference::new(DatumId(d))];
+        built
     };
     assert!(DatumSystem::new(vec![comp(0), comp(0), comp(0), comp(0)]).is_err());
     // Part-level: references resolve, one datum per label, datum requirements, composites.
     let face = Feature::Items(vec![Anchor::Face(FaceIndex(0))]);
-    let mut p = PartPmi {
-        features: vec![face.clone(), face],
-        datums: vec![Datum::new(a.clone(), Some(FeatureId(0)), vec![]).unwrap()],
-        ..PartPmi::default()
+    let mut p = {
+        let mut built = PartPmi::default();
+        built.features = vec![face.clone(), face];
+        built.datums = vec![Datum::new(a.clone(), Some(FeatureId(0)), vec![]).unwrap()];
+        built
     };
     p.validate().unwrap();
     p.datums
         .push(Datum::new(a, Some(FeatureId(1)), vec![]).unwrap());
     assert!(p.validate().is_err(), "a label twice on one part");
     p.datums.pop();
-    let tol = |kind, datums: Option<DatumSystem>| GeometricTolerance {
-        kind,
-        target: ToleranceTarget::Feature(FeatureId(1)),
-        magnitude: Some(mm("0.1")),
-        zone: None,
-        modifiers: vec![],
-        unit_basis: None,
-        maximum: None,
-        unequal: None,
-        datums,
-        auxiliary: vec![],
-        description: None,
+    let tol = |kind, datums: Option<DatumSystem>| {
+        let mut built = GeometricTolerance::new(kind, ToleranceTarget::Feature(FeatureId(1)));
+        built.magnitude = Some(mm("0.1"));
+        built.datums = datums;
+        built
     };
     p.tolerances = vec![tol(ToleranceKind::Perpendicularity, None)];
     assert!(p.validate().is_err(), "perpendicularity requires datums");
@@ -2760,11 +2765,11 @@ fn model_invariants() {
         tol(ToleranceKind::Position, None),
         tol(ToleranceKind::Flatness, None),
     ];
-    p.tolerance_relations = vec![ToleranceRelation {
-        kind: RelationKind::Composite,
-        relating: ToleranceId(0),
-        related: ToleranceId(1),
-    }];
+    p.tolerance_relations = vec![ToleranceRelation::new(
+        RelationKind::Composite,
+        ToleranceId(0),
+        ToleranceId(1),
+    )];
     assert!(
         p.validate().is_err(),
         "a composite of position and flatness"
@@ -3204,10 +3209,7 @@ fn reads_hole_occurrences_with_their_definition() {
         )
     };
     let d = |s: &str| Decimal::parse(s).unwrap();
-    let inch = |s: &str| Length {
-        value: d(s),
-        unit: LengthUnit::Inch,
-    };
+    let inch = |s: &str| Length::new(d(s), LengthUnit::Inch);
     let hole2 = p.holes.iter().find(|h| occurrence(h) == 8369).unwrap();
     let def = &hole2.definition;
     assert_eq!(def.name, "Hole.2");
@@ -3216,20 +3218,18 @@ fn reads_hole_occurrences_with_their_definition() {
     assert_eq!(tol.lower().as_length(), Some(&inch("-0.0")));
     assert_eq!(tol.upper().as_length(), Some(&inch("0.003")));
     assert!(def.through && def.depth.is_none() && def.depth_tolerance.is_none());
-    assert_eq!(
-        def.placement,
-        Placement {
-            origin: [inch("0."), inch("0."), inch("0.")],
-            axis: Some(Direction([d("0."), d("0."), d("1.")])),
-            ref_direction: Some(Direction([d("1."), d("0."), d("0.")])),
-        }
-    );
+    assert_eq!(def.placement, {
+        let mut built = Placement::new([inch("0."), inch("0."), inch("0.")]);
+        built.axis = Some(Direction([d("0."), d("0."), d("1.")]));
+        built.ref_direction = Some(Direction([d("1."), d("0."), d("0.")]));
+        built
+    });
     assert_eq!(
         hole2.placement,
-        Some(Placement {
-            origin: [inch("0.75"), inch("0.1196"), inch("-5.1")],
-            axis: Some(Direction([d("0.0"), d("-1.0"), d("0.0")])),
-            ref_direction: None,
+        Some({
+            let mut built = Placement::new([inch("0.75"), inch("0.1196"), inch("-5.1")]);
+            built.axis = Some(Direction([d("0.0"), d("-1.0"), d("0.0")]));
+            built
         })
     );
     // Its occurrences share it; the definition's id is in each one's provenance only.

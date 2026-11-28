@@ -579,15 +579,15 @@ fn blind_internal_and_external_threads_are_drawn_and_written_without_a_size_dime
             thread.fit_class = "6g".into();
             thread.hand = Hand::Left;
         }
-        let p = PartPmi {
-            features: vec![semantic.pmi.features[semantic.pmi.threads[0].feature.0].clone()],
-            threads: vec![thread.clone()],
-            attributes: vec![AttributeSet {
-                name: "thread manufacturing".into(),
-                on: Some(NoteOwner::Feature(FeatureId(0))),
-                description: None,
-                general_property: None,
-                items: vec![(
+        let p = {
+            let mut built = PartPmi::default();
+            built.features = vec![semantic.pmi.features[semantic.pmi.threads[0].feature.0].clone()];
+            built.threads = vec![thread.clone()];
+            built.attributes = vec![{
+                let mut built = AttributeSet::default();
+                built.name = "thread manufacturing".into();
+                built.on = Some(NoteOwner::Feature(FeatureId(0)));
+                built.items = vec![(
                     if side == ThreadSide::Internal {
                         "minimum full thread"
                     } else {
@@ -595,9 +595,10 @@ fn blind_internal_and_external_threads_are_drawn_and_written_without_a_size_dime
                     }
                     .into(),
                     AttributeValue::Measure(value(depth)),
-                )],
-            }],
-            ..PartPmi::default()
+                )];
+                built
+            }];
+            built
         };
         assert_eq!(notation::thread(&p.threads[0], &p).notation(), expected);
         let mut paired = p.clone();

@@ -159,12 +159,7 @@ fn meridian_fingerprints_preserve_arc_geometry_under_axis_reversal() {
 fn flat_shaft() -> Part {
     use quiddity::kernel::brep::{Edge, Face, Loop, Solid};
     use quiddity::kernel::geom::{Curve, Frame};
-    let frame = |origin| Frame {
-        origin,
-        x: [1., 0., 0.],
-        y: [0., 1., 0.],
-        z: [0., 0., 1.],
-    };
+    let frame = |origin| Frame::new(origin, [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
     let points = [[3., 4., 0.], [3., -4., 0.], [3., 4., 12.], [3., -4., 12.]];
     let theta = (3_f64 / 5.).acos();
     let mut edges = Vec::new();
@@ -187,26 +182,22 @@ fn flat_shaft() -> Part {
                 vec![points[a], points[b]],
             )
         };
-        edges.push(Edge {
+        edges.push(Edge::new(
             curve,
-            start: points[a],
-            end: points[b],
-            vertices: (a, b),
-            same_sense: true,
+            points[a],
+            points[b],
+            (a, b),
+            true,
             samples,
-        });
+        ));
     }
     let mut faces = Vec::new();
     let mut add = |surface, reversed, uses| {
-        faces.push(Face {
-            surface,
-            reversed,
-            loops: vec![Loop {
-                edges: uses,
-                vertex: None,
-            }],
-            solid: Some(0),
-            pcurves: vec![],
+        faces.push({
+            let mut built = Face::new(surface, vec![Loop::new(uses)]);
+            built.reversed = reversed;
+            built.solid = Some(0);
+            built
         })
     };
     add(
@@ -233,23 +224,12 @@ fn flat_shaft() -> Part {
     );
     add(
         Surface::Plane {
-            frame: Frame {
-                origin: [3., 0., 0.],
-                x: [0., 1., 0.],
-                y: [0., 0., 1.],
-                z: [1., 0., 0.],
-            },
+            frame: Frame::new([3., 0., 0.], [0., 1., 0.], [0., 0., 1.], [1., 0., 0.]),
         },
         false,
         vec![(2, true), (4, true), (3, false), (5, false)],
     );
-    Part::new(
-        faces,
-        edges,
-        vec![Solid {
-            faces: (0..4).collect(),
-        }],
-    )
+    Part::new(faces, edges, vec![Solid::new((0..4).collect())])
 }
 
 #[test]
