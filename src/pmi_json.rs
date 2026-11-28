@@ -32,6 +32,9 @@
 //!
 //! A document ([`Document`]) adds the format name and version and the binding (the STEP text's
 //! sha256 and the reader version) that the anchors are numbered against.
+// The haecceity enums are non_exhaustive, so each match ends in a `_` arm; this lint keeps the
+// compile-time check that every known variant is mapped.
+#![deny(clippy::wildcard_enum_match_arm)]
 
 use std::fmt;
 
@@ -1279,6 +1282,7 @@ fn dimension_modifier_from(v: &Json, path: &str) -> R<DimensionModifier> {
     }
 }
 
+#[allow(clippy::wildcard_enum_match_arm)] // the named kinds are all in the table
 fn qualifier_json(q: &Qualifier) -> Json {
     match q {
         Qualifier::Other(s) => open_term_json(s, true),
@@ -1530,6 +1534,7 @@ fn target_from(v: &Json, path: &str) -> R<ToleranceTarget> {
     })
 }
 
+#[allow(clippy::wildcard_enum_match_arm)] // the named kinds are all in the table
 fn zone_form_json(f: &ZoneForm) -> Json {
     match f {
         ZoneForm::Other(s) => open_term_json(s, true),
@@ -2602,6 +2607,8 @@ pub fn check_against(d: &Document, step: &[u8], parts: &[PartDefinition]) -> Res
             let Feature::Items(items) = f else { continue };
             for (ai, a) in items.iter().enumerate() {
                 let at = format!("{path}.pmi.features[{fi}].items[{ai}]");
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // only the bounds-checked kinds need a case
                 match a {
                     Anchor::Face(n) if n.0 >= def.faces.len() => {
                         return fail(

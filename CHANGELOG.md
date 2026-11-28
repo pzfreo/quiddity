@@ -41,6 +41,8 @@ Pending version: 0.7.0
   are built with `Default` and field assignment.
 - `presentation::tolerance::iso286_class(code)` reads any ISO 286 class (every letter set,
   either case, grades 01 and 0 to 18) without the deviation table; `fit` still checks the table.
+- haecceity `hlr::Exact` and `hlr::Class` derive `Serialize` (feature `json`) and `Deserialize`
+  (`json-import`) in serde's default form, so saved projections need no mirror types.
 
 ### Correspondence
 
