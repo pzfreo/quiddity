@@ -1236,6 +1236,7 @@ fn hole(out: &mut Out, r: HoleRecord) -> HoleRecord {
         cbore,
         spotface,
         outer_steps,
+        far_steps,
         csink,
         mouth_chamfers,
         exit_obstructions,
@@ -1250,6 +1251,7 @@ fn hole(out: &mut Out, r: HoleRecord) -> HoleRecord {
         cbore: cbore.map(counterbore),
         spotface: spotface.map(counterbore),
         outer_steps: outer_steps.into_iter().map(counterbore).collect(),
+        far_steps: far_steps.into_iter().map(counterbore).collect(),
         csink: csink.map(|c| countersink(out, c)),
         mouth_chamfers: mouth_chamfers
             .into_iter()

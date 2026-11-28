@@ -493,8 +493,9 @@ fn a_shaft_with_alike_chamfers_is_symmetric_with_an_end_swap_alternative() {
         c.alignment,
         c.face_map()
     );
-    let maps: Vec<Vec<Option<usize>>> =
-        std::iter::once(c.face_map()).chain(c.alternatives.iter().cloned()).collect();
+    let maps: Vec<Vec<Option<usize>>> = std::iter::once(c.face_map())
+        .chain(c.alternatives.iter().cloned())
+        .collect();
     assert!(maps.iter().any(|m| m[ends[0]] == Some(ends[0])), "{maps:?}");
     assert!(maps.iter().any(|m| m[ends[0]] == Some(ends[1])), "{maps:?}");
 }

@@ -218,6 +218,15 @@ Affected fingerprints change within v3 through these sizes and the existing
 spotface/counterbore traits. Rust callers constructing `HoleRecord` literals must
 supply `outer_steps` (normally `Vec::new()`).
 
+### Far-end steps (`far_steps`)
+
+For a through hole with a drilled end, the enlargements at the opposite (far) end are
+published in optional `far_steps`, a list of `{diameter, depth}` (with `faces`), widest
+first, using the same step reading and spotface rule as the near-side fields. Absent
+when empty. Their cylinder faces are defining faces of the hole. They appear in
+fingerprints as `far_steps.count` and `far_steps.<i>.diameter` / `.depth`, and Rust
+callers constructing `HoleRecord` literals must supply `far_steps`.
+
 ## Faces of nested hole sub-records (specify-core #180)
 
 `cbore`, `spotface`, each `outer_steps` item and `csink` on a hole carry an optional

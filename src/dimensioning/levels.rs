@@ -255,6 +255,7 @@ pub(super) fn recognise(
                     .iter()
                     .chain(&h.spotface)
                     .chain(&h.outer_steps)
+                    .chain(&h.far_steps)
                     .map(|s| s.diameter),
             )
             .chain(h.csink.iter().map(|s| s.major_diameter))

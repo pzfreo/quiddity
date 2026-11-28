@@ -30,6 +30,9 @@ Springcraft, Inc.: STEP written by OpenCascade 8.0.1 for the suite's published f
 chamfer cases, gzip-compressed and otherwise unchanged. They were supplied for #297, #298 and
 #301; the MIT licence text is in tests/fixtures/brep-conformance/LICENSE.
 
+Test fixture tests/fixtures/diff_end_recesses.step is a small build123d model made by the
+maintainer (copied from draftwright tests/fixtures/parts/diff_end_recesses.step).
+
 Test fixture tests/fixtures/spotface_outer_steps.step is an original Apache-2.0
 analytic construction made for #118 by tools/make_spotface_fixture.py, using only
 Python's standard library and no third-party model or external dataset.

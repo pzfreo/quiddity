@@ -134,6 +134,12 @@ pub struct HoleRecord {
     /// is that cylinder's own mouth-to-floor span, not cumulative from the hole mouth.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outer_steps: Vec<CounterBore>,
+    /// Counterbore-class and spotface-class enlargements at the far end of a through hole,
+    /// opposite the drilled end, outermost (widest) first. Each depth is that cylinder's own
+    /// span. Absent for blind holes and for interchangeable-mouth holes, whose two ends are
+    /// read by the near-side fields.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub far_steps: Vec<CounterBore>,
     pub csink: Option<CounterSink>,
     /// Exterior edge breaks, independently located so both ends of a through hole can
     /// be described without turning its presentation gauge into a drilling-entry claim.
@@ -1142,6 +1148,18 @@ pub fn discover(
                 steps = NearSideSteps::default();
             }
         }
+        let mut far_steps = Vec::new();
+        let mut far_faces = Vec::new();
+        if bottom == Bottom::Through && !presentation {
+            let opposite = ordered_from(&stack, !from_hi);
+            let other_bore_i = py::first_min(&opposite, |s| s.diameter);
+            let far = near_side_steps(&opposite[..other_bore_i]);
+            far_faces = far.faces;
+            far_steps.extend(far.cbore);
+            far_steps.extend(far.spotface);
+            far_steps.extend(far.outer_steps);
+            far_steps.sort_by(|a, b| b.diameter.total_cmp(&a.diameter));
+        }
         let NearSideSteps {
             cbore,
             spotface,
@@ -1155,6 +1173,7 @@ pub fn discover(
             from_hi,
         );
         defining.extend(step_faces);
+        defining.extend(far_faces);
         // A face counts once however many selections name it (Python resolves them to a set).
         let mut seen = std::collections::BTreeSet::new();
         defining.retain(|f| seen.insert(*f));
@@ -1176,6 +1195,7 @@ pub fn discover(
             cbore,
             spotface,
             outer_steps,
+            far_steps,
             csink: None,
             mouth_chamfers: Vec::new(),
             exit_obstructions,
