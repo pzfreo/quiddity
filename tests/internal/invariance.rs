@@ -1361,9 +1361,36 @@ fn compound_child_order_does_not_change_recognition() {
             fields.remove("id");
             let faces = fields["faces"].as_array().unwrap();
             fields["faces"] = faces.iter().map(|f| face(f.as_u64().unwrap())).collect();
+            if let Some(constituent) = fields.get_mut("constituent_faces") {
+                *constituent = serde_json::json!(remap(constituent, &face));
+            }
+            // Member ids follow record order: compare the members' faces.
+            if let Some(ids) = fields.get_mut("members") {
+                let mut mapped: Vec<_> = ids
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|id| {
+                        let member = records.iter().find(|r| r["id"] == *id).unwrap();
+                        remap(&member["faces"], &face)
+                    })
+                    .collect();
+                mapped.sort_unstable();
+                *ids = serde_json::json!(mapped);
+            }
             let parameters = fields["parameters"].as_object_mut().unwrap();
             parameters.remove("index");
             parameters.remove("body");
+            for key in ["wall_faces", "bore_faces"] {
+                if let Some(faces) = parameters.get_mut(key) {
+                    *faces = serde_json::json!(remap(faces, &face));
+                }
+            }
+            if let Some(Value::Array(ends)) = parameters.get_mut("end_walls") {
+                for end in ends.iter_mut().filter(|e| !e.is_null()) {
+                    *end = serde_json::json!(face(end.as_u64().unwrap()));
+                }
+            }
             if matches!(
                 family.as_str(),
                 "fillets" | "fillet_chains" | "fillet_groups"

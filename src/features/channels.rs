@@ -157,6 +157,7 @@ mod tests {
                         d_hi: (shift + f64::from(sign).max(0.) * 3.).into(),
                         open_sign: sign,
                         body_key: None,
+                        walls: Default::default(),
                     };
                     let proposal = |low_wall, high_wall| ChannelProposal {
                         record: record.clone(),

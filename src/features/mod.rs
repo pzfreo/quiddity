@@ -273,6 +273,12 @@ pub struct Features {
     /// members' faces are theirs ([`crate::correspondence`]).
     #[serde(skip)]
     pub defining: Defining,
+    /// Each accepted record's constituent faces (its defining faces and those its proof
+    /// consulted, sorted), paired with its defining faces at acceptance, by family field
+    /// name. Post-reconciliation passes may add or drop records and claims, so a record's
+    /// pair is found by its defining faces ([`Features::constituent_faces`]).
+    #[serde(skip)]
+    pub(crate) constituents: Constituents,
     /// Tangent runs of accepted fillet faces, in part coordinates.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub fillet_chains: Vec<FilletChain>,
@@ -283,6 +289,54 @@ pub struct Features {
 
 /// Defining faces by family field name, then record.
 pub type Defining = BTreeMap<&'static str, Vec<Vec<usize>>>;
+
+/// Each record's defining faces at acceptance and its constituent faces, by family field name.
+pub(crate) type Constituents = BTreeMap<&'static str, Vec<(Vec<usize>, Vec<usize>)>>;
+
+/// The families whose constituent faces include the faces their proof consulted, as the
+/// evidence view publishes them ([`crate::evidence_view`]); pockets' come from reconciliation.
+const CONSULTING_FAMILIES: [&str; 8] = [
+    "holes",
+    "bosses",
+    "angled_steps",
+    "polygonal_bosses",
+    "interior_voids",
+    "thin_wall_bodies",
+    "prismatic_pockets",
+    "edge_open_circular_pockets",
+];
+
+impl Features {
+    /// The constituent faces of record *n* of working *family* (its defining faces and those
+    /// its proof consulted, sorted), or `None` where the run kept none. Matched by defining
+    /// faces, since later passes add claims (floors, drill points, end walls) and records:
+    /// the acceptance-time pair with the same faces, else the one whose faces it extends,
+    /// else the one it is a part of; each must be the only such pair.
+    pub(crate) fn constituent_faces(&self, family: &str, n: usize) -> Option<Vec<usize>> {
+        let defining = self.defining.get(family)?.get(n)?;
+        let pairs = self.constituents.get(family)?;
+        let own: BTreeSet<usize> = defining.iter().copied().collect();
+        if own.is_empty() {
+            return None;
+        }
+        let only = |keep: &dyn Fn(&BTreeSet<usize>) -> bool| {
+            let mut found = pairs.iter().filter(|(key, _)| {
+                let key: BTreeSet<usize> = key.iter().copied().collect();
+                !key.is_empty() && keep(&key)
+            });
+            match (found.next(), found.next()) {
+                (Some(pair), None) => Some(pair),
+                _ => None,
+            }
+        };
+        let (_, constituent) = only(&|key| *key == own)
+            .or_else(|| only(&|key| key.is_subset(&own)))
+            .or_else(|| only(&|key| own.is_subset(key)))?;
+        let mut faces: BTreeSet<usize> = constituent.iter().copied().collect();
+        faces.extend(&own);
+        Some(faces.into_iter().collect())
+    }
+}
 
 pub(crate) fn is_fillet_aggregate(family: &str) -> bool {
     matches!(family, "fillet_chains" | "fillet_groups")
@@ -579,6 +633,7 @@ pub(crate) fn recognise_projected(
     }
     duplicate_references::mark(ctx.part, &mut features);
     fillet_chains::publish(ctx.part, &mut features);
+    recess_records::read_walls(ctx.part, &mut features);
     features
 }
 
@@ -773,6 +828,12 @@ impl Inventory {
         /// order. Section recesses are not projected here (`recognise` does, from the run).
         pub fn accepted(self) -> Features {
             let mut f = self.physical;
+            // The evidence view's constituent faces (Python's): the families whose proof
+            // consults faces beyond the defining ones keep them, pockets the reconciliation's;
+            // every other family's are its defining faces.
+            let mut constituent = self.constituent;
+            constituent.retain(|family, _| CONSULTING_FAMILIES.contains(family));
+            constituent.insert("pockets", self.evidence.pocket_constituent.clone());
             let mut rejected: BTreeMap<reconcile::Family, BTreeSet<usize>> = BTreeMap::new();
             for d in &self.dispositions {
                 if d.outcome == reconcile::Outcome::Rejected {
@@ -815,6 +876,9 @@ impl Inventory {
                         drop_rejected(&mut f.risers, indices);
                         let defining = f.defining.get_mut("risers").expect("risers are carried");
                         drop_rejected(defining, indices);
+                        if let Some(c) = constituent.get_mut("risers") {
+                            drop_rejected(c, indices);
+                        }
                         continue;
                     }
                     F::Slots => drop_rejected(&mut f.slots, indices),
@@ -827,6 +891,9 @@ impl Inventory {
                     .get_mut(field)
                     .expect("every family has defining faces");
                 drop_rejected(defining, indices);
+                if let Some(c) = constituent.get_mut(field) {
+                    drop_rejected(c, indices);
+                }
             }
             // A notch is cut through its plate: none survives the plate's rejection.
             if let Some(plates) = rejected.get(&reconcile::Family::Plates)
@@ -841,10 +908,21 @@ impl Inventory {
                     .collect();
                 drop_rejected(&mut f.rectangular_through_notches, &gone);
                 drop_rejected(defining, &gone);
+                if let Some(c) = constituent.get_mut("rectangular_through_notches") {
+                    drop_rejected(c, &gone);
+                }
                 if let Some(statuses) = f.evidence_status.get_mut("rectangular_through_notches") {
                     drop_rejected(statuses, &gone);
                 }
             }
+            f.constituents = constituent
+                .into_iter()
+                .filter_map(|(family, faces)| {
+                    let defining = f.defining.get(family)?;
+                    (defining.len() == faces.len())
+                        .then(|| (family, defining.iter().cloned().zip(faces).collect()))
+                })
+                .collect();
             f.hole_patterns = isolation::guarded(&mut f.failures, "hole_patterns", "discover", || hole_patterns::recognise_hole_patterns(&f.holes));
             f.gusset_rib_patterns = isolation::guarded(&mut f.failures, "gusset_rib_patterns", "discover", || gussets::recognise_gusset_rib_patterns(&f.gusset_ribs));
             f.slot_patterns = isolation::guarded(&mut f.failures, "slot_patterns", "discover", || recess_patterns::recognise_slot_patterns(&f.slots));
@@ -1463,6 +1541,7 @@ fn inventory_in_with(
         ),
         failures,
         defining: defining.defining,
+        constituents: BTreeMap::new(),
         fillet_chains: Vec::new(),
         fillet_groups: Vec::new(),
         evidence_status: defining.evidence_status,

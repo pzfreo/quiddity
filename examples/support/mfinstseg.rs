@@ -1021,6 +1021,7 @@ mod tests {
                 outer_steps: Vec::new(),
                 far_steps: Vec::new(),
                 exit_obstructions: Vec::new(),
+                bore_faces: Vec::new(),
                 csink: None,
                 mouth_chamfers: Vec::new(),
             })
@@ -1123,6 +1124,7 @@ mod tests {
             csink: None,
             mouth_chamfers: Vec::new(),
             exit_obstructions: Vec::new(),
+            bore_faces: Vec::new(),
         }
     }
 

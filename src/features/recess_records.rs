@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use super::body::BodyKey;
 use super::placed::{Grid, Placed};
-use crate::kernel::geom::V3;
+use crate::kernel::brep::Part;
+use crate::kernel::geom::{Surface, V3};
 
 pub const AXES: [char; 3] = ['x', 'y', 'z'];
 
@@ -44,6 +45,160 @@ pub struct Slot {
     pub body_key: Option<BodyKey>,
     pub end_radius: Option<f64>,
     pub corner_radius: Option<f64>,
+    /// The faces bounding the slot, once recognition has finished ([`RecessWalls`]).
+    #[serde(flatten)]
+    pub walls: RecessWalls,
+}
+
+/// What a recognised slot's or channel's own faces bound it with, read after reconciliation
+/// from its defining faces (including end walls claimed then). Absent from records of the
+/// single-family recognisers and from older records.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct RecessWalls {
+    /// The planar side walls, square to `width_axis`, ascending.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wall_faces: Vec<usize>,
+    /// The planar wall closing each end (`lo`, then `hi`) along `long_axis`: the one defining
+    /// plane square to it at that end. `None` where the end is open, rounded, or not one plane.
+    #[serde(default, skip_serializing_if = "no_end_walls")]
+    pub end_walls: [Option<usize>; 2],
+    /// The centre line's end points at `lo` and `hi`, in file coordinates, unrounded (the
+    /// record's scalar positions are published on a 0.01 mm grid).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_lo: Option<Placed<V3>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_hi: Option<Placed<V3>>,
+}
+
+fn no_end_walls(walls: &[Option<usize>; 2]) -> bool {
+    walls.iter().all(Option::is_none)
+}
+
+impl RecessWalls {
+    /// Read from *defining* faces of a recess whose width and length run along axes *w* and
+    /// *l*, centred at *centre* and spanning `lo..hi` along *l* (raw, unpublished values).
+    pub(crate) fn read(
+        part: &Part,
+        defining: &[usize],
+        (w, l): (usize, usize),
+        centre: V3,
+        (lo, hi): (f64, f64),
+    ) -> Self {
+        let square_to = |axis: usize| {
+            move |&f: &usize| match &part.faces[f].surface {
+                Surface::Plane { frame } if frame.z[axis].abs() >= 1. - 1e-9 => {
+                    Some((f, frame.origin[axis]))
+                }
+                _ => None,
+            }
+        };
+        let mut wall_faces: Vec<usize> = defining
+            .iter()
+            .filter_map(square_to(w))
+            .map(|(f, _)| f)
+            .collect();
+        wall_faces.sort_unstable();
+        wall_faces.dedup();
+        let end = |at: f64| {
+            let tol = super::policy::length_tol(at.abs(), 1e-9);
+            let mut found: Vec<usize> = defining
+                .iter()
+                .filter_map(square_to(l))
+                .filter(|&(_, level)| (level - at).abs() <= tol)
+                .map(|(f, _)| f)
+                .collect();
+            found.sort_unstable();
+            found.dedup();
+            match found.as_slice() {
+                [one] => Some(*one),
+                _ => None,
+            }
+        };
+        let point = |at: f64| {
+            let mut p = centre;
+            p[l] = at;
+            Some(Placed::new(p, Grid::Figures(11)))
+        };
+        Self {
+            wall_faces,
+            end_walls: [end(lo), end(hi)],
+            end_lo: point(lo),
+            end_hi: point(hi),
+        }
+    }
+}
+
+/// Read every recognised slot's and channel's [`RecessWalls`] from its final defining faces.
+/// A slot pattern's members are copies of its slots: each takes the walls of the slot it
+/// equals (the first not yet taken), found before the slots change.
+pub(crate) fn read_walls(part: &Part, features: &mut super::Features) {
+    use super::recess_patterns::SlotPattern;
+    let slots = &features.slots;
+    let members: Vec<Vec<Option<usize>>> = features
+        .slot_patterns
+        .iter()
+        .map(|pattern| {
+            let (SlotPattern::SlotGrid { slots: copies, .. }
+            | SlotPattern::SlotArray { slots: copies, .. }) = pattern;
+            let mut taken = vec![false; slots.len()];
+            copies
+                .iter()
+                .map(|copy| {
+                    let k = (0..slots.len()).find(|&k| !taken[k] && slots[k] == *copy)?;
+                    taken[k] = true;
+                    Some(k)
+                })
+                .collect()
+        })
+        .collect();
+    if let Some(defining) = features
+        .defining
+        .get("slots")
+        .filter(|d| d.len() == features.slots.len())
+    {
+        for (slot, faces) in features.slots.iter_mut().zip(defining) {
+            let (w, l) = (axis_index(slot.width_axis), axis_index(slot.long_axis));
+            slot.walls = RecessWalls::read(
+                part,
+                faces,
+                (w, l),
+                slot.raw_center(),
+                (*slot.lo.raw(), *slot.hi.raw()),
+            );
+        }
+    }
+    for (pattern, members) in features.slot_patterns.iter_mut().zip(members) {
+        let (SlotPattern::SlotGrid { slots: copies, .. }
+        | SlotPattern::SlotArray { slots: copies, .. }) = pattern;
+        for (copy, k) in copies.iter_mut().zip(members) {
+            if let Some(slot) = k.and_then(|k| features.slots.get(k)) {
+                copy.walls = slot.walls.clone();
+            }
+        }
+    }
+    if let Some(defining) = features
+        .defining
+        .get("channels")
+        .filter(|d| d.len() == features.channels.len())
+    {
+        for (channel, faces) in features.channels.iter_mut().zip(defining) {
+            let (w, l) = (
+                axis_index(channel.width_axis),
+                axis_index(channel.long_axis),
+            );
+            let mut centre = [0.; 3];
+            centre[w] = *channel.w_center.raw();
+            centre[third_axis(w, l)] = (channel.d_lo.raw() + channel.d_hi.raw()) / 2.;
+            channel.walls = RecessWalls::read(
+                part,
+                faces,
+                (w, l),
+                centre,
+                (*channel.lo.raw(), *channel.hi.raw()),
+            );
+        }
+    }
 }
 
 impl Slot {
@@ -117,6 +272,9 @@ pub struct Channel {
     pub d_hi: Placed<f64>,
     pub open_sign: i32,
     pub body_key: Option<BodyKey>,
+    /// The faces bounding the channel, once recognition has finished ([`RecessWalls`]).
+    #[serde(flatten)]
+    pub walls: RecessWalls,
 }
 
 /// What the shared reductions read and rewrite of a slot or pocket.
