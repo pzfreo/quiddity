@@ -565,10 +565,13 @@ pub struct Entry<T> {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub trimmed: bool,
     /// How a face's surface moved, on the entries `trimmed` is told for, after the alignment's
-    /// motion (in the parts' own frames when none was found; about an axisymmetric alignment's
-    /// free line, under the motion taken), each only where it exceeds the tolerance `moved`
-    /// uses: a plane's signed move along its new outward normal, mm, positive outward (from the
-    /// old centroid to the new plane).
+    /// motion (in the parts' own frames when none was found), each only where it exceeds the
+    /// tolerance `moved` uses: a plane's signed move along its new outward normal, mm, positive
+    /// outward (from the old centroid to the new plane). About an axisymmetric alignment's free
+    /// line, whose turn is arbitrary, all three are measured relative to the line, as `moved`
+    /// and `trimmed` compare: a plane's offset from the line's point, a tilt as the axes' angles
+    /// to the line differ, and the axis move with the old placing point turned about the line
+    /// into the new one's half-plane, so they agree with `trimmed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset: Option<f64>,
     /// How far a plane's outward normal, or a cylinder's, cone's or torus's axis (as a line),

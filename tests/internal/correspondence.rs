@@ -741,12 +741,23 @@ fn a_moved_face_tells_how_its_surface_moved() {
             .all(|e| e.offset.is_none())
     );
 
-    let (old, new) = revisions(
+    // The new revision read turned 90° about Z and moved: the move is told in its frame, where
+    // the old X −15 is Y −15.
+    let (old, _) = revisions(
         "revisions",
         "hole_moved.old.step.gz",
         "hole_moved.new.step.gz",
     );
+    let path = common::fixtures().join("revisions/hole_moved.new.step.gz");
+    let at = [
+        [0.0, -1.0, 0.0, 123.456],
+        [1.0, 0.0, 0.0, -78.9],
+        [0.0, 0.0, 1.0, 41.3],
+    ];
+    let placed = quiddity::kernel::step::read_step_file_placed(&path, &at).unwrap();
+    let new = correspondence::recognise(&placed).fingerprints;
     let c = correspondence::correspond(&old, &new).unwrap();
+    assert!(c.alignment.found, "{:?}", c.alignment);
     let hole = old.features.iter().find(|f| f.id == "holes/2").unwrap();
     let wall = hole
         .faces
@@ -755,7 +766,7 @@ fn a_moved_face_tells_how_its_surface_moved() {
         .find(|e| old.faces[e.old].surface == "cylinder")
         .unwrap();
     let m = wall.axis_move.unwrap_or_else(|| panic!("{wall:?}"));
-    assert!((m[0] + 15.0).abs() < 1e-6 && m[1].abs() < 1e-6, "{wall:?}");
+    assert!(m[0].abs() < 1e-6 && (m[1] + 15.0).abs() < 1e-6, "{wall:?}");
     assert_eq!(wall.tilt, None);
 }
 
@@ -1096,11 +1107,27 @@ fn a_turned_part_is_compared_about_its_axis() {
     assert_eq!(hole.class, Class::Adapted, "{hole:?}");
     assert_eq!(hole.moved, Some(false), "{hole:?}");
     assert_eq!(c.faces[9].moved, Some(false), "{:?}", c.faces[9]);
+    // Measured about the free line, the arbitrary half turn moves no axis.
+    assert_eq!((c.faces[9].axis_move, c.faces[9].tilt), (None, None));
+    assert!(
+        c.faces[8].trimmed && c.faces[8].offset.is_none(),
+        "{:?}",
+        c.faces[8]
+    );
     assert_eq!(c.self_fit, Some(true));
 
     let c = correspondence::correspond(&old, &with_hole(1.5, 8.0, false)).unwrap();
     let hole = feature_entry(&c, "holes/0");
     assert_eq!(hole.moved, Some(true), "{hole:?}");
+    // From 5 to 8 off the axis: 3 mm outward in the new hole's half-plane.
+    let m = c.faces[9]
+        .axis_move
+        .unwrap_or_else(|| panic!("{:?}", c.faces[9]));
+    assert!(
+        (m[0] - 3.0).abs() < 1e-6 && m[1].abs() < 1e-6 && m[2].abs() < 1e-6,
+        "{:?}",
+        c.faces[9]
+    );
 
     let c = correspondence::correspond(&old, &with_hole(1.5, 5.0, true)).unwrap();
     let hole = feature_entry(&c, "holes/0");
