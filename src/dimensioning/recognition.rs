@@ -1,6 +1,6 @@
 use super::*;
 use crate::features::{hole_patterns::HolePattern, holes::Bottom};
-use crate::kernel::geom::Surface;
+use crate::kernel::geom::{Surface, dot};
 
 pub(super) fn face_id(role: &str, faces: &[usize]) -> String {
     let mut faces = faces.to_vec();
@@ -61,49 +61,147 @@ impl Input {
             .zip(found.defining.get("holes").map_or(&[][..], Vec::as_slice))
             .map(|(h, faces)| {
                 let depths = super::depth::Depths::new(&local, h, faces, &cylinders);
-                let mut details = Vec::new();
+                let solid = faces.first().and_then(|&f| local.faces[f].solid);
                 use super::depth::Mouth;
-                for (role, r, mouth) in [
-                    ("counterbore".to_owned(), h.cbore.as_ref(), Mouth::Near),
-                    ("spotface".to_owned(), h.spotface.as_ref(), Mouth::Near),
-                ]
-                .into_iter()
-                .chain(
-                    h.outer_steps
-                        .iter()
-                        .enumerate()
-                        .map(|(i, r)| (format!("outer_steps.{i}"), Some(r), Mouth::Near))
-                        .chain(
-                            h.far_steps
-                                .iter()
-                                .enumerate()
-                                .map(|(i, r)| (format!("far_steps.{i}"), Some(r), Mouth::Far)),
-                        ),
-                ) {
-                    if let Some(r) = r {
-                        details.push(Size {
-                            role: format!("{role}.diameter"),
-                            nominal: r.diameter,
-                            kind: SizeKind::Diameter,
-                        });
-                        details.push(Size {
-                            role: format!("{role}.depth"),
-                            nominal: depths.enlargement(r.diameter, r.depth, mouth),
-                            kind: SizeKind::Length,
-                        });
+                let round = |v: f64| crate::features::policy::round_measurement(v, 6);
+                let published = |v: f64| crate::features::policy::round_measurement(v, 2);
+                // Every near depth is stated from the surface the hole opens on: its own length,
+                // every recess outside it, and the mouth chamfer or countersink outside those
+                // (Draftwright's settled rules, 24-25 Nov: the hole is drilled from the face;
+                // counterbore steps count from the face; a spotface lies at the mouth).
+                let cone = depths.opening_cone();
+                let near = |r: &crate::features::holes::CounterBore| {
+                    depths.enlargement(r.diameter, r.depth, Mouth::Near)
+                };
+                let spot = h.spotface.as_ref().map(near);
+                let outer: Vec<_> = h.outer_steps.iter().map(near).collect();
+                let cbore = h.cbore.as_ref().map(near);
+                let (bore_own, bore_tilt) = depths.bore();
+                let spot_depth = spot.map_or(0., |s| s.0);
+                let outer_sum = |n: usize| outer[..n].iter().map(|o| o.0).sum::<f64>();
+                // The surface: perpendicular to the axis outside the cone, else the tilted entry
+                // plane the outermost step was measured from.
+                let surface_at = dot(*h.location, h.axis) - cone;
+                let tilted = spot
+                    .iter()
+                    .chain(&outer)
+                    .chain(&cbore)
+                    .map(|s| s.1)
+                    .chain([bore_tilt])
+                    .flatten()
+                    .next();
+                let square = depths.surface(surface_at, solid);
+                // On a square surface each depth is the exact span from it to the floor; on a
+                // tilted entry, the sum of the steps' axis-intersection readings.
+                let exact = |step: Option<(f64, f64)>, sum: f64| {
+                    if square.is_empty() {
+                        sum
+                    } else {
+                        depths
+                            .floor(step)
+                            .map_or(sum, |floor| published(floor - surface_at))
                     }
+                };
+                let step = |r: &crate::features::holes::CounterBore| Some((r.diameter, r.depth));
+                let start = if square.is_empty() {
+                    tilted.map(|f| vec![f]).unwrap_or_default()
+                } else {
+                    square.clone()
+                };
+                let depth = |role: String, nominal: f64| {
+                    let mut size = Size::new(role, round(nominal), SizeKind::Length);
+                    size.start = start.clone();
+                    size
+                };
+                let mut details = Vec::new();
+                let mut push = |role: &str, r: &crate::features::holes::CounterBore, d: f64| {
+                    details.push(Size::new(
+                        format!("{role}.diameter"),
+                        r.diameter,
+                        SizeKind::Diameter,
+                    ));
+                    details.push(depth(format!("{role}.depth"), d));
+                };
+                if let (Some(r), Some((own, _))) = (&h.cbore, cbore) {
+                    push(
+                        "counterbore",
+                        r,
+                        exact(step(r), own + outer_sum(outer.len()) + spot_depth + cone),
+                    );
                 }
+                if let (Some(r), Some((own, _))) = (&h.spotface, spot) {
+                    push("spotface", r, exact(step(r), own + cone));
+                }
+                for (i, r) in h.outer_steps.iter().enumerate() {
+                    push(
+                        &format!("outer_steps.{i}"),
+                        r,
+                        exact(step(r), outer[i].0 + outer_sum(i) + spot_depth + cone),
+                    );
+                }
+                // Far steps (outermost first) count from the far surface.
+                let far: Vec<_> = h
+                    .far_steps
+                    .iter()
+                    .map(|r| depths.enlargement(r.diameter, r.depth, Mouth::Far).0)
+                    .collect();
+                let far_cone = depths.far_cone();
+                let far_start = h.far_steps.first().map_or_else(Vec::new, |outermost| {
+                    let station = h
+                        .mouth_chamfers
+                        .iter()
+                        .find(|c| dot(c.axis, h.axis) < -1. + 1e-6)
+                        .map(|c| dot(*c.location, h.axis))
+                        .or_else(|| {
+                            outermost
+                                .faces
+                                .iter()
+                                .flat_map(|&w| local.neighbours(w))
+                                .filter_map(|f| match &local.faces[f].surface {
+                                    Surface::Plane { frame }
+                                        if dot(frame.z, h.axis).abs() > 1. - 1e-9 =>
+                                    {
+                                        Some(dot(frame.origin, h.axis))
+                                    }
+                                    _ => None,
+                                })
+                                .reduce(f64::max)
+                        });
+                    station.map_or_else(Vec::new, |at| depths.surface(at, solid))
+                });
+                for (i, r) in h.far_steps.iter().enumerate() {
+                    details.push(Size::new(
+                        format!("far_steps.{i}.diameter"),
+                        r.diameter,
+                        SizeKind::Diameter,
+                    ));
+                    let mut size = Size::new(
+                        format!("far_steps.{i}.depth"),
+                        round(far[..=i].iter().sum::<f64>() + far_cone),
+                        SizeKind::Length,
+                    );
+                    size.start = far_start.clone();
+                    details.push(size);
+                }
+                let bore_depth = round(exact(
+                    None,
+                    bore_own
+                        + cbore.map_or(0., |c| c.0)
+                        + outer_sum(outer.len())
+                        + spot_depth
+                        + cone,
+                ));
                 if let Some(c) = &h.csink {
-                    details.push(Size {
-                        role: "countersink.diameter".into(),
-                        nominal: c.major_diameter,
-                        kind: SizeKind::Diameter,
-                    });
-                    details.push(Size {
-                        role: "countersink.angle".into(),
-                        nominal: c.included_angle,
-                        kind: SizeKind::Angle,
-                    });
+                    details.push(Size::new(
+                        "countersink.diameter".into(),
+                        c.major_diameter,
+                        SizeKind::Diameter,
+                    ));
+                    details.push(Size::new(
+                        "countersink.angle".into(),
+                        c.included_angle,
+                        SizeKind::Angle,
+                    ));
                 }
                 Hole {
                     support: Support {
@@ -115,10 +213,15 @@ impl Input {
                     },
                     direction: h.axis,
                     diameter: h.diameter,
-                    depth: (h.bottom != Bottom::Through).then(|| depths.bore()),
+                    depth: (h.bottom != Bottom::Through).then_some(bore_depth),
                     traversal: (h.bottom == Bottom::Through).then_some(h.depth),
                     bottom: h.bottom,
                     details,
+                    start: if h.bottom == Bottom::Through {
+                        vec![]
+                    } else {
+                        start
+                    },
                 }
             })
             .collect();

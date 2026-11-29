@@ -247,7 +247,8 @@ pub(super) fn recognise(
     // Annular machining shoulders can be neither defining walls nor terminal evidence.
     // A bounded axial plane adjacent to a hole wall belongs to that hole's size/depth,
     // whereas a larger entry/support face remains available to the part's step ladder.
-    // Each such plane with its hole's entry station (axis, station): its depth starts there.
+    // Each such plane with its hole's entry station (axis, station): the surface its depth is
+    // stated from, outside any mouth chamfer or countersink.
     let mut hole_planes: std::collections::BTreeMap<usize, Vec<(usize, f64)>> = Default::default();
     for (h, faces) in found.holes.iter().zip(&found.defining["holes"]) {
         let Some(axis) = super::rules::principal(h.axis) else {
@@ -278,10 +279,10 @@ pub(super) fn recognise(
                     && b.max[k] <= h.location[k] + radius + 1e-4
             }) {
                 owned.insert(f);
-                hole_planes
-                    .entry(f)
-                    .or_default()
-                    .push((axis, h.location[axis]));
+                hole_planes.entry(f).or_default().push((
+                    axis,
+                    h.location[axis] - h.axis[axis] * super::depth::opening_cone(h),
+                ));
             }
         }
     }

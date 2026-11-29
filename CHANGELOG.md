@@ -8,6 +8,11 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Added
 
+- `dimensioning::Size::start`, `Hole::start` and `Required::start`: the faces a depth is measured
+  from (the planar surface the hole opens on, with its coplanar faces in the body); empty when
+  that surface is not planar. A stated depth of another value on the same feature (a file's
+  depth from a counterbore floor) keeps its value and gets the plane it then starts from.
+
 - `dimensioning::pattern_origins(&Input)`: the group support (`pattern[...]`, at its centre) of
   every established grid and bolt circle, as `plan`'s locations name it, including a pattern
   whose members a larger one takes, so a caller need not plan each pattern alone.
@@ -62,6 +67,14 @@ in [docs/alpha1.md](docs/alpha1.md).
   joins is conveyed by it, and a stated chain the origin does not reach gets one generated
   connection (to its station nearest the origin); CTC-01's x chain from plane 24 gets one
   location from plane 4, not three.
+
+- Planned hole depths are stated from the surface the hole opens on (Draftwright's settled
+  rules): `bore.depth` includes every recess outside the bore and the mouth chamfer or
+  countersink outside those; a counterbore or outer step counts the steps and spotface outside
+  it; far steps count from the far surface. On a square surface a depth is the exact span to its
+  floor, published to 0.01 mm. The spindle's bore reads 10 (was 9.2), CTC-05's 254 bore 101.6
+  (was 92.08), CTC-04's counterbored 12 mm bores 40 (was 20), and the floors these depths
+  measure need no separate location.
 
 ### Changed
 

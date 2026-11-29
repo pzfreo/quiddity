@@ -59,25 +59,24 @@ pub(super) fn location(
         tolerance: tolerance(input),
         reference: None,
         covers: vec![to.feature.clone()],
+        start: vec![],
     }
 }
 fn sizes(owner: &str, members: &[&Hole], input: &Input) -> Vec<Required> {
     let first = members[0];
-    let mut quantities = vec![Size {
-        role: "bore.diameter".into(),
-        nominal: first.diameter,
-        kind: SizeKind::Diameter,
-    }];
+    let mut quantities = vec![Size::new(
+        "bore.diameter".into(),
+        first.diameter,
+        SizeKind::Diameter,
+    )];
     // An unknown bottom leaves the bore's extent unestablished as a blind drilling depth.
     if let Some(depth) = first
         .depth
         .filter(|_| first.bottom != crate::features::holes::Bottom::Unknown)
     {
-        quantities.push(Size {
-            role: "bore.depth".into(),
-            nominal: depth,
-            kind: SizeKind::Length,
-        });
+        let mut size = Size::new("bore.depth".into(), depth, SizeKind::Length);
+        size.start = first.start.clone();
+        quantities.push(size);
     }
     quantities.extend(first.details.clone());
     quantities
@@ -95,6 +94,7 @@ fn sizes(owner: &str, members: &[&Hole], input: &Input) -> Vec<Required> {
             tolerance: tolerance(input),
             reference: None,
             covers: members.iter().map(|m| m.support.feature.clone()).collect(),
+            start: s.start,
         })
         .collect()
 }
@@ -458,6 +458,7 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
                     tolerance: tolerance(input),
                     reference: None,
                     covers: p.members.clone(),
+                    start: vec![],
                 });
                 PatternRole::Centre
             }
@@ -623,6 +624,52 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
     let specified: BTreeSet<_> = input.specified.iter().map(|r| r.id.clone()).collect();
     // An authored claim replaces its generated equivalent even when it supplies a
     // different tolerance. Do this before coincident generated claims merge covers.
+    // Where a stated depth of another value starts: its generated equivalent's floor, less
+    // the stated value, on a plane of the hole's body (e.g. the counterbore floor).
+    let mut starts: BTreeMap<Id, Vec<usize>> = BTreeMap::new();
+    for s in input
+        .specified
+        .iter()
+        .filter(|s| is_depth(s) && s.start.is_empty())
+    {
+        let Some(g) = out
+            .iter()
+            .find(|r| is_depth(r) && specified_equivalent(s, r))
+        else {
+            continue;
+        };
+        let start = if near(g.nominal, s.nominal) {
+            g.start.clone()
+        } else {
+            let hole = input
+                .holes
+                .iter()
+                .find(|h| s.covers.contains(&h.support.feature));
+            hole.and_then(|h| {
+                let axis = principal(h.direction)?;
+                let plane = |f: usize| {
+                    input
+                        .planes
+                        .iter()
+                        .find(|p| p.axis == axis && p.support.faces.contains(&f))
+                };
+                let from = plane(*g.start.first()?)?.support.at[axis];
+                let sign = h.direction[axis].signum();
+                let at = from + sign * (g.nominal - s.nominal);
+                input
+                    .planes
+                    .iter()
+                    .find(|p| {
+                        p.axis == axis
+                            && p.support.body == h.support.body
+                            && (p.support.at[axis] - at).abs() < 0.0051
+                    })
+                    .map(|p| p.support.faces.clone())
+            })
+            .unwrap_or_default()
+        };
+        starts.insert(s.id.clone(), start);
+    }
     out.retain(|r| {
         if let Some(authority) = input.specified.iter().filter(|s| specified_equivalent(s, r))
             .min_by_key(|s| &s.id) {
@@ -637,7 +684,12 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
             !specified.contains(&r.id)
         }
     });
-    out.extend(input.specified.clone());
+    out.extend(input.specified.iter().cloned().map(|mut s| {
+        if let Some(start) = starts.remove(&s.id) {
+            s.start = start;
+        }
+        s
+    }));
     depth_spans(&mut out, &mut conveyed, &specified, input);
     specified_chains(&mut out, &mut conveyed, input);
     let (required, mut conveyed) = consolidate(out, conveyed, &specified, input.policy.references);
@@ -787,7 +839,22 @@ fn depth_spans(
             let Some(axis) = principal(h.direction) else {
                 continue;
             };
-            let entry = h.support.at[axis];
+            // A depth starts at its published start faces (the surface the hole opens on).
+            let start = if role == "bore.depth" {
+                &h.start
+            } else {
+                h.details
+                    .iter()
+                    .find(|s| &s.role == role)
+                    .map_or(&h.start, |s| &s.start)
+            };
+            let entry = input
+                .planes
+                .iter()
+                .find(|p| {
+                    p.axis == axis && start.first().is_some_and(|f| p.support.faces.contains(f))
+                })
+                .map_or(h.support.at[axis], |p| p.support.at[axis]);
             let end = entry + h.direction[axis].signum() * r.nominal;
             // The depth's own planes: the hole's floor face's plane where it has one, else the
             // nearest plane in its body at the (0.01 mm published) station.
@@ -860,13 +927,18 @@ fn span(r: &Required) -> Option<(usize, f64, f64)> {
         None
     }
 }
+/// A depth of one hole quantity: a stated depth of another value on the same feature and role
+/// is the same requirement measured from another start (a file's depth from a counterbore floor).
+fn is_depth(r: &Required) -> bool {
+    matches!(&r.kind, Kind::Size { role, kind: SizeKind::Length, .. } if role.ends_with(".depth"))
+}
 fn specified_equivalent(a: &Required, b: &Required) -> bool {
     let canonical = |ids: &[String]| ids.iter().cloned().collect::<BTreeSet<_>>();
     if a.count != b.count
         || matches!(a.pattern, Some(PatternRole::Pitch { .. }))
             != matches!(b.pattern, Some(PatternRole::Pitch { .. }))
         || (matches!(a.pattern, Some(PatternRole::Pitch { .. })) && a.pattern != b.pattern)
-        || !near(a.nominal, b.nominal)
+        || (!near(a.nominal, b.nominal) && !(is_depth(a) && is_depth(b)))
     {
         return false;
     }

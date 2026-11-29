@@ -42,6 +42,7 @@ fn hole(n: usize, x: f64, y: f64) -> Hole {
         traversal: None,
         bottom: crate::features::holes::Bottom::Through,
         details: vec![],
+        start: vec![],
     }
 }
 fn pattern(i: &Input, arrangement: Arrangement) -> Pattern {
@@ -64,6 +65,7 @@ fn loc(id: &str, a: f64, b: f64, plane: bool) -> Required {
         tolerance: Tolerance::Untoleranced,
         reference: None,
         covers: vec![id.into()],
+        start: vec![],
     }
 }
 fn merged(
@@ -158,11 +160,7 @@ fn compound_hole_preserves_every_quantity() {
         ("countersink.diameter", 20., SizeKind::Diameter),
         ("countersink.angle", 90., SizeKind::Angle),
     ] {
-        h.details.push(Size {
-            role: role.into(),
-            nominal,
-            kind,
-        });
+        h.details.push(Size::new(role.into(), nominal, kind));
     }
     i.holes.push(h);
     let rs = plan(&i).0;
@@ -1058,11 +1056,11 @@ fn slit_segments_count_one_drilling_but_wide_gaps_blind_and_enlarged_bores_do_no
                 h.traversal = None;
             }
             if enlarged {
-                h.details.push(Size {
-                    role: "counterbore.diameter".into(),
-                    nominal: 12.,
-                    kind: SizeKind::Diameter,
-                });
+                h.details.push(Size::new(
+                    "counterbore.diameter".into(),
+                    12.,
+                    SizeKind::Diameter,
+                ));
             }
         }
         i.holes = vec![a, b];
@@ -1486,8 +1484,9 @@ fn inclined_hex_recess_walls_are_not_missing_step_levels_10038() {
 fn a_far_step_depth_starts_where_the_axis_meets_its_tilted_far_entry() {
     // CTC-02's two 115 mm far steps are entered through a plane tilted 2 degrees from the
     // square: the axis meets it 2.008 mm (57.5 sin 2 / cos 2) short of the trimmed wall's far
-    // reach, so the depth is 19.91329, not the wall's 21.92. The square 75 and 100 mm far steps
-    // keep their 8.
+    // reach, so the depth is 19.91329, not the wall's 21.92. Far steps count from the far
+    // surface: the 75 mm step inside the 115 reads 19.91329 + 8; the 100 mm step (outermost on
+    // its hole) keeps its 8.
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/ap242/nist/nist_ctc_02_asme1_ap242-e2.stp.gz");
     let part = crate::read_step_file(&path).unwrap();
@@ -1510,8 +1509,8 @@ fn a_far_step_depth_starts_where_the_axis_meets_its_tilted_far_entry() {
     assert_eq!(
         found,
         [
-            (75., 8.),
-            (75., 8.),
+            (75., 27.91329),
+            (75., 27.91329),
             (100., 8.),
             (100., 8.),
             (115., 19.91329),
@@ -1691,26 +1690,49 @@ fn a_boss_cap_no_record_claims_is_left_to_its_boss() {
     assert!(located(18) && located(160));
 }
 #[test]
-fn a_bore_floor_from_an_unlocated_entry_keeps_its_location() {
-    // CTC-05's 254 mm bore enters at a station no plane or location holds, so its 92.08 depth
-    // alone cannot locate its floor (face 38): the floor keeps its 101.6 location.
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/specify/nist_ctc_05_asme1_ap242.stp.gz");
-    let part = crate::read_step_file(&path).unwrap();
-    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
-    let hole = i.holes.iter().find(|h| h.depth == Some(92.08)).unwrap();
-    let entry = hole.support.at[2];
-    assert!(
-        !i.planes
+fn a_chamfered_bores_depth_starts_at_the_face_it_is_drilled_from() {
+    // Paul, "From the face": the depth counts from the mouth plane carrying the chamfer's outer
+    // edge, and publishes those faces as its start. Then the floor needs no location of its own.
+    let read = |f: &str| {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/specify")
+            .join(f);
+        let part = crate::read_step_file(&path).unwrap();
+        Input::from_recognition(&part, vec![], Policy::default()).unwrap()
+    };
+    let coplanar = |i: &Input, face: usize| {
+        i.planes
             .iter()
-            .any(|p| p.axis == 2 && (p.support.at[2] - entry).abs() < 1e-4)
-    );
-    let floor = plan(&i)
-        .0
-        .into_iter()
-        .find(|r| matches!(&r.kind, Kind::Location { to, axis: 2, .. } if to.faces == [38]))
+            .find(|p| p.support.faces.contains(&face))
+            .unwrap()
+            .support
+            .faces
+            .clone()
+    };
+    // CTC-05: the 254 mm bore under a 9.525 mm chamfer on face 8; floor face 38.
+    let i = read("nist_ctc_05_asme1_ap242.stp.gz");
+    let hole = i.holes.iter().find(|h| h.diameter == 254.).unwrap();
+    assert_eq!(hole.depth, Some(101.6));
+    assert_eq!(hole.start, coplanar(&i, 8));
+    let rs = plan(&i).0;
+    let depth = rs
+        .iter()
+        .find(|r| r.id == format!("dim:{}/bore.depth", hole.support.feature))
         .unwrap();
-    assert!((floor.nominal - 101.6).abs() < 1e-6);
+    assert_eq!(depth.nominal, 101.6);
+    assert!(!rs.iter().any(|r| matches!(&r.kind,
+        Kind::Location { to, axis: 2, .. } if to.faces == [38])));
+    // The spindle: the 4.2 bore under a 0.8 mm chamfer on the top face (0), floor face 5.
+    let i = read("spindle-sample.step.gz");
+    let hole = i.holes.iter().find(|h| h.diameter == 4.2).unwrap();
+    assert_eq!(hole.depth, Some(10.));
+    assert_eq!(hole.start, coplanar(&i, 0));
+    assert!(
+        i.steps
+            .shoulders
+            .iter()
+            .all(|p| p.support.feature != "plane:5")
+    );
 }
 #[test]
 fn curved_ends_are_measured_at_their_tangent_on_real_parts() {
@@ -1841,4 +1863,50 @@ fn stated_locations_are_one_chain_the_plan_connects_once() {
         assert!(c.by.iter().any(|b| b.starts_with("stored:")), "{c:?}");
     }
     assert!(stated.iter().all(|s| rs.contains(s)));
+}
+#[test]
+fn counterbored_depths_count_from_the_face_and_a_stated_floor_depth_keeps_its_start() {
+    // cgb202's 190 mm bore under a 200 mm, 35 deep counterbore: the bore depth counts from the
+    // face (271), not from the counterbore floor (236) (Draftwright, 25 Nov; CTC-04's oblique
+    // 12 mm bores likewise read 40, not 20). A file's own bore depth taken from that floor (236)
+    // keeps its value and says it starts at the floor.
+    let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(corpus).join("cadgenbench_inputs/cgb202.step.gz");
+    let part = crate::read_step_file(&path).unwrap();
+    let mut i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let rs = plan(&i).0;
+    let id = "dim:hole:1878.1879/bore.depth";
+    let bore = rs.iter().find(|r| r.id == id).unwrap().clone();
+    let cbore = rs
+        .iter()
+        .find(|r| r.id == "dim:hole:1878.1879/counterbore.depth")
+        .unwrap();
+    assert_eq!((bore.nominal, cbore.nominal), (271., 35.));
+    assert!(!bore.start.is_empty() && bore.start == cbore.start);
+    let mut stated = bore.clone();
+    stated.id = "stored:bore-depth".into();
+    stated.nominal = 236.;
+    stated.start = vec![];
+    stated.tolerance = Tolerance::Explicit("file".into());
+    i.specified = vec![stated];
+    let (rs, cs) = plan(&i);
+    assert!(!rs.iter().any(|r| r.id == id));
+    assert_eq!(
+        cs.iter().find(|c| c.id == id).unwrap().by,
+        ["stored:bore-depth"]
+    );
+    let kept = rs.iter().find(|r| r.id == "stored:bore-depth").unwrap();
+    assert_eq!(kept.nominal, 236.);
+    // It starts at the counterbore floor: a plane 35 inside the face, not the face.
+    let station = |faces: &[usize]| {
+        i.planes
+            .iter()
+            .find(|p| p.support.faces.contains(&faces[0]))
+            .map(|p| p.support.at[p.axis])
+            .unwrap()
+    };
+    assert!(!kept.start.is_empty());
+    assert!(((station(&kept.start) - station(&bore.start)).abs() - 35.).abs() < 1e-3);
 }

@@ -35,22 +35,75 @@ impl<'a> Depths<'a> {
         }
     }
 
-    pub fn bore(&self) -> f64 {
+    /// The bore's own length (from its top: a recess floor or the opening), and the tilted entry
+    /// plane it was measured from, if any.
+    pub fn bore(&self) -> (f64, Option<usize>) {
         let bore = self.at_diameter(self.hole.diameter);
         let Some((start, _)) = self.bounds(&bore) else {
-            return self.hole.depth;
+            return (self.hole.depth, None);
         };
         // Recognition includes a blind hole's bottom relief in its deep station.
         let Some((_, end)) = self.bounds(&self.cylinders) else {
-            return self.hole.depth;
+            return (self.hole.depth, None);
         };
         self.axial_depth(&bore, start, end, Mouth::Near)
-            .unwrap_or(self.hole.depth)
+            .map_or((self.hole.depth, None), |(d, f)| (d, Some(f)))
+    }
+
+    pub fn opening_cone(&self) -> f64 {
+        opening_cone(self.hole)
+    }
+
+    /// The axial depth of a mouth chamfer at the far end of a through hole.
+    pub fn far_cone(&self) -> f64 {
+        self.hole
+            .mouth_chamfers
+            .iter()
+            .find(|c| dot(c.axis, self.hole.axis) < -1. + 1e-6)
+            .map_or(0., |c| c.depth)
+    }
+
+    /// The planar faces perpendicular to the axis at axial station `at` (`dot(point, axis)`),
+    /// coplanar in the hole's body: where a depth stated from that surface starts.
+    pub fn surface(&self, at: f64, solid: Option<usize>) -> Vec<usize> {
+        let axis = self.hole.axis;
+        self.part
+            .faces
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| {
+                f.solid == solid
+                    && matches!(&f.surface, Surface::Plane { frame }
+                        if dot(frame.z, axis).abs() > 1. - 1e-9
+                            && (dot(frame.origin, axis) - at).abs() <= 1e-4)
+            })
+            .map(|(i, _)| i)
+            .collect()
     }
 
     /// The depth of a step entered from `mouth`: the near (drilled) end, or the far end of a
     /// through hole (`far_steps`), whose entry is the stage's deep station along the axis.
-    pub fn enlargement(&self, diameter: f64, nominal: f64, mouth: Mouth) -> f64 {
+    pub fn enlargement(&self, diameter: f64, nominal: f64, mouth: Mouth) -> (f64, Option<usize>) {
+        self.stage(diameter, nominal, mouth)
+            .and_then(|(start, end, stage)| self.axial_depth(&stage, start, end, mouth))
+            .map_or((nominal, None), |(d, f)| (d, Some(f)))
+    }
+
+    /// The deep station (`dot(point, axis)`) of a near step's floor, or of the bore's bottom
+    /// (`diameter` None), exactly as the walls reach it.
+    pub fn floor(&self, step: Option<(f64, f64)>) -> Option<f64> {
+        match step {
+            None => self.bounds(&self.cylinders).map(|b| b.1),
+            Some((diameter, nominal)) => self.stage(diameter, nominal, Mouth::Near).map(|s| s.1),
+        }
+    }
+
+    fn stage(
+        &self,
+        diameter: f64,
+        nominal: f64,
+        mouth: Mouth,
+    ) -> Option<(f64, f64, Vec<&'a CylinderEvidence>)> {
         let mut remaining = self.at_diameter(diameter);
         let mut stages = Vec::new();
         // Identical enlargements can occur at opposite mouths. Keep their actual
@@ -85,9 +138,7 @@ impl<'a> Depths<'a> {
             Mouth::Near => stages.first(),
             Mouth::Far => stages.last(),
         };
-        stage
-            .and_then(|(start, end, stage)| self.axial_depth(stage, *start, *end, mouth))
-            .unwrap_or(nominal)
+        stage.cloned()
     }
 
     fn at_diameter(&self, diameter: f64) -> Vec<&'a CylinderEvidence> {
@@ -116,7 +167,7 @@ impl<'a> Depths<'a> {
         start: f64,
         end: f64,
         mouth: Mouth,
-    ) -> Option<f64> {
+    ) -> Option<(f64, usize)> {
         let axis = self.hole.axis;
         let mut entries = Vec::new();
         for c in cylinders {
@@ -154,7 +205,7 @@ impl<'a> Depths<'a> {
                     Mouth::Far => (station + swing - end).abs() < 1e-6 && station > start,
                 };
                 if trims {
-                    entries.push(station);
+                    entries.push((station, f));
                 }
             }
         }
@@ -164,11 +215,34 @@ impl<'a> Depths<'a> {
             Mouth::Near => (start, end),
             Mouth::Far => (end, start),
         };
-        let station = entries
+        let (station, face) = entries
             .into_iter()
-            .min_by(|a, b| (a - entry).abs().total_cmp(&(b - entry).abs()))?;
-        Some(round_measurement((floor - station).abs(), 6))
+            .min_by(|a, b| (a.0 - entry).abs().total_cmp(&(b.0 - entry).abs()))?;
+        Some((round_measurement((floor - station).abs(), 6), face))
     }
+}
+
+/// The axial depth of the cone outside the hole's recorded opening (the top of its outermost
+/// cylinder): a mouth chamfer or a countersink seat there. Depths are stated from the surface
+/// the hole opens on, outside it (Draftwright #568: the hole is drilled first, then the
+/// countersink or chamfer).
+pub(super) fn opening_cone(h: &HoleRecord) -> f64 {
+    let opening = dot(*h.location, h.axis);
+    let at_opening = |axis: crate::kernel::geom::V3, wide: crate::kernel::geom::V3, depth: f64| {
+        dot(axis, h.axis) > 1. - 1e-6
+            && (opening - dot(wide, h.axis) - depth).abs() <= 1e-3 + depth * 1e-4
+    };
+    h.mouth_chamfers
+        .iter()
+        .find(|c| at_opening(c.axis, *c.location, c.depth))
+        .map(|c| c.depth)
+        .or_else(|| {
+            h.csink
+                .as_ref()
+                .filter(|c| at_opening(c.axis, *c.location, c.depth))
+                .map(|c| c.depth)
+        })
+        .unwrap_or(0.)
 }
 
 #[cfg(test)]
@@ -196,7 +270,7 @@ mod tests {
         hole.bottom = crate::features::holes::Bottom::Flat;
         let cylinders = crate::features::Context::new(&part).cylinders().to_vec();
         assert_eq!(
-            Depths::new(&part, &hole, &[98, 99], &cylinders).bore(),
+            Depths::new(&part, &hole, &[98, 99], &cylinders).bore().0,
             21.484724
         );
         let Surface::Plane { frame } = part.faces[619].surface else {
@@ -206,7 +280,7 @@ mod tests {
         // evidence and its original depth stay fixed for the fallback check.
         part.faces[619].surface = Surface::Sphere { frame, radius: 1. };
         let depths = Depths::new(&part, &hole, &[98, 99], &cylinders);
-        assert_eq!(depths.bore(), 23.49);
-        assert_eq!(depths.enlargement(115., 23.49, Mouth::Near), 23.49);
+        assert_eq!(depths.bore().0, 23.49);
+        assert_eq!(depths.enlargement(115., 23.49, Mouth::Near).0, 23.49);
     }
 }

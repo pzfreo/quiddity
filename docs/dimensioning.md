@@ -63,7 +63,10 @@ as `inclined plane`, with its inclination ("a plane inclined N° to the axis (a 
 Pocket/recess floors and walls, slot walls, boss/pad tops, turned faces, chamfers,
 fillets and other later-slice feature faces remain owned by their accepted families;
 they never become raw plane intervals. Pocket floor and cylindrical boss cap ownership includes consulted
-constituent faces from the same recognition run, rather than just defining walls. Hole floors and bounded axial annular shoulders adjacent to recognised hole walls
+constituent faces from the same recognition run, rather than just defining walls. Hole depths are stated from the surface the hole opens on (the face it is drilled from): a bore
+depth includes the recesses outside it and the mouth chamfer or countersink outside those, a
+counterbore-class step counts the steps and spotface outside it, and far steps count from the
+far surface; `Size::start` (and `Hole::start`, `Required::start`) names those faces. Hole floors and bounded axial annular shoulders adjacent to recognised hole walls
 belong to their hole size/depth; larger entry/support faces remain step evidence.
 Unclaimed interior planes outside the ladder/shoulders are explicitly deferred as
 `non-step plane`. Outer prismatic extents are required between real faces on both bounds. A side

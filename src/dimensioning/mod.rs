@@ -56,7 +56,9 @@ pub struct Hole {
     pub support: Support,
     pub direction: Point,
     pub diameter: f64,
-    /// None for through holes: their material traversal length is not a size requirement.
+    /// From the surface the hole opens on (the face it is drilled from, outside any mouth
+    /// chamfer, countersink or recess), to the bottom. None for through holes: their material
+    /// traversal length is not a size requirement.
     /// For an unknown bottom it is the bore's measured extent, which `plan` reports as conveyed
     /// rather than stating as a blind depth.
     /// Sloping planar entries are measured from the axis/entry-plane intersection.
@@ -65,6 +67,10 @@ pub struct Hole {
     pub traversal: Option<f64>,
     pub bottom: crate::features::holes::Bottom,
     pub details: Vec<Size>,
+    /// The faces `depth` is measured from: the planar face the hole is drilled from and its
+    /// coplanar faces in the body; empty when that face is not planar.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub start: Vec<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -74,6 +80,10 @@ pub struct Size {
     pub role: String,
     pub nominal: f64,
     pub kind: SizeKind,
+    /// For a depth, the faces it is measured from (the planar surface the step opens on, with
+    /// its coplanar faces in the body); empty for other sizes or a nonplanar start.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub start: Vec<usize>,
 }
 
 impl Size {
@@ -84,6 +94,7 @@ impl Size {
             role,
             nominal,
             kind,
+            start: vec![],
         }
     }
 }
@@ -258,6 +269,11 @@ pub struct Required {
     pub reference: Option<Vec<Id>>,
     /// All quantities stated by this requirement, including displaced coincident claims.
     pub covers: Vec<FeatureId>,
+    /// For a depth, the faces it is measured from (its feature's `Size::start`); for a specified
+    /// depth of another value on the same feature, the plane it then starts from (e.g. a
+    /// counterbore floor). Empty otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub start: Vec<usize>,
 }
 
 impl Required {
@@ -273,6 +289,7 @@ impl Required {
             tolerance,
             reference: None,
             covers: Vec::new(),
+            start: Vec::new(),
         }
     }
 }
