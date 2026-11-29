@@ -169,6 +169,9 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 - mfcad 10127's bore floor is now measured by its depth: stage 2 locates the bore's entry plane,
   so rc.3's unlocated-entry exception no longer applies to it (cgb217's 24.5 bores keep theirs).
+- When an axis's origin lies between its ends (an interior datum such as GRM-05's shoulder B)
+  and no stated location joins it to either end, the plan adds one location from the origin to
+  the nearer end: the overall extent alone left the origin's place along the part undetermined.
 
 ### Tests
 

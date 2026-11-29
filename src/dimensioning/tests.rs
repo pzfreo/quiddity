@@ -2650,3 +2650,40 @@ fn a_depth_with_no_planar_start_starts_on_its_circular_rim() {
     )));
     assert!(((h.ends[1].station - h.ends[0].station).abs() - 24.5).abs() < 0.0051);
 }
+
+#[test]
+fn an_interior_origin_is_joined_to_the_envelope() {
+    // GRM-05 with Specify's default datums (A the cylinder, B the shoulder plane 2): the overall
+    // 32 joined planes 3 and 8 to each other but neither to datum B, so B's place along the bolt
+    // was undetermined. One location from B to the nearer end (plane 3, 14) joins them; the other
+    // end is not located again (no closed chain).
+    let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(corpus).join("gramel/GRM-05_depth_lock_bolt.step");
+    let part = crate::read_step_file(&path).unwrap();
+    let mut i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    i.datums = vec![
+        Datum::new("A".into(), vec![0]),
+        Datum::new("B".into(), vec![2]),
+    ];
+    let rs = plan(&i).0;
+    let along: Vec<_> = rs
+        .iter()
+        .filter(|r| r.kind.axis() == Some(2))
+        .map(|r| (r.id.as_str(), (r.nominal * 1000.).round() / 1000.))
+        .collect();
+    assert!(
+        along.contains(&("dim:plane:2/to/plane:3/2", 14.)),
+        "{along:?}"
+    );
+    assert!(
+        along.contains(&("dim:plane:3/to/plane:8/2", 32.)),
+        "{along:?}"
+    );
+    assert!(
+        !along
+            .iter()
+            .any(|(id, _)| *id == "dim:plane:2/to/plane:8/2")
+    );
+}

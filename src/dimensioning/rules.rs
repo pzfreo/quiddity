@@ -761,6 +761,7 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
         on_outline_axis(&mut out, &mut conveyed, input);
         let (mut required, conveyed) = finish(input, out, conveyed);
         positioned(&mut required, input);
+        connect_envelope(&mut required, input);
         return (required, conveyed);
     }
     // Each location contract's claims join the specified requirements, planned before any
@@ -773,7 +774,71 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
     on_outline_axis(&mut out, &mut conveyed, &effective);
     let (mut required, conveyed) = finish(&effective, out, conveyed);
     positioned(&mut required, &effective);
+    connect_envelope(&mut required, &effective);
     (required, conveyed)
+}
+
+/// An axis's overall extent ties both its ends together, but not to an interior origin (a datum
+/// shoulder): when no stated locations join the origin's station to either end, one location
+/// joins it to the nearer end (then the lexically first), so every station of the axis is
+/// reached from its origin. This bridges two separate chains, so it never closes one.
+fn connect_envelope(required: &mut Vec<Required>, input: &Input) {
+    for axis in 0..3 {
+        let Some((lo, hi)) = super::levels::overall(input, axis) else {
+            continue;
+        };
+        let extent = location(&lo, &hi, axis, None, input).id;
+        if !required.iter().any(|r| r.id == extent) {
+            continue;
+        }
+        let from = origin(input, axis);
+        let at = from.at[axis];
+        if from.faces.is_empty() || near(at, lo.at[axis]) || near(at, hi.at[axis]) {
+            continue;
+        }
+        // The stations the origin reaches through located spans along this axis.
+        let edges: Vec<(f64, f64)> = required
+            .iter()
+            .filter(|r| r.kind.axis() == Some(axis))
+            .filter_map(|r| match &r.kind {
+                Kind::Location { from, to, .. } => Some((from.at[axis], to.at[axis])),
+                _ => None,
+            })
+            .collect();
+        let mut reached = vec![at];
+        let mut grew = true;
+        while grew {
+            grew = false;
+            for &(a, b) in &edges {
+                for (x, y) in [(a, b), (b, a)] {
+                    if reached.iter().any(|r| near(*r, x)) && !reached.iter().any(|r| near(*r, y)) {
+                        reached.push(y);
+                        grew = true;
+                    }
+                }
+            }
+        }
+        if reached
+            .iter()
+            .any(|r| near(*r, lo.at[axis]) || near(*r, hi.at[axis]))
+        {
+            continue;
+        }
+        let end = [&lo, &hi]
+            .into_iter()
+            .min_by(|a, b| {
+                (a.at[axis] - at)
+                    .abs()
+                    .total_cmp(&(b.at[axis] - at).abs())
+                    .then(a.feature.cmp(&b.feature))
+            })
+            .unwrap();
+        let r = location(&from, end, axis, None, input);
+        if !required.iter().any(|o| o.id == r.id) {
+            required.push(r);
+            required.sort_by(|a, b| a.id.cmp(&b.id));
+        }
+    }
 }
 
 /// A hole or pattern centre on the axis of the outline cylinder (one that fills the part's
