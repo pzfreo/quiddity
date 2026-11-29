@@ -40,8 +40,7 @@ continue to match the Rust recognition API.
 The adapter supplies `holes`, `sizes`, `patterns`, all principal `planes` (including later-slice
 planes for datum lookup), `steps`, `cartesian_envelope`, `deferred`, `round_axes`,
 `bounds`, `datums`, `specified` and `policy`. `StepLevels` contains the ladder axis,
-its accepted height supports and tied shoulder planes. Merely appearing in `planes`
-does **not** make a plane a requirement. `Deferred` contains a face-derived id,
+its accepted height supports and its shoulder planes, located from their axis's origin. `Deferred` contains a face-derived id,
 faces and the owning family. A deferral counts an ownership claim, not a dimension:
 several recognised families can describe the same face. A turned/round or whole-stock
 envelope has three deferred Cartesian extent claims, dropped for the axes its length and outer
@@ -62,16 +61,21 @@ The height ladder uses only interior horizontal support proposals (0.5 mm cluste
 only finds the levels: each height is one exact principal plane station, so a cluster over
 several planes gives one height per plane, and a level face on no principal plane is deferred
 as `inclined plane`, with its inclination ("a plane inclined N° to the axis (a draft face)").
-Pocket/recess floors and walls, slot walls, boss/pad tops, turned faces, chamfers,
-fillets and other later-slice feature faces remain owned by their accepted families;
-they never become raw plane intervals. Pocket floor and cylindrical boss cap ownership includes consulted
+Pocket/recess floors and walls, slot walls, boss/pad tops and turned faces never become
+heights on the ladder; their families' other quantities (corner radii, chamfers, fillets) remain
+deferred. Every interior principal plane level that is not a height is a shoulder located from its
+axis's origin at its exact plane station (Specify's general.rs plane levels): the recognised step
+levels, the planes of the turned, pocket, slot, section-recess, channel and flat families, plate
+thicknesses and through-step sections (whose own grammar stays deferred), and planes no family
+claims. The exceptions are a plane on a bound of the part (the envelope states it), a hole step's
+floor, a bore floor whose entry is located (its depth measures it), and a face accounting calls
+Supporting (a boss's free-end cap). Pocket floor and cylindrical boss cap ownership includes consulted
 constituent faces from the same recognition run, rather than just defining walls. Hole depths are stated from the surface the hole opens on (the face it is drilled from): a bore
 depth includes the recesses outside it and the mouth chamfer or countersink outside those, a
 counterbore-class step counts the steps and spotface outside it, and far steps count from the
 far surface; `Size::start` (and `Hole::start`, `Required::start`) names those faces. Hole floors and bounded axial annular shoulders adjacent to recognised hole walls
 belong to their hole size/depth; larger entry/support faces remain step evidence.
-Unclaimed interior planes outside the ladder/shoulders are explicitly deferred as
-`non-step plane`. Outer prismatic extents are required between real faces on both bounds. A side
+An interior plane none of these locates is deferred as `non-step plane`. Outer prismatic extents are required between real faces on both bounds. A side
 with no principal plane on its bound measures from the curved (or inclined) face(s) touching it,
 at the tangent station (`Input.ends`, `plane: false`); only a side with no face on its bound gets
 no location, conveyed as having no physical support (no location is anchored to the bounding

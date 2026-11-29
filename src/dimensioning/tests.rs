@@ -1164,10 +1164,9 @@ fn pocket_floor_is_deferred_and_never_acquires_a_step_height() {
     assert!(!pockets.is_empty());
     assert!(i.steps.heights.is_empty());
     let (rs, cs) = plan(&i);
-    // The envelope, and an interim location of the floor's recognised step level: the pocket
-    // family is not dimensioned by the planner yet (after 0.7.0), so its floor level is located
-    // as a shoulder, never as a height on the ladder.
-    assert_eq!(rs.len(), 4);
+    // The envelope, and the pocket's plane levels (its floor and four walls), each located from
+    // its axis's origin as a shoulder, never as a height on the ladder.
+    assert_eq!(rs.len(), 8);
     let floor: Vec<_> = i.steps.shoulders.iter().filter(|p| p.axis == 2).collect();
     assert_eq!(floor.len(), 1);
     assert!(
@@ -1861,12 +1860,28 @@ fn a_plain_blind_holes_floor_gets_no_shoulder_on_specifys_parts() {
             .collect::<Vec<_>>()
     };
     assert_eq!(shoulders("pin.step.gz"), [("plane:2".to_string(), 0)]);
-    let assembly = shoulders("assembly.step.gz");
+    // Each pin of the assembly: its bottom (z 3.616) and shoulder (15.616) are located, but not
+    // its bore floor, 8 below its top face (27.616).
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/specify/assembly.step.gz");
+    let part = crate::read_step_file(&path).unwrap();
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let floor = i.bounds[1][2] - 8.;
     for body in [1, 2] {
-        assert_eq!(
-            assembly.iter().filter(|(_, b)| *b == body).count(),
-            1,
-            "{assembly:?}"
+        let mut stations: Vec<_> = i
+            .steps
+            .shoulders
+            .iter()
+            .filter(|p| p.body == body && p.axis == 2)
+            .map(|p| ((p.support.at[2] - i.bounds[0][2]) * 1000.).round() / 1000.)
+            .collect();
+        stations.sort_by(f64::total_cmp);
+        assert_eq!(stations, [10., 22.], "body {body}");
+        assert!(
+            i.steps
+                .shoulders
+                .iter()
+                .all(|p| p.axis != 2 || (p.support.at[2] - floor).abs() > 1e-3)
         );
     }
 }
@@ -1907,7 +1922,13 @@ fn stated_locations_are_one_chain_the_plan_connects_once() {
         })
         .map(|r| r.id.as_str())
         .collect();
-    assert_eq!(x_from_4, ["dim:plane:4/to/plane:24/0"]);
+    // Other x levels (2.2) are located from plane 4 too; of the chain, only 24 is.
+    assert!(x_from_4.contains(&"dim:plane:4/to/plane:24/0"));
+    assert!(
+        !x_from_4
+            .iter()
+            .any(|id| id.ends_with("plane:20.28/0") || id.ends_with("plane:8.44/0"))
+    );
     for id in [
         "dim:plane:4/to/plane:8.44/0",
         "dim:plane:4/to/plane:20.28/0",
@@ -2039,4 +2060,40 @@ fn turned_step_diameters_are_stated_on_their_cylinders() {
         !cs.iter()
             .any(|c| c.id.starts_with("deferred:turned_steps:"))
     );
+}
+
+#[test]
+fn every_interior_plane_level_is_located_at_its_exact_station() {
+    // Specify's general.rs levels: every plane level of the pocket, slot, channel, flat and
+    // turned families, and planes no family claims, is located from its axis's origin at the
+    // plane's own station; none is left deferred as a non-step plane or turned profile.
+    for name in ["GRM-02_shaft.step.gz", "general_locations_plate.step.gz"] {
+        let (i, rs, cs) = specify_part(name);
+        for p in &i.planes {
+            let at = p.support.at[p.axis];
+            if (at - i.bounds[0][p.axis]).abs() < 1e-4 || (at - i.bounds[1][p.axis]).abs() < 1e-4 {
+                continue;
+            }
+            let located = rs.iter().any(|r| {
+                matches!(&r.kind, Kind::Location { to, axis, .. }
+                    if *axis == p.axis && to.body == p.support.body && to.at[p.axis] == at)
+            }) || cs.iter().any(|c| {
+                c.id.ends_with(&format!("/to/{}/{}", p.support.feature, p.axis))
+            });
+            let hole_floor = i
+                .holes
+                .iter()
+                .any(|h| p.support.faces.iter().any(|f| h.support.faces.contains(f)));
+            assert!(
+                located || hole_floor,
+                "{name}: {} at {at}",
+                p.support.feature
+            );
+        }
+        assert!(
+            !cs.iter()
+                .any(|c| c.why.contains("non-step plane") || c.why.contains("turned profile")),
+            "{name}"
+        );
+    }
 }

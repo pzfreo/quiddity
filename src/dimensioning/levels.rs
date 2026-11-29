@@ -624,33 +624,23 @@ pub(super) fn recognise(
             }
         }
     }
-    // The recognised step levels along every frame axis: each plane such a level lies on is a
-    // shoulder on its axis, unless it is a hole step's or bore's floor (the hole's own bounded
-    // axial planes: its depths measure them), a face accounting calls Supporting (a boss's
-    // free-end cap no record claims: the boss owns it), or its station is already a height or a
-    // shoulder. This includes planes the height ladder leaves to the pocket, boss and turned
-    // families: an interim location until the planner dimensions those families (after 0.7.0).
+    // Every principal plane level not stated otherwise is located from its axis's origin
+    // (Specify's general.rs levels, at exact plane stations): the recognised step levels and the
+    // planes of the turned, pocket, slot, section-recess, channel and flat families, plate
+    // thicknesses and through-step sections (whose own grammar stays deferred), and planes no
+    // family claims. It is not, when it lies on a bound of the part (the envelope states it),
+    // its station is already a height or a shoulder, or every face is a hole's own:
+    // a hole step's or bore's floor (its depths measure it), or a face accounting calls Supporting (a boss's free-end cap no record claims: the boss owns it).
     // A bore floor's depth locates it only from a located entry: a bound plane, a height, a
-    // shoulder, or another step level's plane at the entry station. From an unlocated entry
-    // (cgb217's 24.5 bores, mfcad 10127) the floor keeps its shoulder.
-    let level_stations: Vec<(usize, f64)> = found
-        .step_levels
+    // shoulder, or another located plane at the entry station. From an unlocated entry (cgb217's
+    // 24.5 bores) the floor keeps its location.
+    let own = |f: &usize| {
+        step_floors.contains(f) || supporting.contains(f) || hole_planes.contains_key(f)
+    };
+    let level_stations: Vec<(usize, f64)> = planes
         .iter()
-        .zip(&found.defining["step_levels"])
-        .filter_map(|(level, faces)| {
-            let axis = ['x', 'y', 'z']
-                .iter()
-                .position(|&a| a == level.height_axis)?;
-            Some(
-                planes
-                    .iter()
-                    .filter(move |p| {
-                        p.axis == axis && p.support.faces.iter().any(|f| faces.contains(f))
-                    })
-                    .map(move |p| (axis, p.support.at[axis])),
-            )
-        })
-        .flatten()
+        .filter(|p| !p.support.faces.iter().all(own))
+        .map(|p| (p.axis, p.support.at[p.axis]))
         .collect();
     let shoulder_stations: Vec<(usize, f64)> = shoulders
         .iter()
@@ -671,28 +661,30 @@ pub(super) fn recognise(
             .get(f)
             .is_some_and(|entries| entries.iter().all(|&(k, at)| entry_located(k, at)))
     };
-    for (level, faces) in found.step_levels.iter().zip(&found.defining["step_levels"]) {
-        let Some(axis) = ['x', 'y', 'z'].iter().position(|&a| a == level.height_axis) else {
-            continue;
-        };
-        for plane in planes
-            .iter()
-            .filter(|p| p.axis == axis && p.support.faces.iter().any(|f| faces.contains(f)))
-        {
-            let at = plane.support.at[axis];
-            let same = |s: &Support| s.body == plane.support.body && (s.at[axis] - at).abs() < 1e-4;
-            if plane
+    let mut ordered: Vec<&Plane> = planes.iter().collect();
+    ordered.sort_by(|a, b| {
+        a.axis
+            .cmp(&b.axis)
+            .then(a.support.at[a.axis].total_cmp(&b.support.at[b.axis]))
+            .then(a.support.feature.cmp(&b.support.feature))
+    });
+    for plane in ordered {
+        let axis = plane.axis;
+        let at = plane.support.at[axis];
+        let same = |s: &Support| s.body == plane.support.body && (s.at[axis] - at).abs() < 1e-4;
+        if (at - lo[axis]).abs() < 1e-4
+            || (at - hi[axis]).abs() < 1e-4
+            || plane
                 .support
                 .faces
                 .iter()
                 .all(|f| step_floors.contains(f) || measured_floor(f) || supporting.contains(f))
-                || (axis == 2 && heights.iter().any(same))
-                || shoulders.iter().any(|p| p.axis == axis && same(&p.support))
-            {
-                continue;
-            }
-            shoulders.push(plane.clone());
+            || (axis == 2 && heights.iter().any(same))
+            || shoulders.iter().any(|p| p.axis == axis && same(&p.support))
+        {
+            continue;
         }
+        shoulders.push(plane.clone());
     }
     let steps = StepLevels {
         axis: 2,

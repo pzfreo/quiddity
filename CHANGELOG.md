@@ -61,7 +61,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 - A blind bore's flat floor gets no step-level shoulder location when the bore's entry station is
   itself located (a bound plane, height, shoulder or step level): the depth then measures it
   (the pin's 24 mm; string_post, mfcad 10252 and holdout 118). From an unlocated entry the floor
-  keeps its location (cgb217's three 24.5 bores, mfcad 10127).
+  keeps its location (cgb217's three 24.5 bores).
 - A planned plane-to-plane location between a hole's own entry and floor planes (or planes
   coplanar with them in its body), the span its near depth states, is conveyed by that depth, so
   a coplanar multi-face shoulder on a floor measured from the entry face is stated once.
@@ -101,6 +101,14 @@ in [docs/alpha1.md](docs/alpha1.md).
   215). Other boss-family planes, including caps a step level claims, keep their interim
   locations. The group comes from the published recognition, a second recognition run inside
   `Input::from_recognition` (about a third of its instructions on cgb202).
+- The dimensioning plan locates every interior principal plane level from its axis's origin at
+  the plane's exact station (Specify's general.rs plane levels, without its centroids): the
+  turned, pocket, slot, section-recess, channel and flat families' planes, plate thicknesses,
+  through-step sections and planes no family claims, beside the step levels it already located.
+  They are no longer deferred as `non-step plane` or `turned profile` (the families' other
+  quantities stay deferred). Exceptions: planes on a bound, hole step floors, a bore floor whose
+  entry is located (now also mfcad 10127's, whose entry plane is located), and Supporting
+  boss caps. A plane level on a hole's axis station merges into the hole's location as before.
 
 ### Tests
 
