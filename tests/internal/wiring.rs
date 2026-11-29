@@ -301,6 +301,18 @@ fn families_are_wired_and_their_records_fingerprinted_field_by_field() {
             found.entry("oriented_slot_patterns".into()).or_default(),
         );
     }
+    // Nor is a capped cylindrical interior void, nor a channel with an end wall (a channel runs
+    // open at both ends, but its walls are a slot's, end walls included).
+    leaves(
+        &serde_json::json!({"cylinder": {"diameter": 4.0, "length": 10.0, "axis": [0.0, 0.0, 1.0]}}),
+        "",
+        found.entry("interior_voids".into()).or_default(),
+    );
+    leaves(
+        &serde_json::json!({"end_walls": [3, null]}),
+        "",
+        found.entry("channels".into()).or_default(),
+    );
     let mut used: BTreeSet<(String, &str)> = BTreeSet::new();
     for (key, paths) in &found {
         for path in paths {
