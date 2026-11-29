@@ -16,9 +16,14 @@ in [docs/alpha1.md](docs/alpha1.md).
   (`dim:<from>/to/<to>/<k>`); an inclined one ends in `/normal`.
 - `dimensioning::Policy` gains `draft_angle_max_deg` (default 5; absent in older JSON) and is
   no longer `Eq` (it holds an `f64`).
+- `dimensioning::Input.inclined` now includes draft faces, and `Input.deferred` no longer holds
+  the `inclined plane` (draft) or `inclined origin` deferrals: `plan` applies the draft limit
+  and adds them (see Changed). Code reading those fields directly sees different contents.
 
 ### Added
 
+- `dimensioning::InclinedLevel`: a step level's faces on no principal plane, each with its
+  inclination (`Input.inclined_levels`).
 - `quiddity::mates::cylinder_mates` and `planar_contacts`: across the placed instances of an
   assembly's parts, the cylindrical faces that share an axis and meet along it (with which side
   is a bore, and both diameters), and the flat faces that face each other in one plane with
