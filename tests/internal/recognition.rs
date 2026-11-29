@@ -5,7 +5,7 @@
 //!
 //! The document is the default recognition: the part recognised in its own frame and reported
 //! in the file's coordinates (review M8). Over the corpus it must not depend on the part's
-//! placement; see [`the_default_document_moves_with_the_part`].
+//! placement; see [`document_problems`].
 
 use super::common;
 use super::slices;
@@ -350,15 +350,6 @@ fn rotation(axis: [f64; 3], degrees: f64, translation: [f64; 3]) -> Placement {
             translation[2],
         ],
     ]
-}
-
-fn corpus_files() -> Vec<String> {
-    common::load("corpus.json")["files"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|e| e["file"].as_str().unwrap().to_string())
-        .collect()
 }
 
 /// A record as compared: its family, faces, parameters (as some mapping left them) and the
@@ -719,67 +710,62 @@ fn unexplained(
     problems
 }
 
-/// Every corpus part's default document, read unmoved, under `tests/invariance.rs`'s motions and
-/// under the generic rotation, and carried back by the motion's inverse, must find the same
-/// features on the same faces, with every parameter in the file's coordinates agreeing (to one
-/// part in a million, or within one step of a two-decimal grid, which is round-off rounded in one
-/// placement and not the other). A parameter left in the frame (a letter, a coordinate along a
-/// frame axis) is compared in the frame: the moved part's frame must be the unmoved one moved, and
-/// the records carried into it must agree. Differences are listed in
-/// `tests/fixtures/references/framed_document.json` under the motion's name.
-///
-/// One test per slice of the corpus (`tests/support/slices.rs`); the grid count printed is the
-/// slice's.
-fn moves_with_the_part(k: usize, n: usize) {
-    let Some(dir) = common::corpus_dir() else {
-        assert!(
-            std::env::var_os("QUIDDITY_CORPUS_REQUIRED").is_none(),
-            "QUIDDITY_CORPUS_REQUIRED is set but the corpus was not found"
-        );
-        eprintln!("corpus not found; set QUIDDITY_CORPUS");
-        return;
-    };
+/// The motions the default document is read under: `tests/invariance.rs`'s motions (with the
+/// axis cycle that file dropped) and the generic rotation.
+pub(super) fn document_motions() -> Vec<(&'static str, Placement)> {
     let mut motions: Vec<(&str, Placement)> = MOTIONS
         .iter()
         .map(|(name, r, t)| (*name, [0, 1, 2].map(|i| [r[i][0], r[i][1], r[i][2], t[i]])))
         .collect();
     motions.push((GENERIC, rotation([1.0, 2.0, 3.0], 37.0, T)));
-    let all = corpus_files();
-    let files = slices::slice(&all, k, n);
-    // Every part's default recognition unmoved and under every motion, all spread over every
-    // core at once (so a costly part's readings run side by side).
-    let readings: Vec<(usize, &Placement)> = (0..files.len())
-        .flat_map(|i| {
-            std::iter::once(&IDENTITY)
-                .chain(motions.iter().map(|(_, p)| p))
-                .map(move |p| (i, p))
-        })
-        .collect();
-    let mut read = common::parallel::map(&readings, |&(i, placement)| {
-        let path = dir.join(&files[i]);
-        serve::recognise_step(&path.to_string_lossy(), placement).map(|(part, recognition, _)| {
-            super::vector_publication::validate_boxes(
-                &serde_json::to_value(&recognition.features).unwrap(),
-                &part,
-            );
-            let document = recognition::document(&recognition, part.faces.len());
-            (recognition, document)
-        })
-    })
-    .into_iter();
+    motions
+}
+
+/// *part*'s default recognition (`correspondence::recognise`, which `serve::recognise_step`
+/// runs on the part it reads), its published boxes validated, and its document.
+pub(super) fn default_document(part: &quiddity::Part) -> (Recognition, RecognitionDocument) {
+    let recognition = correspondence::recognise(part);
+    super::vector_publication::validate_boxes(
+        &serde_json::to_value(&recognition.features).unwrap(),
+        part,
+    );
+    let document = recognition::document(&recognition, part.faces.len());
+    (recognition, document)
+}
+
+/// Every corpus part's default document, read unmoved, under [`document_motions`], and carried
+/// back by the motion's inverse, must find the same features on the same faces, with every
+/// parameter in the file's coordinates agreeing (to one part in a million, or within one step of
+/// a two-decimal grid, which is round-off rounded in one placement and not the other). A
+/// parameter left in the frame (a letter, a coordinate along a frame axis) is compared in the
+/// frame: the moved part's frame must be the unmoved one moved, and the records carried into it
+/// must agree. Differences are listed in `tests/fixtures/references/framed_document.json` under
+/// the motion's name.
+///
+/// Checked over slice *k* of *n* of the corpus (`tests/support/slices.rs`) by
+/// `tests/invariance.rs`'s motion pass, which reads each part once per placement for this and
+/// its own check: `documents[i]` is *files*[i]'s unmoved document and its documents under each
+/// of [`document_motions`], `None` where the unmoved part was not read (the corpus test reports
+/// read failures). The grid count printed is the slice's.
+pub(super) fn document_problems(
+    all: &[String],
+    k: usize,
+    n: usize,
+    files: &[String],
+    documents: Vec<Option<DocumentReadings>>,
+) -> Vec<String> {
+    let motions = document_motions();
     let mut grid = 0;
     let mut found: Vec<(String, String, Vec<Difference>)> = Vec::new();
-    for name in &files {
-        let unmoved = read.next().unwrap();
-        let moved: Vec<_> = read.by_ref().take(motions.len()).collect();
-        // The corpus test reports read failures.
-        let Ok(unmoved) = unmoved else {
+    for (name, readings) in files.iter().zip(documents) {
+        let Some((unmoved, moved)) = readings else {
             continue;
         };
+        assert_eq!(moved.len(), motions.len());
         for ((motion, placement), moved) in motions.iter().zip(moved) {
             let d = under_motion(
                 &unmoved,
-                &moved.unwrap(),
+                &moved,
                 &Rigid::from_placement(placement),
                 &mut grid,
             );
@@ -788,28 +774,14 @@ fn moves_with_the_part(k: usize, n: usize) {
     }
     eprintln!("values agreeing only to the two-decimal grid: {grid}");
     let checks: Vec<&str> = motions.iter().map(|m| m.0).collect();
-    let owned = |file: &str| slices::owns(&all, k, n, file);
-    let problems = unexplained(&checks, owned, found.into_iter());
-    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    let owned = |file: &str| slices::owns(all, k, n, file);
+    unexplained(&checks, owned, found.into_iter())
 }
 
-sliced!(
-    the_default_document_moves_with_the_part,
-    super::moves_with_the_part,
-    [
-        0 => slice_0,
-        1 => slice_1,
-        2 => slice_2,
-        3 => slice_3,
-        4 => slice_4,
-        5 => slice_5,
-        6 => slice_6,
-        7 => slice_7,
-        8 => slice_8,
-        9 => slice_9,
-        10 => slice_10,
-        11 => slice_11,
-    ]
+/// A part's default document unmoved, and under each of [`document_motions`].
+pub(super) type DocumentReadings = (
+    (Recognition, RecognitionDocument),
+    Vec<(Recognition, RecognitionDocument)>,
 );
 
 /// Corpus parts on which reconciliation rejects candidates, between them by every rule that
