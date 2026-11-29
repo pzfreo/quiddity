@@ -4,7 +4,7 @@
 //! Ported from specify-core 9963b6df `src/rules/datums.rs`: `primary_cylinder` and `turned_axis`
 //! (the axis order and the turned-part dominance test), `recess_planes` (the `recess` flag),
 //! `planes_by_area`/`sort_by_area` (the area order) and `coplanar_ids` (the plane groups and
-//! [`coplanar_region`]). Planes and axes are read from the faces' exact surfaces through
+//! [`coplanar_faces`]). Planes and axes are read from the faces' exact surfaces through
 //! [`crate::kernel::measure`], with its tolerances, never from centroids.
 
 use std::collections::BTreeSet;
@@ -34,6 +34,8 @@ pub struct AxisGroup {
 }
 
 /// Coplanar flat faces of one body: facing the same way at one level, connected or not.
+/// Groups are per body: coplanar faces of two solids of one file are two groups (Specify's
+/// `coplanar_ids` did not look at bodies).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct PlaneGroup {
@@ -50,26 +52,45 @@ pub struct PlaneGroup {
     pub face_areas: Vec<f64>,
     /// Every face is a recess face ([`PlaneGroup::recess_faces`]).
     pub recess: bool,
-    /// The faces that are a recess's: a floor, wall or end wall of a slot, channel, pocket or
-    /// section recess, or the flat bottom of a blind hole. A caller that keeps recesses out of
-    /// its datums drops these.
+    /// The faces that are a recess's: a floor or wall of a slot, channel, pocket or section
+    /// recess, a closed end wall of a slot or channel (on its end plane, facing back into it),
+    /// or the flat bottom of a blind hole.
     pub recess_faces: Vec<usize>,
+    /// The faces on the end plane of a slot or channel that face away from it: the faces the
+    /// slot or channel opens through (a through channel's ends are the block's outer faces).
+    /// Not recess faces; reported so a caller that treats a slot's end plane as a poor axial
+    /// stop can.
+    pub at_open_end: Vec<usize>,
+}
+
+/// The principal axis of a turned part.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct Turned {
+    /// The point of the axis nearest the origin.
+    pub origin: V3,
+    /// The axis direction, its largest component positive.
+    pub direction: V3,
+    /// The recognised turned seats on it, as indexes into [`DatumCandidates::axes`] (so
+    /// largest total area first): every axis group holding a recognised turned (or boss)
+    /// cylinder. Which seat is the datum (Specify skips threads and knurls) is the caller's.
+    pub seats: Vec<usize>,
 }
 
 /// What [`candidates`] found.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct DatumCandidates {
-    /// The principal axis of a turned part: the recognised turned (or boss) cylinders share one
-    /// axis and their area exceeds the planar area round it. The group of the largest-area seat
-    /// among them that `exclude` leaves (the whole group: every coaxial face of that diameter in
-    /// the part). `None` for a part that is not turned, or whose seats are all excluded.
-    pub turned_axis: Option<AxisGroup>,
-    /// Every axis group, largest total area first (equal areas: larger diameter first, then
-    /// lower first face). A group with an excluded face is left out.
+    /// Present when the part is turned: the recognised turned steps (else a turned body's
+    /// external cylinders, else bosses) share one axis, and their area exceeds that of the
+    /// planes not square to it (Specify's dominance test).
+    pub turned: Option<Turned>,
+    /// Every axis group, largest total area first. Areas within max(1e-6 mm², 1e-6 of the
+    /// larger) of each other are equal; equal areas put the larger diameter, then the lower
+    /// first face, first.
     pub axes: Vec<AxisGroup>,
-    /// Every plane group, largest total area first (equal areas, within 1e-6 of the larger:
-    /// lower first face first). Excluded faces are left out of their groups.
+    /// Every plane group, largest total area first; areas equal as for `axes`, then the group
+    /// whose largest face comes first in face-area order first.
     pub planes: Vec<PlaneGroup>,
 }
 
@@ -86,15 +107,10 @@ struct Round {
     area: f64,
 }
 
-/// The datum candidates of `part`, with its `recognition`. `exclude` holds faces never to offer
-/// as a datum (Specify passes its threads and knurls): the axis groups they belong to are left
-/// out, and the plane faces among them left out of their groups. The turned-part test still
-/// counts them as evidence.
-pub fn candidates(
-    part: &Part,
-    recognition: &Recognition,
-    exclude: &BTreeSet<usize>,
-) -> DatumCandidates {
+/// The datum candidates of `part`, with its `recognition`: every axis group and plane group,
+/// the recess facts on the plane groups, and the turned axis when the part is turned. Nothing
+/// is left out; the caller chooses.
+pub fn candidates(part: &Part, recognition: &Recognition) -> DatumCandidates {
     let flats = flats(part);
     let rounds = rounds(part);
     let records: Vec<crate::recognition::Record> =
@@ -103,29 +119,27 @@ pub fn candidates(
             .into_iter()
             .filter(|r| !r.is_refusal())
             .collect();
-    let recesses = recess_faces(&records, &flats);
-    let all_axes = axis_groups(&rounds, |_| true);
-    let turned_axis = turned_axis(&records, &flats, &rounds, exclude)
-        .and_then(|face| all_axes.iter().find(|g| g.faces.contains(&face)).cloned());
-    let axes = all_axes
-        .into_iter()
-        .filter(|g| !g.faces.iter().any(|f| exclude.contains(f)))
-        .collect();
-    let kept: Vec<&Flat> = flats
-        .iter()
-        .filter(|f| !exclude.contains(&f.face))
-        .collect();
+    let ends = Recesses::of(part, &records, &flats, &rounds);
+    let axes = axis_groups(&rounds, |_| true);
+    let turned = turned(&records, &flats, &rounds).map(|(axis, ids)| Turned {
+        origin: axis.foot(),
+        direction: canonical(axis.direction),
+        seats: (0..axes.len())
+            .filter(|&k| axes[k].faces.iter().any(|f| ids.contains(f)))
+            .collect(),
+    });
+    let all: Vec<&Flat> = flats.iter().collect();
     DatumCandidates {
-        turned_axis,
+        turned,
         axes,
-        planes: plane_groups(&kept, &recesses),
+        planes: plane_groups(&all, &ends),
     }
 }
 
 /// Every flat face of the same body as `face` that faces the same way at its level, connected
 /// to it or not, ascending (`face` included): what a coplanar pick selects. A face that is not
 /// an analytic plane is alone; an index the part does not have gives nothing.
-pub fn coplanar_region(part: &Part, face: usize) -> Vec<usize> {
+pub fn coplanar_faces(part: &Part, face: usize) -> Vec<usize> {
     if face >= part.faces.len() {
         return Vec::new();
     }
@@ -133,10 +147,12 @@ pub fn coplanar_region(part: &Part, face: usize) -> Vec<usize> {
         return vec![face];
     };
     let solid = part.faces[face].solid;
-    flats(part)
-        .into_iter()
-        .filter(|f| f.solid == solid && measure::coplanar(&plane, &f.plane))
-        .map(|f| f.face)
+    (0..part.faces.len())
+        .filter(|&g| {
+            g == face
+                || (part.faces[g].solid == solid
+                    && measure::plane(part, g).is_some_and(|p| measure::coplanar(&plane, &p)))
+        })
         .collect()
 }
 
@@ -227,8 +243,8 @@ fn canonical(d: V3) -> V3 {
     if d[k] < 0.0 { geom::scale(d, -1.0) } else { d }
 }
 
-/// The coplanar groups of `flats` (per body), largest area first, with their recess faces.
-fn plane_groups(flats: &[&Flat], recesses: &BTreeSet<usize>) -> Vec<PlaneGroup> {
+/// The coplanar groups of `flats` (per body), largest area first, with their recess facts.
+fn plane_groups(flats: &[&Flat], recesses: &Recesses) -> Vec<PlaneGroup> {
     let mut ordered: Vec<&Flat> = flats.to_vec();
     sort_by_area(&mut ordered, |f| f.area);
     let mut groups: Vec<(&Flat, Vec<(usize, f64)>)> = Vec::new();
@@ -250,9 +266,15 @@ fn plane_groups(flats: &[&Flat], recesses: &BTreeSet<usize>) -> Vec<PlaneGroup> 
             let recess_faces: Vec<usize> = faces
                 .iter()
                 .copied()
-                .filter(|f| recesses.contains(f))
+                .filter(|f| recesses.recess.contains(f))
+                .collect();
+            let at_open_end: Vec<usize> = faces
+                .iter()
+                .copied()
+                .filter(|f| recesses.open_ends.contains(f))
                 .collect();
             PlaneGroup {
+                at_open_end,
                 recess: recess_faces.len() == faces.len(),
                 recess_faces,
                 normal: first.plane.normal,
@@ -287,114 +309,117 @@ fn vector(record: &Map<String, Value>, field: &str) -> Option<V3> {
     }
 }
 
-fn number(record: &Map<String, Value>, field: &str) -> Option<f64> {
-    record
-        .get(field)
-        .and_then(Value::as_f64)
-        .filter(|x| x.is_finite())
+/// The recess facts of a part's flat faces.
+#[derive(Default)]
+struct Recesses {
+    /// Floors, walls, closed end walls and flat hole bottoms.
+    recess: BTreeSet<usize>,
+    /// Faces on a slot's or channel's end plane facing away from it.
+    open_ends: BTreeSet<usize>,
 }
 
-/// A slot's or channel's end planes: its long axis and the points of its two ends
-/// (Specify's `end_direction`/`end_lo`/`end_hi`, else `end_planes` from `long_axis`, `lo`, `hi`
-/// and the record's `origin`).
-fn end_frame(record: &Map<String, Value>) -> Option<(V3, [V3; 2])> {
-    if let (Some(d), Some(lo), Some(hi)) = (
-        vector(record, "end_direction"),
-        vector(record, "end_lo"),
-        vector(record, "end_hi"),
-    ) {
-        return Some((d, [lo, hi]));
-    }
-    let d = vector(record, "long_axis")?;
-    let origin = if record.contains_key("origin") {
-        vector(record, "origin")?
-    } else {
-        [0.0; 3]
-    };
-    let at = |level: f64| geom::add(origin, geom::scale(d, level));
-    Some((d, [at(number(record, "lo")?), at(number(record, "hi")?)]))
-}
-
-/// The plane faces that belong to a recess (Specify's `recess_planes`): the planes of slots,
-/// channels, pockets, section recesses (with their constituent faces) and holes; the planes at a
-/// slot's or channel's ends (its end walls, which the record may list or omit); and a flat
-/// blind hole's bottom. Read from the exact planes, within [`LEVEL`].
-fn recess_faces(records: &[crate::recognition::Record], flats: &[Flat]) -> BTreeSet<usize> {
-    let planar: BTreeSet<usize> = flats.iter().map(|f| f.face).collect();
-    let mut ids = BTreeSet::new();
-    for r in records {
-        let family = r.family.as_str();
-        let p = &r.parameters;
-        if matches!(
-            family,
-            "slots" | "channels" | "pockets" | "section_recesses" | "holes"
-        ) {
-            ids.extend(r.faces.iter().filter(|f| planar.contains(f)));
-        }
-        if family == "section_recesses"
-            && let Some(constituents) = p
-                .get("evidence")
-                .and_then(|e| e.get("constituent_faces"))
-                .and_then(Value::as_array)
-        {
-            ids.extend(
-                constituents
-                    .iter()
-                    .filter_map(Value::as_u64)
-                    .filter_map(|f| usize::try_from(f).ok())
-                    .filter(|f| planar.contains(f)),
-            );
-        }
-        if matches!(family, "slots" | "channels") {
-            if let Some(walls) = p.get("end_walls").and_then(Value::as_array) {
-                ids.extend(
-                    walls
-                        .iter()
-                        .filter_map(Value::as_u64)
-                        .filter_map(|f| usize::try_from(f).ok())
-                        .filter(|f| planar.contains(f)),
-                );
+impl Recesses {
+    /// Specify's `recess_planes`, from exact geometry: the planes of slots, channels, pockets,
+    /// section recesses (with their constituent faces) and holes; the planes on a slot's or
+    /// channel's end planes; and a flat blind hole's bottom. An end plane is where the record's
+    /// own faces end along its long axis, and a hole's bottom where its cylinders end, both
+    /// read along the candidate plane's exact normal (within [`LEVEL`]), never from the
+    /// record's published (rounded) levels. A face on an end plane facing back into the slot
+    /// is a closed end wall; one facing away is at an open end.
+    fn of(
+        part: &Part,
+        records: &[crate::recognition::Record],
+        flats: &[Flat],
+        rounds: &[Round],
+    ) -> Self {
+        let planar: BTreeSet<usize> = flats.iter().map(|f| f.face).collect();
+        let ids = |values: &Value| -> Vec<usize> {
+            values
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_u64)
+                .filter_map(|f| usize::try_from(f).ok())
+                .filter(|f| planar.contains(f))
+                .collect()
+        };
+        let mut out = Recesses::default();
+        for r in records {
+            let family = r.family.as_str();
+            let p = &r.parameters;
+            if matches!(
+                family,
+                "slots" | "channels" | "pockets" | "section_recesses" | "holes"
+            ) {
+                out.recess
+                    .extend(r.faces.iter().filter(|f| planar.contains(f)));
             }
-            if let Some((direction, ends)) = end_frame(p) {
-                for f in flats {
-                    if measure::parallel(f.plane.normal, direction)
-                        && ends.iter().any(|end| {
-                            geom::dot(geom::sub(f.plane.point, *end), direction).abs() <= LEVEL
-                        })
+            if family == "section_recesses"
+                && let Some(constituents) =
+                    p.get("evidence").and_then(|e| e.get("constituent_faces"))
+            {
+                out.recess.extend(ids(constituents));
+            }
+            if matches!(family, "slots" | "channels") {
+                if let Some(walls) = p.get("end_walls") {
+                    out.recess.extend(ids(walls));
+                }
+                if let Some(long) = vector(p, "long_axis") {
+                    for f in flats
+                        .iter()
+                        .filter(|f| measure::parallel(f.plane.normal, long))
                     {
-                        ids.insert(f.face);
+                        let n = f.plane.normal;
+                        let (lo, hi) = part.extent_along(&r.faces, n);
+                        let level = f.plane.level_along(n);
+                        if (level - lo).abs() <= LEVEL {
+                            // The slot lies on the side the face looks to: a closed end.
+                            out.recess.insert(f.face);
+                        } else if (level - hi).abs() <= LEVEL {
+                            out.open_ends.insert(f.face);
+                        }
+                    }
+                }
+            }
+            if family == "holes"
+                && p.get("bottom").and_then(Value::as_str) == Some("flat")
+                && let Some(axis) = vector(p, "axis")
+            {
+                let bores: Vec<usize> = r
+                    .faces
+                    .iter()
+                    .copied()
+                    .filter(|f| rounds.iter().any(|c| c.face == *f))
+                    .collect();
+                if bores.is_empty() {
+                    continue;
+                }
+                for f in flats
+                    .iter()
+                    .filter(|f| measure::parallel(f.plane.normal, axis))
+                {
+                    // The bottom looks back up the bore: the bore ends at its level.
+                    let n = f.plane.normal;
+                    let (lo, _) = part.extent_along(&bores, n);
+                    if (f.plane.level_along(n) - lo).abs() <= LEVEL {
+                        out.recess.insert(f.face);
                     }
                 }
             }
         }
-        if family == "holes"
-            && p.get("bottom").and_then(Value::as_str) == Some("flat")
-            && let (Some(depth), Some(location), Some(axis)) =
-                (number(p, "depth"), vector(p, "location"), vector(p, "axis"))
-        {
-            for f in flats {
-                if measure::parallel(f.plane.normal, axis)
-                    && (geom::dot(geom::sub(f.plane.point, location), axis) - depth).abs() < LEVEL
-                {
-                    ids.insert(f.face);
-                }
-            }
-        }
+        out.open_ends.retain(|f| !out.recess.contains(f));
+        out
     }
-    ids
 }
 
-/// Specify's `turned_axis`: the face of the turned seat to take the principal axis from, or
-/// `None` when the part is not turned. The recognised turned steps (else a turned body's external
-/// cylinders, else bosses) must share one axis and their area exceed the area of the planes not
-/// square to it; then the largest-area seat (coaxial faces of one diameter) among them that
-/// `exclude` leaves.
-fn turned_axis(
+/// Specify's `turned_axis` test: the axis and the recognised turned cylinders on it, when the
+/// recognised turned steps (else a turned body's external cylinders, else bosses) share one
+/// axis and their area exceeds the area of the planes not square to it; `None` otherwise.
+fn turned(
     records: &[crate::recognition::Record],
     flats: &[Flat],
     rounds: &[Round],
-    exclude: &BTreeSet<usize>,
-) -> Option<usize> {
+) -> Option<(Axis, Vec<usize>)> {
     let has = |family: &str| records.iter().any(|r| r.family == family);
     let family = if has("turned_steps") {
         "turned_steps"
@@ -441,17 +466,5 @@ fn turned_axis(
         .filter(|f| !measure::parallel(f.plane.normal, axis.direction))
         .map(|f| f.area)
         .sum();
-    if turned_area <= lateral_area {
-        return None;
-    }
-    // Rough seats (threads, knurls) count as evidence above but are never the datum.
-    let rough = |c: &Round| {
-        rounds
-            .iter()
-            .any(|g| exclude.contains(&g.face) && measure::coaxial(&c.axis, &g.axis))
-    };
-    axis_groups(rounds, |c| ids.contains(&c.face) && !rough(c))
-        .into_iter()
-        .next()
-        .map(|g| g.faces[0])
+    (turned_area > lateral_area).then_some((axis, ids))
 }

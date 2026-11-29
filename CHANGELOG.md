@@ -14,11 +14,13 @@ in [docs/alpha1.md](docs/alpha1.md).
   their exact common area (haecceity's `common_area_placed`) or the reason it could not be
   measured. Replaces the geometry in Specify's `mates.rs` (`cylinders`, `mated`, `touching`,
   `contacts_with_refusals`); the suggestions stay Specify's.
-- `quiddity::datums::candidates(part, &recognition, exclude)`: the datum candidates, as facts:
-  the turned axis when the part is turned (Specify's dominance test), every coaxial axis group
-  and every coplanar plane group by area, each plane group with its recess faces (slot, channel,
-  pocket, section-recess and hole planes, slot and channel end walls, flat hole bottoms); and
-  `datums::coplanar_region(part, face)` for a coplanar pick. Replaces the geometry in Specify's
+- `quiddity::datums::candidates(part, &recognition)`: the datum candidates, as facts: every
+  coaxial axis group and every coplanar plane group (per body, unlike Specify) by area, the
+  turned axis and its recognised seats when the part is turned (Specify's dominance test), and
+  on each plane group its recess faces (slot, channel, pocket, section-recess and hole planes,
+  closed slot and channel end walls, flat hole bottoms) and the faces at a slot's or channel's
+  open end, found from exact geometry rather than the records' rounded levels; and
+  `datums::coplanar_faces(part, face)` for a coplanar pick. Replaces the geometry in Specify's
   `rules/datums.rs` (`primary_cylinder`, `turned_axis`, `recess_planes`, `planes_by_area`,
   `coplanar_ids`) and the UI's `coplanarFaces`; the choice of A, B and C stays Specify's.
 - `haecceity::measure::between(part, from, to)`: the distance from coplanar flat faces to
