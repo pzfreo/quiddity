@@ -79,7 +79,8 @@ far surface; `Size::start` (and `Hole::start`, `Required::start`) names those fa
 publishes its stage (`Size::stage`, `Hole::stage` for the bore: the cylinder faces it measures)
 and its two ends (`ends`: [from, to] `DepthEnd`s), each at its exact station along the hole axis
 and anchored (`Anchor`) on the perpendicular planes bounding the stage there, else its circular
-rim edges, else a point on the axis derived from the stage's cylinders (CAx-IF PMI RP §5.1.4);
+rim edges, else a point on the axis derived from the stage's cylinders (CAx-IF PMI RP §5.1.4),
+the start too when no planar surface starts it;
 the far end is the stage's real station nearest the nominal within the published 0.01 mm. Hole floors and bounded axial annular shoulders adjacent to recognised hole walls
 belong to their hole size/depth; larger entry/support faces remain step evidence.
 A hole, pattern centre or plane containing the axis of a round outline (a cylinder filling the extent along
@@ -96,7 +97,9 @@ else its lowest station; ids end in `/normal`). The origin plane itself, and a l
 plane, is deferred as `inclined origin`: its angle and offset from the principal frame are not
 planned. An unpatterned hole on no principal axis is
 located from each principal origin and each inclined line origin whose normal is square to its
-axis. Outer prismatic extents are required between real faces on both bounds. A side
+axis. Outer prismatic extents are required between real faces on both bounds. When an axis's origin is interior (a datum between the ends) and no location joins its
+station to either end, one location joins it to the nearer end, so every station is reached
+from the origin without closing a chain. A side
 with no principal plane on its bound measures from the curved (or inclined) face(s) touching it,
 at the tangent station (`Input.ends`, `plane: false`; on a cylinder `Support::tangent` gives the
 tangent point, its face, the cylinder's axis and radius); only a side with no face on its bound gets
@@ -116,7 +119,9 @@ positive sizes, valid axes `0..3`, normalized drilling directions and canonical
 size-role names. When known, `Plane.body` and `Support.body` must agree. Do not substitute
 recognition ordinals for identity. `Hole.depth` is blind depth; `traversal` is a
 through segment's material length, used only to count drilling across narrow slits.
-`Hole.bottom` reuses recognition’s typed `Bottom` enum.
+`Hole.bottom` reuses recognition’s typed `Bottom` enum. `Hole.carriers` is the faces its sizes and locations are carried on:
+its support's faces without a planar floor (empty when it has none); location supports of holes,
+pitch witnesses and pattern group supports use them, while the id and depths keep the floor.
 `specified` contains the file's already stated requirements, with its tolerance
 classes and ids; the adapter does not read or reinterpret semantic PMI itself. `contracts` holds
 location contracts (member holes, a `Tolerance`, datum labels): the plan locates each contract's

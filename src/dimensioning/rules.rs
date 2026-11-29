@@ -349,18 +349,28 @@ pub(super) fn inclined_origins(input: &Input) -> Vec<(Point, Support)> {
 /// An unpatterned hole on no principal axis (Specify's locations.rs `along`/`references`/
 /// `distance`): from each principal origin and each inclined line's origin whose normal is
 /// square to its axis, to the axis.
+/// A hole's support as its sizes and locations carry it: its faces without a planar floor
+/// (`Hole::carriers`); the feature id and station are its own.
+fn carried(h: &Hole) -> Support {
+    let mut s = h.support.clone();
+    if !h.carriers.is_empty() {
+        s.faces = h.carriers.clone();
+    }
+    s
+}
 fn locate_inclined(hole: &Hole, input: &Input) -> Vec<Required> {
+    let carrier = carried(hole);
     let norm = station(hole.direction, hole.direction).sqrt();
     let square = |d: Point| (station(d, hole.direction) / norm).abs() < 1e-6;
     let covers = std::slice::from_ref(&hole.support.feature);
     (0..3)
         .filter(|&k| square(axis_direction(k)))
-        .map(|k| location(&origin(input, k), &hole.support, k, None, input))
+        .map(|k| location(&origin(input, k), &carrier, k, None, input))
         .chain(
             inclined_origins(input)
                 .into_iter()
                 .filter(|(d, _)| square(*d))
-                .map(|(d, from)| location_along(&from, &hole.support, d, None, input)),
+                .map(|(d, from)| location_along(&from, &carrier, d, None, input)),
         )
         .map(|mut r| {
             r.covers = covers.to_vec();
@@ -396,25 +406,26 @@ fn pitch(
     // endpoint; the pattern's pitch applies to the remaining parallel rows too. The second
     // witness lies on the first's row (equal on the other cross axis), never diagonally.
     let station = |value, row: Option<&Support>| {
-        &members
-            .iter()
-            .filter(|m| {
-                near(m.support.at[axis], value)
-                    && row.is_none_or(|r| {
-                        (0..3)
-                            .filter(|&j| j != axis && Some(j) != principal(m.direction))
-                            .all(|j| near(m.support.at[j], r.at[j]))
-                    })
-            })
-            .min_by_key(|m| &m.support.feature)
-            .expect("occupied pattern station")
-            .support
+        carried(
+            members
+                .iter()
+                .filter(|m| {
+                    near(m.support.at[axis], value)
+                        && row.is_none_or(|r| {
+                            (0..3)
+                                .filter(|&j| j != axis && Some(j) != principal(m.direction))
+                                .all(|j| near(m.support.at[j], r.at[j]))
+                        })
+                })
+                .min_by_key(|m| &m.support.feature)
+                .expect("occupied pattern station"),
+        )
     };
     let a = station(values[0], None);
-    let b = station(values[1], Some(a));
+    let b = station(values[1], Some(&a));
     let mut r = location(
-        a,
-        b,
+        &a,
+        &b,
         axis,
         Some(PatternRole::Pitch {
             intervals: values.len() - 1,
@@ -430,7 +441,7 @@ fn pitch(
 fn group_support(p: &Pattern, members: &[&Hole]) -> Support {
     let mut faces = members
         .iter()
-        .flat_map(|m| m.support.faces.iter().copied())
+        .flat_map(|m| carried(m).faces)
         .collect::<Vec<_>>();
     faces.sort();
     faces.dedup();
@@ -554,12 +565,13 @@ fn generate(input: &Input, holes_only: bool) -> (Vec<Required>, Vec<Conveyed>) {
         taken.extend(p.members.iter().cloned());
         let shared_sizes = sizes(&owner.feature, &members, input);
         let location_owner = if role == PatternRole::FirstMember {
-            &members
-                .iter()
-                .filter(|m| m.support.at == owner.at)
-                .min_by_key(|m| &m.support.feature)
-                .unwrap()
-                .support
+            &carried(
+                members
+                    .iter()
+                    .filter(|m| m.support.at == owner.at)
+                    .min_by_key(|m| &m.support.feature)
+                    .unwrap(),
+            )
         } else {
             &owner
         };
@@ -576,7 +588,7 @@ fn generate(input: &Input, holes_only: bool) -> (Vec<Required>, Vec<Conveyed>) {
                 });
             }
             for r in locate(
-                &m.support,
+                &carried(m),
                 k,
                 None,
                 std::slice::from_ref(&m.support.feature),
@@ -656,7 +668,7 @@ fn generate(input: &Input, holes_only: bool) -> (Vec<Required>, Vec<Conveyed>) {
             }
             if let Some(k) = principal(m.direction) {
                 out.extend(locate(
-                    &m.support,
+                    &carried(m),
                     k,
                     None,
                     std::slice::from_ref(&m.support.feature),
@@ -749,6 +761,7 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
         on_outline_axis(&mut out, &mut conveyed, input);
         let (mut required, conveyed) = finish(input, out, conveyed);
         positioned(&mut required, input);
+        connect_envelope(&mut required, input);
         return (required, conveyed);
     }
     // Each location contract's claims join the specified requirements, planned before any
@@ -761,7 +774,71 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
     on_outline_axis(&mut out, &mut conveyed, &effective);
     let (mut required, conveyed) = finish(&effective, out, conveyed);
     positioned(&mut required, &effective);
+    connect_envelope(&mut required, &effective);
     (required, conveyed)
+}
+
+/// An axis's overall extent ties both its ends together, but not to an interior origin (a datum
+/// shoulder): when no stated locations join the origin's station to either end, one location
+/// joins it to the nearer end (then the lexically first), so every station of the axis is
+/// reached from its origin. This bridges two separate chains, so it never closes one.
+fn connect_envelope(required: &mut Vec<Required>, input: &Input) {
+    for axis in 0..3 {
+        let Some((lo, hi)) = super::levels::overall(input, axis) else {
+            continue;
+        };
+        let extent = location(&lo, &hi, axis, None, input).id;
+        if !required.iter().any(|r| r.id == extent) {
+            continue;
+        }
+        let from = origin(input, axis);
+        let at = from.at[axis];
+        if from.faces.is_empty() || near(at, lo.at[axis]) || near(at, hi.at[axis]) {
+            continue;
+        }
+        // The stations the origin reaches through located spans along this axis.
+        let edges: Vec<(f64, f64)> = required
+            .iter()
+            .filter(|r| r.kind.axis() == Some(axis))
+            .filter_map(|r| match &r.kind {
+                Kind::Location { from, to, .. } => Some((from.at[axis], to.at[axis])),
+                _ => None,
+            })
+            .collect();
+        let mut reached = vec![at];
+        let mut grew = true;
+        while grew {
+            grew = false;
+            for &(a, b) in &edges {
+                for (x, y) in [(a, b), (b, a)] {
+                    if reached.iter().any(|r| near(*r, x)) && !reached.iter().any(|r| near(*r, y)) {
+                        reached.push(y);
+                        grew = true;
+                    }
+                }
+            }
+        }
+        if reached
+            .iter()
+            .any(|r| near(*r, lo.at[axis]) || near(*r, hi.at[axis]))
+        {
+            continue;
+        }
+        let end = [&lo, &hi]
+            .into_iter()
+            .min_by(|a, b| {
+                (a.at[axis] - at)
+                    .abs()
+                    .total_cmp(&(b.at[axis] - at).abs())
+                    .then(a.feature.cmp(&b.feature))
+            })
+            .unwrap();
+        let r = location(&from, end, axis, None, input);
+        if !required.iter().any(|o| o.id == r.id) {
+            required.push(r);
+            required.sort_by(|a, b| a.id.cmp(&b.id));
+        }
+    }
 }
 
 /// A hole or pattern centre on the axis of the outline cylinder (one that fills the part's
@@ -821,7 +898,8 @@ fn positioned(required: &mut [Required], input: &Input) {
         if to.plane {
             continue;
         }
-        let Some(remaining) = input.holes.iter().map(|h| &h.support).find(|s| {
+        let Some(remaining) = input.holes.iter().find(|h| {
+            let s = &h.support;
             s.body == to.body
                 && (station(s.at, *direction) - station(to.at, *direction)).abs() < NEAR
                 && r.covers.contains(&s.feature)
@@ -830,7 +908,7 @@ fn positioned(required: &mut [Required], input: &Input) {
             continue;
         };
         if is_positioned(&to.feature) {
-            *to = remaining.clone();
+            *to = carried(remaining);
         }
         r.covers.retain(|c| !is_positioned(c));
     }

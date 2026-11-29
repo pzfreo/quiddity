@@ -81,7 +81,8 @@ in [docs/alpha1.md](docs/alpha1.md).
   its exact station along the hole axis and anchored on the perpendicular planes bounding the
   stage there, else its circular rims (a drill-point shoulder), else a point on the axis derived
   from the stage's cylinders (a sloping or nonplanar entry). The far end is the stage's real
-  station within the published 0.01 mm. Specify's writer recomputed these (`depth_cylinders`,
+  station within the published 0.01 mm; a start with no planar surface falls back the same way
+  (cgb217's 24.5 bore starts on its circular entry rim). Specify's writer recomputed these (`depth_cylinders`,
   `planar_depth_entry`, `resolve_depth_kind`).
 - `dimensioning::Input::positioned` (absent in older JSON): features a position tolerance
   controls. After consolidation, a General location (not a pitch) to a hole or pattern that also
@@ -150,6 +151,10 @@ in [docs/alpha1.md](docs/alpha1.md).
   `Input::inclined`, never located along its normal. Steeper planes are designed inclines and
   stay located (CTC-02's compound 10.4°, 27.7° and 30° faces, CTC-03's 45°). FTC-07's 1° and 2°
   faces and CTC-02's 2°, 3° and 5° faces are deferred; 0 locates every inclined plane.
+- `dimensioning::Hole::carriers` (absent in older JSON): the faces a hole's sizes and locations
+  are carried on, its support's faces without a planar floor (Specify's `bore_supports`). Hole
+  locations, pitches and pattern supports use them; the hole's id and its depths keep the floor
+  (CTC-05's hole 37.38 is located on 37; string_post's 17.19 on 17).
 
 ### Fixed
 
@@ -173,6 +178,13 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 - mfcad 10127's bore floor is now measured by its depth: stage 2 locates the bore's entry plane,
   so rc.3's unlocated-entry exception no longer applies to it (cgb217's 24.5 bores keep theirs).
+- When an axis's origin lies between its ends (an interior datum such as GRM-05's shoulder B)
+  and no stated location joins it to either end, the plan adds one location from the origin to
+  the nearer end: the overall extent alone left the origin's place along the part undetermined.
+- A through hole with identical counterbores (or spotfaces, outer steps) at both mouths states
+  both: recognition records one step claiming both mouths, and the plan adds the far one as
+  `far_steps.N` (diameter, and depth from the far face with its own stage and ends). The record
+  and its id are unchanged (Specify #169; FTC-10's four counterbored holes).
 
 ### Tests
 

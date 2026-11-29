@@ -861,7 +861,7 @@ pub(super) fn envelope(input: &Input, axis: usize, end: usize) -> Support {
 /// faces at their tangent stations. On a turned or stock envelope only an axis with a plane on a
 /// bound has one (its length, or a stock's principal across-flats); its round outline is a
 /// diameter instead.
-fn overall(input: &Input, axis: usize) -> Option<(Support, Support)> {
+pub(super) fn overall(input: &Input, axis: usize) -> Option<(Support, Support)> {
     if input.bounds[1][axis] - input.bounds[0][axis] <= 1e-6 {
         return None;
     }

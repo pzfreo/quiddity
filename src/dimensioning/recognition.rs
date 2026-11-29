@@ -139,16 +139,41 @@ impl Input {
                         exact(step(r), outer[i].0 + outer_sum(i) + spot_depth + cone),
                     );
                 }
-                // Far steps (outermost first) count from the far surface.
-                let far: Vec<_> = h
-                    .far_steps
+                // Far steps (outermost first) count from the far surface. Recognition reads
+                // identical steps at both mouths of a through hole as one near step claiming
+                // both (its presentation gauge); the second is machined too, so the planner
+                // states it as a far step from its own stage (Specify #169).
+                let far_steps: Vec<crate::features::holes::CounterBore> =
+                    if h.bottom == Bottom::Through && h.far_steps.is_empty() {
+                        let mut steps: Vec<_> = h
+                            .cbore
+                            .iter()
+                            .chain(&h.spotface)
+                            .chain(&h.outer_steps)
+                            .filter_map(|r| {
+                                let near = depths.stage_faces(r.diameter, r.depth, Mouth::Near);
+                                let far = depths.stage_faces(r.diameter, r.depth, Mouth::Far);
+                                (!far.is_empty() && far != near).then(|| {
+                                    let mut step = r.clone();
+                                    step.faces = far;
+                                    step.faces.sort_unstable();
+                                    step
+                                })
+                            })
+                            .collect();
+                        steps.sort_by(|a, b| b.diameter.total_cmp(&a.diameter));
+                        steps
+                    } else {
+                        h.far_steps.clone()
+                    };
+                let far: Vec<_> = far_steps
                     .iter()
                     .map(|r| depths.enlargement(r.diameter, r.depth, Mouth::Far))
                     .collect();
                 let far_cone = depths.far_cone();
                 // The far surface: the tilted entry the outermost far step was measured from,
                 // else the plane outside a far chamfer, else the square face at its far end.
-                let far_start = h.far_steps.first().map_or_else(Vec::new, |outermost| {
+                let far_start = far_steps.first().map_or_else(Vec::new, |outermost| {
                     if let Some(face) = far[0].1 {
                         return vec![face];
                     }
@@ -174,7 +199,7 @@ impl Input {
                         });
                     station.map_or_else(Vec::new, |at| depths.surface(at, solid))
                 });
-                for (i, r) in h.far_steps.iter().enumerate() {
+                for (i, r) in far_steps.iter().enumerate() {
                     details.push(Size::new(
                         format!("far_steps.{i}.diameter"),
                         r.diameter,
@@ -237,7 +262,7 @@ impl Input {
                             .and_then(|i| h.outer_steps.get(i.parse::<usize>().ok()?))
                             .or_else(|| {
                                 role.strip_prefix("far_steps.")
-                                    .and_then(|i| h.far_steps.get(i.parse::<usize>().ok()?))
+                                    .and_then(|i| far_steps.get(i.parse::<usize>().ok()?))
                             }),
                     };
                     let Some(step) = step else {
@@ -272,7 +297,21 @@ impl Input {
                     let ends = depths.ends(&stage, near_start, &square, bore_depth, 1.);
                     (stage, ends)
                 };
+                // Specify's bore_supports: a floor-bearing hole's carriers leave out its planes.
+                let carriers: Vec<usize> = if faces
+                    .iter()
+                    .any(|&f| matches!(local.faces[f].surface, Surface::Plane { .. }))
+                {
+                    faces
+                        .iter()
+                        .copied()
+                        .filter(|&f| !matches!(local.faces[f].surface, Surface::Plane { .. }))
+                        .collect()
+                } else {
+                    vec![]
+                };
                 Hole {
+                    carriers,
                     stage,
                     ends,
                     support: Support {

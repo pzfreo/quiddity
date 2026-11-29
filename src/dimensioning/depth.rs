@@ -126,7 +126,7 @@ impl<'a> Depths<'a> {
 
     /// A depth's ends from `start` (an exact station) over `nominal` along the axis (`sign` +1
     /// into the material from the near surface, -1 from the far one), anchored on `stage`'s
-    /// geometry: the start on `start_faces` where given; each other end on the perpendicular
+    /// geometry: the start on `start_faces` where given; each end otherwise on the perpendicular
     /// planes bounding the stage there, else its circular rims there, else a point on the axis.
     /// The far end is the stage's real station within the published 0.01 mm of the nominal.
     pub fn ends(
@@ -208,11 +208,11 @@ impl<'a> Depths<'a> {
         if stage.is_empty() {
             return vec![];
         }
+        // With no planar surface to start from, the start falls back as the far end does: a
+        // perpendicular plane, else a circular rim (cgb217's bore entry), else an axis point.
         let from = if start_faces.is_empty() {
-            DepthEnd {
-                station: start,
-                anchor: point(start),
-            }
+            let (station, anchor) = anchor(start);
+            DepthEnd { station, anchor }
         } else {
             let mut faces = start_faces.to_vec();
             faces.sort_unstable();
