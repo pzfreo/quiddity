@@ -62,6 +62,8 @@ mod recognition;
 mod recognition_evidence;
 #[path = "reconcile.rs"]
 mod reconcile;
+#[path = "record_facts.rs"]
+mod record_facts;
 #[path = "sealed_voids.rs"]
 mod sealed_voids;
 #[path = "section_geometry.rs"]

@@ -613,6 +613,7 @@ fn carry(
         section_recess_patterns,
         section_recess_refusal,
         defining,
+        constituents,
         fillet_chains,
         fillet_groups,
     } = features;
@@ -879,6 +880,7 @@ fn carry(
         fillet_groups,
         // The working part's faces are the caller's, under the same indices.
         defining,
+        constituents,
     };
     crate::published_records::PublishedFeatures::new(features, relative, *motion, source, reach)
 }
@@ -1240,6 +1242,7 @@ fn hole(out: &mut Out, r: HoleRecord) -> HoleRecord {
         csink,
         mouth_chamfers,
         exit_obstructions,
+        bore_faces,
     } = r;
     HoleRecord {
         superseded_by,
@@ -1268,6 +1271,7 @@ fn hole(out: &mut Out, r: HoleRecord) -> HoleRecord {
                 obstruction
             })
             .collect(),
+        bore_faces,
     }
 }
 

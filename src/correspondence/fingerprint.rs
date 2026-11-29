@@ -430,6 +430,8 @@ pub const FAMILIES: &[FamilyFingerprint] = &[
             // Edge-break annotations do not redefine the cylindrical hole's identity.
             ("mouth_chamfers", Ignored),
             ("exit_obstructions", Derived),
+            // Face indices, which a revision renumbers.
+            ("bore_faces", Ignored),
             ("csink", Trait),
             ("csink.major_diameter", Size),
             ("csink.drill_diameter", Size),
