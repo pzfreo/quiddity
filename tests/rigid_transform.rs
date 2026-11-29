@@ -405,7 +405,7 @@ const RECOGNISED_CORPUS: usize = 3;
 
 #[test]
 fn loaded_transform_matches_reader() {
-    // Every fixture's recognition is compared too.
+    // Every listed fixture's recognition is compared too.
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let mut paths: Vec<(PathBuf, bool)> = FIXTURES
         .iter()

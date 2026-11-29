@@ -88,18 +88,20 @@ def snapshot_key(name):
     return name.split("/", 1)[0].removesuffix(".json.gz")
 
 
-def narrow_fixtures(paths, snapshot_map):
+def narrow_fixtures(paths, snapshot_map, added_or_deleted=()):
     """Fixture changes whose readers are known, as (remaining paths, tests they select).
 
     A mapped snapshot selects the tests that check it, and snapshot provenance; provenance.json
     and fixture documentation select snapshot provenance only (or nothing, outside
     tests/fixtures). Every other path is kept, so full_tier_reason still sends an unmapped
-    fixture to the full tier.
+    fixture to the full tier. So does an added or deleted snapshot: only the full run's
+    snapshot-coverage job notices an orphan or a missing one.
     """
     rest, tests = [], set()
     for path in paths:
         name = path.removeprefix(SNAPSHOT_DIR)
-        if name != path and name.endswith(".json.gz") and snapshot_key(name) in snapshot_map:
+        if (name != path and name.endswith(".json.gz") and snapshot_key(name) in snapshot_map
+                and path not in added_or_deleted):
             tests.update(tuple(test.split(" ", 1)) for test in snapshot_map[snapshot_key(name)])
             rest.append(PROVENANCE_TEST)
         elif name == "provenance.json":
@@ -329,7 +331,13 @@ def main():
             "git", "diff", "--no-renames", "--name-only", "-z", args.base, "HEAD", "--",
         ])
         paths = diff.decode(errors="surrogateescape").split("\0")
-    paths, snapshot_tests = narrow_fixtures(paths, snapshot_map)
+        added_or_deleted = set(subprocess.check_output([
+            "git", "diff", "--no-renames", "--name-only", "--diff-filter=AD", "-z", args.base,
+            "HEAD", "--",
+        ]).decode(errors="surrogateescape").split("\0"))
+    else:
+        added_or_deleted = set()
+    paths, snapshot_tests = narrow_fixtures(paths, snapshot_map, added_or_deleted)
     force_full = full_tier_reason(paths)
     if force_full:
         print(f"Full Linux tier selected by {force_full}", file=sys.stderr)

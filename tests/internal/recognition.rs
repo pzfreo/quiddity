@@ -727,7 +727,7 @@ pub(super) fn default_document(part: &quiddity::Part) -> (Recognition, Recogniti
     let recognition = correspondence::recognise(part);
     super::vector_publication::validate_boxes(
         &serde_json::to_value(&recognition.features).unwrap(),
-        part,
+        part.recognition_part(),
     );
     let document = recognition::document(&recognition, part.faces.len());
     (recognition, document)

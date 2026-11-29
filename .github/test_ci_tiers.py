@@ -108,6 +108,16 @@ class CiTiersTest(unittest.TestCase):
                 self.assertIsNotNone(full_tier_reason(rest))
         self.assertIsNotNone(full_tier_reason([SNAPSHOT_MAP]))
 
+    def test_an_added_or_deleted_snapshot_forces_the_full_tier(self):
+        # Only the full run's snapshot-coverage job notices an orphan or a missing snapshot.
+        snapshot_map = {"frames": ["quiddity regression_tests::frames::rust_snapshot_frames"]}
+        path = "tests/fixtures/rust-snapshot/frames/new.json.gz"
+        rest, mapped = narrow_fixtures([path], snapshot_map, {path})
+        self.assertEqual(mapped, set())
+        self.assertIsNotNone(full_tier_reason(rest))
+        rest, mapped = narrow_fixtures([path], snapshot_map, set())
+        self.assertIsNone(full_tier_reason(rest))
+
     def test_snapshot_map_must_be_what_the_full_run_recorded(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
