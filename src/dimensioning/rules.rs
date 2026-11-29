@@ -315,7 +315,10 @@ pub(super) fn origin(input: &Input, axis: usize) -> Support {
     )
 }
 /// Each inclined line's direction and origin: the plane on it a datum names (by label, then
-/// faces), else its lowest station (then feature id). Lines in their first plane's order.
+/// faces), else the end plane (lowest or highest station, within 1e-6) with the smallest face
+/// ids (then feature id). The line's direction is sign-normalised, so which end is lowest flips
+/// under a rigid motion; face ids do not, so the origin stays on the same plane in every pose.
+/// Lines in their first plane's order.
 pub(super) fn inclined_origins(input: &Input) -> Vec<(Point, Support)> {
     let mut lines: Vec<Point> = Vec::new();
     for p in &input.inclined {
@@ -336,11 +339,18 @@ pub(super) fn inclined_origins(input: &Input) -> Vec<(Point, Support)> {
                 })
             });
             let origin = datum.copied().or_else(|| {
-                on.iter().copied().min_by(|a, b| {
-                    station(a.support.at, d)
-                        .total_cmp(&station(b.support.at, d))
-                        .then(a.support.feature.cmp(&b.support.feature))
-                })
+                let at = |p: &Inclined| station(p.support.at, d);
+                let lo = on.iter().map(|p| at(p)).fold(f64::INFINITY, f64::min);
+                let hi = on.iter().map(|p| at(p)).fold(f64::NEG_INFINITY, f64::max);
+                on.iter()
+                    .copied()
+                    .filter(|p| (at(p) - lo).abs() < 1e-6 || (at(p) - hi).abs() < 1e-6)
+                    .min_by(|a, b| {
+                        a.support
+                            .faces
+                            .cmp(&b.support.faces)
+                            .then(a.support.feature.cmp(&b.support.feature))
+                    })
             });
             (d, origin.expect("a line has a plane").support.clone())
         })

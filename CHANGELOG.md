@@ -188,6 +188,14 @@ in [docs/alpha1.md](docs/alpha1.md).
   both: recognition records one step claiming both mouths, and the plan adds the far one as
   `far_steps.N` (diameter, and depth from the far face with its own stage and ends). The record
   and its id are unchanged (Specify #169; FTC-10's four counterbored holes).
+- An inclined line's origin no longer moves under a rigid motion. It was the plane at the lowest
+  station along the line's sign-normalised normal, so a pose that flipped that normal rooted the
+  line at its other end (Specify's oriented-slots `mixed` pose: faces 15 and 14 instead of 8
+  and 9). Without a datum, the origin is now whichever end plane (lowest or highest station) has
+  the smaller face ids. On 21 parity parts the root moves to the other end of its line: a
+  two-plane line swaps `from`/`to` with the same value, and the interior planes of a longer
+  line are measured from the new end (CTC-04 `plane:245/to/plane:271` 55.0 replaces
+  `plane:358/to/plane:271` 15.967).
 
 ### Tests
 

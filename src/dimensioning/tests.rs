@@ -2793,3 +2793,58 @@ fn a_drafted_cylinder_end_has_its_tangent_point() {
         .unwrap();
     assert!(e.support.tangent.is_none());
 }
+#[test]
+fn inclined_line_origins_are_invariant_under_rigid_motion() {
+    // Specify's schema6 poses of golden_oriented_slots: the mixed pose (a proper rotation plus a
+    // translation) flips the sign-normalised direction of the slots' inclined lines.
+    use crate::kernel::step::{IDENTITY, Placement, read_step_file_placed};
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/golden_oriented_slots.step");
+    let (s, c) = std::f64::consts::FRAC_PI_6.sin_cos();
+    let (b, a) = 37_f64.to_radians().sin_cos();
+    let poses: [(&str, Placement); 4] = [
+        ("base", IDENTITY),
+        (
+            "z30",
+            [[c, -s, 0., 37.], [s, c, 0., -19.], [0., 0., 1., 11.]],
+        ),
+        (
+            "generic",
+            [
+                [0.8 * c, -s, 0.6 * c, 37.],
+                [0.8 * s, c, 0.6 * s, -19.],
+                [-0.6, 0., 0.8, 11.],
+            ],
+        ),
+        (
+            "mixed",
+            [
+                [-c, -s, 0., 37.],
+                [a * s, -a * c, -b, -19.],
+                [b * s, -b * c, a, 11.],
+            ],
+        ),
+    ];
+    let mut reference: Option<Vec<(String, f64)>> = None;
+    for (name, placement) in poses {
+        let part = read_step_file_placed(&path, &placement).unwrap();
+        let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+        let normal: Vec<(String, f64)> = plan(&i)
+            .0
+            .into_iter()
+            .filter(|r| r.id.ends_with("/normal"))
+            .map(|r| (r.id, r.nominal))
+            .collect();
+        assert!(!normal.is_empty(), "{name}: no inclined locations");
+        match &reference {
+            None => reference = Some(normal),
+            Some(base) => {
+                let ids = |v: &[(String, f64)]| v.iter().map(|r| r.0.clone()).collect::<Vec<_>>();
+                assert_eq!(ids(&normal), ids(base), "{name}: inclined location ids");
+                for ((id, x), (_, y)) in normal.iter().zip(base) {
+                    assert!((x - y).abs() < 1e-6, "{name}: {id} is {x}, base {y}");
+                }
+            }
+        }
+    }
+}
