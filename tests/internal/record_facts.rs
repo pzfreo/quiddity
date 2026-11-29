@@ -6,7 +6,7 @@ use quiddity::evidence_view::EvidenceRecord;
 use quiddity::recognition::Record;
 
 /// Each record's `members` and `constituent_faces` are the evidence view's, read from the one
-/// recognition document: a pattern's members by record id (not by matching equal records), a
+/// recognition document: a pattern's members by record id (the caller matches no records), a
 /// section recess's floor and end walls, a hole's consulted faces. Records whose claims grew
 /// after reconciliation (floors, end walls) keep those faces too.
 #[test]
@@ -83,7 +83,7 @@ fn members_and_constituent_faces_match_the_evidence_view() {
             "{family}: {compared:?}"
         );
     }
-    // Members are named, not found again by equality: a hole pattern's are its holes.
+    // The plate's pattern names its six ⌀6.6 holes.
     let part = quiddity::read_step_file(&common::fixtures().join("specify/plate.step.gz")).unwrap();
     let document = quiddity::recognition::document(
         &quiddity::correspondence::recognise(&part),
