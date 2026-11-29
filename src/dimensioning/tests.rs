@@ -214,6 +214,44 @@ fn plate_has_eleven_requirements_and_conveys_member_locations() {
     );
 }
 #[test]
+fn pattern_origins_name_each_grids_located_support_without_replanning() {
+    // Specify planned every pattern alone to learn its origin support; a smaller grid whose
+    // members a larger one takes has no location of its own in the full plan.
+    let mut i = input();
+    box_planes(&mut i);
+    for x in [10., 30., 50.] {
+        for y in [15., 45.] {
+            let mut h = hole(i.holes.len(), x, y);
+            h.support.faces = vec![i.holes.len()];
+            i.holes.push(h);
+        }
+    }
+    let big = pattern(&i, Arrangement::Grid);
+    let small = Pattern {
+        members: big.members[..4].to_vec(),
+        arrangement: Arrangement::Grid,
+    };
+    i.patterns = vec![big.clone(), small.clone()];
+    let origins = super::pattern_origins(&i);
+    assert_eq!(origins.len(), 2);
+    let located = |i: &Input, p: &Pattern| {
+        plan(i).0.into_iter().find_map(|r| match r.kind {
+            Kind::Location { to, .. } if to.feature == p.id() => Some(to),
+            _ => None,
+        })
+    };
+    let mut alone = i.clone();
+    alone.patterns = vec![small.clone()];
+    alone
+        .holes
+        .retain(|h| small.members.contains(&h.support.feature));
+    for (p, planned) in [(&big, located(&i, &big)), (&small, located(&alone, &small))] {
+        let origin = origins.iter().find(|s| s.feature == p.id()).unwrap();
+        assert_eq!(Some(origin), planned.as_ref());
+    }
+    assert!(located(&i, &small).is_none());
+}
+#[test]
 fn grid_is_located_by_centre_and_line_by_first_member() {
     for arrangement in [Arrangement::Grid, Arrangement::Line] {
         let mut i = input();

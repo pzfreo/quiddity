@@ -337,3 +337,10 @@ impl Pattern {
 pub fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
     rules::plan(input)
 }
+
+/// The group support (feature `pattern[...]`, at its centre) of every established grid and bolt
+/// circle in `input`, as `plan`'s locations name it, so a caller can resolve a pattern's faces to
+/// its origin without planning each pattern on its own. Sorted by feature.
+pub fn pattern_origins(input: &Input) -> Vec<Support> {
+    rules::pattern_origins(input)
+}

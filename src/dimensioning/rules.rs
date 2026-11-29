@@ -341,6 +341,57 @@ fn pitch(
     r
 }
 
+/// A pattern's group support: every member's faces, at the first member until placed.
+fn group_support(p: &Pattern, members: &[&Hole]) -> Support {
+    let mut faces = members
+        .iter()
+        .flat_map(|m| m.support.faces.iter().copied())
+        .collect::<Vec<_>>();
+    faces.sort();
+    faces.dedup();
+    Support {
+        feature: p.id(),
+        faces,
+        body: members[0].support.body,
+        at: members[0].support.at,
+        plane: false,
+    }
+}
+/// The group support every established grid or bolt circle is located by (its centre), whether
+/// or not `plan` gives that pattern its own location (a larger pattern may take its members).
+/// A line pattern is located by its first member, not a group support.
+pub(super) fn pattern_origins(input: &Input) -> Vec<Support> {
+    let holes: BTreeMap<_, _> = input
+        .holes
+        .iter()
+        .map(|h| (h.support.feature.as_str(), h))
+        .collect();
+    let mut out: Vec<Support> = Vec::new();
+    for p in &input.patterns {
+        let Some(members) = established(p, &holes, input) else {
+            continue;
+        };
+        let k = principal(members[0].direction).unwrap();
+        let mut owner = group_support(p, &members);
+        owner.at = match p.arrangement {
+            Arrangement::Grid => {
+                let centres: Vec<_> = members.iter().map(|m| m.support.at).collect();
+                let Some((_, _, c)) = lattice(&centres, k) else {
+                    continue;
+                };
+                c
+            }
+            Arrangement::BoltCircle { centre, .. } => centre,
+            Arrangement::Line => continue,
+        };
+        if !out.iter().any(|s| s.feature == owner.feature) {
+            out.push(owner);
+        }
+    }
+    out.sort_by(|a, b| a.feature.cmp(&b.feature));
+    out
+}
+
 pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
     let mut out = Vec::new();
     let mut conveyed = Vec::new();
@@ -369,19 +420,7 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
         }
         let k = principal(members[0].direction).unwrap();
         let centres: Vec<_> = members.iter().map(|m| m.support.at).collect();
-        let mut supports = members
-            .iter()
-            .flat_map(|m| m.support.faces.iter().copied())
-            .collect::<Vec<_>>();
-        supports.sort();
-        supports.dedup();
-        let mut owner = Support {
-            feature: p.id(),
-            faces: supports,
-            body: members[0].support.body,
-            at: centres[0],
-            plane: false,
-        };
+        let mut owner = group_support(p, &members);
         let mut spacing = Vec::new();
         let role = match p.arrangement {
             Arrangement::Grid => {

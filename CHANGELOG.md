@@ -6,6 +6,12 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ## Unreleased
 
+### Added
+
+- `dimensioning::pattern_origins(&Input)`: the group support (`pattern[...]`, at its centre) of
+  every established grid and bolt circle, as `plan`'s locations name it, including a pattern
+  whose members a larger one takes, so a caller need not plan each pattern alone.
+
 ### Fixed
 
 - The dimensioning plan states no `bore.depth` for a hole whose bottom is unknown: the bore's
