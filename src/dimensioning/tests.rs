@@ -2887,3 +2887,47 @@ fn one_input_plans_under_either_draft_limit() {
     assert!(!deferred(&cs, "201") && !deferred(&cs, "213"));
     assert!(ids.iter().all(|id| located(&rs, id)));
 }
+#[test]
+fn coincident_reports_covered_features_at_the_target_station() {
+    // Two unequal holes on one x station: one x location covers both (Specify's
+    // `coincident:<id>` group); the y locations' targets stand alone.
+    let mut i = input();
+    box_planes(&mut i);
+    let mut wide = hole(2, 15., 45.);
+    wide.diameter = 9.;
+    i.holes = vec![hole(1, 15., 15.), wide];
+    let rs = plan(&i).0;
+    let groups = coincident(&i, &rs);
+    let x = rs
+        .iter()
+        .find(|r| r.kind.axis() == Some(0) && r.covers.len() == 2)
+        .expect("one x location covers both holes");
+    assert_eq!(groups.len(), 1, "{groups:?}");
+    assert_eq!(groups[&x.id], ["hole:1", "hole:2"]);
+}
+#[test]
+fn stated_location_direction_never_snaps_to_the_larger_offset() {
+    let mut i = input();
+    box_planes(&mut i);
+    i.holes = vec![hole(1, 15., 15.), hole(2, 45., 15.), hole(3, 40., 50.)];
+    let s = |n: usize| i.holes[n].support.clone();
+    let plane = |f: &str| {
+        i.planes
+            .iter()
+            .find(|p| p.support.feature == f)
+            .unwrap()
+            .support
+            .clone()
+    };
+    // To a plane: its normal, though the offset is larger along x.
+    assert_eq!(
+        i.location_direction(&s(1), &plane("plane:1:min")),
+        Some([0., 1., 0.])
+    );
+    // Two holes on one row: along the row, whatever their axial stations.
+    let mut deeper = s(1);
+    deeper.at[2] = 3.;
+    assert_eq!(i.location_direction(&s(0), &deeper), Some([1., 0., 0.]));
+    // Diagonal holes: no direction.
+    assert_eq!(i.location_direction(&s(0), &s(2)), None);
+}

@@ -29,6 +29,13 @@ in [docs/alpha1.md](docs/alpha1.md).
   and `axis_move` (an axis's sideways move, mm), each past the tolerances `moved` uses; on a
   feature entry of an unaligned result that moved, `unaligned_position` (its position before and
   after in the parts' own frames). No existing value changes.
+- `dimensioning::coincident(input, required)`: for each non-pitch location, the covered
+  features (supports and pattern origins) at its target's station along its direction, keyed by
+  requirement id, as Specify's `coincident:<id>` groups were computed. A function rather than a
+  `Required` field, so planned output and its serialisation are unchanged.
+- `dimensioning::Input::location_direction(from, to)`: the direction a stated location measures
+  along, by the planner's own rule (the measured plane's normal, else the one principal axis two
+  holes' offset lies along); `None` where that is undetermined, never a snap to the larger offset.
 - `dimensioning::InclinedLevel`: a step level's faces on no principal plane, each with its
   inclination (`Input.inclined_levels`).
 - `quiddity::mates::cylinder_mates` and `planar_contacts`: across the placed instances of an
