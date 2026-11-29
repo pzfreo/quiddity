@@ -18,6 +18,8 @@ pub(crate) mod body;
 pub mod cli;
 #[path = "correspondence/mod.rs"]
 pub mod correspondence;
+#[path = "datums.rs"]
+pub mod datums;
 #[path = "evidence_view.rs"]
 pub mod evidence_view;
 #[path = "features/mod.rs"]
@@ -28,6 +30,8 @@ pub mod file_api;
 pub mod framed_records;
 #[path = "frames.rs"]
 pub mod frames;
+#[path = "mates.rs"]
+pub mod mates;
 #[path = "part_input.rs"]
 pub(crate) mod part_input;
 #[path = "pmi_json.rs"]

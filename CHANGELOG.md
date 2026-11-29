@@ -8,6 +8,26 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Added
 
+- `quiddity::mates::cylinder_mates` and `planar_contacts`: across the placed instances of an
+  assembly's parts, the cylindrical faces that share an axis and meet along it (with which side
+  is a bore, and both diameters), and the flat faces that face each other in one plane with
+  their exact common area (haecceity's `common_area_placed`) or the reason it could not be
+  measured. Replaces the geometry in Specify's `mates.rs` (`cylinders`, `mated`, `touching`,
+  `contacts_with_refusals`); the suggestions stay Specify's.
+- `quiddity::datums::candidates(part, &recognition)`: the datum candidates, as facts: every
+  coaxial axis group and every coplanar plane group (per body, unlike Specify) by area, the
+  turned axis and its recognised seats when the part is turned (Specify's dominance test), and
+  on each plane group its recess faces (slot, channel, pocket, section-recess and hole planes,
+  closed slot and channel end walls, flat hole bottoms) and the faces at a slot's or channel's
+  open end, found from exact geometry rather than the records' rounded levels; and
+  `datums::coplanar_faces(part, face)` for a coplanar pick. Replaces the geometry in Specify's
+  `rules/datums.rs` (`primary_cylinder`, `turned_axis`, `recess_planes`, `planes_by_area`,
+  `coplanar_ids`) and the UI's `coplanarFaces`; the choice of A, B and C stays Specify's.
+- `haecceity::measure::between(part, from, to)`: the distance from coplanar flat faces to
+  parallel flat faces at one level, or to one hole's axis, from exact planes and axes, refused
+  with a named `MeasureRefusal`; and the plane/axis tests (`coplanar`, `coaxial`, `same_axis`,
+  with the tolerances `LEVEL`, `PARALLEL`, `RADIUS`) the datum candidates share. Replaces
+  Specify's `extras.rs` `distance`/`foot`. See [docs/queries.md](docs/queries.md).
 - `dimensioning::Size::start`, `Hole::start` and `Required::start`: the faces a depth is measured
   from (the planar surface the hole opens on, with its coplanar faces in the body); empty when
   that surface is not planar. A stated depth of another value on the same feature (a file's
