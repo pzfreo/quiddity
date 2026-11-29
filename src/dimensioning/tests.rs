@@ -1346,3 +1346,48 @@ fn a_far_step_depth_starts_where_the_axis_meets_its_tilted_far_entry() {
         ]
     );
 }
+
+#[test]
+fn a_shoulder_added_on_a_hole_step_floor_gets_no_second_location() {
+    // Specify adds recognised step levels as shoulders after ownership. On CTC-02 those include
+    // the floors of the holes' near and far steps, whose depths are already hole requirements:
+    // a ladder location from the entry face to such a floor would state the same span twice.
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/ap242/nist/nist_ctc_02_asme1_ap242-e2.stp.gz");
+    let part = crate::read_step_file(&path).unwrap();
+    let mut i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let floors = i.steps.hole_floors.clone();
+    assert!(!floors.is_empty());
+    let entry_or_floor: Vec<Plane> = i
+        .planes
+        .iter()
+        .filter(|p| {
+            p.axis == 0
+                && i.steps
+                    .shoulders
+                    .iter()
+                    .all(|s| s.support.faces != p.support.faces)
+        })
+        .cloned()
+        .collect();
+    let on_floor = |p: &Plane| p.support.faces.iter().all(|f| floors.contains(f));
+    assert!(entry_or_floor.iter().any(on_floor));
+    assert!(entry_or_floor.iter().any(|p| !on_floor(p)));
+    i.steps.shoulders.extend(entry_or_floor.iter().cloned());
+    let (required, _) = plan(&i);
+    let located = |faces: &[usize]| {
+        required.iter().any(|r| match &r.kind {
+            Kind::Location { to, .. } => to.faces == faces,
+            _ => false,
+        })
+    };
+    for p in entry_or_floor.iter().filter(|p| on_floor(p)) {
+        assert!(!located(&p.support.faces), "{:?}", p.support.faces);
+    }
+    // The other added shoulders keep their ladder locations (one on the origin face has none).
+    assert!(
+        entry_or_floor
+            .iter()
+            .any(|p| !on_floor(p) && located(&p.support.faces))
+    );
+}

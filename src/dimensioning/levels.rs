@@ -242,6 +242,7 @@ pub(super) fn recognise(
             })
         }))
         .collect();
+    let mut hole_floors = BTreeSet::new();
     // Annular machining shoulders can be neither defining walls nor terminal evidence.
     // A bounded axial plane adjacent to a hole wall belongs to that hole's size/depth,
     // whereas a larger entry/support face remains available to the part's step ladder.
@@ -274,6 +275,7 @@ pub(super) fn recognise(
                     && b.max[k] <= h.location[k] + radius + 1e-4
             }) {
                 owned.insert(f);
+                hole_floors.insert(f);
             }
         }
     }
@@ -534,6 +536,7 @@ pub(super) fn recognise(
         axis: 2,
         heights,
         shoulders,
+        hole_floors: hole_floors.into_iter().collect(),
     };
     let reported: BTreeSet<_> = deferreds
         .iter()
@@ -665,7 +668,12 @@ pub(super) fn requirements(input: &Input) -> Vec<Required> {
             }
         }
     }
-    for p in &input.steps.shoulders {
+    // A caller may add shoulders after ownership (Specify adds recognised step levels): a hole's
+    // own floor still gets only the hole's depth, never a second, ladder, location.
+    for p in input.steps.shoulders.iter().filter(|p| {
+        let faces = &p.support.faces;
+        faces.is_empty() || !faces.iter().all(|f| input.steps.hole_floors.contains(f))
+    }) {
         let r = super::rules::location(
             &super::rules::origin(input, p.axis),
             &p.support,

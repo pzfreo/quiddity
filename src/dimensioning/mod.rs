@@ -123,6 +123,10 @@ pub struct StepLevels {
     pub axis: usize,
     pub heights: Vec<Support>,
     pub shoulders: Vec<Plane>,
+    /// Axial planes a hole owns as its step floors, near or far: their depth is the hole's
+    /// requirement, so a shoulder made only of these faces gets no ladder location.
+    #[serde(default)]
+    pub hole_floors: Vec<usize>,
 }
 impl Default for StepLevels {
     fn default() -> Self {
@@ -130,6 +134,7 @@ impl Default for StepLevels {
             axis: 2,
             heights: vec![],
             shoulders: vec![],
+            hole_floors: vec![],
         }
     }
 }
