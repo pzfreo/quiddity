@@ -349,18 +349,28 @@ pub(super) fn inclined_origins(input: &Input) -> Vec<(Point, Support)> {
 /// An unpatterned hole on no principal axis (Specify's locations.rs `along`/`references`/
 /// `distance`): from each principal origin and each inclined line's origin whose normal is
 /// square to its axis, to the axis.
+/// A hole's support as its sizes and locations carry it: its faces without a planar floor
+/// (`Hole::carriers`); the feature id and station are its own.
+fn carried(h: &Hole) -> Support {
+    let mut s = h.support.clone();
+    if !h.carriers.is_empty() {
+        s.faces = h.carriers.clone();
+    }
+    s
+}
 fn locate_inclined(hole: &Hole, input: &Input) -> Vec<Required> {
+    let carrier = carried(hole);
     let norm = station(hole.direction, hole.direction).sqrt();
     let square = |d: Point| (station(d, hole.direction) / norm).abs() < 1e-6;
     let covers = std::slice::from_ref(&hole.support.feature);
     (0..3)
         .filter(|&k| square(axis_direction(k)))
-        .map(|k| location(&origin(input, k), &hole.support, k, None, input))
+        .map(|k| location(&origin(input, k), &carrier, k, None, input))
         .chain(
             inclined_origins(input)
                 .into_iter()
                 .filter(|(d, _)| square(*d))
-                .map(|(d, from)| location_along(&from, &hole.support, d, None, input)),
+                .map(|(d, from)| location_along(&from, &carrier, d, None, input)),
         )
         .map(|mut r| {
             r.covers = covers.to_vec();
@@ -396,25 +406,26 @@ fn pitch(
     // endpoint; the pattern's pitch applies to the remaining parallel rows too. The second
     // witness lies on the first's row (equal on the other cross axis), never diagonally.
     let station = |value, row: Option<&Support>| {
-        &members
-            .iter()
-            .filter(|m| {
-                near(m.support.at[axis], value)
-                    && row.is_none_or(|r| {
-                        (0..3)
-                            .filter(|&j| j != axis && Some(j) != principal(m.direction))
-                            .all(|j| near(m.support.at[j], r.at[j]))
-                    })
-            })
-            .min_by_key(|m| &m.support.feature)
-            .expect("occupied pattern station")
-            .support
+        carried(
+            members
+                .iter()
+                .filter(|m| {
+                    near(m.support.at[axis], value)
+                        && row.is_none_or(|r| {
+                            (0..3)
+                                .filter(|&j| j != axis && Some(j) != principal(m.direction))
+                                .all(|j| near(m.support.at[j], r.at[j]))
+                        })
+                })
+                .min_by_key(|m| &m.support.feature)
+                .expect("occupied pattern station"),
+        )
     };
     let a = station(values[0], None);
-    let b = station(values[1], Some(a));
+    let b = station(values[1], Some(&a));
     let mut r = location(
-        a,
-        b,
+        &a,
+        &b,
         axis,
         Some(PatternRole::Pitch {
             intervals: values.len() - 1,
@@ -430,7 +441,7 @@ fn pitch(
 fn group_support(p: &Pattern, members: &[&Hole]) -> Support {
     let mut faces = members
         .iter()
-        .flat_map(|m| m.support.faces.iter().copied())
+        .flat_map(|m| carried(m).faces)
         .collect::<Vec<_>>();
     faces.sort();
     faces.dedup();
@@ -554,12 +565,13 @@ fn generate(input: &Input, holes_only: bool) -> (Vec<Required>, Vec<Conveyed>) {
         taken.extend(p.members.iter().cloned());
         let shared_sizes = sizes(&owner.feature, &members, input);
         let location_owner = if role == PatternRole::FirstMember {
-            &members
-                .iter()
-                .filter(|m| m.support.at == owner.at)
-                .min_by_key(|m| &m.support.feature)
-                .unwrap()
-                .support
+            &carried(
+                members
+                    .iter()
+                    .filter(|m| m.support.at == owner.at)
+                    .min_by_key(|m| &m.support.feature)
+                    .unwrap(),
+            )
         } else {
             &owner
         };
@@ -576,7 +588,7 @@ fn generate(input: &Input, holes_only: bool) -> (Vec<Required>, Vec<Conveyed>) {
                 });
             }
             for r in locate(
-                &m.support,
+                &carried(m),
                 k,
                 None,
                 std::slice::from_ref(&m.support.feature),
@@ -656,7 +668,7 @@ fn generate(input: &Input, holes_only: bool) -> (Vec<Required>, Vec<Conveyed>) {
             }
             if let Some(k) = principal(m.direction) {
                 out.extend(locate(
-                    &m.support,
+                    &carried(m),
                     k,
                     None,
                     std::slice::from_ref(&m.support.feature),
@@ -821,7 +833,8 @@ fn positioned(required: &mut [Required], input: &Input) {
         if to.plane {
             continue;
         }
-        let Some(remaining) = input.holes.iter().map(|h| &h.support).find(|s| {
+        let Some(remaining) = input.holes.iter().find(|h| {
+            let s = &h.support;
             s.body == to.body
                 && (station(s.at, *direction) - station(to.at, *direction)).abs() < NEAR
                 && r.covers.contains(&s.feature)
@@ -830,7 +843,7 @@ fn positioned(required: &mut [Required], input: &Input) {
             continue;
         };
         if is_positioned(&to.feature) {
-            *to = remaining.clone();
+            *to = carried(remaining);
         }
         r.covers.retain(|c| !is_positioned(c));
     }

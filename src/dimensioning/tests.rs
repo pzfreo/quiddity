@@ -48,6 +48,7 @@ fn hole(n: usize, x: f64, y: f64) -> Hole {
         bottom: crate::features::holes::Bottom::Through,
         details: vec![],
         start: vec![],
+        carriers: vec![],
         stage: vec![],
         ends: vec![],
     }
@@ -2585,4 +2586,39 @@ fn draft_faces_are_deferred_and_designed_inclines_located() {
     };
     let (_, rs, _) = planned("nist/nist_ftc_07_asme1_rd.stp", policy);
     assert!(inclined(&rs).iter().any(|t| *t < 5.));
+}
+
+#[test]
+fn hole_sizes_and_locations_are_carried_on_the_bore_not_its_floor() {
+    // Specify's bore_supports (bug 4): CTC-05's hole 37.38 keeps its id, but its locations sit on
+    // its bore (37), not its flat floor (38); string_post's blind 17.19 is carried on 17 alone,
+    // so a group with hole 5 is {5, 17}.
+    let (i, rs, _) = specify_part("nist_ctc_05_asme1_ap242.stp.gz");
+    let h = i
+        .holes
+        .iter()
+        .find(|h| h.support.feature == "hole:37.38")
+        .unwrap();
+    assert_eq!(
+        (h.support.faces.as_slice(), h.carriers.as_slice()),
+        (&[37, 38][..], &[37][..])
+    );
+    let r = rs
+        .iter()
+        .find(|r| r.id == "dim:plane:9/to/hole:37.38/0")
+        .unwrap();
+    assert!(matches!(&r.kind, Kind::Location { to, .. } if to.faces == [37]));
+    let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
+        return;
+    };
+    let part =
+        crate::read_step_file(&std::path::PathBuf::from(corpus).join("gramel/string_post.step"))
+            .unwrap();
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let h = i
+        .holes
+        .iter()
+        .find(|h| h.support.feature == "hole:17.19")
+        .unwrap();
+    assert_eq!(h.carriers, [17]);
 }

@@ -116,7 +116,9 @@ positive sizes, valid axes `0..3`, normalized drilling directions and canonical
 size-role names. When known, `Plane.body` and `Support.body` must agree. Do not substitute
 recognition ordinals for identity. `Hole.depth` is blind depth; `traversal` is a
 through segment's material length, used only to count drilling across narrow slits.
-`Hole.bottom` reuses recognition’s typed `Bottom` enum.
+`Hole.bottom` reuses recognition’s typed `Bottom` enum. `Hole.carriers` is the faces its sizes and locations are carried on:
+its support's faces without a planar floor (empty when it has none); location supports of holes,
+pitch witnesses and pattern group supports use them, while the id and depths keep the floor.
 `specified` contains the file's already stated requirements, with its tolerance
 classes and ids; the adapter does not read or reinterpret semantic PMI itself. `contracts` holds
 location contracts (member holes, a `Tolerance`, datum labels): the plan locates each contract's

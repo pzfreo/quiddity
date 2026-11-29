@@ -150,6 +150,10 @@ in [docs/alpha1.md](docs/alpha1.md).
   `Input::inclined`, never located along its normal. Steeper planes are designed inclines and
   stay located (CTC-02's compound 10.4°, 27.7° and 30° faces, CTC-03's 45°). FTC-07's 1° and 2°
   faces and CTC-02's 2°, 3° and 5° faces are deferred; 0 locates every inclined plane.
+- `dimensioning::Hole::carriers` (absent in older JSON): the faces a hole's sizes and locations
+  are carried on, its support's faces without a planar floor (Specify's `bore_supports`). Hole
+  locations, pitches and pattern supports use them; the hole's id and its depths keep the floor
+  (CTC-05's hole 37.38 is located on 37; string_post's 17.19 on 17).
 
 ### Fixed
 

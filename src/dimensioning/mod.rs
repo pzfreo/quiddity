@@ -96,6 +96,10 @@ pub struct Hole {
     /// coplanar faces in the body; empty when that face is not planar.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub start: Vec<usize>,
+    /// The faces its sizes and locations are carried on: `support.faces` without a planar
+    /// floor (a floor is the depth's, not the hole's axis or diameter). Empty: `support.faces`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub carriers: Vec<usize>,
     /// The bore depth's stage (the bore-diameter cylinder faces) and its two ends with their
     /// anchors, as `Size::stage`/`Size::ends` for a step's depth.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

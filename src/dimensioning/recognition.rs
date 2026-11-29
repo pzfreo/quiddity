@@ -272,7 +272,21 @@ impl Input {
                     let ends = depths.ends(&stage, near_start, &square, bore_depth, 1.);
                     (stage, ends)
                 };
+                // Specify's bore_supports: a floor-bearing hole's carriers leave out its planes.
+                let carriers: Vec<usize> = if faces
+                    .iter()
+                    .any(|&f| matches!(local.faces[f].surface, Surface::Plane { .. }))
+                {
+                    faces
+                        .iter()
+                        .copied()
+                        .filter(|&f| !matches!(local.faces[f].surface, Surface::Plane { .. }))
+                        .collect()
+                } else {
+                    vec![]
+                };
                 Hole {
+                    carriers,
                     stage,
                     ends,
                     support: Support {
