@@ -103,21 +103,25 @@ whose record-position tests (an axis snapped at 0.999, a record's ends within 1 
 tolerances.
 
 - `axis`: the one axis line (`Line { origin, direction }`, origin nearest the origin, direction
-  largest component positive) of the record's analytic cylinders, whatever their diameters;
-  `None` without cylinders or with several lines (a pattern: read its first member's,
-  `Record::members`). `part_axis`: `0`/`1`/`2` when that line is parallel to X/Y/Z
+  largest component positive, exactly ±X/Y/Z when parallel to one, no negative zeros) of the
+  record's analytic cylinders, whatever their diameters; `None` without cylinders or with
+  several lines (a pattern: read its first member's, `Record::members`). A straight fillet or
+  blend is a cylinder too, so it gets `axis`, `part_axis`, `opens_on` and `coaxial_with` from
+  it. `part_axis`: `0`/`1`/`2` when that line is parallel to X/Y/Z
   (`measure::parallel`).
-- `opens_on`: the ways along the axis (unit vectors, positive first) in which the record's faces,
-  with the faces its proof consulted (`constituent_faces`: a mouth chamfer, a boss's free end),
-  reach the part's extreme within `LEVEL`. `through`: both ways. A hole through a web thinner
-  than the part reaches one side only; its record's `bottom: "through"` says it is through. A
+- `opens_on`: the ways along the axis (unit vectors, positive first, exactly ±X/Y/Z when
+  parallel to one) in which the record's faces, with the faces its proof consulted
+  (`constituent_faces`: a mouth chamfer, a boss's free end), reach the extreme of the record's
+  own solid within `LEVEL`: in an assembly each solid is its own part. `through`: both ways. A
+  hole through a web thinner than the solid reaches one side only; its record's `bottom: "through"` says it is through. A
   boss that stands on an inner face reaches neither; which way it stands is its record's
   `axis`.
 - `hosts`: the bosses the record lies in, smallest first: bosses of the same solid on a parallel
   axis whose cylinder holds the record's largest cylinder (smaller, and within it, by `LEVEL`)
   and whose span along the axis overlaps the record's. A coaxial hole beyond the boss's end is
   not in it.
-- `coaxial_with`: the other records on the same axis line (`measure::same_axis`): the bore
+- `coaxial_with`: the other records of the same solid on the same axis line
+  (`measure::same_axis`): the bore
   through a host boss is the host's `coaxial_with` hole.
 - `rounds`: for a fillet or blend, the bosses whose cylindrical face shares an edge with one of
   its faces, smallest first.

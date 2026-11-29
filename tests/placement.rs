@@ -17,9 +17,11 @@ fn of<'a>(all: &'a [Placement], id: &str) -> &'a Placement {
     all.iter().find(|p| p.record == id).unwrap()
 }
 
-/// The sides of the box a hole reaches, through its mouth chamfer too; a counterbored hole
-/// whose bore runs the plate's full thickness is through (Specify read it as on +Z only, from
-/// its location and the counterbore's depth).
+/// The sides of its solid's box a hole reaches, through its mouth chamfer too; a counterbored
+/// hole whose bore runs the plate's full thickness is through (Specify read it as on +Z only,
+/// from its location and the counterbore's depth). A through hole in a flange thinner than
+/// the housing reaches one side. In an assembly each solid is measured alone: the base's and
+/// the cover's holes each run through their own solid.
 #[test]
 fn a_hole_opens_on_the_box_sides_its_faces_reach() {
     let spindle = placed("specify/spindle-sample.step.gz");
@@ -31,9 +33,20 @@ fn a_hole_opens_on_the_box_sides_its_faces_reach() {
     let bore = of(&plate, "holes/3");
     assert_eq!(bore.opens_on, vec![[0.0, 0.0, 1.0], [0.0, 0.0, -1.0]]);
     assert!(bore.through);
+    let housing = placed("stock_envelope_housing.step.gz");
+    let flange = of(&housing, "holes/0");
+    assert_eq!(flange.opens_on, vec![[0.0, 0.0, -1.0]]);
+    assert!(!flange.through);
+    let stack = placed("stack.step");
+    for id in ["holes/3", "holes/8"] {
+        assert!(of(&stack, id).through, "{id}");
+    }
 }
 
-/// The shaft's end holes lie in its Ø8 boss, on its axis.
+/// The shaft's end holes lie in its Ø8 boss, on its axis (exactly X). In an assembly, holes
+/// of other solids on the same line are not coaxial with it: the base's hole, the cover's hole
+/// above it and the pin through both are not coaxial with each other (the pin's own steps
+/// are).
 #[test]
 fn a_hole_inside_a_boss_has_it_as_host() {
     let shaft = placed("specify/GRM-02_shaft.step.gz");
@@ -42,7 +55,18 @@ fn a_hole_inside_a_boss_has_it_as_host() {
         assert_eq!(hole.hosts, ["bosses/0"], "{id}");
         assert!(hole.coaxial_with.iter().any(|c| c == "bosses/0"), "{id}");
     }
-    assert!(of(&shaft, "bosses/0").hosts.is_empty());
+    let boss = of(&shaft, "bosses/0");
+    assert!(boss.hosts.is_empty());
+    assert_eq!(boss.axis.unwrap().direction, [1.0, 0.0, 0.0]);
+    let stack = placed("stack.step");
+    for id in ["holes/3", "holes/8"] {
+        assert!(of(&stack, id).coaxial_with.is_empty(), "{id}");
+    }
+    let pin = &of(&stack, "turned_steps/0").coaxial_with;
+    assert!(
+        !pin.is_empty() && !pin.iter().any(|c| c.starts_with("holes/")),
+        "{pin:?}"
+    );
 }
 
 /// The round on a boss's top edge shares an edge with the boss's cylinder.

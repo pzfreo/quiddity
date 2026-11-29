@@ -25,19 +25,24 @@ pub struct Placement {
     /// The record's ID in the recognition document (`holes/3`).
     pub record: String,
     /// The axis line every cylindrical face of the record lies on (of whatever diameters), when
-    /// it has such faces and they share one line: a hole's, boss's or turned step's axis.
-    /// `None` for a record with no cylinder or with cylinders on several lines (a pattern).
+    /// it has such faces and they share one line: a hole's, boss's or turned step's axis, and
+    /// also a straight fillet's or blend's (its cylinder's), so those get `part_axis`,
+    /// `opens_on` and `coaxial_with` too. `None` for a record with no cylinder or with
+    /// cylinders on several lines (a pattern). The direction is exactly ±X, Y or Z when
+    /// parallel to one.
     pub axis: Option<Line>,
     /// The part axis (`0` X, `1` Y, `2` Z) the record's axis runs along, when it is parallel to
     /// one within [`measure::parallel`].
     pub part_axis: Option<usize>,
-    /// The ways along its axis, as unit vectors pointing out of the part, in which the record's
-    /// faces (with the faces its proof consulted: a hole's mouth chamfer, a boss's free end)
-    /// reach the part's extreme (all its faces' extent along that way) within [`LEVEL`]: the
-    /// sides of the part's box it opens on or stands out to. Positive way first.
+    /// The ways along its axis, as unit vectors pointing out of the part (exactly ±X, Y or Z
+    /// when parallel to one), in which the record's faces (with the faces its proof consulted:
+    /// a hole's mouth chamfer, a boss's free end) reach its own solid's extreme (all that
+    /// solid's faces' extent along that way) within [`LEVEL`]: the sides of the solid's box it
+    /// opens on or stands out to. In an assembly each solid is its own part. Positive way
+    /// first.
     pub opens_on: Vec<V3>,
-    /// Whether it reaches the part's extremes both ways along its axis: it runs through the
-    /// whole part. A hole through a web thinner than the part is not (its record's `bottom`
+    /// Whether it reaches its solid's extremes both ways along its axis: it runs through the
+    /// whole solid. A hole through a web thinner than the part is not (its record's `bottom`
     /// says it is through).
     pub through: bool,
     /// The bosses the record lies in, smallest diameter first: boss records of the same solid on
@@ -47,8 +52,8 @@ pub struct Placement {
     /// free end). A coaxial feature beyond the boss's end is not in it. A boss is not its own
     /// host.
     pub hosts: Vec<String>,
-    /// The other records whose axis is the same line (any diameters), in document order: the
-    /// bore through a boss, a counterbore's hole, a boss's turned steps.
+    /// The other records of the same solid whose axis is the same line (any diameters), in
+    /// document order: the bore through a boss, a counterbore's hole, a boss's turned steps.
     pub coaxial_with: Vec<String>,
     /// For a fillet or blend: the bosses whose cylindrical faces its faces share an edge with
     /// (a face of its own excepted: a blend recognised on a boss's own cylinder rounds nothing),
@@ -73,16 +78,20 @@ pub fn placements(part: &Part, recognition: &Recognition) -> Vec<Placement> {
         .collect();
     let axes: Vec<Option<Axis>> = records.iter().map(|r| axis_of(part, &r.faces)).collect();
     let all: Vec<usize> = (0..part.faces.len()).collect();
-    let mut extremes: Vec<(V3, f64)> = Vec::new();
-    let mut extreme = |d: V3| -> f64 {
-        if let Some(&(_, x)) = extremes
+    // The extreme of a solid (every face, for faces of no solid) along a way, measured once.
+    let mut extremes: Vec<(Option<usize>, V3, f64)> = Vec::new();
+    let mut extreme = |solid: Option<usize>, d: V3| -> f64 {
+        if let Some(&(_, _, x)) = extremes
             .iter()
-            .find(|(e, _)| geom::dot(*e, d) > 1.0 - measure::PARALLEL)
+            .find(|(s, e, _)| *s == solid && geom::dot(*e, d) > 1.0 - measure::PARALLEL)
         {
             return x;
         }
-        let x = part.extent_along(&all, d).1;
-        extremes.push((d, x));
+        let faces = solid
+            .and_then(|s| part.solids.get(s))
+            .map_or(&all, |s| &s.faces);
+        let x = part.extent_along(faces, d).1;
+        extremes.push((solid, d, x));
         x
     };
     let bosses: Vec<usize> = (0..records.len())
@@ -116,15 +125,15 @@ pub fn placements(part: &Part, recognition: &Recognition) -> Vec<Placement> {
             .fold(0.0, f64::max)
     };
     let solid = |faces: &[usize]| faces.first().and_then(|&f| part.faces[f].solid);
+    let solids: Vec<Option<usize>> = records.iter().map(|r| solid(&r.faces)).collect();
     let mut out = Vec::with_capacity(records.len());
     for (i, r) in records.iter().enumerate() {
         let axis = axes[i];
         let mut opens_on = Vec::new();
         if let Some(a) = axis {
             let d = canonical(a.direction);
-            // `+ 0.0` keeps the reversed way's zero components unsigned.
-            for way in [d, geom::scale(d, -1.0).map(|x| x + 0.0)] {
-                if (part.extent_along(&body[i], way).1 - extreme(way)).abs() <= LEVEL {
+            for way in [d, unsigned(geom::scale(d, -1.0))] {
+                if (part.extent_along(&body[i], way).1 - extreme(solids[i], way)).abs() <= LEVEL {
                     opens_on.push(way);
                 }
             }
@@ -148,7 +157,7 @@ pub fn placements(part: &Part, recognition: &Recognition) -> Vec<Placement> {
                             let (lo, hi) = part.extent_along(&body[i], x.direction);
                             let (blo, bhi) = part.extent_along(&body[b], x.direction);
                             let held = radius(&records[b].faces);
-                            solid(&r.faces) == solid(&records[b].faces)
+                            solids[i] == solids[b]
                                 && held - reach > LEVEL
                                 && across + reach <= held + LEVEL
                                 && hi.min(bhi) - lo.max(blo) > LEVEL
@@ -183,7 +192,11 @@ pub fn placements(part: &Part, recognition: &Recognition) -> Vec<Placement> {
         };
         let coaxial_with = match axis {
             Some(a) => (0..records.len())
-                .filter(|&j| j != i && axes[j].is_some_and(|b| measure::same_axis(&a, &b)))
+                .filter(|&j| {
+                    j != i
+                        && solids[j] == solids[i]
+                        && axes[j].is_some_and(|b| measure::same_axis(&a, &b))
+                })
                 .map(|j| records[j].id.clone())
                 .collect(),
             None => Vec::new(),
@@ -221,10 +234,21 @@ fn axis_of(part: &Part, faces: &[usize]) -> Option<Axis> {
         .then_some(first)
 }
 
-/// The direction with its largest component positive.
+/// The direction with its largest component positive: exactly the unit X, Y or Z when it is
+/// parallel to one ([`measure::parallel`]), with no negative zeros.
 fn canonical(d: V3) -> V3 {
     let k = (0..3)
         .max_by(|&a, &b| d[a].abs().total_cmp(&d[b].abs()))
         .unwrap_or(2);
-    if d[k] < 0.0 { geom::scale(d, -1.0) } else { d }
+    let mut unit = [0.0; 3];
+    unit[k] = 1.0;
+    if measure::parallel(d, unit) {
+        return unit;
+    }
+    unsigned(if d[k] < 0.0 { geom::scale(d, -1.0) } else { d })
+}
+
+/// `d` with its negative zeros made positive.
+fn unsigned(d: V3) -> V3 {
+    d.map(|x| x + 0.0)
 }
