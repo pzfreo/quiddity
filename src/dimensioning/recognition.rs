@@ -281,6 +281,7 @@ impl Input {
                         body: faces.first().and_then(|&f| local.faces[f].solid),
                         at: *h.location,
                         plane: false,
+                        tangent: None,
                     },
                     direction: h.axis,
                     diameter: h.diameter,
@@ -356,6 +357,7 @@ impl Input {
                         body: face.solid,
                         at: point,
                         plane: true,
+                        tangent: None,
                     },
                     axis,
                     body,
@@ -396,6 +398,30 @@ impl Input {
                 for (body, faces) in by_body {
                     let mut at = [0.; 3];
                     at[axis] = bound;
+                    // Where the bound touches a cylinder square to it: the tangent line's point
+                    // level with the face's middle along the cylinder axis.
+                    let sign = if end == 0 { -1. } else { 1. };
+                    let tangent = faces.iter().find_map(|&f| {
+                        let Surface::Cylinder { frame, radius } = &local.faces[f].surface else {
+                            return None;
+                        };
+                        let z = frame.z;
+                        if z[axis].abs() > 1e-9 {
+                            return None;
+                        }
+                        let b = local.face_bounds(f);
+                        let middle: Point = std::array::from_fn(|k| (b.min[k] + b.max[k]) / 2.);
+                        let t = dot(crate::kernel::geom::sub(middle, frame.origin), z);
+                        let mut point: Point = std::array::from_fn(|k| frame.origin[k] + t * z[k]);
+                        point[axis] += sign * radius;
+                        ((point[axis] - bound).abs() < 1e-4).then(|| Tangent {
+                            face: f,
+                            point,
+                            axis_point: frame.origin,
+                            axis: z,
+                            radius: *radius,
+                        })
+                    });
                     ends.push(Plane {
                         support: Support {
                             feature: format!(
@@ -407,6 +433,7 @@ impl Input {
                             faces,
                             at,
                             plane: false,
+                            tangent,
                         },
                         axis,
                         body,
@@ -453,6 +480,7 @@ impl Input {
                         faces: cylinders,
                         at: frame.origin,
                         plane: false,
+                        tangent: None,
                     },
                     Size::new("diameter".into(), step.diameter, SizeKind::Diameter),
                 ))
@@ -489,6 +517,7 @@ impl Input {
             policy,
         };
         super::levels::turned_envelope(&local, &mut input);
+        super::levels::outline_diameters(&mut input);
         Ok(input)
     }
 }
@@ -559,6 +588,7 @@ fn inclined_planes(
                     body: face.solid,
                     at: direction.map(|x| x * at),
                     plane: true,
+                    tangent: None,
                 },
                 direction,
                 body,

@@ -85,6 +85,10 @@ in [docs/alpha1.md](docs/alpha1.md).
   conveyed (`positioned: a position tolerance locates it`, empty `by`), and one shared with
   unpositioned members keeps only those, retargeted to an unpositioned member on the same station
   (Specify's `retain_unpositioned_targets`). Pitches are unchanged.
+- `dimensioning::Tangent` and `Support::tangent` (absent in older JSON): a curved end (`end:`)
+  on a cylinder carries where the bound touches it: a point on the tangent line, the face it lies
+  on, the cylinder's axis point and direction and its radius, so a writer can anchor a location
+  to the tangent rather than the axis.
 
 ### Fixed
 
@@ -150,6 +154,14 @@ in [docs/alpha1.md](docs/alpha1.md).
   location determined through a depth is conveyed (general_locations_plate's counterbore floor,
   cgb202 plane 1880, FTC-07 plane 217...), and a generated depth whose entry and floor stated
   locations join is conveyed by them.
+- A hole or pattern centre on the axis of a round outline (a cylinder filling the part's extent
+  along the location's direction) gets no location from that cylinder's tangent, which was just
+  its radius: it is conveyed `on the axis:` (empty `by`). The pin's coaxial bore (5.0 on x and
+  y), the spindle's bore and cross hole, flanged_spool_132, cgb203, GRM-02, GRM-03, string_post,
+  threaded_connector_109 and CTC-05's centre holes.
+- Where both bounds of an axis are one cylinder's tangents (a round bar across its axis), the
+  overall extent is its diameter: the location from the face to itself is conveyed by the turned
+  step's diameter on it, else by a new `envelope:<faces>` diameter (GRM-02's 8 mm).
 
 ### Tests
 

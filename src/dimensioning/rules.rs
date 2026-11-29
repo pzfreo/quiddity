@@ -440,6 +440,7 @@ fn group_support(p: &Pattern, members: &[&Hole]) -> Support {
         body: members[0].support.body,
         at: members[0].support.at,
         plane: false,
+        tangent: None,
     }
 }
 /// The group support every established grid or bolt circle is located by (its centre), whether
@@ -745,6 +746,7 @@ fn generate(input: &Input, holes_only: bool) -> (Vec<Required>, Vec<Conveyed>) {
 pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
     if input.contracts.is_empty() {
         let (mut out, mut conveyed) = generate(input, false);
+        on_outline_axis(&mut out, &mut conveyed, input);
         positioned(&mut out, &mut conveyed, input);
         return finish(input, out, conveyed);
     }
@@ -755,8 +757,42 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
     effective.specified.extend(claims.iter().cloned());
     let (mut out, mut conveyed) = generate(&effective, false);
     covered_by_contracts(&mut out, &mut conveyed, &claims);
+    on_outline_axis(&mut out, &mut conveyed, &effective);
     positioned(&mut out, &mut conveyed, &effective);
     finish(&effective, out, conveyed)
+}
+
+/// A hole or pattern centre on the axis of the outline cylinder (one that fills the part's
+/// extent along the location's direction: a turned part's OD, a round bar) is located across that
+/// axis by the axis itself: its generated location from the cylinder's tangent, just the radius,
+/// is conveyed (a coaxial hole, a cross hole through the axis, a bolt circle round it).
+fn on_outline_axis(out: &mut Vec<Required>, conveyed: &mut Vec<Conveyed>, input: &Input) {
+    out.retain(|r| {
+        let Kind::Location { from, to, direction } = &r.kind else {
+            return true;
+        };
+        let Some(t) = &from.tangent else {
+            return true;
+        };
+        let extent = station(input.bounds[1], *direction) - station(input.bounds[0], *direction);
+        if to.plane
+            || input.specified.iter().any(|s| s.id == r.id)
+            || matches!(r.pattern, Some(PatternRole::Pitch { .. }))
+            || (2. * t.radius - extent.abs()).abs() > 1e-6 * extent.abs().max(1.)
+            || (station(to.at, *direction) - station(t.axis_point, *direction)).abs() > 1e-6
+        {
+            return true;
+        }
+        conveyed.push(Conveyed {
+            id: r.id.clone(),
+            by: vec![],
+            why: format!(
+                "on the axis: it lies on the axis of the outline cylinder (face {}), which locates it across that axis",
+                t.face
+            ),
+        });
+        false
+    });
 }
 
 /// Features a position tolerance controls get no generated location (Specify's D8 readers,

@@ -513,6 +513,7 @@ pub(super) fn recognise(
                         body: plane.support.body,
                         at: [0., 0., at],
                         plane: true,
+                        tangent: None,
                     });
                 }
             }
@@ -578,6 +579,7 @@ pub(super) fn recognise(
                 body,
                 at: point,
                 plane: true,
+                tangent: None,
             },
             axis,
             body: body.unwrap_or(usize::MAX),
@@ -773,6 +775,7 @@ pub(super) fn envelope(input: &Input, axis: usize, end: usize) -> Support {
             body: None,
             at: input.bounds[end],
             plane: true,
+            tangent: None,
         })
 }
 /// The overall extent along `axis`, between real faces on both bounds: planes or curved end
@@ -842,6 +845,7 @@ pub(super) fn turned_envelope(part: &crate::Part, input: &mut Input) {
                     faces,
                     at,
                     plane: false,
+                    tangent: None,
                 },
                 Size::new("diameter".into(), diameter, SizeKind::Diameter),
             ));
@@ -858,12 +862,69 @@ pub(super) fn turned_envelope(part: &crate::Part, input: &mut Input) {
     });
 }
 
+/// The cylinder both of whose tangents bound `axis`, when it fills that extent: one curved end
+/// set on both bounds (a round bar's outline across its axis).
+fn outline(input: &Input, axis: usize) -> Option<(Support, Support)> {
+    let (a, b) = (bound_end(input, axis, 0)?, bound_end(input, axis, 1)?);
+    let t = a.tangent.as_ref()?;
+    let extent = input.bounds[1][axis] - input.bounds[0][axis];
+    (a.faces == b.faces && (2. * t.radius - extent).abs() <= 1e-6 * extent.max(1.))
+        .then_some((a, b))
+}
+
+/// Where an axis's two bounds are one cylinder's tangents (Q2: a round bar across its axis), its
+/// diameter is the size, not a location from the face to itself: a turned step on that cylinder
+/// states it, else the cylinder's own faces (`envelope:<faces>` in `sizes`).
+pub(super) fn outline_diameters(input: &mut Input) {
+    for axis in 0..3 {
+        let Some((a, _)) = outline(input, axis) else {
+            continue;
+        };
+        if input
+            .sizes
+            .iter()
+            .any(|s| s.support.faces.iter().any(|f| a.faces.contains(f)))
+        {
+            continue;
+        }
+        let t = a.tangent.clone().unwrap();
+        let mut support = Support::new(
+            super::recognition::face_id("envelope", &a.faces),
+            a.faces.clone(),
+            t.axis_point,
+            false,
+        );
+        support.body = a.body;
+        input.sizes.push(FeatureSize::new(
+            support,
+            Size::new("diameter".into(), 2. * t.radius, SizeKind::Diameter),
+        ));
+    }
+    input
+        .sizes
+        .sort_by(|a, b| a.support.feature.cmp(&b.support.feature));
+}
+
 pub(super) fn requirements(input: &Input, conveyed: &mut Vec<Conveyed>) -> Vec<Required> {
     let mut out = vec![];
     for axis in 0..3 {
         if let Some((a, b)) = overall(input, axis) {
             let mut r = super::rules::location(&a, &b, axis, None, input);
-            r.covers = vec![a.feature, b.feature];
+            r.covers = vec![a.feature.clone(), b.feature.clone()];
+            let sized = outline(input, axis).and_then(|_| {
+                input
+                    .sizes
+                    .iter()
+                    .find(|s| s.support.faces.iter().any(|f| a.faces.contains(f)))
+            });
+            if let Some(s) = sized {
+                conveyed.push(Conveyed {
+                    id: r.id,
+                    by: vec![format!("dim:{}/{}", s.support.feature, s.size.role)],
+                    why: "a diameter states it: both bounds are one cylinder's tangents".into(),
+                });
+                continue;
+            }
             out.push(r);
         } else if input.cartesian_envelope && input.bounds[1][axis] - input.bounds[0][axis] > 1e-6 {
             let (a, b) = (envelope(input, axis, 0), envelope(input, axis, 1));

@@ -80,7 +80,11 @@ and anchored (`Anchor`) on the perpendicular planes bounding the stage there, el
 rim edges, else a point on the axis derived from the stage's cylinders (CAx-IF PMI RP §5.1.4);
 the far end is the stage's real station nearest the nominal within the published 0.01 mm. Hole floors and bounded axial annular shoulders adjacent to recognised hole walls
 belong to their hole size/depth; larger entry/support faces remain step evidence.
-An interior plane none of these locates is deferred as `non-step plane`. Planes on no
+A hole or pattern centre on the axis of a round outline (a cylinder filling the extent along
+the location's direction) is located across that axis by the axis: its location from the tangent
+is conveyed (`on the axis:`, empty `by`). Where both bounds of an axis are one cylinder's
+tangents, the overall extent is that cylinder's diameter (a turned step's, else
+`envelope:<faces>`), which conveys it. An interior plane none of these locates is deferred as `non-step plane`. Planes on no
 principal axis (`Input.inclined`, excluding draft faces, chamfers, fillets, blends and holes' own
 faces) are grouped into lines of parallel normals, each sharing one exact canonical direction;
 every other plane of a line is located along it from the line's origin (a datum plane on it,
@@ -88,7 +92,8 @@ else its lowest station; ids end in `/normal`). An unpatterned hole on no princi
 located from each principal origin and each inclined line origin whose normal is square to its
 axis. Outer prismatic extents are required between real faces on both bounds. A side
 with no principal plane on its bound measures from the curved (or inclined) face(s) touching it,
-at the tangent station (`Input.ends`, `plane: false`); only a side with no face on its bound gets
+at the tangent station (`Input.ends`, `plane: false`; on a cylinder `Support::tangent` gives the
+tangent point, its face, the cylinder's axis and radius); only a side with no face on its bound gets
 no location, conveyed as having no physical support (no location is anchored to the bounding
 box). A zero-length location is conveyed as `zero length`, never dropped silently. A turned or stock envelope acquires no Cartesian box extents: it states its overall
 extent only on an axis with a plane on a bound (its length; a stock's principal across-flats), and
@@ -148,7 +153,7 @@ deferral or a quantity that is not established: a depth whose bottom is unknown
 (`why` starts `bottom is unknown`), a location with no physical support (`why` starts
 `no physical support`), or a zero-length location, whose target lies on its origin's station
 (`why` starts `zero length`), or a location a position tolerance states (`why` starts
-`positioned:`). A zero-length station walk cannot convey a requirement, and a member
+`positioned:`), or a hole on a round outline's axis (`why` starts `on the axis:`). A zero-length station walk cannot convey a requirement, and a member
 location without a nonempty pattern proof stays required. Their typed metadata is in
 `input.deferred`. `covers` retains displaced claims.
 

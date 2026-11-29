@@ -35,6 +35,7 @@ fn support(id: &str, at: Point, plane: bool) -> Support {
         body: None,
         at,
         plane,
+        tangent: None,
     }
 }
 fn hole(n: usize, x: f64, y: f64) -> Hole {
@@ -1851,9 +1852,14 @@ fn curved_ends_are_measured_at_their_tangent_on_real_parts() {
     assert_eq!(from.at[0], i.bounds[0][0]);
     assert!(!from.faces.contains(&1634));
     // threaded_connector_109: hole 155 is located on x and y, not dropped.
-    let (_, rs) = planned("cadgenbench/threaded_connector_109.step");
+    // threaded_connector_109: hole 155 is not dropped silently on x and y: it lies on the axis of
+    // the round outline, which locates it (conveyed so), and its curved end is that outline.
+    let (i, _) = planned("cadgenbench/threaded_connector_109.step");
+    let cs = plan(&i).1;
     for axis in [0, 1] {
-        assert!(from_end(&rs, "hole:155", axis).1 > 1.);
+        assert!(cs.iter().any(|c| c.id.starts_with("dim:end:")
+            && c.id.ends_with(&format!("/to/hole:155/{axis}"))
+            && c.why.starts_with("on the axis:")));
     }
 }
 #[test]
@@ -2324,4 +2330,53 @@ fn a_positioned_hole_gets_no_general_location_but_its_neighbour_keeps_one() {
             .unwrap();
         assert!(c.by.is_empty() && c.why.starts_with("positioned:"));
     }
+}
+
+#[test]
+fn holes_on_a_round_outlines_axis_need_no_location_across_it() {
+    // The pin's coaxial 4.2 bore and the spindle's cross hole 7 lie on their OD's axis: a location
+    // from the OD's tangent (just the radius) is conveyed. The spindle's hole 7 keeps its axial one.
+    let on_axis = |cs: &[Conveyed], id: &str| {
+        let c = cs.iter().find(|c| c.id == id).unwrap();
+        assert!(
+            c.by.is_empty() && c.why.starts_with("on the axis:"),
+            "{c:?}"
+        );
+    };
+    let (i, rs, cs) = specify_part("pin.step.gz");
+    for axis in [0, 1] {
+        on_axis(
+            &cs,
+            &format!("dim:end:0:axis:{axis}:min/to/hole:3.5/{axis}"),
+        );
+    }
+    assert!(
+        !rs.iter()
+            .any(|r| r.kind.axis().is_some() && r.covers.iter().any(|c| c == "hole:3.5"))
+    );
+    // The end support says where the bound touches the cylinder (face 0, radius 5).
+    let end = i
+        .ends
+        .iter()
+        .find(|e| e.support.feature == "end:0:axis:0:min")
+        .unwrap();
+    let t = end.support.tangent.as_ref().unwrap();
+    assert_eq!((t.face, t.radius), (0, 5.));
+    assert!((t.point[0] - i.bounds[0][0]).abs() < 1e-6);
+    let (_, rs, cs) = specify_part("spindle-sample.step.gz");
+    on_axis(&cs, "dim:end:9:axis:1:min/to/hole:7/1");
+    assert!(rs.iter().any(|r| r.id == "dim:plane:10/to/hole:7/2"));
+    // GRM-02's 8 mm bar: its transverse extent is its diameter, not a face-to-itself location;
+    // its cross hole 14 is on the axis.
+    let (_, rs, cs) = specify_part("GRM-02_shaft.step.gz");
+    let extent = cs
+        .iter()
+        .find(|c| c.id == "dim:end:0.1:axis:1:min/to/end:0.1:axis:1:max/1")
+        .unwrap();
+    assert_eq!(extent.by, ["dim:envelope:0.1/diameter"]);
+    assert!(
+        rs.iter()
+            .any(|r| r.id == "dim:envelope:0.1/diameter" && r.nominal == 8.)
+    );
+    on_axis(&cs, "dim:end:0.1:axis:1:min/to/hole:14/1");
 }

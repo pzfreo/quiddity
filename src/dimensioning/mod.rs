@@ -33,6 +33,22 @@ pub struct Support {
     pub body: Option<usize>,
     pub at: Point,
     pub plane: bool,
+    /// For a curved end (`end:` support) on a cylinder: where the bound touches it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tangent: Option<Tangent>,
+}
+
+/// Where a part's bound touches a cylinder face: a point on the tangent line, on `face`, and
+/// the cylinder's axis (a point, unit direction) and radius, so a writer can anchor a location
+/// to the tangent rather than the axis.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Tangent {
+    pub face: usize,
+    pub point: Point,
+    pub axis_point: Point,
+    pub axis: Point,
+    pub radius: f64,
 }
 
 impl Support {
@@ -45,6 +61,7 @@ impl Support {
             body: None,
             at,
             plane,
+            tangent: None,
         }
     }
 }
