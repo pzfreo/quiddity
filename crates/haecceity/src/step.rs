@@ -2766,8 +2766,7 @@ fn build(parsed: &Parsed<impl RecordGraph>, scope: Scope<'_>) -> Result<Read, St
 /// Edges are haecceity's own numbering, one per `EDGE_CURVE`, in the order the faces' loops give
 /// them: it is not specify-core's, whose edges come after OpenCascade's healing (which adds seam
 /// and split edges, and reverses some loops on geometric grounds), so an edge index from
-/// specify-core does not carry over; anchor edges by their `#N`
-/// (`tests/fixtures/references/face_sources.json` lists every file where the two differ).
+/// specify-core does not carry over; anchor edges by their `#N`.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct PartDefinition {

@@ -170,13 +170,11 @@ fn check_known(found: Vec<Value>, list: &str) {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
-/// The capture is of this corpus, at the revision `corpus.json` records (every file and its
-/// sha256).
+/// The capture is of this corpus: every file `corpus.json` pins, with its sha256.
 #[test]
 fn capture_covers_the_corpus() {
     let capture = capture();
     let corpus = common::load("corpus.json");
-    assert_eq!(capture["quiddity_revision"], corpus["quiddity_revision"]);
     let want: Vec<(&Value, &Value)> = corpus["files"]
         .as_array()
         .unwrap()

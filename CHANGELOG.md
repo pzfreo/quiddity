@@ -77,6 +77,19 @@ in [docs/alpha1.md](docs/alpha1.md).
   215). Other boss-family planes, including caps a step level claims, keep their interim
   locations.
 
+### Tests
+
+- Table-driven unit tests pin every refusal of the section values, cylindrical end surfaces and
+  section-recess records.
+- `tests/fixtures/corpus.json` is a plain manifest (path and sha256).
+- The OpenCascade comparisons are gone: the oracle ledger, `occt_body_measurements`, the face
+  area, moment, integral, classification, probe, drawing, face-source, GVP and XCAF PMI
+  captures and ledgers, the clipped-cell, envelope, patch-coverage, validity, tilted-probe,
+  mass-fixture and built-fixture inventory comparisons, and the capture, evidence and live-OCCT
+  tools. Their self-contained checks stay
+  (placement invariance, ray parity, exact curves, analytic and independently integrated
+  values, haecceity's own PMI read-back). NIST's published expected rows stay.
+
 ## 0.7.0-rc.2 (2026-11-29)
 
 ### Fixed

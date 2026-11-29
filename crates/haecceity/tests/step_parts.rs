@@ -3,10 +3,8 @@
 //!
 //! The parts' own geometry is checked against the whole file's read: each placement of a part
 //! is its own `Part` moved by that placement (face by face: the same file face, the same area,
-//! the centroid moved), with every face and edge source kept. Names are OpenCascade XCAF's as
-//! specify-core reports them; `tests/face_sources.rs` checks them over the corpus and the NIST
-//! files against specify-core's capture, and `wrapped.step` here (made after that capture) was
-//! checked with specify-core's `load.parts` (OpenCascade 7.9): `['Gehäuse Ø']`.
+//! the centroid moved), with every face and edge source kept. Names are the ones specify-core
+//! reports: `wrapped.step` here gives `['Gehäuse Ø']`.
 
 mod common;
 

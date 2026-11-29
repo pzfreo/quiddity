@@ -111,8 +111,8 @@ fn arcs_at_closed_edges_ignore_their_recorded_direction() {
 /// cgb217's B-spline face 34: its edge 89 runs just outside the side v = 1 and dips 1.6e-3 mm
 /// into the face, leaving the side 1.2e-5 before it crosses the knot line u = 0.25. The walk
 /// must split at that corner, not only at the knot line, or it misses the foot point's step
-/// off the side. tools/face_area_evidence.py gives 28.16983104 by Green's theorem and by
-/// direct slices (tests/fixtures/references/face_areas.json).
+/// off the side. Independent integrations give 28.16983104 by Green's theorem and by direct
+/// slices.
 #[test]
 fn boundary_walk_splits_at_a_corner_beside_a_knot_line() {
     let Some(dir) = common::corpus_dir() else {
@@ -162,8 +162,8 @@ fn a_jump_along_a_collapsed_side_leaves_the_area_unchanged() {
 /// opposite outward normals, as sm-hanger's faces 11 and 12 do; the first-order turn is
 /// round-off there. Extruded 5 in z by OpenCascade from the profile (0,0) - arc to (7,7) -
 /// (7,-5) - (-7,-5) - (-7,7) - arc to (0,0) (`notch`: the material fills all round the edge but
-/// the zero-angle notch between the arcs, OpenCascade's classifier OUT at (0, 0.01, 2.5) and IN
-/// 1e-3 to either side) and from the arcs closed by (7,7) - (-7,7) (`knife`: the material is the
+/// the zero-angle notch between the arcs: outside at (0, 0.01, 2.5) and inside 1e-3 to either
+/// side) and from the arcs closed by (7,7) - (-7,7) (`knife`: the material is the
 /// notch).
 #[test]
 fn arcs_where_surfaces_kiss_read_the_second_order() {
@@ -282,26 +282,39 @@ fn areas_and_volumes_are_exact() {
 }
 
 /// Drill points written as just their rim circle — a cone face with one loop, no seam and no
-/// apex vertex loop — reach the apex, as OpenCascade completes them on import (it adds a seam
-/// and a degenerate edge there). Each area is OpenCascade's `BRepGProp::SurfaceProperties`
-/// (the file read by build123d's `import_step`, the face at this index). The files' degree is
-/// 0.0174532925 rad, so the rim circle lies off the cone by about 1e-9 of its radius and the
-/// two integrations agree to that, not to machine precision.
+/// apex vertex loop — reach the apex, with the closed-form lateral area of the cone from the
+/// rim to the apex, π r² / sin α. The files' degree is 0.0174532925 rad, so the rim circle lies
+/// off the cone by about 1e-9 of its radius.
 #[test]
 fn drill_points_bounded_by_their_rim_alone_reach_the_apex() {
     let Some(dir) = common::corpus_dir() else {
         assert!(std::env::var_os("QUIDDITY_CORPUS_REQUIRED").is_none());
         return;
     };
-    for (file, face, occ) in [
-        ("nist/nist_ftc_07_asme1_rd.stp", 209, 36.946366733370226),
-        ("nist/nist_ftc_10_asme1_rb.stp", 174, 27.717219757814156),
+    for (file, face) in [
+        ("nist/nist_ftc_07_asme1_rd.stp", 209),
+        ("nist/nist_ftc_10_asme1_rb.stp", 174),
     ] {
         let part = read_step_file(&dir.join(file)).unwrap();
         let area = part.face_mass(face).expect("drill point has an area")[0];
+        let haecceity::geom::Surface::Cone { semi_angle, .. } = part.faces[face].surface else {
+            panic!("{file} face {face} is not a cone");
+        };
+        let rims: Vec<f64> = part
+            .face_edges(face)
+            .iter()
+            .filter_map(|&e| match part.edges[e].curve {
+                haecceity::geom::Curve::Circle { radius, .. } => Some(radius),
+                _ => None,
+            })
+            .collect();
+        let [rim] = rims[..] else {
+            panic!("{file} face {face}: one rim circle, not {rims:?}");
+        };
+        let exact = std::f64::consts::PI * rim * rim / semi_angle.abs().sin();
         assert!(
-            (area - occ).abs() <= 1e-8 * occ,
-            "{file} face {face}: {area} vs OpenCascade's {occ}"
+            (area - exact).abs() <= 1e-8 * exact,
+            "{file} face {face}: {area} vs the cone's {exact}"
         );
         let apex = part.faces[face].surface.cone_apex().unwrap();
         let b = part.face_bounds(face);
@@ -683,7 +696,7 @@ fn surface_recovery_moves_with_the_part() {
 }
 
 /// A face's parameter range is the range its boundary edges reach on its surface, each value
-/// from tools/kernel_evidence.py uv (2001 samples per edge, extremes refined by Brent):
+/// from independent sampling (2001 samples per edge, extremes refined by Brent):
 /// cone faces running to their apex, along an edge (cgb202 1262) or to a vertex loop (cgb243
 /// 21, 104); a cylinder whose file pcurve stops 0.0107 short of its B-spline edge (cgb202
 /// 1535) and one whose edge bulges between samples (1721); B-spline faces whose shared vertex
@@ -811,11 +824,8 @@ fn closed_bspline_seam_edges_take_their_loops_side() {
     }
 }
 
-/// A face's box reaches its edges' and its surface's extremes between their samples: cgb207's
-/// y min lies on B-spline edge 452 (-41.1839642 at 4001 samples; its own samples stopped
-/// 2.7e-4 short) and its z min inside B-spline face 22 (OpenCascade's mesh node -32.4992456;
-/// the 13 × 13 grid stopped 3.1e-5 short); cgb203 face 89 bulges to y 127.997 (OpenCascade's
-/// box, to its three decimals) where the grid stopped at 127.936.
+/// A face's box reaches its edges' extremes between their samples: cgb207's y min lies on
+/// B-spline edge 452 (-41.1839642 at 4001 samples; its own samples stopped 2.7e-4 short).
 #[test]
 fn face_boxes_reach_extremes_between_samples() {
     let Some(dir) = common::corpus_dir() else {
@@ -825,10 +835,63 @@ fn face_boxes_reach_extremes_between_samples() {
     let part = read_step_file(&dir.join("cadgenbench_inputs/cgb207.step")).unwrap();
     let b = part.solid_bounds(0);
     assert!((b.min[1] + 41.1839642).abs() < 1e-6, "{:?}", b.min);
-    assert!((b.min[2] + 32.4992456).abs() < 1e-6, "{:?}", b.min);
-    let part = read_step_file(&dir.join("cadgenbench_inputs/cgb203.step")).unwrap();
-    let max_y = part.face_bounds(89).max[1];
-    assert!((max_y - 127.997).abs() < 5e-4, "{max_y}");
+}
+
+/// The extreme along *d* of a B-spline face's surface over its trimmed domain, sampled on an
+/// `n` × `n` grid of the surface's parameter domain.
+fn sampled_extreme(part: &haecceity::Part, face: usize, d: [f64; 3], n: usize) -> f64 {
+    use haecceity::geom::Surface;
+    let Surface::Freeform { surface, .. } = &part.faces[face].surface else {
+        panic!("face {face} is not a B-spline");
+    };
+    let domain = part.domain(face).unwrap();
+    let (u0, u1, v0, v1) = surface.domain();
+    let mut best = f64::NEG_INFINITY;
+    for i in 0..=n {
+        for j in 0..=n {
+            let u = u0 + (u1 - u0) * i as f64 / n as f64;
+            let v = v0 + (v1 - v0) * j as f64 / n as f64;
+            if domain.contains(u, v) {
+                let p = surface.value(u, v);
+                best = best.max(p[0] * d[0] + p[1] * d[1] + p[2] * d[2]);
+            }
+        }
+    }
+    best
+}
+
+/// A B-spline face's box reaches its surface's interior bulge between the box's grid samples:
+/// cgb207 face 22 (z min) and cgb203 face 89 (y max). The box is at least as extreme as a dense
+/// sampling of the trimmed surface, and beyond the 13 × 13 grid the box starts from.
+#[test]
+fn face_boxes_reach_interior_bulges_of_bspline_surfaces() {
+    let Some(dir) = common::corpus_dir() else {
+        assert!(std::env::var_os("QUIDDITY_CORPUS_REQUIRED").is_none());
+        return;
+    };
+    for (file, face, axis, sign) in [
+        ("cadgenbench_inputs/cgb207.step", 22, 2, -1.0),
+        ("cadgenbench_inputs/cgb203.step", 89, 1, 1.0),
+    ] {
+        let part = read_step_file(&dir.join(file)).unwrap();
+        let d = std::array::from_fn(|k| if k == axis { sign } else { 0.0 });
+        let b = part.face_bounds(face);
+        let boxed = if sign > 0.0 {
+            b.max[axis]
+        } else {
+            -b.min[axis]
+        };
+        let dense = sampled_extreme(&part, face, d, 600);
+        let grid = sampled_extreme(&part, face, d, 12);
+        assert!(
+            boxed >= dense - 1e-7,
+            "{file} face {face}: box {boxed}, dense {dense}"
+        );
+        assert!(
+            boxed > grid + 1e-5,
+            "{file} face {face}: box {boxed}, grid {grid}"
+        );
+    }
 }
 
 /// An analytic face's box is its surface's, not that of an edge straying from it within its

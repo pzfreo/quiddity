@@ -159,10 +159,4 @@ are the other broken fixtures and files with no shape. PMI (AP242 fixtures, ever
 file): 35 parts carried whole, 6 with items named as refused (the kinds above); the corpus NIST
 files are AP203 and carry no semantic PMI.
 
-OpenCascade (`tools/check_brep_write_occt.py`, the read-only OCP environment, over the corpus and
-every fixture: 2932 written files): every written file reads with the input's face and solid
-counts; the solids' volumes agree to 1e-6 in 2931, and in the other,
-`revolution_cone.step.gz`, OpenCascade's volume of the written file equals the kernel's
-(37.699111843) and its volume of the input does not (37.697639).
-
 [`Part`]: ../crates/haecceity/src/brep.rs

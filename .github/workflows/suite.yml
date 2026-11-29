@@ -75,9 +75,8 @@ jobs:
       # The fixtures, at the path the binaries were built at (tests find them through
       # CARGO_MANIFEST_DIR, fixed at compile time).
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      # The corpus lives in pzfreo/quiddity-corpus (split from the Python repository's tests/corpus,
-      # identical to it at tests/fixtures/corpus.json's quiddity_revision); tests/corpus_files.rs
-      # checks the files' digests.
+      # The corpus lives in pzfreo/quiddity-corpus; tests/fixtures/corpus.json is its manifest
+      # (path and sha256) and tests/corpus_files.rs checks the files' digests.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: pzfreo/quiddity-corpus
