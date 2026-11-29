@@ -2213,6 +2213,7 @@ fn inclined_holes_and_planes_are_located_along_their_normals() {
         assert!(super::rules::principal(hole.direction).is_none());
         assert!(super::rules::station(hole.direction, v[0].1).abs() < 1e-6);
     }
+    assert!(i.inclined.iter().any(|p| p.support.feature == "plane:45"));
     // The lines' own origin planes (45, 5) are reported, not silently unlocated.
     let (_, cs) = plan(&i);
     for origin in ["deferred:inclined origin:45", "deferred:inclined origin:5"] {
@@ -2528,4 +2529,60 @@ fn lengths_below_the_published_resolution_are_coincidences() {
         rs.iter()
             .any(|r| r.id.starts_with("dim:plane:21/to/") && r.kind.axis() == Some(0))
     );
+}
+
+#[test]
+fn draft_faces_are_deferred_and_designed_inclines_located() {
+    // Paul (finding 1, option a): a plane within Policy::draft_angle_max_deg (5) of a principal
+    // direction is a draft face, deferred with its inclination, never located. FTC-07's 1 and 2
+    // degree faces are all deferred; CTC-02's compound 10.4 degree faces stay located; with the
+    // threshold at 0, FTC-07's draft faces are located again.
+    let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
+        return;
+    };
+    let tilt = |d: &Point| {
+        d.iter()
+            .fold(0f64, |m, x| m.max(x.abs()))
+            .min(1.)
+            .acos()
+            .to_degrees()
+    };
+    let planned = |name: &str, policy: Policy| {
+        let part = crate::read_step_file(&std::path::PathBuf::from(&corpus).join(name)).unwrap();
+        let i = Input::from_recognition(&part, vec![], policy).unwrap();
+        let (rs, cs) = plan(&i);
+        (i, rs, cs)
+    };
+    let inclined = |rs: &[Required]| -> Vec<f64> {
+        rs.iter()
+            .filter_map(|r| match &r.kind {
+                Kind::Location { direction, .. } if r.kind.axis().is_none() => {
+                    Some(tilt(direction))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let (i, rs, cs) = planned("nist/nist_ftc_07_asme1_rd.stp", Policy::default());
+    assert!(inclined(&rs).iter().all(|t| *t > 5.));
+    assert!(i.inclined.iter().all(|p| tilt(&p.direction) > 5.));
+    let drafts: Vec<_> = cs
+        .iter()
+        .filter(|c| c.id.starts_with("deferred:inclined plane:"))
+        .collect();
+    assert!(!drafts.is_empty());
+    assert!(
+        drafts
+            .iter()
+            .all(|c| c.why.contains("(a draft face) has no principal station"))
+    );
+    let (_, rs, _) = planned("nist/nist_ctc_02_asme1_rc.stp", Policy::default());
+    assert!(inclined(&rs).iter().any(|t| (t - 10.4).abs() < 0.05));
+    assert!(inclined(&rs).iter().all(|t| *t > 5.));
+    let policy = Policy {
+        draft_angle_max_deg: 0.,
+        ..Default::default()
+    };
+    let (_, rs, _) = planned("nist/nist_ftc_07_asme1_rd.stp", policy);
+    assert!(inclined(&rs).iter().any(|t| *t < 5.));
 }

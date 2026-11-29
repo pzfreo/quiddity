@@ -86,7 +86,9 @@ A hole, pattern centre or plane containing the axis of a round outline (a cylind
 the location's direction) is located across that axis by the axis: its location from the tangent
 is conveyed (`on the axis:`, empty `by`). Where both bounds of an axis are one cylinder's
 tangents, the overall extent is that cylinder's diameter (a turned step's, else
-`envelope:<faces>`), which conveys it. An interior plane none of these locates is deferred as `non-step plane`. Planes on no
+`envelope:<faces>`), which conveys it. An interior plane none of these locates is deferred as `non-step plane`. A plane inclined to its nearest principal direction by at most
+`Policy::draft_angle_max_deg` (5° by default; 0 turns this off) is a draft face: deferred as
+`inclined plane` with its inclination, never a level or a location. Planes on no
 principal axis (`Input.inclined`, excluding draft faces, chamfers, fillets, blends and holes' own
 faces) are grouped into lines of parallel normals, each sharing one exact canonical direction;
 every other plane of a line is located along it from the line's origin (a datum plane on it,
@@ -246,7 +248,7 @@ Adapted from pzfreo/draftwright `origin/main` **1c830977** (same copyright owner
   do not expand an approximate mean rise into exact virtual plane stations. Unrelated equal values do not
   determine one another. Layout and optional sheet references play no role.
 
-Defaults request general tolerance, automatic origins and no references. There is
+Defaults request general tolerance, automatic origins, no references and a 5° draft angle. There is
 no precision/label key: any stated precision that must prevent merging belongs in
 `Tolerance::Explicit`. Inputs and recognition are never mutated.
 

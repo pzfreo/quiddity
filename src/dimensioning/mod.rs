@@ -281,13 +281,21 @@ pub enum Origin {
     Maximum,
     Datum(String),
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Policy {
     pub origins: [Origin; 3],
     pub general_tolerance: bool,
     /// Keep determined, untoleranced intervals as references rather than conveying them away.
     pub references: bool,
+    /// A plane inclined to its nearest principal direction by at most this many degrees is a
+    /// draft face: deferred (`inclined plane`, with its inclination), never a level or an
+    /// inclined location. 5 by default; 0 locates every inclined plane.
+    #[serde(default = "default_draft_angle_max_deg")]
+    pub draft_angle_max_deg: f64,
+}
+fn default_draft_angle_max_deg() -> f64 {
+    5.
 }
 impl Default for Policy {
     fn default() -> Self {
@@ -295,6 +303,7 @@ impl Default for Policy {
             origins: std::array::from_fn(|_| Origin::Automatic),
             general_tolerance: true,
             references: false,
+            draft_angle_max_deg: default_draft_angle_max_deg(),
         }
     }
 }

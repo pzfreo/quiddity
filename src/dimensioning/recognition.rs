@@ -487,15 +487,21 @@ impl Input {
             })
             .collect();
         sizes.sort_by(|a, b| a.support.feature.cmp(&b.support.feature));
-        let (steps, cartesian_envelope, mut deferred) =
-            super::levels::recognise(&local, &found, &planes, &constituents, &supporting);
+        let (steps, cartesian_envelope, mut deferred) = super::levels::recognise(
+            &local,
+            &found,
+            &planes,
+            &constituents,
+            &supporting,
+            policy.draft_angle_max_deg,
+        );
         // A feature whose size is now planned is no longer deferred.
         deferred.retain(|d| {
             !sizes
                 .iter()
                 .any(|s| d.id.strip_prefix("deferred:") == Some(s.support.feature.as_str()))
         });
-        let inclined = inclined_planes(&local, &found, &deferred);
+        let inclined = inclined_planes(&local, &found, &mut deferred, policy.draft_angle_max_deg);
         let round_axes = found.bosses.iter().map(|b| (b.location, b.axis)).collect();
         let mut input = Self {
             frame,
@@ -545,7 +551,8 @@ impl Input {
 fn inclined_planes(
     part: &crate::Part,
     found: &crate::features::Features,
-    deferred: &[Deferred],
+    deferred: &mut Vec<Deferred>,
+    draft_max: f64,
 ) -> Vec<Inclined> {
     let excluded: std::collections::BTreeSet<usize> = deferred
         .iter()
@@ -567,6 +574,8 @@ fn inclined_planes(
         .collect();
     let mut lines: Vec<Point> = Vec::new();
     let mut out: Vec<Inclined> = Vec::new();
+    // Draft faces (within `draft_max` of a principal direction), one deferral per 0.1 degree.
+    let mut drafts: std::collections::BTreeMap<i64, Vec<usize>> = Default::default();
     for (f, face) in part.faces.iter().enumerate() {
         let Surface::Plane { frame } = &face.surface else {
             continue;
@@ -581,6 +590,20 @@ fn inclined_planes(
         }
         let sign = n.iter().find(|x| x.abs() > 1e-9).map_or(1., |x| x.signum());
         let n = n.map(|x| sign * x / len);
+        let tilt = n
+            .iter()
+            .fold(0f64, |m, x| m.max(x.abs()))
+            .min(1.)
+            .acos()
+            .to_degrees();
+        // Inclusive, to the 1e-6 degree a face's normal is stored to.
+        if tilt <= draft_max + 1e-6 {
+            drafts
+                .entry((tilt * 10.).round() as i64)
+                .or_default()
+                .push(f);
+            continue;
+        }
         let direction = match lines.iter().find(|d| (dot(**d, n).abs() - 1.).abs() < 1e-9) {
             Some(d) => *d,
             None => {
@@ -614,5 +637,21 @@ fn inclined_planes(
     for p in &mut out {
         p.support.feature = face_id("plane", &p.support.faces);
     }
+    for (tenths, faces) in drafts {
+        let id = format!("deferred:{}", face_id("inclined plane", &faces));
+        if deferred.iter().any(|d| d.id == id) {
+            continue;
+        }
+        deferred.push(Deferred {
+            id,
+            faces,
+            family: "inclined plane".into(),
+            reason: Some(format!(
+                "a plane inclined {:.1}\u{b0} to the axis (a draft face) has no principal station",
+                tenths as f64 / 10.
+            )),
+        });
+    }
+    deferred.sort_by(|a, b| a.id.cmp(&b.id));
     out
 }

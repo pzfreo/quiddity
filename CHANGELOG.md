@@ -14,6 +14,8 @@ in [docs/alpha1.md](docs/alpha1.md).
   location's axis index and `dimensioning::axis_direction(k)` the direction of axis `k`. JSON
   with the old integer `axis` still reads. Principal location ids are unchanged
   (`dim:<from>/to/<to>/<k>`); an inclined one ends in `/normal`.
+- `dimensioning::Policy` gains `draft_angle_max_deg` (default 5; absent in older JSON) and is
+  no longer `Eq` (it holds an `f64`).
 
 ### Added
 
@@ -187,6 +189,12 @@ in [docs/alpha1.md](docs/alpha1.md).
   floor) is reported, not dropped: its location from the origin is conveyed by that depth
   (`StepLevels::floors`, `MeasuredFloor`; mfcad 10127's plane 8.17, the pin's face 5). A plane
   that became a riser shoulder's face is in that shoulder's `covers` (mfcad 10224's plane 15).
+- A plane inclined to its nearest principal direction by at most `Policy::draft_angle_max_deg`
+  (5 by default) is a draft face: deferred as `inclined plane` with its inclination ("a plane
+  inclined N° to the axis (a draft face) has no principal station"), both as a level and among
+  `Input::inclined`, never located along its normal. Steeper planes are designed inclines and
+  stay located (CTC-02's compound 10.4°, 27.7° and 30° faces, CTC-03's 45°). FTC-07's 1° and 2°
+  faces and CTC-02's 2°, 3° and 5° faces are deferred; 0 locates every inclined plane.
 
 ### Tests
 

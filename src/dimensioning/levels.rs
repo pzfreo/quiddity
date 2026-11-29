@@ -200,6 +200,7 @@ pub(super) fn recognise(
     planes: &[Plane],
     constituents: &std::collections::BTreeMap<String, Vec<usize>>,
     supporting: &BTreeSet<usize>,
+    draft_max: f64,
 ) -> (StepLevels, bool, Vec<Deferred>) {
     let b = part.bounds();
     let (lo, hi) = (b.min, b.max);
@@ -531,6 +532,10 @@ pub(super) fn recognise(
                 }
                 _ => f64::NAN,
             };
+            // Steeper than a draft: a designed inclined face, located along its normal.
+            if tilt > draft_max + 1e-6 {
+                continue;
+            }
             by_angle
                 .entry(if tilt.is_finite() {
                     (tilt * 10.).round() as i64
@@ -1217,8 +1222,14 @@ mod tests {
         assert!(!found.holes.is_empty());
         found.turned_bodies.clear();
         found.turned_steps.clear();
-        let (steps, cartesian, deferred) =
-            recognise(&part, &found, &[], &Default::default(), &BTreeSet::new());
+        let (steps, cartesian, deferred) = recognise(
+            &part,
+            &found,
+            &[],
+            &Default::default(),
+            &BTreeSet::new(),
+            5.,
+        );
         assert!(!cartesian);
         assert!(steps.heights.is_empty());
         assert_eq!(
