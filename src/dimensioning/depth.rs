@@ -5,6 +5,13 @@ use crate::features::holes::HoleRecord;
 use crate::features::policy::round_measurement;
 use crate::kernel::geom::{Surface, cross, dot, norm, sub};
 
+/// Which end of the hole a step is entered from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mouth {
+    Near,
+    Far,
+}
+
 pub(super) struct Depths<'a> {
     part: &'a Part,
     hole: &'a HoleRecord,
@@ -37,11 +44,13 @@ impl<'a> Depths<'a> {
         let Some((_, end)) = self.bounds(&self.cylinders) else {
             return self.hole.depth;
         };
-        self.axial_depth(&bore, start, end)
+        self.axial_depth(&bore, start, end, Mouth::Near)
             .unwrap_or(self.hole.depth)
     }
 
-    pub fn enlargement(&self, diameter: f64, nominal: f64) -> f64 {
+    /// The depth of a step entered from `mouth`: the near (drilled) end, or the far end of a
+    /// through hole (`far_steps`), whose entry is the stage's deep station along the axis.
+    pub fn enlargement(&self, diameter: f64, nominal: f64, mouth: Mouth) -> f64 {
         let mut remaining = self.at_diameter(diameter);
         let mut stages = Vec::new();
         // Identical enlargements can occur at opposite mouths. Keep their actual
@@ -72,9 +81,12 @@ impl<'a> Depths<'a> {
             }
         }
         stages.sort_by(|a, b| a.0.total_cmp(&b.0));
-        stages
-            .first()
-            .and_then(|(start, end, stage)| self.axial_depth(stage, *start, *end))
+        let stage = match mouth {
+            Mouth::Near => stages.first(),
+            Mouth::Far => stages.last(),
+        };
+        stage
+            .and_then(|(start, end, stage)| self.axial_depth(stage, *start, *end, mouth))
             .unwrap_or(nominal)
     }
 
@@ -98,7 +110,13 @@ impl<'a> Depths<'a> {
         (lo <= hi).then_some((lo, hi))
     }
 
-    fn axial_depth(&self, cylinders: &[&CylinderEvidence], start: f64, end: f64) -> Option<f64> {
+    fn axial_depth(
+        &self,
+        cylinders: &[&CylinderEvidence],
+        start: f64,
+        end: f64,
+        mouth: Mouth,
+    ) -> Option<f64> {
         let axis = self.hole.axis;
         let mut entries = Vec::new();
         for c in cylinders {
@@ -129,18 +147,27 @@ impl<'a> Depths<'a> {
                 let station = dot(c.axis_point, axis) + travel;
                 let swing = radius * sin / cos.abs();
                 // Only the plane trimming the entry extreme qualifies; a shared
-                // internal shoulder or the opposite end is not the entry face.
-                if (station - swing - start).abs() < 1e-6 && station < end {
+                // internal shoulder or the opposite end is not the entry face. A near
+                // entry trims the stage's shallow end, a far entry its deep end.
+                let trims = match mouth {
+                    Mouth::Near => (station - swing - start).abs() < 1e-6 && station < end,
+                    Mouth::Far => (station + swing - end).abs() < 1e-6 && station > start,
+                };
+                if trims {
                     entries.push(station);
                 }
             }
         }
         // A nonplanar entry has no single entry plane defining this intersection.
         // Keep its recognised trimmed-cylinder extent rather than inventing a datum.
+        let (entry, floor) = match mouth {
+            Mouth::Near => (start, end),
+            Mouth::Far => (end, start),
+        };
         let station = entries
             .into_iter()
-            .min_by(|a, b| (a - start).abs().total_cmp(&(b - start).abs()))?;
-        Some(round_measurement(end - station, 6))
+            .min_by(|a, b| (a - entry).abs().total_cmp(&(b - entry).abs()))?;
+        Some(round_measurement((floor - station).abs(), 6))
     }
 }
 
@@ -180,6 +207,6 @@ mod tests {
         part.faces[619].surface = Surface::Sphere { frame, radius: 1. };
         let depths = Depths::new(&part, &hole, &[98, 99], &cylinders);
         assert_eq!(depths.bore(), 23.49);
-        assert_eq!(depths.enlargement(115., 23.49), 23.49);
+        assert_eq!(depths.enlargement(115., 23.49, Mouth::Near), 23.49);
     }
 }

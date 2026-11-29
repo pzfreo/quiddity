@@ -4,6 +4,14 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## Unreleased
+
+### Fixed
+
+- A far step's planned depth (`far_steps.<i>.depth` in dimensioning) starts where the axis meets
+  its tilted far entry plane, as a near step's does (#284), not at the trimmed wall's far reach:
+  CTC-02's 115 mm far steps read 19.91329, not 21.92. Recognition records are unchanged.
+
 ## 0.7.0-rc.1 (2026-11-28)
 
 ### Breaking (Rust API)

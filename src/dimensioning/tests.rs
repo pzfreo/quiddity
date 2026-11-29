@@ -1308,3 +1308,41 @@ fn inclined_hex_recess_walls_are_not_missing_step_levels_10038() {
         assert!(i.steps.heights.iter().all(|s| !s.faces.contains(&face)));
     }
 }
+
+#[test]
+fn a_far_step_depth_starts_where_the_axis_meets_its_tilted_far_entry() {
+    // CTC-02's two 115 mm far steps are entered through a plane tilted 2 degrees from the
+    // square: the axis meets it 2.008 mm (57.5 sin 2 / cos 2) short of the trimmed wall's far
+    // reach, so the depth is 19.91329, not the wall's 21.92. The square 75 and 100 mm far steps
+    // keep their 8.
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/ap242/nist/nist_ctc_02_asme1_ap242-e2.stp.gz");
+    let part = crate::read_step_file(&path).unwrap();
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let mut found: Vec<(f64, f64)> = Vec::new();
+    for h in &i.holes {
+        for k in 0..2 {
+            let size = |what: &str| {
+                h.details
+                    .iter()
+                    .find(|s| s.role == format!("far_steps.{k}.{what}"))
+                    .map(|s| s.nominal)
+            };
+            if let (Some(d), Some(depth)) = (size("diameter"), size("depth")) {
+                found.push((d, depth));
+            }
+        }
+    }
+    found.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    assert_eq!(
+        found,
+        [
+            (75., 8.),
+            (75., 8.),
+            (100., 8.),
+            (100., 8.),
+            (115., 19.91329),
+            (115., 19.91329)
+        ]
+    );
+}
