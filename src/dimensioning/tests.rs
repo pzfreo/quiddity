@@ -1586,7 +1586,13 @@ fn a_depth_conveys_a_plane_location_over_the_same_span() {
     add_planes(&mut i, 2, &[0., 2., 10.]);
     let mut floor = i.planes[1].clone();
     floor.support.faces = vec![7, 8];
-    i.steps.shoulders = vec![floor];
+    // A different plane 3 um off the floor's station: within the depth's 0.01 mm publication,
+    // but not the depth's own floor or coplanar with it, so its location stays required.
+    let mut other = i.planes[1].clone();
+    other.support.feature = "plane:2:3".into();
+    other.support.at[2] = 2.003;
+    i.planes.push(other.clone());
+    i.steps.shoulders = vec![floor, other];
     let mut h = hole(1, 50., 30.);
     h.depth = Some(8.);
     h.bottom = crate::features::holes::Bottom::Flat;
@@ -1600,6 +1606,11 @@ fn a_depth_conveys_a_plane_location_over_the_same_span() {
     assert_eq!(
         conveyed.iter().find(|c| c.id == shoulder).unwrap().by,
         [depth]
+    );
+    assert!(
+        required
+            .iter()
+            .any(|r| r.id == "dim:plane:2:2/to/plane:2:3/2")
     );
 }
 #[test]

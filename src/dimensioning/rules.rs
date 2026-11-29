@@ -668,7 +668,32 @@ fn depth_spans(
             };
             let entry = h.support.at[axis];
             let end = entry + h.direction[axis].signum() * r.nominal;
-            spans.push((h.support.body, axis, entry, end, r.id.clone()));
+            // The depth's own planes: the hole's floor face's plane where it has one, else the
+            // nearest plane in its body at the (0.01 mm published) station.
+            let own = |station: f64| {
+                let near: Vec<_> = input
+                    .planes
+                    .iter()
+                    .filter(|p| {
+                        p.axis == axis
+                            && p.support.body == h.support.body
+                            && (p.support.at[axis] - station).abs() < DEPTH_NEAR
+                    })
+                    .collect();
+                near.iter()
+                    .find(|p| p.support.faces.iter().any(|f| h.support.faces.contains(f)))
+                    .or_else(|| {
+                        near.iter().min_by(|a, b| {
+                            (a.support.at[axis] - station)
+                                .abs()
+                                .total_cmp(&(b.support.at[axis] - station).abs())
+                        })
+                    })
+                    .map(|p| p.support.at[axis])
+            };
+            if let (Some(entry), Some(end)) = (own(entry), own(end)) {
+                spans.push((h.support.body, axis, entry, end, r.id.clone()));
+            }
         }
     }
     out.retain(|r| {
@@ -681,13 +706,14 @@ fn depth_spans(
         if specified.contains(&r.id) || from.body != to.body {
             return true;
         }
+        // Both supports are coplanar with the depth's own entry and floor planes, in its body.
         let by: Vec<_> = spans
             .iter()
             .filter(|(body, k, entry, end, _)| {
                 *body == from.body
                     && *k == axis
-                    && (entry.min(*end) - lo).abs() < DEPTH_NEAR
-                    && (entry.max(*end) - hi).abs() < DEPTH_NEAR
+                    && (entry.min(*end) - lo).abs() < 1e-6
+                    && (entry.max(*end) - hi).abs() < 1e-6
             })
             .map(|s| s.4.clone())
             .collect();
