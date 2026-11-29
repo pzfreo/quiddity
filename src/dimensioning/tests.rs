@@ -1006,7 +1006,20 @@ fn pocket_floor_is_deferred_and_never_acquires_a_step_height() {
     assert!(!pockets.is_empty());
     assert!(i.steps.heights.is_empty());
     let (rs, cs) = plan(&i);
-    assert_eq!(rs.len(), 3); // envelope only
+    // The envelope, and an interim location of the floor's recognised step level: the pocket
+    // family is not dimensioned by the planner yet (after 0.7.0), so its floor level is located
+    // as a shoulder, never as a height on the ladder.
+    assert_eq!(rs.len(), 4);
+    let floor: Vec<_> = i.steps.shoulders.iter().filter(|p| p.axis == 2).collect();
+    assert_eq!(floor.len(), 1);
+    assert!(
+        pockets
+            .iter()
+            .any(|d| floor[0].support.faces.iter().all(|f| d.faces.contains(f)))
+    );
+    assert!(rs.iter().any(
+        |r| matches!(&r.kind, Kind::Location { to, .. } if to.faces == floor[0].support.faces)
+    ));
     assert!(pockets.iter().all(|d| {
         cs.iter()
             .any(|c| c.id == d.id && c.by.is_empty() && c.why.starts_with("deferred: owned by "))
@@ -1345,4 +1358,47 @@ fn a_far_step_depth_starts_where_the_axis_meets_its_tilted_far_entry() {
             (115., 19.91329)
         ]
     );
+}
+
+#[test]
+fn step_levels_on_every_axis_are_shoulders_except_a_hole_steps_floor() {
+    // CTC-02's transverse step levels become shoulders on their own axes. The floors of its holes'
+    // near and far steps are levels too, but each step's depth already measures its floor, so a
+    // shoulder there would state the span twice (e.g. a 100 mm far step's 8 mm).
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/ap242/nist/nist_ctc_02_asme1_ap242-e2.stp.gz");
+    let part = crate::read_step_file(&path).unwrap();
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let frame = super::levels::planning_frame(crate::frames::infer_part_frame(&part).unwrap());
+    let local = part
+        .transformed_carrying_integrals(&frame.normalisation())
+        .unwrap();
+    let found = crate::features::take_inventory(&local, crate::features::recognise_in).unwrap();
+    let mut floors = Vec::new();
+    for h in &found.holes {
+        let axis = super::rules::principal(h.axis).unwrap();
+        for s in h.cbore.iter().chain(&h.far_steps) {
+            for f in s.faces.iter().flat_map(|&w| local.neighbours(w)) {
+                let b = local.face_bounds(f);
+                let r = s.diameter / 2. + 1e-4;
+                if found.defining["step_levels"].iter().any(|l| l == &vec![f])
+                    && (0..3)
+                        .filter(|&k| k != axis)
+                        .all(|k| b.min[k] >= h.location[k] - r && b.max[k] <= h.location[k] + r)
+                {
+                    floors.push(f);
+                }
+            }
+        }
+    }
+    assert!(floors.len() >= 8, "{floors:?}");
+    let shoulders = &i.steps.shoulders;
+    assert!(shoulders.iter().any(|p| p.axis == 0));
+    for p in shoulders {
+        assert!(
+            !p.support.faces.iter().all(|f| floors.contains(f)),
+            "{:?}",
+            p.support.faces
+        );
+    }
 }

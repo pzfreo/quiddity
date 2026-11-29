@@ -486,7 +486,7 @@ pub(super) fn recognise(
             plane: true,
         }
     };
-    let heights = zs.iter().map(|&z| height_support(z)).collect();
+    let heights: Vec<Support> = zs.iter().map(|&z| height_support(z)).collect();
     let sites = own_sites(&lowered, lo, hi);
     let mut shoulders: Vec<Plane> = vec![];
     for (axis, at, faces) in project(&risers, &zs) {
@@ -529,6 +529,55 @@ pub(super) fn recognise(
             p.axis,
             station(p.support.at[p.axis])
         );
+    }
+    // The floors of the holes' recognised steps, near or far: planes across the hole's axis
+    // that meet a step's wall and lie inside its diameter (not the larger entry face). The
+    // step's depth already measures each one.
+    let mut step_floors = BTreeSet::new();
+    for h in &found.holes {
+        let Some(axis) = super::rules::principal(h.axis) else {
+            continue;
+        };
+        let steps = h.cbore.iter().chain(&h.spotface).chain(&h.outer_steps);
+        for s in steps.chain(&h.far_steps) {
+            for f in s.faces.iter().flat_map(|&w| part.neighbours(w)) {
+                let crate::kernel::geom::Surface::Plane { frame } = &part.faces[f].surface else {
+                    continue;
+                };
+                let b = part.face_bounds(f);
+                let r = s.diameter / 2. + 1e-4;
+                if super::rules::principal(frame.z) == Some(axis)
+                    && (0..3)
+                        .filter(|&k| k != axis)
+                        .all(|k| b.min[k] >= h.location[k] - r && b.max[k] <= h.location[k] + r)
+                {
+                    step_floors.insert(f);
+                }
+            }
+        }
+    }
+    // The recognised step levels along every frame axis: each plane such a level lies on is a
+    // shoulder on its axis, unless it is a hole step's floor or its station is already a height
+    // or a shoulder. This includes planes the height ladder leaves to the pocket, boss and turned
+    // families: an interim location until the planner dimensions those families (after 0.7.0).
+    for (level, faces) in found.step_levels.iter().zip(&found.defining["step_levels"]) {
+        let Some(axis) = ['x', 'y', 'z'].iter().position(|&a| a == level.height_axis) else {
+            continue;
+        };
+        for plane in planes
+            .iter()
+            .filter(|p| p.axis == axis && p.support.faces.iter().any(|f| faces.contains(f)))
+        {
+            let at = plane.support.at[axis];
+            let same = |s: &Support| s.body == plane.support.body && (s.at[axis] - at).abs() < 1e-4;
+            if plane.support.faces.iter().all(|f| step_floors.contains(f))
+                || (axis == 2 && heights.iter().any(same))
+                || shoulders.iter().any(|p| p.axis == axis && same(&p.support))
+            {
+                continue;
+            }
+            shoulders.push(plane.clone());
+        }
     }
     let steps = StepLevels {
         axis: 2,
