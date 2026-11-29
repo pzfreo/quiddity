@@ -2424,3 +2424,54 @@ fn ramp_shoulder_stations_have_their_own_physical_faces() {
             .any(|r| r.id == "dim:plane:0/to/plane:15/0")
     );
 }
+#[cfg(feature = "presentation")]
+#[test]
+fn located_reads_where_the_files_pmi_locates_holes() {
+    // Specify's feature_table.rs Located: CTC-04's one location dimension on a hole locates it
+    // along its measured direction (y, from the dimension's own geometry), and the hole on the
+    // same line too; CTC-01's datum holes B and C are origins across their axes.
+    let read = |name: &str| {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/ap242/nist")
+            .join(name);
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(
+            &mut flate2::read::GzDecoder::new(std::fs::File::open(&path).unwrap()),
+            &mut bytes,
+        )
+        .unwrap();
+        let defs = crate::kernel::step::read_part_definitions(&bytes).unwrap();
+        let doc = crate::kernel::p21::Document::parse(bytes).unwrap();
+        let pmi = crate::kernel::pmi::read(&doc, &defs)
+            .unwrap()
+            .parts
+            .remove(0);
+        let part = crate::read_step_file(&path).unwrap();
+        let found = located(&part, &crate::correspondence::recognise(&part), &pmi);
+        (pmi, found)
+    };
+    let (pmi, found) = read("nist_ctc_04_asme1_ap242.stp.gz");
+    let y: Vec<_> = found
+        .iter()
+        .filter(|l| l.direction.is_some_and(|d| (d[1].abs() - 1.).abs() < 1e-9))
+        .collect();
+    assert_eq!(
+        y.iter().map(|l| l.feature.as_str()).collect::<Vec<_>>(),
+        ["hole:15.16", "hole:53.54"]
+    );
+    for l in &y {
+        let [LocatedBy::Dimension(d)] = l.by[..] else {
+            panic!("{l:?}")
+        };
+        assert!(matches!(
+            pmi.dimensions[d].kind,
+            pmi::DimensionKind::Location { .. }
+        ));
+    }
+    let (_, found) = read("nist_ctc_01_asme1_ap242-e1.stp.gz");
+    assert!(
+        found
+            .iter()
+            .any(|l| l.direction.is_none() && matches!(l.by[..], [LocatedBy::Datum(_)]))
+    );
+}

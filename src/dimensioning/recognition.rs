@@ -414,7 +414,7 @@ impl Input {
                         let t = dot(crate::kernel::geom::sub(middle, frame.origin), z);
                         let mut point: Point = std::array::from_fn(|k| frame.origin[k] + t * z[k]);
                         point[axis] += sign * radius;
-                        ((point[axis] - bound).abs() < 1e-4).then(|| Tangent {
+                        ((point[axis] - bound).abs() < 1e-4).then_some(Tangent {
                             face: f,
                             point,
                             axis_point: frame.origin,
@@ -433,7 +433,7 @@ impl Input {
                             faces,
                             at,
                             plane: false,
-                            tangent,
+                            tangent: tangent.map(Box::new),
                         },
                         axis,
                         body,

@@ -89,6 +89,14 @@ in [docs/alpha1.md](docs/alpha1.md).
   on a cylinder carries where the bound touches it: a point on the tangent line, the face it lies
   on, the cylinder's axis point and direction and its radius, so a writer can anchor a location
   to the tangent rather than the axis.
+- `dimensioning::located(part, &Recognition, &PartPmi) -> Vec<Located>` (`presentation`
+  feature): where a file's own PMI already locates the recognised holes, direction by direction
+  (`Located { feature, direction, by }`, `by` naming the PMI dimensions or datums). A location
+  dimension locates the holes on its located side and the other holes on the same line, along
+  the direction its own semantic geometry measures (`presentation::linear::measurements_for_part`),
+  never a principal-axis snap or a value-matching guess; an angle locates in every direction
+  (`direction: None`); a datum hole is the origin across its axis where no other datum plane
+  measures. Specify's feature_table.rs `Located`.
 
 ### Fixed
 

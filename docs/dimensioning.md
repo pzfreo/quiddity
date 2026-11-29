@@ -169,6 +169,15 @@ sizes, consumers can build a `MultipleElements` group from `covers`. Support fac
 sets can be lowered to `Feature::Items` with `Anchor::Face`. Angles lower as angular
 sizes with Equal selection; the nominal remains in degrees.
 
+`located(part, &Recognition, &PartPmi)` (with the `presentation` feature) reports where the
+file's own PMI already locates the recognised holes (`hole:<faces>` ids), direction by direction,
+in file coordinates: a location dimension locates the holes on its located side (its `to`, or its
+`from` when only that side has holes) and every other hole whose axis lies on the same line across
+the direction, measured along the direction haecceity's `presentation::linear` resolves from the
+dimension's own geometry; an angular or unresolved one locates in every direction (`None`); a
+datum on a hole locates it across its axis where no other datum plane measures. Which of these a
+drawing rule (D8) needs is the consumer's choice.
+
 ## Rules and provenance
 
 Adapted from pzfreo/draftwright `origin/main` **1c830977** (same copyright owner):

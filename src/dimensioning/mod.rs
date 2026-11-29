@@ -11,12 +11,16 @@
 
 mod depth;
 mod levels;
+#[cfg(feature = "presentation")]
+mod located;
 mod recognition;
 mod rules;
 #[cfg(test)]
 mod tests;
 
 use crate::kernel::pmi;
+#[cfg(feature = "presentation")]
+pub use located::{Located, LocatedBy, located};
 use serde::{Deserialize, Serialize};
 
 /// Persistent within a part's face namespace; never a recognition vector index.
@@ -35,7 +39,7 @@ pub struct Support {
     pub plane: bool,
     /// For a curved end (`end:` support) on a cylinder: where the bound touches it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tangent: Option<Tangent>,
+    pub tangent: Option<Box<Tangent>>,
 }
 
 /// Where a part's bound touches a cylinder face: a point on the tangent line, on `face`, and
