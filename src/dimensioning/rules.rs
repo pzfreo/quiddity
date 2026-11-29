@@ -627,48 +627,67 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
     // Where a stated depth of another value starts: its generated equivalent's floor, less
     // the stated value, on a plane of the hole's body (e.g. the counterbore floor).
     let mut starts: BTreeMap<Id, Vec<usize>> = BTreeMap::new();
-    for s in input
-        .specified
-        .iter()
-        .filter(|s| is_depth(s) && s.start.is_empty())
-    {
+    // Why a stated depth of another value replaces a generated one, by generated id.
+    let mut reasons: BTreeMap<Id, String> = BTreeMap::new();
+    for s in input.specified.iter().filter(|s| is_depth(s)) {
         let Some(g) = out
             .iter()
             .find(|r| is_depth(r) && specified_equivalent(s, r))
         else {
             continue;
         };
-        let start = if near(g.nominal, s.nominal) {
-            g.start.clone()
-        } else {
-            let hole = input
-                .holes
+        if near(g.nominal, s.nominal) {
+            if s.start.is_empty() {
+                starts.insert(s.id.clone(), g.start.clone());
+            }
+            continue;
+        }
+        let hole = input
+            .holes
+            .iter()
+            .find(|h| s.covers.contains(&h.support.feature));
+        let plane_of = |axis: usize, f: usize| {
+            input
+                .planes
                 .iter()
-                .find(|h| s.covers.contains(&h.support.feature));
-            hole.and_then(|h| {
-                let axis = principal(h.direction)?;
-                let plane = |f: usize| {
-                    input
-                        .planes
-                        .iter()
-                        .find(|p| p.axis == axis && p.support.faces.contains(&f))
-                };
-                let from = plane(*g.start.first()?)?.support.at[axis];
-                let sign = h.direction[axis].signum();
-                let at = from + sign * (g.nominal - s.nominal);
-                input
-                    .planes
-                    .iter()
-                    .find(|p| {
-                        p.axis == axis
-                            && p.support.body == h.support.body
-                            && (p.support.at[axis] - at).abs() < 0.0051
-                    })
-                    .map(|p| p.support.faces.clone())
-            })
-            .unwrap_or_default()
+                .find(|p| p.axis == axis && p.support.faces.contains(&f))
         };
-        starts.insert(s.id.clone(), start);
+        let floor_start = hole.and_then(|h| {
+            let axis = principal(h.direction)?;
+            let from = plane_of(axis, *g.start.first()?)?.support.at[axis];
+            let at = from + h.direction[axis].signum() * (g.nominal - s.nominal);
+            input.planes.iter().find(|p| {
+                p.axis == axis
+                    && p.support.body == h.support.body
+                    && (p.support.at[axis] - at).abs() < 0.0051
+            })
+        });
+        let start = if s.start.is_empty() {
+            floor_start.map(|p| p.support.faces.clone())
+        } else {
+            Some(s.start.clone())
+        };
+        let why = match &start {
+            Some(faces) => {
+                let named = floor_start
+                    .filter(|p| &p.support.faces == faces)
+                    .map_or_else(
+                        || super::recognition::face_id("faces", faces),
+                        |p| p.support.feature.clone(),
+                    );
+                format!("a stated depth from {named} replaces the generated depth from the face")
+            }
+            None => format!(
+                "the stated depth ({}) disagrees with the geometric depth from the face ({}); the stated value is kept",
+                s.nominal, g.nominal
+            ),
+        };
+        reasons.insert(g.id.clone(), why);
+        if s.start.is_empty()
+            && let Some(start) = start
+        {
+            starts.insert(s.id.clone(), start);
+        }
     }
     out.retain(|r| {
         if let Some(authority) = input.specified.iter().filter(|s| specified_equivalent(s, r))
@@ -676,7 +695,7 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
             if authority.id != r.id {
                 conveyed.push(Conveyed {
                     id: r.id.clone(), by: vec![authority.id.clone()],
-                    why: "specified requirement replaces the same feature and span regardless of tolerance".into(),
+                    why: reasons.get(&r.id).cloned().unwrap_or_else(|| "specified requirement replaces the same feature and span regardless of tolerance".into()),
                 });
             }
             false
@@ -854,7 +873,9 @@ fn depth_spans(
                 continue;
             };
             // A depth starts at its published start faces (the surface the hole opens on).
-            let start = if role == "bore.depth" {
+            let start = if !r.start.is_empty() {
+                &r.start
+            } else if role == "bore.depth" {
                 &h.start
             } else {
                 h.details

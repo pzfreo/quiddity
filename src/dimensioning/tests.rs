@@ -1517,6 +1517,33 @@ fn a_far_step_depth_starts_where_the_axis_meets_its_tilted_far_entry() {
             (115., 19.91329)
         ]
     );
+    // Each far depth starts at the face it is measured from: the 2 degree tilted far entry for
+    // the 115 (and the 75 inside it), the square far face for the 100, never a step's own floor.
+    let local = part.transformed(&i.frame.normalisation()).unwrap();
+    for h in &i.holes {
+        let Some(outermost) = h.details.iter().find(|s| s.role == "far_steps.0.diameter") else {
+            continue;
+        };
+        for depth in h
+            .details
+            .iter()
+            .filter(|s| s.role.starts_with("far_steps.") && s.role.ends_with(".depth"))
+        {
+            assert!(!depth.start.is_empty(), "{}", h.support.feature);
+            for &f in &depth.start {
+                let crate::kernel::geom::Surface::Plane { frame } = &local.faces[f].surface else {
+                    panic!("planar start");
+                };
+                let square = crate::kernel::geom::dot(frame.z, h.direction).abs() > 1. - 1e-9;
+                assert_eq!(
+                    square,
+                    outermost.nominal == 100.,
+                    "{} {f}",
+                    h.support.feature
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -1897,9 +1924,15 @@ fn counterbored_depths_count_from_the_face_and_a_stated_floor_depth_keeps_its_st
     i.specified = vec![stated];
     let (rs, cs) = plan(&i);
     assert!(!rs.iter().any(|r| r.id == id));
-    assert_eq!(
-        cs.iter().find(|c| c.id == id).unwrap().by,
-        ["stored:bore-depth"]
+    let replaced = cs.iter().find(|c| c.id == id).unwrap();
+    assert_eq!(replaced.by, ["stored:bore-depth"]);
+    assert!(
+        replaced.why.starts_with("a stated depth from plane:")
+            && replaced
+                .why
+                .ends_with("replaces the generated depth from the face"),
+        "{}",
+        replaced.why
     );
     let kept = rs.iter().find(|r| r.id == "stored:bore-depth").unwrap();
     assert_eq!(kept.nominal, 236.);
@@ -1913,4 +1946,17 @@ fn counterbored_depths_count_from_the_face_and_a_stated_floor_depth_keeps_its_st
     };
     assert!(!kept.start.is_empty());
     assert!(((station(&kept.start) - station(&bore.start)).abs() - 35.).abs() < 1e-3);
+    // A stated depth that merely disagrees (270: no plane 1 inside the face) is kept, and the
+    // disagreement is reported.
+    i.specified[0].nominal = 270.;
+    let (rs, cs) = plan(&i);
+    let kept = rs.iter().find(|r| r.id == "stored:bore-depth").unwrap();
+    assert_eq!(kept.nominal, 270.);
+    let c = cs.iter().find(|c| c.id == id).unwrap();
+    assert!(
+        c.why
+            .contains("(270) disagrees with the geometric depth from the face (271)"),
+        "{}",
+        c.why
+    );
 }

@@ -115,8 +115,9 @@ as `Conveyed` with an empty `by` and `why = "deferred: owned by <family> (later 
 (or `"deferred: <reason>"` when the deferral carries one, e.g. an inclined plane);
 these records promise no surviving requirement. An empty `by` means either such a
 deferral or a quantity that is not established: a depth whose bottom is unknown
-(`why` starts `bottom is unknown`) or a location with no physical support (`why` starts
-`no physical support`). A zero-length station walk cannot convey a requirement, and a member
+(`why` starts `bottom is unknown`), a location with no physical support (`why` starts
+`no physical support`), or a zero-length location, whose target lies on its origin's station
+(`why` starts `zero length`). A zero-length station walk cannot convey a requirement, and a member
 location without a nonempty pattern proof stays required. Their typed metadata is in
 `input.deferred`. `covers` retains displaced claims.
 

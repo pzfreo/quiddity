@@ -143,10 +143,15 @@ impl Input {
                 let far: Vec<_> = h
                     .far_steps
                     .iter()
-                    .map(|r| depths.enlargement(r.diameter, r.depth, Mouth::Far).0)
+                    .map(|r| depths.enlargement(r.diameter, r.depth, Mouth::Far))
                     .collect();
                 let far_cone = depths.far_cone();
+                // The far surface: the tilted entry the outermost far step was measured from,
+                // else the plane outside a far chamfer, else the square face at its far end.
                 let far_start = h.far_steps.first().map_or_else(Vec::new, |outermost| {
+                    if let Some(face) = far[0].1 {
+                        return vec![face];
+                    }
                     let station = h
                         .mouth_chamfers
                         .iter()
@@ -177,7 +182,7 @@ impl Input {
                     ));
                     let mut size = Size::new(
                         format!("far_steps.{i}.depth"),
-                        round(far[..=i].iter().sum::<f64>() + far_cone),
+                        round(far[..=i].iter().map(|f| f.0).sum::<f64>() + far_cone),
                         SizeKind::Length,
                     );
                     size.start = far_start.clone();

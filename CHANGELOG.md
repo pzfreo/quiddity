@@ -51,7 +51,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 - A blind bore's flat floor gets no step-level shoulder location when the bore's entry station is
   itself located (a bound plane, height, shoulder or step level): the depth then measures it
   (the pin's 24 mm; string_post, mfcad 10252 and holdout 118). From an unlocated entry the floor
-  keeps its location (CTC-05's 101.6).
+  keeps its location (cgb217's three 24.5 bores, mfcad 10127).
 - A planned plane-to-plane location between a hole's own entry and floor planes (or planes
   coplanar with them in its body), the span its near depth states, is conveyed by that depth, so
   a coplanar multi-face shoulder on a floor measured from the entry face is stated once.
@@ -89,7 +89,8 @@ in [docs/alpha1.md](docs/alpha1.md).
 - A face that face accounting calls `Supporting` (a boss's free-end cap no record claims) gets
   no step-level shoulder location; the boss's deferral reports it (threaded_connector_109's cap
   215). Other boss-family planes, including caps a step level claims, keep their interim
-  locations.
+  locations. The group comes from the published recognition, a second recognition run inside
+  `Input::from_recognition` (about a third of its instructions on cgb202).
 
 ### Tests
 

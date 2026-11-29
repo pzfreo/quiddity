@@ -632,7 +632,7 @@ pub(super) fn recognise(
     // families: an interim location until the planner dimensions those families (after 0.7.0).
     // A bore floor's depth locates it only from a located entry: a bound plane, a height, a
     // shoulder, or another step level's plane at the entry station. From an unlocated entry
-    // (CTC-05's 254 bore enters at a station with no plane) the floor keeps its shoulder.
+    // (cgb217's 24.5 bores, mfcad 10127) the floor keeps its shoulder.
     let level_stations: Vec<(usize, f64)> = found
         .step_levels
         .iter()
