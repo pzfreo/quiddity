@@ -11,10 +11,6 @@ in [docs/alpha1.md](docs/alpha1.md).
 - A far step's planned depth (`far_steps.<i>.depth` in dimensioning) starts where the axis meets
   its tilted far entry plane, as a near step's does (#284), not at the trimmed wall's far reach:
   CTC-02's 115 mm far steps read 19.91329, not 21.92. Recognition records are unchanged.
-- A shoulder a caller adds on a hole's step floor gets no ladder location: the hole's step depth
-  already states that span. New `StepLevels.hole_floors` lists the axial planes holes own as
-  step floors, near or far (read as empty from older serialized input). Specify adds recognised
-  step levels as shoulders, and on CTC-02 the 100 mm far step's 8 mm depth was stated twice.
 
 ## 0.7.0-rc.1 (2026-11-28)
 
