@@ -309,3 +309,148 @@ fn a_rejected_closed_pocket_does_not_erase_the_slot_fallback() {
             .any(|d| d.candidate.family == Family::Slots && d.outcome == Outcome::Rejected)
     );
 }
+
+/// What each pocket-floor fixture publishes: the record count of every family (the near misses
+/// claim no floor-fillet pocket, and the golden slots part keeps its slots and slot pattern).
+#[test]
+fn pocket_floor_fixtures_publish_their_families() {
+    for (name, want) in [
+        (
+            "golden_straight_and_obround_slots",
+            &[
+                ("risers", 10),
+                ("slot_patterns", 1),
+                ("slots", 5),
+                ("step_levels", 2),
+            ][..],
+        ),
+        (
+            "pocket_ball_floor",
+            &[("pockets", 1), ("section_recesses", 1), ("step_levels", 2)][..],
+        ),
+        (
+            "pocket_deep_floor",
+            &[
+                ("fillet_chains", 8),
+                ("fillet_groups", 2),
+                ("fillets", 8),
+                ("pocket_refusals", 1),
+            ][..],
+        ),
+        (
+            "pocket_floor_fillet",
+            &[
+                ("fillet_chains", 4),
+                ("fillet_groups", 1),
+                ("fillets", 4),
+                ("pockets", 1),
+                ("section_recesses", 1),
+                ("step_levels", 2),
+            ][..],
+        ),
+        (
+            "pocket_floor_hole",
+            &[
+                ("fillet_chains", 5),
+                ("fillet_groups", 2),
+                ("fillets", 8),
+                ("holes", 1),
+                ("slots", 1),
+                ("step_levels", 3),
+            ][..],
+        ),
+        (
+            "pocket_floor_island",
+            &[
+                ("bosses", 1),
+                ("fillet_chains", 5),
+                ("fillet_groups", 2),
+                ("fillets", 8),
+                ("step_levels", 6),
+            ][..],
+        ),
+        (
+            "pocket_floor_open_slot",
+            &[
+                ("fillet_chains", 3),
+                ("fillet_groups", 1),
+                ("fillets", 3),
+                ("slots", 1),
+                ("step_levels", 2),
+            ][..],
+        ),
+        (
+            "pocket_mouth_rim",
+            &[
+                ("fillet_chains", 5),
+                ("fillet_groups", 2),
+                ("fillets", 12),
+                ("pockets", 1),
+                ("section_recesses", 1),
+                ("step_levels", 3),
+            ][..],
+        ),
+        (
+            "pocket_partial_floor_fillet",
+            &[("pockets", 1), ("section_recesses", 1), ("step_levels", 2)][..],
+        ),
+        (
+            "pocket_plain",
+            &[
+                ("blends", 4),
+                ("pockets", 1),
+                ("section_recesses", 1),
+                ("step_levels", 3),
+            ][..],
+        ),
+        (
+            "pocket_sharp_corner_floor",
+            &[("pockets", 1), ("section_recesses", 1), ("step_levels", 2)][..],
+        ),
+        (
+            "pocket_sloped_floor",
+            &[
+                ("fillet_chains", 2),
+                ("fillet_groups", 1),
+                ("fillets", 2),
+                ("risers", 1),
+                ("step_levels", 2),
+            ][..],
+        ),
+    ] {
+        let part = read(name);
+        let r = quiddity::correspondence::recognise(&part);
+        let document = quiddity::recognition::document(&r, part.faces.len());
+        let mut got: std::collections::BTreeMap<&str, usize> = Default::default();
+        for record in &document.records {
+            *got.entry(record.family.as_str()).or_default() += 1;
+        }
+        let want: std::collections::BTreeMap<&str, usize> = want.iter().copied().collect();
+        assert_eq!(got, want, "{name}");
+    }
+}
+
+/// golden_straight_and_obround_slots: four 30 x 8 slots and one 34 x 10, none with a corner radius.
+#[test]
+fn golden_slots_keep_their_lengths_and_widths() {
+    let part = read("golden_straight_and_obround_slots");
+    let r = quiddity::correspondence::recognise(&part);
+    let document = quiddity::recognition::document(&r, part.faces.len());
+    let mut slots: Vec<(f64, f64)> = document
+        .records
+        .iter()
+        .filter(|r| r.family == "slots")
+        .map(|r| {
+            assert!(r.parameters["corner_radius"].is_null());
+            (
+                r.parameters["length"].as_f64().unwrap(),
+                r.parameters["width"].as_f64().unwrap(),
+            )
+        })
+        .collect();
+    slots.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    assert_eq!(
+        slots,
+        [(30., 8.), (30., 8.), (30., 8.), (30., 8.), (34., 10.)]
+    );
+}

@@ -19,87 +19,87 @@ const KNOWN: &str = "references/outer_profile_motion.json";
 const CASES: [(&str, &str); 21] = [
     (
         "0505d15b879359bc.step.gz",
-        "test_equal_and_touching_bodies_never_share_profile_identity",
+        "equal and touching bodies never share profile identity",
     ),
     (
         "0de9c3e9948d114c.step.gz",
-        "test_framed_profile_maps_to_exact_caller_face_without_another_run",
+        "framed profile maps to exact caller face without another run",
     ),
     (
         "171b36b1d0928c36.step.gz",
-        "test_nist_import_never_publishes_displaced_vertex_as_a_trimmed_support",
+        "nist import never publishes displaced vertex as a trimmed support",
     ),
     (
         "1b4ba2d142e25237.step.gz",
-        "test_loose_vertex_tolerance_cannot_invent_a_different_line_support",
+        "loose vertex tolerance cannot invent a different line support",
     ),
     (
         "1ccbb56ba30cae84.step.gz",
-        "test_step_reimport_preserves_geometry_with_fresh_source_binding",
+        "step reimport preserves geometry with fresh source binding",
     ),
     (
         "273aeaa5986edf9b.step.gz",
-        "test_shared_topology_and_unowned_face_refuse_instead_of_guessing_body",
+        "shared topology and unowned face refuse instead of guessing body",
     ),
     (
         "2c39a614704fee3e.step.gz",
-        "test_loose_vertex_tolerance_cannot_invent_a_different_line_support",
+        "loose vertex tolerance cannot invent a different line support",
     ),
     (
         "36393d503f60da4f.step.gz",
-        "test_raw_rigid_motion_preserves_profile_supports_and_source_binding",
+        "raw rigid motion preserves profile supports and source binding",
     ),
     (
         "3757f825d22023e2.step.gz",
-        "test_sharp_and_rounded_profiles_have_known_directed_supports",
+        "sharp and rounded profiles have known directed supports",
     ),
     (
         "4a1fd305ca1232db.step.gz",
-        "test_concave_profile_is_preserved_and_nonplanar_face_refuses",
+        "concave profile is preserved and nonplanar face refuses",
     ),
     (
         "5d01264e13627454.step.gz",
-        "test_equal_and_touching_bodies_never_share_profile_identity",
+        "equal and touching bodies never share profile identity",
     ),
     (
         "6c4b30efed24fe2d.step.gz",
-        "test_raw_rigid_motion_preserves_profile_supports_and_source_binding",
+        "raw rigid motion preserves profile supports and source binding",
     ),
     (
         "7bac44f35e36aaa8.step.gz",
-        "test_profile_made_only_of_finite_arcs_is_preserved",
+        "profile made only of finite arcs is preserved",
     ),
     (
         "8611c8bd2e1c8c4e.step.gz",
-        "test_equal_and_touching_bodies_never_share_profile_identity",
+        "equal and touching bodies never share profile identity",
     ),
     (
         "88d85d9cecac062e.step.gz",
-        "test_sharp_and_rounded_profiles_have_known_directed_supports",
+        "sharp and rounded profiles have known directed supports",
     ),
     (
         "9bf54532f84f9cec.step.gz",
-        "test_six_line_flange_with_alternating_arc_radii_and_holes",
+        "six line flange with alternating arc radii and holes",
     ),
     (
         "9bf8ce472067c7ac.step.gz",
-        "test_inner_loop_is_counted_but_never_becomes_outer_adjacency",
+        "inner loop is counted but never becomes outer adjacency",
     ),
     (
         "bd8a9ae1d9352f7a.step.gz",
-        "test_equal_and_touching_bodies_never_share_profile_identity",
+        "equal and touching bodies never share profile identity",
     ),
     (
         "cb589af6b60ab0cf.step.gz",
-        "test_sharp_and_rounded_profiles_have_known_directed_supports",
+        "sharp and rounded profiles have known directed supports",
     ),
     (
         "db65c28522c2860d.step.gz",
-        "test_sharp_and_rounded_profiles_have_known_directed_supports",
+        "sharp and rounded profiles have known directed supports",
     ),
     (
         "fd1d7a692544e212.step.gz",
-        "test_mixed_freeform_wire_is_not_replaced_with_straight_supports",
+        "mixed freeform wire is not replaced with straight supports",
     ),
 ];
 
@@ -450,7 +450,7 @@ fn outer_profile_cases() {
                 .collect()
         };
         match test {
-            "test_sharp_and_rounded_profiles_have_known_directed_supports" => {
+            "sharp and rounded profiles have known directed supports" => {
                 for p in profiles
                     .iter()
                     .filter(|p| p.profile.normal[2].abs() > 0.999)
@@ -468,7 +468,7 @@ fn outer_profile_cases() {
                     }
                 }
             }
-            "test_inner_loop_is_counted_but_never_becomes_outer_adjacency" => {
+            "inner loop is counted but never becomes outer adjacency" => {
                 let p = cap();
                 assert_eq!(p.profile.inner_loop_count, 1);
                 assert_eq!(p.profile.supports.len(), 6);
@@ -479,23 +479,23 @@ fn outer_profile_cases() {
                     }
                 }
             }
-            "test_concave_profile_is_preserved_and_nonplanar_face_refuses" => {
+            "concave profile is preserved and nonplanar face refuses" => {
                 let p = cap();
                 assert_eq!(p.profile.supports.len(), 6);
                 assert_eq!(p.profile.schema_version, 2);
             }
-            "test_profile_made_only_of_finite_arcs_is_preserved" => {
+            "profile made only of finite arcs is preserved" => {
                 let p = cap();
                 assert_eq!(p.profile.supports.len(), 2);
                 assert_eq!(arcs(p).len(), 2);
                 assert_eq!(p.profile.schema_version, 2);
                 assert!(reasons.contains(&OuterProfileRefusalReason::NotPlanar));
             }
-            "test_mixed_freeform_wire_is_not_replaced_with_straight_supports" => {
+            "mixed freeform wire is not replaced with straight supports" => {
                 assert!(reasons.contains(&OuterProfileRefusalReason::UnsupportedCurve));
                 assert!(profiles.iter().all(|p| p.profile.normal[2].abs() < 0.999));
             }
-            "test_equal_and_touching_bodies_never_share_profile_identity" => {
+            "equal and touching bodies never share profile identity" => {
                 let caps: Vec<_> = profiles
                     .iter()
                     .filter(|p| p.profile.normal[2] > 0.999)
@@ -512,10 +512,10 @@ fn outer_profile_cases() {
                         .all(|p| p.body_faces.len() == 6 && p.profile.supports.len() == 4)
                 );
             }
-            "test_shared_topology_and_unowned_face_refuse_instead_of_guessing_body" => {
+            "shared topology and unowned face refuse instead of guessing body" => {
                 assert_eq!(reasons, [OuterProfileRefusalReason::AmbiguousBody]);
             }
-            "test_loose_vertex_tolerance_cannot_invent_a_different_line_support" => {
+            "loose vertex tolerance cannot invent a different line support" => {
                 let top = all
                     .iter()
                     .find(|(f, _)| part.face_normal(*f, 0.0, 0.0).unwrap()[2] > 0.999)
@@ -525,7 +525,7 @@ fn outer_profile_cases() {
                     OuterProfileRefusalReason::InvalidBoundary
                 );
             }
-            "test_six_line_flange_with_alternating_arc_radii_and_holes" => {
+            "six line flange with alternating arc radii and holes" => {
                 let p = cap();
                 assert_eq!(p.profile.supports.len(), 12);
                 assert_eq!(p.profile.inner_loop_count, 3);
@@ -536,13 +536,13 @@ fn outer_profile_cases() {
                     assert!((r - want).abs() < 1e-6, "{radii:?}");
                 }
             }
-            "test_nist_import_never_publishes_displaced_vertex_as_a_trimmed_support" => {
+            "nist import never publishes displaced vertex as a trimmed support" => {
                 assert!(!profiles.is_empty());
                 assert!(reasons.contains(&OuterProfileRefusalReason::InvalidBoundary));
             }
-            "test_raw_rigid_motion_preserves_profile_supports_and_source_binding"
-            | "test_framed_profile_maps_to_exact_caller_face_without_another_run"
-            | "test_step_reimport_preserves_geometry_with_fresh_source_binding" => {
+            "raw rigid motion preserves profile supports and source binding"
+            | "framed profile maps to exact caller face without another run"
+            | "step reimport preserves geometry with fresh source binding" => {
                 // A rounded triangle, moved: two six-support caps. Only partly ported: the
                 // supports' agreement across the motion is checked by `outer_profiles_are_placement_independent`
                 // and the face-by-face replay, and the framed view and fresh source binding
@@ -567,7 +567,7 @@ fn outer_profile_cases() {
 fn rounded_triangle_corners_and_reversed_face() {
     let (file, _) = CASES
         .iter()
-        .find(|(_, t)| *t == "test_step_reimport_preserves_geometry_with_fresh_source_binding")
+        .find(|(_, t)| *t == "step reimport preserves geometry with fresh source binding")
         .unwrap();
     let part = read_step_file(&case_path(file)).unwrap();
     let (face, p) = (0..part.faces.len())

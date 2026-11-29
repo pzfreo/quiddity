@@ -67,6 +67,10 @@ pub fn corpus_and_named_fixtures() -> Vec<(String, PathBuf)> {
     parts
 }
 
+/// The fixtures the named set leaves out because they do not read as a part (the reader's own
+/// refusal cases), sorted.
+pub const UNREADABLE_FIXTURES: [&str; 1] = ["occt_trimmed_parabola.step"];
+
 /// The named fixture set: every STEP file directly in `tests/fixtures` and under
 /// `tests/fixtures/parts` that reads as a part (the unreadable ones are the reader's own
 /// cases), sorted, each with its name relative to `tests/fixtures`.
@@ -99,14 +103,27 @@ pub fn named_fixtures() -> Vec<(String, PathBuf)> {
             walk(&root.join("parts"), true, &mut paths);
             paths.sort();
             let readable = parallel::map(&paths, |p| quiddity::read_step_file(p).is_ok());
-            paths
+            let named: Vec<(String, PathBuf, bool)> = paths
                 .into_iter()
                 .zip(readable)
-                .filter(|(_, ok)| *ok)
-                .map(|(p, _)| {
+                .map(|(p, ok)| {
                     let name = p.strip_prefix(&root).unwrap().to_str().unwrap().to_string();
-                    (name, p)
+                    (name, p, ok)
                 })
+                .collect();
+            let unreadable: Vec<&str> = named
+                .iter()
+                .filter(|(_, _, ok)| !ok)
+                .map(|(name, _, _)| name.as_str())
+                .collect();
+            assert_eq!(
+                unreadable, UNREADABLE_FIXTURES,
+                "the unreadable fixtures changed: update UNREADABLE_FIXTURES"
+            );
+            named
+                .into_iter()
+                .filter(|(_, _, ok)| *ok)
+                .map(|(name, p, _)| (name, p))
                 .collect()
         })
         .clone()

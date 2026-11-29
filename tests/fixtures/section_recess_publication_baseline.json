@@ -6,210 +6,787 @@
       "file": "cadgenbench_inputs/cgb203.step",
       "pockets": 0,
       "published_section_recesses": 0,
-      "section_recesses": 0
+      "section_recesses": 0,
+      "recesses": []
     },
     {
       "channels": 0,
       "file": "cadgenbench_inputs/cgb207.step",
       "pockets": 0,
       "published_section_recesses": 0,
-      "section_recesses": 0
+      "section_recesses": 0,
+      "recesses": []
     },
     {
       "channels": 0,
       "file": "cadgenbench_inputs/cgb241.step",
       "pockets": 0,
       "published_section_recesses": 0,
-      "section_recesses": 0
+      "section_recesses": 0,
+      "recesses": []
     },
     {
       "channels": 0,
       "file": "cadgenbench_inputs/cgb245.step",
       "pockets": 0,
       "published_section_recesses": 0,
-      "section_recesses": 0
+      "section_recesses": 0,
+      "recesses": []
     },
     {
       "channels": 0,
       "file": "gramel/GRM-03_thumbwheel_drive_screw.step",
       "pockets": 0,
       "published_section_recesses": 0,
-      "section_recesses": 0
+      "section_recesses": 0,
+      "recesses": []
     },
     {
       "channels": 0,
       "file": "gramel/GRM-05_depth_lock_bolt.step",
       "pockets": 0,
       "published_section_recesses": 0,
-      "section_recesses": 0
+      "section_recesses": 0,
+      "recesses": []
     },
     {
       "channels": 0,
       "file": "gramel/string_post.step",
       "pockets": 0,
       "published_section_recesses": 0,
-      "section_recesses": 0
+      "section_recesses": 0,
+      "recesses": []
     },
     {
       "channels": 0,
       "file": "nist/nist_ctc_01_asme1_rd.stp",
       "pockets": 8,
       "published_section_recesses": 0,
-      "section_recesses": 4
+      "section_recesses": 4,
+      "recesses": [
+        [
+          "channel",
+          "rectangular",
+          13.578
+        ],
+        [
+          "channel",
+          "rectangular",
+          22.067
+        ],
+        [
+          "pocket",
+          "general",
+          2.0
+        ],
+        [
+          "pocket",
+          "general",
+          2.0
+        ]
+      ]
     },
     {
       "channels": 0,
       "file": "nist/nist_ctc_02_asme1_rc.stp",
       "pockets": 4,
       "published_section_recesses": 0,
-      "section_recesses": 4
+      "section_recesses": 4,
+      "recesses": [
+        [
+          "channel",
+          "circular",
+          40.0
+        ],
+        [
+          "channel",
+          "circular",
+          40.0
+        ],
+        [
+          "pocket",
+          "general",
+          2.0
+        ],
+        [
+          "pocket",
+          "general",
+          2.0
+        ],
+        [
+          "refusal",
+          "unsupported_support_geometry",
+          null
+        ],
+        [
+          "refusal",
+          "unsupported_support_geometry",
+          null
+        ],
+        [
+          "refusal",
+          "unsupported_support_geometry",
+          null
+        ],
+        [
+          "refusal",
+          "unsupported_support_geometry",
+          null
+        ]
+      ]
     },
     {
       "channels": 0,
       "file": "nist/nist_ctc_03_asme1_rc.stp",
       "pockets": 8,
       "published_section_recesses": 0,
-      "section_recesses": 4
+      "section_recesses": 4,
+      "recesses": [
+        [
+          "channel",
+          "rectangular",
+          9.052
+        ],
+        [
+          "channel",
+          "rectangular",
+          14.711
+        ],
+        [
+          "pocket",
+          "general",
+          0.635
+        ],
+        [
+          "pocket",
+          "general",
+          0.635
+        ]
+      ]
     },
     {
       "channels": 0,
       "file": "nist/nist_ctc_04_asme1_rd.stp",
       "pockets": 8,
       "published_section_recesses": 0,
-      "section_recesses": 4
+      "section_recesses": 4,
+      "recesses": [
+        [
+          "channel",
+          "rectangular",
+          9.052
+        ],
+        [
+          "channel",
+          "rectangular",
+          14.711
+        ],
+        [
+          "pocket",
+          "general",
+          2.0
+        ],
+        [
+          "pocket",
+          "general",
+          2.0
+        ]
+      ]
     },
     {
       "channels": 0,
       "file": "nist/nist_ctc_05_asme1_rd.stp",
       "pockets": 10,
       "published_section_recesses": 0,
-      "section_recesses": 4
+      "section_recesses": 4,
+      "recesses": [
+        [
+          "channel",
+          "rectangular",
+          9.052
+        ],
+        [
+          "channel",
+          "rectangular",
+          14.711
+        ],
+        [
+          "pocket",
+          "general",
+          2.032
+        ],
+        [
+          "pocket",
+          "general",
+          2.032
+        ],
+        [
+          "refusal",
+          "unsupported_support_geometry",
+          null
+        ],
+        [
+          "refusal",
+          "unsupported_support_geometry",
+          null
+        ]
+      ]
     },
     {
       "channels": 0,
       "file": "nist/nist_ftc_06_asme1_rd.stp",
       "pockets": 10,
       "published_section_recesses": 0,
-      "section_recesses": 6
+      "section_recesses": 6,
+      "recesses": [
+        [
+          "channel",
+          "rectangular",
+          9.052
+        ],
+        [
+          "channel",
+          "rectangular",
+          14.711
+        ],
+        [
+          "channel",
+          "rectangular",
+          31.75
+        ],
+        [
+          "channel",
+          "rectangular",
+          31.75
+        ],
+        [
+          "pocket",
+          "general",
+          2.54
+        ],
+        [
+          "pocket",
+          "general",
+          2.54
+        ]
+      ]
     },
     {
       "channels": 0,
       "file": "nist/nist_ftc_07_asme1_rd.stp",
       "pockets": 0,
       "published_section_recesses": 0,
-      "section_recesses": 0
+      "section_recesses": 0,
+      "recesses": []
     },
     {
       "channels": 0,
       "file": "nist/nist_ftc_08_asme1_rc.stp",
       "pockets": 8,
       "published_section_recesses": 0,
-      "section_recesses": 6
+      "section_recesses": 6,
+      "recesses": [
+        [
+          "channel",
+          "circular",
+          3.429
+        ],
+        [
+          "channel",
+          "circular",
+          3.429
+        ],
+        [
+          "channel",
+          "rectangular",
+          9.052
+        ],
+        [
+          "channel",
+          "rectangular",
+          14.711
+        ],
+        [
+          "pocket",
+          "general",
+          2.54
+        ],
+        [
+          "pocket",
+          "general",
+          2.54
+        ],
+        [
+          "refusal",
+          "unsupported_support_geometry",
+          null
+        ]
+      ]
     },
     {
       "channels": 0,
       "file": "nist/nist_ftc_09_asme1_rd.stp",
       "pockets": 8,
       "published_section_recesses": 0,
-      "section_recesses": 8
+      "section_recesses": 8,
+      "recesses": [
+        [
+          "channel",
+          "circular",
+          3.038
+        ],
+        [
+          "channel",
+          "circular",
+          3.038
+        ],
+        [
+          "channel",
+          "circular",
+          3.038
+        ],
+        [
+          "channel",
+          "circular",
+          3.038
+        ],
+        [
+          "channel",
+          "rectangular",
+          9.052
+        ],
+        [
+          "channel",
+          "rectangular",
+          14.711
+        ],
+        [
+          "pocket",
+          "general",
+          1.27
+        ],
+        [
+          "pocket",
+          "general",
+          1.27
+        ]
+      ]
     },
     {
       "channels": 0,
       "file": "nist/nist_ftc_10_asme1_rb.stp",
       "pockets": 4,
       "published_section_recesses": 0,
-      "section_recesses": 4
+      "section_recesses": 4,
+      "recesses": [
+        [
+          "channel",
+          "rectangular",
+          15.0
+        ],
+        [
+          "channel",
+          "rectangular",
+          15.0
+        ],
+        [
+          "channel",
+          "rectangular",
+          23.0
+        ],
+        [
+          "channel",
+          "rectangular",
+          23.0
+        ]
+      ]
     },
     {
       "channels": 0,
       "file": "ttt_inputs/sm-hanger.step",
       "pockets": 0,
       "published_section_recesses": 0,
-      "section_recesses": 0
+      "section_recesses": 0,
+      "recesses": []
     },
     {
       "channels": 1,
       "file": "mfcadpp/1000.step",
       "pockets": 1,
       "published_section_recesses": 0,
-      "section_recesses": 8
+      "section_recesses": 8,
+      "recesses": [
+        [
+          "channel",
+          "circular",
+          12.593
+        ],
+        [
+          "passage",
+          "polygonal",
+          4.219
+        ],
+        [
+          "passage",
+          "polygonal",
+          35.579
+        ],
+        [
+          "passage",
+          "triangular",
+          4.219
+        ],
+        [
+          "passage",
+          "triangular",
+          28.942
+        ],
+        [
+          "pocket",
+          "hexagonal",
+          2.104
+        ],
+        [
+          "pocket",
+          "rectangular",
+          3.445
+        ],
+        [
+          "pocket",
+          "triangular",
+          9.926
+        ],
+        [
+          "refusal",
+          "unsupported_support_geometry",
+          null
+        ]
+      ]
     },
     {
       "channels": 0,
       "file": "mfcadpp/10000.step",
       "pockets": 1,
       "published_section_recesses": 0,
-      "section_recesses": 2
+      "section_recesses": 2,
+      "recesses": [
+        [
+          "pocket",
+          "obround",
+          6.51
+        ],
+        [
+          "pocket",
+          "triangular",
+          33.982
+        ]
+      ]
     },
     {
       "channels": 0,
       "file": "mfcadpp/10007.step",
       "pockets": 0,
       "published_section_recesses": 0,
-      "section_recesses": 3
+      "section_recesses": 3,
+      "recesses": [
+        [
+          "channel",
+          "circular",
+          18.96
+        ],
+        [
+          "channel",
+          "circular",
+          18.96
+        ],
+        [
+          "passage",
+          "rectangular",
+          11.683
+        ]
+      ]
     },
     {
       "channels": 0,
       "file": "mfcadpp/10020.step",
       "pockets": 3,
       "published_section_recesses": 0,
-      "section_recesses": 6
+      "section_recesses": 6,
+      "recesses": [
+        [
+          "edge_open_recess",
+          "polygonal",
+          4.279
+        ],
+        [
+          "passage",
+          "hexagonal",
+          18.989
+        ],
+        [
+          "pocket",
+          "hexagonal",
+          10.084
+        ],
+        [
+          "pocket",
+          "obround",
+          4.529
+        ],
+        [
+          "pocket",
+          "rectangular",
+          2.781
+        ],
+        [
+          "pocket",
+          "triangular",
+          2.035
+        ]
+      ]
     },
     {
       "channels": 0,
       "file": "mfcadpp/10033.step",
       "pockets": 0,
       "published_section_recesses": 0,
-      "section_recesses": 1
+      "section_recesses": 1,
+      "recesses": [
+        [
+          "pocket",
+          "hexagonal",
+          10.6
+        ]
+      ]
     },
     {
       "channels": 0,
       "file": "mfcadpp/10038.step",
       "pockets": 4,
       "published_section_recesses": 0,
-      "section_recesses": 2
+      "section_recesses": 2,
+      "recesses": [
+        [
+          "passage",
+          "polygonal",
+          11.616
+        ],
+        [
+          "pocket",
+          "hexagonal",
+          27.13
+        ],
+        [
+          "refusal",
+          "unsupported_support_geometry",
+          null
+        ],
+        [
+          "refusal",
+          "unsupported_support_geometry",
+          null
+        ],
+        [
+          "refusal",
+          "unsupported_support_geometry",
+          null
+        ],
+        [
+          "refusal",
+          "unsupported_support_geometry",
+          null
+        ]
+      ]
     },
     {
       "channels": 0,
       "file": "mfcadpp/1004.step",
       "pockets": 1,
       "published_section_recesses": 0,
-      "section_recesses": 4
+      "section_recesses": 4,
+      "recesses": [
+        [
+          "edge_open_recess",
+          "polygonal",
+          4.942
+        ],
+        [
+          "passage",
+          "hexagonal",
+          13.085
+        ],
+        [
+          "passage",
+          "hexagonal",
+          46.045
+        ],
+        [
+          "pocket",
+          "triangular",
+          9.384
+        ]
+      ]
     },
     {
       "channels": 0,
       "file": "mfcadpp/10046.step",
       "pockets": 1,
       "published_section_recesses": 0,
-      "section_recesses": 4
+      "section_recesses": 4,
+      "recesses": [
+        [
+          "passage",
+          "triangular",
+          40.994
+        ],
+        [
+          "pocket",
+          "rectangular",
+          10.559
+        ],
+        [
+          "pocket",
+          "triangular",
+          6.825
+        ],
+        [
+          "pocket",
+          "triangular",
+          20.51
+        ]
+      ]
     },
     {
       "channels": 1,
       "file": "mfcadpp/10047.step",
       "pockets": 1,
       "published_section_recesses": 0,
-      "section_recesses": 6
+      "section_recesses": 6,
+      "recesses": [
+        [
+          "channel",
+          "rectangular",
+          13.532
+        ],
+        [
+          "edge_open_recess",
+          "general",
+          2.42
+        ],
+        [
+          "edge_open_recess",
+          "general",
+          4.662
+        ],
+        [
+          "pocket",
+          "hexagonal",
+          3.112
+        ],
+        [
+          "pocket",
+          "obround",
+          26.996
+        ],
+        [
+          "pocket",
+          "triangular",
+          7.737
+        ]
+      ]
     },
     {
       "channels": 0,
       "file": "mfcadpp/10049.step",
       "pockets": 3,
       "published_section_recesses": 0,
-      "section_recesses": 5
+      "section_recesses": 5,
+      "recesses": [
+        [
+          "edge_open_recess",
+          "polygonal",
+          3.346
+        ],
+        [
+          "passage",
+          "rectangular",
+          44.013
+        ],
+        [
+          "passage",
+          "triangular",
+          32.841
+        ],
+        [
+          "pocket",
+          "obround",
+          6.096
+        ],
+        [
+          "pocket",
+          "rectangular",
+          7.212
+        ]
+      ]
     },
     {
       "channels": 0,
       "file": "mfcadpp/10060.step",
       "pockets": 2,
       "published_section_recesses": 0,
-      "section_recesses": 3
+      "section_recesses": 3,
+      "recesses": [
+        [
+          "channel",
+          "rectangular",
+          3.248
+        ],
+        [
+          "passage",
+          "triangular",
+          33.245
+        ],
+        [
+          "pocket",
+          "obround",
+          2.174
+        ]
+      ]
     },
     {
       "channels": 0,
       "file": "mfcadpp/10063.step",
       "pockets": 3,
       "published_section_recesses": 0,
-      "section_recesses": 4
+      "section_recesses": 4,
+      "recesses": [
+        [
+          "passage",
+          "hexagonal",
+          16.545
+        ],
+        [
+          "pocket",
+          "hexagonal",
+          5.723
+        ],
+        [
+          "pocket",
+          "obround",
+          24.518
+        ],
+        [
+          "pocket",
+          "rectangular",
+          4.761
+        ],
+        [
+          "refusal",
+          "unsupported_support_geometry",
+          null
+        ]
+      ]
     }
-  ]
+  ],
+  "description": "Section-recess publication quality parts: per part, each published section recess as [feature kind, section shape, run length] (or [refusal, reason, null]), sorted."
 }

@@ -7,8 +7,8 @@ use quiddity::read_step_file;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
-/// The parts the summary covers: the corpus, then the golden fixtures and the two NIST fixtures
-/// the old inventory floor carried.
+/// The parts the summary covers: the corpus, then the golden fixtures, the two NIST fixtures the
+/// old inventory floor carried, and the named parts under `tests/fixtures/parts`.
 fn summary_parts(dir: &std::path::Path) -> Vec<(String, std::path::PathBuf)> {
     let mut parts = common::corpus_parts(dir);
     let root = common::fixtures();
@@ -26,7 +26,74 @@ fn summary_parts(dir: &std::path::Path) -> Vec<(String, std::path::PathBuf)> {
         let path = root.join(&f);
         (format!("fixture/{f}"), path)
     }));
+    parts.extend(
+        common::named_fixtures()
+            .into_iter()
+            .filter(|(name, _)| name.starts_with("parts/")),
+    );
     parts
+}
+
+/// Each family's record count (only families with records), the fillets counted by torus patch
+/// as the old inventory floor counted them.
+fn family_counts(part: &quiddity::Part, features: &quiddity::features::Features) -> Value {
+    let mut counts: BTreeMap<String, usize> = serde_json::to_value(features)
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter_map(|(k, v)| v.as_array().map(|v| (k.clone(), v.len())))
+        .collect();
+    counts.insert(
+        "section_recess_patterns".into(),
+        features.section_recess_patterns.len(),
+    );
+    if let Some(defining) = features.defining.get("fillets") {
+        counts.insert(
+            "fillets".into(),
+            super::inventory_floor::fillet_patch_count(part, defining),
+        );
+    }
+    counts.retain(|_, n| *n > 0);
+    json!(counts)
+}
+
+/// The raw (before reconciliation, derived patterns recomputed over the raw members) and the
+/// accepted inventories' family counts.
+fn inventory_counts(part: &quiddity::Part) -> (Value, Value) {
+    use quiddity::features;
+    let inventory = features::inventory(part).unwrap();
+    let mut raw = inventory.physical.clone();
+    raw.hole_patterns = features::hole_patterns::recognise_hole_patterns(&raw.holes);
+    raw.gusset_rib_patterns = features::gussets::recognise_gusset_rib_patterns(&raw.gusset_ribs);
+    raw.slot_patterns = features::recess_patterns::recognise_slot_patterns(&raw.slots);
+    raw.pocket_patterns = features::recess_patterns::recognise_pocket_patterns(&raw.pockets);
+    raw.oriented_slot_patterns =
+        features::oriented_slots::recognise_oriented_slot_patterns(&raw.oriented_slots);
+    let mut accepted = inventory.accepted();
+    // The public aggregate's unified recess projection, not just its sources.
+    if let Ok(projection) = features::section_recess_family::section_recess_projection(part) {
+        accepted.section_recesses = projection.section_recesses;
+        accepted.section_recess_patterns = projection.patterns;
+    }
+    (family_counts(part, &raw), family_counts(part, &accepted))
+}
+
+/// The face count of each surface type.
+fn surface_types(part: &quiddity::Part) -> Value {
+    tally_owned(
+        part.faces
+            .iter()
+            .map(|f| format!("{:?}", f.surface.kind()).to_lowercase()),
+    )
+}
+
+fn tally_owned(keys: impl Iterator<Item = String>) -> Value {
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for key in keys {
+        *counts.entry(key).or_default() += 1;
+    }
+    json!(counts)
 }
 
 /// Counts by key, as a JSON object.
@@ -38,8 +105,9 @@ fn tally<'a>(keys: impl Iterator<Item = &'a str>) -> Value {
     json!(counts)
 }
 
-/// The change alarm: per part its face and body counts, how many records each published family
-/// has (refusal families included), how many records are unproved, and how many faces each
+/// The change alarm: per part its face count by surface type, edge and solid counts, how many
+/// records each published family has (refusal families included), the raw and accepted
+/// inventories' family counts, how many records are unproved, and how many faces each
 /// accounting group claims. Small enough to read in a diff; a change names the part and family.
 /// Beside it, each part's corpus rules: the package version and producer name this build, a
 /// section-recess part is in the carrying subset, and no old (oriented) family is published,
@@ -54,7 +122,10 @@ fn rust_snapshot_corpus_summary() {
     let actual = common::parallel::map(&parts, |(file, path)| {
         let part = read_step_file(path).unwrap_or_else(|e| panic!("{file}: {e}"));
         let recognised = quiddity::correspondence::recognise(&part);
-        if !recognised.features.section_recesses.is_empty() && !file.starts_with("fixture/") {
+        if !recognised.features.section_recesses.is_empty()
+            && !file.starts_with("fixture/")
+            && !file.starts_with("parts/")
+        {
             assert!(
                 include_str!("../support/section_recess_parts.txt")
                     .lines()
@@ -95,11 +166,16 @@ fn rust_snapshot_corpus_summary() {
         let mut summary = Map::new();
         summary.insert("file".into(), json!(file));
         summary.insert("faces".into(), document["face_count"].clone());
-        summary.insert("bodies".into(), document["bodies"].clone());
+        summary.insert("surfaces".into(), surface_types(&part));
+        summary.insert("edges".into(), json!(part.edges.len()));
+        summary.insert("solids".into(), json!(part.solids.len()));
         summary.insert(
             "families".into(),
             tally(records.iter().map(|r| r["family"].as_str().unwrap())),
         );
+        let (raw, accepted) = inventory_counts(&part);
+        summary.insert("raw".into(), raw);
+        summary.insert("accepted".into(), accepted);
         summary.insert(
             "unproved".into(),
             json!(
@@ -176,4 +252,62 @@ fn plate_bounds_are_outermost_supporting_face_planes() {
     );
     assert!(problems.is_empty(), "{}", problems.join("\n"));
     assert!(plates > 0);
+}
+
+/// Kernel invariants on every corpus part, with no pinned value: each valid solid has a finite
+/// positive volume and an area that is the sum of its faces' areas, and each face's centroid lies
+/// within its bounding box (the centroid is in the face's convex hull).
+#[test]
+fn corpus_kernel_invariants() {
+    let Some(dir) = common::corpus_dir() else {
+        assert!(std::env::var_os("QUIDDITY_CORPUS_REQUIRED").is_none());
+        return;
+    };
+    let parts = common::corpus_parts(&dir);
+    let problems: Vec<String> = common::parallel::map(&parts, |(file, path)| {
+        let part = read_step_file(path).unwrap();
+        let mut problems = Vec::new();
+        for s in 0..part.solids.len() {
+            if !part.solid_is_geometrically_valid(s) {
+                continue;
+            }
+            let Some((volume, area)) = part.solid_mass(s) else {
+                continue;
+            };
+            if !(volume.is_finite() && volume > 0.0) {
+                problems.push(format!("{file} solid {s}: volume {volume}"));
+            }
+            let faces: Option<f64> = part.solids[s]
+                .faces
+                .iter()
+                .map(|&f| part.face_mass(f).map(|m| m[0]))
+                .sum();
+            if let Some(faces) = faces
+                && (faces - area).abs() > 1e-9 * area.abs().max(1.0)
+            {
+                problems.push(format!(
+                    "{file} solid {s}: area {area}, faces sum to {faces}"
+                ));
+            }
+        }
+        for f in 0..part.faces.len() {
+            let Some(m) = part.face_moments(f) else {
+                continue;
+            };
+            let b = part.face_bounds(f);
+            let slack = 5e-3 + 1e-6 * b.diagonal();
+            if (0..3).any(|i| m.centroid[i] < b.min[i] - slack || m.centroid[i] > b.max[i] + slack)
+            {
+                problems.push(format!(
+                    "{file} face {f}: centroid {:?} outside {b:?}",
+                    m.centroid
+                ));
+            }
+        }
+        problems
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }

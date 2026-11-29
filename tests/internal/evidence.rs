@@ -1,5 +1,7 @@
 //! Fillet cases on built parts and feature evidence checks on named parts.
 
+use super::common;
+
 use std::path::{Path, PathBuf};
 
 use quiddity::features::Context;
@@ -18,7 +20,7 @@ fn manifest() -> Value {
 }
 
 /// The fillet cases (`tests/fixtures/manifest.json`): on each built part, each run's options give
-/// its expected fillet count and defining faces (or evidence refusal).
+/// its expected fillets (faces, radius, side, axis, turned) and defining faces (or refusal).
 #[test]
 fn built_fillet_cases() {
     let manifest = manifest();
@@ -28,7 +30,28 @@ fn built_fillet_cases() {
         let part = read_step_file(&fixtures().join(entry["file"].as_str().unwrap())).unwrap();
         for run in entry["runs"].as_array().unwrap() {
             let opts: FilletOptions = serde_json::from_value(run["options"].clone()).unwrap();
-            let count = recognise_fillets(&part, &opts).len();
+            let mut fillets: Vec<Value> = recognise_fillets(&part, &opts)
+                .iter()
+                .map(|f| {
+                    let mut v = serde_json::to_value(f).unwrap();
+                    v.as_object_mut().unwrap().remove("at");
+                    v
+                })
+                .collect();
+            let faces = |f: &Value| -> Vec<u64> {
+                f["faces"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|n| n.as_u64().unwrap())
+                    .collect()
+            };
+            fillets.sort_by(|a, b| {
+                (faces(a), a["radius"].as_f64())
+                    .partial_cmp(&(faces(b), b["radius"].as_f64()))
+                    .unwrap()
+            });
+            let fillets = Value::Array(fillets);
             let defining = match discover_verified(&Context::new(&part), &opts) {
                 Ok(found) => {
                     let mut faces: Vec<Vec<usize>> = found
@@ -44,9 +67,9 @@ fn built_fillet_cases() {
                 }
                 Err(e) => serde_json::json!({ "Err": e.to_string() }),
             };
-            if count != run["fillets"].as_u64().unwrap() as usize || defining != run["defining"] {
+            if !common::same(&fillets, &run["fillets"]) || defining != run["defining"] {
                 problems.push(format!(
-                    "{name} {}: {count} fillets, {defining}; expected {} fillets, {}",
+                    "{name} {}: fillets {fillets}, {defining}; expected {}, {}",
                     run["options"], run["fillets"], run["defining"]
                 ));
             }

@@ -145,7 +145,7 @@ END-ISO-10303-21;
 
 
 def test_framed_evidence_refusal():
-    sphere = FIXTURES / "captured/frames/sphere.step"
+    sphere = FIXTURES / "parts/frames/sphere.step"
     with pytest.raises(ValueError, match="no part frame"):
         quiddity.evidence(str(sphere), framed=True)
 

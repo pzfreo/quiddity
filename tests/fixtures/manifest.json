@@ -1,5 +1,5 @@
 {
- "description": "Fillet cases: each built part, the fillet options of each run, and what the run must find (how many fillets, and the defining faces of each, sorted, or the evidence refusal).",
+ "description": "Fillet cases: each built part, the fillet options of each run, and what the run must find: each fillet (its faces, radius, side, axis and whether turned; sorted by faces) and the defining faces of each, sorted, or the evidence refusal.",
  "built": [
   {
    "name": "prismatic_axis_x",
@@ -7,7 +7,44 @@
    "runs": [
     {
      "options": {},
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "x",
+       "faces": [
+        2
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "x",
+       "faces": [
+        3
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "x",
+       "faces": [
+        6
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "x",
+       "faces": [
+        7
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -33,7 +70,44 @@
    "runs": [
     {
      "options": {},
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "y",
+       "faces": [
+        2
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "y",
+       "faces": [
+        3
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "y",
+       "faces": [
+        6
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "y",
+       "faces": [
+        8
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -59,7 +133,44 @@
    "runs": [
     {
      "options": {},
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "z",
+       "faces": [
+        2
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        3
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        7
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        8
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -85,7 +196,44 @@
    "runs": [
     {
      "options": {},
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "z",
+       "faces": [
+        2
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        3
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        7
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        8
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -111,7 +259,44 @@
    "runs": [
     {
      "options": {},
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "x",
+       "faces": [
+        2
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "x",
+       "faces": [
+        3
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "x",
+       "faces": [
+        7
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "x",
+       "faces": [
+        8
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -137,7 +322,44 @@
    "runs": [
     {
      "options": {},
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "y",
+       "faces": [
+        2
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "y",
+       "faces": [
+        3
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "y",
+       "faces": [
+        7
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "y",
+       "faces": [
+        8
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -163,7 +385,44 @@
    "runs": [
     {
      "options": {},
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "z",
+       "faces": [
+        2
+       ],
+       "radius": 6.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        3
+       ],
+       "radius": 6.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        7
+       ],
+       "radius": 6.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        8
+       ],
+       "radius": 6.0,
+       "side": "convex",
+       "turned": false
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -189,7 +448,44 @@
    "runs": [
     {
      "options": {},
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "z",
+       "faces": [
+        2
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        3
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        7
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        8
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -215,7 +511,44 @@
    "runs": [
     {
      "options": {},
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "z",
+       "faces": [
+        2
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        3
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        7
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        8
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -238,7 +571,44 @@
       "min_radius": 1.999,
       "max_radius_frac": 0.45
      },
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "z",
+       "faces": [
+        2
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        3
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        7
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        8
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -261,7 +631,44 @@
       "min_radius": 2.0,
       "max_radius_frac": 0.45
      },
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "z",
+       "faces": [
+        2
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        3
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        7
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        8
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -284,7 +691,7 @@
       "min_radius": 2.001,
       "max_radius_frac": 0.45
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -294,7 +701,44 @@
       "min_radius": null,
       "max_radius_frac": 0.05001
      },
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "z",
+       "faces": [
+        2
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        3
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        7
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        8
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -317,7 +761,44 @@
       "min_radius": null,
       "max_radius_frac": 0.05
      },
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "z",
+       "faces": [
+        2
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        3
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        7
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        8
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -340,7 +821,7 @@
       "min_radius": null,
       "max_radius_frac": 0.04999
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -350,7 +831,44 @@
       "min_radius": 2.0,
       "max_radius_frac": 0.05
      },
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "z",
+       "faces": [
+        2
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        3
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        7
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        8
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -373,7 +891,7 @@
       "min_radius": 2.1,
       "max_radius_frac": 0.049
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -388,7 +906,44 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "z",
+       "faces": [
+        1
+       ],
+       "radius": 0.8,
+       "side": "convex",
+       "turned": true
+      },
+      {
+       "axis": "z",
+       "faces": [
+        2
+       ],
+       "radius": 0.8,
+       "side": "convex",
+       "turned": true
+      },
+      {
+       "axis": "z",
+       "faces": [
+        5
+       ],
+       "radius": 0.8,
+       "side": "concave",
+       "turned": true
+      },
+      {
+       "axis": "z",
+       "faces": [
+        7
+       ],
+       "radius": 0.8,
+       "side": "convex",
+       "turned": true
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -410,7 +965,44 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "z",
+       "faces": [
+        1
+       ],
+       "radius": 0.8,
+       "side": "convex",
+       "turned": true
+      },
+      {
+       "axis": "z",
+       "faces": [
+        2
+       ],
+       "radius": 0.8,
+       "side": "convex",
+       "turned": true
+      },
+      {
+       "axis": "z",
+       "faces": [
+        5
+       ],
+       "radius": 0.8,
+       "side": "concave",
+       "turned": true
+      },
+      {
+       "axis": "z",
+       "faces": [
+        7
+       ],
+       "radius": 0.8,
+       "side": "convex",
+       "turned": true
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -438,7 +1030,44 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "z",
+       "faces": [
+        1
+       ],
+       "radius": 0.8,
+       "side": "convex",
+       "turned": true
+      },
+      {
+       "axis": "z",
+       "faces": [
+        2
+       ],
+       "radius": 0.8,
+       "side": "convex",
+       "turned": true
+      },
+      {
+       "axis": "z",
+       "faces": [
+        5
+       ],
+       "radius": 0.8,
+       "side": "concave",
+       "turned": true
+      },
+      {
+       "axis": "z",
+       "faces": [
+        7
+       ],
+       "radius": 0.8,
+       "side": "convex",
+       "turned": true
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -460,7 +1089,44 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "z",
+       "faces": [
+        1
+       ],
+       "radius": 0.8,
+       "side": "convex",
+       "turned": true
+      },
+      {
+       "axis": "z",
+       "faces": [
+        2
+       ],
+       "radius": 0.8,
+       "side": "convex",
+       "turned": true
+      },
+      {
+       "axis": "z",
+       "faces": [
+        5
+       ],
+       "radius": 0.8,
+       "side": "concave",
+       "turned": true
+      },
+      {
+       "axis": "z",
+       "faces": [
+        7
+       ],
+       "radius": 0.8,
+       "side": "convex",
+       "turned": true
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -488,7 +1154,80 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 8,
+     "fillets": [
+      {
+       "axis": "z",
+       "faces": [
+        2
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        3
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        7
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        8
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        11
+       ],
+       "radius": 0.8,
+       "side": "convex",
+       "turned": true
+      },
+      {
+       "axis": "z",
+       "faces": [
+        12
+       ],
+       "radius": 0.8,
+       "side": "convex",
+       "turned": true
+      },
+      {
+       "axis": "z",
+       "faces": [
+        15
+       ],
+       "radius": 0.8,
+       "side": "concave",
+       "turned": true
+      },
+      {
+       "axis": "z",
+       "faces": [
+        17
+       ],
+       "radius": 0.8,
+       "side": "convex",
+       "turned": true
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -522,7 +1261,44 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "z",
+       "faces": [
+        11
+       ],
+       "radius": 0.8,
+       "side": "convex",
+       "turned": true
+      },
+      {
+       "axis": "z",
+       "faces": [
+        12
+       ],
+       "radius": 0.8,
+       "side": "convex",
+       "turned": true
+      },
+      {
+       "axis": "z",
+       "faces": [
+        15
+       ],
+       "radius": 0.8,
+       "side": "concave",
+       "turned": true
+      },
+      {
+       "axis": "z",
+       "faces": [
+        17
+       ],
+       "radius": 0.8,
+       "side": "convex",
+       "turned": true
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -548,7 +1324,80 @@
    "runs": [
     {
      "options": {},
-     "fillets": 8,
+     "fillets": [
+      {
+       "axis": "z",
+       "faces": [
+        2
+       ],
+       "radius": 1.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        3
+       ],
+       "radius": 1.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        7
+       ],
+       "radius": 1.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        8
+       ],
+       "radius": 1.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        12
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        13
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        17
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        18
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -588,7 +1437,7 @@
      "options": {
       "max_radius_frac": 0.1
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -603,7 +1452,44 @@
      "options": {
       "max_radius_frac": 0.1
      },
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "z",
+       "faces": [
+        2
+       ],
+       "radius": 5.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        3
+       ],
+       "radius": 5.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        7
+       ],
+       "radius": 5.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        8
+       ],
+       "radius": 5.0,
+       "side": "convex",
+       "turned": false
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -629,7 +1515,60 @@
    "runs": [
     {
      "options": {},
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": [
+        0.0,
+        -0.6018150231521583,
+        0.7986355100472101
+       ],
+       "faces": [
+        2
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": [
+        0.0,
+        -0.6018150231521583,
+        0.7986355100472101
+       ],
+       "faces": [
+        3
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": [
+        0.0,
+        -0.6018150231521583,
+        0.7986355100472101
+       ],
+       "faces": [
+        7
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": [
+        0.0,
+        -0.6018150231521583,
+        0.7986355100472101
+       ],
+       "faces": [
+        8
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -655,7 +1594,26 @@
    "runs": [
     {
      "options": {},
-     "fillets": 2,
+     "fillets": [
+      {
+       "axis": "z",
+       "faces": [
+        2
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        3
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      }
+     ],
      "defining": {
       "Err": "defining face has no unambiguous valid solid"
      }
@@ -668,7 +1626,7 @@
    "runs": [
     {
      "options": {},
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -681,7 +1639,7 @@
    "runs": [
     {
      "options": {},
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -694,7 +1652,44 @@
    "runs": [
     {
      "options": {},
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "y",
+       "faces": [
+        2
+       ],
+       "radius": 2.0,
+       "side": "concave",
+       "turned": false
+      },
+      {
+       "axis": "x",
+       "faces": [
+        6
+       ],
+       "radius": 2.0,
+       "side": "concave",
+       "turned": false
+      },
+      {
+       "axis": "x",
+       "faces": [
+        8
+       ],
+       "radius": 2.0,
+       "side": "concave",
+       "turned": false
+      },
+      {
+       "axis": "y",
+       "faces": [
+        13
+       ],
+       "radius": 2.0,
+       "side": "concave",
+       "turned": false
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -720,7 +1715,44 @@
    "runs": [
     {
      "options": {},
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "y",
+       "faces": [
+        2
+       ],
+       "radius": 2.0,
+       "side": "concave",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        6
+       ],
+       "radius": 2.0,
+       "side": "concave",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        8
+       ],
+       "radius": 2.0,
+       "side": "concave",
+       "turned": false
+      },
+      {
+       "axis": "y",
+       "faces": [
+        13
+       ],
+       "radius": 2.0,
+       "side": "concave",
+       "turned": false
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -746,7 +1778,7 @@
    "runs": [
     {
      "options": {},
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -759,7 +1791,7 @@
    "runs": [
     {
      "options": {},
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -772,7 +1804,7 @@
    "runs": [
     {
      "options": {},
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -785,7 +1817,44 @@
    "runs": [
     {
      "options": {},
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "z",
+       "faces": [
+        2
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        3
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        7
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        8
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -811,7 +1880,44 @@
    "runs": [
     {
      "options": {},
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "y",
+       "faces": [
+        2
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "y",
+       "faces": [
+        3
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "y",
+       "faces": [
+        7
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "y",
+       "faces": [
+        8
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -837,7 +1943,44 @@
    "runs": [
     {
      "options": {},
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "z",
+       "faces": [
+        2
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        3
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        7
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        8
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -863,7 +2006,44 @@
    "runs": [
     {
      "options": {},
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "z",
+       "faces": [
+        3
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        4
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        8
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        9
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -891,7 +2071,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -900,7 +2080,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -915,7 +2095,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -924,7 +2104,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -939,7 +2119,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -948,7 +2128,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -963,7 +2143,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -972,7 +2152,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -985,7 +2165,80 @@
    "runs": [
     {
      "options": {},
-     "fillets": 8,
+     "fillets": [
+      {
+       "axis": "z",
+       "faces": [
+        2
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        3
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        7
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        8
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        12
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        13
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        17
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        18
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -1025,7 +2278,44 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "z",
+       "faces": [
+        1
+       ],
+       "radius": 0.8,
+       "side": "convex",
+       "turned": true
+      },
+      {
+       "axis": "z",
+       "faces": [
+        2
+       ],
+       "radius": 0.8,
+       "side": "convex",
+       "turned": true
+      },
+      {
+       "axis": "z",
+       "faces": [
+        5
+       ],
+       "radius": 0.8,
+       "side": "concave",
+       "turned": true
+      },
+      {
+       "axis": "z",
+       "faces": [
+        7
+       ],
+       "radius": 0.8,
+       "side": "convex",
+       "turned": true
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -1047,7 +2337,44 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "z",
+       "faces": [
+        1
+       ],
+       "radius": 0.8,
+       "side": "convex",
+       "turned": true
+      },
+      {
+       "axis": "z",
+       "faces": [
+        2
+       ],
+       "radius": 0.8,
+       "side": "convex",
+       "turned": true
+      },
+      {
+       "axis": "z",
+       "faces": [
+        5
+       ],
+       "radius": 0.8,
+       "side": "concave",
+       "turned": true
+      },
+      {
+       "axis": "z",
+       "faces": [
+        7
+       ],
+       "radius": 0.8,
+       "side": "convex",
+       "turned": true
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -1073,7 +2400,44 @@
    "runs": [
     {
      "options": {},
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "z",
+       "faces": [
+        2
+       ],
+       "radius": 1.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        3
+       ],
+       "radius": 1.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        7
+       ],
+       "radius": 1.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        8
+       ],
+       "radius": 1.0,
+       "side": "convex",
+       "turned": false
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -1099,7 +2463,7 @@
    "runs": [
     {
      "options": {},
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1112,7 +2476,44 @@
    "runs": [
     {
      "options": {},
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "y",
+       "faces": [
+        2
+       ],
+       "radius": 1.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "x",
+       "faces": [
+        6
+       ],
+       "radius": 1.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "x",
+       "faces": [
+        8
+       ],
+       "radius": 1.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "y",
+       "faces": [
+        9
+       ],
+       "radius": 1.0,
+       "side": "convex",
+       "turned": false
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -1138,7 +2539,44 @@
    "runs": [
     {
      "options": {},
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "z",
+       "faces": [
+        2
+       ],
+       "radius": 6.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        3
+       ],
+       "radius": 6.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        7
+       ],
+       "radius": 6.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        8
+       ],
+       "radius": 6.0,
+       "side": "convex",
+       "turned": false
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -1164,7 +2602,26 @@
    "runs": [
     {
      "options": {},
-     "fillets": 2,
+     "fillets": [
+      {
+       "axis": "z",
+       "faces": [
+        2
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        6
+       ],
+       "radius": 2.0,
+       "side": "convex",
+       "turned": false
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -1184,7 +2641,17 @@
    "runs": [
     {
      "options": {},
-     "fillets": 1,
+     "fillets": [
+      {
+       "axis": "z",
+       "faces": [
+        2
+       ],
+       "radius": 3.0,
+       "side": "convex",
+       "turned": false
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -1203,7 +2670,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1212,7 +2679,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1227,7 +2694,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1236,7 +2703,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1251,7 +2718,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1260,7 +2727,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1275,7 +2742,44 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "z",
+       "faces": [
+        12
+       ],
+       "radius": 4.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        13
+       ],
+       "radius": 4.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        17
+       ],
+       "radius": 4.0,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        18
+       ],
+       "radius": 4.0,
+       "side": "convex",
+       "turned": false
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -1297,7 +2801,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1312,7 +2816,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1321,7 +2825,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1336,7 +2840,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1345,7 +2849,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1360,7 +2864,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1369,7 +2873,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1384,7 +2888,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1393,7 +2897,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1408,7 +2912,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1417,7 +2921,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1432,7 +2936,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1441,7 +2945,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1456,7 +2960,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1465,7 +2969,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1480,7 +2984,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1489,7 +2993,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1504,7 +3008,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1513,7 +3017,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1528,7 +3032,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1537,7 +3041,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1552,7 +3056,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1561,7 +3065,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1576,7 +3080,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1585,7 +3089,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1600,7 +3104,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1609,7 +3113,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1624,7 +3128,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1633,7 +3137,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1648,7 +3152,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1657,7 +3161,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1672,7 +3176,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1681,7 +3185,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1696,7 +3200,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1705,7 +3209,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1720,7 +3224,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1729,7 +3233,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1744,7 +3248,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1753,7 +3257,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1768,7 +3272,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1777,7 +3281,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1792,7 +3296,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1801,7 +3305,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1816,7 +3320,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1825,7 +3329,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1840,7 +3344,44 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 4,
+     "fillets": [
+      {
+       "axis": "z",
+       "faces": [
+        2
+       ],
+       "radius": 0.2,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        3
+       ],
+       "radius": 0.2,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        7
+       ],
+       "radius": 0.2,
+       "side": "convex",
+       "turned": false
+      },
+      {
+       "axis": "z",
+       "faces": [
+        8
+       ],
+       "radius": 0.2,
+       "side": "convex",
+       "turned": false
+      }
+     ],
      "defining": {
       "Ok": [
        [
@@ -1862,7 +3403,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1877,7 +3418,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1886,7 +3427,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1901,7 +3442,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1910,7 +3451,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1925,7 +3466,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1934,7 +3475,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1949,7 +3490,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1958,7 +3499,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1973,7 +3514,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1982,7 +3523,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -1997,7 +3538,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -2006,7 +3547,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -2021,7 +3562,7 @@
      "options": {
       "include_cylindrical": true
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }
@@ -2030,7 +3571,7 @@
      "options": {
       "include_cylindrical": false
      },
-     "fillets": 0,
+     "fillets": [],
      "defining": {
       "Ok": []
      }

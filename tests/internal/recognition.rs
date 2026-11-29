@@ -961,10 +961,10 @@ fn rejected_candidates_are_absent_from_recognition_and_the_document() {
     reasons.sort_unstable();
     reasons.dedup();
     // Every rejecting rule but those only the synthetic scenarios reach
-    // (`tests/reconcile.rs`).
+    // (`tests/fixtures/reconcile_scenarios.json`).
     let unreached = [
         // #89 removes the concave false candidates that formerly reached this rule.
-        // reconcile::rust_snapshot_reconcile_scenarios still exercises it explicitly.
+        // reconcile::reconcile_scenarios_give_their_decisions still exercises it explicitly.
         "blend.fillet_superseded_by_circular_blind_step",
         // Floor blend chains are exercised by the analytic face-group scenarios;
         // the corpus floor treatments currently enter as fillets, not blend chains.

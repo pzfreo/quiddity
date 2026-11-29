@@ -1,6 +1,6 @@
 {
   "_baseline": "5fb1706",
-  "_matching": "Maximum cardinality, then same family, evidence overlap, lexicographic pair list. World-Z construction levels are excluded, as in the Python census.",
+  "_matching": "Maximum cardinality, then same family, evidence overlap, lexicographic pair list. World-Z construction levels are excluded.",
   "golden": {
     "golden_angled_blind_step.step": {
       "X30": {
