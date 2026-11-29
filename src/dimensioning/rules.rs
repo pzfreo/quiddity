@@ -46,14 +46,45 @@ pub(super) fn location(
     pattern: Option<PatternRole>,
     input: &Input,
 ) -> Required {
+    location_along(from, to, axis_direction(axis), pattern, input)
+}
+/// A unit direction's station of `at`.
+pub(super) fn station(at: Point, direction: Point) -> f64 {
+    at[0] * direction[0] + at[1] * direction[1] + at[2] * direction[2]
+}
+/// A location's line: its direction's exact bits (directions are canonical per line).
+type Line = [u64; 3];
+fn line_of(direction: Point) -> Line {
+    direction.map(f64::to_bits)
+}
+/// The axis label of a location id: the principal axis, else `normal` (the two planes' own
+/// ids name the line).
+fn axis_label(direction: Point) -> String {
+    (0..3)
+        .find(|&k| direction == axis_direction(k))
+        .map_or_else(|| "normal".into(), |k| k.to_string())
+}
+/// From `from` to `to` along a unit `direction`.
+pub(super) fn location_along(
+    from: &Support,
+    to: &Support,
+    direction: Point,
+    pattern: Option<PatternRole>,
+    input: &Input,
+) -> Required {
     Required {
-        id: format!("dim:{}/to/{}/{}", from.feature, to.feature, axis),
+        id: format!(
+            "dim:{}/to/{}/{}",
+            from.feature,
+            to.feature,
+            axis_label(direction)
+        ),
         kind: Kind::Location {
             from: from.clone(),
             to: to.clone(),
-            axis,
+            direction,
         },
-        nominal: (to.at[axis] - from.at[axis]).abs(),
+        nominal: (station(to.at, direction) - station(from.at, direction)).abs(),
         count: 1,
         pattern,
         tolerance: tolerance(input),
@@ -283,6 +314,60 @@ pub(super) fn origin(input: &Input, axis: usize) -> Support {
         usize::from(input.policy.origins[axis] == Origin::Maximum),
     )
 }
+/// Each inclined line's direction and origin: the plane on it a datum names (by label, then
+/// faces), else its lowest station (then feature id). Lines in their first plane's order.
+pub(super) fn inclined_origins(input: &Input) -> Vec<(Point, Support)> {
+    let mut lines: Vec<Point> = Vec::new();
+    for p in &input.inclined {
+        if !lines.contains(&p.direction) {
+            lines.push(p.direction);
+        }
+    }
+    let mut datums = input.datums.clone();
+    datums.sort_by(|a, b| a.label.cmp(&b.label).then(a.faces.cmp(&b.faces)));
+    lines
+        .into_iter()
+        .map(|d| {
+            let on: Vec<_> = input.inclined.iter().filter(|p| p.direction == d).collect();
+            let datum = datums.iter().find_map(|datum| {
+                on.iter().find(|p| {
+                    !datum.faces.is_empty()
+                        && datum.faces.iter().all(|f| p.support.faces.contains(f))
+                })
+            });
+            let origin = datum.copied().or_else(|| {
+                on.iter().copied().min_by(|a, b| {
+                    station(a.support.at, d)
+                        .total_cmp(&station(b.support.at, d))
+                        .then(a.support.feature.cmp(&b.support.feature))
+                })
+            });
+            (d, origin.expect("a line has a plane").support.clone())
+        })
+        .collect()
+}
+/// An unpatterned hole on no principal axis (Specify's locations.rs `along`/`references`/
+/// `distance`): from each principal origin and each inclined line's origin whose normal is
+/// square to its axis, to the axis.
+fn locate_inclined(hole: &Hole, input: &Input) -> Vec<Required> {
+    let norm = station(hole.direction, hole.direction).sqrt();
+    let square = |d: Point| (station(d, hole.direction) / norm).abs() < 1e-6;
+    let covers = std::slice::from_ref(&hole.support.feature);
+    (0..3)
+        .filter(|&k| square(axis_direction(k)))
+        .map(|k| location(&origin(input, k), &hole.support, k, None, input))
+        .chain(
+            inclined_origins(input)
+                .into_iter()
+                .filter(|(d, _)| square(*d))
+                .map(|(d, from)| location_along(&from, &hole.support, d, None, input)),
+        )
+        .map(|mut r| {
+            r.covers = covers.to_vec();
+            r
+        })
+        .collect()
+}
 fn locate(
     owner: &Support,
     k: usize,
@@ -355,6 +440,7 @@ fn group_support(p: &Pattern, members: &[&Hole]) -> Support {
         body: members[0].support.body,
         at: members[0].support.at,
         plane: false,
+        tangent: None,
     }
 }
 /// The group support every established grid or bolt circle is located by (its centre), whether
@@ -392,7 +478,9 @@ pub(super) fn pattern_origins(input: &Input) -> Vec<Support> {
     out
 }
 
-pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
+/// Every generated claim before specified requirements and coincident consolidation. With
+/// `holes_only`, hole and pattern grammar only (no feature sizes, levels or extents).
+fn generate(input: &Input, holes_only: bool) -> (Vec<Required>, Vec<Conveyed>) {
     let mut out = Vec::new();
     let mut conveyed = Vec::new();
     let holes: BTreeMap<_, _> = input
@@ -494,12 +582,12 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
                 std::slice::from_ref(&m.support.feature),
                 input,
             ) {
-                let Kind::Location { axis, .. } = r.kind else {
+                let Kind::Location { direction, .. } = r.kind else {
                     unreachable!()
                 };
                 // A member on its origin's station is reported as zero length (below), and a
                 // zero-length shared location states nothing a member could be conveyed by.
-                if r.nominal <= NEAR {
+                if r.nominal < RESOLUTION {
                     if !shared_locations.iter().any(|s| s.id == r.id) {
                         out.push(r);
                     }
@@ -508,9 +596,9 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
                 let by: Vec<_> = shared_locations
                     .iter()
                     .chain(&spacing)
-                    .filter(|s| s.nominal > NEAR || !matches!(s.kind, Kind::Location { .. }))
+                    .filter(|s| s.nominal >= RESOLUTION || !matches!(s.kind, Kind::Location { .. }))
                     .filter(|s| {
-                        matches!(&s.kind,Kind::Location { axis:a, .. } if *a==axis)
+                        matches!(&s.kind, Kind::Location { direction: d, .. } if *d == direction)
                             || matches!(p.arrangement, Arrangement::BoltCircle { .. })
                     })
                     .map(|r| r.id.clone())
@@ -574,10 +662,34 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
                     std::slice::from_ref(&m.support.feature),
                     input,
                 ));
+            } else {
+                out.extend(locate_inclined(m, input));
             }
         }
         out.extend(shared);
     }
+    // Recognised feature sizes (turned diameters, envelope sizes), each stated as recognised.
+    out.extend(
+        input
+            .sizes
+            .iter()
+            .filter(|_| !holes_only)
+            .map(|s| Required {
+                id: size_id(&s.support.feature, &s.size.role),
+                kind: Kind::Size {
+                    feature: s.support.feature.clone(),
+                    role: s.size.role.clone(),
+                    kind: s.size.kind,
+                },
+                nominal: s.size.nominal,
+                count: 1,
+                pattern: None,
+                tolerance: tolerance(input),
+                reference: None,
+                covers: vec![s.support.feature.clone()],
+                start: vec![],
+            }),
+    );
     // Report rather than invent: the planner states no depth for an unknown bottom.
     conveyed.extend(
         input
@@ -591,36 +703,239 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
                     .into(),
             }),
     );
-    out.extend(super::levels::requirements(input, &mut conveyed));
+    if !holes_only {
+        out.extend(super::levels::requirements(input, &mut conveyed));
+    }
     // A location is stated between real faces only: a side with no face on its bound has no
     // physical origin, so its locations are reported instead of anchored to the bounding box.
     // A zero-length location (the target lies on its origin's station) is reported, not dropped.
     out.retain(|r| match &r.kind {
-        Kind::Location { axis, .. } if r.nominal <= NEAR => {
+        Kind::Location { direction, .. } if r.nominal < RESOLUTION => {
             conveyed.push(Conveyed {
                 id: r.id.clone(),
                 by: vec![],
                 why: format!(
-                    "zero length: the target lies on its origin's station along axis {axis}"
+                    "zero length: the target lies on its origin's station along axis {}",
+                    axis_label(*direction)
                 ),
             });
             false
         }
-        Kind::Location { from, to, axis }
-            if from.faces.is_empty() && from.feature.starts_with("envelope:")
-                || to.faces.is_empty() && to.feature.starts_with("envelope:") =>
+        Kind::Location {
+            from,
+            to,
+            direction,
+        } if from.faces.is_empty() && from.feature.starts_with("envelope:")
+            || to.faces.is_empty() && to.feature.starts_with("envelope:") =>
         {
             conveyed.push(Conveyed {
                 id: r.id.clone(),
                 by: vec![],
                 why: format!(
-                    "no physical support: no principal plane on axis {axis} to locate from"
+                    "no physical support: no principal plane on axis {} to locate from",
+                    axis_label(*direction)
                 ),
             });
             false
         }
         _ => true,
     });
+    (out, conveyed)
+}
+
+pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
+    if input.contracts.is_empty() {
+        let (mut out, mut conveyed) = generate(input, false);
+        on_outline_axis(&mut out, &mut conveyed, input);
+        let (mut required, conveyed) = finish(input, out, conveyed);
+        positioned(&mut required, input);
+        return (required, conveyed);
+    }
+    // Each location contract's claims join the specified requirements, planned before any
+    // coincident consolidation, so a General neighbour cannot swallow a contracted origin.
+    let claims = contract_claims(input);
+    let mut effective = input.clone();
+    effective.specified.extend(claims.iter().cloned());
+    let (mut out, mut conveyed) = generate(&effective, false);
+    covered_by_contracts(&mut out, &mut conveyed, &claims);
+    on_outline_axis(&mut out, &mut conveyed, &effective);
+    let (mut required, conveyed) = finish(&effective, out, conveyed);
+    positioned(&mut required, &effective);
+    (required, conveyed)
+}
+
+/// A hole or pattern centre on the axis of the outline cylinder (one that fills the part's
+/// extent along the location's direction: a turned part's OD, a round bar), or a plane
+/// containing that axis, is located across that axis by the axis itself: its generated location
+/// from the cylinder's tangent, just the radius, is conveyed (a coaxial hole, a cross hole
+/// through the axis, a bolt circle round it, a slot's centre plane).
+fn on_outline_axis(out: &mut Vec<Required>, conveyed: &mut Vec<Conveyed>, input: &Input) {
+    out.retain(|r| {
+        let Kind::Location { from, to, direction } = &r.kind else {
+            return true;
+        };
+        let Some(t) = &from.tangent else {
+            return true;
+        };
+        let extent = station(input.bounds[1], *direction) - station(input.bounds[0], *direction);
+        if input.specified.iter().any(|s| s.id == r.id)
+            || matches!(r.pattern, Some(PatternRole::Pitch { .. }))
+            || (2. * t.radius - extent.abs()).abs() > 1e-6 * extent.abs().max(1.)
+            || (station(to.at, *direction) - station(t.axis_point, *direction)).abs() > 1e-6
+        {
+            return true;
+        }
+        conveyed.push(Conveyed {
+            id: r.id.clone(),
+            by: vec![],
+            why: format!(
+                "on the axis: it lies on the axis of the outline cylinder (face {}), which locates it across that axis",
+                t.face
+            ),
+        });
+        false
+    });
+}
+
+/// Features a position tolerance controls (Specify's `retain_unpositioned_targets`, with its
+/// tolerances): a General location, not a pitch, to a point (a hole or pattern) whose covers mix
+/// positioned and unpositioned features keeps the unpositioned part of the shared offset: its
+/// covers drop the positioned ones, and its target moves to an unpositioned member on the same
+/// station (1e-4) when it named a positioned one. Where no unpositioned member shares the
+/// station, the row is kept as it is (the consumer decides a wholly positioned measurement).
+fn positioned(required: &mut [Required], input: &Input) {
+    if input.positioned.is_empty() {
+        return;
+    }
+    let is_positioned = |id: &str| input.positioned.iter().any(|p| p == id);
+    for r in required.iter_mut() {
+        if r.tolerance != Tolerance::General
+            || matches!(r.pattern, Some(PatternRole::Pitch { .. }))
+            || !r.covers.iter().any(|c| is_positioned(c))
+        {
+            continue;
+        }
+        let Kind::Location { to, direction, .. } = &mut r.kind else {
+            continue;
+        };
+        if to.plane {
+            continue;
+        }
+        let Some(remaining) = input.holes.iter().map(|h| &h.support).find(|s| {
+            s.body == to.body
+                && (station(s.at, *direction) - station(to.at, *direction)).abs() < NEAR
+                && r.covers.contains(&s.feature)
+                && !is_positioned(&s.feature)
+        }) else {
+            continue;
+        };
+        if is_positioned(&to.feature) {
+            *to = remaining.clone();
+        }
+        r.covers.retain(|c| !is_positioned(c));
+    }
+}
+
+/// The locations (and bolt circle diameters) each contract states for its members, with its
+/// tolerance: the hole grammar of its members alone, measured from the datums it names (by
+/// label), keeping only locations from them, pitches and bolt circle diameters; a contract that
+/// names no datums keeps only its pitches and bolt circle diameters (Specify's behaviour). Ids
+/// are `contract:<generated id>`.
+fn contract_claims(input: &Input) -> Vec<Required> {
+    let mut claims: Vec<Required> = Vec::new();
+    for c in &input.contracts {
+        let mut sub = input.clone();
+        sub.holes.retain(|h| c.members.contains(&h.support.feature));
+        sub.patterns
+            .retain(|p| p.members.iter().all(|m| c.members.contains(m)));
+        if !c.datums.is_empty() {
+            sub.datums.retain(|d| c.datums.contains(&d.label));
+        }
+        sub.contracts.clear();
+        sub.specified.clear();
+        let datum_faces: Vec<&Vec<usize>> = sub.datums.iter().map(|d| &d.faces).collect();
+        for mut r in generate(&sub, true).0 {
+            match &r.kind {
+                // A location from a datum the contract names, or a pitch; a contract naming no
+                // datums governs only its pitches and bolt circle (Specify's behaviour).
+                Kind::Location { from, .. } => {
+                    if !matches!(r.pattern, Some(PatternRole::Pitch { .. }))
+                        && (c.datums.is_empty()
+                            || !datum_faces
+                                .iter()
+                                .any(|f| !f.is_empty() && f.iter().all(|i| from.faces.contains(i))))
+                    {
+                        continue;
+                    }
+                }
+                Kind::Size { role, .. } if role == "bolt_circle.diameter" => {}
+                Kind::Size { .. } => continue,
+            }
+            r.id = format!("contract:{}", r.id);
+            r.tolerance = c.tolerance.clone();
+            if !claims.iter().any(|o| o.id == r.id) {
+                claims.push(r);
+            }
+        }
+    }
+    claims
+}
+
+/// A generated location of contracted members only, along a line a contract claim locates each
+/// of them on, is that contract's (Specify's generation_covered): conveyed by those claims.
+fn covered_by_contracts(
+    out: &mut Vec<Required>,
+    conveyed: &mut Vec<Conveyed>,
+    claims: &[Required],
+) {
+    let lines: Vec<(&str, Line, &Id)> = claims
+        .iter()
+        .filter_map(|c| match &c.kind {
+            Kind::Location { direction, .. } => Some(
+                c.covers
+                    .iter()
+                    .map(move |m| (m.as_str(), line_of(*direction), &c.id)),
+            ),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    out.retain(|r| {
+        let Kind::Location { direction, .. } = &r.kind else {
+            return true;
+        };
+        let line = line_of(*direction);
+        let mut by: Vec<Id> = Vec::new();
+        for m in &r.covers {
+            let ids: Vec<_> = lines
+                .iter()
+                .filter(|(f, l, _)| f == m && *l == line)
+                .map(|(_, _, id)| (*id).clone())
+                .collect();
+            if ids.is_empty() {
+                return true;
+            }
+            by.extend(ids);
+        }
+        if by.is_empty() || claims.iter().any(|c| c.id == r.id) {
+            return true;
+        }
+        by.sort();
+        by.dedup();
+        conveyed.push(Conveyed {
+            id: r.id.clone(),
+            by,
+            why: "a location contract locates its members along this direction".into(),
+        });
+        false
+    });
+}
+
+fn finish(
+    input: &Input,
+    mut out: Vec<Required>,
+    mut conveyed: Vec<Conveyed>,
+) -> (Vec<Required>, Vec<Conveyed>) {
     let specified: BTreeSet<_> = input.specified.iter().map(|r| r.id.clone()).collect();
     // An authored claim replaces its generated equivalent even when it supplies a
     // different tolerance. Do this before coincident generated claims merge covers.
@@ -709,9 +1024,10 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
         }
         s
     }));
-    depth_spans(&mut out, &mut conveyed, &specified, input);
+    let spans = depth_spans(&mut out, &mut conveyed, &specified, input);
     specified_chains(&mut out, &mut conveyed, input);
-    let (required, mut conveyed) = consolidate(out, conveyed, &specified, input.policy.references);
+    let (required, mut conveyed) =
+        consolidate(out, conveyed, &specified, &spans, input.policy.references);
     conveyed.extend(input.deferred.iter().map(|d| Conveyed {
         id: d.id.clone(),
         by: vec![],
@@ -730,15 +1046,23 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
 /// reach gets one generated connection, to its station nearest that interval's other end (the
 /// origin), and every other generated interval from there into the chain is conveyed by it.
 fn specified_chains(out: &mut Vec<Required>, conveyed: &mut Vec<Conveyed>, input: &Input) {
-    type Edge = (usize, Option<usize>, f64, f64, Id);
-    type Chain = (usize, Option<usize>, i64, i64);
+    type Edge = (Line, Option<usize>, f64, f64, Id);
+    type Chain = (Line, Option<usize>, i64, i64);
     let edges: Vec<Edge> = input
         .specified
         .iter()
         .filter_map(|r| match &r.kind {
-            Kind::Location { from, to, axis } if from.body == to.body => {
-                Some((*axis, from.body, from.at[*axis], to.at[*axis], r.id.clone()))
-            }
+            Kind::Location {
+                from,
+                to,
+                direction,
+            } if from.body == to.body => Some((
+                line_of(*direction),
+                from.body,
+                station(from.at, *direction),
+                station(to.at, *direction),
+                r.id.clone(),
+            )),
             _ => None,
         })
         .collect();
@@ -746,7 +1070,7 @@ fn specified_chains(out: &mut Vec<Required>, conveyed: &mut Vec<Conveyed>, input
         return;
     }
     // The specified route between two stations, if one exists.
-    let route = |axis: usize, body: Option<usize>, a: f64, b: f64| -> Option<Vec<Id>> {
+    let route = |axis: Line, body: Option<usize>, a: f64, b: f64| -> Option<Vec<Id>> {
         let edges: Vec<_> = edges
             .iter()
             .filter(|e| e.0 == axis && e.1 == body)
@@ -766,10 +1090,16 @@ fn specified_chains(out: &mut Vec<Required>, conveyed: &mut Vec<Conveyed>, input
     let mut joined = Vec::new();
     let mut into: BTreeMap<Chain, Vec<(usize, f64)>> = BTreeMap::new();
     for (n, r) in out.iter().enumerate().filter(|(_, r)| generated(r)) {
-        let Kind::Location { from, to, axis } = &r.kind else {
+        let Kind::Location {
+            from,
+            to,
+            direction,
+        } = &r.kind
+        else {
             unreachable!()
         };
-        let (a, b) = (from.at[*axis], to.at[*axis]);
+        let axis = &line_of(*direction);
+        let (a, b) = (station(from.at, *direction), station(to.at, *direction));
         let on = |x: f64| {
             edges
                 .iter()
@@ -839,18 +1169,22 @@ fn specified_chains(out: &mut Vec<Required>, conveyed: &mut Vec<Conveyed>, input
         !gone.contains(&(n - 1))
     });
 }
+/// A straight depth's span: body, axis, entry and end stations, and the depth's id.
+type DepthSpan = (Option<usize>, Line, f64, f64, Id);
 /// Recognition publishes hole and enlargement depths to 0.01 mm.
 const DEPTH_NEAR: f64 = 0.0051;
 
 /// A straight depth states the span from its hole's entry along the drilling axis. A generated
 /// plane-to-plane location over the same exact stations, in the same body, states it again:
 /// convey it by the depth (e.g. a counterbore floor's shoulder measured from its entry face).
+/// Returns each straight depth's span, `(body, axis, entry, end, id)`, between the exact stations
+/// of its entry and floor planes, for the station walks.
 fn depth_spans(
     out: &mut Vec<Required>,
     conveyed: &mut Vec<Conveyed>,
     specified: &BTreeSet<Id>,
     input: &Input,
-) {
+) -> Vec<DepthSpan> {
     let mut spans = Vec::new();
     for r in out.iter() {
         let Kind::Size {
@@ -915,7 +1249,13 @@ fn depth_spans(
                     .map(|p| p.support.at[axis])
             };
             if let (Some(entry), Some(end)) = (own(entry), own(end)) {
-                spans.push((h.support.body, axis, entry, end, r.id.clone()));
+                spans.push((
+                    h.support.body,
+                    line_of(axis_direction(axis)),
+                    entry,
+                    end,
+                    r.id.clone(),
+                ));
             }
         }
     }
@@ -950,14 +1290,17 @@ fn depth_spans(
         });
         false
     });
+    spans
 }
-fn span(r: &Required) -> Option<(usize, f64, f64)> {
-    if let Kind::Location { from, to, axis } = &r.kind {
-        Some((
-            *axis,
-            from.at[*axis].min(to.at[*axis]),
-            from.at[*axis].max(to.at[*axis]),
-        ))
+fn span(r: &Required) -> Option<(Line, f64, f64)> {
+    if let Kind::Location {
+        from,
+        to,
+        direction,
+    } = &r.kind
+    {
+        let (a, b) = (station(from.at, *direction), station(to.at, *direction));
+        Some((line_of(*direction), a.min(b), a.max(b)))
     } else {
         None
     }
@@ -982,18 +1325,18 @@ fn specified_equivalent(a: &Required, b: &Required) -> bool {
             Kind::Location {
                 from: af,
                 to: at,
-                axis: ak,
+                direction: ak,
             },
             Kind::Location {
                 from: bf,
                 to: bt,
-                axis: bk,
+                direction: bk,
             },
         ) => {
             let support = |a: &Support, b: &Support| {
                 a.feature == b.feature
                     && a.body == b.body
-                    && near(a.at[*ak], b.at[*ak])
+                    && near(station(a.at, *ak), station(b.at, *ak))
                     && a.faces.iter().collect::<BTreeSet<_>>() == b.faces.iter().collect()
             };
             ak == bk
@@ -1027,7 +1370,7 @@ fn same(a: &Required, b: &Required) -> bool {
         _ => a.kind == b.kind && near(a.nominal, b.nominal),
     }
 }
-fn plane_span(r: &Required) -> Option<(usize, f64, f64)> {
+fn plane_span(r: &Required) -> Option<(Line, f64, f64)> {
     match &r.kind {
         Kind::Location { from, to, .. }
             if from.plane
@@ -1044,7 +1387,7 @@ fn plane_span(r: &Required) -> Option<(usize, f64, f64)> {
 /// Draftwright lint's bounded breadth-first station walk. Point locations and pitches
 /// alone are not edges. A merged plane claim preserves its survivor's plane ownership;
 /// equality of scalar values alone is not physical determination.
-fn path(edges: &[(usize, f64, f64, Id)], target: (usize, f64, f64)) -> Option<Vec<Id>> {
+fn path(edges: &[(Line, f64, f64, Id)], target: (Line, f64, f64)) -> Option<Vec<Id>> {
     let (axis, lo, hi) = target;
     let mut queue = vec![(lo, Vec::new())];
     let mut seen = vec![lo];
@@ -1081,6 +1424,7 @@ fn consolidate(
     mut out: Vec<Required>,
     mut conveyed: Vec<Conveyed>,
     specified: &BTreeSet<Id>,
+    depths: &[DepthSpan],
     references: bool,
 ) -> (Vec<Required>, Vec<Conveyed>) {
     out.sort_by(|a, b| {
@@ -1116,26 +1460,47 @@ fn consolidate(
             kept.push(r);
         }
     }
-    // Stated requirements are authorities; generated plane intervals close no new chains.
+    // Stated requirements are authorities; generated plane intervals close no new chains. A
+    // stated location is an edge whatever its tolerance (Specify's station_path walks the stored
+    // and authored edges), and so is every surviving straight depth's span in the same body.
+    let depth_edges: Vec<_> = depths
+        .iter()
+        .filter_map(|(body, axis, entry, end, id)| {
+            let depth = kept.iter().find(|d| &d.id == id)?;
+            Some((
+                *body,
+                depth.tolerance.clone(),
+                (*axis, entry.min(*end), entry.max(*end), id.clone()),
+            ))
+        })
+        .collect();
     let mut edges = Vec::new();
     let mut result = Vec::new();
     for mut r in kept {
         if let Some(target) = plane_owners.contains(&r.id).then(|| span(&r)).flatten() {
+            let body = match &r.kind {
+                Kind::Location { to, .. } => to.body,
+                _ => None,
+            };
             let eligible = edges
                 .iter()
                 .filter(|(_, _, _, id)| {
                     result.iter().any(|o: &Required| {
                         &o.id == id
-                            && o.tolerance == r.tolerance
-                            && match (&o.kind, &r.kind) {
-                                (Kind::Location { to: a, .. }, Kind::Location { to: b, .. }) => {
-                                    a.body == b.body
-                                }
+                            && (o.tolerance == r.tolerance || specified.contains(&o.id))
+                            && match &o.kind {
+                                Kind::Location { to, .. } => to.body == body,
                                 _ => false,
                             }
                     })
                 })
                 .cloned()
+                .chain(
+                    depth_edges
+                        .iter()
+                        .filter(|(b, tolerance, _)| *b == body && *tolerance == r.tolerance)
+                        .map(|(_, _, edge)| edge.clone()),
+                )
                 .collect::<Vec<_>>();
             if let Some(by) = path(&eligible, target)
                 && !specified.contains(&r.id)
@@ -1155,6 +1520,49 @@ fn consolidate(
             }
         }
         result.push(r);
+    }
+    // A generated depth whose span a chain of stated locations already joins (Specify's depth
+    // reference pass) states nothing new: a reference under `references` when untoleranced, else
+    // conveyed by that chain.
+    let stated: Vec<_> = result
+        .iter()
+        .filter(|r| specified.contains(&r.id) && plane_span(r).is_some())
+        .filter_map(|r| {
+            let (axis, lo, hi) = span(r)?;
+            let Kind::Location { to, .. } = &r.kind else {
+                return None;
+            };
+            Some((to.body, (axis, lo, hi, r.id.clone())))
+        })
+        .collect();
+    if !stated.is_empty() {
+        let mut gone = BTreeSet::new();
+        for (body, axis, entry, end, id) in depths {
+            if specified.contains(id) {
+                continue;
+            }
+            let edges: Vec<_> = stated
+                .iter()
+                .filter(|(b, _)| b == body)
+                .map(|(_, e)| e.clone())
+                .collect();
+            let Some(by) = path(&edges, (*axis, *entry, *end)) else {
+                continue;
+            };
+            let Some(r) = result.iter_mut().find(|r| &r.id == id) else {
+                continue;
+            };
+            if references && r.tolerance == Tolerance::Untoleranced {
+                r.reference = Some(by);
+            } else if gone.insert(id.clone()) {
+                conveyed.push(Conveyed {
+                    id: id.clone(),
+                    by,
+                    why: "stated locations already join its entry and floor".into(),
+                });
+            }
+        }
+        result.retain(|r| !gone.contains(&r.id));
     }
     // Flatten ownership so consumers never need to chase omitted ids.
     conveyed.retain(|c| !result.iter().any(|r| r.id == c.id));
@@ -1199,6 +1607,7 @@ pub(super) fn test_consolidate(
         rs,
         vec![],
         &ids.iter().map(|s| s.to_string()).collect(),
+        &[],
         references,
     )
 }

@@ -200,6 +200,7 @@ pub(super) fn recognise(
     planes: &[Plane],
     constituents: &std::collections::BTreeMap<String, Vec<usize>>,
     supporting: &BTreeSet<usize>,
+    draft_max: f64,
 ) -> (StepLevels, bool, Vec<Deferred>) {
     let b = part.bounds();
     let (lo, hi) = (b.min, b.max);
@@ -249,7 +250,8 @@ pub(super) fn recognise(
     // whereas a larger entry/support face remains available to the part's step ladder.
     // Each such plane with its hole's entry station (axis, station): the surface its depth is
     // stated from, outside any mouth chamfer or countersink.
-    let mut hole_planes: std::collections::BTreeMap<usize, Vec<(usize, f64)>> = Default::default();
+    let mut hole_planes: std::collections::BTreeMap<usize, Vec<(usize, f64, FeatureId)>> =
+        Default::default();
     for (h, faces) in found.holes.iter().zip(&found.defining["holes"]) {
         let Some(axis) = super::rules::principal(h.axis) else {
             continue;
@@ -282,6 +284,7 @@ pub(super) fn recognise(
                 hole_planes.entry(f).or_default().push((
                     axis,
                     h.location[axis] - h.axis[axis] * super::depth::opening_cone(h),
+                    super::recognition::face_id("hole", faces),
                 ));
             }
         }
@@ -513,6 +516,7 @@ pub(super) fn recognise(
                         body: plane.support.body,
                         at: [0., 0., at],
                         plane: true,
+                        tangent: None,
                     });
                 }
             }
@@ -528,6 +532,10 @@ pub(super) fn recognise(
                 }
                 _ => f64::NAN,
             };
+            // Steeper than a draft: a designed inclined face, located along its normal.
+            if tilt > draft_max + 1e-6 {
+                continue;
+            }
             by_angle
                 .entry(if tilt.is_finite() {
                     (tilt * 10.).round() as i64
@@ -578,6 +586,7 @@ pub(super) fn recognise(
                 body,
                 at: point,
                 plane: true,
+                tangent: None,
             },
             axis,
             body: body.unwrap_or(usize::MAX),
@@ -597,6 +606,50 @@ pub(super) fn recognise(
             p.axis,
             station(p.support.at[p.axis])
         );
+        // A bounded shoulder station on no plane (a ramp's end) is where its riser meets the
+        // faces it bounds: add the neighbouring faces that end exactly at that station, so each
+        // station has its own physical faces to anchor (CTC-04's ramp 393 at x 60 and 130).
+        // The riser evidence publishes its positions to 0.001 mm; the station becomes the exact
+        // bound those faces end at.
+        if !p.support.plane {
+            let at = p.support.at[p.axis];
+            let meeting: Vec<(usize, f64)> = p
+                .support
+                .faces
+                .iter()
+                .flat_map(|&f| part.neighbours(f))
+                .filter_map(|f| {
+                    let b = part.face_bounds(f);
+                    [b.min[p.axis], b.max[p.axis]]
+                        .into_iter()
+                        .find(|x| (x - at).abs() <= 5e-4)
+                        .map(|x| (f, x))
+                })
+                .collect();
+            if let Some(&(_, exact)) = meeting
+                .iter()
+                .min_by(|a, b| (a.1 - at).abs().total_cmp(&(b.1 - at).abs()))
+            {
+                p.support.at[p.axis] = exact;
+                p.support.faces.extend(
+                    meeting
+                        .iter()
+                        .filter(|m| (m.1 - exact).abs() < 1e-9)
+                        .map(|m| m.0),
+                );
+                // A plane of the body at that exact station is the shoulder's physical face.
+                if let Some(q) = planes.iter().find(|q| {
+                    q.axis == p.axis
+                        && q.support.body == p.support.body
+                        && (q.support.at[q.axis] - exact).abs() < 1e-6
+                }) {
+                    p.support.faces.extend(q.support.faces.iter().copied());
+                    p.support.plane = true;
+                }
+                p.support.faces.sort_unstable();
+                p.support.faces.dedup();
+            }
+        }
     }
     // The floors of the holes' recognised steps, near or far: planes across the hole's axis
     // that meet a step's wall and lie inside its diameter (not the larger entry face). The
@@ -624,33 +677,23 @@ pub(super) fn recognise(
             }
         }
     }
-    // The recognised step levels along every frame axis: each plane such a level lies on is a
-    // shoulder on its axis, unless it is a hole step's or bore's floor (the hole's own bounded
-    // axial planes: its depths measure them), a face accounting calls Supporting (a boss's
-    // free-end cap no record claims: the boss owns it), or its station is already a height or a
-    // shoulder. This includes planes the height ladder leaves to the pocket, boss and turned
-    // families: an interim location until the planner dimensions those families (after 0.7.0).
+    // Every principal plane level not stated otherwise is located from its axis's origin
+    // (Specify's general.rs levels, at exact plane stations): the recognised step levels and the
+    // planes of the turned, pocket, slot, section-recess, channel and flat families, plate
+    // thicknesses and through-step sections (whose own grammar stays deferred), and planes no
+    // family claims. It is not, when it lies on a bound of the part (the envelope states it),
+    // its station is already a height or a shoulder, or every face is a hole's own:
+    // a hole step's or bore's floor (its depths measure it), or a face accounting calls Supporting (a boss's free-end cap no record claims: the boss owns it).
     // A bore floor's depth locates it only from a located entry: a bound plane, a height, a
-    // shoulder, or another step level's plane at the entry station. From an unlocated entry
-    // (cgb217's 24.5 bores, mfcad 10127) the floor keeps its shoulder.
-    let level_stations: Vec<(usize, f64)> = found
-        .step_levels
+    // shoulder, or another located plane at the entry station. From an unlocated entry (cgb217's
+    // 24.5 bores) the floor keeps its location.
+    let own = |f: &usize| {
+        step_floors.contains(f) || supporting.contains(f) || hole_planes.contains_key(f)
+    };
+    let level_stations: Vec<(usize, f64)> = planes
         .iter()
-        .zip(&found.defining["step_levels"])
-        .filter_map(|(level, faces)| {
-            let axis = ['x', 'y', 'z']
-                .iter()
-                .position(|&a| a == level.height_axis)?;
-            Some(
-                planes
-                    .iter()
-                    .filter(move |p| {
-                        p.axis == axis && p.support.faces.iter().any(|f| faces.contains(f))
-                    })
-                    .map(move |p| (axis, p.support.at[axis])),
-            )
-        })
-        .flatten()
+        .filter(|p| !p.support.faces.iter().all(own))
+        .map(|p| (p.axis, p.support.at[p.axis]))
         .collect();
     let shoulder_stations: Vec<(usize, f64)> = shoulders
         .iter()
@@ -669,35 +712,58 @@ pub(super) fn recognise(
     let measured_floor = |f: &usize| {
         hole_planes
             .get(f)
-            .is_some_and(|entries| entries.iter().all(|&(k, at)| entry_located(k, at)))
+            .is_some_and(|entries| entries.iter().all(|&(k, at, _)| entry_located(k, at)))
     };
-    for (level, faces) in found.step_levels.iter().zip(&found.defining["step_levels"]) {
-        let Some(axis) = ['x', 'y', 'z'].iter().position(|&a| a == level.height_axis) else {
-            continue;
-        };
-        for plane in planes
-            .iter()
-            .filter(|p| p.axis == axis && p.support.faces.iter().any(|f| faces.contains(f)))
+    let mut ordered: Vec<&Plane> = planes.iter().collect();
+    ordered.sort_by(|a, b| {
+        a.axis
+            .cmp(&b.axis)
+            .then(a.support.at[a.axis].total_cmp(&b.support.at[b.axis]))
+            .then(a.support.feature.cmp(&b.support.feature))
+    });
+    let mut floors: Vec<MeasuredFloor> = Vec::new();
+    for plane in ordered {
+        let axis = plane.axis;
+        let at = plane.support.at[axis];
+        let same = |s: &Support| s.body == plane.support.body && (s.at[axis] - at).abs() < 1e-4;
+        if (at - lo[axis]).abs() < RESOLUTION
+            || (at - hi[axis]).abs() < RESOLUTION
+            || (axis == 2 && heights.iter().any(same))
+            || shoulders.iter().any(|p| p.axis == axis && same(&p.support))
         {
-            let at = plane.support.at[axis];
-            let same = |s: &Support| s.body == plane.support.body && (s.at[axis] - at).abs() < 1e-4;
-            if plane
+            continue;
+        }
+        if plane
+            .support
+            .faces
+            .iter()
+            .all(|f| step_floors.contains(f) || measured_floor(f) || supporting.contains(f))
+        {
+            // A bore floor its depth measures from a located entry: reported, not dropped.
+            let mut holes: Vec<FeatureId> = plane
                 .support
                 .faces
                 .iter()
-                .all(|f| step_floors.contains(f) || measured_floor(f) || supporting.contains(f))
-                || (axis == 2 && heights.iter().any(same))
-                || shoulders.iter().any(|p| p.axis == axis && same(&p.support))
-            {
-                continue;
+                .filter(|f| measured_floor(f))
+                .flat_map(|f| hole_planes[f].iter().map(|e| e.2.clone()))
+                .collect();
+            holes.sort();
+            holes.dedup();
+            if !holes.is_empty() {
+                floors.push(MeasuredFloor {
+                    plane: plane.clone(),
+                    holes,
+                });
             }
-            shoulders.push(plane.clone());
+            continue;
         }
+        shoulders.push(plane.clone());
     }
     let steps = StepLevels {
         axis: 2,
         heights,
         shoulders,
+        floors,
     };
     let reported: BTreeSet<_> = deferreds
         .iter()
@@ -756,8 +822,15 @@ fn bound_plane(input: &Input, axis: usize, end: usize) -> Option<Support> {
     input
         .planes
         .iter()
-        .filter(|p| p.axis == axis && (p.support.at[axis] - input.bounds[end][axis]).abs() < 1e-4)
-        .min_by(|a, b| a.support.feature.cmp(&b.support.feature))
+        .filter(|p| {
+            p.axis == axis && (p.support.at[axis] - input.bounds[end][axis]).abs() < RESOLUTION
+        })
+        .min_by(|a, b| {
+            let off = |p: &Plane| (p.support.at[axis] - input.bounds[end][axis]).abs();
+            off(a)
+                .total_cmp(&off(b))
+                .then(a.support.feature.cmp(&b.support.feature))
+        })
         .map(|p| p.support.clone())
 }
 /// The curved face(s) on `axis`'s `end` bound where no plane lies there, at the tangent station.
@@ -781,33 +854,219 @@ pub(super) fn envelope(input: &Input, axis: usize, end: usize) -> Support {
             body: None,
             at: input.bounds[end],
             plane: true,
+            tangent: None,
         })
 }
+/// The overall extent along `axis`, between real faces on both bounds: planes or curved end
+/// faces at their tangent stations. On a turned or stock envelope only an axis with a plane on a
+/// bound has one (its length, or a stock's principal across-flats); its round outline is a
+/// diameter instead.
+fn overall(input: &Input, axis: usize) -> Option<(Support, Support)> {
+    if input.bounds[1][axis] - input.bounds[0][axis] <= 1e-6 {
+        return None;
+    }
+    if !input.cartesian_envelope
+        && bound_plane(input, axis, 0).is_none()
+        && bound_plane(input, axis, 1).is_none()
+    {
+        return None;
+    }
+    let face = |end| bound_plane(input, axis, end).or_else(|| bound_end(input, axis, end));
+    Some((face(0)?, face(1)?))
+}
+
+/// A turned or stock part's envelope (Specify's general.rs states it through its plane levels and
+/// turned diameters): its overall length on every axis with a plane on a bound, and, across an
+/// axis whose two bounds are curved, its outer diameter, stated by the turned step on that
+/// cylinder or else on the envelope cylinder's own faces. The `deferred:envelope:<axis>` claims
+/// these state are dropped; an axis with neither stays deferred.
+pub(super) fn turned_envelope(part: &crate::Part, input: &mut Input) {
+    if input.cartesian_envelope {
+        return;
+    }
+    let (lo, hi) = (input.bounds[0], input.bounds[1]);
+    let mut stated: [bool; 3] = std::array::from_fn(|axis| overall(input, axis).is_some());
+    // Outward cylinders whose diameter fills the box across their (principal) axis.
+    let mut outlines: std::collections::BTreeMap<(usize, i64), (Vec<usize>, Point, f64)> =
+        Default::default();
+    for (f, face) in part.faces.iter().enumerate() {
+        let crate::kernel::geom::Surface::Cylinder { frame, radius } = &face.surface else {
+            continue;
+        };
+        let Some(k) = super::rules::principal(frame.z) else {
+            continue;
+        };
+        let fills = (0..3).filter(|&j| j != k).all(|j| {
+            (frame.origin[j] - radius - lo[j]).abs() < 1e-4
+                && (frame.origin[j] + radius - hi[j]).abs() < 1e-4
+        });
+        if fills && part.frame_points_outward(f) == Some(true) {
+            let entry = outlines
+                .entry((k, station(*radius)))
+                .or_insert_with(|| (vec![], frame.origin, 2. * radius));
+            entry.0.push(f);
+        }
+    }
+    for ((k, _), (faces, at, diameter)) in outlines {
+        let across: Vec<_> = (0..3).filter(|&j| j != k).collect();
+        if across.iter().any(|&j| stated[j]) {
+            continue;
+        }
+        let covered = input
+            .sizes
+            .iter()
+            .any(|s| s.support.faces.iter().any(|f| faces.contains(f)));
+        if !covered {
+            input.sizes.push(FeatureSize::new(
+                Support {
+                    feature: super::recognition::face_id("envelope", &faces),
+                    body: faces.first().and_then(|&f| part.faces[f].solid),
+                    faces,
+                    at,
+                    plane: false,
+                    tangent: None,
+                },
+                Size::new("diameter".into(), diameter, SizeKind::Diameter),
+            ));
+        }
+        for j in across {
+            stated[j] = true;
+        }
+    }
+    input
+        .sizes
+        .sort_by(|a, b| a.support.feature.cmp(&b.support.feature));
+    input.deferred.retain(|d| {
+        !(0..3).any(|axis| stated[axis] && d.id == format!("deferred:envelope:{axis}"))
+    });
+}
+
+/// The cylinder both of whose tangents bound `axis`, when it fills that extent: one curved end
+/// set on both bounds (a round bar's outline across its axis).
+fn outline(input: &Input, axis: usize) -> Option<(Support, Support)> {
+    let (a, b) = (bound_end(input, axis, 0)?, bound_end(input, axis, 1)?);
+    let t = a.tangent.as_ref()?;
+    let extent = input.bounds[1][axis] - input.bounds[0][axis];
+    (a.faces == b.faces && (2. * t.radius - extent).abs() <= 1e-6 * extent.max(1.))
+        .then_some((a, b))
+}
+
+/// Where an axis's two bounds are one cylinder's tangents (Q2: a round bar across its axis), its
+/// diameter is the size, not a location from the face to itself: a turned step on that cylinder
+/// states it, else the cylinder's own faces (`envelope:<faces>` in `sizes`).
+pub(super) fn outline_diameters(input: &mut Input) {
+    for axis in 0..3 {
+        let Some((a, _)) = outline(input, axis) else {
+            continue;
+        };
+        if input
+            .sizes
+            .iter()
+            .any(|s| s.support.faces.iter().any(|f| a.faces.contains(f)))
+        {
+            continue;
+        }
+        let t = a.tangent.clone().unwrap();
+        let mut support = Support::new(
+            super::recognition::face_id("envelope", &a.faces),
+            a.faces.clone(),
+            t.axis_point,
+            false,
+        );
+        support.body = a.body;
+        input.sizes.push(FeatureSize::new(
+            support,
+            Size::new("diameter".into(), 2. * t.radius, SizeKind::Diameter),
+        ));
+    }
+    input
+        .sizes
+        .sort_by(|a, b| a.support.feature.cmp(&b.support.feature));
+}
+
+/// The depths ending on a measured floor: each of its holes' near depths (bore or step) whose
+/// far end lies on the floor's plane, else all of them.
+fn floor_depths(input: &Input, f: &MeasuredFloor) -> Vec<Id> {
+    let mut by = Vec::new();
+    for h in input
+        .holes
+        .iter()
+        .filter(|h| f.holes.contains(&h.support.feature))
+    {
+        let station = super::rules::station(f.plane.support.at, h.direction);
+        let bore = (!h.ends.is_empty()).then_some(("bore.depth", &h.ends));
+        let steps = h
+            .details
+            .iter()
+            .filter(|s| s.role.ends_with(".depth") && !s.role.starts_with("far_steps."))
+            .map(|s| (s.role.as_str(), &s.ends));
+        let all: Vec<_> = bore.into_iter().chain(steps).collect();
+        let ending: Vec<_> = all
+            .iter()
+            .filter(|(_, ends)| {
+                ends.get(1)
+                    .is_some_and(|e| (e.station - station).abs() < 0.0051)
+            })
+            .collect();
+        let chosen: Vec<_> = if ending.is_empty() {
+            all.iter().collect()
+        } else {
+            ending
+        };
+        by.extend(
+            chosen
+                .into_iter()
+                .map(|(role, _)| format!("dim:{}/{role}", h.support.feature)),
+        );
+    }
+    by.sort();
+    by.dedup();
+    by
+}
+
 pub(super) fn requirements(input: &Input, conveyed: &mut Vec<Conveyed>) -> Vec<Required> {
     let mut out = vec![];
-    if input.cartesian_envelope {
-        for axis in 0..3 {
-            if input.bounds[1][axis] - input.bounds[0][axis] <= 1e-6 {
+    for axis in 0..3 {
+        if let Some((a, b)) = overall(input, axis) {
+            let mut r = super::rules::location(&a, &b, axis, None, input);
+            r.covers = vec![a.feature.clone(), b.feature.clone()];
+            let sized = outline(input, axis).and_then(|_| {
+                input
+                    .sizes
+                    .iter()
+                    .find(|s| s.support.faces.iter().any(|f| a.faces.contains(f)))
+            });
+            if let Some(s) = sized {
+                conveyed.push(Conveyed {
+                    id: r.id,
+                    by: vec![format!("dim:{}/{}", s.support.feature, s.size.role)],
+                    why: "a diameter states it: both bounds are one cylinder's tangents".into(),
+                });
                 continue;
             }
-            // The overall extent is stated between real faces on both bounds: planes or curved
-            // end faces at their tangent stations.
-            let face = |end| bound_plane(input, axis, end).or_else(|| bound_end(input, axis, end));
-            if let (Some(a), Some(b)) = (face(0), face(1)) {
-                let mut r = super::rules::location(&a, &b, axis, None, input);
-                r.covers = vec![a.feature, b.feature];
-                out.push(r);
-            } else {
-                let (a, b) = (envelope(input, axis, 0), envelope(input, axis, 1));
-                conveyed.push(Conveyed {
-                    id: format!("dim:envelope:{axis}:overall"),
-                    by: vec![],
-                    why: format!(
-                        "no physical support: an end of the overall extent has no face on the bound (from {} to {})",
-                        a.feature, b.feature
-                    ),
-                });
-            }
+            out.push(r);
+        } else if input.cartesian_envelope && input.bounds[1][axis] - input.bounds[0][axis] > 1e-6 {
+            let (a, b) = (envelope(input, axis, 0), envelope(input, axis, 1));
+            conveyed.push(Conveyed {
+                id: format!("dim:envelope:{axis}:overall"),
+                by: vec![],
+                why: format!(
+                    "no physical support: an end of the overall extent has no face on the bound (from {} to {})",
+                    a.feature, b.feature
+                ),
+            });
+        }
+    }
+    // Every other plane on an inclined line, from that line's origin.
+    for (direction, from) in super::rules::inclined_origins(input) {
+        for p in input
+            .inclined
+            .iter()
+            .filter(|p| p.direction == direction && p.support.feature != from.feature)
+        {
+            out.push(super::rules::location_along(
+                &from, &p.support, direction, None, input,
+            ));
         }
     }
     let axis = input.steps.axis;
@@ -859,14 +1118,40 @@ pub(super) fn requirements(input: &Input, conveyed: &mut Vec<Conveyed>) -> Vec<R
         }
     }
     for p in &input.steps.shoulders {
-        let r = super::rules::location(
+        let mut r = super::rules::location(
             &super::rules::origin(input, p.axis),
             &p.support,
             p.axis,
             None,
             input,
         );
+        // A plane whose faces the shoulder took (at its exact station) is stated by it.
+        r.covers.extend(
+            input
+                .planes
+                .iter()
+                .filter(|q| {
+                    q.axis == p.axis
+                        && q.support.feature != p.support.feature
+                        && q.support.faces.iter().all(|f| p.support.faces.contains(f))
+                })
+                .map(|q| q.support.feature.clone()),
+        );
         out.push(r);
+    }
+    for f in &input.steps.floors {
+        let r = super::rules::location(
+            &super::rules::origin(input, f.plane.axis),
+            &f.plane.support,
+            f.plane.axis,
+            None,
+            input,
+        );
+        conveyed.push(Conveyed {
+            id: r.id,
+            by: floor_depths(input, f),
+            why: "a depth measures it: a floor of the hole, entered from a located face".into(),
+        });
     }
     out
 }
@@ -937,8 +1222,14 @@ mod tests {
         assert!(!found.holes.is_empty());
         found.turned_bodies.clear();
         found.turned_steps.clear();
-        let (steps, cartesian, deferred) =
-            recognise(&part, &found, &[], &Default::default(), &BTreeSet::new());
+        let (steps, cartesian, deferred) = recognise(
+            &part,
+            &found,
+            &[],
+            &Default::default(),
+            &BTreeSet::new(),
+            5.,
+        );
         assert!(!cartesian);
         assert!(steps.heights.is_empty());
         assert_eq!(

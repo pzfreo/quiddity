@@ -208,13 +208,80 @@ impl Input {
                         SizeKind::Angle,
                     ));
                 }
+                // Each depth's stage and its two ends, anchored on the part (3.3): near depths
+                // from the surface the hole opens on, far steps from the far surface.
+                let axis = h.axis;
+                let perpendicular = |f: usize| match &local.faces[f].surface {
+                    Surface::Plane { frame } if dot(frame.z, axis).abs() > 1. - 1e-9 => {
+                        Some(dot(frame.origin, axis))
+                    }
+                    _ => None,
+                };
+                let near_start = square
+                    .first()
+                    .and_then(|&f| perpendicular(f))
+                    .or_else(|| tilted.and_then(|f| depths.axis_station(f)))
+                    .unwrap_or(surface_at);
+                let far_square = far_start.first().and_then(|&f| perpendicular(f));
+                let far_station =
+                    far_square.or_else(|| far_start.first().and_then(|&f| depths.axis_station(f)));
+                for size in &mut details {
+                    let Some(role) = size.role.strip_suffix(".depth") else {
+                        continue;
+                    };
+                    let step = match role {
+                        "counterbore" => h.cbore.as_ref(),
+                        "spotface" => h.spotface.as_ref(),
+                        _ => role
+                            .strip_prefix("outer_steps.")
+                            .and_then(|i| h.outer_steps.get(i.parse::<usize>().ok()?))
+                            .or_else(|| {
+                                role.strip_prefix("far_steps.")
+                                    .and_then(|i| h.far_steps.get(i.parse::<usize>().ok()?))
+                            }),
+                    };
+                    let Some(step) = step else {
+                        continue;
+                    };
+                    let far = role.starts_with("far_steps.");
+                    let stage = depths.stage_faces(
+                        step.diameter,
+                        step.depth,
+                        if far { Mouth::Far } else { Mouth::Near },
+                    );
+                    let (start, faces, sign) = if far {
+                        let Some(at) = far_station else {
+                            continue;
+                        };
+                        let faces = if far_square.is_some() {
+                            far_start.clone()
+                        } else {
+                            vec![]
+                        };
+                        (at, faces, -1.)
+                    } else {
+                        (near_start, square.clone(), 1.)
+                    };
+                    size.ends = depths.ends(&stage, start, &faces, size.nominal, sign);
+                    size.stage = stage;
+                }
+                let (stage, ends) = if h.bottom == Bottom::Through {
+                    (vec![], vec![])
+                } else {
+                    let stage = depths.bore_faces();
+                    let ends = depths.ends(&stage, near_start, &square, bore_depth, 1.);
+                    (stage, ends)
+                };
                 Hole {
+                    stage,
+                    ends,
                     support: Support {
                         feature: face_id("hole", faces),
                         faces: faces.clone(),
                         body: faces.first().and_then(|&f| local.faces[f].solid),
                         at: *h.location,
                         plane: false,
+                        tangent: None,
                     },
                     direction: h.axis,
                     diameter: h.diameter,
@@ -290,6 +357,7 @@ impl Input {
                         body: face.solid,
                         at: point,
                         plane: true,
+                        tangent: None,
                     },
                     axis,
                     body,
@@ -307,7 +375,7 @@ impl Input {
             for (end, bound) in bounds.iter().map(|b| b[axis]).enumerate() {
                 if planes
                     .iter()
-                    .any(|p| p.axis == axis && (p.support.at[axis] - bound).abs() < 1e-4)
+                    .any(|p| p.axis == axis && (p.support.at[axis] - bound).abs() < RESOLUTION)
                 {
                     continue;
                 }
@@ -330,6 +398,30 @@ impl Input {
                 for (body, faces) in by_body {
                     let mut at = [0.; 3];
                     at[axis] = bound;
+                    // Where the bound touches a cylinder square to it: the tangent line's point
+                    // level with the face's middle along the cylinder axis.
+                    let sign = if end == 0 { -1. } else { 1. };
+                    let tangent = faces.iter().find_map(|&f| {
+                        let Surface::Cylinder { frame, radius } = &local.faces[f].surface else {
+                            return None;
+                        };
+                        let z = frame.z;
+                        if z[axis].abs() > 1e-9 {
+                            return None;
+                        }
+                        let b = local.face_bounds(f);
+                        let middle: Point = std::array::from_fn(|k| (b.min[k] + b.max[k]) / 2.);
+                        let t = dot(crate::kernel::geom::sub(middle, frame.origin), z);
+                        let mut point: Point = std::array::from_fn(|k| frame.origin[k] + t * z[k]);
+                        point[axis] += sign * radius;
+                        ((point[axis] - bound).abs() < 1e-4).then_some(Tangent {
+                            face: f,
+                            point,
+                            axis_point: frame.origin,
+                            axis: z,
+                            radius: *radius,
+                        })
+                    });
                     ends.push(Plane {
                         support: Support {
                             feature: format!(
@@ -341,6 +433,7 @@ impl Input {
                             faces,
                             at,
                             plane: false,
+                            tangent: tangent.map(Box::new),
                         },
                         axis,
                         body,
@@ -360,23 +453,205 @@ impl Input {
                 .filter(|(_, g)| matches!(g, crate::recognition::FaceAccounting::Supporting { .. }))
                 .map(|(f, _)| f)
                 .collect();
-        let (steps, cartesian_envelope, deferred) =
-            super::levels::recognise(&local, &found, &planes, &constituents, &supporting);
+        // Each turned step's diameter, on its cylinder faces (Specify's general.rs:296-307).
+        let mut sizes: Vec<FeatureSize> = found
+            .turned_steps
+            .iter()
+            .zip(
+                found
+                    .defining
+                    .get("turned_steps")
+                    .map_or(&[][..], Vec::as_slice),
+            )
+            .filter_map(|(step, faces)| {
+                let cylinders: Vec<usize> = faces
+                    .iter()
+                    .copied()
+                    .filter(|&f| matches!(local.faces[f].surface, Surface::Cylinder { .. }))
+                    .collect();
+                let Surface::Cylinder { frame, .. } = &local.faces[*cylinders.first()?].surface
+                else {
+                    return None;
+                };
+                Some(FeatureSize::new(
+                    Support {
+                        feature: face_id("turned_steps", faces),
+                        body: local.faces[cylinders[0]].solid,
+                        faces: cylinders,
+                        at: frame.origin,
+                        plane: false,
+                        tangent: None,
+                    },
+                    Size::new("diameter".into(), step.diameter, SizeKind::Diameter),
+                ))
+            })
+            .collect();
+        sizes.sort_by(|a, b| a.support.feature.cmp(&b.support.feature));
+        let (steps, cartesian_envelope, mut deferred) = super::levels::recognise(
+            &local,
+            &found,
+            &planes,
+            &constituents,
+            &supporting,
+            policy.draft_angle_max_deg,
+        );
+        // A feature whose size is now planned is no longer deferred.
+        deferred.retain(|d| {
+            !sizes
+                .iter()
+                .any(|s| d.id.strip_prefix("deferred:") == Some(s.support.feature.as_str()))
+        });
+        let inclined = inclined_planes(&local, &found, &mut deferred, policy.draft_angle_max_deg);
         let round_axes = found.bosses.iter().map(|b| (b.location, b.axis)).collect();
-        Ok(Self {
+        let mut input = Self {
             frame,
             bounds,
             holes,
+            sizes,
             patterns,
             planes,
             ends,
+            inclined,
             steps,
             cartesian_envelope,
             deferred,
             datums,
             round_axes,
             specified: vec![],
+            contracts: vec![],
+            positioned: vec![],
             policy,
-        })
+        };
+        super::levels::turned_envelope(&local, &mut input);
+        super::levels::outline_diameters(&mut input);
+        // An inclined line's origin plane locates the others; its own position (an angle and an
+        // offset from the principal frame) is not planned yet: deferred with that reason.
+        for (_, origin) in super::rules::inclined_origins(&input) {
+            let mut faces = origin.faces.clone();
+            faces.sort_unstable();
+            input.deferred.push(Deferred {
+                id: format!("deferred:{}", face_id("inclined origin", &faces)),
+                faces,
+                family: "inclined origin".into(),
+                reason: Some(
+                    "an inclined plane's own position (its angle and offset from the principal frame) is not planned; its line's other planes are located from it"
+                        .into(),
+                ),
+            });
+        }
+        input.deferred.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(input)
     }
+}
+
+/// The planes on no principal axis a location may measure (Specify's general.rs lines/levels,
+/// at exact plane stations): grouped into lines by parallel normal, each line's planes sharing
+/// its first plane's canonical direction, and into one plane per body and station. Draft faces
+/// (deferred as inclined planes), chamfers, fillets, blends and a hole's own faces are not.
+fn inclined_planes(
+    part: &crate::Part,
+    found: &crate::features::Features,
+    deferred: &mut Vec<Deferred>,
+    draft_max: f64,
+) -> Vec<Inclined> {
+    let excluded: std::collections::BTreeSet<usize> = deferred
+        .iter()
+        .filter(|d| d.family == "inclined plane")
+        .flat_map(|d| d.faces.iter().copied())
+        .chain(
+            found
+                .defining
+                .iter()
+                .filter(|(family, _)| {
+                    family.contains("chamfer")
+                        || family.contains("fillet")
+                        || **family == "blends"
+                        || **family == "holes"
+                        || **family == "countersinks"
+                })
+                .flat_map(|(_, records)| records.iter().flatten().copied()),
+        )
+        .collect();
+    let mut lines: Vec<Point> = Vec::new();
+    let mut out: Vec<Inclined> = Vec::new();
+    // Draft faces (within `draft_max` of a principal direction), one deferral per 0.1 degree.
+    let mut drafts: std::collections::BTreeMap<i64, Vec<usize>> = Default::default();
+    for (f, face) in part.faces.iter().enumerate() {
+        let Surface::Plane { frame } = &face.surface else {
+            continue;
+        };
+        if super::rules::principal(frame.z).is_some() || excluded.contains(&f) {
+            continue;
+        }
+        let n = frame.z;
+        let len = dot(n, n).sqrt();
+        if !len.is_finite() || len <= 0. {
+            continue;
+        }
+        let sign = n.iter().find(|x| x.abs() > 1e-9).map_or(1., |x| x.signum());
+        let n = n.map(|x| sign * x / len);
+        let tilt = n
+            .iter()
+            .fold(0f64, |m, x| m.max(x.abs()))
+            .min(1.)
+            .acos()
+            .to_degrees();
+        // Inclusive, to the 1e-6 degree a face's normal is stored to.
+        if tilt <= draft_max + 1e-6 {
+            drafts
+                .entry((tilt * 10.).round() as i64)
+                .or_default()
+                .push(f);
+            continue;
+        }
+        let direction = match lines.iter().find(|d| (dot(**d, n).abs() - 1.).abs() < 1e-9) {
+            Some(d) => *d,
+            None => {
+                lines.push(n);
+                n
+            }
+        };
+        let at = dot(frame.origin, direction);
+        let body = face.solid.unwrap_or(usize::MAX);
+        if let Some(p) = out.iter_mut().find(|p| {
+            p.body == body
+                && p.direction == direction
+                && (dot(p.support.at, direction) - at).abs() < 1e-6
+        }) {
+            p.support.faces.push(f);
+        } else {
+            out.push(Inclined {
+                support: Support {
+                    feature: String::new(),
+                    faces: vec![f],
+                    body: face.solid,
+                    at: direction.map(|x| x * at),
+                    plane: true,
+                    tangent: None,
+                },
+                direction,
+                body,
+            });
+        }
+    }
+    for p in &mut out {
+        p.support.feature = face_id("plane", &p.support.faces);
+    }
+    for (tenths, faces) in drafts {
+        let id = format!("deferred:{}", face_id("inclined plane", &faces));
+        if deferred.iter().any(|d| d.id == id) {
+            continue;
+        }
+        deferred.push(Deferred {
+            id,
+            faces,
+            family: "inclined plane".into(),
+            reason: Some(format!(
+                "a plane inclined {:.1}\u{b0} to the axis (a draft face) has no principal station",
+                tenths as f64 / 10.
+            )),
+        });
+    }
+    deferred.sort_by(|a, b| a.id.cmp(&b.id));
+    out
 }

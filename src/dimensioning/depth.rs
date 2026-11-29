@@ -98,6 +98,133 @@ impl<'a> Depths<'a> {
         }
     }
 
+    /// The bore-diameter cylinder faces.
+    pub fn bore_faces(&self) -> Vec<usize> {
+        self.at_diameter(self.hole.diameter)
+            .iter()
+            .map(|c| c.face)
+            .collect()
+    }
+
+    /// The cylinder faces of the step of `diameter` and recognised `nominal` depth at `mouth`.
+    pub fn stage_faces(&self, diameter: f64, nominal: f64, mouth: Mouth) -> Vec<usize> {
+        self.stage(diameter, nominal, mouth)
+            .map(|s| s.2.iter().map(|c| c.face).collect())
+            .unwrap_or_default()
+    }
+
+    /// The station where the hole axis meets the plane of `face` (a sloping entry).
+    pub fn axis_station(&self, face: usize) -> Option<f64> {
+        let Surface::Plane { frame } = &self.part.faces[face].surface else {
+            return None;
+        };
+        let axis = self.hole.axis;
+        let point = *self.hole.location;
+        let cos = dot(frame.z, axis);
+        (cos.abs() > 1e-9).then(|| dot(point, axis) + dot(sub(frame.origin, point), frame.z) / cos)
+    }
+
+    /// A depth's ends from `start` (an exact station) over `nominal` along the axis (`sign` +1
+    /// into the material from the near surface, -1 from the far one), anchored on `stage`'s
+    /// geometry: the start on `start_faces` where given; each other end on the perpendicular
+    /// planes bounding the stage there, else its circular rims there, else a point on the axis.
+    /// The far end is the stage's real station within the published 0.01 mm of the nominal.
+    pub fn ends(
+        &self,
+        stage: &[usize],
+        start: f64,
+        start_faces: &[usize],
+        nominal: f64,
+        sign: f64,
+    ) -> Vec<super::DepthEnd> {
+        use super::{Anchor, DepthEnd};
+        let axis = self.hole.axis;
+        let edges: std::collections::BTreeSet<usize> = stage
+            .iter()
+            .flat_map(|&f| self.part.face_edges(f))
+            .collect();
+        let planes = |station: f64, within: f64| -> Vec<(usize, f64)> {
+            self.part
+                .faces
+                .iter()
+                .enumerate()
+                .filter_map(|(i, face)| {
+                    let Surface::Plane { frame } = &face.surface else {
+                        return None;
+                    };
+                    let at = dot(frame.origin, axis);
+                    (dot(frame.z, axis).abs() > 1. - 1e-9
+                        && (at - station).abs() <= within
+                        && self.part.face_edges(i).iter().any(|e| edges.contains(e)))
+                    .then_some((i, at))
+                })
+                .collect()
+        };
+        let rims = |station: f64, within: f64| -> Vec<(usize, f64)> {
+            edges
+                .iter()
+                .filter_map(|&e| match &self.part.edges[e].curve {
+                    crate::kernel::geom::Curve::Circle { frame, .. }
+                        if dot(frame.z, axis).abs() > 1. - 1e-9
+                            && (dot(frame.origin, axis) - station).abs() <= within =>
+                    {
+                        Some((e, dot(frame.origin, axis)))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let point = |station: f64| {
+            let p = *self.hole.location;
+            let t = station - dot(p, axis);
+            Anchor::AxisPoint {
+                point: std::array::from_fn(|k| p[k] + t * axis[k]),
+                faces: stage.to_vec(),
+            }
+        };
+        let anchor = |station: f64| -> (f64, Anchor) {
+            // The nearest real station within the published quantisation, never invented.
+            let nearest = |found: Vec<(usize, f64)>| {
+                let best = found
+                    .iter()
+                    .map(|f| f.1)
+                    .min_by(|a, b| (a - station).abs().total_cmp(&(b - station).abs()))?;
+                let mut ids: Vec<_> = found
+                    .iter()
+                    .filter(|f| (f.1 - best).abs() < 1e-9)
+                    .map(|f| f.0)
+                    .collect();
+                ids.sort_unstable();
+                Some((best, ids))
+            };
+            if let Some((at, faces)) = nearest(planes(station, 0.0051)) {
+                (at, Anchor::Faces(faces))
+            } else if let Some((at, rims)) = nearest(rims(station, 0.0051)) {
+                (at, Anchor::Edges(rims))
+            } else {
+                (station, point(station))
+            }
+        };
+        if stage.is_empty() {
+            return vec![];
+        }
+        let from = if start_faces.is_empty() {
+            DepthEnd {
+                station: start,
+                anchor: point(start),
+            }
+        } else {
+            let mut faces = start_faces.to_vec();
+            faces.sort_unstable();
+            DepthEnd {
+                station: start,
+                anchor: Anchor::Faces(faces),
+            }
+        };
+        let (station, anchor) = anchor(start + sign * nominal);
+        vec![from, DepthEnd { station, anchor }]
+    }
+
     fn stage(
         &self,
         diameter: f64,
@@ -145,7 +272,12 @@ impl<'a> Depths<'a> {
         self.cylinders
             .iter()
             .copied()
-            .filter(|c| (c.diameter - diameter).abs() <= 1e-4 * diameter)
+            // A step's recorded diameter is published to 0.01 mm (an inch part's 20.6375 reads
+            // 20.64): its cylinders are those whose own diameter publishes as it.
+            .filter(|c| {
+                (c.diameter - diameter).abs() <= 1e-4 * diameter
+                    || round_measurement(c.diameter, 2) == round_measurement(diameter, 2)
+            })
             .collect()
     }
 
