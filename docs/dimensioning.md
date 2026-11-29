@@ -97,7 +97,8 @@ with no principal plane on its bound measures from the curved (or inclined) face
 at the tangent station (`Input.ends`, `plane: false`; on a cylinder `Support::tangent` gives the
 tangent point, its face, the cylinder's axis and radius); only a side with no face on its bound gets
 no location, conveyed as having no physical support (no location is anchored to the bounding
-box). A zero-length location is conveyed as `zero length`, never dropped silently. A turned or stock envelope acquires no Cartesian box extents: it states its overall
+box). A zero-length location (under 0.005 mm, half the published 0.01 mm resolution) is conveyed as
+`zero length`, never dropped silently; a plane that close to a bound is on the bound. A turned or stock envelope acquires no Cartesian box extents: it states its overall
 extent only on an axis with a plane on a bound (its length; a stock's principal across-flats), and
 across an axis whose two bounds are curved its outer diameter, which the turned step on that
 cylinder states, or else the envelope cylinder (`envelope:<faces>` in `sizes`). Only an axis with

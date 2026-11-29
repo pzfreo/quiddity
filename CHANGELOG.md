@@ -175,6 +175,10 @@ in [docs/alpha1.md](docs/alpha1.md).
   plane of the body at that exact station, which makes it a plane support): each station has its
   own physical faces (CTC-04's ramp 393 at x 60.016 and 130.016 no longer share one face set;
   mfcad 10224's plane 15 and 13975's plane 8 are the shoulder's face, stated once).
+- Lengths below half the published 0.01 mm resolution (0.005) are coincidences: such a location
+  is conveyed `zero length` (cgb243's 0.00043 between inclined planes), and a principal plane
+  that close to a part bound is on the bound (cgb241's plane 21, 3 µm inside its curved end, is
+  now its x origin; CTC-02's top plane 189... is its z extent's end).
 
 ### Tests
 

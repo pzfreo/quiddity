@@ -23,6 +23,10 @@ use crate::kernel::pmi;
 pub use located::{Located, LocatedBy, located};
 use serde::{Deserialize, Serialize};
 
+/// Half the published resolution (0.01 mm): a length below it reads 0.00, so a location shorter
+/// than it is a coincidence (`zero length`), and a plane that close to a bound is on the bound.
+pub(super) const RESOLUTION: f64 = 0.005;
+
 /// Persistent within a part's face namespace; never a recognition vector index.
 pub type Id = String;
 pub type FeatureId = String;

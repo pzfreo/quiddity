@@ -2480,3 +2480,33 @@ fn located_reads_where_the_files_pmi_locates_holes() {
             .any(|l| l.direction.is_none() && matches!(l.by[..], [LocatedBy::Datum(_)]))
     );
 }
+
+#[test]
+fn lengths_below_the_published_resolution_are_coincidences() {
+    // Plans publish to 0.01 mm: a location under 0.005 reads 0.00 (cgb243's 0.00043 between two
+    // inclined planes is conveyed as zero length), and a plane 3 µm inside a curved end's tangent
+    // (cgb241's plane 21) is on the bound, its origin, not 0.0029 from it.
+    let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
+        return;
+    };
+    let planned = |name: &str| {
+        let part = crate::read_step_file(&std::path::PathBuf::from(&corpus).join(name)).unwrap();
+        plan(&Input::from_recognition(&part, vec![], Policy::default()).unwrap())
+    };
+    let (rs, cs) = planned("cadgenbench_inputs/cgb243.step.gz");
+    let id = "dim:plane:236/to/plane:231/normal";
+    assert!(!rs.iter().any(|r| r.id == id));
+    assert!(
+        cs.iter()
+            .any(|c| c.id == id && c.why.starts_with("zero length"))
+    );
+    let (rs, _) = planned("cadgenbench_inputs/cgb241.step");
+    assert!(rs.iter().all(
+        |r| matches!(&r.kind, Kind::Location { .. }) && r.nominal >= RESOLUTION
+            || matches!(&r.kind, Kind::Size { .. })
+    ));
+    assert!(
+        rs.iter()
+            .any(|r| r.id.starts_with("dim:plane:21/to/") && r.kind.axis() == Some(0))
+    );
+}

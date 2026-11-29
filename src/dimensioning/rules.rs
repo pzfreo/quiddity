@@ -587,7 +587,7 @@ fn generate(input: &Input, holes_only: bool) -> (Vec<Required>, Vec<Conveyed>) {
                 };
                 // A member on its origin's station is reported as zero length (below), and a
                 // zero-length shared location states nothing a member could be conveyed by.
-                if r.nominal <= NEAR {
+                if r.nominal < RESOLUTION {
                     if !shared_locations.iter().any(|s| s.id == r.id) {
                         out.push(r);
                     }
@@ -596,7 +596,7 @@ fn generate(input: &Input, holes_only: bool) -> (Vec<Required>, Vec<Conveyed>) {
                 let by: Vec<_> = shared_locations
                     .iter()
                     .chain(&spacing)
-                    .filter(|s| s.nominal > NEAR || !matches!(s.kind, Kind::Location { .. }))
+                    .filter(|s| s.nominal >= RESOLUTION || !matches!(s.kind, Kind::Location { .. }))
                     .filter(|s| {
                         matches!(&s.kind, Kind::Location { direction: d, .. } if *d == direction)
                             || matches!(p.arrangement, Arrangement::BoltCircle { .. })
@@ -710,7 +710,7 @@ fn generate(input: &Input, holes_only: bool) -> (Vec<Required>, Vec<Conveyed>) {
     // physical origin, so its locations are reported instead of anchored to the bounding box.
     // A zero-length location (the target lies on its origin's station) is reported, not dropped.
     out.retain(|r| match &r.kind {
-        Kind::Location { direction, .. } if r.nominal <= NEAR => {
+        Kind::Location { direction, .. } if r.nominal < RESOLUTION => {
             conveyed.push(Conveyed {
                 id: r.id.clone(),
                 by: vec![],

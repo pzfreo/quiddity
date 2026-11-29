@@ -718,8 +718,8 @@ pub(super) fn recognise(
         let axis = plane.axis;
         let at = plane.support.at[axis];
         let same = |s: &Support| s.body == plane.support.body && (s.at[axis] - at).abs() < 1e-4;
-        if (at - lo[axis]).abs() < 1e-4
-            || (at - hi[axis]).abs() < 1e-4
+        if (at - lo[axis]).abs() < RESOLUTION
+            || (at - hi[axis]).abs() < RESOLUTION
             || plane
                 .support
                 .faces
@@ -794,8 +794,15 @@ fn bound_plane(input: &Input, axis: usize, end: usize) -> Option<Support> {
     input
         .planes
         .iter()
-        .filter(|p| p.axis == axis && (p.support.at[axis] - input.bounds[end][axis]).abs() < 1e-4)
-        .min_by(|a, b| a.support.feature.cmp(&b.support.feature))
+        .filter(|p| {
+            p.axis == axis && (p.support.at[axis] - input.bounds[end][axis]).abs() < RESOLUTION
+        })
+        .min_by(|a, b| {
+            let off = |p: &Plane| (p.support.at[axis] - input.bounds[end][axis]).abs();
+            off(a)
+                .total_cmp(&off(b))
+                .then(a.support.feature.cmp(&b.support.feature))
+        })
         .map(|p| p.support.clone())
 }
 /// The curved face(s) on `axis`'s `end` bound where no plane lies there, at the tangent station.

@@ -375,7 +375,7 @@ impl Input {
             for (end, bound) in bounds.iter().map(|b| b[axis]).enumerate() {
                 if planes
                     .iter()
-                    .any(|p| p.axis == axis && (p.support.at[axis] - bound).abs() < 1e-4)
+                    .any(|p| p.axis == axis && (p.support.at[axis] - bound).abs() < RESOLUTION)
                 {
                     continue;
                 }
