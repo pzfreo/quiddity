@@ -292,10 +292,10 @@ fn locate(
 ) -> Vec<Required> {
     across(k)
         .into_iter()
-        .filter_map(|axis| {
+        .map(|axis| {
             let mut r = location(&origin(input, axis), owner, axis, role.clone(), input);
             r.covers = covers.to_vec();
-            Some(r)
+            r
         })
         .collect()
 }
@@ -660,6 +660,7 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
 /// origin), and every other generated interval from there into the chain is conveyed by it.
 fn specified_chains(out: &mut Vec<Required>, conveyed: &mut Vec<Conveyed>, input: &Input) {
     type Edge = (usize, Option<usize>, f64, f64, Id);
+    type Chain = (usize, Option<usize>, i64, i64);
     let edges: Vec<Edge> = input
         .specified
         .iter()
@@ -692,7 +693,7 @@ fn specified_chains(out: &mut Vec<Required>, conveyed: &mut Vec<Conveyed>, input
     };
     // Each candidate: (index, axis, body, origin end, chain end).
     let mut joined = Vec::new();
-    let mut into: BTreeMap<(usize, Option<usize>, i64, i64), Vec<(usize, f64)>> = BTreeMap::new();
+    let mut into: BTreeMap<Chain, Vec<(usize, f64)>> = BTreeMap::new();
     for (n, r) in out.iter().enumerate().filter(|(_, r)| generated(r)) {
         let Kind::Location { from, to, axis } = &r.kind else {
             unreachable!()

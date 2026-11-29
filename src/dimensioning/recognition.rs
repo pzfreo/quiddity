@@ -196,8 +196,7 @@ impl Input {
         // the bound at an edge and are not end faces.
         let mut ends: Vec<Plane> = Vec::new();
         for axis in 0..3 {
-            for end in 0..2 {
-                let bound = bounds[end][axis];
+            for (end, bound) in bounds.iter().map(|b| b[axis]).enumerate() {
                 if planes
                     .iter()
                     .any(|p| p.axis == axis && (p.support.at[axis] - bound).abs() < 1e-4)
