@@ -129,6 +129,22 @@ fn through_traversal_depth_is_not_a_requirement_but_blind_depth_is() {
     assert_eq!(size_count(&plan(&i).0), 4);
 }
 #[test]
+fn an_unknown_bottom_is_reported_without_inventing_a_blind_depth() {
+    // Specify: gramel/string_post (CTC-02 likewise) got a bore extent stated as a blind depth.
+    let mut i = input();
+    i.holes = vec![hole(5, 15., 15.)];
+    i.holes[0].depth = Some(5.4);
+    i.holes[0].bottom = crate::features::holes::Bottom::Unknown;
+    let (required, conveyed) = plan(&i);
+    assert!(!required.iter().any(|r| r.id == "dim:hole:5/bore.depth"));
+    assert!(required.iter().any(|r| r.id == "dim:hole:5/bore.diameter"));
+    let c = conveyed
+        .iter()
+        .find(|c| c.id == "dim:hole:5/bore.depth")
+        .unwrap();
+    assert!(c.by.is_empty() && c.why.starts_with("bottom is unknown"));
+}
+#[test]
 fn compound_hole_preserves_every_quantity() {
     let mut i = input();
     let mut h = hole(1, 50., 30.);

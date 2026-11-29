@@ -57,6 +57,8 @@ pub struct Hole {
     pub direction: Point,
     pub diameter: f64,
     /// None for through holes: their material traversal length is not a size requirement.
+    /// For an unknown bottom it is the bore's measured extent, which `plan` reports as conveyed
+    /// rather than stating as a blind depth.
     /// Sloping planar entries are measured from the axis/entry-plane intersection.
     pub depth: Option<f64>,
     /// Through material segment length, used only to count drilling across narrow slits.
@@ -271,7 +273,8 @@ impl Required {
 #[non_exhaustive]
 pub struct Conveyed {
     pub id: Id,
-    /// Empty only for explicit later-slice deferrals (why starts with "deferred:").
+    /// Empty only for explicit later-slice deferrals (why starts with "deferred:") and for a
+    /// quantity recognition could not establish (an unknown bottom's depth).
     pub by: Vec<Id>,
     pub why: String,
 }

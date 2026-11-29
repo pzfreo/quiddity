@@ -68,7 +68,11 @@ fn sizes(owner: &str, members: &[&Hole], input: &Input) -> Vec<Required> {
         nominal: first.diameter,
         kind: SizeKind::Diameter,
     }];
-    if let Some(depth) = first.depth {
+    // An unknown bottom leaves the bore's extent unestablished as a blind drilling depth.
+    if let Some(depth) = first
+        .depth
+        .filter(|_| first.bottom != crate::features::holes::Bottom::Unknown)
+    {
         quantities.push(Size {
             role: "bore.depth".into(),
             nominal: depth,
@@ -516,6 +520,19 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
         }
         out.extend(shared);
     }
+    // Report rather than invent: the planner states no depth for an unknown bottom.
+    conveyed.extend(
+        input
+            .holes
+            .iter()
+            .filter(|h| h.bottom == crate::features::holes::Bottom::Unknown && h.depth.is_some())
+            .map(|h| Conveyed {
+                id: size_id(&h.support.feature, "bore.depth"),
+                by: vec![],
+                why: "bottom is unknown: the bore's extent is not an established blind drilling depth"
+                    .into(),
+            }),
+    );
     out.extend(super::levels::requirements(input));
     let specified: BTreeSet<_> = input.specified.iter().map(|r| r.id.clone()).collect();
     // An authored claim replaces its generated equivalent even when it supplies a

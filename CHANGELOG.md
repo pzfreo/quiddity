@@ -4,6 +4,14 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## Unreleased
+
+### Fixed
+
+- The dimensioning plan states no `bore.depth` for a hole whose bottom is unknown: the bore's
+  extent is not an established blind drilling depth. It is conveyed with that reason instead
+  (gramel/string_post's 5.4, CTC-02's six 85.95 bores).
+
 ## 0.7.0-rc.2 (2026-11-29)
 
 ### Fixed
