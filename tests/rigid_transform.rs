@@ -9,23 +9,6 @@ use quiddity::Part;
 use quiddity::kernel::brep::Pcurve;
 use quiddity::kernel::geom::{Curve, Frame, Surface, V3};
 use quiddity::kernel::step::{IDENTITY, Placement, read_step_file_placed};
-use sha2::{Digest, Sha256};
-
-fn files(dir: &Path, out: &mut Vec<PathBuf>) {
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            files(&path, out);
-        } else if path.to_str().is_some_and(|s| {
-            s.ends_with(".step")
-                || s.ends_with(".step.gz")
-                || s.ends_with(".stp")
-                || s.ends_with(".stp.gz")
-        }) {
-            out.push(path);
-        }
-    }
-}
 
 fn near(a: f64, b: f64, scale: f64) {
     assert!(
@@ -312,37 +295,139 @@ fn recognition_bytes(part: &Part) -> Result<Vec<u8>, String> {
     })
 }
 
-/// Corpus parts whose recognition is also compared: a costly one and the two whose frame choice
-/// is closest (#91). The fixtures are all compared; every corpus part's recognition is pinned by
-/// the corpus snapshot and by `the_default_document_moves_with_the_part`.
-const RECOGNISED_CORPUS: [&str; 3] = ["cgb203.step", "cgb217.step.gz", "cgb241.step"];
+/// The parts compared, one or two per geometry class or encoding the transform must carry (a
+/// scan of every fixture and corpus part found no class these lack), and the reason for each.
+/// The geometry comparison is per face and edge, so more parts of a class add time, not kinds.
+const FIXTURES: [(&str, &str); 20] = [
+    (
+        "ap242/assembly/nested.step",
+        "nested assembly placements, three solids",
+    ),
+    (
+        "ap242/assembly/wrapped.step",
+        "a part wrapped in an assembly placement",
+    ),
+    (
+        "bar_tube.step.gz",
+        "an assembly usage in a one-solid part, gzipped",
+    ),
+    (
+        "nonprincipal_37.step",
+        "a part placed off the principal axes",
+    ),
+    (
+        "ap242/nist/nist_ctc_05_asme1_ap242.stp.gz",
+        "AP242 with PMI, inch units: cones, spheres, tori, ellipses, B-splines, vertex loops",
+    ),
+    (
+        "multi_solid/sphere_and_box.step.gz",
+        "two solids, isolated volume moments",
+    ),
+    (
+        "multi_solid/brep_with_voids.step.gz",
+        "void shells of spheres bounded by vertex loops",
+    ),
+    (
+        "brep-conformance/whole_sphere.step.gz",
+        "one seamed spherical face",
+    ),
+    (
+        "brep-conformance/stretched_sphere.step.gz",
+        "a B-spline surface bounded by an ellipse",
+    ),
+    (
+        "hyperbola_cut_cone.step",
+        "a conic edge read as NURBS (the scalars tolerance)",
+    ),
+    (
+        "large_block_small_fillets.step",
+        "elliptic edges and pole pcurves",
+    ),
+    (
+        "cast_bearing_unit.step.gz",
+        "a mixed analytic and B-spline casting with tori and cones",
+    ),
+    ("revolution_shaft.step.gz", "surfaces of revolution"),
+    (
+        "truck_master_shaft_only.step.gz",
+        "input repairs, revolution faces with NURBS edges",
+    ),
+    (
+        "helical_springs/swept_left.step.gz",
+        "closed NURBS edges on a swept B-spline face",
+    ),
+    (
+        "held_side_knot.step",
+        "a shell with no solid: a B-spline face with NURBS edges",
+    ),
+    (
+        "broken/unresolved_surface.step",
+        "an unresolved surface: no face, solid or volume moments",
+    ),
+    (
+        "broken/unresolved_open_curve.step",
+        "an unresolved edge curve",
+    ),
+    (
+        "torus_elbow_seamless_reversed_bound.step",
+        "a solid with bad faces, a seamless torus",
+    ),
+    (
+        "filleted_plate_with_holes.step",
+        "the plain prismatic case: planes, cylinders, fillets",
+    ),
+];
+
+/// Corpus parts compared, when the corpus is present. The first three also compare recognition:
+/// a costly one and the two whose frame choice is closest (#91). Every corpus part's framed
+/// recognition is pinned by the corpus snapshot and by `tests/internal/invariance.rs`'s motion
+/// pass (`recognition_and_default_document_are_invariant_under_rigid_motion`).
+const CORPUS: [(&str, &str); 5] = [
+    ("cadgenbench_inputs/cgb203.step", "B-spline heavy, costly"),
+    (
+        "cadgenbench_inputs/cgb217.step.gz",
+        "close frame choice, gzipped, closed NURBS edges",
+    ),
+    (
+        "cadgenbench_inputs/cgb241.step",
+        "close frame choice, B-spline faces",
+    ),
+    (
+        "nist/nist_ftc_06_asme1_rd.stp",
+        "AP203-era encoding, inch units, vertex loops",
+    ),
+    (
+        "inventory_refusal/14052.step.gz",
+        "a real part with bad faces",
+    ),
+];
+const RECOGNISED_CORPUS: usize = 3;
 
 #[test]
 fn loaded_transform_matches_reader() {
-    let mut paths = Vec::new();
-    files(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures"),
-        &mut paths,
-    );
-    if let Some(dir) = std::env::var_os("QUIDDITY_CORPUS").filter(|s| s != "off") {
-        files(Path::new(&dir), &mut paths);
-    }
-    // The captured query inputs kept from the Python port add files, not geometry kinds.
+    // Every fixture's recognition is compared too.
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    paths.retain(|path| !path.starts_with(fixtures.join("captured")));
-    // One reading per distinct file (some parts are committed in several places), largest
-    // first: the costliest parts take minutes each, so starting them last leaves threads idle.
-    let mut seen = std::collections::BTreeSet::new();
-    let mut paths: Vec<(u64, PathBuf)> = paths
-        .into_iter()
-        .filter_map(|path| {
-            let bytes = std::fs::read(&path).unwrap();
-            seen.insert(Sha256::digest(&bytes).to_vec())
-                .then_some((bytes.len() as u64, path))
-        })
+    let mut paths: Vec<(PathBuf, bool)> = FIXTURES
+        .iter()
+        .map(|(name, _)| (fixtures.join(name), true))
         .collect();
-    paths.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-    let paths: Vec<PathBuf> = paths.into_iter().map(|(_, path)| path).collect();
+    if let Some(dir) = std::env::var_os("QUIDDITY_CORPUS").filter(|s| s != "off") {
+        let dir = Path::new(&dir);
+        paths.extend(
+            CORPUS
+                .iter()
+                .enumerate()
+                .map(|(i, (name, _))| (dir.join(name), i < RECOGNISED_CORPUS)),
+        );
+    }
+    // Largest first: the costliest parts take a while each, so starting them last leaves
+    // threads idle.
+    paths.sort_by_cached_key(|(path, _)| {
+        (
+            std::cmp::Reverse(std::fs::metadata(path).unwrap().len()),
+            path.clone(),
+        )
+    });
     let (s, c) = 0.37_f64.sin_cos();
     let (t, d) = 0.61_f64.sin_cos();
     let oblique: Placement = [
@@ -350,16 +435,14 @@ fn loaded_transform_matches_reader() {
         [d * s, d * c, -t, -29.0],
         [t * s, t * c, d, 41.0],
     ];
-    let done = std::sync::atomic::AtomicUsize::new(0);
     let failed = std::sync::atomic::AtomicBool::new(false);
-    let checked = parallel::map(&paths, |path| {
+    let checked = parallel::map(&paths, |(path, recognised)| {
         if failed.load(std::sync::atomic::Ordering::Relaxed) {
             return false;
         }
         eprintln!("transform equivalence: begin {}", path.display());
-        let Ok(part) = read_step_file_placed(path, &IDENTITY) else {
-            return false;
-        };
+        let part = read_step_file_placed(path, &IDENTITY)
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         // Force geometry-dependent caches before copying and transforming the loaded part.
         for i in 0..part.faces.len() {
             let _ = part.face_moments(i);
@@ -391,10 +474,7 @@ fn loaded_transform_matches_reader() {
                     path.display()
                 );
                 // Recognition exercises production's transformed normalisation.
-                let named = path
-                    .file_name()
-                    .is_some_and(|name| RECOGNISED_CORPUS.iter().any(|n| name == *n));
-                if !path.starts_with(&fixtures) && !named {
+                if !recognised {
                     continue;
                 }
                 let (a, b) = (recognition_bytes(&moved), recognition_bytes(&read));
@@ -428,22 +508,14 @@ fn loaded_transform_matches_reader() {
             failed.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         assert!(result.is_ok(), "{}", path.display());
-        let n = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-        if n.is_multiple_of(100) {
-            eprintln!(
-                "transform equivalence: {n}/{} readable parts checked",
-                paths.len()
-            );
-        }
         true
     })
     .into_iter()
     .filter(|v| *v)
     .count();
-    eprintln!(
-        "rigid transform: {checked} distinct readable fixture/corpus parts, two placements each"
-    );
-    assert!(checked > 100);
+    eprintln!("rigid transform: {checked} fixture/corpus parts, two placements each");
+    // Every listed part is read and compared (a failure stops the others early).
+    assert_eq!(checked, paths.len());
 }
 
 #[test]
