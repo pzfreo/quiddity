@@ -46,7 +46,7 @@ fn tiny_declared_spline_triangle_keeps_its_moments_away_from_the_origin() {
 
 /// cgb217 face 29 (`#2586`, a B-spline surface carrying a band whose own seam is not its closed
 /// surface's seam) had no moments at specify-core-rust's pin (a16d7af; the walk across the
-/// surface's seam came with f0e2104). The port integrates the region the 3D edges bound, which
+/// surface's seam came with f0e2104). The kernel integrates the region the 3D edges bound, which
 /// independent Green's-theorem and slice integrations both put at 49.92958114.
 #[test]
 fn cgb217_face_29_has_moments() {

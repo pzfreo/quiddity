@@ -10,7 +10,7 @@ use quiddity::features::evidence::EvidenceError;
 use quiddity::features::{Context, countersinks, holes, pockets};
 use quiddity::kernel::step::{Placement, read_step_file, read_step_file_placed};
 
-/// The corpus parts the locally degraded paths are checked on: the two the port retries on, and
+/// The corpus parts the locally degraded paths are checked on: the two the recogniser retries on, and
 /// cgb202, whose locally degraded paths run without a retry.
 const RETRY_INPUTS: [&str; 3] = [
     "cadgenbench_inputs/cgb202.step.gz",
@@ -18,7 +18,7 @@ const RETRY_INPUTS: [&str; 3] = [
     "inventory_refusal/14052.step.gz",
 ];
 
-/// The corpus parts the port retries on.
+/// The corpus parts the recogniser retries on.
 const RETRIED: [&str; 2] = [
     "inventory_refusal/13975.step.gz",
     "inventory_refusal/14052.step.gz",
@@ -66,7 +66,7 @@ fn degraded_pockets(part: &Part) -> Result<Vec<Vec<usize>>, EvidenceError> {
     })
 }
 
-/// Whether the port reaches the retry on a part: its strict hole evidence refused for want of a
+/// Whether the recogniser reaches the retry on a part: its strict hole evidence refused for want of a
 /// valid solid, and its solids not all valid (`BRepCheck_Analyzer(solid).IsValid()`, so faulted
 /// faces count).
 fn port_retries(part: &Part) -> bool {
@@ -75,7 +75,7 @@ fn port_retries(part: &Part) -> bool {
     matches!(hole_paths(part).0, Err(EvidenceError::NoValidSolid)) && !all_valid
 }
 
-/// The port retries on exactly the listed corpus parts.
+/// The recogniser retries on exactly the listed corpus parts.
 #[test]
 fn retry_reaches_exactly_the_listed_parts() {
     let Some(dir) = corpus() else { return };
@@ -131,7 +131,7 @@ const MOTIONS: [(&str, Placement); 2] = [
     ),
 ];
 
-/// On every retry input, the locally degraded holes and pockets (and whether the port
+/// On every retry input, the locally degraded holes and pockets (and whether the recogniser
 /// retries) are the same faces however the part is placed.
 #[test]
 fn locally_degraded_paths_are_placement_independent() {

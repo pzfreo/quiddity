@@ -176,7 +176,7 @@ fn frames_are_equivariant() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
-/// Python's `test_frame_point_transforms_are_inverse`.
+/// A frame's point transforms are inverse.
 #[test]
 fn frame_point_transforms_are_inverse() {
     let frame = PartFrame {
@@ -191,7 +191,7 @@ fn frame_point_transforms_are_inverse() {
 }
 
 /// The working part is the caller's part in the frame's local coordinates, face for face and
-/// edge for edge (Python's `test_framed_working_shape_uses_the_published_local_coordinates`),
+/// edge for edge,
 /// for one part of each gauge, as read and under the generic motion.
 #[test]
 fn working_part_is_the_caller_part_in_local_coordinates() {
@@ -223,7 +223,7 @@ fn working_part_is_the_caller_part_in_local_coordinates() {
 }
 
 /// Framed recognition finds the bore of the full-gauge part, in local coordinates, wherever
-/// the caller placed it; the sphere is refused for want of a direction, as Python refuses it.
+/// the caller placed it; the sphere is refused for want of a direction.
 #[test]
 fn framed_recognition_follows_the_part() {
     let generic = generic_motion();

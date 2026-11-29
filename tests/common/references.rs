@@ -16,9 +16,9 @@ pub fn same(a: &Value, b: &Value) -> bool {
         (Value::Number(x), Value::Number(y)) => {
             let (x, y) = (x.as_f64().unwrap(), y.as_f64().unwrap());
             // Zero's sign is not compared: a record coordinate of ±0.0 is ~1e-17 of kernel
-            // round-off rounded away, and OpenCascade's sign of it is not reproducible. Where a
-            // sign could decide something (atan2 in patterns), the port uses Python's exact
-            // arithmetic, and the pattern replay agrees even sign-strictly.
+            // round-off rounded away, and its sign is not reproducible across kernels. Where a
+            // sign could decide something (atan2 in patterns), the recogniser uses exact
+            // arithmetic.
             (x - y).abs() <= 1e-6 * x.abs().max(y.abs()).max(1.0)
         }
         (Value::Array(x), Value::Array(y)) => {
@@ -112,8 +112,8 @@ pub fn named_fixtures() -> Vec<(String, PathBuf)> {
         .clone()
 }
 
-/// What a listed difference says about the port: `rust-correct` (the port has the true geometry;
-/// the reason gives the evidence), `rust-wrong` (a port limitation), `equivalent` (one geometry,
+/// What a listed difference says about the recogniser: `rust-correct` (it has the true geometry;
+/// the reason gives the evidence), `rust-wrong` (a limitation), `equivalent` (one geometry,
 /// two representations), `undetermined` (neither shown right) or `not-applicable` (the case
 /// does not test the part).
 pub const VERDICTS: [&str; 5] = [

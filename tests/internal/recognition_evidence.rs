@@ -91,7 +91,7 @@ fn key(item: &Value) -> Key {
     )
 }
 
-/// How two views are compared: the port with unmoved Rust, or the port with itself moved (where the
+/// How two views are compared: a part's view with itself moved (where the
 /// order of records, a candidate's index, a pattern's member order and a circular pattern's
 /// group order follow the placement, and step levels and risers, read along world Z, are
 /// compared only when the motion keeps Z vertical).

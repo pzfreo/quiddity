@@ -1,5 +1,5 @@
 //! Shared by the kernel tests: the fixtures (kept with the workspace's), the shared STEP corpus,
-//! and the lists of known differences from Python.
+//! and the lists of known differences.
 
 #![allow(dead_code)]
 
@@ -62,13 +62,9 @@ pub fn with_spatial_edges(
     haecceity::read_step(modified.as_bytes()).unwrap()
 }
 
-/// The shared corpus: `QUIDDITY_CORPUS`, else the sibling Python checkout's.
+/// The shared corpus: `QUIDDITY_CORPUS`, when it names a directory.
 pub fn corpus_dir() -> Option<PathBuf> {
-    let dir = std::env::var("QUIDDITY_CORPUS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../quiddity/tests/corpus")
-        });
+    let dir = PathBuf::from(std::env::var_os("QUIDDITY_CORPUS")?);
     dir.is_dir().then_some(dir)
 }
 

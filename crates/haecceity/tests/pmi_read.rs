@@ -1434,10 +1434,8 @@ fn specify_core_outputs() {
 }
 
 /// specify-core's notes on faces (specify-core-rust's U10): each thread, knurl or finish note
-/// specify-core wrote is on the faces its aspect names, as specify-core's own reader
-/// (`existing.notes`, Python) reads them; captured with specify-core's venv on these files:
-/// `existing.notes(path, part=k)`. Part notes stay on the part, and every instance is consumed
-/// (no finding names the notes' aspects).
+/// specify-core wrote is on the faces its aspect names. Part notes stay on the part, and every
+/// instance is consumed (no finding names the notes' aspects).
 #[test]
 fn rust_snapshot_specify_notes_on_faces_are_anchored() {
     let dir = common::fixtures().join("ap242/specify");

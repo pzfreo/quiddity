@@ -45,7 +45,7 @@ fn tally<'a>(keys: impl Iterator<Item = &'a str>) -> Value {
 /// section-recess part is in the carrying subset, and no old (oriented) family is published,
 /// each merged into its plain family.
 #[test]
-fn corpus_summary() {
+fn rust_snapshot_corpus_summary() {
     let Some(dir) = common::corpus_dir() else {
         assert!(std::env::var_os("QUIDDITY_CORPUS_REQUIRED").is_none());
         return;

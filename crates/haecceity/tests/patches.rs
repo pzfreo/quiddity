@@ -1,4 +1,4 @@
-//! Rust support-coverage snapshots on every legacy patch/support STEP input.
+//! The support-coverage change alarm on the patch/support STEP inputs (`patches.json.gz`).
 
 mod common;
 

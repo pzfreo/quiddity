@@ -1,149 +1,17 @@
 {
-  "built": [
-    "quiddity regression_tests::evidence::rust_snapshot_built_fixtures"
-  ],
-  "calls": [
-    "quiddity regression_tests::captured::rust_snapshot_angled_steps",
-    "quiddity regression_tests::captured::rust_snapshot_blends",
-    "quiddity regression_tests::captured::rust_snapshot_bosses",
-    "quiddity regression_tests::captured::rust_snapshot_chamfers",
-    "quiddity regression_tests::captured::rust_snapshot_channels",
-    "quiddity regression_tests::captured::rust_snapshot_circular_blind_steps",
-    "quiddity regression_tests::captured::rust_snapshot_circular_face_patterns",
-    "quiddity regression_tests::captured::rust_snapshot_countersinks",
-    "quiddity regression_tests::captured::rust_snapshot_double_d_bores",
-    "quiddity regression_tests::captured::rust_snapshot_edge_open_circular_pockets",
-    "quiddity regression_tests::captured::rust_snapshot_edge_open_prismatic_recesses",
-    "quiddity regression_tests::captured::rust_snapshot_face_levels",
-    "quiddity regression_tests::captured::rust_snapshot_fillets",
-    "quiddity regression_tests::captured::rust_snapshot_flats",
-    "quiddity regression_tests::captured::rust_snapshot_freeform_surfaces",
-    "quiddity regression_tests::captured::rust_snapshot_grooves",
-    "quiddity regression_tests::captured::rust_snapshot_gusset_rib_patterns",
-    "quiddity regression_tests::captured::rust_snapshot_gusset_ribs",
-    "quiddity regression_tests::captured::rust_snapshot_hole_patterns",
-    "quiddity regression_tests::captured::rust_snapshot_holes",
-    "quiddity regression_tests::captured::rust_snapshot_interior_voids",
-    "quiddity regression_tests::captured::rust_snapshot_oblique_through_steps",
-    "quiddity regression_tests::captured::rust_snapshot_oriented_chamfers",
-    "quiddity regression_tests::captured::rust_snapshot_oriented_slot_patterns",
-    "quiddity regression_tests::captured::rust_snapshot_oriented_slots",
-    "quiddity regression_tests::captured::rust_snapshot_paired_ramp_steps",
-    "quiddity regression_tests::captured::rust_snapshot_plates",
-    "quiddity regression_tests::captured::rust_snapshot_pocket_patterns",
-    "quiddity regression_tests::captured::rust_snapshot_pockets",
-    "quiddity regression_tests::captured::rust_snapshot_polygonal_bosses",
-    "quiddity regression_tests::captured::rust_snapshot_polygonal_stock",
-    "quiddity regression_tests::captured::rust_snapshot_prismatic_pockets",
-    "quiddity regression_tests::captured::rust_snapshot_rectangular_blind_slots",
-    "quiddity regression_tests::captured::rust_snapshot_rectangular_pads",
-    "quiddity regression_tests::captured::rust_snapshot_repeating_radial_profiles",
-    "quiddity regression_tests::captured::rust_snapshot_risers",
-    "quiddity regression_tests::captured::rust_snapshot_round_bottom_blind_slots",
-    "quiddity regression_tests::captured::rust_snapshot_sheet_metal_bodies",
-    "quiddity regression_tests::captured::rust_snapshot_slot_patterns",
-    "quiddity regression_tests::captured::rust_snapshot_slots",
-    "quiddity regression_tests::captured::rust_snapshot_thin_wall_bodies",
-    "quiddity regression_tests::captured::rust_snapshot_through_steps",
-    "quiddity regression_tests::captured::rust_snapshot_turned_steps"
-  ],
-  "channel_geometry": [
-    "quiddity regression_tests::section_recess_geometry::rust_snapshot_channel_geometry"
-  ],
-  "corpus": [
-    "quiddity regression_tests::corpus::rust_snapshot_corpus"
+  "corpus_summary": [
+    "quiddity regression_tests::corpus::rust_snapshot_corpus_summary"
   ],
   "coverage": [
     "haecceity::patches rust_snapshot_coverage"
   ],
-  "cylindrical_proofs": [
-    "quiddity regression_tests::section_geometry::rust_snapshot_cylindrical_proofs"
-  ],
-  "degradation_questions": [
-    "quiddity regression_tests::local_degradation::rust_snapshot_degradation_questions"
-  ],
-  "effective_surfaces": [
-    "quiddity regression_tests::effective_surfaces::rust_snapshot_effective_surfaces"
-  ],
-  "end_surface_values": [
-    "quiddity regression_tests::section_recess_helpers::rust_snapshot_end_surface_values"
-  ],
-  "frames": [
-    "quiddity regression_tests::frames::rust_snapshot_frames_and_equivariance"
-  ],
-  "kernel": [
-    "quiddity regression_tests::corpus::rust_snapshot_corpus"
-  ],
   "notes": [
     "haecceity::pmi_read rust_snapshot_specify_notes_on_faces_are_anchored"
-  ],
-  "outer_profiles": [
-    "quiddity regression_tests::outer_profiles::rust_snapshot_outer_profiles"
-  ],
-  "passage_calls": [
-    "quiddity regression_tests::passages::rust_snapshot_passage_calls"
-  ],
-  "passages": [
-    "quiddity regression_tests::passages::rust_snapshot_passage_helpers"
-  ],
-  "pattern_publication": [
-    "quiddity regression_tests::section_recess_publication::rust_snapshot_pattern_publication"
   ],
   "pmi": [
     "quiddity::pmi_snapshot rust_snapshot_pmi"
   ],
-  "pocket_floor_fillets": [
-    "quiddity regression_tests::pocket_floor_fillets::rust_snapshot_pocket_floor_fillets"
-  ],
   "probes": [
     "haecceity::probes rust_snapshot_probes"
-  ],
-  "quality_recess_publication": [
-    "quiddity regression_tests::section_recess_publication::rust_snapshot_quality_section_recesses"
-  ],
-  "recess_documents": [
-    "quiddity regression_tests::section_recesses::rust_snapshot_documents::slice_0",
-    "quiddity regression_tests::section_recesses::rust_snapshot_documents::slice_1",
-    "quiddity regression_tests::section_recesses::rust_snapshot_documents::slice_2",
-    "quiddity regression_tests::section_recesses::rust_snapshot_documents::slice_3"
-  ],
-  "recess_geometry": [
-    "quiddity regression_tests::section_recess_geometry::rust_snapshot_section_recess_geometry"
-  ],
-  "recognition_evidence": [
-    "quiddity regression_tests::recognition_evidence::rust_snapshot_recognition_evidence_and_view_is_placement_independent"
-  ],
-  "reconcile": [
-    "quiddity regression_tests::reconcile::rust_snapshot_reconcile_and_decisions_are_placement_independent"
-  ],
-  "reconcile_scenarios": [
-    "quiddity regression_tests::reconcile::rust_snapshot_reconcile_and_decisions_are_placement_independent"
-  ],
-  "retry": [
-    "quiddity regression_tests::local_degradation::rust_snapshot_retry_reachability"
-  ],
-  "retry_publication": [
-    "quiddity regression_tests::local_degradation::rust_snapshot_retry_publication"
-  ],
-  "section_helpers": [
-    "quiddity regression_tests::section_recess_helpers::rust_snapshot_seat_and_envelope_proofs"
-  ],
-  "section_patches": [
-    "quiddity regression_tests::sections::rust_snapshot_section_patches"
-  ],
-  "section_recess_records": [
-    "quiddity regression_tests::section_recess::rust_snapshot_section_recess_records"
-  ],
-  "section_values": [
-    "quiddity regression_tests::sections::rust_snapshot_section_values"
-  ],
-  "sections": [
-    "quiddity regression_tests::sections::rust_snapshot_section_ring_proposals"
-  ],
-  "step_levels": [
-    "quiddity regression_tests::step_levels::rust_snapshot_step_levels_and_risers"
-  ],
-  "unowned_recesses": [
-    "quiddity regression_tests::unowned_recesses::rust_snapshot_unowned_recesses"
   ]
 }

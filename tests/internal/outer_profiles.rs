@@ -546,7 +546,7 @@ fn outer_profile_cases() {
                 // A rounded triangle, moved: two six-support caps. Only partly ported: the
                 // supports' agreement across the motion is checked by `outer_profiles_are_placement_independent`
                 // and the face-by-face replay, and the framed view and fresh source binding
-                // have no counterpart in the port's plain-value evidence.
+                // have no counterpart in the plain-value evidence.
                 let six: Vec<_> = profiles
                     .iter()
                     .filter(|p| p.profile.supports.len() == 6)

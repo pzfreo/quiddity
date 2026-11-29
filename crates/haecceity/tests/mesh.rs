@@ -34,7 +34,7 @@ const ANGULAR: f64 = 0.3;
 /// cgb202 face 399 has a neck that closes within the file's tolerance: its edges 1077 and 1078
 /// pass within 15 µm of each other in space, and their samples cross on the surface (samples
 /// 283 and 353 of the loop's 673, near (0.110, 0.425)), so no thinning keeps it open. 14052 is
-/// the corpus's malformed file (README: its triangular pocket Python refuses on validity).
+/// the corpus's malformed file (README: its triangular pocket is refused on validity).
 ///
 /// Nineteen faces refused before now mesh: on the tori (cgb207 faces 50, 54; cgb242 faces 422,
 /// 426, 429, 430, and 10 and 46, which met no crossing only while their neighbours' refusals had

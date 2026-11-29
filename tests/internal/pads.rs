@@ -1,7 +1,5 @@
-//! Rectangular pad evidence on the parts of Python's own pad tests (`tests/test_pad_attribution.py`,
-//! captured as STEP) and its golden fixture: the captured replay compares records only, so the
-//! five faces each pad is defined by are checked here, as Python's tests check them, and the
-//! tolerances JSON cannot carry (NaN, infinity) are asked directly.
+//! Rectangular pad evidence on named pad parts and the golden fixture: the five faces each pad is
+//! defined by, and the tolerances JSON cannot carry (NaN, infinity), asked directly.
 
 use std::path::Path;
 

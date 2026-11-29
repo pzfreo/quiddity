@@ -43,7 +43,7 @@ fn faces(v: &Value) -> Vec<usize> {
         .collect()
 }
 
-/// The port's decisions on *part*, or its refusal.
+/// The decisions on *part*, or its refusal.
 fn port_decisions(part: &Part) -> Result<Decided, String> {
     decided(features::inventory(part).map(|i| i.dispositions))
 }
@@ -161,7 +161,7 @@ fn read(dir: &Path, file: &str) -> Part {
     read_step_file(&dir.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"))
 }
 
-/// The `Features` fields (`Defining` keys) the rules read, by unmoved Rust family value.
+/// The `Features` fields (`Defining` keys) the rules read, by family name.
 const FIELDS: [(&str, &str); 19] = [
     ("angled_steps", "angled_steps"),
     ("blends", "blends"),
@@ -287,7 +287,7 @@ const MOTIONS: [(&str, Placement); 2] = [
     ),
 ];
 
-/// The port's decisions on every corpus part are the same faces however the part is placed, and
+/// The decisions on every corpus part are the same faces however the part is placed, and
 /// the corpus and the scenarios together exercise every reason code.
 #[test]
 fn reconcile_decisions_are_placement_independent_and_exercise_every_reason() {

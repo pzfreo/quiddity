@@ -42,7 +42,7 @@ fn thread_flank_point_is_out_in_every_placement() {
     }
 }
 
-fn captured() -> Value {
+fn probe_points() -> Value {
     let path = common::fixtures().join("classify.json.gz");
     let mut text = String::new();
     flate2::read::GzDecoder::new(std::fs::File::open(path).unwrap())
@@ -80,7 +80,7 @@ fn clean_rays_agree_on_parity() {
     };
     let mut found = Vec::new();
     let mut points = 0usize;
-    for f in captured()["files"].as_array().unwrap() {
+    for f in probe_points()["files"].as_array().unwrap() {
         let file = f["file"].as_str().unwrap();
         let part = read_step_file(&dir.join(file)).unwrap();
         let classifier = Classifier::new(&part);
@@ -125,8 +125,8 @@ fn a_loop_runs_along_a_collapsed_side() {
     let file = "cadgenbench_inputs/cgb242.step.gz";
     let part = read_step_file(&dir.join(file)).unwrap();
     assert!(part.domain(715).unwrap().contains(0.384, 0.052));
-    let captured = captured();
-    let entry = captured["files"]
+    let points = probe_points();
+    let entry = points["files"]
         .as_array()
         .unwrap()
         .iter()

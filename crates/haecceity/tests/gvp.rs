@@ -8,15 +8,8 @@ fn fixtures() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures")
 }
 fn corpus_dir() -> Option<std::path::PathBuf> {
-    if std::env::var("QUIDDITY_CORPUS").is_ok_and(|v| v == "off") {
-        return None;
-    }
-    let dir = std::env::var_os("QUIDDITY_CORPUS")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../quiddity/tests/corpus")
-        });
-    dir.is_dir().then_some(dir)
+    let dir = std::path::PathBuf::from(std::env::var_os("QUIDDITY_CORPUS")?);
+    (dir.as_os_str() != "off" && dir.is_dir()).then_some(dir)
 }
 
 const QUANTITIES: [&str; 4] = ["volume", "area", "independent_area", "centroid"];

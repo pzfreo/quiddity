@@ -1,5 +1,5 @@
 //! The versioned recognition document (`quiddity::recognition`, review finding M5): every
-//! `Features` family has Python's record type, records are in `Features`' family order with
+//! `Features` family has its record type, records are in `Features`' family order with
 //! ascending faces within the part, and the document round-trips through JSON and is the same
 //! from run to run.
 //!
@@ -70,7 +70,7 @@ fn every_family_has_a_record_type() {
         .filter(|key| record_types(key).is_none())
         .map(|key| {
             format!(
-                "family {key} has no record type: add (\"{key}\", &[\"<Python record class>\"]) \
+                "family {key} has no record type: add (\"{key}\", &[\"<record type>\"]) \
                  to RECORD_TYPES in src/recognition.rs, at its place in Features' order (one \
                  class per variant for an untagged family, picked in record_type)"
             )
@@ -785,7 +785,7 @@ pub(super) type DocumentReadings = (
 );
 
 /// Corpus parts on which reconciliation rejects candidates, between them by every rule that
-/// rejects a carried family and that the corpus reaches (`captured/reconcile/capture.json.gz`).
+/// rejects a carried family and that the corpus reaches.
 const RECONCILED: [&str; 9] = [
     "cadgenbench/flanged_spool_132.step",
     "cadgenbench_inputs/cgb207.step",
@@ -1830,7 +1830,7 @@ fn mfcadpp_bevel_corners_are_reconstructible_or_absent() {
 
 /// #160: boundary contact, curved terminals and grid rounding must not erase good data.
 #[test]
-fn bevel_corner_proof_keeps_good_wider_and_captured_points() {
+fn bevel_corner_proof_keeps_good_wider_and_named_part_points() {
     let Some(dir) = common::corpus_dir() else {
         return;
     };

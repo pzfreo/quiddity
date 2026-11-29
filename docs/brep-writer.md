@@ -135,14 +135,15 @@ document (`quiddity <file.step>` output, its `source_sha256` aside), and no EXPR
 rule violation in the written file. `tests/brep_write.rs` checks this by default on a fixed
 sample (every surface and curve kind; voids, surface models, assemblies, a repaired part,
 refusals; PMI with refusals; four corpus parts with `QUIDDITY_CORPUS`), in about 5 s of CPU. The
-full sweeps over every fixture, every captured fixture, every corpus part and every AP242
+full sweeps over every fixture, every named part, every corpus part and every AP242
 fixture's PMI (about 20 minutes of CPU) are ignored by default:
 
 ```text
 QUIDDITY_CORPUS=../quiddity-corpus cargo test --release --test brep_write -- --ignored
 ```
 
-2026-10-21, on step-io 0.3 (main at `edeb8cb`), the full sweeps:
+2026-10-21, on step-io 0.3 (main at `edeb8cb`), the full sweeps (the captured fixtures then
+included have since been cut to the named parts under `tests/fixtures/parts`):
 
 | Set | Files | Same | Same, repaired | Refused | Unreadable input |
 | --- | ---: | ---: | ---: | ---: | ---: |

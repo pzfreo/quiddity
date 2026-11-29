@@ -1,4 +1,4 @@
-//! Python tools/rigid_motion_sweep.py's exact occurrence matcher. Matching is evidence
+//! The rigid-motion sweep's exact occurrence matcher. Matching is evidence
 //! containment, then maximum cardinality, same-family count, overlap sum, and least pair list.
 //! Unlike feature correspondence this deliberately permits observed family transitions.
 use std::collections::BTreeMap;
@@ -57,8 +57,8 @@ fn solve(
     if index == edges.len() {
         return Assignment::default();
     }
-    // Forget used destinations with no future edge. This leaves the exact Python programme
-    // unchanged while avoiding exponential states for the corpus's many disjoint occurrences.
+    // Forget used destinations with no future edge. This leaves the exact matching unchanged
+    // while avoiding exponential states for the corpus's many disjoint occurrences.
     let used: Vec<_> = used.iter().copied().filter(|&j| last[j] >= index).collect();
     let key = (index, used.clone());
     if let Some(result) = memo.get(&key) {

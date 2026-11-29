@@ -55,7 +55,7 @@ fn built_fillet_cases() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
-/// Gusset-rib evidence on the Python suite's ribs (`tests/test_gussets.py`): a sharp rib claims
+/// Gusset-rib evidence on the named rib parts: a sharp rib claims
 /// its two caps and slant; rounding one or both hypotenuse edges adds each blend; a hollow rib
 /// fails the material probe after its caps match.
 #[test]
@@ -80,10 +80,9 @@ fn gusset_rib_evidence_claims_caps_slant_and_blends() {
     }
 }
 
-/// Double-D bore evidence on every part the Python suite finds bores in: each bore claims its
-/// four lateral wall faces (two flats, two arcs), as Python's ledger records them
-/// (`_discover_double_d_bores(part, writer=...)` on the re-read STEP). Python refuses
-/// c20163878470d13f: its bore's walls have no one valid owner solid.
+/// Double-D bore evidence on the named bore parts: each bore claims its four lateral wall faces
+/// (two flats, two arcs). c20163878470d13f is refused: its bore's walls have no one valid owner
+/// solid.
 #[test]
 fn double_d_bore_evidence_claims_the_lateral_walls() {
     use quiddity::features::profiled_bores;
@@ -145,9 +144,9 @@ fn double_d_bore_evidence_claims_the_lateral_walls() {
     }
 }
 
-/// Edge-open recess evidence on the Python suite's parts (`tests/test_edge_open_*`): the circular
+/// Edge-open recess evidence on the named recess parts: the circular
 /// pocket claims its four walls and the hexagonal recess its six, each with its floor consulted
-/// (Python's constituent of five and seven); the two recesses of a two-solid compound are claimed
+/// (a constituent of five and seven); the two recesses of a two-solid compound are claimed
 /// each within its own solid.
 #[test]
 fn edge_open_recess_evidence_claims_walls_and_consults_the_floor() {
@@ -180,10 +179,10 @@ fn edge_open_recess_evidence_claims_walls_and_consults_the_floor() {
     assert!(solids.iter().all(Option::is_some) && solids[0] != solids[1]);
 }
 
-/// A floor with a hole through it still proves the pocket (Python's `Solid.extrude` sweeps the
-/// hole's closed rim to a cylinder band). Built with build123d: a 12-high plate (pentagon
+/// A floor with a hole through it still proves the pocket (the hole's closed rim is a cylinder
+/// band). Built with build123d: a 12-high plate (pentagon
 /// (-30,-20), (30,-20), (30,10), (20,20), (-30,20)) less a 30 x 10 `SlotOverall` at (16, 10)
-/// from z = 4 up, less a 3 mm hole through the floor at (12, 10). Python gives this one record.
+/// from z = 4 up, less a 3 mm hole through the floor at (12, 10): one record.
 #[test]
 fn edge_open_pocket_with_a_hole_through_its_floor() {
     use quiddity::features::edge_open_circular::recognise_edge_open_circular_pockets;

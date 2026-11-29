@@ -1,7 +1,7 @@
 //! Accuracy, not parity: recognition must not depend on where the part sits. Every corpus part is
 //! re-read under rigid motions that keep principal axes principal (a translation and right-angle
-//! rotations), and every family must find the same features on the same faces. Python is not
-//! consulted; differences it shares are still failures here. Explained exceptions live in
+//! rotations), and every family must find the same features on the same faces. Explained
+//! exceptions live in
 //! `tests/fixtures/references/invariance.json`, each with the most occurrences it may differ by
 //! (`max_differing`), so a listed difference that grows still fails.
 
@@ -99,7 +99,7 @@ fn signature_of(
 /// Families read along world Z by specification (`quiddity.levels`: the levels of a part's
 /// horizontal planes, the step levels among them, and the risers between them), so compared only
 /// under motions that keep the Z axis vertical (translate, rot_z90, rot_y180): under the others
-/// the part's horizontal faces are other faces, in Python as here.
+/// the part's horizontal faces are other faces.
 const WORLD_Z: [&str; 3] = ["face_levels", "risers", "step_levels"];
 
 /// The listed exceptions for these motions whose file is *owned* (the slice's,
@@ -496,8 +496,7 @@ fn repeating_radial_profiles_are_invariant_on_named_parts() {
         let part = read_step_file_placed(&path, &IDENTITY).unwrap();
         let unmoved = read(&part);
         assert!(!unmoved.is_empty(), "{name}: no profile found");
-        // The evidence path publishes them on a solid and refuses an open shell, as Python's
-        // writer does (`test_open_shell_and_malformed_sampling_fail_closed`).
+        // The evidence path publishes them on a solid and refuses an open shell.
         let verified =
             features::repeating_profiles::discover_verified(&features::Context::new(&part));
         if part.solids.is_empty() {
@@ -935,7 +934,7 @@ fn physical_occurrences(
         .collect()
 }
 
-/// Regression limits captured at 5fb1706. Missing entries mean zero; improvements are allowed.
+/// Regression limits recorded at 5fb1706. Missing entries mean zero; improvements are allowed.
 fn check_breakdown(suite: &str, file: &str, motion: &str, got: &Breakdown) -> Vec<String> {
     eprintln!(
         "BREAKDOWN {}",
@@ -977,10 +976,10 @@ fn golden_paths() -> Vec<std::path::PathBuf> {
     paths
 }
 
-/// The 34 pinned golden STEP parts are the Python sweep's fixtures exported at the corpus pin.
+/// The 34 pinned golden STEP parts, each under the sweep's motion definitions.
 /// Raw inventory is intentional: this measures frame coupling, independently of the framed test.
 #[test]
-fn golden_sweep_matches_python_motion_definitions() {
+fn golden_sweep_matches_the_motion_definitions() {
     let paths = golden_paths();
     let motions = [
         ("Z30", rotation([0.0, 0.0, 1.0], 30.0, [0.0; 3])),
