@@ -162,6 +162,11 @@ in [docs/alpha1.md](docs/alpha1.md).
 - Where both bounds of an axis are one cylinder's tangents (a round bar across its axis), the
   overall extent is its diameter: the location from the face to itself is conveyed by the turned
   step's diameter on it, else by a new `envelope:<faces>` diameter (GRM-02's 8 mm).
+- A riser shoulder station on no plane (a ramp's end) sits on the exact bound of the faces that
+  end there, not the riser evidence's 0.001 mm position, and its support adds those faces (and a
+  plane of the body at that exact station, which makes it a plane support): each station has its
+  own physical faces (CTC-04's ramp 393 at x 60.016 and 130.016 no longer share one face set;
+  mfcad 10224's plane 15 and 13975's plane 8 are the shoulder's face, stated once).
 
 ### Tests
 

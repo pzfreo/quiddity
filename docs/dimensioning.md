@@ -59,7 +59,9 @@ choice or a claim of rotational invariance for the requirement grammar.
 The height ladder uses only interior horizontal support proposals (0.5 mm clustering,
 1% projected area, interior margin min(0.6 mm, a quarter of the body's height)). Clustering
 only finds the levels: each height is one exact principal plane station, so a cluster over
-several planes gives one height per plane, and a level face on no principal plane is deferred
+several planes gives one height per plane, a riser shoulder on no plane (a ramp's end) sits on
+the exact bound of the faces ending there and carries them (and a plane of the body at that
+station) as its physical faces, and a level face on no principal plane is deferred
 as `inclined plane`, with its inclination ("a plane inclined N° to the axis (a draft face)").
 Pocket/recess floors and walls, slot walls, boss/pad tops and turned faces never become
 heights on the ladder; their families' other quantities (corner radii, chamfers, fillets) remain

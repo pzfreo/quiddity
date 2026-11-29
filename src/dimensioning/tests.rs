@@ -2380,3 +2380,47 @@ fn holes_on_a_round_outlines_axis_need_no_location_across_it() {
     );
     on_axis(&cs, "dim:end:0.1:axis:1:min/to/hole:14/1");
 }
+
+#[test]
+fn ramp_shoulder_stations_have_their_own_physical_faces() {
+    // CTC-04's inclined face 393 bounds two x shoulders (60.016 and 130.016): each station gets
+    // the faces that end there (398, 399), at their exact bound, so the two no longer share one
+    // face set (Specify's length:planes:234-393 id clash). Where a plane of the body lies at the
+    // exact station (mfcad 10224's plane 15) it is the shoulder's face, stated once.
+    let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
+        return;
+    };
+    let read = |name: &str| {
+        let part = crate::read_step_file(&std::path::PathBuf::from(&corpus).join(name)).unwrap();
+        Input::from_recognition(&part, vec![], Policy::default()).unwrap()
+    };
+    let i = read("nist/nist_ctc_04_asme1_rd.stp");
+    let ramp: Vec<_> = i
+        .steps
+        .shoulders
+        .iter()
+        .filter(|p| p.axis == 0 && p.support.faces.contains(&393))
+        .map(|p| (p.support.faces.clone(), p.support.at[0]))
+        .collect();
+    assert_eq!(ramp.len(), 2, "{ramp:?}");
+    assert_ne!(ramp[0].0, ramp[1].0);
+    assert!(
+        ramp.iter().any(|(f, _)| f.contains(&398)) && ramp.iter().any(|(f, _)| f.contains(&399))
+    );
+    let i = read("mfcadpp/10224.step");
+    let s = i
+        .steps
+        .shoulders
+        .iter()
+        .find(|p| p.axis == 0 && p.support.faces.contains(&3))
+        .unwrap();
+    assert!(s.support.plane && s.support.faces.contains(&15));
+    let plane15 = i.planes.iter().find(|p| p.support.faces == [15]).unwrap();
+    assert_eq!(s.support.at[0], plane15.support.at[0]);
+    assert!(
+        !plan(&i)
+            .0
+            .iter()
+            .any(|r| r.id == "dim:plane:0/to/plane:15/0")
+    );
+}

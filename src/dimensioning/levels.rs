@@ -599,6 +599,50 @@ pub(super) fn recognise(
             p.axis,
             station(p.support.at[p.axis])
         );
+        // A bounded shoulder station on no plane (a ramp's end) is where its riser meets the
+        // faces it bounds: add the neighbouring faces that end exactly at that station, so each
+        // station has its own physical faces to anchor (CTC-04's ramp 393 at x 60 and 130).
+        // The riser evidence publishes its positions to 0.001 mm; the station becomes the exact
+        // bound those faces end at.
+        if !p.support.plane {
+            let at = p.support.at[p.axis];
+            let meeting: Vec<(usize, f64)> = p
+                .support
+                .faces
+                .iter()
+                .flat_map(|&f| part.neighbours(f))
+                .filter_map(|f| {
+                    let b = part.face_bounds(f);
+                    [b.min[p.axis], b.max[p.axis]]
+                        .into_iter()
+                        .find(|x| (x - at).abs() <= 5e-4)
+                        .map(|x| (f, x))
+                })
+                .collect();
+            if let Some(&(_, exact)) = meeting
+                .iter()
+                .min_by(|a, b| (a.1 - at).abs().total_cmp(&(b.1 - at).abs()))
+            {
+                p.support.at[p.axis] = exact;
+                p.support.faces.extend(
+                    meeting
+                        .iter()
+                        .filter(|m| (m.1 - exact).abs() < 1e-9)
+                        .map(|m| m.0),
+                );
+                // A plane of the body at that exact station is the shoulder's physical face.
+                if let Some(q) = planes.iter().find(|q| {
+                    q.axis == p.axis
+                        && q.support.body == p.support.body
+                        && (q.support.at[q.axis] - exact).abs() < 1e-6
+                }) {
+                    p.support.faces.extend(q.support.faces.iter().copied());
+                    p.support.plane = true;
+                }
+                p.support.faces.sort_unstable();
+                p.support.faces.dedup();
+            }
+        }
     }
     // The floors of the holes' recognised steps, near or far: planes across the hole's axis
     // that meet a step's wall and lie inside its diameter (not the larger entry face). The
