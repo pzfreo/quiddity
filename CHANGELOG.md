@@ -34,6 +34,12 @@ in [docs/alpha1.md](docs/alpha1.md).
   `deferred:inclined plane:*`, reason "a plane inclined N° to the axis (a draft face) has no
   principal station" (`Deferred` gains an optional `reason`).
 
+- With stated locations (`Input.specified`, e.g. a file's own PMI in add mode), the plan treats
+  them as joining their stations: a generated plane interval between two stations a stated chain
+  joins is conveyed by it, and a stated chain the origin does not reach gets one generated
+  connection (to its station nearest the origin); CTC-01's x chain from plane 24 gets one
+  location from plane 4, not three.
+
 ### Changed
 
 - The dimensioning plan never anchors a location to the bounding box (`envelope:*`, a support

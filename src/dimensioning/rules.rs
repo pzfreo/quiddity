@@ -639,6 +639,7 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
     });
     out.extend(input.specified.clone());
     depth_spans(&mut out, &mut conveyed, &specified, input);
+    specified_chains(&mut out, &mut conveyed, input);
     let (required, mut conveyed) = consolidate(out, conveyed, &specified, input.policy.references);
     conveyed.extend(input.deferred.iter().map(|d| Conveyed {
         id: d.id.clone(),
@@ -653,6 +654,105 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
     (required, conveyed)
 }
 
+/// Stated locations already connect their stations. A generated plane interval whose two
+/// stations a chain of specified locations joins adds nothing; a chain the origin does not
+/// reach gets one generated connection, to its station nearest that interval's other end (the
+/// origin), and every other generated interval from there into the chain is conveyed by it.
+fn specified_chains(out: &mut Vec<Required>, conveyed: &mut Vec<Conveyed>, input: &Input) {
+    type Edge = (usize, Option<usize>, f64, f64, Id);
+    let edges: Vec<Edge> = input
+        .specified
+        .iter()
+        .filter_map(|r| match &r.kind {
+            Kind::Location { from, to, axis } if from.body == to.body => {
+                Some((*axis, from.body, from.at[*axis], to.at[*axis], r.id.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    if edges.is_empty() {
+        return;
+    }
+    // The specified route between two stations, if one exists.
+    let route = |axis: usize, body: Option<usize>, a: f64, b: f64| -> Option<Vec<Id>> {
+        let edges: Vec<_> = edges
+            .iter()
+            .filter(|e| e.0 == axis && e.1 == body)
+            .map(|e| (e.0, e.2, e.3, e.4.clone()))
+            .collect();
+        if near(a, b) {
+            return Some(vec![]);
+        }
+        path(&edges, (axis, a, b))
+    };
+    let generated = |r: &Required| {
+        !input.specified.iter().any(|s| s.id == r.id)
+            && plane_span(r).is_some()
+            && matches!(&r.kind, Kind::Location { from, to, .. } if from.body == to.body)
+    };
+    // Each candidate: (index, axis, body, origin end, chain end).
+    let mut joined = Vec::new();
+    let mut into: BTreeMap<(usize, Option<usize>, i64, i64), Vec<(usize, f64)>> = BTreeMap::new();
+    for (n, r) in out.iter().enumerate().filter(|(_, r)| generated(r)) {
+        let Kind::Location { from, to, axis } = &r.kind else {
+            unreachable!()
+        };
+        let (a, b) = (from.at[*axis], to.at[*axis]);
+        let on = |x: f64| {
+            edges
+                .iter()
+                .any(|e| e.0 == *axis && e.1 == from.body && (near(e.2, x) || near(e.3, x)))
+        };
+        if let Some(by) = route(*axis, from.body, a, b).filter(|by| !by.is_empty()) {
+            joined.push((n, by));
+        } else if on(b) && !on(a) {
+            // The chain is keyed by its lowest station, the origin by its own station.
+            let chain = edges
+                .iter()
+                .filter(|e| e.0 == *axis && e.1 == from.body)
+                .flat_map(|e| [e.2, e.3])
+                .filter(|&x| route(*axis, from.body, b, x).is_some())
+                .fold(f64::INFINITY, f64::min);
+            into.entry((*axis, from.body, key(a), key(chain)))
+                .or_default()
+                .push((n, b));
+        }
+    }
+    let mut gone = BTreeSet::new();
+    for (n, by) in joined {
+        gone.insert(n);
+        conveyed.push(Conveyed {
+            id: out[n].id.clone(),
+            by,
+            why: "specified locations already join its stations".into(),
+        });
+    }
+    for ((axis, body, origin, _), mut candidates) in into {
+        let origin = origin as f64 / 10000.;
+        candidates.sort_by(|x, y| {
+            (x.1 - origin)
+                .abs()
+                .total_cmp(&(y.1 - origin).abs())
+                .then(out[x.0].id.cmp(&out[y.0].id))
+        });
+        let (kept, at) = candidates[0];
+        for &(n, b) in &candidates[1..] {
+            let mut by = vec![out[kept].id.clone()];
+            by.extend(route(axis, body, at, b).unwrap_or_default());
+            gone.insert(n);
+            conveyed.push(Conveyed {
+                id: out[n].id.clone(),
+                by,
+                why: "one location connects the specified chain to the origin".into(),
+            });
+        }
+    }
+    let mut n = 0;
+    out.retain(|_| {
+        n += 1;
+        !gone.contains(&(n - 1))
+    });
+}
 /// Recognition publishes hole and enlargement depths to 0.01 mm.
 const DEPTH_NEAR: f64 = 0.0051;
 
