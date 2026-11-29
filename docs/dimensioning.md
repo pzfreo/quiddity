@@ -177,6 +177,18 @@ deferral or a quantity that is not established: a depth whose bottom is unknown
 location without a nonempty pattern proof stays required. Their typed metadata is in
 `input.deferred`. `covers` retains displaced claims.
 
+`coincident(&input, &required)` reports, for each non-pitch location, the features it covers
+that lie at its target's station along its direction (within 1e-4, same body): covered hole,
+plane, step-height, feature-size and location-end supports, and a pattern origin (from
+`pattern_origins`) in place of its members when the location covers them all. A location whose
+only such feature is its own target has no entry. Pass the requirements as they will be lowered:
+their ends are among the supports. `Input::location_direction(&from, &to)` gives the direction a
+stated location measures along by the rule `plan` uses: the normal of the principal (`planes`,
+`ends`, step heights) or inclined plane it measures from, else to; between holes or pattern
+centres, the single principal axis their offset spans once the (common, principal) hole axis is
+removed. It returns `None` when the offset is zero or spans two axes, or the axes differ: it never
+snaps to the larger offset, so the caller reports such a location rather than guessing.
+
 `Required::dimension_kind(resolve)` returns haecceity's `pmi::DimensionKind` using a
 consumer-supplied feature-arena resolver. Planner string ids never pretend to be
 PMI arena indices. For coincident claims, the resolver can allocate a per-requirement

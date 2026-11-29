@@ -1,7 +1,7 @@
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
-const NEAR: f64 = 1e-4;
+pub(super) const NEAR: f64 = 1e-4;
 fn near(a: f64, b: f64) -> bool {
     (a - b).abs() < NEAR
 }

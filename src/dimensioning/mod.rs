@@ -15,6 +15,7 @@ mod levels;
 mod located;
 mod recognition;
 mod rules;
+mod stated;
 #[cfg(test)]
 mod tests;
 
@@ -22,6 +23,7 @@ use crate::kernel::pmi;
 #[cfg(feature = "presentation")]
 pub use located::{Located, LocatedBy, located};
 use serde::{Deserialize, Serialize};
+pub use stated::coincident;
 
 /// Half the published resolution (0.01 mm): a length below it reads 0.00, so a location shorter
 /// than it is a coincidence (`zero length`), and a plane that close to a bound is on the bound.
