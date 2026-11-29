@@ -68,6 +68,22 @@ pub fn corpus_dir() -> Option<PathBuf> {
     dir.is_dir().then_some(dir)
 }
 
+/// The corpus manifest's parts (`tests/fixtures/corpus.json`), each with its position in the
+/// manifest, its name and its path under the corpus.
+pub fn corpus_parts(dir: &Path) -> Vec<(usize, (String, PathBuf))> {
+    load("corpus.json")["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            let file = e["file"].as_str().unwrap().to_string();
+            let path = dir.join(&file);
+            (i, (file, path))
+        })
+        .collect()
+}
+
 /// Every listed difference must carry a verdict and a reason.
 pub fn check_verdicts(list: &str, entries: &[Value]) {
     const VERDICTS: [&str; 5] = [
@@ -159,4 +175,25 @@ pub fn sha256_hex(data: &[u8]) -> String {
         }
     }
     h.iter().map(|x| format!("{x:08x}")).collect()
+}
+
+/// Deterministic sample points: `n` points spread over *bounds* grown by 5% each side, from a
+/// fixed xorshift sequence seeded by *seed*, so every run and platform reads the same points.
+pub fn sample_points(bounds: &haecceity::geom::Bounds, n: usize, seed: u64) -> Vec<[f64; 3]> {
+    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 11) as f64 / (1u64 << 53) as f64
+    };
+    (0..n)
+        .map(|_| {
+            [0, 1, 2].map(|i| {
+                let (lo, hi) = (bounds.min[i], bounds.max[i]);
+                let pad = 0.05 * (hi - lo);
+                lo - pad + next() * (hi - lo + 2.0 * pad)
+            })
+        })
+        .collect()
 }

@@ -14,8 +14,9 @@ no panics. A behaviour change updates the specific test, with the reason in the 
 Beside them there is one small change alarm, `tests/fixtures/rust-snapshot/corpus_summary.json.gz`
 (`tests/internal/corpus.rs`): per corpus part and golden fixture, the face and body counts, the
 record count of every published family (refusal families included), the unproved records, and
-the faces each accounting group claims. Three small kernel snapshots (`coverage`, `probes`,
-`notes`) and the semantic PMI snapshot (`pmi`) remain beside it.
+the faces each accounting group claims. The semantic PMI snapshot (`pmi`) and the small
+`notes` snapshot remain beside it. Point classification, volume probes and support coverage
+are checked on inputs the tests generate (`crates/haecceity/tests/{classify,probes,patches}.rs`).
 
 No OpenCascade output is kept as a reference: NIST's published expected PMI is the only outside
 one. A snapshot records behavior; it does not establish geometric correctness. Do not remove
@@ -122,7 +123,7 @@ No new independent references are claimed for legacy value-only helpers.
 | frames | motion equivariance, inverse point transforms, caller/working-face identity (`tests/internal/frames.rs`) |
 | correspondence | handwritten analytic revision intent (`tests/fixtures/revisions/expected.json`), motion (`tests/internal/correspondence.rs`, `tests/internal/invariance.rs`) |
 | mass / face integrals | analytic surfaces, independently integrated faces, corpus motion (`crates/haecceity/tests/face_{areas,moments,integrals}.rs`) |
-| volume probes / face patches | independent ray geometry; Rust snapshots (`crates/haecceity/tests/probes.rs`, `crates/haecceity/tests/patches.rs`, `tests/internal/sections.rs`) |
+| volume probes / face patches | independent ray geometry; answers known by construction (`crates/haecceity/tests/probes.rs`, `crates/haecceity/tests/patches.rs`) |
 | PMI read/write | NIST expectations, stated design intent, analytic writer fixtures, semantic round trips (`crates/haecceity/tests/pmi_{read,write,roundtrip}.rs`, `tests/pmi_cli.rs`) |
 
 The remaining ledgers (motion exceptions, NIST PMI rows) live in `tests/fixtures/references/`.

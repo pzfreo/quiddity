@@ -2,16 +2,10 @@
   "corpus_summary": [
     "quiddity regression_tests::corpus::rust_snapshot_corpus_summary"
   ],
-  "coverage": [
-    "haecceity::patches rust_snapshot_coverage"
-  ],
   "notes": [
     "haecceity::pmi_read rust_snapshot_specify_notes_on_faces_are_anchored"
   ],
   "pmi": [
     "quiddity::pmi_snapshot rust_snapshot_pmi"
-  ],
-  "probes": [
-    "haecceity::probes rust_snapshot_probes"
   ]
 }
