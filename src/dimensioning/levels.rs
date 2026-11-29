@@ -803,10 +803,7 @@ pub(super) fn turned_envelope(part: &crate::Part, input: &mut Input) {
         return;
     }
     let (lo, hi) = (input.bounds[0], input.bounds[1]);
-    let mut stated = [false; 3];
-    for axis in 0..3 {
-        stated[axis] = overall(input, axis).is_some();
-    }
+    let mut stated: [bool; 3] = std::array::from_fn(|axis| overall(input, axis).is_some());
     // Outward cylinders whose diameter fills the box across their (principal) axis.
     let mut outlines: std::collections::BTreeMap<(usize, i64), (Vec<usize>, Point, f64)> =
         Default::default();
