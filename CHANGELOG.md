@@ -8,6 +8,11 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Added
 
+- `dimensioning::FeatureSize` and `Input::sizes` (absent in older JSON): recognised feature sizes
+  other than holes'. The plan states each turned step's diameter on its cylinder faces
+  (`dim:turned_steps:<faces>/diameter`, Specify's general.rs turned-step rule); its
+  `deferred:turned_steps:*` claim is no longer reported.
+
 - `dimensioning::Size::start`, `Hole::start` and `Required::start`: the faces a depth is measured
   from (the planar surface the hole opens on, with its coplanar faces in the body); empty when
   that surface is not planar. A stated depth of another value on the same feature (a file's

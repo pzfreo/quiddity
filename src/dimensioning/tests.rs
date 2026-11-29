@@ -12,6 +12,7 @@ fn input() -> Input {
         },
         bounds: [[0.; 3], [100., 60., 10.]],
         holes: vec![],
+        sizes: vec![],
         patterns: vec![],
         planes: vec![],
         ends: vec![],
@@ -1958,5 +1959,59 @@ fn counterbored_depths_count_from_the_face_and_a_stated_floor_depth_keeps_its_st
             .contains("(270) disagrees with the geometric depth from the face (271)"),
         "{}",
         c.why
+    );
+}
+
+fn specify_part(name: &str) -> (Input, Vec<Required>, Vec<Conveyed>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/specify")
+        .join(name);
+    let part = crate::read_step_file(&path).unwrap();
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let (rs, cs) = plan(&i);
+    (i, rs, cs)
+}
+
+#[test]
+fn turned_step_diameters_are_stated_on_their_cylinders() {
+    // Specify's general.rs:296-307: each turned step's diameter, on its cylinder faces (the pin's
+    // 10 and 6), no longer deferred.
+    let (i, rs, cs) = specify_part("pin.step.gz");
+    let mut diameters: Vec<_> = rs
+        .iter()
+        .filter_map(|r| match &r.kind {
+            Kind::Size {
+                feature,
+                role,
+                kind: SizeKind::Diameter,
+            } if feature.starts_with("turned_steps:") && role == "diameter" => {
+                Some((feature.clone(), r.nominal))
+            }
+            _ => None,
+        })
+        .collect();
+    diameters.sort_by(|a, b| a.1.total_cmp(&b.1));
+    assert_eq!(
+        diameters,
+        [
+            ("turned_steps:4".into(), 6.),
+            ("turned_steps:0".into(), 10.)
+        ]
+    );
+    let part = crate::read_step_file(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/specify/pin.step.gz"),
+    )
+    .unwrap();
+    for s in &i.sizes {
+        assert!(!s.support.faces.is_empty());
+        assert!(s.support.faces.iter().all(|&f| matches!(
+            part.faces[f].surface,
+            crate::kernel::geom::Surface::Cylinder { .. }
+        )));
+    }
+    assert!(
+        !cs.iter()
+            .any(|c| c.id.starts_with("deferred:turned_steps:"))
     );
 }

@@ -37,7 +37,7 @@ through traversal lengths and recognition measurements keep their existing meani
 The Python bindings expose recognition, not dimensioning plans, so their depths
 continue to match the Rust recognition API.
 
-The adapter supplies `holes`, `patterns`, all principal `planes` (including later-slice
+The adapter supplies `holes`, `sizes`, `patterns`, all principal `planes` (including later-slice
 planes for datum lookup), `steps`, `cartesian_envelope`, `deferred`, `round_axes`,
 `bounds`, `datums`, `specified` and `policy`. `StepLevels` contains the ladder axis,
 its accepted height supports and tied shoulder planes. Merely appearing in `planes`
@@ -46,8 +46,9 @@ faces and the owning family. A deferral counts an ownership claim, not a dimensi
 several recognised families can describe the same face. A turned/round or whole-stock
 envelope has three explicit deferred Cartesian extent claims. A corroborated cylinder
 whose two radial diameters exactly fill the box establishes a round envelope even
-without a turned-step record (for example a threaded axial body). Later slices will
-supply the owner's diameter/length/across-flats grammar.
+without a turned-step record (for example a threaded axial body). `sizes` holds recognised
+feature sizes other than holes': each turned step's diameter on its cylinder faces, which the
+plan states as `dim:turned_steps:<faces>/diameter` (a planned feature is no longer deferred).
 
 The ladder axis comes from the **file orientation**: the inferred frame's directions
 are named by their nearest file axes, and its Z direction is the height ladder.

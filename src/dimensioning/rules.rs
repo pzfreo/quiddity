@@ -578,6 +578,22 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
         }
         out.extend(shared);
     }
+    // Recognised feature sizes (turned diameters, envelope sizes), each stated as recognised.
+    out.extend(input.sizes.iter().map(|s| Required {
+        id: size_id(&s.support.feature, &s.size.role),
+        kind: Kind::Size {
+            feature: s.support.feature.clone(),
+            role: s.size.role.clone(),
+            kind: s.size.kind,
+        },
+        nominal: s.size.nominal,
+        count: 1,
+        pattern: None,
+        tolerance: tolerance(input),
+        reference: None,
+        covers: vec![s.support.feature.clone()],
+        start: vec![],
+    }));
     // Report rather than invent: the planner states no depth for an unknown bottom.
     conveyed.extend(
         input

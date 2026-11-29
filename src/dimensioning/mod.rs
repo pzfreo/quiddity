@@ -73,6 +73,25 @@ pub struct Hole {
     pub start: Vec<usize>,
 }
 
+/// A recognised feature's own size, stated as recognised: a turned step's diameter (its
+/// cylinder faces), or a turned or stock envelope's outer size where no step states it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct FeatureSize {
+    /// The feature (`turned_steps:<faces>`, ...) and the faces the size is measured on, at a
+    /// point on its axis (`plane` false).
+    pub support: Support,
+    pub size: Size,
+}
+
+impl FeatureSize {
+    /// The size `size` of the feature at `support`.
+    #[must_use]
+    pub fn new(support: Support, size: Size) -> Self {
+        Self { support, size }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Size {
@@ -217,6 +236,9 @@ pub struct Input {
     pub frame: crate::frames::PartFrame,
     pub bounds: [Point; 2],
     pub holes: Vec<Hole>,
+    /// Recognised feature sizes other than holes': turned diameters, envelope sizes.
+    #[serde(default)]
+    pub sizes: Vec<FeatureSize>,
     pub patterns: Vec<Pattern>,
     /// All principal planes, including deferred ones, remain available to datum lookup.
     pub planes: Vec<Plane>,

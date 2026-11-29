@@ -360,13 +360,53 @@ impl Input {
                 .filter(|(_, g)| matches!(g, crate::recognition::FaceAccounting::Supporting { .. }))
                 .map(|(f, _)| f)
                 .collect();
-        let (steps, cartesian_envelope, deferred) =
+        // Each turned step's diameter, on its cylinder faces (Specify's general.rs:296-307).
+        let mut sizes: Vec<FeatureSize> = found
+            .turned_steps
+            .iter()
+            .zip(
+                found
+                    .defining
+                    .get("turned_steps")
+                    .map_or(&[][..], Vec::as_slice),
+            )
+            .filter_map(|(step, faces)| {
+                let cylinders: Vec<usize> = faces
+                    .iter()
+                    .copied()
+                    .filter(|&f| matches!(local.faces[f].surface, Surface::Cylinder { .. }))
+                    .collect();
+                let Surface::Cylinder { frame, .. } = &local.faces[*cylinders.first()?].surface
+                else {
+                    return None;
+                };
+                Some(FeatureSize::new(
+                    Support {
+                        feature: face_id("turned_steps", faces),
+                        body: local.faces[cylinders[0]].solid,
+                        faces: cylinders,
+                        at: frame.origin,
+                        plane: false,
+                    },
+                    Size::new("diameter".into(), step.diameter, SizeKind::Diameter),
+                ))
+            })
+            .collect();
+        sizes.sort_by(|a, b| a.support.feature.cmp(&b.support.feature));
+        let (steps, cartesian_envelope, mut deferred) =
             super::levels::recognise(&local, &found, &planes, &constituents, &supporting);
+        // A feature whose size is now planned is no longer deferred.
+        deferred.retain(|d| {
+            !sizes
+                .iter()
+                .any(|s| d.id.strip_prefix("deferred:") == Some(s.support.feature.as_str()))
+        });
         let round_axes = found.bosses.iter().map(|b| (b.location, b.axis)).collect();
         Ok(Self {
             frame,
             bounds,
             holes,
+            sizes,
             patterns,
             planes,
             ends,
