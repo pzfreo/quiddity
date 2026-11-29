@@ -191,8 +191,20 @@ impl Input {
         for p in &mut planes {
             p.support.feature = face_id("plane", &p.support.faces);
         }
+        // Face accounting's Supporting group, exactly as the published recognition reports it
+        // (Specify reads the same): the planner's own frame can claim such a face as a step
+        // level along its height axis where the recogniser's frame does not.
+        let supporting: std::collections::BTreeSet<usize> =
+            crate::recognition::document(&crate::correspondence::recognise(part), part.faces.len())
+                .face_accounting
+                .into_iter()
+                .flatten()
+                .enumerate()
+                .filter(|(_, g)| matches!(g, crate::recognition::FaceAccounting::Supporting { .. }))
+                .map(|(f, _)| f)
+                .collect();
         let (steps, cartesian_envelope, deferred) =
-            super::levels::recognise(&local, &found, &planes, &constituents);
+            super::levels::recognise(&local, &found, &planes, &constituents, &supporting);
         let round_axes = found.bosses.iter().map(|b| (b.location, b.axis)).collect();
         Ok(Self {
             frame,

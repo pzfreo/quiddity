@@ -198,6 +198,7 @@ pub(super) fn recognise(
     found: &Features,
     planes: &[Plane],
     constituents: &std::collections::BTreeMap<String, Vec<usize>>,
+    supporting: &BTreeSet<usize>,
 ) -> (StepLevels, bool, Vec<Deferred>) {
     let b = part.bounds();
     let (lo, hi) = (b.min, b.max);
@@ -587,26 +588,11 @@ pub(super) fn recognise(
             }
         }
     }
-    // A recognised boss's free-end cap that no manufacturing record claims is consulted
-    // evidence (face accounting's Supporting): the boss owns its position. Levels and risers
-    // are evidence families, not claims (`floor_claims_occupied`), so their records do not
-    // count: whether a cap is also a level depends on the frame's height axis.
-    let claimed: BTreeSet<usize> = found
-        .defining
-        .iter()
-        .filter(|(family, _)| !matches!(**family, "step_levels" | "risers"))
-        .flat_map(|(_, records)| records.iter().flatten().copied())
-        .collect();
-    let supporting: BTreeSet<usize> = found.defining["bosses"]
-        .iter()
-        .filter_map(|boss| found.boss_caps.get(boss))
-        .flatten()
-        .copied()
-        .filter(|f| !claimed.contains(f))
-        .collect();
     // The recognised step levels along every frame axis: each plane such a level lies on is a
     // shoulder on its axis, unless it is a hole step's or bore's floor (the hole's own bounded
-    // axial planes: its depths measure them) or its station is already a height or a shoulder. This includes planes the height ladder leaves to the pocket, boss and turned
+    // axial planes: its depths measure them), a face accounting calls Supporting (a boss's
+    // free-end cap no record claims: the boss owns it), or its station is already a height or a
+    // shoulder. This includes planes the height ladder leaves to the pocket, boss and turned
     // families: an interim location until the planner dimensions those families (after 0.7.0).
     for (level, faces) in found.step_levels.iter().zip(&found.defining["step_levels"]) {
         let Some(axis) = ['x', 'y', 'z'].iter().position(|&a| a == level.height_axis) else {
@@ -881,7 +867,8 @@ mod tests {
         assert!(!found.holes.is_empty());
         found.turned_bodies.clear();
         found.turned_steps.clear();
-        let (steps, cartesian, deferred) = recognise(&part, &found, &[], &Default::default());
+        let (steps, cartesian, deferred) =
+            recognise(&part, &found, &[], &Default::default(), &BTreeSet::new());
         assert!(!cartesian);
         assert!(steps.heights.is_empty());
         assert_eq!(

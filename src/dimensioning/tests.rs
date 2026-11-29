@@ -1639,7 +1639,7 @@ fn step_heights_sit_on_exact_plane_stations_and_split_mixed_clusters() {
 #[test]
 fn a_boss_cap_no_record_claims_is_left_to_its_boss() {
     // threaded_connector_109: face 215, the free end of boss 169.173..213, is consulted by the
-    // boss and claimed by no manufacturing record (face accounting: Supporting). Its step level
+    // boss and claimed by no published record (face accounting: Supporting). Its step level
     // gave it a shoulder location (119.42 from plane 159); the boss's deferral reports it.
     let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
         return;
@@ -1658,6 +1658,13 @@ fn a_boss_cap_no_record_claims_is_left_to_its_boss() {
             .iter()
             .all(|p| !p.support.faces.contains(&215))
     );
-    assert!(!plan(&i).0.iter().any(|r| matches!(&r.kind,
-        Kind::Location { from, to, .. } if from.faces.contains(&215) || to.faces.contains(&215))));
+    let rs = plan(&i).0;
+    let located = |face: usize| {
+        rs.iter().any(|r| matches!(&r.kind,
+            Kind::Location { from, to, .. } if from.faces.contains(&face) || to.faces.contains(&face)))
+    };
+    assert!(!located(215));
+    // Caps 18 and 160 are claimed by published step-level records (accounting: Feature), so
+    // they keep their interim shoulder locations.
+    assert!(located(18) && located(160));
 }

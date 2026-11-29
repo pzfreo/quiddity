@@ -41,10 +41,10 @@ in [docs/alpha1.md](docs/alpha1.md).
   (otherwise `dim:envelope:<axis>:overall` is conveyed). 18 of the 45 parity parts change
   (e.g. CTC-02's x locations now from plane 214; the pin's and GRM-03's hole locations are
   reported).
-- A recognised boss's free-end cap that no manufacturing record claims (face accounting's
-  `Supporting`) gets no step-level shoulder location; the boss's deferral reports it
-  (threaded_connector_109's caps 215, 18 and 160, two on cgb202, one on cgb217). Other
-  boss-family planes keep their interim locations.
+- A face that face accounting calls `Supporting` (a boss's free-end cap no record claims) gets
+  no step-level shoulder location; the boss's deferral reports it (threaded_connector_109's cap
+  215). Other boss-family planes, including caps a step level claims, keep their interim
+  locations.
 
 ## 0.7.0-rc.2 (2026-11-29)
 
