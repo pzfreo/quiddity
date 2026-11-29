@@ -50,7 +50,7 @@ test-threads = 2
 [profile.macos-pr]
 default-filter = '''
     (binary(quiddity) & (
-        test(regression_tests::invariance::recognition_is_invariant_under_rigid_motion::) |
+        test(regression_tests::invariance::recognition_and_default_document_are_invariant_under_rigid_motion::) |
         test(regression_tests::invariance::listed_face_counts_are_pinned_or_bounded) |
         test(regression_tests::correspondence::) |
         test(engine::correspondence::) |

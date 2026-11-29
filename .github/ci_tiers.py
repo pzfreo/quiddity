@@ -15,6 +15,16 @@ MAX_SECONDS = 10
 # At the current ~15 runner-minutes of fast tests, 12 jobs keep the test phase near 76 s.
 PR_SHARDS = 12
 
+# The committed Rust snapshots, the tests that check each (recorded by the full run, see
+# check_snapshot_map) and the test that hashes every snapshot and fixture input.
+SNAPSHOT_DIR = "tests/fixtures/rust-snapshot/"
+SNAPSHOT_MAP = ".config/snapshot-tests.json"
+PROVENANCE_TEST = "tests/snapshot_provenance.rs"
+# Documentation in the fixture directories. No test reads these files except snapshot
+# provenance, which hashes every file under tests/fixtures (test files filter by extension).
+FIXTURE_DIRS = ("tests/fixtures/*", "crates/*/tests/fixtures/*", "tools/as_compare/fixtures/*")
+FIXTURE_DOCS = ("*.md", "LICENSE*")
+
 # Match repository-relative paths, or basenames for patterns without a slash.
 FULL_TIER_PATHS = {
     "tests/fixtures/*": "shared snapshots, references and STEP inputs",
@@ -29,6 +39,7 @@ FULL_TIER_PATHS = {
     ".github/shards.py": "sharding changes affect every test job",
     ".github/ci_tiers.py": "selection changes affect which tests run",
     "tests/common/*": "cross-crate shared test code",
+    SNAPSHOT_MAP: "snapshot test selection changes; the full run checks the map",
 }
 
 # #[path] modules whose on-disk paths differ from their Rust test names.
@@ -70,6 +81,78 @@ def full_tier_reason(paths):
             if fnmatchcase(path if "/" in pattern else Path(path).name, pattern):
                 return f"{path} ({reason})"
     return None
+
+
+def snapshot_key(name):
+    """The map key of a snapshot path under SNAPSHOT_DIR: its first component, unsuffixed."""
+    return name.split("/", 1)[0].removesuffix(".json.gz")
+
+
+def narrow_fixtures(paths, snapshot_map, added_or_deleted=()):
+    """Fixture changes whose readers are known, as (remaining paths, tests they select).
+
+    A mapped snapshot selects the tests that check it, and snapshot provenance; provenance.json
+    and fixture documentation select snapshot provenance only (or nothing, outside
+    tests/fixtures). Every other path is kept, so full_tier_reason still sends an unmapped
+    fixture to the full tier. So does an added or deleted snapshot: only the full run's
+    snapshot-coverage job notices an orphan or a missing one.
+    """
+    rest, tests = [], set()
+    for path in paths:
+        name = path.removeprefix(SNAPSHOT_DIR)
+        if (name != path and name.endswith(".json.gz") and snapshot_key(name) in snapshot_map
+                and path not in added_or_deleted):
+            tests.update(tuple(test.split(" ", 1)) for test in snapshot_map[snapshot_key(name)])
+            rest.append(PROVENANCE_TEST)
+        elif name == "provenance.json":
+            rest.append(PROVENANCE_TEST)
+        elif (any(fnmatchcase(path, d) for d in FIXTURE_DIRS)
+              and any(fnmatchcase(Path(path).name, d) for d in FIXTURE_DOCS)):
+            if path.startswith("tests/fixtures/"):
+                rest.append(PROVENANCE_TEST)
+        else:
+            rest.append(path)
+    return rest, tests
+
+
+def recorded_snapshot_map(owners):
+    """The map a full run recorded: tests/common/snapshot.rs writes one file per (snapshot,
+    test) under QUIDDITY_SNAPSHOT_VERIFY_DIR/owners/<snapshot>.json.gz/, holding the test."""
+    found = {}
+    for path in sorted(Path(owners).rglob("*")):
+        if path.is_file():
+            name = path.parent.relative_to(owners).as_posix()
+            found.setdefault(snapshot_key(name), set()).add(path.read_text().strip())
+    return {key: sorted(tests) for key, tests in sorted(found.items())}
+
+
+def check_snapshot_map(root, owners, write=False):
+    """Fail unless the committed map is exactly what this full run recorded, and every
+    committed snapshot has a recorded test."""
+    recorded = recorded_snapshot_map(owners)
+    committed = {snapshot_key(p.relative_to(root / SNAPSHOT_DIR).as_posix())
+                 for p in (root / SNAPSHOT_DIR).rglob("*.json.gz")}
+    unchecked = sorted(committed - set(recorded))
+    if unchecked:
+        raise ValueError(f"no test recorded checking snapshots {unchecked} (nextest sets "
+                         "NEXTEST_BINARY_ID and NEXTEST_TEST_NAME; tests/common/snapshot.rs)")
+    if write:
+        (root / SNAPSHOT_MAP).write_text(json.dumps(recorded, indent=2) + "\n")
+        return
+    mapped = json.loads((root / SNAPSHOT_MAP).read_text())
+    if mapped != recorded:
+        stale = sorted(k for k in set(mapped) | set(recorded) if mapped.get(k) != recorded.get(k))
+        raise ValueError(
+            f"{SNAPSHOT_MAP} is stale for {stale}. Download this run's snapshot-verified "
+            f"artifacts and run python3 .github/ci_tiers.py --snapshot-owners DIR/owners "
+            f"--write-snapshot-map")
+
+
+def check_snapshot_tests(snapshot_map, full):
+    missing = sorted(t for tests in snapshot_map.values() for t in tests
+                     if tuple(t.split(" ", 1)) not in full)
+    if missing:
+        raise ValueError(f"{SNAPSHOT_MAP} names tests not in the inventory: {missing}")
 
 
 def workspace_path(filename):
@@ -216,8 +299,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", help="reuse the CI nextest archive")
     parser.add_argument("--base", help="compare the tested tree to this Git revision")
-    parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--snapshot-owners", type=Path,
+                        help="check the snapshot map against a full run's recorded owners")
+    parser.add_argument("--write-snapshot-map", action="store_true",
+                        help="with --snapshot-owners, rewrite the map from them")
     args = parser.parse_args()
+    if args.snapshot_owners:
+        check_snapshot_map(Path.cwd(), args.snapshot_owners, args.write_snapshot_map)
+        return
+    if args.output_dir is None:
+        parser.error("--output-dir is required")
     files = subprocess.check_output(["git", "ls-files", "-z", "--", "*.rs"])
     check_source_aliases(Path.cwd(), files.decode(errors="surrogateescape").split("\0")[:-1])
     reuse = ["--archive-file", args.archive, "--workspace-remap", "."] if args.archive else [
@@ -231,19 +323,28 @@ def main():
     full = inventory("--ignore-default-filter")
     main_tests = inventory()
     durations = json.loads(Path(".config/test-times.json").read_text())["Linux"]
+    snapshot_map = json.loads(Path(SNAPSHOT_MAP).read_text())
+    check_snapshot_tests(snapshot_map, full)
     paths = []
     if args.base:
         diff = subprocess.check_output([
             "git", "diff", "--no-renames", "--name-only", "-z", args.base, "HEAD", "--",
         ])
         paths = diff.decode(errors="surrogateescape").split("\0")
+        added_or_deleted = set(subprocess.check_output([
+            "git", "diff", "--no-renames", "--name-only", "--diff-filter=AD", "-z", args.base,
+            "HEAD", "--",
+        ]).decode(errors="surrogateescape").split("\0"))
+    else:
+        added_or_deleted = set()
+    paths, snapshot_tests = narrow_fixtures(paths, snapshot_map, added_or_deleted)
     force_full = full_tier_reason(paths)
     if force_full:
         print(f"Full Linux tier selected by {force_full}", file=sys.stderr)
         pr, touched = main_tests, full
         planned, loads, filters = [], [], []
     else:
-        touched = touched_tests(full, paths)
+        touched = touched_tests(full, paths) | snapshot_tests
         planned, loads = assign(select(full, durations, touched), durations, PR_SHARDS)
         filters = [filterset(shard) for shard in planned]
         # Nextest unions repeated -E arguments and each argument is limited to one shard.
