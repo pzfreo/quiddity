@@ -747,8 +747,9 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
     if input.contracts.is_empty() {
         let (mut out, mut conveyed) = generate(input, false);
         on_outline_axis(&mut out, &mut conveyed, input);
-        positioned(&mut out, &mut conveyed, input);
-        return finish(input, out, conveyed);
+        let (mut required, conveyed) = finish(input, out, conveyed);
+        positioned(&mut required, input);
+        return (required, conveyed);
     }
     // Each location contract's claims join the specified requirements, planned before any
     // coincident consolidation, so a General neighbour cannot swallow a contracted origin.
@@ -758,8 +759,9 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
     let (mut out, mut conveyed) = generate(&effective, false);
     covered_by_contracts(&mut out, &mut conveyed, &claims);
     on_outline_axis(&mut out, &mut conveyed, &effective);
-    positioned(&mut out, &mut conveyed, &effective);
-    finish(&effective, out, conveyed)
+    let (mut required, conveyed) = finish(&effective, out, conveyed);
+    positioned(&mut required, &effective);
+    (required, conveyed)
 }
 
 /// A hole or pattern centre on the axis of the outline cylinder (one that fills the part's
@@ -795,71 +797,50 @@ fn on_outline_axis(out: &mut Vec<Required>, conveyed: &mut Vec<Conveyed>, input:
     });
 }
 
-/// Features a position tolerance controls get no generated location (Specify's D8 readers,
-/// `retain_unpositioned_targets`): before coincident claims merge, a generated location of
-/// positioned features only is conveyed with that reason, and one shared with unpositioned
-/// members (a pattern's) keeps only those in its covers, its target moved to an unpositioned
-/// member on the same station when it named a positioned one. Pitches are unchanged.
-fn positioned(out: &mut Vec<Required>, conveyed: &mut Vec<Conveyed>, input: &Input) {
+/// Features a position tolerance controls (Specify's `retain_unpositioned_targets`, with its
+/// tolerances): a General location, not a pitch, to a point (a hole or pattern) whose covers mix
+/// positioned and unpositioned features keeps the unpositioned part of the shared offset: its
+/// covers drop the positioned ones, and its target moves to an unpositioned member on the same
+/// station (1e-4) when it named a positioned one. Where no unpositioned member shares the
+/// station, the row is kept as it is (the consumer decides a wholly positioned measurement).
+fn positioned(required: &mut [Required], input: &Input) {
     if input.positioned.is_empty() {
         return;
     }
     let is_positioned = |id: &str| input.positioned.iter().any(|p| p == id);
-    let holes: BTreeMap<_, _> = input
-        .holes
-        .iter()
-        .map(|h| (h.support.feature.as_str(), &h.support))
-        .collect();
-    out.retain_mut(|r| {
-        if input.specified.iter().any(|s| s.id == r.id)
+    for r in required.iter_mut() {
+        if r.tolerance != Tolerance::General
             || matches!(r.pattern, Some(PatternRole::Pitch { .. }))
             || !r.covers.iter().any(|c| is_positioned(c))
         {
-            return true;
+            continue;
         }
         let Kind::Location { to, direction, .. } = &mut r.kind else {
-            return true;
+            continue;
         };
-        let remaining: Vec<_> = r
-            .covers
-            .iter()
-            .filter(|c| !is_positioned(c))
-            .cloned()
-            .collect();
-        let retarget = if is_positioned(&to.feature) {
-            remaining
-                .iter()
-                .filter_map(|c| holes.get(c.as_str()))
-                .find(|s| {
-                    s.body == to.body
-                        && (station(s.at, *direction) - station(to.at, *direction)).abs() < 1e-9
-                })
-                .map(|s| (*s).clone())
-        } else {
-            Some(to.clone())
-        };
-        match retarget {
-            Some(target) if !remaining.is_empty() => {
-                *to = target;
-                r.covers = remaining;
-                true
-            }
-            _ => {
-                conveyed.push(Conveyed {
-                    id: r.id.clone(),
-                    by: vec![],
-                    why: "positioned: a position tolerance locates it".into(),
-                });
-                false
-            }
+        if to.plane {
+            continue;
         }
-    });
+        let Some(remaining) = input.holes.iter().map(|h| &h.support).find(|s| {
+            s.body == to.body
+                && (station(s.at, *direction) - station(to.at, *direction)).abs() < NEAR
+                && r.covers.contains(&s.feature)
+                && !is_positioned(&s.feature)
+        }) else {
+            continue;
+        };
+        if is_positioned(&to.feature) {
+            *to = remaining.clone();
+        }
+        r.covers.retain(|c| !is_positioned(c));
+    }
 }
 
 /// The locations (and bolt circle diameters) each contract states for its members, with its
-/// tolerance: the hole grammar of its members alone, measured from its datums (by label; all
-/// the input's when it names none). A contract naming datums keeps only locations from them and
-/// pitches. Ids are `contract:<generated id>`.
+/// tolerance: the hole grammar of its members alone, measured from the datums it names (by
+/// label), keeping only locations from them, pitches and bolt circle diameters; a contract that
+/// names no datums keeps only its pitches and bolt circle diameters (Specify's behaviour). Ids
+/// are `contract:<generated id>`.
 fn contract_claims(input: &Input) -> Vec<Required> {
     let mut claims: Vec<Required> = Vec::new();
     for c in &input.contracts {
@@ -875,12 +856,14 @@ fn contract_claims(input: &Input) -> Vec<Required> {
         let datum_faces: Vec<&Vec<usize>> = sub.datums.iter().map(|d| &d.faces).collect();
         for mut r in generate(&sub, true).0 {
             match &r.kind {
+                // A location from a datum the contract names, or a pitch; a contract naming no
+                // datums governs only its pitches and bolt circle (Specify's behaviour).
                 Kind::Location { from, .. } => {
-                    if !c.datums.is_empty()
-                        && !matches!(r.pattern, Some(PatternRole::Pitch { .. }))
-                        && !datum_faces
-                            .iter()
-                            .any(|f| !f.is_empty() && f.iter().all(|i| from.faces.contains(i)))
+                    if !matches!(r.pattern, Some(PatternRole::Pitch { .. }))
+                        && (c.datums.is_empty()
+                            || !datum_faces
+                                .iter()
+                                .any(|f| !f.is_empty() && f.iter().all(|i| from.faces.contains(i))))
                     {
                         continue;
                     }

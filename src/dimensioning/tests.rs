@@ -2257,6 +2257,9 @@ fn a_location_contract_is_planned_before_a_general_neighbour_can_swallow_it() {
         let c = cs.iter().find(|c| c.id == id).unwrap();
         assert_eq!(c.by, [format!("contract:{id}")]);
     }
+    // A contract naming no datums governs only pitches and bolt circles: none here.
+    i.contracts[0].datums.clear();
+    assert!(!plan(&i).0.iter().any(|r| r.id.starts_with("contract:")));
 }
 
 #[test]
@@ -2325,33 +2328,21 @@ fn depths_publish_their_stage_and_anchored_ends() {
 }
 
 #[test]
-fn a_positioned_hole_gets_no_general_location_but_its_neighbour_keeps_one() {
+fn a_positioned_holes_shared_offset_keeps_its_unpositioned_part() {
     // Specify's retain_unpositioned_targets: hole 1 is positioned by a position tolerance; hole 2
-    // shares its x station. Hole 1 gets no generated location; hole 2 keeps its own (before, it
-    // was merged into hole 1's).
+    // shares its x station, so one General x location covers both. It keeps hole 2's part: its
+    // target moves to hole 2 and its covers drop hole 1. Hole 1's own y location, which no
+    // unpositioned member shares, is kept as it is.
     let mut i = input();
     box_planes(&mut i);
     i.holes = vec![hole(1, 20., 30.), hole(2, 20., 45.)];
     i.positioned = vec!["hole:1".into()];
-    let (rs, cs) = plan(&i);
-    let located = |h: &str| {
-        rs.iter()
-            .filter(|r| matches!(r.kind, Kind::Location { .. }) && r.covers.iter().any(|c| c == h))
-            .map(|r| r.id.as_str())
-            .collect::<Vec<_>>()
-    };
-    assert!(located("hole:1").is_empty());
-    assert_eq!(
-        located("hole:2"),
-        ["dim:plane:0:min/to/hole:2/0", "dim:plane:1:min/to/hole:2/1"]
-    );
-    for axis in [0, 1] {
-        let c = cs
-            .iter()
-            .find(|c| c.id == format!("dim:plane:{axis}:min/to/hole:1/{axis}"))
-            .unwrap();
-        assert!(c.by.is_empty() && c.why.starts_with("positioned:"));
-    }
+    let (rs, _) = plan(&i);
+    let row = |id: &str| rs.iter().find(|r| r.id == id).unwrap();
+    let x = row("dim:plane:0:min/to/hole:1/0");
+    assert!(matches!(&x.kind, Kind::Location { to, .. } if to.feature == "hole:2"));
+    assert_eq!(x.covers, ["hole:2"]);
+    assert_eq!(row("dim:plane:1:min/to/hole:1/1").covers, ["hole:1"]);
 }
 
 #[test]

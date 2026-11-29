@@ -318,8 +318,8 @@ pub struct Contract {
     /// Hole feature ids (`hole:<faces>`).
     pub members: Vec<FeatureId>,
     pub tolerance: Tolerance,
-    /// Datum labels the locations measure from (a position's datum frame); empty: the policy's
-    /// origins.
+    /// Datum labels the locations measure from (a position's datum frame); empty: the contract
+    /// governs only its members' pitches and bolt circle diameter.
     #[serde(default)]
     pub datums: Vec<String>,
 }
@@ -369,7 +369,8 @@ pub struct Input {
     /// Location contracts; their claims are added to `specified` as `contract:<id>`.
     #[serde(default)]
     pub contracts: Vec<Contract>,
-    /// Features (hole ids) a position tolerance controls: they get no generated location.
+    /// Features (hole ids) a position tolerance controls: a General location shared with
+    /// unpositioned features keeps only those (see `docs/dimensioning.md`).
     #[serde(default)]
     pub positioned: Vec<FeatureId>,
     pub policy: Policy,
@@ -482,7 +483,7 @@ pub struct Conveyed {
     /// Empty only for explicit deferrals (why starts with "deferred:") and for quantities that
     /// are not established: an unknown bottom's depth ("bottom is unknown") and a location with
     /// no physical support ("no physical support"), and a zero-length location ("zero length"),
-    /// and for a location a position tolerance states ("positioned:").
+    /// and a location a round outline's axis states ("on the axis:").
     pub by: Vec<Id>,
     pub why: String,
 }

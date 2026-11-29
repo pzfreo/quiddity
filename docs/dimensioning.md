@@ -116,13 +116,17 @@ through segment's material length, used only to count drilling across narrow sli
 `specified` contains the file's already stated requirements, with its tolerance
 classes and ids; the adapter does not read or reinterpret semantic PMI itself. `contracts` holds
 location contracts (member holes, a `Tolerance`, datum labels): the plan locates each contract's
-members by their own hole grammar from its datums (all the input's when it names none; with
-datums named, only locations from them and pitches), plus a bolt circle's diameter, with the
+members by their own hole grammar from the datums it names (only locations from them, pitches
+and a bolt circle's diameter; a contract naming no datums governs only its pitches and bolt circle
+diameter, as Specify's contracts did), with the
 contract's tolerance, as specified requirements `contract:<generated id>` added before any
 coincident consolidation. A generated location of contracted members along a line the contract
 locates them on is conveyed by the contract's claims. `positioned` lists features a position
-tolerance controls: a generated location of only such features is conveyed (`positioned:`, empty
-`by`) before coincident claims merge, so an unpositioned neighbour keeps its own location.
+tolerance controls (Specify's `retain_unpositioned_targets`): after consolidation, a General
+location (not a pitch) to a hole or pattern that also covers unpositioned features keeps only
+those in its covers, its target moved to an unpositioned member on the same station (1e-4) when it
+named a positioned one; where no unpositioned member shares the station the row is kept as it is,
+for the consumer's rule on a wholly positioned measurement.
 
 ## Output and PMI
 
@@ -155,8 +159,7 @@ these records promise no surviving requirement. An empty `by` means either such 
 deferral or a quantity that is not established: a depth whose bottom is unknown
 (`why` starts `bottom is unknown`), a location with no physical support (`why` starts
 `no physical support`), or a zero-length location, whose target lies on its origin's station
-(`why` starts `zero length`), or a location a position tolerance states (`why` starts
-`positioned:`), or a hole on a round outline's axis (`why` starts `on the axis:`). A zero-length station walk cannot convey a requirement, and a member
+(`why` starts `zero length`), or a hole on a round outline's axis (`why` starts `on the axis:`). A zero-length station walk cannot convey a requirement, and a member
 location without a nonempty pattern proof stays required. Their typed metadata is in
 `input.deferred`. `covers` retains displaced claims.
 

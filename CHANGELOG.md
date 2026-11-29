@@ -68,8 +68,9 @@ in [docs/alpha1.md](docs/alpha1.md).
   inclined holes, which had no location.
 - `dimensioning::Contract` and `Input::contracts` (absent in older JSON): location contracts (an
   answered `hole.location` or `hole.position`: member holes, a `Tolerance`, datum labels). The
-  plan states each contract's member locations (and bolt circle diameter) from its datums by
-  their own hole grammar, before coincident consolidation, as specified requirements
+  plan states each contract's member locations (and bolt circle diameter) from the datums it names
+  by their own hole grammar (a contract naming no datums governs only its pitches and bolt
+  circle, as Specify's did), before coincident consolidation, as specified requirements
   `contract:<id>`, so a General neighbour on the same station cannot swallow a Basic origin; a
   generated location of contracted members along a line the contract locates them on is
   conveyed by it. Specify's per-contract re-plans, coincident replay and `generation_covered`.
@@ -81,10 +82,10 @@ in [docs/alpha1.md](docs/alpha1.md).
   station within the published 0.01 mm. Specify's writer recomputed these (`depth_cylinders`,
   `planar_depth_entry`, `resolve_depth_kind`).
 - `dimensioning::Input::positioned` (absent in older JSON): features a position tolerance
-  controls. Before coincident claims merge, a generated location of positioned features only is
-  conveyed (`positioned: a position tolerance locates it`, empty `by`), and one shared with
-  unpositioned members keeps only those, retargeted to an unpositioned member on the same station
-  (Specify's `retain_unpositioned_targets`). Pitches are unchanged.
+  controls. After consolidation, a General location (not a pitch) to a hole or pattern that also
+  covers unpositioned features keeps only those, its target moved to an unpositioned member on
+  the same station (1e-4) when it named a positioned one; with no such member the row is kept
+  (Specify's `retain_unpositioned_targets`).
 - `dimensioning::Tangent` and `Support::tangent` (absent in older JSON): a curved end (`end:`)
   on a cylinder carries where the bound touches it: a point on the tangent line, the face it lies
   on, the cylinder's axis point and direction and its radius, so a writer can anchor a location
