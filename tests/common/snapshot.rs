@@ -51,7 +51,7 @@ pub fn check_with(root: &Path, name: &str, actual: &Value, equal: &dyn Fn(&Value
     );
     // --check records only after the ordinary comparison succeeded; never an acceptance mode.
     if let Some(dir) = std::env::var_os("QUIDDITY_SNAPSHOT_VERIFY_DIR") {
-        let path = PathBuf::from(dir).join(format!("{name}.json.gz"));
+        let path = PathBuf::from(&dir).join(format!("{name}.json.gz"));
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let mut out = flate2::GzBuilder::new().mtime(0).write(
             std::fs::File::create(path).unwrap(),
@@ -60,6 +60,30 @@ pub fn check_with(root: &Path, name: &str, actual: &Value, equal: &dyn Fn(&Value
         out.write_all(&serde_json::to_vec_pretty(actual).unwrap())
             .unwrap();
         out.finish().unwrap();
+        // Which test checked this snapshot, for the PR tier's map (.config/snapshot-tests.json,
+        // checked by .github/ci_tiers.py --snapshot-owners). Only nextest names the test.
+        if let (Ok(binary), Ok(test)) = (
+            std::env::var("NEXTEST_BINARY_ID"),
+            std::env::var("NEXTEST_TEST_NAME"),
+        ) {
+            let owner = format!("{binary} {test}");
+            // Artifact uploads refuse ':' in file names; the file holds the owner itself.
+            let file: String = owner
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || "_-.".contains(c) {
+                        c
+                    } else {
+                        '+'
+                    }
+                })
+                .collect();
+            let dir = PathBuf::from(dir)
+                .join("owners")
+                .join(format!("{name}.json.gz"));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(file), format!("{owner}\n")).unwrap();
+        }
     }
 }
 
