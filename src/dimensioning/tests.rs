@@ -58,7 +58,7 @@ fn loc(id: &str, a: f64, b: f64, plane: bool) -> Required {
         kind: Kind::Location {
             from: support(&format!("{id}:a"), [a, 0., 0.], plane),
             to: support(&format!("{id}:b"), [b, 0., 0.], plane),
-            axis: 0,
+            direction: axis_direction(0),
         },
         nominal: (b - a).abs(),
         count: 1,
@@ -610,7 +610,7 @@ fn swapping_datum_a_replans_hole_locations_from_the_new_datum() {
         ["hole:1", "hole:2"].map(|h| {
             rs.iter()
                 .find_map(|r| match &r.kind {
-                    Kind::Location { from, to, axis: 0 } if to.feature == h => {
+                    Kind::Location { from, to, .. } if r.kind.axis() == Some(0) && to.feature == h => {
                         Some((from.faces.clone(), r.nominal))
                     }
                     _ => None,
@@ -778,9 +778,10 @@ fn a_pitch_witness_pair_lies_on_one_row_not_a_diagonal() {
         .iter()
         .filter(|r| matches!(r.pattern, Some(PatternRole::Pitch { .. })))
     {
-        let Kind::Location { from, to, axis } = &r.kind else {
+        let Kind::Location { from, to, .. } = &r.kind else {
             panic!("pitch must be a location")
         };
+        let axis = &r.kind.axis().unwrap();
         let other = 1 - axis;
         assert!((from.at[other] - to.at[other]).abs() < 1e-9, "{}", r.id);
         assert!((r.nominal - (to.at[*axis] - from.at[*axis]).abs()).abs() < 1e-9);
@@ -807,9 +808,10 @@ fn pitch_endpoints_are_actual_members_with_only_their_own_faces() {
             .iter()
             .filter(|r| matches!(r.pattern, Some(PatternRole::Pitch { .. })))
         {
-            let Kind::Location { from, to, axis } = &r.kind else {
+            let Kind::Location { from, to, .. } = &r.kind else {
                 panic!("pitch must be a location")
             };
+            let axis = &r.kind.axis().unwrap();
             for endpoint in [from, to] {
                 let member = i
                     .holes
@@ -868,7 +870,7 @@ fn a_side_without_a_plane_locates_from_its_curved_end_face_or_reports_no_support
         let (from, n) = rs
             .iter()
             .find_map(|r| match &r.kind {
-                Kind::Location { from, to, axis: 0 } if to.feature == "hole:1" => {
+                Kind::Location { from, to, .. } if r.kind.axis() == Some(0) && to.feature == "hole:1" => {
                     Some((from, r.nominal))
                 }
                 _ => None,
@@ -876,7 +878,7 @@ fn a_side_without_a_plane_locates_from_its_curved_end_face_or_reports_no_support
             .unwrap();
         assert_eq!((from.faces.as_slice(), n), (&[face][..], nominal));
         assert!(rs.iter().any(|r| matches!(&r.kind,
-            Kind::Location { from, to, axis: 0 } if from.faces == [50] && to.faces == [51])
+            Kind::Location { from, to, .. } if r.kind.axis() == Some(0) && from.faces == [50] && to.faces == [51])
             && r.nominal == 100.));
         assert!(rs.iter().all(|r| !matches!(&r.kind,
             Kind::Location { from, to, .. } if from.faces.is_empty() || to.faces.is_empty())));
@@ -959,7 +961,7 @@ fn step_and_hole_origins_follow_top_datum_maximum_and_x_max_datum() {
         let nominal = |rs: &[Required], target: &str, axis| {
             rs.iter()
                 .find_map(|r| match &r.kind {
-                    Kind::Location { to, axis: k, .. } if to.feature == target && *k == axis => {
+                    Kind::Location { to, .. } if to.feature == target && r.kind.axis() == Some(axis) => {
                         Some(r.nominal)
                     }
                     _ => None,
@@ -997,8 +999,8 @@ fn step_and_hole_origins_follow_top_datum_maximum_and_x_max_datum() {
         assert!(
             rs.iter()
                 .filter_map(|r| match &r.kind {
-                    Kind::Location { from, to, axis: k }
-                        if *k == axis && (to.feature == "hole:1" || &to.feature == target) =>
+                    Kind::Location { from, to, .. }
+                        if r.kind.axis() == Some(axis) && (to.feature == "hole:1" || &to.feature == target) =>
                         Some(from.feature.as_str()),
                     _ => None,
                 })
@@ -1222,15 +1224,15 @@ fn turned_envelope_states_its_length_and_outer_diameter() {
     let lengths: Vec<_> = rs
         .iter()
         .filter(|r| {
-            matches!(&r.kind, Kind::Location { from, to, axis: 2 }
-            if from.plane && to.plane && r.covers.contains(&from.feature)
+            matches!(&r.kind, Kind::Location { from, to, .. }
+            if r.kind.axis() == Some(2) && from.plane && to.plane && r.covers.contains(&from.feature)
                 && r.covers.contains(&to.feature))
         })
         .map(|r| r.nominal)
         .collect();
     assert_eq!(lengths, [32.]);
     assert!(!rs.iter().any(
-        |r| matches!(&r.kind, Kind::Location { axis, .. } if *axis != 2
+        |r| matches!(&r.kind, Kind::Location { .. } if r.kind.axis() != Some(2)
         && r.covers.len() == 2 && r.covers.iter().all(|c| c.starts_with("end:")))
     ));
     assert!(rs.iter().any(|r| r.nominal == 10.
@@ -1703,8 +1705,8 @@ fn step_heights_sit_on_exact_plane_stations_and_split_mixed_clusters() {
     let on = required
         .iter()
         .filter(|r| {
-            matches!(&r.kind, Kind::Location { to, axis: 2, .. }
-            if (to.at[2] - station.support.at[2]).abs() < 1e-4)
+            matches!(&r.kind, Kind::Location { to, .. }
+            if r.kind.axis() == Some(2) && (to.at[2] - station.support.at[2]).abs() < 1e-4)
         })
         .count();
     assert_eq!(on, 1);
@@ -1773,7 +1775,7 @@ fn a_chamfered_bores_depth_starts_at_the_face_it_is_drilled_from() {
         .unwrap();
     assert_eq!(depth.nominal, 101.6);
     assert!(!rs.iter().any(|r| matches!(&r.kind,
-        Kind::Location { to, axis: 2, .. } if to.faces == [38])));
+        Kind::Location { to, .. } if r.kind.axis() == Some(2) && to.faces == [38])));
     // The spindle: the 4.2 bore under a 0.8 mm chamfer on the top face (0), floor face 5.
     let i = read("spindle-sample.step.gz");
     let hole = i.holes.iter().find(|h| h.diameter == 4.2).unwrap();
@@ -1805,8 +1807,8 @@ fn curved_ends_are_measured_at_their_tangent_on_real_parts() {
                 Kind::Location {
                     from,
                     to: t,
-                    axis: k,
-                } if *k == axis && t.feature == to && from.feature.starts_with("end:") => {
+                    ..
+                } if r.kind.axis() == Some(axis) && t.feature == to && from.feature.starts_with("end:") => {
                     Some((from.clone(), r.nominal))
                 }
                 _ => None,
@@ -1827,8 +1829,8 @@ fn curved_ends_are_measured_at_their_tangent_on_real_parts() {
     }
     assert!(
         rs.iter()
-            .any(|r| matches!(&r.kind, Kind::Location { from, to, axis: 0 }
-        if from.feature.starts_with("end:") && to.feature.starts_with("end:"))
+            .any(|r| matches!(&r.kind, Kind::Location { from, to, .. }
+        if r.kind.axis() == Some(0) && from.feature.starts_with("end:") && to.feature.starts_with("end:"))
                 && (r.nominal - 680.).abs() < 1e-6)
     );
     // cgb202: hole 1279 from the true x extreme, not from plane 1634 inside it.
@@ -1917,8 +1919,8 @@ fn stated_locations_are_one_chain_the_plan_connects_once() {
     let x_from_4: Vec<_> = rs
         .iter()
         .filter(|r| {
-            matches!(&r.kind, Kind::Location { from, to, axis: 0 }
-            if from.feature == "plane:4" && to.plane)
+            matches!(&r.kind, Kind::Location { from, to, .. }
+            if r.kind.axis() == Some(0) && from.feature == "plane:4" && to.plane)
         })
         .map(|r| r.id.as_str())
         .collect();
@@ -2075,8 +2077,8 @@ fn every_interior_plane_level_is_located_at_its_exact_station() {
                 continue;
             }
             let located = rs.iter().any(|r| {
-                matches!(&r.kind, Kind::Location { to, axis, .. }
-                    if *axis == p.axis && to.body == p.support.body && to.at[p.axis] == at)
+                matches!(&r.kind, Kind::Location { to, .. }
+                    if r.kind.axis() == Some(p.axis) && to.body == p.support.body && to.at[p.axis] == at)
             }) || cs.iter().any(|c| {
                 c.id.ends_with(&format!("/to/{}/{}", p.support.feature, p.axis))
             });

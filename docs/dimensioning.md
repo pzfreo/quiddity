@@ -101,7 +101,8 @@ classes and ids; the adapter does not read or reinterpret semantic PMI itself.
 
 `plan(&Input) -> (Vec<Required>, Vec<Conveyed>)` returns sorted, deterministic values.
 `Required` has an id, `Kind::Size { feature, role, kind }` or
-`Kind::Location { from, to, axis }`, nominal, count, optional `PatternRole`, tolerance,
+`Kind::Location { from, to, direction }` (a unit normal; `Kind::axis()` names a principal
+one, and older JSON's integer `axis` reads as its direction), nominal, count, optional `PatternRole`, tolerance,
 optional reference carrying ids, and all covered feature ids. Separate bore, blind
 depth, counterbore, spotface, outer-step and countersink quantities are separate size
 requirements. A drawing may combine these into one callout; a callout count and an

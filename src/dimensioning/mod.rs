@@ -265,11 +265,51 @@ pub enum Kind {
         role: String,
         kind: SizeKind,
     },
+    /// The distance between `from` and `to` along `direction`: a unit vector, the normal of
+    /// the planes it measures (pointing to a positive first non-zero component), so a principal
+    /// location is along `[1, 0, 0]`, `[0, 1, 0]` or `[0, 0, 1]`. JSON written before 0.7.0 with
+    /// an integer `axis` reads as that axis's direction.
     Location {
         from: Support,
         to: Support,
-        axis: usize,
+        #[serde(alias = "axis", deserialize_with = "direction_or_axis")]
+        direction: Point,
     },
+}
+
+/// A location's direction, or an older JSON's principal axis index.
+fn direction_or_axis<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Point, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Either {
+        Axis(usize),
+        Direction(Point),
+    }
+    match Either::deserialize(d)? {
+        Either::Axis(k) if k < 3 => Ok(axis_direction(k)),
+        Either::Axis(k) => Err(serde::de::Error::custom(format!("axis {k} is not 0, 1 or 2"))),
+        Either::Direction(p) => Ok(p),
+    }
+}
+
+/// The unit direction of principal axis `k` (0, 1 or 2).
+#[must_use]
+pub fn axis_direction(k: usize) -> Point {
+    let mut d = [0.; 3];
+    d[k] = 1.;
+    d
+}
+
+impl Kind {
+    /// A location's principal axis (0, 1 or 2), if its direction is one; `None` for a size or
+    /// an oblique location.
+    #[must_use]
+    pub fn axis(&self) -> Option<usize> {
+        match self {
+            Kind::Location { direction, .. } => (0..3).find(|&k| *direction == axis_direction(k)),
+            Kind::Size { .. } => None,
+        }
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

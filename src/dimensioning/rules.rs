@@ -46,14 +46,45 @@ pub(super) fn location(
     pattern: Option<PatternRole>,
     input: &Input,
 ) -> Required {
+    location_along(from, to, axis_direction(axis), pattern, input)
+}
+/// A unit direction's station of `at`.
+pub(super) fn station(at: Point, direction: Point) -> f64 {
+    at[0] * direction[0] + at[1] * direction[1] + at[2] * direction[2]
+}
+/// A location's line: its direction's exact bits (directions are canonical per line).
+type Line = [u64; 3];
+fn line_of(direction: Point) -> Line {
+    direction.map(f64::to_bits)
+}
+/// The axis label of a location id: the principal axis, else `normal` (the two planes' own
+/// ids name the line).
+fn axis_label(direction: Point) -> String {
+    (0..3)
+        .find(|&k| direction == axis_direction(k))
+        .map_or_else(|| "normal".into(), |k| k.to_string())
+}
+/// From `from` to `to` along a unit `direction`.
+pub(super) fn location_along(
+    from: &Support,
+    to: &Support,
+    direction: Point,
+    pattern: Option<PatternRole>,
+    input: &Input,
+) -> Required {
     Required {
-        id: format!("dim:{}/to/{}/{}", from.feature, to.feature, axis),
+        id: format!(
+            "dim:{}/to/{}/{}",
+            from.feature,
+            to.feature,
+            axis_label(direction)
+        ),
         kind: Kind::Location {
             from: from.clone(),
             to: to.clone(),
-            axis,
+            direction,
         },
-        nominal: (to.at[axis] - from.at[axis]).abs(),
+        nominal: (station(to.at, direction) - station(from.at, direction)).abs(),
         count: 1,
         pattern,
         tolerance: tolerance(input),
@@ -494,7 +525,7 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
                 std::slice::from_ref(&m.support.feature),
                 input,
             ) {
-                let Kind::Location { axis, .. } = r.kind else {
+                let Kind::Location { direction, .. } = r.kind else {
                     unreachable!()
                 };
                 // A member on its origin's station is reported as zero length (below), and a
@@ -510,7 +541,7 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
                     .chain(&spacing)
                     .filter(|s| s.nominal > NEAR || !matches!(s.kind, Kind::Location { .. }))
                     .filter(|s| {
-                        matches!(&s.kind,Kind::Location { axis:a, .. } if *a==axis)
+                        matches!(&s.kind, Kind::Location { direction: d, .. } if *d == direction)
                             || matches!(p.arrangement, Arrangement::BoltCircle { .. })
                     })
                     .map(|r| r.id.clone())
@@ -612,25 +643,30 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
     // physical origin, so its locations are reported instead of anchored to the bounding box.
     // A zero-length location (the target lies on its origin's station) is reported, not dropped.
     out.retain(|r| match &r.kind {
-        Kind::Location { axis, .. } if r.nominal <= NEAR => {
+        Kind::Location { direction, .. } if r.nominal <= NEAR => {
             conveyed.push(Conveyed {
                 id: r.id.clone(),
                 by: vec![],
                 why: format!(
-                    "zero length: the target lies on its origin's station along axis {axis}"
+                    "zero length: the target lies on its origin's station along axis {}",
+                    axis_label(*direction)
                 ),
             });
             false
         }
-        Kind::Location { from, to, axis }
-            if from.faces.is_empty() && from.feature.starts_with("envelope:")
-                || to.faces.is_empty() && to.feature.starts_with("envelope:") =>
+        Kind::Location {
+            from,
+            to,
+            direction,
+        } if from.faces.is_empty() && from.feature.starts_with("envelope:")
+            || to.faces.is_empty() && to.feature.starts_with("envelope:") =>
         {
             conveyed.push(Conveyed {
                 id: r.id.clone(),
                 by: vec![],
                 why: format!(
-                    "no physical support: no principal plane on axis {axis} to locate from"
+                    "no physical support: no principal plane on axis {} to locate from",
+                    axis_label(*direction)
                 ),
             });
             false
@@ -747,15 +783,23 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
 /// reach gets one generated connection, to its station nearest that interval's other end (the
 /// origin), and every other generated interval from there into the chain is conveyed by it.
 fn specified_chains(out: &mut Vec<Required>, conveyed: &mut Vec<Conveyed>, input: &Input) {
-    type Edge = (usize, Option<usize>, f64, f64, Id);
-    type Chain = (usize, Option<usize>, i64, i64);
+    type Edge = (Line, Option<usize>, f64, f64, Id);
+    type Chain = (Line, Option<usize>, i64, i64);
     let edges: Vec<Edge> = input
         .specified
         .iter()
         .filter_map(|r| match &r.kind {
-            Kind::Location { from, to, axis } if from.body == to.body => {
-                Some((*axis, from.body, from.at[*axis], to.at[*axis], r.id.clone()))
-            }
+            Kind::Location {
+                from,
+                to,
+                direction,
+            } if from.body == to.body => Some((
+                line_of(*direction),
+                from.body,
+                station(from.at, *direction),
+                station(to.at, *direction),
+                r.id.clone(),
+            )),
             _ => None,
         })
         .collect();
@@ -763,7 +807,7 @@ fn specified_chains(out: &mut Vec<Required>, conveyed: &mut Vec<Conveyed>, input
         return;
     }
     // The specified route between two stations, if one exists.
-    let route = |axis: usize, body: Option<usize>, a: f64, b: f64| -> Option<Vec<Id>> {
+    let route = |axis: Line, body: Option<usize>, a: f64, b: f64| -> Option<Vec<Id>> {
         let edges: Vec<_> = edges
             .iter()
             .filter(|e| e.0 == axis && e.1 == body)
@@ -783,10 +827,16 @@ fn specified_chains(out: &mut Vec<Required>, conveyed: &mut Vec<Conveyed>, input
     let mut joined = Vec::new();
     let mut into: BTreeMap<Chain, Vec<(usize, f64)>> = BTreeMap::new();
     for (n, r) in out.iter().enumerate().filter(|(_, r)| generated(r)) {
-        let Kind::Location { from, to, axis } = &r.kind else {
+        let Kind::Location {
+            from,
+            to,
+            direction,
+        } = &r.kind
+        else {
             unreachable!()
         };
-        let (a, b) = (from.at[*axis], to.at[*axis]);
+        let axis = &line_of(*direction);
+        let (a, b) = (station(from.at, *direction), station(to.at, *direction));
         let on = |x: f64| {
             edges
                 .iter()
@@ -857,7 +907,7 @@ fn specified_chains(out: &mut Vec<Required>, conveyed: &mut Vec<Conveyed>, input
     });
 }
 /// A straight depth's span: body, axis, entry and end stations, and the depth's id.
-type DepthSpan = (Option<usize>, usize, f64, f64, Id);
+type DepthSpan = (Option<usize>, Line, f64, f64, Id);
 /// Recognition publishes hole and enlargement depths to 0.01 mm.
 const DEPTH_NEAR: f64 = 0.0051;
 
@@ -936,7 +986,13 @@ fn depth_spans(
                     .map(|p| p.support.at[axis])
             };
             if let (Some(entry), Some(end)) = (own(entry), own(end)) {
-                spans.push((h.support.body, axis, entry, end, r.id.clone()));
+                spans.push((
+                    h.support.body,
+                    line_of(axis_direction(axis)),
+                    entry,
+                    end,
+                    r.id.clone(),
+                ));
             }
         }
     }
@@ -973,13 +1029,15 @@ fn depth_spans(
     });
     spans
 }
-fn span(r: &Required) -> Option<(usize, f64, f64)> {
-    if let Kind::Location { from, to, axis } = &r.kind {
-        Some((
-            *axis,
-            from.at[*axis].min(to.at[*axis]),
-            from.at[*axis].max(to.at[*axis]),
-        ))
+fn span(r: &Required) -> Option<(Line, f64, f64)> {
+    if let Kind::Location {
+        from,
+        to,
+        direction,
+    } = &r.kind
+    {
+        let (a, b) = (station(from.at, *direction), station(to.at, *direction));
+        Some((line_of(*direction), a.min(b), a.max(b)))
     } else {
         None
     }
@@ -1004,18 +1062,18 @@ fn specified_equivalent(a: &Required, b: &Required) -> bool {
             Kind::Location {
                 from: af,
                 to: at,
-                axis: ak,
+                direction: ak,
             },
             Kind::Location {
                 from: bf,
                 to: bt,
-                axis: bk,
+                direction: bk,
             },
         ) => {
             let support = |a: &Support, b: &Support| {
                 a.feature == b.feature
                     && a.body == b.body
-                    && near(a.at[*ak], b.at[*ak])
+                    && near(station(a.at, *ak), station(b.at, *ak))
                     && a.faces.iter().collect::<BTreeSet<_>>() == b.faces.iter().collect()
             };
             ak == bk
@@ -1049,7 +1107,7 @@ fn same(a: &Required, b: &Required) -> bool {
         _ => a.kind == b.kind && near(a.nominal, b.nominal),
     }
 }
-fn plane_span(r: &Required) -> Option<(usize, f64, f64)> {
+fn plane_span(r: &Required) -> Option<(Line, f64, f64)> {
     match &r.kind {
         Kind::Location { from, to, .. }
             if from.plane
@@ -1066,7 +1124,7 @@ fn plane_span(r: &Required) -> Option<(usize, f64, f64)> {
 /// Draftwright lint's bounded breadth-first station walk. Point locations and pitches
 /// alone are not edges. A merged plane claim preserves its survivor's plane ownership;
 /// equality of scalar values alone is not physical determination.
-fn path(edges: &[(usize, f64, f64, Id)], target: (usize, f64, f64)) -> Option<Vec<Id>> {
+fn path(edges: &[(Line, f64, f64, Id)], target: (Line, f64, f64)) -> Option<Vec<Id>> {
     let (axis, lo, hi) = target;
     let mut queue = vec![(lo, Vec::new())];
     let mut seen = vec![lo];

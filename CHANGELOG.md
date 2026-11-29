@@ -6,6 +6,15 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ## Unreleased
 
+### Breaking (Rust API)
+
+- `dimensioning::Kind::Location`'s `axis: usize` is now `direction: Point`, the unit normal of the
+  planes it measures (a principal location is along `[1, 0, 0]`, `[0, 1, 0]` or `[0, 0, 1]`), so
+  a location can run along an inclined plane's normal. `Kind::axis()` gives a principal
+  location's axis index and `dimensioning::axis_direction(k)` the direction of axis `k`. JSON
+  with the old integer `axis` still reads. Principal location ids are unchanged
+  (`dim:<from>/to/<to>/<k>`); an inclined one ends in `/normal`.
+
 ### Added
 
 - `dimensioning::FeatureSize` and `Input::sizes` (absent in older JSON): recognised feature sizes
