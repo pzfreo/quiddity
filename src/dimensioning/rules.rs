@@ -346,9 +346,6 @@ pub(super) fn inclined_origins(input: &Input) -> Vec<(Point, Support)> {
         })
         .collect()
 }
-/// An unpatterned hole on no principal axis (Specify's locations.rs `along`/`references`/
-/// `distance`): from each principal origin and each inclined line's origin whose normal is
-/// square to its axis, to the axis.
 /// A hole's support as its sizes and locations carry it: its faces without a planar floor
 /// (`Hole::carriers`); the feature id and station are its own.
 fn carried(h: &Hole) -> Support {
@@ -358,6 +355,9 @@ fn carried(h: &Hole) -> Support {
     }
     s
 }
+/// An unpatterned hole on no principal axis (Specify's locations.rs `along`/`references`/
+/// `distance`): from each principal origin and each inclined line's origin whose normal is
+/// square to its axis, to the axis.
 fn locate_inclined(hole: &Hole, input: &Input) -> Vec<Required> {
     let carrier = carried(hole);
     let norm = station(hole.direction, hole.direction).sqrt();
@@ -796,8 +796,9 @@ fn connect_envelope(required: &mut Vec<Required>, input: &Input) {
         if from.faces.is_empty() || near(at, lo.at[axis]) || near(at, hi.at[axis]) {
             continue;
         }
-        // The stations the origin reaches through located spans along this axis.
-        let edges: Vec<(f64, f64)> = required
+        // The stations the origin reaches through located spans along this axis, and through
+        // each stated depth's span (its published ends) on a hole drilled along it.
+        let mut edges: Vec<(f64, f64)> = required
             .iter()
             .filter(|r| r.kind.axis() == Some(axis))
             .filter_map(|r| match &r.kind {
@@ -805,6 +806,28 @@ fn connect_envelope(required: &mut Vec<Required>, input: &Input) {
                 _ => None,
             })
             .collect();
+        for r in required.iter().filter(|r| is_depth(r)) {
+            let Kind::Size { role, .. } = &r.kind else {
+                continue;
+            };
+            for h in input.holes.iter().filter(|h| {
+                r.covers.contains(&h.support.feature) && principal(h.direction) == Some(axis)
+            }) {
+                let ends = if role == "bore.depth" {
+                    &h.ends
+                } else {
+                    match h.details.iter().find(|s| &s.role == role) {
+                        Some(s) => &s.ends,
+                        None => continue,
+                    }
+                };
+                if let [a, b] = &ends[..] {
+                    // Ends are stations along the hole's direction, which is +/- this axis.
+                    let sign = h.direction[axis].signum();
+                    edges.push((sign * a.station, sign * b.station));
+                }
+            }
+        }
         let mut reached = vec![at];
         let mut grew = true;
         while grew {

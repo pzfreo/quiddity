@@ -2686,6 +2686,22 @@ fn an_interior_origin_is_joined_to_the_envelope() {
             .iter()
             .any(|(id, _)| *id == "dim:plane:2/to/plane:8/2")
     );
+    // A stated depth is a link too: GRM-03 with its blind bore's floor (plane 13) as the datum.
+    // The 3.8 bore depth from plane 11 already joins the origin to that end; no bridge repeats it.
+    let path = std::path::PathBuf::from(std::env::var_os("QUIDDITY_CORPUS").unwrap())
+        .join("gramel/GRM-03_thumbwheel_drive_screw.step");
+    let part = crate::read_step_file(&path).unwrap();
+    let mut i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    i.datums = vec![Datum::new("A".into(), vec![13])];
+    let rs = plan(&i).0;
+    assert!(rs.iter().any(|r| r.id == "dim:hole:12.13/bore.depth"));
+    assert!(
+        !rs.iter().any(|r| r.id.starts_with("dim:plane:13/to/plane:")
+            && r.kind.axis() == Some(0)
+            && (r.nominal - 3.8).abs() < 1e-6),
+        "{:?}",
+        rs.iter().map(|r| (&r.id, r.nominal)).collect::<Vec<_>>()
+    );
 }
 
 #[test]

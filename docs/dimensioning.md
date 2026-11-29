@@ -98,7 +98,8 @@ plane, is deferred as `inclined origin`: its angle and offset from the principal
 planned. An unpatterned hole on no principal axis is
 located from each principal origin and each inclined line origin whose normal is square to its
 axis. Outer prismatic extents are required between real faces on both bounds. When an axis's origin is interior (a datum between the ends) and no location joins its
-station to either end, one location joins it to the nearer end, so every station is reached
+station to either end (a stated depth's span counts as a link), one location joins it to the
+nearer end, so every station is reached
 from the origin without closing a chain. A side
 with no principal plane on its bound measures from the curved (or inclined) face(s) touching it,
 at the tangent station (`Input.ends`, `plane: false`; on a cylinder `Support::tangent` gives the
