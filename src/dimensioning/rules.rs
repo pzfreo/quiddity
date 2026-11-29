@@ -308,16 +308,25 @@ fn pitch(
     input: &Input,
 ) -> Required {
     // A grid station may have several members. One actual member witnesses each
-    // endpoint; the pattern's pitch applies to the remaining parallel rows too.
-    let station = |value| {
+    // endpoint; the pattern's pitch applies to the remaining parallel rows too. The second
+    // witness lies on the first's row (equal on the other cross axis), never diagonally.
+    let station = |value, row: Option<&Support>| {
         &members
             .iter()
-            .filter(|m| near(m.support.at[axis], value))
+            .filter(|m| {
+                near(m.support.at[axis], value)
+                    && row.is_none_or(|r| {
+                        (0..3)
+                            .filter(|&j| j != axis && Some(j) != principal(m.direction))
+                            .all(|j| near(m.support.at[j], r.at[j]))
+                    })
+            })
             .min_by_key(|m| &m.support.feature)
             .expect("occupied pattern station")
             .support
     };
-    let (a, b) = (station(values[0]), station(values[1]));
+    let a = station(values[0], None);
+    let b = station(values[1], Some(a));
     let mut r = location(
         a,
         b,

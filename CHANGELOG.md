@@ -11,6 +11,9 @@ in [docs/alpha1.md](docs/alpha1.md).
 - The dimensioning plan states no `bore.depth` for a hole whose bottom is unknown: the bore's
   extent is not an established blind drilling depth. It is conveyed with that reason instead
   (gramel/string_post's 5.4, CTC-02's six 85.95 bores).
+- A planned pattern pitch's two witness members lie on one row of the pattern: the second is the
+  member aligned with the first, not the lowest-numbered member at its station, which could be
+  diagonal. Nominals are unchanged.
 
 ## 0.7.0-rc.2 (2026-11-29)
 

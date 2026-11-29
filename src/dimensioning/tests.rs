@@ -664,6 +664,30 @@ fn specified_tolerance_replaces_generated_equivalent_without_merging_other_featu
 }
 
 #[test]
+fn a_pitch_witness_pair_lies_on_one_row_not_a_diagonal() {
+    // The lowest-id member at the second station (hole:1) is diagonal to the first witness.
+    let mut i = input();
+    i.holes = vec![
+        hole(0, 10., 15.),
+        hole(1, 30., 45.),
+        hole(2, 30., 15.),
+        hole(3, 10., 45.),
+    ];
+    i.patterns.push(pattern(&i, Arrangement::Grid));
+    for r in plan(&i)
+        .0
+        .iter()
+        .filter(|r| matches!(r.pattern, Some(PatternRole::Pitch { .. })))
+    {
+        let Kind::Location { from, to, axis } = &r.kind else {
+            panic!("pitch must be a location")
+        };
+        let other = 1 - axis;
+        assert!((from.at[other] - to.at[other]).abs() < 1e-9, "{}", r.id);
+        assert!((r.nominal - (to.at[*axis] - from.at[*axis]).abs()).abs() < 1e-9);
+    }
+}
+#[test]
 fn pitch_endpoints_are_actual_members_with_only_their_own_faces() {
     for arrangement in [Arrangement::Line, Arrangement::Grid] {
         let mut i = input();
