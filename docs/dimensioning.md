@@ -59,7 +59,7 @@ The height ladder uses only interior horizontal support proposals (0.5 mm cluste
 1% projected area, interior margin min(0.6 mm, a quarter of the body's height)). Clustering
 only finds the levels: each height is one exact principal plane station, so a cluster over
 several planes gives one height per plane, and a level face on no principal plane is deferred
-as `inclined level`.
+as `inclined plane`, with its inclination ("a plane inclined N° to the axis (a draft face)").
 Pocket/recess floors and walls, slot walls, boss/pad tops, turned faces, chamfers,
 fillets and other later-slice feature faces remain owned by their accepted families;
 they never become raw plane intervals. Pocket floor and cylindrical boss cap ownership includes consulted
@@ -98,7 +98,8 @@ plane rather than a point/axis. Requirement ids derive from faces and semantic
 roles; group ids derive from sorted member ids. Actual patterns use `pattern[...]`;
 counted unpatterned sizes use `multiple[...]` (MultipleElements). Pitch endpoints
 are actual member-hole supports, with that member's stable id and faces. On a grid,
-the lexical first member at each station witnesses its pitch; other rows are
+the lexical first member at the first station and the lexical first member aligned with it
+(on its row) at the second witness the pitch; other rows are
 covered by the pattern membership and interval count. First-member line locations
 also name the actual first hole. They are stable under recognition
 list permutations, not across arbitrary renumbering of the source B-rep. Use
@@ -106,9 +107,12 @@ quiddity correspondence to transport ids across changed topology. Characteristic
 numbers can attach to these ids. `Conveyed` explicitly maps retired member or
 coincident requirements to surviving ids with a reason. Its `by` is flattened;
 consumers need not follow chains of omitted ids. Explicit deferrals are also returned
-as `Conveyed` with an empty `by` and `why = "deferred: owned by <family> (later slice)"`;
-these records promise no surviving requirement. An empty `by` always means a
-deferral; a zero-length station walk cannot convey a requirement, and a member
+as `Conveyed` with an empty `by` and `why = "deferred: owned by <family> (later slice)"`
+(or `"deferred: <reason>"` when the deferral carries one, e.g. an inclined plane);
+these records promise no surviving requirement. An empty `by` means either such a
+deferral or a quantity that is not established: a depth whose bottom is unknown
+(`why` starts `bottom is unknown`) or a location with no physical support (`why` starts
+`no physical support`). A zero-length station walk cannot convey a requirement, and a member
 location without a nonempty pattern proof stays required. Their typed metadata is in
 `input.deferred`. `covers` retains displaced claims.
 

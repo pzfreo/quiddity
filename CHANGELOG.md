@@ -31,7 +31,8 @@ in [docs/alpha1.md](docs/alpha1.md).
   station: a cluster spanning several planes gives one height per plane (FTC-09's 98/100 height
   is 48.1, not 47.625, and no longer repeated by a shoulder). Faces of a level that lie on no
   principal plane (inclined, as on FTC-07 and mfcad 10156) give no height and are reported as
-  `deferred:inclined level:*`.
+  `deferred:inclined plane:*`, reason "a plane inclined N° to the axis (a draft face) has no
+  principal station" (`Deferred` gains an optional `reason`).
 
 ### Changed
 

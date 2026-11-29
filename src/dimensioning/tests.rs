@@ -657,11 +657,13 @@ fn recognition_order_member_order_and_faces_do_not_change_output_or_ids() {
             id: "deferred:pocket:42".into(),
             faces: vec![42],
             family: "pockets".into(),
+            reason: None,
         },
         Deferred {
             id: "deferred:slot:43".into(),
             faces: vec![43],
             family: "slots".into(),
+            reason: None,
         },
     ];
     let expected = plan(&i);

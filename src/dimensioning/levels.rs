@@ -190,6 +190,7 @@ fn deferred(family: &str, faces: &[usize]) -> Deferred {
         id: format!("deferred:{}", super::recognition::face_id(family, &faces)),
         faces,
         family: family.into(),
+        reason: None,
     }
 }
 
@@ -371,6 +372,7 @@ pub(super) fn recognise(
                     "turned envelope"
                 }
                 .into(),
+                reason: None,
             });
         }
     }
@@ -480,8 +482,8 @@ pub(super) fn recognise(
     }
     // A clustered level (faces within 0.5 of each other) is evidence, not a station: each
     // height is one exact principal plane (per body), so a cluster spanning several planes
-    // splits into one height per plane. A face on no z plane (an inclined level) has no
-    // station: it gives no height and is reported as a later-slice owner instead.
+    // splits into one height per plane. A face on no z plane (inclined: a draft face) has no
+    // station: it gives no height and is deferred with its inclination instead.
     let mut heights: Vec<Support> = Vec::new();
     for &z in &zs {
         let mut inclined = Vec::new();
@@ -514,8 +516,37 @@ pub(super) fn recognise(
                 }
             }
         }
-        if !inclined.is_empty() {
-            deferreds.push(deferred("inclined level", &inclined));
+        // One deferral per inclination (0.1 degree), naming it: a draft face, not a feature.
+        let mut by_angle: std::collections::BTreeMap<i64, Vec<usize>> = Default::default();
+        for &f in &inclined {
+            let tilt = match &part.faces[f].surface {
+                crate::kernel::geom::Surface::Plane { frame } => {
+                    let n = frame.z;
+                    let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+                    (n[2].abs() / len).min(1.).acos().to_degrees()
+                }
+                _ => f64::NAN,
+            };
+            by_angle
+                .entry(if tilt.is_finite() {
+                    (tilt * 10.).round() as i64
+                } else {
+                    -1
+                })
+                .or_default()
+                .push(f);
+        }
+        for (tenths, faces) in by_angle {
+            let mut d = deferred("inclined plane", &faces);
+            d.reason = Some(if tenths < 0 {
+                "a level face on no plane has no principal station".into()
+            } else {
+                format!(
+                    "a plane inclined {:.1}\u{b0} to the axis (a draft face) has no principal station",
+                    tenths as f64 / 10.
+                )
+            });
+            deferreds.push(d);
         }
     }
     for s in &mut heights {

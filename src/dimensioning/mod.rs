@@ -142,6 +142,9 @@ pub struct Deferred {
     pub id: Id,
     pub faces: Vec<usize>,
     pub family: String,
+    /// Why it is deferred, when the family alone does not say (e.g. an inclined plane's angle).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -273,8 +276,9 @@ impl Required {
 #[non_exhaustive]
 pub struct Conveyed {
     pub id: Id,
-    /// Empty only for explicit later-slice deferrals (why starts with "deferred:") and for a
-    /// quantity recognition could not establish (an unknown bottom's depth).
+    /// Empty only for explicit deferrals (why starts with "deferred:") and for quantities that
+    /// are not established: an unknown bottom's depth ("bottom is unknown") and a location with
+    /// no physical support ("no physical support").
     pub by: Vec<Id>,
     pub why: String,
 }

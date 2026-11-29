@@ -623,7 +623,10 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
     conveyed.extend(input.deferred.iter().map(|d| Conveyed {
         id: d.id.clone(),
         by: vec![],
-        why: format!("deferred: owned by {} (later slice)", d.family),
+        why: d.reason.as_ref().map_or_else(
+            || format!("deferred: owned by {} (later slice)", d.family),
+            |r| format!("deferred: {r}"),
+        ),
     }));
     conveyed.sort_by(|a, b| a.id.cmp(&b.id));
     conveyed.dedup_by(|a, b| a.id == b.id);
