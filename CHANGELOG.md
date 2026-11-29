@@ -26,6 +26,16 @@ in [docs/alpha1.md](docs/alpha1.md).
   principal plane (inclined, as on FTC-07 and mfcad 10156) give no height and are reported as
   `deferred:inclined level:*`.
 
+### Changed
+
+- The dimensioning plan never anchors a location to the bounding box (`envelope:*`, a support
+  with no faces). An axis whose bound has no plane measures from its extreme principal plane;
+  an axis with no principal plane at all gets no location, and the location is conveyed as
+  having no physical support. The overall extent is stated only between planes on both bounds
+  (otherwise `dim:envelope:<axis>:overall` is conveyed). 18 of the 45 parity parts change
+  (e.g. CTC-02's x locations now from plane 214; the pin's and GRM-03's hole locations are
+  reported).
+
 ## 0.7.0-rc.2 (2026-11-29)
 
 ### Fixed

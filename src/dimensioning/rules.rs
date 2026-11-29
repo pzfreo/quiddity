@@ -542,7 +542,25 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
                     .into(),
             }),
     );
-    out.extend(super::levels::requirements(input));
+    out.extend(super::levels::requirements(input, &mut conveyed));
+    // A location is stated between real faces only: an axis with no principal plane has no
+    // physical origin, so its locations are reported instead of anchored to the bounding box.
+    out.retain(|r| match &r.kind {
+        Kind::Location { from, to, axis }
+            if from.faces.is_empty() && from.feature.starts_with("envelope:")
+                || to.faces.is_empty() && to.feature.starts_with("envelope:") =>
+        {
+            conveyed.push(Conveyed {
+                id: r.id.clone(),
+                by: vec![],
+                why: format!(
+                    "no physical support: no principal plane on axis {axis} to locate from"
+                ),
+            });
+            false
+        }
+        _ => true,
+    });
     let specified: BTreeSet<_> = input.specified.iter().map(|r| r.id.clone()).collect();
     // An authored claim replaces its generated equivalent even when it supplies a
     // different tolerance. Do this before coincident generated claims merge covers.

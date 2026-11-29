@@ -182,6 +182,7 @@ fn compound_hole_preserves_every_quantity() {
 #[test]
 fn plate_has_eleven_requirements_and_conveys_member_locations() {
     let mut i = input();
+    box_planes(&mut i);
     for x in [20., 50., 80.] {
         for y in [15., 45.] {
             i.holes.push(hole(i.holes.len(), x, y));
@@ -216,6 +217,7 @@ fn plate_has_eleven_requirements_and_conveys_member_locations() {
 fn grid_is_located_by_centre_and_line_by_first_member() {
     for arrangement in [Arrangement::Grid, Arrangement::Line] {
         let mut i = input();
+        box_planes(&mut i);
         i.holes = vec![hole(1, 10., 20.), hole(2, 30., 20.), hole(3, 50., 20.)];
         i.patterns.push(pattern(&i, arrangement.clone()));
         let rs = plan(&i).0;
@@ -461,6 +463,30 @@ fn mixed_tolerance_chain_does_not_determine_a_basic_interval() {
         3
     );
 }
+/// A physical plane (faces 1000..) on each bound of every axis that has no plane yet: the
+/// planner never anchors a location to the bounding box itself.
+fn box_planes(i: &mut Input) {
+    for axis in 0..3 {
+        if i.planes.iter().any(|p| p.axis == axis) {
+            continue;
+        }
+        for end in 0..2 {
+            let mut at = [0.; 3];
+            at[axis] = i.bounds[end][axis];
+            let mut s = support(
+                &format!("plane:{axis}:{}", if end == 0 { "min" } else { "max" }),
+                at,
+                true,
+            );
+            s.faces = vec![1000 + 2 * axis + end];
+            i.planes.push(Plane {
+                support: s,
+                axis,
+                body: 0,
+            });
+        }
+    }
+}
 fn add_planes(i: &mut Input, axis: usize, stations: &[f64]) {
     for (j, &v) in stations.iter().enumerate() {
         let mut at = [0.; 3];
@@ -600,6 +626,7 @@ fn pmi_group_and_dimensions_use_consumers_feature_arena() {
 #[test]
 fn specified_member_remains_an_authority_without_a_conveyed_self_reference() {
     let mut i = input();
+    box_planes(&mut i);
     i.holes = vec![hole(1, 10., 20.), hole(2, 30., 20.)];
     i.patterns.push(pattern(&i, Arrangement::Line));
     let mut r = super::rules::test_member_location(&i);
@@ -627,6 +654,7 @@ fn specified_member_remains_an_authority_without_a_conveyed_self_reference() {
 #[test]
 fn specified_tolerance_replaces_generated_equivalent_without_merging_other_features() {
     let mut i = input();
+    box_planes(&mut i);
     i.holes = vec![hole(1, 10., 20.)];
     let generated = super::rules::test_member_location(&i);
     let mut specified = generated.clone();
@@ -745,37 +773,46 @@ fn unpatterned_counted_sizes_have_multiple_elements_identity() {
 }
 
 #[test]
-fn curved_envelope_side_has_one_identity_for_holes_and_overall() {
-    for origin in [Origin::Minimum, Origin::Maximum] {
-        let mut i = input(); // no principal plane at either curved side
+fn a_side_without_a_plane_locates_from_the_extreme_plane_or_reports_no_support() {
+    // No location is anchored to the bounding box (Specify filtered such faceless `envelope:*`
+    // supports on GRM-02, the pin and CTC-05). Curved x sides with an x plane inside them:
+    // holes locate from the extreme plane at either origin; the overall extent is not stated.
+    for (origin, extreme) in [(Origin::Minimum, 5.), (Origin::Maximum, 90.)] {
+        let mut i = input();
+        add_planes(&mut i, 0, &[5., 50., 90.]);
+        for (j, p) in i.planes.iter_mut().enumerate() {
+            p.support.faces = vec![j];
+        }
         i.holes = vec![hole(1, 20., 30.)];
-        i.policy.origins[0] = origin.clone();
-        let rs = plan(&i).0;
-        let endpoint = if origin == Origin::Maximum {
-            "max"
-        } else {
-            "min"
-        };
-        let expected = format!("envelope:0:{endpoint}");
-        let from_hole = rs
+        i.holes[0].support.faces = vec![99];
+        i.policy.origins[0] = origin;
+        let (rs, cs) = plan(&i);
+        let from = rs
             .iter()
             .find_map(|r| match &r.kind {
                 Kind::Location { from, to, axis: 0 } if to.feature == "hole:1" => Some(from),
                 _ => None,
             })
             .unwrap();
-        let from_overall = rs
-            .iter()
-            .find_map(|r| match &r.kind {
-                Kind::Location { from, to, axis: 0 } if r.nominal == 100. => {
-                    Some(if origin == Origin::Maximum { to } else { from })
-                }
-                _ => None,
-            })
-            .unwrap();
-        assert_eq!(from_hole.feature, expected);
-        assert_eq!(from_hole, from_overall);
+        assert_eq!(from.at[0], extreme);
+        assert!(!from.faces.is_empty());
+        assert!(rs.iter().all(|r| !matches!(&r.kind,
+            Kind::Location { from, to, .. } if from.faces.is_empty() || to.faces.is_empty())));
+        assert!(
+            cs.iter()
+                .any(|c| c.id == "dim:envelope:0:overall" && c.by.is_empty())
+        );
     }
+    // No x plane at all: the hole's x location is reported, not invented.
+    let mut i = input();
+    i.holes = vec![hole(1, 20., 30.)];
+    let (rs, cs) = plan(&i);
+    assert!(rs.iter().all(|r| !matches!(r.kind, Kind::Location { .. })));
+    let c = cs
+        .iter()
+        .find(|c| c.id == "dim:envelope:0:min/to/hole:1/0")
+        .unwrap();
+    assert!(c.by.is_empty() && c.why.starts_with("no physical support"));
 }
 
 #[test]
@@ -786,6 +823,7 @@ fn zero_length_paths_and_patterns_on_both_origins_never_convey_by_nothing() {
     for arrangement in [Arrangement::Line, Arrangement::Grid] {
         let mut i = input();
         i.bounds[0] = [-100., -100., 0.];
+        box_planes(&mut i);
         i.holes = if arrangement == Arrangement::Line {
             vec![hole(1, 0., 0.), hole(2, 10., 0.), hole(3, 20., 0.)]
         } else {
@@ -899,6 +937,7 @@ fn counted_step_ladder_reverses_at_maximum_and_expands_at_interior_origin() {
         p.support.faces = vec![j];
     }
     i.steps.heights = i.planes[1..4].iter().map(|p| p.support.clone()).collect();
+    box_planes(&mut i);
     i.policy.origins[2] = Origin::Maximum;
     let rs = plan(&i).0;
     let repeat = rs.iter().find(|r| r.count == 4).unwrap();
@@ -1072,6 +1111,7 @@ fn step_ladder_uses_base_heights_and_consolidates_equal_rises() {
     i.bounds[1][2] = 40.;
     add_planes(&mut i, 2, &[0., 10., 20., 30., 40.]);
     i.steps.heights = i.planes[1..4].iter().map(|p| p.support.clone()).collect();
+    box_planes(&mut i);
     let rs = plan(&i).0;
     let ladder: Vec<_> = rs.iter().filter(|r| r.count == 4).collect();
     assert_eq!(ladder.len(), 1);

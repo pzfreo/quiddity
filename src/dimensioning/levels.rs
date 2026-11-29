@@ -671,13 +671,37 @@ pub(super) fn recognise(
     (steps, cartesian, deferreds)
 }
 
-pub(super) fn envelope(input: &Input, axis: usize, end: usize) -> Support {
+/// The principal plane on `axis` at the part's `end` bound (0 minimum, 1 maximum), if any.
+fn bound_plane(input: &Input, axis: usize, end: usize) -> Option<Support> {
     input
         .planes
         .iter()
         .filter(|p| p.axis == axis && (p.support.at[axis] - input.bounds[end][axis]).abs() < 1e-4)
         .min_by(|a, b| a.support.feature.cmp(&b.support.feature))
         .map(|p| p.support.clone())
+}
+/// The physical origin at `axis`'s `end`: the plane on the bound, else the extreme principal
+/// plane on that axis (a curved or inclined side has no plane on the bound). With no principal
+/// plane on the axis at all, a faceless `envelope:*` placeholder that `plan` never states as a
+/// location: it conveys the location with that reason instead.
+pub(super) fn envelope(input: &Input, axis: usize, end: usize) -> Support {
+    bound_plane(input, axis, end)
+        .or_else(|| {
+            let extreme = |p: &&Plane| {
+                let at = p.support.at[axis];
+                if end == 0 { at } else { -at }
+            };
+            input
+                .planes
+                .iter()
+                .filter(|p| p.axis == axis && !p.support.faces.is_empty())
+                .min_by(|a, b| {
+                    extreme(a)
+                        .total_cmp(&extreme(b))
+                        .then(a.support.feature.cmp(&b.support.feature))
+                })
+                .map(|p| p.support.clone())
+        })
         .unwrap_or_else(|| Support {
             feature: format!("envelope:{axis}:{}", if end == 0 { "min" } else { "max" }),
             faces: vec![],
@@ -686,15 +710,28 @@ pub(super) fn envelope(input: &Input, axis: usize, end: usize) -> Support {
             plane: true,
         })
 }
-pub(super) fn requirements(input: &Input) -> Vec<Required> {
+pub(super) fn requirements(input: &Input, conveyed: &mut Vec<Conveyed>) -> Vec<Required> {
     let mut out = vec![];
     if input.cartesian_envelope {
         for axis in 0..3 {
-            let (a, b) = (envelope(input, axis, 0), envelope(input, axis, 1));
-            if b.at[axis] - a.at[axis] > 1e-6 {
+            if input.bounds[1][axis] - input.bounds[0][axis] <= 1e-6 {
+                continue;
+            }
+            // The overall extent is stated only between planes on both bounds.
+            if let (Some(a), Some(b)) = (bound_plane(input, axis, 0), bound_plane(input, axis, 1)) {
                 let mut r = super::rules::location(&a, &b, axis, None, input);
                 r.covers = vec![a.feature, b.feature];
                 out.push(r);
+            } else {
+                let (a, b) = (envelope(input, axis, 0), envelope(input, axis, 1));
+                conveyed.push(Conveyed {
+                    id: format!("dim:envelope:{axis}:overall"),
+                    by: vec![],
+                    why: format!(
+                        "no physical support: the overall extent's ends are not both planes (from {} to {})",
+                        a.feature, b.feature
+                    ),
+                });
             }
         }
     }
