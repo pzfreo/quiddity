@@ -44,6 +44,69 @@ const ANGULAR: f64 = 0.3;
 /// 1214; cgb207 face 222; cgb242 faces 483, 501, 505, 509, 513, 551, 552, 856, 863; cgb243 face
 /// 543) the samples beside a collapsed side's apex had stalled on that side, off their edge
 /// (`beside_collapsed` in uv.rs, `samples_beside_a_collapsed_side_invert_onto_their_edge`).
+/// Parts whose mesh leaves out triangles folded against the surface ([`FaceMesh::folded_dropped`]),
+/// the most area (mm²) they may leave out in all, and why it cannot be meshed. Any other part
+/// leaves out none. Each closed shell of these parts is open only where triangles were left out
+/// (at most three mesh edges for each).
+const KNOWN_FOLDED: &[(&str, f64, &str)] = &[
+    (
+        "cadgenbench/threaded_connector_109.step",
+        0.15,
+        "thread run-out ribbons a few microns wide, narrower than their boundary chords' sag",
+    ),
+    (
+        "cadgenbench_inputs/cgb202.step.gz",
+        0.025,
+        "B-splines with a collapsed side: edges along it stand off the surface by more than the          triangles beside them are high (faces 774, 1435)",
+    ),
+    (
+        "cadgenbench_inputs/cgb203.step",
+        5e-4,
+        "specks at degenerate corners",
+    ),
+    (
+        "cadgenbench_inputs/cgb207.step",
+        0.013,
+        "torus cusps where an edge meets the top circle tangentially (faces 50, 54)",
+    ),
+    (
+        "cadgenbench_inputs/cgb242.step.gz",
+        0.1,
+        "torus cusps as in cgb207 (faces 422, 426, 429, 430: the chord along the top circle \
+         cannot be divided, its samples stray past the circle), and slivers at B-spline corners",
+    ),
+    (
+        "cadgenbench_inputs/cgb243.step.gz",
+        0.007,
+        "a B-spline whose parameter lines double back (face 563) and slivers at corners",
+    ),
+    (
+        "inventory_refusal/13975.step.gz",
+        0.003,
+        "a B-spline face folded on itself in the file",
+    ),
+    (
+        "nist/nist_ftc_07_asme1_rd.stp",
+        6e-4,
+        "specks at degenerate corners",
+    ),
+    (
+        "nist/nist_ftc_10_asme1_rb.stp",
+        2e-4,
+        "specks at degenerate corners",
+    ),
+];
+
+/// Closed shells whose mesh is open other than where folded triangles were left out, with the
+/// most unpaired mesh edges allowed and why.
+const KNOWN_LEAKY: &[(&str, usize, usize, &str)] = &[(
+    "cadgenbench_inputs/cgb217.step.gz",
+    0,
+    7,
+    "edge 73 is 1.3 µm long and its samples run back along face 29's side v = 0 in parameter \
+     space (vertices 48 and 49 within 1e-7 in u): face 29 cannot take its points in order",
+)];
+
 const KNOWN_REFUSALS: &[(&str, &[usize])] = &[
     ("cadgenbench_inputs/cgb202.step.gz", &[399]),
     ("inventory_refusal/14052.step.gz", &[1]),
@@ -445,6 +508,8 @@ struct Report {
     shells: usize,
     open_shells: usize,
     folded_shells: Vec<String>,
+    /// File → triangles left out as folded, and their area.
+    dropped: BTreeMap<String, (usize, f64)>,
     leaky: Vec<String>,
     /// (file, face) → inward triangles, on analytic faces.
     inward_analytic: BTreeMap<(String, usize), usize>,
@@ -473,6 +538,7 @@ impl Report {
         self.shells += r.shells;
         self.open_shells += r.open_shells;
         self.folded_shells.extend(r.folded_shells);
+        self.dropped.extend(r.dropped);
         self.leaky.extend(r.leaky);
         self.inward_analytic.extend(r.inward_analytic);
         self.inward_freeform.extend(r.inward_freeform);
@@ -518,6 +584,9 @@ fn check_file(dir: &std::path::Path, file: &str, out: &mut Report) {
             out.unconverged.push(name.clone());
         }
         if mesh.folded_dropped.0 > 0 {
+            let total = out.dropped.entry(file.to_owned()).or_default();
+            total.0 += mesh.folded_dropped.0;
+            total.1 += mesh.folded_dropped.1;
             out.folded.push(format!(
                 "{name}: {} triangles, {:.3e} mm2",
                 mesh.folded_dropped.0, mesh.folded_dropped.1
@@ -599,17 +668,25 @@ fn check_file(dir: &std::path::Path, file: &str, out: &mut Report) {
         if solid.faces.iter().any(|&f| meshes[f].is_err()) {
             continue;
         }
-        if solid
+        let dropped: usize = solid
             .faces
             .iter()
-            .any(|&f| meshes[f].as_ref().is_ok_and(|m| m.folded_dropped.0 > 0))
-        {
-            out.folded_shells.push(format!("{file} solid {s}"));
-            continue;
-        }
+            .filter_map(|&f| meshes[f].as_ref().ok())
+            .map(|m| m.folded_dropped.0)
+            .sum();
         out.shells += 1;
         let unpaired = unpaired_edges(&solid.faces, &meshes);
-        if unpaired > 0 {
+        if dropped > 0 {
+            out.folded_shells.push(format!(
+                "{file} solid {s}: {unpaired} unpaired mesh edges, {dropped} triangles left out"
+            ));
+        }
+        // A triangle left out opens at most its three sides.
+        let allowed = KNOWN_LEAKY
+            .iter()
+            .find(|k| k.0 == file && k.1 == s)
+            .map_or(0, |k| k.2);
+        if unpaired > 3 * dropped + allowed {
             out.leaky
                 .push(format!("{file} solid {s}: {unpaired} unpaired mesh edges"));
         }
@@ -716,7 +793,8 @@ fn corpus_faces_mesh_watertight_outward_and_within_deflection() {
         all.area_failures.len()
     );
     println!(
-        "closed shells: {} checked, {} skipped for a folded triangle left out {:?}, {} open",
+        "closed shells: {} checked, {} open only where folded triangles were left out {:#?}, {} \
+         open",
         all.shells,
         all.folded_shells.len(),
         all.folded_shells,
@@ -762,6 +840,16 @@ fn corpus_faces_mesh_watertight_outward_and_within_deflection() {
         all.area_failures
     );
     assert!(all.leaky.is_empty(), "not watertight: {:#?}", all.leaky);
+    for (file, &(n, area)) in &all.dropped {
+        let cap = KNOWN_FOLDED
+            .iter()
+            .find(|k| k.0 == file)
+            .map_or(0.0, |k| k.1);
+        assert!(
+            area <= cap,
+            "{file}: {n} folded triangles left out, {area:.3e} mm2, more than {cap:.1e}"
+        );
+    }
     assert!(
         all.inward_analytic.is_empty() && all.inward_freeform.is_empty(),
         "inward triangles: {:?} {:#?}",
@@ -953,32 +1041,88 @@ fn face_periods_name_the_closed_directions() {
     assert_eq!(plate.face_periods(plane), Some((None, None)));
 }
 
-/// The deviation path meshes a whole torus as a regular grid on the surface: outward, its area
-/// within 1% of the face's, every vertex the surface's own, none shared with an edge.
+/// The deviation path meshes a whole torus, a whole sphere (and a spherical cavity, reversed)
+/// and a cylindrical band each as a regular grid on the surface: outward, its area within 1%
+/// of the face's, every vertex the surface's own, none shared with an edge.
 #[test]
-fn a_whole_torus_meshes_as_a_grid_for_deviation() {
-    let part = read_step_file(&common::fixtures().join("full_torus.step")).unwrap();
-    let deflection = deflection(&part);
-    let face = (0..part.faces.len())
-        .find(|&f| part.faces[f].surface.kind() == SurfaceType::Torus)
-        .unwrap();
-    let mesh = part
-        .triangulate_for_deviation(face, deflection, ANGULAR)
-        .unwrap();
-    assert!(mesh.boundary.iter().all(Option::is_none));
-    assert_ne!(
-        Some(&mesh),
-        part.triangulate(face, deflection, ANGULAR).ok().as_ref()
-    );
-    let exact = part.face_moments(face).unwrap().area;
-    assert!(
-        (mesh.area() - exact).abs() <= 0.01 * exact,
-        "{}",
-        mesh.area()
-    );
-    let surface = &part.faces[face].surface;
-    for (k, &(u, v)) in mesh.uv.iter().enumerate() {
-        assert!(geom::dist(surface.value(u, v), mesh.points[k]) < 1e-9);
+fn whole_periodic_faces_mesh_as_grids_for_deviation() {
+    for (name, face) in [
+        ("full_torus.step", None),
+        ("parts/frames/sphere.step", Some(0)),
+        ("multi_solid/brep_with_voids.step.gz", Some(1)),
+        ("top_round_boss13.step.gz", Some(0)),
+    ] {
+        let part = read_step_file(&common::fixtures().join(name)).unwrap();
+        let deflection = deflection(&part);
+        let face = face.unwrap_or_else(|| {
+            (0..part.faces.len())
+                .find(|&f| part.faces[f].surface.kind() == SurfaceType::Torus)
+                .unwrap()
+        });
+        let mesh = part
+            .triangulate_for_deviation(face, deflection, ANGULAR)
+            .unwrap();
+        assert!(mesh.boundary.iter().all(Option::is_none), "{name}");
+        let exact = part.face_moments(face).unwrap().area;
+        assert!(
+            (mesh.area() - exact).abs() <= 0.01 * exact,
+            "{name}: {} against {exact}",
+            mesh.area()
+        );
+        let surface = &part.faces[face].surface;
+        for (k, &(u, v)) in mesh.uv.iter().enumerate() {
+            assert!(
+                geom::dist(surface.value(u, v), mesh.points[k]) < 1e-9,
+                "{name}"
+            );
+        }
+        assert_outward_mesh(&part, face, &mesh, deflection);
     }
-    assert_outward_mesh(&part, face, &mesh, deflection);
+}
+
+/// cgb217 face 29, a B-spline closed round u whose edge crosses the surface's u = 0 / 1 seam:
+/// the edge samples just past the seam, inverted onto u = 0 (up to 0.18 mm off), are inverted
+/// again from the other end, and a side between samples standing off the surface by the
+/// edge's own gap is not taken for a jump. Meshed for deviation at 0.1 mm and at a fine 3 µm,
+/// it meshes, and the surface strays from neither mesh by more than 0.1 mm (triangle
+/// centroids and side midpoints).
+#[test]
+fn a_spline_edge_across_its_seam_meshes_to_a_fine_deviation() {
+    let Some(dir) = common::corpus_dir() else {
+        assert!(std::env::var_os("QUIDDITY_CORPUS_REQUIRED").is_none());
+        return;
+    };
+    let part = read_step_file(&dir.join("cadgenbench_inputs/cgb217.step.gz")).unwrap();
+    let face = 29;
+    let surface = &part.faces[face].surface;
+    for deflection in [0.1, 0.003] {
+        let mesh = part
+            .triangulate_for_deviation(face, deflection, ANGULAR)
+            .unwrap_or_else(|e| panic!("{deflection}: {e}"));
+        let mut worst = 0.0_f64;
+        for tri in &mesh.triangles {
+            let corners = tri.map(|k| mesh.points[k]);
+            let mut probes = vec![mean(&corners)];
+            for i in 0..3 {
+                probes.push(mean(&[corners[i], corners[(i + 1) % 3]]));
+            }
+            for p in probes {
+                let near = tri
+                    .iter()
+                    .filter_map(|&k| surface.parameters(p, Some(mesh.uv[k])))
+                    .map(|(u, v)| geom::dist(surface.value(u, v), p))
+                    .fold(f64::INFINITY, f64::min);
+                worst = worst.max(near);
+            }
+        }
+        assert!(worst <= 0.1, "{deflection}: {worst}");
+        // Every vertex at its parameters: an edge point stands off the surface by no more
+        // than the edge's few-micron gap, not by a wrong side of the seam.
+        let (period, _) = part.face_periods(face).unwrap();
+        let period = period.unwrap();
+        for (k, &(u, v)) in mesh.uv.iter().enumerate() {
+            let off = geom::dist(surface.value(u.rem_euclid(period), v), mesh.points[k]);
+            assert!(off <= 0.02, "{deflection}: vertex {k} {off}");
+        }
+    }
 }

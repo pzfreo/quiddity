@@ -155,12 +155,21 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 - haecceity's mesher no longer leaves triangles facing into the solid: refinement judges
   triangles by the surface's points at their corners' parameters (not by a boundary point's edge
-  position, off the surface by the edge's gap), stops splitting a triangle on a boundary side
-  whose lean comes from that side's sag alone, and settles triangles across a fold of a freeform
-  parameterisation; any triangle still facing against the surface, larger than a speck, is left
-  out and counted in `FaceMesh::folded_dropped`. Over the 100-file corpus (`Part::mesh`, the
-  surface point nearest each centroid): faces with inward triangles over 1e-4 mm² 212 → 0,
-  faces stopped short of the deflections 27 → 1 (13975 face 1), triangles 1.21 M → 1.07 M.
+  position, off the surface by the edge's gap); a triangle on a boundary side, thin beside it
+  in parameters on an analytic surface, is not split further for a lean that side's sag alone
+  explains; a triangle across a fold of a freeform parameterisation is settled; a boundary chord a
+  folded triangle stands on is divided at an edge sample inside it, in both faces of the edge;
+  and any triangle still facing against the surface, larger than a speck, is left out and
+  counted in `FaceMesh::folded_dropped` (a closed shell's mesh is open where it was). A closed
+  freeform direction's edge samples inverted onto the end of its range are inverted again from
+  the other end, and a boundary side whose ends stand off the surface by the edge's own gap is
+  not refused as a jump (cgb217 face 29 meshes for deviation down to 3 µm, within 0.1 mm).
+  Over the 100-file corpus (`Part::mesh`, the surface point nearest each centroid, triangles
+  over 1e-4 mm²), against 700a3977: faces with inward triangles 212 → 0 (14.8 mm² of inward
+  triangles kept → 0); left-out folded area 0.217 → 0.240 mm² (outside threaded_connector_109's
+  run-out ribbons 0.014 → 0.125 mm², most of it four cgb242 torus cusps whose chords cannot be
+  divided), faces leaving any out 180 → 110; faces stopped short of the deflections 27 → 1
+  (13975 face 1); refusals unchanged.
 
 - mfcad 10127's bore floor is now measured by its depth: stage 2 locates the bore's entry plane,
   so rc.3's unlocated-entry exception no longer applies to it (cgb217's 24.5 bores keep theirs).

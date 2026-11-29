@@ -64,6 +64,15 @@ const MAX_ROUNDS: usize = 40;
 /// single face can take (a large freeform face at a fine deflection). A face stopped by it is
 /// still meshed, coarser than asked, and says so ([`FaceMesh::converged`]).
 const MAX_VERTICES: usize = 60_000;
+/// A face's mesh, with the edge samples (edge, sample) it asks its edges to keep (see
+/// `PartMesher::force_splits`), or why it was refused.
+type Meshed = Result<(FaceMesh, Vec<(usize, usize)>), String>;
+/// Rounds of meshing again after keeping an edge sample inside each boundary chord a folded
+/// triangle stood on (see `PartMesher::force_splits`).
+const SPLIT_ROUNDS: usize = 6;
+/// A triangle on a boundary side is thin beside it, in parameter space, when its height above
+/// the side is less than this share of the side's length.
+const THIN_BESIDE: f64 = 0.0625;
 /// Samples along a parameter line added to a face's boundary (a cut, a pole's line), before
 /// thinning.
 const CUT_SAMPLES: usize = 128;
@@ -148,7 +157,8 @@ impl Part {
     /// neighbour needed its shared edge thinned less (a narrow neck of that face) this face's
     /// mesh differs from its mesh there. If its selected boundary cannot be triangulated,
     /// this call retries with spatial edges locally. Use [`Part::mesh`] to share that choice
-    /// across faces.
+    /// across faces. An edge chord a folded triangle stood on is divided here too (see
+    /// [`Part::mesh`]), for this face alone.
     pub fn triangulate(
         &self,
         face: usize,
@@ -166,7 +176,11 @@ impl Part {
     /// Every face triangulated to the chordal `deflection` (mm) and `angular` deflection
     /// (radians), by face index; a face that cannot be is refused with the reason. Neighbouring
     /// faces share their edges' points, so the mesh of a closed shell whose faces all
-    /// triangulate is watertight.
+    /// triangulate is watertight but where a face left out triangles folded against the surface
+    /// ([`FaceMesh::folded_dropped`], each opening at most its three sides): sum those counts
+    /// over the shell's faces to know whether it is closed. A chord of an edge that a folded
+    /// triangle stood on is first divided at an edge sample inside it, in both its faces, and
+    /// the faces meshed again (unless that makes either face's boundary cross itself).
     pub fn mesh(&self, deflection: f64, angular: f64) -> Vec<Result<FaceMesh, MeshRefusal>> {
         let mut mesher = match PartMesher::new(self, deflection, angular) {
             Ok(m) => m,
@@ -405,18 +419,66 @@ impl PartMesher<'_> {
         let mut result = Err(CROSSES.to_owned());
         for level in 0..BOUNDARY_LEVELS.len() {
             result = self.face(face, &|_| level);
+            for _ in 0..SPLIT_ROUNDS {
+                let added = self.force_splits(&result);
+                if added.is_empty() {
+                    break;
+                }
+                let split = self.face(face, &|_| level);
+                if split.is_err() {
+                    // The kept samples made the boundary cross: they are given up.
+                    self.unforce(&added);
+                    result = self.face(face, &|_| level);
+                    break;
+                }
+                result = split;
+            }
             if !matches!(&result, Err(why) if why == CROSSES) {
                 break;
             }
         }
-        result
+        result.map(|(mesh, _)| mesh)
+    }
+
+    /// Keeps, in each edge's plan, the samples the meshed faces asked for: one inside each
+    /// boundary chord a triangle facing against the surface stood on (see `finish`). Returns
+    /// the samples newly kept; the plans of those edges are made again.
+    fn force_splits(&mut self, result: &Meshed) -> Vec<(usize, usize)> {
+        let Ok((_, splits)) = result else {
+            return Vec::new();
+        };
+        let mut added = Vec::new();
+        for &(edge, sample) in splits {
+            if !self.given_up.contains(&(edge, sample))
+                && self.forced.entry(edge).or_default().insert(sample)
+            {
+                self.plans.retain(|&(e, _), _| e != edge);
+                added.push((edge, sample));
+            }
+        }
+        added
+    }
+
+    /// Gives up kept samples (they made a face's boundary cross itself): they are not kept
+    /// again, and the plans of their edges are made again.
+    fn unforce(&mut self, samples: &[(usize, usize)]) {
+        for &(edge, sample) in samples {
+            if let Some(kept) = self.forced.get_mut(&edge) {
+                kept.remove(&sample);
+            }
+            self.given_up.insert((edge, sample));
+            self.plans.retain(|&(e, _), _| e != edge);
+        }
     }
 
     fn mesh(&mut self) -> Vec<Result<FaceMesh, MeshRefusal>> {
+        // Samples kept in an earlier pass start over: the levels do.
+        let forced = std::mem::take(&mut self.forced);
+        self.plans.retain(|(e, _), _| !forced.contains_key(e));
         let part = self.part;
         let n = part.faces.len();
         let mut level = vec![0usize; part.edges.len()];
-        let mut out: Vec<Option<Result<FaceMesh, String>>> = vec![None; n];
+        let mut out: Vec<Option<Meshed>> = vec![None; n];
         let mut dirty = vec![true; n];
         let edge_faces = part.edge_faces();
         loop {
@@ -454,9 +516,87 @@ impl PartMesher<'_> {
                 break;
             }
         }
+        // Each chord a folded triangle stood on keeps a sample inside it, in both its faces;
+        // a sample that makes a meshed face's boundary cross is given up again.
+        let settled_level = level.clone();
+        for _ in 0..SPLIT_ROUNDS {
+            let meshed: Vec<bool> = out.iter().map(|r| matches!(r, Some(Ok(_)))).collect();
+            let mut added = Vec::new();
+            for result in out.iter().flatten() {
+                added.extend(self.force_splits(result));
+            }
+            if added.is_empty() {
+                break;
+            }
+            let mut touched: Vec<usize> = added.iter().map(|&(e, _)| e).collect();
+            loop {
+                for &e in &touched {
+                    for &g in &edge_faces[e] {
+                        out[g] = Some(self.face(g, &|e| level[e]));
+                    }
+                }
+                let broken_faces: Vec<usize> = (0..n)
+                    .filter(|&g| meshed[g] && !matches!(out[g], Some(Ok(_))))
+                    .collect();
+                // A face the kept samples made cross has its edges thinned one level less
+                // first, as before; only where that is spent are its kept samples given up.
+                let mut raised = Vec::new();
+                for &g in &broken_faces {
+                    if !matches!(&out[g], Some(Err(why)) if why == CROSSES) {
+                        continue;
+                    }
+                    let edges = part.face_edges(g);
+                    let Some(least) = edges.iter().map(|&e| level[e]).min() else {
+                        continue;
+                    };
+                    if least + 1 < BOUNDARY_LEVELS.len() {
+                        for &e in &edges {
+                            if level[e] == least {
+                                level[e] = least + 1;
+                                self.plans.retain(|&(f, _), _| f != e);
+                                raised.push(e);
+                            }
+                        }
+                    }
+                }
+                if !raised.is_empty() {
+                    touched = raised;
+                    continue;
+                }
+                let broken: std::collections::BTreeSet<usize> = broken_faces
+                    .iter()
+                    .flat_map(|&g| part.face_edges(g))
+                    .collect();
+                let undo: Vec<(usize, usize)> = broken
+                    .iter()
+                    .flat_map(|&e| {
+                        self.forced
+                            .get(&e)
+                            .into_iter()
+                            .flatten()
+                            .map(move |&k| (e, k))
+                    })
+                    .collect();
+                if undo.is_empty() {
+                    break;
+                }
+                self.unforce(&undo);
+                added.retain(|s| !undo.contains(s));
+                touched = undo.iter().map(|&(e, _)| e).collect();
+                // Its edges go back to the thinning they met without the samples.
+                for &e in &broken {
+                    if level[e] != settled_level[e] {
+                        level[e] = settled_level[e];
+                        self.plans.retain(|&(f, _), _| f != e);
+                        touched.push(e);
+                    }
+                }
+            }
+        }
         out.into_iter()
             .map(|r| {
                 r.unwrap_or_else(|| Err("the face was not meshed".into()))
+                    .map(|(mesh, _)| mesh)
                     .map_err(|reason| MeshRefusal { reason })
             })
             .collect()
@@ -667,6 +807,11 @@ struct PartMesher<'a> {
     setups: Vec<Option<Result<Setup<'a>, String>>>,
     selected: Vec<std::cell::OnceCell<Option<MeshEdge<'a>>>>,
     plans: BTreeMap<(usize, usize), Plan>,
+    /// Per edge, samples its plan keeps whatever the thinning: one inside each chord a face's
+    /// triangle folded against the surface over (see `force_splits`).
+    forced: BTreeMap<usize, std::collections::BTreeSet<usize>>,
+    /// Edge samples kept once and given up: keeping them made a face's boundary cross.
+    given_up: std::collections::BTreeSet<(usize, usize)>,
     /// Per vertex of the part, the first vertex at the same point: two loops touching at a
     /// point each with its own vertex there meet at one mesh vertex.
     alias: Vec<usize>,
@@ -697,6 +842,8 @@ impl<'a> PartMesher<'a> {
                 .map(|_| std::cell::OnceCell::new())
                 .collect(),
             plans: BTreeMap::new(),
+            forced: BTreeMap::new(),
+            given_up: std::collections::BTreeSet::new(),
             alias: vertex_alias(part),
         })
     }
@@ -771,6 +918,9 @@ impl<'a> PartMesher<'a> {
         if changed {
             self.setups.iter_mut().for_each(|setup| *setup = None);
             self.plans.clear();
+            // Kept samples index the edges' samples, which have changed.
+            self.forced.clear();
+            self.given_up.clear();
         }
         changed
     }
@@ -778,6 +928,71 @@ impl<'a> PartMesher<'a> {
     fn edge_samples(&self, edge: usize) -> &[V3] {
         self.selected_edge(edge)
             .map_or(&self.part.edges[edge].samples, |e| &e.samples.points)
+    }
+
+    /// A closed freeform direction's samples inverted onto the end of the surface's range
+    /// though they lie just past it (the inversion stops at the range's end rather than run
+    /// across the seam: cgb217 face 29's samples 1057 to 1059 of edge 70 at u = 0, up to
+    /// 0.18 mm off their points) are inverted again from the other end, and take those
+    /// parameters where they are nearer.
+    fn unclamp(
+        &self,
+        face: usize,
+        sheet: &Sheet<'_>,
+        li: usize,
+        lp: &UvLoop,
+        points: &mut [(f64, f64)],
+    ) {
+        let Surface::Freeform { surface: nurbs, .. } = sheet.surface else {
+            return;
+        };
+        if sheet.wrap.iter().all(Option::is_none) {
+            return;
+        }
+        let (u0, u1, v0, v1) = nurbs.domain();
+        let ends = [(u0, u1), (v0, v1)];
+        let edges = &self.part.faces[face].loops[li].edges;
+        for (k, point) in points.iter_mut().enumerate() {
+            let Some((place, sample)) = lp.sources.get(k).copied().flatten() else {
+                continue;
+            };
+            let at_end = |axis: usize, x: f64| {
+                sheet.wrap[axis].is_some() && (x <= ends[axis].0 || x >= ends[axis].1)
+            };
+            let (u, v) = *point;
+            if !(at_end(0, u) || at_end(1, v)) {
+                continue;
+            }
+            let Some(&p) = edges
+                .get(place)
+                .and_then(|&(e, _)| self.edge_samples(e).get(sample))
+            else {
+                continue;
+            };
+            let off = |(u, v): (f64, f64)| geom::dist(p, sheet.surface.value(u, v));
+            let here = off((u, v));
+            if here <= 1e-6 * self.deflection {
+                continue;
+            }
+            // The other end of each closed direction the point sits at, just inside it.
+            let across = |axis: usize, x: f64| {
+                let (lo, hi) = ends[axis];
+                let inside = 1e-6 * (hi - lo);
+                if !at_end(axis, x) {
+                    x
+                } else if x <= lo {
+                    hi - inside
+                } else {
+                    lo + inside
+                }
+            };
+            let hint = (across(0, u), across(1, v));
+            if let Some(again) = sheet.surface.parameters(p, Some(hint))
+                && off(again) < here
+            {
+                *point = again;
+            }
+        }
     }
 
     fn make_setup(&self, face: usize) -> Result<Setup<'a>, String> {
@@ -812,6 +1027,7 @@ impl<'a> PartMesher<'a> {
         let unwrap = sheet.period.iter().any(Option::is_some);
         for (li, lp) in raw.iter().enumerate() {
             let mut points = lp.points.clone();
+            self.unclamp(face, &sheet, li, lp, &mut points);
             // Both nearest calls return their input when neither axis is periodic.
             if unwrap {
                 for k in 1..points.len() {
@@ -950,7 +1166,11 @@ impl<'a> PartMesher<'a> {
                 normals,
             })
             .collect();
-        let kept = thin(samples, &[], &skip, &on, boundary, Some(self.angular));
+        let keep: Vec<bool> = match self.forced.get(&edge) {
+            Some(forced) => (0..n).map(|k| forced.contains(&k) && !skip[k]).collect(),
+            None => Vec::new(),
+        };
+        let kept = thin(samples, &keep, &skip, &on, boundary, Some(self.angular));
         // The points by place: each kept sample, and divisions where a kept chord is longer
         // than a curved face's spacing across it.
         let mut at: BTreeMap<(usize, u64), V3> = BTreeMap::new();
@@ -1065,7 +1285,7 @@ impl<'a> PartMesher<'a> {
     }
 
     /// The face meshed, each edge `e` at thinning level `level(e)`.
-    fn face(&mut self, face: usize, level: &dyn Fn(usize) -> usize) -> Result<FaceMesh, String> {
+    fn face(&mut self, face: usize, level: &dyn Fn(usize) -> usize) -> Meshed {
         let part = self.part;
         let edges = part.face_edges(face);
         self.setup(face);
@@ -1081,7 +1301,7 @@ impl<'a> PartMesher<'a> {
             .iter()
             .map(|&e| (e, &self.plans[&(e, level(e))]))
             .collect();
-        triangulate_face(
+        let (mesh, sides) = triangulate_face(
             part,
             face,
             setup,
@@ -1089,7 +1309,12 @@ impl<'a> PartMesher<'a> {
             &self.alias,
             self.deflection,
             self.angular,
-        )
+        )?;
+        let splits = sides
+            .into_iter()
+            .filter_map(|side| split_sample(part, &self.alias, &plans, &edges, side))
+            .collect();
+        Ok((mesh, splits))
     }
 }
 
@@ -1220,7 +1445,7 @@ fn triangulate_face(
     alias: &[usize],
     deflection: f64,
     angular: f64,
-) -> Result<FaceMesh, String> {
+) -> Result<(FaceMesh, Vec<[BoundaryPoint; 2]>), String> {
     let f = &part.faces[face];
     let sheet = setup.sheet;
     let surface = sheet.surface;
@@ -1345,6 +1570,12 @@ fn triangulate_face(
             // deflection at its samples (the exact curve may stray a hair further between them):
             // both faces of the edge keep it.
             let on_edge = matches!((a.key, b.key), (Some(Key::Shared(_)), Some(Key::Shared(_))));
+            // How far the side's ends stand off the surface at their parameters (an edge's gap
+            // to the face): the side's image strays from its chord by that much more.
+            let gap = [a, b]
+                .map(|n| geom::dist(n.point, sheet.value(n.uv.0, n.uv.1)))
+                .into_iter()
+                .fold(0.0, f64::max);
             let (a, b) = (a.uv, b.uv);
             let scale = 1.0 + a.0.abs().max(a.1.abs());
             let iso = (a.0 - b.0).abs() <= 1e-9 * scale || (a.1 - b.1).abs() <= 1e-9 * scale;
@@ -1379,7 +1610,7 @@ fn triangulate_face(
                     }
                     sampled.push(node);
                 }
-            } else if !iso && off > 4.0 * deflection {
+            } else if !iso && off > 4.0 * deflection + gap {
                 return Err(format!(
                     "a boundary side jumps across the surface in parameter space ({a:?} to {b:?})"
                 ));
@@ -1406,9 +1637,76 @@ fn triangulate_face(
     } else {
         true
     };
-    let mut mesh = mesher.finish(f.reversed, deflection);
+    let (mut mesh, sides) = mesher.finish(f.reversed, deflection);
     mesh.converged = converged;
-    Ok(mesh)
+    Ok((mesh, sides))
+}
+
+/// The edge sample to keep inside the chord `side` of a face's boundary (two consecutive
+/// points of one edge's plan), if there is one between them: the one nearest the middle.
+fn split_sample(
+    part: &Part,
+    alias: &[usize],
+    plans: &BTreeMap<usize, &Plan>,
+    edges: &[usize],
+    side: [BoundaryPoint; 2],
+) -> Option<(usize, usize)> {
+    let ends = |e: usize| {
+        let (a, b) = part.edges[e].vertices;
+        (alias[a], alias[b])
+    };
+    // The edge and the lower of the chord's two plan indices.
+    let (edge, low) = match side {
+        [
+            BoundaryPoint::Edge { edge: e, index: i },
+            BoundaryPoint::Edge { edge: f, index: j },
+        ] if e == f && i.abs_diff(j) == 1 => (e, i.min(j)),
+        [
+            BoundaryPoint::Vertex(v),
+            BoundaryPoint::Edge { edge: e, index: i },
+        ]
+        | [
+            BoundaryPoint::Edge { edge: e, index: i },
+            BoundaryPoint::Vertex(v),
+        ] => {
+            let last = plans.get(&e)?.points.len() - 1;
+            if i == 1 && ends(e).0 == v {
+                (e, 0)
+            } else if i + 1 == last && ends(e).1 == v {
+                (e, i)
+            } else {
+                return None;
+            }
+        }
+        [BoundaryPoint::Vertex(v), BoundaryPoint::Vertex(w)] => {
+            let e = *edges.iter().find(|&&e| {
+                plans.get(&e).is_some_and(|p| p.points.len() == 2)
+                    && (ends(e) == (v, w) || ends(e) == (w, v))
+            })?;
+            (e, 0)
+        }
+        _ => return None,
+    };
+    let plan = plans.get(&edge)?;
+    // Each plan point's place along the samples.
+    let mut place = vec![f64::NAN; plan.points.len()];
+    for (s, &at) in plan.at_sample.iter().enumerate() {
+        if let Some(i) = at {
+            place[i] = s as f64;
+        }
+    }
+    for (s, between) in plan.between.iter().enumerate() {
+        for &(i, t) in between {
+            place[i] = s as f64 + t;
+        }
+    }
+    let (a, b) = (*place.get(low)?, *place.get(low + 1)?);
+    let (first, last) = (a.floor() + 1.0, b.ceil() - 1.0);
+    if first > last || first.is_nan() || last.is_nan() {
+        return None;
+    }
+    let k = (0.5 * (a + b)).round().clamp(first, last);
+    (k > a && k < b).then_some((edge, k as usize))
 }
 
 /// The face's singular parameter lines (a sphere's poles, a cone's apex): a point on one is the
@@ -2857,6 +3155,7 @@ impl<'a> Mesher<'a> {
     fn refine(&mut self, deflection: f64, angular: f64) -> bool {
         let angle_test = AngularTest::new(angular, true);
         let lean_limit = angular.min(1.5).tan();
+        let freeform = matches!(self.surface.surface, Surface::Freeform { .. });
         let mut edge_values = Vec::new();
         let mut face_values = Vec::new();
         let mut settled = Vec::new();
@@ -2929,13 +3228,15 @@ impl<'a> Mesher<'a> {
                 // line) has no steady plane to lean: it is not judged by its lean (one folded
                 // against the surface is left out of the mesh, see `finish`).
                 let doubled = geom::cross(geom::sub(b.point, a.point), geom::sub(c.point, a.point));
-                // A triangle facing against the surface at every corner while the corners'
-                // normals agree with each other lies across a fold of the parameterisation (a
-                // freeform surface whose parameter lines double back): the surface is flat
+                // A triangle of a freeform surface facing against the surface at every corner
+                // while the corners' normals agree with each other lies across a fold of the
+                // parameterisation (parameter lines that double back; an analytic surface has
+                // none: there such a triangle stands by a pole and is split): the surface is flat
                 // there, and any triangle straddling the fold is inverted however small, so
                 // splitting it only cascades. It is settled; `finish` leaves it out, counted.
                 let normals = [a.normal, b.normal, c.normal];
                 if let [Some(na), Some(nb), Some(nc)] = normals
+                    && matches!(self.surface.surface, Surface::Freeform { .. })
                     && size <= deflection
                     && [na, nb, nc].iter().all(|&n| geom::dot(doubled, n) < 0.0)
                     && !angle_test.exceeded(na, nb)
@@ -2978,7 +3279,14 @@ impl<'a> Mesher<'a> {
                                 p.point,
                                 q.point,
                             );
+                            // Its height above the side in (scaled) parameters: on an analytic
+                            // surface only a triangle refinement has already brought thin
+                            // beside the side is left (a freeform surface's sides also stand
+                            // off it by the edges' gaps, which no split mends).
+                            let across = (side.0 * (r.y - p2.y) - side.1 * (r.x - p2.x)).abs()
+                                / (side.0 * side.0 + side.1 * side.1);
                             (0.0..1.0).contains(&along)
+                                && (freeform || across < THIN_BESIDE)
                                 && length > 0.0
                                 && geom::norm(doubled) / length * lean_limit < sag
                         }
@@ -3048,7 +3356,7 @@ impl<'a> Mesher<'a> {
 
     /// The inside triangles on the surface, wound outward, with degenerate ones (no area in
     /// space: two corners one point, as on a pole) left out.
-    fn finish(self, reversed: bool, deflection: f64) -> FaceMesh {
+    fn finish(self, reversed: bool, deflection: f64) -> (FaceMesh, Vec<[BoundaryPoint; 2]>) {
         let inside = self.inside_faces();
         let mut index = vec![usize::MAX; self.cdt.num_vertices()];
         let mut by_key: BTreeMap<Key, usize> = BTreeMap::new();
@@ -3066,6 +3374,7 @@ impl<'a> Mesher<'a> {
         // leaving it out would open the mesh.
         let thin = 1e-6 * deflection;
         let mut folded_dropped = (0, 0.0);
+        let mut sides = Vec::new();
         for face in self.cdt.inner_faces() {
             if !inside[face.fix().index()] {
                 continue;
@@ -3113,6 +3422,20 @@ impl<'a> Mesher<'a> {
             if !speck && self.faces_against(doubled, [na, nb, nc]) {
                 folded_dropped.0 += 1;
                 folded_dropped.1 += 0.5 * geom::norm(doubled);
+                // Its boundary chords on an edge are divided, if the edge has a sample inside
+                // them, and the face meshed again (see `PartMesher::force_splits`).
+                for edge in face.adjacent_edges() {
+                    if edge.as_undirected().is_constraint_edge() {
+                        let shared = |v: &Node| match v.key {
+                            Some(Key::Shared(p)) => Some(p),
+                            _ => None,
+                        };
+                        let [p, q] = edge.vertices().map(|v| *v.data());
+                        if let (Some(p), Some(q)) = (shared(&p), shared(&q)) {
+                            sides.push([p, q]);
+                        }
+                    }
+                }
                 continue;
             }
             let mut tri = corners.map(|v| {
@@ -3148,14 +3471,17 @@ impl<'a> Mesher<'a> {
             }
             triangles.push(tri);
         }
-        FaceMesh {
-            points,
-            uv,
-            triangles,
-            boundary,
-            converged: true,
-            folded_dropped,
-        }
+        (
+            FaceMesh {
+                points,
+                uv,
+                triangles,
+                boundary,
+                converged: true,
+                folded_dropped,
+            },
+            sides,
+        )
     }
 }
 
