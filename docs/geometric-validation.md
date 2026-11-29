@@ -10,28 +10,9 @@ are not material properties. A shape aspect is never implicitly its entire produ
 Definition properties are in definition coordinates; an occurrence retains its own
 identity and representation coordinates.
 
-Build and run the local comparison (no downloads):
+`cargo run -p haecceity --release --example gvp -- FILE_OR_DIR...` prints the file's
+properties beside ours as JSON lines.
 
-```sh
-cargo build -p haecceity -j 6 --release --example gvp
-"$OCP_PY" tools/gvp.py --jobs 6 --rust target/release/examples/gvp \
-  --json "$SCRATCH_OUT/gvp-evidence.json" \
-  "$QUIDDITY_CORPUS" "$DW_EXAMPLES/steps/nist" tests/fixtures \
-  > "$SCRATCH_OUT/gvp-table.txt"
-```
-
-To render an already captured measurement JSON again, use `--measurements FILE`
-in place of `--rust` and paths. This retains the supplied Rust/A observations and
-recomputes OCCT; it does not claim to remeasure ours.
-
-`OCP_PY` is the Python executable in a venv with `cadquery-ocp-novtk`. The Python
-reference uses OCCT `BRepGProp.VolumeProperties` and `SurfaceProperties`, adaptive
-Gauss integration with requested relative tolerance 1e-9, exact surfaces, no
-triangulation. It records the OCP version. XCAF's unique part traversal and
-`TopExp.MapShapes` face order match `StepFile.parts` / `StepFile.part`'s documented
-numbering contract; part and face count mismatches are reported rather than zipped
-silently. OCCT sometimes gives independent sheets their own free XCAF roots; these
-are regrouped only when the STEP text itself declares exactly one product definition.
 The parser keeps `surface area measure` and `wetted area measure` apart as `AreaKind`.
 For a product with both solids and independent sheets, wetted area excludes the sheets
 and `independent surface area measure` is the sheets alone. Plain surface area follows
@@ -40,7 +21,7 @@ the sheets and the AP242 exports (CTC-04, FTC-07) exclude them, with the same
 representation structure, each matching its reference to better than 1e-5 while the
 other scope is off by the sheets' 0.004–0.19%. Any other schema has no recorded
 convention, so such an area is unavailable (a failure) rather than guessed. The scope
-used is recorded as `area_scope`, and the table counts any disagreement with OCCT's.
+used is recorded as `area_scope`.
 Volume
 and material centroid use solids only. A sheet-only part reports area, zero volume and no material centroid. Legacy
 AP203 aspects explicitly described as "surface data associated with …" select the
@@ -55,30 +36,21 @@ Green's theorem boundary integration of exact curves and surfaces, adaptive
 Gauss–Kronrod with relative target 1e-9 (and cancellation floors), and 16-point
 Gauss–Legendre interior panels. This is quadrature, not tessellation. The material
 centroid uses the existing zero-first-moment fixed point for slightly nonclosed
-shells. Thus two kernels can disagree slightly on imperfect shells even with
-converged integration. Missing face integrals remain unavailable, never zero.
+shells. Missing face integrals remain unavailable, never zero.
 
 All bands are fixed at 0.001: `abs(ours-reference)/abs(reference)` for volume and
 area, and Euclidean centroid distance divided by the part's bounding-box diagonal.
 The centroid band is scale invariant and gives a length analogue of the 0.1% bands.
 For zero reference scalars, only exact zero passes. Counts distinguish unavailable
 values, absent references, and numerical failures. Each GVP representation is a
-separate check, including duplicate product/aspect representations. Three kinds of B difference
-are known OCCT reference problems and counted as `KNOWN-REFERENCE`, not as failures of
-ours: a part OCCT reads without a SOLID (it gives no volume or material centroid);
-`turned_body_disc.step`, where ours meets the exact value of the generated profile and
-OCCT does not; and `varying_pitch_sweep.step.gz`, where OCCT's integration of open pcurve
-wires disagrees by 4% with OCCT's own fine mesh of the part, which ours meets. The last two
-apply only while ours stays within the band of the independent value. The A–B rows
-identify disagreements between independent references; they do not decide correctness
-without comparing ours as well.
+separate check, including duplicate product/aspect representations.
 
 CI runs the `gvp` test binary in its nextest shards; locally, `cargo test -p haecceity --release -j 6 --test gvp`. It reads an explicit list of committed files
 with distinct properties and pins each file's number of checks per quantity, the
 corpus total, and the area scope of every product area on a part with independent
 sheets, so a dropped property or a changed scope fails. Committed fixtures always run; corpus checks use
 `QUIDDITY_CORPUS` and honor `QUIDDITY_CORPUS_REQUIRED`, like the existing suite.
-No OCCT installation is required in CI. A known wrong reference is exempted only when the
+A known wrong reference is exempted only when the
 stored values are self-evidently wrong (STC-06's are all zero) and still disagree with ours;
 the exemption names the file, property, target and face count. Genuine haecceity failures must remain visible and
 be fixed separately, without changing these bands.

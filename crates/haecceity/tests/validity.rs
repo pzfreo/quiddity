@@ -1,17 +1,9 @@
-//! Per-face geometric validity (`haecceity::validity`) against OpenCascade's `BRepCheck_Analyzer`
-//! over the corpus.
+//! Per-face geometric validity (`haecceity::validity`) over the corpus.
 //!
-//! Every solid of every corpus part, checked with `BRepCheck_Analyzer` after OpenCascade's
-//! import, is valid but two: `inventory_refusal/14052.step.gz`, whose planar face 1 is
-//! `BRepCheck_BadOrientationOfSubshape` (after the import's healing has split its circular hole
-//! where, in the file, it crosses the outer loop, and turned the triangular hole's loop round;
-//! the face rebuilt in OpenCascade from the file's loops is `BRepCheck_IntersectingWires`, the
-//! fault the kernel finds), and `cadgenbench_inputs/cgb202.step.gz`, whose face 1654 is
-//! `BRepCheck_UnorientableShape` with a `BRepCheck_SelfIntersectingWire`, made by the import's
-//! healing (ShapeFix) re-orienting wires: the file's own loops are closed and consistently
-//! oriented (this file's evidence entries, rust-correct). Every other
-//! face, wire, edge, shell and solid status is `BRepCheck_NoError`. So the kernel must fault
-//! 14052's face 1 and nothing else, however the part is placed.
+//! Every solid of every corpus part is valid but one: `inventory_refusal/14052.step.gz`, whose
+//! planar face 1 has its circular hole crossing the outer loop in the file (intersecting wires).
+//! `cadgenbench_inputs/cgb202.step.gz`'s own loops are closed and consistently oriented. So the
+//! kernel must fault 14052's face 1 and nothing else, however the part is placed.
 
 mod common;
 
@@ -51,7 +43,7 @@ fn malformed_part_faults_its_crossing_face() {
 }
 
 #[test]
-fn faults_agree_with_opencascade_over_the_corpus() {
+fn only_the_listed_faces_fault_over_the_corpus() {
     let Some(dir) = common::corpus_dir() else {
         assert!(std::env::var_os("QUIDDITY_CORPUS_REQUIRED").is_none());
         return;

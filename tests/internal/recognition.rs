@@ -1659,7 +1659,7 @@ fn step_representation_symmetries_keep_geometry_and_terminal_roles() {
 }
 
 /// #160: published corners must reconstruct the record and its entire removed
-/// wedge must be empty. The independent OCCT check also runs against these 41.
+/// wedge must be empty.
 #[test]
 fn mfcadpp_bevel_corners_are_reconstructible_or_absent() {
     use quiddity::kernel::{
@@ -1862,7 +1862,7 @@ fn bevel_corner_proof_keeps_good_wider_and_captured_points() {
     let Some(dir) = common::corpus_dir() else {
         return;
     };
-    // Native OCCT checks distinguish the full spring-edge run from its terminal box.
+    // The full spring-edge run is distinguished from its terminal box.
     let expected = [
         (
             "cadgenbench_inputs/cgb243.step.gz",

@@ -1152,8 +1152,8 @@ fn golden_public_framed_route_survives_oblique_poses() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
-/// OpenCascade independently proves four R2 convex quarter cylinders with tangent supports
-/// rolled 45 degrees about Z. The specific fillets replace only duplicate accepted blends.
+/// The part has four R2 convex quarter cylinders with tangent supports rolled 45 degrees
+/// about Z. The specific fillets replace only duplicate accepted blends.
 #[test]
 fn rolled_boss_rounds_are_specific_fillets() {
     let path = common::fixtures().join("captured/60275841a02f03b9.step.gz");
@@ -1256,7 +1256,7 @@ fn circular_steps_follow_rolled_supports() {
 /// round-off. `two_solids_reversed` is `two_solids` with its two distinct solids listed in the
 /// opposite order, and gives the same records in the same way.
 /// `two_channels` is draftwright-rust's forward-order file. Its writer kept only the z 54..84
-/// occurrence (one NAUO, one solid; OpenCascade's reader also finds one solid), so it has one
+/// occurrence (one NAUO, one solid), so it has one
 /// body and one channel: the 1 against 2 reported in #73 is the file, not recognition.
 #[test]
 fn compound_child_order_does_not_change_recognition() {

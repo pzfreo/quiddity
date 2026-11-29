@@ -1,4 +1,5 @@
-//! JSON lines for tools/gvp.py; accepts STEP files or recursively scanned directories.
+//! Geometric-validation-property JSON lines; accepts STEP files or recursively scanned
+//! directories.
 #[path = "gvp_support/mod.rs"]
 #[allow(dead_code)]
 mod support;

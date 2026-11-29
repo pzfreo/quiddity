@@ -304,70 +304,6 @@ fn type_name(t: SurfaceType) -> &'static str {
     }
 }
 
-/// The reader must walk faces in OpenCascade's order with the same surfaces and extents. The
-/// extents are a fingerprint, not a parity target: OpenCascade's optimal boxes overshoot curved
-/// B-spline boundaries by a few microns, hence the 5e-3 band.
-///
-/// Every problem is reported, one per face, as `(key, detail)`; the key (`face count`,
-/// `face type`, `edge count`, `face bounds`) is what a known divergence names. The flag says
-/// whether the faces align (same count, same types), so that answers kept per face index can be
-/// compared.
-pub fn inventory_problems(part: &Part, inventory: &[Value]) -> (bool, Vec<(&'static str, String)>) {
-    if part.faces.len() != inventory.len() {
-        let detail = format!("{} faces, Python has {}", part.faces.len(), inventory.len());
-        return (false, vec![("face count", detail)]);
-    }
-    let (mut aligned, mut problems) = (true, Vec::new());
-    for (i, expected) in inventory.iter().enumerate() {
-        let want = expected["type"].as_str().unwrap();
-        let got = type_name(part.faces[i].surface.kind());
-        if got != want
-            && !(got == "OTHER"
-                && !["PLANE", "CYLINDER", "CONE", "SPHERE", "TORUS"].contains(&want))
-        {
-            problems.push(("face type", format!("face {i} is {got}, Python has {want}")));
-            aligned = false;
-            continue;
-        }
-        let edges = part.face_edges(i).len() as u64;
-        if Some(edges) != expected["edges"].as_u64() {
-            problems.push((
-                "edge count",
-                format!(
-                    "face {i} has {edges} edges, Python has {}",
-                    expected["edges"]
-                ),
-            ));
-        }
-        let b = part.face_bounds(i);
-        let close = |got: [f64; 3], want: &Value| {
-            (0..3).all(|k| (got[k] - want[k].as_f64().unwrap()).abs() <= 5e-3 + 1e-6 * got[k].abs())
-        };
-        // Sphere patches through a pole get approximate interior extremes (see README).
-        let fingerprinted = got != "OTHER" && got != "SPHERE";
-        if fingerprinted && (!close(b.min, &expected["min"]) || !close(b.max, &expected["max"])) {
-            problems.push((
-                "face bounds",
-                format!(
-                    "face {i} ({got}) bounds {:?}..{:?}, Python {}..{}",
-                    b.min, b.max, expected["min"], expected["max"]
-                ),
-            ));
-        }
-    }
-    (aligned, problems)
-}
-
-/// [`inventory_problems`] as messages naming the part.
-pub fn check_inventory(name: &str, part: &Part, inventory: &[Value], problems: &mut Vec<String>) {
-    let (_, found) = inventory_problems(part, inventory);
-    problems.extend(
-        found
-            .into_iter()
-            .map(|(_, detail)| format!("{name}: {detail}")),
-    );
-}
-
 /// The records only one side has, and — when both sides have the same count — the fields that
 /// differ between records in the same position, for failure messages precise enough to pin a
 /// known divergence to.
@@ -421,7 +357,7 @@ pub fn quiddity_binary() -> PathBuf {
         .join(format!("quiddity{}", std::env::consts::EXE_SUFFIX))
 }
 
-/// Current Rust kernel outputs in the same fields the corpus's OCCT ledger measures.
+/// Current Rust kernel outputs: face inventory, solid masses, UV bounds and arcs.
 pub fn rust_kernel(part: &Part) -> Value {
     let inventory: Vec<Value> = (0..part.faces.len()).map(|face| {
         let bounds = part.face_bounds(face);

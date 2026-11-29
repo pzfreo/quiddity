@@ -11,7 +11,7 @@ use haecceity::read_step_file;
 use haecceity::step::read_step_file_placed;
 use serde_json::Value;
 
-/// The 2026-10-08 review's H7 point: OpenCascade answers OUT; a B-spline thread flank (face 60)
+/// The 2026-10-08 review's H7 point, outside the part: a B-spline thread flank (face 60)
 /// whose crossing the seed grid missed made a rotated placement answer In.
 #[test]
 fn thread_flank_point_is_out_in_every_placement() {
@@ -115,7 +115,7 @@ fn clean_rays_agree_on_parity() {
 /// edges 968 and 494 meet. The corner's v is arbitrary there, and its loop took the v it arrived
 /// with (1), so the boundary cut straight from (1, 1) to edge 494's far end (0, 0) and the
 /// trimming domain lost the face's lower half: ray 6's crossing at uv (0.384, 0.052) was dropped
-/// (4 crossings; OpenCascade 5). Run along the collapsed side, every clean ray agrees.
+/// (4 crossings, not 5). Run along the collapsed side, every clean ray agrees.
 #[test]
 fn a_loop_runs_along_a_collapsed_side() {
     let Some(dir) = common::corpus_dir() else {

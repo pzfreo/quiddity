@@ -1377,7 +1377,7 @@ fn ctc01_add_datums_preserve_foreign_perpendicularity_and_location() {
                         "definition",
                     ) == Some(datum_feature)
             })
-            .expect("OCCT needs the new datum's own GISU");
+            .expect("the new datum has its own GISU");
         assert!(usage > input.doc.max_id());
         assert_eq!(
             reference(
@@ -2158,10 +2158,8 @@ fn editor_pin() -> (File, PartPmi) {
 
 /// One part of an assembly written alone (assemblies slice 1): the pin's PMI, replacing part 1
 /// only, reads back on part 1 and nothing is read on part 0; every instance of the original,
-/// part 0's shape among them, keeps its bytes. OpenCascade's reading of the result
-/// (`write/editor_assembly_pin_alone`, checked in `opencascade_reads_the_written_files` and
-/// `opencascade_puts_a_parts_pmi_on_its_prototype`) puts it on the pin's own label, so both
-/// placements show it.
+/// part 0's shape among them, keeps its bytes (`write/editor_assembly_pin_alone`, read back in
+/// `a_part_written_alone_reads_back_its_notes`).
 #[test]
 fn one_part_of_an_assembly_is_written_alone() {
     let (f, p) = editor_pin();

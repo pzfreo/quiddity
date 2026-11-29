@@ -9,7 +9,7 @@ no longer consulted. Python-written STEP/PMI, old notes/fingerprints and helper 
 remain inputs; they do not supply expected recognition results.
 
 Use the independent references in [docs/development.md](docs/development.md#independent-references-by-family)
-to establish correctness. Keep OpenCascade, analytic, label, motion, inventory-floor and NIST
+to establish correctness. Keep analytic, label, motion, inventory-floor and NIST
 checks and their bands intact. Do not discard output to improve a metric or lower a floor.
 
 For an intentional output change, commit source/input changes, export `QUIDDITY_CORPUS`,

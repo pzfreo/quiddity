@@ -273,7 +273,7 @@ fn amys_source_companion_and_handmade_flag_note_roundtrip() {
         read_placed(placed.clone()).items[&note][0].text_placements[0].origin,
         [25., 35., 5.]
     );
-    // Optional local exports for the OCCT cross-check; never golden expectations.
+    // Optional local exports for inspection; never golden expectations.
     if let Ok(dir) = std::env::var("QUIDDITY_SOURCE_PLACEMENT_EXPORT") {
         std::fs::write(std::path::Path::new(&dir).join("plate-source.step"), bytes).unwrap();
         std::fs::write(std::path::Path::new(&dir).join("plate-flag.step"), placed).unwrap();

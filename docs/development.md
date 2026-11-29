@@ -63,7 +63,7 @@ and array lengths must agree. Compressed files have a fixed gzip timestamp.
 
 **F** is the separately maintained historical Rust inventory floor, with positive coverage
 for every listed family (`tests/internal/inventory_floor.rs`, `tests/fixtures/inventory_floor.json`).
-Its loss allowances retain their analytic/OpenCascade evidence. **L** is the independent
+Its loss allowances retain their analytic evidence. **L** is the independent
 MFInstSeg/MFCAD++ class mapping and MFInstSeg ratchet (`tests/internal/mfinstseg.rs`,
 `tests/fixtures/mfinstseg_mapping.json`). Label mappings are coarse and do not validate every
 subtype. The corpus motion suite (`tests/internal/invariance.rs`) additionally checks the recognition
@@ -94,7 +94,7 @@ No new independent references are claimed for legacy value-only helpers.
 | `fillet_groups` | Radius and side counts and exact face partition on the scored corpus parts (`tests/fillet_chains.rs`) |
 | `holes` | F; L; analytic counterbores + motion (`tests/internal/tie_breaks.rs`) |
 | `interior_voids` | F; analytic bounded-air fixtures (`src/features/interior_voids.rs`) |
-| `local_steps` | original OCCT boolean controls + analytic dimensions, end-face evidence, negatives and motion (`tests/internal/local_steps.rs`); L |
+| `local_steps` | analytic dimensions, end-face evidence, negatives and motion (`tests/internal/local_steps.rs`); L |
 | `modelled_threads` | F; analytic thread fixtures (`tests/internal/modelled_threads.rs`) |
 | `oblique_through_steps` | F; L |
 | `polygonal_oblique_through_steps` | F (generated polyhedron, skew negative, legacy quad); L (`_1002`) |
@@ -128,7 +128,7 @@ No new independent references are claimed for legacy value-only helpers.
 | passages (legacy roster) | **snapshot only** |
 | planar outer profiles | analytic directed supports, source-edge correspondence, motion (`tests/internal/outer_profiles.rs`) |
 | effective surfaces | material orientation, dependency consistency, motion (`tests/internal/effective_surfaces.rs`) |
-| sections / cylindrical / end-surface geometry | OCCT clipped-cell/envelope volumes and face coverage; motion (`tests/internal/section_geometry.rs`, `tests/internal/section_recess_geometry.rs`, `tests/internal/section_recess_helpers.rs`); value-only helpers: **snapshot only** |
+| sections / cylindrical / end-surface geometry | refusal unit tests; motion (`tests/internal/section_geometry.rs`, `tests/internal/section_recess_geometry.rs`, `tests/internal/section_recess_helpers.rs`); value-only helpers: **snapshot only** |
 | face accounting | analytic stock/feature controls, motion (`src/body.rs`), complete golden/corpus partition (`tests/face_accounting.rs`), MFInstSeg stock/feature labels |
 | frames | motion equivariance, inverse point transforms, caller/working-face identity (`tests/internal/frames.rs`) |
 | correspondence | handwritten analytic revision intent (`tests/fixtures/revisions/expected.json`), motion (`tests/internal/correspondence.rs`, `tests/internal/invariance.rs`) |

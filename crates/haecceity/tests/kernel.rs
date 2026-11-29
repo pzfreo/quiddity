@@ -162,8 +162,8 @@ fn a_jump_along_a_collapsed_side_leaves_the_area_unchanged() {
 /// opposite outward normals, as sm-hanger's faces 11 and 12 do; the first-order turn is
 /// round-off there. Extruded 5 in z by OpenCascade from the profile (0,0) - arc to (7,7) -
 /// (7,-5) - (-7,-5) - (-7,7) - arc to (0,0) (`notch`: the material fills all round the edge but
-/// the zero-angle notch between the arcs, OpenCascade's classifier OUT at (0, 0.01, 2.5) and IN
-/// 1e-3 to either side) and from the arcs closed by (7,7) - (-7,7) (`knife`: the material is the
+/// the zero-angle notch between the arcs: outside at (0, 0.01, 2.5) and inside 1e-3 to either
+/// side) and from the arcs closed by (7,7) - (-7,7) (`knife`: the material is the
 /// notch).
 #[test]
 fn arcs_where_surfaces_kiss_read_the_second_order() {

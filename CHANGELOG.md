@@ -13,7 +13,9 @@ in [docs/alpha1.md](docs/alpha1.md).
 - `tests/fixtures/corpus.json` is a plain manifest (path and sha256).
 - The OpenCascade comparisons are gone: the oracle ledger, `occt_body_measurements`, the face
   area, moment, integral, classification, probe, drawing, face-source, GVP and XCAF PMI
-  captures and ledgers, and the capture and evidence tools. Their self-contained checks stay
+  captures and ledgers, the clipped-cell, envelope, patch-coverage, validity, tilted-probe,
+  mass-fixture and built-fixture inventory comparisons, and the capture, evidence and live-OCCT
+  tools. Their self-contained checks stay
   (placement invariance, ray parity, exact curves, analytic and independently integrated
   values, haecceity's own PMI read-back). NIST's published expected rows stay.
 

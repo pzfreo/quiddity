@@ -179,7 +179,7 @@ fn truck_master_inward_shell_is_repaired_and_reported() {
             ["solid 0: inverted closed shell repaired"]
         );
         let (volume, area) = part.solid_mass(0).unwrap();
-        // Exact geometry; OCCT's approximate pcurve projection gives 47118.969265311505.
+        // Exact geometry.
         close(
             "truck_master_shaft_only.step.gz repaired volume",
             volume,
