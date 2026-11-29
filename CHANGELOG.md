@@ -81,7 +81,8 @@ in [docs/alpha1.md](docs/alpha1.md).
   its exact station along the hole axis and anchored on the perpendicular planes bounding the
   stage there, else its circular rims (a drill-point shoulder), else a point on the axis derived
   from the stage's cylinders (a sloping or nonplanar entry). The far end is the stage's real
-  station within the published 0.01 mm. Specify's writer recomputed these (`depth_cylinders`,
+  station within the published 0.01 mm; a start with no planar surface falls back the same way
+  (cgb217's 24.5 bore starts on its circular entry rim). Specify's writer recomputed these (`depth_cylinders`,
   `planar_depth_entry`, `resolve_depth_kind`).
 - `dimensioning::Input::positioned` (absent in older JSON): features a position tolerance
   controls. After consolidation, a General location (not a pitch) to a hole or pattern that also

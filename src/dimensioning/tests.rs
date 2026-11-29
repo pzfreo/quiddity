@@ -2622,3 +2622,31 @@ fn hole_sizes_and_locations_are_carried_on_the_bore_not_its_floor() {
         .unwrap();
     assert_eq!(h.carriers, [17]);
 }
+
+#[test]
+fn a_depth_with_no_planar_start_starts_on_its_circular_rim() {
+    // Specify's a_circular_entry_wins_over_a_conservative_cylinder_trim_bound: cgb217's 24.5
+    // bore 105.106 opens on no plane; its depth starts on the bore's circular entry rim, not an
+    // invented point on the axis.
+    let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(corpus).join("cadgenbench_inputs/cgb217.step.gz");
+    let part = crate::read_step_file(&path).unwrap();
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let h = i
+        .holes
+        .iter()
+        .find(|h| h.support.feature == "hole:105.106")
+        .unwrap();
+    assert!(h.start.is_empty());
+    assert_eq!(h.depth, Some(24.5));
+    let Anchor::Edges(rims) = &h.ends[0].anchor else {
+        panic!("{:?}", h.ends[0])
+    };
+    assert!(rims.iter().all(|&e| matches!(
+        part.edges[e].curve,
+        crate::kernel::geom::Curve::Circle { .. }
+    )));
+    assert!(((h.ends[1].station - h.ends[0].station).abs() - 24.5).abs() < 0.0051);
+}
