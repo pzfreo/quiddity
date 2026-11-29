@@ -1442,3 +1442,28 @@ fn step_levels_on_every_axis_are_shoulders_except_a_hole_steps_floor() {
         );
     }
 }
+
+#[test]
+fn a_flat_bore_floor_is_measured_by_the_depth_not_a_shoulder() {
+    // Specify's pin: the 8 mm blind bore's flat floor (face 5) is a recognised step level, but
+    // the bore's depth measures it; a shoulder location (24 mm from face 6) stated it again.
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/specify/pin.step.gz");
+    let part = crate::read_step_file(&path).unwrap();
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let hole = i
+        .holes
+        .iter()
+        .find(|h| h.support.faces.contains(&5))
+        .unwrap();
+    assert_eq!(hole.bottom, crate::features::holes::Bottom::Flat);
+    assert!(i.steps.shoulders.iter().all(|p| p.support.faces != [5]));
+    let (required, _) = plan(&i);
+    assert!(
+        required
+            .iter()
+            .any(|r| r.id == format!("dim:{}/bore.depth", hole.support.feature))
+    );
+    assert!(!required.iter().any(|r| matches!(&r.kind,
+        Kind::Location { from, to, .. } if from.faces == [5] || to.faces == [5])));
+}

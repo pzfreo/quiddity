@@ -245,6 +245,7 @@ pub(super) fn recognise(
     // Annular machining shoulders can be neither defining walls nor terminal evidence.
     // A bounded axial plane adjacent to a hole wall belongs to that hole's size/depth,
     // whereas a larger entry/support face remains available to the part's step ladder.
+    let mut hole_planes = BTreeSet::new();
     for (h, faces) in found.holes.iter().zip(&found.defining["holes"]) {
         let Some(axis) = super::rules::principal(h.axis) else {
             continue;
@@ -274,6 +275,7 @@ pub(super) fn recognise(
                     && b.max[k] <= h.location[k] + radius + 1e-4
             }) {
                 owned.insert(f);
+                hole_planes.insert(f);
             }
         }
     }
@@ -557,8 +559,8 @@ pub(super) fn recognise(
         }
     }
     // The recognised step levels along every frame axis: each plane such a level lies on is a
-    // shoulder on its axis, unless it is a hole step's floor or its station is already a height
-    // or a shoulder. This includes planes the height ladder leaves to the pocket, boss and turned
+    // shoulder on its axis, unless it is a hole step's or bore's floor (the hole's own bounded
+    // axial planes: its depths measure them) or its station is already a height or a shoulder. This includes planes the height ladder leaves to the pocket, boss and turned
     // families: an interim location until the planner dimensions those families (after 0.7.0).
     for (level, faces) in found.step_levels.iter().zip(&found.defining["step_levels"]) {
         let Some(axis) = ['x', 'y', 'z'].iter().position(|&a| a == level.height_axis) else {
@@ -570,7 +572,11 @@ pub(super) fn recognise(
         {
             let at = plane.support.at[axis];
             let same = |s: &Support| s.body == plane.support.body && (s.at[axis] - at).abs() < 1e-4;
-            if plane.support.faces.iter().all(|f| step_floors.contains(f))
+            if plane
+                .support
+                .faces
+                .iter()
+                .all(|f| step_floors.contains(f) || hole_planes.contains(f))
                 || (axis == 2 && heights.iter().any(same))
                 || shoulders.iter().any(|p| p.axis == axis && same(&p.support))
             {

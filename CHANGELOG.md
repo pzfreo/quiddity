@@ -14,6 +14,9 @@ in [docs/alpha1.md](docs/alpha1.md).
 - A planned pattern pitch's two witness members lie on one row of the pattern: the second is the
   member aligned with the first, not the lowest-numbered member at its station, which could be
   diagonal. Nominals are unchanged.
+- A blind bore's flat floor gets no step-level shoulder location: the bore's depth already
+  measures it (the pin's 24 mm, CTC-05's 101.6, and one each on cgb217, string_post, mfcad
+  10127, 10252 and holdout 118), as a hole step's floor already got none.
 
 ## 0.7.0-rc.2 (2026-11-29)
 
