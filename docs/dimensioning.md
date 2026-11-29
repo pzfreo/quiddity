@@ -82,7 +82,7 @@ and anchored (`Anchor`) on the perpendicular planes bounding the stage there, el
 rim edges, else a point on the axis derived from the stage's cylinders (CAx-IF PMI RP §5.1.4);
 the far end is the stage's real station nearest the nominal within the published 0.01 mm. Hole floors and bounded axial annular shoulders adjacent to recognised hole walls
 belong to their hole size/depth; larger entry/support faces remain step evidence.
-A hole or pattern centre on the axis of a round outline (a cylinder filling the extent along
+A hole, pattern centre or plane containing the axis of a round outline (a cylinder filling the extent along
 the location's direction) is located across that axis by the axis: its location from the tangent
 is conveyed (`on the axis:`, empty `by`). Where both bounds of an axis are one cylinder's
 tangents, the overall extent is that cylinder's diameter (a turned step's, else

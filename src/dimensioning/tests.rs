@@ -1861,6 +1861,16 @@ fn curved_ends_are_measured_at_their_tangent_on_real_parts() {
             && c.id.ends_with(&format!("/to/hole:155/{axis}"))
             && c.why.starts_with("on the axis:")));
     }
+    // So are the planes through that axis (65.47, the radius, from the tangent).
+    for plane in [
+        "plane:182.206.225.249.284.308/0",
+        "plane:170.194.237.261.272.296/1",
+    ] {
+        assert!(
+            cs.iter()
+                .any(|c| c.id.ends_with(plane) && c.why.starts_with("on the axis:"))
+        );
+    }
 }
 #[test]
 fn a_plain_blind_holes_floor_gets_no_shoulder_on_specifys_parts() {
