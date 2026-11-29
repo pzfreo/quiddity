@@ -560,3 +560,435 @@ fn a_stepped_shaft_against_itself_is_unchanged() {
     assert_eq!(c.verdict, correspondence::Verdict::Unchanged);
     assert!(c.alternatives.is_empty());
 }
+
+/// The fingerprints of a revision pair's two files, *old* and *new*, under *dir* of the fixtures.
+fn revisions(dir: &str, old: &str, new: &str) -> (Fingerprints, Fingerprints) {
+    let read = |name: &str| {
+        let part = quiddity::read_step_file(&common::fixtures().join(dir).join(name)).unwrap();
+        correspondence::recognise(&part).fingerprints
+    };
+    (read(old), read(new))
+}
+
+/// The entry of old feature *id*.
+fn feature_entry<'a>(c: &'a Correspondence, id: &str) -> &'a correspondence::Entry<String> {
+    c.features.iter().find(|e| e.old == id).unwrap()
+}
+
+/// Specify's `a_moved_hole_s_requirements_are_flagged_for_checking` and
+/// `a_hole_cut_in_a_pocket_floor_does_not_move_the_pocket`, at the level of facts: a hole moved
+/// X −15 moved, and the plate's top, whose centroid the hole's move shifts, did not; a Ø0.5 hole
+/// cut through a pocket's floor moves no face of the pocket; and a flat slid 3 mm along a shaft,
+/// within its unmoved plane, moved (Specify's `real_flat_moves_alongside_a_chamfer_still_report`).
+#[test]
+fn moved_is_told_from_exact_surfaces() {
+    let (old, new) = revisions(
+        "revisions",
+        "hole_moved.old.step.gz",
+        "hole_moved.new.step.gz",
+    );
+    let c = correspondence::correspond(&old, &new).unwrap();
+    let moved: Vec<&str> = c
+        .features
+        .iter()
+        .filter(|e| e.moved == Some(true))
+        .map(|e| e.old.as_str())
+        .collect();
+    let hole = feature_entry(&c, "holes/2");
+    assert!(hole.changes.contains_key("position"), "{hole:?}");
+    assert_eq!(moved, ["holes/2"], "{:?}", c.features);
+    let top = feature_entry(&c, "risers/0");
+    assert!(top.changes.contains_key("position"), "{top:?}");
+    assert_eq!(top.moved, Some(false));
+
+    let (old, new) = revisions(
+        "correspondence",
+        "pocket_pin.old.step.gz",
+        "pocket_pin.new.step.gz",
+    );
+    let c = correspondence::correspond(&old, &new).unwrap();
+    assert!(
+        c.features
+            .iter()
+            .filter(|e| matches!(e.class, Class::Carried | Class::Adapted))
+            .all(|e| e.moved == Some(false)),
+        "{:?}",
+        c.features
+    );
+    assert!(c.new_features.iter().any(|id| id.starts_with("holes/")));
+
+    let (old, new) = revisions(
+        "correspondence",
+        "flat_translated.old.step.gz",
+        "flat_translated.new.step.gz",
+    );
+    let c = correspondence::correspond(&old, &new).unwrap();
+    let flat = feature_entry(&c, "flats/0");
+    assert_eq!(flat.moved, Some(true), "{flat:?}");
+    let face = old
+        .features
+        .iter()
+        .find(|f| f.id == "flats/0")
+        .unwrap()
+        .faces[0];
+    assert_eq!(c.faces[face].moved, Some(true));
+}
+
+/// Specify's `a_symmetric_tie_is_matched_in_the_file_s_frame_and_said`,
+/// `a_part_without_symmetry_has_no_tie` and `a_turned_part_has_not_changed`, at the level of
+/// facts. A plate symmetric about its centre whose hole at (70, 30) moved to (75, 30): matched
+/// in the file's frame, which fits it onto itself, with a 180° turn about Z (through the plate's
+/// centre) fitting as well. A plate without symmetry has no other motion. The whole plate turned
+/// and moved is unchanged, but moved: the motion does not fit it onto itself.
+#[test]
+fn alternative_motions_and_self_fit() {
+    let (old, new) = revisions(
+        "correspondence",
+        "symmetric_tie.old.step.gz",
+        "symmetric_tie.new.step.gz",
+    );
+    let c = correspondence::correspond(&old, &new).unwrap();
+    let a = &c.alignment;
+    assert!(a.found && a.symmetric && !a.axisymmetric, "{a:?}");
+    let near = |x: f64, y: f64| (x - y).abs() < 1e-6;
+    let identity = |r: &[[f64; 3]; 3]| {
+        (0..3).all(|i| (0..3).all(|j| near(r[i][j], f64::from(u8::from(i == j)))))
+    };
+    assert!(identity(&a.rotation) && a.translation.iter().all(|&t| near(t, 0.0)));
+    assert_eq!(c.self_fit, Some(true));
+    let half_z = a.alternative_motions.iter().find(|m| {
+        (0..3).all(|i| {
+            (0..3).all(|j| {
+                let want = if i != j {
+                    0.0
+                } else if i == 2 {
+                    1.0
+                } else {
+                    -1.0
+                };
+                near(m.r[i][j], want)
+            })
+        })
+    });
+    let half_z = half_z.unwrap_or_else(|| panic!("{:?}", a.alternative_motions));
+    // About the plate's centre, (50, 30).
+    assert!(near(half_z.point([50.0, 30.0, 0.0])[0], 50.0), "{half_z:?}");
+    assert!(near(half_z.point([50.0, 30.0, 0.0])[1], 30.0), "{half_z:?}");
+
+    let (old, new) = revisions(
+        "revisions",
+        "hole_moved.old.step.gz",
+        "hole_moved.new.step.gz",
+    );
+    let c = correspondence::correspond(&old, &new).unwrap();
+    assert!(!c.alignment.symmetric);
+    assert!(c.alignment.alternative_motions.is_empty());
+    assert_eq!(c.self_fit, Some(true));
+
+    let (old, new) = revisions(
+        "revisions",
+        "whole_part_moved.old.step.gz",
+        "whole_part_moved.new.step.gz",
+    );
+    let c = correspondence::correspond(&old, &new).unwrap();
+    assert_eq!(c.verdict, correspondence::Verdict::Unchanged);
+    assert!(c.alignment.alternative_motions.is_empty());
+    assert_eq!(c.self_fit, Some(false));
+}
+
+/// Specify's `pocket_section_fold_requires_exact_walls_and_one_adjacent_planar_floor`, at the
+/// level of facts: the complex plate's pocket and its section recess are one feature, the
+/// recess's faces the pocket's walls and the pocket's one more face a planar floor meeting every
+/// wall. Another family, a missing wall, the floor in both, or a floor that is not a plane or
+/// misses a wall is no twin.
+#[test]
+fn a_pocket_and_its_section_recess_are_twins() {
+    let part =
+        quiddity::read_step_file(&common::fixtures().join("correspondence/complex.old.step.gz"))
+            .unwrap();
+    let f = correspondence::recognise(&part).fingerprints;
+    let twins = f.twins();
+    assert_eq!(twins.len(), 1, "{twins:?}");
+    let [pocket, section] = twins[0].clone();
+    let index = |id: &str| f.features.iter().position(|x| x.id == id).unwrap();
+    let (p, s) = (index(&pocket), index(&section));
+    assert!(f.features[p].family.ends_with("pockets"));
+    assert_eq!(f.features[s].family, "section_recesses");
+    let floor = *f.features[p]
+        .faces
+        .iter()
+        .find(|i| !f.features[s].faces.contains(i))
+        .unwrap();
+    let not_twins = |change: &dyn Fn(&mut Fingerprints)| {
+        let mut g = f.clone();
+        change(&mut g);
+        g.twins().is_empty()
+    };
+    assert!(not_twins(&|g| g.features[s].family = "slots".into()));
+    assert!(not_twins(&|g| {
+        g.features[s].faces.pop();
+    }));
+    assert!(not_twins(&|g| g.features[s].faces.push(floor)));
+    assert!(not_twins(&|g| g.faces[floor].surface = "cylinder".into()));
+    let wall = f.features[s].faces[0];
+    assert!(not_twins(&|g| g.faces[floor]
+        .neighbours
+        .retain(|(n, _)| *n != wall)));
+}
+
+/// Specify's `a_pattern_laid_out_again_is_one_pattern_become_another`,
+/// `small_holes_on_a_large_part_only_fold_in_the_same_place` and
+/// `distant_small_patterns_on_a_large_part_do_not_fold`, at the level of facts, with
+/// `a_hole_that_became_another_kind_of_hole_reads_as_that`'s counterbored holes. 4 holes on a Ø60
+/// circle laid out again as 5 on Ø48 about the same centre are one pattern replaced by another;
+/// each through hole counterbored is replaced by its counterbored hole on the same axis. On a
+/// metre-scale part a counterbored hole 10 mm across from the old one is not in its place, nor
+/// is a pattern centred 10 mm away; one whose faces' centre moved along the axis is.
+#[test]
+fn replacements_are_on_the_same_axis_line() {
+    let read = |name: &str| {
+        let part = quiddity::read_step_file(&common::fixtures().join("correspondence").join(name))
+            .unwrap();
+        correspondence::recognise(&part).fingerprints
+    };
+    let old = read("complex.old.step.gz");
+    let pairs = |old: &Fingerprints, new: &Fingerprints| -> Vec<(String, String)> {
+        correspondence::correspond(old, new)
+            .unwrap()
+            .replacements
+            .iter()
+            .map(|r| (r.old.clone(), r.new.clone()))
+            .collect()
+    };
+    let pattern = read("complex_pattern.new.step.gz");
+    assert_eq!(
+        pairs(&old, &pattern),
+        [("hole_patterns/0".to_string(), "hole_patterns/0".to_string())]
+    );
+    let bored = read("complex_counterbore.new.step.gz");
+    let got = pairs(&old, &bored);
+    assert_eq!(got.len(), 4, "{got:?}");
+    for (a, b) in &got {
+        let (a, b) = (
+            old.features.iter().find(|f| &f.id == a).unwrap(),
+            bored.features.iter().find(|f| &f.id == b).unwrap(),
+        );
+        assert_eq!((a.family.as_str(), b.family.as_str()), ("holes", "holes"));
+        assert_ne!(a.traits, b.traits, "another kind of hole");
+        let (p, q) = (a.position.unwrap(), b.position.unwrap());
+        assert!((p[0] - q[0]).hypot(p[1] - q[1]) < 1e-6, "{p:?} {q:?}");
+    }
+    // A metre-scale part: the tolerance is the scale's, not the holes'.
+    let large = |f: &Fingerprints| {
+        let mut f = f.clone();
+        f.scale = 1000.0;
+        f
+    };
+    let (old, bored, pattern) = (large(&old), large(&bored), large(&pattern));
+    assert_eq!(pairs(&old, &bored).len(), 4);
+    let (moved, (_, first)) = {
+        let mut b = bored.clone();
+        let first = got[0].1.clone();
+        let hole = b.features.iter_mut().find(|f| f.id == first).unwrap();
+        hole.position.as_mut().unwrap()[0] += 10.0;
+        (b, got[0].clone())
+    };
+    let left = pairs(&old, &moved);
+    assert_eq!(left.len(), 3, "{left:?}");
+    assert!(left.iter().all(|(_, b)| *b != first));
+    let mut along = bored.clone();
+    let hole = along.features.iter_mut().find(|f| f.id == first).unwrap();
+    hole.position.as_mut().unwrap()[2] += 3.0;
+    assert_eq!(pairs(&old, &along).len(), 4);
+    let mut far = pattern.clone();
+    let p = far
+        .features
+        .iter_mut()
+        .find(|f| f.family == "hole_patterns")
+        .unwrap();
+    p.position.as_mut().unwrap()[0] += 10.0;
+    assert!(pairs(&old, &far).is_empty());
+}
+
+/// Specify's `chamfer_continuation_requires_carried_faces_matching_sizes_and_tangent_fillet_connections`,
+/// `what_a_feature_borders_is_not_a_change_to_it`,
+/// `an_end_chamfer_is_one_change_despite_trimmed_recognition_records` and
+/// `chamfer_trimming_is_compared_after_the_whole_part_moves`, at the level of facts. Filleting the
+/// complex plate's corners carries its two chamfers round the fillets on six new chamfer faces;
+/// without the fillets' borders, or at another size, a chamfer face is no continuation. The
+/// gramil shaft's new 1.5 × 45° end chamfer only trimmed the end plane and the flat beside it,
+/// also when the whole new part moved; a flat moved off its plane is not trimmed.
+#[test]
+fn chamfers_continue_round_fillets_and_trim_their_neighbours() {
+    let read = |name: &str| {
+        let part = quiddity::read_step_file(&common::fixtures().join("correspondence").join(name))
+            .unwrap();
+        correspondence::recognise(&part).fingerprints
+    };
+    let old = read("complex.old.step.gz");
+    let new = read("complex_fillet_all.new.step.gz");
+    let c = correspondence::correspond(&old, &new).unwrap();
+    assert_eq!(c.continuations.len(), 2, "{:?}", c.continuations);
+    let faces_of = |id: &String| -> Vec<usize> {
+        new.features
+            .iter()
+            .find(|f| &f.id == id)
+            .unwrap()
+            .faces
+            .clone()
+    };
+    let mut faces: Vec<usize> = c
+        .continuations
+        .iter()
+        .flat_map(|k| std::iter::once(&k.anchor).chain(&k.extensions))
+        .flat_map(faces_of)
+        .collect();
+    faces.sort_unstable();
+    faces.dedup();
+    assert_eq!(faces, [2, 5, 7, 18, 19, 20, 21, 22]);
+    let olds: Vec<&str> = c.continuations.iter().map(|k| k.old.as_str()).collect();
+    assert_eq!(olds, ["chamfers/0", "chamfers/1"]);
+    let other = c.continuations[0].extensions[0].clone();
+    // Without the fillets' borders, no chamfer face continues the old ones.
+    let fillets: Vec<usize> = new
+        .features
+        .iter()
+        .filter(|f| f.family == "fillets")
+        .flat_map(|f| f.faces.clone())
+        .collect();
+    let mut cut = new.clone();
+    for f in &mut cut.faces {
+        f.neighbours.retain(|(g, _)| !fillets.contains(g));
+    }
+    let c = correspondence::correspond(&old, &cut).unwrap();
+    assert!(c.continuations.is_empty(), "{:?}", c.continuations);
+    // A bevel of another size is not part of it.
+    let mut resized = new.clone();
+    let bevel = resized.features.iter_mut().find(|f| f.id == other).unwrap();
+    *bevel.sizes.get_mut("leg1").unwrap() = 2.0;
+    let c = correspondence::correspond(&old, &resized).unwrap();
+    assert!(
+        c.continuations
+            .iter()
+            .all(|k| !k.extensions.contains(&other)),
+        "{:?}",
+        c.continuations
+    );
+
+    let shaft = |name: &str| {
+        quiddity::read_step_file(&common::fixtures().join("revisions").join(name)).unwrap()
+    };
+    let (was, now) = (
+        shaft("gramil_shaft.old.step.gz"),
+        shaft("gramil_shaft.new.step.gz"),
+    );
+    let trims = |was: &quiddity::kernel::brep::Part, now: &quiddity::kernel::brep::Part| {
+        let (f, g) = (
+            correspondence::recognise(was).fingerprints,
+            correspondence::recognise(now).fingerprints,
+        );
+        let c = correspondence::correspond(&f, &g).unwrap();
+        (f, correspondence::end_chamfer_trims(was, now, &g, &c))
+    };
+    let (f, t) = trims(&was, &now);
+    assert_eq!(t.len(), 1, "{t:?}");
+    let trimmed: Vec<usize> = t[0].trimmed.iter().map(|[i, _]| *i).collect();
+    let flat = &f.features.iter().find(|x| x.id == "flats/1").unwrap().faces;
+    assert!(flat.iter().all(|i| trimmed.contains(i)), "{t:?}");
+    assert!(trimmed.contains(&1), "the end plane: {t:?}");
+    let moved = now
+        .transformed(&[[0., -1., 0., 10.], [1., 0., 0., -8.], [0., 0., 1., 3.]])
+        .unwrap();
+    let (_, u) = trims(&was, &moved);
+    assert_eq!(u.len(), 1, "{u:?}");
+    assert_eq!(u[0].trimmed, t[0].trimmed);
+    let (f, v) = trims(&was, &shaft("gramil_shaft.flat_moved.step.gz"));
+    let deeper = &f.features.iter().find(|x| x.id == "flats/0").unwrap().faces;
+    assert!(
+        v.iter()
+            .all(|t| t.trimmed.iter().all(|[i, _]| !deeper.contains(i))),
+        "{v:?}"
+    );
+}
+
+/// A turned part's alignment leaves its turn about the axis free (here a half turn): an
+/// off-axis hole resized in place has not moved and the part fits itself, a hole moved away
+/// from the axis has moved, and a hole made another kind in place is replaced by it, all compared
+/// relative to the axis rather than under the turn taken.
+#[test]
+fn a_turned_part_is_compared_about_its_axis() {
+    let part =
+        quiddity::read_step_file(&common::fixtures().join("filleted_stepped_shaft.step")).unwrap();
+    let base = serde_json::to_value(correspondence::recognise(&part).fingerprints).unwrap();
+    // A Ø2r × 6 blind axial hole at (x, 0) in the end face 8 (z = 70), as recorded counterbored
+    // Ø8 × 2 and through, with a counterbore's neighbourhood, when *bored*.
+    let with_hole =
+        |r: f64, x: f64, bored: bool| -> Fingerprints {
+            let mut f = base.clone();
+            let pi = std::f64::consts::PI;
+            let end = &mut f["faces"][8];
+            end["neighbours"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!([9, "concave"]));
+            end["adjacency"]
+                .as_array_mut()
+                .unwrap()
+                .push("cylinder:concave".into());
+            let area = end["area"].as_f64().unwrap() - pi * r * r;
+            end["area"] = area.into();
+            f["faces"].as_array_mut().unwrap().push(serde_json::json!({
+                "index": 9, "surface": "cylinder", "parameters": {"radius": r},
+                "axis": [0.0, 0.0, 1.0], "support": [x, 0.0, 70.0], "area": 2.0 * pi * r * 6.0,
+                "centroid": [x, 0.0, 67.0], "normal": null,
+                "neighbours": [[8, "concave"]], "adjacency": ["plane:concave"],
+            }));
+            f["features"].as_array_mut().unwrap().push(serde_json::json!({
+            "id": "holes/0", "family": "holes",
+            "traits": {"bottom": "flat", "cbore": "none", "csink": "none", "spotface": "none"},
+            "sizes": {"depth": 6.0, "diameter": 2.0 * r}, "axis": [0.0, 0.0, -1.0],
+            "position": [x, 0.0, 67.0], "faces": [9],
+            "neighbourhood": ["cylinder>in:plane:concave"],
+        }));
+            if bored {
+                let hole = f["features"].as_array_mut().unwrap().last_mut().unwrap();
+                hole["traits"]["cbore"] = "present".into();
+                hole["traits"]["bottom"] = "through".into();
+                hole["sizes"]["cbore.diameter"] = 8.0.into();
+                hole["sizes"]["cbore.depth"] = 2.0.into();
+                hole["neighbourhood"] = serde_json::json!([
+                    "cylinder>in:plane:concave",
+                    "plane>in:cylinder:concave",
+                    "plane>out:plane:concave"
+                ]);
+            }
+            serde_json::from_value(f).unwrap()
+        };
+    let old = with_hole(1.5, 5.0, false);
+    let c = correspondence::correspond(&old, &with_hole(2.0, 5.0, false)).unwrap();
+    assert!(c.alignment.axisymmetric, "{:?}", c.alignment);
+    let hole = feature_entry(&c, "holes/0");
+    assert_eq!(hole.class, Class::Adapted, "{hole:?}");
+    assert_eq!(hole.moved, Some(false), "{hole:?}");
+    assert_eq!(c.faces[9].moved, Some(false), "{:?}", c.faces[9]);
+    assert_eq!(c.self_fit, Some(true));
+
+    let c = correspondence::correspond(&old, &with_hole(1.5, 8.0, false)).unwrap();
+    let hole = feature_entry(&c, "holes/0");
+    assert_eq!(hole.moved, Some(true), "{hole:?}");
+
+    let c = correspondence::correspond(&old, &with_hole(1.5, 5.0, true)).unwrap();
+    let hole = feature_entry(&c, "holes/0");
+    assert!(
+        matches!(hole.class, Class::Orphaned | Class::Ambiguous),
+        "{hole:?}"
+    );
+    let pairs: Vec<(&str, &str)> = c
+        .replacements
+        .iter()
+        .map(|r| (r.old.as_str(), r.new.as_str()))
+        .collect();
+    assert_eq!(pairs, [("holes/0", "holes/0")]);
+    let c = correspondence::correspond(&old, &with_hole(1.5, 8.0, true)).unwrap();
+    assert!(c.replacements.is_empty(), "{:?}", c.replacements);
+}

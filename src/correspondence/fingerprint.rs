@@ -45,6 +45,31 @@ pub struct Fingerprints {
 }
 
 impl Fingerprints {
+    /// The pairs of records that describe one feature twice: a pocket (`pockets` or
+    /// `prismatic_pockets`) and a section recess whose faces are the pocket's walls, the pocket
+    /// having one face more, its planar floor, which meets every wall. Each pair is `[pocket,
+    /// section recess]` by `FeatureFingerprint::id`, in the pockets' order. A caller reporting
+    /// changes can say such a feature once.
+    pub fn twins(&self) -> Vec<[String; 2]> {
+        let mut out = Vec::new();
+        for pocket in self
+            .features
+            .iter()
+            .filter(|f| matches!(f.family.as_str(), "pockets" | "prismatic_pockets"))
+        {
+            for section in self
+                .features
+                .iter()
+                .filter(|f| f.family == "section_recesses")
+            {
+                if pocket_section_twins(self, pocket, section) {
+                    out.push([pocket.id.clone(), section.id.clone()]);
+                }
+            }
+        }
+        out
+    }
+
     pub fn new(scale: f64) -> Self {
         Self {
             fingerprint_version: FINGERPRINT_VERSION.into(),
@@ -54,6 +79,31 @@ impl Fingerprints {
             faces: Vec::new(),
         }
     }
+}
+
+/// See [`Fingerprints::twins`]: the section's faces are the pocket's but one, a planar floor
+/// adjacent to each of them.
+fn pocket_section_twins(
+    prints: &Fingerprints,
+    pocket: &FeatureFingerprint,
+    section: &FeatureFingerprint,
+) -> bool {
+    if section.faces.is_empty()
+        || pocket.faces.len() != section.faces.len() + 1
+        || !section.faces.iter().all(|f| pocket.faces.contains(f))
+    {
+        return false;
+    }
+    let Some(&floor) = pocket.faces.iter().find(|f| !section.faces.contains(f)) else {
+        return false;
+    };
+    prints.faces.get(floor).is_some_and(|floor| {
+        floor.surface == "plane"
+            && section
+                .faces
+                .iter()
+                .all(|wall| floor.neighbours.iter().any(|(g, _)| g == wall))
+    })
 }
 
 /// A recognised feature.

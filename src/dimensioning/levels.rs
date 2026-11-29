@@ -190,6 +190,7 @@ fn deferred(family: &str, faces: &[usize]) -> Deferred {
         id: format!("deferred:{}", super::recognition::face_id(family, &faces)),
         faces,
         family: family.into(),
+        reason: None,
     }
 }
 
@@ -198,6 +199,7 @@ pub(super) fn recognise(
     found: &Features,
     planes: &[Plane],
     constituents: &std::collections::BTreeMap<String, Vec<usize>>,
+    supporting: &BTreeSet<usize>,
 ) -> (StepLevels, bool, Vec<Deferred>) {
     let b = part.bounds();
     let (lo, hi) = (b.min, b.max);
@@ -245,6 +247,9 @@ pub(super) fn recognise(
     // Annular machining shoulders can be neither defining walls nor terminal evidence.
     // A bounded axial plane adjacent to a hole wall belongs to that hole's size/depth,
     // whereas a larger entry/support face remains available to the part's step ladder.
+    // Each such plane with its hole's entry station (axis, station): the surface its depth is
+    // stated from, outside any mouth chamfer or countersink.
+    let mut hole_planes: std::collections::BTreeMap<usize, Vec<(usize, f64)>> = Default::default();
     for (h, faces) in found.holes.iter().zip(&found.defining["holes"]) {
         let Some(axis) = super::rules::principal(h.axis) else {
             continue;
@@ -274,6 +279,10 @@ pub(super) fn recognise(
                     && b.max[k] <= h.location[k] + radius + 1e-4
             }) {
                 owned.insert(f);
+                hole_planes.entry(f).or_default().push((
+                    axis,
+                    h.location[axis] - h.axis[axis] * super::depth::opening_cone(h),
+                ));
             }
         }
     }
@@ -364,6 +373,7 @@ pub(super) fn recognise(
                     "turned envelope"
                 }
                 .into(),
+                reason: None,
             });
         }
     }
@@ -471,22 +481,80 @@ pub(super) fn recognise(
     for p in &active_plates {
         deferreds.push(deferred("plate thickness", &p.faces));
     }
-    let height_support = |z: f64| {
-        let faces: Vec<_> = levels
+    // A clustered level (faces within 0.5 of each other) is evidence, not a station: each
+    // height is one exact principal plane (per body), so a cluster spanning several planes
+    // splits into one height per plane. A face on no z plane (inclined: a draft face) has no
+    // station: it gives no height and is deferred with its inclination instead.
+    let mut heights: Vec<Support> = Vec::new();
+    for &z in &zs {
+        let mut inclined = Vec::new();
+        for (_, faces) in levels
             .iter()
             .filter(|(l, faces)| station(l.z) == station(z) && eligible(faces))
-            .flat_map(|(_, faces)| faces.iter().copied().filter(|f| !owned.contains(f)))
-            .collect();
-        let body = faces.first().and_then(|&f| part.faces[f].solid);
-        Support {
-            feature: super::recognition::face_id("step", &faces),
-            faces,
-            body,
-            at: [0., 0., z],
-            plane: true,
+        {
+            for &f in faces.iter().filter(|f| !owned.contains(f)) {
+                let Some(plane) = planes
+                    .iter()
+                    .find(|p| p.axis == 2 && p.support.faces.contains(&f))
+                else {
+                    inclined.push(f);
+                    continue;
+                };
+                let at = plane.support.at[2];
+                if let Some(s) = heights
+                    .iter_mut()
+                    .find(|s| s.body == plane.support.body && s.at[2] == at)
+                {
+                    s.faces.push(f);
+                } else {
+                    heights.push(Support {
+                        feature: String::new(),
+                        faces: vec![f],
+                        body: plane.support.body,
+                        at: [0., 0., at],
+                        plane: true,
+                    });
+                }
+            }
         }
-    };
-    let heights: Vec<Support> = zs.iter().map(|&z| height_support(z)).collect();
+        // One deferral per inclination (0.1 degree), naming it: a draft face, not a feature.
+        let mut by_angle: std::collections::BTreeMap<i64, Vec<usize>> = Default::default();
+        for &f in &inclined {
+            let tilt = match &part.faces[f].surface {
+                crate::kernel::geom::Surface::Plane { frame } => {
+                    let n = frame.z;
+                    let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+                    (n[2].abs() / len).min(1.).acos().to_degrees()
+                }
+                _ => f64::NAN,
+            };
+            by_angle
+                .entry(if tilt.is_finite() {
+                    (tilt * 10.).round() as i64
+                } else {
+                    -1
+                })
+                .or_default()
+                .push(f);
+        }
+        for (tenths, faces) in by_angle {
+            let mut d = deferred("inclined plane", &faces);
+            d.reason = Some(if tenths < 0 {
+                "a level face on no plane has no principal station".into()
+            } else {
+                format!(
+                    "a plane inclined {:.1}\u{b0} to the axis (a draft face) has no principal station",
+                    tenths as f64 / 10.
+                )
+            });
+            deferreds.push(d);
+        }
+    }
+    for s in &mut heights {
+        s.faces.sort_unstable();
+        s.faces.dedup();
+        s.feature = super::recognition::face_id("step", &s.faces);
+    }
     let sites = own_sites(&lowered, lo, hi);
     let mut shoulders: Vec<Plane> = vec![];
     for (axis, at, faces) in project(&risers, &zs) {
@@ -557,9 +625,52 @@ pub(super) fn recognise(
         }
     }
     // The recognised step levels along every frame axis: each plane such a level lies on is a
-    // shoulder on its axis, unless it is a hole step's floor or its station is already a height
-    // or a shoulder. This includes planes the height ladder leaves to the pocket, boss and turned
+    // shoulder on its axis, unless it is a hole step's or bore's floor (the hole's own bounded
+    // axial planes: its depths measure them), a face accounting calls Supporting (a boss's
+    // free-end cap no record claims: the boss owns it), or its station is already a height or a
+    // shoulder. This includes planes the height ladder leaves to the pocket, boss and turned
     // families: an interim location until the planner dimensions those families (after 0.7.0).
+    // A bore floor's depth locates it only from a located entry: a bound plane, a height, a
+    // shoulder, or another step level's plane at the entry station. From an unlocated entry
+    // (cgb217's 24.5 bores, mfcad 10127) the floor keeps its shoulder.
+    let level_stations: Vec<(usize, f64)> = found
+        .step_levels
+        .iter()
+        .zip(&found.defining["step_levels"])
+        .filter_map(|(level, faces)| {
+            let axis = ['x', 'y', 'z']
+                .iter()
+                .position(|&a| a == level.height_axis)?;
+            Some(
+                planes
+                    .iter()
+                    .filter(move |p| {
+                        p.axis == axis && p.support.faces.iter().any(|f| faces.contains(f))
+                    })
+                    .map(move |p| (axis, p.support.at[axis])),
+            )
+        })
+        .flatten()
+        .collect();
+    let shoulder_stations: Vec<(usize, f64)> = shoulders
+        .iter()
+        .map(|p| (p.axis, p.support.at[p.axis]))
+        .collect();
+    let entry_located = |axis: usize, at: f64| {
+        let on = |x: f64| (x - at).abs() < 1e-4;
+        on(lo[axis])
+            || on(hi[axis])
+            || (axis == 2 && heights.iter().any(|s| on(s.at[2])))
+            || shoulder_stations
+                .iter()
+                .chain(&level_stations)
+                .any(|&(k, x)| k == axis && on(x))
+    };
+    let measured_floor = |f: &usize| {
+        hole_planes
+            .get(f)
+            .is_some_and(|entries| entries.iter().all(|&(k, at)| entry_located(k, at)))
+    };
     for (level, faces) in found.step_levels.iter().zip(&found.defining["step_levels"]) {
         let Some(axis) = ['x', 'y', 'z'].iter().position(|&a| a == level.height_axis) else {
             continue;
@@ -570,7 +681,11 @@ pub(super) fn recognise(
         {
             let at = plane.support.at[axis];
             let same = |s: &Support| s.body == plane.support.body && (s.at[axis] - at).abs() < 1e-4;
-            if plane.support.faces.iter().all(|f| step_floors.contains(f))
+            if plane
+                .support
+                .faces
+                .iter()
+                .all(|f| step_floors.contains(f) || measured_floor(f) || supporting.contains(f))
                 || (axis == 2 && heights.iter().any(same))
                 || shoulders.iter().any(|p| p.axis == axis && same(&p.support))
             {
@@ -636,13 +751,30 @@ pub(super) fn recognise(
     (steps, cartesian, deferreds)
 }
 
-pub(super) fn envelope(input: &Input, axis: usize, end: usize) -> Support {
+/// The principal plane on `axis` at the part's `end` bound (0 minimum, 1 maximum), if any.
+fn bound_plane(input: &Input, axis: usize, end: usize) -> Option<Support> {
     input
         .planes
         .iter()
         .filter(|p| p.axis == axis && (p.support.at[axis] - input.bounds[end][axis]).abs() < 1e-4)
         .min_by(|a, b| a.support.feature.cmp(&b.support.feature))
         .map(|p| p.support.clone())
+}
+/// The curved face(s) on `axis`'s `end` bound where no plane lies there, at the tangent station.
+fn bound_end(input: &Input, axis: usize, end: usize) -> Option<Support> {
+    input
+        .ends
+        .iter()
+        .filter(|p| p.axis == axis && (p.support.at[axis] - input.bounds[end][axis]).abs() < 1e-4)
+        .min_by(|a, b| a.support.feature.cmp(&b.support.feature))
+        .map(|p| p.support.clone())
+}
+/// The physical origin at `axis`'s `end`: the plane on the bound, else the curved end face(s)
+/// touching it (measured at the tangent). With no face on the bound, a faceless `envelope:*`
+/// placeholder that `plan` never states as a location: it conveys the location instead.
+pub(super) fn envelope(input: &Input, axis: usize, end: usize) -> Support {
+    bound_plane(input, axis, end)
+        .or_else(|| bound_end(input, axis, end))
         .unwrap_or_else(|| Support {
             feature: format!("envelope:{axis}:{}", if end == 0 { "min" } else { "max" }),
             faces: vec![],
@@ -651,15 +783,30 @@ pub(super) fn envelope(input: &Input, axis: usize, end: usize) -> Support {
             plane: true,
         })
 }
-pub(super) fn requirements(input: &Input) -> Vec<Required> {
+pub(super) fn requirements(input: &Input, conveyed: &mut Vec<Conveyed>) -> Vec<Required> {
     let mut out = vec![];
     if input.cartesian_envelope {
         for axis in 0..3 {
-            let (a, b) = (envelope(input, axis, 0), envelope(input, axis, 1));
-            if b.at[axis] - a.at[axis] > 1e-6 {
+            if input.bounds[1][axis] - input.bounds[0][axis] <= 1e-6 {
+                continue;
+            }
+            // The overall extent is stated between real faces on both bounds: planes or curved
+            // end faces at their tangent stations.
+            let face = |end| bound_plane(input, axis, end).or_else(|| bound_end(input, axis, end));
+            if let (Some(a), Some(b)) = (face(0), face(1)) {
                 let mut r = super::rules::location(&a, &b, axis, None, input);
                 r.covers = vec![a.feature, b.feature];
                 out.push(r);
+            } else {
+                let (a, b) = (envelope(input, axis, 0), envelope(input, axis, 1));
+                conveyed.push(Conveyed {
+                    id: format!("dim:envelope:{axis}:overall"),
+                    by: vec![],
+                    why: format!(
+                        "no physical support: an end of the overall extent has no face on the bound (from {} to {})",
+                        a.feature, b.feature
+                    ),
+                });
             }
         }
     }
@@ -708,10 +855,7 @@ pub(super) fn requirements(input: &Input) -> Vec<Required> {
         out.push(r);
     } else {
         for s in &heights {
-            let r = super::rules::location(&base, s, axis, None, input);
-            if r.nominal > 1e-6 {
-                out.push(r);
-            }
+            out.push(super::rules::location(&base, s, axis, None, input));
         }
     }
     for p in &input.steps.shoulders {
@@ -722,9 +866,7 @@ pub(super) fn requirements(input: &Input) -> Vec<Required> {
             None,
             input,
         );
-        if r.nominal > 1e-6 {
-            out.push(r);
-        }
+        out.push(r);
     }
     out
 }
@@ -795,7 +937,8 @@ mod tests {
         assert!(!found.holes.is_empty());
         found.turned_bodies.clear();
         found.turned_steps.clear();
-        let (steps, cartesian, deferred) = recognise(&part, &found, &[], &Default::default());
+        let (steps, cartesian, deferred) =
+            recognise(&part, &found, &[], &Default::default(), &BTreeSet::new());
         assert!(!cartesian);
         assert!(steps.heights.is_empty());
         assert_eq!(

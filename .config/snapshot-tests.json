@@ -89,6 +89,9 @@
   "pattern_publication": [
     "quiddity regression_tests::section_recess_publication::rust_snapshot_pattern_publication"
   ],
+  "planner_parity": [
+    "quiddity regression_tests::planner_parity::rust_snapshot_planner_parity"
+  ],
   "pmi": [
     "quiddity::pmi_snapshot rust_snapshot_pmi"
   ],

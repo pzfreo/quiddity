@@ -59,21 +59,24 @@ pub(super) fn location(
         tolerance: tolerance(input),
         reference: None,
         covers: vec![to.feature.clone()],
+        start: vec![],
     }
 }
 fn sizes(owner: &str, members: &[&Hole], input: &Input) -> Vec<Required> {
     let first = members[0];
-    let mut quantities = vec![Size {
-        role: "bore.diameter".into(),
-        nominal: first.diameter,
-        kind: SizeKind::Diameter,
-    }];
-    if let Some(depth) = first.depth {
-        quantities.push(Size {
-            role: "bore.depth".into(),
-            nominal: depth,
-            kind: SizeKind::Length,
-        });
+    let mut quantities = vec![Size::new(
+        "bore.diameter".into(),
+        first.diameter,
+        SizeKind::Diameter,
+    )];
+    // An unknown bottom leaves the bore's extent unestablished as a blind drilling depth.
+    if let Some(depth) = first
+        .depth
+        .filter(|_| first.bottom != crate::features::holes::Bottom::Unknown)
+    {
+        let mut size = Size::new("bore.depth".into(), depth, SizeKind::Length);
+        size.start = first.start.clone();
+        quantities.push(size);
     }
     quantities.extend(first.details.clone());
     quantities
@@ -91,6 +94,7 @@ fn sizes(owner: &str, members: &[&Hole], input: &Input) -> Vec<Required> {
             tolerance: tolerance(input),
             reference: None,
             covers: members.iter().map(|m| m.support.feature.clone()).collect(),
+            start: s.start,
         })
         .collect()
 }
@@ -288,10 +292,10 @@ fn locate(
 ) -> Vec<Required> {
     across(k)
         .into_iter()
-        .filter_map(|axis| {
+        .map(|axis| {
             let mut r = location(&origin(input, axis), owner, axis, role.clone(), input);
             r.covers = covers.to_vec();
-            (r.nominal > NEAR).then_some(r)
+            r
         })
         .collect()
 }
@@ -304,16 +308,25 @@ fn pitch(
     input: &Input,
 ) -> Required {
     // A grid station may have several members. One actual member witnesses each
-    // endpoint; the pattern's pitch applies to the remaining parallel rows too.
-    let station = |value| {
+    // endpoint; the pattern's pitch applies to the remaining parallel rows too. The second
+    // witness lies on the first's row (equal on the other cross axis), never diagonally.
+    let station = |value, row: Option<&Support>| {
         &members
             .iter()
-            .filter(|m| near(m.support.at[axis], value))
+            .filter(|m| {
+                near(m.support.at[axis], value)
+                    && row.is_none_or(|r| {
+                        (0..3)
+                            .filter(|&j| j != axis && Some(j) != principal(m.direction))
+                            .all(|j| near(m.support.at[j], r.at[j]))
+                    })
+            })
             .min_by_key(|m| &m.support.feature)
             .expect("occupied pattern station")
             .support
     };
-    let (a, b) = (station(values[0]), station(values[1]));
+    let a = station(values[0], None);
+    let b = station(values[1], Some(a));
     let mut r = location(
         a,
         b,
@@ -326,6 +339,57 @@ fn pitch(
     r.id = format!("dim:{}/pitch/{axis}", owner.feature);
     r.covers = covers.to_vec();
     r
+}
+
+/// A pattern's group support: every member's faces, at the first member until placed.
+fn group_support(p: &Pattern, members: &[&Hole]) -> Support {
+    let mut faces = members
+        .iter()
+        .flat_map(|m| m.support.faces.iter().copied())
+        .collect::<Vec<_>>();
+    faces.sort();
+    faces.dedup();
+    Support {
+        feature: p.id(),
+        faces,
+        body: members[0].support.body,
+        at: members[0].support.at,
+        plane: false,
+    }
+}
+/// The group support every established grid or bolt circle is located by (its centre), whether
+/// or not `plan` gives that pattern its own location (a larger pattern may take its members).
+/// A line pattern is located by its first member, not a group support.
+pub(super) fn pattern_origins(input: &Input) -> Vec<Support> {
+    let holes: BTreeMap<_, _> = input
+        .holes
+        .iter()
+        .map(|h| (h.support.feature.as_str(), h))
+        .collect();
+    let mut out: Vec<Support> = Vec::new();
+    for p in &input.patterns {
+        let Some(members) = established(p, &holes, input) else {
+            continue;
+        };
+        let k = principal(members[0].direction).unwrap();
+        let mut owner = group_support(p, &members);
+        owner.at = match p.arrangement {
+            Arrangement::Grid => {
+                let centres: Vec<_> = members.iter().map(|m| m.support.at).collect();
+                let Some((_, _, c)) = lattice(&centres, k) else {
+                    continue;
+                };
+                c
+            }
+            Arrangement::BoltCircle { centre, .. } => centre,
+            Arrangement::Line => continue,
+        };
+        if !out.iter().any(|s| s.feature == owner.feature) {
+            out.push(owner);
+        }
+    }
+    out.sort_by(|a, b| a.feature.cmp(&b.feature));
+    out
 }
 
 pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
@@ -356,19 +420,7 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
         }
         let k = principal(members[0].direction).unwrap();
         let centres: Vec<_> = members.iter().map(|m| m.support.at).collect();
-        let mut supports = members
-            .iter()
-            .flat_map(|m| m.support.faces.iter().copied())
-            .collect::<Vec<_>>();
-        supports.sort();
-        supports.dedup();
-        let mut owner = Support {
-            feature: p.id(),
-            faces: supports,
-            body: members[0].support.body,
-            at: centres[0],
-            plane: false,
-        };
+        let mut owner = group_support(p, &members);
         let mut spacing = Vec::new();
         let role = match p.arrangement {
             Arrangement::Grid => {
@@ -406,6 +458,7 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
                     tolerance: tolerance(input),
                     reference: None,
                     covers: p.members.clone(),
+                    start: vec![],
                 });
                 PatternRole::Centre
             }
@@ -444,9 +497,18 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
                 let Kind::Location { axis, .. } = r.kind else {
                     unreachable!()
                 };
+                // A member on its origin's station is reported as zero length (below), and a
+                // zero-length shared location states nothing a member could be conveyed by.
+                if r.nominal <= NEAR {
+                    if !shared_locations.iter().any(|s| s.id == r.id) {
+                        out.push(r);
+                    }
+                    continue;
+                }
                 let by: Vec<_> = shared_locations
                     .iter()
                     .chain(&spacing)
+                    .filter(|s| s.nominal > NEAR || !matches!(s.kind, Kind::Location { .. }))
                     .filter(|s| {
                         matches!(&s.kind,Kind::Location { axis:a, .. } if *a==axis)
                             || matches!(p.arrangement, Arrangement::BoltCircle { .. })
@@ -516,17 +578,124 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
         }
         out.extend(shared);
     }
-    out.extend(super::levels::requirements(input));
+    // Report rather than invent: the planner states no depth for an unknown bottom.
+    conveyed.extend(
+        input
+            .holes
+            .iter()
+            .filter(|h| h.bottom == crate::features::holes::Bottom::Unknown && h.depth.is_some())
+            .map(|h| Conveyed {
+                id: size_id(&h.support.feature, "bore.depth"),
+                by: vec![],
+                why: "bottom is unknown: the bore's extent is not an established blind drilling depth"
+                    .into(),
+            }),
+    );
+    out.extend(super::levels::requirements(input, &mut conveyed));
+    // A location is stated between real faces only: a side with no face on its bound has no
+    // physical origin, so its locations are reported instead of anchored to the bounding box.
+    // A zero-length location (the target lies on its origin's station) is reported, not dropped.
+    out.retain(|r| match &r.kind {
+        Kind::Location { axis, .. } if r.nominal <= NEAR => {
+            conveyed.push(Conveyed {
+                id: r.id.clone(),
+                by: vec![],
+                why: format!(
+                    "zero length: the target lies on its origin's station along axis {axis}"
+                ),
+            });
+            false
+        }
+        Kind::Location { from, to, axis }
+            if from.faces.is_empty() && from.feature.starts_with("envelope:")
+                || to.faces.is_empty() && to.feature.starts_with("envelope:") =>
+        {
+            conveyed.push(Conveyed {
+                id: r.id.clone(),
+                by: vec![],
+                why: format!(
+                    "no physical support: no principal plane on axis {axis} to locate from"
+                ),
+            });
+            false
+        }
+        _ => true,
+    });
     let specified: BTreeSet<_> = input.specified.iter().map(|r| r.id.clone()).collect();
     // An authored claim replaces its generated equivalent even when it supplies a
     // different tolerance. Do this before coincident generated claims merge covers.
+    // Where a stated depth of another value starts: its generated equivalent's floor, less
+    // the stated value, on a plane of the hole's body (e.g. the counterbore floor).
+    let mut starts: BTreeMap<Id, Vec<usize>> = BTreeMap::new();
+    // Why a stated depth of another value replaces a generated one, by generated id.
+    let mut reasons: BTreeMap<Id, String> = BTreeMap::new();
+    for s in input.specified.iter().filter(|s| is_depth(s)) {
+        let Some(g) = out
+            .iter()
+            .find(|r| is_depth(r) && specified_equivalent(s, r))
+        else {
+            continue;
+        };
+        if near(g.nominal, s.nominal) {
+            if s.start.is_empty() {
+                starts.insert(s.id.clone(), g.start.clone());
+            }
+            continue;
+        }
+        let hole = input
+            .holes
+            .iter()
+            .find(|h| s.covers.contains(&h.support.feature));
+        let plane_of = |axis: usize, f: usize| {
+            input
+                .planes
+                .iter()
+                .find(|p| p.axis == axis && p.support.faces.contains(&f))
+        };
+        let floor_start = hole.and_then(|h| {
+            let axis = principal(h.direction)?;
+            let from = plane_of(axis, *g.start.first()?)?.support.at[axis];
+            let at = from + h.direction[axis].signum() * (g.nominal - s.nominal);
+            input.planes.iter().find(|p| {
+                p.axis == axis
+                    && p.support.body == h.support.body
+                    && (p.support.at[axis] - at).abs() < 0.0051
+            })
+        });
+        let start = if s.start.is_empty() {
+            floor_start.map(|p| p.support.faces.clone())
+        } else {
+            Some(s.start.clone())
+        };
+        let why = match &start {
+            Some(faces) => {
+                let named = floor_start
+                    .filter(|p| &p.support.faces == faces)
+                    .map_or_else(
+                        || super::recognition::face_id("faces", faces),
+                        |p| p.support.feature.clone(),
+                    );
+                format!("a stated depth from {named} replaces the generated depth from the face")
+            }
+            None => format!(
+                "the stated depth ({}) disagrees with the geometric depth from the face ({}); the stated value is kept",
+                s.nominal, g.nominal
+            ),
+        };
+        reasons.insert(g.id.clone(), why);
+        if s.start.is_empty()
+            && let Some(start) = start
+        {
+            starts.insert(s.id.clone(), start);
+        }
+    }
     out.retain(|r| {
         if let Some(authority) = input.specified.iter().filter(|s| specified_equivalent(s, r))
             .min_by_key(|s| &s.id) {
             if authority.id != r.id {
                 conveyed.push(Conveyed {
                     id: r.id.clone(), by: vec![authority.id.clone()],
-                    why: "specified requirement replaces the same feature and span regardless of tolerance".into(),
+                    why: reasons.get(&r.id).cloned().unwrap_or_else(|| "specified requirement replaces the same feature and span regardless of tolerance".into()),
                 });
             }
             false
@@ -534,18 +703,254 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
             !specified.contains(&r.id)
         }
     });
-    out.extend(input.specified.clone());
+    out.extend(input.specified.iter().cloned().map(|mut s| {
+        if let Some(start) = starts.remove(&s.id) {
+            s.start = start;
+        }
+        s
+    }));
+    depth_spans(&mut out, &mut conveyed, &specified, input);
+    specified_chains(&mut out, &mut conveyed, input);
     let (required, mut conveyed) = consolidate(out, conveyed, &specified, input.policy.references);
     conveyed.extend(input.deferred.iter().map(|d| Conveyed {
         id: d.id.clone(),
         by: vec![],
-        why: format!("deferred: owned by {} (later slice)", d.family),
+        why: d.reason.as_ref().map_or_else(
+            || format!("deferred: owned by {} (later slice)", d.family),
+            |r| format!("deferred: {r}"),
+        ),
     }));
     conveyed.sort_by(|a, b| a.id.cmp(&b.id));
     conveyed.dedup_by(|a, b| a.id == b.id);
     (required, conveyed)
 }
 
+/// Stated locations already connect their stations. A generated plane interval whose two
+/// stations a chain of specified locations joins adds nothing; a chain the origin does not
+/// reach gets one generated connection, to its station nearest that interval's other end (the
+/// origin), and every other generated interval from there into the chain is conveyed by it.
+fn specified_chains(out: &mut Vec<Required>, conveyed: &mut Vec<Conveyed>, input: &Input) {
+    type Edge = (usize, Option<usize>, f64, f64, Id);
+    type Chain = (usize, Option<usize>, i64, i64);
+    let edges: Vec<Edge> = input
+        .specified
+        .iter()
+        .filter_map(|r| match &r.kind {
+            Kind::Location { from, to, axis } if from.body == to.body => {
+                Some((*axis, from.body, from.at[*axis], to.at[*axis], r.id.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    if edges.is_empty() {
+        return;
+    }
+    // The specified route between two stations, if one exists.
+    let route = |axis: usize, body: Option<usize>, a: f64, b: f64| -> Option<Vec<Id>> {
+        let edges: Vec<_> = edges
+            .iter()
+            .filter(|e| e.0 == axis && e.1 == body)
+            .map(|e| (e.0, e.2, e.3, e.4.clone()))
+            .collect();
+        if near(a, b) {
+            return Some(vec![]);
+        }
+        path(&edges, (axis, a, b))
+    };
+    let generated = |r: &Required| {
+        !input.specified.iter().any(|s| s.id == r.id)
+            && plane_span(r).is_some()
+            && matches!(&r.kind, Kind::Location { from, to, .. } if from.body == to.body)
+    };
+    // Each candidate: (index, axis, body, origin end, chain end).
+    let mut joined = Vec::new();
+    let mut into: BTreeMap<Chain, Vec<(usize, f64)>> = BTreeMap::new();
+    for (n, r) in out.iter().enumerate().filter(|(_, r)| generated(r)) {
+        let Kind::Location { from, to, axis } = &r.kind else {
+            unreachable!()
+        };
+        let (a, b) = (from.at[*axis], to.at[*axis]);
+        let on = |x: f64| {
+            edges
+                .iter()
+                .any(|e| e.0 == *axis && e.1 == from.body && (near(e.2, x) || near(e.3, x)))
+        };
+        if let Some(by) = route(*axis, from.body, a, b).filter(|by| !by.is_empty()) {
+            joined.push((n, by));
+        } else if on(b) && !on(a) {
+            // The chain is keyed by its lowest station, the origin by its own station.
+            let chain = edges
+                .iter()
+                .filter(|e| e.0 == *axis && e.1 == from.body)
+                .flat_map(|e| [e.2, e.3])
+                .filter(|&x| route(*axis, from.body, b, x).is_some())
+                .fold(f64::INFINITY, f64::min);
+            into.entry((*axis, from.body, key(a), key(chain)))
+                .or_default()
+                .push((n, b));
+        }
+    }
+    let mut gone = BTreeSet::new();
+    for (n, by) in joined {
+        gone.insert(n);
+        conveyed.push(Conveyed {
+            id: out[n].id.clone(),
+            by,
+            why: "specified locations already join its stations".into(),
+        });
+    }
+    for ((axis, body, origin, _), mut candidates) in into {
+        let origin = origin as f64 / 10000.;
+        candidates.sort_by(|x, y| {
+            (x.1 - origin)
+                .abs()
+                .total_cmp(&(y.1 - origin).abs())
+                .then(out[x.0].id.cmp(&out[y.0].id))
+        });
+        // When every stated location in the chain shares one reference station (Specify's
+        // rule, taken by Paul), the connection goes to that reference.
+        let first = candidates[0].1;
+        let chain: Vec<_> = edges
+            .iter()
+            .filter(|e| e.0 == axis && e.1 == body && route(axis, body, first, e.2).is_some())
+            .collect();
+        let reference = chain
+            .first()
+            .map(|e| e.2)
+            .filter(|&r| chain.iter().all(|e| near(e.2, r)));
+        if let Some(i) = reference.and_then(|r| candidates.iter().position(|c| near(c.1, r))) {
+            candidates.swap(0, i);
+        }
+        let (kept, at) = candidates[0];
+        for &(n, b) in &candidates[1..] {
+            let mut by = vec![out[kept].id.clone()];
+            by.extend(route(axis, body, at, b).unwrap_or_default());
+            gone.insert(n);
+            conveyed.push(Conveyed {
+                id: out[n].id.clone(),
+                by,
+                why: "one location connects the specified chain to the origin".into(),
+            });
+        }
+    }
+    let mut n = 0;
+    out.retain(|_| {
+        n += 1;
+        !gone.contains(&(n - 1))
+    });
+}
+/// Recognition publishes hole and enlargement depths to 0.01 mm.
+const DEPTH_NEAR: f64 = 0.0051;
+
+/// A straight depth states the span from its hole's entry along the drilling axis. A generated
+/// plane-to-plane location over the same exact stations, in the same body, states it again:
+/// convey it by the depth (e.g. a counterbore floor's shoulder measured from its entry face).
+fn depth_spans(
+    out: &mut Vec<Required>,
+    conveyed: &mut Vec<Conveyed>,
+    specified: &BTreeSet<Id>,
+    input: &Input,
+) {
+    let mut spans = Vec::new();
+    for r in out.iter() {
+        let Kind::Size {
+            role,
+            kind: SizeKind::Length,
+            ..
+        } = &r.kind
+        else {
+            continue;
+        };
+        if !role.ends_with(".depth") || role.starts_with("far_steps.") {
+            continue;
+        }
+        for h in input
+            .holes
+            .iter()
+            .filter(|h| r.covers.contains(&h.support.feature))
+        {
+            let Some(axis) = principal(h.direction) else {
+                continue;
+            };
+            // A depth starts at its published start faces (the surface the hole opens on).
+            let start = if !r.start.is_empty() {
+                &r.start
+            } else if role == "bore.depth" {
+                &h.start
+            } else {
+                h.details
+                    .iter()
+                    .find(|s| &s.role == role)
+                    .map_or(&h.start, |s| &s.start)
+            };
+            let entry = input
+                .planes
+                .iter()
+                .find(|p| {
+                    p.axis == axis && start.first().is_some_and(|f| p.support.faces.contains(f))
+                })
+                .map_or(h.support.at[axis], |p| p.support.at[axis]);
+            let end = entry + h.direction[axis].signum() * r.nominal;
+            // The depth's own planes: the hole's floor face's plane where it has one, else the
+            // nearest plane in its body at the (0.01 mm published) station.
+            let own = |station: f64| {
+                let near: Vec<_> = input
+                    .planes
+                    .iter()
+                    .filter(|p| {
+                        p.axis == axis
+                            && p.support.body == h.support.body
+                            && (p.support.at[axis] - station).abs() < DEPTH_NEAR
+                    })
+                    .collect();
+                near.iter()
+                    .find(|p| p.support.faces.iter().any(|f| h.support.faces.contains(f)))
+                    .or_else(|| {
+                        near.iter().min_by(|a, b| {
+                            (a.support.at[axis] - station)
+                                .abs()
+                                .total_cmp(&(b.support.at[axis] - station).abs())
+                        })
+                    })
+                    .map(|p| p.support.at[axis])
+            };
+            if let (Some(entry), Some(end)) = (own(entry), own(end)) {
+                spans.push((h.support.body, axis, entry, end, r.id.clone()));
+            }
+        }
+    }
+    out.retain(|r| {
+        let Some((axis, lo, hi)) = plane_span(r) else {
+            return true;
+        };
+        let Kind::Location { from, to, .. } = &r.kind else {
+            unreachable!()
+        };
+        if specified.contains(&r.id) || from.body != to.body {
+            return true;
+        }
+        // Both supports are coplanar with the depth's own entry and floor planes, in its body.
+        let by: Vec<_> = spans
+            .iter()
+            .filter(|(body, k, entry, end, _)| {
+                *body == from.body
+                    && *k == axis
+                    && (entry.min(*end) - lo).abs() < 1e-6
+                    && (entry.max(*end) - hi).abs() < 1e-6
+            })
+            .map(|s| s.4.clone())
+            .collect();
+        if by.is_empty() {
+            return true;
+        }
+        conveyed.push(Conveyed {
+            id: r.id.clone(),
+            by,
+            why: "a depth states the same span from its hole's entry".into(),
+        });
+        false
+    });
+}
 fn span(r: &Required) -> Option<(usize, f64, f64)> {
     if let Kind::Location { from, to, axis } = &r.kind {
         Some((
@@ -557,13 +962,18 @@ fn span(r: &Required) -> Option<(usize, f64, f64)> {
         None
     }
 }
+/// A depth of one hole quantity: a stated depth of another value on the same feature and role
+/// is the same requirement measured from another start (a file's depth from a counterbore floor).
+fn is_depth(r: &Required) -> bool {
+    matches!(&r.kind, Kind::Size { role, kind: SizeKind::Length, .. } if role.ends_with(".depth"))
+}
 fn specified_equivalent(a: &Required, b: &Required) -> bool {
     let canonical = |ids: &[String]| ids.iter().cloned().collect::<BTreeSet<_>>();
     if a.count != b.count
         || matches!(a.pattern, Some(PatternRole::Pitch { .. }))
             != matches!(b.pattern, Some(PatternRole::Pitch { .. }))
         || (matches!(a.pattern, Some(PatternRole::Pitch { .. })) && a.pattern != b.pattern)
-        || !near(a.nominal, b.nominal)
+        || (!near(a.nominal, b.nominal) && !(is_depth(a) && is_depth(b)))
     {
         return false;
     }

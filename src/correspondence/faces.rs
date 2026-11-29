@@ -369,6 +369,7 @@ impl Ctx<'_> {
                         candidates: Vec::new(),
                         changes,
                         cost: self.face_cost(a, b).map(super::round),
+                        moved: None,
                     }
                 }
                 None => match ambiguous.get(&a) {
@@ -388,6 +389,7 @@ impl Ctx<'_> {
                             candidates: cs,
                             changes: BTreeMap::new(),
                             cost: None,
+                            moved: None,
                         }
                     }
                     _ => Entry {
@@ -397,6 +399,7 @@ impl Ctx<'_> {
                         candidates: Vec::new(),
                         changes: BTreeMap::new(),
                         cost: None,
+                        moved: None,
                     },
                 },
             };

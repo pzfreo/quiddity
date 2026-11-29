@@ -56,13 +56,21 @@ pub struct Hole {
     pub support: Support,
     pub direction: Point,
     pub diameter: f64,
-    /// None for through holes: their material traversal length is not a size requirement.
+    /// From the surface the hole opens on (the face it is drilled from, outside any mouth
+    /// chamfer, countersink or recess), to the bottom. None for through holes: their material
+    /// traversal length is not a size requirement.
+    /// For an unknown bottom it is the bore's measured extent, which `plan` reports as conveyed
+    /// rather than stating as a blind depth.
     /// Sloping planar entries are measured from the axis/entry-plane intersection.
     pub depth: Option<f64>,
     /// Through material segment length, used only to count drilling across narrow slits.
     pub traversal: Option<f64>,
     pub bottom: crate::features::holes::Bottom,
     pub details: Vec<Size>,
+    /// The faces `depth` is measured from: the planar face the hole is drilled from and its
+    /// coplanar faces in the body; empty when that face is not planar.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub start: Vec<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -72,6 +80,10 @@ pub struct Size {
     pub role: String,
     pub nominal: f64,
     pub kind: SizeKind,
+    /// For a depth, the faces it is measured from (the planar surface the step opens on, with
+    /// its coplanar faces in the body); empty for other sizes or a nonplanar start.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub start: Vec<usize>,
 }
 
 impl Size {
@@ -82,6 +94,7 @@ impl Size {
             role,
             nominal,
             kind,
+            start: vec![],
         }
     }
 }
@@ -140,6 +153,9 @@ pub struct Deferred {
     pub id: Id,
     pub faces: Vec<usize>,
     pub family: String,
+    /// Why it is deferred, when the family alone does not say (e.g. an inclined plane's angle).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -204,6 +220,10 @@ pub struct Input {
     pub patterns: Vec<Pattern>,
     /// All principal planes, including deferred ones, remain available to datum lookup.
     pub planes: Vec<Plane>,
+    /// Where a bound of the part has no principal plane: the curved face(s) touching it, per
+    /// axis, bound and body (`support.plane` false, `at` the tangent station on the bound).
+    #[serde(default)]
+    pub ends: Vec<Plane>,
     pub steps: StepLevels,
     /// False when the envelope belongs to a later-slice round/turned/stock owner.
     pub cartesian_envelope: bool,
@@ -249,6 +269,11 @@ pub struct Required {
     pub reference: Option<Vec<Id>>,
     /// All quantities stated by this requirement, including displaced coincident claims.
     pub covers: Vec<FeatureId>,
+    /// For a depth, the faces it is measured from (its feature's `Size::start`); for a specified
+    /// depth of another value on the same feature, the plane it then starts from (e.g. a
+    /// counterbore floor). Empty otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub start: Vec<usize>,
 }
 
 impl Required {
@@ -264,6 +289,7 @@ impl Required {
             tolerance,
             reference: None,
             covers: Vec::new(),
+            start: Vec::new(),
         }
     }
 }
@@ -271,7 +297,9 @@ impl Required {
 #[non_exhaustive]
 pub struct Conveyed {
     pub id: Id,
-    /// Empty only for explicit later-slice deferrals (why starts with "deferred:").
+    /// Empty only for explicit deferrals (why starts with "deferred:") and for quantities that
+    /// are not established: an unknown bottom's depth ("bottom is unknown") and a location with
+    /// no physical support ("no physical support"), and a zero-length location ("zero length").
     pub by: Vec<Id>,
     pub why: String,
 }
@@ -333,4 +361,11 @@ impl Pattern {
 /// Deterministic, view- and wording-independent planning. No input or recognition is mutated.
 pub fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
     rules::plan(input)
+}
+
+/// The group support (feature `pattern[...]`, at its centre) of every established grid and bolt
+/// circle in `input`, as `plan`'s locations name it, so a caller can resolve a pattern's faces to
+/// its origin without planning each pattern on its own. Sorted by feature.
+pub fn pattern_origins(input: &Input) -> Vec<Support> {
+    rules::pattern_origins(input)
 }

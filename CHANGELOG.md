@@ -4,7 +4,93 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
-## Unreleased
+## 0.7.0-rc.3 (2026-11-29)
+
+### Added
+
+- `dimensioning::Size::start`, `Hole::start` and `Required::start`: the faces a depth is measured
+  from (the planar surface the hole opens on, with its coplanar faces in the body); empty when
+  that surface is not planar. A stated depth of another value on the same feature (a file's
+  depth from a counterbore floor) keeps its value and gets the plane it then starts from.
+
+- `dimensioning::pattern_origins(&Input)`: the group support (`pattern[...]`, at its centre) of
+  every established grid and bolt circle, as `plan`'s locations name it, including a pattern
+  whose members a larger one takes, so a caller need not plan each pattern alone.
+- `correspondence::Entry::moved`: whether a carried or adapted feature or face moved after the
+  alignment, told from exact surface data (a plane's normal and offset, an axis line, an apex or
+  centre), with a face that slid within its unmoved surface with its whole boundary counted as
+  moved. A face that was only trimmed (a hole cut into a pocket's floor) has not moved, though
+  its centroid has. Specify's `faces_moved` made this call from centroids; it can now read it.
+- `correspondence::Alignment::alternative_motions`: for a symmetric part, the other rigid motions
+  that fit as many anchors as the one taken, whether or not the part changed (`alternatives` is
+  only made for an unchanged one). `Motion` is now `Serialize`/`Deserialize` (`rotation`,
+  `translation`).
+- `correspondence::Correspondence::self_fit` (`Option<bool>`, absent in older JSON): whether the motion taken lays the old part onto
+  itself, its faces' surfaces compared exactly (replacing Specify's centroid `onto_itself`).
+- `correspondence::Fingerprints::twins`: the pocket and section-recess records that describe one
+  feature (the recess's faces are the pocket's walls; the pocket adds one planar floor meeting
+  every wall), so Specify need not test this on the part itself.
+- `correspondence::Correspondence::replacements`: an unpaired old hole or hole pattern and the
+  new one of its family on the same axis line, assigned one to one: a pattern laid out again, a
+  hole made another kind of hole (Specify's `fold`, without its radius-scaled place test).
+- `correspondence::Correspondence::continuations`: old chamfers that carry on round new fillets,
+  each with the new chamfer holding its faces and the new chamfers continuing it (Specify's
+  `continue_chamfers`).
+- `correspondence::end_chamfer_trims`: from the two parts and their correspondence, the old faces
+  a new turned end chamfer only trimmed, proved on their edges in the new frame (Specify's
+  `fold_end_chamfers`), so a flat the chamfer cut into is not read as moved.
+
+### Fixed
+
+- The dimensioning plan states no `bore.depth` for a hole whose bottom is unknown: the bore's
+  extent is not an established blind drilling depth. It is conveyed with that reason instead
+  (gramel/string_post's 5.4, CTC-02's six 85.95 bores).
+- A planned pattern pitch's two witness members lie on one row of the pattern: the second is the
+  member aligned with the first, not the lowest-numbered member at its station, which could be
+  diagonal. Nominals are unchanged.
+- A blind bore's flat floor gets no step-level shoulder location when the bore's entry station is
+  itself located (a bound plane, height, shoulder or step level): the depth then measures it
+  (the pin's 24 mm; string_post, mfcad 10252 and holdout 118). From an unlocated entry the floor
+  keeps its location (cgb217's three 24.5 bores, mfcad 10127).
+- A planned plane-to-plane location between a hole's own entry and floor planes (or planes
+  coplanar with them in its body), the span its near depth states, is conveyed by that depth, so
+  a coplanar multi-face shoulder on a floor measured from the entry face is stated once.
+- A planned step height sits on its faces' exact plane station, never a level cluster's
+  station: a cluster spanning several planes gives one height per plane (FTC-09's 98/100 height
+  is 48.1, not 47.625, and no longer repeated by a shoulder). Faces of a level that lie on no
+  principal plane (inclined, as on FTC-07 and mfcad 10156) give no height and are reported as
+  `deferred:inclined plane:*`, reason "a plane inclined N° to the axis (a draft face) has no
+  principal station" (`Deferred` gains an optional `reason`).
+
+- With stated locations (`Input.specified`, e.g. a file's own PMI in add mode), the plan treats
+  them as joining their stations: a generated plane interval between two stations a stated chain
+  joins is conveyed by it, and a stated chain the origin does not reach gets one generated
+  connection: to the chain's common reference station when every stated location in it measures
+  from one, else to its station nearest the origin. CTC-01's x chain from plane 24 gets one
+  location from plane 4 (to 24, 800), not three.
+
+- Planned hole depths are stated from the surface the hole opens on (Draftwright's settled
+  rules): `bore.depth` includes every recess outside the bore and the mouth chamfer or
+  countersink outside those; a counterbore or outer step counts the steps and spotface outside
+  it; far steps count from the far surface. On a square surface a depth is the exact span to its
+  floor, published to 0.01 mm. The spindle's bore reads 10 (was 9.2), CTC-05's 254 bore 101.6
+  (was 92.08), CTC-04's counterbored 12 mm bores 40 (was 20), and the floors these depths
+  measure need no separate location.
+
+### Changed
+
+- The dimensioning plan never anchors a location to the bounding box (`envelope:*`, a support
+  with no faces). Where a bound has no principal plane, locations and the overall extent measure
+  from the curved end face(s) touching it, at the tangent station (`Input.ends`, supports
+  `end:<faces>:axis:<k>:<min|max>`, `plane: false`): CTC-02's holes at 375, 185 and 230 and its
+  overall 680 from the rounded end at x = -340. Only a side with no face on its bound is conveyed
+  as having no physical support. A zero-length location is conveyed (`zero length`), never
+  dropped silently.
+- A face that face accounting calls `Supporting` (a boss's free-end cap no record claims) gets
+  no step-level shoulder location; the boss's deferral reports it (threaded_connector_109's cap
+  215). Other boss-family planes, including caps a step level claims, keep their interim
+  locations. The group comes from the published recognition, a second recognition run inside
+  `Input::from_recognition` (about a third of its instructions on cgb202).
 
 ### Tests
 

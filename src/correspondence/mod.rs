@@ -16,6 +16,9 @@ pub mod align;
 pub mod assign;
 mod congruent;
 pub mod fingerprint;
+mod moved;
+mod replace;
+mod treatments;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -36,6 +39,7 @@ pub use fingerprint::{
     FINGERPRINT_VERSION, FaceFingerprint, FeatureFingerprint, Fingerprints, PRODUCER,
     READABLE_VERSIONS, fingerprint,
 };
+pub use treatments::{ChamferTrim, Continuation, end_chamfer_trims};
 
 /// A recognition result with its fingerprints: what `quiddity part.step` writes. The families'
 /// records are at the top level beside `fingerprints`. The recognition document reports the
@@ -502,6 +506,15 @@ pub struct Alignment {
     pub fold: Option<usize>,
     /// Root mean square distance of the inlier anchors after alignment, mm.
     pub rms: f64,
+    /// When `symmetric`: the other rigid motions, each distinct from the one taken and from each
+    /// other, that fit as many anchors (old frame to new, like `rotation` and `translation`). On
+    /// a part with k-fold symmetry about its axis (`fold`) they are the other k − 1 turns; on an
+    /// axisymmetric part, whose turn about the axis is free and so not listed, the flip end for
+    /// end where the anchors fit it. Listed whether or not the part changed, so a caller can
+    /// say which other motion would have done (another motion relative to the one taken is `m ∘
+    /// taken⁻¹`). At most [`MAX_ALTERNATIVES`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alternative_motions: Vec<Motion>,
 }
 
 /// A field that changed: its old and new values (positions and axes in the new frame).
@@ -528,6 +541,18 @@ pub struct Entry<T> {
     /// The match's cost, where matched.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost: Option<f64>,
+    /// For a carried or adapted entry: whether it moved, after the alignment (in the parts' own
+    /// frames when none was found), told from exact surface data. A face moved when its surface
+    /// did (a plane offset along its normal or tilted, an axis tilted or off its old line, an
+    /// apex or centre moved), or when it slid within its unmoved surface with its whole boundary
+    /// (the same area and neighbours, each neighbour where the face's translation puts it). A
+    /// feature moved when any of its matched faces did. A face that was only trimmed or
+    /// extended (a hole cut into it, a neighbour resized) has not moved, though its centroid
+    /// has, as has a resized hole. `None` when nothing matched tells: a freeform face, whose
+    /// placement the fingerprints hold only as a centroid, or a feature none of whose faces is
+    /// matched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved: Option<bool>,
 }
 
 /// The plain answer to "is this the same part?".
@@ -576,6 +601,49 @@ pub struct Correspondence {
     /// them all.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub edges: Vec<EdgeEntry>,
+    /// Old holes and hole patterns that nothing was paired with (orphaned or ambiguous) and a new
+    /// record of the same family in their place: a pattern laid out again (another count,
+    /// circle or spacing about the same centre), a hole made another kind of hole (counterbored,
+    /// blind) on the same axis. In place means the axes (a pattern's, its holes') agree as lines and
+    /// the placements (a
+    /// hole's on its axis, a pattern's at its members' centre) lie on one axis line within
+    /// `Thresholds::position_tol` of the scale, after the alignment; the distance along the axis
+    /// is free (a counterbore moves a hole's faces' centre along it). Each pair is assigned one
+    /// to one per family by that distance. The entries keep their classes: these are what a
+    /// caller can read the change as.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replacements: Vec<Replacement>,
+    /// Old chamfers that carry on round new fillets: each one's faces lie on a new chamfer of
+    /// the same sizes, and new chamfers nothing was paired with continue it across smooth edges
+    /// round the fillets (see [`Continuation`]). Only when the new revision adds fillets. The
+    /// faces a new turned end chamfer only trimmed need the parts' edges:
+    /// [`end_chamfer_trims`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub continuations: Vec<Continuation>,
+    /// Whether the motion taken (`Alignment::rotation` and `translation`) takes the old revision
+    /// onto itself: true for the identity (also when no alignment was found), and for a motion
+    /// that lays every old face on an old face of the same surface, parameters, area and
+    /// adjacency, the surfaces compared exactly (a plane's normal and offset, an axis line, an
+    /// apex or centre). On an axisymmetric alignment, whose turn about its line is free, they
+    /// are compared relative to the line, so the turn taken does not matter. A symmetric part
+    /// saved turned onto itself fills the same space, so it has not moved, whatever else
+    /// changed; a moved part has. False when a face is freeform and the motion is not the
+    /// identity: the fingerprints place a freeform face only by its centroid. `None` in a
+    /// correspondence read from JSON written before it was reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub self_fit: Option<bool>,
+}
+
+/// An unpaired old feature and the new one in its place (see `Correspondence::replacements`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Replacement {
+    /// The old feature's id.
+    pub old: String,
+    /// The new feature's id.
+    pub new: String,
+    /// The assignment's cost: the displacement cost of their distance across the axis.
+    pub cost: f64,
 }
 
 /// What became of one old edge. The fingerprints identify an edge by the two faces it joins
@@ -823,7 +891,7 @@ pub fn correspond_with(
     let coincident = chosen.coincident_faces();
     let mut questions = Vec::new();
     let (mut features, mut new_features) = chosen.match_features(&coincident, &mut questions);
-    let (faces, new_faces) = chosen.match_faces(&features, &coincident, &mut questions);
+    let (mut faces, new_faces) = chosen.match_faces(&features, &coincident, &mut questions);
     // Pairing needs the face map, which is made from the per-family matches above.
     let chosen_map = face_map(&faces);
     // Only across versions or producers: within one build a family change (a level read as a
@@ -832,6 +900,8 @@ pub fn correspond_with(
         pair_across_families(old, new, th, &chosen_map, &mut features, &mut new_features);
     }
     let edges = map_edges(old, new, &chosen_map);
+    let moved = moved::faces_moved(old, new, &chosen.frame(), &chosen_map, chosen.tolerances());
+    moved::mark(old, &moved, &mut features, &mut faces);
     // Aggregates (fillet chains and groups) were added to the recognition without a format
     // change: an earlier format has none, so a new one beside an old part is not a change.
     let derived = |id: &String| {
@@ -891,7 +961,20 @@ pub fn correspond_with(
         (true, false) => Verdict::Symmetric,
         _ => Verdict::Changed,
     };
+    let self_fit = Some(moved::self_fit(old, &chosen.frame(), chosen.tolerances()));
+    let replacements = chosen.replacements(&features, &new_features);
+    let continuations = treatments::continuations(
+        old,
+        new,
+        &features,
+        &new_features,
+        &chosen_map,
+        chosen.value_rel(th.same_rel),
+    );
     Ok(Correspondence {
+        self_fit,
+        replacements,
+        continuations,
         fingerprint_version: FINGERPRINT_VERSION.into(),
         verdict,
         alignment,
@@ -1106,6 +1189,21 @@ struct Ctx<'a> {
 impl Ctx<'_> {
     fn tol(&self) -> f64 {
         self.th.position_tol * self.scale
+    }
+
+    fn frame(&self) -> moved::Frame {
+        moved::Frame {
+            m: self.motion,
+            axis: self.axis,
+        }
+    }
+
+    fn tolerances(&self) -> moved::Tolerances {
+        moved::Tolerances {
+            position: self.tol(),
+            angle: self.th.angle_tol,
+            area_rel: self.value_rel(self.th.same_rel),
+        }
     }
 
     /// The relative tolerance for a measured value (area, derived size) whose usual one is
@@ -1423,6 +1521,7 @@ impl Ctx<'_> {
                             candidates: Vec::new(),
                             changes,
                             cost: Some(round(cost)),
+                            moved: None,
                         }
                     }
                     Outcome::Ambiguous(js) => {
@@ -1442,6 +1541,7 @@ impl Ctx<'_> {
                             candidates,
                             changes: BTreeMap::new(),
                             cost: None,
+                            moved: None,
                         }
                     }
                     Outcome::Unmatched => Entry {
@@ -1451,6 +1551,7 @@ impl Ctx<'_> {
                         candidates: Vec::new(),
                         changes: BTreeMap::new(),
                         cost: None,
+                        moved: None,
                     },
                 };
                 entries[olds[r]] = Some(entry);

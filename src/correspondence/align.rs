@@ -12,11 +12,14 @@ use crate::kernel::geom::{self, V3};
 use super::fingerprint::{FaceFingerprint, FeatureFingerprint, Fingerprints};
 use super::{Alignment, Thresholds, multiset_distance, same_value};
 
-/// A proper rigid motion: `p ↦ R p + t`.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// A proper rigid motion: `p ↦ R p + t`. In JSON, `rotation` (rows of R) and `translation`, as
+/// in `Alignment`.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub struct Motion {
+    #[serde(rename = "rotation")]
     pub r: [[f64; 3]; 3],
+    #[serde(rename = "translation")]
     pub t: V3,
 }
 
@@ -316,6 +319,11 @@ pub fn align_all(
                 axis: None,
                 fold: Some(fold),
                 rms,
+                alternative_motions: others
+                    .iter()
+                    .take(super::MAX_ALTERNATIVES)
+                    .copied()
+                    .collect(),
             },
             others,
         );
@@ -408,6 +416,11 @@ pub fn align_all(
             axis,
             fold: None,
             rms,
+            alternative_motions: others
+                .iter()
+                .take(super::MAX_ALTERNATIVES)
+                .copied()
+                .collect(),
         },
         others,
     )
@@ -428,6 +441,7 @@ fn unaligned(anchors: usize, inliers: usize) -> (Motion, Alignment) {
             axis: None,
             fold: None,
             rms: 0.0,
+            alternative_motions: Vec::new(),
         },
     )
 }
