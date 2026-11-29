@@ -22,6 +22,10 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Added
 
+- `haecceity::Part::mesh_deviation(face, &FaceMesh)`: the measured deviation of a face's mesh
+  from the exact face (`MeshDeviation`: triangle samples to the surface, boundary sides to the
+  trimming curves, unmatched trimming curves to the boundary), as specify-core's
+  `max_deviation_mm` check measured it.
 - `dimensioning::InclinedLevel`: a step level's faces on no principal plane, each with its
   inclination (`Input.inclined_levels`).
 - `quiddity::mates::cylinder_mates` and `planar_contacts`: across the placed instances of an
@@ -175,6 +179,10 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- haecceity's `Curve::parameter` on a closed NURBS curve finds a point just before the seam's
+  far end: the seed table's nearest sample could be the seam's near end, and the Newton steps,
+  clamped to the knot domain, could not cross back. They now run on across the seam and the
+  parameter is taken back into the domain.
 - haecceity's mesher no longer leaves triangles facing into the solid: refinement judges
   triangles by the surface's points at their corners' parameters (not by a boundary point's edge
   position, off the surface by the edge's gap); a triangle on a boundary side, thin beside it

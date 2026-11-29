@@ -58,6 +58,9 @@ use super::brep::Part;
 use super::geom::{self, Surface, V3};
 use super::uv::UvLoop;
 
+mod deviation;
+pub use deviation::MeshDeviation;
+
 /// Refinement stops after this many rounds of insertions, however far from the tolerance.
 const MAX_ROUNDS: usize = 40;
 /// A face's triangulation never grows past this many vertices: it bounds the time and memory a
