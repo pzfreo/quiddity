@@ -596,6 +596,37 @@ fn datums_choose_label_order_explicit_origin_overrides_and_zero_is_omitted() {
     assert!(!plan(&i).0.iter().any(|r| r.nominal == 0.));
 }
 #[test]
+fn swapping_datum_a_replans_hole_locations_from_the_new_datum() {
+    let mut i = input();
+    box_planes(&mut i);
+    add_planes(&mut i, 0, &[0., 100.]);
+    for (j, p) in i.planes.iter_mut().filter(|p| p.axis == 0).enumerate() {
+        p.support.faces = vec![j];
+    }
+    i.holes = vec![hole(1, 20., 30.), hole(2, 65., 30.)];
+    i.holes[1].diameter = 4.;
+    let x_from = |i: &Input| {
+        let rs = plan(i).0;
+        ["hole:1", "hole:2"].map(|h| {
+            rs.iter()
+                .find_map(|r| match &r.kind {
+                    Kind::Location { from, to, axis: 0 } if to.feature == h => {
+                        Some((from.faces.clone(), r.nominal))
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        })
+    };
+    for (face, expected) in [(0, [20., 65.]), (1, [80., 35.]), (0, [20., 65.])] {
+        i.datums = vec![Datum::new("A".into(), vec![face])];
+        for ((from, nominal), want) in x_from(&i).into_iter().zip(expected) {
+            assert_eq!(from, [face]);
+            assert_eq!(nominal, want);
+        }
+    }
+}
+#[test]
 fn distinct_bodies_never_merge_equal_plane_spans() {
     let a = loc("a", 0., 10., true);
     let mut b = loc("b", 0., 10., true);
