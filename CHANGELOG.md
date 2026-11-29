@@ -80,6 +80,11 @@ in [docs/alpha1.md](docs/alpha1.md).
   from the stage's cylinders (a sloping or nonplanar entry). The far end is the stage's real
   station within the published 0.01 mm. Specify's writer recomputed these (`depth_cylinders`,
   `planar_depth_entry`, `resolve_depth_kind`).
+- `dimensioning::Input::positioned` (absent in older JSON): features a position tolerance
+  controls. Before coincident claims merge, a generated location of positioned features only is
+  conveyed (`positioned: a position tolerance locates it`, empty `by`), and one shared with
+  unpositioned members keeps only those, retargeted to an unpositioned member on the same station
+  (Specify's `retain_unpositioned_targets`). Pitches are unchanged.
 
 ### Fixed
 

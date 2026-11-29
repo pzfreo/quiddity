@@ -744,7 +744,8 @@ fn generate(input: &Input, holes_only: bool) -> (Vec<Required>, Vec<Conveyed>) {
 
 pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
     if input.contracts.is_empty() {
-        let (out, conveyed) = generate(input, false);
+        let (mut out, mut conveyed) = generate(input, false);
+        positioned(&mut out, &mut conveyed, input);
         return finish(input, out, conveyed);
     }
     // Each location contract's claims join the specified requirements, planned before any
@@ -754,7 +755,69 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
     effective.specified.extend(claims.iter().cloned());
     let (mut out, mut conveyed) = generate(&effective, false);
     covered_by_contracts(&mut out, &mut conveyed, &claims);
+    positioned(&mut out, &mut conveyed, &effective);
     finish(&effective, out, conveyed)
+}
+
+/// Features a position tolerance controls get no generated location (Specify's D8 readers,
+/// `retain_unpositioned_targets`): before coincident claims merge, a generated location of
+/// positioned features only is conveyed with that reason, and one shared with unpositioned
+/// members (a pattern's) keeps only those in its covers, its target moved to an unpositioned
+/// member on the same station when it named a positioned one. Pitches are unchanged.
+fn positioned(out: &mut Vec<Required>, conveyed: &mut Vec<Conveyed>, input: &Input) {
+    if input.positioned.is_empty() {
+        return;
+    }
+    let is_positioned = |id: &str| input.positioned.iter().any(|p| p == id);
+    let holes: BTreeMap<_, _> = input
+        .holes
+        .iter()
+        .map(|h| (h.support.feature.as_str(), &h.support))
+        .collect();
+    out.retain_mut(|r| {
+        if input.specified.iter().any(|s| s.id == r.id)
+            || matches!(r.pattern, Some(PatternRole::Pitch { .. }))
+            || !r.covers.iter().any(|c| is_positioned(c))
+        {
+            return true;
+        }
+        let Kind::Location { to, direction, .. } = &mut r.kind else {
+            return true;
+        };
+        let remaining: Vec<_> = r
+            .covers
+            .iter()
+            .filter(|c| !is_positioned(c))
+            .cloned()
+            .collect();
+        let retarget = if is_positioned(&to.feature) {
+            remaining
+                .iter()
+                .filter_map(|c| holes.get(c.as_str()))
+                .find(|s| {
+                    s.body == to.body
+                        && (station(s.at, *direction) - station(to.at, *direction)).abs() < 1e-9
+                })
+                .map(|s| (*s).clone())
+        } else {
+            Some(to.clone())
+        };
+        match retarget {
+            Some(target) if !remaining.is_empty() => {
+                *to = target;
+                r.covers = remaining;
+                true
+            }
+            _ => {
+                conveyed.push(Conveyed {
+                    id: r.id.clone(),
+                    by: vec![],
+                    why: "positioned: a position tolerance locates it".into(),
+                });
+                false
+            }
+        }
+    });
 }
 
 /// The locations (and bolt circle diameters) each contract states for its members, with its

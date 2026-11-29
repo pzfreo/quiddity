@@ -112,7 +112,9 @@ members by their own hole grammar from its datums (all the input's when it names
 datums named, only locations from them and pitches), plus a bolt circle's diameter, with the
 contract's tolerance, as specified requirements `contract:<generated id>` added before any
 coincident consolidation. A generated location of contracted members along a line the contract
-locates them on is conveyed by the contract's claims.
+locates them on is conveyed by the contract's claims. `positioned` lists features a position
+tolerance controls: a generated location of only such features is conveyed (`positioned:`, empty
+`by`) before coincident claims merge, so an unpositioned neighbour keeps its own location.
 
 ## Output and PMI
 
@@ -145,7 +147,8 @@ these records promise no surviving requirement. An empty `by` means either such 
 deferral or a quantity that is not established: a depth whose bottom is unknown
 (`why` starts `bottom is unknown`), a location with no physical support (`why` starts
 `no physical support`), or a zero-length location, whose target lies on its origin's station
-(`why` starts `zero length`). A zero-length station walk cannot convey a requirement, and a member
+(`why` starts `zero length`), or a location a position tolerance states (`why` starts
+`positioned:`). A zero-length station walk cannot convey a requirement, and a member
 location without a nonempty pattern proof stays required. Their typed metadata is in
 `input.deferred`. `covers` retains displaced claims.
 

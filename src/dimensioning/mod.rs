@@ -332,6 +332,9 @@ pub struct Input {
     /// Location contracts; their claims are added to `specified` as `contract:<id>`.
     #[serde(default)]
     pub contracts: Vec<Contract>,
+    /// Features (hole ids) a position tolerance controls: they get no generated location.
+    #[serde(default)]
+    pub positioned: Vec<FeatureId>,
     pub policy: Policy,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -441,7 +444,8 @@ pub struct Conveyed {
     pub id: Id,
     /// Empty only for explicit deferrals (why starts with "deferred:") and for quantities that
     /// are not established: an unknown bottom's depth ("bottom is unknown") and a location with
-    /// no physical support ("no physical support"), and a zero-length location ("zero length").
+    /// no physical support ("no physical support"), and a zero-length location ("zero length"),
+    /// and for a location a position tolerance states ("positioned:").
     pub by: Vec<Id>,
     pub why: String,
 }

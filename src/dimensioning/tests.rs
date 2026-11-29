@@ -24,6 +24,7 @@ fn input() -> Input {
         round_axes: vec![],
         specified: vec![],
         contracts: vec![],
+        positioned: vec![],
         policy: Policy::default(),
     }
 }
@@ -2293,4 +2294,34 @@ fn depths_publish_their_stage_and_anchored_ends() {
     let part = crate::read_step_file(&path).unwrap();
     let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
     assert!(check(&i).contains("edges"));
+}
+
+#[test]
+fn a_positioned_hole_gets_no_general_location_but_its_neighbour_keeps_one() {
+    // Specify's retain_unpositioned_targets: hole 1 is positioned by a position tolerance; hole 2
+    // shares its x station. Hole 1 gets no generated location; hole 2 keeps its own (before, it
+    // was merged into hole 1's).
+    let mut i = input();
+    box_planes(&mut i);
+    i.holes = vec![hole(1, 20., 30.), hole(2, 20., 45.)];
+    i.positioned = vec!["hole:1".into()];
+    let (rs, cs) = plan(&i);
+    let located = |h: &str| {
+        rs.iter()
+            .filter(|r| matches!(r.kind, Kind::Location { .. }) && r.covers.iter().any(|c| c == h))
+            .map(|r| r.id.as_str())
+            .collect::<Vec<_>>()
+    };
+    assert!(located("hole:1").is_empty());
+    assert_eq!(
+        located("hole:2"),
+        ["dim:plane:0:min/to/hole:2/0", "dim:plane:1:min/to/hole:2/1"]
+    );
+    for axis in [0, 1] {
+        let c = cs
+            .iter()
+            .find(|c| c.id == format!("dim:plane:{axis}:min/to/hole:1/{axis}"))
+            .unwrap();
+        assert!(c.by.is_empty() && c.why.starts_with("positioned:"));
+    }
 }

@@ -485,6 +485,7 @@ impl Input {
             round_axes,
             specified: vec![],
             contracts: vec![],
+            positioned: vec![],
             policy,
         };
         super::levels::turned_envelope(&local, &mut input);
