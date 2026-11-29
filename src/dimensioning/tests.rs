@@ -1214,21 +1214,46 @@ fn arbitrary_interior_planes_are_not_step_requirements() {
 }
 
 #[test]
-fn turned_body_envelope_is_explicitly_deferred() {
+fn turned_envelope_states_its_length_and_outer_diameter() {
+    // A turned envelope has no Cartesian box extents: its length between the end planes, and
+    // its outer diameter as a diameter (the pin: 32 overall, the 10 mm step is the OD). Nothing
+    // is left deferred to the envelope.
+    let (i, rs, cs) = specify_part("pin.step.gz");
+    assert!(!i.cartesian_envelope);
+    let lengths: Vec<_> = rs
+        .iter()
+        .filter(|r| {
+            matches!(&r.kind, Kind::Location { from, to, axis: 2 }
+            if from.plane && to.plane && r.covers.contains(&from.feature)
+                && r.covers.contains(&to.feature))
+        })
+        .map(|r| r.nominal)
+        .collect();
+    assert_eq!(lengths, [32.]);
+    assert!(!rs.iter().any(
+        |r| matches!(&r.kind, Kind::Location { axis, .. } if *axis != 2
+        && r.covers.len() == 2 && r.covers.iter().all(|c| c.starts_with("end:")))
+    ));
+    assert!(rs.iter().any(|r| r.nominal == 10.
+        && matches!(
+            &r.kind,
+            Kind::Size {
+                kind: SizeKind::Diameter,
+                ..
+            }
+        )));
+    assert!(!cs.iter().any(|c| c.id.starts_with("deferred:envelope:")));
+    // Without a turned step on the outline (the disc), the envelope cylinder states it.
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/turned_body_disc.step");
     let part = crate::read_step_file(&path).unwrap();
-    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let mut i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
     assert!(!i.cartesian_envelope);
-    let (rs, cs) = plan(&i);
-    assert!(rs.iter().all(|r| matches!(r.kind, Kind::Size { .. })
-        || r.covers.iter().all(|c| !c.starts_with("envelope:"))));
-    assert_eq!(
-        cs.iter()
-            .filter(|c| c.id.starts_with("deferred:envelope:"))
-            .count(),
-        3
-    );
+    i.sizes
+        .retain(|s| s.support.feature.starts_with("envelope:"));
+    assert_eq!(i.sizes.len(), 1);
+    let across = i.bounds[1][0] - i.bounds[0][0];
+    assert!((i.sizes[0].size.nominal - across).abs() < 1e-6);
 }
 
 #[test]

@@ -12,6 +12,11 @@ in [docs/alpha1.md](docs/alpha1.md).
   other than holes'. The plan states each turned step's diameter on its cylinder faces
   (`dim:turned_steps:<faces>/diameter`, Specify's general.rs turned-step rule); its
   `deferred:turned_steps:*` claim is no longer reported.
+- A turned or stock envelope's own quantities: its overall extent on every axis with a plane on
+  a bound (the length between its end faces), and its outer diameter across an axis whose two
+  bounds are curved, stated by the turned step on that cylinder or else on the envelope
+  cylinder's faces (`dim:envelope:<faces>/diameter`). The `deferred:envelope:<axis>` claims these
+  state are dropped (the pin's 32, the spindle's 52, cgb203's 360 diameter).
 
 - `dimensioning::Size::start`, `Hole::start` and `Required::start`: the faces a depth is measured
   from (the planar surface the hole opens on, with its coplanar faces in the body); empty when

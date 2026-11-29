@@ -783,31 +783,109 @@ pub(super) fn envelope(input: &Input, axis: usize, end: usize) -> Support {
             plane: true,
         })
 }
+/// The overall extent along `axis`, between real faces on both bounds: planes or curved end
+/// faces at their tangent stations. On a turned or stock envelope only an axis with a plane on a
+/// bound has one (its length, or a stock's principal across-flats); its round outline is a
+/// diameter instead.
+fn overall(input: &Input, axis: usize) -> Option<(Support, Support)> {
+    if input.bounds[1][axis] - input.bounds[0][axis] <= 1e-6 {
+        return None;
+    }
+    if !input.cartesian_envelope
+        && bound_plane(input, axis, 0).is_none()
+        && bound_plane(input, axis, 1).is_none()
+    {
+        return None;
+    }
+    let face = |end| bound_plane(input, axis, end).or_else(|| bound_end(input, axis, end));
+    Some((face(0)?, face(1)?))
+}
+
+/// A turned or stock part's envelope (Specify's general.rs states it through its plane levels and
+/// turned diameters): its overall length on every axis with a plane on a bound, and, across an
+/// axis whose two bounds are curved, its outer diameter, stated by the turned step on that
+/// cylinder or else on the envelope cylinder's own faces. The `deferred:envelope:<axis>` claims
+/// these state are dropped; an axis with neither stays deferred.
+pub(super) fn turned_envelope(part: &crate::Part, input: &mut Input) {
+    if input.cartesian_envelope {
+        return;
+    }
+    let (lo, hi) = (input.bounds[0], input.bounds[1]);
+    let mut stated = [false; 3];
+    for axis in 0..3 {
+        stated[axis] = overall(input, axis).is_some();
+    }
+    // Outward cylinders whose diameter fills the box across their (principal) axis.
+    let mut outlines: std::collections::BTreeMap<(usize, i64), (Vec<usize>, Point, f64)> =
+        Default::default();
+    for (f, face) in part.faces.iter().enumerate() {
+        let crate::kernel::geom::Surface::Cylinder { frame, radius } = &face.surface else {
+            continue;
+        };
+        let Some(k) = super::rules::principal(frame.z) else {
+            continue;
+        };
+        let fills = (0..3).filter(|&j| j != k).all(|j| {
+            (frame.origin[j] - radius - lo[j]).abs() < 1e-4
+                && (frame.origin[j] + radius - hi[j]).abs() < 1e-4
+        });
+        if fills && part.frame_points_outward(f) == Some(true) {
+            let entry = outlines
+                .entry((k, station(*radius)))
+                .or_insert_with(|| (vec![], frame.origin, 2. * radius));
+            entry.0.push(f);
+        }
+    }
+    for ((k, _), (faces, at, diameter)) in outlines {
+        let across: Vec<_> = (0..3).filter(|&j| j != k).collect();
+        if across.iter().any(|&j| stated[j]) {
+            continue;
+        }
+        let covered = input
+            .sizes
+            .iter()
+            .any(|s| s.support.faces.iter().any(|f| faces.contains(f)));
+        if !covered {
+            input.sizes.push(FeatureSize::new(
+                Support {
+                    feature: super::recognition::face_id("envelope", &faces),
+                    body: faces.first().and_then(|&f| part.faces[f].solid),
+                    faces,
+                    at,
+                    plane: false,
+                },
+                Size::new("diameter".into(), diameter, SizeKind::Diameter),
+            ));
+        }
+        for j in across {
+            stated[j] = true;
+        }
+    }
+    input
+        .sizes
+        .sort_by(|a, b| a.support.feature.cmp(&b.support.feature));
+    input.deferred.retain(|d| {
+        !(0..3).any(|axis| stated[axis] && d.id == format!("deferred:envelope:{axis}"))
+    });
+}
+
 pub(super) fn requirements(input: &Input, conveyed: &mut Vec<Conveyed>) -> Vec<Required> {
     let mut out = vec![];
-    if input.cartesian_envelope {
-        for axis in 0..3 {
-            if input.bounds[1][axis] - input.bounds[0][axis] <= 1e-6 {
-                continue;
-            }
-            // The overall extent is stated between real faces on both bounds: planes or curved
-            // end faces at their tangent stations.
-            let face = |end| bound_plane(input, axis, end).or_else(|| bound_end(input, axis, end));
-            if let (Some(a), Some(b)) = (face(0), face(1)) {
-                let mut r = super::rules::location(&a, &b, axis, None, input);
-                r.covers = vec![a.feature, b.feature];
-                out.push(r);
-            } else {
-                let (a, b) = (envelope(input, axis, 0), envelope(input, axis, 1));
-                conveyed.push(Conveyed {
-                    id: format!("dim:envelope:{axis}:overall"),
-                    by: vec![],
-                    why: format!(
-                        "no physical support: an end of the overall extent has no face on the bound (from {} to {})",
-                        a.feature, b.feature
-                    ),
-                });
-            }
+    for axis in 0..3 {
+        if let Some((a, b)) = overall(input, axis) {
+            let mut r = super::rules::location(&a, &b, axis, None, input);
+            r.covers = vec![a.feature, b.feature];
+            out.push(r);
+        } else if input.cartesian_envelope && input.bounds[1][axis] - input.bounds[0][axis] > 1e-6 {
+            let (a, b) = (envelope(input, axis, 0), envelope(input, axis, 1));
+            conveyed.push(Conveyed {
+                id: format!("dim:envelope:{axis}:overall"),
+                by: vec![],
+                why: format!(
+                    "no physical support: an end of the overall extent has no face on the bound (from {} to {})",
+                    a.feature, b.feature
+                ),
+            });
         }
     }
     let axis = input.steps.axis;

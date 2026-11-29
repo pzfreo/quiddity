@@ -402,7 +402,7 @@ impl Input {
                 .any(|s| d.id.strip_prefix("deferred:") == Some(s.support.feature.as_str()))
         });
         let round_axes = found.bosses.iter().map(|b| (b.location, b.axis)).collect();
-        Ok(Self {
+        let mut input = Self {
             frame,
             bounds,
             holes,
@@ -417,6 +417,8 @@ impl Input {
             round_axes,
             specified: vec![],
             policy,
-        })
+        };
+        super::levels::turned_envelope(&local, &mut input);
+        Ok(input)
     }
 }

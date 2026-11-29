@@ -44,7 +44,8 @@ its accepted height supports and tied shoulder planes. Merely appearing in `plan
 does **not** make a plane a requirement. `Deferred` contains a face-derived id,
 faces and the owning family. A deferral counts an ownership claim, not a dimension:
 several recognised families can describe the same face. A turned/round or whole-stock
-envelope has three explicit deferred Cartesian extent claims. A corroborated cylinder
+envelope has three deferred Cartesian extent claims, dropped for the axes its length and outer
+diameter state. A corroborated cylinder
 whose two radial diameters exactly fill the box establishes a round envelope even
 without a turned-step record (for example a threaded axial body). `sizes` holds recognised
 feature sizes other than holes': each turned step's diameter on its cylinder faces, which the
@@ -74,7 +75,11 @@ Unclaimed interior planes outside the ladder/shoulders are explicitly deferred a
 with no principal plane on its bound measures from the curved (or inclined) face(s) touching it,
 at the tangent station (`Input.ends`, `plane: false`); only a side with no face on its bound gets
 no location, conveyed as having no physical support (no location is anchored to the bounding
-box). A zero-length location is conveyed as `zero length`, never dropped silently. A turned envelope acquires no Cartesian requirements. An
+box). A zero-length location is conveyed as `zero length`, never dropped silently. A turned or stock envelope acquires no Cartesian box extents: it states its overall
+extent only on an axis with a plane on a bound (its length; a stock's principal across-flats), and
+across an axis whose two bounds are curved its outer diameter, which the turned step on that
+cylinder states, or else the envelope cylinder (`envelope:<faces>` in `sizes`). Only an axis with
+neither keeps its `deferred:envelope:<axis>` claim. An
 unknown hole bottom states no depth, a depth conveys a plane location over its own span, and a
 boss cap no manufacturing record claims gets no shoulder location.
 
