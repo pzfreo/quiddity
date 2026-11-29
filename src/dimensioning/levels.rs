@@ -246,7 +246,8 @@ pub(super) fn recognise(
     // Annular machining shoulders can be neither defining walls nor terminal evidence.
     // A bounded axial plane adjacent to a hole wall belongs to that hole's size/depth,
     // whereas a larger entry/support face remains available to the part's step ladder.
-    let mut hole_planes = BTreeSet::new();
+    // Each such plane with its hole's entry station (axis, station): its depth starts there.
+    let mut hole_planes: std::collections::BTreeMap<usize, Vec<(usize, f64)>> = Default::default();
     for (h, faces) in found.holes.iter().zip(&found.defining["holes"]) {
         let Some(axis) = super::rules::principal(h.axis) else {
             continue;
@@ -276,7 +277,10 @@ pub(super) fn recognise(
                     && b.max[k] <= h.location[k] + radius + 1e-4
             }) {
                 owned.insert(f);
-                hole_planes.insert(f);
+                hole_planes
+                    .entry(f)
+                    .or_default()
+                    .push((axis, h.location[axis]));
             }
         }
     }
@@ -594,6 +598,47 @@ pub(super) fn recognise(
     // free-end cap no record claims: the boss owns it), or its station is already a height or a
     // shoulder. This includes planes the height ladder leaves to the pocket, boss and turned
     // families: an interim location until the planner dimensions those families (after 0.7.0).
+    // A bore floor's depth locates it only from a located entry: a bound plane, a height, a
+    // shoulder, or another step level's plane at the entry station. From an unlocated entry
+    // (CTC-05's 254 bore enters at a station with no plane) the floor keeps its shoulder.
+    let level_stations: Vec<(usize, f64)> = found
+        .step_levels
+        .iter()
+        .zip(&found.defining["step_levels"])
+        .filter_map(|(level, faces)| {
+            let axis = ['x', 'y', 'z']
+                .iter()
+                .position(|&a| a == level.height_axis)?;
+            Some(
+                planes
+                    .iter()
+                    .filter(move |p| {
+                        p.axis == axis && p.support.faces.iter().any(|f| faces.contains(f))
+                    })
+                    .map(move |p| (axis, p.support.at[axis])),
+            )
+        })
+        .flatten()
+        .collect();
+    let shoulder_stations: Vec<(usize, f64)> = shoulders
+        .iter()
+        .map(|p| (p.axis, p.support.at[p.axis]))
+        .collect();
+    let entry_located = |axis: usize, at: f64| {
+        let on = |x: f64| (x - at).abs() < 1e-4;
+        on(lo[axis])
+            || on(hi[axis])
+            || (axis == 2 && heights.iter().any(|s| on(s.at[2])))
+            || shoulder_stations
+                .iter()
+                .chain(&level_stations)
+                .any(|&(k, x)| k == axis && on(x))
+    };
+    let measured_floor = |f: &usize| {
+        hole_planes
+            .get(f)
+            .is_some_and(|entries| entries.iter().all(|&(k, at)| entry_located(k, at)))
+    };
     for (level, faces) in found.step_levels.iter().zip(&found.defining["step_levels"]) {
         let Some(axis) = ['x', 'y', 'z'].iter().position(|&a| a == level.height_axis) else {
             continue;
@@ -604,9 +649,12 @@ pub(super) fn recognise(
         {
             let at = plane.support.at[axis];
             let same = |s: &Support| s.body == plane.support.body && (s.at[axis] - at).abs() < 1e-4;
-            if plane.support.faces.iter().all(|f| {
-                step_floors.contains(f) || hole_planes.contains(f) || supporting.contains(f)
-            }) || (axis == 2 && heights.iter().any(same))
+            if plane
+                .support
+                .faces
+                .iter()
+                .all(|f| step_floors.contains(f) || measured_floor(f) || supporting.contains(f))
+                || (axis == 2 && heights.iter().any(same))
                 || shoulders.iter().any(|p| p.axis == axis && same(&p.support))
             {
                 continue;

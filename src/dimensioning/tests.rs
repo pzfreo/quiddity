@@ -1668,3 +1668,25 @@ fn a_boss_cap_no_record_claims_is_left_to_its_boss() {
     // they keep their interim shoulder locations.
     assert!(located(18) && located(160));
 }
+#[test]
+fn a_bore_floor_from_an_unlocated_entry_keeps_its_location() {
+    // CTC-05's 254 mm bore enters at a station no plane or location holds, so its 92.08 depth
+    // alone cannot locate its floor (face 38): the floor keeps its 101.6 location.
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/specify/nist_ctc_05_asme1_ap242.stp.gz");
+    let part = crate::read_step_file(&path).unwrap();
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let hole = i.holes.iter().find(|h| h.depth == Some(92.08)).unwrap();
+    let entry = hole.support.at[2];
+    assert!(
+        !i.planes
+            .iter()
+            .any(|p| p.axis == 2 && (p.support.at[2] - entry).abs() < 1e-4)
+    );
+    let floor = plan(&i)
+        .0
+        .into_iter()
+        .find(|r| matches!(&r.kind, Kind::Location { to, axis: 2, .. } if to.faces == [38]))
+        .unwrap();
+    assert!((floor.nominal - 101.6).abs() < 1e-6);
+}

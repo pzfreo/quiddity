@@ -20,9 +20,10 @@ in [docs/alpha1.md](docs/alpha1.md).
 - A planned pattern pitch's two witness members lie on one row of the pattern: the second is the
   member aligned with the first, not the lowest-numbered member at its station, which could be
   diagonal. Nominals are unchanged.
-- A blind bore's flat floor gets no step-level shoulder location: the bore's depth already
-  measures it (the pin's 24 mm, CTC-05's 101.6, and one each on cgb217, string_post, mfcad
-  10127, 10252 and holdout 118), as a hole step's floor already got none.
+- A blind bore's flat floor gets no step-level shoulder location when the bore's entry station is
+  itself located (a bound plane, height, shoulder or step level): the depth then measures it
+  (the pin's 24 mm; string_post, mfcad 10252 and holdout 118). From an unlocated entry the floor
+  keeps its location (CTC-05's 101.6).
 - A planned plane-to-plane location over exactly the span a hole's near depth states (from its
   entry along the axis, within the depths' 0.01 mm publication) is conveyed by that depth, so
   a coplanar multi-face shoulder on a floor measured from the entry face is stated once.
