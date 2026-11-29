@@ -8,6 +8,11 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Added
 
+- `haecceity::measure::between(part, from, to)`: the distance from coplanar flat faces to
+  parallel flat faces at one level, or to one hole's axis, from exact planes and axes, refused
+  with a named `MeasureRefusal`; and the plane/axis tests (`coplanar`, `coaxial`, `same_axis`,
+  with the tolerances `LEVEL`, `PARALLEL`, `RADIUS`) the datum candidates share. Replaces
+  Specify's `extras.rs` `distance`/`foot`. See [docs/queries.md](docs/queries.md).
 - `dimensioning::Size::start`, `Hole::start` and `Required::start`: the faces a depth is measured
   from (the planar surface the hole opens on, with its coplanar faces in the body); empty when
   that surface is not planar. A stated depth of another value on the same feature (a file's
