@@ -1,6 +1,6 @@
 use super::*;
 use crate::features::{hole_patterns::HolePattern, holes::Bottom};
-use crate::kernel::geom::{Surface, dot};
+use crate::kernel::geom::{Surface, add, dot, norm, scale, sub};
 
 pub(super) fn face_id(role: &str, faces: &[usize]) -> String {
     let mut faces = faces.to_vec();
@@ -310,7 +310,32 @@ impl Input {
                 } else {
                     vec![]
                 };
+                let thread = modelled_thread(&found.modelled_threads, h).map(|(t, depth)| {
+                    let mut faces: Vec<usize> = [
+                        &t.flank_faces,
+                        &t.crest_faces,
+                        &t.root_faces,
+                        &t.runout_faces,
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .collect();
+                    faces.sort_unstable();
+                    faces.dedup();
+                    HoleThread {
+                        faces,
+                        major_diameter: round(t.major_diameter),
+                        minor_diameter: round(t.minor_diameter),
+                        pitch: round(t.pitch),
+                        hand: t.hand.into(),
+                        starts: t.starts,
+                        length: round(t.length),
+                        depth: round(depth),
+                    }
+                });
                 Hole {
+                    thread,
                     carriers,
                     stage,
                     ends,
@@ -463,7 +488,7 @@ impl Input {
                         let b = local.face_bounds(f);
                         let t = if z[axis].abs() <= 1e-9 {
                             let middle: Point = std::array::from_fn(|k| (b.min[k] + b.max[k]) / 2.);
-                            dot(crate::kernel::geom::sub(middle, frame.origin), z)
+                            dot(sub(middle, frame.origin), z)
                         } else {
                             (bound - frame.origin[axis] - radius * u[axis]) / z[axis]
                         };
@@ -683,6 +708,37 @@ pub(super) fn with_draft_limit(input: &Input) -> Input {
 /// its first plane's canonical direction, and into one plane per body and station, each with its
 /// inclination to its nearest principal direction. Chamfers, fillets, blends and a hole's own
 /// faces are not. Draft faces are kept: `plan` defers them (`with_draft_limit`).
+/// The internal modelled thread in hole *h*'s bore, and its deep end's distance from the mouth
+/// along the hole's axis: coaxial (within the thread's own diameter tolerance), the thread's
+/// minor diameter the bore's, and overlapping the bore's span.
+fn modelled_thread<'t>(
+    threads: &'t [crate::features::modelled_threads::ModelledThread],
+    h: &crate::features::holes::HoleRecord,
+) -> Option<(&'t crate::features::modelled_threads::ModelledThread, f64)> {
+    let mouth = *h.location;
+    threads.iter().find_map(|t| {
+        let tol = t.tolerances.diameter.max(1e-3);
+        if t.side != "internal"
+            || dot(t.axis.direction, h.axis).abs() < 1. - 1e-6
+            || (t.minor_diameter - h.diameter).abs() > tol
+        {
+            return None;
+        }
+        let off = sub(mouth, t.axis.point);
+        let radial = sub(off, scale(t.axis.direction, dot(off, t.axis.direction)));
+        if norm(radial) > tol {
+            return None;
+        }
+        let station = |s: f64| {
+            let p = add(t.axis.point, scale(t.axis.direction, s));
+            dot(sub(p, mouth), h.axis)
+        };
+        let (a, b) = (station(t.start), station(t.end));
+        let (near, far) = (a.min(b), a.max(b));
+        (near.max(0.) < far.min(h.depth) - tol).then_some((t, far.min(h.depth)))
+    })
+}
+
 fn inclined_planes(
     part: &crate::Part,
     found: &crate::features::Features,

@@ -52,6 +52,7 @@ fn hole(n: usize, x: f64, y: f64) -> Hole {
         carriers: vec![],
         stage: vec![],
         ends: vec![],
+        thread: None,
     }
 }
 fn pattern(i: &Input, arrangement: Arrangement) -> Pattern {
@@ -2886,4 +2887,37 @@ fn one_input_plans_under_either_draft_limit() {
     let (rs, cs) = plan(&i);
     assert!(!deferred(&cs, "201") && !deferred(&cs, "213"));
     assert!(ids.iter().all(|id| located(&rs, id)));
+}
+#[test]
+fn a_modelled_internal_thread_is_carried_on_its_hole() {
+    // cgb243: M13.6×1.5 and M61.6×1.5 internal threads are modelled in three bores (⌀12 through,
+    // ⌀60 through, ⌀60 blind); the ⌀60 bore along x lies inside an external thread and carries
+    // none. The blind hole's full thread ends 11.13 in from its mouth, short of its 14.96 drill.
+    let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(corpus).join("cadgenbench_inputs/cgb243.step.gz");
+    let i = Input::from_recognition(
+        &crate::read_step_file(&path).unwrap(),
+        vec![],
+        Policy::default(),
+    )
+    .unwrap();
+    let threaded: Vec<_> = i
+        .holes
+        .iter()
+        .filter_map(|h| Some((h.diameter, h.depth, h.thread.as_ref()?)))
+        .collect();
+    assert_eq!(threaded.len(), 3);
+    assert!(threaded.iter().all(|(d, _, t)| t.pitch == 1.5
+        && t.minor_diameter == d.round()
+        && t.hand == "right"
+        && !t.faces.is_empty()));
+    let blind: Vec<_> = threaded
+        .iter()
+        .filter(|(_, depth, _)| depth.is_some())
+        .collect();
+    assert_eq!(blind.len(), 1);
+    let (_, depth, t) = blind[0];
+    assert!(t.depth < depth.unwrap() && (t.depth - t.length).abs() < 1e-3);
 }

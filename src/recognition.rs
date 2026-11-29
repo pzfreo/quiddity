@@ -207,7 +207,10 @@ impl Bodies {
 /// Two or more holes of one specification (drilling direction, bore, bottom, blind depth,
 /// counterbore, spotface, outer and far steps and countersink, each size within quiddity's
 /// length tolerance) that no hole pattern claims. A grouping of equal holes, not a layout:
-/// nothing is claimed about their spacing.
+/// nothing is claimed about their spacing. Every member is a recognised hole with faces: a hole
+/// that would define a face whose area and centroid cannot be computed (an
+/// `unmeasured_face_refusals` face) is no hole record, and no hole claims such a face, so no
+/// set holds one.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct HoleSet {

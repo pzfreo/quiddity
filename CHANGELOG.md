@@ -22,6 +22,11 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Added
 
+- `dimensioning::Hole.thread` (`HoleThread`, optional, absent in older JSON): the internal
+  screw thread modelled in the hole's bore, from `modelled_threads` (coaxial, its minor
+  diameter the bore's, overlapping the bore): its faces, major and minor diameter, pitch, hand,
+  starts, threaded length, and the depth from the hole's mouth to the thread's deep end. A fact
+  only; plans are unchanged. On the corpus, cgb243's three threaded bores carry it.
 - `dimensioning::InclinedLevel`: a step level's faces on no principal plane, each with its
   inclination (`Input.inclined_levels`).
 - `quiddity::mates::cylinder_mates` and `planar_contacts`: across the placed instances of an

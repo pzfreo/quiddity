@@ -106,6 +106,32 @@ pub struct Hole {
     pub stage: Vec<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ends: Vec<DepthEnd>,
+    /// The internal screw thread modelled in this hole's bore, as recognition measured it
+    /// (`modelled_threads`): coaxial, its minor diameter the bore's, overlapping the bore along
+    /// the axis. None when the bore carries no modelled thread (a cosmetic or untyped thread
+    /// is not geometry). A fact only: the plan states the drilling as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<HoleThread>,
+}
+
+/// A hole's modelled internal thread ([`Hole::thread`]), in millimetres. No nominal
+/// designation is inferred.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct HoleThread {
+    /// The thread's faces (flanks, crests, roots and runouts), ascending.
+    pub faces: Vec<usize>,
+    pub major_diameter: f64,
+    pub minor_diameter: f64,
+    pub pitch: f64,
+    /// `right` or `left`.
+    pub hand: String,
+    pub starts: usize,
+    /// The threaded length along the axis.
+    pub length: f64,
+    /// From the hole's mouth (`support.at`) along `direction` to the thread's deep end: a
+    /// blind hole's full-thread depth.
+    pub depth: f64,
 }
 
 /// A recognised feature's own size, stated as recognised: a turned step's diameter (its
