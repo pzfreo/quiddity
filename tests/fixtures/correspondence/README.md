@@ -27,3 +27,6 @@ for the Specify parity tests in `tests/internal/correspondence.rs`:
 - `flat_translated.{old,new}.step.gz` (`edge_treatment_controls.py`, build123d 0.10.0): a finite
   flat moved 3 mm along a Ø16 × 40 cylinder within its unchanged plane, and a 1.5 × 45° top
   chamfer added.
+- `symmetric_tie.{old,new}.step.gz` (the maintainer's synthetic step-flow scenario `symmetric`,
+  build123d): a 100 × 60 × 10 plate with Ø6 holes at (30, 30) and (70, 30), which moves to
+  (75, 30); the old plate fits the new one turned 180° about Z as well as it lies.

@@ -161,3 +161,30 @@ pub(crate) fn mark(
         e.moved = (!told.is_empty()).then(|| told.iter().any(|&x| x));
     }
 }
+
+/// Whether *m* takes the part of *prints* onto itself (`Correspondence::self_fit`).
+pub(crate) fn self_fit(prints: &Fingerprints, m: &Motion, tol: Tolerances) -> bool {
+    let identity = (0..3).all(|i| {
+        (0..3).all(|j| (m.r[i][j] - f64::from(u8::from(i == j))).abs() <= tol.angle)
+            && m.t[i].abs() <= tol.position
+    });
+    if identity {
+        return true;
+    }
+    let same = |x: f64, y: f64| same_value(x, y, tol.area_rel);
+    prints.faces.iter().all(|f| {
+        prints.faces.iter().any(|g| {
+            g.surface == f.surface
+                && g.adjacency == f.adjacency
+                && g.parameters.len() == f.parameters.len()
+                && f.parameters
+                    .iter()
+                    .all(|(k, x)| g.parameters.get(k).is_some_and(|y| same(*x, *y)))
+                && match (f.area, g.area) {
+                    (Some(x), Some(y)) => same(x, y),
+                    (x, y) => x.is_none() && y.is_none(),
+                }
+                && on_surface(f, g, m, [0.0; 3], tol) == Some(true)
+        })
+    })
+}

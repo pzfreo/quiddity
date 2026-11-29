@@ -13,6 +13,12 @@ in [docs/alpha1.md](docs/alpha1.md).
   centre), with a face that slid within its unmoved surface with its whole boundary counted as
   moved. A face that was only trimmed (a hole cut into a pocket's floor) has not moved, though
   its centroid has. Specify's `faces_moved` made this call from centroids; it can now read it.
+- `correspondence::Alignment::alternative_motions`: for a symmetric part, the other rigid motions
+  that fit as many anchors as the one taken, whether or not the part changed (`alternatives` is
+  only made for an unchanged one). `Motion` is now `Serialize`/`Deserialize` (`rotation`,
+  `translation`).
+- `correspondence::Correspondence::self_fit`: whether the motion taken lays the old part onto
+  itself, its faces' surfaces compared exactly (replacing Specify's centroid `onto_itself`).
 
 ## 0.7.0-rc.2 (2026-11-29)
 

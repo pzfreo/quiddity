@@ -117,7 +117,16 @@ The Correspondence holds:
     alignment, so a caller can ask which symmetric copy it meant. `Correspondence::face_map()`
     gives the chosen map as a vector;
   - `changed`: anything else;
-- the alignment, and whether it was found;
+- the alignment, and whether it was found; for a symmetric part, `alignment.alternative_motions`,
+  the other rigid motions that fit as many anchors, listed whether or not the part changed (a
+  caller can say "a 180° turn about Z fits equally" from the relative motion, `m ∘ taken⁻¹`);
+- `self_fit`: whether the motion taken lays every old face on an old face of the same surface,
+  parameters, area and adjacency, surfaces compared exactly (the identity always does; a part
+  with a freeform face never does under another motion, since the fingerprints place a freeform
+  face only by its centroid). A symmetric part saved turned onto itself has not moved; a part
+  whose motion does not fit it onto itself has, whatever else changed. Unlike `verdict`, it is
+  answered for a changed part too. Specify's `onto_itself` compared centroids; this compares
+  surfaces;
 - per old feature and face: its class, its match or candidates, and what changed;
 - per carried or adapted feature and face, `moved`: whether it moved after the alignment (in the
   parts' own frames when none was found), told from exact surface data (see "Moved" below);

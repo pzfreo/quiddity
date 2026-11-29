@@ -633,3 +633,65 @@ fn moved_is_told_from_exact_surfaces() {
         .faces[0];
     assert_eq!(c.faces[face].moved, Some(true));
 }
+
+/// Specify's `a_symmetric_tie_is_matched_in_the_file_s_frame_and_said`,
+/// `a_part_without_symmetry_has_no_tie` and `a_turned_part_has_not_changed`, at the level of
+/// facts. A plate symmetric about its centre whose hole at (70, 30) moved to (75, 30): matched
+/// in the file's frame, which fits it onto itself, with a 180° turn about Z (through the plate's
+/// centre) fitting as well. A plate without symmetry has no other motion. The whole plate turned
+/// and moved is unchanged, but moved: the motion does not fit it onto itself.
+#[test]
+fn alternative_motions_and_self_fit() {
+    let (old, new) = revisions(
+        "correspondence",
+        "symmetric_tie.old.step.gz",
+        "symmetric_tie.new.step.gz",
+    );
+    let c = correspondence::correspond(&old, &new).unwrap();
+    let a = &c.alignment;
+    assert!(a.found && a.symmetric && !a.axisymmetric, "{a:?}");
+    let near = |x: f64, y: f64| (x - y).abs() < 1e-6;
+    let identity = |r: &[[f64; 3]; 3]| {
+        (0..3).all(|i| (0..3).all(|j| near(r[i][j], f64::from(u8::from(i == j)))))
+    };
+    assert!(identity(&a.rotation) && a.translation.iter().all(|&t| near(t, 0.0)));
+    assert!(c.self_fit);
+    let half_z = a.alternative_motions.iter().find(|m| {
+        (0..3).all(|i| {
+            (0..3).all(|j| {
+                let want = if i != j {
+                    0.0
+                } else if i == 2 {
+                    1.0
+                } else {
+                    -1.0
+                };
+                near(m.r[i][j], want)
+            })
+        })
+    });
+    let half_z = half_z.unwrap_or_else(|| panic!("{:?}", a.alternative_motions));
+    // About the plate's centre, (50, 30).
+    assert!(near(half_z.point([50.0, 30.0, 0.0])[0], 50.0), "{half_z:?}");
+    assert!(near(half_z.point([50.0, 30.0, 0.0])[1], 30.0), "{half_z:?}");
+
+    let (old, new) = revisions(
+        "revisions",
+        "hole_moved.old.step.gz",
+        "hole_moved.new.step.gz",
+    );
+    let c = correspondence::correspond(&old, &new).unwrap();
+    assert!(!c.alignment.symmetric);
+    assert!(c.alignment.alternative_motions.is_empty());
+    assert!(c.self_fit);
+
+    let (old, new) = revisions(
+        "revisions",
+        "whole_part_moved.old.step.gz",
+        "whole_part_moved.new.step.gz",
+    );
+    let c = correspondence::correspond(&old, &new).unwrap();
+    assert_eq!(c.verdict, correspondence::Verdict::Unchanged);
+    assert!(c.alignment.alternative_motions.is_empty());
+    assert!(!c.self_fit);
+}

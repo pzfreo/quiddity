@@ -503,6 +503,15 @@ pub struct Alignment {
     pub fold: Option<usize>,
     /// Root mean square distance of the inlier anchors after alignment, mm.
     pub rms: f64,
+    /// When `symmetric`: the other rigid motions, each distinct from the one taken and from each
+    /// other, that fit as many anchors (old frame to new, like `rotation` and `translation`). On
+    /// a part with k-fold symmetry about its axis (`fold`) they are the other k − 1 turns; on an
+    /// axisymmetric part, whose turn about the axis is free and so not listed, the flip end for
+    /// end where the anchors fit it. Listed whether or not the part changed, so a caller can
+    /// say which other motion would have done (another motion relative to the one taken is `m ∘
+    /// taken⁻¹`). At most [`MAX_ALTERNATIVES`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alternative_motions: Vec<Motion>,
 }
 
 /// A field that changed: its old and new values (positions and axes in the new frame).
@@ -589,6 +598,15 @@ pub struct Correspondence {
     /// them all.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub edges: Vec<EdgeEntry>,
+    /// Whether the motion taken (`Alignment::rotation` and `translation`) takes the old revision
+    /// onto itself: true for the identity (also when no alignment was found), and for a motion
+    /// that lays every old face on an old face of the same surface, parameters, area and
+    /// adjacency, the surfaces compared exactly (a plane's normal and offset, an axis line, an
+    /// apex or centre). A symmetric part saved turned onto itself fills the same space, so it has
+    /// not moved, whatever else changed; a moved part has. False when a face is freeform and the
+    /// motion is not the identity: the fingerprints place a freeform face only by its centroid.
+    #[serde(default)]
+    pub self_fit: bool,
 }
 
 /// What became of one old edge. The fingerprints identify an edge by the two faces it joins
@@ -906,7 +924,9 @@ pub fn correspond_with(
         (true, false) => Verdict::Symmetric,
         _ => Verdict::Changed,
     };
+    let self_fit = moved::self_fit(old, &motion, chosen.tolerances());
     Ok(Correspondence {
+        self_fit,
         fingerprint_version: FINGERPRINT_VERSION.into(),
         verdict,
         alignment,
