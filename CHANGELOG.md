@@ -22,6 +22,9 @@ in [docs/alpha1.md](docs/alpha1.md).
 - `correspondence::Fingerprints::twins`: the pocket and section-recess records that describe one
   feature (the recess's faces are the pocket's walls; the pocket adds one planar floor meeting
   every wall), so Specify need not test this on the part itself.
+- `correspondence::Correspondence::replacements`: an unpaired old hole or hole pattern and the
+  new one of its family on the same axis line, assigned one to one: a pattern laid out again, a
+  hole made another kind of hole (Specify's `fold`, without its radius-scaled place test).
 
 ## 0.7.0-rc.2 (2026-11-29)
 

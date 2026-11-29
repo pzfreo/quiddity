@@ -33,3 +33,5 @@ for the Specify parity tests in `tests/internal/correspondence.rs`:
 - `complex.old.step.gz` (`complex.py`, build123d; the `.old` of every `complex_*` pair there,
   copied once): a 100 × 80 × 10 plate with 4 × Ø6 holes on a Ø60 circle, a pocket, two chamfers
   and a boss underneath.
+- `complex_pattern.new.step.gz` and `complex_counterbore.new.step.gz` (`complex.py`): the complex
+  plate's 4 holes on Ø60 laid out again as 5 on Ø48, and its through holes counterbored.

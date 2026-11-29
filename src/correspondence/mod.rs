@@ -17,6 +17,7 @@ pub mod assign;
 mod congruent;
 pub mod fingerprint;
 mod moved;
+mod replace;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -598,6 +599,18 @@ pub struct Correspondence {
     /// them all.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub edges: Vec<EdgeEntry>,
+    /// Old holes and hole patterns that nothing was paired with (orphaned or ambiguous) and a new
+    /// record of the same family in their place: a pattern laid out again (another count,
+    /// circle or spacing about the same centre), a hole made another kind of hole (counterbored,
+    /// blind) on the same axis. In place means the axes (a pattern's, its holes') agree as lines and
+    /// the placements (a
+    /// hole's on its axis, a pattern's at its members' centre) lie on one axis line within
+    /// `Thresholds::position_tol` of the scale, after the alignment; the distance along the axis
+    /// is free (a counterbore moves a hole's faces' centre along it). Each pair is assigned one
+    /// to one per family by that distance. The entries keep their classes: these are what a
+    /// caller can read the change as.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replacements: Vec<Replacement>,
     /// Whether the motion taken (`Alignment::rotation` and `translation`) takes the old revision
     /// onto itself: true for the identity (also when no alignment was found), and for a motion
     /// that lays every old face on an old face of the same surface, parameters, area and
@@ -607,6 +620,18 @@ pub struct Correspondence {
     /// motion is not the identity: the fingerprints place a freeform face only by its centroid.
     #[serde(default)]
     pub self_fit: bool,
+}
+
+/// An unpaired old feature and the new one in its place (see `Correspondence::replacements`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Replacement {
+    /// The old feature's id.
+    pub old: String,
+    /// The new feature's id.
+    pub new: String,
+    /// The assignment's cost: the displacement cost of their distance across the axis.
+    pub cost: f64,
 }
 
 /// What became of one old edge. The fingerprints identify an edge by the two faces it joins
@@ -925,8 +950,10 @@ pub fn correspond_with(
         _ => Verdict::Changed,
     };
     let self_fit = moved::self_fit(old, &motion, chosen.tolerances());
+    let replacements = chosen.replacements(&features, &new_features);
     Ok(Correspondence {
         self_fit,
+        replacements,
         fingerprint_version: FINGERPRINT_VERSION.into(),
         verdict,
         alignment,

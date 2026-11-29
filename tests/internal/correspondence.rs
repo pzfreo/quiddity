@@ -735,3 +735,77 @@ fn a_pocket_and_its_section_recess_are_twins() {
         .neighbours
         .retain(|(n, _)| *n != wall)));
 }
+
+/// Specify's `a_pattern_laid_out_again_is_one_pattern_become_another`,
+/// `small_holes_on_a_large_part_only_fold_in_the_same_place` and
+/// `distant_small_patterns_on_a_large_part_do_not_fold`, at the level of facts, with
+/// `a_hole_that_became_another_kind_of_hole_reads_as_that`'s counterbored holes. 4 holes on a Ø60
+/// circle laid out again as 5 on Ø48 about the same centre are one pattern replaced by another;
+/// each through hole counterbored is replaced by its counterbored hole on the same axis. On a
+/// metre-scale part a counterbored hole 10 mm across from the old one is not in its place, nor
+/// is a pattern centred 10 mm away; one whose faces' centre moved along the axis is.
+#[test]
+fn replacements_are_on_the_same_axis_line() {
+    let read = |name: &str| {
+        let part = quiddity::read_step_file(&common::fixtures().join("correspondence").join(name))
+            .unwrap();
+        correspondence::recognise(&part).fingerprints
+    };
+    let old = read("complex.old.step.gz");
+    let pairs = |old: &Fingerprints, new: &Fingerprints| -> Vec<(String, String)> {
+        correspondence::correspond(old, new)
+            .unwrap()
+            .replacements
+            .iter()
+            .map(|r| (r.old.clone(), r.new.clone()))
+            .collect()
+    };
+    let pattern = read("complex_pattern.new.step.gz");
+    assert_eq!(
+        pairs(&old, &pattern),
+        [("hole_patterns/0".to_string(), "hole_patterns/0".to_string())]
+    );
+    let bored = read("complex_counterbore.new.step.gz");
+    let got = pairs(&old, &bored);
+    assert_eq!(got.len(), 4, "{got:?}");
+    for (a, b) in &got {
+        let (a, b) = (
+            old.features.iter().find(|f| &f.id == a).unwrap(),
+            bored.features.iter().find(|f| &f.id == b).unwrap(),
+        );
+        assert_eq!((a.family.as_str(), b.family.as_str()), ("holes", "holes"));
+        assert_ne!(a.traits, b.traits, "another kind of hole");
+        let (p, q) = (a.position.unwrap(), b.position.unwrap());
+        assert!((p[0] - q[0]).hypot(p[1] - q[1]) < 1e-6, "{p:?} {q:?}");
+    }
+    // A metre-scale part: the tolerance is the scale's, not the holes'.
+    let large = |f: &Fingerprints| {
+        let mut f = f.clone();
+        f.scale = 1000.0;
+        f
+    };
+    let (old, bored, pattern) = (large(&old), large(&bored), large(&pattern));
+    assert_eq!(pairs(&old, &bored).len(), 4);
+    let (moved, (_, first)) = {
+        let mut b = bored.clone();
+        let first = got[0].1.clone();
+        let hole = b.features.iter_mut().find(|f| f.id == first).unwrap();
+        hole.position.as_mut().unwrap()[0] += 10.0;
+        (b, got[0].clone())
+    };
+    let left = pairs(&old, &moved);
+    assert_eq!(left.len(), 3, "{left:?}");
+    assert!(left.iter().all(|(_, b)| *b != first));
+    let mut along = bored.clone();
+    let hole = along.features.iter_mut().find(|f| f.id == first).unwrap();
+    hole.position.as_mut().unwrap()[2] += 3.0;
+    assert_eq!(pairs(&old, &along).len(), 4);
+    let mut far = pattern.clone();
+    let p = far
+        .features
+        .iter_mut()
+        .find(|f| f.family == "hole_patterns")
+        .unwrap();
+    p.position.as_mut().unwrap()[0] += 10.0;
+    assert!(pairs(&old, &far).is_empty());
+}

@@ -150,6 +150,20 @@ shifts as much as a move) or a feature with no matched face. Specify's own test 
 face whose centroid moved at unchanged area as slid; a centroid alone does not tell a slide from
 a neighbour moving within the face, so that is not used.
 
+**Replacements.** `replacements` pairs an old hole or hole pattern that nothing was paired with
+(orphaned or ambiguous) with a new record of its family in its place: a pattern laid out again
+(4 holes on a Ø60 circle become 5 on Ø48 about the same centre), a hole made another kind of hole
+(counterbored, blind). The new record is one nothing was paired with, or one of the ambiguous
+record's own candidates no other old record took. In place means the axes (a pattern's, its
+holes') agree as lines and the placements lie on one axis line within `position_tol` of the scale
+after the alignment; the distance along the axis is free, since a counterbore moves a hole's
+faces' centre along it. Each family's pairs are assigned one to one (`assign.rs`) by the
+displacement cost of that distance. Entries keep their classes; a replacement is how a caller
+can read the change. Specify's own test took "the same place" as within a tenth of the smaller
+radius (0.1 mm at least), slack for its rounded records: the fingerprints are not rounded, so the
+tolerance is the scale's, as everywhere else, and a hole 10 mm across on a metre-scale part is
+elsewhere.
+
 **Twins.** `Fingerprints::twins()` lists the pairs of records that describe one feature twice:
 a pocket (`pockets`, `prismatic_pockets`) and a section recess whose faces are the pocket's walls,
 the pocket having one face more, a planar floor that meets every wall. It reads the fingerprints
