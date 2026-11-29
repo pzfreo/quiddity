@@ -172,6 +172,10 @@ in [docs/alpha1.md](docs/alpha1.md).
 - When an axis's origin lies between its ends (an interior datum such as GRM-05's shoulder B)
   and no stated location joins it to either end, the plan adds one location from the origin to
   the nearer end: the overall extent alone left the origin's place along the part undetermined.
+- A through hole with identical counterbores (or spotfaces, outer steps) at both mouths states
+  both: recognition records one step claiming both mouths, and the plan adds the far one as
+  `far_steps.N` (diameter, and depth from the far face with its own stage and ends). The record
+  and its id are unchanged (Specify #169; FTC-10's four counterbored holes).
 
 ### Tests
 

@@ -2687,3 +2687,46 @@ fn an_interior_origin_is_joined_to_the_envelope() {
             .any(|(id, _)| *id == "dim:plane:2/to/plane:8/2")
     );
 }
+
+#[test]
+fn equal_counterbores_at_both_mouths_are_both_stated() {
+    // Specify #169: a 10 mm through bore with a 26 x 7 counterbore at each end. Recognition
+    // reads one counterbore claiming both mouths; the plan states the near one (z 0 -> 7) and
+    // the far one as far_steps.0 (z 40 -> 33), each with its own stage and ends.
+    let part = crate::regression_tests::face_grooves::revolve(
+        &[
+            (20., 0.),
+            (20., 40.),
+            (13., 40.),
+            (13., 33.),
+            (5., 33.),
+            (5., 7.),
+            (13., 7.),
+            (13., 0.),
+        ],
+        &[],
+    );
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let h = i
+        .holes
+        .iter()
+        .find(|h| (h.diameter - 10.).abs() < 1e-6)
+        .unwrap();
+    let size = |role: &str| h.details.iter().find(|s| s.role == role).unwrap();
+    assert_eq!(size("counterbore.diameter").nominal, 26.);
+    assert_eq!(size("far_steps.0.diameter").nominal, 26.);
+    let (near, far) = (size("counterbore.depth"), size("far_steps.0.depth"));
+    assert_eq!((near.nominal, far.nominal), (7., 7.));
+    assert!(!near.stage.is_empty() && !far.stage.is_empty() && near.stage != far.stage);
+    // The two depths run from opposite faces to their own floors: stations 7 apart, and the
+    // far one starts where the near one does not.
+    for s in [near, far] {
+        assert!(((s.ends[1].station - s.ends[0].station).abs() - 7.).abs() < 1e-6);
+    }
+    assert!((near.ends[0].station - far.ends[0].station).abs() > 39.);
+    let rs = plan(&i).0;
+    assert!(
+        rs.iter()
+            .any(|r| matches!(&r.kind, Kind::Size { role, .. } if role == "far_steps.0.depth"))
+    );
+}
