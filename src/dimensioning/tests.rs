@@ -2296,10 +2296,15 @@ fn depths_publish_their_stage_and_anchored_ends() {
     let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
         return;
     };
-    let path = std::path::PathBuf::from(corpus).join("nist/nist_ctc_04_asme1_rd.stp");
+    let path = std::path::PathBuf::from(&corpus).join("nist/nist_ctc_04_asme1_rd.stp");
     let part = crate::read_step_file(&path).unwrap();
     let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
     assert!(check(&i).contains("edges"));
+    // An inch part's counterbores (20.6375 published as 20.64) still find their stage.
+    let path = std::path::PathBuf::from(&corpus).join("nist/nist_ftc_06_asme1_rd.stp");
+    let part = crate::read_step_file(&path).unwrap();
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    check(&i);
 }
 
 #[test]

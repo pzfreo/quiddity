@@ -272,7 +272,12 @@ impl<'a> Depths<'a> {
         self.cylinders
             .iter()
             .copied()
-            .filter(|c| (c.diameter - diameter).abs() <= 1e-4 * diameter)
+            // A step's recorded diameter is published to 0.01 mm (an inch part's 20.6375 reads
+            // 20.64): its cylinders are those whose own diameter publishes as it.
+            .filter(|c| {
+                (c.diameter - diameter).abs() <= 1e-4 * diameter
+                    || round_measurement(c.diameter, 2) == round_measurement(diameter, 2)
+            })
             .collect()
     }
 
