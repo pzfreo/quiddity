@@ -418,6 +418,7 @@ impl Input {
             datums,
             round_axes,
             specified: vec![],
+            contracts: vec![],
             policy,
         };
         super::levels::turned_envelope(&local, &mut input);

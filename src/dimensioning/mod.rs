@@ -238,6 +238,33 @@ pub enum Tolerance {
     Explicit(String),
 }
 
+/// A location contract (an answered `hole.location` or `hole.position`): its member holes are
+/// located with `tolerance` from the datums it names, by their own hole grammar, before any
+/// coincident consolidation, and these claims win over generated locations as specified ones do.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Contract {
+    /// Hole feature ids (`hole:<faces>`).
+    pub members: Vec<FeatureId>,
+    pub tolerance: Tolerance,
+    /// Datum labels the locations measure from (a position's datum frame); empty: the policy's
+    /// origins.
+    #[serde(default)]
+    pub datums: Vec<String>,
+}
+
+impl Contract {
+    /// A contract locating `members` with `tolerance` from the datums labelled `datums`.
+    #[must_use]
+    pub fn new(members: Vec<FeatureId>, tolerance: Tolerance, datums: Vec<String>) -> Self {
+        Self {
+            members,
+            tolerance,
+            datums,
+        }
+    }
+}
+
 /// Typed input; all positions and axes are in `frame` coordinates, lengths in millimetres.
 /// `specified` contains already stated requirements; these win over generated equivalents.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -268,6 +295,9 @@ pub struct Input {
     /// Round axes may corroborate small bolt circles; they are not dimensioned in slice 1.
     pub round_axes: Vec<(Point, Point)>,
     pub specified: Vec<Required>,
+    /// Location contracts; their claims are added to `specified` as `contract:<id>`.
+    #[serde(default)]
+    pub contracts: Vec<Contract>,
     pub policy: Policy,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

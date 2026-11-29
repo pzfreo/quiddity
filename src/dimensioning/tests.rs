@@ -23,6 +23,7 @@ fn input() -> Input {
         datums: vec![],
         round_axes: vec![],
         specified: vec![],
+        contracts: vec![],
         policy: Policy::default(),
     }
 }
@@ -2185,5 +2186,49 @@ fn inclined_holes_and_planes_are_located_along_their_normals() {
         let hole = i.holes.iter().find(|h| h.support.feature == hole).unwrap();
         assert!(super::rules::principal(hole.direction).is_none());
         assert!(super::rules::station(hole.direction, v[0].1).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn a_location_contract_is_planned_before_a_general_neighbour_can_swallow_it() {
+    // Specify's answered hole.position: hole 1 is positioned (Basic) from datums A and B; hole 2
+    // shares its x station but is General. The contract's claims are planned before coincident
+    // consolidation: hole 1's Basic x location survives beside hole 2's General one, and hole 1's
+    // generated General locations are the contract's.
+    let mut i = input();
+    box_planes(&mut i);
+    i.holes = vec![hole(1, 20., 30.), hole(2, 20., 45.)];
+    i.datums = vec![
+        Datum::new("A".into(), vec![1000]),
+        Datum::new("B".into(), vec![1002]),
+    ];
+    let (rs, _) = plan(&i);
+    let x = |rs: &[Required]| {
+        rs.iter()
+            .filter(|r| r.kind.axis() == Some(0) && r.covers.iter().all(|c| c.starts_with("hole:")))
+            .map(|r| (r.id.clone(), r.tolerance.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(x(&rs).len(), 1, "{:?}", x(&rs));
+    i.contracts = vec![Contract::new(
+        vec!["hole:1".into()],
+        Tolerance::Basic,
+        vec!["A".into(), "B".into()],
+    )];
+    let (rs, cs) = plan(&i);
+    assert_eq!(
+        x(&rs),
+        [
+            (
+                "contract:dim:plane:0:min/to/hole:1/0".into(),
+                Tolerance::Basic
+            ),
+            ("dim:plane:0:min/to/hole:2/0".into(), Tolerance::General),
+        ]
+    );
+    for axis in [0, 1] {
+        let id = format!("dim:plane:{axis}:min/to/hole:1/{axis}");
+        let c = cs.iter().find(|c| c.id == id).unwrap();
+        assert_eq!(c.by, [format!("contract:{id}")]);
     }
 }

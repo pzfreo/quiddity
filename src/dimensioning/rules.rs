@@ -477,7 +477,9 @@ pub(super) fn pattern_origins(input: &Input) -> Vec<Support> {
     out
 }
 
-pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
+/// Every generated claim before specified requirements and coincident consolidation. With
+/// `holes_only`, hole and pattern grammar only (no feature sizes, levels or extents).
+fn generate(input: &Input, holes_only: bool) -> (Vec<Required>, Vec<Conveyed>) {
     let mut out = Vec::new();
     let mut conveyed = Vec::new();
     let holes: BTreeMap<_, _> = input
@@ -666,21 +668,27 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
         out.extend(shared);
     }
     // Recognised feature sizes (turned diameters, envelope sizes), each stated as recognised.
-    out.extend(input.sizes.iter().map(|s| Required {
-        id: size_id(&s.support.feature, &s.size.role),
-        kind: Kind::Size {
-            feature: s.support.feature.clone(),
-            role: s.size.role.clone(),
-            kind: s.size.kind,
-        },
-        nominal: s.size.nominal,
-        count: 1,
-        pattern: None,
-        tolerance: tolerance(input),
-        reference: None,
-        covers: vec![s.support.feature.clone()],
-        start: vec![],
-    }));
+    out.extend(
+        input
+            .sizes
+            .iter()
+            .filter(|_| !holes_only)
+            .map(|s| Required {
+                id: size_id(&s.support.feature, &s.size.role),
+                kind: Kind::Size {
+                    feature: s.support.feature.clone(),
+                    role: s.size.role.clone(),
+                    kind: s.size.kind,
+                },
+                nominal: s.size.nominal,
+                count: 1,
+                pattern: None,
+                tolerance: tolerance(input),
+                reference: None,
+                covers: vec![s.support.feature.clone()],
+                start: vec![],
+            }),
+    );
     // Report rather than invent: the planner states no depth for an unknown bottom.
     conveyed.extend(
         input
@@ -694,7 +702,9 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
                     .into(),
             }),
     );
-    out.extend(super::levels::requirements(input, &mut conveyed));
+    if !holes_only {
+        out.extend(super::levels::requirements(input, &mut conveyed));
+    }
     // A location is stated between real faces only: a side with no face on its bound has no
     // physical origin, so its locations are reported instead of anchored to the bounding box.
     // A zero-length location (the target lies on its origin's station) is reported, not dropped.
@@ -729,6 +739,121 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
         }
         _ => true,
     });
+    (out, conveyed)
+}
+
+pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
+    if input.contracts.is_empty() {
+        let (out, conveyed) = generate(input, false);
+        return finish(input, out, conveyed);
+    }
+    // Each location contract's claims join the specified requirements, planned before any
+    // coincident consolidation, so a General neighbour cannot swallow a contracted origin.
+    let claims = contract_claims(input);
+    let mut effective = input.clone();
+    effective.specified.extend(claims.iter().cloned());
+    let (mut out, mut conveyed) = generate(&effective, false);
+    covered_by_contracts(&mut out, &mut conveyed, &claims);
+    finish(&effective, out, conveyed)
+}
+
+/// The locations (and bolt circle diameters) each contract states for its members, with its
+/// tolerance: the hole grammar of its members alone, measured from its datums (by label; all
+/// the input's when it names none). A contract naming datums keeps only locations from them and
+/// pitches. Ids are `contract:<generated id>`.
+fn contract_claims(input: &Input) -> Vec<Required> {
+    let mut claims: Vec<Required> = Vec::new();
+    for c in &input.contracts {
+        let mut sub = input.clone();
+        sub.holes.retain(|h| c.members.contains(&h.support.feature));
+        sub.patterns
+            .retain(|p| p.members.iter().all(|m| c.members.contains(m)));
+        if !c.datums.is_empty() {
+            sub.datums.retain(|d| c.datums.contains(&d.label));
+        }
+        sub.contracts.clear();
+        sub.specified.clear();
+        let datum_faces: Vec<&Vec<usize>> = sub.datums.iter().map(|d| &d.faces).collect();
+        for mut r in generate(&sub, true).0 {
+            match &r.kind {
+                Kind::Location { from, .. } => {
+                    if !c.datums.is_empty()
+                        && !matches!(r.pattern, Some(PatternRole::Pitch { .. }))
+                        && !datum_faces
+                            .iter()
+                            .any(|f| !f.is_empty() && f.iter().all(|i| from.faces.contains(i)))
+                    {
+                        continue;
+                    }
+                }
+                Kind::Size { role, .. } if role == "bolt_circle.diameter" => {}
+                Kind::Size { .. } => continue,
+            }
+            r.id = format!("contract:{}", r.id);
+            r.tolerance = c.tolerance.clone();
+            if !claims.iter().any(|o| o.id == r.id) {
+                claims.push(r);
+            }
+        }
+    }
+    claims
+}
+
+/// A generated location of contracted members only, along a line a contract claim locates each
+/// of them on, is that contract's (Specify's generation_covered): conveyed by those claims.
+fn covered_by_contracts(
+    out: &mut Vec<Required>,
+    conveyed: &mut Vec<Conveyed>,
+    claims: &[Required],
+) {
+    let lines: Vec<(&str, Line, &Id)> = claims
+        .iter()
+        .filter_map(|c| match &c.kind {
+            Kind::Location { direction, .. } => Some(
+                c.covers
+                    .iter()
+                    .map(move |m| (m.as_str(), line_of(*direction), &c.id)),
+            ),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    out.retain(|r| {
+        let Kind::Location { direction, .. } = &r.kind else {
+            return true;
+        };
+        let line = line_of(*direction);
+        let mut by: Vec<Id> = Vec::new();
+        for m in &r.covers {
+            let ids: Vec<_> = lines
+                .iter()
+                .filter(|(f, l, _)| f == m && *l == line)
+                .map(|(_, _, id)| (*id).clone())
+                .collect();
+            if ids.is_empty() {
+                return true;
+            }
+            by.extend(ids);
+        }
+        if by.is_empty() || claims.iter().any(|c| c.id == r.id) {
+            return true;
+        }
+        by.sort();
+        by.dedup();
+        conveyed.push(Conveyed {
+            id: r.id.clone(),
+            by,
+            why: "a location contract locates its members along this direction".into(),
+        });
+        false
+    });
+}
+
+fn finish(
+    input: &Input,
+    mut out: Vec<Required>,
+    mut conveyed: Vec<Conveyed>,
+) -> (Vec<Required>, Vec<Conveyed>) {
     let specified: BTreeSet<_> = input.specified.iter().map(|r| r.id.clone()).collect();
     // An authored claim replaces its generated equivalent even when it supplies a
     // different tolerance. Do this before coincident generated claims merge covers.

@@ -66,6 +66,13 @@ in [docs/alpha1.md](docs/alpha1.md).
   (Specify's general.rs lines/levels and locations.rs along/references/distance, without
   centroids): CTC-03's 45° holes along y and the inclined face's normal, FTC-07's and CTC-04's
   inclined holes, which had no location.
+- `dimensioning::Contract` and `Input::contracts` (absent in older JSON): location contracts (an
+  answered `hole.location` or `hole.position`: member holes, a `Tolerance`, datum labels). The
+  plan states each contract's member locations (and bolt circle diameter) from its datums by
+  their own hole grammar, before coincident consolidation, as specified requirements
+  `contract:<id>`, so a General neighbour on the same station cannot swallow a Basic origin; a
+  generated location of contracted members along a line the contract locates them on is
+  conveyed by it. Specify's per-contract re-plans, coincident replay and `generation_covered`.
 
 ### Fixed
 

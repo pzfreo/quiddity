@@ -101,7 +101,13 @@ recognition ordinals for identity. `Hole.depth` is blind depth; `traversal` is a
 through segment's material length, used only to count drilling across narrow slits.
 `Hole.bottom` reuses recognition’s typed `Bottom` enum.
 `specified` contains the file's already stated requirements, with its tolerance
-classes and ids; the adapter does not read or reinterpret semantic PMI itself.
+classes and ids; the adapter does not read or reinterpret semantic PMI itself. `contracts` holds
+location contracts (member holes, a `Tolerance`, datum labels): the plan locates each contract's
+members by their own hole grammar from its datums (all the input's when it names none; with
+datums named, only locations from them and pitches), plus a bolt circle's diameter, with the
+contract's tolerance, as specified requirements `contract:<generated id>` added before any
+coincident consolidation. A generated location of contracted members along a line the contract
+locates them on is conveyed by the contract's claims.
 
 ## Output and PMI
 
