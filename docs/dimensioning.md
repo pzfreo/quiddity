@@ -90,7 +90,9 @@ tangents, the overall extent is that cylinder's diameter (a turned step's, else
 principal axis (`Input.inclined`, excluding draft faces, chamfers, fillets, blends and holes' own
 faces) are grouped into lines of parallel normals, each sharing one exact canonical direction;
 every other plane of a line is located along it from the line's origin (a datum plane on it,
-else its lowest station; ids end in `/normal`). An unpatterned hole on no principal axis is
+else its lowest station; ids end in `/normal`). The origin plane itself, and a lone inclined
+plane, is deferred as `inclined origin`: its angle and offset from the principal frame are not
+planned. An unpatterned hole on no principal axis is
 located from each principal origin and each inclined line origin whose normal is square to its
 axis. Outer prismatic extents are required between real faces on both bounds. A side
 with no principal plane on its bound measures from the curved (or inclined) face(s) touching it,

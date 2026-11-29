@@ -518,6 +518,22 @@ impl Input {
         };
         super::levels::turned_envelope(&local, &mut input);
         super::levels::outline_diameters(&mut input);
+        // An inclined line's origin plane locates the others; its own position (an angle and an
+        // offset from the principal frame) is not planned yet: deferred with that reason.
+        for (_, origin) in super::rules::inclined_origins(&input) {
+            let mut faces = origin.faces.clone();
+            faces.sort_unstable();
+            input.deferred.push(Deferred {
+                id: format!("deferred:{}", face_id("inclined origin", &faces)),
+                faces,
+                family: "inclined origin".into(),
+                reason: Some(
+                    "an inclined plane's own position (its angle and offset from the principal frame) is not planned; its line's other planes are located from it"
+                        .into(),
+                ),
+            });
+        }
+        input.deferred.sort_by(|a, b| a.id.cmp(&b.id));
         Ok(input)
     }
 }

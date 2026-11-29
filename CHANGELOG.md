@@ -65,7 +65,9 @@ in [docs/alpha1.md](docs/alpha1.md).
   axis from each principal origin and each line origin whose normal is square to its axis
   (Specify's general.rs lines/levels and locations.rs along/references/distance, without
   centroids): CTC-03's 45° holes along y and the inclined face's normal, FTC-07's and CTC-04's
-  inclined holes, which had no location.
+  inclined holes, which had no location. Each line's origin plane (a lone inclined plane is its
+  own line) is deferred as `inclined origin`, with the reason that its own position (an angle and
+  an offset from the principal frame) is not planned.
 - `dimensioning::Contract` and `Input::contracts` (absent in older JSON): location contracts (an
   answered `hole.location` or `hole.position`: member holes, a `Tolerance`, datum labels). The
   plan states each contract's member locations (and bolt circle diameter) from the datums it names

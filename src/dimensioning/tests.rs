@@ -2213,6 +2213,16 @@ fn inclined_holes_and_planes_are_located_along_their_normals() {
         assert!(super::rules::principal(hole.direction).is_none());
         assert!(super::rules::station(hole.direction, v[0].1).abs() < 1e-6);
     }
+    // The lines' own origin planes (45, 5) are reported, not silently unlocated.
+    let (_, cs) = plan(&i);
+    for origin in ["deferred:inclined origin:45", "deferred:inclined origin:5"] {
+        let c = cs.iter().find(|c| c.id == origin).unwrap();
+        assert!(
+            c.by.is_empty()
+                && c.why
+                    .starts_with("deferred: an inclined plane's own position")
+        );
+    }
 }
 
 #[test]
