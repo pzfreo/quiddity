@@ -144,10 +144,14 @@ struct Difference {
 }
 
 /// Every corpus part under every motion: one test per slice of the corpus
-/// (`tests/support/slices.rs`). Each reading is recognised once, and serves two checks: the
-/// families find the same features on the same faces (`references/invariance.json`), and the moved part
-/// corresponds with its unmoved self, every feature and face carried to itself
-/// (`references/correspondence.json`'s invariance entries; `tests/correspondence.rs`).
+/// (`tests/support/slices.rs`). Each part is read once per placement, unmoved and under
+/// `tests/recognition.rs`'s document motions (these motions, the axis cycle and a generic
+/// rotation), and each reading serves three checks. Under these motions, recognised in the
+/// caller's axes: the families find the same features on the same faces
+/// (`references/invariance.json`), and the moved part corresponds with its unmoved self, every
+/// feature and face carried to itself (`references/correspondence.json`'s invariance entries;
+/// `tests/correspondence.rs`). Under every motion, the default document moves with the part
+/// (`references/framed_document.json`; `recognition::document_problems`).
 fn invariant_under_rigid_motion(k: usize, n: usize) {
     let Some(dir) = common::corpus_dir() else {
         assert!(
@@ -157,6 +161,21 @@ fn invariant_under_rigid_motion(k: usize, n: usize) {
         eprintln!("corpus not found; set QUIDDITY_CORPUS");
         return;
     };
+    let document_motions = super::recognition::document_motions();
+    // Where each of these motions is among the document's, which must be the same placement.
+    let caller: Vec<usize> = MOTIONS
+        .iter()
+        .map(|(name, r, t)| {
+            let m = document_motions
+                .iter()
+                .position(|(n, _)| n == name)
+                .unwrap_or_else(|| panic!("{name} is not a document motion"));
+            assert_eq!(document_motions[m].1, placement(r, t), "{name}");
+            m
+        })
+        .collect();
+    // In MOTIONS' order, which correspondence_problems' moved prints follow.
+    assert!(caller.is_sorted_by(|a, b| a < b));
     let names: Vec<&str> = MOTIONS.iter().map(|m| m.0).collect();
     let all = corpus_files();
     let known = known_entries(&names, |file| slices::owns(&all, k, n, file));
@@ -164,21 +183,28 @@ fn invariant_under_rigid_motion(k: usize, n: usize) {
     // Every part unmoved and under every motion, all spread over every core at once (so a costly
     // part's readings run side by side); the differences come back in corpus order, motion by
     // motion.
-    let readings: Vec<(usize, Option<&Motion>)> = (0..files.len())
+    let readings: Vec<(usize, Option<usize>)> = (0..files.len())
         .flat_map(|i| {
             std::iter::once(None)
-                .chain(MOTIONS.iter().map(Some))
+                .chain((0..document_motions.len()).map(Some))
                 .map(move |m| (i, m))
         })
         .collect();
     let mut read = common::parallel::map(&readings, |&(i, motion)| {
-        let at = motion.map_or(IDENTITY, |(_, r, t)| placement(r, t));
+        let at = motion.map_or(IDENTITY, |m| document_motions[m].1);
         // (The error as text: the kernel's error is not `Send`.)
         read_step_file_placed(&dir.join(&files[i]), &at)
             .map(|p| {
-                let found = features::recognise(&p);
-                let prints = correspondence::fingerprint(&p, &found);
-                (p.faces.len(), signature_of(&p, found), prints)
+                let in_caller_axes = motion.is_none_or(|m| caller.contains(&m)).then(|| {
+                    let found = features::recognise(&p);
+                    let prints = correspondence::fingerprint(&p, &found);
+                    (signature_of(&p, found), prints)
+                });
+                (
+                    p.faces.len(),
+                    in_caller_axes,
+                    super::recognition::default_document(&p),
+                )
             })
             .map_err(|e| e.to_string())
     })
@@ -186,18 +212,28 @@ fn invariant_under_rigid_motion(k: usize, n: usize) {
     let mut found = Vec::new();
     let mut breakdown_problems = Vec::new();
     let (mut unmoved_prints, mut moved_prints) = (Vec::new(), Vec::new());
+    let mut documents = Vec::new();
     for name in &files {
         let unmoved = read.next().unwrap();
-        let moved: Vec<_> = read.by_ref().take(MOTIONS.len()).collect();
+        let moved: Vec<_> = read.by_ref().take(document_motions.len()).collect();
         // The corpus test reports read failures.
-        let Ok((faces, expected, prints)) = unmoved else {
+        let Ok((faces, unmoved_caller, unmoved_document)) = unmoved else {
             unmoved_prints.push(None);
             moved_prints.push(Vec::new());
+            documents.push(None);
             continue;
         };
+        let (expected, prints) = unmoved_caller.unwrap();
         let mut moved_prints_here = Vec::new();
-        for ((motion, r, _), moved) in MOTIONS.iter().zip(moved) {
-            let (moved_faces, got, got_prints) = moved.unwrap();
+        let mut moved_documents = Vec::new();
+        for (m, moved) in moved.into_iter().enumerate() {
+            let (moved_faces, moved_caller, moved_document) = moved.unwrap();
+            moved_documents.push(moved_document);
+            let Some(c) = caller.iter().position(|&d| d == m) else {
+                continue;
+            };
+            let (motion, r, _) = &MOTIONS[c];
+            let (got, got_prints) = moved_caller.unwrap();
             assert_eq!(moved_faces, faces, "{name} {motion}");
             breakdown_problems.extend(check_breakdown(
                 "corpus",
@@ -216,6 +252,7 @@ fn invariant_under_rigid_motion(k: usize, n: usize) {
         }
         unmoved_prints.push(Some(prints));
         moved_prints.push(moved_prints_here);
+        documents.push(Some((unmoved_document, moved_documents)));
     }
     let mut problems = unexplained(&known, found.into_iter());
     problems.extend(breakdown_problems);
@@ -227,11 +264,14 @@ fn invariant_under_rigid_motion(k: usize, n: usize) {
         &unmoved_prints,
         &moved_prints,
     ));
+    problems.extend(super::recognition::document_problems(
+        &all, k, n, &files, documents,
+    ));
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
 sliced!(
-    recognition_is_invariant_under_rigid_motion,
+    recognition_and_default_document_are_invariant_under_rigid_motion,
     super::invariant_under_rigid_motion,
     [
         0 => slice_0,
@@ -242,6 +282,10 @@ sliced!(
         5 => slice_5,
         6 => slice_6,
         7 => slice_7,
+        8 => slice_8,
+        9 => slice_9,
+        10 => slice_10,
+        11 => slice_11,
     ]
 );
 

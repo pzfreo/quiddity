@@ -132,3 +132,6 @@ jobs:
       - run: cargo run -p snapshot-tool --release --locked -- --check --coverage-only --verify-dir snapshot-verified
         env:
           QUIDDITY_CORPUS: ${{ github.workspace }}/quiddity-corpus
+      # The tests that checked each snapshot (tests/common/snapshot.rs records them) must be
+      # .config/snapshot-tests.json, which the PR tier selects snapshot changes by.
+      - run: python3 .github/ci_tiers.py --snapshot-owners snapshot-verified/owners

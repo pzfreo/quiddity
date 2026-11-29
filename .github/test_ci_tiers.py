@@ -1,10 +1,14 @@
 """Regression checks for PR selection and the independently listed tier inventory."""
 
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from ci_tiers import check_source_aliases, check_tiers, full_tier_reason, select, touched_tests
+from ci_tiers import (
+    SNAPSHOT_MAP, check_snapshot_map, check_snapshot_tests, check_source_aliases, check_tiers,
+    full_tier_reason, narrow_fixtures, select, touched_tests,
+)
 
 
 class CiTiersTest(unittest.TestCase):
@@ -64,3 +68,85 @@ class CiTiersTest(unittest.TestCase):
         for main, pr in [({fast}, {fast}), (full, set()), (full, full)]:
             with self.subTest(main=main, pr=pr), self.assertRaises(ValueError):
                 check_tiers(full, main, pr, durations, set())
+
+    def test_mapped_snapshots_select_their_tests_and_provenance_only(self):
+        frames = ("quiddity", "regression_tests::frames::rust_snapshot_frames")
+        pmi = ("quiddity::pmi_snapshot", "rust_snapshot_pmi")
+        provenance = ("quiddity::snapshot_provenance", "pins_every_file")
+        other = ("quiddity", "regression_tests::frames::slow_motion")
+        tests = {frames, pmi, provenance, other}
+        snapshot_map = {"frames": [" ".join(frames)], "pmi": [" ".join(pmi)]}
+        check_snapshot_tests(snapshot_map, tests)
+
+        def selected(paths):
+            rest, mapped = narrow_fixtures(paths, snapshot_map)
+            self.assertIsNone(full_tier_reason(rest))
+            return touched_tests(tests, rest) | mapped
+
+        self.assertEqual(selected(["tests/fixtures/rust-snapshot/frames/nist/a.step.json.gz"]),
+                         {frames, provenance})
+        self.assertEqual(selected(["tests/fixtures/rust-snapshot/pmi.json.gz"]), {pmi, provenance})
+        self.assertEqual(selected(["tests/fixtures/rust-snapshot/provenance.json"]), {provenance})
+        # Documentation: only provenance hashes it, and only under tests/fixtures.
+        self.assertEqual(selected(["tests/fixtures/gvp/README.md",
+                                   "tests/fixtures/revisions/LICENSE-gramil"]), {provenance})
+        self.assertEqual(selected(["crates/haecceity/tests/fixtures/README.md",
+                                   "tools/as_compare/fixtures/notes.md"]), set())
+        with self.assertRaisesRegex(ValueError, "not in the inventory"):
+            check_snapshot_tests({"frames": ["quiddity renamed"]}, tests)
+
+    def test_unmapped_fixtures_force_the_full_tier(self):
+        snapshot_map = {"frames": ["quiddity regression_tests::frames::rust_snapshot_frames"]}
+        for path in ["tests/fixtures/rust-snapshot/new_family/a.json.gz",
+                     "tests/fixtures/rust-snapshot/notes.txt",
+                     "tests/fixtures/flats.step", "tests/fixtures/README.json",
+                     "crates/haecceity/tests/fixtures/xcaf/part.step",
+                     "tools/as_compare/fixtures/as.jsonl"]:
+            with self.subTest(path=path):
+                rest, mapped = narrow_fixtures([path], snapshot_map)
+                self.assertEqual(mapped, set())
+                self.assertIsNotNone(full_tier_reason(rest))
+        self.assertIsNotNone(full_tier_reason([SNAPSHOT_MAP]))
+
+    def test_an_added_or_deleted_snapshot_forces_the_full_tier(self):
+        # Only the full run's snapshot-coverage job notices an orphan or a missing snapshot.
+        snapshot_map = {"frames": ["quiddity regression_tests::frames::rust_snapshot_frames"]}
+        path = "tests/fixtures/rust-snapshot/frames/new.json.gz"
+        rest, mapped = narrow_fixtures([path], snapshot_map, {path})
+        self.assertEqual(mapped, set())
+        self.assertIsNotNone(full_tier_reason(rest))
+        rest, mapped = narrow_fixtures([path], snapshot_map, set())
+        self.assertIsNone(full_tier_reason(rest))
+
+    def test_snapshot_map_must_be_what_the_full_run_recorded(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ["frames/a/b.json.gz", "frames/c.json.gz", "pmi.json.gz"]:
+                (root / "tests/fixtures/rust-snapshot" / name).parent.mkdir(parents=True,
+                                                                           exist_ok=True)
+                (root / "tests/fixtures/rust-snapshot" / name).write_bytes(b"")
+            owners = root / "owners"
+
+            def record(name, test):
+                path = owners / name / test.replace(":", "+").replace(" ", "+")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(test + "\n")
+
+            record("frames/a/b.json.gz", "quiddity f::slice_0")
+            record("frames/c.json.gz", "quiddity f::slice_1")
+            (root / ".config").mkdir()
+            (root / SNAPSHOT_MAP).write_text("{}")
+            with self.assertRaisesRegex(ValueError, r"no test recorded.*'pmi'"):
+                check_snapshot_map(root, owners)
+            record("pmi.json.gz", "quiddity::pmi_snapshot rust_snapshot_pmi")
+            with self.assertRaisesRegex(ValueError, r"stale for \['frames', 'pmi'\]"):
+                check_snapshot_map(root, owners)
+            check_snapshot_map(root, owners, write=True)
+            check_snapshot_map(root, owners)
+            self.assertEqual(json.loads((root / SNAPSHOT_MAP).read_text()), {
+                "frames": ["quiddity f::slice_0", "quiddity f::slice_1"],
+                "pmi": ["quiddity::pmi_snapshot rust_snapshot_pmi"],
+            })
+            record("pmi.json.gz", "quiddity::pmi_snapshot moved_test")
+            with self.assertRaisesRegex(ValueError, r"stale for \['pmi'\]"):
+                check_snapshot_map(root, owners)
