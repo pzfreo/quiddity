@@ -17,3 +17,13 @@ The STEP file is read from the corpus, so the test skips where there is none.
 
 Specify #271: the unchanged part must correspond with its fresh fingerprints. The STEP file is
 read from the corpus, so the test skips where there is none.
+
+Revision pairs copied unchanged from specify-core's `tests/fixtures/revisions` (Apache-2.0,
+specify-core 9963b6df; that directory's README and generator scripts give how each was made),
+for the Specify parity tests in `tests/internal/correspondence.rs`:
+
+- `pocket_pin.{old,new}.step.gz` (`small_moves.py`, build123d 0.11.0): a plate with a pocket;
+  the new revision cuts a Ø0.5 hole through the pocket's floor, so no face of the pocket moves.
+- `flat_translated.{old,new}.step.gz` (`edge_treatment_controls.py`, build123d 0.10.0): a finite
+  flat moved 3 mm along a Ø16 × 40 cylinder within its unchanged plane, and a 1.5 × 45° top
+  chamfer added.

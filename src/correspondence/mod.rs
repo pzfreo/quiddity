@@ -16,6 +16,7 @@ pub mod align;
 pub mod assign;
 mod congruent;
 pub mod fingerprint;
+mod moved;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -528,6 +529,18 @@ pub struct Entry<T> {
     /// The match's cost, where matched.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost: Option<f64>,
+    /// For a carried or adapted entry: whether it moved, after the alignment (in the parts' own
+    /// frames when none was found), told from exact surface data. A face moved when its surface
+    /// did (a plane offset along its normal or tilted, an axis tilted or off its old line, an
+    /// apex or centre moved), or when it slid within its unmoved surface with its whole boundary
+    /// (the same area and neighbours, each neighbour where the face's translation puts it). A
+    /// feature moved when any of its matched faces did. A face that was only trimmed or
+    /// extended (a hole cut into it, a neighbour resized) has not moved, though its centroid
+    /// has, as has a resized hole. `None` when nothing matched tells: a freeform face, whose
+    /// placement the fingerprints hold only as a centroid, or a feature none of whose faces is
+    /// matched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved: Option<bool>,
 }
 
 /// The plain answer to "is this the same part?".
@@ -823,7 +836,7 @@ pub fn correspond_with(
     let coincident = chosen.coincident_faces();
     let mut questions = Vec::new();
     let (mut features, mut new_features) = chosen.match_features(&coincident, &mut questions);
-    let (faces, new_faces) = chosen.match_faces(&features, &coincident, &mut questions);
+    let (mut faces, new_faces) = chosen.match_faces(&features, &coincident, &mut questions);
     // Pairing needs the face map, which is made from the per-family matches above.
     let chosen_map = face_map(&faces);
     // Only across versions or producers: within one build a family change (a level read as a
@@ -832,6 +845,8 @@ pub fn correspond_with(
         pair_across_families(old, new, th, &chosen_map, &mut features, &mut new_features);
     }
     let edges = map_edges(old, new, &chosen_map);
+    let moved = moved::faces_moved(old, new, &motion, &chosen_map, chosen.tolerances());
+    moved::mark(old, &moved, &mut features, &mut faces);
     // Aggregates (fillet chains and groups) were added to the recognition without a format
     // change: an earlier format has none, so a new one beside an old part is not a change.
     let derived = |id: &String| {
@@ -1106,6 +1121,14 @@ struct Ctx<'a> {
 impl Ctx<'_> {
     fn tol(&self) -> f64 {
         self.th.position_tol * self.scale
+    }
+
+    fn tolerances(&self) -> moved::Tolerances {
+        moved::Tolerances {
+            position: self.tol(),
+            angle: self.th.angle_tol,
+            area_rel: self.value_rel(self.th.same_rel),
+        }
     }
 
     /// The relative tolerance for a measured value (area, derived size) whose usual one is
@@ -1423,6 +1446,7 @@ impl Ctx<'_> {
                             candidates: Vec::new(),
                             changes,
                             cost: Some(round(cost)),
+                            moved: None,
                         }
                     }
                     Outcome::Ambiguous(js) => {
@@ -1442,6 +1466,7 @@ impl Ctx<'_> {
                             candidates,
                             changes: BTreeMap::new(),
                             cost: None,
+                            moved: None,
                         }
                     }
                     Outcome::Unmatched => Entry {
@@ -1451,6 +1476,7 @@ impl Ctx<'_> {
                         candidates: Vec::new(),
                         changes: BTreeMap::new(),
                         cost: None,
+                        moved: None,
                     },
                 };
                 entries[olds[r]] = Some(entry);

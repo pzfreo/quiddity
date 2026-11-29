@@ -560,3 +560,76 @@ fn a_stepped_shaft_against_itself_is_unchanged() {
     assert_eq!(c.verdict, correspondence::Verdict::Unchanged);
     assert!(c.alternatives.is_empty());
 }
+
+/// The fingerprints of a revision pair's two files, *old* and *new*, under *dir* of the fixtures.
+fn revisions(dir: &str, old: &str, new: &str) -> (Fingerprints, Fingerprints) {
+    let read = |name: &str| {
+        let part = quiddity::read_step_file(&common::fixtures().join(dir).join(name)).unwrap();
+        correspondence::recognise(&part).fingerprints
+    };
+    (read(old), read(new))
+}
+
+/// The entry of old feature *id*.
+fn feature_entry<'a>(c: &'a Correspondence, id: &str) -> &'a correspondence::Entry<String> {
+    c.features.iter().find(|e| e.old == id).unwrap()
+}
+
+/// Specify's `a_moved_hole_s_requirements_are_flagged_for_checking` and
+/// `a_hole_cut_in_a_pocket_floor_does_not_move_the_pocket`, at the level of facts: a hole moved
+/// X −15 moved, and the plate's top, whose centroid the hole's move shifts, did not; a Ø0.5 hole
+/// cut through a pocket's floor moves no face of the pocket; and a flat slid 3 mm along a shaft,
+/// within its unmoved plane, moved (Specify's `real_flat_moves_alongside_a_chamfer_still_report`).
+#[test]
+fn moved_is_told_from_exact_surfaces() {
+    let (old, new) = revisions(
+        "revisions",
+        "hole_moved.old.step.gz",
+        "hole_moved.new.step.gz",
+    );
+    let c = correspondence::correspond(&old, &new).unwrap();
+    let moved: Vec<&str> = c
+        .features
+        .iter()
+        .filter(|e| e.moved == Some(true))
+        .map(|e| e.old.as_str())
+        .collect();
+    let hole = feature_entry(&c, "holes/2");
+    assert!(hole.changes.contains_key("position"), "{hole:?}");
+    assert_eq!(moved, ["holes/2"], "{:?}", c.features);
+    let top = feature_entry(&c, "risers/0");
+    assert!(top.changes.contains_key("position"), "{top:?}");
+    assert_eq!(top.moved, Some(false));
+
+    let (old, new) = revisions(
+        "correspondence",
+        "pocket_pin.old.step.gz",
+        "pocket_pin.new.step.gz",
+    );
+    let c = correspondence::correspond(&old, &new).unwrap();
+    assert!(
+        c.features
+            .iter()
+            .filter(|e| matches!(e.class, Class::Carried | Class::Adapted))
+            .all(|e| e.moved == Some(false)),
+        "{:?}",
+        c.features
+    );
+    assert!(c.new_features.iter().any(|id| id.starts_with("holes/")));
+
+    let (old, new) = revisions(
+        "correspondence",
+        "flat_translated.old.step.gz",
+        "flat_translated.new.step.gz",
+    );
+    let c = correspondence::correspond(&old, &new).unwrap();
+    let flat = feature_entry(&c, "flats/0");
+    assert_eq!(flat.moved, Some(true), "{flat:?}");
+    let face = old
+        .features
+        .iter()
+        .find(|f| f.id == "flats/0")
+        .unwrap()
+        .faces[0];
+    assert_eq!(c.faces[face].moved, Some(true));
+}

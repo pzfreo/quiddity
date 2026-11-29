@@ -119,9 +119,27 @@ The Correspondence holds:
   - `changed`: anything else;
 - the alignment, and whether it was found;
 - per old feature and face: its class, its match or candidates, and what changed;
+- per carried or adapted feature and face, `moved`: whether it moved after the alignment (in the
+  parts' own frames when none was found), told from exact surface data (see "Moved" below);
 - the new features and faces;
 - a list of questions for the ambiguous entries;
 - `edges`, one entry per old edge: see below.
+
+**Moved.** A matched face moved when its surface did: a plane's outward normal turned or its
+offset along the normal changed, a cylinder's, cone's or torus's axis tilted, a cylinder's axis
+line left its old line, a cone's apex or a sphere's or torus's centre moved (each within
+`position_tol` of the scale and `angle_tol`, after the alignment). Surface parameters are not
+compared, so a resized hole has not moved. A face on an unmoved surface moved when it slid within
+it with its whole boundary: its area is unchanged, its neighbours are the same faces, and every
+neighbour's surface is where the old one is after the translation taking the face's centroid to
+its new centroid, which moved some of them (a flat slid along a shaft, between two end walls that
+moved with it). A face only trimmed or extended by its neighbours changes area, or keeps them in
+place, and has not moved: the floor of a pocket with a hole cut through it, the plate top a hole
+moved in. A feature moved when any of its matched faces did; `moved` is absent where nothing
+matched tells, a freeform face (the fingerprints place it only by its centroid, which a trim
+shifts as much as a move) or a feature with no matched face. Specify's own test also treated a
+face whose centroid moved at unchanged area as slid; a centroid alone does not tell a slide from
+a neighbour moving within the face, so that is not used.
 
 **Feature map.** `Correspondence::feature_map()` is the old feature id to new feature id of every
 carried or adapted feature, beside `face_map()`. A feature's id (`holes/2`) is its place in the

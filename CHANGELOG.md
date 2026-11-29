@@ -4,6 +4,16 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## Unreleased
+
+### Added
+
+- `correspondence::Entry::moved`: whether a carried or adapted feature or face moved after the
+  alignment, told from exact surface data (a plane's normal and offset, an axis line, an apex or
+  centre), with a face that slid within its unmoved surface with its whole boundary counted as
+  moved. A face that was only trimmed (a hole cut into a pocket's floor) has not moved, though
+  its centroid has. Specify's `faces_moved` made this call from centroids; it can now read it.
+
 ## 0.7.0-rc.2 (2026-11-29)
 
 ### Fixed
