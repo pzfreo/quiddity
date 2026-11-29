@@ -54,6 +54,13 @@ class BreakingOverride(unittest.TestCase):
             release_override("0.6.1-rc.1", "0.6.0", candidate.replace("0.7.0-rc.1", "0.6.1-rc.1"))
         with self.assertRaises(ValueError):
             release_override("0.7.0-rc..1", "0.6.0", candidate)
+        # Later candidates and the release itself are covered by the first candidate's section,
+        # but not once that release is the published baseline, and not by another release's.
+        later = "## 0.7.0-rc.2 (2026-11-29)\n\n### Fixed\n\n- Depth.\n\n" + candidate
+        self.assertEqual(release_override("0.7.0-rc.2", "0.6.0", later), "0.7.0-rc.2")
+        self.assertEqual(release_override("0.7.0", "0.6.0", later), "0.7.0")
+        self.assertIsNone(release_override("0.7.1", "0.7.0", later))
+        self.assertIsNone(release_override("0.8.0-rc.1", "0.7.0", later))
 
     def test_pending_patch_or_missing_version_is_rejected(self):
         for current, baseline, text in [

@@ -62,21 +62,22 @@ impl Input {
             .map(|(h, faces)| {
                 let depths = super::depth::Depths::new(&local, h, faces, &cylinders);
                 let mut details = Vec::new();
-                for (role, r) in [
-                    ("counterbore".to_owned(), h.cbore.as_ref()),
-                    ("spotface".to_owned(), h.spotface.as_ref()),
+                use super::depth::Mouth;
+                for (role, r, mouth) in [
+                    ("counterbore".to_owned(), h.cbore.as_ref(), Mouth::Near),
+                    ("spotface".to_owned(), h.spotface.as_ref(), Mouth::Near),
                 ]
                 .into_iter()
                 .chain(
                     h.outer_steps
                         .iter()
                         .enumerate()
-                        .map(|(i, r)| (format!("outer_steps.{i}"), Some(r)))
+                        .map(|(i, r)| (format!("outer_steps.{i}"), Some(r), Mouth::Near))
                         .chain(
                             h.far_steps
                                 .iter()
                                 .enumerate()
-                                .map(|(i, r)| (format!("far_steps.{i}"), Some(r))),
+                                .map(|(i, r)| (format!("far_steps.{i}"), Some(r), Mouth::Far)),
                         ),
                 ) {
                     if let Some(r) = r {
@@ -87,7 +88,7 @@ impl Input {
                         });
                         details.push(Size {
                             role: format!("{role}.depth"),
-                            nominal: depths.enlargement(r.diameter, r.depth),
+                            nominal: depths.enlargement(r.diameter, r.depth, mouth),
                             kind: SizeKind::Length,
                         });
                     }

@@ -4,6 +4,24 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## 0.7.0-rc.2 (2026-11-29)
+
+### Fixed
+
+- A far step's planned depth (`far_steps.<i>.depth` in dimensioning) starts where the axis meets
+  its tilted far entry plane, as a near step's does (#284), not at the trimmed wall's far reach:
+  CTC-02's 115 mm far steps read 19.91329, not 21.92. Recognition records are unchanged.
+
+### Changed
+
+- The dimensioning plan locates the recognised step levels on every frame axis itself, as
+  shoulders on their own axis, so callers no longer add them (Specify did, from 0.5.5). A
+  hole's near or far step floor gets no shoulder: the step's depth already measures it. On
+  CTC-02 that leaves out eight locations Specify's version gave, each repeating a step depth
+  (e.g. 134→132, the 120 mm counterbore's 8 mm). Levels on faces the height ladder leaves to the pocket, boss and turned
+  families are located too: an interim location until the planner dimensions those families
+  after 0.7.0. Recognition records and snapshots are unchanged.
+
 ## 0.7.0-rc.1 (2026-11-28)
 
 ### Breaking (Rust API)
