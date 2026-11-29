@@ -1,8 +1,7 @@
 //! Exact analytic geometry: vectors, placements, surfaces and edge curves.
 //!
 //! Surface parametrisations follow OpenCascade's conventions (`gp_Cylinder`, `gp_Torus`, ...)
-//! so that a parameter range read here means what `BRepAdaptor_Surface` means in the Python
-//! implementation.
+//! so that a parameter range read here means what it means to `BRepAdaptor_Surface`.
 
 use std::f64::consts::{PI, TAU};
 
@@ -88,8 +87,7 @@ impl Bounds {
     }
 }
 
-/// The index of the largest component, the first on a tie (Python's
-/// `max(range(3), key=...)`).
+/// The index of the largest component, the first on a tie.
 pub fn dominant_axis(v: V3) -> usize {
     let mut best = 0;
     for i in 1..3 {

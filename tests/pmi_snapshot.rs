@@ -1,5 +1,5 @@
-//! Rust semantic PMI baseline on every former draftwright-oracle input. NIST, intent, analytic
-//! writer and round-trip tests remain in haecceity.
+//! The semantic PMI change alarm on the PMI input fixtures (`tests/fixtures/pmi_inputs.json`).
+//! NIST, intent, analytic writer and round-trip tests are in haecceity.
 #[path = "common/references.rs"]
 mod common;
 use quiddity::{

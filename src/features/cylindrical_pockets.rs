@@ -6,12 +6,11 @@
 //! be covered by the original walls, hold no material, sit on material just under the floor and
 //! open into air just past the cylinder.
 //!
-//! Python builds the cell as the floor's extrusion intersected with the cylinder
-//! (`Shape.intersect`). With the floor's every corner strictly inside the cylinder's outer
-//! branch, that is exactly the floor swept up to the branch, built here by
-//! `capped_prism`: its floor face is the source
-//! floor by construction (two of Python's checks), and the probe past the cylinder (the cell
-//! with the cylinder moved out, less the cell) is the branch swept by the probe thickness.
+//! The cell is the floor's extrusion intersected with the cylinder. With the floor's every
+//! corner strictly inside the cylinder's outer branch, that is exactly the floor swept up to the
+//! branch, built here by `capped_prism`: its floor face is the source floor by construction
+//! (settling two of the proof's checks), and the probe past the cylinder (the cell with the
+//! cylinder moved out, less the cell) is the branch swept by the probe thickness.
 
 use super::Context;
 use super::analytic_surfaces::SurfaceKind;

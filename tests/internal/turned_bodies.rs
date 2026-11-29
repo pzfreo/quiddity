@@ -79,12 +79,12 @@ fn stepped_shafts_keep_features_and_short_smaller_bosses() {
 }
 
 #[test]
-fn complete_nurbs_plane_certificates_cover_captured_turned_shoulders() {
+fn complete_nurbs_plane_certificates_cover_named_turned_shoulders() {
     for (name, count) in [
         ("9af1f99c3f98ddff.step.gz", 1),
         ("1590cfd2fcde58fd.step.gz", 2),
     ] {
-        let p = part(&format!("captured/{name}"));
+        let p = part(&format!("parts/{name}"));
         let bodies = turned_bodies::discover(&Context::new(&p));
         assert_eq!(bodies.len(), count, "{name}");
         assert_eq!(

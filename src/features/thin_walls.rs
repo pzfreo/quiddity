@@ -98,9 +98,8 @@ struct Hit {
 }
 
 /// `_samples`: the probes inside the face, or, when fewer than two land inside (a narrow patch
-/// or a long concave trim), up to five more spread over the face's interior. Python takes the
-/// centroids of its mesh's five largest triangles there; any interior points serve, and these
-/// come from the exact trimmed face.
+/// or a long concave trim), up to five more spread over the face's interior. Any interior points
+/// serve, and these come from the exact trimmed face rather than a mesh.
 fn samples(part: &Part, face: usize) -> Vec<Sample> {
     let mut points = probe_samples(part, face);
     if points.len() >= 2 {

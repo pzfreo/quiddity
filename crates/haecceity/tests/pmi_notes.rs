@@ -94,9 +94,8 @@ fn callout_faces(r: &PmiRead, defs: &[PartDefinition], p: usize, c: &Callout) ->
 /// `draughting_model_item_association` to the note's own shape aspect, which identifies its face
 /// (`geometric_item_specific_usage`). draftwright-rust reads the same faces from the raw file
 /// (`PartReader::presentation`: the part's callouts named like the note's representation, their
-/// aspects' items); Python draftwright too, except that it matches callouts across the file, so
-/// on the assembly each part's 'internal thread' note takes both parts' callouts (two faces:
-/// ambiguous, none kept), where the port and haecceity keep each part's own.
+/// aspects' items); haecceity keeps each part's own callouts, so on the assembly each part's
+/// 'internal thread' note has its own face.
 #[test]
 fn specify_core_notes_carry_their_callouts_and_faces() {
     // (file, part shape, note's property definition, callout name, face): the chain is note

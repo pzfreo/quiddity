@@ -1,5 +1,5 @@
 //! A point proved to lie on a face's trimmed region, with its surface parameters: where a note
-//! about the face can be anchored (Python quiddity's `inspect_face(face).anchor`).
+//! about the face can be anchored.
 //! [`Part::face_centre`] is build123d's `Face.center()`, which on a curved face is the middle of
 //! the parameter range and can fall outside a trimmed face; it is used only where the face's
 //! [`crate::uv::FaceDomain`] contains it.

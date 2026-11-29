@@ -19,7 +19,7 @@ FIXTURES = ROOT / "tests" / "fixtures"
     "golden_oriented_slots.step",
     "golden_blind_pockets_and_pocket_patterns.step",
     "open_shell.step",
-    "captured/frames/sphere.step",
+    "parts/frames/sphere.step",
 ])
 @pytest.mark.parametrize("as_bytes", [False, True])
 def test_shared_analysis_matches_both_public_calls(fixture, as_bytes):

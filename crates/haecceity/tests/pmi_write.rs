@@ -4256,7 +4256,7 @@ fn five_numbered_part_notes_keep_order_on_replace_and_resume() {
 }
 
 #[test]
-fn python_requirements_replace_as_standard_requirements() {
+fn specify_requirements_replace_as_standard_requirements() {
     for name in [
         "assembly_plate_pin",
         "bolt_thread_knurl",
@@ -4309,7 +4309,7 @@ fn python_requirements_replace_as_standard_requirements() {
         if matches!(name, "assembly_plate_pin" | "bolt_thread_knurl") {
             assert!(
                 !expected_callouts.is_empty(),
-                "{name} must exercise real Python presentation"
+                "{name} must exercise real specify-core presentation"
             );
         }
         for (part, note, id) in &expected_callouts {

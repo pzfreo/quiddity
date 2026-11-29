@@ -3,11 +3,10 @@
 //! a polygon face (`Face(Wire.make_polygon(...))`) and a closed polyhedron (`Solid(Shell(...))`,
 //! a ruled loft or an extrusion of a polygon).
 //!
-//! Python cuts the patch by each support in turn and skips a support whose conservative box is
-//! apart from a fragment's (`_separated`), a saving that cannot change the answer. Here the
-//! question is answered in the patch's parameter space by [`kernel::cover`](crate::kernel::cover),
-//! checked against every question Python asks over the corpus (`crates/haecceity/tests/
-//! patches.rs`), which reads only the supports on the patch's own surface.
+//! The question is answered in the patch's parameter space by
+//! [`kernel::cover`](crate::kernel::cover) rather than by cutting the patch by each support in
+//! turn, checked against every such question over the corpus (`crates/haecceity/tests/
+//! patches.rs`); it reads only the supports on the patch's own surface.
 
 use crate::kernel::brep::{Edge, Face, Loop, Part, Solid};
 use crate::kernel::cover::{FaceRef, covered};

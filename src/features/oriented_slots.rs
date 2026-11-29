@@ -6,14 +6,14 @@
 //! antiparallel, adjacent ones perpendicular, to within the serialization error) that is not a
 //! square, and at least one of its in-plane directions must be off the principal axes (a
 //! principal rectangle belongs to the axis-letter [`super::slots`] family). The public
-//! `recognise_oriented_slots` reads the section-ring proposals directly, as Python's does; the
+//! `recognise_oriented_slots` reads the section-ring proposals directly; the
 //! evidence path (`discover`) reads the completed passages and claims exactly the walls each
 //! one proved.
 //!
 //! Patterns (`recognise_oriented_slot_patterns`) are derived from the slots as slot patterns
 //! are from slots ([`super::recess_patterns`]): grouped by directions, size, run, depth plane and
-//! body; a slot whose body is ambiguous joins none. Python's `local_degradation` graph mode is
-//! not ported, as for passages: the default inventory retries in it on three corpus parts, and
+//! body; a slot whose body is ambiguous joins none. There is no `local_degradation` graph
+//! mode, as for passages: the default inventory retries in it on three corpus parts, and
 //! this family's check of the flag is reached on none of them (`tests/local_degradation.rs`).
 
 use std::cmp::Ordering;
@@ -60,9 +60,9 @@ impl OrientedSlot {
         self.source.frame.run
     }
 
-    /// The fields in the order Python's `__lt__` compares them. Every oriented slot's section
-    /// has four vertices, so flattening keeps the comparison lexicographic. Python cannot order
-    /// a `None` body key against a key (it raises); here `None` sorts first.
+    /// The fields in the order the records are compared by. Every oriented slot's section
+    /// has four vertices, so flattening keeps the comparison lexicographic. A `None` body key
+    /// sorts first.
     fn sort_key(&self) -> Vec<f64> {
         let s = &self.source;
         let mut key: Vec<f64> = [*s.frame.origin, s.frame.run, s.frame.u, s.frame.v].concat();
@@ -225,7 +225,7 @@ fn by_record(a: &OrientedSlot, b: &OrientedSlot) -> Ordering {
 internal_entry! {
 /// Recognise the oriented slots of *part* (`recognise_oriented_slots`): one per rectangular
 /// section-ring proposal with a non-principal direction, sorted. A proposal whose serialization
-/// Python refuses is refused here too.
+/// is refused is refused.
 pub fn recognise_oriented_slots(part: &Part) -> Checked<Vec<OrientedSlot>> {
     let ctx = Context::new(part);
     // Ambiguity is a property of the whole input, not only of the bodies with a slot.
@@ -365,7 +365,7 @@ pub fn recognise_oriented_slot_patterns(slots: &[OrientedSlot]) -> Vec<OrientedS
 
 #[cfg(test)]
 mod tests {
-    //! Branches the captured calls and the corpus (one oriented slot, 467.step) do not reach.
+    //! Branches the corpus (one oriented slot, 467.step) does not reach.
     use super::*;
     use crate::features::passages::{
         PassageEnds, PassageFrame, PassageSection, PassageSectionVertex,
@@ -415,7 +415,7 @@ mod tests {
         );
         // Canonical: the largest component positive.
         assert_eq!(slot.long_direction, [0.866025, 0.5, 0.0]);
-        // From the 4-decimal section points, as Python has it.
+        // From the 4-decimal section points.
         assert_eq!(slot.width_direction, [-0.500011, 0.866019, 0.0]);
         assert_eq!(project(&passage(&RECT, 0.0, 1.0), None).unwrap(), None);
         // 5° is still within the axis-alignment cosine of x and y.

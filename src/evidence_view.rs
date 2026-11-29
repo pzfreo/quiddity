@@ -6,29 +6,28 @@
 //! its *constituent* faces (those that physically belong to it: a hole's bore and floor, a
 //! counterbore's faces), its instance groups (a pattern's members' constituent faces, or a
 //! circular face pattern's repeated groups), its *host* faces (for holes and bosses, the planar
-//! faces normal to the axis just outside it that it opens from or stands on: Python's
+//! faces normal to the axis just outside it that it opens from or stands on:
 //! `_axial_host_nodes`) and, for a hole pattern, its members. Per projected candidate (every
 //! rejected candidate and, transitively, the candidates it is related to): its family, the
 //! aggregate's outcome and reason, its defining and constituent faces and its related
 //! candidates.
 //!
-//! Python issues opaque run-local references (`FaceRef`, `FeatureRef`, `CandidateRef`); the
-//! port uses plain indices, as elsewhere: a face is its index in `part.faces` (the order every
-//! capture numbers faces in), a feature its position in [`RecognitionEvidence::features`] (so a
-//! pattern's members are positions there, not copies of their records), and a candidate its
-//! position in [`RecognitionEvidence::candidates`]. A feature's `index` is its position among
-//! its family's accepted records ([`RecognitionEvidence::record`] reads it), a candidate's its
-//! position among its family's physical candidates (before reconciliation).
+//! References are plain indices, as elsewhere, not opaque run-local handles: a face is its
+//! index in `part.faces` (the file's face order), a feature its position in
+//! [`RecognitionEvidence::features`] (so a pattern's members are positions there, not copies
+//! of their records), and a candidate its position in [`RecognitionEvidence::candidates`]. A
+//! feature's `index` is its position among its family's accepted records
+//! ([`RecognitionEvidence::record`] reads it), a candidate's its position among its family's
+//! physical candidates (before reconciliation).
 //!
-//! Features come family by family in Python's registry order (`PHYSICAL_DEFINITIONS`), leaving
-//! out the recess source families and the section recesses as Python does, then the section
+//! Features come family by family in registry order (`PHYSICAL_DEFINITIONS`), leaving out the
+//! recess source families and the section recesses, then the section
 //! recesses and their refusals (the aggregate's projection of the recess source families,
 //! `section_recess_projection`: family `section_recesses`, indexed recesses first), then the
 //! hole patterns; candidates in that family order, then by index. The planar outer-profile
-//! evidence is read per face on demand (`RecognitionEvidence::planar_outer_profile`), as
-//! Python's view reads it.
+//! evidence is read per face on demand (`RecognitionEvidence::planar_outer_profile`).
 //!
-//! Not ported: the view's association coverage, its bounded report (`RecognitionReport`) and the
+//! Not provided: the view's association coverage, a bounded report (`RecognitionReport`) and a
 //! legacy framed-view API. The owned [`document`] supports a framed projection.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -48,7 +47,7 @@ use crate::kernel::brep::Part;
 use crate::kernel::geom::{self, Surface};
 use crate::{PlanarOuterProfileEvidence, RefusedPlanarOuterProfile};
 
-/// Physical families in Python's registry order (`PHYSICAL_DEFINITIONS`), followed by the
+/// Physical families in registry order (`PHYSICAL_DEFINITIONS`), followed by the
 /// native measured-thread extension.
 pub const PHYSICAL_FAMILIES: [&str; 46] = [
     "countersinks",
@@ -99,7 +98,7 @@ pub const PHYSICAL_FAMILIES: [&str; 46] = [
     "helical_springs",
 ];
 
-/// The recess source families (`RECESS_SOURCE_FAMILIES`): Python's view leaves them out of its
+/// The recess source families (`RECESS_SOURCE_FAMILIES`): the view leaves them out of its
 /// features (the section recesses aggregate them), though their candidates are projected.
 pub const RECESS_SOURCE_FAMILIES: [&str; 8] = [
     "pockets",
@@ -116,7 +115,7 @@ pub const RECESS_SOURCE_FAMILIES: [&str; 8] = [
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct EvidenceFeature {
-    /// Python's family value (`passages` for the port's section passages).
+    /// The family's published value (`passages` for the section passages).
     pub family: &'static str,
     /// Its position among the family's accepted records.
     pub index: usize,
@@ -138,7 +137,7 @@ pub struct EvidenceCandidate {
     /// Its position among the family's physical candidates.
     pub index: usize,
     pub outcome: Outcome,
-    /// The rule's reason; `None` is Python's default acceptance (`default.accepted`).
+    /// The rule's reason; `None` is the default acceptance (`default.accepted`).
     pub reason: Option<ReasonCode>,
     pub defining: Vec<usize>,
     pub constituent: Vec<usize>,
@@ -147,7 +146,7 @@ pub struct EvidenceCandidate {
 }
 
 impl EvidenceCandidate {
-    /// Python's reason value.
+    /// The reason's published value.
     pub fn reason_value(&self) -> &'static str {
         self.reason.map_or("default.accepted", ReasonCode::value)
     }
@@ -226,7 +225,7 @@ impl RecognitionEvidence<'_> {
     }
 }
 
-/// The [`Features`] field (and [`features::Defining`] key) of a Python family.
+/// The [`Features`] field (and [`features::Defining`] key) of a published family value.
 fn field(family: &str) -> &str {
     match family {
         "passages" => "section_passages",
@@ -269,7 +268,7 @@ pub(crate) fn project_inventory<'p>(
     )
 }
 
-/// Each physical family's candidates' defining and constituent faces (sorted), by Python family.
+/// Each physical family's candidates' defining and constituent faces (sorted), by family value.
 struct Faces {
     defining: BTreeMap<&'static str, Vec<Vec<usize>>>,
     constituent: BTreeMap<&'static str, Vec<Vec<usize>>>,
@@ -280,12 +279,12 @@ struct Faces {
 /// Each candidate's defining and constituent faces (sorted), in order.
 type Pairs = Vec<(Vec<usize>, Vec<usize>)>;
 
-/// The candidates' faces. Where Python publishes wider constituent evidence, the port's
+/// The candidates' faces. Where a family publishes wider constituent evidence, its
 /// occurrences hold it as their consulted faces, so those families are found again here on a
 /// fresh run context and each occurrence checked against the inventory's defining faces;
 /// pockets' constituent faces are the reconciliation's evidence, and section passages' come
 /// from their ring proposals (`proposal.constituent or proposal.nodes`). Every other family's
-/// constituent faces are its defining faces, as Python's.
+/// constituent faces are its defining faces.
 fn faces(part: &Part, inventory: &Inventory) -> Result<Faces, EvidenceViewError> {
     let mut defining = BTreeMap::new();
     for family in PHYSICAL_FAMILIES {
@@ -572,8 +571,8 @@ pub(crate) fn project<'p>(
         }
     }
 
-    // Each hole pattern's members are accepted holes, found by their records: Python finds them
-    // by identity; the port's patterns hold copies, so a member must equal exactly one hole.
+    // Each hole pattern's members are accepted holes, found by their records: patterns hold
+    // copies, so a member must equal exactly one hole.
     let hole_features: Vec<usize> = (0..out.len())
         .filter(|&p| out[p].family == "holes")
         .collect();
@@ -707,7 +706,7 @@ pub(crate) fn project<'p>(
                     boss.axis,
                     boss.location,
                     |offsets| {
-                        // The first offset nearest the target, as Python's `min` by key picks.
+                        // The first offset nearest the target (the first of ties).
                         let mut best = offsets[0];
                         for &o in &offsets[1..] {
                             if (o - target).abs() < (best - target).abs() {
@@ -723,7 +722,7 @@ pub(crate) fn project<'p>(
     }
 
     // Candidates: every rejected one and, transitively, those it is related to; one without a
-    // rule's decision is Python's default acceptance (no related candidates).
+    // rule's decision is the default acceptance (no related candidates).
     let related_of = |key: &(&'static str, usize)| -> Vec<(&'static str, usize)> {
         decided.get(key).map_or_else(Vec::new, |d| {
             d.related

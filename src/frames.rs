@@ -4,16 +4,14 @@
 //! the loaded part, transforms its geometry in memory and maps records back to caller space.
 //! Face and edge indices are preserved. Caller-space recognition and the legacy reader-based
 //! frame preparation helpers are available only with the crate
-//! tests, so parity checks keep exercising Python's entry-point semantics.
+//! tests, which keep exercising those entry-point semantics.
 //!
-//! The origin is the centroid of the part's solids ([`Part::volume_centroid`]), where Python
-//! takes `BRepGProp::VolumeProperties` of the whole imported shape at its default rule: that also
+//! The origin is the centroid of the part's solids ([`Part::volume_centroid`]), not
+//! `BRepGProp::VolumeProperties` of the whole imported shape at its default rule: that also
 //! counts a loose shell's open faces, and is 1e-9 to 1e-8 off on some analytic parts, enough to
-//! make a mirror-symmetric part's rounded face offsets look asymmetric
-//! (`docs/history/python-parity.md` lists each difference).
+//! make a mirror-symmetric part's rounded face offsets look asymmetric.
 //!
-//! Python's evidence projection onto caller faces (`_project_recognition_evidence`) is not
-//! ported: the face indices already are the caller's.
+//! Evidence needs no projection onto caller faces: the face indices already are the caller's.
 
 use serde::{Deserialize, Serialize};
 
@@ -51,7 +49,7 @@ pub enum FrameGauge {
     Axial,
 }
 
-/// `FrameRefusalReason`, plus `UnmeasuredFace` (the port only): the kernel cannot integrate a
+/// `FrameRefusalReason`, plus `UnmeasuredFace`: the kernel cannot integrate a
 /// plane or cylinder face's area, or a solid's volume, where OpenCascade always returns a
 /// number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,7 +69,7 @@ pub enum FrameRefusal {
 }
 
 impl FrameRefusal {
-    /// Python's `FrameRefusalReason` value.
+    /// The serialized `FrameRefusalReason` value.
     pub fn as_str(self) -> &'static str {
         match self {
             FrameRefusal::NoMaterial => "no-material",
@@ -237,7 +235,7 @@ fn clean_basis(x: V3, y: V3) -> Result<(V3, V3, V3), FrameRefusal> {
     let z = clean(unit(cross(x, y))?);
     let axes = [x, y, z];
     // Use precisely the kernel's acceptance test: changing a basis already accepted by
-    // the reader would unnecessarily change serialized coordinates on captured parts.
+    // the reader would unnecessarily change serialized coordinates on recorded parts.
     let det = x[0] * (y[1] * z[2] - y[2] * z[1]) - x[1] * (y[0] * z[2] - y[2] * z[0])
         + x[2] * (y[0] * z[1] - y[1] * z[0]);
     if (det - 1.0).abs() <= 1e-12
@@ -309,7 +307,7 @@ pub fn infer_part_frame(part: &Part) -> Result<PartFrame, FrameRefusal> {
     let origin = material_origin(part)?;
     let mut classes: Vec<DirectionClass> = Vec::new();
     for (index, face) in part.faces.iter().enumerate() {
-        // Python reads `face.normal_at()` for a plane; its sign is dropped by the canonical sign.
+        // A plane's normal sign does not matter: the canonical sign drops it.
         let raw = match &face.surface {
             Surface::Plane { frame } | Surface::Cylinder { frame, .. } => frame.z,
             _ => continue,
@@ -623,7 +621,7 @@ type Read<'a> = &'a dyn Fn(&Placement) -> Result<Part, Box<dyn std::error::Error
 
 /// `prepare_framed_part` for the part *read* gives under *placement* (the caller's space):
 /// infers the frame on that part and reads it again with the frame's normalisation composed on.
-/// This legacy reread route is retained only for unchanged Python-parity tests; supported
+/// This legacy reread route is retained only for existing tests; supported
 /// recognition transforms the loaded part in memory.
 #[cfg(test)]
 #[doc(hidden)]

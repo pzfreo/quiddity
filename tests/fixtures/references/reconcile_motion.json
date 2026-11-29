@@ -131,7 +131,7 @@
           ]
         ]
       },
-      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation, as Python's levels._riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them, in Python as in the port. A caller-frame measurement, not a placement-invariant record.",
+      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them. A caller-frame measurement, not a placement-invariant record.",
       "rust": null,
       "verdict": "not-applicable"
     },
@@ -266,7 +266,7 @@
           ]
         ]
       },
-      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation, as Python's levels._riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them, in Python as in the port. A caller-frame measurement, not a placement-invariant record.",
+      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them. A caller-frame measurement, not a placement-invariant record.",
       "rust": null,
       "verdict": "not-applicable"
     },
@@ -401,7 +401,7 @@
           ]
         ]
       },
-      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation, as Python's levels._riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them, in Python as in the port. A caller-frame measurement, not a placement-invariant record.",
+      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them. A caller-frame measurement, not a placement-invariant record.",
       "rust": null,
       "verdict": "not-applicable"
     },
@@ -413,7 +413,7 @@
       "file": "cadgenbench_inputs/cgb207.step",
       "motion": "rot_zx_moved",
       "moved": null,
-      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation, as Python's levels._riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them, in Python as in the port. A caller-frame measurement, not a placement-invariant record.",
+      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them. A caller-frame measurement, not a placement-invariant record.",
       "rust": {
         "outcome": "rejected",
         "reason": "wall.riser_superseded_by_body",
@@ -671,7 +671,7 @@
           ]
         ]
       },
-      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation, as Python's levels._riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them, in Python as in the port. A caller-frame measurement, not a placement-invariant record.",
+      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them. A caller-frame measurement, not a placement-invariant record.",
       "rust": null,
       "verdict": "not-applicable"
     },
@@ -806,7 +806,7 @@
           ]
         ]
       },
-      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation, as Python's levels._riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them, in Python as in the port. A caller-frame measurement, not a placement-invariant record.",
+      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them. A caller-frame measurement, not a placement-invariant record.",
       "rust": null,
       "verdict": "not-applicable"
     },
@@ -941,7 +941,7 @@
           ]
         ]
       },
-      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation, as Python's levels._riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them, in Python as in the port. A caller-frame measurement, not a placement-invariant record.",
+      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them. A caller-frame measurement, not a placement-invariant record.",
       "rust": null,
       "verdict": "not-applicable"
     },
@@ -1076,7 +1076,7 @@
           ]
         ]
       },
-      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation, as Python's levels._riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them, in Python as in the port. A caller-frame measurement, not a placement-invariant record.",
+      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them. A caller-frame measurement, not a placement-invariant record.",
       "rust": null,
       "verdict": "not-applicable"
     },
@@ -1088,7 +1088,7 @@
       "file": "cadgenbench_inputs/cgb207.step",
       "motion": "rot_zx_moved",
       "moved": null,
-      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation, as Python's levels._riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them, in Python as in the port. A caller-frame measurement, not a placement-invariant record.",
+      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them. A caller-frame measurement, not a placement-invariant record.",
       "rust": {
         "outcome": "rejected",
         "reason": "wall.riser_superseded_by_body",
@@ -1346,7 +1346,7 @@
           ]
         ]
       },
-      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation, as Python's levels._riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them, in Python as in the port. A caller-frame measurement, not a placement-invariant record.",
+      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them. A caller-frame measurement, not a placement-invariant record.",
       "rust": null,
       "verdict": "not-applicable"
     },
@@ -1415,7 +1415,7 @@
           ]
         ]
       },
-      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation, as Python's levels._riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them, in Python as in the port. A caller-frame measurement, not a placement-invariant record.",
+      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them. A caller-frame measurement, not a placement-invariant record.",
       "rust": null,
       "verdict": "not-applicable"
     },
@@ -1484,7 +1484,7 @@
           ]
         ]
       },
-      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation, as Python's levels._riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them, in Python as in the port. A caller-frame measurement, not a placement-invariant record.",
+      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them. A caller-frame measurement, not a placement-invariant record.",
       "rust": null,
       "verdict": "not-applicable"
     },
@@ -1553,7 +1553,7 @@
           ]
         ]
       },
-      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation, as Python's levels._riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them, in Python as in the port. A caller-frame measurement, not a placement-invariant record.",
+      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them. A caller-frame measurement, not a placement-invariant record.",
       "rust": null,
       "verdict": "not-applicable"
     },
@@ -1622,7 +1622,7 @@
           ]
         ]
       },
-      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation, as Python's levels._riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them, in Python as in the port. A caller-frame measurement, not a placement-invariant record.",
+      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them. A caller-frame measurement, not a placement-invariant record.",
       "rust": null,
       "verdict": "not-applicable"
     },
@@ -1634,7 +1634,7 @@
       "file": "ttt_inputs/sm-hanger.step",
       "motion": "rot_zx_moved",
       "moved": null,
-      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation, as Python's levels._riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them, in Python as in the port. A caller-frame measurement, not a placement-invariant record.",
+      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them. A caller-frame measurement, not a placement-invariant record.",
       "rust": {
         "outcome": "rejected",
         "reason": "wall.riser_superseded_by_body",
@@ -1701,7 +1701,7 @@
       "file": "ttt_inputs/sm-hanger.step",
       "motion": "rot_zx_moved",
       "moved": null,
-      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation, as Python's levels._riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them, in Python as in the port. A caller-frame measurement, not a placement-invariant record.",
+      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them. A caller-frame measurement, not a placement-invariant record.",
       "rust": {
         "outcome": "rejected",
         "reason": "wall.riser_superseded_by_body",
@@ -1768,7 +1768,7 @@
       "file": "ttt_inputs/sm-hanger.step",
       "motion": "rot_zx_moved",
       "moved": null,
-      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation, as Python's levels._riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them, in Python as in the port. A caller-frame measurement, not a placement-invariant record.",
+      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them. A caller-frame measurement, not a placement-invariant record.",
       "rust": {
         "outcome": "rejected",
         "reason": "wall.riser_superseded_by_body",
@@ -1835,7 +1835,7 @@
       "file": "ttt_inputs/sm-hanger.step",
       "motion": "rot_zx_moved",
       "moved": null,
-      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation, as Python's levels._riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them, in Python as in the port. A caller-frame measurement, not a placement-invariant record.",
+      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them. A caller-frame measurement, not a placement-invariant record.",
       "rust": {
         "outcome": "rejected",
         "reason": "wall.riser_superseded_by_body",
@@ -1902,7 +1902,7 @@
       "file": "ttt_inputs/sm-hanger.step",
       "motion": "rot_zx_moved",
       "moved": null,
-      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation, as Python's levels._riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them, in Python as in the port. A caller-frame measurement, not a placement-invariant record.",
+      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them. A caller-frame measurement, not a placement-invariant record.",
       "rust": {
         "outcome": "rejected",
         "reason": "wall.riser_superseded_by_body",
@@ -1969,7 +1969,7 @@
       "file": "ttt_inputs/sm-hanger.step",
       "motion": "rot_zx_moved",
       "moved": null,
-      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation, as Python's levels._riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them, in Python as in the port. A caller-frame measurement, not a placement-invariant record.",
+      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them. A caller-frame measurement, not a placement-invariant record.",
       "rust": {
         "outcome": "rejected",
         "reason": "wall.riser_superseded_by_body",
@@ -2036,7 +2036,7 @@
       "file": "ttt_inputs/sm-hanger.step",
       "motion": "rot_zx_moved",
       "moved": null,
-      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation, as Python's levels._riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them, in Python as in the port. A caller-frame measurement, not a placement-invariant record.",
+      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them. A caller-frame measurement, not a placement-invariant record.",
       "rust": {
         "outcome": "rejected",
         "reason": "wall.riser_superseded_by_body",
@@ -2103,7 +2103,7 @@
       "file": "ttt_inputs/sm-hanger.step",
       "motion": "rot_zx_moved",
       "moved": null,
-      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation, as Python's levels._riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them, in Python as in the port. A caller-frame measurement, not a placement-invariant record.",
+      "reason": "Risers are read against the part's own axes: a riser faces along x or y and not z (levels.rs riser_orientation reads the normal's X and Y). rot_zx_moved turns the part's z axis into x, so other faces are risers and the thin-wall rejections of them change with them. A caller-frame measurement, not a placement-invariant record.",
       "rust": {
         "outcome": "rejected",
         "reason": "wall.riser_superseded_by_body",

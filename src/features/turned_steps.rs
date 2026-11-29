@@ -62,7 +62,7 @@ pub fn recognise_turned_steps(part: &Part) -> Vec<TurnedStep> {
 
 internal_entry! {
 /// Steps in the order `recognise_turned_steps` returns them (`discover` keeps proposal order,
-/// which is the order Python issues their evidence in).
+/// which is the order their evidence is issued in).
 pub fn sorted(mut steps: Vec<TurnedStep>) -> Vec<TurnedStep> {
     steps.sort_by(order);
     steps

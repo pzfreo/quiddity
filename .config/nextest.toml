@@ -55,8 +55,8 @@ default-filter = '''
         test(regression_tests::correspondence::) |
         test(engine::correspondence::) |
         test(regression_tests::wiring::families_are_wired_and_their_records_fingerprinted_field_by_field) |
-        test(regression_tests::corpus::rust_snapshot_corpus) |
-        test(regression_tests::frames::rust_snapshot_frames_and_equivariance)
+        test(regression_tests::corpus::rust_snapshot_corpus_summary) |
+        test(regression_tests::frames::frames_are_equivariant)
     )) |
     (package(haecceity) & (
         binary(kernel) | binary(face_areas) | binary(face_moments) |

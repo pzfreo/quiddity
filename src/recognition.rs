@@ -1,15 +1,12 @@
 //! The versioned recognition document (review finding M5): one record per recognised feature,
-//! with its family, Python's record class name, its defining faces and its record, for
-//! draftwright to read in place of Python quiddity's document.
+//! with its family, its record type name, its defining faces and its record, for draftwright
+//! to read.
 //!
-//! It is shaped after Python's `build_recognition_document` features (`family`, `record_type`,
-//! `record`, `defining_faces`), flattened to draftwright's bridge `Record` (`faces`,
-//! `parameters`). Differences from Python's: hole patterns are records here (Python keeps them
-//! under `derived`), with their members' faces; records carry no `dependents` or
-//! `named_dimensions` (Python adds them when enriching its document); coordinates are the STEP
-//! file's (Python's are in a working frame it reports); faces are the file's own indices
-//! (Python's `caller_index`). The input's SHA256 identifies the exact source file bytes when
-//! recognised from a file; in-memory recognition has no source digest.
+//! Each feature carries `family`, `record_type`, `record` and `defining_faces`, flattened to
+//! draftwright's bridge `Record` (`faces`, `parameters`). Hole patterns are records, with their
+//! members' faces; records carry no `dependents` or `named_dimensions`; coordinates are the STEP
+//! file's; faces are the file's own indices. The input's SHA256 identifies the exact source
+//! file bytes when recognised from a file; in-memory recognition has no source digest.
 //!
 //! Version 2 (the maintainer's decision on review M8): the part is recognised in its own frame
 //! and the records reported in the file's coordinates ([`crate::framed_records`]). `frame` says
@@ -218,7 +215,7 @@ pub struct Record {
     pub id: String,
     /// The family's field in [`Features`], its serde key.
     pub family: String,
-    /// Python's record class name ([`RECORD_TYPES`]).
+    /// The record's type name ([`RECORD_TYPES`]).
     pub record_type: String,
     /// Core defining faces, ascending (a pattern's are its members'). These anchor
     /// the fingerprint; use `claimed_faces` for nested treatment claims as well.
@@ -297,7 +294,7 @@ impl Record {
     }
 }
 
-/// Python's record class names for each family's records, in [`Features`]' order: one, or one
+/// The record type names for each family's records, in [`Features`]' order: one, or one
 /// per variant of an untagged family ([`record_type`] picks it).
 pub const RECORD_TYPES: &[(&str, &[&str])] = &[
     ("helical_springs", &["HelicalSpring"]),
@@ -411,7 +408,7 @@ pub fn record_types(family: &str) -> Option<&'static [&'static str]> {
         .map(|(_, types)| *types)
 }
 
-/// Python's record class name for record *n* of *family*.
+/// The record type name for record *n* of *family*.
 pub fn record_type(features: &Features, family: &str, n: usize) -> &'static str {
     match family {
         "oriented_slots" => "Slot",

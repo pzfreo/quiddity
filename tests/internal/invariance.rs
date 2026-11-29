@@ -1,7 +1,7 @@
 //! Accuracy, not parity: recognition must not depend on where the part sits. Every corpus part is
 //! re-read under rigid motions that keep principal axes principal (a translation and right-angle
-//! rotations), and every family must find the same features on the same faces. Python is not
-//! consulted; differences it shares are still failures here. Explained exceptions live in
+//! rotations), and every family must find the same features on the same faces. Explained
+//! exceptions live in
 //! `tests/fixtures/references/invariance.json`, each with the most occurrences it may differ by
 //! (`max_differing`), so a listed difference that grows still fails.
 
@@ -99,7 +99,7 @@ fn signature_of(
 /// Families read along world Z by specification (`quiddity.levels`: the levels of a part's
 /// horizontal planes, the step levels among them, and the risers between them), so compared only
 /// under motions that keep the Z axis vertical (translate, rot_z90, rot_y180): under the others
-/// the part's horizontal faces are other faces, in Python as here.
+/// the part's horizontal faces are other faces.
 const WORLD_Z: [&str; 3] = ["face_levels", "risers", "step_levels"];
 
 /// The listed exceptions for these motions whose file is *owned* (the slice's,
@@ -449,23 +449,28 @@ fn symmetric_difference(a: &[Vec<usize>], b: &[Vec<usize>]) -> Vec<String> {
     out
 }
 
-/// Repeating radial profiles, which no corpus part has: every captured part Python finds one on,
-/// under each motion and, in its own frame, under the generic rotation, must give the same
-/// opposed faces with the same repeat and edge counts.
+/// Repeating radial profiles, which no corpus part has: every named fixture with one, under
+/// each motion and, in its own frame, under the generic rotation, must give the same opposed
+/// faces with the same repeat and edge counts.
 #[test]
-fn repeating_radial_profiles_are_invariant_on_captured_parts() {
-    let calls = common::load("captured/calls.json");
-    let files: Vec<&str> = calls["motion_inputs"]["repeating_radial_profiles"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|f| f.as_str().unwrap())
-        .collect();
-    assert_eq!(
-        files.len(),
-        15,
-        "the original radial motion input set must stay complete"
-    );
+fn repeating_radial_profiles_are_invariant_on_named_parts() {
+    let files = [
+        "0ab132122e777dd6.step.gz",
+        "0f49c16a78922c3a.step.gz",
+        "25a921a789e2f3c4.step.gz",
+        "262e21956d42c8dd.step.gz",
+        "2e976b10b66eb8dc.step.gz",
+        "30c17a17d0a72260.step.gz",
+        "3ea60d8ad441cbbe.step.gz",
+        "7d429af1ca045a58.step.gz",
+        "929d80de4a488f54.step.gz",
+        "93bb4b9e34f2a7ef.step.gz",
+        "a002c0adc2b690f1.step.gz",
+        "aee28d61f66a2033.step.gz",
+        "b4955f88525ea716.step.gz",
+        "ef892d1a5bf4e67d.step.gz",
+        "fac899fa3b5ad260.step.gz",
+    ];
     let read = |part: &Part| {
         let found = features::recognise(part);
         let counts = found
@@ -487,12 +492,11 @@ fn repeating_radial_profiles_are_invariant_on_captured_parts() {
     };
     let generic = rotation([1.0, 2.0, 3.0], 37.0, T);
     for name in files {
-        let path = common::fixtures().join("captured").join(name);
+        let path = common::fixtures().join("parts").join(name);
         let part = read_step_file_placed(&path, &IDENTITY).unwrap();
         let unmoved = read(&part);
         assert!(!unmoved.is_empty(), "{name}: no profile found");
-        // The evidence path publishes them on a solid and refuses an open shell, as Python's
-        // writer does (`test_open_shell_and_malformed_sampling_fail_closed`).
+        // The evidence path publishes them on a solid and refuses an open shell.
         let verified =
             features::repeating_profiles::discover_verified(&features::Context::new(&part));
         if part.solids.is_empty() {
@@ -877,7 +881,7 @@ fn correspondence_problems(
 /// dimension under this sub-micron-grid shift.
 #[test]
 fn plate_thickness_survives_a_fractional_publication_grid_translation() {
-    let path = common::fixtures().join("captured/6d359acf631cc258.step.gz");
+    let path = common::fixtures().join("parts/6d359acf631cc258.step.gz");
     let opts = features::plates::PlateOptions {
         max_thick_frac: 1.1,
         ..Default::default()
@@ -930,7 +934,7 @@ fn physical_occurrences(
         .collect()
 }
 
-/// Regression limits captured at 5fb1706. Missing entries mean zero; improvements are allowed.
+/// Regression limits recorded at 5fb1706. Missing entries mean zero; improvements are allowed.
 fn check_breakdown(suite: &str, file: &str, motion: &str, got: &Breakdown) -> Vec<String> {
     eprintln!(
         "BREAKDOWN {}",
@@ -972,10 +976,10 @@ fn golden_paths() -> Vec<std::path::PathBuf> {
     paths
 }
 
-/// The 34 pinned golden STEP parts are the Python sweep's fixtures exported at the corpus pin.
+/// The 34 pinned golden STEP parts, each under the sweep's motion definitions.
 /// Raw inventory is intentional: this measures frame coupling, independently of the framed test.
 #[test]
-fn golden_sweep_matches_python_motion_definitions() {
+fn golden_sweep_matches_the_motion_definitions() {
     let paths = golden_paths();
     let motions = [
         ("Z30", rotation([0.0, 0.0, 1.0], 30.0, [0.0; 3])),
@@ -1200,7 +1204,7 @@ fn golden_public_framed_route_survives_oblique_poses() {
 /// about Z. The specific fillets replace only duplicate accepted blends.
 #[test]
 fn rolled_boss_rounds_are_specific_fillets() {
-    let path = common::fixtures().join("captured/60275841a02f03b9.step.gz");
+    let path = common::fixtures().join("parts/60275841a02f03b9.step.gz");
     let mut baseline = None;
     for angle in [0., -30., 17., 30.] {
         let part = read_step_file_placed(&path, &rotation([0., 0., 1.], angle, T)).unwrap();

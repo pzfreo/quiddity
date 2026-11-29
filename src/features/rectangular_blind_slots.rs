@@ -159,8 +159,8 @@ fn recognise_one(ctx: &Context<'_>, solid: usize) -> Vec<Occurrence<RectangularB
         if concave.len() != 3 {
             continue;
         }
-        // Each concave region on one principal plane across the run; Python breaks out of the
-        // cap otherwise (unreachable for coplanar regions, which share their seed's plane).
+        // Each concave region on one principal plane across the run; the scan stops at the
+        // first that is not (unreachable for coplanar regions, which share their seed's plane).
         let mut planes: Vec<(&Region, (usize, f64))> = Vec::new();
         for region in concave {
             let seed = *region.first().expect("a related region has faces");

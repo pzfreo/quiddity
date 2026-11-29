@@ -136,8 +136,8 @@ fn inputs(root: &Path, corpus: &Path) -> Result<Digests> {
 }
 
 fn compare_inventory(generated: &Digests, committed: &Digests, coverage_only: bool) -> Result<()> {
-    if !generated.contains_key("corpus.json.gz") || !generated.contains_key("pmi.json.gz") {
-        return Err("snapshot replay did not cover corpus and PMI".into());
+    if !generated.contains_key("corpus_summary.json.gz") || !generated.contains_key("pmi.json.gz") {
+        return Err("snapshot replay did not cover the corpus summary and PMI".into());
     }
     let missing: Vec<_> = committed
         .keys()
@@ -417,7 +417,7 @@ mod tests {
 
     fn inventory() -> Digests {
         [
-            ("corpus.json.gz", "a"),
+            ("corpus_summary.json.gz", "a"),
             ("pmi.json.gz", "b"),
             ("kernel/part.json.gz", "c"),
         ]
@@ -437,7 +437,7 @@ mod tests {
         generated = committed.clone();
         generated.insert("extra.json.gz".into(), "x".into());
         assert!(compare_inventory(&generated, &committed, true).is_err());
-        for required in ["corpus.json.gz", "pmi.json.gz"] {
+        for required in ["corpus_summary.json.gz", "pmi.json.gz"] {
             let mut empty = committed.clone();
             empty.remove(required);
             assert!(compare_inventory(&empty, &empty, true).is_err());
@@ -448,11 +448,11 @@ mod tests {
         let root = Temporary::new().unwrap();
         let out = root.0.join(PREFIX);
         fs::create_dir_all(&out).unwrap();
-        for name in ["corpus.json.gz", "pmi.json.gz"] {
+        for name in ["corpus_summary.json.gz", "pmi.json.gz"] {
             fs::write(out.join(name), b"committed").unwrap();
         }
         let verified = Temporary::new().unwrap();
-        for name in ["corpus.json.gz", "pmi.json.gz"] {
+        for name in ["corpus_summary.json.gz", "pmi.json.gz"] {
             fs::write(verified.0.join(name), b"passing rounded values").unwrap();
         }
         let inputs = Digests::from([("fixture.step".into(), "sha256".into())]);

@@ -6,8 +6,8 @@
 //! material, and open into air beyond either end.
 //!
 //! The cell is convex, so it is built as the intersection of its half-spaces rather than by
-//! splitting a prism (Python's `Solid.split`), and the probe beyond each end (Python's translated
-//! copy less the cell, `Shape.cut`) is measured as the translated copy less its common part with
+//! splitting a prism, and the probe beyond each end (a translated copy less the cell) is
+//! measured as the translated copy less its common part with
 //! the cell, which is again convex. An unanswered probe proves nothing, so refuses.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -53,8 +53,8 @@ type HalfSpace = (V3, f64);
 /// Corners nearer than this are one corner, and a corner this near a plane lies on it.
 const CORNER_TOL: f64 = 1e-7;
 
-/// A point on a planar face's surface (Python reads the plane through the face's centre, which
-/// lies on the same surface).
+/// A point on a planar face's surface (the plane through the face's centre is the same
+/// surface).
 fn plane_point(part: &Part, face: usize) -> Option<V3> {
     match part.faces[face].surface {
         Surface::Plane { frame } => Some(frame.origin),

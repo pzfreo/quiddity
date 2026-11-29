@@ -1,5 +1,5 @@
-//! The volume a probe region shares with a solid — what the Python implementation asks
-//! `BRepAlgoAPI_Common` for (`_volume_probe.probe_volume`), without a boolean.
+//! The volume a probe region shares with a solid (`_volume_probe.probe_volume`), measured
+//! without a boolean such as OpenCascade's `BRepAlgoAPI_Common`.
 //!
 //! The shared volume is the integral over height of the shared area of each slice, and that
 //! area the integral across the slice of the shared length of lines within it. The length on
@@ -10,7 +10,7 @@
 //! (one from each shape) share crosses it, and where a planar face of one shape cuts a curved
 //! face of the other within it. Between those breaks, with planar faces only, the length is
 //! linear and the area quadratic, so two-point Gauss is exact; curved faces refine adaptively.
-//! The two exact shortcuts Python takes come first.
+//! Two exact shortcuts come first.
 
 use std::f64::consts::{PI, TAU};
 
@@ -171,8 +171,8 @@ const MAX_DEPTH: usize = 5;
 /// Emptiness and fullness are decided exactly, on the probe drawn in by `COORD_FLOOR`: if no
 /// material reaches that interior the probe is empty, and if no air does it is full. Material
 /// or air that reaches no deeper than the coordinate tolerance is where the probe's boundary
-/// lies on the solid's within the file's own precision, and is what Python's 1e-6 insets exist
-/// to ignore. Anything between is measured on the probe itself.
+/// lies on the solid's within the file's own precision, and is what the probes' 1e-6 insets
+/// exist to ignore. Anything between is measured on the probe itself.
 ///
 /// `None` when the question cannot be answered: a line the rays cannot resolve (a face they
 /// cannot intersect, or crossings whose parity stays odd), a probe clear of every face whose

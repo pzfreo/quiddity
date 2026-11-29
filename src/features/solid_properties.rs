@@ -1,10 +1,10 @@
 //! Whole-solid queries the families ask (`quiddity._solid_properties`): a solid's box,
 //! validity, volume and area.
 //!
-//! Python keeps one cache of these per run so nine families do not recompute them. Here the
-//! per-face answers they are made of (each face's box and mass, a solid's validity) are cached
-//! on [`Part`] itself, so asking again costs a sum over cached faces, and every family reads the
-//! same values. [`super::body`] builds body keys from the same reads.
+//! Nine families ask these, so they are not recomputed: the per-face answers they are made of
+//! (each face's box and mass, a solid's validity) are cached on [`Part`] itself, so asking again
+//! costs a sum over cached faces, and every family reads the same values. [`super::body`] builds
+//! body keys from the same reads.
 
 use crate::kernel::brep::Part;
 use crate::kernel::geom::Bounds;

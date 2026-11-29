@@ -4,12 +4,11 @@
 //! Nothing here is a record or a kernel value. A section is a closed loop of 2-D vertices, each
 //! carrying the bulge (tangent of a quarter of the sweep) of the edge to the next; it is
 //! validated simple, turned counter-clockwise and started at its least serialized vertex, so one
-//! shape has one value. A frame places a section along a run. Every check refuses with
-//! Python's message rather than repairing the value.
+//! shape has one value. A frame places a section along a run. Every check refuses with a
+//! [`SectionError`] message rather than repairing the value.
 //!
-//! Python guards its frozen dataclasses against mutation and its body references against forgery
-//! by object identity; here the fields are private and the values are built only through their
-//! validating constructors, so those guards are the type system's.
+//! The fields are private and the values are built only through their validating
+//! constructors, so the type system guards them against mutation and forgery.
 
 use std::cmp::Ordering;
 use std::f64::consts::PI;
@@ -29,7 +28,7 @@ const POSITION_TOL: f64 = 8e-4;
 const OCCURRENCE_TOL: f64 = 2e-3;
 const BULGE_DIGITS: usize = 12;
 
-/// A refusal, with the Python implementation's `ValueError` message.
+/// A refusal, with its message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SectionError(pub &'static str);
@@ -66,7 +65,7 @@ fn unit(v: V3) -> Checked<V3> {
 }
 
 internal_entry! {
-/// `_round_clean`: Python's `round`, without a negative zero.
+/// `_round_clean`: rounded to *digits* decimals, without a negative zero.
 pub fn round_clean(value: f64, digits: usize) -> f64 {
     py::without_negative_zero(py::round_to(value, digits))
 }

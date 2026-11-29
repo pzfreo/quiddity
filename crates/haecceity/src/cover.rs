@@ -1,6 +1,5 @@
-//! Whether faces cover a face — what the Python implementation asks of repeated face booleans
-//! (`_support_patches.covered_patch`): cut the patch by each support and see whether the area
-//! left is at most 1e-9 of it.
+//! Whether faces cover a face (`_support_patches.covered_patch`): cut the patch by each
+//! support and see whether the area left is at most 1e-9 of it.
 //!
 //! A support cuts area from the patch only where it lies on the patch's surface, so only
 //! supports on the same plane or cylinder count. In the patch's parameter space the question is

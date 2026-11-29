@@ -39,7 +39,7 @@ pub struct CircularBlindStep {
 }
 
 impl CircularBlindStep {
-    /// The fields after `axis`, in the order the Python dataclass orders them.
+    /// The fields after `axis`, in the order the records are compared by.
     fn sort_key(&self) -> Vec<f64> {
         let mut key = vec![self.radius, self.length];
         key.extend(self.centreline.iter().flatten());

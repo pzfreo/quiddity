@@ -509,25 +509,24 @@ fn sweep(files: &[PathBuf], per_file: impl Fn(usize) -> usize + Sync) -> (usize,
     (count, found.into_iter().flat_map(|(_, p)| p).collect())
 }
 
-/// The default budget: the fixtures under 200 kB outside `captured/`, six mutations each.
-/// `HAECCEITY_SWEEP=N` sweeps every fixture outside `captured/`, every tenth captured one and
+/// The default budget: the fixtures under 200 kB outside `parts/`, six mutations each.
+/// `HAECCEITY_SWEEP=N` sweeps every fixture outside `parts/`, every tenth named part and
 /// the corpus, N mutations per file under 1 MB and N/10 for larger ones.
 #[test]
 fn mutated_fixtures_never_panic() {
     let wide: Option<usize> = std::env::var("HAECCEITY_SWEEP")
         .ok()
         .and_then(|s| s.parse().ok());
-    let captured = |p: &PathBuf| p.components().any(|c| c.as_os_str() == "captured");
+    let named_part = |p: &PathBuf| p.components().any(|c| c.as_os_str() == "parts");
     let mut files = step_files(&common::fixtures());
     match wide {
-        None => {
-            files.retain(|p| !captured(p) && std::fs::metadata(p).is_ok_and(|m| m.len() < 200_000))
-        }
+        None => files
+            .retain(|p| !named_part(p) && std::fs::metadata(p).is_ok_and(|m| m.len() < 200_000)),
         Some(_) => {
             let mut k = 0;
             files.retain(|p| {
-                k += usize::from(captured(p));
-                !captured(p) || k % 10 == 0
+                k += usize::from(named_part(p));
+                !named_part(p) || k % 10 == 0
             });
             if let Some(dir) = common::corpus_dir() {
                 files.extend(step_files(&dir));

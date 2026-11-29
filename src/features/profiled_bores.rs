@@ -37,7 +37,7 @@ pub struct DoubleDBore {
 }
 
 impl DoubleDBore {
-    /// `(axis, location, major_diameter)`, the order Python sorts bores in.
+    /// `(axis, location, major_diameter)`, the order bores are sorted in.
     fn order(&self, other: &Self) -> Ordering {
         py::tuple_order(&self.axis, &other.axis)
             .then_with(|| py::tuple_order(&self.location, &other.location))
@@ -117,8 +117,8 @@ fn discover_with(ctx: &Context<'_>, opts: &DoubleDBoreOptions) -> Vec<Occurrence
 }
 
 internal_entry! {
-/// The evidence path: each bore claims its complete original lateral wall. Refused, as Python
-/// refuses, when a wall is incomplete, has no one valid owner, or is claimed twice.
+/// The evidence path: each bore claims its complete original lateral wall. Refused when a
+/// wall is incomplete, has no one valid owner, or is claimed twice.
 pub fn discover_verified(ctx: &Context<'_>) -> Result<Vec<Occurrence<DoubleDBore>>, EvidenceError> {
     let found = discover(ctx);
     let mut assigned = BTreeSet::new();

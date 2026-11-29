@@ -5,15 +5,15 @@
 //! channel's footprint swept from the far plane to the bore) must be covered by the original
 //! supports, hold no material, and open into air beyond either end and out of the mouth.
 //!
-//! Python builds the cell as a box less the bore cylinder (`Shape.cut`). Over a footprint that
-//! lies strictly inside the bore's single-valued branch the cut is exactly the footprint swept
-//! from the far plane up to that branch, so it is built so here (`capped_prism`, shared with
-//! the pocket and passage proofs): its far face is the expected far rectangle and its planar
-//! faces lie on the far, floor, mouth and wall planes by construction, which are two of Python's
-//! checks. A probe beyond an end is the cell's cap swept by the probe thickness, which is what
-//! Python's translated copy less the cell (`Shape.cut`) leaves while the cell is thicker than
-//! the probe; the probe out of the mouth is measured as the translated copy less its common
-//! part with the cell, as `plane_envelope_passages` does. An unanswered probe, or a cell the
+//! The cell is a box less the bore cylinder. Over a footprint that lies strictly inside the
+//! bore's single-valued branch that cut is exactly the footprint swept from the far plane up to
+//! that branch, so it is built so, without a boolean (`capped_prism`, shared with the pocket and
+//! passage proofs): its far face is the expected far rectangle and its planar faces lie on the
+//! far, floor, mouth and wall planes by construction, which settles two of the proof's checks.
+//! A probe beyond an end is the cell's cap swept by the probe thickness, which is what a
+//! translated copy of the cell less the cell leaves while the cell is thicker than the probe;
+//! the probe out of the mouth is measured as the translated copy less its common part with the
+//! cell, as `plane_envelope_passages` does. An unanswered probe, or a cell the
 //! kernel cannot build, proves nothing, so refuses.
 
 use std::collections::BTreeSet;
@@ -86,8 +86,8 @@ impl Cap {
             } => {
                 // The quadratic in the height of `foot + h run` (measured from the plane through
                 // the origin across the run) on which the point is `radius` from the axis,
-                // written in the offset across the axis: Python's form subtracts the squared
-                // offset along the axis from the squared distance, which loses the height to
+                // written in the offset across the axis: subtracting the squared offset along
+                // the axis from the squared distance instead would lose the height to
                 // cancellation far along the axis.
                 let delta = geom::sub(across(run, foot), centre);
                 let k = geom::dot(axis, run);
@@ -430,7 +430,7 @@ pub(crate) fn empty(ctx: &Context<'_>, owner: usize, probe: Option<&Part>) -> bo
         .is_some_and(|f| f <= 1e-9)
 }
 
-/// What Python's translated copy of the cell less the cell leaves beyond one end, for a move of
+/// What a translated copy of the cell less the cell leaves beyond one end, for a move of
 /// *by* along the run: the end's cap swept by that distance. `None` (the probe proves nothing)
 /// where the cell is not that thick at a footprint corner, where the copy's far end would
 /// reach back into the cell.
@@ -611,7 +611,7 @@ pub(crate) fn branch_extent(cap: &Cap, run: V3, footprint: &[V3]) -> Option<(f64
 
 internal_entry! {
 /// The channel proof (`prove_cylindrical_channel`): `None` for anything outside the contract,
-/// including an axis name outside `x`, `y`, `z` (where Python raises and swallows).
+/// including an axis name outside `x`, `y`, `z`.
 pub fn prove(
     ctx: &Context<'_>,
     surfaces: &EffectiveFaces<'_, '_>,

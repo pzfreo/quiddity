@@ -8,15 +8,13 @@
 //! line/arc wire), polygonal pockets and passages ending on a native cylinder, and polygonal
 //! passages under a two-plane roof. A floor reading is proved by volume probes: the swept
 //! section holds no material, the slab past its mouth is air and the slab under its floor is
-//! material. Each projection rounds the proof to the publication grid and refuses (with
-//! Python's message) when that moves the whole occurrence by more than 0.002.
+//! material. Each projection rounds the proof to the publication grid and refuses (with a
+//! message) when that moves the whole occurrence by more than 0.002.
 //!
-//! Python catches its own `RuntimeError`, `TypeError`, `ValueError` and `ZeroDivisionError`
-//! around a probe or a projection and drops that one candidate; here a refused projection is
-//! an `Err` the caller drops the same way, and a probe the kernel cannot build or answer proves
-//! nothing (Python's kernel raises there). The values Python computes outside those guards
-//! (a frame, a body reference, an occurrence) refuse the whole discovery, as Python's raise
-//! does.
+//! A refused probe or projection drops that one candidate: a refused projection is an `Err`
+//! the caller drops, and a probe the kernel cannot build or answer proves nothing. The values
+//! computed outside those guards (a frame, a body reference, an occurrence) refuse the whole
+//! discovery.
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -190,8 +188,8 @@ fn cross(a: V3, b: V3) -> V3 {
 }
 
 /// The unit direction turned to point along its largest component, ties to the later axis, and
-/// round-off components cleared (`_canonical`). `None` for a degenerate direction (Python's
-/// "direction must be nonzero"); every caller passes a unit normal or axis.
+/// round-off components cleared (`_canonical`). `None` for a degenerate direction
+/// ("direction must be nonzero"); every caller passes a unit normal or axis.
 fn canonical(vector: V3) -> Option<V3> {
     let mut value = py::unit(vector)?;
     let pivot = (0..3)
@@ -342,7 +340,7 @@ fn polygonal_section(part: &Part, floor: usize, frame: &LocalFrame) -> Option<Pl
     .ok()
 }
 
-/// A flat end plane (Python's default `SectionEnd` surface).
+/// A flat end plane (the default `SectionEnd` surface).
 fn flat() -> Checked<EndSurface> {
     Ok(EndSurface::Planar(PlanarEndSurface::new(
         "plane",
@@ -806,7 +804,7 @@ fn one_polygonal_candidate(ctx: &Context<'_>, floor: usize) -> Checked<Option<Ca
         return Ok(None);
     }
     let Some(centre) = face_center(part, floor) else {
-        // Python's `center()` measures any face; the kernel could not integrate this one.
+        // The kernel could not integrate this face, so it has no centre.
         return Ok(None);
     };
     let frame = LocalFrame::canonical(depth, centre)?;
@@ -1261,7 +1259,7 @@ pub fn plane_envelope_geometry(
 }
 }
 
-/// Python's `math.sqrt`, which refuses a negative argument.
+/// `math.sqrt`, refusing a negative argument.
 fn sqrt(value: f64) -> Checked<f64> {
     if value < 0.0 {
         return refuse("math domain error");
@@ -1269,7 +1267,7 @@ fn sqrt(value: f64) -> Checked<f64> {
     Ok(value.sqrt())
 }
 
-/// Python's tuple order of two vertex chains: vertex by vertex, each by point then bulge.
+/// The tuple order of two vertex chains: vertex by vertex, each by point then bulge.
 fn chain_order(a: &[PassageSectionVertex], b: &[PassageSectionVertex]) -> Ordering {
     let flat = |s: &[PassageSectionVertex]| -> Vec<f64> {
         s.iter()
@@ -1279,7 +1277,7 @@ fn chain_order(a: &[PassageSectionVertex], b: &[PassageSectionVertex]) -> Orderi
     py::tuple_order(&flat(a), &flat(b))
 }
 
-/// The open profile through *chain* (Python's `OpenSectionProfile("open", chain, (chain[-1]
+/// The open profile through *chain* (`OpenSectionProfile("open", chain, (chain[-1]
 /// .point, chain[0].point), _open_profile_material_side(chain))`).
 fn open_profile(chain: Vec<PassageSectionVertex>) -> Checked<OpenSectionProfile> {
     let side = open_profile_material_side(&chain)?;
@@ -1599,7 +1597,7 @@ pub fn seat_geometry(seat: &CylindricalSeatProof) -> Checked<SectionRecessGeomet
 }
 
 /// What one floor reader makes of one planar face: `None`, a candidate, or (only the polygonal
-/// reader, from a value Python computes outside its guards) a refusal.
+/// reader, from a value computed outside its guards) a refusal.
 pub type FloorReading = Checked<Option<Candidate>>;
 
 /// Each planar face with its three `floor_readings`, in face order.
@@ -1775,7 +1773,7 @@ fn candidates_reading(
             });
         }
     }
-    // Python sorts a set; equal keys keep the order found here.
+    // Equal keys keep the order found here.
     found.sort_by(|a, b| {
         a.constituent_faces
             .cmp(&b.constituent_faces)

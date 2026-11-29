@@ -2,7 +2,7 @@
 //! [`Part::face_mass`] area against itself with the part moved by a translation and a generic
 //! rotation.
 //!
-//! The port integrates eligible STEP master trims and otherwise projects the 3D edges.
+//! The kernel integrates eligible STEP master trims and otherwise projects the 3D edges.
 
 mod common;
 

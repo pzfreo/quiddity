@@ -100,7 +100,7 @@ pub fn discover_verified(
 }
 
 internal_entry! {
-/// The evidence path as Python's locally degraded run takes it (`_discover_plates` on a graph
+/// The evidence path as a locally degraded run takes it (`_discover_plates` on a graph
 /// with `local_degradation` set): a plate any of whose low or high faces proves no one valid
 /// solid ([`evidence::locally_valid_solid`]) is skipped instead of refusing every plate, before
 /// plates are deduplicated by key; the reuse check is made over the plates kept.
@@ -273,7 +273,7 @@ fn proposals(
             }
             // Acceptance uses the band midpoints (the event keys), so it is symmetric under
             // reversal. The published lo/hi below are the bands' outer planes, so a wide band
-            // can publish a plate thicker than `maximum_thickness` (the captured 6d359acf
+            // can publish a plate thicker than `maximum_thickness` (the 6d359acf
             // fixture is accepted on 8.24995 and publishes 8.4999); the band, not its outer
             // plane, is what the threshold judges (#71).
             let thickness = high - low;

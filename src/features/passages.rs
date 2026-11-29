@@ -1,19 +1,18 @@
 //! Prismatic passages (`quiddity.passages`): a void running through the material, its walls a
 //! closed ring of planar faces capped at neither end.
 //!
-//! Two entry points, as in Python. `recognise_section_passages` publishes `SectionPassage`
+//! Two entry points. `recognise_section_passages` publishes `SectionPassage`
 //! records from the section-ring proposals ([`super::section_passages`]): the section in a
 //! canonical run-local frame, on any run direction, with the termination planes' gradients.
 //! `recognise_passages` is the frozen pre-0.4 finder over principal-axis rings
 //! ([`super::rings`]), kept for its legacy `Passage` value; each section passage that it also
 //! found must reproduce that value, and a disagreement is refused, not resolved.
 //!
-//! Python raises `ValueError` on internal inconsistencies (competing roster matches, a changed
-//! body, a serialisation that moves the geometry, an irreproducible legacy value): here those are
-//! [`PassageError`] refusals, never a silent drop. Python's `ledger` argument to
-//! `recognise_passages` is retired there (`PassageCompatibilityError`) and has no counterpart.
-//! Python's `local_degradation` graph mode, which skips proposals without a common valid solid
-//! on the evidence path, is not ported: the default inventory retries in it on three corpus
+//! Internal inconsistencies (competing roster matches, a changed body, a serialisation that
+//! moves the geometry, an irreproducible legacy value) are [`PassageError`] refusals, never a
+//! silent drop. `recognise_passages` takes no `ledger` argument. There is no
+//! `local_degradation` graph mode, which would skip proposals without a common valid solid on
+//! the evidence path: the default inventory retries in it on three corpus
 //! parts, and this family's check of the flag is reached on none of them (`tests/local_degradation.rs`).
 
 use std::fmt;
@@ -36,7 +35,7 @@ use crate::kernel::py;
 
 const SECTION_SERIALIZATION_LIMIT: f64 = 0.002;
 
-/// A refusal, with the Python implementation's `ValueError` message.
+/// A refusal, with its message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PassageError(pub &'static str);
@@ -145,7 +144,7 @@ impl PassageFrame {
     /// within the serialization tolerances (`PassageFrame.__post_init__`).
     pub fn new(origin: Placed<V3>, run: V3, u: V3, v: V3) -> Checked<Self> {
         let value = numbers(*origin, "origin must contain finite numbers")?;
-        // A negative zero is cleared as Python's `_numbers` does; a published origin has none.
+        // A negative zero is cleared, as `_numbers` does; a published origin has none.
         let origin = if value == *origin {
             origin
         } else {
@@ -319,7 +318,7 @@ impl SectionPassage {
 internal_entry! {
 /// Recognise the legacy prismatic passages of *part* (`recognise_passages`): one per closed
 /// ring capped at neither end, by axis then centre. Through slots are reported too (a closed
-/// uncapped ring); Python's aggregate reconciles them, and neither does it here.
+/// uncapped ring); this entry point does not reconcile them.
 pub fn recognise_passages(part: &Part) -> Vec<Passage> {
     legacy_roster(&Context::new(part))
         .into_iter()
@@ -329,8 +328,8 @@ pub fn recognise_passages(part: &Part) -> Vec<Passage> {
 }
 
 internal_entry! {
-/// Recognise the section passages of *part* (`recognise_section_passages`), or the refusal
-/// Python raises.
+/// Recognise the section passages of *part* (`recognise_section_passages`), or the
+/// refusal.
 pub fn recognise_section_passages(part: &Part) -> Checked<Vec<SectionPassage>> {
     Ok(super::records(discover(&Context::new(part))?))
 }
@@ -356,7 +355,7 @@ pub fn discover(ctx: &Context<'_>) -> Checked<Vec<Occurrence<SectionPassage>>> {
 }
 
 internal_entry! {
-/// Each section passage's frozen compatibility view (Python's `passage_compatibility`), in
+/// Each section passage's frozen compatibility view (`passage_compatibility`), in
 /// `discover`'s order: the slot grouping reconciliation reads ([`super::reconcile`]).
 pub fn compatibility_views(ctx: &Context<'_>) -> Checked<Vec<PassageCompatibilityView>> {
     Ok(discover_section_passages(ctx)?
@@ -615,7 +614,7 @@ pub(super) fn find_section_passages(ctx: &Context<'_>) -> Checked<Vec<Found>> {
         if common_valid_solid(part, &proposal.nodes) != Some(proposal.solid) {
             return refuse("section passage body authority changed before issuance");
         }
-        // Python's `body_adapter.validate` re-checks the occurrence's run-owned body: the
+        // No separate re-check of the occurrence's run-owned body is needed: the
         // proposal's occurrence was validated against its issuer when it was built and cannot
         // change since.
         let historical = roster

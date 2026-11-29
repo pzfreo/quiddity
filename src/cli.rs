@@ -1,6 +1,6 @@
 //! `quiddity <file.step>`: recognise a STEP file's features and print them as JSON: each
 //! family's records at the top level, their `fingerprints`, and the versioned recognition
-//! `document` (`crate::recognition`: per feature its family, Python record type, defining
+//! `document` (`crate::recognition`: per feature its family, record type, defining
 //! faces and record). The part is recognised in its own frame and the records reported in the
 //! file's coordinates; nonprincipal directions use vectors and record-owned origins. The
 //! document gives the recognition frame as provenance. A part with no frame (no plane or cylinder, no material)

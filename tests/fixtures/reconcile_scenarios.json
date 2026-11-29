@@ -1,0 +1,1381 @@
+{
+ "description": "Synthetic face-group scenarios for reconcile_faces, each with the decisions it must give: the branches the corpus does not reach.",
+ "scenarios": [
+  {
+   "name": "a pocket inside an edge-open circular pocket and a passage",
+   "families": {
+    "pockets": [
+     [
+      1,
+      2
+     ]
+    ],
+    "edge_open_circular_pockets": [
+     [
+      1,
+      2,
+      5
+     ]
+    ],
+    "passages": [
+     [
+      1,
+      2,
+      6,
+      7
+     ]
+    ]
+   },
+   "pocket_constituent": [
+    [
+     1,
+     2,
+     3
+    ]
+   ],
+   "passage_groupings": [
+    null
+   ],
+   "expected": {
+    "decisions": [
+     {
+      "decisions": [
+       {
+        "outcome": "rejected",
+        "reason": "recess.pocket_superseded_by_edge_open_circular_pocket",
+        "related": [
+         [
+          1,
+          2,
+          5
+         ]
+        ]
+       }
+      ],
+      "faces": [
+       1,
+       2
+      ],
+      "family": "pockets"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a blind slot wins a pocket only by the pocket's constituent faces",
+   "families": {
+    "pockets": [
+     [
+      1,
+      2
+     ],
+     [
+      10,
+      11
+     ]
+    ],
+    "rectangular_blind_slots": [
+     [
+      1,
+      2,
+      3
+     ],
+     [
+      10,
+      11
+     ]
+    ]
+   },
+   "pocket_constituent": [
+    [
+     1,
+     2,
+     3
+    ],
+    [
+     10,
+     11,
+     12
+    ]
+   ],
+   "expected": {
+    "decisions": [
+     {
+      "decisions": [
+       {
+        "outcome": "rejected",
+        "reason": "recess.pocket_superseded_by_rectangular_blind_slot",
+        "related": [
+         [
+          1,
+          2,
+          3
+         ]
+        ]
+       }
+      ],
+      "faces": [
+       1,
+       2
+      ],
+      "family": "pockets"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a non-rectangular ring wins a pocket; a four-sided ring yields to one",
+   "families": {
+    "pockets": [
+     [
+      1,
+      2
+     ],
+     [
+      20,
+      21
+     ]
+    ],
+    "prismatic_pockets": [
+     [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+     ],
+     [
+      20,
+      21,
+      22,
+      23
+     ]
+    ]
+   },
+   "pocket_constituent": [
+    [
+     1,
+     2
+    ],
+    [
+     20,
+     21,
+     30
+    ]
+   ],
+   "prismatic_sides": [
+    6,
+    4
+   ],
+   "expected": {
+    "decisions": [
+     {
+      "decisions": [
+       {
+        "outcome": "rejected",
+        "reason": "recess.pocket_superseded_by_prismatic",
+        "related": [
+         [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+         ]
+        ]
+       }
+      ],
+      "faces": [
+       1,
+       2
+      ],
+      "family": "pockets"
+     },
+     {
+      "decisions": [
+       {
+        "outcome": "rejected",
+        "reason": "recess.prismatic_superseded_by_pocket",
+        "related": [
+         [
+          20,
+          21
+         ]
+        ]
+       }
+      ],
+      "faces": [
+       20,
+       21,
+       22,
+       23
+      ],
+      "family": "prismatic_pockets"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a five-sided ring with no rectangular reading wins the pocket inside it",
+   "families": {
+    "pockets": [
+     [
+      1,
+      2
+     ]
+    ],
+    "prismatic_pockets": [
+     [
+      1,
+      2,
+      3,
+      4,
+      5
+     ]
+    ]
+   },
+   "pocket_constituent": [
+    [
+     1,
+     2
+    ]
+   ],
+   "prismatic_sides": [
+    5
+   ],
+   "expected": {
+    "decisions": [
+     {
+      "decisions": [
+       {
+        "outcome": "rejected",
+        "reason": "recess.pocket_superseded_by_prismatic",
+        "related": [
+         [
+          1,
+          2,
+          3,
+          4,
+          5
+         ]
+        ]
+       }
+      ],
+      "faces": [
+       1,
+       2
+      ],
+      "family": "pockets"
+     }
+    ]
+   }
+  },
+  {
+   "name": "slots yield to accepted pockets, rings and pooled passages, not rejected ones",
+   "families": {
+    "slots": [
+     [
+      1,
+      2
+     ],
+     [
+      30,
+      31
+     ],
+     [
+      40,
+      45
+     ],
+     [
+      50,
+      51
+     ],
+     [
+      60,
+      61
+     ],
+     [
+      70,
+      71
+     ]
+    ],
+    "pockets": [
+     [
+      1,
+      2,
+      3,
+      4
+     ],
+     [
+      60,
+      61
+     ]
+    ],
+    "edge_open_circular_pockets": [
+     [
+      60,
+      61,
+      62
+     ]
+    ],
+    "prismatic_pockets": [
+     [
+      30,
+      31,
+      32,
+      33,
+      34,
+      35
+     ],
+     [
+      70,
+      71,
+      72,
+      73
+     ]
+    ],
+    "passages": [
+     [
+      40,
+      41,
+      42
+     ],
+     [
+      43,
+      44,
+      45
+     ],
+     [
+      50,
+      51,
+      52,
+      53
+     ],
+     [
+      70,
+      71,
+      72,
+      73,
+      74
+     ]
+    ]
+   },
+   "pocket_constituent": [
+    [
+     1,
+     2,
+     3,
+     4
+    ],
+    [
+     60,
+     61
+    ]
+   ],
+   "prismatic_sides": [
+    6,
+    4
+   ],
+   "passage_groupings": [
+    [
+     "z",
+     [
+      [
+       0.0,
+       0.0
+      ],
+      [
+       1.0,
+       0.0
+      ],
+      [
+       0.0,
+       1.0
+      ]
+     ],
+     3
+    ],
+    [
+     "z",
+     [
+      [
+       0.0,
+       0.0
+      ],
+      [
+       1.0,
+       0.0
+      ],
+      [
+       0.0,
+       1.0
+      ]
+     ],
+     3
+    ],
+    [
+     "x",
+     [
+      [
+       0.0,
+       0.0
+      ],
+      [
+       1.0,
+       0.0
+      ],
+      [
+       1.0,
+       1.0
+      ],
+      [
+       0.0,
+       1.0
+      ]
+     ],
+     4
+    ],
+    null
+   ],
+   "expected": {
+    "decisions": [
+     {
+      "decisions": [
+       {
+        "outcome": "rejected",
+        "reason": "recess.passage_superseded_by_slot",
+        "related": [
+         [
+          50,
+          51
+         ]
+        ]
+       }
+      ],
+      "faces": [
+       50,
+       51,
+       52,
+       53
+      ],
+      "family": "passages"
+     },
+     {
+      "decisions": [
+       {
+        "outcome": "rejected",
+        "reason": "recess.pocket_superseded_by_edge_open_circular_pocket",
+        "related": [
+         [
+          60,
+          61,
+          62
+         ]
+        ]
+       }
+      ],
+      "faces": [
+       60,
+       61
+      ],
+      "family": "pockets"
+     },
+     {
+      "decisions": [
+       {
+        "outcome": "rejected",
+        "reason": "recess.slot_superseded_by_pocket",
+        "related": [
+         [
+          1,
+          2,
+          3,
+          4
+         ]
+        ]
+       }
+      ],
+      "faces": [
+       1,
+       2
+      ],
+      "family": "slots"
+     },
+     {
+      "decisions": [
+       {
+        "outcome": "rejected",
+        "reason": "recess.slot_superseded_by_prismatic",
+        "related": [
+         [
+          30,
+          31,
+          32,
+          33,
+          34,
+          35
+         ]
+        ]
+       }
+      ],
+      "faces": [
+       30,
+       31
+      ],
+      "family": "slots"
+     },
+     {
+      "decisions": [
+       {
+        "outcome": "rejected",
+        "reason": "recess.slot_superseded_by_passage",
+        "related": [
+         [
+          40,
+          41,
+          42
+         ],
+         [
+          43,
+          44,
+          45
+         ]
+        ]
+       }
+      ],
+      "faces": [
+       40,
+       45
+      ],
+      "family": "slots"
+     },
+     {
+      "decisions": [
+       {
+        "outcome": "rejected",
+        "reason": "recess.slot_superseded_by_prismatic",
+        "related": [
+         [
+          70,
+          71,
+          72,
+          73
+         ]
+        ]
+       }
+      ],
+      "faces": [
+       70,
+       71
+      ],
+      "family": "slots"
+     }
+    ]
+   }
+  },
+  {
+   "name": "passages pool only within one exact axis and section",
+   "families": {
+    "slots": [
+     [
+      40,
+      45
+     ]
+    ],
+    "passages": [
+     [
+      40,
+      41,
+      42
+     ],
+     [
+      43,
+      44,
+      45
+     ]
+    ]
+   },
+   "passage_groupings": [
+    [
+     "z",
+     [
+      [
+       0.0,
+       0.0
+      ],
+      [
+       1.0,
+       0.0
+      ],
+      [
+       0.0,
+       1.0
+      ]
+     ],
+     3
+    ],
+    [
+     "y",
+     [
+      [
+       0.0,
+       0.0
+      ],
+      [
+       1.0,
+       0.0
+      ],
+      [
+       0.0,
+       1.0
+      ]
+     ],
+     3
+    ]
+   ],
+   "expected": {
+    "decisions": []
+   }
+  },
+  {
+   "name": "a passage without a side count has no grouping and pools with nothing",
+   "families": {
+    "slots": [
+     [
+      1,
+      4
+     ]
+    ],
+    "passages": [
+     [
+      1,
+      2
+     ],
+     [
+      3,
+      4
+     ]
+    ]
+   },
+   "passage_groupings": [
+    [
+     "z",
+     [
+      [
+       0.0,
+       0.0
+      ],
+      [
+       1.0,
+       0.0
+      ],
+      [
+       0.0,
+       1.0
+      ]
+     ],
+     null
+    ],
+    [
+     "z",
+     [
+      [
+       0.0,
+       0.0
+      ],
+      [
+       1.0,
+       0.0
+      ],
+      [
+       0.0,
+       1.0
+      ]
+     ],
+     null
+    ]
+   ],
+   "expected": {
+    "decisions": []
+   }
+  },
+  {
+   "name": "a hole yields only to a Double-D bore strictly containing it",
+   "families": {
+    "holes": [
+     [
+      1
+     ],
+     [
+      5,
+      6
+     ],
+     []
+    ],
+    "double_d_bores": [
+     [
+      1,
+      2,
+      3
+     ],
+     [
+      5,
+      6
+     ]
+    ]
+   },
+   "expected": {
+    "decisions": [
+     {
+      "decisions": [
+       {
+        "outcome": "rejected",
+        "reason": "bore.hole_superseded_by_double_d_bore",
+        "related": [
+         [
+          1,
+          2,
+          3
+         ]
+        ]
+       }
+      ],
+      "faces": [
+       1
+      ],
+      "family": "holes"
+     }
+    ]
+   }
+  },
+  {
+   "name": "thin walls take plates, bosses and risers no earlier rule decided",
+   "families": {
+    "thin_wall_bodies": [
+     [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+     ],
+     [
+      3,
+      4
+     ]
+    ],
+    "plates": [
+     [
+      1,
+      2
+     ],
+     [
+      11
+     ]
+    ],
+    "bosses": [
+     [
+      3
+     ],
+     [
+      4
+     ]
+    ],
+    "turned_steps": [
+     [
+      3
+     ]
+    ],
+    "risers": [
+     [
+      5
+     ],
+     [
+      12
+     ],
+     []
+    ]
+   },
+   "expected": {
+    "decisions": [
+     {
+      "decisions": [
+       {
+        "outcome": "rejected",
+        "reason": "turned.boss_superseded_by_step",
+        "related": [
+         [
+          3
+         ]
+        ]
+       }
+      ],
+      "faces": [
+       3
+      ],
+      "family": "bosses"
+     },
+     {
+      "decisions": [
+       {
+        "outcome": "rejected",
+        "reason": "wall.boss_superseded_by_body",
+        "related": [
+         [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10
+         ],
+         [
+          3,
+          4
+         ]
+        ]
+       }
+      ],
+      "faces": [
+       4
+      ],
+      "family": "bosses"
+     },
+     {
+      "decisions": [
+       {
+        "outcome": "rejected",
+        "reason": "wall.plate_superseded_by_body",
+        "related": [
+         [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10
+         ]
+        ]
+       }
+      ],
+      "faces": [
+       1,
+       2
+      ],
+      "family": "plates"
+     },
+     {
+      "decisions": [
+       {
+        "outcome": "rejected",
+        "reason": "wall.riser_superseded_by_body",
+        "related": [
+         [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10
+         ]
+        ]
+       }
+      ],
+      "faces": [
+       5
+      ],
+      "family": "risers"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a fillet a circular blind step has taken covers no blend",
+   "families": {
+    "fillets": [
+     [
+      1
+     ],
+     [
+      2
+     ],
+     [
+      3
+     ]
+    ],
+    "circular_blind_steps": [
+     [
+      1,
+      9
+     ]
+    ],
+    "blends": [
+     [
+      1,
+      2
+     ],
+     [
+      2,
+      3
+     ],
+     [
+      4
+     ]
+    ]
+   },
+   "expected": {
+    "decisions": [
+     {
+      "decisions": [
+       {
+        "outcome": "rejected",
+        "reason": "blend.chain_superseded_by_fillet",
+        "related": [
+         [
+          2
+         ],
+         [
+          3
+         ]
+        ]
+       }
+      ],
+      "faces": [
+       2,
+       3
+      ],
+      "family": "blends"
+     },
+     {
+      "decisions": [
+       {
+        "outcome": "rejected",
+        "reason": "blend.fillet_superseded_by_circular_blind_step",
+        "related": [
+         [
+          1,
+          9
+         ]
+        ]
+       }
+      ],
+      "faces": [
+       1
+      ],
+      "family": "fillets"
+     }
+    ]
+   }
+  },
+  {
+   "name": "chamfers on a slant; steps and grooves related both ways",
+   "families": {
+    "chamfers": [
+     [
+      1
+     ],
+     [
+      2
+     ],
+     [
+      1,
+      7
+     ]
+    ],
+    "angled_steps": [
+     [
+      1
+     ],
+     [
+      7
+     ]
+    ],
+    "turned_steps": [
+     [
+      10,
+      11
+     ],
+     [
+      12
+     ],
+     [
+      11,
+      14
+     ]
+    ],
+    "grooves": [
+     [
+      11
+     ],
+     [
+      13
+     ],
+     []
+    ]
+   },
+   "expected": {
+    "decisions": [
+     {
+      "decisions": [
+       {
+        "outcome": "rejected",
+        "reason": "bevel.chamfer_superseded_by_angled_step",
+        "related": [
+         [
+          1
+         ]
+        ]
+       }
+      ],
+      "faces": [
+       1
+      ],
+      "family": "chamfers"
+     },
+     {
+      "decisions": [
+       {
+        "outcome": "rejected",
+        "reason": "bevel.chamfer_superseded_by_angled_step",
+        "related": [
+         [
+          1
+         ],
+         [
+          7
+         ]
+        ]
+       }
+      ],
+      "faces": [
+       1,
+       7
+      ],
+      "family": "chamfers"
+     },
+     {
+      "decisions": [
+       {
+        "outcome": "accepted",
+        "reason": "turned.groove_step_compatible",
+        "related": [
+         [
+          10,
+          11
+         ],
+         [
+          11,
+          14
+         ]
+        ]
+       }
+      ],
+      "faces": [
+       11
+      ],
+      "family": "grooves"
+     },
+     {
+      "decisions": [
+       {
+        "outcome": "accepted",
+        "reason": "turned.step_groove_compatible",
+        "related": [
+         [
+          11
+         ]
+        ]
+       }
+      ],
+      "faces": [
+       10,
+       11
+      ],
+      "family": "turned_steps"
+     },
+     {
+      "decisions": [
+       {
+        "outcome": "accepted",
+        "reason": "turned.step_groove_compatible",
+        "related": [
+         [
+          11
+         ]
+        ]
+       }
+      ],
+      "faces": [
+       11,
+       14
+      ],
+      "family": "turned_steps"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a passage both a slot and an oriented slot decide refuses",
+   "families": {
+    "passages": [
+     [
+      1,
+      2,
+      3,
+      4
+     ]
+    ],
+    "slots": [
+     [
+      1,
+      2
+     ]
+    ],
+    "oriented_slots": [
+     [
+      1,
+      2,
+      3,
+      4
+     ]
+    ]
+   },
+   "passage_groupings": [
+    [
+     "z",
+     [
+      [
+       0.0,
+       0.0
+      ],
+      [
+       1.0,
+       0.0
+      ],
+      [
+       1.0,
+       1.0
+      ],
+      [
+       0.0,
+       1.0
+      ]
+     ],
+     4
+    ]
+   ],
+   "error": "physical candidate received more than one disposition",
+   "expected": {
+    "error": "physical candidate received more than one disposition"
+   }
+  },
+  {
+   "name": "empty evidence proves no containment",
+   "families": {
+    "pockets": [
+     []
+    ],
+    "slots": [
+     []
+    ],
+    "passages": [
+     [
+      1
+     ]
+    ],
+    "prismatic_pockets": [
+     [
+      1,
+      2,
+      3,
+      4
+     ]
+    ],
+    "fillets": [
+     []
+    ],
+    "circular_blind_steps": [
+     [
+      1
+     ]
+    ],
+    "blends": [
+     []
+    ],
+    "bosses": [
+     []
+    ],
+    "turned_steps": [
+     []
+    ],
+    "oriented_slots": [
+     []
+    ],
+    "chamfers": [
+     []
+    ],
+    "angled_steps": [
+     []
+    ]
+   },
+   "pocket_constituent": [
+    []
+   ],
+   "prismatic_sides": [
+    4
+   ],
+   "passage_groupings": [
+    [
+     "z",
+     [
+      [
+       0.0,
+       0.0
+      ],
+      [
+       1.0,
+       0.0
+      ],
+      [
+       1.0,
+       1.0
+      ],
+      [
+       0.0,
+       1.0
+      ]
+     ],
+     4
+    ]
+   ],
+   "expected": {
+    "decisions": []
+   }
+  },
+  {
+   "name": "pocket_floor_fillets",
+   "families": {
+    "pockets": [
+     [
+      0,
+      1,
+      2
+     ]
+    ],
+    "fillets": [
+     [
+      2
+     ]
+    ]
+   },
+   "pocket_constituent": [
+    [
+     0,
+     1,
+     2,
+     3
+    ]
+   ],
+   "pocket_floor_fillets": [
+    [
+     2
+    ]
+   ],
+   "expected": {
+    "decisions": [
+     {
+      "decisions": [
+       {
+        "outcome": "rejected",
+        "reason": "blend.fillet_superseded_by_pocket",
+        "related": [
+         [
+          0,
+          1,
+          2
+         ]
+        ]
+       }
+      ],
+      "faces": [
+       2
+      ],
+      "family": "fillets"
+     }
+    ]
+   }
+  },
+  {
+   "name": "pocket_floor_blends",
+   "families": {
+    "pockets": [
+     [
+      0,
+      1,
+      2
+     ]
+    ],
+    "blends": [
+     [
+      2
+     ]
+    ]
+   },
+   "pocket_constituent": [
+    [
+     0,
+     1,
+     2,
+     3
+    ]
+   ],
+   "pocket_floor_fillets": [
+    [
+     2
+    ]
+   ],
+   "expected": {
+    "decisions": [
+     {
+      "decisions": [
+       {
+        "outcome": "rejected",
+        "reason": "blend.chain_superseded_by_pocket",
+        "related": [
+         [
+          0,
+          1,
+          2
+         ]
+        ]
+       }
+      ],
+      "faces": [
+       2
+      ],
+      "family": "blends"
+     }
+    ]
+   }
+  }
+ ]
+}

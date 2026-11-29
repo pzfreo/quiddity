@@ -1,4 +1,4 @@
-//! Rust frame snapshots (axes 1e-9, origin 1e-9 of part size) and unchanged motion-equivariance references.
+//! Part frames: motion equivariance (axes 1e-9, origin 1e-9 of part size) and frame behaviour.
 
 use super::common;
 
@@ -8,7 +8,6 @@ use quiddity::frames::{
     FrameGauge, FrameRefusal, FramedError, PartFrame, infer_part_frame, prepare_framed_step,
 };
 use quiddity::kernel::step::{IDENTITY, Placement, read_step_file_placed, read_step_placed};
-use serde_json::Value;
 
 /// The rotation by *degrees* about *axis* (Rodrigues), then *translation*.
 fn motion(axis: [f64; 3], degrees: f64, translation: [f64; 3]) -> Placement {
@@ -38,25 +37,10 @@ fn motion(axis: [f64; 3], degrees: f64, translation: [f64; 3]) -> Placement {
     ]
 }
 
-fn captured() -> Value {
-    common::load("captured/frames.json")
-}
-
-fn captured_motion(captured: &Value) -> Placement {
-    let m = &captured["motion"];
-    let v = |k: &str| -> [f64; 3] {
-        let a = m[k].as_array().unwrap();
-        [0, 1, 2].map(|i| a[i].as_f64().unwrap())
-    };
-    motion(
-        v("axis"),
-        m["angle_degrees"].as_f64().unwrap(),
-        v("translation"),
-    )
-}
-
-fn vector(v: &Value) -> [f64; 3] {
-    [0, 1, 2].map(|i| v[i].as_f64().unwrap())
+/// The generic motion the equivariance check moves every part by: 37° about (1, 2, 3), then a
+/// translation moving every axis.
+fn generic_motion() -> Placement {
+    motion([1.0, 2.0, 3.0], 37.0, [123.456, -78.9, 41.3])
 }
 
 fn largest_difference(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -113,11 +97,11 @@ fn equivariance(
     }
 }
 
-/// Also checks that the port's frame moves with the part: listed as case `equivariance`.
+/// The frame of every corpus part and named fixture moves with the part, except the listed
+/// (`references/frame_equivariance.json`) differences.
 #[test]
-fn rust_snapshot_frames_and_equivariance() {
-    let captured = captured();
-    let generic = captured_motion(&captured);
+fn frames_are_equivariant() {
+    let generic = generic_motion();
     let corpus = common::corpus_dir();
     if corpus.is_none() {
         assert!(
@@ -128,54 +112,19 @@ fn rust_snapshot_frames_and_equivariance() {
     let known = common::load("references/frame_equivariance.json");
     let known = known.as_array().unwrap();
     common::check_verdicts("references/frame_equivariance.json", known);
-    let parts: Vec<&Value> = captured["parts"].as_array().unwrap().iter().collect();
-    let path = |entry: &Value| -> Option<PathBuf> {
-        let file = entry["file"].as_str().unwrap();
-        match entry["source"].as_str().unwrap() {
-            "built" => Some(common::fixtures().join("captured/frames").join(file)),
-            "fixture" => Some(common::fixtures().join(file)),
-            _ => corpus.as_ref().map(|d| d.join(file)),
-        }
-    };
-    let found = common::parallel::map(&parts, |entry| {
-        let file = entry["file"].as_str().unwrap();
-        let Some(path) = path(entry) else {
-            return Vec::new();
-        };
+    let corpus_parts = corpus
+        .as_ref()
+        .map_or_else(Vec::new, |dir| common::corpus_parts(dir));
+    let mut parts: Vec<(String, PathBuf)> = corpus_parts.clone();
+    parts.extend(common::named_fixtures());
+    let found = common::parallel::map(&parts, |(file, path)| {
         let mut out = Vec::new();
         let mut frames = Vec::new();
-        let mut snapshot = serde_json::Map::new();
-        for (case, placement) in [("frame", IDENTITY), ("moved", generic)] {
-            let part = read_step_file_placed(&path, &placement).unwrap();
+        for placement in [IDENTITY, generic] {
+            let part = read_step_file_placed(path, &placement).unwrap();
             let size = part.bounds().diagonal();
-            let frame = infer_part_frame(&part);
-            let value = frame.as_ref().map_or_else(
-                |r| serde_json::json!({"refused":r.as_str()}),
-                |f| serde_json::to_value(f).unwrap(),
-            );
-            snapshot.insert(case.into(), value);
-            frames.push((frame, size));
+            frames.push((infer_part_frame(&part), size));
         }
-        let equal = |a: &Value, b: &Value| {
-            ["frame", "moved"].iter().enumerate().all(|(i, case)| {
-                let (a, b) = (&a[case], &b[case]);
-                if a.get("refused").is_some() || b.get("refused").is_some() {
-                    return a == b;
-                }
-                a["gauge"] == b["gauge"]
-                    && ["x", "y", "z"]
-                        .iter()
-                        .all(|k| largest_difference(vector(&a[k]), vector(&b[k])) <= 1e-9)
-                    && largest_difference(vector(&a["origin"]), vector(&b["origin"]))
-                        <= 1e-9 * frames[i].1.max(1.0)
-            })
-        };
-        common::snapshot::check_with(
-            &common::fixtures(),
-            &format!("frames/{}/{}", entry["source"].as_str().unwrap(), file),
-            &Value::Object(snapshot),
-            &equal,
-        );
         let (fields, off, text) = equivariance(&generic, &frames[0].0, &frames[1].0, frames[0].1);
         if !fields.is_empty() {
             out.push((file.to_string(), "equivariance", fields, off, text));
@@ -215,9 +164,11 @@ fn rust_snapshot_frames_and_equivariance() {
         }
     }
     for (i, k) in known.iter().enumerate() {
-        let corpus_entry = parts
+        let corpus_entry = common::load("corpus.json")["files"]
+            .as_array()
+            .unwrap()
             .iter()
-            .any(|p| p["file"] == k["file"] && p["source"] == "corpus");
+            .any(|p| p["file"] == k["file"]);
         if !seen.contains(&i) && !(corpus_entry && corpus.is_none()) {
             problems.push(format!("{k} is listed but now agrees: remove it"));
         }
@@ -225,7 +176,7 @@ fn rust_snapshot_frames_and_equivariance() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
-/// Python's `test_frame_point_transforms_are_inverse`.
+/// A frame's point transforms are inverse.
 #[test]
 fn frame_point_transforms_are_inverse() {
     let frame = PartFrame {
@@ -240,12 +191,12 @@ fn frame_point_transforms_are_inverse() {
 }
 
 /// The working part is the caller's part in the frame's local coordinates, face for face and
-/// edge for edge (Python's `test_framed_working_shape_uses_the_published_local_coordinates`),
+/// edge for edge,
 /// for one part of each gauge, as read and under the generic motion.
 #[test]
 fn working_part_is_the_caller_part_in_local_coordinates() {
-    let generic = captured_motion(&captured());
-    let dir = common::fixtures().join("captured/frames");
+    let generic = generic_motion();
+    let dir = common::fixtures().join("parts/frames");
     for (file, gauge) in [
         ("asymmetric_bored_moved.step", FrameGauge::Full),
         ("box_moved.step", FrameGauge::Orthogonal),
@@ -272,11 +223,11 @@ fn working_part_is_the_caller_part_in_local_coordinates() {
 }
 
 /// Framed recognition finds the bore of the full-gauge part, in local coordinates, wherever
-/// the caller placed it; the sphere is refused for want of a direction, as Python refuses it.
+/// the caller placed it; the sphere is refused for want of a direction.
 #[test]
 fn framed_recognition_follows_the_part() {
-    let generic = captured_motion(&captured());
-    let dir = common::fixtures().join("captured/frames");
+    let generic = generic_motion();
+    let dir = common::fixtures().join("parts/frames");
     let bytes = std::fs::read(dir.join("asymmetric_bored_moved.step")).unwrap();
     let records: Vec<String> = [IDENTITY, generic]
         .iter()
@@ -586,7 +537,7 @@ fn corpus_direction_sets_keep_their_winning_frames() {
 fn exact_surface_support_tie_prefers_file_axes() {
     use quiddity::kernel::{brep::Part, geom::Surface};
     let source =
-        quiddity::read_step_file(&common::fixtures().join("captured/frames/box_rot_x30.step"))
+        quiddity::read_step_file(&common::fixtures().join("parts/frames/box_rot_x30.step"))
             .unwrap();
     assert_eq!(source.faces.len(), 6);
     assert!(
@@ -697,7 +648,7 @@ fn tightest_roll_keeps_plates_and_sheets_on_their_outline() {
     let root = common::fixtures();
     let mut paths = vec![
         (root.join("golden_oriented_slots.step"), [0., 1., 0.]),
-        (root.join("captured/3f89fd15d4993366.step.gz"), [0., 1., 0.]),
+        (root.join("parts/3f89fd15d4993366.step.gz"), [0., 1., 0.]),
     ];
     if let Some(dir) = common::corpus_dir() {
         paths.push((dir.join("cadgenbench_inputs/cgb241.step"), [-1., 0., 0.]));

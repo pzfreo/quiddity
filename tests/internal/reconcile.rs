@@ -1,9 +1,9 @@
-//! Rust reconciliation snapshots, analytic face-group scenarios and unchanged decision motion references.
+//! Reconciliation: synthetic face-group scenarios with their decisions, and decision motion
+//! references on the corpus.
 
 use super::common;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use quiddity::Part;
@@ -13,7 +13,6 @@ use quiddity::features::reconcile::{self, Disposition, Evidence};
 use quiddity::kernel::step::{Placement, read_step_file, read_step_file_placed};
 use serde_json::{Value, json};
 
-const CAPTURE: &str = "captured/reconcile/capture.json.gz";
 const KNOWN: &str = "references/reconcile_motion.json";
 
 fn corpus() -> Option<PathBuf> {
@@ -25,18 +24,6 @@ fn corpus() -> Option<PathBuf> {
         );
     }
     corpus
-}
-
-fn capture() -> Value {
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(std::fs::File::open(common::fixtures().join(CAPTURE)).unwrap())
-        .read_to_string(&mut text)
-        .unwrap();
-    serde_json::from_str(&text).unwrap()
-}
-
-fn parts(capture: &Value) -> &Vec<Value> {
-    capture["parts"].as_array().unwrap()
 }
 
 /// One side's decisions by (family, defining faces): outcome, reason and related faces (sorted;
@@ -56,7 +43,7 @@ fn faces(v: &Value) -> Vec<usize> {
         .collect()
 }
 
-/// The port's decisions on *part*, or its refusal.
+/// The decisions on *part*, or its refusal.
 fn port_decisions(part: &Part) -> Result<Decided, String> {
     decided(features::inventory(part).map(|i| i.dispositions))
 }
@@ -170,29 +157,11 @@ fn check_known(found: Vec<Value>, list: &str) {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
-/// The capture is of this corpus: every file `corpus.json` pins, with its sha256.
-#[test]
-fn capture_covers_the_corpus() {
-    let capture = capture();
-    let corpus = common::load("corpus.json");
-    let want: Vec<(&Value, &Value)> = corpus["files"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|f| (&f["file"], &f["sha256"]))
-        .collect();
-    let got: Vec<(&Value, &Value)> = parts(&capture)
-        .iter()
-        .map(|p| (&p["file"], &p["sha256"]))
-        .collect();
-    assert_eq!(got, want);
-}
-
 fn read(dir: &Path, file: &str) -> Part {
     read_step_file(&dir.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"))
 }
 
-/// The `Features` fields (`Defining` keys) the rules read, by unmoved Rust family value.
+/// The `Features` fields (`Defining` keys) the rules read, by family name.
 const FIELDS: [(&str, &str); 19] = [
     ("angled_steps", "angled_steps"),
     ("blends", "blends"),
@@ -221,24 +190,15 @@ fn face_lists(v: Option<&Value>) -> Vec<Vec<usize>> {
     })
 }
 
-/// unmoved Rust's decisions on the synthetic scenarios that reach the branches the corpus does not
-/// (`tools/capture_reconcile.py --scenarios`), rebuilt from the same inputs: every one agrees.
-fn snapshot_reconcile_scenarios(mut reasons: BTreeSet<String>, with_corpus: bool) {
-    let captured = common::load("captured/reconcile/scenarios.json");
-    let mut scenarios = captured["scenarios"].as_array().unwrap().clone();
-    // Geometry proofs populate this extra role evidence; these analytic face
-    // groups independently exercise exclusive ownership and the new reasons.
-    for family in ["fillets", "blends"] {
-        let mut families = serde_json::Map::new();
-        families.insert("pockets".into(), json!([[0, 1, 2]]));
-        families.insert(family.into(), json!([[2]]));
-        scenarios.push(json!({
-            "name": format!("pocket_floor_{family}"), "families": families,
-            "pocket_constituent": [[0, 1, 2, 3]], "pocket_floor_fillets": [[2]]
-        }));
-    }
-    let mut actual = Vec::new();
-    for s in &scenarios {
+/// The decisions on the synthetic scenarios that reach the branches the corpus does not
+/// (`tests/fixtures/reconcile_scenarios.json`): each must give its expected decisions. Returns
+/// the reasons they exercise.
+fn check_reconcile_scenarios() -> BTreeSet<String> {
+    let mut reasons = BTreeSet::new();
+    let scenarios = common::load("reconcile_scenarios.json");
+    let scenarios = scenarios["scenarios"].as_array().unwrap();
+    let mut problems = Vec::new();
+    for s in scenarios {
         let families = &s["families"];
         for name in families.as_object().unwrap().keys() {
             assert!(
@@ -292,16 +252,18 @@ fn snapshot_reconcile_scenarios(mut reasons: BTreeSet<String>, with_corpus: bool
                 reasons.insert(d["reason"].as_str().unwrap().to_owned());
             }
         }
-        actual.push(json!({"name":s["name"],"result":decision_json(rust)}));
+        let got = decision_json(rust);
+        if got != s["expected"] {
+            problems.push(format!("{}: {got}, expected {}", s["name"], s["expected"]));
+        }
     }
-    common::snapshot::check(&common::fixtures(), "reconcile_scenarios", &json!(actual));
-    if with_corpus {
-        let missing: Vec<_> = reconcile::ReasonCode::ALL
-            .iter()
-            .filter(|r| !reasons.contains(r.value()))
-            .collect();
-        assert!(missing.is_empty(), "reasons never exercised: {missing:?}");
-    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    reasons
+}
+
+#[test]
+fn reconcile_scenarios_give_their_decisions() {
+    assert!(!check_reconcile_scenarios().is_empty());
 }
 
 /// Two of `tests/invariance.rs`'s rigid motions: one moving every axis and the origin, and one
@@ -325,17 +287,14 @@ const MOTIONS: [(&str, Placement); 2] = [
     ),
 ];
 
-/// The port's decisions are the same faces however the part is placed.
+/// The decisions on every corpus part are the same faces however the part is placed, and
+/// the corpus and the scenarios together exercise every reason code.
 #[test]
-fn rust_snapshot_reconcile_and_decisions_are_placement_independent() {
-    let Some(dir) = corpus() else {
-        snapshot_reconcile_scenarios(BTreeSet::new(), false);
-        return;
-    };
-    let capture = capture();
-    let found = common::parallel::map(parts(&capture), |p| {
-        let file = p["file"].as_str().unwrap();
-        let path = dir.join(file);
+fn reconcile_decisions_are_placement_independent_and_exercise_every_reason() {
+    let Some(dir) = corpus() else { return };
+    let parts = common::corpus_parts(&dir);
+    let found = common::parallel::map(&parts, |(file, path)| {
+        let file = file.as_str();
         let inventory = features::inventory(&read(&dir, file));
         let want = decided(inventory.clone().map(|i| i.dispositions));
         let reasons: BTreeSet<String> = want
@@ -347,14 +306,9 @@ fn rust_snapshot_reconcile_and_decisions_are_placement_independent() {
                     .collect()
             })
             .unwrap_or_default();
-        let accepted = inventory
-            .map(|i| i.accepted().defining)
-            .map_err(|e| e.to_string());
-        let snapshot =
-            json!({"file":file,"decisions":decision_json(want.clone()),"accepted":accepted});
         let mut out = Vec::new();
         for (motion, placement) in &MOTIONS {
-            let moved = read_step_file_placed(&path, placement).unwrap();
+            let moved = read_step_file_placed(path, placement).unwrap();
             let got = port_decisions(&moved);
             for mut d in differences(file, &want, &got) {
                 let map = d.as_object_mut().unwrap();
@@ -365,18 +319,19 @@ fn rust_snapshot_reconcile_and_decisions_are_placement_independent() {
                 out.push(d);
             }
         }
-        (snapshot, out, reasons)
+        (out, reasons)
     });
-    let mut snapshots = Vec::new();
     let mut motions = Vec::new();
-    let mut reasons = BTreeSet::new();
-    for (snapshot, motion, codes) in found {
-        snapshots.push(snapshot);
+    let mut reasons = check_reconcile_scenarios();
+    for (motion, codes) in found {
         motions.extend(motion);
         reasons.extend(codes);
     }
-    common::snapshot::check(&common::fixtures(), "reconcile", &json!(snapshots));
-    snapshot_reconcile_scenarios(reasons, true);
+    let missing: Vec<_> = reconcile::ReasonCode::ALL
+        .iter()
+        .filter(|r| !reasons.contains(r.value()))
+        .collect();
+    assert!(missing.is_empty(), "reasons never exercised: {missing:?}");
     check_known(motions, "motions");
 }
 

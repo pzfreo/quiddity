@@ -3,11 +3,10 @@
 //! candidates) proves, numbered in its order as a [`SectionRecess`] with its classification and
 //! face evidence.
 //!
-//! Python hands each record to its claims writer (`EvidenceWriter.add_defining`) with its
-//! defining and constituent faces; here each is an [`Occurrence`] whose defining faces are the
+//! Each record is an [`Occurrence`] whose defining faces are the
 //! record's and whose consulted faces are its other constituent faces, as the other families
 //! publish them. Wiring the family into recognition and its public projection
-//! (`recognise_section_recesses`, which runs Python's aggregate reconciliation) is not part of
+//! (`recognise_section_recesses`, which runs the aggregate reconciliation) is not part of
 //! this module.
 
 use super::Context;

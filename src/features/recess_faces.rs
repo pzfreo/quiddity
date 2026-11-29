@@ -186,7 +186,7 @@ pub fn cylinder_faces(part: &Part, solid: usize) -> Vec<Cylinder> {
                 axis: dominant_axis(frame.z)?,
                 location: frame.origin,
                 bb: part.face_bounds(f),
-                // Python's `not frame_points_outward(face)`: an unreadable side counts as concave.
+                // `not frame_points_outward(face)`: an unreadable side counts as concave.
                 concave: part.frame_points_outward(f) != Some(true),
                 node: f,
             })

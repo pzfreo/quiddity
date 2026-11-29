@@ -207,7 +207,7 @@
     "file": "mfcadpp/10170.step",
     "motion": "translate",
     "verdict": "rust-wrong",
-    "reason": "Remaining absolute publication-grid effect: SectionRecessGeometry requires its run_interval endpoints on a three-decimal grid about a frame origin perpendicular to the run. On mfcadpp/10170 the independently rounded endpoints give run lengths 23.209 mm unmoved and 23.210 mm translated (also under rot_zx_moved), on the same faces. Local section side and opening sizes are now placement-independent; this interval needs a versioned intrinsic run-length representation or an along-run frame origin. The recogniser publication is wrong here, not correspondence; frozen Python shares it. tests/invariance.rs continues to pin this exact case.",
+    "reason": "Remaining absolute publication-grid effect: SectionRecessGeometry requires its run_interval endpoints on a three-decimal grid about a frame origin perpendicular to the run. On mfcadpp/10170 the independently rounded endpoints give run lengths 23.209 mm unmoved and 23.210 mm translated (also under rot_zx_moved), on the same faces. Local section side and opening sizes are now placement-independent; this interval needs a versioned intrinsic run-length representation or an along-run frame origin. The recogniser publication is wrong here, not correspondence. tests/invariance.rs continues to pin this exact case.",
     "features": [
       "section_recesses/0"
     ],
@@ -218,7 +218,7 @@
     "file": "mfcadpp/10170.step",
     "motion": "rot_zx_moved",
     "verdict": "rust-wrong",
-    "reason": "Remaining absolute publication-grid effect: SectionRecessGeometry requires its run_interval endpoints on a three-decimal grid about a frame origin perpendicular to the run. On mfcadpp/10170 the independently rounded endpoints give run lengths 23.209 mm unmoved and 23.210 mm translated (also under rot_zx_moved), on the same faces. Local section side and opening sizes are now placement-independent; this interval needs a versioned intrinsic run-length representation or an along-run frame origin. The recogniser publication is wrong here, not correspondence; frozen Python shares it. tests/invariance.rs continues to pin this exact case.",
+    "reason": "Remaining absolute publication-grid effect: SectionRecessGeometry requires its run_interval endpoints on a three-decimal grid about a frame origin perpendicular to the run. On mfcadpp/10170 the independently rounded endpoints give run lengths 23.209 mm unmoved and 23.210 mm translated (also under rot_zx_moved), on the same faces. Local section side and opening sizes are now placement-independent; this interval needs a versioned intrinsic run-length representation or an along-run frame origin. The recogniser publication is wrong here, not correspondence. tests/invariance.rs continues to pin this exact case.",
     "features": [
       "section_recesses/0"
     ],

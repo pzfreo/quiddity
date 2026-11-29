@@ -25,8 +25,8 @@ pub fn effective_plane(part: &Part, face: usize) -> Option<(V3, f64)> {
         _ => return None,
     };
     let z = frame.z;
-    // `max_by` keeps the last of ties, so ties go to the later axis, as Python's
-    // `max(key=(abs, axis))` does.
+    // `max_by` keeps the last of ties, so ties go to the later axis (the key is
+    // `(abs, axis)`).
     let dominant = (0..3)
         .max_by(|&a, &b| py::order(z[a].abs(), z[b].abs()))
         .expect("three components");

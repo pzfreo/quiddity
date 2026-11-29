@@ -3,9 +3,9 @@
 //! (`_project_result`) over one completed, reconciled run.
 //!
 //! Recognition and reconciliation run once (`super::take_inventory`); the native section
-//! recesses (`discover_section_recesses`) are discovered in the same run, as Python's registry
-//! runs them among the physical families. The accepted records of the legacy recess families
-//! are then projected into the unified view, in Python's order: native records, prismatic
+//! recesses (`discover_section_recesses`) are discovered in the same run, among the physical
+//! families. The accepted records of the legacy recess families are then projected into the
+//! unified view, in this order: native records, prismatic
 //! pockets a native record does not already cover (by body and constituent faces), passages,
 //! edge-open prismatic and circular recesses, rectangular and round-bottom blind slots, and
 //! finally pockets and channels, which must prove a corner notch or an open channel from their
@@ -140,7 +140,7 @@ pub fn build_section_recess_document(
 
 internal_entry! {
 /// One recognition and reconciliation of *part* and its section-recess projection, locally
-/// degraded where Python's aggregate retries so (`features::take_inventory`).
+/// degraded where the aggregate retries so (`features::take_inventory`).
 pub fn section_recess_projection(
     part: &Part,
 ) -> Result<SectionRecessProjection, SectionRecessFamilyError> {
@@ -185,7 +185,7 @@ fn reindexed(record: &SectionRecess, index: usize) -> Result<SectionRecess, Sect
 // --- the run's accepted records -----------------------------------------------------------
 
 /// Which accepted record a candidate is: its family's field and its index among the family's
-/// candidates (Python keys the corner projections by the record's identity).
+/// candidates (the corner projections are keyed by it).
 type Source = (&'static str, usize);
 
 /// One accepted candidate's evidence (`EvidenceIndex.defining_of` / `constituent_of`).
@@ -293,8 +293,8 @@ fn owner_of(part: &Part, faces: &BTreeSet<usize>) -> Option<usize> {
 
 // --- projection errors ------------------------------------------------------------------------
 
-/// Why a projector issued nothing: a value the publication guard refused (Python's
-/// `LegacySectionProjectionError`, the candidate alone is dropped) or a refusal of the whole
+/// Why a projector issued nothing: a value the publication guard refused
+/// (`LegacySectionProjectionError`, the candidate alone is dropped) or a refusal of the whole
 /// projection.
 #[derive(Clone, Debug)]
 enum Refusal {
@@ -1026,7 +1026,7 @@ fn edge_open_circular_recess(
 
 // --- published geometry -----------------------------------------------------------------------
 
-/// Python's tuple order of two vertex chains: vertex by vertex, each by point then bulge.
+/// The tuple order of two vertex chains: vertex by vertex, each by point then bulge.
 fn chain_less(a: &[PassageSectionVertex], b: &[PassageSectionVertex]) -> bool {
     let flat = |s: &[PassageSectionVertex]| -> Vec<f64> {
         s.iter()
@@ -1127,7 +1127,7 @@ fn principal_open_geometry(
     )
 }
 
-/// Python's `round(x)`: to the nearest integer, ties to even.
+/// `round(x)`: to the nearest integer, ties to even.
 fn round_int(value: f64) -> i64 {
     value.round_ties_even() as i64
 }
@@ -1205,7 +1205,7 @@ fn normalise_published_section(section: &[V2]) -> Option<PlanarSection> {
 const OCCURRENCE_TOL: f64 = 2e-3;
 
 /// `legacy_section_geometry` for a prismatic pocket: its published grid geometry without an
-/// exact-centroid intermediate. `None` is Python's `LegacySectionProjectionError` (the message
+/// exact-centroid intermediate. `None` is a `LegacySectionProjectionError` (the message
 /// is never published: the candidate becomes a refusal).
 fn legacy_section_geometry(record: &PrismaticPocket) -> Option<SectionRecessGeometry> {
     let index = axis_index(&record.axis)?;
@@ -2171,8 +2171,7 @@ fn section_patterns(
         };
         let mut occurrences = Vec::new();
         for member in members {
-            // The derived pattern holds the accepted records themselves in Python; here equal
-            // copies of them.
+            // The derived pattern holds equal copies of the accepted records.
             let Some((_, faces)) = pockets.iter().find(|(p, _)| *p == member) else {
                 return Err(SectionRecessFamilyError(
                     "pocket pattern member is not an accepted pocket".into(),

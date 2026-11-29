@@ -33,7 +33,7 @@ pub struct ObliqueThroughStep {
 }
 
 impl ObliqueThroughStep {
-    /// The fields in the order Python's `__lt__` compares them.
+    /// The fields in the order the records are compared by.
     fn sort_key(&self) -> Vec<f64> {
         let mut key: Vec<f64> = self.run.to_vec();
         key.push(self.length);
@@ -413,8 +413,8 @@ pub fn discover(ctx: &Context<'_>) -> Vec<Occurrence<ObliqueThroughStep>> {
     let part = ctx.part;
     let mut found = Vec::new();
     for (s, solid) in part.solids.iter().enumerate() {
-        // Python refuses (raises) a step whose walls do not belong to one valid solid; the
-        // port publishes none from such a solid.
+        // A step's walls must belong to one valid solid: none is published from an invalid
+        // one.
         if !part.solid_is_valid(s) {
             continue;
         }

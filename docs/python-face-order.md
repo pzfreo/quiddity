@@ -38,11 +38,5 @@ or choose the nearest centroid when geometric matches are ambiguous. These
 three models do not establish a face-order guarantee for arbitrary models,
 assemblies, future exporter versions, or topology-changing export repairs.
 
-Reproduce with a throwaway venv containing build123d and the built wheel:
-
-```sh
-python tools/python_face_order_trial.py --output /tmp/face-order.json
-```
-
-The script constructs all three models itself; it is an optional migration
-experiment and adds no build123d/OCP dependency to the wheel or smoke suite.
+The trial script has since been retired; the table above is the recorded result. The trial
+added no build123d/OCP dependency to the wheel or smoke suite.

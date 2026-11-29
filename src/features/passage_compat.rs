@@ -2,9 +2,8 @@
 //! reading of a section passage that the frozen pre-0.4 `Passage` value and the slot grouping
 //! are read from. Never public record geometry.
 //!
-//! Python revalidates its frozen view on every read (`issued_snapshot`); here the fields are
-//! private and the view is built only through [`PassageCompatibilityView::new`], so a read
-//! cannot see an invalid one.
+//! The fields are private and the view is built only through
+//! [`PassageCompatibilityView::new`], so a read cannot see an invalid one.
 
 use super::passages::{Passage, PassageError};
 use super::sections::V2;
@@ -39,7 +38,7 @@ pub struct PassageCompatibilityView {
 }
 
 impl PassageCompatibilityView {
-    /// The view, refused with Python's messages when its parts are inconsistent.
+    /// The view, refused with a [`PassageError`] message when its parts are inconsistent.
     pub fn new(
         axis: Option<&'static str>,
         section: Option<Vec<V2>>,

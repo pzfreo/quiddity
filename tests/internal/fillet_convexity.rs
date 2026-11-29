@@ -156,12 +156,12 @@ fn specific_defining_claims_keep_gusset_and_pattern_rounds_out_of_fillets() {
         ("9d0b60cef180d03e.step.gz", &[2, 6][..], "gusset_ribs"),
         ("a96691391681646d.step.gz", &[2][..], "gusset_ribs"),
         (
-            "outer_profiles/parts/9bf8ce472067c7ac.step.gz",
+            "9bf8ce472067c7ac.step.gz",
             &[2, 3, 7][..],
             "circular_face_patterns",
         ),
     ] {
-        let part = read_step_file(&common::fixtures().join("captured").join(file)).unwrap();
+        let part = read_step_file(&common::fixtures().join("parts").join(file)).unwrap();
         let reading = correspondence::recognise(&part);
         let defining = &reading.features.defining;
         for face in faces {

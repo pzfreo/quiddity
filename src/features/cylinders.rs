@@ -253,7 +253,7 @@ impl Coaxial for Segment {
 internal_entry! {
 /// `_line_key`: solid, axis letter, full direction and the axis point projected onto the plane
 /// through the origin perpendicular to the axis, rounded to 3 decimals. Compared with `==`, so
-/// -0.0 and 0.0 are one key, as in a Python dict.
+/// -0.0 and 0.0 are one key.
 pub fn line_key(c: &impl Coaxial) -> Vec<f64> {
     let (p, d) = (c.axis_point(), c.direction());
     let t = geom::dot(p, d);
@@ -355,7 +355,7 @@ pub fn axis_point_at(c: &impl Coaxial, s: f64) -> V3 {
 }
 
 internal_entry! {
-/// The inventory as Python's `(z_cyls, cross_cyls)` pair concatenated: z-axis cylinders first,
+/// The inventory as the `(z_cyls, cross_cyls)` pair concatenated: z-axis cylinders first,
 /// each group in solid and face order — the order families that scan it rely on.
 pub fn z_then_cross(cyls: &[CylinderEvidence]) -> (Vec<CylinderEvidence>, Vec<CylinderEvidence>) {
     cyls.iter().cloned().partition(|c| c.axis == 2)

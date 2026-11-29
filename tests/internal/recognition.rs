@@ -1,5 +1,5 @@
 //! The versioned recognition document (`quiddity::recognition`, review finding M5): every
-//! `Features` family has Python's record type, records are in `Features`' family order with
+//! `Features` family has its record type, records are in `Features`' family order with
 //! ascending faces within the part, and the document round-trips through JSON and is the same
 //! from run to run.
 //!
@@ -70,7 +70,7 @@ fn every_family_has_a_record_type() {
         .filter(|key| record_types(key).is_none())
         .map(|key| {
             format!(
-                "family {key} has no record type: add (\"{key}\", &[\"<Python record class>\"]) \
+                "family {key} has no record type: add (\"{key}\", &[\"<record type>\"]) \
                  to RECORD_TYPES in src/recognition.rs, at its place in Features' order (one \
                  class per variant for an untagged family, picked in record_type)"
             )
@@ -785,7 +785,7 @@ pub(super) type DocumentReadings = (
 );
 
 /// Corpus parts on which reconciliation rejects candidates, between them by every rule that
-/// rejects a carried family and that the corpus reaches (`captured/reconcile/capture.json.gz`).
+/// rejects a carried family and that the corpus reaches.
 const RECONCILED: [&str; 9] = [
     "cadgenbench/flanged_spool_132.step",
     "cadgenbench_inputs/cgb207.step",
@@ -961,10 +961,10 @@ fn rejected_candidates_are_absent_from_recognition_and_the_document() {
     reasons.sort_unstable();
     reasons.dedup();
     // Every rejecting rule but those only the synthetic scenarios reach
-    // (`tests/reconcile.rs`).
+    // (`tests/fixtures/reconcile_scenarios.json`).
     let unreached = [
         // #89 removes the concave false candidates that formerly reached this rule.
-        // reconcile::rust_snapshot_reconcile_scenarios still exercises it explicitly.
+        // reconcile::reconcile_scenarios_give_their_decisions still exercises it explicitly.
         "blend.fillet_superseded_by_circular_blind_step",
         // Floor blend chains are exercised by the analytic face-group scenarios;
         // the corpus floor treatments currently enter as fillets, not blend chains.
@@ -1303,7 +1303,7 @@ fn pocket_rim_chamfer_corners_are_not_countersinks() {
         assert_eq!(accounting[f], FaceAccounting::Unexplained, "face {f}");
     }
     // Control: whole cones seated on bores remain countersinks.
-    let seated = document(&fixture("captured/83644e6c09150015.step.gz"));
+    let seated = document(&fixture("parts/83644e6c09150015.step.gz"));
     assert_eq!(
         seated
             .records
@@ -1830,7 +1830,7 @@ fn mfcadpp_bevel_corners_are_reconstructible_or_absent() {
 
 /// #160: boundary contact, curved terminals and grid rounding must not erase good data.
 #[test]
-fn bevel_corner_proof_keeps_good_wider_and_captured_points() {
+fn bevel_corner_proof_keeps_good_wider_and_named_part_points() {
     let Some(dir) = common::corpus_dir() else {
         return;
     };
@@ -1953,11 +1953,11 @@ fn bevel_corner_proof_keeps_good_wider_and_captured_points() {
             "{file} {id}"
         );
     }
-    // Six native captured inputs account for all 17 formerly erased call occurrences.
+    // Six named parts account for all 17 formerly erased corner occurrences.
     // Two inputs really are inconsistent: e458's 1/1 legs imply .996/1.004 and 44.77°;
     // f71f's 4/4 legs imply 3.966/4.034 and 44.51°, rather than the reported 45°.
     // Their biased face centroids cannot define a consistent corner on the true supports.
-    let captured = [
+    let parts = [
         (
             "ad6bc5f05b2a7de7.step.gz",
             "recognise_chamfers",
@@ -1999,10 +1999,15 @@ fn bevel_corner_proof_keeps_good_wider_and_captured_points() {
             &[[-17.5, 20.0, 6.0]][..],
         ),
     ];
-    for (file, function, expected) in captured {
-        let part =
-            quiddity::read_step_file(&common::fixtures().join("captured").join(file)).unwrap();
-        let result = common::recognise(function, &part, &serde_json::json!({}));
+    for (file, function, expected) in parts {
+        let part = quiddity::read_step_file(&common::fixtures().join("parts").join(file)).unwrap();
+        let result = match function {
+            "recognise_chamfers" => serde_json::to_value(
+                quiddity::features::chamfers::recognise_chamfers(&part, &Default::default()),
+            ),
+            _ => serde_json::to_value(quiddity::recognise_angled_steps(&part)),
+        }
+        .unwrap();
         let corners: Vec<_> = result
             .as_array()
             .unwrap()

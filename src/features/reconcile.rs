@@ -12,13 +12,13 @@
 //!
 //! Every rule reads a record's evidence by identity, never by position: a candidate is its
 //! family and index, and its faces are the defining (or, for a pocket, constituent) faces its
-//! own occurrence published. Python's module docstring explains why: pairing records with
+//! own occurrence published, because pairing records with
 //! claims by position survived a permutation that handed every record another's faces.
 //!
 //! `reconcile` makes the decisions; `super::inventory` makes them on one run's candidates and
-//! `super::recognise` applies them, dropping every rejected record (Python's `accepted_set`).
-//! Python's `ReconciliationResult.complete` gives every undecided candidate a default
-//! acceptance; that is left out here, as is any decision on a family no rule reads.
+//! `super::recognise` applies them, dropping every rejected record (`accepted_set`).
+//! An undecided candidate's default acceptance is not issued as a decision, nor is any
+//! decision on a family no rule reads.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -41,7 +41,7 @@ pub enum Outcome {
 }
 
 impl Outcome {
-    /// Python's value.
+    /// The published value.
     pub fn value(self) -> &'static str {
         match self {
             Outcome::Accepted => "accepted",
@@ -52,7 +52,7 @@ impl Outcome {
 
 macro_rules! reasons {
     ($($name:ident = $value:literal: $outcome:ident, $subject:ident, $related:ident;)*) => {
-        /// Why a candidate was decided (`ReasonCode`), with Python's values. The default
+        /// Why a candidate was decided (`ReasonCode`), with its published values. The default
         /// acceptance (`default.accepted`) is never issued here.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
         #[non_exhaustive]
@@ -64,7 +64,7 @@ macro_rules! reasons {
             /// Every reason a rule issues.
             pub const ALL: &'static [ReasonCode] = &[$(ReasonCode::$name,)*];
 
-            /// Python's value.
+            /// The published value.
             pub fn value(self) -> &'static str {
                 match self { $(ReasonCode::$name => $value,)* }
             }
@@ -124,7 +124,7 @@ reasons! {
         Accepted, Grooves, TurnedSteps;
 }
 
-/// The physical families a rule reads (`FamilyId`), with Python's values.
+/// The physical families a rule reads (`FamilyId`), with their published values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -152,7 +152,7 @@ pub enum Family {
 }
 
 impl Family {
-    /// Python's value (`FamilyId.value`).
+    /// The published value (`FamilyId.value`).
     pub fn value(self) -> &'static str {
         match self {
             Family::AngledSteps => "angled_steps",
@@ -179,7 +179,7 @@ impl Family {
     }
 
     /// The [`Features`] field (and [`super::Defining`] key) holding the family's records;
-    /// Python's passages are the port's section passages. Risers are not in [`Features`].
+    /// the `passages` family is the section passages. Risers are not in [`Features`].
     pub(crate) fn field(self) -> Option<&'static str> {
         match self {
             Family::Passages => Some("section_passages"),
@@ -209,7 +209,7 @@ pub struct Disposition {
     pub related: Vec<Candidate>,
 }
 
-/// A refusal, with Python's message: the inputs do not describe one run, or two rules decided
+/// A refusal, with its message: the inputs do not describe one run, or two rules decided
 /// one candidate (`ReconciliationResult.complete` raises there, refusing the whole inventory).
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -231,8 +231,8 @@ impl From<PassageError> for ReconcileError {
 
 /// What the rules read beyond [`Features`]' records and defining faces: each pocket's
 /// constituent faces (its walls, floors and inner region), each section passage's compatibility
-/// view, and the risers' defining faces. Python's aggregate runs risers as a physical family;
-/// the port's `super::recognise` calls them on their own, so they are found here with the
+/// view, and the risers' defining faces. `super::recognise` calls risers on their own rather
+/// than as a physical family, so they are found here with the
 /// aggregate's options (`_discover_risers`: `min_area_frac` 0.15, the default tolerance; the
 /// body levels it attaches change no record's faces).
 #[derive(Clone, Debug)]
@@ -246,7 +246,7 @@ pub struct Evidence {
 
 impl Evidence {
     internal_entry! {
-        /// The run's evidence on *ctx*'s part, or Python's refusal of its passages.
+        /// The run's evidence on *ctx*'s part, or the refusal of its passages.
         pub fn discover(ctx: &Context<'_>) -> Result<Evidence, ReconcileError> {
             Self::with_pockets(ctx, &pockets::discover(ctx))
         }
@@ -343,8 +343,8 @@ impl Decisions {
 }
 
 internal_entry! {
-/// Every decision Python's aggregate makes on *features*' records, in `_reconcile_existing`'s
-/// rule order, or Python's refusal.
+/// Every decision the aggregate makes on *features*' records, in `_reconcile_existing`'s
+/// rule order, or its refusal.
 pub fn reconcile(
     features: &Features,
     evidence: &Evidence,
@@ -767,7 +767,7 @@ fn recesses(
             .filter(|(_, _, faces)| walls.is_subset(faces))
             .flat_map(|(_, members, _)| members.iter().copied())
             .collect();
-        // Python lists the winners pool by pool; the disposition orders them by candidate.
+        // The winners are found pool by pool; the disposition orders them by candidate.
         by_passages.sort_unstable();
         by_passages.dedup();
         let candidates: [(&Group, Vec<usize>, ReasonCode); 3] = [

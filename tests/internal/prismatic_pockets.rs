@@ -1,7 +1,5 @@
-//! Prismatic pocket evidence on the parts of Python's own evidence tests
-//! (`tests/test_prismatic_pockets.py`, captured as STEP): the captured replay compares records
-//! only, so the walls each pocket is defined by and the faces it consults (Python's
-//! `constituent` less its defining faces) are checked here, as Python's tests check them.
+//! Prismatic pocket evidence on named pocket parts: the walls each pocket is defined by and the
+//! faces it consults (its constituent faces less its defining faces).
 
 use std::path::Path;
 
@@ -10,10 +8,10 @@ use quiddity::features::graph::normal;
 use quiddity::features::prismatic_pockets::discover_verified;
 use quiddity::read_step_file;
 
-/// The one pocket of a captured part: its side count, defining faces and consulted faces.
+/// The one pocket of a named part: its side count, defining faces and consulted faces.
 fn one_pocket(file: &str) -> (usize, Vec<usize>, Vec<usize>, quiddity::Part) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/captured")
+        .join("tests/fixtures/parts")
         .join(file);
     let part = read_step_file(&path).unwrap();
     let found = discover_verified(&Context::new(&part)).expect("evidence on one valid solid");
@@ -55,7 +53,7 @@ fn a_ring_pocket_is_defined_by_its_walls_and_consults_its_floor() {
 
 /// `test_partial_mouth_treatment_does_not_hide_a_uniquely_bounded_pocket`: a pocket recovered
 /// past a chamfered or filleted mouth edge is still defined by its walls alone, and consults its
-/// floor and the treatment face (Python's constituent is the walls and two more).
+/// floor and the treatment face (its constituent is the walls and two more).
 #[test]
 fn a_recovered_pocket_consults_its_floor_and_the_treatment() {
     for (file, sides) in [

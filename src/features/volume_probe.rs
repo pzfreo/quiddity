@@ -14,7 +14,7 @@ pub type Spans = [(f64, f64); 3];
 
 internal_entry! {
 /// The fraction of the prism, drawn in by *inset* (at most a quarter of each span) on every side,
-/// that *solid*'s material fills (`prism_material_fraction`). `None` where Python raises: a span
+/// that *solid*'s material fills (`prism_material_fraction`). `None` for a span
 /// without positive extent; and where the volume probe cannot answer. A prism too thin to build
 /// counts as full: it cannot prove emptiness.
 pub fn prism_material_fraction(

@@ -1,4 +1,4 @@
-//! One part of an assembly in the caller's frame: `--part`, serve's `part` and Python's `part=`
+//! One part of an assembly in the caller's frame: `--part`, serve's `part` and the wheel's `part=`
 //! read the distinct part as Specify does (`haecceity::step::read_part`), so face indices and
 //! coordinates agree with it, and `7` and `p7` name the same part.
 

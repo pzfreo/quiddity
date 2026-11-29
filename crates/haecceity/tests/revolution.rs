@@ -479,7 +479,7 @@ fn radial_line_sheet_choice_tolerates_axis_coordinate_roundoff() {
 
 #[test]
 fn fully_reversed_shell_restores_wires_validity_and_convexity() {
-    let name = "captured/frames/box_moved.step";
+    let name = "parts/frames/box_moved.step";
     let original = fixture(name, &IDENTITY);
     assert_eq!(original.faces.len(), 6);
     assert!(

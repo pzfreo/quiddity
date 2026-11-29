@@ -323,7 +323,7 @@ fn custom_k_factor_sets_the_flat_patterns_bend_allowance() {
 #[test]
 fn a_part_without_a_frame_is_recognised_as_placed_with_a_warning() {
     let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/captured/frames/sphere.step");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/parts/frames/sphere.step");
     let out = quiddity(&[path.to_str().unwrap()]);
     assert!(out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -377,9 +377,9 @@ fn the_document_lists_each_feature_with_its_record_type_and_faces() {
             ("fillet_chains/2", "FilletChain", &faces(&[7])),
             ("fillet_chains/3", "FilletChain", &faces(&[8])),
             ("fillet_groups/0", "FilletGroup", &faces(&[2, 3, 7, 8])),
-            // recognise_blends finds the fillets' faces too, as Python's does (4 blends), and
+            // recognise_blends finds the fillets' faces too (4 blends), and
             // reconciliation rejects each as a chain every face of which is a fillet's
-            // (`blend.chain_superseded_by_fillet`), as Python's aggregate does.
+            // (`blend.chain_superseded_by_fillet`).
         ]
     );
     // The existing keys are kept: the records at the top level, the fingerprints beside them.
@@ -484,8 +484,8 @@ fn brep_writes_the_part_and_reports() {
     assert!(report.get("solid_inertia_volumes").is_none());
 
     // This tolerated shell gap makes the two flux-reference volumes measurably different.
-    let gappy = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/captured/cd34a5e4c9ce13b2.step.gz");
+    let gappy =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/parts/cd34a5e4c9ce13b2.step.gz");
     let out = quiddity(&[
         "brep",
         gappy.to_str().unwrap(),

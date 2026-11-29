@@ -1,13 +1,13 @@
-//! Audit all shared corpus and captured STEP inputs for unintended orientation repairs.
+//! Audit the corpus and the named fixture parts for unintended orientation repairs.
 mod common;
 
 use std::path::{Path, PathBuf};
 
-fn captured_steps(dir: &Path, out: &mut Vec<PathBuf>) {
+fn step_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {
-            captured_steps(&path, out);
+            step_files(&path, out);
         } else if path.to_str().is_some_and(|s| {
             [".step", ".stp", ".step.gz", ".stp.gz"]
                 .iter()
@@ -19,7 +19,7 @@ fn captured_steps(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 #[test]
-fn corpus_and_captured_inputs_have_no_inverted_shell_repairs() {
+fn corpus_and_named_parts_have_no_inverted_shell_repairs() {
     let Some(dir) = common::corpus_dir() else {
         assert!(
             std::env::var_os("QUIDDITY_CORPUS_REQUIRED").is_none(),
@@ -33,10 +33,10 @@ fn corpus_and_captured_inputs_have_no_inverted_shell_repairs() {
         .iter()
         .map(|entry| dir.join(entry["file"].as_str().unwrap()))
         .collect();
-    let mut captured = Vec::new();
-    captured_steps(&common::fixtures().join("captured"), &mut captured);
-    captured.sort();
-    for (name, paths) in [("corpus", corpus), ("captured", captured)] {
+    let mut parts = Vec::new();
+    step_files(&common::fixtures().join("parts"), &mut parts);
+    parts.sort();
+    for (name, paths) in [("corpus", corpus), ("parts", parts)] {
         assert!(!paths.is_empty(), "{name}: no inputs audited");
         let found = common::parallel::map(&paths, |path| {
             let part = haecceity::read_step_file(path)

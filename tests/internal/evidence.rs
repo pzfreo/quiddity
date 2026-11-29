@@ -1,4 +1,4 @@
-//! Rust fillet snapshots and independent feature evidence checks.
+//! Fillet cases on built parts and feature evidence checks on named parts.
 
 use super::common;
 
@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use quiddity::features::Context;
 use quiddity::features::fillets::{FilletOptions, discover_verified, recognise_fillets};
 use quiddity::kernel::step::{IDENTITY, read_step_file_placed};
-use quiddity::{Part, read_step_file};
+use quiddity::read_step_file;
 use serde_json::Value;
 
 fn fixtures() -> PathBuf {
@@ -19,44 +19,79 @@ fn manifest() -> Value {
         .unwrap()
 }
 
-fn check_runs(name: &str, part: &Part, runs: &[Value], actual: &mut Vec<Value>) {
-    for run in runs {
-        let opts: FilletOptions = common::options(&run["options"]);
-        let defining = discover_verified(&Context::new(part), &opts)
-            .map(|found| found.into_iter().map(|o| o.defining).collect::<Vec<_>>())
-            .map_err(|e| e.to_string());
-        actual.push(serde_json::json!({"name":name,"options":run["options"],"records":recognise_fillets(part,&opts),"defining":defining}));
-    }
-}
-
+/// The fillet cases (`tests/fixtures/manifest.json`): on each built part, each run's options give
+/// its expected fillets (faces, radius, side, axis, turned) and defining faces (or refusal).
 #[test]
-fn rust_snapshot_built_fixtures() {
+fn built_fillet_cases() {
     let manifest = manifest();
-    let mut actual = Vec::new();
+    let mut problems = Vec::new();
     for entry in manifest["built"].as_array().unwrap() {
         let name = entry["name"].as_str().unwrap();
         let part = read_step_file(&fixtures().join(entry["file"].as_str().unwrap())).unwrap();
-        check_runs(name, &part, entry["runs"].as_array().unwrap(), &mut actual);
+        for run in entry["runs"].as_array().unwrap() {
+            let opts: FilletOptions = serde_json::from_value(run["options"].clone()).unwrap();
+            let mut fillets: Vec<Value> = recognise_fillets(&part, &opts)
+                .iter()
+                .map(|f| {
+                    let mut v = serde_json::to_value(f).unwrap();
+                    v.as_object_mut().unwrap().remove("at");
+                    v
+                })
+                .collect();
+            let faces = |f: &Value| -> Vec<u64> {
+                f["faces"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|n| n.as_u64().unwrap())
+                    .collect()
+            };
+            fillets.sort_by(|a, b| {
+                (faces(a), a["radius"].as_f64())
+                    .partial_cmp(&(faces(b), b["radius"].as_f64()))
+                    .unwrap()
+            });
+            let fillets = Value::Array(fillets);
+            let defining = match discover_verified(&Context::new(&part), &opts) {
+                Ok(found) => {
+                    let mut faces: Vec<Vec<usize>> = found
+                        .into_iter()
+                        .map(|o| {
+                            let mut d = o.defining;
+                            d.sort_unstable();
+                            d
+                        })
+                        .collect();
+                    faces.sort();
+                    serde_json::json!({ "Ok": faces })
+                }
+                Err(e) => serde_json::json!({ "Err": e.to_string() }),
+            };
+            if !common::same(&fillets, &run["fillets"]) || defining != run["defining"] {
+                problems.push(format!(
+                    "{name} {}: fillets {fillets}, {defining}; expected {}, {}",
+                    run["options"], run["fillets"], run["defining"]
+                ));
+            }
+        }
     }
-    common::snapshot::check_with(&fixtures(), "built", &serde_json::json!(actual), &|a, b| {
-        a == b
-    });
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
-/// Gusset-rib evidence on the Python suite's ribs (`tests/test_gussets.py`): a sharp rib claims
+/// Gusset-rib evidence on the named rib parts: a sharp rib claims
 /// its two caps and slant; rounding one or both hypotenuse edges adds each blend; a hollow rib
 /// fails the material probe after its caps match.
 #[test]
 fn gusset_rib_evidence_claims_caps_slant_and_blends() {
     use quiddity::features::gussets;
-    let captured = fixtures().join("captured");
+    let parts = fixtures().join("parts");
     for (file, want) in [
         ("05eb6351f4106b7e.step.gz", Some(3)),
         ("a96691391681646d.step.gz", Some(4)),
         ("9d0b60cef180d03e.step.gz", Some(5)),
         ("6783fb0ec976fa04.step.gz", None),
     ] {
-        let part = read_step_file(&captured.join(file)).unwrap();
+        let part = read_step_file(&parts.join(file)).unwrap();
         let found = gussets::discover_verified(&Context::new(&part)).unwrap();
         let got = match found.as_slice() {
             [] => None,
@@ -68,14 +103,13 @@ fn gusset_rib_evidence_claims_caps_slant_and_blends() {
     }
 }
 
-/// Double-D bore evidence on every part the Python suite finds bores in: each bore claims its
-/// four lateral wall faces (two flats, two arcs), as Python's ledger records them
-/// (`_discover_double_d_bores(part, writer=...)` on the re-read STEP). Python refuses
-/// c20163878470d13f: its bore's walls have no one valid owner solid.
+/// Double-D bore evidence on the named bore parts: each bore claims its four lateral wall faces
+/// (two flats, two arcs). c20163878470d13f is refused: its bore's walls have no one valid owner
+/// solid.
 #[test]
 fn double_d_bore_evidence_claims_the_lateral_walls() {
     use quiddity::features::profiled_bores;
-    let captured = fixtures().join("captured");
+    let parts = fixtures().join("parts");
     let one: &[&[usize]] = &[&[6, 7, 8, 9]];
     let two: &[&[usize]] = &[&[6, 7, 8, 9], &[16, 17, 18, 19]];
     for (file, want) in [
@@ -111,7 +145,7 @@ fn double_d_bore_evidence_claims_the_lateral_walls() {
                 ],
             ),
         ] {
-            let part = read_step_file_placed(&captured.join(file), &placement).unwrap();
+            let part = read_step_file_placed(&parts.join(file), &placement).unwrap();
             let mut got: Option<Vec<Vec<usize>>> =
                 profiled_bores::discover_verified(&Context::new(&part))
                     .ok()
@@ -133,16 +167,16 @@ fn double_d_bore_evidence_claims_the_lateral_walls() {
     }
 }
 
-/// Edge-open recess evidence on the Python suite's parts (`tests/test_edge_open_*`): the circular
+/// Edge-open recess evidence on the named recess parts: the circular
 /// pocket claims its four walls and the hexagonal recess its six, each with its floor consulted
-/// (Python's constituent of five and seven); the two recesses of a two-solid compound are claimed
+/// (a constituent of five and seven); the two recesses of a two-solid compound are claimed
 /// each within its own solid.
 #[test]
 fn edge_open_recess_evidence_claims_walls_and_consults_the_floor() {
     use quiddity::features::evidence::common_valid_solid;
     use quiddity::features::{edge_open_circular, edge_open_prismatic};
-    let captured = fixtures().join("captured");
-    let read = |file: &str| read_step_file(&captured.join(file)).unwrap();
+    let parts = fixtures().join("parts");
+    let read = |file: &str| read_step_file(&parts.join(file)).unwrap();
     let circular = read("fa0600fbcc4940d4.step.gz");
     let found = edge_open_circular::discover_verified(&Context::new(&circular)).unwrap();
     let [pocket] = found.as_slice() else {
@@ -168,10 +202,10 @@ fn edge_open_recess_evidence_claims_walls_and_consults_the_floor() {
     assert!(solids.iter().all(Option::is_some) && solids[0] != solids[1]);
 }
 
-/// A floor with a hole through it still proves the pocket (Python's `Solid.extrude` sweeps the
-/// hole's closed rim to a cylinder band). Built with build123d: a 12-high plate (pentagon
+/// A floor with a hole through it still proves the pocket (the hole's closed rim is a cylinder
+/// band). Built with build123d: a 12-high plate (pentagon
 /// (-30,-20), (30,-20), (30,10), (20,20), (-30,20)) less a 30 x 10 `SlotOverall` at (16, 10)
-/// from z = 4 up, less a 3 mm hole through the floor at (12, 10). Python gives this one record.
+/// from z = 4 up, less a 3 mm hole through the floor at (12, 10): one record.
 #[test]
 fn edge_open_pocket_with_a_hole_through_its_floor() {
     use quiddity::features::edge_open_circular::recognise_edge_open_circular_pockets;

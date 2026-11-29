@@ -1,4 +1,4 @@
-//! Central moments and rigid motion, without a Python-output target.
+//! Central moments and rigid motion, checked against closed forms and the part moved.
 mod common;
 
 use haecceity::geom::{self, Surface};

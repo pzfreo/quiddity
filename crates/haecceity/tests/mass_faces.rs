@@ -316,10 +316,7 @@ fn wide_v_winding_torus_band_with_hole_and_reversed_face() {
 /// 10-by-1 rectangle is regular despite its very different parameter scales.
 #[test]
 fn narrow_parameter_sheet_has_analytic_area() {
-    let part = read_step_file(
-        &common::fixtures().join("captured/effective_surfaces/parts/2fe0e2383b80a0b8.step.gz"),
-    )
-    .unwrap();
+    let part = read_step_file(&common::fixtures().join("parts/2fe0e2383b80a0b8.step.gz")).unwrap();
     assert!(part.solids.is_empty());
     // OCP 8.0.1.1, BRepGProp::SurfaceProperties, adaptive eps=1e-9; sole face.
     relative(part.face_mass(0).unwrap()[0], 10.0, 1e-6);
@@ -743,7 +740,7 @@ fn solid_fixture(name: &str) -> haecceity::Part {
 
 #[test]
 fn box_centroidal_inertia() {
-    let part = solid_fixture("captured/frames/box_rot_x30.step");
+    let part = solid_fixture("parts/frames/box_rot_x30.step");
     let volume = 10.0 * 20.0 * 30.0;
     let (x, y, z) = (
         volume * (20.0_f64.powi(2) + 30.0_f64.powi(2)) / 12.0,

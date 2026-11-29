@@ -407,7 +407,7 @@ fn plane_corners(frame: &LocalFrame, at: f64, gradient: V2, section: &PlanarSect
 }
 
 /// The section's prism cut by two termination planes (`_between_planes`, a ruled loft);
-/// `None` where the planes cross over the section, as Python refuses.
+/// `None` where the planes cross over the section.
 fn between_planes(
     frame: &LocalFrame,
     low: (f64, V2),
@@ -833,7 +833,7 @@ fn enclosure_proposals(
 }
 
 /// The components of *items* under the symmetric relation *adjacency*, each sorted, by their
-/// least member (Python leaves both orders unspecified).
+/// least member, so both orders are deterministic.
 pub(crate) fn components(
     items: &BTreeSet<usize>,
     adjacency: &BTreeMap<usize, BTreeSet<usize>>,
@@ -860,7 +860,7 @@ pub(crate) fn components(
 
 internal_entry! {
 /// Every supported line-walled, constant-section void open at both ends
-/// (`section_ring_proposals`), sorted by run, interval and origin. `Err` where Python raises: a
+/// (`section_ring_proposals`), sorted by run, interval and origin. `Err` for a
 /// proposal whose occurrence fails its own validation.
 pub fn section_ring_proposals(ctx: &Context<'_>) -> Result<Vec<SectionRingProposal>, SectionError> {
     let part = ctx.part;

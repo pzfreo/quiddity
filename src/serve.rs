@@ -40,12 +40,10 @@
 //!
 //! Output is deterministic: the same request gives the same bytes.
 //!
-//! Python quiddity has no such service. Its nearest contract, the correspondence API
-//! (`quiddity/correspondence_api.json`: opaque receipts issued from one evidence view and
-//! resolved against another), has a different shape from this port's correspondence, which
-//! matches two whole recognitions (`docs/correspondence.md`); the Rust correspondence and
-//! recognition document are kept, as the CLI writes them. What is taken from Python's API is
-//! its strictness: closed request shapes, unknown fields refused, failures explicit.
+//! Correspondence here matches two whole recognitions (`docs/correspondence.md`) rather than
+//! resolving opaque receipts issued from one evidence view against another; the correspondence
+//! and recognition document are kept as the CLI writes them. Requests are strict: closed
+//! request shapes, unknown fields refused, failures explicit.
 
 use std::io::{self, BufRead, Write};
 use std::panic::{self, AssertUnwindSafe};

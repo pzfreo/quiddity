@@ -277,8 +277,8 @@ fn orient_segments(
     None
 }
 
-/// Whether the section is one the record admits (`OpenCircularSection.__post_init__`): Python
-/// raises rather than declines where these fail after the recogniser's own checks.
+/// Whether the section is one the record admits (`OpenCircularSection.__post_init__`); a
+/// section that fails these after the recogniser's own checks is declined.
 fn valid_section(segments: &[OpenCircularSectionSegment]) -> bool {
     let kinds: Vec<&str> = segments.iter().map(|s| s.kind).collect();
     segments.len() == 4
@@ -396,7 +396,7 @@ fn one_floor(ctx: &Context<'_>, floor: usize) -> Option<Occurrence<EdgeOpenCircu
     if !floor_proof(ctx, owner, floor, axis, floor_at, mouth_at) {
         return None;
     }
-    // Python raises on a chain whose rounded joints do not meet exactly; the port declines it.
+    // A chain whose rounded joints do not meet exactly is declined.
     if !valid_section(&segments) {
         return None;
     }

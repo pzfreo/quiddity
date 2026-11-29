@@ -34,7 +34,7 @@ pub struct OrientedChamfer {
 }
 
 impl OrientedChamfer {
-    /// The fields in the order Python's `__lt__` compares them.
+    /// The fields in the order the records are compared by.
     fn sort_key(&self) -> Vec<f64> {
         let mut key: Vec<f64> = self.run.to_vec();
         key.push(self.length);
@@ -262,7 +262,7 @@ fn leg_order(a: &(f64, V3, [f64; 2]), b: &(f64, V3, [f64; 2])) -> std::cmp::Orde
 }
 
 internal_entry! {
-/// Panics unless `0 < max_leg_frac < 1`, where Python raises `ValueError`.
+/// Panics unless `0 < max_leg_frac < 1`.
 pub fn discover(
     ctx: &Context<'_>,
     opts: &OrientedChamferOptions,

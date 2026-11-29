@@ -4,14 +4,14 @@
 //! evidence, the patterns among recesses and the published document.
 //!
 //! Nothing here discovers or proves anything: the provers (`_section_recess_geometry`) and
-//! `recognise_section_recesses` build these values, and every check refuses with Python's
-//! `ValueError` message rather than repairing the value. Python also refuses inputs of the wrong
-//! type or shape (a boolean, a list for a tuple, a record of another class, a negative or
-//! non-integer index); the port's types cannot carry those. This module's fields are private and
-//! its values are built only through their validating constructors, so Python's frozen
-//! dataclasses' immutability is the type system's. The reused passage types (`PassageFrame`,
-//! `PassageSectionVertex`) still have public fields, so a vertex written as a struct literal
-//! reaches these constructors without the checks Python ran when it was built.
+//! `recognise_section_recesses` build these values, and every check refuses with a
+//! [`SectionRecessError`] message rather than repairing the value. Inputs of the wrong type or
+//! shape (a boolean, a list for a tuple, a record of another class, a negative or non-integer
+//! index) cannot be expressed in these types. This module's fields are private and its values
+//! are built only through their validating constructors, so their immutability is the type
+//! system's. The reused passage types (`PassageFrame`, `PassageSectionVertex`) still have public
+//! fields, so a vertex written as a struct literal reaches these constructors without the
+//! checks its own constructor makes.
 
 use std::cmp::Ordering;
 use std::fmt;
@@ -27,7 +27,7 @@ use super::sections::{
 use crate::kernel::geom::V3;
 use crate::kernel::py;
 
-/// A refusal, with the Python implementation's `ValueError` message.
+/// A refusal, with its message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SectionRecessError(pub &'static str);
@@ -58,7 +58,7 @@ fn refuse<T>(message: &'static str) -> Checked<T> {
     Err(SectionRecessError(message))
 }
 
-/// `_numbers`: every value finite, else *message* (Python's `"{name} must contain {size} finite
+/// `_numbers`: every value finite, else *message* (`"{name} must contain {size} finite
 /// numbers"`). Unlike the passage records' `_numbers`, negative zeros are kept.
 fn numbers<const N: usize>(values: [f64; N], message: &'static str) -> Checked<[f64; N]> {
     if values.iter().any(|v| !v.is_finite()) {
@@ -78,7 +78,7 @@ fn section_vertices(boundary: &[PassageSectionVertex]) -> Checked<Vec<SectionVer
         .collect::<Result<_, _>>()?)
 }
 
-/// Python's tuple comparison of two boundaries: vertex by vertex, each by point then bulge.
+/// The tuple comparison of two boundaries: vertex by vertex, each by point then bulge.
 fn boundary_order(a: &[PassageSectionVertex], b: &[PassageSectionVertex]) -> Ordering {
     let flat = |s: &[PassageSectionVertex]| -> Vec<f64> {
         s.iter()
@@ -341,7 +341,7 @@ impl PlanarEndTerm {
         Ok(*self.height + self.gradient[0] * u + self.gradient[1] * v)
     }
 
-    /// Python's dataclass order: by height, then gradient.
+    /// The record order: by height, then gradient.
     fn order(&self, other: &Self) -> Ordering {
         py::tuple_order(
             &[*self.height, self.gradient[0], self.gradient[1]],
@@ -394,7 +394,7 @@ impl PlanarEnvelopeEndSurface {
     /// The envelope's run coordinate over a section point (`height`).
     pub fn height(&self, point: V2) -> Checked<f64> {
         let (a, b) = (self.terms[0].at(point)?, self.terms[1].at(point)?);
-        // Python's `min`/`max` keep the first of ties.
+        // `min`/`max` keep the first of ties.
         Ok(if self.operator == "min" {
             if b < a { b } else { a }
         } else if b > a {
@@ -424,7 +424,7 @@ pub struct SectionEnd {
 }
 
 impl SectionEnd {
-    /// The end, refused unless *condition* is `"open"` or `"capped"`. Python's default surface
+    /// The end, refused unless *condition* is `"open"` or `"capped"`. The default surface
     /// is a flat plane (`PlanarEndSurface::new("plane", [0.0, 0.0])`).
     pub fn new(condition: &str, surface: EndSurface) -> Checked<Self> {
         let condition = match condition {
@@ -447,7 +447,7 @@ impl SectionEnd {
         self.condition == "capped"
     }
 
-    /// The flat plane's gradient check Python makes on the end opposite a curved or envelope
+    /// The flat plane's gradient check made on the end opposite a curved or envelope
     /// end: a planar surface with zero gradient.
     fn flat(&self) -> bool {
         matches!(&self.surface, EndSurface::Planar(p) if p.gradient == [0.0, 0.0])
@@ -463,7 +463,7 @@ pub struct SectionRecessEnds {
 }
 
 impl SectionRecessEnds {
-    /// Both ends; Python's only check (that both are `SectionEnd`s) is the types'.
+    /// Both ends; the only check (that both are `SectionEnd`s) is the types'.
     pub fn new(low: SectionEnd, high: SectionEnd) -> Checked<Self> {
         Ok(SectionRecessEnds { low, high })
     }
@@ -789,7 +789,7 @@ impl SectionRecessEvidence {
     }
 }
 
-/// A body in the document's roster (`SectionRecessBodyRef`); Python's only check (a
+/// A body in the document's roster (`SectionRecessBodyRef`); the only check (a
 /// non-negative int) is the type's.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[non_exhaustive]
@@ -797,7 +797,7 @@ pub struct SectionRecessBodyRef {
     pub index: usize,
 }
 
-/// A face in the document's roster (`SectionRecessFaceRef`); Python's only check (a
+/// A face in the document's roster (`SectionRecessFaceRef`); the only check (a
 /// non-negative int) is the type's.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[non_exhaustive]
@@ -918,7 +918,7 @@ fn pattern_members(members: &[usize]) -> Checked<()> {
     Ok(())
 }
 
-/// Whether a direction is unit length to 1e-6 (Python's `isclose` of its squared norm to 1).
+/// Whether a direction is unit length to 1e-6 (`isclose` of its squared norm to 1).
 fn unit_length(direction: V3) -> bool {
     py::isclose(py::sum(direction.map(|v| v * v)), 1.0, 1e-9, 1e-6)
 }
@@ -944,7 +944,7 @@ impl SectionRecessArray {
         if !unit_length(checked) {
             return refuse("array direction must be unit length");
         }
-        // Python validates converted copies and keeps the fields as given.
+        // The checked copies are only validated; the fields keep the values as given.
         Ok(SectionRecessArray {
             members,
             pitch,

@@ -67,10 +67,10 @@ pub fn discover_verified(ctx: &Context<'_>) -> Result<Vec<Occurrence<Pocket>>, E
 }
 
 internal_entry! {
-/// The evidence path as Python's locally degraded run takes it (`_discover_pockets` on a graph
+/// The evidence path as a locally degraded run takes it (`_discover_pockets` on a graph
 /// with `local_degradation` set): a pocket whose faces (defining, floors, inner region) prove no
 /// one valid solid is skipped instead of refusing every pocket, and the duplicate check is made
-/// over the pockets kept; every other refusal stands. Python's degraded run also admits a solid
+/// over the pockets kept; every other refusal stands. A degraded run also admits a solid
 /// with at most three faulted faces, skipping only the pockets that touch them
 /// ([`locally_valid_solid`]).
 pub fn discover_locally_degraded(
