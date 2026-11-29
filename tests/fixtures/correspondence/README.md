@@ -35,3 +35,5 @@ for the Specify parity tests in `tests/internal/correspondence.rs`:
   and a boss underneath.
 - `complex_pattern.new.step.gz` and `complex_counterbore.new.step.gz` (`complex.py`): the complex
   plate's 4 holes on Ø60 laid out again as 5 on Ø48, and its through holes counterbored.
+- `complex_fillet_all.new.step.gz` (`complex.py`): R5 fillets on the complex plate's four
+  corners, which build123d carries its two chamfers round.

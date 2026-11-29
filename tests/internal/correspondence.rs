@@ -809,3 +809,104 @@ fn replacements_are_on_the_same_axis_line() {
     p.position.as_mut().unwrap()[0] += 10.0;
     assert!(pairs(&old, &far).is_empty());
 }
+
+/// Specify's `chamfer_continuation_requires_carried_faces_matching_sizes_and_tangent_fillet_connections`,
+/// `what_a_feature_borders_is_not_a_change_to_it`,
+/// `an_end_chamfer_is_one_change_despite_trimmed_recognition_records` and
+/// `chamfer_trimming_is_compared_after_the_whole_part_moves`, at the level of facts. Filleting the
+/// complex plate's corners carries its two chamfers round the fillets on six new chamfer faces;
+/// without the fillets' borders, or at another size, a chamfer face is no continuation. The
+/// gramil shaft's new 1.5 × 45° end chamfer only trimmed the end plane and the flat beside it,
+/// also when the whole new part moved; a flat moved off its plane is not trimmed.
+#[test]
+fn chamfers_continue_round_fillets_and_trim_their_neighbours() {
+    let read = |name: &str| {
+        let part = quiddity::read_step_file(&common::fixtures().join("correspondence").join(name))
+            .unwrap();
+        correspondence::recognise(&part).fingerprints
+    };
+    let old = read("complex.old.step.gz");
+    let new = read("complex_fillet_all.new.step.gz");
+    let c = correspondence::correspond(&old, &new).unwrap();
+    assert_eq!(c.continuations.len(), 2, "{:?}", c.continuations);
+    let faces_of = |id: &String| -> Vec<usize> {
+        new.features
+            .iter()
+            .find(|f| &f.id == id)
+            .unwrap()
+            .faces
+            .clone()
+    };
+    let mut faces: Vec<usize> = c
+        .continuations
+        .iter()
+        .flat_map(|k| std::iter::once(&k.anchor).chain(&k.extensions))
+        .flat_map(faces_of)
+        .collect();
+    faces.sort_unstable();
+    faces.dedup();
+    assert_eq!(faces, [2, 5, 7, 18, 19, 20, 21, 22]);
+    let olds: Vec<&str> = c.continuations.iter().map(|k| k.old.as_str()).collect();
+    assert_eq!(olds, ["chamfers/0", "chamfers/1"]);
+    let other = c.continuations[0].extensions[0].clone();
+    // Without the fillets' borders, no chamfer face continues the old ones.
+    let fillets: Vec<usize> = new
+        .features
+        .iter()
+        .filter(|f| f.family == "fillets")
+        .flat_map(|f| f.faces.clone())
+        .collect();
+    let mut cut = new.clone();
+    for f in &mut cut.faces {
+        f.neighbours.retain(|(g, _)| !fillets.contains(g));
+    }
+    let c = correspondence::correspond(&old, &cut).unwrap();
+    assert!(c.continuations.is_empty(), "{:?}", c.continuations);
+    // A bevel of another size is not part of it.
+    let mut resized = new.clone();
+    let bevel = resized.features.iter_mut().find(|f| f.id == other).unwrap();
+    *bevel.sizes.get_mut("leg1").unwrap() = 2.0;
+    let c = correspondence::correspond(&old, &resized).unwrap();
+    assert!(
+        c.continuations
+            .iter()
+            .all(|k| !k.extensions.contains(&other)),
+        "{:?}",
+        c.continuations
+    );
+
+    let shaft = |name: &str| {
+        quiddity::read_step_file(&common::fixtures().join("revisions").join(name)).unwrap()
+    };
+    let (was, now) = (
+        shaft("gramil_shaft.old.step.gz"),
+        shaft("gramil_shaft.new.step.gz"),
+    );
+    let trims = |was: &quiddity::kernel::brep::Part, now: &quiddity::kernel::brep::Part| {
+        let (f, g) = (
+            correspondence::recognise(was).fingerprints,
+            correspondence::recognise(now).fingerprints,
+        );
+        let c = correspondence::correspond(&f, &g).unwrap();
+        (f, correspondence::end_chamfer_trims(was, now, &g, &c))
+    };
+    let (f, t) = trims(&was, &now);
+    assert_eq!(t.len(), 1, "{t:?}");
+    let trimmed: Vec<usize> = t[0].trimmed.iter().map(|[i, _]| *i).collect();
+    let flat = &f.features.iter().find(|x| x.id == "flats/1").unwrap().faces;
+    assert!(flat.iter().all(|i| trimmed.contains(i)), "{t:?}");
+    assert!(trimmed.contains(&1), "the end plane: {t:?}");
+    let moved = now
+        .transformed(&[[0., -1., 0., 10.], [1., 0., 0., -8.], [0., 0., 1., 3.]])
+        .unwrap();
+    let (_, u) = trims(&was, &moved);
+    assert_eq!(u.len(), 1, "{u:?}");
+    assert_eq!(u[0].trimmed, t[0].trimmed);
+    let (f, v) = trims(&was, &shaft("gramil_shaft.flat_moved.step.gz"));
+    let deeper = &f.features.iter().find(|x| x.id == "flats/0").unwrap().faces;
+    assert!(
+        v.iter()
+            .all(|t| t.trimmed.iter().all(|[i, _]| !deeper.contains(i))),
+        "{v:?}"
+    );
+}

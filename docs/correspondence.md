@@ -164,6 +164,28 @@ radius (0.1 mm at least), slack for its rounded records: the fingerprints are no
 tolerance is the scale's, as everywhere else, and a hole 10 mm across on a metre-scale part is
 elsewhere.
 
+**Continuations.** `continuations` lists each old chamfer that carries on round new fillets
+(only when the new revision adds fillets): the old chamfer is carried, or adapted only in what
+it borders (`neighbourhood`, `adjacency`), and all its faces are matched; its `anchor` is a new
+chamfer of the same sizes holding all its mapped faces; its `extensions` are new chamfers of
+those sizes that nothing was paired with, every face reached from the mapped ones across smooth
+edges over such chamfers, and each face meeting a new fillet or bridging two reached faces that
+each meet one. Filleting the complex plate's four corners carries its two chamfers round them on
+six new chamfer faces.
+
+**End chamfer trims.** `correspondence::end_chamfer_trims(old_part, new_part, new_fingerprints,
+&correspondence)` needs the parts, not only the fingerprints: for each new turned end chamfer
+(one conical face, new) whose every neighbour pairs with an old face on the very same surface
+(plane or cylinder, by the correspondence or as the only unpaired old face there), at least one
+a cylinder and one a plane, it lists the old faces it only trimmed. Every new boundary edge of
+such a face off the chamfer is a retained part of an old edge (same line or circle, within its
+interval, each end either the old one or shortened to end on the chamfer from inside the
+chamfer's box), and an old edge lost whole joined two of the chamfer's neighbours inside that
+box. The old part is placed by the alignment first, so a moved part is compared where it is now.
+The gramil shaft's new 1.5 × 45° end chamfer trims its end plane and the flat beside it, whose
+faces' centre moved 0.55 mm: the flat is where it was. Carried faces need no proof and are not
+listed.
+
 **Twins.** `Fingerprints::twins()` lists the pairs of records that describe one feature twice:
 a pocket (`pockets`, `prismatic_pockets`) and a section recess whose faces are the pocket's walls,
 the pocket having one face more, a planar floor that meets every wall. It reads the fingerprints

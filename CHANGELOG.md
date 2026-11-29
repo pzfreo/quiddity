@@ -25,6 +25,12 @@ in [docs/alpha1.md](docs/alpha1.md).
 - `correspondence::Correspondence::replacements`: an unpaired old hole or hole pattern and the
   new one of its family on the same axis line, assigned one to one: a pattern laid out again, a
   hole made another kind of hole (Specify's `fold`, without its radius-scaled place test).
+- `correspondence::Correspondence::continuations`: old chamfers that carry on round new fillets,
+  each with the new chamfer holding its faces and the new chamfers continuing it (Specify's
+  `continue_chamfers`).
+- `correspondence::end_chamfer_trims`: from the two parts and their correspondence, the old faces
+  a new turned end chamfer only trimmed, proved on their edges in the new frame (Specify's
+  `fold_end_chamfers`), so a flat the chamfer cut into is not read as moved.
 
 ## 0.7.0-rc.2 (2026-11-29)
 

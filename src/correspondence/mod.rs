@@ -18,6 +18,7 @@ mod congruent;
 pub mod fingerprint;
 mod moved;
 mod replace;
+mod treatments;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -38,6 +39,7 @@ pub use fingerprint::{
     FINGERPRINT_VERSION, FaceFingerprint, FeatureFingerprint, Fingerprints, PRODUCER,
     READABLE_VERSIONS, fingerprint,
 };
+pub use treatments::{ChamferTrim, Continuation, end_chamfer_trims};
 
 /// A recognition result with its fingerprints: what `quiddity part.step` writes. The families'
 /// records are at the top level beside `fingerprints`. The recognition document reports the
@@ -611,6 +613,13 @@ pub struct Correspondence {
     /// caller can read the change as.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub replacements: Vec<Replacement>,
+    /// Old chamfers that carry on round new fillets: each one's faces lie on a new chamfer of
+    /// the same sizes, and new chamfers nothing was paired with continue it across smooth edges
+    /// round the fillets (see [`Continuation`]). Only when the new revision adds fillets. The
+    /// faces a new turned end chamfer only trimmed need the parts' edges:
+    /// [`end_chamfer_trims`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub continuations: Vec<Continuation>,
     /// Whether the motion taken (`Alignment::rotation` and `translation`) takes the old revision
     /// onto itself: true for the identity (also when no alignment was found), and for a motion
     /// that lays every old face on an old face of the same surface, parameters, area and
@@ -951,9 +960,18 @@ pub fn correspond_with(
     };
     let self_fit = moved::self_fit(old, &motion, chosen.tolerances());
     let replacements = chosen.replacements(&features, &new_features);
+    let continuations = treatments::continuations(
+        old,
+        new,
+        &features,
+        &new_features,
+        &chosen_map,
+        chosen.value_rel(th.same_rel),
+    );
     Ok(Correspondence {
         self_fit,
         replacements,
+        continuations,
         fingerprint_version: FINGERPRINT_VERSION.into(),
         verdict,
         alignment,
