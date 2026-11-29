@@ -370,6 +370,11 @@ impl Ctx<'_> {
                         changes,
                         cost: self.face_cost(a, b).map(super::round),
                         moved: None,
+                        trimmed: false,
+                        offset: None,
+                        tilt: None,
+                        axis_move: None,
+                        unaligned_position: None,
                     }
                 }
                 None => match ambiguous.get(&a) {
@@ -390,6 +395,11 @@ impl Ctx<'_> {
                             changes: BTreeMap::new(),
                             cost: None,
                             moved: None,
+                            trimmed: false,
+                            offset: None,
+                            tilt: None,
+                            axis_move: None,
+                            unaligned_position: None,
                         }
                     }
                     _ => Entry {
@@ -400,6 +410,11 @@ impl Ctx<'_> {
                         changes: BTreeMap::new(),
                         cost: None,
                         moved: None,
+                        trimmed: false,
+                        offset: None,
+                        tilt: None,
+                        axis_move: None,
+                        unaligned_position: None,
                     },
                 },
             };

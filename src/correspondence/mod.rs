@@ -553,6 +553,39 @@ pub struct Entry<T> {
     /// matched.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved: Option<bool>,
+    /// For a face entry that is adapted, or carried in an unaligned result (where carried does
+    /// not compare placement): the face is the same surface in the same place, after the
+    /// alignment (in the parts' own frames when none was found), so at most its boundary changed
+    /// (a hole cut into it, a neighbour resized). The same kind of exactly placed surface, its
+    /// axis or normal and placing point unmoved (as for `moved`, at `position_tol` and
+    /// `angle_tol`), and every surface parameter (a radius) the same within `same_rel`. False
+    /// for a freeform face, whose placement is not exact, and never set on a carried face of an
+    /// aligned result, which kept its surface by definition. A face that slid within its
+    /// unmoved surface is trimmed and also `moved`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub trimmed: bool,
+    /// How a face's surface moved, on the entries `trimmed` is told for, after the alignment's
+    /// motion (in the parts' own frames when none was found; about an axisymmetric alignment's
+    /// free line, under the motion taken), each only where it exceeds the tolerance `moved`
+    /// uses: a plane's signed move along its new outward normal, mm, positive outward (from the
+    /// old centroid to the new plane).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<f64>,
+    /// How far a plane's outward normal, or a cylinder's, cone's or torus's axis (as a line),
+    /// turned, degrees, past `angle_tol`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tilt: Option<f64>,
+    /// A cylinder's, cone's or torus's sideways axis move, mm: the vector from the old axis
+    /// line to the new placing point (axis point, apex, centre), perpendicular to the new
+    /// axis, where its length exceeds `position_tol` of the scale.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub axis_move: Option<V3>,
+    /// Unaligned results only (`Alignment::found` false), where `changes` holds no placement:
+    /// for a carried or adapted feature that moved (`moved` true), its position before and
+    /// after in the parts' own frames, as `changes["position"]` would hold it had an alignment
+    /// been found. Its offset then includes any rigid motion of the part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unaligned_position: Option<Change>,
 }
 
 /// The plain answer to "is this the same part?".
@@ -901,7 +934,17 @@ pub fn correspond_with(
     }
     let edges = map_edges(old, new, &chosen_map);
     let moved = moved::faces_moved(old, new, &chosen.frame(), &chosen_map, chosen.tolerances());
-    moved::mark(old, &moved, &mut features, &mut faces);
+    moved::mark(
+        old,
+        new,
+        &moved,
+        &chosen.frame(),
+        chosen.tolerances(),
+        alignment.found,
+        th.same_rel,
+        &mut features,
+        &mut faces,
+    );
     // Aggregates (fillet chains and groups) were added to the recognition without a format
     // change: an earlier format has none, so a new one beside an old part is not a change.
     let derived = |id: &String| {
@@ -1522,6 +1565,11 @@ impl Ctx<'_> {
                             changes,
                             cost: Some(round(cost)),
                             moved: None,
+                            trimmed: false,
+                            offset: None,
+                            tilt: None,
+                            axis_move: None,
+                            unaligned_position: None,
                         }
                     }
                     Outcome::Ambiguous(js) => {
@@ -1542,6 +1590,11 @@ impl Ctx<'_> {
                             changes: BTreeMap::new(),
                             cost: None,
                             moved: None,
+                            trimmed: false,
+                            offset: None,
+                            tilt: None,
+                            axis_move: None,
+                            unaligned_position: None,
                         }
                     }
                     Outcome::Unmatched => Entry {
@@ -1552,6 +1605,11 @@ impl Ctx<'_> {
                         changes: BTreeMap::new(),
                         cost: None,
                         moved: None,
+                        trimmed: false,
+                        offset: None,
+                        tilt: None,
+                        axis_move: None,
+                        unaligned_position: None,
                     },
                 };
                 entries[olds[r]] = Some(entry);

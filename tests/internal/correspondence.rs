@@ -634,6 +634,131 @@ fn moved_is_told_from_exact_surfaces() {
     assert_eq!(c.faces[face].moved, Some(true));
 }
 
+/// Specify's `small_and_unaligned_moves_are_reported` (pocket_moved), at the level of facts: a
+/// plate with only two anchor holes finds no alignment, so its pocket, moved 3 mm in X, is
+/// carried, but its faces moved in the parts' own frames, and `unaligned_position` says where it
+/// was and is.
+#[test]
+fn an_unaligned_moved_feature_tells_its_position() {
+    let (old, new) = revisions(
+        "correspondence",
+        "pocket_moved.old.step.gz",
+        "pocket_moved.new.step.gz",
+    );
+    let c = correspondence::correspond(&old, &new).unwrap();
+    assert!(!c.alignment.found);
+    let pocket = c
+        .features
+        .iter()
+        .find(|e| e.moved == Some(true))
+        .unwrap_or_else(|| panic!("{:?}", c.features));
+    assert_eq!(pocket.class, Class::Carried, "{pocket:?}");
+    let p = pocket.unaligned_position.as_ref().unwrap();
+    let x = |v: &Value| v[0].as_f64().unwrap();
+    assert!((x(&p.new) - x(&p.old) - 3.0).abs() < 1e-6, "{p:?}");
+    assert!(
+        c.features
+            .iter()
+            .filter(|e| e.moved != Some(true))
+            .all(|e| e.unaligned_position.is_none()),
+        "{:?}",
+        c.features
+    );
+}
+
+/// A face that kept its surface is `trimmed`: the pocket's floor, into which pocket_pin cuts a
+/// Ø0.5 hole, is adapted (its area and edges changed) on the same plane, and the plate's top,
+/// unmoved, is trimmed where no alignment was found; pocket_moved's pocket walls across X, which
+/// moved off their planes, are not.
+#[test]
+fn a_face_that_kept_its_surface_is_trimmed() {
+    let (old, new) = revisions(
+        "correspondence",
+        "pocket_pin.old.step.gz",
+        "pocket_pin.new.step.gz",
+    );
+    let c = correspondence::correspond(&old, &new).unwrap();
+    let adapted: Vec<_> = c
+        .faces
+        .iter()
+        .filter(|e| e.class == Class::Adapted)
+        .collect();
+    assert!(!adapted.is_empty());
+    assert!(adapted.iter().all(|e| e.trimmed), "{adapted:?}");
+    assert!(
+        c.faces
+            .iter()
+            .all(|e| e.class == Class::Adapted || !e.trimmed)
+    );
+
+    let (old, new) = revisions(
+        "correspondence",
+        "pocket_moved.old.step.gz",
+        "pocket_moved.new.step.gz",
+    );
+    let c = correspondence::correspond(&old, &new).unwrap();
+    let moved: Vec<_> = c.faces.iter().filter(|e| e.moved == Some(true)).collect();
+    assert!(!moved.is_empty());
+    for e in &moved {
+        let (was, now) = (&old.faces[e.old], &new.faces[e.new.unwrap()]);
+        let off = (now.centroid[0] - was.centroid[0]).abs();
+        // A wall across X moved off its plane; the floor and walls along X slid within theirs.
+        let across_x = was.normal.is_some_and(|n| n[0].abs() > 0.99);
+        assert_eq!(e.trimmed, !across_x, "{e:?} moved {off}");
+    }
+    let unmoved: Vec<_> = c.faces.iter().filter(|e| e.moved == Some(false)).collect();
+    assert!(unmoved.iter().all(|e| e.trimmed), "{unmoved:?}");
+}
+
+/// A moved face says how its surface moved: pocket_moved's pocket walls across X, moved 3 mm
+/// in X where no alignment was found, are offset 3 mm along their normals and untilted; the
+/// hole of hole_moved, moved X −15, has its axis moved 15 mm sideways.
+#[test]
+fn a_moved_face_tells_how_its_surface_moved() {
+    let (old, new) = revisions(
+        "correspondence",
+        "pocket_moved.old.step.gz",
+        "pocket_moved.new.step.gz",
+    );
+    let c = correspondence::correspond(&old, &new).unwrap();
+    let walls: Vec<_> = c
+        .faces
+        .iter()
+        .filter(|e| {
+            e.moved == Some(true) && old.faces[e.old].normal.is_some_and(|n| n[0].abs() > 0.99)
+        })
+        .collect();
+    assert_eq!(walls.len(), 2, "{:?}", c.faces);
+    for e in walls {
+        let n = old.faces[e.old].normal.unwrap()[0];
+        assert!((e.offset.unwrap() - 3.0 * n).abs() < 1e-6, "{e:?}");
+        assert_eq!((e.tilt, e.axis_move), (None, None), "{e:?}");
+    }
+    assert!(
+        c.faces
+            .iter()
+            .filter(|e| e.trimmed)
+            .all(|e| e.offset.is_none())
+    );
+
+    let (old, new) = revisions(
+        "revisions",
+        "hole_moved.old.step.gz",
+        "hole_moved.new.step.gz",
+    );
+    let c = correspondence::correspond(&old, &new).unwrap();
+    let hole = old.features.iter().find(|f| f.id == "holes/2").unwrap();
+    let wall = hole
+        .faces
+        .iter()
+        .map(|&i| &c.faces[i])
+        .find(|e| old.faces[e.old].surface == "cylinder")
+        .unwrap();
+    let m = wall.axis_move.unwrap_or_else(|| panic!("{wall:?}"));
+    assert!((m[0] + 15.0).abs() < 1e-6 && m[1].abs() < 1e-6, "{wall:?}");
+    assert_eq!(wall.tilt, None);
+}
+
 /// Specify's `a_symmetric_tie_is_matched_in_the_file_s_frame_and_said`,
 /// `a_part_without_symmetry_has_no_tie` and `a_turned_part_has_not_changed`, at the level of
 /// facts. A plate symmetric about its centre whose hole at (70, 30) moved to (75, 30): matched

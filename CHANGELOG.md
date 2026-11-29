@@ -22,6 +22,13 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Added
 
+- `correspondence::Entry` facts for callers that reword a revision diff (additive, absent when
+  false or unset): on a face entry, `trimmed` (an adapted face, or a carried one where no
+  alignment was found, kept its surface, placement and parameters: only its boundary changed) and
+  how its surface moved, `offset` (a plane's signed move along its normal, mm), `tilt` (degrees)
+  and `axis_move` (an axis's sideways move, mm), each past the tolerances `moved` uses; on a
+  feature entry of an unaligned result that moved, `unaligned_position` (its position before and
+  after in the parts' own frames). No existing value changes.
 - `dimensioning::InclinedLevel`: a step level's faces on no principal plane, each with its
   inclination (`Input.inclined_levels`).
 - `quiddity::mates::cylinder_mates` and `planar_contacts`: across the placed instances of an

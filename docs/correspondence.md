@@ -131,6 +131,13 @@ The Correspondence holds:
 - per old feature and face: its class, its match or candidates, and what changed;
 - per carried or adapted feature and face, `moved`: whether it moved after the alignment (in the
   parts' own frames when none was found), told from exact surface data (see "Moved" below);
+- per adapted face, and per carried face of an unaligned result: `trimmed`, true when it is the
+  same surface in the same place with the same parameters (only its boundary changed), and how its
+  surface moved where it did, past the tolerances `moved` uses: `offset` (a plane's signed move
+  along its new outward normal, mm), `tilt` (degrees) and `axis_move` (a cylinder's, cone's or
+  torus's sideways axis move, mm, as a vector);
+- per carried or adapted feature of an unaligned result that moved: `unaligned_position`, its
+  position before and after in the parts' own frames (where `changes` holds no placement);
 - the new features and faces;
 - a list of questions for the ambiguous entries;
 - `edges`, one entry per old edge: see below.

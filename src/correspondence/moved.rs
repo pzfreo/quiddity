@@ -6,7 +6,7 @@ use crate::kernel::geom::{self, V3};
 
 use super::align::Motion;
 use super::fingerprint::{FaceFingerprint, Fingerprints};
-use super::{Class, Entry, same_value};
+use super::{Change, Class, Entry, same_value};
 
 /// The tolerances the comparisons use: `Thresholds::position_tol` of the scale, `angle_tol`,
 /// and the relative tolerance an area agrees within.
@@ -233,16 +233,38 @@ fn slid(
 
 /// Set `moved` on every carried or adapted face and feature entry: a face's from
 /// [`faces_moved`]; a feature's `true` when any of its matched faces moved, `false` when
-/// some are matched and told and none moved, `None` when none are.
+/// some are matched and told and none moved, `None` when none are. Set `trimmed` on the faces
+/// that kept their surface (see [`Entry::trimmed`]) and, unaligned, `unaligned_position` on the
+/// features that moved.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn mark(
     old: &Fingerprints,
+    new: &Fingerprints,
     moved: &[Option<bool>],
+    frame: &Frame,
+    tol: Tolerances,
+    aligned: bool,
+    same_rel: f64,
     features: &mut [Entry<String>],
     faces: &mut [Entry<usize>],
 ) {
     for e in faces.iter_mut() {
-        if matches!(e.class, Class::Carried | Class::Adapted) {
-            e.moved = moved[e.old];
+        if !matches!(e.class, Class::Carried | Class::Adapted) {
+            continue;
+        }
+        e.moved = moved[e.old];
+        if let Some(b) = e.new
+            && (e.class == Class::Adapted || !aligned)
+        {
+            let (was, now) = (&old.faces[e.old], &new.faces[b]);
+            e.trimmed = on_surface(was, now, frame, [0.0; 3], tol) == Some(true)
+                && was.parameters.len() == now.parameters.len()
+                && was.parameters.iter().all(|(k, x)| {
+                    now.parameters
+                        .get(k)
+                        .is_some_and(|y| same_value(*x, *y, same_rel))
+                });
+            surface_move(was, now, frame, tol, e);
         }
     }
     for (e, f) in features.iter_mut().zip(&old.features) {
@@ -251,6 +273,54 @@ pub(crate) fn mark(
         }
         let told: Vec<bool> = f.faces.iter().filter_map(|&i| moved[i]).collect();
         e.moved = (!told.is_empty()).then(|| told.iter().any(|&x| x));
+        if !aligned
+            && e.moved == Some(true)
+            && let Some(g) = e
+                .new
+                .as_ref()
+                .and_then(|n| new.features.iter().find(|g| &g.id == n))
+            && let (Some(p0), Some(p1)) = (f.position, g.position)
+        {
+            e.unaligned_position = Some(Change {
+                old: super::rounded(p0),
+                new: super::rounded(p1),
+            });
+        }
+    }
+}
+
+/// Set a face entry's `offset`, `tilt` and `axis_move` (see [`Entry::offset`]): *was* and *now*
+/// are its old and new faces, of the same exactly placed kind with an axis.
+fn surface_move<T>(
+    was: &FaceFingerprint,
+    now: &FaceFingerprint,
+    frame: &Frame,
+    tol: Tolerances,
+    e: &mut Entry<T>,
+) {
+    let plane = was.surface == "plane";
+    if was.surface != now.surface
+        || !(plane || matches!(was.surface.as_str(), "cylinder" | "cone" | "torus"))
+    {
+        return;
+    }
+    let (Some(a0), Some(a1), Some(p0), Some(p1)) = (was.axis, now.axis, was.support, now.support)
+    else {
+        return;
+    };
+    let (a0, p0) = (frame.m.dir(a0), frame.m.point(p0));
+    let mut tilt = geom::dot(a0, a1).clamp(-1.0, 1.0).acos();
+    if !plane {
+        tilt = tilt.min(std::f64::consts::PI - tilt);
+    }
+    e.tilt = (tilt > tol.angle).then(|| super::round(tilt.to_degrees()));
+    let d = geom::sub(p1, p0);
+    let along = geom::dot(d, a1);
+    if plane {
+        e.offset = (along.abs() > tol.position).then(|| super::round(along));
+    } else {
+        let side = geom::sub(d, geom::scale(a1, along));
+        e.axis_move = (geom::norm(side) > tol.position).then(|| side.map(super::round));
     }
 }
 
