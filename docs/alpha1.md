@@ -29,14 +29,14 @@ names the stream whose branch moves the item; *deferred* names the concrete bloc
 Landed by `c228f95` (stream q-pmi-writer-occt), with `express_rules` checks from `9dc29b4` and
 `60645bf`, and the cross-check of the U14/U10 written files from `d4e9a45` (stream
 q-pmi-occt-thread-notes, `b604d72`, `6e7f9d3`). The written files OpenCascade reads are
-`tests/fixtures/ap242/write/*.step.gz`, each with its capture `*.occt.json.gz` (`tools/check_pmi_occt.py`, specify-core's venv, OCP 7.9.3.1):
+`tests/fixtures/ap242/write/*.step.gz`, each with its capture `*.occt.json.gz` (captures and `tools/check_pmi_occt.py` removed 29 Nov 2026, specify-core's venv, OCP 7.9.3.1):
 `every_kind`, four specify-core intents written onto their corpus files
 (`assembly_plate_pin`, `spool_fits`, `string_post_tapped`, `thumbwheel_thread_knurl`), a written
 thread replaced and removed (`thread_replaced`, `thread_removed`; U14) and an add beside
 specify-core's notes on faces (`thumbwheel_notes_add`; U10). All eight captures record `loads: true` (specify-core's
 `load.load_all`) and `reads: true` (XCAF).
 `written_files_are_the_writers_current_output` holds the committed files to the writer's
-current bytes, so the captures are of today's output; `opencascade_reads_the_written_files`
+current bytes, so the captures are of today's output; `opencascade_reads_the_written_files` (removed 29 Nov 2026)
 requires each capture to load and read, every datum to have its symbol as presentation, and
 every difference to be pinned (`references/pmi_write.json` "occt": 6, 4 rust-correct and 2
 not-applicable).
@@ -136,10 +136,10 @@ Each against its "met when" in `upstream-needs.md`.
   `an_empty_product_name_is_its_id`.
 - **U10** specify-core's notes on faces: *met* (`0b56d47`); `pmi_read.rs`
   `specify_core_notes_on_faces_are_anchored`; OpenCascade reads `thumbwheel_notes_add`
-  (`d4e9a45`, `opencascade_reads_the_written_files`).
+  (`d4e9a45`, `opencascade_reads_the_written_files` (removed 29 Nov 2026)).
 - **U11** face moments to 1e-6: (a) *met*, every corpus face has moments (`f0e2104`;
   `face_moments.rs` `cgb217_face_29_has_moments`). (b) *deferred*, blocked on a maintainer
-  decision: `face_moments_match_opencascade_adaptive` pins 1358 faces where haecceity and
+  decision: `face_moments_match_opencascade_adaptive` (removed 29 Nov 2026) pins 1358 faces where haecceity and
   OpenCascade's adaptive integral differ by more than 1e-6, 1345 rust-correct (an independent
   Green's-theorem integration agrees with haecceity) and 13 undetermined
   (`references/face_moments.json`). The "met when" reads "within 1e-6 relative of an adaptive
@@ -164,7 +164,7 @@ Each against its "met when" in `upstream-needs.md`.
   `thread_removed` load and read in OpenCascade (`d4e9a45`, load and read only: XCAF has no
   thread semantics).
 - **U15** OpenCascade crash on datum symbols: *met* for specify-core's loader by decision 1
-  (`c228f95`); `opencascade_reads_the_written_files`. The crash itself is specify-core's
+  (`c228f95`); `opencascade_reads_the_written_files` (removed 29 Nov 2026). The crash itself is specify-core's
   `load.py` (`docs/step-ap242.md` question 1).
 
 ## (d) CI

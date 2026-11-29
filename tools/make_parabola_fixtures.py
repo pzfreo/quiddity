@@ -1,7 +1,6 @@
 """Regenerate the two small parabola fixtures with cadquery-ocp (Open CASCADE 8.0).
 
 The cut cone has analytic volume 1178.246346046747 and area 723.8637273389423.
-OCCT's pcurve integrals at Eps=1e-12 are lower by 1.37e-7 and 6.55e-8.
 See the independent cross-section integral in step.rs's regression test. The wireframe export deliberately retains OCCT's
 conflicting trim points and PARAMETER_VALUEs, including .PARAMETER. as master.
 No external dataset is used.

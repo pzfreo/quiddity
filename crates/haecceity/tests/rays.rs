@@ -1,7 +1,6 @@
 //! Ray crossings on corpus lines where the kernel once missed one: the interior-void grid's
-//! lines through cgb243's B-spline combs and past cgb217's B-spline cracks. Each line's
-//! crossing is OpenCascade's (`IntCurvesFace_ShapeIntersector` on the same line), and every
-//! line must cross the solid an even number of times.
+//! lines through cgb243's B-spline combs and past cgb217's B-spline cracks. Each line must find
+//! its pinned crossings and cross the solid an even number of times.
 
 mod common;
 

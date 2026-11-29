@@ -1,4 +1,4 @@
-//! Synthetic source-presentation fixture shared with the writer/OCCT goldens.
+//! Synthetic source-presentation fixture shared with the writer goldens.
 use haecceity::{
     json::{self, presentation::Presentation},
     p21::Document,

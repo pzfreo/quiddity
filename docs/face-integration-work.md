@@ -58,7 +58,7 @@ These changes remove that, none touching the integrands, nodes or the boundary q
   piece), which had cost one pass over the knots per node.
 
 Results agree with the stock form to round-off (about 1e-10 mm in a recognised location).
-`tests/face_moments.rs` and the face-area checks against OpenCascade are unchanged.
+`tests/face_moments.rs` and the face-area checks are unchanged.
 
 ## Rational u, single-span affine v only (#357)
 

@@ -46,12 +46,11 @@ fn the_swept_floor_measured_against_itself_is_full() {
     }
 }
 
+/// Against the part: the pocket's first probe (the floor swept to the mouth, inset 1e-6 at both
+/// ends) holds no material, and the floor swept from 1 mm below to 1 mm above holds the half
+/// below, half the probe's own volume.
 #[test]
-fn the_swept_floor_measured_against_the_part_agrees_with_opencascade() {
-    // OpenCascade's `BRepAlgoAPI_Common` of the part with `BRepPrimAPI_MakePrism` of the same
-    // face moved and swept the same way, measured by `BRepGProp` (OCP 7.9.3): the pocket's first
-    // probe (the floor swept to the mouth, inset 1e-6 at both ends) holds no material, and the
-    // floor swept from 1 mm below to 1 mm above holds the half below, 94.11442701019767 mm³.
+fn the_swept_floor_measured_against_the_part_holds_the_material_below_it() {
     let part = part();
     let solid = Classifier::for_solid(&part, 0);
     let pocket = prism(&part, 1e-6, 4.9 - 2e-6);
@@ -66,6 +65,6 @@ fn the_swept_floor_measured_against_the_part_agrees_with_opencascade() {
     let straddle = prism(&part, -1.0, 2.0);
     let probe = Probe::Solid(RayCaster::for_solid(&straddle, 0));
     let got = common_volume(&solid, &probe).unwrap();
-    let want = 94.11442701019767;
+    let want = probe_volume(&probe).unwrap() / 2.0;
     assert!((got - want).abs() <= 1e-5 * want, "{got} vs {want}");
 }

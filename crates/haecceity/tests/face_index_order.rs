@@ -10,11 +10,6 @@
 //! traversal order where it differs from file order (`two_solids_reversed.step`). `instance` is
 //! the placed instance (a solid's index in `Part::solids`); a part placed more than once repeats
 //! its `ADVANCED_FACE` entities per instance without restarting the face index.
-//!
-//! The order was also checked against OpenCascade directly (face area and centroid, face by face,
-//! over `TopExp_Explorer` with `IsSame` de-duplication) on every fixture below;
-//! `tests/face_sources.rs` checks it against the `TopExp::MapShapes` capture of the corpus and
-//! NIST files.
 
 mod common;
 

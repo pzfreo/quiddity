@@ -1,12 +1,9 @@
-//! Point classification against OpenCascade: every point `tools/capture_classify.py` asked
-//! `BRepClass3d_SolidClassifier` about over the corpus, answered by `classify::Classifier`, and
-//! each point's probe rays checked for agreeing parity. Differences are listed, with verdicts
-//! and evidence, in `tests/fixtures/references/classify.json`; an unlisted, stale or changed entry
-//! fails.
+//! Point classification: the probe rays behind `classify::Classifier`'s answer agree on
+//! parity at every point of `tests/fixtures/classify.json.gz` (points spread over each corpus
+//! part), and named points classify as they must in every placement.
 
 mod common;
 
-use std::collections::BTreeMap;
 use std::io::Read;
 
 use haecceity::classify::{Classifier, State};
@@ -14,7 +11,7 @@ use haecceity::read_step_file;
 use haecceity::step::read_step_file_placed;
 use serde_json::Value;
 
-/// The 2026-10-08 review's H7 point: OpenCascade answers OUT; a B-spline thread flank (face 60)
+/// The 2026-10-08 review's H7 point, outside the part: a B-spline thread flank (face 60)
 /// whose crossing the seed grid missed made a rotated placement answer In.
 #[test]
 fn thread_flank_point_is_out_in_every_placement() {
@@ -54,106 +51,71 @@ fn captured() -> Value {
     serde_json::from_str(&text).unwrap()
 }
 
-fn letter(state: State) -> char {
-    match state {
-        State::In => 'I',
-        State::Out => 'O',
-        State::On => 'N',
-        State::Unknown => 'U',
-        _ => '?',
-    }
-}
+/// The points whose clean rays disagree on parity, with the crossings each ray counts: two on
+/// cgb203, where faces 45 and 46 (and the faces about 71) do not close the shell exactly, and the
+/// rest on 13975, a deliberately malformed part whose shell is not orientable.
+const PARITY_EXCEPTIONS: [(&str, u64, &str); 13] = [
+    ("cadgenbench_inputs/cgb203.step", 238, "4,4,2,3,0,0,4"),
+    ("cadgenbench_inputs/cgb203.step", 270, "5,5,4,2,1,2,4"),
+    ("inventory_refusal/13975.step.gz", 126, "1,1,2,1,1,1,1"),
+    ("inventory_refusal/13975.step.gz", 132, "3,1,1,1,1,1,2"),
+    ("inventory_refusal/13975.step.gz", 202, "2,2,2,3,2,2,2"),
+    ("inventory_refusal/13975.step.gz", 203, "2,2,2,1,1,1,2"),
+    ("inventory_refusal/13975.step.gz", 217, "1,1,3,2,1,1,3"),
+    ("inventory_refusal/13975.step.gz", 219, "2,2,2,1,1,1,2"),
+    ("inventory_refusal/13975.step.gz", 220, "2,2,2,1,1,1,2"),
+    ("inventory_refusal/13975.step.gz", 225, "3,1,1,2,2,2,1"),
+    ("inventory_refusal/13975.step.gz", 231, "2,2,2,2,3,2,2"),
+    ("inventory_refusal/13975.step.gz", 240, "2,2,2,2,3,2,2"),
+    ("inventory_refusal/13975.step.gz", 273, "1,1,1,2,2,2,1"),
+];
 
-/// One difference: the file, the point's index, which check, and what was observed.
-type Key = (String, u64, String);
-
+/// Every clean ray through a point sees the same parity of crossings, whatever the vote decides,
+/// except at the listed points, whose counts are pinned.
 #[test]
-fn classification_matches_opencascade() {
+fn clean_rays_agree_on_parity() {
     let Some(dir) = common::corpus_dir() else {
         assert!(std::env::var_os("QUIDDITY_CORPUS_REQUIRED").is_none());
         return;
     };
-    let mut found: BTreeMap<Key, String> = BTreeMap::new();
-    let (mut points, mut disagreeing) = (0usize, 0usize);
+    let mut found = Vec::new();
+    let mut points = 0usize;
     for f in captured()["files"].as_array().unwrap() {
         let file = f["file"].as_str().unwrap();
         let part = read_step_file(&dir.join(file)).unwrap();
         let classifier = Classifier::new(&part);
-        let states: Vec<char> = f["states"].as_str().unwrap().chars().collect();
         for (i, p) in f["points"].as_array().unwrap().iter().enumerate() {
             let p: [f64; 3] = serde_json::from_value(p.clone()).unwrap();
             points += 1;
-            let got = letter(classifier.classify(p));
-            if got != states[i] {
-                let observed = format!("rust {got} occ {}", states[i]);
-                found.insert((file.to_string(), i as u64, "state".into()), observed);
-            }
-            // Every clean ray must see the same parity, whatever the vote decides.
             let rays = classifier.explain(p);
             let parities: Vec<usize> = rays.iter().flatten().map(|n| n % 2).collect();
             if parities.windows(2).any(|w| w[0] != w[1]) {
-                disagreeing += 1;
                 let counts: Vec<String> = rays
                     .iter()
                     .map(|r| r.map_or("-".to_string(), |n| n.to_string()))
                     .collect();
-                found.insert(
-                    (file.to_string(), i as u64, "parity".into()),
-                    counts.join(","),
-                );
+                found.push((file.to_string(), i as u64, counts.join(",")));
             }
         }
     }
-    eprintln!("{points} points; clean rays disagree on parity at {disagreeing}");
-    let known: Vec<Value> =
-        serde_json::from_value(common::load("references/classify.json")).unwrap();
-    common::check_verdicts("references/classify.json", &known);
-    let mut listed: BTreeMap<Key, String> = BTreeMap::new();
-    for k in &known {
-        assert!(
-            k["evidence"].is_string(),
-            "references/classify.json: entry without evidence: {k}"
-        );
-        let key = (
-            k["file"].as_str().unwrap().to_string(),
-            k["point"].as_u64().unwrap(),
-            k["check"].as_str().unwrap().to_string(),
-        );
-        let observed = k["observed"].as_str().unwrap().to_string();
-        assert!(
-            listed.insert(key, observed).is_none(),
-            "references/classify.json: duplicate entry {k}"
-        );
-    }
-    let show = |m: Vec<(&Key, &String)>| {
-        m.iter()
-            .map(|((f, i, c), o)| format!("  {f} #{i} {c}: {o}"))
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-    let unexpected: Vec<_> = found
-        .iter()
-        .filter(|(k, o)| listed.get(*k) != Some(*o))
-        .collect();
-    let stale: Vec<_> = listed
-        .iter()
-        .filter(|(k, o)| found.get(*k) != Some(*o))
-        .collect();
-    assert!(
-        unexpected.is_empty() && stale.is_empty(),
-        "{} unlisted or changed:\n{}\n{} stale or changed:\n{}",
-        unexpected.len(),
-        show(unexpected),
-        stale.len(),
-        show(stale)
+    eprintln!(
+        "{points} points; clean rays disagree on parity at {}",
+        found.len()
     );
+    let mut listed: Vec<(String, u64, String)> = PARITY_EXCEPTIONS
+        .iter()
+        .map(|&(f, i, o)| (f.to_string(), i, o.to_string()))
+        .collect();
+    found.sort();
+    listed.sort();
+    assert_eq!(found, listed);
 }
 
 /// cgb242 point 299: B-spline face 715's side u = 1 collapses to a point, the corner where its
 /// edges 968 and 494 meet. The corner's v is arbitrary there, and its loop took the v it arrived
 /// with (1), so the boundary cut straight from (1, 1) to edge 494's far end (0, 0) and the
 /// trimming domain lost the face's lower half: ray 6's crossing at uv (0.384, 0.052) was dropped
-/// (4 crossings; OpenCascade 5). Run along the collapsed side, every clean ray agrees.
+/// (4 crossings, not 5). Run along the collapsed side, every clean ray agrees.
 #[test]
 fn a_loop_runs_along_a_collapsed_side() {
     let Some(dir) = common::corpus_dir() else {

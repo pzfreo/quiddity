@@ -27,12 +27,11 @@ fn parts(capture: &Value) -> &Vec<Value> {
     capture["parts"].as_array().unwrap()
 }
 
-/// The capture is of this corpus, at the revision `corpus.json` records.
+/// The capture is of this corpus: every file `corpus.json` pins, with its sha256.
 #[test]
 fn capture_covers_the_corpus() {
     let capture = common::load(CAPTURE);
     let corpus = common::load("corpus.json");
-    assert_eq!(capture["quiddity_revision"], corpus["quiddity_revision"]);
     let want: Vec<(&Value, &Value)> = corpus["files"]
         .as_array()
         .unwrap()

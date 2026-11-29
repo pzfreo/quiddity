@@ -56,7 +56,7 @@ records. The opt-in `json` feature adds identified replacement through
 `specify-0.1.4-plate.step.gz` pins all 34 numbered requirements from the maintainer's
 Plate: 3 datums, 26 dimensions, 3 geometric tolerances, 1 part-default surface texture
 and 1 thread. OpenCascade 7.9.3.1 XCAF transfers the fixture and safely walks its labels
-(`tools/check_pmi_occt.py`); it reads 26 dimensions and 3 tolerances, and reports 9 datum
+(`tools/check_pmi_occt.py` (removed 29 Nov 2026)); it reads 26 dimensions and 3 tolerances, and reports 9 datum
 labels (including references). XCAF does not expose surface textures or these inspection
 identifiers, so the exact STEP carriers and values are the identifier test authority.
 
@@ -288,7 +288,7 @@ files additionally change text height, frames and resulting ladder clearance. Th
 STEP/OCP pairs are listed below; OCP captures are tied to the exact STEP
 hashes. No-PMI output and foreign append bytes retain their equality assertions. Feature-off
 reference comparisons retain all verdicts; diagnostic IDs may follow entity renumbering.
-`export_written_files` selects by feature. `tools/check_pmi_occt.py` defaults to the
+`export_written_files` selects by feature. `tools/check_pmi_occt.py` (removed 29 Nov 2026) defaults to the
 presentation folder; set `QUIDDITY_PMI_WRITE_FIXTURES=write` to recapture feature-off output.
 
 
@@ -595,7 +595,7 @@ their notes and receive a factual finding that no second Notes model was written
 
 The saved view is related to the global model by
 `MECHANICAL_DESIGN_AND_DRAUGHTING_RELATIONSHIP('','',#notes_view,#global)`;
-rep_1/rep_2 follow §9.4.4. The live regression invokes `tools/check_pmi_occt.py`
+rep_1/rep_2 follow §9.4.4. The live regression invokes `tools/check_pmi_occt.py` (removed 29 Nov 2026)
 for both XCAF transfer/name walking and specify-core `load.load_all`. Both also loaded
 the private plate acceptance output successfully with the MDADR present. The old
 2026-10-09 global-to-shape departure below therefore remains limited to that older
@@ -612,8 +612,8 @@ implemented, with the evidence found doing it; the open points are under
    (Q16). The symbols' `draughting_model` ('datum feature symbols') is no longer related to the
    part's shape representation; each symbol stays linked to its datum feature by its
    `draughting_model_item_association` (§7.3), and OpenCascade still gives every datum its symbol
-   as presentation, with its annotation plane (`check_pmi_occt.py`, required by
-   `opencascade_reads_the_written_files`). A **deliberate departure** from the form the writer
+   as presentation, with its annotation plane (`check_pmi_occt.py` (removed 29 Nov 2026), required by
+   `opencascade_reads_the_written_files` (removed 29 Nov 2026)). A **deliberate departure** from the form the writer
    wrote (decision 6's model related to the shape it annotates), to revisit; the practice itself
    does not ask for that relationship (§9.2's global draughting model references the geometry it
    shows; §9.4.4 relates draughting models to each other by
@@ -627,7 +627,7 @@ implemented, with the evidence found doing it; the open points are under
    reads every file, with or without the relationship (the stage 3 `every_kind` file and
    specify-core-rust's crashing `plate`); `load.load_all` still crashes on the file with the
    relationship and opens the file without it. So the relationship only moves the heap so that
-   the bad call crashes. `check_pmi_occt.py` records both: `loads` (specify-core's
+   the bad call crashes. `check_pmi_occt.py` (removed 29 Nov 2026) records both: `loads` (specify-core's
    `load.load_all` in a child process) and `reads` (the safe walk).
 2. **One `geometric_item_specific_usage` per face** (Q20 (2)), never an
    `item_identified_representation_usage` of a `set_representation_item` (the §5.1 Figure 5
@@ -1375,7 +1375,7 @@ In order of authority:
    difference is resolved against both the drawing and the file text before it is pinned;
    transcription errors found that way are recorded in `tests/fixtures/ap242/README.md`.
 3. **The STEP File Analyzer and Viewer** needs Windows (IFCsvr, tcom, twapi) and cannot run here.
-4. **OpenCascade XCAF** through specify-core's venv (`tools/capture_pmi_occt.py`): a
+4. **OpenCascade XCAF** through specify-core's venv (`tools/capture_pmi_occt.py` (removed 29 Nov 2026)): a
    cross-check with a verdict per difference (`rust-correct`, `rust-wrong`, `equivalent`,
    `undetermined`, `not-applicable`).
 5. **draftwright's extraction** (`tools/capture_pmi_draftwright.py`): everything draftwright
@@ -1410,10 +1410,10 @@ reading of the result with verdicts; determinism (same input, same bytes, fresh 
   violations are pinned (`tests/fixtures/ap242/express/`). Not yet: WHERE and UNIQUE rules, string
   widths, bounds written as expressions, and tables for editions 2 and 3 (no long form found;
   their files are checked as an upgrade to edition 4).
-- **Face provenance** (`step.rs`, `brep.rs`, `tests/face_sources.rs`): each part's faces and
+- **Face provenance** (`step.rs`, `brep.rs`, `tests/face_sources.rs` (removed 29 Nov 2026)): each part's faces and
   edges carry their `ADVANCED_FACE`/`EDGE_CURVE` `#N`, with per-part numbering, so PMI binds to
   faces by `#N`. Compared with OpenCascade by instance, with one verdict per cause in
-  `tests/fixtures/references/face_sources.json` (93 rust-correct, 43 undetermined, 1 not-applicable);
+  `tests/fixtures/references/face_sources.json` (removed 29 Nov 2026) (93 rust-correct, 43 undetermined, 1 not-applicable);
   the undetermined ones are OpenCascade's edge order within loops, which follows its ShapeFix
   healing. Edge indices are haecceity's own: anchor edges by `#N`. Includes a two-part assembly
   fixture (`tests/fixtures/ap242/assembly/`). Reading now parses each file twice (+28 to 37%,
@@ -1421,7 +1421,7 @@ reading of the result with verdicts; determinism (same input, same bytes, fresh 
 - **Oracles** (`tests/fixtures/ap242/`, README there): NIST's expected PMI extracted from the
   STEP File Analyzer's own spreadsheets (`tools/nist_expected.py`), 7 gzipped NIST models,
   OpenCascade XCAF captures of all 17 NIST AP242 files and the specify-core inputs
-  (`tools/capture_pmi_occt.py`), draftwright captures (`tools/capture_pmi_draftwright.py`),
+  (`tools/capture_pmi_occt.py` (removed 29 Nov 2026)), draftwright captures (`tools/capture_pmi_draftwright.py`),
   seven specify-core-written reader inputs (`tools/make_specify_inputs.py`), and the CAx-IF
   material practice (Release 2.1). The expected PMI is SFA's display notation, which the reader
   stage must parse to compare. The OpenCascade captures do not yet record angular units, which
@@ -1510,7 +1510,7 @@ and `ap242-cli-read`.
   every NIST pin must be of a file in that directory (stale pins fail) and every file must be
   pinned.
 - **NIST's set.** The pins are of the set the reader's fixtures record (`NIST-PMI-STEP-Files.zip`
-  sha256 `1fb91bb8…`, February 2026; per-file sha256 in `ap242/occt/*.json.gz`). nist.gov
+  sha256 `1fb91bb8…`, February 2026; per-file sha256 in `ap242/occt/*.json.gz` (removed 29 Nov 2026)). nist.gov
   serves an older zip from this machine (sha256 `8fa78429…`, files of 2022–2024), of which 11
   files are byte-identical to that set; with the 7 committed models, 13 of its 17 files are
   pinned. Not obtainable here, so not pinned: nist_ctc_04_asme1_ap242-e2,
@@ -1530,7 +1530,7 @@ and `ap242-cli-read`.
   default `RemovePresentation`; under `Refuse` it is presentation like any other, and a replace
   that would orphan it is refused, as the caller asked). A datum resolved to the file's own
   (add) gets none. OpenCascade links each symbol to its datum as the datum's presentation, with
-  its annotation plane (`check_pmi_occt.py` records it; the test requires it for every datum).
+  its annotation plane (`check_pmi_occt.py` (removed 29 Nov 2026) records it; the test requires it for every datum).
 - **Anti-requirements**: each row has its test in `pmi_write.rs`, named after it (precedence on
   the system; signed deviations; g6/f7; fits as `LIMITS_AND_FITS`; each value's own unit,
   including millimetres into NIST STC-06's inch part; stated text; read PMI written back;
@@ -1543,7 +1543,7 @@ and `ap242-cli-read`.
   upgradable per `corpus_upgrade.json`) read back as written; against what specify-core wrote,
   every difference matches a pinned pattern with a verdict (fits as deviations, text notes,
   values in metres, threads as attribute sets: rust-correct; knurls: undetermined).
-  **OpenCascade** reads the written files (`tools/check_pmi_occt.py`): 6 differences, all
+  **OpenCascade** reads the written files (`tools/check_pmi_occt.py` (removed 29 Nov 2026)): 6 differences, all
   rust-correct (it does not read a feature identified by an `item_identified_representation_usage`
   of a `set_representation_item`, the practice's §6.5.1 form; it gives a fit with stated limits
   the limits' middle as its value).
@@ -1697,7 +1697,7 @@ U9, in the library, so its stand-ins can go:
   escapes: both 'Gehäuse Ø'), the corpus's 10 NIST files and NIST's AP242 set: every product
   name agrees with XCAF's label for the product (FTC-08 and CTC-04: the id; NIST CTC-02 AP242
   crashed OpenCascade in that check, so has the capture's result only). The one kind of
-  difference left is pinned in `references/face_sources.json`, verdict rust-correct: where XCAF makes
+  difference left is pinned in `references/face_sources.json` (removed 29 Nov 2026), verdict rust-correct: where XCAF makes
   a NIST product an assembly of its representation items, specify-core names the part after the
   item's label ('SOLID'); haecceity names it by its product. Three earlier pins (an empty name
   reported as written) are gone. Since part names are in `pmi read`'s output and `pmi check`
@@ -1722,7 +1722,7 @@ value is not a Part 21 REAL).
   takes everything written except the micrometre unit the write added (the removal plan never
   removes units). The NIST and specify round trips (`pmi_roundtrip.rs`, 13 NIST files here) and
   the add tests are unchanged: their pins needed no update.
-- *OpenCascade* (`check_pmi_occt.py`, specify-core's venv, OCP 7.9.3.1): all five written files
+- *OpenCascade* (`check_pmi_occt.py` (removed 29 Nov 2026), specify-core's venv, OCP 7.9.3.1): all five written files
   load in specify-core's `load.load_all` and read in XCAF; the stage 3 `every_kind` (with the
   relationship) still crashes `load.load_all` (SIGSEGV) and reads in the safe walk. Differences,
   `references/pmi_write.json` "occt", 5 (was 6): the H7 fit read as its limits' middle (rust-correct,
@@ -1833,7 +1833,7 @@ thread haecceity wrote written again) and U10 (its Python notes on faces), so it
   `removal_takes_a_feature_definitions_shape_only_with_its_feature`.
 - **U15** OpenCascade crash on datum symbols: *met* for specify-core's loader by decision 1
   (no relationship written; the crash itself is specify-core's `load.py`, question 1):
-  `opencascade_reads_the_written_files` (`pmi_write.rs`) requires every written file, datum
+  `opencascade_reads_the_written_files` (removed 29 Nov 2026) (`pmi_write.rs`) requires every written file, datum
   symbols included, to load in specify-core's `load.load_all` and read in XCAF.
 
 **Hole occurrences** (AP242 edition 4, NIST STC-09). A `basic_round_hole_occurrence`'s faces

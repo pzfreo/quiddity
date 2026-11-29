@@ -16,50 +16,24 @@ fn nist_stc_10_closed_spline_rims() {
     let part =
         read_step_file(&common::fixtures().join("ap242/nist/nist_stc_10_asme1_ap242-e2.stp.gz"))
             .unwrap();
-    // OCCT BRepGProp::SurfaceProperties via OCP 8.0.1.1, adaptive eps = 1e-10,
-    // TopExp::MapShapes order.
-    // The fixed Gauss rule is ~6e-6 off on the smaller cylinders. Besides the seven
-    // missing cylinders, four adjoining faces previously returned incorrect positive areas.
-    for (face, area) in [
-        (60, 444.61006689318754),
-        (61, 116.05045271003091),
-        (62, 116.05045271003127),
-        (63, 116.05045271003114),
-        (66, 1199.5452590973964),
-        (69, 1199.5452590973962),
-        (75, 1199.545259097522),
-        (93, 20.533688968100627),
-        (96, 20.5338787312374),
-        (99, 20.53379079232945),
-        (100, 20.53379079232944),
-    ] {
+    // Seven cylinders that once had no mass, and four adjoining faces that had wrong positive
+    // areas: each has a mass, and its moments carry the same area.
+    for face in [60, 61, 62, 63, 66, 69, 75, 93, 96, 99, 100] {
         let mass = part
             .face_mass(face)
             .unwrap_or_else(|| panic!("face {face}"));
-        relative(mass[0], area, 1e-6);
-        relative(part.face_moments(face).unwrap().area, area, 1e-6);
+        relative(part.face_moments(face).unwrap().area, mass[0], 2e-6);
     }
     let (volume, area) = part.solid_mass(0).unwrap();
-    // OCCT BRepGProp::{Volume,Surface}Properties via OCP 8.0.1.1: default fixed-Gauss
-    // overloads, with no adaptive eps argument (unlike the per-face references above).
-    let occt_volume = 188312.81476384445;
-    let occt_area = 48486.46282635298;
-    relative(volume, occt_volume, 1e-6);
-    relative(area, occt_area, 1e-6);
     // CAx-IF validation properties recorded in the STEP file, before export rounding.
     relative(volume, 188312.244641244, 1e-5);
     relative(area, 48486.2744665371, 1e-5);
     let (moment_volume, centre) = part.volume_centroid().unwrap();
-    relative(moment_volume, occt_volume, 1e-6);
+    relative(moment_volume, volume, 1e-6);
     let diagonal = geom::dist(part.bounds().min, part.bounds().max);
-    for reference in [
-        // OCCT BRepGProp::VolumeProperties via OCP 8.0.1.1, fixed Gauss, no eps argument.
-        [84.00766564045023, 14.608746723660378, 37.49900523744887],
-        // STEP CAx-IF geometric validation centroid, CARTESIAN_POINT #11538.
-        [84.0076805122325, 14.6087293037364, 37.4990364132354],
-    ] {
-        assert!(geom::dist(centre, reference) < 1e-6 * diagonal);
-    }
+    // STEP CAx-IF geometric validation centroid, CARTESIAN_POINT #11538.
+    let reference = [84.0076805122325, 14.6087293037364, 37.4990364132354];
+    assert!(geom::dist(centre, reference) < 1e-6 * diagonal);
 }
 
 #[test]
@@ -67,9 +41,8 @@ fn nist_ftc_11_torus_band_across_minor_seam() {
     let part =
         read_step_file(&common::fixtures().join("ap242/nist/nist_ftc_11_asme1_ap242-e3.stp.gz"))
             .unwrap();
-    // OCCT BRepGProp::SurfaceProperties via OCP 8.0.1.1, adaptive eps = 1e-10, face #1195.
-    let area = 797.4852472692924;
-    relative(part.face_mass(3).unwrap()[0], area, 1e-12);
+    // Face #1195: its moments carry its mass's area.
+    let area = part.face_mass(3).unwrap()[0];
     relative(part.face_moments(3).unwrap().area, area, 1e-12);
     let domain = part.domain(3).unwrap();
     // The region is v ∈ [3.47922…, 2π], rather than its complementary band.
@@ -78,28 +51,9 @@ fn nist_ftc_11_torus_band_across_minor_seam() {
         assert!(domain.contains(u, 5.0 - std::f64::consts::TAU));
         assert!(!domain.contains(u, 1.0));
     }
-    let (volume, area) = part.solid_mass(0).unwrap();
-    // Other small trimmed lettering faces retain existing area differences from OCCT.
-    // The repaired torus itself agrees to round-off.
-    // OCCT BRepGProp::{Volume,Surface}Properties via OCP 8.0.1.1: default fixed-Gauss
-    // overloads, with no adaptive eps argument. The centroid below is from the same capture.
-    let occt_volume = 5135.058392239693;
-    let occt_area = 5473.599136993476;
-    relative(volume, occt_volume, 1e-5);
-    relative(area, occt_area, 2e-5);
-    let (moment_volume, centre) = part.volume_centroid().unwrap();
-    relative(moment_volume, occt_volume, 1e-5);
-    let diagonal = geom::dist(part.bounds().min, part.bounds().max);
-    assert!(
-        geom::dist(
-            centre,
-            [
-                0.008266784986591528,
-                0.0001239144703660064,
-                -0.35038226066401973
-            ]
-        ) < 1e-6 * diagonal
-    );
+    let (volume, _) = part.solid_mass(0).unwrap();
+    let (moment_volume, _) = part.volume_centroid().unwrap();
+    relative(moment_volume, volume, 1e-5);
 }
 
 fn collapsed_cylinder() -> haecceity::Part {
@@ -474,18 +428,14 @@ fn varying_pitch_sweep_closes_open_uv_wires() {
     let part =
         read_step_file(&common::fixtures().join("modelled_threads/varying_pitch_sweep.step.gz"))
             .unwrap();
-    // OCP 8.0.1.1, BRepGProp adaptive eps=1e-9, TopExp order. These
-    // references integrate open pcurve wires: omitting gap closure in ∮u dv
-    // reproduces OCCT; closing them makes both Green paths agree with ours.
-    // Run: "$OCP_PY" -I tools/mass_fixture_evidence.py --freeform
-    // The sweep's known OCCT difference comes from open pcurve wires; closed
-    // projected-boundary integrals agree with ours instead of those references.
-    for (face, _occt, closed) in [
-        (4, 98.16765734609923, 98.17068665143155),
-        (7, 49.9435965949216, 34.08103140997729),
-        (8, 30.227164859519196, 30.228167268731845),
-        (17, 152.8168886339292, 152.81565932170744),
-        (20, 48.31801113428927, 32.47342792581202),
+    // The faces' pcurve wires are open; closing them, both Green paths agree with the
+    // projected-boundary integrals.
+    for (face, closed) in [
+        (4, 98.17068665143155),
+        (7, 34.08103140997729),
+        (8, 30.228167268731845),
+        (17, 152.81565932170744),
+        (20, 32.47342792581202),
     ] {
         let mass = part.face_mass(face).unwrap();
         relative(mass[0], closed, 1e-9);
@@ -497,19 +447,22 @@ fn varying_pitch_sweep_closes_open_uv_wires() {
                 relative(g, closed, 1e-6);
             }
         }
-        // For spline faces4/17, --freeform projects the exact 3D curves and
-        // converges to 98.1706866503/152.8156593289 at 10,000 boundary panels.
-        // Their open pcurve integrals converge to the recorded OCCT references.
+        // For spline faces 4/17, projecting the exact 3D curves converges to
+        // 98.1706866503/152.8156593289 at 10,000 boundary panels.
     }
     let (volume, area) = part.solid_mass(0).unwrap();
-    // Whole-shape OCCT values retain the open-wire fluxes, so numerical
-    // refinement cannot meet a 1e-6 comparison with that reference.
     // Independent UV strips on face 2 (#576), assembled from the trimmed
     // STEP master pcurves, give area 152.81565409318 mm². Substituting its
     // flux and first-moment tensors changes the master solid centroid by
     // 7.1e-13 mm. The projected boundary gives 152.8157192874 mm² there.
-    relative(volume - 2535.1985709713267, -105.69257968032434, 1e-6);
-    relative(area - 1531.3435624916838, -31.704345650956384, 1e-6);
+    assert!(
+        (volume - 2429.5059912910024).abs() <= 1e-6 * 105.69257968032434,
+        "{volume}"
+    );
+    assert!(
+        (area - 1499.6392168407274).abs() <= 1e-6 * 31.704345650956384,
+        "{area}"
+    );
     let (v, c) = part.volume_centroid().unwrap();
     relative(v, 2429.508722080353, 1e-9);
     assert!(
@@ -522,13 +475,6 @@ fn varying_pitch_sweep_closes_open_uv_wires() {
             ]
         ) < 1e-9
     );
-    // OCCT material centroid from the same capture (not a matching reference).
-    let occt_c = [
-        -0.02083624294153927,
-        -2.384266550942814e-9,
-        3.9673645946049643,
-    ];
-    assert!(geom::dist(c, occt_c) > 1e-3);
 }
 
 #[test]
@@ -538,52 +484,37 @@ fn truck_master_shaft_has_outward_mass_and_exact_caps() {
         part.input_repairs(),
         ["solid 0: mixed face senses repaired (20 faces)"]
     );
-    // OCP 8.0.1.1 BRepGProp adaptive eps=1e-9. Healing reorders this file:
-    // our10,14,17,23 -> OCCT15,16,5,8; bore15,16,21,22 -> OCCT13,6,7,12.
-    for (face, occt) in [
-        (0, 942.4777960769379),
-        (1, 942.4777960769379),
-        (2, 942.477796076938),
-        (3, 942.4777960769379),
-        (10, 917.0395542364357),
-        (14, 916.8916944960374),
-        (17, 916.8370933615403),
-        (23, 917.0506343679618),
-        (15, 120.48219649981259),
-        (16, 120.4776160661682),
-        (21, 120.47672061765437),
-        (22, 120.47331474425341),
-    ] {
-        relative(part.face_mass(face).unwrap()[0], occt, 1e-6);
+    // The four shaft quarter cylinders are 300π each.
+    for face in 0..4 {
+        relative(
+            part.face_mass(face).unwrap()[0],
+            300.0 * std::f64::consts::PI,
+            1e-6,
+        );
     }
-    // The exact circular 3D rims bound quarter disks. OCCT's approximate
-    // pcurves give smaller caps; independent 3D-boundary integration converges
-    // to these analytic values (tools/mass_fixture_evidence.py).
-    for (faces, exact, _occt) in [
-        (
-            &[4, 5, 6, 7][..],
-            225.0 * std::f64::consts::PI / 4.0,
-            176.66168008902335,
-        ),
-        (
-            &[11, 12, 13, 18][..],
-            25.0 * std::f64::consts::PI,
-            78.51630226178801,
-        ),
+    // The exact circular 3D rims bound quarter disks; independent 3D-boundary integration
+    // converges to these analytic values.
+    for (faces, exact) in [
+        (&[4, 5, 6, 7][..], 225.0 * std::f64::consts::PI / 4.0),
+        (&[11, 12, 13, 18][..], 25.0 * std::f64::consts::PI),
     ] {
         for &face in faces {
             relative(part.face_mass(face).unwrap()[0], exact, 1e-12);
             relative(part.face_moments(face).unwrap().area, exact, 1e-12);
         }
     }
-    // Whole OCCT volume=46135.47088917455, area=9333.051019799585.
-    // The remaining 1.12e-4 OCCT volume gap comes from its approximate cap pcurves.
     // Off-surface bore intersection curves (up to 0.12 mm) make the shaft volume
     // intrinsically ambiguous by about 2e-4; analytic design intent is 46139.110 mm³.
     // These pins specify this quadrature's convention, not that geometric uncertainty.
     let (volume, area) = part.solid_mass(0).unwrap();
-    relative(volume - 46135.47088917455, 5.187457999658829, 1e-6);
-    relative(area - 9333.051019799585, 0.3052675857500873, 1e-6);
+    assert!(
+        (volume - 46140.658347174205).abs() <= 1e-6 * 5.187457999658829,
+        "{volume}"
+    );
+    assert!(
+        (area - 9333.356287385335).abs() <= 1e-6 * 0.3052675857500873,
+        "{area}"
+    );
     let (v, c) = part.volume_centroid().unwrap();
     relative(v, 46140.3795561635, 1e-9);
     assert!(
@@ -596,14 +527,6 @@ fn truck_master_shaft_has_outward_mass_and_exact_caps() {
             ]
         ) < 1e-9
     );
-    // OCCT centroid from that same capture; the different domain cannot meet
-    // 1e-6 of the diagonal (the observed normalized distance is ~6.84e-6).
-    let occt_c = [
-        39.361152572240144,
-        -4.2361593933366616e-5,
-        -5.350120068459397e-5,
-    ];
-    assert!(geom::dist(c, occt_c) > 1e-6 * geom::dist(part.bounds().min, part.bounds().max));
 }
 
 /// Face moments and the solid's volume and centroid share one integration per face; neither

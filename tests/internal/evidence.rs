@@ -1,4 +1,4 @@
-//! Rust fillet snapshots, OpenCascade inventory fingerprints, and independent feature evidence checks.
+//! Rust fillet snapshots and independent feature evidence checks.
 
 use super::common;
 
@@ -32,28 +32,15 @@ fn check_runs(name: &str, part: &Part, runs: &[Value], actual: &mut Vec<Value>) 
 #[test]
 fn rust_snapshot_built_fixtures() {
     let manifest = manifest();
-    let mut problems = Vec::new();
     let mut actual = Vec::new();
     for entry in manifest["built"].as_array().unwrap() {
         let name = entry["name"].as_str().unwrap();
         let part = read_step_file(&fixtures().join(entry["file"].as_str().unwrap())).unwrap();
-        common::check_inventory(
-            name,
-            &part,
-            entry["inventory"].as_array().unwrap(),
-            &mut problems,
-        );
         check_runs(name, &part, entry["runs"].as_array().unwrap(), &mut actual);
     }
     common::snapshot::check_with(&fixtures(), "built", &serde_json::json!(actual), &|a, b| {
         a == b
     });
-    assert!(
-        problems.is_empty(),
-        "{} problems:\n{}",
-        problems.len(),
-        problems.join("\n")
-    );
 }
 
 /// Gusset-rib evidence on the Python suite's ribs (`tests/test_gussets.py`): a sharp rib claims

@@ -1,4 +1,4 @@
-//! Loop orientation as the STEP reader builds it, against OpenCascade's import.
+//! Loop orientation as the STEP reader builds it.
 
 mod common;
 
@@ -7,8 +7,8 @@ use haecceity::step::read_step_file;
 
 /// cgb217's one void shell (`BREP_WITH_VOIDS` holding an `ORIENTED_CLOSED_SHELL` used `.F.`)
 /// is the drill point's cone 361, its bore 362 and the cross bore 363. Used reversed, each face
-/// is reversed with its bounds: OpenCascade's explorer runs the circle between 361 and 362
-/// forward in 361 and backward in 362, and every edge of 363 forward (the file writes them the
+/// is reversed with its bounds: the circle between 361 and 362 runs forward in 361 and
+/// backward in 362, and every edge of 363 forward (the file writes them the
 /// other way). Walked that way, all three pairs are concave, as they are by ray parity.
 #[test]
 fn reversed_void_shell_reverses_its_loops() {

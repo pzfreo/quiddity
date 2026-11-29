@@ -74,10 +74,7 @@ twice, where `MapShapes` lists it once (placed copies repeating is correct).
 This is not defined as ascending `ADVANCED_FACE` id. The two coincide when the file writes its
 solids and each shell's faces in ascending id order, as every exporter output in the corpus
 does, and only then (`tests/fixtures/two_solids_reversed.step` is numbered in traversal order).
-`tests/face_index_order.rs` pins both cases. `tests/face_sources.rs` checks per-part orders
-against XCAF `MapShapes` captures, with listed exceptions (`13975` "faces order", the NIST
-part-split cases); it does not check whole-file assembly order, which an offline OpenCascade
-comparison on six fixtures supports only. `face_sources[i].entity` is the cross-check and the
+`tests/face_index_order.rs` pins both cases. `face_sources[i].entity` is the cross-check and the
 route when names are partial; never assume `entity` ascends.
 
 `face_sources[i].instance` is the placed instance the face belongs to: the placed solids in

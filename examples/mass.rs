@@ -1,4 +1,4 @@
-//! Per solid of each STEP file: volume, area and box, as JSON lines (compare with OpenCascade's).
+//! Per solid of each STEP file: volume, area and box, as JSON lines.
 
 fn main() {
     for name in std::env::args().skip(1) {

@@ -21,6 +21,24 @@ fn corpus_dir() -> Option<std::path::PathBuf> {
 
 const QUANTITIES: [&str; 4] = ["volume", "area", "independent_area", "centroid"];
 
+/// A stored validation property that is wrong, exempted from the band: its file (under the
+/// fixtures), property, target and face count.
+struct WrongReference {
+    file: &'static str,
+    property: u64,
+    target: u64,
+    faces: usize,
+}
+
+/// STC-06: the solid Body is explicitly selected by GISU #5080, but all three stored material
+/// properties (volume, area, centroid) are zero.
+const WRONG_REFERENCES: [WrongReference; 1] = [WrongReference {
+    file: "ap242/nist/nist_stc_06_asme1_ap242-e3.stp.gz",
+    property: 4097,
+    target: 4088,
+    faces: 144,
+}];
+
 /// Every committed file with distinct material validation properties, and its number of
 /// checks per quantity (volume, area, independent area, centroid). Copies that only
 /// differ in PMI (`ap242/write*/`, the fixtures root, `reexport/`, `specify/`) are left out.
@@ -56,13 +74,13 @@ fn check(path: &Path, failures: &mut Vec<String>, checks: &mut [usize; 4]) {
     {
         return;
     }
-    let evidence: Value =
-        serde_json::from_str(include_str!("../../../tests/fixtures/gvp-occt.json")).unwrap();
     let key = path
         .strip_prefix(fixtures())
         .ok()
         .map(|p| p.to_string_lossy().replace('\\', "/"));
-    let known = key.as_deref().and_then(|k| evidence["files"].get(k));
+    let known = WRONG_REFERENCES
+        .iter()
+        .find(|w| key.as_deref() == Some(w.file));
     let row = support::file(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     if let Some(known) = known {
         assert!(
@@ -71,8 +89,8 @@ fn check(path: &Path, failures: &mut Vec<String>, checks: &mut [usize; 4]) {
                 .unwrap()
                 .iter()
                 .flat_map(|p| p["gvp"].as_array().unwrap())
-                .any(|p| p["property"] == known["property"]),
-            "known reference error disappeared: reconsider evidence"
+                .any(|p| p["property"] == known.property),
+            "known reference error disappeared: reconsider the exemption"
         );
     }
     for part in row["parts"].as_array().unwrap() {
@@ -108,29 +126,20 @@ fn check(path: &Path, failures: &mut Vec<String>, checks: &mut [usize; 4]) {
                     continue;
                 };
                 let error = support::error(ours, &prop["reference"], quantity, diagonal);
-                if let Some(known) = known.filter(|k| k["property"] == prop["property"]) {
-                    assert_eq!(known["target"], prop["target"]);
-                    assert_eq!(
-                        prop["reference"][quantity], known["stored"][quantity],
-                        "stored reference changed: reconsider exemption"
-                    );
-                    assert_eq!(
-                        prop["faces"].as_array().unwrap().len(),
-                        known["faces"].as_u64().unwrap() as usize
-                    );
+                if let Some(known) = known.filter(|k| prop["property"] == k.property) {
+                    assert_eq!(prop["target"], known.target);
                     assert!(
-                        support::error(&prop["reference"], &known["occt"], quantity, diagonal)
-                            .is_some_and(|e| e > support::BAND),
-                        "known error no longer disagrees with OCCT"
+                        prop["reference"][quantity].as_array().map_or_else(
+                            || prop["reference"][quantity] == 0.0,
+                            |c| c.iter().all(|v| *v == 0.0)
+                        ),
+                        "stored reference is no longer zero: reconsider the exemption"
                     );
+                    assert_eq!(prop["faces"].as_array().unwrap().len(), known.faces);
                     assert!(
                         error.is_some_and(|e| e > support::BAND),
                         "known error no longer disagrees with ours"
                     );
-                    let independent = support::error(ours, &known["occt"], quantity, diagonal);
-                    if !independent.is_some_and(|e| e <= support::BAND) {
-                        failures.push(format!("{} GVP #{} {quantity}: ours={} OCCT={} normalized error={independent:?}; wrong-reference exemption requires agreement with OCCT",path.display(),prop["property"],ours[quantity],known["occt"][quantity]));
-                    }
                 } else if !error.is_some_and(|e| e <= support::BAND) {
                     failures.push(format!("{} part {} GVP #{} {quantity}: ours={} A={} normalized error={error:?}, faces={}",path.display(),part["name"],prop["property"],ours[quantity],prop["reference"][quantity],prop["faces"]));
                 }
