@@ -5,6 +5,9 @@
   "notes": [
     "haecceity::pmi_read rust_snapshot_specify_notes_on_faces_are_anchored"
   ],
+  "planner_parity": [
+    "quiddity regression_tests::planner_parity::rust_snapshot_planner_parity"
+  ],
   "pmi": [
     "quiddity::pmi_snapshot rust_snapshot_pmi"
   ]

@@ -117,11 +117,87 @@ The Correspondence holds:
     alignment, so a caller can ask which symmetric copy it meant. `Correspondence::face_map()`
     gives the chosen map as a vector;
   - `changed`: anything else;
-- the alignment, and whether it was found;
+- the alignment, and whether it was found; for a symmetric part, `alignment.alternative_motions`,
+  the other rigid motions that fit as many anchors, listed whether or not the part changed (a
+  caller can say "a 180° turn about Z fits equally" from the relative motion, `m ∘ taken⁻¹`);
+- `self_fit`: whether the motion taken lays every old face on an old face of the same surface,
+  parameters, area and adjacency, surfaces compared exactly (the identity always does; a part
+  with a freeform face never does under another motion, since the fingerprints place a freeform
+  face only by its centroid). A symmetric part saved turned onto itself has not moved; a part
+  whose motion does not fit it onto itself has, whatever else changed. Unlike `verdict`, it is
+  answered for a changed part too. Specify's `onto_itself` compared centroids; this compares
+  surfaces; on an axisymmetric alignment relative to its free line, so the turn taken does not
+  matter. It is absent (`None`) in a correspondence written before it was reported;
 - per old feature and face: its class, its match or candidates, and what changed;
+- per carried or adapted feature and face, `moved`: whether it moved after the alignment (in the
+  parts' own frames when none was found), told from exact surface data (see "Moved" below);
 - the new features and faces;
 - a list of questions for the ambiguous entries;
 - `edges`, one entry per old edge: see below.
+
+**Moved.** A matched face moved when its surface did: a plane's outward normal turned or its
+offset along the normal changed, a cylinder's, cone's or torus's axis tilted, a cylinder's axis
+line left its old line, a cone's apex or a sphere's or torus's centre moved (each within
+`position_tol` of the scale and `angle_tol`, after the alignment). Surface parameters are not
+compared, so a resized hole has not moved. A face on an unmoved surface moved when it slid within
+it with its whole boundary: its area is unchanged, its neighbours are the same faces, and every
+neighbour's surface is where the old one is after the translation taking the face's centroid to
+its new centroid, which moved some of them (a flat slid along a shaft, between two end walls that
+moved with it). A face only trimmed or extended by its neighbours changes area, or keeps them in
+place, and has not moved: the floor of a pocket with a hole cut through it, the plate top a hole
+moved in. On an axisymmetric alignment the turn about the line is free (the turn taken is
+arbitrary), so, as the matching does, placements are compared relative to the line: an axis by
+its angle to it, a plane by its offset from the line's point, a cylinder's axis line by its
+distance from the line (where it crosses, if not parallel), a point by its distance along and
+from the line; only a slide along the line is told. An off-axis hole on a turned part, resized
+in place, has not moved, whichever turn was taken. A feature moved when any of its matched faces did; `moved` is absent where nothing
+matched tells, a freeform face (the fingerprints place it only by its centroid, which a trim
+shifts as much as a move) or a feature with no matched face. Specify's own test also treated a
+face whose centroid moved at unchanged area as slid; a centroid alone does not tell a slide from
+a neighbour moving within the face, so that is not used.
+
+**Replacements.** `replacements` pairs an old hole or hole pattern that nothing was paired with
+(orphaned or ambiguous) with a new record of its family in its place: a pattern laid out again
+(4 holes on a Ø60 circle become 5 on Ø48 about the same centre), a hole made another kind of hole
+(counterbored, blind). The new record is one nothing was paired with, or one of the ambiguous
+record's own candidates no other old record took. In place means the axes (a pattern's, its
+holes') agree as lines and the placements lie on one axis line within `position_tol` of the scale
+after the alignment (on an axisymmetric alignment, relative to its free line, as for `moved`);
+the distance along the axis is free, since a counterbore moves a hole's faces' centre along it. Each family's pairs are assigned one to one (`assign.rs`) by the
+displacement cost of that distance. Entries keep their classes; a replacement is how a caller
+can read the change. Specify's own test took "the same place" as within a tenth of the smaller
+radius (0.1 mm at least), slack for its rounded records: the fingerprints are not rounded, so the
+tolerance is the scale's, as everywhere else, and a hole 10 mm across on a metre-scale part is
+elsewhere.
+
+**Continuations.** `continuations` lists each old chamfer that carries on round new fillets
+(only when the new revision adds fillets): the old chamfer is carried, or adapted only in what
+it borders (`neighbourhood`, `adjacency`), and all its faces are matched; its `anchor` is a new
+chamfer of the same sizes holding all its mapped faces; its `extensions` are new chamfers of
+those sizes that nothing was paired with, every face reached from the mapped ones across smooth
+edges over such chamfers, and each face meeting a new fillet or bridging two reached faces that
+each meet one. Filleting the complex plate's four corners carries its two chamfers round them on
+six new chamfer faces.
+
+**End chamfer trims.** `correspondence::end_chamfer_trims(old_part, new_part, new_fingerprints,
+&correspondence)` needs the parts, not only the fingerprints: for each new turned end chamfer
+(one conical face, new) whose every neighbour pairs with an old face on the very same surface
+(plane or cylinder, by the correspondence or as the only unpaired old face there), at least one
+a cylinder and one a plane, it lists the old faces it only trimmed. Every new boundary edge of
+such a face off the chamfer is a retained part of an old edge (same line or circle, within its
+interval, each end either the old one or shortened to end on the chamfer from inside the
+chamfer's box), and an old edge lost whole joined two of the chamfer's neighbours inside that
+box. The old part is placed by the alignment first, so a moved part is compared where it is now.
+The gramil shaft's new 1.5 × 45° end chamfer trims its end plane and the flat beside it, whose
+faces' centre moved 0.55 mm: the flat is where it was. Carried faces need no proof and are not
+listed.
+
+**Twins.** `Fingerprints::twins()` lists the pairs of records that describe one feature twice:
+a pocket (`pockets`, `prismatic_pockets`) and a section recess whose faces are the pocket's walls,
+the pocket having one face more, a planar floor that meets every wall. It reads the fingerprints
+only (faces, surface kind, adjacency), so it is answered for either revision, and a caller
+reporting changes can say the feature once. It is a method, not a field, so neither the
+recognition document nor the fingerprint format changes.
 
 **Feature map.** `Correspondence::feature_map()` is the old feature id to new feature id of every
 carried or adapted feature, beside `face_map()`. A feature's id (`holes/2`) is its place in the

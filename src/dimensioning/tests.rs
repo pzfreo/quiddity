@@ -14,6 +14,7 @@ fn input() -> Input {
         holes: vec![],
         patterns: vec![],
         planes: vec![],
+        ends: vec![],
         steps: StepLevels::default(),
         cartesian_envelope: true,
         deferred: vec![],
@@ -41,6 +42,7 @@ fn hole(n: usize, x: f64, y: f64) -> Hole {
         traversal: None,
         bottom: crate::features::holes::Bottom::Through,
         details: vec![],
+        start: vec![],
     }
 }
 fn pattern(i: &Input, arrangement: Arrangement) -> Pattern {
@@ -63,6 +65,7 @@ fn loc(id: &str, a: f64, b: f64, plane: bool) -> Required {
         tolerance: Tolerance::Untoleranced,
         reference: None,
         covers: vec![id.into()],
+        start: vec![],
     }
 }
 fn merged(
@@ -129,6 +132,22 @@ fn through_traversal_depth_is_not_a_requirement_but_blind_depth_is() {
     assert_eq!(size_count(&plan(&i).0), 4);
 }
 #[test]
+fn an_unknown_bottom_is_reported_without_inventing_a_blind_depth() {
+    // Specify: gramel/string_post (CTC-02 likewise) got a bore extent stated as a blind depth.
+    let mut i = input();
+    i.holes = vec![hole(5, 15., 15.)];
+    i.holes[0].depth = Some(5.4);
+    i.holes[0].bottom = crate::features::holes::Bottom::Unknown;
+    let (required, conveyed) = plan(&i);
+    assert!(!required.iter().any(|r| r.id == "dim:hole:5/bore.depth"));
+    assert!(required.iter().any(|r| r.id == "dim:hole:5/bore.diameter"));
+    let c = conveyed
+        .iter()
+        .find(|c| c.id == "dim:hole:5/bore.depth")
+        .unwrap();
+    assert!(c.by.is_empty() && c.why.starts_with("bottom is unknown"));
+}
+#[test]
 fn compound_hole_preserves_every_quantity() {
     let mut i = input();
     let mut h = hole(1, 50., 30.);
@@ -141,11 +160,7 @@ fn compound_hole_preserves_every_quantity() {
         ("countersink.diameter", 20., SizeKind::Diameter),
         ("countersink.angle", 90., SizeKind::Angle),
     ] {
-        h.details.push(Size {
-            role: role.into(),
-            nominal,
-            kind,
-        });
+        h.details.push(Size::new(role.into(), nominal, kind));
     }
     i.holes.push(h);
     let rs = plan(&i).0;
@@ -166,6 +181,7 @@ fn compound_hole_preserves_every_quantity() {
 #[test]
 fn plate_has_eleven_requirements_and_conveys_member_locations() {
     let mut i = input();
+    box_planes(&mut i);
     for x in [20., 50., 80.] {
         for y in [15., 45.] {
             i.holes.push(hole(i.holes.len(), x, y));
@@ -197,9 +213,48 @@ fn plate_has_eleven_requirements_and_conveys_member_locations() {
     );
 }
 #[test]
+fn pattern_origins_name_each_grids_located_support_without_replanning() {
+    // Specify planned every pattern alone to learn its origin support; a smaller grid whose
+    // members a larger one takes has no location of its own in the full plan.
+    let mut i = input();
+    box_planes(&mut i);
+    for x in [10., 30., 50.] {
+        for y in [15., 45.] {
+            let mut h = hole(i.holes.len(), x, y);
+            h.support.faces = vec![i.holes.len()];
+            i.holes.push(h);
+        }
+    }
+    let big = pattern(&i, Arrangement::Grid);
+    let small = Pattern {
+        members: big.members[..4].to_vec(),
+        arrangement: Arrangement::Grid,
+    };
+    i.patterns = vec![big.clone(), small.clone()];
+    let origins = super::pattern_origins(&i);
+    assert_eq!(origins.len(), 2);
+    let located = |i: &Input, p: &Pattern| {
+        plan(i).0.into_iter().find_map(|r| match r.kind {
+            Kind::Location { to, .. } if to.feature == p.id() => Some(to),
+            _ => None,
+        })
+    };
+    let mut alone = i.clone();
+    alone.patterns = vec![small.clone()];
+    alone
+        .holes
+        .retain(|h| small.members.contains(&h.support.feature));
+    for (p, planned) in [(&big, located(&i, &big)), (&small, located(&alone, &small))] {
+        let origin = origins.iter().find(|s| s.feature == p.id()).unwrap();
+        assert_eq!(Some(origin), planned.as_ref());
+    }
+    assert!(located(&i, &small).is_none());
+}
+#[test]
 fn grid_is_located_by_centre_and_line_by_first_member() {
     for arrangement in [Arrangement::Grid, Arrangement::Line] {
         let mut i = input();
+        box_planes(&mut i);
         i.holes = vec![hole(1, 10., 20.), hole(2, 30., 20.), hole(3, 50., 20.)];
         i.patterns.push(pattern(&i, arrangement.clone()));
         let rs = plan(&i).0;
@@ -445,6 +500,30 @@ fn mixed_tolerance_chain_does_not_determine_a_basic_interval() {
         3
     );
 }
+/// A physical plane (faces 1000..) on each bound of every axis that has no plane yet: the
+/// planner never anchors a location to the bounding box itself.
+fn box_planes(i: &mut Input) {
+    for axis in 0..3 {
+        if i.planes.iter().any(|p| p.axis == axis) {
+            continue;
+        }
+        for end in 0..2 {
+            let mut at = [0.; 3];
+            at[axis] = i.bounds[end][axis];
+            let mut s = support(
+                &format!("plane:{axis}:{}", if end == 0 { "min" } else { "max" }),
+                at,
+                true,
+            );
+            s.faces = vec![1000 + 2 * axis + end];
+            i.planes.push(Plane {
+                support: s,
+                axis,
+                body: 0,
+            });
+        }
+    }
+}
 fn add_planes(i: &mut Input, axis: usize, stations: &[f64]) {
     for (j, &v) in stations.iter().enumerate() {
         let mut at = [0.; 3];
@@ -516,6 +595,37 @@ fn datums_choose_label_order_explicit_origin_overrides_and_zero_is_omitted() {
     assert!(!plan(&i).0.iter().any(|r| r.nominal == 0.));
 }
 #[test]
+fn swapping_datum_a_replans_hole_locations_from_the_new_datum() {
+    let mut i = input();
+    box_planes(&mut i);
+    add_planes(&mut i, 0, &[0., 100.]);
+    for (j, p) in i.planes.iter_mut().filter(|p| p.axis == 0).enumerate() {
+        p.support.faces = vec![j];
+    }
+    i.holes = vec![hole(1, 20., 30.), hole(2, 65., 30.)];
+    i.holes[1].diameter = 4.;
+    let x_from = |i: &Input| {
+        let rs = plan(i).0;
+        ["hole:1", "hole:2"].map(|h| {
+            rs.iter()
+                .find_map(|r| match &r.kind {
+                    Kind::Location { from, to, axis: 0 } if to.feature == h => {
+                        Some((from.faces.clone(), r.nominal))
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        })
+    };
+    for (face, expected) in [(0, [20., 65.]), (1, [80., 35.]), (0, [20., 65.])] {
+        i.datums = vec![Datum::new("A".into(), vec![face])];
+        for ((from, nominal), want) in x_from(&i).into_iter().zip(expected) {
+            assert_eq!(from, [face]);
+            assert_eq!(nominal, want);
+        }
+    }
+}
+#[test]
 fn distinct_bodies_never_merge_equal_plane_spans() {
     let a = loc("a", 0., 10., true);
     let mut b = loc("b", 0., 10., true);
@@ -546,11 +656,13 @@ fn recognition_order_member_order_and_faces_do_not_change_output_or_ids() {
             id: "deferred:pocket:42".into(),
             faces: vec![42],
             family: "pockets".into(),
+            reason: None,
         },
         Deferred {
             id: "deferred:slot:43".into(),
             faces: vec![43],
             family: "slots".into(),
+            reason: None,
         },
     ];
     let expected = plan(&i);
@@ -584,6 +696,7 @@ fn pmi_group_and_dimensions_use_consumers_feature_arena() {
 #[test]
 fn specified_member_remains_an_authority_without_a_conveyed_self_reference() {
     let mut i = input();
+    box_planes(&mut i);
     i.holes = vec![hole(1, 10., 20.), hole(2, 30., 20.)];
     i.patterns.push(pattern(&i, Arrangement::Line));
     let mut r = super::rules::test_member_location(&i);
@@ -611,6 +724,7 @@ fn specified_member_remains_an_authority_without_a_conveyed_self_reference() {
 #[test]
 fn specified_tolerance_replaces_generated_equivalent_without_merging_other_features() {
     let mut i = input();
+    box_planes(&mut i);
     i.holes = vec![hole(1, 10., 20.)];
     let generated = super::rules::test_member_location(&i);
     let mut specified = generated.clone();
@@ -647,6 +761,30 @@ fn specified_tolerance_replaces_generated_equivalent_without_merging_other_featu
     assert_eq!(cs.iter().find(|c| c.id == id).unwrap().by, [size.id]);
 }
 
+#[test]
+fn a_pitch_witness_pair_lies_on_one_row_not_a_diagonal() {
+    // The lowest-id member at the second station (hole:1) is diagonal to the first witness.
+    let mut i = input();
+    i.holes = vec![
+        hole(0, 10., 15.),
+        hole(1, 30., 45.),
+        hole(2, 30., 15.),
+        hole(3, 10., 45.),
+    ];
+    i.patterns.push(pattern(&i, Arrangement::Grid));
+    for r in plan(&i)
+        .0
+        .iter()
+        .filter(|r| matches!(r.pattern, Some(PatternRole::Pitch { .. })))
+    {
+        let Kind::Location { from, to, axis } = &r.kind else {
+            panic!("pitch must be a location")
+        };
+        let other = 1 - axis;
+        assert!((from.at[other] - to.at[other]).abs() < 1e-9, "{}", r.id);
+        assert!((r.nominal - (to.at[*axis] - from.at[*axis]).abs()).abs() < 1e-9);
+    }
+}
 #[test]
 fn pitch_endpoints_are_actual_members_with_only_their_own_faces() {
     for arrangement in [Arrangement::Line, Arrangement::Grid] {
@@ -705,36 +843,49 @@ fn unpatterned_counted_sizes_have_multiple_elements_identity() {
 }
 
 #[test]
-fn curved_envelope_side_has_one_identity_for_holes_and_overall() {
-    for origin in [Origin::Minimum, Origin::Maximum] {
-        let mut i = input(); // no principal plane at either curved side
+fn a_side_without_a_plane_locates_from_its_curved_end_face_or_reports_no_support() {
+    // No location is anchored to the bounding box (Specify filtered faceless `envelope:*`
+    // supports on GRM-02, the pin and CTC-05). Curved x ends (faces 50, 51) with an x plane
+    // inside them: holes and the overall extent measure from the end face at its tangent.
+    for (origin, face, nominal) in [(Origin::Minimum, 50, 20.), (Origin::Maximum, 51, 80.)] {
+        let mut i = input();
+        add_planes(&mut i, 0, &[50.]);
+        i.planes[0].support.faces = vec![0];
+        for (end, f) in [(0, 50), (1, 51)] {
+            let mut s = support(&format!("end:{f}"), [i.bounds[end][0], 0., 0.], false);
+            s.faces = vec![f];
+            i.ends.push(Plane {
+                support: s,
+                axis: 0,
+                body: 0,
+            });
+        }
         i.holes = vec![hole(1, 20., 30.)];
-        i.policy.origins[0] = origin.clone();
-        let rs = plan(&i).0;
-        let endpoint = if origin == Origin::Maximum {
-            "max"
-        } else {
-            "min"
-        };
-        let expected = format!("envelope:0:{endpoint}");
-        let from_hole = rs
+        i.holes[0].support.faces = vec![99];
+        i.policy.origins[0] = origin;
+        let (rs, cs) = plan(&i);
+        let (from, n) = rs
             .iter()
             .find_map(|r| match &r.kind {
-                Kind::Location { from, to, axis: 0 } if to.feature == "hole:1" => Some(from),
-                _ => None,
-            })
-            .unwrap();
-        let from_overall = rs
-            .iter()
-            .find_map(|r| match &r.kind {
-                Kind::Location { from, to, axis: 0 } if r.nominal == 100. => {
-                    Some(if origin == Origin::Maximum { to } else { from })
+                Kind::Location { from, to, axis: 0 } if to.feature == "hole:1" => {
+                    Some((from, r.nominal))
                 }
                 _ => None,
             })
             .unwrap();
-        assert_eq!(from_hole.feature, expected);
-        assert_eq!(from_hole, from_overall);
+        assert_eq!((from.faces.as_slice(), n), (&[face][..], nominal));
+        assert!(rs.iter().any(|r| matches!(&r.kind,
+            Kind::Location { from, to, axis: 0 } if from.faces == [50] && to.faces == [51])
+            && r.nominal == 100.));
+        assert!(rs.iter().all(|r| !matches!(&r.kind,
+            Kind::Location { from, to, .. } if from.faces.is_empty() || to.faces.is_empty())));
+        // y has no face on its bounds: its location and overall extent are reported.
+        assert!(
+            cs.iter()
+                .any(|c| c.id == "dim:envelope:1:overall" && c.by.is_empty())
+        );
+        assert!(cs.iter().any(|c| c.id == "dim:envelope:1:min/to/hole:1/1"
+            && c.why.starts_with("no physical support")));
     }
 }
 
@@ -746,6 +897,7 @@ fn zero_length_paths_and_patterns_on_both_origins_never_convey_by_nothing() {
     for arrangement in [Arrangement::Line, Arrangement::Grid] {
         let mut i = input();
         i.bounds[0] = [-100., -100., 0.];
+        box_planes(&mut i);
         i.holes = if arrangement == Arrangement::Line {
             vec![hole(1, 0., 0.), hole(2, 10., 0.), hole(3, 20., 0.)]
         } else {
@@ -775,9 +927,13 @@ fn zero_length_paths_and_patterns_on_both_origins_never_convey_by_nothing() {
             r.pattern,
             Some(PatternRole::Centre | PatternRole::FirstMember)
         )));
+        // The patterns' zero-length origin locations are reported as such (never dropped
+        // silently); every other conveyed row names surviving requirements.
+        assert!(cs.iter().any(|c| c.why.starts_with("zero length")));
         assert!(
             cs.iter()
-                .all(|c| !c.by.is_empty() && c.by.iter().all(|id| rs.iter().any(|r| r.id == *id)))
+                .all(|c| (c.by.is_empty() && c.why.starts_with("zero length"))
+                    || (!c.by.is_empty() && c.by.iter().all(|id| rs.iter().any(|r| r.id == *id))))
         );
     }
 }
@@ -859,6 +1015,7 @@ fn counted_step_ladder_reverses_at_maximum_and_expands_at_interior_origin() {
         p.support.faces = vec![j];
     }
     i.steps.heights = i.planes[1..4].iter().map(|p| p.support.clone()).collect();
+    box_planes(&mut i);
     i.policy.origins[2] = Origin::Maximum;
     let rs = plan(&i).0;
     let repeat = rs.iter().find(|r| r.count == 4).unwrap();
@@ -899,11 +1056,11 @@ fn slit_segments_count_one_drilling_but_wide_gaps_blind_and_enlarged_bores_do_no
                 h.traversal = None;
             }
             if enlarged {
-                h.details.push(Size {
-                    role: "counterbore.diameter".into(),
-                    nominal: 12.,
-                    kind: SizeKind::Diameter,
-                });
+                h.details.push(Size::new(
+                    "counterbore.diameter".into(),
+                    12.,
+                    SizeKind::Diameter,
+                ));
             }
         }
         i.holes = vec![a, b];
@@ -1032,6 +1189,7 @@ fn step_ladder_uses_base_heights_and_consolidates_equal_rises() {
     i.bounds[1][2] = 40.;
     add_planes(&mut i, 2, &[0., 10., 20., 30., 40.]);
     i.steps.heights = i.planes[1..4].iter().map(|p| p.support.clone()).collect();
+    box_planes(&mut i);
     let rs = plan(&i).0;
     let ladder: Vec<_> = rs.iter().filter(|r| r.count == 4).collect();
     assert_eq!(ladder.len(), 1);
@@ -1326,8 +1484,9 @@ fn inclined_hex_recess_walls_are_not_missing_step_levels_10038() {
 fn a_far_step_depth_starts_where_the_axis_meets_its_tilted_far_entry() {
     // CTC-02's two 115 mm far steps are entered through a plane tilted 2 degrees from the
     // square: the axis meets it 2.008 mm (57.5 sin 2 / cos 2) short of the trimmed wall's far
-    // reach, so the depth is 19.91329, not the wall's 21.92. The square 75 and 100 mm far steps
-    // keep their 8.
+    // reach, so the depth is 19.91329, not the wall's 21.92. Far steps count from the far
+    // surface: the 75 mm step inside the 115 reads 19.91329 + 8; the 100 mm step (outermost on
+    // its hole) keeps its 8.
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/ap242/nist/nist_ctc_02_asme1_ap242-e2.stp.gz");
     let part = crate::read_step_file(&path).unwrap();
@@ -1350,14 +1509,41 @@ fn a_far_step_depth_starts_where_the_axis_meets_its_tilted_far_entry() {
     assert_eq!(
         found,
         [
-            (75., 8.),
-            (75., 8.),
+            (75., 27.91329),
+            (75., 27.91329),
             (100., 8.),
             (100., 8.),
             (115., 19.91329),
             (115., 19.91329)
         ]
     );
+    // Each far depth starts at the face it is measured from: the 2 degree tilted far entry for
+    // the 115 (and the 75 inside it), the square far face for the 100, never a step's own floor.
+    let local = part.transformed(&i.frame.normalisation()).unwrap();
+    for h in &i.holes {
+        let Some(outermost) = h.details.iter().find(|s| s.role == "far_steps.0.diameter") else {
+            continue;
+        };
+        for depth in h
+            .details
+            .iter()
+            .filter(|s| s.role.starts_with("far_steps.") && s.role.ends_with(".depth"))
+        {
+            assert!(!depth.start.is_empty(), "{}", h.support.feature);
+            for &f in &depth.start {
+                let crate::kernel::geom::Surface::Plane { frame } = &local.faces[f].surface else {
+                    panic!("planar start");
+                };
+                let square = crate::kernel::geom::dot(frame.z, h.direction).abs() > 1. - 1e-9;
+                assert_eq!(
+                    square,
+                    outermost.nominal == 100.,
+                    "{} {f}",
+                    h.support.feature
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -1401,4 +1587,376 @@ fn step_levels_on_every_axis_are_shoulders_except_a_hole_steps_floor() {
             p.support.faces
         );
     }
+}
+
+#[test]
+fn a_flat_bore_floor_is_measured_by_the_depth_not_a_shoulder() {
+    // Specify's pin: the 8 mm blind bore's flat floor (face 5) is a recognised step level, but
+    // the bore's depth measures it; a shoulder location (24 mm from face 6) stated it again.
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/specify/pin.step.gz");
+    let part = crate::read_step_file(&path).unwrap();
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let hole = i
+        .holes
+        .iter()
+        .find(|h| h.support.faces.contains(&5))
+        .unwrap();
+    assert_eq!(hole.bottom, crate::features::holes::Bottom::Flat);
+    assert!(i.steps.shoulders.iter().all(|p| p.support.faces != [5]));
+    let (required, _) = plan(&i);
+    assert!(
+        required
+            .iter()
+            .any(|r| r.id == format!("dim:{}/bore.depth", hole.support.feature))
+    );
+    assert!(!required.iter().any(|r| matches!(&r.kind,
+        Kind::Location { from, to, .. } if from.faces == [5] || to.faces == [5])));
+}
+#[test]
+fn a_depth_conveys_a_plane_location_over_the_same_span() {
+    // A coplanar two-face shoulder on a blind bore's floor, located from the top origin that is
+    // also the bore's entry, states the bore's 8 mm depth again (Specify: CTC-02, mfcad 10252).
+    let mut i = input();
+    add_planes(&mut i, 2, &[0., 2., 10.]);
+    let mut floor = i.planes[1].clone();
+    floor.support.faces = vec![7, 8];
+    // A different plane 3 um off the floor's station: within the depth's 0.01 mm publication,
+    // but not the depth's own floor or coplanar with it, so its location stays required.
+    let mut other = i.planes[1].clone();
+    other.support.feature = "plane:2:3".into();
+    other.support.at[2] = 2.003;
+    i.planes.push(other.clone());
+    i.steps.shoulders = vec![floor, other];
+    let mut h = hole(1, 50., 30.);
+    h.depth = Some(8.);
+    h.bottom = crate::features::holes::Bottom::Flat;
+    i.holes = vec![h];
+    i.policy.origins[2] = Origin::Maximum;
+    let (required, conveyed) = plan(&i);
+    let depth = "dim:hole:1/bore.depth";
+    assert!(required.iter().any(|r| r.id == depth));
+    let shoulder = "dim:plane:2:2/to/plane:2:1/2";
+    assert!(!required.iter().any(|r| r.id == shoulder));
+    assert_eq!(
+        conveyed.iter().find(|c| c.id == shoulder).unwrap().by,
+        [depth]
+    );
+    assert!(
+        required
+            .iter()
+            .any(|r| r.id == "dim:plane:2:2/to/plane:2:3/2")
+    );
+}
+#[test]
+fn step_heights_sit_on_exact_plane_stations_and_split_mixed_clusters() {
+    // FTC-09's level cluster near z -96.4 holds faces 98/100 (z -96.154) and face 79 (z -96.629,
+    // 0.475 lower). The height took the cluster's station with faces 98/100, and a second,
+    // shoulder location stated the 98/100 plane again at its true station.
+    let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(corpus).join("nist/nist_ftc_09_asme1_rd.stp");
+    let part = crate::read_step_file(&path).unwrap();
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    assert!(!i.steps.heights.is_empty());
+    for s in &i.steps.heights {
+        let plane = i
+            .planes
+            .iter()
+            .find(|p| p.axis == 2 && s.faces.iter().all(|f| p.support.faces.contains(f)))
+            .unwrap();
+        assert_eq!(plane.support.body, s.body);
+        assert_eq!(plane.support.at[2], s.at[2], "{}", s.feature);
+    }
+    let (required, _) = plan(&i);
+    let station = i
+        .planes
+        .iter()
+        .find(|p| p.support.faces.contains(&98))
+        .unwrap();
+    let on = required
+        .iter()
+        .filter(|r| {
+            matches!(&r.kind, Kind::Location { to, axis: 2, .. }
+            if (to.at[2] - station.support.at[2]).abs() < 1e-4)
+        })
+        .count();
+    assert_eq!(on, 1);
+}
+#[test]
+fn a_boss_cap_no_record_claims_is_left_to_its_boss() {
+    // threaded_connector_109: face 215, the free end of boss 169.173..213, is consulted by the
+    // boss and claimed by no published record (face accounting: Supporting). Its step level
+    // gave it a shoulder location (119.42 from plane 159); the boss's deferral reports it.
+    let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(corpus).join("cadgenbench/threaded_connector_109.step");
+    let part = crate::read_step_file(&path).unwrap();
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    assert!(
+        i.deferred
+            .iter()
+            .any(|d| d.family == "bosses" && d.faces.contains(&215))
+    );
+    assert!(
+        i.steps
+            .shoulders
+            .iter()
+            .all(|p| !p.support.faces.contains(&215))
+    );
+    let rs = plan(&i).0;
+    let located = |face: usize| {
+        rs.iter().any(|r| matches!(&r.kind,
+            Kind::Location { from, to, .. } if from.faces.contains(&face) || to.faces.contains(&face)))
+    };
+    assert!(!located(215));
+    // Caps 18 and 160 are claimed by published step-level records (accounting: Feature), so
+    // they keep their interim shoulder locations.
+    assert!(located(18) && located(160));
+}
+#[test]
+fn a_chamfered_bores_depth_starts_at_the_face_it_is_drilled_from() {
+    // Paul, "From the face": the depth counts from the mouth plane carrying the chamfer's outer
+    // edge, and publishes those faces as its start. Then the floor needs no location of its own.
+    let read = |f: &str| {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/specify")
+            .join(f);
+        let part = crate::read_step_file(&path).unwrap();
+        Input::from_recognition(&part, vec![], Policy::default()).unwrap()
+    };
+    let coplanar = |i: &Input, face: usize| {
+        i.planes
+            .iter()
+            .find(|p| p.support.faces.contains(&face))
+            .unwrap()
+            .support
+            .faces
+            .clone()
+    };
+    // CTC-05: the 254 mm bore under a 9.525 mm chamfer on face 8; floor face 38.
+    let i = read("nist_ctc_05_asme1_ap242.stp.gz");
+    let hole = i.holes.iter().find(|h| h.diameter == 254.).unwrap();
+    assert_eq!(hole.depth, Some(101.6));
+    assert_eq!(hole.start, coplanar(&i, 8));
+    let rs = plan(&i).0;
+    let depth = rs
+        .iter()
+        .find(|r| r.id == format!("dim:{}/bore.depth", hole.support.feature))
+        .unwrap();
+    assert_eq!(depth.nominal, 101.6);
+    assert!(!rs.iter().any(|r| matches!(&r.kind,
+        Kind::Location { to, axis: 2, .. } if to.faces == [38])));
+    // The spindle: the 4.2 bore under a 0.8 mm chamfer on the top face (0), floor face 5.
+    let i = read("spindle-sample.step.gz");
+    let hole = i.holes.iter().find(|h| h.diameter == 4.2).unwrap();
+    assert_eq!(hole.depth, Some(10.));
+    assert_eq!(hole.start, coplanar(&i, 0));
+    assert!(
+        i.steps
+            .shoulders
+            .iter()
+            .all(|p| p.support.feature != "plane:5")
+    );
+}
+#[test]
+fn curved_ends_are_measured_at_their_tangent_on_real_parts() {
+    // Paul (option b): where a bound has no principal plane, measure from the curved end face.
+    let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
+        return;
+    };
+    let corpus = std::path::PathBuf::from(corpus);
+    let planned = |name: &str| {
+        let part = crate::read_step_file(&corpus.join(name)).unwrap();
+        let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+        let rs = plan(&i).0;
+        (i, rs)
+    };
+    let from_end = |rs: &[Required], to: &str, axis: usize| {
+        rs.iter()
+            .find_map(|r| match &r.kind {
+                Kind::Location {
+                    from,
+                    to: t,
+                    axis: k,
+                } if *k == axis && t.feature == to && from.feature.starts_with("end:") => {
+                    Some((from.clone(), r.nominal))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{to} on axis {axis}"))
+    };
+    // CTC-02: the rounded x ends; holes at 375, 185, 230 and the overall 680 from x = -340.
+    let (i, rs) = planned("nist/nist_ctc_02_asme1_rc.stp");
+    for (hole, nominal) in [
+        ("hole:1.2.3.4", 375.),
+        ("hole:101.102.103.104", 185.),
+        ("hole:113.114.115.116", 230.),
+    ] {
+        let (from, n) = from_end(&rs, hole, 0);
+        assert!(!from.plane && !from.faces.is_empty());
+        assert!((from.at[0] - i.bounds[0][0]).abs() < 1e-6 && (from.at[0] + 340.).abs() < 1e-3);
+        assert!((n - nominal).abs() < 1e-6, "{hole} {n}");
+    }
+    assert!(
+        rs.iter()
+            .any(|r| matches!(&r.kind, Kind::Location { from, to, axis: 0 }
+        if from.feature.starts_with("end:") && to.feature.starts_with("end:"))
+                && (r.nominal - 680.).abs() < 1e-6)
+    );
+    // cgb202: hole 1279 from the true x extreme, not from plane 1634 inside it.
+    let (i, rs) = planned("cadgenbench_inputs/cgb202.step.gz");
+    let (from, _) = from_end(&rs, "hole:1279", 0);
+    assert_eq!(from.at[0], i.bounds[0][0]);
+    assert!(!from.faces.contains(&1634));
+    // threaded_connector_109: hole 155 is located on x and y, not dropped.
+    let (_, rs) = planned("cadgenbench/threaded_connector_109.step");
+    for axis in [0, 1] {
+        assert!(from_end(&rs, "hole:155", axis).1 > 1.);
+    }
+}
+#[test]
+fn a_plain_blind_holes_floor_gets_no_shoulder_on_specifys_parts() {
+    // Specify's whole-suite run (rc.2): a plain blind bore's flat floor must not acquire a
+    // step-level shoulder when the bore enters at a located face: the pin's 8 mm bore (floor
+    // face 5), and each pin of the assembly (one shoulder per pin body, not two).
+    let shoulders = |f: &str| {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/specify")
+            .join(f);
+        let part = crate::read_step_file(&path).unwrap();
+        let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+        i.steps
+            .shoulders
+            .iter()
+            .map(|p| (p.support.feature.clone(), p.body))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shoulders("pin.step.gz"), [("plane:2".to_string(), 0)]);
+    let assembly = shoulders("assembly.step.gz");
+    for body in [1, 2] {
+        assert_eq!(
+            assembly.iter().filter(|(_, b)| *b == body).count(),
+            1,
+            "{assembly:?}"
+        );
+    }
+}
+#[test]
+fn stated_locations_are_one_chain_the_plan_connects_once() {
+    // Specify's add mode on CTC-01: the file states 24->20.28 (150) and 24->8.44 (650) along x.
+    // The plan located 24, 20.28 and 8.44 again from plane 4, closing the chain twice over. Both
+    // stated spans measure from plane 24, so the one connection goes to it (800); the others
+    // are conveyed through it (Specify's rule, Paul's choice).
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/ap242/nist/nist_ctc_01_asme1_ap242-e1.stp.gz");
+    let part = crate::read_step_file(&path).unwrap();
+    let mut i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let plane = |f: &str| {
+        i.planes
+            .iter()
+            .find(|p| p.support.feature == f)
+            .unwrap()
+            .support
+            .clone()
+    };
+    let stated: Vec<_> = ["plane:20.28", "plane:8.44"]
+        .iter()
+        .map(|to| {
+            let mut r = super::rules::location(&plane("plane:24"), &plane(to), 0, None, &i);
+            r.id = format!("stored:24-{to}");
+            r.tolerance = Tolerance::Explicit("file".into());
+            r
+        })
+        .collect();
+    i.specified = stated.clone();
+    let (rs, cs) = plan(&i);
+    let x_from_4: Vec<_> = rs
+        .iter()
+        .filter(|r| {
+            matches!(&r.kind, Kind::Location { from, to, axis: 0 }
+            if from.feature == "plane:4" && to.plane)
+        })
+        .map(|r| r.id.as_str())
+        .collect();
+    assert_eq!(x_from_4, ["dim:plane:4/to/plane:24/0"]);
+    for id in [
+        "dim:plane:4/to/plane:8.44/0",
+        "dim:plane:4/to/plane:20.28/0",
+    ] {
+        let c = cs.iter().find(|c| c.id == id).unwrap();
+        assert!(
+            c.by.contains(&"dim:plane:4/to/plane:24/0".to_string()),
+            "{c:?}"
+        );
+        assert!(c.by.iter().any(|b| b.starts_with("stored:")), "{c:?}");
+    }
+    assert!(stated.iter().all(|s| rs.contains(s)));
+}
+#[test]
+fn counterbored_depths_count_from_the_face_and_a_stated_floor_depth_keeps_its_start() {
+    // cgb202's 190 mm bore under a 200 mm, 35 deep counterbore: the bore depth counts from the
+    // face (271), not from the counterbore floor (236) (Draftwright, 25 Nov; CTC-04's oblique
+    // 12 mm bores likewise read 40, not 20). A file's own bore depth taken from that floor (236)
+    // keeps its value and says it starts at the floor.
+    let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(corpus).join("cadgenbench_inputs/cgb202.step.gz");
+    let part = crate::read_step_file(&path).unwrap();
+    let mut i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let rs = plan(&i).0;
+    let id = "dim:hole:1878.1879/bore.depth";
+    let bore = rs.iter().find(|r| r.id == id).unwrap().clone();
+    let cbore = rs
+        .iter()
+        .find(|r| r.id == "dim:hole:1878.1879/counterbore.depth")
+        .unwrap();
+    assert_eq!((bore.nominal, cbore.nominal), (271., 35.));
+    assert!(!bore.start.is_empty() && bore.start == cbore.start);
+    let mut stated = bore.clone();
+    stated.id = "stored:bore-depth".into();
+    stated.nominal = 236.;
+    stated.start = vec![];
+    stated.tolerance = Tolerance::Explicit("file".into());
+    i.specified = vec![stated];
+    let (rs, cs) = plan(&i);
+    assert!(!rs.iter().any(|r| r.id == id));
+    let replaced = cs.iter().find(|c| c.id == id).unwrap();
+    assert_eq!(replaced.by, ["stored:bore-depth"]);
+    assert!(
+        replaced.why.starts_with("a stated depth from plane:")
+            && replaced
+                .why
+                .ends_with("replaces the generated depth from the face"),
+        "{}",
+        replaced.why
+    );
+    let kept = rs.iter().find(|r| r.id == "stored:bore-depth").unwrap();
+    assert_eq!(kept.nominal, 236.);
+    // It starts at the counterbore floor: a plane 35 inside the face, not the face.
+    let station = |faces: &[usize]| {
+        i.planes
+            .iter()
+            .find(|p| p.support.faces.contains(&faces[0]))
+            .map(|p| p.support.at[p.axis])
+            .unwrap()
+    };
+    assert!(!kept.start.is_empty());
+    assert!(((station(&kept.start) - station(&bore.start)).abs() - 35.).abs() < 1e-3);
+    // A stated depth that merely disagrees (270: no plane 1 inside the face) is kept, and the
+    // disagreement is reported.
+    i.specified[0].nominal = 270.;
+    let (rs, cs) = plan(&i);
+    let kept = rs.iter().find(|r| r.id == "stored:bore-depth").unwrap();
+    assert_eq!(kept.nominal, 270.);
+    let c = cs.iter().find(|c| c.id == id).unwrap();
+    assert!(
+        c.why
+            .contains("(270) disagrees with the geometric depth from the face (271)"),
+        "{}",
+        c.why
+    );
 }

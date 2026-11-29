@@ -56,15 +56,26 @@ same geometric convention as Draftwright's default front projection, not a layou
 choice or a claim of rotational invariance for the requirement grammar.
 
 The height ladder uses only interior horizontal support proposals (0.5 mm clustering,
-1% projected area, interior margin min(0.6 mm, a quarter of the body's height)).
+1% projected area, interior margin min(0.6 mm, a quarter of the body's height)). Clustering
+only finds the levels: each height is one exact principal plane station, so a cluster over
+several planes gives one height per plane, and a level face on no principal plane is deferred
+as `inclined plane`, with its inclination ("a plane inclined N° to the axis (a draft face)").
 Pocket/recess floors and walls, slot walls, boss/pad tops, turned faces, chamfers,
 fillets and other later-slice feature faces remain owned by their accepted families;
 they never become raw plane intervals. Pocket floor and cylindrical boss cap ownership includes consulted
-constituent faces from the same recognition run, rather than just defining walls. Hole floors and bounded axial annular shoulders adjacent to recognised hole walls
+constituent faces from the same recognition run, rather than just defining walls. Hole depths are stated from the surface the hole opens on (the face it is drilled from): a bore
+depth includes the recesses outside it and the mouth chamfer or countersink outside those, a
+counterbore-class step counts the steps and spotface outside it, and far steps count from the
+far surface; `Size::start` (and `Hole::start`, `Required::start`) names those faces. Hole floors and bounded axial annular shoulders adjacent to recognised hole walls
 belong to their hole size/depth; larger entry/support faces remain step evidence.
 Unclaimed interior planes outside the ladder/shoulders are explicitly deferred as
-`non-step plane`. Outer prismatic extents remain required; a curved prismatic side
-can use a synthetic support. A turned envelope acquires no Cartesian requirements.
+`non-step plane`. Outer prismatic extents are required between real faces on both bounds. A side
+with no principal plane on its bound measures from the curved (or inclined) face(s) touching it,
+at the tangent station (`Input.ends`, `plane: false`); only a side with no face on its bound gets
+no location, conveyed as having no physical support (no location is anchored to the bounding
+box). A zero-length location is conveyed as `zero length`, never dropped silently. A turned envelope acquires no Cartesian requirements. An
+unknown hole bottom states no depth, a depth conveys a plane location over its own span, and a
+boss cap no manufacturing record claims gets no shoulder location.
 
 Consumers with existing recognition can build `Input` directly, using the same
 contract: unique face-derived feature ids, sorted face sets, finite coordinates,
@@ -91,7 +102,8 @@ plane rather than a point/axis. Requirement ids derive from faces and semantic
 roles; group ids derive from sorted member ids. Actual patterns use `pattern[...]`;
 counted unpatterned sizes use `multiple[...]` (MultipleElements). Pitch endpoints
 are actual member-hole supports, with that member's stable id and faces. On a grid,
-the lexical first member at each station witnesses its pitch; other rows are
+the lexical first member at the first station and the lexical first member aligned with it
+(on its row) at the second witness the pitch; other rows are
 covered by the pattern membership and interval count. First-member line locations
 also name the actual first hole. They are stable under recognition
 list permutations, not across arbitrary renumbering of the source B-rep. Use
@@ -99,9 +111,13 @@ quiddity correspondence to transport ids across changed topology. Characteristic
 numbers can attach to these ids. `Conveyed` explicitly maps retired member or
 coincident requirements to surviving ids with a reason. Its `by` is flattened;
 consumers need not follow chains of omitted ids. Explicit deferrals are also returned
-as `Conveyed` with an empty `by` and `why = "deferred: owned by <family> (later slice)"`;
-these records promise no surviving requirement. An empty `by` always means a
-deferral; a zero-length station walk cannot convey a requirement, and a member
+as `Conveyed` with an empty `by` and `why = "deferred: owned by <family> (later slice)"`
+(or `"deferred: <reason>"` when the deferral carries one, e.g. an inclined plane);
+these records promise no surviving requirement. An empty `by` means either such a
+deferral or a quantity that is not established: a depth whose bottom is unknown
+(`why` starts `bottom is unknown`), a location with no physical support (`why` starts
+`no physical support`), or a zero-length location, whose target lies on its origin's station
+(`why` starts `zero length`). A zero-length station walk cannot convey a requirement, and a member
 location without a nonempty pattern proof stays required. Their typed metadata is in
 `input.deferred`. `covers` retains displaced claims.
 

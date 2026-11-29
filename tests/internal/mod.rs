@@ -112,6 +112,8 @@ mod flat_floors;
 #[path = "flats.rs"]
 mod flats;
 
+#[path = "planner_parity.rs"]
+mod planner_parity;
 #[path = "polygonal_oblique_through_steps.rs"]
 mod polygonal_oblique_through_steps;
 
