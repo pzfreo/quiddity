@@ -1842,8 +1842,13 @@ are ignored by fingerprints).
   `width_axis`), `end_walls` `[lo, hi]` (the one defining plane square to `long_axis` at each
   end, `null` where the end is open, rounded or not one plane; omitted when both are), and
   `end_lo`/`end_hi`, the centre line's end points in file coordinates, unrounded (the scalar
-  positions keep their 0.01 mm grid). Slot pattern members carry their slot's. Oriented slots
-  (also published as `slots`) and the single-family recognisers' records do not have them.
+  positions keep their 0.01 mm grid). Slot pattern members carry their slot's. A slot found
+  from its end caps alone, whose side walls are not defining faces, takes as `wall_faces` the
+  planar faces of its solid on its two wall planes, facing into it and within its run and
+  depth (when both sides have one). Oriented slots (also published as `slots`) carry the same
+  fields along their `width_axis` and `long_axis` vectors; their end points lie where the
+  centre line meets each end wall's plane. The single-family recognisers' records do not have
+  them.
 - **Document `hole_sets`**: groups of two or more holes that no hole pattern claims, of one
   specification: drilling direction (same sense), bore, bottom, blind depth (not a through
   hole's), and each counterbore, spotface, outer and far step and countersink size, compared
