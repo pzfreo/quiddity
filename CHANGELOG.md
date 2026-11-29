@@ -44,10 +44,7 @@ in [docs/alpha1.md](docs/alpha1.md).
   record `members` (a pattern's, chain's or group's member record ids) and `constituent_faces`
   (the evidence view's); interior void `cylinder` `{diameter, length, axis}`; slot and channel
   `wall_faces`, `end_walls` and unrounded `end_lo`/`end_hi`; and the document's `hole_sets`,
-  equal holes no pattern claims, compared within quiddity's length tolerance. **API note:**
-  `HoleRecord` literals need `bore_faces`, `InteriorVoid` literals `cylinder`, `Slot` and
-  `Channel` literals `walls` (`RecessWalls`, flattened in JSON); `Record` and
-  `RecognitionDocument` gain fields (`Record::new` fills them empty).
+  equal holes no pattern claims, compared within quiddity's length tolerance.
 - `dimensioning::FeatureSize` and `Input::sizes` (absent in older JSON): recognised feature sizes
   other than holes'. The plan states each turned step's diameter on its cylinder faces
   (`dim:turned_steps:<faces>/diameter`, Specify's general.rs turned-step rule); its
@@ -57,7 +54,6 @@ in [docs/alpha1.md](docs/alpha1.md).
   bounds are curved, stated by the turned step on that cylinder or else on the envelope
   cylinder's faces (`dim:envelope:<faces>/diameter`). The `deferred:envelope:<axis>` claims these
   state are dropped (the pin's 32, the spindle's 52, cgb203's 360 diameter).
-
 - `dimensioning::Inclined` and `Input::inclined` (absent in older JSON): planes on no principal
   axis, grouped into lines of parallel normals at exact stations (draft faces, chamfers, fillets,
   blends and holes' own faces excluded). The plan locates every other plane of a line from its
@@ -100,13 +96,6 @@ in [docs/alpha1.md](docs/alpha1.md).
   never a principal-axis snap or a value-matching guess; an angle locates in every direction
   (`direction: None`); a datum hole is the origin across its axis where no other datum plane
   measures. Specify's feature_table.rs `Located`.
-
-### Fixed
-
-- A blind bore's flat floor gets no step-level shoulder location when the bore's entry station is
-  itself located (a bound plane, height, shoulder or step level): the depth then measures it
-  (the pin's 24 mm; string_post, mfcad 10252 and holdout 118). From an unlocated entry the floor
-  keeps its location (cgb217's three 24.5 bores).
 
 ### Changed
 
@@ -151,6 +140,11 @@ in [docs/alpha1.md](docs/alpha1.md).
   `Input::inclined`, never located along its normal. Steeper planes are designed inclines and
   stay located (CTC-02's compound 10.4°, 27.7° and 30° faces, CTC-03's 45°). FTC-07's 1° and 2°
   faces and CTC-02's 2°, 3° and 5° faces are deferred; 0 locates every inclined plane.
+
+### Fixed
+
+- mfcad 10127's bore floor is now measured by its depth: stage 2 locates the bore's entry plane,
+  so rc.3's unlocated-entry exception no longer applies to it (cgb217's 24.5 bores keep theirs).
 
 ### Tests
 

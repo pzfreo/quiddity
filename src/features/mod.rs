@@ -828,7 +828,7 @@ impl Inventory {
         /// order. Section recesses are not projected here (`recognise` does, from the run).
         pub fn accepted(self) -> Features {
             let mut f = self.physical;
-            // The evidence view's constituent faces (Python's): the families whose proof
+            // The evidence view's constituent faces: the families whose proof
             // consults faces beyond the defining ones keep them, pockets the reconciliation's;
             // every other family's are its defining faces.
             let mut constituent = self.constituent;
