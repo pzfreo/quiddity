@@ -30,6 +30,8 @@ pub mod file_api;
 pub mod framed_records;
 #[path = "frames.rs"]
 pub mod frames;
+#[path = "mates.rs"]
+pub mod mates;
 #[path = "part_input.rs"]
 pub(crate) mod part_input;
 #[path = "pmi_json.rs"]

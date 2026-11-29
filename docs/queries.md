@@ -50,3 +50,23 @@ does.
 
 `coplanar_region(part, face)`: every flat face of the same body as `face` facing the same way at
 its level, connected to it or not (a coplanar pick); a face that is not a plane is alone.
+
+## `quiddity::mates`
+
+Each part is given with the placements of its instances (`&[(&Part, &[Placement])]`); every pair
+of instances is compared once, a part's own instances with each other too, and `a` is the
+earlier instance. Faces are named by `FaceRef { part, instance, face }`.
+
+- `cylinder_mates(parts) -> Vec<CylinderMate { a, b, bore_a, bore_b, diameters }>`: cylindrical
+  faces on one axis (within `REACH`, 0.01 mm) whose spans along it overlap or touch, whatever
+  their diameters. Bore or shaft is quiddity's cylinder evidence (`external`), so recovered
+  freeform cylinders take part too.
+- `planar_contacts(parts) -> (Vec<Contact { a, b, area }>, Vec<Refusal { a, b, reason }>)`: flat
+  faces facing each other in one plane (within `REACH`) whose common area
+  (`haecceity::overlap::common_area_placed`) exceeds `LEAST_AREA` (1e-3 mm²); the area is exact,
+  not rounded. A facing pair whose area could not be measured is a `Refusal` with the kernel's
+  reason.
+
+What a mate means (tapped, clearance, H7/h6), "a face whose mates disagree gets none", and which
+contact a part rests on (the most contact area on one plane) stay with the caller; the
+contacts give it each face's contact areas.

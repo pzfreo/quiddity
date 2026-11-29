@@ -8,6 +8,12 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Added
 
+- `quiddity::mates::cylinder_mates` and `planar_contacts`: across the placed instances of an
+  assembly's parts, the cylindrical faces that share an axis and meet along it (with which side
+  is a bore, and both diameters), and the flat faces that face each other in one plane with
+  their exact common area (haecceity's `common_area_placed`) or the reason it could not be
+  measured. Replaces the geometry in Specify's `mates.rs` (`cylinders`, `mated`, `touching`,
+  `contacts_with_refusals`); the suggestions stay Specify's.
 - `quiddity::datums::candidates(part, &recognition, exclude)`: the datum candidates, as facts:
   the turned axis when the part is turned (Specify's dominance test), every coaxial axis group
   and every coplanar plane group by area, each plane group with its recess faces (slot, channel,
