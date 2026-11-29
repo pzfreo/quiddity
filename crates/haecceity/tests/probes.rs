@@ -27,8 +27,9 @@ fn grow(b: &Bounds, k: f64) -> Bounds {
 }
 
 /// The probes asked of one valid solid, with answers known by construction: each box holds
-/// between none and all of its own volume, and a box clear of the part holds none (exactly). With *whole*, a box enclosing the part holds the solid's whole volume, and
-/// the solid probing itself (its part's first solid) holds its own volume. Returns the probes
+/// between none and all of its own volume, and a box clear of the part holds none (exactly).
+/// With *whole*, a box enclosing the part holds the solid's whole volume, and the solid probing
+/// itself (its part's first solid) holds its own volume. Returns the probes
 /// asked, those unanswered (`None`, allowed but counted) and the problems.
 fn check_solid(
     file: &str,
@@ -88,26 +89,37 @@ fn check_solid(
     (asked, unanswered, problems)
 }
 
-/// Volume probes on the named parts (`tests/fixtures/parts`, small): on each valid solid, the
-/// enclosing box, a box clear of the part and the solid itself, checked by `check_solid`.
+/// Volume probes on the named parts (`tests/fixtures/parts` and its `frames/`, small; the
+/// passage parts are left out for time): on each valid solid, the lower half of the part's
+/// grown bounds, the enclosing box, a box clear of the part and the solid itself, checked by
+/// `check_solid`. Every part must read.
 #[test]
 fn named_part_probes_hold_what_construction_says() {
     let root = common::fixtures().join("parts");
-    let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir(&root)
-        .unwrap()
+    let mut paths: Vec<std::path::PathBuf> = [root.clone(), root.join("frames")]
+        .iter()
+        .flat_map(|dir| std::fs::read_dir(dir).unwrap())
         .map(|e| e.unwrap().path())
-        .filter(|p| p.to_str().is_some_and(|s| s.ends_with(".step.gz")))
+        .filter(|p| {
+            p.to_str()
+                .is_some_and(|s| s.ends_with(".step.gz") || s.ends_with(".step"))
+        })
         .collect();
     paths.sort();
     let results = common::parallel::map(&paths, |path| {
-        let file = path.file_name().unwrap().to_str().unwrap().to_string();
+        let file = path
+            .strip_prefix(&root)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string();
         let mut total = (0, 0, Vec::new());
-        let Ok(part) = read_step_file(path) else {
-            return total;
-        };
+        let part = read_step_file(path).unwrap_or_else(|e| panic!("{file}: {e}"));
+        let mut lower = grow(&part.bounds(), 0.05);
+        lower.max[2] = lower.min[2] + 0.4142 * (lower.max[2] - lower.min[2]);
         for s in 0..part.solids.len() {
             if part.solid_is_geometrically_valid(s) {
-                let (a, u, p) = check_solid(&file, &part, s, &[], true);
+                let (a, u, p) = check_solid(&file, &part, s, &[lower], true);
                 total.0 += a;
                 total.1 += u;
                 total.2.extend(p);
@@ -116,6 +128,66 @@ fn named_part_probes_hold_what_construction_says() {
         total
     });
     report(results);
+}
+
+/// The 10 x 20 x 30 block of `parts/frames/box_moved.step` (6000 mm³): a box over its lower half
+/// (along z) holds 3000 mm³, as does a prism over its footprint swept up to half its height; a
+/// prism beside it holds exactly none.
+#[test]
+fn a_half_block_holds_half_its_volume() {
+    use haecceity::volume::{Prism, PrismEdge};
+    let part = read_step_file(&common::fixtures().join("parts/frames/box_moved.step")).unwrap();
+    let (volume, _) = part.solid_mass(0).unwrap();
+    assert!((volume - 6000.0).abs() < 1e-6, "{volume}");
+    let b = part.bounds();
+    let mid = 0.5 * (b.min[2] + b.max[2]);
+    let classifier = Classifier::for_solid(&part, 0);
+    let half = Bounds {
+        min: [b.min[0] - 1.0, b.min[1] - 1.0, b.min[2] - 1.0],
+        max: [b.max[0] + 1.0, b.max[1] + 1.0, mid],
+    };
+    let got = common_volume(&classifier, &Probe::Box(half)).unwrap();
+    assert!(
+        (got - 3000.0).abs() <= VOLUME_TOLERANCE * volume,
+        "box {got}"
+    );
+    let rectangle = |x0: f64, x1: f64, y0: f64, y1: f64| {
+        let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+        vec![
+            (0..4)
+                .map(|i| {
+                    let (p, q) = (corners[i], corners[(i + 1) % 4]);
+                    PrismEdge {
+                        points: vec![[p[0], p[1], 0.0], [q[0], q[1], 0.0]],
+                        straight: true,
+                    }
+                })
+                .collect::<Vec<_>>(),
+        ]
+    };
+    let prism = Prism {
+        axis: 2,
+        lo: b.min[2] - 1.0,
+        hi: mid,
+        loops: rectangle(
+            b.min[0] - 1.0,
+            b.max[0] + 1.0,
+            b.min[1] - 1.0,
+            b.max[1] + 1.0,
+        ),
+    };
+    let got = common_volume(&classifier, &Probe::Prism(prism)).unwrap();
+    assert!(
+        (got - 3000.0).abs() <= VOLUME_TOLERANCE * volume,
+        "prism {got}"
+    );
+    let beside = Prism {
+        axis: 2,
+        lo: b.min[2],
+        hi: b.max[2],
+        loops: rectangle(b.max[0] + 1.0, b.max[0] + 5.0, b.min[1], b.max[1]),
+    };
+    assert_eq!(common_volume(&classifier, &Probe::Prism(beside)), Some(0.0));
 }
 
 fn report(results: Vec<(usize, usize, Vec<String>)>) {

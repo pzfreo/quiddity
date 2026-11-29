@@ -78,6 +78,8 @@ mod section_recesses;
 mod shared_analysis;
 #[path = "spoked_rim.rs"]
 mod spoked_rim;
+#[path = "support_patches.rs"]
+mod support_patches;
 #[path = "tie_breaks.rs"]
 mod tie_breaks;
 #[path = "trust_contract.rs"]

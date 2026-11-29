@@ -113,8 +113,8 @@ fn clean_rays_agree_on_parity() {
     assert_eq!(found, listed);
 }
 
-/// cgb242 at (49.26782, 40.43407, -15.0979): B-spline face 715's side u = 1 collapses to a point, the corner where its
-/// edges 968 and 494 meet. The corner's v is arbitrary there, and its loop took the v it arrived
+/// cgb242 at (49.26782, 40.43407, -15.0979): B-spline face 715's side u = 1 collapses to a
+/// point, the corner where its edges 968 and 494 meet. The corner's v is arbitrary there, and its loop took the v it arrived
 /// with (1), so the boundary cut straight from (1, 1) to edge 494's far end (0, 0) and the
 /// trimming domain lost the face's lower half: ray 6's crossing at uv (0.384, 0.052) was dropped
 /// (4 crossings, not 5). Run along the collapsed side, every clean ray agrees.
@@ -130,4 +130,22 @@ fn a_loop_runs_along_a_collapsed_side() {
     let p = [49.26782, 40.43407, -15.0979];
     let rays = Classifier::new(&part).explain(p);
     assert_eq!(rays, [1, 1, 3, 1, 1, 3, 5].map(Some), "{rays:?}");
+}
+
+/// cgb203, where faces 45 and 46 (and the faces about 71) do not close the shell exactly: at
+/// these two points the clean rays disagree on parity, with these crossing counts.
+#[test]
+fn cgb203_open_shell_points_keep_their_crossings() {
+    let Some(dir) = common::corpus_dir() else {
+        assert!(std::env::var_os("QUIDDITY_CORPUS_REQUIRED").is_none());
+        return;
+    };
+    let part = read_step_file(&dir.join("cadgenbench_inputs/cgb203.step")).unwrap();
+    let classifier = Classifier::new(&part);
+    for (p, want) in [
+        ([28.96776, 35.77809, -14.2293], [4, 4, 2, 3, 0, 0, 4]),
+        ([30.16748, 36.54123, -12.72588], [5, 5, 4, 2, 1, 2, 4]),
+    ] {
+        assert_eq!(classifier.explain(p), want.map(Some), "{p:?}");
+    }
 }

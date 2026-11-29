@@ -14,7 +14,7 @@ Canonical evidence: [`mfinstseg-coverage-sweep-4583c74.json`](mfinstseg-coverage
   and `labels/` only). The 9,373 test-split models match the STEP+label hashes in quiddity's
   `effectiveness-mfinstseg-9373-f2cfe4f.json`.
 - Entry point: `features::recognise`, through `examples/coverage_sweep.rs` (4 threads), aggregated
-  by `tools/coverage_sweep_report.py`
+  by a report script (since retired)
 - Records are counted over Python's census keys at `f1b02ab` (`quiddity.census.CENSUS_BINDINGS`,
   section recesses included), so totals compare like for like.
 - Environment: Linux x86_64, 4 cores. Median 0.076 s/model, measured under contention.

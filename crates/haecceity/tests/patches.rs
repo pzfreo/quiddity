@@ -10,7 +10,9 @@ use haecceity::read_step_file;
 /// On every valid solid of the corpus, each planar face of positive area is covered by itself,
 /// not by nothing, and not by the other faces of its solid on its own plane (a valid solid's
 /// faces do not overlap). Cylindrical faces are left out: on 93 corpus faces (whole or
-/// seam-split bands) `covered` reads no loops, so it answers covered by nothing as well.
+/// seam-split bands) `covered` reads no loops, so it answers covered by nothing as well
+/// (issue #379). Specific union, partial and cylindrical-seat cases are in
+/// `tests/internal/support_patches.rs`.
 #[test]
 fn a_face_is_covered_by_itself_and_not_by_its_neighbours() {
     let Some(dir) = common::corpus_dir() else {

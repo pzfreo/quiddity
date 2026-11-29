@@ -14,7 +14,7 @@ Unmodified CTC-01 has zero text literals and 2,754 filled triangles from its
 `COMPLEX_TRIANGULATED_SURFACE_SET` records. It cannot truthfully be advertised as
 a native mixed literal/filled sample.
 
-To provide the requested shared mixed sample, `build_fixture.py` adds exactly
+To provide the requested shared mixed sample, the committed file adds exactly
 one labelled, authored `TEXT_LITERAL_WITH_EXTENT`, a proper text style, callout
 and annotation plane to the committed CTC-01. The global draughting model and
 saved MBD_0 view gain that plane. Original geometry, semantic PMI and tessellated
@@ -29,11 +29,8 @@ counting. Tests pin both the original and derived counts, native placements,
 plane membership and saved-view direction/up. They also validate newly authored
 entities against the haecceity EXPRESS table.
 
-Rebuild from the committed NIST source with:
-
-```sh
-python3 crates/haecceity/tests/fixtures/presentation/build_fixture.py
-```
+The file is committed as built; the one-off script that derived it from the NIST source
+has been retired, and the counts and placements above are what the tests pin.
 
 This directory is outside root snapshot inputs; no default goldens are changed.
 

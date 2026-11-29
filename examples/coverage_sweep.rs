@@ -1,7 +1,7 @@
 //! Recognise every model in a list and write one JSON line per model: whether it read, whether
 //! recognition completed or panicked, and the record count of every `Features` family.
 //! `cargo run --release --example coverage_sweep -- STEPS_DIR IDS_FILE OUT.jsonl [WORKERS]`.
-//! `tools/coverage_sweep_report.py` turns the lines into the MFInstSeg coverage-sweep report.
+//! Each line is one model, so the sweep can be summarised with any JSON-lines tool.
 // Internal diagnostic: use the exact engine implementation without exporting caller-space APIs.
 #[path = "../src/engine.rs"]
 mod engine;
