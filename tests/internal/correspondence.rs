@@ -695,3 +695,43 @@ fn alternative_motions_and_self_fit() {
     assert!(c.alignment.alternative_motions.is_empty());
     assert!(!c.self_fit);
 }
+
+/// Specify's `pocket_section_fold_requires_exact_walls_and_one_adjacent_planar_floor`, at the
+/// level of facts: the complex plate's pocket and its section recess are one feature, the
+/// recess's faces the pocket's walls and the pocket's one more face a planar floor meeting every
+/// wall. Another family, a missing wall, the floor in both, or a floor that is not a plane or
+/// misses a wall is no twin.
+#[test]
+fn a_pocket_and_its_section_recess_are_twins() {
+    let part =
+        quiddity::read_step_file(&common::fixtures().join("correspondence/complex.old.step.gz"))
+            .unwrap();
+    let f = correspondence::recognise(&part).fingerprints;
+    let twins = f.twins();
+    assert_eq!(twins.len(), 1, "{twins:?}");
+    let [pocket, section] = twins[0].clone();
+    let index = |id: &str| f.features.iter().position(|x| x.id == id).unwrap();
+    let (p, s) = (index(&pocket), index(&section));
+    assert!(f.features[p].family.ends_with("pockets"));
+    assert_eq!(f.features[s].family, "section_recesses");
+    let floor = *f.features[p]
+        .faces
+        .iter()
+        .find(|i| !f.features[s].faces.contains(i))
+        .unwrap();
+    let not_twins = |change: &dyn Fn(&mut Fingerprints)| {
+        let mut g = f.clone();
+        change(&mut g);
+        g.twins().is_empty()
+    };
+    assert!(not_twins(&|g| g.features[s].family = "slots".into()));
+    assert!(not_twins(&|g| {
+        g.features[s].faces.pop();
+    }));
+    assert!(not_twins(&|g| g.features[s].faces.push(floor)));
+    assert!(not_twins(&|g| g.faces[floor].surface = "cylinder".into()));
+    let wall = f.features[s].faces[0];
+    assert!(not_twins(&|g| g.faces[floor]
+        .neighbours
+        .retain(|(n, _)| *n != wall)));
+}

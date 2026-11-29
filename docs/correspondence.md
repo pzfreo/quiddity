@@ -150,6 +150,13 @@ shifts as much as a move) or a feature with no matched face. Specify's own test 
 face whose centroid moved at unchanged area as slid; a centroid alone does not tell a slide from
 a neighbour moving within the face, so that is not used.
 
+**Twins.** `Fingerprints::twins()` lists the pairs of records that describe one feature twice:
+a pocket (`pockets`, `prismatic_pockets`) and a section recess whose faces are the pocket's walls,
+the pocket having one face more, a planar floor that meets every wall. It reads the fingerprints
+only (faces, surface kind, adjacency), so it is answered for either revision, and a caller
+reporting changes can say the feature once. It is a method, not a field, so neither the
+recognition document nor the fingerprint format changes.
+
 **Feature map.** `Correspondence::feature_map()` is the old feature id to new feature id of every
 carried or adapted feature, beside `face_map()`. A feature's id (`holes/2`) is its place in the
 family's list, stable within one result only; `FeatureFingerprint::face_key()` gives the

@@ -19,6 +19,9 @@ in [docs/alpha1.md](docs/alpha1.md).
   `translation`).
 - `correspondence::Correspondence::self_fit`: whether the motion taken lays the old part onto
   itself, its faces' surfaces compared exactly (replacing Specify's centroid `onto_itself`).
+- `correspondence::Fingerprints::twins`: the pocket and section-recess records that describe one
+  feature (the recess's faces are the pocket's walls; the pocket adds one planar floor meeting
+  every wall), so Specify need not test this on the part itself.
 
 ## 0.7.0-rc.2 (2026-11-29)
 

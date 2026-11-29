@@ -30,3 +30,6 @@ for the Specify parity tests in `tests/internal/correspondence.rs`:
 - `symmetric_tie.{old,new}.step.gz` (the maintainer's synthetic step-flow scenario `symmetric`,
   build123d): a 100 × 60 × 10 plate with Ø6 holes at (30, 30) and (70, 30), which moves to
   (75, 30); the old plate fits the new one turned 180° about Z as well as it lies.
+- `complex.old.step.gz` (`complex.py`, build123d; the `.old` of every `complex_*` pair there,
+  copied once): a 100 × 80 × 10 plate with 4 × Ø6 holes on a Ø60 circle, a pocket, two chamfers
+  and a boss underneath.
