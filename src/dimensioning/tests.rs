@@ -2746,3 +2746,50 @@ fn equal_counterbores_at_both_mouths_are_both_stated() {
             .any(|r| matches!(&r.kind, Kind::Size { role, .. } if role == "far_steps.0.depth"))
     );
 }
+
+#[test]
+fn a_drafted_cylinder_end_has_its_tangent_point() {
+    // #314: CTC-02's rounded x ends are cylinders tilted about 3 degrees to the bound plane. The
+    // bound touches each at one point, on the face's extreme generator: published as its tangent
+    // (on the face's cylinder, at the bound station). CTC-04's z-min end is two inclined planes
+    // (393, 400) and two r30 cylinders whose axis is the bound's own (395, 402): the bound meets
+    // those only at an edge (the planes' lower edges, the cylinders' end circles), so no cylinder
+    // touches it tangentially and there is no tangent.
+    let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
+        return;
+    };
+    let read = |name: &str| {
+        let part = crate::read_step_file(&std::path::PathBuf::from(&corpus).join(name)).unwrap();
+        Input::from_recognition(&part, vec![], Policy::default()).unwrap()
+    };
+    let i = read("nist/nist_ctc_02_asme1_rc.stp");
+    for (feature, end) in [
+        ("end:210.211.212.217.218.219:axis:0:min", 0),
+        ("end:354.355.356.361.362.363:axis:0:max", 1),
+    ] {
+        let e = i
+            .ends
+            .iter()
+            .find(|e| e.support.feature == feature)
+            .unwrap();
+        let t = e.support.tangent.as_ref().unwrap();
+        assert!(e.support.faces.contains(&t.face));
+        assert!((t.point[0] - i.bounds[end][0]).abs() < 1e-4);
+        // On the cylinder: its distance from the axis line is the radius.
+        let d = crate::kernel::geom::sub(t.point, t.axis_point);
+        let along = super::rules::station(d, t.axis);
+        let off = (super::rules::station(d, d) - along * along).sqrt();
+        assert!((off - t.radius).abs() < 1e-6, "{off} vs {}", t.radius);
+        assert!(
+            t.axis[0].abs() > 1e-3,
+            "a drafted cylinder, not one square to the bound"
+        );
+    }
+    let i = read("nist/nist_ctc_04_asme1_rd.stp");
+    let e = i
+        .ends
+        .iter()
+        .find(|e| e.support.feature == "end:393.395.400.402:axis:2:min")
+        .unwrap();
+    assert!(e.support.tangent.is_none());
+}

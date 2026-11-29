@@ -440,20 +440,43 @@ impl Input {
                     // Where the bound touches a cylinder square to it: the tangent line's point
                     // level with the face's middle along the cylinder axis.
                     let sign = if end == 0 { -1. } else { 1. };
+                    // Where the bound touches a cylinder: the surface line (or, for a cylinder
+                    // tilted to the bound, a drafted one, the point) extreme along the axis.
+                    // Square to the bound, the tangent line's point level with the face's
+                    // middle; tilted, the line through the extreme generator meets the bound at
+                    // one point, which must lie within the face's extent.
                     let tangent = faces.iter().find_map(|&f| {
                         let Surface::Cylinder { frame, radius } = &local.faces[f].surface else {
                             return None;
                         };
                         let z = frame.z;
-                        if z[axis].abs() > 1e-9 {
+                        // The radial direction extreme along the axis: e_axis without its z part.
+                        let mut u = [0.; 3];
+                        u[axis] = sign;
+                        let along = dot(u, z);
+                        let u: Point = std::array::from_fn(|k| u[k] - along * z[k]);
+                        let len = dot(u, u).sqrt();
+                        if len < 1e-9 {
                             return None;
                         }
+                        let u = u.map(|x| x / len);
                         let b = local.face_bounds(f);
-                        let middle: Point = std::array::from_fn(|k| (b.min[k] + b.max[k]) / 2.);
-                        let t = dot(crate::kernel::geom::sub(middle, frame.origin), z);
-                        let mut point: Point = std::array::from_fn(|k| frame.origin[k] + t * z[k]);
-                        point[axis] += sign * radius;
-                        ((point[axis] - bound).abs() < 1e-4).then_some(Tangent {
+                        let t = if z[axis].abs() <= 1e-9 {
+                            let middle: Point = std::array::from_fn(|k| (b.min[k] + b.max[k]) / 2.);
+                            dot(crate::kernel::geom::sub(middle, frame.origin), z)
+                        } else {
+                            (bound - frame.origin[axis] - radius * u[axis]) / z[axis]
+                        };
+                        let point: Point = if z[axis].abs() <= 1e-9 {
+                            let mut p: Point = std::array::from_fn(|k| frame.origin[k] + t * z[k]);
+                            p[axis] += sign * radius;
+                            p
+                        } else {
+                            std::array::from_fn(|k| frame.origin[k] + t * z[k] + radius * u[k])
+                        };
+                        let inside = (0..3)
+                            .all(|k| point[k] >= b.min[k] - 1e-4 && point[k] <= b.max[k] + 1e-4);
+                        ((point[axis] - bound).abs() < 1e-4 && inside).then_some(Tangent {
                             face: f,
                             point,
                             axis_point: frame.origin,
