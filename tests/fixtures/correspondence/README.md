@@ -17,3 +17,23 @@ The STEP file is read from the corpus, so the test skips where there is none.
 
 Specify #271: the unchanged part must correspond with its fresh fingerprints. The STEP file is
 read from the corpus, so the test skips where there is none.
+
+Revision pairs copied unchanged from specify-core's `tests/fixtures/revisions` (Apache-2.0,
+specify-core 9963b6df; that directory's README and generator scripts give how each was made),
+for the Specify parity tests in `tests/internal/correspondence.rs`:
+
+- `pocket_pin.{old,new}.step.gz` (`small_moves.py`, build123d 0.11.0): a plate with a pocket;
+  the new revision cuts a Ø0.5 hole through the pocket's floor, so no face of the pocket moves.
+- `flat_translated.{old,new}.step.gz` (`edge_treatment_controls.py`, build123d 0.10.0): a finite
+  flat moved 3 mm along a Ø16 × 40 cylinder within its unchanged plane, and a 1.5 × 45° top
+  chamfer added.
+- `symmetric_tie.{old,new}.step.gz` (the maintainer's synthetic step-flow scenario `symmetric`,
+  build123d): a 100 × 60 × 10 plate with Ø6 holes at (30, 30) and (70, 30), which moves to
+  (75, 30); the old plate fits the new one turned 180° about Z as well as it lies.
+- `complex.old.step.gz` (`complex.py`, build123d; the `.old` of every `complex_*` pair there,
+  copied once): a 100 × 80 × 10 plate with 4 × Ø6 holes on a Ø60 circle, a pocket, two chamfers
+  and a boss underneath.
+- `complex_pattern.new.step.gz` and `complex_counterbore.new.step.gz` (`complex.py`): the complex
+  plate's 4 holes on Ø60 laid out again as 5 on Ø48, and its through holes counterbored.
+- `complex_fillet_all.new.step.gz` (`complex.py`): R5 fillets on the complex plate's four
+  corners, which build123d carries its two chamfers round.

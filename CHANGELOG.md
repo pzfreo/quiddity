@@ -11,6 +11,29 @@ in [docs/alpha1.md](docs/alpha1.md).
 - `dimensioning::pattern_origins(&Input)`: the group support (`pattern[...]`, at its centre) of
   every established grid and bolt circle, as `plan`'s locations name it, including a pattern
   whose members a larger one takes, so a caller need not plan each pattern alone.
+- `correspondence::Entry::moved`: whether a carried or adapted feature or face moved after the
+  alignment, told from exact surface data (a plane's normal and offset, an axis line, an apex or
+  centre), with a face that slid within its unmoved surface with its whole boundary counted as
+  moved. A face that was only trimmed (a hole cut into a pocket's floor) has not moved, though
+  its centroid has. Specify's `faces_moved` made this call from centroids; it can now read it.
+- `correspondence::Alignment::alternative_motions`: for a symmetric part, the other rigid motions
+  that fit as many anchors as the one taken, whether or not the part changed (`alternatives` is
+  only made for an unchanged one). `Motion` is now `Serialize`/`Deserialize` (`rotation`,
+  `translation`).
+- `correspondence::Correspondence::self_fit` (`Option<bool>`, absent in older JSON): whether the motion taken lays the old part onto
+  itself, its faces' surfaces compared exactly (replacing Specify's centroid `onto_itself`).
+- `correspondence::Fingerprints::twins`: the pocket and section-recess records that describe one
+  feature (the recess's faces are the pocket's walls; the pocket adds one planar floor meeting
+  every wall), so Specify need not test this on the part itself.
+- `correspondence::Correspondence::replacements`: an unpaired old hole or hole pattern and the
+  new one of its family on the same axis line, assigned one to one: a pattern laid out again, a
+  hole made another kind of hole (Specify's `fold`, without its radius-scaled place test).
+- `correspondence::Correspondence::continuations`: old chamfers that carry on round new fillets,
+  each with the new chamfer holding its faces and the new chamfers continuing it (Specify's
+  `continue_chamfers`).
+- `correspondence::end_chamfer_trims`: from the two parts and their correspondence, the old faces
+  a new turned end chamfer only trimmed, proved on their edges in the new frame (Specify's
+  `fold_end_chamfers`), so a flat the chamfer cut into is not read as moved.
 
 ### Fixed
 
