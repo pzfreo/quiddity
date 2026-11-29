@@ -139,6 +139,62 @@ impl HoleSpec {
     }
 }
 
+/// Relative length tolerance for two holes' sizes to be one specification in a hole set.
+const SET_REL_TOL: f64 = 1e-6;
+
+impl HoleSpec {
+    /// The same specification within quiddity's length tolerance ([`policy::length_tol`]),
+    /// rather than equal values: the drilling direction (same sense, on its six-decimal
+    /// grid, as the patterns group it), bore, bottom,
+    /// blind depth and every step's and countersink's size.
+    fn same_as(&self, other: &Self) -> bool {
+        let length =
+            |a: f64, b: f64| (a - b).abs() <= policy::length_tol(a.abs().max(b.abs()), SET_REL_TOL);
+        let pair = |a: &(f64, f64), b: &(f64, f64)| length(a.0, b.0) && length(a.1, b.1);
+        let option = |a: &Option<(f64, f64)>, b: &Option<(f64, f64)>| match (a, b) {
+            (Some(a), Some(b)) => pair(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        let list = |a: &[(f64, f64)], b: &[(f64, f64)]| {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| pair(a, b))
+        };
+        (0..3).all(|i| (self.axis[i] - other.axis[i]).abs() <= 1e-6)
+            && length(self.diameter, other.diameter)
+            && self.bottom == other.bottom
+            && match (self.depth, other.depth) {
+                (Some(a), Some(b)) => length(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+            && option(&self.cbore, &other.cbore)
+            && option(&self.spotface, &other.spotface)
+            && option(&self.csink, &other.csink)
+            && list(&self.outer_steps, &other.outer_steps)
+            && list(&self.far_steps, &other.far_steps)
+    }
+}
+
+/// Sets of two or more holes of one specification that no pattern claims (*patterned* holds
+/// the claimed indices), as indices into *holes*, each set in hole order and the sets in order
+/// of their first hole. A hole joins the first set whose first hole it matches. Nothing is
+/// claimed about the holes' spacing: they are equal holes, not a layout.
+pub(crate) fn hole_sets(
+    holes: &[HoleRecord],
+    patterned: &std::collections::BTreeSet<usize>,
+) -> Vec<Vec<usize>> {
+    let specs: Vec<HoleSpec> = holes.iter().map(HoleSpec::of).collect();
+    let mut sets: Vec<Vec<usize>> = Vec::new();
+    for k in (0..holes.len()).filter(|k| !patterned.contains(k)) {
+        match sets.iter_mut().find(|set| specs[set[0]].same_as(&specs[k])) {
+            Some(set) => set.push(k),
+            None => sets.push(vec![k]),
+        }
+    }
+    sets.retain(|set| set.len() >= 2);
+    sets
+}
+
 /// Holes whose openings share one plane perpendicular to *axis* (`_opening_plane_clusters`).
 fn opening_plane_clusters(members: &[&HoleRecord], axis: V3) -> Vec<Vec<usize>> {
     let direction = py::unit(axis).expect("unit axis");

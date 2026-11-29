@@ -111,6 +111,10 @@ pub struct RecognitionDocument {
     pub face_count: usize,
     /// In `Features`' family order, then each family's own.
     pub records: Vec<Record>,
+    /// Equal holes that no hole pattern claims, grouped ([`HoleSet`]). Absent when there are
+    /// none and in older documents.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hole_sets: Vec<HoleSet>,
     /// Array index is the file face index. None means an older, unaccounted document;
     /// every newly produced document contains exactly `face_count` entries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -201,6 +205,21 @@ impl Bodies {
             },
         })
     }
+}
+
+/// Two or more holes of one specification (drilling direction, bore, bottom, blind depth,
+/// counterbore, spotface, outer and far steps and countersink, each size within quiddity's
+/// length tolerance) that no hole pattern claims. A grouping of equal holes, not a layout:
+/// nothing is claimed about their spacing.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct HoleSet {
+    /// The holes' record ids (`holes/<n>`), in record order.
+    pub members: Vec<String>,
+    /// The members' faces, ascending.
+    pub faces: Vec<usize>,
+    /// The members' bore diameter (the first member's).
+    pub diameter: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -670,6 +689,7 @@ pub fn document(recognition: &Recognition, face_count: usize) -> RecognitionDocu
         }
     }
     derived_constituents(&mut records);
+    let hole_sets = hole_sets(&records, &working.holes);
     let supports: Vec<(String, &[usize])> = records
         .iter()
         .filter(|r| r.family == "bosses")
@@ -696,6 +716,7 @@ pub fn document(recognition: &Recognition, face_count: usize) -> RecognitionDocu
         face_count,
         face_accounting: Some(face_accounting),
         records,
+        hole_sets,
         source_sha256: recognition.source_sha256.clone(),
         run_mode: working.run_mode,
         input_repairs: recognition.input_repairs.clone(),
@@ -762,6 +783,33 @@ fn member_indices(
         })
         .collect();
     Some((base, at))
+}
+
+/// The document's [`HoleSet`]s: equal holes outside every hole pattern's members.
+fn hole_sets(records: &[Record], holes: &[crate::features::holes::HoleRecord]) -> Vec<HoleSet> {
+    let id = |k: usize| format!("holes/{k}");
+    let patterned: std::collections::BTreeSet<usize> = records
+        .iter()
+        .filter(|r| r.family == "hole_patterns")
+        .flat_map(|r| &r.members)
+        .filter_map(|m| m.strip_prefix("holes/")?.parse().ok())
+        .collect();
+    crate::features::hole_patterns::hole_sets(holes, &patterned)
+        .into_iter()
+        .map(|set| {
+            let members: Vec<String> = set.iter().map(|&k| id(k)).collect();
+            let faces: Vec<usize> = records
+                .iter()
+                .filter(|r| members.contains(&r.id))
+                .flat_map(|r| r.faces.iter().copied())
+                .collect();
+            HoleSet {
+                diameter: holes[set[0]].diameter,
+                faces: sorted(&faces),
+                members,
+            }
+        })
+        .collect()
 }
 
 /// Each derived record's constituent faces: its own faces and its members' constituent faces

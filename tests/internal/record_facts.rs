@@ -322,3 +322,85 @@ fn slots_and_channels_publish_their_walls_and_exact_ends() {
     let length = channel["hi"].as_f64().unwrap() - channel["lo"].as_f64().unwrap();
     assert!((dot(run, vector(&channel["long_axis"])) - length).abs() < 1e-9);
 }
+
+/// Equal holes that no pattern claims form hole sets, named by record id: the plate's two
+/// ⌀5 holes (its ⌀6.6 holes are a pattern, its ⌀22 counterbore stands alone), and CTC-05's
+/// unpatterned ⌀7.94 and ⌀19.05 holes. Members share one specification, and every
+/// unpatterned hole that matches a set's is in it.
+#[test]
+fn equal_unpatterned_holes_form_hole_sets() {
+    use std::collections::BTreeSet;
+    let sets = |file: &str| {
+        let part = quiddity::read_step_file(&common::fixtures().join(file)).unwrap();
+        quiddity::recognition::document(
+            &quiddity::correspondence::recognise(&part),
+            part.faces.len(),
+        )
+    };
+    let document = sets("specify/general_locations_plate.step.gz");
+    assert_eq!(document.hole_sets.len(), 1);
+    assert_eq!(document.hole_sets[0].members, ["holes/1", "holes/4"]);
+    assert_eq!(document.hole_sets[0].faces, [7, 14]);
+    assert_eq!(document.hole_sets[0].diameter, 5.0);
+    let document = sets("specify/nist_ctc_05_asme1_ap242.stp.gz");
+    let sizes: Vec<(usize, f64)> = document
+        .hole_sets
+        .iter()
+        .map(|s| (s.members.len(), s.diameter))
+        .collect();
+    assert_eq!(sizes, [(4, 7.9375), (10, 19.05)]);
+    let record = |id: &str| document.records.iter().find(|r| r.id == id).unwrap();
+    let spec = |id: &str| {
+        let mut p = record(id).parameters.clone();
+        for key in [
+            "location",
+            "bore_faces",
+            "superseded_by",
+            "mouth_chamfers",
+            "exit_obstructions",
+        ] {
+            p.remove(key);
+        }
+        for key in ["cbore", "spotface", "csink"] {
+            if let Some(v) = p.get_mut(key).and_then(|v| v.as_object_mut()) {
+                v.remove("faces");
+                v.remove("location");
+            }
+        }
+        p
+    };
+    let patterned: BTreeSet<&str> = document
+        .records
+        .iter()
+        .filter(|r| r.family == "hole_patterns")
+        .flat_map(|r| r.members.iter().map(String::as_str))
+        .collect();
+    for set in &document.hole_sets {
+        let mut faces: Vec<usize> = Vec::new();
+        for member in &set.members {
+            assert!(!patterned.contains(member.as_str()), "{member}");
+            assert_eq!(spec(member), spec(&set.members[0]), "{member}");
+            faces.extend(&record(member).faces);
+        }
+        faces.sort_unstable();
+        assert_eq!(set.faces, faces);
+    }
+    for hole in document.records.iter().filter(|r| r.family == "holes") {
+        if patterned.contains(hole.id.as_str())
+            || document
+                .hole_sets
+                .iter()
+                .any(|s| s.members.contains(&hole.id))
+        {
+            continue;
+        }
+        assert!(
+            document
+                .hole_sets
+                .iter()
+                .all(|s| spec(&hole.id) != spec(&s.members[0])),
+            "{} matches a set",
+            hole.id
+        );
+    }
+}
