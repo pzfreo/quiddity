@@ -75,7 +75,13 @@ depth includes the recesses outside it and the mouth chamfer or countersink outs
 counterbore-class step counts the steps and spotface outside it, and far steps count from the
 far surface; `Size::start` (and `Hole::start`, `Required::start`) names those faces. Hole floors and bounded axial annular shoulders adjacent to recognised hole walls
 belong to their hole size/depth; larger entry/support faces remain step evidence.
-An interior plane none of these locates is deferred as `non-step plane`. Outer prismatic extents are required between real faces on both bounds. A side
+An interior plane none of these locates is deferred as `non-step plane`. Planes on no
+principal axis (`Input.inclined`, excluding draft faces, chamfers, fillets, blends and holes' own
+faces) are grouped into lines of parallel normals, each sharing one exact canonical direction;
+every other plane of a line is located along it from the line's origin (a datum plane on it,
+else its lowest station; ids end in `/normal`). An unpatterned hole on no principal axis is
+located from each principal origin and each inclined line origin whose normal is square to its
+axis. Outer prismatic extents are required between real faces on both bounds. A side
 with no principal plane on its bound measures from the curved (or inclined) face(s) touching it,
 at the tangent station (`Input.ends`, `plane: false`); only a side with no face on its bound gets
 no location, conveyed as having no physical support (no location is anchored to the bounding

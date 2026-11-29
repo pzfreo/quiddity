@@ -401,6 +401,7 @@ impl Input {
                 .iter()
                 .any(|s| d.id.strip_prefix("deferred:") == Some(s.support.feature.as_str()))
         });
+        let inclined = inclined_planes(&local, &found, &deferred);
         let round_axes = found.bosses.iter().map(|b| (b.location, b.axis)).collect();
         let mut input = Self {
             frame,
@@ -410,6 +411,7 @@ impl Input {
             patterns,
             planes,
             ends,
+            inclined,
             steps,
             cartesian_envelope,
             deferred,
@@ -421,4 +423,82 @@ impl Input {
         super::levels::turned_envelope(&local, &mut input);
         Ok(input)
     }
+}
+
+/// The planes on no principal axis a location may measure (Specify's general.rs lines/levels,
+/// at exact plane stations): grouped into lines by parallel normal, each line's planes sharing
+/// its first plane's canonical direction, and into one plane per body and station. Draft faces
+/// (deferred as inclined planes), chamfers, fillets, blends and a hole's own faces are not.
+fn inclined_planes(
+    part: &crate::Part,
+    found: &crate::features::Features,
+    deferred: &[Deferred],
+) -> Vec<Inclined> {
+    let excluded: std::collections::BTreeSet<usize> = deferred
+        .iter()
+        .filter(|d| d.family == "inclined plane")
+        .flat_map(|d| d.faces.iter().copied())
+        .chain(
+            found
+                .defining
+                .iter()
+                .filter(|(family, _)| {
+                    family.contains("chamfer")
+                        || family.contains("fillet")
+                        || **family == "blends"
+                        || **family == "holes"
+                        || **family == "countersinks"
+                })
+                .flat_map(|(_, records)| records.iter().flatten().copied()),
+        )
+        .collect();
+    let mut lines: Vec<Point> = Vec::new();
+    let mut out: Vec<Inclined> = Vec::new();
+    for (f, face) in part.faces.iter().enumerate() {
+        let Surface::Plane { frame } = &face.surface else {
+            continue;
+        };
+        if super::rules::principal(frame.z).is_some() || excluded.contains(&f) {
+            continue;
+        }
+        let n = frame.z;
+        let len = dot(n, n).sqrt();
+        if !len.is_finite() || len <= 0. {
+            continue;
+        }
+        let sign = n.iter().find(|x| x.abs() > 1e-9).map_or(1., |x| x.signum());
+        let n = n.map(|x| sign * x / len);
+        let direction = match lines.iter().find(|d| (dot(**d, n).abs() - 1.).abs() < 1e-9) {
+            Some(d) => *d,
+            None => {
+                lines.push(n);
+                n
+            }
+        };
+        let at = dot(frame.origin, direction);
+        let body = face.solid.unwrap_or(usize::MAX);
+        if let Some(p) = out.iter_mut().find(|p| {
+            p.body == body
+                && p.direction == direction
+                && (dot(p.support.at, direction) - at).abs() < 1e-6
+        }) {
+            p.support.faces.push(f);
+        } else {
+            out.push(Inclined {
+                support: Support {
+                    feature: String::new(),
+                    faces: vec![f],
+                    body: face.solid,
+                    at: direction.map(|x| x * at),
+                    plane: true,
+                },
+                direction,
+                body,
+            });
+        }
+    }
+    for p in &mut out {
+        p.support.feature = face_id("plane", &p.support.faces);
+    }
+    out
 }

@@ -16,6 +16,7 @@ fn input() -> Input {
         patterns: vec![],
         planes: vec![],
         ends: vec![],
+        inclined: vec![],
         steps: StepLevels::default(),
         cartesian_envelope: true,
         deferred: vec![],
@@ -610,7 +611,9 @@ fn swapping_datum_a_replans_hole_locations_from_the_new_datum() {
         ["hole:1", "hole:2"].map(|h| {
             rs.iter()
                 .find_map(|r| match &r.kind {
-                    Kind::Location { from, to, .. } if r.kind.axis() == Some(0) && to.feature == h => {
+                    Kind::Location { from, to, .. }
+                        if r.kind.axis() == Some(0) && to.feature == h =>
+                    {
                         Some((from.faces.clone(), r.nominal))
                     }
                     _ => None,
@@ -870,7 +873,9 @@ fn a_side_without_a_plane_locates_from_its_curved_end_face_or_reports_no_support
         let (from, n) = rs
             .iter()
             .find_map(|r| match &r.kind {
-                Kind::Location { from, to, .. } if r.kind.axis() == Some(0) && to.feature == "hole:1" => {
+                Kind::Location { from, to, .. }
+                    if r.kind.axis() == Some(0) && to.feature == "hole:1" =>
+                {
                     Some((from, r.nominal))
                 }
                 _ => None,
@@ -961,7 +966,9 @@ fn step_and_hole_origins_follow_top_datum_maximum_and_x_max_datum() {
         let nominal = |rs: &[Required], target: &str, axis| {
             rs.iter()
                 .find_map(|r| match &r.kind {
-                    Kind::Location { to, .. } if to.feature == target && r.kind.axis() == Some(axis) => {
+                    Kind::Location { to, .. }
+                        if to.feature == target && r.kind.axis() == Some(axis) =>
+                    {
                         Some(r.nominal)
                     }
                     _ => None,
@@ -1000,7 +1007,8 @@ fn step_and_hole_origins_follow_top_datum_maximum_and_x_max_datum() {
             rs.iter()
                 .filter_map(|r| match &r.kind {
                     Kind::Location { from, to, .. }
-                        if r.kind.axis() == Some(axis) && (to.feature == "hole:1" || &to.feature == target) =>
+                        if r.kind.axis() == Some(axis)
+                            && (to.feature == "hole:1" || &to.feature == target) =>
                         Some(from.feature.as_str()),
                     _ => None,
                 })
@@ -1804,11 +1812,11 @@ fn curved_ends_are_measured_at_their_tangent_on_real_parts() {
     let from_end = |rs: &[Required], to: &str, axis: usize| {
         rs.iter()
             .find_map(|r| match &r.kind {
-                Kind::Location {
-                    from,
-                    to: t,
-                    ..
-                } if r.kind.axis() == Some(axis) && t.feature == to && from.feature.starts_with("end:") => {
+                Kind::Location { from, to: t, .. }
+                    if r.kind.axis() == Some(axis)
+                        && t.feature == to
+                        && from.feature.starts_with("end:") =>
+                {
                     Some((from.clone(), r.nominal))
                 }
                 _ => None,
@@ -2134,4 +2142,48 @@ fn depth_spans_and_stated_locations_close_station_paths() {
     assert!(!rs.iter().any(|r| r.id == depth));
     let c = cs.iter().find(|c| c.id == depth).unwrap();
     assert_eq!(c.by, ["stored:plane:2", "stored:plane:26.27"]);
+}
+
+#[test]
+fn inclined_holes_and_planes_are_located_along_their_normals() {
+    // A location is along a direction: older JSON's integer axis still reads.
+    let old = r#"{"location":{"from":{"feature":"a","faces":[1],"body":0,"at":[0,0,1],"plane":true},
+        "to":{"feature":"b","faces":[2],"body":0,"at":[0,0,3],"plane":true},"axis":2}}"#;
+    let kind: Kind = serde_json::from_str(old).unwrap();
+    assert!(matches!(&kind, Kind::Location { direction, .. } if *direction == [0., 0., 1.]));
+    assert_eq!(kind.axis(), Some(2));
+    // CTC-03: the 45-degree holes 77-80 (Specify's locations.rs along/references/distance) are
+    // located along y and along the inclined face's normal, from plane 45 (12.7 and 44.45).
+    let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(corpus).join("nist/nist_ctc_03_asme1_rc.stp");
+    let part = crate::read_step_file(&path).unwrap();
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let (rs, _) = plan(&i);
+    let of = |hole: &str| {
+        let mut v: Vec<_> = rs
+            .iter()
+            .filter(|r| r.covers.iter().any(|c| c == hole))
+            .filter_map(|r| match &r.kind {
+                Kind::Location {
+                    from, direction, ..
+                } => Some((from.feature.clone(), *direction, r.nominal)),
+                _ => None,
+            })
+            .collect();
+        v.sort_by(|a, b| a.0.cmp(&b.0));
+        v
+    };
+    for (hole, along) in [("hole:77", 12.7), ("hole:79", 44.45)] {
+        let v = of(hole);
+        assert_eq!(v.len(), 2, "{v:?}");
+        assert_eq!((v[0].0.as_str(), v[0].1[1]), ("plane:45", 0.));
+        assert!((v[0].1[0] * v[0].1[0] + v[0].1[2] * v[0].1[2] - 1.).abs() < 1e-9);
+        assert!((v[0].2 - along).abs() < 1e-6, "{v:?}");
+        assert_eq!(v[1].1, axis_direction(1));
+        let hole = i.holes.iter().find(|h| h.support.feature == hole).unwrap();
+        assert!(super::rules::principal(hole.direction).is_none());
+        assert!(super::rules::station(hole.direction, v[0].1).abs() < 1e-6);
+    }
 }

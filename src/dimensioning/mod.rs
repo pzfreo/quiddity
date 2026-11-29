@@ -148,6 +148,16 @@ pub struct Plane {
     /// Separate solids never acquire a common plane interval owner.
     pub body: usize,
 }
+/// A plane whose normal is no principal axis: its coplanar faces in one body, on the line of
+/// `direction` (the unit normal, pointing to a positive first non-zero component, shared exactly
+/// by every plane parallel to it). `support.at` is the plane's point nearest the origin.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Inclined {
+    pub support: Support,
+    pub direction: Point,
+    pub body: usize,
+}
 /// Recognised step supports after feature ownership, in the part's height direction.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -246,6 +256,10 @@ pub struct Input {
     /// axis, bound and body (`support.plane` false, `at` the tangent station on the bound).
     #[serde(default)]
     pub ends: Vec<Plane>,
+    /// Planes on no principal axis that a location may measure (not draft faces, chamfers,
+    /// fillets, blends or a hole's own faces); parallel ones are located from one another.
+    #[serde(default)]
+    pub inclined: Vec<Inclined>,
     pub steps: StepLevels,
     /// False when the envelope belongs to a later-slice round/turned/stock owner.
     pub cartesian_envelope: bool,
@@ -287,7 +301,9 @@ fn direction_or_axis<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Point, D:
     }
     match Either::deserialize(d)? {
         Either::Axis(k) if k < 3 => Ok(axis_direction(k)),
-        Either::Axis(k) => Err(serde::de::Error::custom(format!("axis {k} is not 0, 1 or 2"))),
+        Either::Axis(k) => Err(serde::de::Error::custom(format!(
+            "axis {k} is not 0, 1 or 2"
+        ))),
         Either::Direction(p) => Ok(p),
     }
 }

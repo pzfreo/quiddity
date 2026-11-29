@@ -58,6 +58,14 @@ in [docs/alpha1.md](docs/alpha1.md).
 - `correspondence::end_chamfer_trims`: from the two parts and their correspondence, the old faces
   a new turned end chamfer only trimmed, proved on their edges in the new frame (Specify's
   `fold_end_chamfers`), so a flat the chamfer cut into is not read as moved.
+- `dimensioning::Inclined` and `Input::inclined` (absent in older JSON): planes on no principal
+  axis, grouped into lines of parallel normals at exact stations (draft faces, chamfers, fillets,
+  blends and holes' own faces excluded). The plan locates every other plane of a line from its
+  origin (a datum plane on it, else its lowest station), and an unpatterned hole on no principal
+  axis from each principal origin and each line origin whose normal is square to its axis
+  (Specify's general.rs lines/levels and locations.rs along/references/distance, without
+  centroids): CTC-03's 45° holes along y and the inclined face's normal, FTC-07's and CTC-04's
+  inclined holes, which had no location.
 
 ### Fixed
 

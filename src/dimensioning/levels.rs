@@ -877,6 +877,18 @@ pub(super) fn requirements(input: &Input, conveyed: &mut Vec<Conveyed>) -> Vec<R
             });
         }
     }
+    // Every other plane on an inclined line, from that line's origin.
+    for (direction, from) in super::rules::inclined_origins(input) {
+        for p in input
+            .inclined
+            .iter()
+            .filter(|p| p.direction == direction && p.support.feature != from.feature)
+        {
+            out.push(super::rules::location_along(
+                &from, &p.support, direction, None, input,
+            ));
+        }
+    }
     let axis = input.steps.axis;
     let mut heights = input.steps.heights.clone();
     heights.sort_by(|a, b| {

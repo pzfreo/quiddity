@@ -314,6 +314,60 @@ pub(super) fn origin(input: &Input, axis: usize) -> Support {
         usize::from(input.policy.origins[axis] == Origin::Maximum),
     )
 }
+/// Each inclined line's direction and origin: the plane on it a datum names (by label, then
+/// faces), else its lowest station (then feature id). Lines in their first plane's order.
+pub(super) fn inclined_origins(input: &Input) -> Vec<(Point, Support)> {
+    let mut lines: Vec<Point> = Vec::new();
+    for p in &input.inclined {
+        if !lines.contains(&p.direction) {
+            lines.push(p.direction);
+        }
+    }
+    let mut datums = input.datums.clone();
+    datums.sort_by(|a, b| a.label.cmp(&b.label).then(a.faces.cmp(&b.faces)));
+    lines
+        .into_iter()
+        .map(|d| {
+            let on: Vec<_> = input.inclined.iter().filter(|p| p.direction == d).collect();
+            let datum = datums.iter().find_map(|datum| {
+                on.iter().find(|p| {
+                    !datum.faces.is_empty()
+                        && datum.faces.iter().all(|f| p.support.faces.contains(f))
+                })
+            });
+            let origin = datum.copied().or_else(|| {
+                on.iter().copied().min_by(|a, b| {
+                    station(a.support.at, d)
+                        .total_cmp(&station(b.support.at, d))
+                        .then(a.support.feature.cmp(&b.support.feature))
+                })
+            });
+            (d, origin.expect("a line has a plane").support.clone())
+        })
+        .collect()
+}
+/// An unpatterned hole on no principal axis (Specify's locations.rs `along`/`references`/
+/// `distance`): from each principal origin and each inclined line's origin whose normal is
+/// square to its axis, to the axis.
+fn locate_inclined(hole: &Hole, input: &Input) -> Vec<Required> {
+    let norm = station(hole.direction, hole.direction).sqrt();
+    let square = |d: Point| (station(d, hole.direction) / norm).abs() < 1e-6;
+    let covers = std::slice::from_ref(&hole.support.feature);
+    (0..3)
+        .filter(|&k| square(axis_direction(k)))
+        .map(|k| location(&origin(input, k), &hole.support, k, None, input))
+        .chain(
+            inclined_origins(input)
+                .into_iter()
+                .filter(|(d, _)| square(*d))
+                .map(|(d, from)| location_along(&from, &hole.support, d, None, input)),
+        )
+        .map(|mut r| {
+            r.covers = covers.to_vec();
+            r
+        })
+        .collect()
+}
 fn locate(
     owner: &Support,
     k: usize,
@@ -605,6 +659,8 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
                     std::slice::from_ref(&m.support.feature),
                     input,
                 ));
+            } else {
+                out.extend(locate_inclined(m, input));
             }
         }
         out.extend(shared);
