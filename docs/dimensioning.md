@@ -56,15 +56,22 @@ same geometric convention as Draftwright's default front projection, not a layou
 choice or a claim of rotational invariance for the requirement grammar.
 
 The height ladder uses only interior horizontal support proposals (0.5 mm clustering,
-1% projected area, interior margin min(0.6 mm, a quarter of the body's height)).
+1% projected area, interior margin min(0.6 mm, a quarter of the body's height)). Clustering
+only finds the levels: each height is one exact principal plane station, so a cluster over
+several planes gives one height per plane, and a level face on no principal plane is deferred
+as `inclined level`.
 Pocket/recess floors and walls, slot walls, boss/pad tops, turned faces, chamfers,
 fillets and other later-slice feature faces remain owned by their accepted families;
 they never become raw plane intervals. Pocket floor and cylindrical boss cap ownership includes consulted
 constituent faces from the same recognition run, rather than just defining walls. Hole floors and bounded axial annular shoulders adjacent to recognised hole walls
 belong to their hole size/depth; larger entry/support faces remain step evidence.
 Unclaimed interior planes outside the ladder/shoulders are explicitly deferred as
-`non-step plane`. Outer prismatic extents remain required; a curved prismatic side
-can use a synthetic support. A turned envelope acquires no Cartesian requirements.
+`non-step plane`. Outer prismatic extents are required between planes on both bounds. A side
+with no plane on its bound locates from the axis's extreme principal plane; an axis with no
+principal plane gets no location, which is conveyed as having no physical support (no location
+is anchored to the bounding box). A turned envelope acquires no Cartesian requirements. An
+unknown hole bottom states no depth, a depth conveys a plane location over its own span, and a
+boss cap no manufacturing record claims gets no shoulder location.
 
 Consumers with existing recognition can build `Input` directly, using the same
 contract: unique face-derived feature ids, sorted face sets, finite coordinates,
