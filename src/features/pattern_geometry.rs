@@ -2,7 +2,7 @@
 //! lattice arithmetic hole, pocket and slot patterns share.
 //!
 //! Nothing here knows what a pattern record is: each caller passes a `make` that builds its own
-//! record from the members and the measured geometry, as Python's callers pass a constructor.
+//! record from the members and the measured geometry.
 //! Members need only a world centre ([`Located`]).
 
 use crate::kernel::geom::{self, V3, dominant_axis_preferring_z};
@@ -11,7 +11,7 @@ use crate::kernel::py;
 const PATTERN_REL_TOL: f64 = 0.02;
 pub(crate) const PATTERN_ABS_TOL: f64 = 0.1;
 
-/// What a pattern member is to the geometry: its world centre (Python's `.location`).
+/// What a pattern member is to the geometry: its world centre.
 pub(crate) trait Located {
     fn location(&self) -> V3;
 }

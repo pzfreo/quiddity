@@ -7,11 +7,11 @@
 //! After reconciliation, drill points and uniquely closed planar flat floors are added to
 //! accepted claims. The flat-floor rule is shared with blind pockets; shared planes remain context.
 //!
-//! Python's default inventory retries with `local_degradation` set when this family's strict
+//! The default inventory retries with `local_degradation` set when this family's strict
 //! evidence refuses on a part whose solids are not all valid; three corpus parts take it
 //! (`tests/local_degradation.rs`). `discover_locally_degraded` is that run's evidence path: a
 //! hole proving no one valid solid is skipped, not refused. The aggregate's inventory takes the
-//! retry where `strict_refusal_retries` says Python's would (`super::inventory_in`).
+//! retry where `strict_refusal_retries` says to (`super::inventory_in`).
 
 use std::collections::BTreeSet;
 
@@ -155,9 +155,8 @@ pub struct HoleRecord {
 #[serde(default, deny_unknown_fields)]
 #[non_exhaustive]
 pub struct HoleOptions {
-    /// Compose recognised countersinks onto the holes they flare: Python's
-    /// `csinks=recognise_countersinks(part)`, spelled `"csinks": "auto"`. Off by default, as
-    /// there.
+    /// Compose recognised countersinks onto the holes they flare, spelled `"csinks": "auto"`.
+    /// Off by default.
     #[serde(rename = "csinks", deserialize_with = "auto_flag")]
     pub with_countersinks: bool,
 }
@@ -187,13 +186,13 @@ pub fn discover_verified(
 }
 
 internal_entry! {
-/// The evidence path as Python's locally degraded run takes it (`_discover_holes` on a graph
+/// The evidence path as a locally degraded run takes it (`_discover_holes` on a graph
 /// with `local_degradation` set): a hole whose cylinder and closing faces prove no one valid
 /// solid is skipped instead of refusing every hole, and the countersink check is made over the
-/// holes kept. Python's degraded run also admits a solid with at most three faulted faces,
+/// holes kept. A degraded run also admits a solid with at most three faulted faces,
 /// skipping only the holes that touch them ([`evidence::locally_valid_solid`]). The seat face of a
 /// composed countersink is proved with the hole, so a hole whose seat lies on another solid is
-/// skipped, where Python refuses it (no captured call or corpus part has one).
+/// skipped (no corpus part has one).
 pub fn discover_locally_degraded(
     ctx: &Context<'_>,
     csinks: &[Occurrence<CounterSink>],
@@ -205,7 +204,7 @@ pub fn discover_locally_degraded(
 }
 }
 
-/// Whether the aggregate retries locally degraded on these holes (`_take_inventory`): Python's
+/// Whether the aggregate retries locally degraded on these holes (`_take_inventory`): the
 /// strict hole evidence refuses for want of one valid solid (countersinks seating one hole each,
 /// [`discover_verified`]'s order), and the part's solids are not all valid
 /// (`BRepCheck_Analyzer(solid).IsValid()`, so faulted faces count; a part with no solid
@@ -669,8 +668,8 @@ fn mouth_order(stack: &[Segment], lo: usize, hi: usize) -> Option<bool> {
 }
 
 /// The segment that forms one end of a stack: the one reaching furthest by *reach*, and of
-/// those reaching it (within COORD_FLOOR) the widest, which is the mouth. Python takes the first
-/// in stack order, which is face order, so turning the part over can pick a different segment.
+/// those reaching it (within COORD_FLOOR) the widest, which is the mouth. Taking the first in
+/// stack order (face order) instead would let turning the part over pick a different segment.
 fn end_segment(stack: &[Segment], reach: impl Fn(&Segment) -> f64) -> usize {
     let far = stack.iter().map(&reach).fold(f64::NEG_INFINITY, f64::max);
     let mut best: Option<usize> = None;
@@ -778,10 +777,10 @@ fn near_side_steps(steps: &[Segment]) -> NearSideSteps {
 fn ordered_from(stack: &[Segment], from_hi: bool) -> Vec<Segment> {
     let mut ordered = stack.to_vec();
     // Nearest the opening first: by the near end of each segment, which is s_hi drilling
-    // down from the high end and s_lo drilling up from the low end. (Python sorts by s_hi
-    // both ways, so overlapping segments order differently once the part is turned over.)
-    // Segments starting level with each other put the wider first, as the mouth is outermost
-    // (Python keeps them in face order). The sort is stable.
+    // down from the high end and s_lo drilling up from the low end. (Sorting by s_hi both
+    // ways would order overlapping segments differently once the part is turned over.)
+    // Segments starting level with each other put the wider first, as the mouth is outermost,
+    // rather than keeping face order. The sort is stable.
     ordered.sort_by(|a, b| {
         let near = if from_hi {
             py::order(a.s_hi, b.s_hi).reverse()
@@ -1174,7 +1173,7 @@ pub fn discover(
         );
         defining.extend(step_faces);
         defining.extend(far_faces);
-        // A face counts once however many selections name it (Python resolves them to a set).
+        // A face counts once however many selections name it.
         let mut seen = std::collections::BTreeSet::new();
         defining.retain(|f| seen.insert(*f));
         let axis = if from_hi { geom::scale(d, -1.0) } else { d }.map(py::without_negative_zero);

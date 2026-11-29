@@ -8,12 +8,11 @@
 //!
 //! No gear semantics are attached: module, pressure angle and tooth form stay authored
 //! requirements. Repeats below five, wires of circular arcs alone, and inner wires are not
-//! profiles. Each edge is read as Python reads it: its curve kind, its length, and nine points
-//! at equal fractions of its arc length (`Edge.position_at`), which the port measures on the
-//! exact curve.
+//! profiles. Each edge is read as its curve kind, its length, and nine points at equal fractions
+//! of its arc length (`Edge.position_at`), measured on the exact curve.
 //!
-//! Python's `local_degradation` path (an occurrence without one valid solid skipped rather than
-//! refused) is not ported: the default inventory retries degraded on three corpus parts, and
+//! There is no `local_degradation` path (an occurrence without one valid solid skipped rather
+//! than refused): the default inventory retries degraded on three corpus parts, and
 //! this family's check of the flag is reached on none of them (`tests/local_degradation.rs`).
 
 use std::cmp::Ordering;
@@ -722,7 +721,7 @@ fn polar_signature(points: &[(f64, f64)], centre: (f64, f64)) -> Vec<(f64, f64)>
     first_min(forward, backward)
 }
 
-/// Python's `min(a, b)` of point tuples: the first unless the second is smaller.
+/// `min(a, b)` of point tuples: the first unless the second is smaller.
 fn first_min(a: Vec<(f64, f64)>, b: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
     if sequence_order(&b, &a, pair_order).is_lt() {
         b
@@ -759,7 +758,7 @@ fn sector_order(a: &SectorCurve, b: &SectorCurve) -> Ordering {
         .then_with(|| sequence_order(&a.2, &b.2, pair_order))
 }
 
-/// Python's ordering of tuples: element by element, then by length.
+/// The ordering of tuples: element by element, then by length.
 fn sequence_order<T>(a: &[T], b: &[T], order: impl Fn(&T, &T) -> Ordering) -> Ordering {
     a.iter()
         .zip(b)

@@ -775,8 +775,8 @@ fn bounded_inner_region(g: &Graph<'_>, opening: usize, seed: &BTreeSet<usize>) -
 /// where that region is the only one that does, intersects no other region and serves no other
 /// pocket (`_attach_complete_pocket_regions`). Its planar end walls or sides smoothly joining
 /// both cap clusters also define it. Ambiguity changes nothing. The regions are read
-/// within the scanned solid: a region that leaves it has no common valid solid and is dropped,
-/// as Python's run-wide graph drops it.
+/// within the scanned solid: a region that leaves it has no common valid solid and is
+/// dropped.
 fn attach_complete_pocket_regions(
     scan: &Scan<'_, '_>,
     proposals: Vec<Proposal<Pocket>>,

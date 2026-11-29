@@ -3,7 +3,7 @@
 //! uses carrying an independently proved material side (`MaterialSideCertificate`), which
 //! rectangular pads, the cylindrical channel / pocket / passage proofs and section recesses read.
 //!
-//! | Python | Rust | Read by |
+//! | Concept | Rust | Read by |
 //! |---|---|---|
 //! | `SurfaceKind` | `analytic_surfaces::SurfaceKind` | channels, pockets, passages, pads |
 //! | `AnalyticSurfaceFact`, `RefusedSurfaceFact` | [`SurfaceFact`], [`SurfaceRefusalReason`] (`analytic_surfaces::AnalyticFact` is its kind, parameters and provenance) | all five |
@@ -13,13 +13,13 @@
 //! | `effective_faces_for_graph` / `_for_part`, the query protocols | `EffectiveFaces::new` over a `Context` | pads (section recesses pass it on) |
 //! | `use`, `SurfaceUse`, `SurfaceUseRefusal` | [`EffectiveFaces::surface_use`], [`SurfaceUse`], [`SurfaceUseRefusal`] | pads |
 //! | `MaterialSideCertificate`, `MaterialSideRefusalReason` | [`MaterialSideCertificate`], [`MaterialSideRefusalReason`] | pads (`outward`) |
-//! | `cylinder_surface_dependency` | `cylinder_surface_dependency` | holes, bosses, circular blind steps (ported without it) |
+//! | `cylinder_surface_dependency` | `cylinder_surface_dependency` | holes, bosses, circular blind steps (read without it) |
 //! | `recovery_nominal`, `recovery_tolerance` | `recovery_nominal`, `recovery_tolerance` (`recover.rs` fits against its own, from the edge samples' chords) | `_cylinder_substrate` |
-//! | `SURFACE_READER_ROSTER`, `_SITES`, `SurfaceReaderDisposition` | not ported: Python source governance its architecture test reads | none |
+//! | `SURFACE_READER_ROSTER`, `_SITES`, `SurfaceReaderDisposition` | not applicable: source-governance metadata, not recognition | none |
 //! | use snapshots, forgery and run checks | not applicable: these values are immutable and borrow their run | none |
 //!
 //! Where the kernels differ: a freeform face haecceity does not recover is refused as
-//! [`SurfaceRefusalReason::NotRecovered`], which stands for Python's `fit-unavailable`,
+//! [`SurfaceRefusalReason::NotRecovered`], which stands for the reasons `fit-unavailable`,
 //! `residual-exceeded` and `ambiguous-primitive` (`recover.rs` keeps the cause private), and a
 //! recovered fact has no `kernel_reported_gap` (OpenCascade's own residual). The material side is
 //! sampled at UV grid points of the face rather than OpenCascade mesh triangle centroids, and
@@ -45,7 +45,7 @@ const MATERIAL_MIN_SAMPLES: usize = 2;
 const MATERIAL_MAX_SAMPLES: usize = 4;
 /// Candidate sample cells across the face's parameter range, each way.
 const SAMPLE_GRID: usize = 16;
-/// `_MATERIAL_SIDE_AUTHORITY`, for the port's own sampling and classifier.
+/// `_MATERIAL_SIDE_AUTHORITY`, for this module's own sampling and classifier.
 pub const MATERIAL_SIDE_AUTHORITY: &str =
     "original-face UV grid samples and haecceity ray-parity closed-solid side probes";
 
@@ -57,8 +57,8 @@ pub enum SurfaceProvenance {
     Recovered,
 }
 
-/// `SurfaceRefusalReason`, without `unsupported-occt-contract` (no OpenCascade version gates the
-/// port's recovery) and with `NotRecovered` for the three recovery outcomes `recover.rs` does
+/// `SurfaceRefusalReason`, without `unsupported-occt-contract` (no OpenCascade version gates
+/// recovery here) and with `NotRecovered` for the three recovery outcomes `recover.rs` does
 /// not tell apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -72,12 +72,12 @@ pub enum SurfaceRefusalReason {
     /// A native or recovered primitive whose parameters do not validate.
     InvalidResult,
     /// No one primitive fits the freeform face within its recovery tolerance: none, or more than
-    /// one (Python's `fit-unavailable`, `residual-exceeded`, `ambiguous-primitive`).
+    /// one (the reasons `fit-unavailable`, `residual-exceeded`, `ambiguous-primitive`).
     NotRecovered,
 }
 
 impl SurfaceRefusalReason {
-    /// Python's value for the reason (`NotRecovered` gives the three it stands for).
+    /// The reason's published values (`NotRecovered` gives the three it stands for).
     pub fn python_values(self) -> &'static [&'static str] {
         match self {
             Self::UnsupportedKind => &["unsupported-kind"],
@@ -176,7 +176,7 @@ pub struct MaterialSideCertificate {
     pub sample_points: Vec<V3>,
     pub probe_distance: f64,
     pub classifier_tolerance: f64,
-    /// The face's own orientation (`TopAbs_REVERSED`), recorded as Python records it.
+    /// The face's own orientation (`TopAbs_REVERSED`).
     pub reversed: bool,
     pub authority: &'static str,
 }
@@ -201,7 +201,7 @@ pub struct SurfaceUseRefusal {
 /// `SurfaceUseResult`.
 pub type SurfaceUseResult = Result<SurfaceUse, SurfaceUseRefusal>;
 
-/// Why `oriented_fact` refuses (Python raises `ValueError`).
+/// Why `oriented_fact` refuses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum OrientedRefusal {
@@ -360,8 +360,8 @@ pub fn cylinder_surface_dependency<'q>(
 
 internal_entry! {
 /// `recovery_nominal`: the face's controlling length, min(√area, 2·area / perimeter), the
-/// perimeter being its physical trim (seams, used twice by the face, left out); `None` where
-/// Python raises (no finite positive area).
+/// perimeter being its physical trim (seams, used twice by the face, left out); `None` without
+/// a finite positive area.
 pub fn recovery_nominal(part: &Part, face: usize) -> Option<f64> {
     let part = part.recognition_part();
     let area = part.face_mass(face)?[0];
@@ -498,7 +498,7 @@ fn derive(part: &Part, face: usize) -> EffectiveSurfaceFact {
 /// A sample point with its parameters on the face's own surface.
 type Sample = (V3, (f64, f64));
 
-/// `_triangle_samples`, on the port's own sampling: the centres of a grid of cells over the
+/// `_triangle_samples`, on UV grid sampling: the centres of a grid of cells over the
 /// face's parameter range that lie on the face, at least four probe distances from every edge,
 /// the clearest first (ties in grid order), at most four of them.
 fn grid_samples(

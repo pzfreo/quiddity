@@ -2,8 +2,8 @@
 //! faces that repeat under rotation about an axis, proven by comparing the groups' sampled
 //! surfaces rather than their face counts (STEP can split one blade differently at a seam).
 //!
-//! Python samples OpenCascade meshes; the port samples the exact surfaces (`kernel::cloud`), so
-//! `fit_error` — a sampling-dependent bound, not a measurement — is its own.
+//! The exact surfaces are sampled (`kernel::cloud`), not meshes, so `fit_error` — a
+//! sampling-dependent bound, not a measurement — follows that sampling.
 
 use std::collections::BTreeSet;
 use std::f64::consts::{PI, TAU};
@@ -40,7 +40,7 @@ pub struct CircularFacePattern {
 }
 
 impl CircularFacePattern {
-    /// The fields in the order Python's `__lt__` compares them.
+    /// The fields in the order the records are compared by.
     fn sort_key(&self) -> Vec<f64> {
         let mut key = self.axis_origin.to_vec();
         key.extend(self.axis_direction);
@@ -124,7 +124,7 @@ fn axes(facts: &[FaceFact], centre: V3, part_scale: f64) -> Vec<Axis> {
             None => merged.push(axis),
         }
     }
-    // A stable sort on the negated score, as Python's.
+    // A stable sort on the negated score.
     merged.sort_by(|a, b| (-a.score).total_cmp(&-b.score));
     // A four-axis budget may not select the first of equally scored physical axes.
     if merged.len() > 4 && merged[3].score == merged[4].score {
@@ -314,7 +314,7 @@ fn rotated(points: &[V3], axis: &Axis, angle: f64) -> Vec<V3> {
         .collect()
 }
 
-/// Face clouds sampled on first use, refusing past a total budget (Python's mesh budget).
+/// Face clouds sampled on first use, refusing past a total budget.
 struct Clouds<'a> {
     part: &'a Part,
     deflection: f64,
@@ -414,8 +414,8 @@ fn recognise_solid(
                 if cloud.is_empty() {
                     continue 'count;
                 }
-                // Whether the face turns onto itself, measured exactly (Python's mesh test
-                // answers by how its point counts happen to divide).
+                // Whether the face turns onto itself, measured exactly (a mesh test would answer
+                // by how its point counts happen to divide).
                 let probe = probes
                     .entry(fact.face)
                     .or_insert_with(|| FaceProbe::new(part, fact.face));
@@ -498,8 +498,8 @@ pub fn discover(ctx: &Context<'_>) -> Vec<Occurrence<CircularFacePattern>> {
 }
 
 internal_entry! {
-/// `discover`, each pattern with its repeated face groups in order (Python's
-/// `Evidence.groups`; the occurrence's defining faces are their union).
+/// `discover`, each pattern with its repeated face groups in order
+/// (`Evidence.groups`; the occurrence's defining faces are their union).
 pub fn discover_with_groups(
     ctx: &Context<'_>,
 ) -> Vec<(Occurrence<CircularFacePattern>, Vec<Vec<usize>>)> {

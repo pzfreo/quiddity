@@ -4,13 +4,12 @@
 //! axis lies across the run at the other. The removed cell (the mouth polygon swept to the bore)
 //! must be covered by the walls, hold no material and open into air beyond either end.
 //!
-//! Python builds the cell as the mouth's extrusion to the bore's axis less the bore
-//! (`Shape.cut`). With the branch strictly separated from the mouth over the whole section, that
-//! is exactly the mouth polygon swept from the mouth to the near branch, built here by
-//! `capped_prism`: its end face is the mouth
-//! polygon and every face is planar or cylindrical by construction (Python's face census and
-//! mouth coverage checks), and each probe beyond an end is that end swept by the probe
-//! thickness.
+//! The cell is the mouth's extrusion to the bore's axis less the bore. With the branch
+//! strictly separated from the mouth over the whole section, that is exactly the mouth polygon
+//! swept from the mouth to the near branch, built here by `capped_prism`: its end face is the
+//! mouth polygon and every face is planar or cylindrical by construction (settling the face
+//! census and mouth coverage checks), and each probe beyond an end is that end swept by the
+//! probe thickness.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -115,7 +114,7 @@ pub fn prove(
     }
     let run = base.run;
     let mouth_normal = normal(part, planar)?;
-    // Python reads the plane through the face's centre, which lies on the same surface.
+    // The face's own plane: the plane through its centre is the same surface.
     let Surface::Plane { frame: plane } = part.faces[planar].surface else {
         return None;
     };

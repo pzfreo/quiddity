@@ -23,7 +23,7 @@ use crate::kernel::brep::Part;
 use crate::kernel::geom::V3;
 use crate::kernel::py;
 
-/// `_TOL`: a minimum-evidence threshold, deliberately absolute (Python's ADR 0008); also the
+/// `_TOL`: a minimum-evidence threshold, deliberately absolute; also the
 /// minimum boss height and support span.
 const TOL: f64 = 0.2;
 
@@ -482,7 +482,7 @@ fn regular_ring_order(
         along.atan2(across)
     };
     let mut ordered = component.to_vec();
-    // Python's sort is stable; ties are equal angles, which the gap test refuses.
+    // The sort is stable; ties are equal angles, which the gap test refuses.
     ordered.sort_by(|&a, &b| py::order(angle(a), angle(b)));
     let turn = 2.0 * std::f64::consts::PI;
     let angles: Vec<f64> = ordered
@@ -558,10 +558,10 @@ fn ring_profile(
     Some((cx, cy, across))
 }
 
-/// `_recognise_one`: the regular prisms along one axis among the graph's faces. Python's
-/// aggregate run hands a single-solid part's whole graph down and limits only the side faces to
-/// the solid's; a graph here is always the solid's own, which differs only where loose faces
-/// share edges with the solid (no corpus part or captured call differs by it).
+/// `_recognise_one`: the regular prisms along one axis among the graph's faces. A graph here is
+/// always the solid's own, not a single-solid part's whole graph with only the side faces
+/// limited to the solid's; the two differ only where loose faces share edges with the solid (no
+/// corpus part differs by it).
 fn recognise_one(
     graph: &GeometryGraph<'_>,
     tol: f64,
@@ -619,16 +619,14 @@ fn recognise_one(
         }
         // A zero component's sign is the plane's representation, not its geometry, but it moves
         // `atan2` between -π and π and with it where the ring starts: read as +0.0, a side facing
-        // straight back along the first transverse axis comes last. Python reads the sign
-        // OpenCascade's `normal_at` gives, which is either: over the corpus its rings carry 217
-        // exact zeros as -0.0 and 156 as +0.0, and in 61 rings the start moves when -0.0 is read
-        // as +0.0, but none of those rings is a record (Python's records are unchanged with every
-        // -0.0 read as +0.0). The one record that turns on the sign, nist_ftc_07's squares, has
-        // +0.0 in Python and -0.0 in this kernel, and differs without this rule. Verdict
-        // equivalent where Python would carry -0.0 on a record's ring: the same sides in the same
-        // turn, Python's `flat_directions` and `flat_centres` starting at the backward-facing
-        // side and the port's at the next; no corpus or captured record does (the captured
-        // calls match with or without this rule).
+        // straight back along the first transverse axis comes last. Every zero is read as +0.0, so
+        // the start does not depend on the representation: OpenCascade's `normal_at` gives
+        // either sign (over the corpus its rings carry 217 exact zeros as -0.0 and 156 as +0.0),
+        // and in 61 rings the start moves when -0.0 is read as +0.0, but none of those rings is a
+        // record. The one record that turns on the sign, nist_ftc_07's squares, has -0.0 in this
+        // kernel, and differs without this rule. Where a record's ring did carry -0.0, reading
+        // it as -0.0 would give the same sides in the same turn, `flat_directions` and
+        // `flat_centres` starting one side later.
         let heading = |f: usize| {
             let n = graph.normal(f).expect("side faces have normals");
             (

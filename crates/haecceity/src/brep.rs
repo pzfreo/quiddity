@@ -1,6 +1,6 @@
 //! The boundary-representation model the recognisers read: faces, edges and solids, in the
-//! traversal order OpenCascade gives a STEP import, so face indices mean the same thing on both
-//! sides of the port.
+//! traversal order OpenCascade gives a STEP import, so face indices mean the same thing as in
+//! OpenCascade-based tools reading the same file.
 
 use std::f64::consts::TAU;
 use std::sync::OnceLock;

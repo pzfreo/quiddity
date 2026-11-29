@@ -1,6 +1,5 @@
-//! Python's numeric semantics, wherever the port must reproduce the Python implementation's
-//! results to the last bit: rounding, summation, norms, the `%` operator, tuple ordering and
-//! first-wins `min`/`max`.
+//! Numeric primitives with fixed last-bit semantics: rounding, summation, norms, a floored
+//! modulo, tuple ordering and first-wins `min`/`max`.
 //!
 //! A last-bit difference matters here because records are rounded (to decimals or significant
 //! figures) and then grouped with `==`: near a rounding boundary the bit decides the output.
@@ -39,7 +38,7 @@ pub fn without_negative_zero(value: f64) -> f64 {
     if value == 0.0 { 0.0 } else { value }
 }
 
-/// `math.fsum`: the correctly rounded sum (Shewchuk's algorithm, as CPython implements it).
+/// `fsum`: the correctly rounded sum (Shewchuk's algorithm, rounding half to even).
 pub fn fsum(values: impl IntoIterator<Item = f64>) -> f64 {
     let mut partials: Vec<f64> = Vec::new();
     for mut x in values {
@@ -85,8 +84,7 @@ pub fn fsum(values: impl IntoIterator<Item = f64>) -> f64 {
     hi
 }
 
-/// The builtin `sum` of floats (Python 3.12+): Neumaier-compensated, starting from integer 0,
-/// so a sum of negative zeros is +0.0.
+/// A Neumaier-compensated sum, starting from +0.0, so a sum of negative zeros is +0.0.
 pub fn sum(values: impl IntoIterator<Item = f64>) -> f64 {
     let (mut total, mut compensation) = (0.0f64, 0.0f64);
     for x in values {
@@ -98,7 +96,7 @@ pub fn sum(values: impl IntoIterator<Item = f64>) -> f64 {
         };
         total = t;
     }
-    // CPython drops a non-finite compensation, so an infinite term sums to inf rather than NaN.
+    // A non-finite compensation is dropped, so an infinite term sums to inf rather than NaN.
     if compensation.is_finite() {
         total + compensation
     } else {
@@ -111,9 +109,8 @@ pub fn dot(a: &[f64], b: &[f64]) -> f64 {
     fsum(a.iter().zip(b).map(|(x, y)| x * y))
 }
 
-/// `math.hypot(*values)`: the square root of the correctly rounded sum of the exact squares.
-/// CPython scales and corrects differently, so the two can differ in the last bit; both are
-/// within an ulp of the true norm.
+/// `hypot(*values)`: the square root of the correctly rounded sum of the exact squares, within
+/// an ulp of the true norm.
 pub fn hypot(values: &[f64]) -> f64 {
     let mut terms = Vec::with_capacity(2 * values.len());
     for &x in values {
@@ -136,7 +133,7 @@ pub fn dist(a: &[f64], b: &[f64]) -> f64 {
     hypot(&d)
 }
 
-/// Python's float `%`: the result takes the divisor's sign, and a zero result is +0.0 for a
+/// Floored float modulo: the result takes the divisor's sign, and a zero result is +0.0 for a
 /// positive divisor (`rem_euclid` would keep -0.0).
 pub fn modulo(a: f64, b: f64) -> f64 {
     let mut r = a % b;
@@ -150,15 +147,15 @@ pub fn modulo(a: f64, b: f64) -> f64 {
     r
 }
 
-/// Python's `<` on floats as an ordering: -0.0 equals 0.0 (`total_cmp` would separate them).
-/// Python has no order for NaN; here every NaN sorts after every number and equals every other
-/// NaN, so that this stays a total order and a sort stays deterministic.
+/// Float `<` as an ordering: -0.0 equals 0.0 (`total_cmp` would separate them). Every NaN
+/// sorts after every number and equals every other NaN, so that this stays a total order and a
+/// sort stays deterministic.
 pub fn order(a: f64, b: f64) -> Ordering {
     a.partial_cmp(&b)
         .unwrap_or_else(|| a.is_nan().cmp(&b.is_nan()))
 }
 
-/// Python's ordering of float tuples: lexicographic, then by length.
+/// The ordering of float tuples: lexicographic, then by length.
 pub fn tuple_order(a: &[f64], b: &[f64]) -> Ordering {
     a.iter()
         .zip(b)
@@ -167,7 +164,7 @@ pub fn tuple_order(a: &[f64], b: &[f64]) -> Ordering {
         .unwrap_or_else(|| a.len().cmp(&b.len()))
 }
 
-/// The index of the first minimum by *key* (Python's `min` keeps the first of ties).
+/// The index of the first minimum by *key* (the first of ties is kept).
 pub fn first_min<T>(items: &[T], key: impl Fn(&T) -> f64) -> usize {
     let mut best = 0;
     for i in 1..items.len() {
@@ -189,7 +186,7 @@ pub fn first_max<T>(items: &[T], key: impl Fn(&T) -> f64) -> usize {
     best
 }
 
-/// `math.isclose(a, b, rel_tol=rel, abs_tol=abs)` (Python's default `rel_tol` is 1e-9).
+/// `isclose(a, b, rel_tol=rel, abs_tol=abs)`: equal, or within the larger of the two tolerances.
 pub fn isclose(a: f64, b: f64, rel: f64, abs: f64) -> bool {
     a == b || (a - b).abs() <= (rel * a.abs().max(b.abs())).max(abs)
 }

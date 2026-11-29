@@ -37,7 +37,7 @@ pub struct AnalyticFact {
 /// `_canonical_direction_and_sign`: the dominant component (ties to the later axis) made
 /// non-negative, and the sign applied.
 fn canonical_direction_and_sign(d: V3) -> (V3, f64) {
-    // `max_by` keeps the last of ties, as Python's `max(key=(abs, axis))` does.
+    // `max_by` keeps the last of ties (the key is `(abs, axis)`).
     let dominant = (0..3)
         .max_by(|&a, &b| py::order(d[a].abs(), d[b].abs()))
         .expect("three components");
@@ -167,7 +167,7 @@ fn axis_equal(a: &[f64], b: &[f64]) -> bool {
 
 internal_entry! {
 /// `equivalent_parameters`: whether two validated facts of one kind prove one placed analytic
-/// continuation at the local length *local* (finite and positive, else `None`: Python raises).
+/// continuation at the local length *local* (finite and positive, else `None`).
 pub fn equivalent_parameters(
     kind: SurfaceKind,
     left: &[f64],

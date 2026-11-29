@@ -1237,7 +1237,7 @@ impl<'a> Reader<'a> {
         self.note_callouts(st);
     }
 
-    /// specify-core's notes on faces (its `requirements.append`, Python): a thread, knurl or
+    /// specify-core's notes on faces (its `requirements.append`): a thread, knurl or
     /// finish is a part-level 'manufacturing requirement' note of that kind, written
     /// immediately followed by a plain `shape_aspect` named as the kind whose
     /// `geometric_item_specific_usage`s, named alike, identify the faces; nothing semantic

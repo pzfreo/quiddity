@@ -75,7 +75,7 @@ pub fn plane_axes(height: usize) -> [usize; 3] {
 }
 
 impl FaceLevel {
-    /// Python's `_order_key` comparison, after the height axis.
+    /// The `_order_key` comparison, after the height axis.
     fn order(&self, other: &Self) -> Ordering {
         let span = |s: &Option<(f64, f64)>| s.map(|(a, b)| vec![a, b]).unwrap_or_default();
         axis_rank(self.height_axis)
@@ -123,7 +123,7 @@ pub struct RiserEvidence {
 }
 
 impl RiserEvidence {
-    /// Python's `_order_key` comparison (recogniser records always carry `body_levels`),
+    /// The `_order_key` comparison (recogniser records always carry `body_levels`),
     /// after the height axis.
     fn order(&self, other: &Self) -> Ordering {
         axis_rank(self.height_axis)
@@ -256,7 +256,7 @@ fn level_proposals(
             .iter()
             .map(|&i| part.face_bounds(faces[i]))
             .collect();
-        // Python's `min`/`max`: the first of equals wins, which decides a zero's sign.
+        // First-wins `min`/`max`: the first of equals wins, which decides a zero's sign.
         let fold = |i: usize, max: bool| {
             let pick = |b: &Bounds| if max { b.max[i] } else { b.min[i] };
             let mut it = spans.iter().map(pick);
@@ -420,9 +420,8 @@ pub fn discover_risers(
 
 internal_entry! {
 /// The aggregate's proof of step levels or risers: strictly (`local_degradation` false) every
-/// occurrence's faces on one valid solid, or Python's refusal; under local degradation, those a
-/// locally degraded run proves ([`evidence::locally_valid_solid`]), the rest skipped as Python
-/// skips them.
+/// occurrence's faces on one valid solid, or a refusal; under local degradation, those a
+/// locally degraded run proves ([`evidence::locally_valid_solid`]), the rest skipped.
 pub fn proved<R>(
     part: &Part,
     found: Vec<Occurrence<R>>,

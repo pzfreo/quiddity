@@ -1,5 +1,5 @@
 //! One recognition run over one part: the part plus the analysis several families share,
-//! each computed on first use (`FaceGraph` and `SolidProperties` in the Python implementation).
+//! each computed on first use (`FaceGraph` and `SolidProperties`).
 //!
 //! The rule for where a cache lives: facts about the topology (neighbours, validity, face
 //! bounds, parameter-space domains) belong to [`Part`]; recognition analysis that more than one
@@ -257,7 +257,7 @@ internal_entry! {
 
     /// The fraction of that swept face's own volume one solid's material fills
     /// (`material_fraction` of a `Solid.extrude` of the face), or `None` when the face cannot be
-    /// swept exactly or sweeps to no volume (Python divides by zero there and refuses), or the
+    /// swept exactly or sweeps to no volume (the fraction is undefined there), or the
     /// volume probe cannot answer.
     pub fn swept_face_fraction(
         &self,

@@ -1,12 +1,12 @@
-//! Analytic surfaces recovered from freeform faces — what the Python implementation asks
-//! `ShapeAnalysis_CanonicalRecognition` for (`_effective_surfaces`): a B-spline face that is a
+//! Analytic surfaces recovered from freeform faces, the question OpenCascade's
+//! `ShapeAnalysis_CanonicalRecognition` answers (`_effective_surfaces`): a B-spline face that is a
 //! plane, cylinder, cone or sphere within `1e-6 × nominal + COORD_FLOOR` of it.
 //!
 //! Each primitive is fitted to points of the trimmed face itself (a grid over its parameter
 //! domain and its edges' samples), using the exact normals there to find axes: a cylinder's
 //! normals are all perpendicular to its axis and a cone's all at one angle to it. The fit's
-//! certificate is the largest distance of those points from it. As in Python, a face is recovered
-//! only when exactly one kind fits.
+//! certificate is the largest distance of those points from it. A face is recovered only when
+//! exactly one kind fits.
 
 // Small dense matrix code reads best by index.
 #![allow(clippy::needless_range_loop)]

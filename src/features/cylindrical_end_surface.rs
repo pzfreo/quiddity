@@ -24,8 +24,7 @@ fn finite(values: &[f64]) -> bool {
 /// One explicit branch of a cylinder perpendicular to the section run (`CylindricalEndSurface`).
 ///
 /// The axis point is the point on the axis closest to the section-frame origin. Direction is
-/// normalized on interpretation after six-decimal serialization. Python also refuses a boolean
-/// radius by type; the port's types cannot carry one.
+/// normalized on interpretation after six-decimal serialization.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct CylindricalEndSurface {
@@ -38,7 +37,7 @@ pub struct CylindricalEndSurface {
 }
 
 impl CylindricalEndSurface {
-    /// The value, refused (with Python's message) unless it is a cylinder on an explicit branch
+    /// The value, refused (with a message) unless it is a cylinder on an explicit branch
     /// with finite six-decimal values, a unit canonical-sign direction and the axis point closest
     /// to the frame origin (`__post_init__`).
     pub fn new(
@@ -179,9 +178,9 @@ impl CylindricalEndSurface {
 mod tests {
     use super::*;
 
-    /// No Python test asks for bounds over fewer than three points; Python's answer to
+    /// Bounds over fewer than three points, as for
     /// `CylindricalEndSurface("cylinder", (0, 0, 0), (1, 0), 20, "positive")
-    /// .polygon_height_bounds(((0, 0), (1, 1)))` is this refusal.
+    /// .polygon_height_bounds(((0, 0), (1, 1)))`, are refused.
     #[test]
     fn bounds_over_an_incomplete_polygon_are_refused() {
         let surface =

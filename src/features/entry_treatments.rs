@@ -30,7 +30,7 @@ pub struct EntryTreatmentProof {
 type Plane = (V3, f64);
 
 /// A planar face's plane, its normal scaled by *factor*, through the face's vertices' mean
-/// (Python reads it through the face's centre: the same plane).
+/// (the same plane as through the face's centre).
 fn plane(part: &Part, face: usize, factor: f64) -> Option<Plane> {
     let n = geom::scale(normal(part, face)?, factor);
     let corners = face_vertices(part, face);

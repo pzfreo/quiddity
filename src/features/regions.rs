@@ -15,7 +15,7 @@ use crate::kernel::volume::{Prism, PrismEdge, Probe, common_volume};
 
 use super::planes::axis_aligned_axis;
 
-/// A set of faces, by index (Python's `frozenset[FaceNode]`).
+/// A set of faces, by index.
 pub type Region = BTreeSet<usize>;
 
 const LENGTH_REL: f64 = 1e-7;

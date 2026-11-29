@@ -1,5 +1,4 @@
-//! The feature recognisers, ported family by family from the Python implementation, and the
-//! per-run machinery they share.
+//! The feature recognisers, family by family, and the per-run machinery they share.
 //!
 //! Each family module has a crate-private `recognise_*` (records only, exposed solely by
 //! the unsupported crate tests) and a `discover` taking the run's `Context`, returning
@@ -125,8 +124,8 @@ use serde::Serialize;
 
 use crate::kernel::brep::Part;
 
-/// Every ported family's records for one part, computed in one run that shares its analysis.
-/// `recognise` gives the records the Python aggregate's cross-family reconciliation
+/// Every family's records for one part, computed in one run that shares its analysis.
+/// `recognise` gives the records the aggregate's cross-family reconciliation
 /// (`_reconcile_existing`, `reconcile`) accepts, with patterns derived from accepted members
 /// only; `inventory` keeps every candidate and the decisions.
 #[derive(Clone, Debug, Default, Serialize)]
@@ -235,7 +234,7 @@ pub struct Features {
     pub modelled_thread_refusals: Vec<modelled_threads::ModelledThreadRefusal>,
     pub polygonal_bosses: Vec<polygonal_bosses::PolygonalBoss>,
     pub polygonal_stock: Vec<polygonal_bosses::PolygonalStock>,
-    /// Python's legacy inventory field (`_LegacyRecognitionResult.section_passages`): every
+    /// The legacy inventory field (`_LegacyRecognitionResult.section_passages`): every
     /// accepted section passage (reconciliation rejects a passage a slot or an oriented slot
     /// dimensions).
     pub section_passages: Vec<passages::SectionPassage>,
@@ -247,13 +246,13 @@ pub struct Features {
     pub oriented_slot_patterns: Vec<oriented_slots::OrientedSlotPattern>,
     pub pads: Vec<pads::RaisedPad>,
     /// The aggregate's step levels (`RecognitionResult.step_levels`, `_discover_step_levels`),
-    /// unproved like every family here (Python's proof: `levels::proved`).
+    /// unproved like every family here (the proof is `levels::proved`).
     pub step_levels: Vec<levels::FaceLevel>,
     /// The aggregate's risers (`RecognitionResult.risers`, `_discover_risers`), less those
     /// reconciliation rejects for a thin-wall body.
     pub risers: Vec<levels::RiserEvidence>,
     /// The aggregate's section recesses (`RecognitionResult.section_recesses`, projected by
-    /// `_project_result` from the same run: [`section_recess_family`]), in Python's order, each
+    /// `_project_result` from the same run: [`section_recess_family`]), in projection order, each
     /// defined by its record's own defining faces. `recognise` fills them; the inventory's
     /// candidates have none. Published alongside the source families in the recognition
     /// document (maintainer decision, 2026-10-11).
@@ -261,7 +260,7 @@ pub struct Features {
     /// Patterns over the published recess indices, from the same reconciled projection.
     #[serde(skip)]
     pub section_recess_patterns: Vec<section_recess::SectionRecessPattern>,
-    /// Accepted source candidates that cannot publish unified geometry, in Python's order.
+    /// Accepted source candidates that cannot publish unified geometry, in projection order.
     /// The recognition document appends these to the section-recess family.
     #[serde(skip)]
     pub section_recess_refusals: Vec<section_recess::SectionRecessRefusal>,
@@ -290,13 +289,13 @@ pub(crate) fn is_fillet_aggregate(family: &str) -> bool {
 }
 
 internal_entry! {
-/// Recognise every ported family on *part* with default options, as Python's aggregate does:
+/// Recognise every family on *part* with default options, as the aggregate does:
 /// holes carry their countersinks, every candidate the reconciliation rejects is dropped (with
 /// its defining faces), and patterns are found among the accepted holes, gusset ribs, slots,
 /// pockets and oriented slots (`_take_inventory_once`); the section recesses are projected from
-/// the same run (`_project_result`). Where Python's strict run refuses an unproved hole on a
-/// part whose solids are not all valid, the run is a locally degraded one, as Python's retry
-/// is (`take_inventory`). A reconciliation refusal is retained as a whole-run refusal,
+/// the same run (`_project_result`). Where the strict run refuses an unproved hole on a
+/// part whose solids are not all valid, the run is retried locally degraded
+/// (`take_inventory`). A reconciliation refusal is retained as a whole-run refusal,
 /// covering the input faces without issuing feature claims. Section-recess projection
 /// refusals are carried in [`Features::section_recess_refusal`].
 pub fn recognise(part: &Part) -> Features {
@@ -748,20 +747,20 @@ pub(crate) fn project_recesses(ctx: &Context<'_>, inventory: &mut Inventory) -> 
     projection
 }
 
-/// One run's physical candidates and the aggregate's decisions on them (Python's
-/// `InventoryProduct.physical`, its evidence and its `reconciliation`).
+/// One run's physical candidates and the aggregate's decisions on them
+/// (`InventoryProduct.physical`, its evidence and its `reconciliation`).
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct Inventory {
     /// Every family's candidates before reconciliation, each with its defining faces. The
-    /// derived pattern families are empty: Python derives them from accepted members only.
+    /// derived pattern families are empty: they are derived from accepted members only.
     pub physical: Features,
     /// What the rules read beyond the records.
     pub evidence: reconcile::Evidence,
     /// Every decision the rules make, in rule order (no default acceptances).
     pub dispositions: Vec<reconcile::Disposition>,
     /// Each family's constituent faces, candidate by candidate under the family's field name
-    /// (Python's `EvidenceIndex.constituent_of`): its defining faces and the further faces its
+    /// (`EvidenceIndex.constituent_of`): its defining faces and the further faces its
     /// proof consulted, sorted. The section-recess projection reads them
     /// ([`section_recess_family`]).
     pub constituent: Defining,
@@ -869,22 +868,22 @@ fn drop_rejected<T>(items: &mut Vec<T>, indices: &BTreeSet<usize>) {
 }
 
 internal_entry! {
-/// Every ported family's candidates on *part* with default options and the reconciliation's
-/// decisions on them, or the reconciliation's refusal; locally degraded where Python's
-/// aggregate retries so (`take_inventory`).
+/// Every family's candidates on *part* with default options and the reconciliation's
+/// decisions on them, or the reconciliation's refusal; locally degraded where the aggregate
+/// retries so (`take_inventory`).
 pub fn inventory(part: &Part) -> Result<Inventory, reconcile::ReconcileError> {
     take_inventory(part, |_, inventory| inventory)
 }
 }
 
-/// Python's `_take_inventory` with its bounded fallback: one strict run, or, where that run's
+/// `_take_inventory` with its bounded fallback: one strict run, or, where that run's
 /// hole evidence refuses for want of one valid solid on a part whose solids are not all valid
 /// ([`holes::strict_refusal_retries`]), one run again from scratch with `local_degradation`
 /// set ([`evidence::locally_degraded`]). *then* reads the completed run (its context and
 /// inventory) inside the same mode, so a projection of it answers as that run's graph does.
 ///
-/// The port's strict run proves no other family's evidence, so this hole refusal is the only
-/// strict refusal it retries on, as Python's aggregate retries on no other.
+/// The strict run proves no other family's evidence, so this hole refusal is the only strict
+/// refusal it retries on.
 pub(crate) fn take_inventory<'p, T>(
     part: &'p Part,
     then: impl FnOnce(&Context<'p>, Inventory) -> T,
@@ -925,19 +924,19 @@ fn degraded_skip<R>(
 }
 
 /// [`degraded_skip`] on each occurrence's defining and consulted faces together
-/// ([`evidence::locally_proved`]): the check most of Python's families make on a degraded graph.
+/// ([`evidence::locally_proved`]): the check most families make on a degraded graph.
 fn skip_unproved<R>(part: &Part, found: Vec<Occurrence<R>>) -> Vec<Occurrence<R>> {
     degraded_skip(found, |o| evidence::locally_proved(part, o))
 }
 
 /// One run of `inventory` on a context the caller keeps, so a projection of it reads the same
 /// analysis, in the current mode ([`evidence::local_degradation`]). `None` where a strict run
-/// would retry ([`take_inventory`]): as Python's raises, the run stops at its holes. A locally
-/// degraded run skips the records Python's families skip in that mode where the port has the
-/// family's check: holes, pockets, slots, channels, fillets, prismatic pockets and edge-open
-/// prismatic and circular recesses (on defining and consulted faces, [`skip_unproved`]), step
-/// levels and risers (on their defining faces, as `levels::proved`), plates (in
-/// [`plates::discover`]) and rectangular pads (in [`pads::discover`]).
+/// would retry ([`take_inventory`]): the run stops at its holes. A locally degraded run skips
+/// the records of the families with a degraded-mode check: holes, pockets, slots, channels,
+/// fillets, prismatic pockets and edge-open prismatic and circular recesses (on defining and
+/// consulted faces, [`skip_unproved`]), step levels and risers (on their defining faces, as
+/// `levels::proved`), plates (in [`plates::discover`]) and rectangular pads (in
+/// [`pads::discover`]).
 pub(crate) fn inventory_in(
     ctx: &Context<'_>,
 ) -> Result<Option<Inventory>, reconcile::ReconcileError> {
@@ -1141,8 +1140,8 @@ fn inventory_in_with(
                 .collect()
         ),
     );
-    // A degraded run's risers carry the step levels it kept, as Python's carry that run's
-    // completed levels (`levels::proved` skips only in a degraded run).
+    // A degraded run's risers carry the step levels it kept, that run's completed levels
+    // (`levels::proved` skips only in a degraded run).
     let step_level_occurrences: Vec<_> = discover!(
         "step_levels",
         degraded_skip(levels::discover_step_levels(ctx), |o| {

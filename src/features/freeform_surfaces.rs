@@ -252,14 +252,13 @@ fn records(part: &Part, walls: &[ThinWallBody]) -> Vec<FreeformSurface> {
             let Some(theirs) = surfaces.get(&other) else {
                 continue;
             };
-            // Python compares OpenCascade's surface handles; equal supports are the same
-            // surface however the file shares it. Verdict rust-correct, with no corpus or
-            // captured link to list it against (neither has a `same_support` link): through
-            // STEP, Python never reports one, since OpenCascade's reader gives every face its
-            // own handle even where faces share one surface entity. Probed on a NURBS box
-            // whose top face is split by an edge (OCP, OpenCascade 7.9.3): the two halves'
-            // supports are equal value for value, and Python links them `G1`, whether the
-            // file writes the surface twice or once; the port links them `same_support`.
+            // Equal supports are the same surface however the file shares it, so they are
+            // compared by value, not by OpenCascade's surface handles: through STEP its reader
+            // gives every face its own handle even where faces share one surface entity, so a
+            // handle comparison never finds a shared support. Probed on a NURBS box whose top
+            // face is split by an edge (OCP, OpenCascade 7.9.3): the two halves' supports are
+            // equal value for value, whether the file writes the surface twice or once, and are
+            // linked `same_support`. No corpus part has a `same_support` link.
             let kind = if own == theirs {
                 "same_support"
             } else if part.arc(index, other) == Some(Arc::Smooth) {
@@ -393,7 +392,7 @@ mod tests {
     }
 
     /// What OpenCascade 7.9.3's STEP reader made of each form of a degree-2 surface (probed
-    /// through OCP on edited copies of a captured NURBS cylinder).
+    /// through OCP on edited copies of a NURBS cylinder fixture).
     #[test]
     fn closed_rows_are_read_periodic_as_opencascade_reads_them() {
         let k = std::f64::consts::TAU / 3.0;

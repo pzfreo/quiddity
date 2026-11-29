@@ -14,8 +14,8 @@
 //! Each pocket is defined by its walls; the floor (and, for a mouth-recovered pocket, the rest
 //! of its cavity region) is consulted during discovery. After reconciliation the shared rule
 //! in `holes` adds a uniquely closed planar floor to the accepted claim.
-//! Python's `local_degradation` filter (dropping a pocket
-//! whose faces share no valid solid on a degraded graph) is not ported, and the evidence path
+//! There is no `local_degradation` filter (dropping a pocket
+//! whose faces share no valid solid on a degraded graph), and the evidence path
 //! refuses such a pocket instead: the default inventory retries degraded on three corpus parts,
 //! and the filter runs on each but drops nothing (`tests/local_degradation.rs`).
 
@@ -66,7 +66,7 @@ impl PrismaticPocket {
         self.section.iter().map(|p| **p).collect()
     }
 
-    /// Python's sort key `(axis, at, section)`.
+    /// The sort key `(axis, at, section)`.
     fn order(&self, other: &Self) -> Ordering {
         self.axis
             .cmp(&other.axis)
@@ -75,7 +75,7 @@ impl PrismaticPocket {
     }
 }
 
-/// Python's order between two corner tuples.
+/// The order between two corner tuples.
 fn section_order(a: &[V2], b: &[V2]) -> Ordering {
     a.iter()
         .zip(b)
@@ -105,7 +105,7 @@ fn others(axis: usize) -> [usize; 2] {
 }
 
 /// The section swept along *axis* over `low..high`, drawn in by `SPAN_EPS` at each end
-/// (`_section_prism`); `None` where Python refuses a run of at most twice that.
+/// (`_section_prism`); `None` for a run of at most twice that.
 fn section_prism(section: &[V2], axis: usize, low: f64, high: f64) -> Option<Probe<'static>> {
     if high - low <= 2.0 * SPAN_EPS {
         return None; // "pocket probe prism is too short"
@@ -170,7 +170,7 @@ fn void_open_and_floored(
         .fold(f64::NEG_INFINITY, f64::max);
     let thickness = END_PROBE.max((high - low) * 1e-4).max(radius * 1e-4);
     let mouth_sign = if mouth_at == high { 1.0 } else { -1.0 };
-    // Python builds all three probes before asking any: one that cannot be built fails all.
+    // All three probes are built before any is asked: one that cannot be built fails all.
     let (Some(interior), Some(mouth), Some(floor)) = (
         section_prism(section, axis, low, high),
         section_slab(section, axis, mouth_at, mouth_sign, thickness),
@@ -265,7 +265,7 @@ fn floor_section(part: &Part, wire: &[usize], axis: usize) -> Option<Vec<V2>> {
     canonical(corners)
 }
 
-/// Python's order `(axis, centroid, low, high)` between recovered pockets.
+/// The order `(axis, centroid, low, high)` between recovered pockets.
 fn recovered_order(a: &Recovered, b: &Recovered) -> Ordering {
     a.axis
         .cmp(&b.axis)
@@ -381,7 +381,7 @@ fn one_ended_regions(
     refusals: &mut Vec<super::discovery::DiscoveryRefusal>,
 ) -> Vec<Recovered> {
     let part = ctx.part;
-    // Regions in the order Python's dict first meets them, each with its mouths.
+    // Regions in the order first met, each with its mouths.
     let mut raw: Vec<(BTreeSet<usize>, Vec<Mouth>)> = Vec::new();
     for opening in 0..part.faces.len() {
         if !is_planar(part, opening) {

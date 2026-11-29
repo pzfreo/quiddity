@@ -1,5 +1,5 @@
 //! Native cylindrical blend chains (`quiddity._blend_view.BlendCollapseIndex`), with the face
-//! graph readings they rest on that no ported family needed before: exact paired edge
+//! graph readings they rest on that no other family needs: exact paired edge
 //! occurrences and their solid ownership, and the proved material side of a smooth join
 //! (`quiddity._adjacency.FaceGraph`: `edge_occurrences`, `shared_occurrences`, `ownership`,
 //! `smooth_side`).
@@ -8,7 +8,7 @@
 //! smoothly (convex or concave throughout) from exactly two support regions along one
 //! nonbranching edge path each, and closed by exactly two terminal edge paths at its ends.
 //! Anything else is refused. Of the collapsed graph view (`CollapsedGraphView`) only the
-//! support bridges of selected chains are ported, in [`super::experimental_geometry`], which
+//! support bridges of selected chains are built, in [`super::experimental_geometry`], which
 //! is all the recognisers read of it.
 
 use std::cell::RefCell;
@@ -182,7 +182,7 @@ pub fn ownership(part: &Part, shared: &Shared) -> Option<usize> {
 
 internal_entry! {
 /// `BRep_Tool.IsClosed(edge, face)`: the edge is a seam of the face, used twice by it.
-/// (Degenerate edges, the other kind Python lets pass, are vertex loops here.)
+/// (Degenerate edges, the other kind that passes, are vertex loops here.)
 pub fn closed_in_face(part: &Part, edge: usize, face: usize) -> bool {
     part.faces[face]
         .loops
@@ -201,7 +201,7 @@ pub fn face_area(part: &Part, face: usize) -> f64 {
 }
 }
 
-/// Python's `min` over floats (first of ties; a NaN compares false and is kept only first).
+/// `min` over floats (first of ties; a NaN compares false and is kept only first).
 fn py_min(values: &[f64]) -> f64 {
     values[py::first_min(values, |v| *v)]
 }

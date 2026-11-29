@@ -4,13 +4,11 @@
 //! cylindrical blend chains among the faces with the support bridges a selection of them
 //! collapses to.
 //!
-//! Python hands out opaque handles (`FaceRef`, `BlendRef`, `BoundaryRef`) and checks on every
-//! call that they came from this graph. Here a face is its index into the part and a blend its
+//! A face is its index into the part and a blend its
 //! index into [`GeometryGraph::blend_facts`]; the graph borrows its part, so it cannot outlive
-//! or change under it, and a face outside the graph's faces is the caller's mistake (it panics
-//! where Python raises). The surface inspection values are [`AnalyticFact`] and
-//! [`SurfaceKind`]; `surface_anchor` and `smooth_region` have no Rust reader yet and are not
-//! ported.
+//! or change under it, and a face outside the graph's faces is the caller's mistake (it
+//! panics). The surface inspection values are [`AnalyticFact`] and
+//! [`SurfaceKind`]; there is no `surface_anchor` or `smooth_region`, since nothing reads them.
 
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
@@ -188,10 +186,10 @@ impl<'a> GeometryGraph<'a> {
 
     /// `collapsed_bridges`: for each selected chain (an index into [`Self::blend_facts`]), in
     /// the order given, every synthetic bridge the collapsed view draws between its two
-    /// supports, in the view's order (`BlendCollapseIndex._validate_selection`'s). `Err` with
-    /// Python's message where Python raises: a selection whose chains overlap or share original
-    /// arcs, or a chain whose supports are not single faces (Python's view has no single-face
-    /// logical node to look the bridge up from).
+    /// supports, in the view's order (`BlendCollapseIndex._validate_selection`'s). `Err` with a
+    /// message for a selection whose chains overlap or share original arcs, or a chain whose
+    /// supports are not single faces (the view has no single-face logical node to look the
+    /// bridge up from).
     pub fn collapsed_bridges(
         &self,
         selected: &[usize],
@@ -210,8 +208,8 @@ impl<'a> GeometryGraph<'a> {
             seen_faces.extend(&fact.blend_faces);
             seen_arcs.extend(&fact.boundary);
         }
-        // The view's order: by least rolling face (Python breaks ties by the arcs' keys, but the
-        // selected chains' rolling faces were just shown to be disjoint).
+        // The view's order: by least rolling face (no ties: the selected chains' rolling faces
+        // were just shown to be disjoint).
         let mut view = chosen.clone();
         view.sort_by_key(|f| f.blend_faces[0]);
         let single = |fact: &BlendFact| match &fact.supports {

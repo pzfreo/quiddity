@@ -24,7 +24,7 @@ use crate::kernel::py;
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Ring {
-    /// The walls, ascending (Python's component order is unspecified).
+    /// The walls, ascending.
     pub nodes: Vec<usize>,
     pub section: Vec<V2>,
     pub axis: usize,
@@ -112,7 +112,7 @@ pub fn rings(ctx: &Context<'_>) -> Vec<Ring> {
 }
 
 /// The components of *items* under the symmetric relation *joined* (`connected_components`),
-/// each ascending, by their least member (Python leaves both orders unspecified).
+/// each ascending, by their least member, so both orders are deterministic.
 fn components(items: &[usize], joined: impl Fn(usize, usize) -> bool) -> Vec<Vec<usize>> {
     let mut unseen: BTreeSet<usize> = items.iter().copied().collect();
     let mut out = Vec::new();

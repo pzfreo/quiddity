@@ -485,9 +485,8 @@ fn recognise_one(
 }
 
 internal_entry! {
-/// Every through step, ordered as Python sorts the records. Python raises when a step's faces
-/// share no valid solid; the port leaves such a step out on both paths (as thin walls and
-/// interior voids do), so the evidence path does not refuse either.
+/// Every through step, in record order. A step whose faces share no valid solid is left out on
+/// both paths (as thin walls and interior voids are), so the evidence path does not refuse it.
 pub fn discover(ctx: &Context<'_>) -> Vec<Occurrence<ThroughStep>> {
     let part = ctx.part;
     let planes: Planes = (0..part.faces.len())

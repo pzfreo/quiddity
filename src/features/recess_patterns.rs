@@ -243,8 +243,7 @@ pub fn recognise_pocket_patterns(pockets: &[Pocket]) -> Vec<PocketPattern> {
 
 #[cfg(test)]
 mod tests {
-    //! Branches the captured calls (one pattern per call) do not reach, each answer Python's
-    //! for the same records at the corpus revision.
+    //! Branches that inputs with one pattern each do not reach.
     use super::*;
 
     fn pocket(x: f64, y: f64, body: Option<BodyKey>, open_sign: i32) -> Pocket {
@@ -369,7 +368,7 @@ mod tests {
             .iter()
             .map(|&i| slot(5.0 * i, 5.0 * i))
             .collect();
-        // Python's value to the bit: 15/hypot(15, 15), one ulp off -1/√2.
+        // The value to the bit: 15/hypot(15, 15), one ulp off -1/√2.
         let d = -0.7071067811865475;
         assert_eq!(
             one_array(&slots),

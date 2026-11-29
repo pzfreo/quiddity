@@ -9,12 +9,10 @@
 //! test allows for the four quarter-circle removals. Where one island reads as pads along several
 //! axes, the unique shallowest reading owns it; a tie is refused.
 //!
-//! Python's `ValueError`s (a selected blend cycle whose bridges are not unique, and the evidence
-//! path's refusals) are [`PadError`]s with its messages. A part without solids has no pads: every
-//! proposal needs its top's material side, which only a valid solid certifies.
-//! Python reads such a part as one source (`solids or [part]`), so on the blended path it could
-//! still raise a collapse or bridge error before that check, where this returns nothing; no captured
-//! call or corpus part has a solidless shape to show it.
+//! A selected blend cycle whose bridges are not unique, and the evidence path's refusals, are
+//! [`PadError`]s with their messages. A part without solids has no pads: every proposal needs its
+//! top's material side, which only a valid solid certifies, so such a part returns nothing, even
+//! on the blended path, rather than a collapse or bridge error.
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -38,7 +36,7 @@ use crate::kernel::py;
 /// the first error, while the aggregate publishes every refusal and independent success.
 type Refusals = Vec<(PadError, DiscoveryRefusal)>;
 
-/// `_TOL`: a minimum-evidence threshold, deliberately absolute (Python's ADR 0008); also the
+/// `_TOL`: a minimum-evidence threshold, deliberately absolute; also the
 /// pad-footprint minimum on both in-plane axes.
 const TOL: f64 = 0.2;
 
@@ -105,7 +103,7 @@ pub struct PadOptions {
     pub tol: Option<f64>,
 }
 
-/// Where Python raises `ValueError`, with its message.
+/// A refusal, with its message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PadError {
@@ -172,7 +170,7 @@ struct Planar {
     area: Option<f64>,
 }
 
-/// `max(a, b)` as Python computes it: the first unless the second is greater, so a NaN first
+/// `max(a, b)`, first-wins: the first unless the second is greater, so a NaN first
 /// argument stays (Rust's `f64::max` would drop it).
 fn py_max(a: f64, b: f64) -> f64 {
     if b > a { b } else { a }
@@ -865,7 +863,7 @@ internal_entry! {
 /// four perimeter walls (one face per role), five distinct faces of one valid solid, no top
 /// defining two pads, and equal records only where they read the same faces. In a locally
 /// degraded run ([`evidence::local_degradation`]) a pad off any valid solid is skipped, not
-/// refused, as Python's `local_degradation` does.
+/// refused.
 pub fn discover(
     ctx: &Context<'_>,
     opts: &PadOptions,

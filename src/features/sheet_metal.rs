@@ -1512,12 +1512,12 @@ fn joint_lines_agree(a: V3, b: V3, c: V3, d: V3) -> bool {
 /// `_flat_pattern_plan`: the flanges unfolded about their bends into the base (largest)
 /// flange's plane, as a tree from it; each flange face triangulated and each bend pair's strip
 /// laid out, overlaps between them witnessed. `None` when the bends do not form a tree over
-/// the flanges, a joint cannot be read, an unfolded point leaves the base plane, or the port's
-/// own triangulation of a flange face fails (`triangulate_plane`). That last is not one of
-/// Python's outcomes (OpenCascade's mesher triangulates the face), yet `body` treats it as it
+/// the flanges, a joint cannot be read, an unfolded point leaves the base plane, or the
+/// triangulation of a flange face fails (`triangulate_plane`). That last is a limit of this
+/// crate's own triangulator rather than of the geometry, yet `body` treats it as it
 /// does the others: the sheet's status becomes `not_proven` (the bend count already matched),
 /// or, with no edge treatment and no formed-feature fallback that proves a blank, the body is
-/// not read. No corpus or captured part reaches it. Refusing it instead needs a refusal
+/// not read. No corpus part reaches it. Refusing it instead needs a refusal
 /// `recognise` can carry: the open panic-versus-carried-refusal question.
 fn flat_pattern_plan(
     s: &Sheet<'_>,
@@ -2812,7 +2812,7 @@ mod tests {
         assert_eq!(recognise_sheet_metal_bodies(&part, &opts), Ok(Vec::new()));
     }
 
-    /// The flat faces are the port's own triangulation, which Python cannot check: each must
+    /// The flat faces are this crate's own triangulation, checked here: each must
     /// cover its source face's area (sm-hanger, whose faces have holes and curved boundaries).
     #[test]
     fn flat_faces_cover_their_source_faces() {

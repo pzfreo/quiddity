@@ -1,5 +1,5 @@
-//! Faces as triangle meshes — what OpenCascade's `BRepMesh_IncrementalMesh` gives the Python
-//! implementations (specify-core's mesh command and 3-D face picker): each face triangulated to
+//! Faces as triangle meshes, as OpenCascade's `BRepMesh_IncrementalMesh` gives them, for
+//! specify-core's mesh command and 3-D face picker: each face triangulated to
 //! a chordal and an angular deflection, its vertices on the exact surface, its triangles wound
 //! by the face's outward normal.
 //!

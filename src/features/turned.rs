@@ -121,7 +121,7 @@ pub struct TurnedProfileKey {
 }
 
 impl TurnedProfileKey {
-    /// Python's `_order_key` comparison.
+    /// The `_order_key` comparison.
     pub fn order(&self, other: &Self) -> Ordering {
         self.axis
             .cmp(&other.axis)

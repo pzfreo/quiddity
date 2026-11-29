@@ -1,5 +1,5 @@
 //! Faces as point clouds, and how far apart two clouds are — for comparing surface groups
-//! whose STEP face decomposition differs (Python compares OpenCascade meshes).
+//! whose STEP face decomposition differs.
 //!
 //! The points lie on the exact geometry, as densely as a mesh to a linear deflection and 0.1 rad
 //! angular deflection (build123d's `tessellate`) needs: each edge's samples thinned to that sag

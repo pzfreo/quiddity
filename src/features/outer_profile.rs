@@ -4,7 +4,7 @@
 //! its inner loops counted and excluded, the faces of the one valid body it belongs to, and each
 //! support's exact source edge. Concave and arc-only wires are kept (`schema_version` 2); a face
 //! that is not a native plane, has a curve other than a line or circle, or no proved body
-//! refuses with Python's reason.
+//! refuses with its reason.
 //!
 //! No feature, constituent association or angle requirement is made here: draftwright's profile
 //! angles choose which faces to dimension and extend the supplied lines themselves.
@@ -49,7 +49,7 @@ pub struct ProfileArc {
     pub sweep: f64,
 }
 
-/// One support of an outer profile; serialises as Python's `to_dict`, with its `kind`.
+/// One support of an outer profile; serialises as a `to_dict` map, with its `kind`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 #[non_exhaustive]
@@ -109,9 +109,9 @@ pub struct PlanarOuterProfile {
     pub boundary_kind: &'static str,
 }
 
-/// The closed unsupported outcomes (`OuterProfileRefusalReason`). Python's inspection never
-/// returns `InsufficientLineSupports` or `ConcaveProfile` (it keeps such wires as schema 2); they
-/// are part of its public enumeration.
+/// The closed unsupported outcomes (`OuterProfileRefusalReason`). Inspection never returns
+/// `InsufficientLineSupports` or `ConcaveProfile` (it keeps such wires as schema 2); they are
+/// part of the public enumeration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum OuterProfileRefusalReason {
@@ -124,7 +124,7 @@ pub enum OuterProfileRefusalReason {
 }
 
 impl OuterProfileRefusalReason {
-    /// Python's enum value.
+    /// The published value.
     pub fn python_value(self) -> &'static str {
         match self {
             Self::NotPlanar => "not_planar",
@@ -162,8 +162,8 @@ fn refused(reason: OuterProfileRefusalReason) -> RefusedPlanarOuterProfile {
     RefusedPlanarOuterProfile { reason }
 }
 
-/// The support's unit tangent at its end (or start) about *normal* (`_tangent`); `None` where
-/// Python raises (an arc with no in-plane tangent).
+/// The support's unit tangent at its end (or start) about *normal* (`_tangent`); `None` for
+/// an arc with no in-plane tangent.
 fn tangent(support: &ProfileSupport, normal: V3, end: bool) -> Option<V3> {
     match support {
         ProfileSupport::Line(l) => Some(l.direction()),
@@ -182,10 +182,10 @@ fn tangent(support: &ProfileSupport, normal: V3, end: bool) -> Option<V3> {
 
 /// The signed turn from each support into the next about *normal* (`_turns`).
 ///
-/// Unlike Python, a cusp (a support turning straight back: a line leaving the bottom of an arc
+/// A cusp (a support turning straight back: a line leaving the bottom of an arc
 /// it is tangent to, a fillet meeting a larger arc it is externally tangent to) takes its sign
 /// from the supports' curvatures: their tangents are antiparallel, so their cross product is
-/// round-off and Python's `atan2` gives ±π by its sign, which follows the part's placement.
+/// round-off and `atan2` of it would give ±π by its sign, which follows the part's placement.
 /// Leaving the cusp, the two supports run back side by side, offset across the incoming tangent
 /// by half their signed curvatures (about the normal) times the distance squared, in opposite
 /// senses; the material, left of both, lies between them (a spike of material, turning +π)
@@ -257,7 +257,7 @@ fn arc(start: V3, end: V3, center: V3, radius: f64, sweep: f64) -> Option<Profil
         })
 }
 
-/// `PlanarOuterProfile.__post_init__`: the profile, or `None` where Python raises.
+/// `PlanarOuterProfile.__post_init__`: the profile, or `None` where it does not validate.
 fn profile(
     origin: V3,
     normal: V3,
@@ -466,11 +466,10 @@ fn read_profile(
 internal_entry! {
 /// `RecognitionEvidence.planar_outer_profile`: inspect one face's line/arc outer wire. Inner
 /// loops are counted and excluded; non-native curves and unproved body ownership refuse (the
-/// body check first, as Python's source reads it).
+/// body check first).
 ///
-/// Body ownership is the topological validity `Part::solid_is_valid` proves, where Python's
-/// graph asks `BRepCheck`. Python inspects each face once per evidence view and returns the same
-/// object again; this is a pure function of the part, so callers that ask repeatedly cache it.
+/// Body ownership is the topological validity `Part::solid_is_valid` proves. This is a pure
+/// function of the part, so callers that ask repeatedly cache it.
 pub fn planar_outer_profile(
     part: &Part,
     face: usize,
@@ -496,7 +495,7 @@ pub fn planar_outer_profile(
 
 impl PlanarOuterProfileEvidence {
     /// `RecognitionEvidence.profile_edge`: support *index*'s exact source edge, an index into
-    /// `Part::edges`. Panics on an index outside the roster, as Python raises `IndexError`.
+    /// `Part::edges`. Panics on an index outside the roster.
     pub fn profile_edge(&self, index: usize) -> usize {
         self.edges[index]
     }

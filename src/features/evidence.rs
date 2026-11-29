@@ -112,8 +112,8 @@ impl std::fmt::Display for EvidenceError {
 impl std::error::Error for EvidenceError {}
 
 thread_local! {
-    /// Whether this thread is inside a locally degraded run (Python's
-    /// `FaceGraph.local_degradation`, a property of the whole run's graph): set only by
+    /// Whether this thread is inside a locally degraded run
+    /// (`FaceGraph.local_degradation`, a property of the whole run's graph): set only by
     /// [`locally_degraded`], which the aggregate's retry (`super::recognise` and the other
     /// whole-inventory entry points) runs its second inventory under.
     static LOCAL_DEGRADATION: Cell<bool> = const { Cell::new(false) };
@@ -127,7 +127,7 @@ pub fn local_degradation() -> bool {
 }
 
 /// Run *f* as a locally degraded run: every [`common_valid_solid`] query inside it answers as
-/// Python's degraded graph does ([`locally_valid_solid`]). The previous mode is restored
+/// a degraded graph does ([`locally_valid_solid`]). The previous mode is restored
 /// afterwards, also if *f* panics. Runs nest; recognition makes no threads of its own, so the
 /// mode reaches all of the run.
 pub(crate) fn locally_degraded<T>(f: impl FnOnce() -> T) -> T {
@@ -143,9 +143,9 @@ pub(crate) fn locally_degraded<T>(f: impl FnOnce() -> T) -> T {
 
 internal_entry! {
 /// The one valid solid every face belongs to (`FaceGraph.common_valid_solid`). Valid as
-/// Python's `solid.is_valid` (`BRepCheck_Analyzer`) reads it: sound topology and no faulted face
+/// `BRepCheck_Analyzer` reads it: sound topology and no faulted face
 /// (`Part::solid_is_geometrically_valid`). Inside a locally degraded run ([`local_degradation`])
-/// it is [`locally_valid_solid`], as Python's graph answers in that mode.
+/// it is [`locally_valid_solid`].
 pub fn common_valid_solid(part: &Part, faces: &[usize]) -> Option<usize> {
     if local_degradation() {
         return locally_valid_solid(part, faces);
@@ -158,7 +158,7 @@ pub fn common_valid_solid(part: &Part, faces: &[usize]) -> Option<usize> {
 const MAX_BAD_FACES: usize = 3;
 
 internal_entry! {
-/// [`common_valid_solid`] as Python's locally degraded run proves it (`local_degradation`): a
+/// [`common_valid_solid`] as a locally degraded run proves it (`local_degradation`): a
 /// solid with faulted faces is also admitted when its topology is sound, it has one shell and a
 /// positive volume and at most three faulted faces, but then no face may be a faulted one or
 /// share an edge with one.

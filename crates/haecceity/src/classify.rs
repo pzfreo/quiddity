@@ -53,8 +53,8 @@ impl<'a> Classifier<'a> {
         Self::from_rays(RayCaster::for_faces(part, (0..part.faces.len()).collect()))
     }
 
-    /// Classifies against one solid alone, as when the Python implementation probes a solid
-    /// of a compound rather than the part.
+    /// Classifies against one solid alone, for probing one solid of a compound rather than
+    /// the part.
     pub fn for_solid(part: &'a Part, solid: usize) -> Self {
         Self::from_rays(RayCaster::for_solid(part, solid))
     }
@@ -120,8 +120,8 @@ impl<'a> Classifier<'a> {
         }
     }
 
-    /// Whether *p* lies on a face, within [`ON_TOLERANCE`] (the tolerance the Python
-    /// implementation hands `BRepClass3d_SolidClassifier::Perform`).
+    /// Whether *p* lies on a face, within [`ON_TOLERANCE`] (the on-face tolerance, as handed to
+    /// `BRepClass3d_SolidClassifier::Perform`).
     fn on_boundary(&self, p: V3) -> bool {
         let (part, rays) = (self.rays.part, &self.rays);
         // On an edge, a face's own containment test is at its boundary and may say no.

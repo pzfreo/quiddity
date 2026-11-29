@@ -1,6 +1,6 @@
-//! A planar face swept along a straight vector into a solid of its own — what the Python
-//! implementation builds with `Solid.extrude` / `BRepPrimAPI_MakePrism` to ask a volume probe
-//! about a region shaped like a face (`kernel::volume::Probe::Solid`).
+//! A planar face swept along a straight vector into a solid of its own (the prism
+//! `BRepPrimAPI_MakePrism` builds), to ask a volume probe about a region shaped like a face
+//! (`kernel::volume::Probe::Solid`).
 //!
 //! The prism is built exactly: the face itself at both ends and one side face per edge, a plane
 //! along each straight edge and a cylinder along each circular arc whose axis runs with the

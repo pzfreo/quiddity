@@ -208,7 +208,7 @@ pub fn discover_verified(ctx: &Context<'_>) -> Result<Vec<Occurrence<GussetRib>>
 }
 }
 
-/// Python's ordering of `GussetRib` (a frozen, ordered dataclass): field by field.
+/// The ordering of `GussetRib` records: field by field.
 fn rib_order(a: &GussetRib, b: &GussetRib) -> Ordering {
     let pair = |x: (f64, f64)| [x.0, x.1];
     a.thickness_axis

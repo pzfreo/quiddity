@@ -43,7 +43,7 @@ pub struct CircularBlendPath {
     pub radius: f64,
 }
 
-/// `BlendPath`: serialised untagged, as the Python dataclasses are.
+/// `BlendPath`: serialised untagged.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 #[non_exhaustive]

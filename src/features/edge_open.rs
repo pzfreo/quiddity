@@ -1,6 +1,6 @@
 //! What the two edge-open recess families share (`edge_open_circular_recesses` and
 //! `edge_open_prismatic_recesses`): the span tolerance both import from `quiddity._rings`, and
-//! the readings each module keeps its own copy of in Python — a face's principal plane, the
+//! the readings both need — a face's principal plane, the
 //! mouth face capping a wall chain, and the floor proof by swept-face volume probes. The
 //! `FaceGraph` readings they make are in [`super::graph`].
 //!
@@ -19,7 +19,7 @@ pub const SPAN_EPS: f64 = 1e-6;
 internal_entry! {
 /// The principal axis a flat face lies across and its coordinate there (`_principal_plane`):
 /// its normal has exactly one component of at least `1 - AXIS_ZERO_COS`, and its box is no
-/// thicker than [`SPAN_EPS`] along it. Asked of any face, as Python asks it of mouth candidates.
+/// thicker than [`SPAN_EPS`] along it. Asked of any face, mouth candidates included.
 pub fn principal_plane(part: &Part, face: usize) -> Option<(usize, f64)> {
     let n = normal(part, face)?;
     let axes: Vec<usize> = (0..3)
@@ -58,8 +58,8 @@ internal_entry! {
 /// The sweep is exact for floors bounded by lines and by circles and arcs about the run axis,
 /// holes through the floor included. A floor edge of any other curve (an ellipse where a hole
 /// meets the floor obliquely, a B-spline) cannot be swept, the floor is not proved and the
-/// recess is declined, where Python's `Solid.extrude` would sweep it: a port limitation
-/// (rust-wrong), reached by no captured call or corpus part.
+/// recess is declined, though a general extrusion could sweep it: a known limitation, reached by
+/// no corpus part.
 pub fn floor_proof(
     ctx: &Context<'_>,
     solid: usize,
