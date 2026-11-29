@@ -473,22 +473,51 @@ pub(super) fn recognise(
     for p in &active_plates {
         deferreds.push(deferred("plate thickness", &p.faces));
     }
-    let height_support = |z: f64| {
-        let faces: Vec<_> = levels
+    // A clustered level (faces within 0.5 of each other) is evidence, not a station: each
+    // height is one exact principal plane (per body), so a cluster spanning several planes
+    // splits into one height per plane. A face on no z plane (an inclined level) has no
+    // station: it gives no height and is reported as a later-slice owner instead.
+    let mut heights: Vec<Support> = Vec::new();
+    for &z in &zs {
+        let mut inclined = Vec::new();
+        for (_, faces) in levels
             .iter()
             .filter(|(l, faces)| station(l.z) == station(z) && eligible(faces))
-            .flat_map(|(_, faces)| faces.iter().copied().filter(|f| !owned.contains(f)))
-            .collect();
-        let body = faces.first().and_then(|&f| part.faces[f].solid);
-        Support {
-            feature: super::recognition::face_id("step", &faces),
-            faces,
-            body,
-            at: [0., 0., z],
-            plane: true,
+        {
+            for &f in faces.iter().filter(|f| !owned.contains(f)) {
+                let Some(plane) = planes
+                    .iter()
+                    .find(|p| p.axis == 2 && p.support.faces.contains(&f))
+                else {
+                    inclined.push(f);
+                    continue;
+                };
+                let at = plane.support.at[2];
+                if let Some(s) = heights
+                    .iter_mut()
+                    .find(|s| s.body == plane.support.body && s.at[2] == at)
+                {
+                    s.faces.push(f);
+                } else {
+                    heights.push(Support {
+                        feature: String::new(),
+                        faces: vec![f],
+                        body: plane.support.body,
+                        at: [0., 0., at],
+                        plane: true,
+                    });
+                }
+            }
         }
-    };
-    let heights: Vec<Support> = zs.iter().map(|&z| height_support(z)).collect();
+        if !inclined.is_empty() {
+            deferreds.push(deferred("inclined level", &inclined));
+        }
+    }
+    for s in &mut heights {
+        s.faces.sort_unstable();
+        s.faces.dedup();
+        s.feature = super::recognition::face_id("step", &s.faces);
+    }
     let sites = own_sites(&lowered, lo, hi);
     let mut shoulders: Vec<Plane> = vec![];
     for (axis, at, faces) in project(&risers, &zs) {

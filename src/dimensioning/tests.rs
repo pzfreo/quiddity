@@ -1491,3 +1491,39 @@ fn a_depth_conveys_a_plane_location_over_the_same_span() {
         [depth]
     );
 }
+#[test]
+fn step_heights_sit_on_exact_plane_stations_and_split_mixed_clusters() {
+    // FTC-09's level cluster near z -96.4 holds faces 98/100 (z -96.154) and face 79 (z -96.629,
+    // 0.475 lower). The height took the cluster's station with faces 98/100, and a second,
+    // shoulder location stated the 98/100 plane again at its true station.
+    let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(corpus).join("nist/nist_ftc_09_asme1_rd.stp");
+    let part = crate::read_step_file(&path).unwrap();
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    assert!(!i.steps.heights.is_empty());
+    for s in &i.steps.heights {
+        let plane = i
+            .planes
+            .iter()
+            .find(|p| p.axis == 2 && s.faces.iter().all(|f| p.support.faces.contains(f)))
+            .unwrap();
+        assert_eq!(plane.support.body, s.body);
+        assert_eq!(plane.support.at[2], s.at[2], "{}", s.feature);
+    }
+    let (required, _) = plan(&i);
+    let station = i
+        .planes
+        .iter()
+        .find(|p| p.support.faces.contains(&98))
+        .unwrap();
+    let on = required
+        .iter()
+        .filter(|r| {
+            matches!(&r.kind, Kind::Location { to, axis: 2, .. }
+            if (to.at[2] - station.support.at[2]).abs() < 1e-4)
+        })
+        .count();
+    assert_eq!(on, 1);
+}

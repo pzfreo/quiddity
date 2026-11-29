@@ -20,6 +20,11 @@ in [docs/alpha1.md](docs/alpha1.md).
 - A planned plane-to-plane location over exactly the span a hole's near depth states (from its
   entry along the axis, within the depths' 0.01 mm publication) is conveyed by that depth, so
   a coplanar multi-face shoulder on a floor measured from the entry face is stated once.
+- A planned step height sits on its faces' exact plane station, never a level cluster's
+  station: a cluster spanning several planes gives one height per plane (FTC-09's 98/100 height
+  is 48.1, not 47.625, and no longer repeated by a shoulder). Faces of a level that lie on no
+  principal plane (inclined, as on FTC-07 and mfcad 10156) give no height and are reported as
+  `deferred:inclined level:*`.
 
 ## 0.7.0-rc.2 (2026-11-29)
 
