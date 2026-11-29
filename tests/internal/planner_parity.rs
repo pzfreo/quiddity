@@ -1,6 +1,6 @@
 //! The dimensioning planner's output, `Input::from_recognition` then `plan`, for every part
 //! Specify's planner tests read: its own test parts (copied from specify-core
-//! `tests/fixtures`, into `tests/fixtures/specify`) and its corpus selection (specify-core
+//! `tests/fixtures`, into `tests/fixtures/specify`; assembly and spindle-sample at 9963b6df) and its corpus selection (specify-core
 //! `tests/common/corpus.rs` `SUBSET`). Ports of Specify's planner rules into `plan` are checked
 //! against this record: an intended difference is reviewed in the decompressed diff and
 //! re-recorded, as every Rust snapshot is.
@@ -13,10 +13,12 @@ use serde_json::{Value, json};
 /// Specify's own test parts.
 const SPECIFY: &[&str] = &[
     "GRM-02_shaft.step.gz",
+    "assembly.step.gz",
     "general_locations_plate.step.gz",
     "nist_ctc_05_asme1_ap242.stp.gz",
     "pin.step.gz",
     "plate.step.gz",
+    "spindle-sample.step.gz",
 ];
 
 /// specify-core `tests/common/corpus.rs` `SUBSET` (7269279b), as corpus paths without extension.

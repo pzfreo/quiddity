@@ -1768,3 +1768,30 @@ fn curved_ends_are_measured_at_their_tangent_on_real_parts() {
         assert!(from_end(&rs, "hole:155", axis).1 > 1.);
     }
 }
+#[test]
+fn a_plain_blind_holes_floor_gets_no_shoulder_on_specifys_parts() {
+    // Specify's whole-suite run (rc.2): a plain blind bore's flat floor must not acquire a
+    // step-level shoulder when the bore enters at a located face: the pin's 8 mm bore (floor
+    // face 5), and each pin of the assembly (one shoulder per pin body, not two).
+    let shoulders = |f: &str| {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/specify")
+            .join(f);
+        let part = crate::read_step_file(&path).unwrap();
+        let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+        i.steps
+            .shoulders
+            .iter()
+            .map(|p| (p.support.feature.clone(), p.body))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shoulders("pin.step.gz"), [("plane:2".to_string(), 0)]);
+    let assembly = shoulders("assembly.step.gz");
+    for body in [1, 2] {
+        assert_eq!(
+            assembly.iter().filter(|(_, b)| *b == body).count(),
+            1,
+            "{assembly:?}"
+        );
+    }
+}
