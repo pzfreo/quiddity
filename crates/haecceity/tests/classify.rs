@@ -114,8 +114,8 @@ fn clean_rays_agree_on_parity() {
 }
 
 /// cgb242 at (49.26782, 40.43407, -15.0979): B-spline face 715's side u = 1 collapses to a
-/// point, the corner where its edges 968 and 494 meet. The corner's v is arbitrary there, and its loop took the v it arrived
-/// with (1), so the boundary cut straight from (1, 1) to edge 494's far end (0, 0) and the
+/// point, the corner where its edges 968 and 494 meet. The corner's v is arbitrary there, and
+/// its loop took the v it arrived with (1), so the boundary cut straight from (1, 1) to edge 494's far end (0, 0) and the
 /// trimming domain lost the face's lower half: ray 6's crossing at uv (0.384, 0.052) was dropped
 /// (4 crossings, not 5). Run along the collapsed side, every clean ray agrees.
 #[test]
