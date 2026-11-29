@@ -23,3 +23,30 @@ axis). Both levels are read along the first reference face's outward normal (`di
 the caller maps them to its own messages. The module also exposes the plane and axis tests the
 datum candidates group with: `plane`, `axis`, `parallel`, `perpendicular`, `coplanar`,
 `same_axis`, `coaxial`.
+
+## `quiddity::datums`
+
+`candidates(part, &recognition, exclude) -> DatumCandidates { turned_axis, axes, planes }`:
+
+- `axes`: every `AxisGroup` (the coaxial cylinders of one diameter: `faces`, `diameter`, total
+  `area`, `origin` the axis point nearest the origin, `direction` with its largest component
+  positive), largest total area first; equal areas (within 1e-6 of the larger) put the larger
+  diameter, then the lower first face, first.
+- `turned_axis`: when the part is turned, the axis group to take the principal axis from. The
+  recognised turned steps (else a turned body's external cylinders, else bosses) must share one
+  axis and their area exceed that of the planes not square to it; then the largest seat among
+  them that `exclude` leaves, as its whole group. `None` otherwise.
+- `planes`: every `PlaneGroup`, the flat faces of one body facing the same way at one level
+  (`faces`, `face_areas`, `normal` outward, `offset` along it, total `area`), largest total area
+  first. `recess_faces` are the faces that belong to a recess: the planes of slots, channels,
+  pockets, section recesses (with their constituent faces) and holes, the planes at a slot's or
+  channel's ends, and a flat blind hole's bottom; `recess` is true when every face is one.
+
+`exclude` holds faces never to offer (Specify passes its threads and knurls): an axis group with
+one is left out, and excluded flat faces leave their groups; the turned-part test still counts
+them. Which group is datum A, B or C, the assembly contact preference and the "nearly as large"
+doubt stay with the caller; `face_areas` lets it choose by the largest single face, as Specify
+does.
+
+`coplanar_region(part, face)`: every flat face of the same body as `face` facing the same way at
+its level, connected to it or not (a coplanar pick); a face that is not a plane is alone.

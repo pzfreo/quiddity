@@ -8,6 +8,13 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Added
 
+- `quiddity::datums::candidates(part, &recognition, exclude)`: the datum candidates, as facts:
+  the turned axis when the part is turned (Specify's dominance test), every coaxial axis group
+  and every coplanar plane group by area, each plane group with its recess faces (slot, channel,
+  pocket, section-recess and hole planes, slot and channel end walls, flat hole bottoms); and
+  `datums::coplanar_region(part, face)` for a coplanar pick. Replaces the geometry in Specify's
+  `rules/datums.rs` (`primary_cylinder`, `turned_axis`, `recess_planes`, `planes_by_area`,
+  `coplanar_ids`) and the UI's `coplanarFaces`; the choice of A, B and C stays Specify's.
 - `haecceity::measure::between(part, from, to)`: the distance from coplanar flat faces to
   parallel flat faces at one level, or to one hole's axis, from exact planes and axes, refused
   with a named `MeasureRefusal`; and the plane/axis tests (`coplanar`, `coaxial`, `same_axis`,

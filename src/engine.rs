@@ -18,6 +18,8 @@ pub(crate) mod body;
 pub mod cli;
 #[path = "correspondence/mod.rs"]
 pub mod correspondence;
+#[path = "datums.rs"]
+pub mod datums;
 #[path = "evidence_view.rs"]
 pub mod evidence_view;
 #[path = "features/mod.rs"]
