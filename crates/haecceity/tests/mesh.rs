@@ -57,7 +57,8 @@ const KNOWN_FOLDED: &[(&str, f64, &str)] = &[
     (
         "cadgenbench_inputs/cgb202.step.gz",
         0.025,
-        "B-splines with a collapsed side: edges along it stand off the surface by more than the          triangles beside them are high (faces 774, 1435)",
+        "B-splines with a collapsed side: edges along it stand off the surface by more than the \
+         triangles beside them are high (faces 774, 1435)",
     ),
     (
         "cadgenbench_inputs/cgb203.step",
