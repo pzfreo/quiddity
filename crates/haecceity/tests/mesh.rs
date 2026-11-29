@@ -6,15 +6,15 @@
 //!   boundary's chords may cut off or add (its length times the deflection);
 //! - each closed shell whose faces all triangulate, none leaving out a folded triangle, is
 //!   watertight: every mesh edge is used exactly once each way;
-//! - triangles of analytic faces face outward (their normal agrees with the face's at the
-//!   centroid), but for the known few;
+//! - every triangle faces outward (its normal agrees with the face's at the centroid): one
+//!   folded against the surface is left out and counted ([`FaceMesh::folded_dropped`]);
 //! - the surface lies within the chordal deflection of a converged analytic face's mesh at
 //!   triangle centroids and at the midpoints of a sample of triangle sides (plus the edge
 //!   samples' own chord tolerance, which the boundary inherits);
 //! - two runs give the same mesh to the bit.
 //!
-//! What freeform faces do on these counts (inward triangles, deviation, faces stopped short of
-//! the deflections) is printed, not asserted.
+//! What freeform faces do on deviation and faces stopped short of the deflections is printed,
+//! not asserted.
 
 mod common;
 
@@ -47,44 +47,6 @@ const ANGULAR: f64 = 0.3;
 const KNOWN_REFUSALS: &[(&str, &[usize])] = &[
     ("cadgenbench_inputs/cgb202.step.gz", &[399]),
     ("inventory_refusal/14052.step.gz", &[1]),
-];
-
-/// Analytic faces with inward triangles, and how many: slivers beside a boundary side (a few
-/// thousandths as high as they are long), where refinement inserted points hard by a side it
-/// may not split (the side is shared with the neighbouring face) and the side's sag tilts the
-/// sliver over. cgb203 face 55: two of 322 triangles, 2.1 and 3.2 mm long along edge 179.
-///
-/// The torus faces of cgb207 and cgb242 listed are the same in a cusp: where an edge meets the
-/// tube's top circle (a boundary side along v = ±π/2) tangentially, the face between them
-/// narrows to nothing, and refinement fills the cusp with points ever nearer the circle, whose
-/// slivers stand across its sag (cgb242 face 420: two triangles 1.4 and 2.1 mm long at vertex 47,
-/// within 1e-7 of the circle in v). cgb242 faces 420, 424, 428 and 431 had none while the faces
-/// then refused beside them (422 to 430) had their shared edges thinned to the samples; cgb242
-/// face 10 had eight then and has none now.
-const KNOWN_INWARD: &[(&str, usize, usize)] = &[
-    ("cadgenbench_inputs/cgb202.step.gz", 1324, 10),
-    ("cadgenbench_inputs/cgb203.step", 55, 2),
-    ("cadgenbench_inputs/cgb203.step", 56, 2),
-    ("cadgenbench_inputs/cgb203.step", 57, 2),
-    ("cadgenbench_inputs/cgb203.step", 58, 2),
-    ("cadgenbench_inputs/cgb203.step", 59, 2),
-    ("cadgenbench_inputs/cgb203.step", 60, 2),
-    ("cadgenbench_inputs/cgb203.step", 61, 2),
-    ("cadgenbench_inputs/cgb207.step", 50, 16),
-    ("cadgenbench_inputs/cgb207.step", 54, 5),
-    ("cadgenbench_inputs/cgb207.step", 73, 6),
-    ("cadgenbench_inputs/cgb242.step.gz", 46, 4),
-    ("cadgenbench_inputs/cgb242.step.gz", 420, 2),
-    ("cadgenbench_inputs/cgb242.step.gz", 422, 3),
-    ("cadgenbench_inputs/cgb242.step.gz", 424, 2),
-    ("cadgenbench_inputs/cgb242.step.gz", 426, 3),
-    ("cadgenbench_inputs/cgb242.step.gz", 428, 5),
-    ("cadgenbench_inputs/cgb242.step.gz", 429, 3),
-    ("cadgenbench_inputs/cgb242.step.gz", 430, 4),
-    ("cadgenbench_inputs/cgb242.step.gz", 431, 2),
-    ("cadgenbench_inputs/cgb242.step.gz", 621, 1),
-    ("cadgenbench_inputs/cgb242.step.gz", 623, 1),
-    ("cadgenbench_inputs/cgb243.step.gz", 159, 4),
 ];
 
 fn deflection(part: &Part) -> f64 {
@@ -800,13 +762,11 @@ fn corpus_faces_mesh_watertight_outward_and_within_deflection() {
         all.area_failures
     );
     assert!(all.leaky.is_empty(), "not watertight: {:#?}", all.leaky);
-    let known: BTreeMap<(String, usize), usize> = KNOWN_INWARD
-        .iter()
-        .map(|&(file, face, n)| ((file.to_owned(), face), n))
-        .collect();
-    assert_eq!(
-        all.inward_analytic, known,
-        "inward triangles on analytic faces changed"
+    assert!(
+        all.inward_analytic.is_empty() && all.inward_freeform.is_empty(),
+        "inward triangles: {:?} {:#?}",
+        all.inward_analytic,
+        all.inward_freeform
     );
     assert!(
         all.deviation_analytic.is_empty(),
@@ -917,4 +877,108 @@ fn selected_affine_strip_keeps_its_interior_offset() {
                 .any(|p| { p[0] > 0.0 && p[0] < 1.0 && (p[1] - 0.00004).abs() < 1e-12 })
         );
     }
+}
+
+/// Specify-core's repro faces: no triangle over 1e-4 mm² faces against the surface (at the
+/// surface point nearest its centroid, from each corner's parameters), whether the face is
+/// meshed alone or with its part, and cgb203 face 4 (whose triangles refinement chased into a
+/// boundary side's gap) converges.
+#[test]
+fn repro_faces_fold_no_triangle_and_converge() {
+    let Some(dir) = common::corpus_dir() else {
+        assert!(std::env::var_os("QUIDDITY_CORPUS_REQUIRED").is_none());
+        return;
+    };
+    let cases: &[(&str, &[usize])] = &[
+        ("cadgenbench_inputs/cgb203.step", &[4, 55]),
+        ("cadgenbench_inputs/cgb202.step.gz", &[433]),
+        ("cadgenbench_inputs/cgb243.step.gz", &[537]),
+        ("cadgenbench/threaded_connector_109.step", &[8, 10, 12]),
+    ];
+    for &(file, faces) in cases {
+        let part = read_step_file(&dir.join(file)).unwrap();
+        let deflection = deflection(&part);
+        let whole = part.mesh(deflection, ANGULAR);
+        for &face in faces {
+            let alone = part.triangulate(face, deflection, ANGULAR).unwrap();
+            let surface = &part.faces[face].surface;
+            for mesh in [whole[face].as_ref().unwrap(), &alone] {
+                if (file, face) == ("cadgenbench_inputs/cgb203.step", 4) {
+                    assert!(mesh.converged, "{file} face {face}: not converged");
+                }
+                for (t, tri) in mesh.triangles.iter().enumerate() {
+                    if mesh.triangle_area(t) <= 1e-4 {
+                        continue;
+                    }
+                    let corners = tri.map(|k| mesh.points[k]);
+                    let centre = mean(&corners);
+                    let (_, (u, v)) = tri
+                        .iter()
+                        .filter_map(|&k| {
+                            let (u, v) = surface.parameters(centre, Some(mesh.uv[k]))?;
+                            Some((geom::dist(surface.value(u, v), centre), (u, v)))
+                        })
+                        .min_by(|a, b| a.0.total_cmp(&b.0))
+                        .unwrap();
+                    let doubled = geom::cross(
+                        geom::sub(corners[1], corners[0]),
+                        geom::sub(corners[2], corners[0]),
+                    );
+                    let normal = part.face_normal(face, u, v).unwrap();
+                    assert!(
+                        geom::dot(doubled, normal) > 0.0,
+                        "{file} face {face}: triangle {t} faces inward"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A face's parameter periods: a whole torus closes both ways at 2π; a plane neither way; a
+/// face the part does not have has none.
+#[test]
+fn face_periods_name_the_closed_directions() {
+    let torus = read_step_file(&common::fixtures().join("full_torus.step")).unwrap();
+    let tau = std::f64::consts::TAU;
+    let face = (0..torus.faces.len())
+        .find(|&f| torus.faces[f].surface.kind() == SurfaceType::Torus)
+        .unwrap();
+    assert_eq!(torus.face_periods(face), Some((Some(tau), Some(tau))));
+    assert_eq!(torus.face_periods(torus.faces.len()), None);
+    let plate = read_step_file(&common::fixtures().join("filleted_plate_with_holes.step")).unwrap();
+    let plane = (0..plate.faces.len())
+        .find(|&f| plate.faces[f].surface.kind() == SurfaceType::Plane)
+        .unwrap();
+    assert_eq!(plate.face_periods(plane), Some((None, None)));
+}
+
+/// The deviation path meshes a whole torus as a regular grid on the surface: outward, its area
+/// within 1% of the face's, every vertex the surface's own, none shared with an edge.
+#[test]
+fn a_whole_torus_meshes_as_a_grid_for_deviation() {
+    let part = read_step_file(&common::fixtures().join("full_torus.step")).unwrap();
+    let deflection = deflection(&part);
+    let face = (0..part.faces.len())
+        .find(|&f| part.faces[f].surface.kind() == SurfaceType::Torus)
+        .unwrap();
+    let mesh = part
+        .triangulate_for_deviation(face, deflection, ANGULAR)
+        .unwrap();
+    assert!(mesh.boundary.iter().all(Option::is_none));
+    assert_ne!(
+        Some(&mesh),
+        part.triangulate(face, deflection, ANGULAR).ok().as_ref()
+    );
+    let exact = part.face_moments(face).unwrap().area;
+    assert!(
+        (mesh.area() - exact).abs() <= 0.01 * exact,
+        "{}",
+        mesh.area()
+    );
+    let surface = &part.faces[face].surface;
+    for (k, &(u, v)) in mesh.uv.iter().enumerate() {
+        assert!(geom::dist(surface.value(u, v), mesh.points[k]) < 1e-9);
+    }
+    assert_outward_mesh(&part, face, &mesh, deflection);
 }

@@ -29,13 +29,17 @@
 //!    them. It is refined by inserting edge midpoints until the surface strays from no triangle
 //!    by more than the chordal deflection, the normals at an edge's ends differ by at most the
 //!    angular deflection, and no triangle leans from the surface by more than it. Boundary sides
-//!    are never split. A plane is meshed from its boundary alone.
+//!    are never split, so a triangle on one leaning only by that side's sag is not split for
+//!    its lean, and a triangle across a fold of a freeform parameterisation is settled. The
+//!    triangles are judged by the surface's points at their corners' parameters, not by a
+//!    boundary point's edge position. A plane is meshed from its boundary alone.
 //! 4. The triangles inside the polygons (by crossing parity, flooding the triangulation) are
 //!    mapped onto the exact surface and wound so their normal is the face's outward one:
 //!    counter-clockwise in (u, v) is along the surface's natural normal `Su × Sv`, which a
 //!    reversed face points against. Points that are one point in space (a pole's parameter
-//!    line, the two sides of a cut) are one vertex. A sliver folded against the surface is left
-//!    out and counted ([`FaceMesh::folded_dropped`]); a triangle too thin to see is kept.
+//!    line, the two sides of a cut) are one vertex. A sliver, or any triangle larger than a
+//!    speck, folded against the surface is left out and counted ([`FaceMesh::folded_dropped`]);
+//!    a triangle too thin to see that is not folded is kept.
 //!
 //! Honest failure: a face whose surface did not resolve, whose loops do not close or collapse,
 //! whose boundary crosses itself in parameter space even unthinned, whose boundary jumps across
@@ -98,8 +102,9 @@ pub struct FaceMesh {
     /// [`MAX_ROUNDS`] stopped it first.
     pub converged: bool,
     /// Triangles left out because they faced against the surface (a sliver or speck folded at a
-    /// degenerate side or corner, see `finish`), and their total area: kept count of so the gap
-    /// they leave is reported, not hidden.
+    /// degenerate side or corner, a ribbon face narrower than its boundary chords' sag, a fold
+    /// of a freeform parameterisation; see `finish`), and their total area: kept count of so
+    /// the gap they leave is reported, not hidden.
     pub folded_dropped: (usize, f64),
 }
 
@@ -180,6 +185,219 @@ impl Part {
             }
         }
     }
+}
+
+impl Part {
+    /// The periods of `face`'s surface parameters (u, v), as the mesher unwraps them: 2π in a
+    /// periodic direction of an analytic surface (a cylinder's u, a torus's u and v), and the
+    /// parameter range of a freeform surface in a direction whose two sides meet (a closed
+    /// B-spline surface, which the reader marks non-periodic); `None` in a direction that does
+    /// not close. A mesh's [`FaceMesh::uv`] may be unwrapped by whole periods past the
+    /// surface's range (a loop across a seam): reduce them by these to compare across a seam.
+    /// `None` when there is no such face.
+    pub fn face_periods(&self, face: usize) -> Option<(Option<f64>, Option<f64>)> {
+        let sheet = Sheet::new(&self.faces.get(face)?.surface);
+        Some((sheet.period[0], sheet.period[1]))
+    }
+
+    /// `face` triangulated for measuring how far a mesh strays from the surface (the
+    /// deviation a mesh achieves), rather than for display: like [`Part::triangulate`], but a
+    /// whole sphere bounded only by its poles' vertex loops is a latitude–longitude grid, and
+    /// a whole torus (both directions closed, every edge a seam) or a whole cylindrical band
+    /// (closed round, bounded by its end circles) is a regular grid, each spaced to the
+    /// `deflection` and half the `angular` deflection from its radii. Those grids avoid the
+    /// singular parameter-space triangulation of a pole and the slivers of a seamless band.
+    ///
+    /// A grid's points are the surface's at the grid's parameters, not its edges' points:
+    /// [`FaceMesh::boundary`] is `None` throughout and the face's mesh does not share its
+    /// neighbours' boundary points. Use [`Part::mesh`] for a watertight mesh.
+    pub fn triangulate_for_deviation(
+        &self,
+        face: usize,
+        deflection: f64,
+        angular: f64,
+    ) -> Result<FaceMesh, MeshRefusal> {
+        let refuse = |reason: String| MeshRefusal { reason };
+        let f = self
+            .faces
+            .get(face)
+            .ok_or_else(|| refuse(format!("no face {face} in the part")))?;
+        if !(deflection > 0.0 && deflection.is_finite()) {
+            return Err(refuse(format!(
+                "deflection {deflection} is not a positive length"
+            )));
+        }
+        if !(angular > 0.0 && angular.is_finite()) {
+            return Err(refuse(format!(
+                "angular deflection {angular} is not a positive angle"
+            )));
+        }
+        if let Surface::Sphere { radius, .. } = f.surface
+            && !f.loops.is_empty()
+            && f.loops.iter().all(|lp| lp.vertex.is_some())
+        {
+            let (_, _, lo, hi) = self
+                .uv_bounds(face)
+                .ok_or_else(|| refuse("the sphere has no parameter bounds".into()))?;
+            return sphere_grid(f, radius, lo, hi, deflection, angular).map_err(refuse);
+        }
+        if let Some(mesh) = periodic_grid(self, face, deflection, angular) {
+            return mesh.map_err(refuse);
+        }
+        self.triangulate(face, deflection, angular)
+    }
+}
+
+/// A grid's triangles wound outward, its points the surface's at `uv`.
+fn grid_mesh(
+    f: &crate::brep::Face,
+    uv: Vec<(f64, f64)>,
+    mut triangles: Vec<[usize; 3]>,
+) -> FaceMesh {
+    if f.reversed {
+        for triangle in &mut triangles {
+            triangle.swap(1, 2);
+        }
+    }
+    FaceMesh {
+        points: uv.iter().map(|&(u, v)| f.surface.value(u, v)).collect(),
+        boundary: vec![None; uv.len()],
+        uv,
+        triangles,
+        converged: true,
+        folded_dropped: (0, 0.0),
+    }
+}
+
+/// A whole sphere between latitudes `lo` and `hi` (its poles) as a latitude–longitude grid,
+/// rows and columns spaced so a chord across a cell sags no more than the deflection.
+fn sphere_grid(
+    f: &crate::brep::Face,
+    radius: f64,
+    lo: f64,
+    hi: f64,
+    deflection: f64,
+    angular: f64,
+) -> Result<FaceMesh, String> {
+    let angle = (3.0 * deflection / radius).sqrt().min(0.5 * angular);
+    let rows = ((hi - lo) / angle).ceil().max(2.0) as usize;
+    let columns = (TAU / angle).ceil().max(3.0) as usize;
+    if rows.saturating_mul(columns.saturating_add(1)) > MAX_VERTICES {
+        return Err(format!(
+            "the whole sphere's grid exceeds the {MAX_VERTICES}-vertex limit"
+        ));
+    }
+    let mut uv = vec![(0.0, lo)];
+    for row in 1..rows {
+        let v = lo + (hi - lo) * row as f64 / rows as f64;
+        for column in 0..=columns {
+            uv.push((TAU * column as f64 / columns as f64, v));
+        }
+    }
+    let north = uv.len();
+    uv.push((0.0, hi));
+    let mut triangles = Vec::new();
+    for column in 0..columns {
+        triangles.push([0, 2 + column, 1 + column]);
+        let last = 1 + (rows - 2) * (columns + 1) + column;
+        triangles.push([last, last + 1, north]);
+    }
+    for row in 0..rows - 2 {
+        for column in 0..columns {
+            let a = 1 + row * (columns + 1) + column;
+            let d = a + columns + 1;
+            triangles.extend([[a, a + 1, d + 1], [a, d + 1, d]]);
+        }
+    }
+    Ok(grid_mesh(f, uv, triangles))
+}
+
+/// A whole torus (both directions closed round, every edge used twice: seams) or a whole
+/// cylindrical band (closed round, its other edges circles of the cylinder at its ends) as a
+/// regular grid in its parameters, each curved direction spaced by its own radius (a
+/// cylinder's rulings are straight: one row); `None` for any other face.
+fn periodic_grid(
+    part: &Part,
+    face: usize,
+    deflection: f64,
+    angular: f64,
+) -> Option<Result<FaceMesh, String>> {
+    let f = &part.faces[face];
+    let (u0, u1, v0, v1) = part.uv_bounds(face)?;
+    if ((u1 - u0) - TAU).abs() > 1e-6 {
+        return None;
+    }
+    let mut uses = BTreeMap::new();
+    for &(edge, _) in f.loops.iter().flat_map(|lp| &lp.edges) {
+        *uses.entry(edge).or_insert(0_usize) += 1;
+    }
+    let spacing = |radius: f64| (2.0 * deflection / radius).sqrt().min(0.5 * angular);
+    let (columns, rows, closed_v) = match &f.surface {
+        Surface::Torus { major, minor, .. }
+            if major > minor
+                && *minor > 0.0
+                && ((v1 - v0) - TAU).abs() <= 1e-6
+                && !uses.is_empty()
+                && uses.values().all(|&n| n == 2) =>
+        {
+            (
+                ((u1 - u0) / spacing(major + minor)).ceil() as usize,
+                ((v1 - v0) / spacing(*minor)).ceil() as usize,
+                true,
+            )
+        }
+        Surface::Cylinder { frame, radius }
+            if !uses.is_empty()
+                && uses.iter().all(|(&edge, &n)| {
+                    if n == 2 {
+                        return true;
+                    }
+                    let tolerance = 1e-6 * radius.abs().max(1.0);
+                    match &part.edges[edge].curve {
+                        geom::Curve::Circle {
+                            frame: circle,
+                            radius: r,
+                        } => {
+                            let centre = frame.to_local(circle.origin);
+                            (r - radius).abs() < tolerance
+                                && centre[0].hypot(centre[1]) < tolerance
+                                && (centre[2] - v0).abs().min((centre[2] - v1).abs()) < tolerance
+                                && geom::dot(frame.z, circle.z).abs() > 1.0 - 1e-8
+                        }
+                        _ => false,
+                    }
+                }) =>
+        {
+            (((u1 - u0) / spacing(*radius)).ceil() as usize, 1, false)
+        }
+        _ => return None,
+    };
+    let columns = columns.max(3);
+    let rows = if closed_v { rows.max(3) } else { rows };
+    let rings = if closed_v { rows } else { rows + 1 };
+    if columns.saturating_mul(rings) > MAX_VERTICES {
+        return Some(Err(format!(
+            "the periodic grid exceeds the {MAX_VERTICES}-vertex limit"
+        )));
+    }
+    let mut uv = Vec::with_capacity(columns * rings);
+    for row in 0..rings {
+        let v = v0 + (v1 - v0) * row as f64 / rows as f64;
+        for column in 0..columns {
+            uv.push((u0 + (u1 - u0) * column as f64 / columns as f64, v));
+        }
+    }
+    let mut triangles = Vec::with_capacity(2 * rows * columns);
+    for row in 0..rows {
+        for column in 0..columns {
+            let a = row * columns + column;
+            let b = row * columns + (column + 1) % columns;
+            let c = ((row + 1) % rings) * columns + (column + 1) % columns;
+            let d = ((row + 1) % rings) * columns + column;
+            triangles.extend([[a, b, c], [a, c, d]]);
+        }
+    }
+    Some(Ok(grid_mesh(f, uv, triangles)))
 }
 
 impl PartMesher<'_> {
@@ -2341,7 +2559,13 @@ fn parameter_scale(
 struct Node {
     position: Point2<f64>,
     uv: (f64, f64),
+    /// The surface's point at `uv`: what refinement judges the triangles by.
     point: V3,
+    /// Where the mesh puts the vertex: `point`, but a boundary point's edge position (off the
+    /// surface by the edge's gap to it, which refinement must not chase: a triangle beside a
+    /// side whose points stand off the surface leans however near the side its third point
+    /// comes, and splitting it toward the side only folds it).
+    out: V3,
     normal: Option<V3>,
     key: Option<Key>,
 }
@@ -2481,12 +2705,13 @@ impl<'a> Mesher<'a> {
                         position: Point2::new(flush(b.uv.0 * scale.0), flush(b.uv.1 * scale.1)),
                         uv: b.uv,
                         point: b.point,
+                        out: b.point,
                         normal,
                         key: b.key,
                     }
                 } else {
                     Node {
-                        point: b.point,
+                        out: b.point,
                         key: b.key,
                         ..mesher.node(b.uv)
                     }
@@ -2508,7 +2733,7 @@ impl<'a> Mesher<'a> {
                     // one triangulation vertex; any other two points in one place cross.
                     let touching = data.key.is_some()
                         && node.key.is_some()
-                        && geom::dist(data.point, node.point) <= 1e-6 * deflection;
+                        && geom::dist(data.out, node.out) <= 1e-6 * deflection;
                     if data.key != node.key && !touching {
                         return Err(CROSSES.into());
                     }
@@ -2556,6 +2781,7 @@ impl<'a> Mesher<'a> {
             position: Point2::new(flush(position.x), flush(position.y)),
             uv,
             point,
+            out: point,
             normal,
             key: None,
         }
@@ -2625,9 +2851,12 @@ impl<'a> Mesher<'a> {
     /// than the angular deflection (a thin triangle across a curve can meet the chordal test
     /// and still stand askew, overstating the area: the Schwarz lantern); it is split along its
     /// longest inner edge, or at its centroid when every edge is the boundary. Boundary edges
-    /// are never split.
+    /// are never split, so a triangle on one that leans by more than the angular deflection
+    /// through that side's sag alone is not split for its lean. Triangles are judged by the
+    /// surface's points at their corners' parameters, not by a boundary point's edge position.
     fn refine(&mut self, deflection: f64, angular: f64) -> bool {
         let angle_test = AngularTest::new(angular, true);
+        let lean_limit = angular.min(1.5).tan();
         let mut edge_values = Vec::new();
         let mut face_values = Vec::new();
         let mut settled = Vec::new();
@@ -2700,6 +2929,22 @@ impl<'a> Mesher<'a> {
                 // line) has no steady plane to lean: it is not judged by its lean (one folded
                 // against the surface is left out of the mesh, see `finish`).
                 let doubled = geom::cross(geom::sub(b.point, a.point), geom::sub(c.point, a.point));
+                // A triangle facing against the surface at every corner while the corners'
+                // normals agree with each other lies across a fold of the parameterisation (a
+                // freeform surface whose parameter lines double back): the surface is flat
+                // there, and any triangle straddling the fold is inverted however small, so
+                // splitting it only cascades. It is settled; `finish` leaves it out, counted.
+                let normals = [a.normal, b.normal, c.normal];
+                if let [Some(na), Some(nb), Some(nc)] = normals
+                    && size <= deflection
+                    && [na, nb, nc].iter().all(|&n| geom::dot(doubled, n) < 0.0)
+                    && !angle_test.exceeded(na, nb)
+                    && !angle_test.exceeded(nb, nc)
+                    && !angle_test.exceeded(nc, na)
+                {
+                    settled[face.fix().index()] = Some(identity);
+                    continue;
+                }
                 let askew = size > 1e-3 * deflection
                     && geom::norm(doubled) > 1e-3 * size * size
                     && geom::unit(doubled).is_some_and(|n| {
@@ -2707,6 +2952,36 @@ impl<'a> Mesher<'a> {
                             .into_iter()
                             .flatten()
                             .any(|m| angle_test.exceeded(n, m))
+                    })
+                    // A triangle on a boundary side leans by that side's sag (the surface's
+                    // distance from the chord at its middle) over the triangle's height above
+                    // it. Once that lean alone exceeds the angular deflection, splitting an
+                    // inner edge only brings the third point nearer the side, which may not be
+                    // split, and leans the child further, down to slivers folded over the side:
+                    // it is not judged by its lean. (A third point beyond the side's ends in
+                    // parameter space, as a pole's at the end of a meridian side, is not beside
+                    // it: splitting does help there.)
+                    && !face.adjacent_edges().into_iter().any(|edge| {
+                        edge.as_undirected().is_constraint_edge() && {
+                            let [p, q] = edge.vertices().map(|v| *v.data());
+                            let r = edge
+                                .opposite_vertex()
+                                .map_or(p.position, |v| v.data().position);
+                            let (p2, q2) = (p.position, q.position);
+                            let side = (q2.x - p2.x, q2.y - p2.y);
+                            let along = (side.0 * (r.x - p2.x) + side.1 * (r.y - p2.y))
+                                / (side.0 * side.0 + side.1 * side.1);
+                            let length = geom::dist(p.point, q.point);
+                            let mid = self.mean_uv(&[p, q]);
+                            let sag = segment_distance(
+                                self.surface.value(mid.0, mid.1),
+                                p.point,
+                                q.point,
+                            );
+                            (0.0..1.0).contains(&along)
+                                && length > 0.0
+                                && geom::norm(doubled) / length * lean_limit < sag
+                        }
                     });
                 let off = if askew {
                     0.
@@ -2741,6 +3016,36 @@ impl<'a> Mesher<'a> {
         false
     }
 
+    /// Whether a triangle (its doubled area vector, along `Su × Sv` when it faces the right
+    /// way) faces against the surface at the surface's point nearest its centroid, found from
+    /// each corner's parameters. A triangle whose corners' and middle's normals all agree with
+    /// it is not inverted.
+    fn faces_against(&self, doubled: V3, corners: [Node; 3]) -> bool {
+        let mid = (
+            corners.iter().map(|n| n.uv.0).sum::<f64>() / 3.0,
+            corners.iter().map(|n| n.uv.1).sum::<f64>() / 3.0,
+        );
+        let agrees = |n: Option<V3>| n.is_none_or(|n| geom::dot(doubled, n) > 0.0);
+        if corners.iter().all(|c| agrees(c.normal)) && agrees(self.surface.normal(mid.0, mid.1)) {
+            return false;
+        }
+        let centre = geom::scale(
+            geom::add(geom::add(corners[0].out, corners[1].out), corners[2].out),
+            1.0 / 3.0,
+        );
+        let surface = self.surface.surface;
+        corners
+            .iter()
+            .filter_map(|c| {
+                let hint = self.surface.wrapped(c.uv.0, c.uv.1);
+                let (u, v) = surface.parameters(centre, Some(hint))?;
+                let normal = surface.normal(u, v)?;
+                Some((geom::dist(surface.value(u, v), centre), normal))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .is_some_and(|(_, n)| geom::dot(doubled, n) <= 0.0)
+    }
+
     /// The inside triangles on the surface, wound outward, with degenerate ones (no area in
     /// space: two corners one point, as on a pole) left out.
     fn finish(self, reversed: bool, deflection: f64) -> FaceMesh {
@@ -2766,7 +3071,7 @@ impl<'a> Mesher<'a> {
                 continue;
             }
             let corners = face.vertices();
-            let [a, b, c] = corners.map(|v| v.data().point);
+            let [a, b, c] = corners.map(|v| v.data().out);
             let longest = geom::dist(a, b).max(geom::dist(b, c)).max(geom::dist(c, a));
             let [na, nb, nc] = corners.map(|v| *v.data());
             let doubled = geom::cross(geom::sub(b, a), geom::sub(c, a));
@@ -2800,12 +3105,22 @@ impl<'a> Mesher<'a> {
                 folded_dropped.1 += 0.5 * geom::norm(doubled);
                 continue;
             }
+            // Any other triangle larger than a speck that faces against the surface (at the
+            // surface's point nearest its centroid) is folded too, however thin: a face
+            // narrower than its boundary chords' sag (a thread's run-out ribbon), or a point
+            // nearer a boundary side than that side's points stand off the surface. It is left
+            // out and counted, not shown inside out.
+            if !speck && self.faces_against(doubled, [na, nb, nc]) {
+                folded_dropped.0 += 1;
+                folded_dropped.1 += 0.5 * geom::norm(doubled);
+                continue;
+            }
             let mut tri = corners.map(|v| {
                 let k = v.fix().index();
                 if index[k] == usize::MAX {
                     let data = v.data();
                     let mut add = || {
-                        points.push(data.point);
+                        points.push(data.out);
                         uv.push(data.uv);
                         boundary.push(match data.key {
                             Some(Key::Shared(p) | Key::Pole(_, Some(p))) => Some(p),

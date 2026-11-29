@@ -96,6 +96,12 @@ in [docs/alpha1.md](docs/alpha1.md).
   never a principal-axis snap or a value-matching guess; an angle locates in every direction
   (`direction: None`); a datum hole is the origin across its axis where no other datum plane
   measures. Specify's feature_table.rs `Located`.
+- haecceity meshing API for Specify's swap to `Part::triangulate`/`Part::mesh`:
+  `cloud::thin_chordal` (an edge polyline thinned to the chordal deflection alone, for edge
+  overlays), `Part::face_periods` (a face's parameter periods, including a closed freeform
+  surface's, for seam cuts), and `Part::triangulate_for_deviation` (opt-in: a whole sphere as a
+  latitude–longitude grid and a whole torus or cylindrical band as a regular grid, otherwise
+  `triangulate`), ported from Specify's `triangulate.rs`.
 
 ### Changed
 
@@ -142,6 +148,15 @@ in [docs/alpha1.md](docs/alpha1.md).
   faces and CTC-02's 2°, 3° and 5° faces are deferred; 0 locates every inclined plane.
 
 ### Fixed
+
+- haecceity's mesher no longer leaves triangles facing into the solid: refinement judges
+  triangles by the surface's points at their corners' parameters (not by a boundary point's edge
+  position, off the surface by the edge's gap), stops splitting a triangle on a boundary side
+  whose lean comes from that side's sag alone, and settles triangles across a fold of a freeform
+  parameterisation; any triangle still facing against the surface, larger than a speck, is left
+  out and counted in `FaceMesh::folded_dropped`. Over the 100-file corpus (`Part::mesh`, the
+  surface point nearest each centroid): faces with inward triangles over 1e-4 mm² 212 → 0,
+  faces stopped short of the deflections 27 → 1 (13975 face 1), triangles 1.21 M → 1.07 M.
 
 - mfcad 10127's bore floor is now measured by its depth: stage 2 locates the bore's entry plane,
   so rc.3's unlocated-entry exception no longer applies to it (cgb217's 24.5 bores keep theirs).
