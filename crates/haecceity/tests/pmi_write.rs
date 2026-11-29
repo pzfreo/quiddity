@@ -9577,3 +9577,122 @@ fn material_identifier_fallback_is_nonempty_and_preserves_separate_name_presence
         assert_verified(&before, &again, &p);
     }
 }
+
+/// Two derived axes of one CTC-02 hole's stages, each with an equal explicit
+/// `cartesian_point` (Specify's far-step depths both start at the axis point on the sloping
+/// far face): each derived aspect identifies its own point item, so the write keeps
+/// item_identified_representation_usage UR1, and each reads back with its point.
+#[test]
+fn derived_aspects_with_equal_supplemental_points_write_and_read_back() {
+    let f = fixture("ap242/nist/nist_ctc_02_asme1_ap242-e2.stp.gz");
+    // Two coaxial stage cylinders (r 57.5 and r 37.5) on the axis x = 0, z = -140.
+    let face = |id: u64| f.parts[0].faces.iter().position(|&x| x == id).unwrap();
+    let stages = [face(2616), face(2956)];
+    let depth = |from: usize, to: usize| {
+        let mut built = Dimension::new(
+            DimensionKind::Location {
+                from: FeatureId(from),
+                to: FeatureId(to),
+                kind: LocationKind::LinearDistance,
+                path: None,
+                directed: false,
+                angle: None,
+            },
+            DimTolerance::None,
+        );
+        built.nominal = Some(mm("10"));
+        built
+    };
+    let mut p = PartPmi::default();
+    p.features = vec![
+        faces(&[stages[0]]),
+        faces(&[stages[1]]),
+        Feature::Derived {
+            kind: DerivedKind::Derived,
+            from: vec![FeatureId(0)],
+            geometry: None,
+        },
+        Feature::Derived {
+            kind: DerivedKind::Derived,
+            from: vec![FeatureId(1)],
+            geometry: None,
+        },
+    ];
+    p.dimensions = vec![depth(2, 3)];
+    // The computed axes, as the reader derives them.
+    let computed: Vec<DerivedGeometry> = {
+        let w = write(&f, &[(PartId(0), p.clone())], Mode::Replace).unwrap();
+        let r = &w.read.parts[0];
+        r.features
+            .iter()
+            .filter_map(|x| match x {
+                Feature::Derived {
+                    geometry: Some(g), ..
+                } => Some(r.derived_geometry[g.0].clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(computed.len(), 2);
+    let point = || {
+        let coordinates = ["0.", "44.913289501", "-140."]
+            .iter()
+            .map(|c| GeometryValue::Real(dec(c)))
+            .collect();
+        let mut item = GeometryItem::default();
+        item.leaves = vec![(
+            "CARTESIAN_POINT".into(),
+            vec![
+                GeometryValue::Text(String::new()),
+                GeometryValue::List(coordinates),
+            ],
+        )];
+        let mut g = Geometry::new(item);
+        g.length_unit = Some(LengthUnit::Millimetre);
+        g
+    };
+    p.geometry = vec![point(), point()];
+    p.derived_geometry = computed
+        .into_iter()
+        .enumerate()
+        .map(|(i, mut g)| {
+            g.supplemental = vec![GeometryId(i)];
+            g
+        })
+        .collect();
+    for (i, d) in [2, 3].into_iter().enumerate() {
+        let Feature::Derived { geometry, .. } = &mut p.features[d] else {
+            unreachable!()
+        };
+        *geometry = Some(DerivedGeometryId(i));
+    }
+    let w = written(&f, &p);
+    let r = &w.read.parts[0];
+    let points: Vec<_> = r
+        .derived_geometry
+        .iter()
+        .map(|g| {
+            assert_eq!(g.supplemental.len(), 1);
+            &r.geometry[g.supplemental[0].0]
+        })
+        .collect();
+    assert_eq!(points.len(), 2);
+    assert!(points.iter().all(|g| g.item == point().item), "{points:?}");
+    // Two equal point items, each identified once.
+    let points: BTreeSet<u64> = w
+        .added()
+        .into_iter()
+        .filter(|&id| w.names(id) == ["geometric_item_specific_usage"])
+        .map(|id| w.text(id))
+        .filter_map(|t| {
+            let item: u64 = t
+                .rsplit('#')
+                .next()?
+                .trim_end_matches([')', ';'])
+                .parse()
+                .ok()?;
+            (w.names(item) == ["cartesian_point"]).then_some(item)
+        })
+        .collect();
+    assert_eq!(points.len(), 2);
+}

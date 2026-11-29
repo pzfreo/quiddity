@@ -3580,13 +3580,63 @@ impl<'a> PartPlan<'a> {
                 new_items.push((g, r));
             }
         }
-        if !new_items.is_empty() {
+        // A derived aspect identifies its explicit items itself (§5.1.4), and an item is
+        // identified once per representation (item_identified_representation_usage UR1): a
+        // derived aspect whose item (by value) another aspect already identifies gets its own
+        // equal item.
+        let mut identified: BTreeSet<R> = BTreeSet::new();
+        let item_of = |g: usize| {
+            st.geometry
+                .get(&g)
+                .map(|&(r, _)| r)
+                .or_else(|| new_items.iter().find(|(x, _)| *x == g).map(|&(_, r)| r))
+        };
+        for f in &p.features {
+            if let Feature::Items(items) = f {
+                for a in items {
+                    if let Anchor::Geometry(g) = a {
+                        identified.extend(item_of(g.0));
+                    }
+                }
+            }
+        }
+        let mut copies: Vec<((usize, usize), R)> = Vec::new();
+        for (i, f) in p.features.iter().enumerate() {
+            let Feature::Derived {
+                geometry: Some(d), ..
+            } = f
+            else {
+                continue;
+            };
+            let mut seen = BTreeSet::new();
+            for g in &p.derived_geometry[d.0].supplemental {
+                if !seen.insert(g.0) {
+                    continue;
+                }
+                let Some(r) = item_of(g.0) else { continue };
+                if !identified.insert(r) {
+                    let item = &p.geometry[g.0].item;
+                    let first = memo.remove(item);
+                    let copy = geometry_item(em, item, &mut memo)?;
+                    if let Some(first) = first {
+                        memo.insert(item.clone(), first);
+                    }
+                    identified.insert(copy);
+                    copies.push(((i, g.0), copy));
+                }
+            }
+        }
+        if !new_items.is_empty() || !copies.is_empty() {
             let cgr = em.simple(
                 "constructive_geometry_representation",
                 &[
                     ("name", s("supplemental geometry")),
                     ("items", {
-                        let items: Vec<_> = new_items.iter().map(|(_, r)| *r).collect();
+                        let items: Vec<_> = new_items
+                            .iter()
+                            .map(|&(_, r)| r)
+                            .chain(copies.iter().map(|&(_, r)| r))
+                            .collect();
                         #[cfg(feature = "json-import")]
                         let items = if self.identifiers.is_some() {
                             let mut seen = BTreeSet::new();
@@ -3610,6 +3660,9 @@ impl<'a> PartPlan<'a> {
             )?;
             for (g, r) in new_items {
                 st.geometry.insert(g, (r, Some(cgr)));
+            }
+            for (k, r) in copies {
+                st.derived_geometry.insert(k, (r, Some(cgr)));
             }
         }
 
@@ -5765,13 +5818,20 @@ impl<'a> PartPlan<'a> {
                     geometry: Some(g), ..
                 } = &self.pmi.features[c]
                 {
-                    let items: Vec<Anchor> = self.pmi.derived_geometry[g.0]
-                        .supplemental
-                        .iter()
-                        .copied()
-                        .map(Anchor::Geometry)
-                        .collect();
-                    self.usages(em, st, pds, r, None, &items)?;
+                    let mut keys = Vec::new();
+                    let mut seen = BTreeSet::new();
+                    for s in &self.pmi.derived_geometry[g.0].supplemental {
+                        if seen.insert(s.0) {
+                            let item = st
+                                .derived_geometry
+                                .get(&(c, s.0))
+                                .copied()
+                                .unwrap_or(st.geometry[&s.0]);
+                            let (item, rep) = self.geometry_key(em, item)?;
+                            keys.push((rep, vec![item]));
+                        }
+                    }
+                    self.keyed_usages(em, st, pds, r, None, keys)?;
                 }
                 st.features.insert(c, r);
                 r
@@ -5862,29 +5922,31 @@ impl<'a> PartPlan<'a> {
                         (em.reference(id)?, em.reference(rep)?)
                     }
                 }
-                Anchor::Geometry(g) => {
-                    let (r, rep) = st.geometry[&g.0];
-                    let rep = match (rep, r) {
-                        (Some(rep), _) => rep,
-                        (None, R::Old(id)) => {
-                            em.reference(geometry_rep(self.doc, id).ok_or_else(|| {
-                                WriteError::Internal(format!(
-                                    "geometry #{id} is in no representation"
-                                ))
-                            })?)?
-                        }
-                        (None, R::New(_)) => {
-                            return Err(WriteError::Internal(
-                                "new geometry without its representation".into(),
-                            ));
-                        }
-                    };
-                    (r, rep)
-                }
+                Anchor::Geometry(g) => self.geometry_key(em, st.geometry[&g.0])?,
             };
             out.push((rep, vec![item]));
         }
         Ok(out)
+    }
+
+    /// A supplemental geometry item and its representation.
+    fn geometry_key(
+        &self,
+        em: &mut Emitter<'_>,
+        (r, rep): (R, Option<R>),
+    ) -> Result<(R, R), WriteError> {
+        let rep = match (rep, r) {
+            (Some(rep), _) => rep,
+            (None, R::Old(id)) => em.reference(geometry_rep(self.doc, id).ok_or_else(|| {
+                WriteError::Internal(format!("geometry #{id} is in no representation"))
+            })?)?,
+            (None, R::New(_)) => {
+                return Err(WriteError::Internal(
+                    "new geometry without its representation".into(),
+                ));
+            }
+        };
+        Ok((r, rep))
     }
 
     /// The usage of `item` in `rep` defining `definition`: a `geometric_item_specific_usage`.
@@ -6169,6 +6231,19 @@ impl<'a> PartPlan<'a> {
         items: &[Anchor],
     ) -> Result<(), WriteError> {
         let keys = self.usage_keys(em, st, items)?;
+        self.keyed_usages(em, st, pds, feature, own, keys)
+    }
+
+    /// [`Self::usages`] of the usage keys of the feature's items.
+    fn keyed_usages(
+        &self,
+        em: &mut Emitter<'_>,
+        st: &mut Emitted,
+        pds: R,
+        feature: R,
+        own: Option<usize>,
+        keys: Vec<(R, Vec<R>)>,
+    ) -> Result<(), WriteError> {
         let several = keys.len() > 1;
         for (rep, items) in keys {
             let [item] = items[..] else {
@@ -8226,6 +8301,9 @@ struct Emitted {
     features: BTreeMap<usize, R>,
     /// Geometry → its item and, for a new one, the representation holding it.
     geometry: BTreeMap<usize, (R, Option<R>)>,
+    /// (Derived feature, geometry) → its own equal item, where another aspect identifies the
+    /// geometry's item, and the representation holding it.
+    derived_geometry: BTreeMap<(usize, usize), (R, Option<R>)>,
     datums: BTreeMap<usize, R>,
     targets: BTreeMap<usize, R>,
     dimensions: BTreeMap<usize, R>,
