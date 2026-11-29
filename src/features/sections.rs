@@ -1019,3 +1019,170 @@ pub fn occurrence_geometry(
     })
 }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn section(vertices: &[[f64; 3]]) -> Checked<PlanarSection> {
+        PlanarSection::new(
+            vertices
+                .iter()
+                .map(|&[x, y, bulge]| SectionVertex::new([x, y], bulge).unwrap())
+                .collect(),
+        )
+    }
+
+    fn check(rows: Vec<(Checked<()>, &str)>) {
+        for (result, expected) in rows {
+            assert_eq!(result.err().map(|e| e.0), Some(expected), "{expected}");
+        }
+    }
+
+    /// Each invalid closed section, with the refusal it must give.
+    #[test]
+    fn invalid_sections_are_refused() {
+        let s = |v: &[[f64; 3]]| section(v).map(drop);
+        check(vec![
+            (s(&[[0.0, 0.0, 0.0]]), "section needs at least two vertices"),
+            (
+                s(&[[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]),
+                "adjacent section vertices must be distinct",
+            ),
+            (
+                s(&[
+                    [0.0, 0.0, 0.0],
+                    [2.0, 2.0, 0.0],
+                    [0.0, 2.0, 0.0],
+                    [2.0, 0.0, 0.0],
+                ]),
+                "section boundary must be simple",
+            ),
+            (
+                s(&[
+                    [-2.0, 0.0, 1.0],
+                    [2.0, 0.0, 0.0],
+                    [0.0, -2.0, 1.0],
+                    [0.0, 2.0, 0.0],
+                ]),
+                "adjacent section edges meet away from their shared endpoint",
+            ),
+            (
+                s(&[[0.0, 0.0, 1e-13], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]),
+                "serialization would collapse a nonzero arc",
+            ),
+            (
+                s(&[[0.0, 0.0, 0.0], [0.0004, 0.0004, 0.0], [1.0, 0.0, 0.0]]),
+                "serialization would collapse distinct vertices",
+            ),
+            (
+                s(&[
+                    [2.9043848088529707, 0.6959148088332885, 4.861127260347701],
+                    [-6.906520869503443, -0.4239503385675043, 0.0],
+                ]),
+                "serialized section moves its boundary beyond local tolerance",
+            ),
+        ]);
+    }
+
+    /// Each invalid principal or canonical frame request, with the refusal it must give.
+    #[test]
+    fn invalid_frame_requests_are_refused() {
+        check(vec![
+            (
+                LocalFrame::principal("q", [0.0; 3]).map(drop),
+                "axis must be 'x', 'y', or 'z'",
+            ),
+            (
+                LocalFrame::principal("z", [f64::NAN, 0.0, 0.0]).map(drop),
+                "centroid must be finite",
+            ),
+            (
+                LocalFrame::canonical([0.0, 0.0, 1.0], [0.0, f64::INFINITY, 0.0]).map(drop),
+                "centroid must be finite",
+            ),
+            (
+                LocalFrame::canonical([0.0; 3], [0.0; 3]).map(drop),
+                "direction is nonfinite or degenerate",
+            ),
+        ]);
+    }
+
+    /// A 4 × 2 rectangle centred on the origin, unless shifted along `u`.
+    fn rectangle(shift: f64) -> PlanarSection {
+        PlanarSection::polygon(&[
+            [-2.0 + shift, -1.0],
+            [2.0 + shift, -1.0],
+            [2.0 + shift, 1.0],
+            [-2.0 + shift, 1.0],
+        ])
+        .unwrap()
+    }
+
+    /// The occurrence of *section* in *frame* over *interval*, and its published geometry.
+    fn published(
+        frame: LocalFrame,
+        interval: (f64, f64),
+        section: PlanarSection,
+    ) -> Checked<OccurrenceGeometry> {
+        let mut issuer = BodyRefIssuer::default();
+        let occurrence = SectionOccurrence::new(
+            issuer.issue(None)?,
+            frame,
+            interval,
+            section,
+            SectionEnds::new(false, false)?,
+        )?;
+        occurrence_geometry(&occurrence, &issuer)
+    }
+
+    /// Each invalid occurrence, or one that serialization would move, with the refusal it must
+    /// give.
+    #[test]
+    fn invalid_occurrences_are_refused() {
+        let z = |origin: V3| {
+            LocalFrame::new(origin, [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]).unwrap()
+        };
+        let oblique = LocalFrame::new(
+            [0.0; 3],
+            [0.2672612419124244, 0.5345224838248488, 0.8017837257372732],
+            [
+                0.9636241116594316,
+                -0.14824986333222026,
+                -0.22237479499833038,
+            ],
+            [
+                1.3877787807814457e-17,
+                0.8320502943378438,
+                -0.5547001962252291,
+            ],
+        )
+        .unwrap();
+        check(vec![
+            (
+                published(z([0.0; 3]), (f64::NAN, 1.0), rectangle(0.0)).map(drop),
+                "run interval must be finite and increasing",
+            ),
+            (
+                published(z([0.0; 3]), (1.0, 1.0), rectangle(0.0)).map(drop),
+                "run interval must be finite and increasing",
+            ),
+            (
+                published(z([0.0; 3]), (-1.0, 1.0), rectangle(1.0)).map(drop),
+                "section occurrence requires an origin-centred intrinsic section",
+            ),
+            (
+                published(z([0.0, 0.0, 1.0]), (-1.0, 1.0), rectangle(0.0)).map(drop),
+                "section occurrence frame origin must be perpendicular to its run",
+            ),
+            (
+                published(z([0.0; 3]), (0.0, 0.0004), rectangle(0.0)).map(drop),
+                "serialized run interval collapses",
+            ),
+            (
+                published(oblique, (-1e6, 1e6), rectangle(0.0)).map(drop),
+                "serialized occurrence moves its geometry beyond local tolerance",
+            ),
+        ]);
+    }
+}

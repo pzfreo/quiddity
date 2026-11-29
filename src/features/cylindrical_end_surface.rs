@@ -193,4 +193,78 @@ mod tests {
             "height bounds need a complete polygon"
         );
     }
+
+    fn cylinder(
+        kind: &str,
+        point: V3,
+        direction: V2,
+        radius: f64,
+        branch: &str,
+    ) -> Checked<CylindricalEndSurface> {
+        CylindricalEndSurface::new(kind, Placed::exact(point), direction, radius, branch)
+    }
+
+    /// Each invalid end value or query, with the refusal it must give.
+    #[test]
+    fn invalid_end_values_are_refused() {
+        let unit = || cylinder("cylinder", [0.0; 3], [1.0, 0.0], 20.0, "positive").unwrap();
+        let rows: Vec<(Checked<()>, &str)> = vec![
+            (
+                cylinder("sphere", [0.0; 3], [1.0, 0.0], 20.0, "positive").map(drop),
+                "cylindrical end needs an explicit cylinder type and branch",
+            ),
+            (
+                cylinder("cylinder", [0.0; 3], [1.0, 0.0], 20.0, "upper").map(drop),
+                "cylindrical end needs an explicit cylinder type and branch",
+            ),
+            (
+                cylinder("cylinder", [0.0; 3], [1.0, 0.0], 0.0, "positive").map(drop),
+                "cylindrical end needs finite axis values and positive radius",
+            ),
+            (
+                cylinder(
+                    "cylinder",
+                    [f64::NAN, 0.0, 0.0],
+                    [1.0, 0.0],
+                    20.0,
+                    "positive",
+                )
+                .map(drop),
+                "cylindrical end needs finite axis values and positive radius",
+            ),
+            (
+                cylinder("cylinder", [0.0; 3], [1.0, 0.0], 1.0000001, "positive").map(drop),
+                "cylindrical end values serialize at six decimal places",
+            ),
+            (
+                cylinder("cylinder", [0.0; 3], [0.0, 0.0], 20.0, "positive").map(drop),
+                "cylinder axis direction must be unit length",
+            ),
+            (
+                cylinder("cylinder", [0.0; 3], [-1.0, 0.0], 20.0, "positive").map(drop),
+                "cylinder axis direction must have canonical sign",
+            ),
+            (
+                cylinder("cylinder", [1.0, 0.0, 0.0], [1.0, 0.0], 20.0, "positive").map(drop),
+                "cylinder axis point must be closest to the frame origin",
+            ),
+            (
+                unit().height([0.0, f64::NAN]).map(drop),
+                "section point must contain two finite values",
+            ),
+            (
+                unit().height([0.0, 20.0]).map(drop),
+                "cylinder branch must exist strictly over the complete profile",
+            ),
+            (
+                unit()
+                    .polygon_height_bounds(&[[-1.0, -21.0], [1.0, -21.0], [0.0, 0.0]])
+                    .map(drop),
+                "cylinder branch must exist strictly over the complete profile",
+            ),
+        ];
+        for (result, expected) in rows {
+            assert_eq!(result.err().map(|e| e.0), Some(expected), "{expected}");
+        }
+    }
 }

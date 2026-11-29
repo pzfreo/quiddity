@@ -1176,3 +1176,570 @@ impl SectionRecessDocument {
         &self.patterns
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check(rows: Vec<(Checked<()>, &str)>) {
+        for (result, expected) in rows {
+            assert_eq!(result.err().map(|e| e.0), Some(expected), "{expected}");
+        }
+    }
+
+    fn vertices(points: &[[f64; 3]]) -> Vec<PassageSectionVertex> {
+        points
+            .iter()
+            .map(|&[x, y, bulge]| PassageSectionVertex::new([x, y], bulge).unwrap())
+            .collect()
+    }
+
+    fn open(points: &[[f64; 3]], opening: [V2; 2], side: Option<&str>) -> Checked<()> {
+        OpenSectionProfile::new("open", vertices(points), opening, side).map(drop)
+    }
+
+    fn closed(points: &[[f64; 3]]) -> SectionProfile {
+        SectionProfile::Closed(ClosedSectionProfile::new("closed", vertices(points)).unwrap())
+    }
+
+    /// A closed square of half-width *h* centred on the origin.
+    fn square(h: f64) -> SectionProfile {
+        closed(&[[-h, -h, 0.0], [h, -h, 0.0], [h, h, 0.0], [-h, h, 0.0]])
+    }
+
+    /// The closed triangle the cylindrical-end rows share.
+    fn triangle() -> SectionProfile {
+        closed(&[[-2.0, -1.0, 0.0], [2.0, -1.0, 0.0], [0.0, 2.0, 0.0]])
+    }
+
+    /// The canonical frame along z.
+    fn frame() -> PassageFrame {
+        PassageFrame::new(
+            Placed::exact([0.0; 3]),
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+        )
+        .unwrap()
+    }
+
+    fn plane(gradient: V2) -> EndSurface {
+        EndSurface::Planar(PlanarEndSurface::new("plane", gradient).unwrap())
+    }
+
+    fn term(height: f64, gradient: V2) -> PlanarEndTerm {
+        PlanarEndTerm::new(Placed::exact(height), gradient).unwrap()
+    }
+
+    fn envelope(operator: &str, height: f64) -> EndSurface {
+        EndSurface::PlanarEnvelope(
+            PlanarEnvelopeEndSurface::new(
+                "plane_envelope",
+                operator,
+                [term(height, [0.0, 0.0]), term(height, [0.2, 0.0])],
+            )
+            .unwrap(),
+        )
+    }
+
+    fn cylinder(axis_point: V3, radius: f64, branch: &str) -> EndSurface {
+        EndSurface::Cylindrical(
+            CylindricalEndSurface::new(
+                "cylinder",
+                Placed::exact(axis_point),
+                [1.0, 0.0],
+                radius,
+                branch,
+            )
+            .unwrap(),
+        )
+    }
+
+    fn end(condition: &str, surface: EndSurface) -> SectionEnd {
+        SectionEnd::new(condition, surface).unwrap()
+    }
+
+    fn geometry(
+        profile: SectionProfile,
+        low: SectionEnd,
+        high: SectionEnd,
+        interval: (f64, f64),
+    ) -> Checked<SectionRecessGeometry> {
+        SectionRecessGeometry::new(
+            "section_recess",
+            frame(),
+            Placed::exact(interval),
+            profile,
+            SectionRecessEnds::new(low, high).unwrap(),
+        )
+    }
+
+    /// Each invalid open profile, with the refusal it must give: its chain must not close,
+    /// overlap, backtrack or cross, its opening must run from the chain's end to its start, and
+    /// its material side must be the boundary's.
+    #[test]
+    fn invalid_open_profiles_are_refused() {
+        let u = [
+            [-2.0, 1.0, 0.0],
+            [-2.0, -1.0, 0.0],
+            [2.0, -1.0, 0.0],
+            [2.0, 1.0, 0.0],
+        ];
+        let u_opening = [[2.0, 1.0], [-2.0, 1.0]];
+        let mut closing = u;
+        closing[3][2] = 0.5;
+        check(vec![
+            (
+                open(&closing, u_opening, None),
+                "the final open-profile vertex cannot imply a closing segment",
+            ),
+            (
+                open(&u, [[-2.0, 1.0], [2.0, 1.0]], None),
+                "opening must run from the physical chain end to its start",
+            ),
+            (
+                open(&u, u_opening, Some("inside")),
+                "open section profile material_side must be left or right",
+            ),
+            (
+                open(&u, u_opening, Some("left")),
+                "open section profile material_side disagrees with its boundary",
+            ),
+            (
+                open(
+                    &[
+                        [-1.0, -1.0, 0.0],
+                        [1.0, 1.0, 0.0],
+                        [-1.0, 1.0, 0.0],
+                        [1.0, -1.0, 0.0],
+                    ],
+                    [[1.0, -1.0], [-1.0, -1.0]],
+                    None,
+                ),
+                "section boundary must be simple",
+            ),
+            (
+                open(
+                    &[[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+                    [[1.0, 0.0], [0.0, 0.0]],
+                    None,
+                ),
+                "adjacent section edges overlap or backtrack",
+            ),
+            (
+                open(
+                    &[[-1.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, -2.0, 0.0]],
+                    [[0.0, -2.0], [-1.0, 0.0]],
+                    None,
+                ),
+                "adjacent section edges meet away from their shared endpoint",
+            ),
+            (
+                open(
+                    &[
+                        [-1.0, 0.0, 1.0],
+                        [1.0, 0.0, -0.414213562373],
+                        [0.0, -1.0, 0.0],
+                    ],
+                    [[0.0, -1.0], [-1.0, 0.0]],
+                    None,
+                ),
+                "adjacent circular arcs overlap or backtrack",
+            ),
+        ]);
+        // The same chain with its proved side is accepted.
+        open(&u, u_opening, Some("right")).unwrap();
+    }
+
+    /// Two planar ends that cross or touch the profile are refused.
+    #[test]
+    fn termination_planes_crossing_the_profile_are_refused() {
+        let circle = closed(&[[-1.0, 0.0, 1.0], [1.0, 0.0, 1.0]]);
+        check(vec![(
+            geometry(
+                circle,
+                end("capped", plane([0.0, 0.0])),
+                end("open", plane([0.0, 1.0])),
+                (0.0, 1.0),
+            )
+            .map(drop),
+            "section termination planes must not cross or touch the profile",
+        )]);
+    }
+
+    /// A classification must agree with the profile's closure and capped ends, and a refusal
+    /// must name a supported reason.
+    #[test]
+    fn inconsistent_classifications_are_refused() {
+        let passage = || {
+            geometry(
+                square(1.0),
+                end("open", plane([0.0, 0.0])),
+                end("open", plane([0.0, 0.0])),
+                (0.0, 6.0),
+            )
+            .unwrap()
+        };
+        let evidence = || SectionRecessEvidence::new(vec![0], vec![0, 1]).unwrap();
+        let recess = |kind: &str| {
+            SectionRecess::new(
+                0,
+                0,
+                passage(),
+                SectionRecessClassification::new(kind, "rectangular").unwrap(),
+                evidence(),
+            )
+            .map(drop)
+        };
+        let inconsistent = "classification, profile closure and end topology are inconsistent";
+        check(vec![
+            (recess("channel"), inconsistent),
+            (recess("pocket"), inconsistent),
+            (recess("edge_open_recess"), inconsistent),
+            (
+                SectionRecessRefusal::new(0, "unknown", evidence()).map(drop),
+                "unsupported section projection refusal",
+            ),
+        ]);
+        recess("passage").unwrap();
+    }
+
+    /// Each invalid plane term or envelope value, with the refusal it must give.
+    #[test]
+    fn invalid_plane_terms_and_envelopes_are_refused() {
+        let new_term = |h: f64, g: V2| PlanarEndTerm::new(Placed::exact(h), g);
+        let new_envelope = |kind: &str, a: (f64, V2), b: (f64, V2)| {
+            PlanarEnvelopeEndSurface::new(kind, "min", [term(a.0, a.1), term(b.0, b.1)]).map(drop)
+        };
+        check(vec![
+            (
+                new_term(f64::INFINITY, [0.0, 0.0]).map(drop),
+                "plane height must contain 1 finite numbers",
+            ),
+            (
+                new_term(10.0, [f64::NAN, 0.0]).map(drop),
+                "plane gradient must contain 2 finite numbers",
+            ),
+            (
+                new_term(10.0, [1e-7, 0.0]).map(drop),
+                "plane term must serialize at six decimals",
+            ),
+            (
+                new_envelope("plane", (10.0, [0.0, 0.0]), (10.0, [0.2, 0.0])),
+                "plane envelope requires an explicit min/max discriminator",
+            ),
+            (
+                PlanarEnvelopeEndSurface::new(
+                    "plane_envelope",
+                    "mean",
+                    [term(10.0, [0.0, 0.0]), term(10.0, [0.2, 0.0])],
+                )
+                .map(drop),
+                "plane envelope requires an explicit min/max discriminator",
+            ),
+            (
+                new_envelope("plane_envelope", (10.0, [0.0, 0.0]), (10.0, [0.0, 0.0])),
+                "plane envelope terms must be distinct and canonically ordered",
+            ),
+            (
+                new_envelope("plane_envelope", (10.0, [0.2, 0.0]), (10.0, [0.0, 0.0])),
+                "plane envelope terms must be distinct and canonically ordered",
+            ),
+            (
+                new_envelope("plane_envelope", (10.0, [0.0, 0.0]), (11.0, [0.0, 0.0])),
+                "plane envelope terms must not be parallel",
+            ),
+        ]);
+    }
+
+    /// Each plane-envelope end geometry outside the proved configuration, with the refusal it
+    /// must give.
+    #[test]
+    fn invalid_plane_envelope_ends_are_refused() {
+        let mouth = || end("open", plane([0.0, 0.0]));
+        let roof = |height: f64| end("open", envelope("min", height));
+        let cross_shape = closed(&[
+            [-2.0, -1.0, 0.0],
+            [-1.0, -1.0, 0.0],
+            [-1.0, -2.0, 0.0],
+            [1.0, -2.0, 0.0],
+            [1.0, -1.0, 0.0],
+            [2.0, -1.0, 0.0],
+            [2.0, 1.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [1.0, 2.0, 0.0],
+            [-1.0, 2.0, 0.0],
+            [-1.0, 1.0, 0.0],
+            [-2.0, 1.0, 0.0],
+        ]);
+        let one_sided = EndSurface::PlanarEnvelope(
+            PlanarEnvelopeEndSurface::new(
+                "plane_envelope",
+                "min",
+                [term(10.0, [0.0, 0.0]), term(10.2, [0.2, 0.0])],
+            )
+            .unwrap(),
+        );
+        let g = |profile, low, high, interval| geometry(profile, low, high, interval).map(drop);
+        check(vec![
+            (
+                g(
+                    closed(&[[-1.0, 0.0, 1.0], [1.0, 0.0, 1.0]]),
+                    mouth(),
+                    roof(10.0),
+                    (0.0, 10.0),
+                ),
+                "plane envelope requires a closed line-only polygon",
+            ),
+            (
+                g(
+                    square(1.0),
+                    end("open", envelope("max", -10.0)),
+                    roof(10.0),
+                    (0.0, 10.0),
+                ),
+                "section requires exactly one plane envelope end",
+            ),
+            (
+                g(
+                    square(1.0),
+                    mouth(),
+                    end("open", envelope("max", 10.0)),
+                    (0.0, 10.0),
+                ),
+                "plane envelope requires a convex roof and opposite planar mouth",
+            ),
+            (
+                g(cross_shape, mouth(), roof(10.0), (0.0, 10.0)),
+                "plane envelope requires a convex polygon",
+            ),
+            (
+                g(square(1.0), mouth(), end("open", one_sided), (0.0, 10.0)),
+                "both plane terms must contribute positive-area end patches",
+            ),
+            (
+                g(square(1.0), mouth(), roof(10.0), (9.9, 10.0)),
+                "plane envelope ends must remain strictly separated",
+            ),
+            (
+                g(square(1.0), mouth(), roof(10.0), (0.0, 9.0)),
+                "run interval must agree with the plane envelope centroid",
+            ),
+        ]);
+        g(square(1.0), mouth(), roof(10.0), (0.0, 10.0)).unwrap();
+    }
+
+    /// Each cylindrical-end geometry outside the proved pocket, passage or open-channel
+    /// configuration, with the refusal it must give.
+    #[test]
+    fn invalid_cylindrical_ends_are_refused() {
+        let mouth = || end("open", plane([0.0, 0.0]));
+        let crown = |radius: f64| end("open", cylinder([0.0; 3], radius, "negative"));
+        let channel = |points: &[[f64; 3]], opening: [V2; 2]| {
+            SectionProfile::Open(
+                OpenSectionProfile::new("open", vertices(points), opening, None).unwrap(),
+            )
+        };
+        let channel_end = || end("open", cylinder([0.0, 0.0, 66.0], 4.0, "negative"));
+        let bow_tie = closed(&[
+            [-3.0, -2.0, 0.0],
+            [3.0, -2.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [3.0, 2.0, 0.0],
+            [-3.0, 2.0, 0.0],
+            [-1.0, 0.0, 0.0],
+        ]);
+        let g = |profile, low, high, interval| geometry(profile, low, high, interval).map(drop);
+        check(vec![
+            (
+                g(
+                    channel(
+                        &[[-0.47, 1.0, 0.0], [-0.47, -1.0, 0.0], [0.47, -1.0, 0.0]],
+                        [[0.47, -1.0], [-0.47, 1.0]],
+                    ),
+                    mouth(),
+                    channel_end(),
+                    (0.0, 62.0),
+                ),
+                "cylindrical channel requires a rectangular three-line U-profile",
+            ),
+            (
+                g(
+                    channel(
+                        &[
+                            [0.47, 0.0, 0.0],
+                            [-0.47, 0.0, 0.0],
+                            [-0.47, 2.0, 0.0],
+                            [0.47, 2.0, 0.0],
+                        ],
+                        [[0.47, 2.0], [0.47, 0.0]],
+                    ),
+                    mouth(),
+                    channel_end(),
+                    (0.0, 62.0),
+                ),
+                "cylindrical channel probe domain must be an origin-centred rectangle",
+            ),
+            (
+                g(triangle(), crown(8.0), crown(8.0), (-20.0, -8.0)),
+                "cylindrical section requires exactly one cylindrical end",
+            ),
+            (
+                g(bow_tie, mouth(), crown(8.0), (-20.0, -8.0)),
+                "cylindrical passage requires a convex polygon",
+            ),
+            (
+                g(
+                    triangle(),
+                    end("open", plane([0.1, 0.0])),
+                    crown(8.0),
+                    (-20.0, -8.0),
+                ),
+                "cylindrical section requires the proved pocket, passage or open-channel end \
+                 configuration",
+            ),
+            (
+                g(square(2.0), mouth(), crown(2.0), (-20.0, -8.0)),
+                "cylinder branch must exist strictly over the complete profile",
+            ),
+            (
+                g(
+                    triangle(),
+                    end("open", cylinder([0.0, 0.5, 0.0], 8.0, "positive")),
+                    mouth(),
+                    (7.984, 8.0),
+                ),
+                "cylindrical section ends must remain strictly separated",
+            ),
+            (
+                g(triangle(), mouth(), crown(8.0), (-20.0, -7.9)),
+                "run interval must agree with the cylindrical centroid intersection",
+            ),
+        ]);
+        g(triangle(), mouth(), crown(8.0), (-20.0, -8.0)).unwrap();
+    }
+
+    /// Each invalid array or grid, with the refusal it must give.
+    #[test]
+    fn invalid_patterns_are_refused() {
+        let array = |members: Vec<usize>, pitch: f64, direction: V3| {
+            SectionRecessArray::new(members, pitch, direction).map(drop)
+        };
+        let x = [1.0, 0.0, 0.0];
+        let y = [0.0, 1.0, 0.0];
+        let grid = |rows: usize, members: usize, row_pitch: f64, row: V3, col: V3| {
+            SectionRecessGrid::new(
+                (0..members).collect(),
+                rows,
+                2,
+                row_pitch,
+                10.0,
+                row,
+                col,
+                [0.0; 3],
+            )
+            .map(drop)
+        };
+        check(vec![
+            (
+                array(vec![0], 10.0, x),
+                "pattern requires distinct non-negative occurrence indices",
+            ),
+            (
+                array(vec![0, 0], 10.0, x),
+                "pattern requires distinct non-negative occurrence indices",
+            ),
+            (
+                array(vec![0, 1], f64::INFINITY, x),
+                "array pitch must contain 1 finite numbers",
+            ),
+            (array(vec![0, 1], 0.0, x), "array pitch must be positive"),
+            (
+                array(vec![0, 1], 10.0, [2.0, 0.0, 0.0]),
+                "array direction must be unit length",
+            ),
+            (
+                grid(1, 4, 10.0, y, x),
+                "grid requires at least two rows and columns",
+            ),
+            (
+                grid(2, 2, 10.0, y, x),
+                "grid dimensions must match member count",
+            ),
+            (grid(2, 4, -1.0, y, x), "grid pitches must be positive"),
+            (
+                grid(2, 4, 10.0, [f64::INFINITY, 0.0, 0.0], x),
+                "grid row direction must contain 3 finite numbers",
+            ),
+            (
+                grid(2, 4, 10.0, [2.0, 0.0, 0.0], x),
+                "grid directions must be unit length",
+            ),
+            (
+                grid(2, 4, 10.0, x, x),
+                "grid directions must be perpendicular",
+            ),
+        ]);
+        grid(2, 4, 10.0, y, x).unwrap();
+    }
+
+    /// A document must be the supported schema and every reference must be in its rosters.
+    #[test]
+    fn documents_with_references_outside_their_rosters_are_refused() {
+        let refusal = || {
+            SectionRecessRefusal::new(
+                0,
+                "unsupported_support_geometry",
+                SectionRecessEvidence::new(vec![0], vec![0]).unwrap(),
+            )
+            .unwrap()
+        };
+        let document =
+            |version: i64, scope: &str, bodies: usize, faces: usize, members: Vec<Vec<usize>>| {
+                SectionRecessDocument::new(
+                    version,
+                    scope,
+                    (0..bodies)
+                        .map(|index| SectionRecessBodyRef { index })
+                        .collect(),
+                    (0..faces)
+                        .map(|index| SectionRecessFaceRef { index })
+                        .collect(),
+                    Vec::new(),
+                    vec![refusal()],
+                    members
+                        .into_iter()
+                        .map(|m| {
+                            SectionRecessPattern::Array(
+                                SectionRecessArray::new(m, 10.0, [1.0, 0.0, 0.0]).unwrap(),
+                            )
+                        })
+                        .collect(),
+                )
+                .map(drop)
+            };
+        check(vec![
+            (
+                document(4, "global", 1, 1, vec![]),
+                "unsupported section-recess document",
+            ),
+            (
+                document(3, "result", 1, 1, vec![]),
+                "unsupported section-recess document",
+            ),
+            (
+                document(4, "result", 0, 1, vec![]),
+                "occurrence body index is outside the document roster",
+            ),
+            (
+                document(4, "result", 1, 0, vec![]),
+                "occurrence face index is outside the document roster",
+            ),
+            (
+                document(4, "result", 1, 1, vec![vec![0, 1]]),
+                "pattern member is outside the occurrence roster",
+            ),
+        ]);
+        document(4, "result", 1, 1, vec![]).unwrap();
+    }
+}
