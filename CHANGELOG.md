@@ -93,8 +93,9 @@ in [docs/alpha1.md](docs/alpha1.md).
   on a cylinder carries where the bound touches it: a point on the tangent line, the face it lies
   on, the cylinder's axis point and direction and its radius, so a writer can anchor a location
   to the tangent rather than the axis. A cylinder tilted to the bound (a drafted one: CTC-02's
-  rounded x ends, about 3°) touches it at one point on its extreme generator, which is published
-  (#314); a cylinder whose axis is the bound's own meets it only at an edge and has none.
+  rounded x ends, about 3°) gets the point where its extreme generator crosses the bound, at or
+  within a few hundredths of a millimetre of the face's own contact (#314); a cylinder whose axis
+  is the bound's own meets it only at an edge and has none.
 - `dimensioning::located(part, &Recognition, &PartPmi) -> Vec<Located>` (`presentation`
   feature): where a file's own PMI already locates the recognised holes, direction by direction
   (`Located { feature, direction, by }`, `by` naming the PMI dimensions or datums). A location
