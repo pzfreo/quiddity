@@ -17,7 +17,7 @@ in [docs/alpha1.md](docs/alpha1.md).
   that fit as many anchors as the one taken, whether or not the part changed (`alternatives` is
   only made for an unchanged one). `Motion` is now `Serialize`/`Deserialize` (`rotation`,
   `translation`).
-- `correspondence::Correspondence::self_fit`: whether the motion taken lays the old part onto
+- `correspondence::Correspondence::self_fit` (`Option<bool>`, absent in older JSON): whether the motion taken lays the old part onto
   itself, its faces' surfaces compared exactly (replacing Specify's centroid `onto_itself`).
 - `correspondence::Fingerprints::twins`: the pocket and section-recess records that describe one
   feature (the recess's faces are the pocket's walls; the pocket adds one planar floor meeting

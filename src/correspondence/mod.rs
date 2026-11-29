@@ -624,11 +624,14 @@ pub struct Correspondence {
     /// onto itself: true for the identity (also when no alignment was found), and for a motion
     /// that lays every old face on an old face of the same surface, parameters, area and
     /// adjacency, the surfaces compared exactly (a plane's normal and offset, an axis line, an
-    /// apex or centre). A symmetric part saved turned onto itself fills the same space, so it has
-    /// not moved, whatever else changed; a moved part has. False when a face is freeform and the
-    /// motion is not the identity: the fingerprints place a freeform face only by its centroid.
-    #[serde(default)]
-    pub self_fit: bool,
+    /// apex or centre). On an axisymmetric alignment, whose turn about its line is free, they
+    /// are compared relative to the line, so the turn taken does not matter. A symmetric part
+    /// saved turned onto itself fills the same space, so it has not moved, whatever else
+    /// changed; a moved part has. False when a face is freeform and the motion is not the
+    /// identity: the fingerprints place a freeform face only by its centroid. `None` in a
+    /// correspondence read from JSON written before it was reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub self_fit: Option<bool>,
 }
 
 /// An unpaired old feature and the new one in its place (see `Correspondence::replacements`).
@@ -897,7 +900,7 @@ pub fn correspond_with(
         pair_across_families(old, new, th, &chosen_map, &mut features, &mut new_features);
     }
     let edges = map_edges(old, new, &chosen_map);
-    let moved = moved::faces_moved(old, new, &motion, &chosen_map, chosen.tolerances());
+    let moved = moved::faces_moved(old, new, &chosen.frame(), &chosen_map, chosen.tolerances());
     moved::mark(old, &moved, &mut features, &mut faces);
     // Aggregates (fillet chains and groups) were added to the recognition without a format
     // change: an earlier format has none, so a new one beside an old part is not a change.
@@ -958,7 +961,7 @@ pub fn correspond_with(
         (true, false) => Verdict::Symmetric,
         _ => Verdict::Changed,
     };
-    let self_fit = moved::self_fit(old, &motion, chosen.tolerances());
+    let self_fit = Some(moved::self_fit(old, &chosen.frame(), chosen.tolerances()));
     let replacements = chosen.replacements(&features, &new_features);
     let continuations = treatments::continuations(
         old,
@@ -1186,6 +1189,13 @@ struct Ctx<'a> {
 impl Ctx<'_> {
     fn tol(&self) -> f64 {
         self.th.position_tol * self.scale
+    }
+
+    fn frame(&self) -> moved::Frame {
+        moved::Frame {
+            m: self.motion,
+            axis: self.axis,
+        }
     }
 
     fn tolerances(&self) -> moved::Tolerances {

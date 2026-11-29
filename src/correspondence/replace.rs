@@ -29,21 +29,20 @@ const FAMILIES: [&str; 2] = ["holes", "hole_patterns"];
 impl Ctx<'_> {
     /// How far old feature *i*'s placement, moved, is from new feature *j*'s across their common
     /// axis (a pattern's, its holes'), when their axes agree as lines (within `angle_tol`);
-    /// `None` when they do not or a placement is missing.
+    /// `None` when they do not or a placement is missing. About an axisymmetric alignment's free
+    /// line, compared relative to it (`moved::Frame::line_gap`).
     fn off_axis(&self, i: usize, j: usize) -> Option<f64> {
         let (a, b) = (&self.old.features[i], &self.new.features[j]);
         let (d0, d1) = (
             self.motion.dir(axis_of(self.old, a)?),
             axis_of(self.new, b)?,
         );
-        if geom::dot(d0, d1).abs() < self.th.angle_tol.cos() {
+        let cos = self.th.angle_tol.cos();
+        if self.frame().agreement(d0, d1, true) < cos {
             return None;
         }
-        let gap = geom::sub(b.position?, self.motion.point(a.position?));
-        Some(geom::norm(geom::sub(
-            gap,
-            geom::scale(d1, geom::dot(gap, d1)),
-        )))
+        let p0 = self.motion.point(a.position?);
+        Some(self.frame().line_gap(p0, d0, b.position?, d1, cos))
     }
 
     /// The replacements (see `Correspondence::replacements`): per family, each orphaned or

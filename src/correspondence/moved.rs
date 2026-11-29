@@ -17,16 +17,110 @@ pub(crate) struct Tolerances {
     pub area_rel: f64,
 }
 
-/// Whether old face *was*, moved by *m* and then translated by *d*, lies on the surface of new
-/// face *now*: the same kind of surface, its axis (a plane's outward normal, signed) turned onto
-/// the new one, and its placing point (a plane's offset along its normal, a cylinder's axis line,
-/// a cone's apex, a sphere's or torus's centre) on the new one's. Surface parameters (a radius)
-/// are not compared: a resized hole has not moved. `None` for a surface with no exact placement
-/// (a freeform face), whose position the fingerprints hold only as a centroid.
+/// The motion taken, and on an axisymmetric alignment the line (a point and a unit direction,
+/// in the new revision) about which its turn is free: placements are then compared relative to
+/// the line, by distance along and from it, and directions by their angle to it, as the feature
+/// and face matching compares them.
+#[derive(Clone, Copy)]
+pub(crate) struct Frame {
+    pub m: Motion,
+    pub axis: Option<(V3, V3)>,
+}
+
+impl Frame {
+    /// A new-frame point's distance along the free line from its point, and from the line.
+    fn split(o: V3, a: V3, x: V3) -> (f64, f64) {
+        let v = geom::sub(x, o);
+        let along = geom::dot(v, a);
+        (along, geom::norm(geom::sub(v, geom::scale(a, along))))
+    }
+
+    /// How far new-frame points *p* (an old point already moved) and *q* are apart: about the
+    /// free line, in distance along and from it only.
+    pub fn gap(&self, p: V3, q: V3) -> f64 {
+        match self.axis {
+            Some((o, a)) => {
+                let ((a1, r1), (a2, r2)) = (Self::split(o, a, p), Self::split(o, a, q));
+                (a1 - a2).hypot(r1 - r2)
+            }
+            None => geom::dist(p, q),
+        }
+    }
+
+    /// The cosine between new-frame directions *x* (an old one already turned) and *y*, as lines
+    /// when *line*; about the free line, how alike their angles to it are.
+    pub fn agreement(&self, x: V3, y: V3, line: bool) -> f64 {
+        let fold = |c: f64| if line { c.abs() } else { c };
+        match self.axis {
+            Some((_, d)) => {
+                let (a, b) = (fold(geom::dot(x, d)), fold(geom::dot(y, d)));
+                (a * b + ((1.0 - a * a).max(0.0) * (1.0 - b * b).max(0.0)).sqrt()).min(1.0)
+            }
+            None => fold(geom::dot(x, y)).min(1.0),
+        }
+    }
+
+    /// How far apart two new-frame lines of agreeing direction are, through *p* along *u* (an
+    /// old one already moved) and *q* along *v*: the distance of *p* from the second line; about
+    /// the free line, the difference of their distances from it when parallel to it, and else
+    /// the gap between their points nearest it.
+    pub fn line_gap(&self, p: V3, u: V3, q: V3, v: V3, cos: f64) -> f64 {
+        match self.axis {
+            None => {
+                let gap = geom::sub(q, p);
+                geom::norm(geom::sub(gap, geom::scale(v, geom::dot(gap, v))))
+            }
+            Some((o, a)) => {
+                let (c0, c1) = (nearest_to(p, u, o, a), nearest_to(q, v, o, a));
+                if geom::dot(v, a).abs() >= cos {
+                    (Self::split(o, a, c0).1 - Self::split(o, a, c1).1).abs()
+                } else {
+                    self.gap(c0, c1)
+                }
+            }
+        }
+    }
+
+    /// The new-frame displacement that takes old point *p*, moved, to new point *q*: about the
+    /// free line only its part along the line, and `None` when their distances from the line
+    /// differ (no translation along it takes one to the other).
+    fn shift(&self, p: V3, q: V3, tol: f64) -> Option<V3> {
+        let p = self.m.point(p);
+        match self.axis {
+            Some((o, a)) => {
+                let ((a1, r1), (a2, r2)) = (Self::split(o, a, p), Self::split(o, a, q));
+                ((r1 - r2).abs() <= tol).then(|| geom::scale(a, a2 - a1))
+            }
+            None => Some(geom::sub(q, p)),
+        }
+    }
+}
+
+/// The point of the line through *p* along *u* nearest the line through *o* along *a* (*p* when
+/// they are parallel).
+fn nearest_to(p: V3, u: V3, o: V3, a: V3) -> V3 {
+    let w = geom::sub(p, o);
+    let (b, d, e) = (geom::dot(u, a), geom::dot(u, w), geom::dot(a, w));
+    let den = 1.0 - b * b;
+    if den < 1e-12 {
+        return p;
+    }
+    geom::add(p, geom::scale(u, (b * e - d) / den))
+}
+
+/// Whether old face *was*, moved by the frame's motion and then translated by *d*, lies on the
+/// surface of new face *now*: the same kind of surface, its axis (a plane's outward normal,
+/// signed) turned onto the new one, and its placing point (a plane's offset along its normal, a
+/// cylinder's axis line, a cone's apex, a sphere's or torus's centre) on the new one's. About an
+/// axisymmetric alignment's free line, each is compared relative to the line: the axis's angle
+/// to it, a plane's offset from the line's point, a cylinder's axis line's distance from it (and,
+/// across it, where it passes), a point's distance along and from it. Surface parameters (a
+/// radius) are not compared: a resized hole has not moved. `None` for a surface with no exact
+/// placement (a freeform face), whose position the fingerprints hold only as a centroid.
 pub(crate) fn on_surface(
     was: &FaceFingerprint,
     now: &FaceFingerprint,
-    m: &Motion,
+    frame: &Frame,
     d: V3,
     tol: Tolerances,
 ) -> Option<bool> {
@@ -39,36 +133,31 @@ pub(crate) fn on_surface(
     if was.surface != now.surface {
         return Some(false);
     }
+    let m = &frame.m;
     let cos = tol.angle.cos();
-    if was.surface != "sphere" {
-        let (a0, a1) = (m.dir(was.axis?), now.axis?);
-        let agree = geom::dot(a0, a1);
-        let agree = if was.surface == "plane" {
-            agree
-        } else {
-            agree.abs()
-        };
-        if agree < cos {
-            return Some(false);
-        }
+    if was.surface != "sphere"
+        && frame.agreement(m.dir(was.axis?), now.axis?, was.surface != "plane") < cos
+    {
+        return Some(false);
     }
     let p0 = geom::add(m.point(was.support?), d);
-    let gap = geom::sub(now.support?, p0);
-    let off = match was.surface.as_str() {
+    let p1 = now.support?;
+    let off = match (frame.axis, was.surface.as_str()) {
         // A plane's support is a point of it (its centroid): only the offset along the normal
         // places the plane.
-        "plane" => geom::dot(gap, now.axis?).abs(),
-        // Any point of the axis places a cylinder.
-        "cylinder" => {
-            let a = now.axis?;
-            geom::norm(geom::sub(gap, geom::scale(a, geom::dot(gap, a))))
+        (None, "plane") => geom::dot(geom::sub(p1, p0), now.axis?).abs(),
+        (Some((o, _)), "plane") => {
+            let (n0, n1) = (m.dir(was.axis?), now.axis?);
+            (geom::dot(geom::sub(p0, o), n0) - geom::dot(geom::sub(p1, o), n1)).abs()
         }
-        _ => geom::norm(gap),
+        // Any point of the axis places a cylinder.
+        (_, "cylinder") => frame.line_gap(p0, m.dir(was.axis?), p1, now.axis?, cos),
+        _ => frame.gap(p0, p1),
     };
     Some(off <= tol.position)
 }
 
-/// Whether each old face moved, under *m*, onto its match in *face_map* (`None` for a face with
+/// Whether each old face moved, under the frame, onto its match in *face_map* (`None` for a face with
 /// no match, or none told by exact data). A face moved when its surface did (see
 /// [`on_surface`]), or when it slid within its unmoved surface with its whole boundary: its area
 /// is unchanged, its neighbours are the same faces, and every neighbour's surface is where the
@@ -78,7 +167,7 @@ pub(crate) fn on_surface(
 pub(crate) fn faces_moved(
     old: &Fingerprints,
     new: &Fingerprints,
-    m: &Motion,
+    frame: &Frame,
     face_map: &[Option<usize>],
     tol: Tolerances,
 ) -> Vec<Option<bool>> {
@@ -87,10 +176,10 @@ pub(crate) fn faces_moved(
         .map(|a| {
             let b = face_map[a]?;
             let (was, now) = (&old.faces[a], &new.faces[b]);
-            if !on_surface(was, now, m, zero, tol)? {
+            if !on_surface(was, now, frame, zero, tol)? {
                 return Some(true);
             }
-            Some(slid(old, new, m, face_map, a, b, tol))
+            Some(slid(old, new, frame, face_map, a, b, tol))
         })
         .collect()
 }
@@ -99,7 +188,7 @@ pub(crate) fn faces_moved(
 fn slid(
     old: &Fingerprints,
     new: &Fingerprints,
-    m: &Motion,
+    frame: &Frame,
     face_map: &[Option<usize>],
     a: usize,
     b: usize,
@@ -112,7 +201,10 @@ fn slid(
     if !same_value(x, y, tol.area_rel) {
         return false;
     }
-    let d = geom::sub(now.centroid, m.point(was.centroid));
+    // About a free line, only a slide along it is told.
+    let Some(d) = frame.shift(was.centroid, now.centroid, tol.position) else {
+        return false;
+    };
     if geom::norm(d) <= tol.position {
         return false;
     }
@@ -131,10 +223,10 @@ fn slid(
     for (g, _) in &was.neighbours {
         let h = face_map[*g].expect("mapped above");
         let (g, h) = (&old.faces[*g], &new.faces[h]);
-        if on_surface(g, h, m, d, tol) != Some(true) {
+        if on_surface(g, h, frame, d, tol) != Some(true) {
             return false;
         }
-        carried |= on_surface(g, h, m, [0.0; 3], tol) == Some(false);
+        carried |= on_surface(g, h, frame, [0.0; 3], tol) == Some(false);
     }
     carried
 }
@@ -162,8 +254,10 @@ pub(crate) fn mark(
     }
 }
 
-/// Whether *m* takes the part of *prints* onto itself (`Correspondence::self_fit`).
-pub(crate) fn self_fit(prints: &Fingerprints, m: &Motion, tol: Tolerances) -> bool {
+/// Whether the frame's motion takes the part of *prints* onto itself (`Correspondence::self_fit`),
+/// about an axisymmetric alignment's free line whatever its turn about it.
+pub(crate) fn self_fit(prints: &Fingerprints, frame: &Frame, tol: Tolerances) -> bool {
+    let m = &frame.m;
     let identity = (0..3).all(|i| {
         (0..3).all(|j| (m.r[i][j] - f64::from(u8::from(i == j))).abs() <= tol.angle)
             && m.t[i].abs() <= tol.position
@@ -184,7 +278,7 @@ pub(crate) fn self_fit(prints: &Fingerprints, m: &Motion, tol: Tolerances) -> bo
                     (Some(x), Some(y)) => same(x, y),
                     (x, y) => x.is_none() && y.is_none(),
                 }
-                && on_surface(f, g, m, [0.0; 3], tol) == Some(true)
+                && on_surface(f, g, frame, [0.0; 3], tol) == Some(true)
         })
     })
 }

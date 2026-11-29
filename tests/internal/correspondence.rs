@@ -655,7 +655,7 @@ fn alternative_motions_and_self_fit() {
         (0..3).all(|i| (0..3).all(|j| near(r[i][j], f64::from(u8::from(i == j)))))
     };
     assert!(identity(&a.rotation) && a.translation.iter().all(|&t| near(t, 0.0)));
-    assert!(c.self_fit);
+    assert_eq!(c.self_fit, Some(true));
     let half_z = a.alternative_motions.iter().find(|m| {
         (0..3).all(|i| {
             (0..3).all(|j| {
@@ -683,7 +683,7 @@ fn alternative_motions_and_self_fit() {
     let c = correspondence::correspond(&old, &new).unwrap();
     assert!(!c.alignment.symmetric);
     assert!(c.alignment.alternative_motions.is_empty());
-    assert!(c.self_fit);
+    assert_eq!(c.self_fit, Some(true));
 
     let (old, new) = revisions(
         "revisions",
@@ -693,7 +693,7 @@ fn alternative_motions_and_self_fit() {
     let c = correspondence::correspond(&old, &new).unwrap();
     assert_eq!(c.verdict, correspondence::Verdict::Unchanged);
     assert!(c.alignment.alternative_motions.is_empty());
-    assert!(!c.self_fit);
+    assert_eq!(c.self_fit, Some(false));
 }
 
 /// Specify's `pocket_section_fold_requires_exact_walls_and_one_adjacent_planar_floor`, at the
@@ -909,4 +909,86 @@ fn chamfers_continue_round_fillets_and_trim_their_neighbours() {
             .all(|t| t.trimmed.iter().all(|[i, _]| !deeper.contains(i))),
         "{v:?}"
     );
+}
+
+/// A turned part's alignment leaves its turn about the axis free (here a half turn): an
+/// off-axis hole resized in place has not moved and the part fits itself, a hole moved away
+/// from the axis has moved, and a hole made another kind in place is replaced by it, all compared
+/// relative to the axis rather than under the turn taken.
+#[test]
+fn a_turned_part_is_compared_about_its_axis() {
+    let part =
+        quiddity::read_step_file(&common::fixtures().join("filleted_stepped_shaft.step")).unwrap();
+    let base = serde_json::to_value(correspondence::recognise(&part).fingerprints).unwrap();
+    // A Ø2r × 6 blind axial hole at (x, 0) in the end face 8 (z = 70), as recorded counterbored
+    // Ø8 × 2 and through, with a counterbore's neighbourhood, when *bored*.
+    let with_hole =
+        |r: f64, x: f64, bored: bool| -> Fingerprints {
+            let mut f = base.clone();
+            let pi = std::f64::consts::PI;
+            let end = &mut f["faces"][8];
+            end["neighbours"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!([9, "concave"]));
+            end["adjacency"]
+                .as_array_mut()
+                .unwrap()
+                .push("cylinder:concave".into());
+            let area = end["area"].as_f64().unwrap() - pi * r * r;
+            end["area"] = area.into();
+            f["faces"].as_array_mut().unwrap().push(serde_json::json!({
+                "index": 9, "surface": "cylinder", "parameters": {"radius": r},
+                "axis": [0.0, 0.0, 1.0], "support": [x, 0.0, 70.0], "area": 2.0 * pi * r * 6.0,
+                "centroid": [x, 0.0, 67.0], "normal": null,
+                "neighbours": [[8, "concave"]], "adjacency": ["plane:concave"],
+            }));
+            f["features"].as_array_mut().unwrap().push(serde_json::json!({
+            "id": "holes/0", "family": "holes",
+            "traits": {"bottom": "flat", "cbore": "none", "csink": "none", "spotface": "none"},
+            "sizes": {"depth": 6.0, "diameter": 2.0 * r}, "axis": [0.0, 0.0, -1.0],
+            "position": [x, 0.0, 67.0], "faces": [9],
+            "neighbourhood": ["cylinder>in:plane:concave"],
+        }));
+            if bored {
+                let hole = f["features"].as_array_mut().unwrap().last_mut().unwrap();
+                hole["traits"]["cbore"] = "present".into();
+                hole["traits"]["bottom"] = "through".into();
+                hole["sizes"]["cbore.diameter"] = 8.0.into();
+                hole["sizes"]["cbore.depth"] = 2.0.into();
+                hole["neighbourhood"] = serde_json::json!([
+                    "cylinder>in:plane:concave",
+                    "plane>in:cylinder:concave",
+                    "plane>out:plane:concave"
+                ]);
+            }
+            serde_json::from_value(f).unwrap()
+        };
+    let old = with_hole(1.5, 5.0, false);
+    let c = correspondence::correspond(&old, &with_hole(2.0, 5.0, false)).unwrap();
+    assert!(c.alignment.axisymmetric, "{:?}", c.alignment);
+    let hole = feature_entry(&c, "holes/0");
+    assert_eq!(hole.class, Class::Adapted, "{hole:?}");
+    assert_eq!(hole.moved, Some(false), "{hole:?}");
+    assert_eq!(c.faces[9].moved, Some(false), "{:?}", c.faces[9]);
+    assert_eq!(c.self_fit, Some(true));
+
+    let c = correspondence::correspond(&old, &with_hole(1.5, 8.0, false)).unwrap();
+    let hole = feature_entry(&c, "holes/0");
+    assert_eq!(hole.moved, Some(true), "{hole:?}");
+
+    let c = correspondence::correspond(&old, &with_hole(1.5, 5.0, true)).unwrap();
+    let hole = feature_entry(&c, "holes/0");
+    assert!(
+        matches!(hole.class, Class::Orphaned | Class::Ambiguous),
+        "{hole:?}"
+    );
+    let pairs: Vec<(&str, &str)> = c
+        .replacements
+        .iter()
+        .map(|r| (r.old.as_str(), r.new.as_str()))
+        .collect();
+    assert_eq!(pairs, [("holes/0", "holes/0")]);
+    let c = correspondence::correspond(&old, &with_hole(1.5, 8.0, true)).unwrap();
+    assert!(c.replacements.is_empty(), "{:?}", c.replacements);
 }

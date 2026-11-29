@@ -126,7 +126,8 @@ The Correspondence holds:
   face only by its centroid). A symmetric part saved turned onto itself has not moved; a part
   whose motion does not fit it onto itself has, whatever else changed. Unlike `verdict`, it is
   answered for a changed part too. Specify's `onto_itself` compared centroids; this compares
-  surfaces;
+  surfaces; on an axisymmetric alignment relative to its free line, so the turn taken does not
+  matter. It is absent (`None`) in a correspondence written before it was reported;
 - per old feature and face: its class, its match or candidates, and what changed;
 - per carried or adapted feature and face, `moved`: whether it moved after the alignment (in the
   parts' own frames when none was found), told from exact surface data (see "Moved" below);
@@ -144,7 +145,12 @@ neighbour's surface is where the old one is after the translation taking the fac
 its new centroid, which moved some of them (a flat slid along a shaft, between two end walls that
 moved with it). A face only trimmed or extended by its neighbours changes area, or keeps them in
 place, and has not moved: the floor of a pocket with a hole cut through it, the plate top a hole
-moved in. A feature moved when any of its matched faces did; `moved` is absent where nothing
+moved in. On an axisymmetric alignment the turn about the line is free (the turn taken is
+arbitrary), so, as the matching does, placements are compared relative to the line: an axis by
+its angle to it, a plane by its offset from the line's point, a cylinder's axis line by its
+distance from the line (where it crosses, if not parallel), a point by its distance along and
+from the line; only a slide along the line is told. An off-axis hole on a turned part, resized
+in place, has not moved, whichever turn was taken. A feature moved when any of its matched faces did; `moved` is absent where nothing
 matched tells, a freeform face (the fingerprints place it only by its centroid, which a trim
 shifts as much as a move) or a feature with no matched face. Specify's own test also treated a
 face whose centroid moved at unchanged area as slid; a centroid alone does not tell a slide from
@@ -156,8 +162,8 @@ a neighbour moving within the face, so that is not used.
 (counterbored, blind). The new record is one nothing was paired with, or one of the ambiguous
 record's own candidates no other old record took. In place means the axes (a pattern's, its
 holes') agree as lines and the placements lie on one axis line within `position_tol` of the scale
-after the alignment; the distance along the axis is free, since a counterbore moves a hole's
-faces' centre along it. Each family's pairs are assigned one to one (`assign.rs`) by the
+after the alignment (on an axisymmetric alignment, relative to its free line, as for `moved`);
+the distance along the axis is free, since a counterbore moves a hole's faces' centre along it. Each family's pairs are assigned one to one (`assign.rs`) by the
 displacement cost of that distance. Entries keep their classes; a replacement is how a caller
 can read the change. Specify's own test took "the same place" as within a tenth of the smaller
 radius (0.1 mm at least), slack for its rounded records: the fingerprints are not rounded, so the
