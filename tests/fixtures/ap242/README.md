@@ -1,8 +1,8 @@
 # AP242 PMI oracles
 
 The fixtures the AP242 reader and writer (`docs/step-ap242.md`) are tested against, in the
-design's order of authority: NIST's expected PMI (`nist/`), then OpenCascade's reading
-(`occt/`) and draftwright's (`draftwright/`) as cross-checks, and specify-core's output
+design's order of authority: NIST's expected PMI (`nist/`), then draftwright's reading
+(`draftwright/`) as a cross-check, and specify-core's output
 (`specify/`) as reader inputs only. Every capture records what its source says, as it says it;
 none of them interprets or corrects.
 
@@ -10,7 +10,6 @@ none of them interprets or corrects.
 |---|---|---|
 | `nist/*.stp.gz` | NIST MBE PMI test models (AP242 semantic PMI) | copied, gzipped (`mtime=0`) |
 | `nist/<model>.expected.json` | NIST's expected PMI for each of them | `tools/nist_expected.py` |
-| `occt/<file>.json.gz` | OpenCascade XCAF's reading of every NIST AP242 file and every `specify/` file | `tools/capture_pmi_occt.py` |
 | `specify/<case>.*` | specify-core's output on corpus parts, with intent and answers | `tools/make_specify_inputs.py` |
 
 ## NIST models (`nist/`)
@@ -103,33 +102,12 @@ and 1 circle respectively), with no datum feature. Their target support and plac
 are retained; they are pinned as lacking datum-feature faces, rather than treating a
 placement as a face. Every other datum in the committed NIST models resolves to a face.
 
-## OpenCascade (`occt/`)
-
-`tools/capture_pmi_occt.py`, specify-core's venv (OCP 7.9.3.1), `STEPCAFControl_Reader` with
-GD&T, names and colours on, as specify-core's `load.py`. Per distinct part (specify-core's
-numbering: `TopExp::MapShapes` face order on each part's own shape): dimensions, geometric
-tolerances (with the datums XCAF links to each, their positions and modifiers), datums (with
-datum target parameters and the tolerances that cite them) and materials, every value as
-returned, and the faces each item references as `{part, face, advanced_face: "#N"}`. Items whose
-faces are on no part are under `unattached`. Captured: every `*_ap242-*.stp` of the NIST release
-(17, not only the 7 committed models) and every `specify/` file.
-
-- `#N`: `TransferReader::EntityFromShapeResult` gives the entity; OpenCascade numbers entities
-  by rank (file order), so the rank indexes the file's instances in order. The tool checks the
-  instance count and that each face's instance is an `ADVANCED_FACE`, and stops otherwise.
-- Class of tolerance (ISO 286): the OCP binding of `GetClassOfTolerance` cannot return its output
-  arguments, so `class` comes from the object's `DumpJson` (`IsHole`, `FormVariance`, `Grade`).
-- `known_misreads` in every capture lists what OpenCascade is known to misread
-  (specify-core `writer.py`, `existing.py`). Values are not corrected: e.g. `spool_fits` reads
-  Ø130 g6 as `value 65.0195, range, lower_bound 130.0, upper_bound 0.039`, and NIST magnitudes
-  held in complex entities read as 0. Each difference from the haecceity reader gets a verdict.
-
 ## Rust PMI regression record
 
 Python draftwright outputs and its capture tool have been retired. The same 14 STEP inputs
 are listed in `../pmi_inputs.json`; `tests/pmi_snapshot.rs` records their complete Rust semantic
 PMI documents and part bindings through `cargo run -p snapshot-tool --release --`. NIST, stated intent,
-OpenCascade XCAF, analytic writer and round-trip reference checks remain independent.
+analytic writer and round-trip reference checks remain independent.
 Historical verdicts and evidence are in `docs/history/python-parity.md`.
 
 ## specify-core inputs (`specify/`)
@@ -195,10 +173,9 @@ From the repository root (`S` is a directory holding the downloads):
 python3 -I tools/nist_expected.py S/SFA-5.51.zip S/NIST-PMI-STEP-Files
 QUIDDITY_CORPUS=../quiddity/tests/corpus NIST_PMI=S/NIST-PMI-STEP-Files ASSEMBLY=<assembly.step> \
   SPECIFY_CORE=../specify-core python3 tools/make_specify_inputs.py      # --check to compare
-../specify-core/.venv/bin/python tools/capture_pmi_occt.py S/NIST-PMI-STEP-Files
 ```
 
-Order matters: the OpenCascade and draftwright captures read `specify/` and `nist/`.
+Order matters: the draftwright captures read `specify/` and `nist/`.
 
 Verified on 2026-10-08: rerunning each tool reproduces its fixtures byte for byte, except the
 STEP header `FILE_NAME` time stamp of the `specify/` outputs, which OpenCascade sets when it
@@ -213,7 +190,5 @@ Draftwright editor's **Plate** sample, the maintainer's own model. Copied unchan
 Compressed SHA-256: `983cc8b2b4b6e8b107a65e0053bc078fef81c2a5f00a66dcdb4aac2c31219e14`.
 It contains 34 numbered requirements: 3 datums, 26 dimensions, 3 geometric tolerances,
 1 part-default surface texture and 1 internal thread. `pmi_identifiers.rs` pins every
-carrier/value and checks a lossless writer append. OCP 7.9.3.1 / XCAF successfully
-transfers and safely walks this file via `tools/check_pmi_occt.py::check` (26 dimensions,
-3 tolerances, 9 datum labels including references); identifier assertions use the actual
-STEP records, since XCAF does not expose these ids or surface textures.
+carrier/value and checks a lossless writer append; identifier assertions use the actual
+STEP records.

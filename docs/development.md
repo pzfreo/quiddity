@@ -12,8 +12,8 @@ inputs. Historical verdicts and their evidence are preserved in
 [the parity archive](history/python-parity.md).
 
 Independent geometry, label, invariance, inventory-floor and NIST checks remain separate
-requirements. OCCT measurements recorded through Python wrappers remain independent
-references (including booleans, volumes, areas and bounds). A snapshot records behavior; it does not establish geometric correctness.
+requirements. No OpenCascade output is kept as a reference: NIST's published expected PMI is
+the only outside one. A snapshot records behavior; it does not establish geometric correctness.
 Do not remove output to improve metrics, lower a label/inventory floor, loosen a tolerance,
 or regenerate expectations merely to make a failure pass. Investigate against the independent
 references, then review an intentional behavior change and its decompressed snapshot diff.
@@ -127,19 +127,18 @@ No new independent references are claimed for legacy value-only helpers.
 | face levels (legacy `recognise_face_levels`) | **snapshot only** |
 | passages (legacy roster) | **snapshot only** |
 | planar outer profiles | analytic directed supports, source-edge correspondence, motion (`tests/internal/outer_profiles.rs`) |
-| effective surfaces | OCCT areas/perimeters and recovery lengths; material orientation, dependency consistency, motion (`tests/internal/effective_surfaces.rs`) |
+| effective surfaces | material orientation, dependency consistency, motion (`tests/internal/effective_surfaces.rs`) |
 | sections / cylindrical / end-surface geometry | OCCT clipped-cell/envelope volumes and face coverage; motion (`tests/internal/section_geometry.rs`, `tests/internal/section_recess_geometry.rs`, `tests/internal/section_recess_helpers.rs`); value-only helpers: **snapshot only** |
 | face accounting | analytic stock/feature controls, motion (`src/body.rs`), complete golden/corpus partition (`tests/face_accounting.rs`), MFInstSeg stock/feature labels |
 | frames | motion equivariance, inverse point transforms, caller/working-face identity (`tests/internal/frames.rs`) |
 | correspondence | handwritten analytic revision intent (`tests/fixtures/revisions/expected.json`), motion (`tests/internal/correspondence.rs`, `tests/internal/invariance.rs`) |
-| mass / face integrals | OpenCascade-measured corpus, body bounds/volume/area (`tests/occt_body_measurements.rs`), area and moment ledgers; analytic surfaces; live OCCT (`tests/internal/corpus.rs`, `crates/haecceity/tests/face_{areas,moments,integrals}.rs`, `tools/check_face_integrals.py`) |
-| volume probes / face patches | OCCT common/probe volumes and exact face booleans (`crates/haecceity/tests/probes.rs`, `crates/haecceity/tests/patches.rs`, `tests/internal/sections.rs`), existing evidence verdicts |
-| PMI read/write | NIST expectations, stated design intent, OCCT XCAF, analytic writer fixtures, semantic round trips (`crates/haecceity/tests/pmi_{read,write,roundtrip}.rs`, `tests/pmi_cli.rs`) |
+| mass / face integrals | analytic surfaces, independently integrated faces, corpus motion (`crates/haecceity/tests/face_{areas,moments,integrals}.rs`) |
+| volume probes / face patches | independent ray geometry; Rust snapshots (`crates/haecceity/tests/probes.rs`, `crates/haecceity/tests/patches.rs`, `tests/internal/sections.rs`) |
+| PMI read/write | NIST expectations, stated design intent, analytic writer fixtures, semantic round trips (`crates/haecceity/tests/pmi_{read,write,roundtrip}.rs`, `tests/pmi_cli.rs`) |
 
-OpenCascade and analytic ledgers now live in `tests/fixtures/references/`; their executable
-checks and tolerances remain. Direct OCCT captures under `ap242/occt` and `ap242/written/occt`
-are independent measurements, not Python recognition expectations. The read-only live
-cross-checks (`tools/check_face_integrals.py`, `tools/check_pmi_occt.py`) remain available.
+The remaining ledgers (motion exceptions, NIST PMI rows) live in `tests/fixtures/references/`.
+The OpenCascade captures, their ledgers, the oracle ledger and the capture tools were removed
+on 29 Nov 2026.
 
 ## Labelled accuracy
 

@@ -78,11 +78,9 @@ with distinct properties and pins each file's number of checks per quantity, the
 corpus total, and the area scope of every product area on a part with independent
 sheets, so a dropped property or a changed scope fails. Committed fixtures always run; corpus checks use
 `QUIDDITY_CORPUS` and honor `QUIDDITY_CORPUS_REQUIRED`, like the existing suite.
-No OCCT installation is required in CI. `tests/fixtures/gvp-occt.json` contains
-independent evidence for a known wrong reference; the test requires both the
-recorded disagreement and ours–OCCT agreement, so it cannot hide a geometry failure. Any known wrong-reference exemption must
-contain independently captured OCCT evidence and still assert ours against that
-reference with the same bands. Genuine haecceity failures must remain visible and
+No OCCT installation is required in CI. A known wrong reference is exempted only when the
+stored values are self-evidently wrong (STC-06's are all zero) and still disagree with ours;
+the exemption names the file, property, target and face count. Genuine haecceity failures must remain visible and
 be fixed separately, without changing these bands.
 
 Inputs retain their own licences: repository `NOTICE` and

@@ -21,7 +21,6 @@ FULL_TIER_PATHS = {
     "crates/*/tests/fixtures/*": "crate fixture consumers span test binaries",
     "tools/as_compare/fixtures/*": "shared comparison reference inputs",
     "tests/support/section_recess_parts.txt": "shared corpus part list",
-    "crates/haecceity/tests/oracle_ledger.json": "shared oracle expectations",
     "Cargo.toml": "workspace dependencies, features or test targets can change",
     "Cargo.lock": "resolved dependencies can affect every binary",
     "rust-toolchain*": "compiler changes can affect every binary",
