@@ -65,8 +65,9 @@ in [docs/alpha1.md](docs/alpha1.md).
 - With stated locations (`Input.specified`, e.g. a file's own PMI in add mode), the plan treats
   them as joining their stations: a generated plane interval between two stations a stated chain
   joins is conveyed by it, and a stated chain the origin does not reach gets one generated
-  connection (to its station nearest the origin); CTC-01's x chain from plane 24 gets one
-  location from plane 4, not three.
+  connection: to the chain's common reference station when every stated location in it measures
+  from one, else to its station nearest the origin. CTC-01's x chain from plane 24 gets one
+  location from plane 4 (to 24, 800), not three.
 
 - Planned hole depths are stated from the surface the hole opens on (Draftwright's settled
   rules): `bore.depth` includes every recess outside the bore and the mouth chamfer or

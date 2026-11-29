@@ -788,6 +788,20 @@ fn specified_chains(out: &mut Vec<Required>, conveyed: &mut Vec<Conveyed>, input
                 .total_cmp(&(y.1 - origin).abs())
                 .then(out[x.0].id.cmp(&out[y.0].id))
         });
+        // When every stated location in the chain shares one reference station (Specify's
+        // rule, taken by Paul), the connection goes to that reference.
+        let first = candidates[0].1;
+        let chain: Vec<_> = edges
+            .iter()
+            .filter(|e| e.0 == axis && e.1 == body && route(axis, body, first, e.2).is_some())
+            .collect();
+        let reference = chain
+            .first()
+            .map(|e| e.2)
+            .filter(|&r| chain.iter().all(|e| near(e.2, r)));
+        if let Some(i) = reference.and_then(|r| candidates.iter().position(|c| near(c.1, r))) {
+            candidates.swap(0, i);
+        }
         let (kept, at) = candidates[0];
         for &(n, b) in &candidates[1..] {
             let mut by = vec![out[kept].id.clone()];

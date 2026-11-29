@@ -1820,8 +1820,9 @@ fn a_plain_blind_holes_floor_gets_no_shoulder_on_specifys_parts() {
 #[test]
 fn stated_locations_are_one_chain_the_plan_connects_once() {
     // Specify's add mode on CTC-01: the file states 24->20.28 (150) and 24->8.44 (650) along x.
-    // The plan located 24, 20.28 and 8.44 again from plane 4, closing the chain twice over; it
-    // adds one connection, to the chain's station nearest the origin (8.44, 150).
+    // The plan located 24, 20.28 and 8.44 again from plane 4, closing the chain twice over. Both
+    // stated spans measure from plane 24, so the one connection goes to it (800); the others
+    // are conveyed through it (Specify's rule, Paul's choice).
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/ap242/nist/nist_ctc_01_asme1_ap242-e1.stp.gz");
     let part = crate::read_step_file(&path).unwrap();
@@ -1853,11 +1854,14 @@ fn stated_locations_are_one_chain_the_plan_connects_once() {
         })
         .map(|r| r.id.as_str())
         .collect();
-    assert_eq!(x_from_4, ["dim:plane:4/to/plane:8.44/0"]);
-    for id in ["dim:plane:4/to/plane:24/0", "dim:plane:4/to/plane:20.28/0"] {
+    assert_eq!(x_from_4, ["dim:plane:4/to/plane:24/0"]);
+    for id in [
+        "dim:plane:4/to/plane:8.44/0",
+        "dim:plane:4/to/plane:20.28/0",
+    ] {
         let c = cs.iter().find(|c| c.id == id).unwrap();
         assert!(
-            c.by.contains(&"dim:plane:4/to/plane:8.44/0".to_string()),
+            c.by.contains(&"dim:plane:4/to/plane:24/0".to_string()),
             "{c:?}"
         );
         assert!(c.by.iter().any(|b| b.starts_with("stored:")), "{c:?}");
