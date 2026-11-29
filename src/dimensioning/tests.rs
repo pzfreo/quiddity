@@ -2516,7 +2516,8 @@ fn lengths_below_the_published_resolution_are_coincidences() {
         plan(&Input::from_recognition(&part, vec![], Policy::default()).unwrap())
     };
     let (rs, cs) = planned("cadgenbench_inputs/cgb243.step.gz");
-    let id = "dim:plane:236/to/plane:231/normal";
+    // The line is rooted at its end plane with the smaller face ids (231), whatever the pose.
+    let id = "dim:plane:231/to/plane:236/normal";
     assert!(!rs.iter().any(|r| r.id == id));
     assert!(
         cs.iter()
