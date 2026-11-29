@@ -22,13 +22,18 @@ pub const RADIUS: f64 = 1e-6;
 /// face) and a point of it (the surface frame's origin).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
-#[cfg_attr(feature = "json", derive(serde::Serialize))]
+#[cfg_attr(feature = "json", derive(serde::Serialize, serde::Deserialize))]
 pub struct Plane {
     pub normal: V3,
     pub point: V3,
 }
 
 impl Plane {
+    /// A plane from its outward unit normal and a point of it, as [`plane`] gives them.
+    pub fn new(normal: V3, point: V3) -> Self {
+        Self { normal, point }
+    }
+
     /// The plane's level along `direction`: where it cuts that line through the origin.
     pub fn level_along(&self, direction: V3) -> f64 {
         geom::dot(self.point, direction)
@@ -39,7 +44,7 @@ impl Plane {
 /// its unit direction (the frame's z, either way along the line) and the radius.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
-#[cfg_attr(feature = "json", derive(serde::Serialize))]
+#[cfg_attr(feature = "json", derive(serde::Serialize, serde::Deserialize))]
 pub struct Axis {
     pub point: V3,
     pub direction: V3,
@@ -47,6 +52,15 @@ pub struct Axis {
 }
 
 impl Axis {
+    /// An axis from a point of it, its unit direction and the radius, as [`axis`] gives them.
+    pub fn new(point: V3, direction: V3, radius: f64) -> Self {
+        Self {
+            point,
+            direction,
+            radius,
+        }
+    }
+
     /// The point of the axis nearest the origin: every face of one hole has the same one.
     pub fn foot(&self) -> V3 {
         let t = geom::dot(self.point, self.direction);
@@ -238,34 +252,48 @@ impl std::error::Error for MeasureRefusal {}
 /// or the cylindrical faces of one axis running along the reference (a hole's or a boss's
 /// axis). Levels are read from the faces' exact planes and axes along the first reference
 /// face's normal; faces are one level within [`LEVEL`] and parallel within [`PARALLEL`].
-/// Refused with the first check that fails ([`MeasureRefusal`]).
+/// Refused with the first check that fails ([`MeasureRefusal`]). The faces' [`plane`]s and
+/// [`axis`]es are measured by [`between_values`].
 pub fn between(part: &Part, from: &[usize], to: &[usize]) -> Result<Measurement, MeasureRefusal> {
     use MeasureRefusal as R;
-    let exists = |face: usize| {
-        if face < part.faces.len() {
-            Ok(face)
-        } else {
-            Err(R::NoSuchFace { face })
-        }
-    };
     if from.is_empty() {
         return Err(R::NoReference);
     }
     if to.is_empty() {
         return Err(R::NoTarget);
     }
-    for &face in from.iter().chain(to) {
-        exists(face)?;
+    if let Some(&face) = from.iter().chain(to).find(|&&f| f >= part.faces.len()) {
+        return Err(R::NoSuchFace { face });
+    }
+    let from: Vec<(usize, Option<Plane>)> = from.iter().map(|&f| (f, plane(part, f))).collect();
+    let to: Vec<(usize, Option<Plane>, Option<Axis>)> = to
+        .iter()
+        .map(|&f| (f, plane(part, f), axis(part, f)))
+        .collect();
+    between_values(&from, &to)
+}
+
+/// [`between`] on faces' values rather than a part: each face is its index with its
+/// [`plane`] (`from`), or its [`plane`] and [`axis`] (`to`), `None` where the face has none, so
+/// a caller holding only stored values measures exactly as [`between`] does, with the same
+/// checks in the same order and the same tolerances. [`MeasureRefusal::NoSuchFace`] is the one
+/// refusal it never gives: indexes are only names here.
+pub fn between_values(
+    from: &[(usize, Option<Plane>)],
+    to: &[(usize, Option<Plane>, Option<Axis>)],
+) -> Result<Measurement, MeasureRefusal> {
+    use MeasureRefusal as R;
+    if from.is_empty() {
+        return Err(R::NoReference);
+    }
+    if to.is_empty() {
+        return Err(R::NoTarget);
     }
     let reference: Vec<(usize, Plane)> = from
         .iter()
-        .map(|&face| {
-            plane(part, face)
-                .map(|p| (face, p))
-                .ok_or(R::ReferenceNotFlat { face })
-        })
+        .map(|&(face, p)| p.map(|p| (face, p)).ok_or(R::ReferenceNotFlat { face }))
         .collect::<Result<_, _>>()?;
-    if let Some(&face) = from.iter().find(|f| to.contains(f)) {
+    if let Some(&(face, _)) = from.iter().find(|(f, _)| to.iter().any(|(t, _, _)| t == f)) {
         return Err(R::MeasuredFromItself { face });
     }
     let (_, first) = reference[0];
@@ -283,11 +311,11 @@ pub fn between(part: &Part, from: &[usize], to: &[usize]) -> Result<Measurement,
     }
     let planes: Option<Vec<(usize, Plane)>> = to
         .iter()
-        .map(|&face| plane(part, face).map(|p| (face, p)))
+        .map(|&(face, p, _)| p.map(|p| (face, p)))
         .collect();
     let axes: Option<Vec<(usize, Axis)>> = to
         .iter()
-        .map(|&face| axis(part, face).map(|a| (face, a)))
+        .map(|&(face, _, a)| a.map(|a| (face, a)))
         .collect();
     let (target, level) = if let Some(planes) = planes {
         for (face, p) in &planes {

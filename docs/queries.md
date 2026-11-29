@@ -24,6 +24,15 @@ the caller maps them to its own messages. The module also exposes the plane and 
 datum candidates group with: `plane`, `axis`, `parallel`, `perpendicular`, `coplanar`,
 `same_axis`, `coaxial`.
 
+`between_values(from, to)` is the same measurement on stored values, for a caller that has the
+faces' geometry but not the part (Specify's rules, browser engine and MCP): `from` is
+`&[(usize, Option<Plane>)]` and `to` is `&[(usize, Option<Plane>, Option<Axis>)]`, each face's
+index with its `plane(part, face)` and `axis(part, face)` (`None` where the face has none).
+`between` builds these values and calls it, so the two give the same result, refusals and
+order included; `NoSuchFace` is the one refusal only `between` gives. `Plane { normal, point }`
+and `Axis { point, direction, radius }` (`Plane::new`, `Axis::new`) serialize and deserialize
+under haecceity's `json` feature, so they can be stored in an analysis and read back.
+
 ## `quiddity::datums`
 
 `candidates(part, &recognition) -> DatumCandidates { turned, axes, planes }` reports every

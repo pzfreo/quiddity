@@ -39,6 +39,10 @@ in [docs/alpha1.md](docs/alpha1.md).
   with a named `MeasureRefusal`; and the plane/axis tests (`coplanar`, `coaxial`, `same_axis`,
   with the tolerances `LEVEL`, `PARALLEL`, `RADIUS`) the datum candidates share. Replaces
   Specify's `extras.rs` `distance`/`foot`. See [docs/queries.md](docs/queries.md).
+- `haecceity::measure::between_values(from, to)`: `between` on faces' stored planes and axes
+  rather than a part, with the same refusals, order and tolerances (`between` now calls it), for
+  callers without the part (Specify's rules, browser engine, MCP). `Plane` and `Axis` gain
+  `new` and, under the `json` feature, `Deserialize`.
 - Recognition facts Specify re-derived (#384; docs/recognition-6.md, "Facts callers used to
   re-derive"), all additive under schema `/6`: hole `bore_faces` (the exact bore cylinders);
   record `members` (a pattern's, chain's or group's member record ids) and `constituent_faces`
