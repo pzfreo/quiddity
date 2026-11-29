@@ -1810,3 +1810,44 @@ Two identical fin bands on one tube give no record (each lower level matches two
 A `pads` record whose five faces all belong to one repeating radial profile is that profile's
 member (a fin of the array on an axis) and is not published as a pad: four of a housing's 64
 fins used to be reported as pads. A pad on a part with no such profile is unchanged.
+
+## Facts callers used to re-derive (#384)
+
+Additive fields, following the optional field convention: older documents and records
+deserialize with them empty or absent. Schema stays `quiddity-rust/recognition/6`; the
+fingerprint format is unchanged (the new record fields are face indices or restatements, and
+are ignored by fingerprints).
+
+- **Hole `bore_faces`** (also on hole pattern members): the bore's own cylinders, ascending:
+  every coaxial patch of the narrowest segment's diameter. Not counterbores, spotfaces, steps,
+  far steps or the floor. Exact: a caller need not match faces against the published
+  `diameter`, which is rounded (NIST CTC-05's 10.71626 mm bores publish 10.7163).
+- **Record `members`**: a derived record's members as the ids of their records in the same
+  document, in the record's member order: hole, gusset rib, slot and pocket patterns' members,
+  section recess patterns' recesses, a fillet chain's fillets, a fillet group's chains.
+  Patterns still embed their members' records; `members` says which records those are.
+- **Record `constituent_faces`**: the evidence view's constituent faces
+  ([evidence.md](evidence.md)), ascending, plus any claim added after reconciliation (a floor,
+  a drill point, slot end walls). For holes, bosses, angled steps, polygonal bosses, interior
+  voids, thin-wall bodies, prismatic pockets and edge-open circular pockets they include the
+  faces the proof consulted (a hole's rim and floor planes, a countersink seat); pockets' are
+  the reconciliation's; a section recess's are its projection's (floor and end walls); a
+  derived record's are its members'. Other families' equal `faces`. Empty for refusals.
+- **Interior void `cylinder`** `{diameter, length, axis}`: present when the void's faces are
+  one cylinder (coaxial patches of one radius) and two or more planar caps square to its axis.
+  `length` is the distance between the outermost caps; `axis` is a unit vector in file
+  coordinates, either sense. Exact values.
+- **Slot and channel walls**, read from the record's final defining faces (so end walls
+  claimed after reconciliation count): `wall_faces` (the planar side walls square to
+  `width_axis`), `end_walls` `[lo, hi]` (the one defining plane square to `long_axis` at each
+  end, `null` where the end is open, rounded or not one plane; omitted when both are), and
+  `end_lo`/`end_hi`, the centre line's end points in file coordinates, unrounded (the scalar
+  positions keep their 0.01 mm grid). Slot pattern members carry their slot's. Oriented slots
+  (also published as `slots`) and the single-family recognisers' records do not have them.
+- **Document `hole_sets`**: groups of two or more holes that no hole pattern claims, of one
+  specification: drilling direction (same sense), bore, bottom, blind depth (not a through
+  hole's), and each counterbore, spotface, outer and far step and countersink size, compared
+  within quiddity's length tolerance (1e-6 relative plus the 1e-6 mm floor). Each lists
+  `members` (record ids, in record order), `faces` and `diameter`. A hole joins the first set
+  whose first hole it matches. Nothing is claimed about spacing: they are equal holes, not a
+  layout, so they are not records and claim no faces.

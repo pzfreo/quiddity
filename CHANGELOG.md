@@ -8,6 +8,16 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Added
 
+- Recognition facts Specify re-derived (#384; docs/recognition-6.md, "Facts callers used to
+  re-derive"), all additive under schema `/6`: hole `bore_faces` (the exact bore cylinders);
+  record `members` (a pattern's, chain's or group's member record ids) and `constituent_faces`
+  (the evidence view's); interior void `cylinder` `{diameter, length, axis}`; slot and channel
+  `wall_faces`, `end_walls` and unrounded `end_lo`/`end_hi`; and the document's `hole_sets`,
+  equal holes no pattern claims, compared within quiddity's length tolerance. **API note:**
+  `HoleRecord` literals need `bore_faces`, `InteriorVoid` literals `cylinder`, `Slot` and
+  `Channel` literals `walls` (`RecessWalls`, flattened in JSON); `Record` and
+  `RecognitionDocument` gain fields (`Record::new` fills them empty).
+
 - `dimensioning::Size::start`, `Hole::start` and `Required::start`: the faces a depth is measured
   from (the planar surface the hole opens on, with its coplanar faces in the body); empty when
   that surface is not planar. A stated depth of another value on the same feature (a file's

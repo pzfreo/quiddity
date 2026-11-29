@@ -279,7 +279,7 @@ pub struct Features {
     /// name. Post-reconciliation passes may add or drop records and claims, so a record's
     /// pair is found by its defining faces ([`Features::constituent_faces`]).
     #[serde(skip)]
-    pub(crate) constituents: BTreeMap<&'static str, Vec<(Vec<usize>, Vec<usize>)>>,
+    pub(crate) constituents: Constituents,
     /// Tangent runs of accepted fillet faces, in part coordinates.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub fillet_chains: Vec<FilletChain>,
@@ -290,6 +290,9 @@ pub struct Features {
 
 /// Defining faces by family field name, then record.
 pub type Defining = BTreeMap<&'static str, Vec<Vec<usize>>>;
+
+/// Each record's defining faces at acceptance and its constituent faces, by family field name.
+pub(crate) type Constituents = BTreeMap<&'static str, Vec<(Vec<usize>, Vec<usize>)>>;
 
 /// The families whose constituent faces include the faces their proof consulted, as the
 /// evidence view publishes them ([`crate::evidence_view`]); pockets' come from reconciliation.
