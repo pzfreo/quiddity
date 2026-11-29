@@ -37,12 +37,12 @@ in [docs/alpha1.md](docs/alpha1.md).
 ### Changed
 
 - The dimensioning plan never anchors a location to the bounding box (`envelope:*`, a support
-  with no faces). An axis whose bound has no plane measures from its extreme principal plane;
-  an axis with no principal plane at all gets no location, and the location is conveyed as
-  having no physical support. The overall extent is stated only between planes on both bounds
-  (otherwise `dim:envelope:<axis>:overall` is conveyed). 18 of the 45 parity parts change
-  (e.g. CTC-02's x locations now from plane 214; the pin's and GRM-03's hole locations are
-  reported).
+  with no faces). Where a bound has no principal plane, locations and the overall extent measure
+  from the curved end face(s) touching it, at the tangent station (`Input.ends`, supports
+  `end:<faces>:axis:<k>:<min|max>`, `plane: false`): CTC-02's holes at 375, 185 and 230 and its
+  overall 680 from the rounded end at x = -340. Only a side with no face on its bound is conveyed
+  as having no physical support. A zero-length location is conveyed (`zero length`), never
+  dropped silently.
 - A face that face accounting calls `Supporting` (a boss's free-end cap no record claims) gets
   no step-level shoulder location; the boss's deferral reports it (threaded_connector_109's cap
   215). Other boss-family planes, including caps a step level claims, keep their interim

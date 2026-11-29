@@ -209,6 +209,10 @@ pub struct Input {
     pub patterns: Vec<Pattern>,
     /// All principal planes, including deferred ones, remain available to datum lookup.
     pub planes: Vec<Plane>,
+    /// Where a bound of the part has no principal plane: the curved face(s) touching it, per
+    /// axis, bound and body (`support.plane` false, `at` the tangent station on the bound).
+    #[serde(default)]
+    pub ends: Vec<Plane>,
     pub steps: StepLevels,
     /// False when the envelope belongs to a later-slice round/turned/stock owner.
     pub cartesian_envelope: bool,
@@ -278,7 +282,7 @@ pub struct Conveyed {
     pub id: Id,
     /// Empty only for explicit deferrals (why starts with "deferred:") and for quantities that
     /// are not established: an unknown bottom's depth ("bottom is unknown") and a location with
-    /// no physical support ("no physical support").
+    /// no physical support ("no physical support"), and a zero-length location ("zero length").
     pub by: Vec<Id>,
     pub why: String,
 }

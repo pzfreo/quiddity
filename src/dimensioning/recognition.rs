@@ -191,6 +191,56 @@ impl Input {
         for p in &mut planes {
             p.support.feature = face_id("plane", &p.support.faces);
         }
+        // A bound no principal plane lies on is reached by curved (or inclined) faces: measure
+        // from them at the tangent station, per body. Principal planes of other axes only meet
+        // the bound at an edge and are not end faces.
+        let mut ends: Vec<Plane> = Vec::new();
+        for axis in 0..3 {
+            for end in 0..2 {
+                let bound = bounds[end][axis];
+                if planes
+                    .iter()
+                    .any(|p| p.axis == axis && (p.support.at[axis] - bound).abs() < 1e-4)
+                {
+                    continue;
+                }
+                let mut by_body: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
+                for (f, face) in local.faces.iter().enumerate() {
+                    if let Surface::Plane { frame: plane } = &face.surface
+                        && super::rules::principal(plane.z).is_some()
+                    {
+                        continue;
+                    }
+                    let b = local.face_bounds(f);
+                    let reach = if end == 0 { b.min[axis] } else { b.max[axis] };
+                    if (reach - bound).abs() < 1e-4 {
+                        by_body
+                            .entry(face.solid.unwrap_or(usize::MAX))
+                            .or_default()
+                            .push(f);
+                    }
+                }
+                for (body, faces) in by_body {
+                    let mut at = [0.; 3];
+                    at[axis] = bound;
+                    ends.push(Plane {
+                        support: Support {
+                            feature: format!(
+                                "{}:axis:{axis}:{}",
+                                face_id("end", &faces),
+                                if end == 0 { "min" } else { "max" }
+                            ),
+                            body: faces.first().and_then(|&f| local.faces[f].solid),
+                            faces,
+                            at,
+                            plane: false,
+                        },
+                        axis,
+                        body,
+                    });
+                }
+            }
+        }
         // Face accounting's Supporting group, exactly as the published recognition reports it
         // (Specify reads the same): the planner's own frame can claim such a face as a step
         // level along its height axis where the recogniser's frame does not.
@@ -212,6 +262,7 @@ impl Input {
             holes,
             patterns,
             planes,
+            ends,
             steps,
             cartesian_envelope,
             deferred,

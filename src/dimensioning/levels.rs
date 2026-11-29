@@ -759,28 +759,21 @@ fn bound_plane(input: &Input, axis: usize, end: usize) -> Option<Support> {
         .min_by(|a, b| a.support.feature.cmp(&b.support.feature))
         .map(|p| p.support.clone())
 }
-/// The physical origin at `axis`'s `end`: the plane on the bound, else the extreme principal
-/// plane on that axis (a curved or inclined side has no plane on the bound). With no principal
-/// plane on the axis at all, a faceless `envelope:*` placeholder that `plan` never states as a
-/// location: it conveys the location with that reason instead.
+/// The curved face(s) on `axis`'s `end` bound where no plane lies there, at the tangent station.
+fn bound_end(input: &Input, axis: usize, end: usize) -> Option<Support> {
+    input
+        .ends
+        .iter()
+        .filter(|p| p.axis == axis && (p.support.at[axis] - input.bounds[end][axis]).abs() < 1e-4)
+        .min_by(|a, b| a.support.feature.cmp(&b.support.feature))
+        .map(|p| p.support.clone())
+}
+/// The physical origin at `axis`'s `end`: the plane on the bound, else the curved end face(s)
+/// touching it (measured at the tangent). With no face on the bound, a faceless `envelope:*`
+/// placeholder that `plan` never states as a location: it conveys the location instead.
 pub(super) fn envelope(input: &Input, axis: usize, end: usize) -> Support {
     bound_plane(input, axis, end)
-        .or_else(|| {
-            let extreme = |p: &&Plane| {
-                let at = p.support.at[axis];
-                if end == 0 { at } else { -at }
-            };
-            input
-                .planes
-                .iter()
-                .filter(|p| p.axis == axis && !p.support.faces.is_empty())
-                .min_by(|a, b| {
-                    extreme(a)
-                        .total_cmp(&extreme(b))
-                        .then(a.support.feature.cmp(&b.support.feature))
-                })
-                .map(|p| p.support.clone())
-        })
+        .or_else(|| bound_end(input, axis, end))
         .unwrap_or_else(|| Support {
             feature: format!("envelope:{axis}:{}", if end == 0 { "min" } else { "max" }),
             faces: vec![],
@@ -796,8 +789,10 @@ pub(super) fn requirements(input: &Input, conveyed: &mut Vec<Conveyed>) -> Vec<R
             if input.bounds[1][axis] - input.bounds[0][axis] <= 1e-6 {
                 continue;
             }
-            // The overall extent is stated only between planes on both bounds.
-            if let (Some(a), Some(b)) = (bound_plane(input, axis, 0), bound_plane(input, axis, 1)) {
+            // The overall extent is stated between real faces on both bounds: planes or curved
+            // end faces at their tangent stations.
+            let face = |end| bound_plane(input, axis, end).or_else(|| bound_end(input, axis, end));
+            if let (Some(a), Some(b)) = (face(0), face(1)) {
                 let mut r = super::rules::location(&a, &b, axis, None, input);
                 r.covers = vec![a.feature, b.feature];
                 out.push(r);
@@ -807,7 +802,7 @@ pub(super) fn requirements(input: &Input, conveyed: &mut Vec<Conveyed>) -> Vec<R
                     id: format!("dim:envelope:{axis}:overall"),
                     by: vec![],
                     why: format!(
-                        "no physical support: the overall extent's ends are not both planes (from {} to {})",
+                        "no physical support: an end of the overall extent has no face on the bound (from {} to {})",
                         a.feature, b.feature
                     ),
                 });
@@ -859,10 +854,7 @@ pub(super) fn requirements(input: &Input, conveyed: &mut Vec<Conveyed>) -> Vec<R
         out.push(r);
     } else {
         for s in &heights {
-            let r = super::rules::location(&base, s, axis, None, input);
-            if r.nominal > 1e-6 {
-                out.push(r);
-            }
+            out.push(super::rules::location(&base, s, axis, None, input));
         }
     }
     for p in &input.steps.shoulders {
@@ -873,9 +865,7 @@ pub(super) fn requirements(input: &Input, conveyed: &mut Vec<Conveyed>) -> Vec<R
             None,
             input,
         );
-        if r.nominal > 1e-6 {
-            out.push(r);
-        }
+        out.push(r);
     }
     out
 }

@@ -14,6 +14,7 @@ fn input() -> Input {
         holes: vec![],
         patterns: vec![],
         planes: vec![],
+        ends: vec![],
         steps: StepLevels::default(),
         cartesian_envelope: true,
         deferred: vec![],
@@ -844,46 +845,50 @@ fn unpatterned_counted_sizes_have_multiple_elements_identity() {
 }
 
 #[test]
-fn a_side_without_a_plane_locates_from_the_extreme_plane_or_reports_no_support() {
-    // No location is anchored to the bounding box (Specify filtered such faceless `envelope:*`
-    // supports on GRM-02, the pin and CTC-05). Curved x sides with an x plane inside them:
-    // holes locate from the extreme plane at either origin; the overall extent is not stated.
-    for (origin, extreme) in [(Origin::Minimum, 5.), (Origin::Maximum, 90.)] {
+fn a_side_without_a_plane_locates_from_its_curved_end_face_or_reports_no_support() {
+    // No location is anchored to the bounding box (Specify filtered faceless `envelope:*`
+    // supports on GRM-02, the pin and CTC-05). Curved x ends (faces 50, 51) with an x plane
+    // inside them: holes and the overall extent measure from the end face at its tangent.
+    for (origin, face, nominal) in [(Origin::Minimum, 50, 20.), (Origin::Maximum, 51, 80.)] {
         let mut i = input();
-        add_planes(&mut i, 0, &[5., 50., 90.]);
-        for (j, p) in i.planes.iter_mut().enumerate() {
-            p.support.faces = vec![j];
+        add_planes(&mut i, 0, &[50.]);
+        i.planes[0].support.faces = vec![0];
+        for (end, f) in [(0, 50), (1, 51)] {
+            let mut s = support(&format!("end:{f}"), [i.bounds[end][0], 0., 0.], false);
+            s.faces = vec![f];
+            i.ends.push(Plane {
+                support: s,
+                axis: 0,
+                body: 0,
+            });
         }
         i.holes = vec![hole(1, 20., 30.)];
         i.holes[0].support.faces = vec![99];
         i.policy.origins[0] = origin;
         let (rs, cs) = plan(&i);
-        let from = rs
+        let (from, n) = rs
             .iter()
             .find_map(|r| match &r.kind {
-                Kind::Location { from, to, axis: 0 } if to.feature == "hole:1" => Some(from),
+                Kind::Location { from, to, axis: 0 } if to.feature == "hole:1" => {
+                    Some((from, r.nominal))
+                }
                 _ => None,
             })
             .unwrap();
-        assert_eq!(from.at[0], extreme);
-        assert!(!from.faces.is_empty());
+        assert_eq!((from.faces.as_slice(), n), (&[face][..], nominal));
+        assert!(rs.iter().any(|r| matches!(&r.kind,
+            Kind::Location { from, to, axis: 0 } if from.faces == [50] && to.faces == [51])
+            && r.nominal == 100.));
         assert!(rs.iter().all(|r| !matches!(&r.kind,
             Kind::Location { from, to, .. } if from.faces.is_empty() || to.faces.is_empty())));
+        // y has no face on its bounds: its location and overall extent are reported.
         assert!(
             cs.iter()
-                .any(|c| c.id == "dim:envelope:0:overall" && c.by.is_empty())
+                .any(|c| c.id == "dim:envelope:1:overall" && c.by.is_empty())
         );
+        assert!(cs.iter().any(|c| c.id == "dim:envelope:1:min/to/hole:1/1"
+            && c.why.starts_with("no physical support")));
     }
-    // No x plane at all: the hole's x location is reported, not invented.
-    let mut i = input();
-    i.holes = vec![hole(1, 20., 30.)];
-    let (rs, cs) = plan(&i);
-    assert!(rs.iter().all(|r| !matches!(r.kind, Kind::Location { .. })));
-    let c = cs
-        .iter()
-        .find(|c| c.id == "dim:envelope:0:min/to/hole:1/0")
-        .unwrap();
-    assert!(c.by.is_empty() && c.why.starts_with("no physical support"));
 }
 
 #[test]
@@ -924,9 +929,13 @@ fn zero_length_paths_and_patterns_on_both_origins_never_convey_by_nothing() {
             r.pattern,
             Some(PatternRole::Centre | PatternRole::FirstMember)
         )));
+        // The patterns' zero-length origin locations are reported as such (never dropped
+        // silently); every other conveyed row names surviving requirements.
+        assert!(cs.iter().any(|c| c.why.starts_with("zero length")));
         assert!(
             cs.iter()
-                .all(|c| !c.by.is_empty() && c.by.iter().all(|id| rs.iter().any(|r| r.id == *id)))
+                .all(|c| (c.by.is_empty() && c.why.starts_with("zero length"))
+                    || (!c.by.is_empty() && c.by.iter().all(|id| rs.iter().any(|r| r.id == *id))))
         );
     }
 }
@@ -1702,4 +1711,60 @@ fn a_bore_floor_from_an_unlocated_entry_keeps_its_location() {
         .find(|r| matches!(&r.kind, Kind::Location { to, axis: 2, .. } if to.faces == [38]))
         .unwrap();
     assert!((floor.nominal - 101.6).abs() < 1e-6);
+}
+#[test]
+fn curved_ends_are_measured_at_their_tangent_on_real_parts() {
+    // Paul (option b): where a bound has no principal plane, measure from the curved end face.
+    let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
+        return;
+    };
+    let corpus = std::path::PathBuf::from(corpus);
+    let planned = |name: &str| {
+        let part = crate::read_step_file(&corpus.join(name)).unwrap();
+        let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+        let rs = plan(&i).0;
+        (i, rs)
+    };
+    let from_end = |rs: &[Required], to: &str, axis: usize| {
+        rs.iter()
+            .find_map(|r| match &r.kind {
+                Kind::Location {
+                    from,
+                    to: t,
+                    axis: k,
+                } if *k == axis && t.feature == to && from.feature.starts_with("end:") => {
+                    Some((from.clone(), r.nominal))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{to} on axis {axis}"))
+    };
+    // CTC-02: the rounded x ends; holes at 375, 185, 230 and the overall 680 from x = -340.
+    let (i, rs) = planned("nist/nist_ctc_02_asme1_rc.stp");
+    for (hole, nominal) in [
+        ("hole:1.2.3.4", 375.),
+        ("hole:101.102.103.104", 185.),
+        ("hole:113.114.115.116", 230.),
+    ] {
+        let (from, n) = from_end(&rs, hole, 0);
+        assert!(!from.plane && !from.faces.is_empty());
+        assert!((from.at[0] - i.bounds[0][0]).abs() < 1e-6 && (from.at[0] + 340.).abs() < 1e-3);
+        assert!((n - nominal).abs() < 1e-6, "{hole} {n}");
+    }
+    assert!(
+        rs.iter()
+            .any(|r| matches!(&r.kind, Kind::Location { from, to, axis: 0 }
+        if from.feature.starts_with("end:") && to.feature.starts_with("end:"))
+                && (r.nominal - 680.).abs() < 1e-6)
+    );
+    // cgb202: hole 1279 from the true x extreme, not from plane 1634 inside it.
+    let (i, rs) = planned("cadgenbench_inputs/cgb202.step.gz");
+    let (from, _) = from_end(&rs, "hole:1279", 0);
+    assert_eq!(from.at[0], i.bounds[0][0]);
+    assert!(!from.faces.contains(&1634));
+    // threaded_connector_109: hole 155 is located on x and y, not dropped.
+    let (_, rs) = planned("cadgenbench/threaded_connector_109.step");
+    for axis in [0, 1] {
+        assert!(from_end(&rs, "hole:155", axis).1 > 1.);
+    }
 }

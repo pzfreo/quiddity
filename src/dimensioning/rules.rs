@@ -295,7 +295,7 @@ fn locate(
         .filter_map(|axis| {
             let mut r = location(&origin(input, axis), owner, axis, role.clone(), input);
             r.covers = covers.to_vec();
-            (r.nominal > NEAR).then_some(r)
+            Some(r)
         })
         .collect()
 }
@@ -496,9 +496,18 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
                 let Kind::Location { axis, .. } = r.kind else {
                     unreachable!()
                 };
+                // A member on its origin's station is reported as zero length (below), and a
+                // zero-length shared location states nothing a member could be conveyed by.
+                if r.nominal <= NEAR {
+                    if !shared_locations.iter().any(|s| s.id == r.id) {
+                        out.push(r);
+                    }
+                    continue;
+                }
                 let by: Vec<_> = shared_locations
                     .iter()
                     .chain(&spacing)
+                    .filter(|s| s.nominal > NEAR || !matches!(s.kind, Kind::Location { .. }))
                     .filter(|s| {
                         matches!(&s.kind,Kind::Location { axis:a, .. } if *a==axis)
                             || matches!(p.arrangement, Arrangement::BoltCircle { .. })
@@ -582,9 +591,20 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
             }),
     );
     out.extend(super::levels::requirements(input, &mut conveyed));
-    // A location is stated between real faces only: an axis with no principal plane has no
+    // A location is stated between real faces only: a side with no face on its bound has no
     // physical origin, so its locations are reported instead of anchored to the bounding box.
+    // A zero-length location (the target lies on its origin's station) is reported, not dropped.
     out.retain(|r| match &r.kind {
+        Kind::Location { axis, .. } if r.nominal <= NEAR => {
+            conveyed.push(Conveyed {
+                id: r.id.clone(),
+                by: vec![],
+                why: format!(
+                    "zero length: the target lies on its origin's station along axis {axis}"
+                ),
+            });
+            false
+        }
         Kind::Location { from, to, axis }
             if from.faces.is_empty() && from.feature.starts_with("envelope:")
                 || to.faces.is_empty() && to.feature.starts_with("envelope:") =>

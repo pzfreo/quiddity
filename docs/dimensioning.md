@@ -66,10 +66,11 @@ they never become raw plane intervals. Pocket floor and cylindrical boss cap own
 constituent faces from the same recognition run, rather than just defining walls. Hole floors and bounded axial annular shoulders adjacent to recognised hole walls
 belong to their hole size/depth; larger entry/support faces remain step evidence.
 Unclaimed interior planes outside the ladder/shoulders are explicitly deferred as
-`non-step plane`. Outer prismatic extents are required between planes on both bounds. A side
-with no plane on its bound locates from the axis's extreme principal plane; an axis with no
-principal plane gets no location, which is conveyed as having no physical support (no location
-is anchored to the bounding box). A turned envelope acquires no Cartesian requirements. An
+`non-step plane`. Outer prismatic extents are required between real faces on both bounds. A side
+with no principal plane on its bound measures from the curved (or inclined) face(s) touching it,
+at the tangent station (`Input.ends`, `plane: false`); only a side with no face on its bound gets
+no location, conveyed as having no physical support (no location is anchored to the bounding
+box). A zero-length location is conveyed as `zero length`, never dropped silently. A turned envelope acquires no Cartesian requirements. An
 unknown hole bottom states no depth, a depth conveys a plane location over its own span, and a
 boss cap no manufacturing record claims gets no shoulder location.
 
