@@ -22,6 +22,12 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Added
 
+- `quiddity::placement::placements`: where each recognised record sits on its part, from exact
+  geometry and topology: its cylinders' common axis line and the part axis it runs along, the
+  sides of the part's box it reaches (`opens_on`, `through`), the bosses it lies in (`hosts`),
+  the records on its axis (`coaxial_with`) and, for a fillet or blend, the bosses whose
+  cylinder it shares an edge with (`rounds`). Replaces the position heuristics of Specify's
+  revision report (`locate`); additive, no recognition output changes.
 - `dimensioning::InclinedLevel`: a step level's faces on no principal plane, each with its
   inclination (`Input.inclined_levels`).
 - `quiddity::mates::cylinder_mates` and `planar_contacts`: across the placed instances of an
