@@ -2921,3 +2921,51 @@ fn a_modelled_internal_thread_is_carried_on_its_hole() {
     let (_, depth, t) = blind[0];
     assert!(t.depth < depth.unwrap() && (t.depth - t.length).abs() < 1e-3);
 }
+#[test]
+fn a_threaded_counterbored_blind_hole_keeps_its_own_drilling_depth() {
+    // Draftwright's settled rule (25 Nov): threaded blind holes keep the bore's own length; only
+    // unthreaded ones take the depth from the face. Twins: ⌀5 bore 5 deep under a ⌀10 × 3
+    // counterbore (8 from the face, face 9; counterbore floor face 7), one threaded.
+    let mut i = input();
+    for (n, x) in [(1, 20.), (2, 60.)] {
+        let mut h = hole(n, x, 30.);
+        h.diameter = 5.;
+        h.depth = Some(8.);
+        h.bottom = crate::features::holes::Bottom::Flat;
+        h.start = vec![9];
+        for (role, nominal, kind) in [
+            ("counterbore.diameter", 10., SizeKind::Diameter),
+            ("counterbore.depth", 3., SizeKind::Length),
+        ] {
+            h.details.push(Size::new(role.into(), nominal, kind));
+        }
+        i.holes.push(h);
+    }
+    i.holes[0].thread = Some(HoleThread {
+        faces: vec![11, 12],
+        major_diameter: 6.,
+        minor_diameter: 5.,
+        pitch: 1.,
+        hand: "right".into(),
+        starts: 1,
+        length: 4.,
+        depth: 7.,
+        drill: Some(Drill {
+            depth: 5.,
+            start: vec![7],
+            ends: vec![],
+        }),
+    });
+    let rs = plan(&i).0;
+    let depth = |hole: &str| {
+        rs.iter()
+            .find(|r| {
+                r.covers == [hole]
+                    && matches!(&r.kind, Kind::Size { role, .. } if role == "bore.depth")
+            })
+            .map(|r| (r.nominal, r.start.clone()))
+            .unwrap()
+    };
+    assert_eq!(depth("hole:1"), (5., vec![7]));
+    assert_eq!(depth("hole:2"), (8., vec![9]));
+}

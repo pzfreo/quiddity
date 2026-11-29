@@ -101,12 +101,12 @@ fn sizes(owner: &str, members: &[&Hole], input: &Input) -> Vec<Required> {
         SizeKind::Diameter,
     )];
     // An unknown bottom leaves the bore's extent unestablished as a blind drilling depth.
-    if let Some(depth) = first
-        .depth
+    if let Some((depth, start, _)) = first
+        .bore_depth()
         .filter(|_| first.bottom != crate::features::holes::Bottom::Unknown)
     {
         let mut size = Size::new("bore.depth".into(), depth, SizeKind::Length);
-        size.start = first.start.clone();
+        size.start = start.to_vec();
         quantities.push(size);
     }
     quantities.extend(first.details.clone());
@@ -180,7 +180,7 @@ fn spec(h: &Hole) -> String {
     details.sort_by(|a, b| a.0.cmp(b.0));
     serde_json::to_string(&(
         size_key(h.diameter),
-        h.depth.map(size_key),
+        h.bore_depth().map(|d| size_key(d.0)),
         &h.bottom,
         h.direction.map(size_key),
         details,
@@ -824,14 +824,14 @@ fn connect_envelope(required: &mut Vec<Required>, input: &Input) {
                 r.covers.contains(&h.support.feature) && principal(h.direction) == Some(axis)
             }) {
                 let ends = if role == "bore.depth" {
-                    &h.ends
+                    h.bore_depth().map_or(&h.ends[..], |d| d.2)
                 } else {
                     match h.details.iter().find(|s| &s.role == role) {
                         Some(s) => &s.ends,
                         None => continue,
                     }
                 };
-                if let [a, b] = &ends[..] {
+                if let [a, b] = ends {
                     // Ends are stations along the hole's direction, which is +/- this axis.
                     let sign = h.direction[axis].signum();
                     edges.push((sign * a.station, sign * b.station));
@@ -1318,10 +1318,10 @@ fn depth_spans(
                 continue;
             };
             // A depth starts at its published start faces (the surface the hole opens on).
-            let start = if !r.start.is_empty() {
+            let start: &[usize] = if !r.start.is_empty() {
                 &r.start
             } else if role == "bore.depth" {
-                &h.start
+                h.bore_depth().map_or(&h.start[..], |d| d.1)
             } else {
                 h.details
                     .iter()

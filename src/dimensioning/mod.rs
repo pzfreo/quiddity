@@ -109,7 +109,7 @@ pub struct Hole {
     /// The internal screw thread modelled in this hole's bore, as recognition measured it
     /// (`modelled_threads`): coaxial, its minor diameter the bore's, overlapping the bore along
     /// the axis. None when the bore carries no modelled thread (a cosmetic or untyped thread
-    /// is not geometry). A fact only: the plan states the drilling as before.
+    /// is not geometry). In a recessed blind hole it sets the bore depth ([`HoleThread::drill`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<HoleThread>,
 }
@@ -132,6 +132,38 @@ pub struct HoleThread {
     /// From the hole's mouth (`support.at`) along `direction` to the thread's deep end: a
     /// blind hole's full-thread depth.
     pub depth: f64,
+    /// A blind hole in a recess (counterbore, spotface or outer step): its drilling depth as a
+    /// threaded hole states it, the bore's own length from the recess floor, rather than
+    /// [`Hole::depth`] from the face. `plan` states this as the hole's `bore.depth`. None for
+    /// a through hole, or a blind one opening on the face, where `Hole::depth` is that depth.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drill: Option<Drill>,
+}
+
+/// A threaded recessed blind hole's drilling depth ([`HoleThread::drill`]): its nominal, the
+/// faces it starts from (the recess floor, empty when not planar) and its two ends, as
+/// [`Hole::depth`], [`Hole::start`] and [`Hole::ends`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Drill {
+    pub depth: f64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub start: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ends: Vec<DepthEnd>,
+}
+
+impl Hole {
+    /// The bore depth `plan` states, with the faces it starts from and its ends: a threaded
+    /// recessed blind hole's drilling depth ([`HoleThread::drill`]), else [`Hole::depth`],
+    /// [`Hole::start`] and [`Hole::ends`].
+    #[must_use]
+    pub fn bore_depth(&self) -> Option<(f64, &[usize], &[DepthEnd])> {
+        match self.thread.as_ref().and_then(|t| t.drill.as_ref()) {
+            Some(d) if self.depth.is_some() => Some((d.depth, &d.start, &d.ends)),
+            _ => self.depth.map(|d| (d, &self.start[..], &self.ends[..])),
+        }
+    }
 }
 
 /// A recognised feature's own size, stated as recognised: a turned step's diameter (its

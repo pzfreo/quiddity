@@ -310,6 +310,21 @@ impl Input {
                 } else {
                     vec![]
                 };
+                // A threaded blind hole keeps the bore's own drilling depth (Draftwright's
+                // settled rule, 25 Nov). Without a recess that is the depth from the face; in
+                // a recess it is the bore's own length from the recess floor (the opening's
+                // chamfer belongs to the recess, not to the bore).
+                let recessed =
+                    h.cbore.is_some() || h.spotface.is_some() || !h.outer_steps.is_empty();
+                let drill = (h.bottom != Bottom::Through && recessed)
+                    .then(|| depths.floor(None))
+                    .flatten()
+                    .map(|floor| {
+                        let top = floor - bore_own;
+                        let faces = depths.surface(top, solid);
+                        let ends = depths.ends(&stage, top, &faces, round(bore_own), 1.);
+                        (round(bore_own), faces, ends)
+                    });
                 let thread = modelled_thread(&found.modelled_threads, h).map(|(t, depth)| {
                     let mut faces: Vec<usize> = [
                         &t.flank_faces,
@@ -332,6 +347,7 @@ impl Input {
                         starts: t.starts,
                         length: round(t.length),
                         depth: round(depth),
+                        drill: drill.map(|(depth, start, ends)| Drill { depth, start, ends }),
                     }
                 });
                 Hole {

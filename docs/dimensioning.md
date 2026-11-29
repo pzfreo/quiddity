@@ -77,7 +77,10 @@ Supporting (a boss's free-end cap). Pocket floor and cylindrical boss cap owners
 constituent faces from the same recognition run, rather than just defining walls. Hole depths are stated from the surface the hole opens on (the face it is drilled from): a bore
 depth includes the recesses outside it and the mouth chamfer or countersink outside those, a
 counterbore-class step counts the steps and spotface outside it, and far steps count from the
-far surface; `Size::start` (and `Hole::start`, `Required::start`) names those faces. Each depth also
+far surface; `Size::start` (and `Hole::start`, `Required::start`) names those faces. The one
+exception is a threaded blind hole in a recess (`Hole::thread` with `drill`): its bore depth is
+the bore's own length from the recess floor, and starts there (threaded blind holes keep their
+own drilling depth; Draftwright, 25 Nov). Each depth also
 publishes its stage (`Size::stage`, `Hole::stage` for the bore: the cylinder faces it measures)
 and its two ends (`ends`: [from, to] `DepthEnd`s), each at its exact station along the hole axis
 and anchored (`Anchor`) on the perpendicular planes bounding the stage there, else its circular
