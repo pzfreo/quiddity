@@ -73,7 +73,12 @@ Supporting (a boss's free-end cap). Pocket floor and cylindrical boss cap owners
 constituent faces from the same recognition run, rather than just defining walls. Hole depths are stated from the surface the hole opens on (the face it is drilled from): a bore
 depth includes the recesses outside it and the mouth chamfer or countersink outside those, a
 counterbore-class step counts the steps and spotface outside it, and far steps count from the
-far surface; `Size::start` (and `Hole::start`, `Required::start`) names those faces. Hole floors and bounded axial annular shoulders adjacent to recognised hole walls
+far surface; `Size::start` (and `Hole::start`, `Required::start`) names those faces. Each depth also
+publishes its stage (`Size::stage`, `Hole::stage` for the bore: the cylinder faces it measures)
+and its two ends (`ends`: [from, to] `DepthEnd`s), each at its exact station along the hole axis
+and anchored (`Anchor`) on the perpendicular planes bounding the stage there, else its circular
+rim edges, else a point on the axis derived from the stage's cylinders (CAx-IF PMI RP §5.1.4);
+the far end is the stage's real station nearest the nominal within the published 0.01 mm. Hole floors and bounded axial annular shoulders adjacent to recognised hole walls
 belong to their hole size/depth; larger entry/support faces remain step evidence.
 An interior plane none of these locates is deferred as `non-step plane`. Planes on no
 principal axis (`Input.inclined`, excluding draft faces, chamfers, fillets, blends and holes' own

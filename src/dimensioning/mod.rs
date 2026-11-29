@@ -71,6 +71,12 @@ pub struct Hole {
     /// coplanar faces in the body; empty when that face is not planar.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub start: Vec<usize>,
+    /// The bore depth's stage (the bore-diameter cylinder faces) and its two ends with their
+    /// anchors, as `Size::stage`/`Size::ends` for a step's depth.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stage: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ends: Vec<DepthEnd>,
 }
 
 /// A recognised feature's own size, stated as recognised: a turned step's diameter (its
@@ -103,6 +109,12 @@ pub struct Size {
     /// its coplanar faces in the body); empty for other sizes or a nonplanar start.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub start: Vec<usize>,
+    /// For a depth, the cylinder faces of the stage it measures.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stage: Vec<usize>,
+    /// For a depth, its two ends (from, to) with their anchors; empty when unresolved.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ends: Vec<DepthEnd>,
 }
 
 impl Size {
@@ -114,8 +126,30 @@ impl Size {
             nominal,
             kind,
             start: vec![],
+            stage: vec![],
+            ends: vec![],
         }
     }
+}
+/// What a depth's endpoint lies on, at its station along the hole axis: the planar faces
+/// perpendicular to the axis there that bound the stage (a floor, the surface it opens on), else
+/// the circular rim edges there (a drill-point shoulder), else a point on the axis derived from
+/// the stage's cylinder faces (a sloping or nonplanar entry: CAx-IF PMI RP §5.1.4).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Anchor {
+    Faces(Vec<usize>),
+    Edges(Vec<usize>),
+    AxisPoint { point: Point, faces: Vec<usize> },
+}
+/// One end of a depth: its exact station (`dot(point, hole direction)` in the part frame) and
+/// what lies there.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct DepthEnd {
+    pub station: f64,
+    pub anchor: Anchor,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

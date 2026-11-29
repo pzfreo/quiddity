@@ -208,7 +208,73 @@ impl Input {
                         SizeKind::Angle,
                     ));
                 }
+                // Each depth's stage and its two ends, anchored on the part (3.3): near depths
+                // from the surface the hole opens on, far steps from the far surface.
+                let axis = h.axis;
+                let perpendicular = |f: usize| match &local.faces[f].surface {
+                    Surface::Plane { frame } if dot(frame.z, axis).abs() > 1. - 1e-9 => {
+                        Some(dot(frame.origin, axis))
+                    }
+                    _ => None,
+                };
+                let near_start = square
+                    .first()
+                    .and_then(|&f| perpendicular(f))
+                    .or_else(|| tilted.and_then(|f| depths.axis_station(f)))
+                    .unwrap_or(surface_at);
+                let far_square = far_start.first().and_then(|&f| perpendicular(f));
+                let far_station =
+                    far_square.or_else(|| far_start.first().and_then(|&f| depths.axis_station(f)));
+                for size in &mut details {
+                    let Some(role) = size.role.strip_suffix(".depth") else {
+                        continue;
+                    };
+                    let step = match role {
+                        "counterbore" => h.cbore.as_ref(),
+                        "spotface" => h.spotface.as_ref(),
+                        _ => role
+                            .strip_prefix("outer_steps.")
+                            .and_then(|i| h.outer_steps.get(i.parse::<usize>().ok()?))
+                            .or_else(|| {
+                                role.strip_prefix("far_steps.")
+                                    .and_then(|i| h.far_steps.get(i.parse::<usize>().ok()?))
+                            }),
+                    };
+                    let Some(step) = step else {
+                        continue;
+                    };
+                    let far = role.starts_with("far_steps.");
+                    let stage = depths.stage_faces(
+                        step.diameter,
+                        step.depth,
+                        if far { Mouth::Far } else { Mouth::Near },
+                    );
+                    let (start, faces, sign) = if far {
+                        let Some(at) = far_station else {
+                            continue;
+                        };
+                        let faces = if far_square.is_some() {
+                            far_start.clone()
+                        } else {
+                            vec![]
+                        };
+                        (at, faces, -1.)
+                    } else {
+                        (near_start, square.clone(), 1.)
+                    };
+                    size.ends = depths.ends(&stage, start, &faces, size.nominal, sign);
+                    size.stage = stage;
+                }
+                let (stage, ends) = if h.bottom == Bottom::Through {
+                    (vec![], vec![])
+                } else {
+                    let stage = depths.bore_faces();
+                    let ends = depths.ends(&stage, near_start, &square, bore_depth, 1.);
+                    (stage, ends)
+                };
                 Hole {
+                    stage,
+                    ends,
                     support: Support {
                         feature: face_id("hole", faces),
                         faces: faces.clone(),

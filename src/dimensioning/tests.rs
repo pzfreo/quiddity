@@ -46,6 +46,8 @@ fn hole(n: usize, x: f64, y: f64) -> Hole {
         bottom: crate::features::holes::Bottom::Through,
         details: vec![],
         start: vec![],
+        stage: vec![],
+        ends: vec![],
     }
 }
 fn pattern(i: &Input, arrangement: Arrangement) -> Pattern {
@@ -2231,4 +2233,64 @@ fn a_location_contract_is_planned_before_a_general_neighbour_can_swallow_it() {
         let c = cs.iter().find(|c| c.id == id).unwrap();
         assert_eq!(c.by, [format!("contract:{id}")]);
     }
+}
+
+#[test]
+fn depths_publish_their_stage_and_anchored_ends() {
+    // Specify's writer recomputed these (depth_cylinders, planar_depth_entry, resolve_depth_kind):
+    // each depth's ends lie on real geometry and span its nominal within the published 0.01 mm.
+    let check = |i: &Input| {
+        let mut kinds = std::collections::BTreeSet::new();
+        for h in &i.holes {
+            let bore = h
+                .depth
+                .filter(|_| h.bottom != crate::features::holes::Bottom::Through)
+                .map(|d| (d, &h.stage, &h.ends, &h.start));
+            let steps = h
+                .details
+                .iter()
+                .filter(|s| s.role.ends_with(".depth"))
+                .map(|s| (s.nominal, &s.stage, &s.ends, &s.start));
+            for (nominal, stage, ends, start) in bore.into_iter().chain(steps) {
+                assert!(
+                    !stage.is_empty() && ends.len() == 2,
+                    "{}",
+                    h.support.feature
+                );
+                assert!(((ends[1].station - ends[0].station).abs() - nominal).abs() < 0.0051);
+                if !start.is_empty() {
+                    assert!(
+                        matches!(&ends[0].anchor, Anchor::Faces(f) if f.iter().all(|x| start.contains(x)))
+                    );
+                }
+                kinds.insert(match &ends[1].anchor {
+                    Anchor::Faces(_) => "faces",
+                    Anchor::Edges(_) => "edges",
+                    Anchor::AxisPoint { .. } => "axis point",
+                });
+            }
+        }
+        kinds
+    };
+    // The pin's 8 mm bore ends on its flat floor (face 5); the plate's counterbore on its floor.
+    let (i, _, _) = specify_part("pin.step.gz");
+    check(&i);
+    assert!(matches!(&i.holes[0].ends[1].anchor, Anchor::Faces(f) if f == &[5]));
+    let (i, _, _) = specify_part("general_locations_plate.step.gz");
+    check(&i);
+    let cbore = i
+        .holes
+        .iter()
+        .flat_map(|h| &h.details)
+        .find(|s| s.role == "counterbore.depth")
+        .unwrap();
+    assert!(matches!(&cbore.ends[1].anchor, Anchor::Faces(f) if f == &[26]));
+    // CTC-04's drilled bores end on their drill-point rims.
+    let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(corpus).join("nist/nist_ctc_04_asme1_rd.stp");
+    let part = crate::read_step_file(&path).unwrap();
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    assert!(check(&i).contains("edges"));
 }

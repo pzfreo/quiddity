@@ -73,6 +73,13 @@ in [docs/alpha1.md](docs/alpha1.md).
   `contract:<id>`, so a General neighbour on the same station cannot swallow a Basic origin; a
   generated location of contracted members along a line the contract locates them on is
   conveyed by it. Specify's per-contract re-plans, coincident replay and `generation_covered`.
+- `dimensioning::Anchor`, `DepthEnd`, and `stage`/`ends` on `Size` (a step's depth) and `Hole`
+  (its bore depth): the cylinder faces of the stage a depth measures and its two ends, each at
+  its exact station along the hole axis and anchored on the perpendicular planes bounding the
+  stage there, else its circular rims (a drill-point shoulder), else a point on the axis derived
+  from the stage's cylinders (a sloping or nonplanar entry). The far end is the stage's real
+  station within the published 0.01 mm. Specify's writer recomputed these (`depth_cylinders`,
+  `planar_depth_entry`, `resolve_depth_kind`).
 
 ### Fixed
 
