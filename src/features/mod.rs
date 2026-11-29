@@ -631,6 +631,7 @@ pub(crate) fn recognise_projected(
     }
     duplicate_references::mark(ctx.part, &mut features);
     fillet_chains::publish(ctx.part, &mut features);
+    recess_records::read_walls(ctx.part, &mut features);
     features
 }
 

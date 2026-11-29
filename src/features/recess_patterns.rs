@@ -290,6 +290,7 @@ mod tests {
             body_key: Some(vec![1.0].into()),
             end_radius: None,
             corner_radius: None,
+            walls: Default::default(),
         }
     }
 

@@ -340,6 +340,7 @@ fn obround_from_ends(faces: &[Face], cylinders: &[Cylinder], blind: bool) -> Vec
                 body_key: Some(Vec::new().into()),
                 end_radius: None,
                 corner_radius: None,
+                walls: Default::default(),
             };
             // Side walls join the ends, rather than two D-cutouts bridging solid; on failure
             // the caps may belong to a later pair.
@@ -478,6 +479,7 @@ mod ambiguity_tests {
                     body_key: None,
                     end_radius: None,
                     corner_radius: None,
+                    walls: Default::default(),
                 };
                 for _ in 0..3 {
                     assert_eq!(

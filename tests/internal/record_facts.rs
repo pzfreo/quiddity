@@ -248,3 +248,77 @@ fn a_capped_cylindrical_void_publishes_its_cylinder() {
     assert!(!voids.is_empty());
     assert!(voids.iter().all(|v| v.parameters.get("cylinder").is_none()));
 }
+
+/// A slot's and a channel's side walls, end walls and unrounded end points, read from its
+/// own faces: the end points lie on the end wall planes and on the published axis at `lo` and
+/// `hi`, under motion too. Rounded and open ends have no end wall.
+#[test]
+fn slots_and_channels_publish_their_walls_and_exact_ends() {
+    use quiddity::kernel::geom::Surface;
+    use quiddity::kernel::step::IDENTITY;
+    use serde_json::Value;
+    fn vector(v: &Value) -> [f64; 3] {
+        match v.as_str() {
+            Some("x") => [1., 0., 0.],
+            Some("y") => [0., 1., 0.],
+            Some("z") => [0., 0., 1.],
+            _ => serde_json::from_value(v.clone()).unwrap(),
+        }
+    }
+    let dot = |a: [f64; 3], b: [f64; 3]| (0..3).map(|i| a[i] * b[i]).sum::<f64>();
+    let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let record = |file: &str, placement, family: &str| {
+        let part = quiddity::read_step_file(&common::fixtures().join(file))
+            .unwrap()
+            .transformed(&placement)
+            .unwrap();
+        let document = quiddity::recognition::document(
+            &quiddity::correspondence::recognise(&part),
+            part.faces.len(),
+        );
+        let found = document
+            .records
+            .iter()
+            .find(|r| r.family == family)
+            .unwrap();
+        (part, found.parameters.clone())
+    };
+    let (s, c) = 0.37_f64.sin_cos();
+    for placement in [
+        IDENTITY,
+        [[c, -s, 0., 12.5], [s, c, 0., -3.25], [0., 0., 1., 7.]],
+        [[0., 0., -1., 11.1], [1., 0., 0., 22.2], [0., -1., 0., 33.3]],
+    ] {
+        // A rectangular blind slot over a floor hole: square ends claimed after reconciliation.
+        let (part, slot) = record("pocket_floor_hole.step.gz", placement, "slots");
+        assert_eq!(slot["wall_faces"], serde_json::json!([8, 12]), "{slot:?}");
+        assert_eq!(slot["end_walls"], serde_json::json!([6, 10]), "{slot:?}");
+        let axis = vector(&slot["long_axis"]);
+        let origin = slot.get("origin").map_or([0.; 3], vector);
+        for (end, at, wall) in [("end_lo", "lo", 6), ("end_hi", "hi", 10)] {
+            let point = vector(&slot[end]);
+            let Surface::Plane { frame } = &part.faces[wall].surface else {
+                panic!("end wall {wall} is not a plane")
+            };
+            assert!(
+                dot(sub(point, frame.origin), frame.z).abs() < 1e-6,
+                "{end} {slot:?}"
+            );
+            let along = dot(sub(point, origin), axis);
+            assert!(
+                (along - slot[at].as_f64().unwrap()).abs() < 1e-6,
+                "{end} {slot:?}"
+            );
+        }
+    }
+    // An obround slot's ends are rounded; a channel's are open.
+    let (_, slot) = record("specify/general_locations_plate.step.gz", IDENTITY, "slots");
+    assert_eq!(slot["wall_faces"], serde_json::json!([8, 10]));
+    assert!(slot.get("end_walls").is_none() && slot["end_radius"] == 4.0);
+    let (_, channel) = record("golden_open_channels.step", IDENTITY, "channels");
+    assert_eq!(channel["wall_faces"], serde_json::json!([3, 5]));
+    assert!(channel.get("end_walls").is_none());
+    let run = sub(vector(&channel["end_hi"]), vector(&channel["end_lo"]));
+    let length = channel["hi"].as_f64().unwrap() - channel["lo"].as_f64().unwrap();
+    assert!((dot(run, vector(&channel["long_axis"])) - length).abs() < 1e-9);
+}
