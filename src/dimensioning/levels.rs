@@ -587,6 +587,23 @@ pub(super) fn recognise(
             }
         }
     }
+    // A recognised boss's free-end cap that no manufacturing record claims is consulted
+    // evidence (face accounting's Supporting): the boss owns its position. Levels and risers
+    // are evidence families, not claims (`floor_claims_occupied`), so their records do not
+    // count: whether a cap is also a level depends on the frame's height axis.
+    let claimed: BTreeSet<usize> = found
+        .defining
+        .iter()
+        .filter(|(family, _)| !matches!(**family, "step_levels" | "risers"))
+        .flat_map(|(_, records)| records.iter().flatten().copied())
+        .collect();
+    let supporting: BTreeSet<usize> = found.defining["bosses"]
+        .iter()
+        .filter_map(|boss| found.boss_caps.get(boss))
+        .flatten()
+        .copied()
+        .filter(|f| !claimed.contains(f))
+        .collect();
     // The recognised step levels along every frame axis: each plane such a level lies on is a
     // shoulder on its axis, unless it is a hole step's or bore's floor (the hole's own bounded
     // axial planes: its depths measure them) or its station is already a height or a shoulder. This includes planes the height ladder leaves to the pocket, boss and turned
@@ -601,12 +618,9 @@ pub(super) fn recognise(
         {
             let at = plane.support.at[axis];
             let same = |s: &Support| s.body == plane.support.body && (s.at[axis] - at).abs() < 1e-4;
-            if plane
-                .support
-                .faces
-                .iter()
-                .all(|f| step_floors.contains(f) || hole_planes.contains(f))
-                || (axis == 2 && heights.iter().any(same))
+            if plane.support.faces.iter().all(|f| {
+                step_floors.contains(f) || hole_planes.contains(f) || supporting.contains(f)
+            }) || (axis == 2 && heights.iter().any(same))
                 || shoulders.iter().any(|p| p.axis == axis && same(&p.support))
             {
                 continue;

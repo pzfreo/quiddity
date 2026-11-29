@@ -1567,3 +1567,28 @@ fn step_heights_sit_on_exact_plane_stations_and_split_mixed_clusters() {
         .count();
     assert_eq!(on, 1);
 }
+#[test]
+fn a_boss_cap_no_record_claims_is_left_to_its_boss() {
+    // threaded_connector_109: face 215, the free end of boss 169.173..213, is consulted by the
+    // boss and claimed by no manufacturing record (face accounting: Supporting). Its step level
+    // gave it a shoulder location (119.42 from plane 159); the boss's deferral reports it.
+    let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(corpus).join("cadgenbench/threaded_connector_109.step");
+    let part = crate::read_step_file(&path).unwrap();
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    assert!(
+        i.deferred
+            .iter()
+            .any(|d| d.family == "bosses" && d.faces.contains(&215))
+    );
+    assert!(
+        i.steps
+            .shoulders
+            .iter()
+            .all(|p| !p.support.faces.contains(&215))
+    );
+    assert!(!plan(&i).0.iter().any(|r| matches!(&r.kind,
+        Kind::Location { from, to, .. } if from.faces.contains(&215) || to.faces.contains(&215))));
+}
