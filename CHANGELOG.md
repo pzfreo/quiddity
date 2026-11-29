@@ -182,7 +182,8 @@ in [docs/alpha1.md](docs/alpha1.md).
 - haecceity's `Curve::parameter` on a closed NURBS curve finds a point just before the seam's
   far end: the seed table's nearest sample could be the seam's near end, and the Newton steps,
   clamped to the knot domain, could not cross back. They now run on across the seam and the
-  parameter is taken back into the domain.
+  parameter is taken back into the domain. planner_parity re-recorded: on cgb217 the tangent
+  anchors of the radius-7.5 cylinder ends move by up to 9e-5 mm and nominals by under 1e-9 mm.
 - haecceity's mesher no longer leaves triangles facing into the solid: refinement judges
   triangles by the surface's points at their corners' parameters (not by a boundary point's edge
   position, off the surface by the edge's gap); a triangle on a boundary side, thin beside it
