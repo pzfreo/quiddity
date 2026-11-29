@@ -224,6 +224,17 @@ pub struct StepLevels {
     pub axis: usize,
     pub heights: Vec<Support>,
     pub shoulders: Vec<Plane>,
+    /// Bore floors a depth measures from a located entry: never located, reported as conveyed
+    /// by those holes' depths.
+    #[serde(default)]
+    pub floors: Vec<MeasuredFloor>,
+}
+/// A blind bore's floor plane and the holes whose depths measure it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct MeasuredFloor {
+    pub plane: Plane,
+    pub holes: Vec<FeatureId>,
 }
 impl Default for StepLevels {
     fn default() -> Self {
@@ -231,6 +242,7 @@ impl Default for StepLevels {
             axis: 2,
             heights: vec![],
             shoulders: vec![],
+            floors: vec![],
         }
     }
 }

@@ -1890,6 +1890,13 @@ fn a_plain_blind_holes_floor_gets_no_shoulder_on_specifys_parts() {
             .collect::<Vec<_>>()
     };
     assert_eq!(shoulders("pin.step.gz"), [("plane:2".to_string(), 0)]);
+    // The floor is not dropped silently: its location is conveyed by the depth.
+    let (_, _, cs) = specify_part("pin.step.gz");
+    let c = cs
+        .iter()
+        .find(|c| c.id == "dim:plane:6/to/plane:5/2")
+        .unwrap();
+    assert_eq!(c.by, ["dim:hole:3.5/bore.depth"]);
     // Each pin of the assembly: its bottom (z 3.616) and shoulder (15.616) are located, but not
     // its bore floor, 8 below its top face (27.616).
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -2432,11 +2439,12 @@ fn ramp_shoulder_stations_have_their_own_physical_faces() {
     assert!(s.support.plane && s.support.faces.contains(&15));
     let plane15 = i.planes.iter().find(|p| p.support.faces == [15]).unwrap();
     assert_eq!(s.support.at[0], plane15.support.at[0]);
+    let rs = plan(&i).0;
+    assert!(!rs.iter().any(|r| r.id == "dim:plane:0/to/plane:15/0"));
     assert!(
-        !plan(&i)
-            .0
-            .iter()
-            .any(|r| r.id == "dim:plane:0/to/plane:15/0")
+        rs.iter()
+            .any(|r| r.id.starts_with("dim:plane:0/to/shoulder:3:")
+                && r.covers.contains(&"plane:15".to_string()))
     );
 }
 #[cfg(feature = "presentation")]

@@ -249,7 +249,8 @@ pub(super) fn recognise(
     // whereas a larger entry/support face remains available to the part's step ladder.
     // Each such plane with its hole's entry station (axis, station): the surface its depth is
     // stated from, outside any mouth chamfer or countersink.
-    let mut hole_planes: std::collections::BTreeMap<usize, Vec<(usize, f64)>> = Default::default();
+    let mut hole_planes: std::collections::BTreeMap<usize, Vec<(usize, f64, FeatureId)>> =
+        Default::default();
     for (h, faces) in found.holes.iter().zip(&found.defining["holes"]) {
         let Some(axis) = super::rules::principal(h.axis) else {
             continue;
@@ -282,6 +283,7 @@ pub(super) fn recognise(
                 hole_planes.entry(f).or_default().push((
                     axis,
                     h.location[axis] - h.axis[axis] * super::depth::opening_cone(h),
+                    super::recognition::face_id("hole", faces),
                 ));
             }
         }
@@ -705,7 +707,7 @@ pub(super) fn recognise(
     let measured_floor = |f: &usize| {
         hole_planes
             .get(f)
-            .is_some_and(|entries| entries.iter().all(|&(k, at)| entry_located(k, at)))
+            .is_some_and(|entries| entries.iter().all(|&(k, at, _)| entry_located(k, at)))
     };
     let mut ordered: Vec<&Plane> = planes.iter().collect();
     ordered.sort_by(|a, b| {
@@ -714,20 +716,40 @@ pub(super) fn recognise(
             .then(a.support.at[a.axis].total_cmp(&b.support.at[b.axis]))
             .then(a.support.feature.cmp(&b.support.feature))
     });
+    let mut floors: Vec<MeasuredFloor> = Vec::new();
     for plane in ordered {
         let axis = plane.axis;
         let at = plane.support.at[axis];
         let same = |s: &Support| s.body == plane.support.body && (s.at[axis] - at).abs() < 1e-4;
         if (at - lo[axis]).abs() < RESOLUTION
             || (at - hi[axis]).abs() < RESOLUTION
-            || plane
-                .support
-                .faces
-                .iter()
-                .all(|f| step_floors.contains(f) || measured_floor(f) || supporting.contains(f))
             || (axis == 2 && heights.iter().any(same))
             || shoulders.iter().any(|p| p.axis == axis && same(&p.support))
         {
+            continue;
+        }
+        if plane
+            .support
+            .faces
+            .iter()
+            .all(|f| step_floors.contains(f) || measured_floor(f) || supporting.contains(f))
+        {
+            // A bore floor its depth measures from a located entry: reported, not dropped.
+            let mut holes: Vec<FeatureId> = plane
+                .support
+                .faces
+                .iter()
+                .filter(|f| measured_floor(f))
+                .flat_map(|f| hole_planes[f].iter().map(|e| e.2.clone()))
+                .collect();
+            holes.sort();
+            holes.dedup();
+            if !holes.is_empty() {
+                floors.push(MeasuredFloor {
+                    plane: plane.clone(),
+                    holes,
+                });
+            }
             continue;
         }
         shoulders.push(plane.clone());
@@ -736,6 +758,7 @@ pub(super) fn recognise(
         axis: 2,
         heights,
         shoulders,
+        floors,
     };
     let reported: BTreeSet<_> = deferreds
         .iter()
@@ -956,6 +979,46 @@ pub(super) fn outline_diameters(input: &mut Input) {
         .sort_by(|a, b| a.support.feature.cmp(&b.support.feature));
 }
 
+/// The depths ending on a measured floor: each of its holes' near depths (bore or step) whose
+/// far end lies on the floor's plane, else all of them.
+fn floor_depths(input: &Input, f: &MeasuredFloor) -> Vec<Id> {
+    let mut by = Vec::new();
+    for h in input
+        .holes
+        .iter()
+        .filter(|h| f.holes.contains(&h.support.feature))
+    {
+        let station = super::rules::station(f.plane.support.at, h.direction);
+        let bore = (!h.ends.is_empty()).then_some(("bore.depth", &h.ends));
+        let steps = h
+            .details
+            .iter()
+            .filter(|s| s.role.ends_with(".depth") && !s.role.starts_with("far_steps."))
+            .map(|s| (s.role.as_str(), &s.ends));
+        let all: Vec<_> = bore.into_iter().chain(steps).collect();
+        let ending: Vec<_> = all
+            .iter()
+            .filter(|(_, ends)| {
+                ends.get(1)
+                    .is_some_and(|e| (e.station - station).abs() < 0.0051)
+            })
+            .collect();
+        let chosen: Vec<_> = if ending.is_empty() {
+            all.iter().collect()
+        } else {
+            ending
+        };
+        by.extend(
+            chosen
+                .into_iter()
+                .map(|(role, _)| format!("dim:{}/{role}", h.support.feature)),
+        );
+    }
+    by.sort();
+    by.dedup();
+    by
+}
+
 pub(super) fn requirements(input: &Input, conveyed: &mut Vec<Conveyed>) -> Vec<Required> {
     let mut out = vec![];
     for axis in 0..3 {
@@ -1050,14 +1113,40 @@ pub(super) fn requirements(input: &Input, conveyed: &mut Vec<Conveyed>) -> Vec<R
         }
     }
     for p in &input.steps.shoulders {
-        let r = super::rules::location(
+        let mut r = super::rules::location(
             &super::rules::origin(input, p.axis),
             &p.support,
             p.axis,
             None,
             input,
         );
+        // A plane whose faces the shoulder took (at its exact station) is stated by it.
+        r.covers.extend(
+            input
+                .planes
+                .iter()
+                .filter(|q| {
+                    q.axis == p.axis
+                        && q.support.feature != p.support.feature
+                        && q.support.faces.iter().all(|f| p.support.faces.contains(f))
+                })
+                .map(|q| q.support.feature.clone()),
+        );
         out.push(r);
+    }
+    for f in &input.steps.floors {
+        let r = super::rules::location(
+            &super::rules::origin(input, f.plane.axis),
+            &f.plane.support,
+            f.plane.axis,
+            None,
+            input,
+        );
+        conveyed.push(Conveyed {
+            id: r.id,
+            by: floor_depths(input, f),
+            why: "a depth measures it: a floor of the hole, entered from a located face".into(),
+        });
     }
     out
 }

@@ -180,6 +180,10 @@ in [docs/alpha1.md](docs/alpha1.md).
   is conveyed `zero length` (cgb243's 0.00043 between inclined planes), and a principal plane
   that close to a part bound is on the bound (cgb241's plane 21, 3 µm inside its curved end, is
   now its x origin; CTC-02's top plane 189... is its z extent's end).
+- A hole's floor that its depth measures from a located entry (a bore floor, a counterbore
+  floor) is reported, not dropped: its location from the origin is conveyed by that depth
+  (`StepLevels::floors`, `MeasuredFloor`; mfcad 10127's plane 8.17, the pin's face 5). A plane
+  that became a riser shoulder's face is in that shoulder's `covers` (mfcad 10224's plane 15).
 
 ### Tests
 
