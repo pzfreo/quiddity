@@ -109,6 +109,11 @@ in [docs/alpha1.md](docs/alpha1.md).
   quantities stay deferred). Exceptions: planes on a bound, hole step floors, a bore floor whose
   entry is located (now also mfcad 10127's, whose entry plane is located), and Supporting
   boss caps. A plane level on a hole's axis station merges into the hole's location as before.
+- The dimensioning plan's station walk (closed plane chains) also walks each stated plane location
+  whatever its tolerance and each straight depth's span (Specify's `station_path`): a plane
+  location determined through a depth is conveyed (general_locations_plate's counterbore floor,
+  cgb202 plane 1880, FTC-07 plane 217...), and a generated depth whose entry and floor stated
+  locations join is conveyed by them.
 
 ### Tests
 

@@ -186,7 +186,12 @@ Adapted from pzfreo/draftwright `origin/main` **1c830977** (same copyright owner
   id; all covered claims survive. Pitch and non-pitch never merge. Different bodies
   never merge coincident supports.
 - `lint/redundancy.rs::path`: a bounded breadth-first station walk detects closed
-  physical-plane chains per axis, body and tolerance contract. Point locations and
+  physical-plane chains per axis, body and tolerance contract. Its edges also include every
+  stated (`specified`) plane location, whatever its tolerance, and each surviving straight depth's
+  span between its entry and floor plane stations (Specify's `station_path`), so a floor located
+  from the origin that the entry's location and the depth determine is conveyed; a generated depth
+  whose entry and floor a chain of stated locations joins is conveyed by them (a reference with
+  `policy.references` when untoleranced). Point locations and
   pitches alone never supply plane edges; a survivor carrying a merged plane claim
   retains that interval’s graph ownership. Already specified requirements are authoritative;
   generated determined intervals are conveyed by the existing path. With

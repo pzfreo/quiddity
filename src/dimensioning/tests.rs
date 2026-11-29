@@ -2097,3 +2097,39 @@ fn every_interior_plane_level_is_located_at_its_exact_station() {
         );
     }
 }
+
+#[test]
+fn depth_spans_and_stated_locations_close_station_paths() {
+    // Specify's station_path: a depth's span is an edge of the walk, so the counterbore floor
+    // (plane 26.27) located from plane 4 is determined by the top (plane 2) and the counterbore
+    // depth, and conveyed by them.
+    let (mut i, rs, cs) = specify_part("general_locations_plate.step.gz");
+    let floor = "dim:plane:4/to/plane:26.27/2";
+    let depth = "dim:hole:13.25/counterbore.depth";
+    assert!(!rs.iter().any(|r| r.id == floor) && rs.iter().any(|r| r.id == depth));
+    let c = cs.iter().find(|c| c.id == floor).unwrap();
+    assert_eq!(c.by, [depth, "dim:plane:4/to/plane:2/2"]);
+    // Stated locations of the top and the floor, of any tolerance, join the depth's entry and
+    // floor: the generated depth states nothing new.
+    let plane = |f: &str| {
+        i.planes
+            .iter()
+            .find(|p| p.support.feature == f)
+            .unwrap()
+            .support
+            .clone()
+    };
+    i.specified = ["plane:2", "plane:26.27"]
+        .iter()
+        .map(|to| {
+            let mut r = super::rules::location(&plane("plane:4"), &plane(to), 2, None, &i);
+            r.id = format!("stored:{to}");
+            r.tolerance = Tolerance::Explicit("file".into());
+            r
+        })
+        .collect();
+    let (rs, cs) = plan(&i);
+    assert!(!rs.iter().any(|r| r.id == depth));
+    let c = cs.iter().find(|c| c.id == depth).unwrap();
+    assert_eq!(c.by, ["stored:plane:2", "stored:plane:26.27"]);
+}

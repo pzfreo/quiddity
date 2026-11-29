@@ -725,9 +725,10 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
         }
         s
     }));
-    depth_spans(&mut out, &mut conveyed, &specified, input);
+    let spans = depth_spans(&mut out, &mut conveyed, &specified, input);
     specified_chains(&mut out, &mut conveyed, input);
-    let (required, mut conveyed) = consolidate(out, conveyed, &specified, input.policy.references);
+    let (required, mut conveyed) =
+        consolidate(out, conveyed, &specified, &spans, input.policy.references);
     conveyed.extend(input.deferred.iter().map(|d| Conveyed {
         id: d.id.clone(),
         by: vec![],
@@ -855,18 +856,22 @@ fn specified_chains(out: &mut Vec<Required>, conveyed: &mut Vec<Conveyed>, input
         !gone.contains(&(n - 1))
     });
 }
+/// A straight depth's span: body, axis, entry and end stations, and the depth's id.
+type DepthSpan = (Option<usize>, usize, f64, f64, Id);
 /// Recognition publishes hole and enlargement depths to 0.01 mm.
 const DEPTH_NEAR: f64 = 0.0051;
 
 /// A straight depth states the span from its hole's entry along the drilling axis. A generated
 /// plane-to-plane location over the same exact stations, in the same body, states it again:
 /// convey it by the depth (e.g. a counterbore floor's shoulder measured from its entry face).
+/// Returns each straight depth's span, `(body, axis, entry, end, id)`, between the exact stations
+/// of its entry and floor planes, for the station walks.
 fn depth_spans(
     out: &mut Vec<Required>,
     conveyed: &mut Vec<Conveyed>,
     specified: &BTreeSet<Id>,
     input: &Input,
-) {
+) -> Vec<DepthSpan> {
     let mut spans = Vec::new();
     for r in out.iter() {
         let Kind::Size {
@@ -966,6 +971,7 @@ fn depth_spans(
         });
         false
     });
+    spans
 }
 fn span(r: &Required) -> Option<(usize, f64, f64)> {
     if let Kind::Location { from, to, axis } = &r.kind {
@@ -1097,6 +1103,7 @@ fn consolidate(
     mut out: Vec<Required>,
     mut conveyed: Vec<Conveyed>,
     specified: &BTreeSet<Id>,
+    depths: &[DepthSpan],
     references: bool,
 ) -> (Vec<Required>, Vec<Conveyed>) {
     out.sort_by(|a, b| {
@@ -1132,26 +1139,47 @@ fn consolidate(
             kept.push(r);
         }
     }
-    // Stated requirements are authorities; generated plane intervals close no new chains.
+    // Stated requirements are authorities; generated plane intervals close no new chains. A
+    // stated location is an edge whatever its tolerance (Specify's station_path walks the stored
+    // and authored edges), and so is every surviving straight depth's span in the same body.
+    let depth_edges: Vec<_> = depths
+        .iter()
+        .filter_map(|(body, axis, entry, end, id)| {
+            let depth = kept.iter().find(|d| &d.id == id)?;
+            Some((
+                *body,
+                depth.tolerance.clone(),
+                (*axis, entry.min(*end), entry.max(*end), id.clone()),
+            ))
+        })
+        .collect();
     let mut edges = Vec::new();
     let mut result = Vec::new();
     for mut r in kept {
         if let Some(target) = plane_owners.contains(&r.id).then(|| span(&r)).flatten() {
+            let body = match &r.kind {
+                Kind::Location { to, .. } => to.body,
+                _ => None,
+            };
             let eligible = edges
                 .iter()
                 .filter(|(_, _, _, id)| {
                     result.iter().any(|o: &Required| {
                         &o.id == id
-                            && o.tolerance == r.tolerance
-                            && match (&o.kind, &r.kind) {
-                                (Kind::Location { to: a, .. }, Kind::Location { to: b, .. }) => {
-                                    a.body == b.body
-                                }
+                            && (o.tolerance == r.tolerance || specified.contains(&o.id))
+                            && match &o.kind {
+                                Kind::Location { to, .. } => to.body == body,
                                 _ => false,
                             }
                     })
                 })
                 .cloned()
+                .chain(
+                    depth_edges
+                        .iter()
+                        .filter(|(b, tolerance, _)| *b == body && *tolerance == r.tolerance)
+                        .map(|(_, _, edge)| edge.clone()),
+                )
                 .collect::<Vec<_>>();
             if let Some(by) = path(&eligible, target)
                 && !specified.contains(&r.id)
@@ -1171,6 +1199,49 @@ fn consolidate(
             }
         }
         result.push(r);
+    }
+    // A generated depth whose span a chain of stated locations already joins (Specify's depth
+    // reference pass) states nothing new: a reference under `references` when untoleranced, else
+    // conveyed by that chain.
+    let stated: Vec<_> = result
+        .iter()
+        .filter(|r| specified.contains(&r.id) && plane_span(r).is_some())
+        .filter_map(|r| {
+            let (axis, lo, hi) = span(r)?;
+            let Kind::Location { to, .. } = &r.kind else {
+                return None;
+            };
+            Some((to.body, (axis, lo, hi, r.id.clone())))
+        })
+        .collect();
+    if !stated.is_empty() {
+        let mut gone = BTreeSet::new();
+        for (body, axis, entry, end, id) in depths {
+            if specified.contains(id) {
+                continue;
+            }
+            let edges: Vec<_> = stated
+                .iter()
+                .filter(|(b, _)| b == body)
+                .map(|(_, e)| e.clone())
+                .collect();
+            let Some(by) = path(&edges, (*axis, *entry, *end)) else {
+                continue;
+            };
+            let Some(r) = result.iter_mut().find(|r| &r.id == id) else {
+                continue;
+            };
+            if references && r.tolerance == Tolerance::Untoleranced {
+                r.reference = Some(by);
+            } else if gone.insert(id.clone()) {
+                conveyed.push(Conveyed {
+                    id: id.clone(),
+                    by,
+                    why: "stated locations already join its entry and floor".into(),
+                });
+            }
+        }
+        result.retain(|r| !gone.contains(&r.id));
     }
     // Flatten ownership so consumers never need to chase omitted ids.
     conveyed.retain(|c| !result.iter().any(|r| r.id == c.id));
@@ -1215,6 +1286,7 @@ pub(super) fn test_consolidate(
         rs,
         vec![],
         &ids.iter().map(|s| s.to_string()).collect(),
+        &[],
         references,
     )
 }
