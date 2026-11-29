@@ -471,7 +471,7 @@ fn dominant_component_sign_is_presentation_only_and_preserves_thread_claims_and_
 
 #[test]
 fn a_symmetric_internal_relief_keeps_its_undirected_through_bore_under_motion() {
-    let path = common::fixtures().join("captured/ece751715f714026.step.gz");
+    let path = common::fixtures().join("parts/ece751715f714026.step.gz");
     let mut faces = None;
     for at in motions() {
         let part = read_step_file_placed(&path, &at).unwrap();
@@ -685,7 +685,7 @@ fn a_radial_profile_keeps_its_stronger_axis_despite_tied_budget_cutoff() {
 }
 
 #[test]
-fn symmetric_double_counterbores_preserve_ftc10_and_captured_inventory() {
+fn symmetric_double_counterbores_preserve_ftc10_and_named_part_inventory() {
     if let Some(dir) = common::corpus_dir() {
         let path = dir.join("nist/nist_ftc_10_asme1_rb.stp");
         let (part, framed, _) =
@@ -764,18 +764,11 @@ fn symmetric_double_counterbores_preserve_ftc10_and_captured_inventory() {
             }));
         }
     }
-    let calls = common::load("captured/calls.json");
-    let file = calls["calls"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|c| c["file"].as_str())
-        .find(|f| f.starts_with("f1d2c1f2"))
-        .unwrap();
+    let file = "f1d2c1f2ed85c15e.step.gz";
     let mut claims = None;
     for at in motions() {
         let part =
-            read_step_file_placed(&common::fixtures().join("captured").join(file), &at).unwrap();
+            read_step_file_placed(&common::fixtures().join("parts").join(file), &at).unwrap();
         let found = features::holes::discover(&Context::new(&part), &[]);
         assert_eq!(found.len(), 1);
         let h = &found[0].record;

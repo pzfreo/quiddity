@@ -231,10 +231,7 @@ fn source_refusals_never_become_verified_features() {
             "modelled_threads/varying_pitch_sweep.step.gz",
             "ModelledThreadRefusal",
         ),
-        (
-            "captured/section_recesses/parts/1354b0665897eeba.step.gz",
-            "SectionRecessRefusal",
-        ),
+        ("parts/1354b0665897eeba.step.gz", "SectionRecessRefusal"),
     ] {
         let part = read_step_file(&common::fixtures().join(name)).unwrap();
         let rec = correspondence::recognise(&part);
@@ -261,11 +258,7 @@ fn clean_source_refusals_remain_published_without_a_feature_evidence_warning() {
     // The section-recess part's ninth record is a step level along the frame's x on a face no
     // record or refusal names (#307 item 10).
     for (name, kind, records) in [
-        (
-            "captured/section_recesses/parts/1354b0665897eeba.step.gz",
-            "SectionRecessRefusal",
-            9,
-        ),
+        ("parts/1354b0665897eeba.step.gz", "SectionRecessRefusal", 9),
         (
             "modelled_threads/varying_pitch_sweep.step.gz",
             "ModelledThreadRefusal",

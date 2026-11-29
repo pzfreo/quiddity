@@ -98,8 +98,7 @@ fn shared_analysis_keeps_digest_and_bytes_file_equivalence() {
 
 #[test]
 fn shared_analysis_refused_frame_stays_in_file_coordinates() {
-    let part =
-        step::read_step_file(&common::fixtures().join("captured/frames/sphere.step")).unwrap();
+    let part = step::read_step_file(&common::fixtures().join("parts/frames/sphere.step")).unwrap();
     let joint = correspondence::recognise_with_evidence(&part);
     let (rec, evidence) = (joint.recognition, joint.evidence);
     assert!(matches!(rec.frame, RecordFrame::Refused { .. }));

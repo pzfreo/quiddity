@@ -449,23 +449,28 @@ fn symmetric_difference(a: &[Vec<usize>], b: &[Vec<usize>]) -> Vec<String> {
     out
 }
 
-/// Repeating radial profiles, which no corpus part has: every captured part Python finds one on,
-/// under each motion and, in its own frame, under the generic rotation, must give the same
-/// opposed faces with the same repeat and edge counts.
+/// Repeating radial profiles, which no corpus part has: every named fixture with one, under
+/// each motion and, in its own frame, under the generic rotation, must give the same opposed
+/// faces with the same repeat and edge counts.
 #[test]
-fn repeating_radial_profiles_are_invariant_on_captured_parts() {
-    let calls = common::load("captured/calls.json");
-    let files: Vec<&str> = calls["motion_inputs"]["repeating_radial_profiles"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|f| f.as_str().unwrap())
-        .collect();
-    assert_eq!(
-        files.len(),
-        15,
-        "the original radial motion input set must stay complete"
-    );
+fn repeating_radial_profiles_are_invariant_on_named_parts() {
+    let files = [
+        "0ab132122e777dd6.step.gz",
+        "0f49c16a78922c3a.step.gz",
+        "25a921a789e2f3c4.step.gz",
+        "262e21956d42c8dd.step.gz",
+        "2e976b10b66eb8dc.step.gz",
+        "30c17a17d0a72260.step.gz",
+        "3ea60d8ad441cbbe.step.gz",
+        "7d429af1ca045a58.step.gz",
+        "929d80de4a488f54.step.gz",
+        "93bb4b9e34f2a7ef.step.gz",
+        "a002c0adc2b690f1.step.gz",
+        "aee28d61f66a2033.step.gz",
+        "b4955f88525ea716.step.gz",
+        "ef892d1a5bf4e67d.step.gz",
+        "fac899fa3b5ad260.step.gz",
+    ];
     let read = |part: &Part| {
         let found = features::recognise(part);
         let counts = found
@@ -487,7 +492,7 @@ fn repeating_radial_profiles_are_invariant_on_captured_parts() {
     };
     let generic = rotation([1.0, 2.0, 3.0], 37.0, T);
     for name in files {
-        let path = common::fixtures().join("captured").join(name);
+        let path = common::fixtures().join("parts").join(name);
         let part = read_step_file_placed(&path, &IDENTITY).unwrap();
         let unmoved = read(&part);
         assert!(!unmoved.is_empty(), "{name}: no profile found");
@@ -877,7 +882,7 @@ fn correspondence_problems(
 /// dimension under this sub-micron-grid shift.
 #[test]
 fn plate_thickness_survives_a_fractional_publication_grid_translation() {
-    let path = common::fixtures().join("captured/6d359acf631cc258.step.gz");
+    let path = common::fixtures().join("parts/6d359acf631cc258.step.gz");
     let opts = features::plates::PlateOptions {
         max_thick_frac: 1.1,
         ..Default::default()
@@ -1200,7 +1205,7 @@ fn golden_public_framed_route_survives_oblique_poses() {
 /// about Z. The specific fillets replace only duplicate accepted blends.
 #[test]
 fn rolled_boss_rounds_are_specific_fillets() {
-    let path = common::fixtures().join("captured/60275841a02f03b9.step.gz");
+    let path = common::fixtures().join("parts/60275841a02f03b9.step.gz");
     let mut baseline = None;
     for angle in [0., -30., 17., 30.] {
         let part = read_step_file_placed(&path, &rotation([0., 0., 1.], angle, T)).unwrap();

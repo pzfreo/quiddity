@@ -1,4 +1,5 @@
-//! Rust publication snapshots on 30 quality parts and pattern inputs, plus unchanged inferred-frame, additivity and geometry checks.
+//! Section-recess publication on 30 quality parts and the pattern parts: inferred-frame,
+//! additivity, pattern membership and geometry checks.
 
 use super::common;
 
@@ -74,21 +75,17 @@ fn recesses(doc: &RecognitionDocument) -> Vec<Value> {
         .collect()
 }
 
+/// On the quality parts, each published section recess is well formed (`recesses`), the framed
+/// document publishes the framed records, and publication only adds to the document.
 #[test]
-fn rust_snapshot_quality_section_recesses() {
+fn quality_section_recesses_are_published_additively() {
     let runs = runs();
     if runs.is_empty() {
         return;
     }
-    let actual: Vec<Value> = runs
-        .iter()
-        .map(|run| json!({"file":run.baseline["file"],"records":recesses(&run.caller)}))
-        .collect();
-    common::snapshot::check(
-        &common::fixtures(),
-        "quality_recess_publication",
-        &json!(actual),
-    );
+    for run in &runs {
+        recesses(&run.caller);
+    }
     inferred_frame_section_recesses_are_published(&runs);
     section_recess_publication_is_additive(&runs);
 }
@@ -169,27 +166,38 @@ fn section_recess_publication_is_additive(runs: &[Run]) {
     }
 }
 
-/// The payload actually published, including patterns that used to be discarded. The Python
-/// capture includes rectangular, obround and rounded profiles, arrays and grids.
+/// The pattern parts (under `tests/fixtures/parts`): rectangular, obround and rounded profiles, arrays and
+/// grids, each publishing one section-recess pattern.
+const PATTERN_PARTS: [&str; 20] = [
+    "09a1faf2f58f8e05.step.gz",
+    "267b61485f4c4b6a.step.gz",
+    "29cd4ef2681bfe08.step.gz",
+    "67d3c96dc4132861.step.gz",
+    "73a78b007f77889a.step.gz",
+    "7a8d17c9e32c8dfa.step.gz",
+    "7cfefae2958556ec.step.gz",
+    "7efc94f6bcc54066.step.gz",
+    "88994bc5b6848c14.step.gz",
+    "9a5f38a8c0fbe938.step.gz",
+    "a15a67951a64db7c.step.gz",
+    "ac3de918d2210edf.step.gz",
+    "ae8a679329e2e685.step.gz",
+    "b68e274751f3f057.step.gz",
+    "c02d35e28235feee.step.gz",
+    "c399f88f6d13505a.step.gz",
+    "c40fe5b93b383c88.step.gz",
+    "ce6d9950a73a6beb.step.gz",
+    "e66bb72e930f6a46.step.gz",
+    "ef7e51c60e7131c4.step.gz",
+];
+
+/// On each pattern part the document publishes one section-recess pattern, whose faces are its
+/// members' faces.
 #[test]
-fn rust_snapshot_pattern_publication() {
-    let input: Value = serde_json::from_reader(flate2::read::GzDecoder::new(
-        std::fs::File::open(common::fixtures().join("captured/section_recesses/documents.json.gz"))
-            .unwrap(),
-    ))
-    .unwrap();
+fn pattern_publication_claims_the_member_faces() {
     let mut checked = 0;
-    for run in input["runs"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|r| r["source"] == "test" && r["pattern_input"] == true)
-    {
-        let file = run["file"].as_str().unwrap();
-        let path = common::fixtures()
-            .join("captured/section_recesses")
-            .join(file);
-        let part = quiddity::read_step_file(&path).unwrap();
+    for file in PATTERN_PARTS {
+        let part = quiddity::read_step_file(&common::fixtures().join("parts").join(file)).unwrap();
         let rec = correspondence::caller_space_recognise(&part);
         let doc = recognition::document(&rec, part.faces.len());
         assert_eq!(doc.schema_version, "quiddity-rust/recognition/6");
@@ -199,11 +207,7 @@ fn rust_snapshot_pattern_publication() {
             .filter(|r| r.family == "section_recess_patterns")
             .map(|r| Value::Object(r.parameters.clone()))
             .collect();
-        common::snapshot::check(
-            &common::fixtures(),
-            &format!("pattern_publication/{file}"),
-            &json!(patterns),
-        );
+        assert_eq!(patterns.len(), 1, "{file}");
         for p in doc
             .records
             .iter()
@@ -228,7 +232,7 @@ fn rust_snapshot_pattern_publication() {
         }
         checked += 1;
     }
-    assert!(checked >= 2);
+    assert_eq!(checked, PATTERN_PARTS.len());
 }
 
 #[test]

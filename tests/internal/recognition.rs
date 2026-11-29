@@ -1303,7 +1303,7 @@ fn pocket_rim_chamfer_corners_are_not_countersinks() {
         assert_eq!(accounting[f], FaceAccounting::Unexplained, "face {f}");
     }
     // Control: whole cones seated on bores remain countersinks.
-    let seated = document(&fixture("captured/83644e6c09150015.step.gz"));
+    let seated = document(&fixture("parts/83644e6c09150015.step.gz"));
     assert_eq!(
         seated
             .records
@@ -1953,11 +1953,11 @@ fn bevel_corner_proof_keeps_good_wider_and_captured_points() {
             "{file} {id}"
         );
     }
-    // Six native captured inputs account for all 17 formerly erased call occurrences.
+    // Six named parts account for all 17 formerly erased corner occurrences.
     // Two inputs really are inconsistent: e458's 1/1 legs imply .996/1.004 and 44.77°;
     // f71f's 4/4 legs imply 3.966/4.034 and 44.51°, rather than the reported 45°.
     // Their biased face centroids cannot define a consistent corner on the true supports.
-    let captured = [
+    let parts = [
         (
             "ad6bc5f05b2a7de7.step.gz",
             "recognise_chamfers",
@@ -1999,10 +1999,15 @@ fn bevel_corner_proof_keeps_good_wider_and_captured_points() {
             &[[-17.5, 20.0, 6.0]][..],
         ),
     ];
-    for (file, function, expected) in captured {
-        let part =
-            quiddity::read_step_file(&common::fixtures().join("captured").join(file)).unwrap();
-        let result = common::recognise(function, &part, &serde_json::json!({}));
+    for (file, function, expected) in parts {
+        let part = quiddity::read_step_file(&common::fixtures().join("parts").join(file)).unwrap();
+        let result = match function {
+            "recognise_chamfers" => serde_json::to_value(
+                quiddity::features::chamfers::recognise_chamfers(&part, &Default::default()),
+            ),
+            _ => serde_json::to_value(quiddity::recognise_angled_steps(&part)),
+        }
+        .unwrap();
         let corners: Vec<_> = result
             .as_array()
             .unwrap()

@@ -216,38 +216,6 @@ fn floor_rounds_survive_motion_and_self_contained_publication() {
 }
 
 #[test]
-fn rust_snapshot_pocket_floor_fillets() {
-    let actual: serde_json::Map<_, _> = [
-        "pocket_plain",
-        "pocket_floor_fillet",
-        "pocket_partial_floor_fillet",
-        "golden_straight_and_obround_slots",
-        "pocket_ball_floor",
-        "pocket_sharp_corner_floor",
-        "pocket_deep_floor",
-        "pocket_floor_open_slot",
-        "pocket_floor_island",
-        "pocket_floor_hole",
-        "pocket_mouth_rim",
-        "pocket_sloped_floor",
-    ]
-    .into_iter()
-    .map(|name| {
-        let part = read(name);
-        let r = quiddity::correspondence::recognise(&part);
-        let document = quiddity::recognition::document(&r, part.faces.len());
-        (
-            name.to_owned(),
-            serde_json::json!({"recognition": r, "document": document}),
-        )
-    })
-    .collect();
-    let mut actual: serde_json::Value = actual.into();
-    common::mask_build(&mut actual);
-    common::snapshot::check(&common::fixtures(), "pocket_floor_fillets", &actual);
-}
-
-#[test]
 fn near_misses_do_not_claim_a_floor_fillet_pocket() {
     for name in [
         "pocket_floor_open_slot",

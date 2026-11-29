@@ -19,9 +19,8 @@ use haecceity::volume::{Probe, common_volume, probe_volume};
 use haecceity::{Part, read_step_file};
 
 fn part() -> Part {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
-        "../../tests/fixtures/captured/section_recess_geometry/parts/45e9d1ade38c84f9.step.gz",
-    );
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/parts/45e9d1ade38c84f9.step.gz");
     read_step_file(&path).unwrap()
 }
 

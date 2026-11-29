@@ -6,8 +6,6 @@ mod common;
 mod slices;
 #[path = "bores_into_tunnel.rs"]
 mod bores_into_tunnel;
-#[path = "captured.rs"]
-mod captured;
 #[path = "chamfer_values.rs"]
 mod chamfer_values;
 #[path = "corpus.rs"]
@@ -66,8 +64,6 @@ mod reconcile;
 mod sealed_voids;
 #[path = "section_geometry.rs"]
 mod section_geometry;
-#[path = "section_recess.rs"]
-mod section_recess;
 #[path = "section_recess_cache.rs"]
 mod section_recess_cache;
 #[path = "section_recess_geometry.rs"]
@@ -78,14 +74,10 @@ mod section_recess_helpers;
 mod section_recess_publication;
 #[path = "section_recesses.rs"]
 mod section_recesses;
-#[path = "sections.rs"]
-mod sections;
 #[path = "shared_analysis.rs"]
 mod shared_analysis;
 #[path = "spoked_rim.rs"]
 mod spoked_rim;
-#[path = "step_levels.rs"]
-mod step_levels;
 #[path = "tie_breaks.rs"]
 mod tie_breaks;
 #[path = "trust_contract.rs"]

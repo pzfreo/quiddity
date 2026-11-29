@@ -9,7 +9,7 @@
 //! The default tests run a fixed sample that covers every surface and curve kind and the special
 //! cases (voids, surface models, assemblies, a repaired part, refusals, PMI with refusals), and
 //! a few corpus parts when `QUIDDITY_CORPUS` names the corpus. The full sweeps (every fixture,
-//! every captured fixture, every corpus part, every AP242 fixture's PMI; about 20 minutes of
+//! every named part, every corpus part, every AP242 fixture's PMI; about 20 minutes of
 //! CPU) are ignored by default:
 //!
 //! ```text
@@ -266,21 +266,21 @@ const SAMPLE: [&str; 22] = [
     "golden_toroidal_blends_turned.step",
     "full_torus.step",
     "slanted_bead.step",
-    "captured/8cd5c2e86c7a8c9c.step.gz",
+    "parts/8cd5c2e86c7a8c9c.step.gz",
     // Hyperbola and parabola edges.
     "hyperbola_cut_cone.step",
     "parabola_cut_cone.step",
     // Voids and vertex loops; ellipses; spheres; cones.
-    "captured/c2c392ec476f9440.step.gz",
-    "captured/be6b5f9eebea62e5.step.gz",
-    "captured/frames/sphere.step",
-    "captured/40574cca69345a01.step.gz",
+    "parts/c2c392ec476f9440.step.gz",
+    "parts/be6b5f9eebea62e5.step.gz",
+    "parts/frames/sphere.step",
+    "parts/40574cca69345a01.step.gz",
     // Rational B-spline surfaces and curves.
-    "captured/356850c7a85fab15.step.gz",
+    "parts/356850c7a85fab15.step.gz",
     // Surfaces of revolution (line, circle and B-spline profiles) and of extrusion.
     "revolution_cone.step.gz",
     "revolution_shaft.step.gz",
-    "captured/outer_profiles/parts/fd1d7a692544e212.step.gz",
+    "parts/fd1d7a692544e212.step.gz",
     // Surface models (open shells, a B-spline one).
     "open_shell.step",
     "late_turn.step",
@@ -381,7 +381,7 @@ fn losing_the_step_master_is_reported_even_when_a_pcurve_can_be_written() {
 #[test]
 #[ignore = "full sweep, about 1 minute of CPU: run with --ignored"]
 fn fixture_parts_round_trip() {
-    let counts = check(&step_files(&fixtures(), &["captured"]));
+    let counts = check(&step_files(&fixtures(), &["parts"]));
     // The two broken fixtures with geometry that did not resolve are refused, by name; one
     // fixture's inverted shell is repaired on reading and written repaired.
     assert_eq!(counts.get("Refused"), Some(&2), "{counts:?}");
@@ -391,8 +391,8 @@ fn fixture_parts_round_trip() {
 
 #[test]
 #[ignore = "full sweep, about 10 minutes of CPU: run with --ignored"]
-fn captured_fixture_parts_round_trip() {
-    let counts = check(&step_files(&fixtures().join("captured"), &[]));
+fn named_parts_round_trip() {
+    let counts = check(&step_files(&fixtures().join("parts"), &[]));
     assert_eq!(counts.keys().collect::<Vec<_>>(), ["Same"], "{counts:?}");
 }
 

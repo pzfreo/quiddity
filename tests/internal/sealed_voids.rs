@@ -220,10 +220,10 @@ fn cgb217_void_replaces_only_its_subordinate_cylindrical_profiles() {
 }
 
 #[test]
-fn captured_sealed_arrays_have_void_claims_in_every_consumer() {
+fn sealed_arrays_have_void_claims_in_every_consumer() {
     for name in ["247a52f98035a214", "37e69d8b9cffab0b", "5d85fadf9031e41d"] {
         let path = common::fixtures()
-            .join("captured")
+            .join("parts")
             .join(format!("{name}.step.gz"));
         let part = quiddity::read_step_file(&path).unwrap();
         let ctx = Context::new(&part);

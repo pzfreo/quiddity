@@ -323,7 +323,7 @@ fn custom_k_factor_sets_the_flat_patterns_bend_allowance() {
 #[test]
 fn a_part_without_a_frame_is_recognised_as_placed_with_a_warning() {
     let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/captured/frames/sphere.step");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/parts/frames/sphere.step");
     let out = quiddity(&[path.to_str().unwrap()]);
     assert!(out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -484,8 +484,8 @@ fn brep_writes_the_part_and_reports() {
     assert!(report.get("solid_inertia_volumes").is_none());
 
     // This tolerated shell gap makes the two flux-reference volumes measurably different.
-    let gappy = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/captured/cd34a5e4c9ce13b2.step.gz");
+    let gappy =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/parts/cd34a5e4c9ce13b2.step.gz");
     let out = quiddity(&[
         "brep",
         gappy.to_str().unwrap(),

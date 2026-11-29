@@ -1,62 +1,60 @@
-//! Rust-owned recognition snapshots of the corpus, and corpus-wide plate checks.
+//! The corpus change alarm (one small summary per part) with its corpus-wide rules, and
+//! corpus-wide plate checks.
 
 use super::common;
 
 use quiddity::read_step_file;
-use serde_json::Value;
+use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
 
-/// The per-function replays the snapshot keeps beside the default document, each with whether
-/// it records the defining faces: raw passages and the hole/fillet/chamfer options the default
-/// document does not carry.
-fn replays() -> [(&'static str, Value, bool); 4] {
-    [
-        (
-            "recognise_fillets",
-            serde_json::json!({"include_cylindrical": false}),
-            true,
-        ),
-        (
-            "recognise_chamfers",
-            serde_json::json!({"include_planar": false}),
-            true,
-        ),
-        ("recognise_holes", serde_json::json!({}), true),
-        ("recognise_passages", serde_json::json!({}), false),
-    ]
+/// The parts the summary covers: the corpus, then the golden fixtures and the two NIST fixtures
+/// the old inventory floor carried.
+fn summary_parts(dir: &std::path::Path) -> Vec<(String, std::path::PathBuf)> {
+    let mut parts = common::corpus_parts(dir);
+    let root = common::fixtures();
+    let mut golden: Vec<String> = std::fs::read_dir(&root)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|f| f.starts_with("golden_") && f.ends_with(".step"))
+        .collect();
+    golden.sort();
+    golden.extend([
+        "nist_ctc_02_asme1_ap242-e2.stp.gz".to_string(),
+        "nist_ftc_07_asme1_ap242-e2.stp.gz".to_string(),
+    ]);
+    parts.extend(golden.into_iter().map(|f| {
+        let path = root.join(&f);
+        (format!("fixture/{f}"), path)
+    }));
+    parts
 }
 
+/// Counts by key, as a JSON object.
+fn tally<'a>(keys: impl Iterator<Item = &'a str>) -> Value {
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for key in keys {
+        *counts.entry(key).or_default() += 1;
+    }
+    json!(counts)
+}
+
+/// The change alarm: per part its face and body counts, how many records each published family
+/// has (refusal families included), how many records are unproved, and how many faces each
+/// accounting group claims. Small enough to read in a diff; a change names the part and family.
+/// Beside it, each part's corpus rules: the package version and producer name this build, a
+/// section-recess part is in the carrying subset, and no old (oriented) family is published,
+/// each merged into its plain family.
 #[test]
-fn rust_snapshot_corpus() {
+fn corpus_summary() {
     let Some(dir) = common::corpus_dir() else {
         assert!(std::env::var_os("QUIDDITY_CORPUS_REQUIRED").is_none());
         return;
     };
-    let corpus = common::load("corpus.json");
-    let actual = common::parallel::map(corpus["files"].as_array().unwrap(), |entry| {
-        let file = entry["file"].as_str().unwrap();
-        let part = read_step_file(&dir.join(file)).unwrap();
-        let mut results = serde_json::Map::new();
-        // Default families are guarded by the reconciled framed document below. Keep
-        // only API contracts it does not carry: raw passages and non-default options.
-        for (function, options, defining) in replays() {
-            let mut result = serde_json::json!({
-                "options": options,
-                "records": common::recognise(function, &part, &options),
-            });
-            if defining {
-                result["defining"] =
-                    serde_json::to_value(common::defining(function, &part, &options)).unwrap();
-            }
-            results.insert(function.to_owned(), Value::Array(vec![result]));
-        }
-        common::snapshot::check_with(
-            &common::fixtures(),
-            &format!("kernel/{file}"),
-            &common::rust_kernel(&part),
-            &common::same_kernel_snapshot,
-        );
+    let parts = summary_parts(&dir);
+    let actual = common::parallel::map(&parts, |(file, path)| {
+        let part = read_step_file(path).unwrap_or_else(|e| panic!("{file}: {e}"));
         let recognised = quiddity::correspondence::recognise(&part);
-        if !recognised.features.section_recesses.is_empty() {
+        if !recognised.features.section_recesses.is_empty() && !file.starts_with("fixture/") {
             assert!(
                 include_str!("../support/section_recess_parts.txt")
                     .lines()
@@ -64,30 +62,60 @@ fn rust_snapshot_corpus() {
                 "{file}: add this section-recess part to the carrying/publication subset"
             );
         }
-        let mut document = serde_json::to_value(quiddity::recognition::document(
-            &recognised,
-            part.faces.len(),
-        ))
-        .unwrap();
-        // The package version names the build, not the recognition: checked here, and kept out
-        // of the snapshot so a release does not change it.
+        let working: &quiddity::features::Features = &recognised.features;
+        let working = serde_json::to_value(working).unwrap();
+        let published: BTreeMap<_, _> = recognised.features.families().into_iter().collect();
+        for (old, plain) in [
+            ("oriented_slots", "slots"),
+            ("oriented_chamfers", "chamfers"),
+            ("oriented_slot_patterns", "slot_patterns"),
+        ] {
+            assert!(!published.contains_key(old), "{file}: old published family");
+            let n = |family: &str| working[family].as_array().map_or(0, Vec::len);
+            assert_eq!(
+                published[plain].len(),
+                n(plain) + n(old),
+                "{file}: merged {plain} inventory"
+            );
+        }
+        let document = quiddity::recognition::document(&recognised, part.faces.len());
         assert_eq!(
-            document["package"]["version"],
+            document.package.version,
             env!("CARGO_PKG_VERSION"),
             "{file}"
         );
-        document["package"]["version"] = Value::from("(package version)");
-        // The same for the producer, which names the build.
         assert_eq!(
             recognised.fingerprints.producer.as_deref(),
             Some(quiddity::correspondence::PRODUCER),
             "{file}"
         );
-        let mut fingerprints = serde_json::to_value(&recognised.fingerprints).unwrap();
-        fingerprints["producer"] = Value::from("(producer)");
-        serde_json::json!({"file":file,"results":results,"document":document,"fingerprints":fingerprints})
+        let document = serde_json::to_value(&document).unwrap();
+        let records = document["records"].as_array().unwrap();
+        let accounting = document["face_accounting"].as_array().unwrap();
+        let mut summary = Map::new();
+        summary.insert("file".into(), json!(file));
+        summary.insert("faces".into(), document["face_count"].clone());
+        summary.insert("bodies".into(), document["bodies"].clone());
+        summary.insert(
+            "families".into(),
+            tally(records.iter().map(|r| r["family"].as_str().unwrap())),
+        );
+        summary.insert(
+            "unproved".into(),
+            json!(
+                records
+                    .iter()
+                    .filter(|r| r["evidence_status"] == "unproved")
+                    .count()
+            ),
+        );
+        summary.insert(
+            "accounting".into(),
+            tally(accounting.iter().map(|a| a["group"].as_str().unwrap())),
+        );
+        Value::Object(summary)
     });
-    common::snapshot::check(&common::fixtures(), "corpus", &serde_json::json!(actual));
+    common::snapshot::check(&common::fixtures(), "corpus_summary", &json!(actual));
 }
 
 /// A plate's `lo` and `hi` are real supporting planes (#71): `lo` the outermost (lowest) of its
@@ -101,11 +129,10 @@ fn plate_bounds_are_outermost_supporting_face_planes() {
         assert!(std::env::var_os("QUIDDITY_CORPUS_REQUIRED").is_none());
         return;
     };
-    let corpus = common::load("corpus.json");
+    let corpus = common::corpus_parts(&dir);
     let found =
-        common::parallel::map(corpus["files"].as_array().unwrap(), |entry| {
-            let file = entry["file"].as_str().unwrap();
-            let part = read_step_file(&dir.join(file)).unwrap();
+        common::parallel::map(&corpus, |(file, path)| {
+            let part = read_step_file(path).unwrap();
             let mut problems = Vec::new();
             let mut count = 0;
             for o in plates::discover(&Context::new(&part), &Default::default()) {

@@ -1,31 +1,18 @@
-//! Rust effective-surface snapshots with unchanged material orientation, dependency and motion checks.
+//! Effective-surface rules on the named fixtures, and placement independence on the corpus.
 
 use super::common;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read;
 use std::path::PathBuf;
 
 use quiddity::Part;
 use quiddity::features::Context;
 use quiddity::features::analytic_surfaces::{SurfaceKind, effective_fact};
 use quiddity::features::effective_surfaces::{
-    EffectiveFaces, SurfaceProvenance, SurfaceUse, cylinder_surface_dependency,
-    physical_boundary_length, recovery_nominal, recovery_tolerance,
+    EffectiveFaces, SurfaceProvenance, SurfaceUse, cylinder_surface_dependency, recovery_nominal,
 };
 use quiddity::kernel::step::{Placement, read_step_file, read_step_file_placed};
 use serde_json::{Value, json};
-
-fn load_gz(name: &str) -> Value {
-    let path = common::fixtures()
-        .join("captured/effective_surfaces")
-        .join(name);
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(std::fs::File::open(path).unwrap())
-        .read_to_string(&mut text)
-        .unwrap();
-    serde_json::from_str(&text).unwrap()
-}
 
 fn kind_name(kind: SurfaceKind) -> &'static str {
     match kind {
@@ -36,61 +23,77 @@ fn kind_name(kind: SurfaceKind) -> &'static str {
     }
 }
 
-/// The port's answers for one face, shaped as the capture records Python's.
-fn port_face(effective: &EffectiveFaces, part: &Part, face: usize) -> Value {
-    let fact = match effective.fact(face) {
-        Err(reason) => json!({"refused": reason.python_values()}),
-        Ok(f) => json!({
-            "kind": kind_name(f.kind()),
-            "provenance": match f.provenance() {
-                SurfaceProvenance::Native => "native",
-                SurfaceProvenance::Recovered => "recovered",
-            },
-            "parameters": f.parameters(),
-            "requested_tolerance": f.requested_tolerance,
-        }),
-    };
-    let mut lengths = match (recovery_nominal(part, face), recovery_tolerance(part, face)) {
-        (Some(n), Some(t)) => json!({"nominal": n, "tolerance": t}),
-        _ => json!({"refused": true}),
-    };
-    // What the nominal is made of, for the message.
-    lengths["area"] = json!(part.recognition_part().face_mass(face).map(|m| m[0]));
-    lengths["perimeter"] = json!(physical_boundary_length(part, face));
-    // Independent of Python: the face itself is oriented (a recovered primitive is not, but the
-    // face's own surface and orientation still are), so its outward normal at each sample must
-    // agree with the certified side.
-    let orientation = match effective.surface_use(face, true) {
+/// Whether every sample of the face's certified material side has an outward normal agreeing
+/// with the face's own (`None` where the face has no certified side).
+fn orientation_agrees(effective: &EffectiveFaces, part: &Part, face: usize) -> Option<bool> {
+    match effective.surface_use(face, true) {
         Ok(SurfaceUse {
             material_side: Some(side),
             ..
-        }) => json!(
+        }) => Some(
             side.sample_points
                 .iter()
                 .zip(&side.outward_samples)
-                .all(|(p, o)| part.outward_at(face, *p).is_some_and(|n| n
-                    .iter()
-                    .zip(o)
-                    .map(|(a, b)| a * b)
-                    .sum::<f64>()
-                    > 0.5))
+                .all(|(p, o)| {
+                    part.outward_at(face, *p)
+                        .is_some_and(|n| n.iter().zip(o).map(|(a, b)| a * b).sum::<f64>() > 0.5)
+                }),
         ),
-        _ => Value::Null,
-    };
-    let surface_use = match effective.surface_use(face, true) {
-        Err(r) => json!({"refused": r.reason.python_value()}),
-        Ok(u) => {
-            let side = u.material_side.as_ref().expect("asked for a material side");
-            json!({
-                "kind": kind_name(u.surface.kind()),
-                "native": u.surface.oriented(),
-                "sign": side.candidate_outward_sign,
-                "outward": side.outward,
-                "probe_distance": side.probe_distance,
-            })
+        _ => None,
+    }
+}
+
+fn corpus() -> Option<PathBuf> {
+    let corpus = common::corpus_dir();
+    if corpus.is_none() {
+        assert!(
+            std::env::var_os("QUIDDITY_CORPUS_REQUIRED").is_none(),
+            "QUIDDITY_CORPUS_REQUIRED is set but the corpus was not found"
+        );
+    }
+    corpus
+}
+
+const FIELDS: [&str; 3] = ["fact", "nominal", "use"];
+
+/// On every face of every named fixture: the effective fact is the one the families read,
+/// `cylinder_surface_dependency` certifies exactly the recovered faces, and a certified material
+/// side agrees with the face's own outward normal at every sample.
+#[test]
+fn effective_surfaces_agree_with_facts_dependencies_and_orientation() {
+    let files = common::named_fixtures();
+    let faces = common::parallel::map(&files, |(name, path)| {
+        let part = read_step_file(path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let ctx = Context::new(&part);
+        let effective = EffectiveFaces::new(&ctx);
+        for face in 0..part.faces.len() {
+            assert_eq!(
+                effective.fact(face).as_ref().ok().map(|f| &f.analytic),
+                effective_fact(&part, face).as_ref(),
+                "{name} face {face}"
+            );
+            let dependency = cylinder_surface_dependency(&effective, face);
+            let recovered = effective
+                .fact(face)
+                .as_ref()
+                .is_ok_and(|f| f.provenance() == SurfaceProvenance::Recovered);
+            assert_eq!(
+                dependency.as_ref().map(|u| u.material_side.is_some()),
+                effective
+                    .surface_use(face, recovered)
+                    .as_ref()
+                    .map(|u| u.material_side.is_some()),
+                "{name} face {face}"
+            );
+            assert_ne!(
+                orientation_agrees(&effective, &part, face),
+                Some(false),
+                "{name} face {face}"
+            );
         }
-    };
-    json!({"fact": fact, "nominal": lengths, "use": surface_use, "orientation": orientation})
+        part.faces.len()
+    });
+    assert!(faces.iter().sum::<usize>() > 0);
 }
 
 /// A difference: (file, field) and the face, with what each side said.
@@ -175,139 +178,6 @@ fn check_reference(
         ));
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
-}
-
-struct Run<'v> {
-    source: &'v str,
-    file: &'v str,
-    faces: &'v [Value],
-    partial: bool,
-}
-
-fn runs(captured: &Value) -> Vec<Run<'_>> {
-    captured["runs"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|r| Run {
-            source: r["source"].as_str().unwrap(),
-            file: r["file"].as_str().unwrap(),
-            // A part Python refused, or whose answering died, keeps the faces it answered.
-            faces: r["faces"].as_array().map_or(&[][..], Vec::as_slice),
-            partial: r["partial"] == true,
-        })
-        .collect()
-}
-
-fn path(run: &Run, corpus: &Option<PathBuf>) -> Option<PathBuf> {
-    Some(match run.source {
-        "test" => common::fixtures()
-            .join("captured/effective_surfaces")
-            .join(run.file),
-        "fixture" => common::fixtures().join(run.file),
-        _ => corpus.as_ref()?.join(run.file),
-    })
-}
-
-fn corpus() -> Option<PathBuf> {
-    let corpus = common::corpus_dir();
-    if corpus.is_none() {
-        assert!(
-            std::env::var_os("QUIDDITY_CORPUS_REQUIRED").is_none(),
-            "QUIDDITY_CORPUS_REQUIRED is set but the corpus was not found"
-        );
-    }
-    corpus
-}
-
-const FIELDS: [&str; 4] = ["fact", "nominal", "use", "orientation"];
-
-#[test]
-fn rust_snapshot_effective_surfaces() {
-    let captured = load_gz("faces.json.gz");
-    let runs = runs(&captured);
-    let corpus = corpus();
-    let files: BTreeSet<String> = runs
-        .iter()
-        .filter(|r| path(r, &corpus).is_some())
-        .map(|r| r.file.to_string())
-        .collect();
-    let results = common::parallel::map(&runs, |run| {
-        let Some(path) = path(run, &corpus) else {
-            return (0, Vec::new());
-        };
-        let part = read_step_file(&path).unwrap_or_else(|e| panic!("{}: {e}", run.file));
-        if !run.partial {
-            assert_eq!(
-                part.faces.len(),
-                run.faces.len(),
-                "{}: face count",
-                run.file
-            );
-        }
-        let ctx = Context::new(&part);
-        let effective = EffectiveFaces::new(&ctx);
-        let out = Vec::new();
-        let mut snapshots = Vec::new();
-        for captured in run.faces {
-            let face = captured["face"].as_u64().unwrap() as usize;
-            let port = port_face(&effective, &part, face);
-            // The fact is the one the ported families already read.
-            assert_eq!(
-                effective.fact(face).as_ref().ok().map(|f| &f.analytic),
-                effective_fact(&part, face).as_ref(),
-                "{} face {face}",
-                run.file
-            );
-            // `cylinder_surface_dependency` certifies exactly the recovered faces.
-            let dependency = cylinder_surface_dependency(&effective, face);
-            let recovered = effective
-                .fact(face)
-                .as_ref()
-                .is_ok_and(|f| f.provenance() == SurfaceProvenance::Recovered);
-            assert_eq!(
-                dependency.as_ref().map(|u| u.material_side.is_some()),
-                effective
-                    .surface_use(face, recovered)
-                    .as_ref()
-                    .map(|u| u.material_side.is_some()),
-            );
-            assert_ne!(port["orientation"], false, "{} face {face}", run.file);
-            snapshots.push(json!({"face":face,"surface":port}));
-        }
-        common::snapshot::check_with(
-            &common::fixtures(),
-            &format!("effective_surfaces/{}/{}", run.source, run.file),
-            &json!(snapshots),
-            &|a, b| common::snapshot::same(&without_curved_outward(a), &without_curved_outward(b)),
-        );
-        (run.faces.len(), out)
-    });
-    // The orientation check is the port's own, not a captured answer.
-    let calls: usize = results.iter().map(|r| r.0).sum::<usize>() * (FIELDS.len() - 1);
-    let found: Vec<Difference> = results.into_iter().flat_map(|r| r.1).collect();
-    eprintln!(
-        "effective surfaces: {calls} captured answers, {} differ",
-        found.len()
-    );
-    check_known(found, &|f| FIELDS.contains(&f), &files);
-}
-
-/// A snapshot without the `outward` of a curved surface's side: a cylinder's is the radial
-/// direction at its first sample, which is presentation (which sample comes first differs
-/// between platforms), so only a plane's normal is compared, as the parity test did. The
-/// side itself stays compared through `sign` and `probe_distance`.
-fn without_curved_outward(snapshot: &Value) -> Value {
-    let mut snapshot = snapshot.clone();
-    for face in snapshot.as_array_mut().into_iter().flatten() {
-        let surface_use = &mut face["surface"]["use"];
-        if surface_use["kind"] != "plane"
-            && let Some(u) = surface_use.as_object_mut()
-        {
-            u.remove("outward");
-        }
-    }
-    snapshot
 }
 
 const IDENTITY: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];

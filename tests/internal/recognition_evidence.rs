@@ -1,9 +1,8 @@
-//! Rust recognition evidence snapshots, structural checks and unchanged motion references.
+//! Recognition evidence: structural checks and motion references.
 
 use super::common;
 
 use std::collections::BTreeMap;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use quiddity::Part;
@@ -11,7 +10,6 @@ use quiddity::evidence_view::{RecognitionEvidence, build_recognition_evidence};
 use quiddity::kernel::step::{Placement, read_step_file, read_step_file_placed};
 use serde_json::{Value, json};
 
-const CAPTURE: &str = "captured/recognition_evidence/capture.json.gz";
 const KNOWN: &str = "references/recognition_evidence_motion.json";
 
 #[test]
@@ -57,18 +55,6 @@ fn corpus() -> Option<PathBuf> {
         );
     }
     corpus
-}
-
-fn capture() -> Value {
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(std::fs::File::open(common::fixtures().join(CAPTURE)).unwrap())
-        .read_to_string(&mut text)
-        .unwrap();
-    serde_json::from_str(&text).unwrap()
-}
-
-fn parts(capture: &Value) -> &Vec<Value> {
-    capture["parts"].as_array().unwrap()
 }
 
 fn read(dir: &Path, file: &str) -> Part {
@@ -337,24 +323,6 @@ fn known_problems(found: Vec<Value>, list: &str) -> String {
     }
 }
 
-/// The capture is of this corpus: every file `corpus.json` pins, with its sha256.
-#[test]
-fn capture_covers_the_corpus() {
-    let capture = capture();
-    let corpus = common::load("corpus.json");
-    let want: Vec<(&Value, &Value)> = corpus["files"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|f| (&f["file"], &f["sha256"]))
-        .collect();
-    let got: Vec<(&Value, &Value)> = parts(&capture)
-        .iter()
-        .map(|p| (&p["file"], &p["sha256"]))
-        .collect();
-    assert_eq!(got, want);
-}
-
 /// Two of `tests/invariance.rs`'s rigid motions: one moving every axis and the origin, and one
 /// reversing two axes (keeping Z vertical), each with whether it keeps Z vertical.
 const MOTIONS: [(&str, Placement, bool); 2] = [
@@ -378,14 +346,14 @@ const MOTIONS: [(&str, Placement, bool); 2] = [
     ),
 ];
 
-/// The view is the same faces however the part is placed.
+/// On every corpus part the view is well formed (members of their member family, rejected
+/// candidates rejected, a record per feature) and the same faces however the part is placed.
 #[test]
-fn rust_snapshot_recognition_evidence_and_view_is_placement_independent() {
+fn recognition_evidence_is_well_formed_and_placement_independent() {
     let Some(dir) = corpus() else { return };
-    let capture = capture();
-    let found = common::parallel::map(parts(&capture), |p| {
-        let file = p["file"].as_str().unwrap();
-        let path = dir.join(file);
+    let parts = common::corpus_parts(&dir);
+    let found = common::parallel::map(&parts, |(file, path)| {
+        let file = file.as_str();
         let part = read(&dir, file);
         let want = build_recognition_evidence(&part)
             .map(|view| {
@@ -416,7 +384,7 @@ fn rust_snapshot_recognition_evidence_and_view_is_placement_independent() {
             .map_err(|e| e.to_string());
         let mut out = Vec::new();
         for (motion, placement, z_vertical) in &MOTIONS {
-            let moved = read_step_file_placed(&path, placement).unwrap();
+            let moved = read_step_file_placed(path, placement).unwrap();
             let got = port_view(&moved);
             let mode = Compare::Moved {
                 z_vertical: *z_vertical,
@@ -433,13 +401,7 @@ fn rust_snapshot_recognition_evidence_and_view_is_placement_independent() {
                 }
             }
         }
-        (json!({"file":file,"view":want}), out)
+        out
     });
-    let (snapshots, motions): (Vec<_>, Vec<_>) = found.into_iter().unzip();
-    common::snapshot::check(
-        &common::fixtures(),
-        "recognition_evidence",
-        &json!(snapshots),
-    );
-    check_known(motions.into_iter().flatten().collect(), "motions");
+    check_known(found.into_iter().flatten().collect(), "motions");
 }

@@ -2069,7 +2069,7 @@ mod tests {
     fn sheet_claims_keep_cut_positions_and_replace_duplicate_readings() {
         let check_levels = |file, status, count, expected: &[(&[usize], f64)]| {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures/captured")
+                .join("tests/fixtures/parts")
                 .join(file);
             let part = crate::kernel::step::read_step_file(&path).unwrap();
             let reading = crate::correspondence::recognise(&part);
@@ -2209,7 +2209,7 @@ mod tests {
     fn hanger_windows_are_too_short_and_total_overlaps_are_symmetric() {
         use crate::kernel::step::{IDENTITY, read_step, read_step_placed};
         use std::io::Read;
-        let bytes = include_bytes!("../../tests/fixtures/captured/876837d9cf19ff05.step.gz");
+        let bytes = include_bytes!("../../tests/fixtures/parts/876837d9cf19ff05.step.gz");
         let mut source = String::new();
         flate2::read::GzDecoder::new(&bytes[..])
             .read_to_string(&mut source)
@@ -2817,7 +2817,7 @@ mod tests {
     #[test]
     fn flat_faces_cover_their_source_faces() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/captured/876837d9cf19ff05.step.gz");
+            .join("tests/fixtures/parts/876837d9cf19ff05.step.gz");
         let part = crate::kernel::step::read_step_file(&path).unwrap();
         let sheets = recognise_sheet_metal_bodies(&part, &SheetMetalOptions::default()).unwrap();
         let plan = sheets[0].flat_pattern.as_ref().unwrap();

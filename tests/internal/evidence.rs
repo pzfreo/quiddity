@@ -1,13 +1,11 @@
-//! Rust fillet snapshots and independent feature evidence checks.
-
-use super::common;
+//! Fillet cases on built parts and feature evidence checks on named parts.
 
 use std::path::{Path, PathBuf};
 
 use quiddity::features::Context;
 use quiddity::features::fillets::{FilletOptions, discover_verified, recognise_fillets};
 use quiddity::kernel::step::{IDENTITY, read_step_file_placed};
-use quiddity::{Part, read_step_file};
+use quiddity::read_step_file;
 use serde_json::Value;
 
 fn fixtures() -> PathBuf {
@@ -19,28 +17,42 @@ fn manifest() -> Value {
         .unwrap()
 }
 
-fn check_runs(name: &str, part: &Part, runs: &[Value], actual: &mut Vec<Value>) {
-    for run in runs {
-        let opts: FilletOptions = common::options(&run["options"]);
-        let defining = discover_verified(&Context::new(part), &opts)
-            .map(|found| found.into_iter().map(|o| o.defining).collect::<Vec<_>>())
-            .map_err(|e| e.to_string());
-        actual.push(serde_json::json!({"name":name,"options":run["options"],"records":recognise_fillets(part,&opts),"defining":defining}));
-    }
-}
-
+/// The fillet cases (`tests/fixtures/manifest.json`): on each built part, each run's options give
+/// its expected fillet count and defining faces (or evidence refusal).
 #[test]
-fn rust_snapshot_built_fixtures() {
+fn built_fillet_cases() {
     let manifest = manifest();
-    let mut actual = Vec::new();
+    let mut problems = Vec::new();
     for entry in manifest["built"].as_array().unwrap() {
         let name = entry["name"].as_str().unwrap();
         let part = read_step_file(&fixtures().join(entry["file"].as_str().unwrap())).unwrap();
-        check_runs(name, &part, entry["runs"].as_array().unwrap(), &mut actual);
+        for run in entry["runs"].as_array().unwrap() {
+            let opts: FilletOptions = serde_json::from_value(run["options"].clone()).unwrap();
+            let count = recognise_fillets(&part, &opts).len();
+            let defining = match discover_verified(&Context::new(&part), &opts) {
+                Ok(found) => {
+                    let mut faces: Vec<Vec<usize>> = found
+                        .into_iter()
+                        .map(|o| {
+                            let mut d = o.defining;
+                            d.sort_unstable();
+                            d
+                        })
+                        .collect();
+                    faces.sort();
+                    serde_json::json!({ "Ok": faces })
+                }
+                Err(e) => serde_json::json!({ "Err": e.to_string() }),
+            };
+            if count != run["fillets"].as_u64().unwrap() as usize || defining != run["defining"] {
+                problems.push(format!(
+                    "{name} {}: {count} fillets, {defining}; expected {} fillets, {}",
+                    run["options"], run["fillets"], run["defining"]
+                ));
+            }
+        }
     }
-    common::snapshot::check_with(&fixtures(), "built", &serde_json::json!(actual), &|a, b| {
-        a == b
-    });
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
 /// Gusset-rib evidence on the Python suite's ribs (`tests/test_gussets.py`): a sharp rib claims
@@ -49,14 +61,14 @@ fn rust_snapshot_built_fixtures() {
 #[test]
 fn gusset_rib_evidence_claims_caps_slant_and_blends() {
     use quiddity::features::gussets;
-    let captured = fixtures().join("captured");
+    let parts = fixtures().join("parts");
     for (file, want) in [
         ("05eb6351f4106b7e.step.gz", Some(3)),
         ("a96691391681646d.step.gz", Some(4)),
         ("9d0b60cef180d03e.step.gz", Some(5)),
         ("6783fb0ec976fa04.step.gz", None),
     ] {
-        let part = read_step_file(&captured.join(file)).unwrap();
+        let part = read_step_file(&parts.join(file)).unwrap();
         let found = gussets::discover_verified(&Context::new(&part)).unwrap();
         let got = match found.as_slice() {
             [] => None,
@@ -75,7 +87,7 @@ fn gusset_rib_evidence_claims_caps_slant_and_blends() {
 #[test]
 fn double_d_bore_evidence_claims_the_lateral_walls() {
     use quiddity::features::profiled_bores;
-    let captured = fixtures().join("captured");
+    let parts = fixtures().join("parts");
     let one: &[&[usize]] = &[&[6, 7, 8, 9]];
     let two: &[&[usize]] = &[&[6, 7, 8, 9], &[16, 17, 18, 19]];
     for (file, want) in [
@@ -111,7 +123,7 @@ fn double_d_bore_evidence_claims_the_lateral_walls() {
                 ],
             ),
         ] {
-            let part = read_step_file_placed(&captured.join(file), &placement).unwrap();
+            let part = read_step_file_placed(&parts.join(file), &placement).unwrap();
             let mut got: Option<Vec<Vec<usize>>> =
                 profiled_bores::discover_verified(&Context::new(&part))
                     .ok()
@@ -141,8 +153,8 @@ fn double_d_bore_evidence_claims_the_lateral_walls() {
 fn edge_open_recess_evidence_claims_walls_and_consults_the_floor() {
     use quiddity::features::evidence::common_valid_solid;
     use quiddity::features::{edge_open_circular, edge_open_prismatic};
-    let captured = fixtures().join("captured");
-    let read = |file: &str| read_step_file(&captured.join(file)).unwrap();
+    let parts = fixtures().join("parts");
+    let read = |file: &str| read_step_file(&parts.join(file)).unwrap();
     let circular = read("fa0600fbcc4940d4.step.gz");
     let found = edge_open_circular::discover_verified(&Context::new(&circular)).unwrap();
     let [pocket] = found.as_slice() else {

@@ -1,11 +1,29 @@
 {
+ "description": "Fillet cases: each built part, the fillet options of each run, and what the run must find (how many fillets, and the defining faces of each, sorted, or the evidence refusal).",
  "built": [
   {
    "name": "prismatic_axis_x",
    "file": "prismatic_axis_x.step",
    "runs": [
     {
-     "options": {}
+     "options": {},
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        2
+       ],
+       [
+        3
+       ],
+       [
+        6
+       ],
+       [
+        7
+       ]
+      ]
+     }
     }
    ]
   },
@@ -14,7 +32,24 @@
    "file": "prismatic_axis_y.step",
    "runs": [
     {
-     "options": {}
+     "options": {},
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        2
+       ],
+       [
+        3
+       ],
+       [
+        6
+       ],
+       [
+        8
+       ]
+      ]
+     }
     }
    ]
   },
@@ -23,7 +58,24 @@
    "file": "prismatic_axis_z.step",
    "runs": [
     {
-     "options": {}
+     "options": {},
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        2
+       ],
+       [
+        3
+       ],
+       [
+        7
+       ],
+       [
+        8
+       ]
+      ]
+     }
     }
    ]
   },
@@ -32,7 +84,24 @@
    "file": "prismatic_mirror.step",
    "runs": [
     {
-     "options": {}
+     "options": {},
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        2
+       ],
+       [
+        3
+       ],
+       [
+        7
+       ],
+       [
+        8
+       ]
+      ]
+     }
     }
    ]
   },
@@ -41,7 +110,24 @@
    "file": "prismatic_rot_y90.step",
    "runs": [
     {
-     "options": {}
+     "options": {},
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        2
+       ],
+       [
+        3
+       ],
+       [
+        7
+       ],
+       [
+        8
+       ]
+      ]
+     }
     }
    ]
   },
@@ -50,7 +136,24 @@
    "file": "prismatic_rot_x90.step",
    "runs": [
     {
-     "options": {}
+     "options": {},
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        2
+       ],
+       [
+        3
+       ],
+       [
+        7
+       ],
+       [
+        8
+       ]
+      ]
+     }
     }
    ]
   },
@@ -59,7 +162,24 @@
    "file": "prismatic_scale3.step",
    "runs": [
     {
-     "options": {}
+     "options": {},
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        2
+       ],
+       [
+        3
+       ],
+       [
+        7
+       ],
+       [
+        8
+       ]
+      ]
+     }
     }
    ]
   },
@@ -68,7 +188,24 @@
    "file": "prismatic_translated.step",
    "runs": [
     {
-     "options": {}
+     "options": {},
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        2
+       ],
+       [
+        3
+       ],
+       [
+        7
+       ],
+       [
+        8
+       ]
+      ]
+     }
     }
    ]
   },
@@ -77,54 +214,168 @@
    "file": "prismatic.step",
    "runs": [
     {
-     "options": {}
+     "options": {},
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        2
+       ],
+       [
+        3
+       ],
+       [
+        7
+       ],
+       [
+        8
+       ]
+      ]
+     }
     },
     {
      "options": {
       "min_radius": 1.999,
       "max_radius_frac": 0.45
+     },
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        2
+       ],
+       [
+        3
+       ],
+       [
+        7
+       ],
+       [
+        8
+       ]
+      ]
      }
     },
     {
      "options": {
       "min_radius": 2.0,
       "max_radius_frac": 0.45
+     },
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        2
+       ],
+       [
+        3
+       ],
+       [
+        7
+       ],
+       [
+        8
+       ]
+      ]
      }
     },
     {
      "options": {
       "min_radius": 2.001,
       "max_radius_frac": 0.45
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "min_radius": null,
       "max_radius_frac": 0.05001
+     },
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        2
+       ],
+       [
+        3
+       ],
+       [
+        7
+       ],
+       [
+        8
+       ]
+      ]
      }
     },
     {
      "options": {
       "min_radius": null,
       "max_radius_frac": 0.05
+     },
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        2
+       ],
+       [
+        3
+       ],
+       [
+        7
+       ],
+       [
+        8
+       ]
+      ]
      }
     },
     {
      "options": {
       "min_radius": null,
       "max_radius_frac": 0.04999
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "min_radius": 2.0,
       "max_radius_frac": 0.05
+     },
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        2
+       ],
+       [
+        3
+       ],
+       [
+        7
+       ],
+       [
+        8
+       ]
+      ]
      }
     },
     {
      "options": {
       "min_radius": 2.1,
       "max_radius_frac": 0.049
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -136,11 +387,45 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        1
+       ],
+       [
+        2
+       ],
+       [
+        5
+       ],
+       [
+        7
+       ]
+      ]
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        1
+       ],
+       [
+        2
+       ],
+       [
+        5
+       ],
+       [
+        7
+       ]
+      ]
      }
     }
    ]
@@ -152,11 +437,45 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        1
+       ],
+       [
+        2
+       ],
+       [
+        5
+       ],
+       [
+        7
+       ]
+      ]
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        1
+       ],
+       [
+        2
+       ],
+       [
+        5
+       ],
+       [
+        7
+       ]
+      ]
      }
     }
    ]
@@ -168,11 +487,57 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 8,
+     "defining": {
+      "Ok": [
+       [
+        2
+       ],
+       [
+        3
+       ],
+       [
+        7
+       ],
+       [
+        8
+       ],
+       [
+        11
+       ],
+       [
+        12
+       ],
+       [
+        15
+       ],
+       [
+        17
+       ]
+      ]
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        11
+       ],
+       [
+        12
+       ],
+       [
+        15
+       ],
+       [
+        17
+       ]
+      ]
      }
     }
    ]
@@ -182,7 +547,36 @@
    "file": "unequal_radii.step",
    "runs": [
     {
-     "options": {}
+     "options": {},
+     "fillets": 8,
+     "defining": {
+      "Ok": [
+       [
+        2
+       ],
+       [
+        3
+       ],
+       [
+        7
+       ],
+       [
+        8
+       ],
+       [
+        12
+       ],
+       [
+        13
+       ],
+       [
+        17
+       ],
+       [
+        18
+       ]
+      ]
+     }
     }
    ]
   },
@@ -193,6 +587,10 @@
     {
      "options": {
       "max_radius_frac": 0.1
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -204,6 +602,23 @@
     {
      "options": {
       "max_radius_frac": 0.1
+     },
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        2
+       ],
+       [
+        3
+       ],
+       [
+        7
+       ],
+       [
+        8
+       ]
+      ]
      }
     }
    ]
@@ -213,7 +628,24 @@
    "file": "nonprincipal_37.step",
    "runs": [
     {
-     "options": {}
+     "options": {},
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        2
+       ],
+       [
+        3
+       ],
+       [
+        7
+       ],
+       [
+        8
+       ]
+      ]
+     }
     }
    ]
   },
@@ -222,7 +654,11 @@
    "file": "open_shell.step",
    "runs": [
     {
-     "options": {}
+     "options": {},
+     "fillets": 2,
+     "defining": {
+      "Err": "defining face has no unambiguous valid solid"
+     }
     }
    ]
   },
@@ -231,7 +667,11 @@
    "file": "rejected_cylinder.step",
    "runs": [
     {
-     "options": {}
+     "options": {},
+     "fillets": 0,
+     "defining": {
+      "Ok": []
+     }
     }
    ]
   },
@@ -240,7 +680,11 @@
    "file": "rejected_bored_box.step",
    "runs": [
     {
-     "options": {}
+     "options": {},
+     "fillets": 0,
+     "defining": {
+      "Ok": []
+     }
     }
    ]
   },
@@ -249,7 +693,24 @@
    "file": "rejected_internal_pocket.step",
    "runs": [
     {
-     "options": {}
+     "options": {},
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        2
+       ],
+       [
+        6
+       ],
+       [
+        8
+       ],
+       [
+        13
+       ]
+      ]
+     }
     }
    ]
   },
@@ -258,7 +719,24 @@
    "file": "rejected_internal_pocket_rot.step",
    "runs": [
     {
-     "options": {}
+     "options": {},
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        2
+       ],
+       [
+        6
+       ],
+       [
+        8
+       ],
+       [
+        13
+       ]
+      ]
+     }
     }
    ]
   },
@@ -267,7 +745,11 @@
    "file": "rejected_through_slot.step",
    "runs": [
     {
-     "options": {}
+     "options": {},
+     "fillets": 0,
+     "defining": {
+      "Ok": []
+     }
     }
    ]
   },
@@ -276,7 +758,11 @@
    "file": "rejected_through_slot_rot.step",
    "runs": [
     {
-     "options": {}
+     "options": {},
+     "fillets": 0,
+     "defining": {
+      "Ok": []
+     }
     }
    ]
   },
@@ -285,7 +771,11 @@
    "file": "rejected_through_slot_mirror.step",
    "runs": [
     {
-     "options": {}
+     "options": {},
+     "fillets": 0,
+     "defining": {
+      "Ok": []
+     }
     }
    ]
   },
@@ -294,7 +784,24 @@
    "file": "interrupted_corner.step",
    "runs": [
     {
-     "options": {}
+     "options": {},
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        2
+       ],
+       [
+        3
+       ],
+       [
+        7
+       ],
+       [
+        8
+       ]
+      ]
+     }
     }
    ]
   },
@@ -303,7 +810,24 @@
    "file": "interrupted_corner_rot.step",
    "runs": [
     {
-     "options": {}
+     "options": {},
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        2
+       ],
+       [
+        3
+       ],
+       [
+        7
+       ],
+       [
+        8
+       ]
+      ]
+     }
     }
    ]
   },
@@ -312,7 +836,24 @@
    "file": "interrupted_corner_mirror.step",
    "runs": [
     {
-     "options": {}
+     "options": {},
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        2
+       ],
+       [
+        3
+       ],
+       [
+        7
+       ],
+       [
+        8
+       ]
+      ]
+     }
     }
    ]
   },
@@ -321,7 +862,24 @@
    "file": "split_coplanar_support.step",
    "runs": [
     {
-     "options": {}
+     "options": {},
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        3
+       ],
+       [
+        4
+       ],
+       [
+        8
+       ],
+       [
+        9
+       ]
+      ]
+     }
     }
    ]
   },
@@ -332,11 +890,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -348,11 +914,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -364,11 +938,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -380,11 +962,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -394,7 +984,36 @@
    "file": "two_solids.step",
    "runs": [
     {
-     "options": {}
+     "options": {},
+     "fillets": 8,
+     "defining": {
+      "Ok": [
+       [
+        2
+       ],
+       [
+        3
+       ],
+       [
+        7
+       ],
+       [
+        8
+       ],
+       [
+        12
+       ],
+       [
+        13
+       ],
+       [
+        17
+       ],
+       [
+        18
+       ]
+      ]
+     }
     }
    ]
   },
@@ -405,11 +1024,45 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        1
+       ],
+       [
+        2
+       ],
+       [
+        5
+       ],
+       [
+        7
+       ]
+      ]
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        1
+       ],
+       [
+        2
+       ],
+       [
+        5
+       ],
+       [
+        7
+       ]
+      ]
      }
     }
    ]
@@ -419,7 +1072,24 @@
    "file": "rounded_box_r1.step",
    "runs": [
     {
-     "options": {}
+     "options": {},
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        2
+       ],
+       [
+        3
+       ],
+       [
+        7
+       ],
+       [
+        8
+       ]
+      ]
+     }
     }
    ]
   },
@@ -428,7 +1098,11 @@
    "file": "slanted_bead.step",
    "runs": [
     {
-     "options": {}
+     "options": {},
+     "fillets": 0,
+     "defining": {
+      "Ok": []
+     }
     }
    ]
   },
@@ -437,7 +1111,24 @@
    "file": "large_block_small_fillets.step",
    "runs": [
     {
-     "options": {}
+     "options": {},
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        2
+       ],
+       [
+        6
+       ],
+       [
+        8
+       ],
+       [
+        9
+       ]
+      ]
+     }
     }
    ]
   },
@@ -446,7 +1137,24 @@
    "file": "filleted_plate_with_holes.step",
    "runs": [
     {
-     "options": {}
+     "options": {},
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        2
+       ],
+       [
+        3
+       ],
+       [
+        7
+       ],
+       [
+        8
+       ]
+      ]
+     }
     }
    ]
   },
@@ -455,7 +1163,18 @@
    "file": "memo_part.step",
    "runs": [
     {
-     "options": {}
+     "options": {},
+     "fillets": 2,
+     "defining": {
+      "Ok": [
+       [
+        2
+       ],
+       [
+        6
+       ]
+      ]
+     }
     }
    ]
   },
@@ -464,7 +1183,15 @@
    "file": "filleted_box_one_edge.step",
    "runs": [
     {
-     "options": {}
+     "options": {},
+     "fillets": 1,
+     "defining": {
+      "Ok": [
+       [
+        2
+       ]
+      ]
+     }
     }
    ]
   },
@@ -475,11 +1202,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -491,11 +1226,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -507,11 +1250,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -523,11 +1274,32 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        12
+       ],
+       [
+        13
+       ],
+       [
+        17
+       ],
+       [
+        18
+       ]
+      ]
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -539,11 +1311,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -555,11 +1335,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -571,11 +1359,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -587,11 +1383,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -603,11 +1407,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -619,11 +1431,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -635,11 +1455,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -651,11 +1479,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -667,11 +1503,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -683,11 +1527,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -699,11 +1551,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -715,11 +1575,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -731,11 +1599,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -747,11 +1623,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -763,11 +1647,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -779,11 +1671,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -795,11 +1695,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -811,11 +1719,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -827,11 +1743,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -843,11 +1767,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -859,11 +1791,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -875,11 +1815,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -891,11 +1839,32 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 4,
+     "defining": {
+      "Ok": [
+       [
+        2
+       ],
+       [
+        3
+       ],
+       [
+        7
+       ],
+       [
+        8
+       ]
+      ]
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -907,11 +1876,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -923,11 +1900,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -939,11 +1924,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -955,11 +1948,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -971,11 +1972,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -987,11 +1996,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]
@@ -1003,11 +2020,19 @@
     {
      "options": {
       "include_cylindrical": true
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     },
     {
      "options": {
       "include_cylindrical": false
+     },
+     "fillets": 0,
+     "defining": {
+      "Ok": []
      }
     }
    ]

@@ -72,7 +72,7 @@ fn assert_five_face_evidence(part: &Part, axis: usize, direction: f64) {
 fn a_sharp_pad_owns_its_top_and_four_walls() {
     // `_pad()`: Box(80, 60, 10) + Pos(0, 0, 7) * Box(30, 20, 4).
     assert_five_face_evidence(
-        &part("tests/fixtures/captured/93d93a4ff5a93d06.step.gz"),
+        &part("tests/fixtures/parts/93d93a4ff5a93d06.step.gz"),
         2,
         1.0,
     );
@@ -83,7 +83,7 @@ fn a_corner_blended_pad_owns_its_top_and_four_walls() {
     // `_blended_pad()`: the same pad with its four vertical corners filleted; the blends are not
     // defining faces.
     assert_five_face_evidence(
-        &part("tests/fixtures/captured/4f66ce9b6b1173f3.step.gz"),
+        &part("tests/fixtures/parts/4f66ce9b6b1173f3.step.gz"),
         2,
         1.0,
     );
@@ -106,7 +106,7 @@ fn the_golden_fixture_has_its_one_pad() {
 /// cannot record) and a negative tolerance find nothing, on both paths.
 #[test]
 fn invalid_tolerances_find_nothing() {
-    let part = part("tests/fixtures/captured/93d93a4ff5a93d06.step.gz");
+    let part = part("tests/fixtures/parts/93d93a4ff5a93d06.step.gz");
     for tol in [-0.1, f64::NAN, f64::INFINITY] {
         let opts = PadOptions { tol: Some(tol) };
         assert_eq!(

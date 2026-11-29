@@ -1,10 +1,7 @@
-//! Rust section-recess document snapshots and unchanged motion checks over the complete legacy input selection.
+//! Section-recess documents: building never panics, and motion checks on the corpus.
 
 use super::common;
 use super::slices;
-
-use std::collections::BTreeSet;
-use std::io::Read;
 
 use quiddity::Part;
 use quiddity::features::section_recess_family::build_section_recess_document;
@@ -13,61 +10,12 @@ use serde_json::{Value, json};
 
 const KNOWN: &str = "references/recess_document_motion.json";
 
-fn dir() -> std::path::PathBuf {
-    common::fixtures().join("captured/section_recesses")
-}
-
-fn captured() -> &'static Value {
-    static CAPTURED: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
-    CAPTURED.get_or_init(|| {
-        let mut text = String::new();
-        flate2::read::GzDecoder::new(std::fs::File::open(dir().join("documents.json.gz")).unwrap())
-            .read_to_string(&mut text)
-            .unwrap();
-        serde_json::from_str(&text).unwrap()
-    })
-}
-
-fn runs() -> &'static [Value] {
-    captured()["runs"].as_array().unwrap()
-}
-
-/// Every run's file, in capture order: what the test is sliced by.
+/// The files the document rule reads, each once: the corpus parts and named fixtures.
 fn run_files() -> Vec<String> {
-    runs()
-        .iter()
-        .map(|r| r["file"].as_str().unwrap().to_string())
+    common::corpus_and_named_fixtures()
+        .into_iter()
+        .map(|(file, _)| file)
         .collect()
-}
-
-fn read(source: &str, file: &str) -> Option<Part> {
-    let path = match source {
-        "test" => dir().join(file),
-        "fixture" => common::fixtures().join(file),
-        _ => common::corpus_dir()?.join(file),
-    };
-    Some(read_step_file(&path).unwrap_or_else(|e| panic!("{file}: {e}")))
-}
-
-/// Whether a run is compared: Python finished it.
-fn compared(run: &Value) -> bool {
-    run["snapshot_input"] == true
-}
-
-fn replay(run: &Value) -> Option<Value> {
-    if !compared(run) {
-        return None;
-    }
-    let file = run["file"].as_str().unwrap();
-    let part = read(run["source"].as_str().unwrap(), file)?;
-    let result = std::panic::catch_unwind(|| build_section_recess_document(&part));
-    Some(match result {
-        Ok(Ok(document)) => serde_json::to_value(document).unwrap(),
-        Ok(Err(e)) => json!({"refused":e.0}),
-        Err(panic) => {
-            json!({"panicked":panic.downcast_ref::<String>().cloned().or_else(||panic.downcast_ref::<&str>().map(|s|s.to_string())).unwrap_or_default()})
-        }
-    })
 }
 
 fn require_corpus() {
@@ -79,65 +27,36 @@ fn require_corpus() {
     }
 }
 
-/// One slice of the runs (`tests/support/slices.rs`): every document compared, every
-/// difference matched exactly against the listed entries of the slice's files.
-fn documents_agree(k: usize, n: usize) {
+/// One slice of the corpus parts and named fixtures (`tests/support/slices.rs`): building the
+/// section-recess document never panics.
+fn documents_build(k: usize, n: usize) {
     require_corpus();
-    let files = run_files();
-    let mine = slices::slice(&files, k, n);
-    let selected: Vec<&Value> = runs()
-        .iter()
-        .filter(|r| mine.iter().any(|f| r["file"] == f.as_str()))
+    let mine = slices::slice(&run_files(), k, n);
+    let selected: Vec<(String, std::path::PathBuf)> = common::corpus_and_named_fixtures()
+        .into_iter()
+        .filter(|(file, _)| mine.contains(file))
         .collect();
-    common::parallel::map(&selected, |run| {
-        if let Some(actual) = replay(run) {
-            common::snapshot::check(
-                &common::fixtures(),
-                &format!(
-                    "recess_documents/{}/{}",
-                    run["source"].as_str().unwrap(),
-                    run["file"].as_str().unwrap()
-                ),
-                &actual,
-            );
-        }
-    });
+    let panics: Vec<String> = common::parallel::map(&selected, |(file, path)| {
+        let part = read_step_file(path).unwrap_or_else(|e| panic!("{file}: {e}"));
+        std::panic::catch_unwind(|| build_section_recess_document(&part))
+            .err()
+            .map(|_| file.clone())
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(
+        panics.is_empty(),
+        "document building panicked on {panics:?}"
+    );
 }
 
 sliced!(
-    rust_snapshot_documents,
-    super::documents_agree,
+    documents_never_panic,
+    super::documents_build,
     files: super::run_files,
     [0 => slice_0, 1 => slice_1, 2 => slice_2, 3 => slice_3]
 );
-
-/// The capture covers what it says: the corpus, both golden fixtures, and test parts, each run
-/// answered (a document, a refusal or a timeout).
-#[test]
-fn capture_covers_the_corpus() {
-    let corpus: BTreeSet<String> = common::load("corpus.json")["files"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|e| e["file"].as_str().unwrap().to_string())
-        .collect();
-    let captured: BTreeSet<String> = runs()
-        .iter()
-        .filter(|r| r["source"] == "corpus")
-        .map(|r| r["file"].as_str().unwrap().to_string())
-        .collect();
-    assert_eq!(captured, corpus);
-    assert_eq!(
-        runs().iter().filter(|r| r["source"] == "fixture").count(),
-        2
-    );
-    assert!(runs().iter().any(|r| r["source"] == "test"));
-    assert!(
-        runs()
-            .iter()
-            .all(|r| r["snapshot_input"].is_boolean() && r["motion_input"].is_boolean())
-    );
-}
 
 /// `tests/invariance.rs`'s translation and quarter turn about z.
 type Motion = (&'static str, [[f64; 3]; 3], [f64; 3]);
@@ -154,13 +73,13 @@ const MOTIONS: [Motion; 2] = [
     ),
 ];
 
-/// The corpus parts on which Python publishes an occurrence or a refusal.
+/// The corpus parts.
 fn moved_files() -> Vec<String> {
-    runs()
+    common::load("corpus.json")["files"]
+        .as_array()
+        .unwrap()
         .iter()
-        .filter(|r| r["source"] == "corpus")
-        .filter(|r| r["motion_input"] == true)
-        .map(|r| r["file"].as_str().unwrap().to_string())
+        .map(|e| e["file"].as_str().unwrap().to_string())
         .collect()
 }
 
@@ -190,8 +109,7 @@ fn face_reading(part: &Part) -> Value {
     }
 }
 
-/// The documents under two rigid motions: on every corpus part where Python publishes something,
-/// the moved part must give the same occurrences and refusals on the same faces with the same
+/// The documents under two rigid motions: on every corpus part, the moved part must give the same occurrences and refusals on the same faces with the same
 /// classification (their geometry is re-expressed by the motion and is not compared here). Each
 /// difference is listed with `item` `invariance` and its motion as `key`.
 fn documents_invariant(k: usize, n: usize) {

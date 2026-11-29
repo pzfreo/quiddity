@@ -194,7 +194,7 @@ fn unresolved_geometry_is_reported_as_a_warning() {
 /// one) and the refusal in the document.
 #[test]
 fn a_part_without_a_frame_is_reported_as_a_warning() {
-    let path = fixture("captured/frames/sphere.step");
+    let path = fixture("parts/frames/sphere.step");
     let response = ask(&json!({"id": 1, "op": "recognise", "step": path}));
     assert_eq!(
         response["result"]["document"]["frame"],

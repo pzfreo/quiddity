@@ -365,7 +365,7 @@ mod tests {
             "revolution_cone.step.gz",
             "truck_master_shaft_only.step.gz",
             "truck_master_shaft_hole.step.gz",
-            "captured/frames/box_moved.step",
+            "parts/frames/box_moved.step",
             "full_torus.step",
             "filleted_box_one_edge.step",
             "blend_r5.step",

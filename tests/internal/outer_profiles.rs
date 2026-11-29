@@ -1,9 +1,8 @@
-//! Rust outer-profile snapshots, analytic support correspondence, and unchanged rigid-motion checks.
+//! Outer-profile cases on named parts, support correspondence, and rigid-motion checks.
 
 use super::common;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read;
 use std::path::PathBuf;
 
 use quiddity::Part;
@@ -16,33 +15,101 @@ use serde_json::{Value, json};
 
 const KNOWN: &str = "references/outer_profile_motion.json";
 
-fn captured() -> Value {
-    let path = common::fixtures().join("captured/outer_profiles/faces.json.gz");
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(std::fs::File::open(path).unwrap())
-        .read_to_string(&mut text)
-        .unwrap();
-    serde_json::from_str(&text).unwrap()
-}
+/// The outer-profile cases: each named part (under `tests/fixtures/parts`) and the case it checks.
+const CASES: [(&str, &str); 21] = [
+    (
+        "0505d15b879359bc.step.gz",
+        "test_equal_and_touching_bodies_never_share_profile_identity",
+    ),
+    (
+        "0de9c3e9948d114c.step.gz",
+        "test_framed_profile_maps_to_exact_caller_face_without_another_run",
+    ),
+    (
+        "171b36b1d0928c36.step.gz",
+        "test_nist_import_never_publishes_displaced_vertex_as_a_trimmed_support",
+    ),
+    (
+        "1b4ba2d142e25237.step.gz",
+        "test_loose_vertex_tolerance_cannot_invent_a_different_line_support",
+    ),
+    (
+        "1ccbb56ba30cae84.step.gz",
+        "test_step_reimport_preserves_geometry_with_fresh_source_binding",
+    ),
+    (
+        "273aeaa5986edf9b.step.gz",
+        "test_shared_topology_and_unowned_face_refuse_instead_of_guessing_body",
+    ),
+    (
+        "2c39a614704fee3e.step.gz",
+        "test_loose_vertex_tolerance_cannot_invent_a_different_line_support",
+    ),
+    (
+        "36393d503f60da4f.step.gz",
+        "test_raw_rigid_motion_preserves_profile_supports_and_source_binding",
+    ),
+    (
+        "3757f825d22023e2.step.gz",
+        "test_sharp_and_rounded_profiles_have_known_directed_supports",
+    ),
+    (
+        "4a1fd305ca1232db.step.gz",
+        "test_concave_profile_is_preserved_and_nonplanar_face_refuses",
+    ),
+    (
+        "5d01264e13627454.step.gz",
+        "test_equal_and_touching_bodies_never_share_profile_identity",
+    ),
+    (
+        "6c4b30efed24fe2d.step.gz",
+        "test_raw_rigid_motion_preserves_profile_supports_and_source_binding",
+    ),
+    (
+        "7bac44f35e36aaa8.step.gz",
+        "test_profile_made_only_of_finite_arcs_is_preserved",
+    ),
+    (
+        "8611c8bd2e1c8c4e.step.gz",
+        "test_equal_and_touching_bodies_never_share_profile_identity",
+    ),
+    (
+        "88d85d9cecac062e.step.gz",
+        "test_sharp_and_rounded_profiles_have_known_directed_supports",
+    ),
+    (
+        "9bf54532f84f9cec.step.gz",
+        "test_six_line_flange_with_alternating_arc_radii_and_holes",
+    ),
+    (
+        "9bf8ce472067c7ac.step.gz",
+        "test_inner_loop_is_counted_but_never_becomes_outer_adjacency",
+    ),
+    (
+        "bd8a9ae1d9352f7a.step.gz",
+        "test_equal_and_touching_bodies_never_share_profile_identity",
+    ),
+    (
+        "cb589af6b60ab0cf.step.gz",
+        "test_sharp_and_rounded_profiles_have_known_directed_supports",
+    ),
+    (
+        "db65c28522c2860d.step.gz",
+        "test_sharp_and_rounded_profiles_have_known_directed_supports",
+    ),
+    (
+        "fd1d7a692544e212.step.gz",
+        "test_mixed_freeform_wire_is_not_replaced_with_straight_supports",
+    ),
+];
 
-/// The port's answer for one face, shaped as the capture records unmoved Rust's (the body as its
-/// face roster rather than a position in the run's list).
-fn port_face(part: &Part, face: usize) -> Value {
-    match planar_outer_profile(part, face) {
-        Err(r) => json!({"refused": r.reason.python_value()}),
-        Ok(p) => {
-            let v = serde_json::to_value(&p.profile).unwrap();
-            json!({
-                "origin": v["origin"],
-                "normal": v["normal"],
-                "inner_loop_count": v["inner_loop_count"],
-                "schema_version": v["schema_version"],
-                "supports": v["supports"],
-                "body": p.body_faces,
-            })
-        }
-    }
-}
+/// Fixtures whose every face the rules and the motion check also read.
+const FIXTURES: [&str; 4] = [
+    "golden_oriented_chamfer.step",
+    "golden_polygonal_boss.step",
+    "golden_polygonal_stock.step",
+    "golden_chamfers_fillets_and_flats.step",
+];
 
 /// `assert_support_correspondence`: each support's source edge is a distinct edge of the face's
 /// outer loop running between the support's ends, of the support's kind, an arc on its circle.
@@ -149,44 +216,6 @@ fn check_known(found: Vec<Difference>, fields: &dyn Fn(&str) -> bool, files: &BT
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
-struct Run<'v> {
-    source: &'v str,
-    file: &'v str,
-    test: Option<&'v str>,
-    faces: &'v [Value],
-}
-
-fn runs(captured: &Value) -> Vec<Run<'_>> {
-    captured["runs"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|r| {
-            assert!(
-                r["refused"].is_null(),
-                "{}: unmoved Rust refused the part",
-                r["file"]
-            );
-            Run {
-                source: r["source"].as_str().unwrap(),
-                file: r["file"].as_str().unwrap(),
-                test: r["test"].as_str(),
-                faces: r["faces"].as_array().unwrap(),
-            }
-        })
-        .collect()
-}
-
-fn path(run: &Run, corpus: &Option<PathBuf>) -> Option<PathBuf> {
-    Some(match run.source {
-        "test" => common::fixtures()
-            .join("captured/outer_profiles")
-            .join(run.file),
-        "fixture" => common::fixtures().join(run.file),
-        _ => corpus.as_ref()?.join(run.file),
-    })
-}
-
 fn corpus() -> Option<PathBuf> {
     let corpus = common::corpus_dir();
     if corpus.is_none() {
@@ -198,62 +227,46 @@ fn corpus() -> Option<PathBuf> {
     corpus
 }
 
-/// The runs whose part is available, with the set of their files.
-fn available<'r>(runs: &'r [Run<'r>], corpus: &Option<PathBuf>) -> BTreeSet<String> {
-    runs.iter()
-        .filter(|r| path(r, corpus).is_some())
-        .map(|r| r.file.to_string())
-        .collect()
+/// The parts the rules and the motion check read: the corpus (when present), the case parts and
+/// the fixtures, each with its name.
+fn inputs() -> Vec<(String, PathBuf)> {
+    let mut inputs = corpus().map_or_else(Vec::new, |dir| common::corpus_parts(&dir));
+    inputs.extend(
+        CASES
+            .iter()
+            .map(|(file, _)| (file.to_string(), case_path(file))),
+    );
+    inputs.extend(
+        FIXTURES
+            .iter()
+            .map(|file| (file.to_string(), common::fixtures().join(file))),
+    );
+    inputs
 }
 
+fn case_path(file: &str) -> PathBuf {
+    common::fixtures().join("parts").join(file)
+}
+
+/// Every outer profile on every face of the inputs corresponds to its face's outer loop
+/// (`correspondence`).
 #[test]
-fn rust_snapshot_outer_profiles() {
-    let captured = captured();
-    let runs = runs(&captured);
-    let corpus = corpus();
-    let files = available(&runs, &corpus);
-    let results = common::parallel::map(&runs, |run| {
-        let Some(path) = path(run, &corpus) else {
-            return (0, 0, Vec::new());
-        };
-        let part = read_step_file(&path).unwrap_or_else(|e| panic!("{}: {e}", run.file));
-        assert_eq!(
-            part.faces.len(),
-            run.faces.len(),
-            "{}: face count",
-            run.file
-        );
-        let out = Vec::new();
-        let mut snapshots = Vec::new();
+fn outer_profiles_correspond_to_their_outer_loops() {
+    let inputs = inputs();
+    let profiles = common::parallel::map(&inputs, |(file, path)| {
+        let part = read_step_file(path).unwrap_or_else(|e| panic!("{file}: {e}"));
         let mut profiles = 0;
-        for captured in run.faces {
-            let face = captured["face"].as_u64().unwrap() as usize;
+        for face in 0..part.faces.len() {
             if let Ok(p) = planar_outer_profile(&part, face) {
                 profiles += 1;
                 if let Err(e) = correspondence(&part, &p) {
-                    panic!("{} face {face}: {e}", run.file);
+                    panic!("{file} face {face}: {e}");
                 }
             }
-            let port = port_face(&part, face);
-            snapshots.push(json!({"face":face,"profile":port}));
         }
-        common::snapshot::check(
-            &common::fixtures(),
-            &format!("outer_profiles/{}/{}", run.source, run.file),
-            &json!(snapshots),
-        );
-        (run.faces.len(), profiles, out)
+        profiles
     });
-    let faces: usize = results.iter().map(|r| r.0).sum();
-    let profiles: usize = results.iter().map(|r| r.1).sum();
-    let found: Vec<Difference> = results.into_iter().flat_map(|r| r.2).collect();
-    eprintln!(
-        "outer profiles: {faces} captured faces ({profiles} port profiles), {} differ; not \
-         captured: {}",
-        found.len(),
-        captured["skipped"]
-    );
-    check_known(found, &|f| !f.contains(':'), &files);
+    assert!(profiles.iter().sum::<usize>() > 0);
 }
 
 /// A named motion: rotation rows and translation.
@@ -361,23 +374,18 @@ fn first_start(v: &Value) -> Option<[f64; 3]> {
 
 #[test]
 fn outer_profiles_are_placement_independent() {
-    let captured = captured();
-    let runs = runs(&captured);
-    let corpus = corpus();
-    let files = available(&runs, &corpus);
+    let inputs = inputs();
+    let files: BTreeSet<String> = inputs.iter().map(|(file, _)| file.clone()).collect();
     let motions = motions();
-    let results = common::parallel::map(&runs, |run| {
-        let Some(path) = path(run, &corpus) else {
-            return Vec::new();
-        };
-        let base = read_step_file(&path).unwrap();
+    let results = common::parallel::map(&inputs, |(file, path)| {
+        let base = read_step_file(path).unwrap();
         let want: Vec<Value> = (0..base.faces.len())
             .map(|f| placement_free(&base, f, None, None))
             .collect();
         let mut out = Vec::new();
         for (motion, r, t) in &motions {
             let placement: Placement = [0, 1, 2].map(|i| [r[i][0], r[i][1], r[i][2], t[i]]);
-            let moved = read_step_file_placed(&path, &placement).unwrap();
+            let moved = read_step_file_placed(path, &placement).unwrap();
             for (face, want) in want.iter().enumerate() {
                 let got = placement_free(&moved, face, Some((r, *t)), first_start(want));
                 let field = match (got["refused"].is_null(), want["refused"].is_null()) {
@@ -387,7 +395,7 @@ fn outer_profiles_are_placement_independent() {
                     _ => "outcome",
                 };
                 out.push((
-                    (run.file.to_string(), format!("{motion}:{field}")),
+                    (file.clone(), format!("{motion}:{field}")),
                     face,
                     format!("moved {got}, unmoved {want}"),
                 ));
@@ -400,21 +408,14 @@ fn outer_profiles_are_placement_independent() {
     check_known(found, &|f| f.contains(':'), &files);
 }
 
-/// The applicable cases of quiddity's `tests/test_planar_outer_profiles.py`, asserted on the
-/// parts each test built (captured as STEP) rather than against unmoved Rust's answers. Not ported:
-/// the evidence view's laziness, caching, authority and serialisation guards (the port's
-/// evidence is a plain value of the part, not an issued run-local binding), the framed view
-/// (recognition in the part's own frame is `correspondence::recognise`'s, not this
-/// query's), and two solids sharing one shell, which STEP export writes as two shells.
+/// The outer-profile cases, each a specific result on its named part (`CASES`). The framed view
+/// (recognition in the part's own frame) is `correspondence::recognise`'s, not this query's.
 #[test]
-fn python_outer_profile_cases() {
-    let captured = captured();
-    let runs = runs(&captured);
+fn outer_profile_cases() {
     let mut tests_seen = BTreeSet::new();
-    for run in runs.iter().filter(|r| r.source == "test") {
-        let test = run.test.unwrap().rsplit("::").next().unwrap();
+    for (file, test) in CASES {
         tests_seen.insert(test);
-        let part = read_step_file(&path(run, &None).unwrap()).unwrap();
+        let part = read_step_file(&case_path(file)).unwrap();
         let all: Vec<_> = (0..part.faces.len())
             .map(|f| (f, planar_outer_profile(&part, f)))
             .collect();
@@ -552,7 +553,7 @@ fn python_outer_profile_cases() {
                     .collect();
                 assert_eq!(six.len(), 2, "{test}");
             }
-            other => panic!("unexpected captured test {other}"),
+            other => panic!("unexpected case {other}"),
         }
     }
     assert_eq!(tests_seen.len(), 13, "{tests_seen:?}");
@@ -564,17 +565,11 @@ fn python_outer_profile_cases() {
 /// vertex; and the same face reversed has the opposite normal and the same supports reversed.
 #[test]
 fn rounded_triangle_corners_and_reversed_face() {
-    let captured = captured();
-    let runs = runs(&captured);
-    let run = runs
+    let (file, _) = CASES
         .iter()
-        .find(|r| {
-            r.test.is_some_and(|t| {
-                t.ends_with("test_step_reimport_preserves_geometry_with_fresh_source_binding")
-            })
-        })
+        .find(|(_, t)| *t == "test_step_reimport_preserves_geometry_with_fresh_source_binding")
         .unwrap();
-    let part = read_step_file(&path(run, &None).unwrap()).unwrap();
+    let part = read_step_file(&case_path(file)).unwrap();
     let (face, p) = (0..part.faces.len())
         .find_map(|f| {
             planar_outer_profile(&part, f)

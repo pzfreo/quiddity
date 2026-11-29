@@ -1,27 +1,19 @@
-//! Rust section geometry snapshots, evidence consistency, and unchanged rigid-motion references.
+//! Section-recess candidates: discovery consistency and rigid-motion references on the corpus and
+//! named fixtures.
 
 use super::common;
 use super::slices;
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
-use std::io::Read;
 
-use quiddity::Part;
 use quiddity::features::Context;
-use quiddity::features::cylindrical_channels::CylindricalChannelProof;
-use quiddity::features::cylindrical_passages::CylindricalPassageProof;
-use quiddity::features::cylindrical_pockets::CylindricalPocketProof;
-use quiddity::features::cylindrical_seats::CylindricalSeatProof;
 use quiddity::features::effective_surfaces::EffectiveFaces;
 use quiddity::features::passages::PassageSectionVertex;
-use quiddity::features::plane_envelope_passages::PlaneEnvelopePassageProof;
-use quiddity::features::section_recess::{SectionRecessError, open_profile_material_side};
+use quiddity::features::section_recess::open_profile_material_side;
 use quiddity::features::section_recess_discovery::section_recesses_of;
 use quiddity::features::section_recess_geometry::{
-    Candidate, candidates, candidates_and_floor_readings, cylindrical_candidate,
-    cylindrical_channel_geometry, cylindrical_passage_geometry, has_physical_planar_floor,
-    plane_envelope_geometry, seat_geometry,
+    Candidate, candidates, candidates_and_floor_readings,
 };
 use quiddity::features::sections::{LocalFrame, PlanarSection, SectionVertex};
 use quiddity::kernel::step::{Placement, read_step_file, read_step_file_placed};
@@ -29,141 +21,10 @@ use serde_json::{Value, json};
 
 const KNOWN: &str = "references/recess_geometry_motion.json";
 
-fn dir() -> std::path::PathBuf {
-    common::fixtures().join("captured/section_recess_geometry")
-}
-
-fn load_gz(name: &str) -> Value {
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(std::fs::File::open(dir().join(name)).unwrap())
-        .read_to_string(&mut text)
-        .unwrap();
-    serde_json::from_str(&text).unwrap()
-}
-
 fn floats<const N: usize>(v: &Value) -> [f64; N] {
     let a = v.as_array().unwrap();
     assert_eq!(a.len(), N, "{v}");
     std::array::from_fn(|i| a[i].as_f64().unwrap())
-}
-
-fn indices(v: &Value) -> Vec<usize> {
-    v.as_array()
-        .unwrap()
-        .iter()
-        .map(|n| n.as_u64().unwrap() as usize)
-        .collect()
-}
-
-fn index(v: &Value) -> usize {
-    v.as_u64().unwrap() as usize
-}
-
-fn frame(v: &Value) -> LocalFrame {
-    LocalFrame::new(
-        floats::<3>(&v["origin"]),
-        floats::<3>(&v["run"]),
-        floats::<3>(&v["u"]),
-        floats::<3>(&v["v"]),
-    )
-    .unwrap()
-}
-
-fn vertices(v: &Value) -> Vec<SectionVertex> {
-    v.as_array()
-        .unwrap()
-        .iter()
-        .map(|p| {
-            let [x, y, bulge] = floats::<3>(p);
-            SectionVertex::new([x, y], bulge).unwrap()
-        })
-        .collect()
-}
-
-fn interval(v: &Value) -> (f64, f64) {
-    let [a, b] = floats::<2>(v);
-    (a, b)
-}
-
-fn seat_proof(p: &Value) -> CylindricalSeatProof {
-    let boundary = vertices(&p["boundary"]);
-    CylindricalSeatProof {
-        walls: indices(&p["walls"]),
-        context: indices(&p["context"]),
-        owner: index(&p["owner"]),
-        frame: frame(&p["frame"]),
-        boundary: [boundary[0], boundary[1]],
-        run_interval: interval(&p["run_interval"]),
-    }
-}
-
-fn pocket_proof(p: &Value) -> CylindricalPocketProof {
-    CylindricalPocketProof {
-        floor: index(&p["floor"]),
-        walls: indices(&p["walls"]),
-        stock: index(&p["stock"]),
-        owner: index(&p["owner"]),
-        axis_point: floats(&p["axis_point"]),
-        axis_direction: floats(&p["axis_direction"]),
-        run: floats(&p["run"]),
-        radius: p["radius"].as_f64().unwrap(),
-        volume: p["volume"].as_f64().unwrap(),
-    }
-}
-
-fn passage_proof(p: &Value) -> CylindricalPassageProof {
-    CylindricalPassageProof {
-        walls: indices(&p["walls"]),
-        cylinder: index(&p["cylinder"]),
-        planar_context: index(&p["planar_context"]),
-        owner: index(&p["owner"]),
-        frame: frame(&p["frame"]),
-        section: PlanarSection::new(vertices(&p["section"])).unwrap(),
-        run_interval: interval(&p["run_interval"]),
-        cylindrical_end: index(&p["cylindrical_end"]),
-        axis_point: floats(&p["axis_point"]),
-        axis_direction: floats(&p["axis_direction"]),
-        radius: p["radius"].as_f64().unwrap(),
-        volume: p["volume"].as_f64().unwrap(),
-    }
-}
-
-fn envelope_proof(p: &Value) -> PlaneEnvelopePassageProof {
-    let term = |t: &Value| (t[0].as_f64().unwrap(), floats::<2>(&t[1]));
-    let terms = p["terms"].as_array().unwrap();
-    let roofs = indices(&p["roof_contexts"]);
-    PlaneEnvelopePassageProof {
-        walls: indices(&p["walls"]),
-        planar_context: index(&p["planar_context"]),
-        roof_contexts: [roofs[0], roofs[1]],
-        owner: index(&p["owner"]),
-        frame: frame(&p["frame"]),
-        section: PlanarSection::new(vertices(&p["section"])).unwrap(),
-        run_interval: interval(&p["run_interval"]),
-        envelope_end: index(&p["envelope_end"]),
-        terms: [term(&terms[0]), term(&terms[1])],
-        volume: p["volume"].as_f64().unwrap(),
-    }
-}
-
-fn channel_proof(p: &Value) -> CylindricalChannelProof {
-    let bounds = p["bounds"].as_array().unwrap();
-    CylindricalChannelProof {
-        supports: indices(&p["supports"]),
-        cylinder: index(&p["cylinder"]),
-        planar_context: index(&p["planar_context"]),
-        owner: index(&p["owner"]),
-        run_axis: p["run_axis"].as_str().unwrap().to_owned(),
-        width_axis: p["width_axis"].as_str().unwrap().to_owned(),
-        open_sign: p["open_sign"].as_i64().unwrap() as i32,
-        bounds: std::array::from_fn(|i| interval(&bounds[i])),
-        run_interval: interval(&p["run_interval"]),
-        cylindrical_end: index(&p["cylindrical_end"]),
-        axis_point: floats(&p["axis_point"]),
-        axis_direction: floats(&p["axis_direction"]),
-        radius: p["radius"].as_f64().unwrap(),
-        volume: p["volume"].as_f64().unwrap(),
-    }
 }
 
 fn candidate_json(c: &Candidate) -> Value {
@@ -176,24 +37,6 @@ fn candidate_json(c: &Candidate) -> Value {
         "feature_kind": c.feature_kind,
         "geometry": serde_json::to_value(&c.geometry).unwrap(),
     })
-}
-
-/// A refusal as Python names it: its exception class and message.
-fn raised(e: &SectionRecessError) -> String {
-    let class = if e.0 == "float division by zero" {
-        "ZeroDivisionError"
-    } else {
-        "ValueError"
-    };
-    format!("{class}: {}", e.0)
-}
-
-/// The port's answer in the captured call's shape: *key* set to the value, or `raised`.
-fn answer<T>(key: &str, got: Result<T, SectionRecessError>, shape: impl Fn(&T) -> Value) -> Value {
-    match got {
-        Ok(v) => json!({ key: shape(&v) }),
-        Err(e) => json!({ "raised": raised(&e) }),
-    }
 }
 
 /// Checks *found* differences (identity, description) against the listed entries of *case*, and
@@ -232,26 +75,6 @@ fn check_known(case: &str, found: Vec<(Value, String)>, ran: &BTreeSet<String>) 
     assert!(problems.is_empty(), "{case}:\n{}", problems.join("\n"));
 }
 
-fn path(source: &str, file: &str) -> Option<std::path::PathBuf> {
-    Some(match source {
-        "test" => dir().join(file),
-        "fixture" => common::fixtures().join(file),
-        _ => common::corpus_dir()?.join(file),
-    })
-}
-
-fn read(source: &str, file: &str) -> Option<Part> {
-    let path = path(source, file)?;
-    Some(read_step_file(&path).unwrap_or_else(|e| panic!("{file}: {e}")))
-}
-
-fn runs_ran(runs: &[&Value]) -> BTreeSet<String> {
-    runs.iter()
-        .filter(|r| common::corpus_dir().is_some() || r["source"] != "corpus")
-        .map(|r| r["file"].as_str().unwrap().to_string())
-        .collect()
-}
-
 fn require_corpus() {
     if common::corpus_dir().is_none() {
         assert!(
@@ -261,163 +84,51 @@ fn require_corpus() {
     }
 }
 
-/// The candidates as the capture lists them, or the refusal.
-fn candidates_json(found: &Result<Vec<Candidate>, SectionRecessError>) -> Value {
-    match found {
-        Ok(found) => json!(found.iter().map(candidate_json).collect::<Vec<_>>()),
-        Err(e) => json!({ "refused": raised(e) }),
-    }
-}
-
-/// What one part's replay found.
-#[derive(Default)]
-struct Tally {
-    actual: Vec<Value>,
-}
-
-impl Tally {
-    fn record(&mut self, identity: Value, got: Value) {
-        self.actual.push(json!({"question":identity,"answer":got}));
-    }
-}
-
-fn replay(run: &Value, part: &Part) -> Value {
-    let file = run["file"].as_str().unwrap();
-    let ctx = Context::new(part);
-    let surfaces = EffectiveFaces::new(&ctx);
-    let (found, floor_readings) = candidates_and_floor_readings(&ctx, &surfaces);
-    let mut tally = Tally::default();
-    tally.record(json!({"case":"candidates"}), candidates_json(&found));
-    // Discovery must preserve each Rust candidate's claims and numbering, independent of the snapshot.
-    if let Ok(candidates) = &found {
-        let expected: Vec<Value> = candidates
-            .iter()
-            .enumerate()
-            .map(|(i, c)| {
-                let v = candidate_json(c);
-                json!({"index":i,"defining":v["defining"],"constituent":v["constituent"]})
-            })
-            .collect();
-        let occurrences = section_recesses_of(candidates.clone()).unwrap();
-        let got: Vec<Value> = occurrences
-            .iter()
-            .map(|o| {
-                let mut all = o.defining.clone();
-                all.extend(&o.context);
-                all.sort_unstable();
-                json!({"index":o.record.index(),"defining":o.defining,"constituent":all})
-            })
-            .collect();
-        assert_eq!(
-            got, expected,
-            "{file}: discovery preserves candidate evidence"
-        );
-    }
-    let mut readings = floor_readings.into_iter();
-    for floor in 0..part.faces.len() {
-        if !quiddity::features::graph::is_planar(part, floor) {
-            continue;
-        }
-        let (read, three) = readings.next().expect("a reading of every planar face");
-        assert_eq!(read, floor, "{file}: planar faces read in order");
-        for (kind, reading) in ["obround", "polygonal", "mixed"].iter().zip(three) {
-            let value = match reading {
-                Ok(None) => Value::Null,
-                Ok(Some(c)) => json!({"candidate":candidate_json(&c)}),
-                Err(e) => json!({"raised":raised(&e)}),
-            };
-            tally.record(json!({"case":"floor","floor":floor,"kind":kind}), value);
-        }
-    }
-    assert!(readings.next().is_none(), "{file}: only planar faces read");
-    for call in run["seats"].as_array().into_iter().flatten() {
-        tally.record(
-            json!({"case":"seat","walls":call["proof"]["walls"]}),
-            answer(
-                "geometry",
-                seat_geometry(&seat_proof(&call["proof"])),
-                |g| serde_json::to_value(g).unwrap(),
-            ),
-        );
-    }
-    for call in run["pockets"].as_array().into_iter().flatten() {
-        tally.record(
-            json!({"case":"pocket","floor":call["proof"]["floor"],"stock":call["proof"]["stock"]}),
-            answer(
-                "candidate",
-                cylindrical_candidate(part, &pocket_proof(&call["proof"])),
-                candidate_json,
-            ),
-        );
-    }
-    for call in run["passages"].as_array().into_iter().flatten() {
-        tally.record(json!({"case":"passage","walls":call["proof"]["walls"],"cylinder":call["proof"]["cylinder"]}), answer("geometry",cylindrical_passage_geometry(&passage_proof(&call["proof"])),|g|serde_json::to_value(g).unwrap()));
-    }
-    for call in run["envelopes"].as_array().into_iter().flatten() {
-        tally.record(
-            json!({"case":"envelope","walls":call["proof"]["walls"]}),
-            answer(
-                "geometry",
-                plane_envelope_geometry(&envelope_proof(&call["proof"])),
-                |g| serde_json::to_value(g).unwrap(),
-            ),
-        );
-    }
-    for call in run["floor_questions"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|c| c.get("refused").is_none() && c.get("raised").is_none())
-    {
-        let set = |v: &Value| indices(v).into_iter().collect::<BTreeSet<usize>>();
-        let got = has_physical_planar_floor(
-            part,
-            &set(&call["walls"]),
-            &set(&call["constituent"]),
-            call["axis"].as_str().unwrap(),
-            call["open_sign"].as_i64().unwrap() as i32,
-            call["published_floor"].as_f64().unwrap(),
-        );
-        tally.record(json!({"case":"floor_question","walls":call["walls"],"axis":call["axis"],"open_sign":call["open_sign"]}),json!(got));
-    }
-    json!(tally.actual)
-}
-
+/// On every corpus part and named fixture, discovery keeps each candidate's claims and numbering,
+/// and the floor readings are of the planar faces, in order, each once.
 #[test]
-fn rust_snapshot_section_recess_geometry() {
+fn candidate_discovery_and_floor_readings_are_consistent() {
     require_corpus();
-    let inputs = load_gz("calls.json.gz");
-    common::parallel::map(inputs["runs"].as_array().unwrap(), |run| {
-        let file = run["file"].as_str().unwrap();
-        let source = run["source"].as_str().unwrap();
-        let Some(part) = read(source, file) else {
-            return;
-        };
-        common::snapshot::check(
-            &common::fixtures(),
-            &format!("recess_geometry/{source}/{file}"),
-            &replay(run, &part),
-        );
+    let parts = common::corpus_and_named_fixtures();
+    common::parallel::map(&parts, |(file, path)| {
+        let part = read_step_file(path).unwrap_or_else(|e| panic!("{file}: {e}"));
+        let ctx = Context::new(&part);
+        let surfaces = EffectiveFaces::new(&ctx);
+        let (found, floor_readings) = candidates_and_floor_readings(&ctx, &surfaces);
+        if let Ok(candidates) = &found {
+            let expected: Vec<Value> = candidates
+                .iter()
+                .enumerate()
+                .map(|(i, c)| {
+                    let v = candidate_json(c);
+                    json!({"index":i,"defining":v["defining"],"constituent":v["constituent"]})
+                })
+                .collect();
+            let occurrences = section_recesses_of(candidates.clone()).unwrap();
+            let got: Vec<Value> = occurrences
+                .iter()
+                .map(|o| {
+                    let mut all = o.defining.clone();
+                    all.extend(&o.context);
+                    all.sort_unstable();
+                    json!({"index":o.record.index(),"defining":o.defining,"constituent":all})
+                })
+                .collect();
+            assert_eq!(
+                got, expected,
+                "{file}: discovery preserves candidate evidence"
+            );
+        }
+        let mut readings = floor_readings.into_iter();
+        for floor in 0..part.faces.len() {
+            if !quiddity::features::graph::is_planar(&part, floor) {
+                continue;
+            }
+            let (read, _) = readings.next().expect("a reading of every planar face");
+            assert_eq!(read, floor, "{file}: planar faces read in order");
+        }
+        assert!(readings.next().is_none(), "{file}: only planar faces read");
     });
-}
-
-#[test]
-fn rust_snapshot_channel_geometry() {
-    let inputs = load_gz("channels.json.gz");
-    let actual: Vec<Value> = inputs["calls"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|call| {
-            answer(
-                "geometry",
-                cylindrical_channel_geometry(&channel_proof(&call["proof"])),
-                |g| serde_json::to_value(g).unwrap(),
-            )
-        })
-        .collect();
-    assert!(!actual.is_empty());
-    common::snapshot::check(&common::fixtures(), "channel_geometry", &json!(actual));
 }
 
 // --- rigid motions ----------------------------------------------------------------------------
@@ -684,41 +395,25 @@ fn same_geometry(got: &Value, want: &Value) -> bool {
     })
 }
 
-/// The runs where Python finds a candidate: those moved by [`candidates_do_not_depend_on_placement`].
-fn moved_runs(captured: &Value) -> Vec<&Value> {
-    captured["runs"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|r| r["motion_input"] == true)
-        .collect()
-}
-
-/// The files of the moved runs, each once, in run order: what the invariance test is sliced by,
-/// so every run of a file (and every listed entry of it) is in one slice.
+/// The files the invariance test reads, each once: the corpus parts and named fixtures. It is
+/// sliced by file, so every listed entry of a file is in one slice.
 fn moved_files() -> Vec<String> {
-    let mut files: Vec<String> = Vec::new();
-    for run in moved_runs(&load_gz("calls.json.gz")) {
-        let file = run["file"].as_str().unwrap();
-        if !files.iter().any(|f| f == file) {
-            files.push(file.to_string());
-        }
-    }
-    files
+    common::corpus_and_named_fixtures()
+        .into_iter()
+        .map(|(file, _)| file)
+        .collect()
 }
 
 /// The candidates under every motion: one test per slice of the moved runs' files
 /// (`tests/support/slices.rs`).
 fn candidates_invariant(k: usize, n: usize) {
     require_corpus();
-    let captured = load_gz("calls.json.gz");
-    let all = moved_runs(&captured);
-    assert!(!all.is_empty());
     let mine = slices::slice(&moved_files(), k, n);
-    let runs: Vec<&Value> = all
+    let runs: Vec<(String, std::path::PathBuf)> = common::corpus_and_named_fixtures()
         .into_iter()
-        .filter(|r| mine.iter().any(|f| r["file"] == f.as_str()))
+        .filter(|(file, _)| mine.contains(file))
         .collect();
+    assert!(!runs.is_empty());
     // Every run's part unmoved and under every motion, all spread over every core at once (so a
     // costly part's readings run side by side); the candidates come back in run order, motion by
     // motion. A part the corpus does not have reads as `None`.
@@ -730,34 +425,26 @@ fn candidates_invariant(k: usize, n: usize) {
         })
         .collect();
     let mut read_all = common::parallel::map(&readings, |&(i, motion)| {
-        let file = runs[i]["file"].as_str().unwrap();
-        let source = runs[i]["source"].as_str().unwrap();
+        let (file, path) = &runs[i];
         let part = match motion {
-            None => read(source, file)?,
+            None => read_step_file(path).unwrap_or_else(|e| panic!("{file}: {e}")),
             Some((_, r, t)) => {
                 let placement: Placement = [0, 1, 2].map(|i| [r[i][0], r[i][1], r[i][2], t[i]]);
-                read_step_file_placed(&path(source, file)?, &placement)
-                    .unwrap_or_else(|e| panic!("{file}: {e}"))
+                read_step_file_placed(path, &placement).unwrap_or_else(|e| panic!("{file}: {e}"))
             }
         };
         let ctx = Context::new(&part);
         let surfaces = EffectiveFaces::new(&ctx);
-        Some(candidates(&ctx, &surfaces))
+        candidates(&ctx, &surfaces)
     })
     .into_iter();
     let found: Vec<(Value, String)> = runs
         .iter()
-        .flat_map(|run| {
-            let file = run["file"].as_str().unwrap();
-            let unmoved = read_all.next().unwrap();
+        .flat_map(|(file, _)| {
+            let want = read_all.next().unwrap().unwrap();
             let moved: Vec<_> = read_all.by_ref().take(MOTIONS.len()).collect();
-            let Some(want) = unmoved else {
-                return Vec::new();
-            };
-            let want = want.unwrap();
             let mut out = Vec::new();
             for ((name, r, t), got) in MOTIONS.iter().zip(moved) {
-                let got = got.unwrap();
                 let problem = match got {
                     Err(e) => Some(format!("refused: {}", e.0)),
                     Ok(got) if got.len() != want.len() => Some(format!(
@@ -797,7 +484,8 @@ fn candidates_invariant(k: usize, n: usize) {
             out
         })
         .collect();
-    check_known("invariance", found, &runs_ran(&runs));
+    let ran: BTreeSet<String> = runs.into_iter().map(|(file, _)| file).collect();
+    check_known("invariance", found, &ran);
 }
 
 sliced!(

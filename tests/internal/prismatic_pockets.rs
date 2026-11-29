@@ -13,7 +13,7 @@ use quiddity::read_step_file;
 /// The one pocket of a captured part: its side count, defining faces and consulted faces.
 fn one_pocket(file: &str) -> (usize, Vec<usize>, Vec<usize>, quiddity::Part) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/captured")
+        .join("tests/fixtures/parts")
         .join(file);
     let part = read_step_file(&path).unwrap();
     let found = discover_verified(&Context::new(&part)).expect("evidence on one valid solid");

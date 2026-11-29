@@ -217,7 +217,7 @@ fn areas_and_volumes_are_exact() {
     // stored as a closed B-spline surface (r = 4, h = 10) with its disc ends.
     let face = |name: &str, f: usize| fixture(name).face_mass(f).map(|m| m[0]);
     close(
-        face("captured/9808e56042d8be45.step.gz", 3),
+        face("parts/9808e56042d8be45.step.gz", 3),
         128.0 * PI,
         "hemisphere",
     );
@@ -230,7 +230,7 @@ fn areas_and_volumes_are_exact() {
         let got = got.unwrap_or_else(|| panic!("{what}: none"));
         assert!((got - want).abs() <= 1e-9 * want, "{what}: {got} vs {want}");
     };
-    let cylinder = "captured/14a917f282ad82d6.step.gz";
+    let cylinder = "parts/14a917f282ad82d6.step.gz";
     bspline(face(cylinder, 0), 80.0 * PI, "B-spline cylinder");
     bspline(face(cylinder, 1), 16.0 * PI, "B-spline disc");
     // Torus(10, 2).
@@ -383,7 +383,7 @@ fn prism_probes_measure_swept_regions() {
     use haecceity::volume::{Prism, PrismEdge, Probe, common_volume, probe_volume};
     // Box(30, 10, 40) at y = -5 less a U-section slot (10 wide, radius 3, flat 4) cut 20 deep
     // from z = 20 down to the cap at z = 0: open at y = 0.
-    let part = fixture("captured/4e090fe361c883ac.step.gz");
+    let part = fixture("parts/4e090fe361c883ac.step.gz");
     let solid = Classifier::new(&part);
     let straight = |pts: &[[f64; 2]]| PrismEdge {
         points: pts.iter().map(|p| [p[0], p[1], 0.0]).collect(),
@@ -512,7 +512,7 @@ fn an_edge_used_four_times_is_valid_while_the_shell_stays_one_set() {
     // is the wall's edge too (used by the wall, its neighbour and the seam's two sides), as
     // `BRepCheck_Analyzer` accepts it (`BRepCheck_Shell::Closed`: an edge on three or more face
     // sides faults only when the faces fall into more than one set joined by the other edges).
-    let bore = fixture("captured/section_recesses/parts/349d4f2a44971104.step.gz");
+    let bore = fixture("parts/349d4f2a44971104.step.gz");
     assert!(bore.solid_is_valid(0));
     // Two unit boxes meeting at one edge, sewn by OpenCascade into one shell and written as one
     // solid: `BRepCheck_InvalidMultiConnexity` before writing (OpenCascade's import heals the

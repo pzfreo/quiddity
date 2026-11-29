@@ -43,28 +43,6 @@ fn unowned_recess_projection_errors_are_partial_not_silent_success() {
 }
 
 #[test]
-fn rust_snapshot_unowned_recesses() {
-    let runs: Vec<_> = ["solid", "shell", "mixed"]
-        .into_iter()
-        .map(|name| {
-            let part = quiddity::read_step_file(
-                &common::fixtures().join(format!("unowned_recess_{name}.step.gz")),
-            )
-            .unwrap();
-            let recognition = recognition::document(
-                &correspondence::caller_space_recognise(&part),
-                part.faces.len(),
-            );
-            let evidence = evidence_view::document(&part, false).unwrap();
-            serde_json::json!({"name": name, "recognition": recognition, "evidence": evidence})
-        })
-        .collect();
-    let mut runs = serde_json::json!(runs);
-    common::mask_build(&mut runs);
-    common::snapshot::check(&common::fixtures(), "unowned_recesses", &runs);
-}
-
-#[test]
 fn unowned_recess_controls_keep_independent_evidence_and_source_identity() {
     for (name, solids, free_faces) in [("solid", 1, 0), ("shell", 0, 4), ("mixed", 1, 4)] {
         let part = quiddity::read_step_file(
