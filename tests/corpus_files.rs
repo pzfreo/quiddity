@@ -1,7 +1,7 @@
-//! The corpus on disk is the pinned regression input corpus: `corpus.json` names the
-//! quiddity revision it was exported at (CI checks that revision out), and every corpus file with
-//! its sha256. A file added upstream would never be checked, and a changed one would fail other
-//! tests for no reason of this repository's, so both fail here instead.
+//! The corpus on disk is the pinned regression input corpus: `corpus.json` is its manifest, every
+//! corpus file with its sha256 (CI checks out the corpus repository at a pinned revision). A file
+//! added upstream would never be checked, and a changed one would fail other tests for no reason
+//! of this repository's, so both fail here instead.
 
 #[path = "common/references.rs"]
 mod common;
@@ -19,11 +19,6 @@ fn corpus_files_are_the_recorded_ones() {
         return;
     };
     let corpus = common::load("corpus.json");
-    let revision = corpus["quiddity_revision"].as_str().unwrap_or_default();
-    assert!(
-        revision.len() == 40 && revision.bytes().all(|b| b.is_ascii_hexdigit()),
-        "corpus.json records no clean quiddity revision: {revision:?}"
-    );
     let recorded: Vec<(&str, &str)> = corpus["files"]
         .as_array()
         .unwrap()
@@ -42,16 +37,16 @@ fn corpus_files_are_the_recorded_ones() {
     for (name, digest) in &recorded {
         match std::fs::read(dir.join(name)) {
             Err(e) => problems.push(format!("{name} is in corpus.json but not readable: {e}")),
-            Ok(bytes) if hex(&sha256(&bytes)) != *digest => problems.push(format!(
-                "{name} differs from the file corpus.json was exported from (quiddity {revision})"
-            )),
+            Ok(bytes) if hex(&sha256(&bytes)) != *digest => {
+                problems.push(format!("{name} differs from the file corpus.json pins"))
+            }
             Ok(_) => {}
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
-/// The STEP files under *dir*, relative to *root*, as `tools/export_corpus.py` lists them.
+/// The STEP files under *dir*, relative to *root*.
 fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
