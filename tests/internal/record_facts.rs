@@ -185,3 +185,66 @@ fn bore_faces_are_the_bore_cylinders_of_each_hole() {
         "{holes} holes, {stepped} stepped, {rounded} rounded"
     );
 }
+
+/// A sealed cylindrical void publishes its diameter, length and axis; the volume is the same
+/// cylinder's. Other voids publish none.
+/// Specify's `cylinder_size` (problems.rs) read this from the void's faces itself.
+#[test]
+fn a_capped_cylindrical_void_publishes_its_cylinder() {
+    use quiddity::kernel::geom::Surface;
+    use quiddity::kernel::step::IDENTITY;
+    let base =
+        quiddity::read_step_file(&common::fixtures().join("sealed_cylindrical_voids.step.gz"))
+            .unwrap();
+    let (s, c) = 0.37_f64.sin_cos();
+    for placement in [
+        IDENTITY,
+        [[c, 0., s, 123.456], [0., 1., 0., -78.9], [-s, 0., c, 41.3]],
+    ] {
+        let part = base.transformed(&placement).unwrap();
+        let document = quiddity::recognition::document(
+            &quiddity::correspondence::recognise(&part),
+            part.faces.len(),
+        );
+        let voids: Vec<_> = document
+            .records
+            .iter()
+            .filter(|r| r.record_type == "InteriorVoid")
+            .collect();
+        assert_eq!(voids.len(), 3);
+        for void in voids {
+            let cylinder = &void.parameters["cylinder"];
+            let diameter = cylinder["diameter"].as_f64().unwrap();
+            let length = cylinder["length"].as_f64().unwrap();
+            assert!((diameter - 4.).abs() < 1e-9, "{cylinder}");
+            assert!((length - 8.).abs() < 1e-9, "{cylinder}");
+            let volume = void.parameters["estimated_volume"].as_f64().unwrap();
+            assert!((volume - std::f64::consts::PI * 4. * length).abs() < 1e-6);
+            let axis: [f64; 3] = serde_json::from_value(cylinder["axis"].clone()).unwrap();
+            let wall = void
+                .faces
+                .iter()
+                .find_map(|&f| match &part.faces[f].surface {
+                    Surface::Cylinder { frame, .. } => Some(frame.z),
+                    _ => None,
+                })
+                .unwrap();
+            let dot: f64 = (0..3).map(|i| axis[i] * wall[i]).sum();
+            assert!(dot.abs() > 1. - 1e-9, "{axis:?} {wall:?}");
+        }
+    }
+    let part = quiddity::read_step_file(&common::fixtures().join("round_groove_ball_race.step.gz"))
+        .unwrap();
+    let document = quiddity::recognition::document(
+        &quiddity::correspondence::recognise(&part),
+        part.faces.len(),
+    );
+    // The race's toroidal chamber is no cylinder.
+    let voids: Vec<_> = document
+        .records
+        .iter()
+        .filter(|r| r.family == "interior_voids")
+        .collect();
+    assert!(!voids.is_empty());
+    assert!(voids.iter().all(|v| v.parameters.get("cylinder").is_none()));
+}

@@ -533,6 +533,8 @@ pub const FAMILIES: &[FamilyFingerprint] = &[
             ("grid_pitch", Ignored),
             ("enclosed_samples", Ignored),
             ("air_samples", Ignored),
+            // A reading of the void faces' geometry, which the volume already fingerprints.
+            ("cylinder", Ignored),
         ],
     },
     FamilyFingerprint {

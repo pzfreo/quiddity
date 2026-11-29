@@ -1506,6 +1506,7 @@ fn interior_void(out: &mut Out, r: InteriorVoid) -> InteriorVoid {
         grid_pitch,
         enclosed_samples,
         air_samples,
+        cylinder,
     } = r;
     InteriorVoid {
         body_index,
@@ -1517,6 +1518,10 @@ fn interior_void(out: &mut Out, r: InteriorVoid) -> InteriorVoid {
         grid_pitch,
         enclosed_samples,
         air_samples,
+        cylinder: cylinder.map(|mut c| {
+            c.axis = out.direction(c.axis);
+            c
+        }),
     }
 }
 
