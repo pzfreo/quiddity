@@ -9,7 +9,9 @@ mod common;
 
 use haecceity::Part;
 use haecceity::geom::Surface;
-use haecceity::measure::{MeasureRefusal, Target, between};
+use haecceity::measure::{
+    Axis, MeasureRefusal, Plane, Target, axis, between, between_values, plane,
+};
 
 fn plate() -> Part {
     haecceity::read_step_file(&common::fixtures().join("specify/plate.step.gz")).unwrap()
@@ -100,4 +102,58 @@ fn plate_distances_and_refusals_match_specify() {
         between(&part, &[bottom], &[top, bore]),
         Err(MeasureRefusal::TargetMixed)
     );
+}
+
+/// Faces' stored values, as a caller without the part keeps them: each face's plane, and for a
+/// target its plane and axis.
+type Values = (
+    Vec<(usize, Option<Plane>)>,
+    Vec<(usize, Option<Plane>, Option<Axis>)>,
+);
+
+fn values(part: &Part, from: &[usize], to: &[usize]) -> Values {
+    (
+        from.iter().map(|&f| (f, plane(part, f))).collect(),
+        to.iter()
+            .map(|&f| (f, plane(part, f), axis(part, f)))
+            .collect(),
+    )
+}
+
+#[test]
+fn between_values_measures_and_refuses_as_between() {
+    let part = plate();
+    let (top, bottom, side, bore) = roles(&part);
+    // Every case above but the missing face, which values cannot name.
+    let cases: [(&[usize], &[usize]); 9] = [
+        (&[bottom], &[top]),
+        (&[side], &[bore]),
+        (&[], &[top]),
+        (&[top], &[top]),
+        (&[bottom], &[side]),
+        (&[top], &[bore]),
+        (&[bore], &[top]),
+        (&[top, side], &[bottom]),
+        (&[bottom], &[top, bore]),
+    ];
+    for (from, to) in cases {
+        let expected = between(&part, from, to);
+        let (f, t) = values(&part, from, to);
+        assert_eq!(between_values(&f, &t), expected, "{from:?} -> {to:?}");
+
+        // Stored as JSON and read back, the values still measure the same.
+        #[cfg(feature = "json")]
+        {
+            let f: Vec<(usize, Option<Plane>)> =
+                serde_json::from_str(&serde_json::to_string(&f).unwrap()).unwrap();
+            let t: Vec<(usize, Option<Plane>, Option<Axis>)> =
+                serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
+            assert_eq!(
+                between_values(&f, &t),
+                expected,
+                "{from:?} -> {to:?} (JSON)"
+            );
+        }
+    }
+    assert!((between(&part, &[bottom], &[top]).unwrap().distance - 10.0).abs() < 1e-9);
 }
