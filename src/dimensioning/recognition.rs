@@ -549,21 +549,15 @@ impl Input {
             })
             .collect();
         sizes.sort_by(|a, b| a.support.feature.cmp(&b.support.feature));
-        let (steps, cartesian_envelope, mut deferred) = super::levels::recognise(
-            &local,
-            &found,
-            &planes,
-            &constituents,
-            &supporting,
-            policy.draft_angle_max_deg,
-        );
+        let (steps, cartesian_envelope, mut deferred, inclined_levels) =
+            super::levels::recognise(&local, &found, &planes, &constituents, &supporting);
         // A feature whose size is now planned is no longer deferred.
         deferred.retain(|d| {
             !sizes
                 .iter()
                 .any(|s| d.id.strip_prefix("deferred:") == Some(s.support.feature.as_str()))
         });
-        let inclined = inclined_planes(&local, &found, &mut deferred, policy.draft_angle_max_deg);
+        let inclined = inclined_planes(&local, &found, &deferred);
         let round_axes = found.bosses.iter().map(|b| (b.location, b.axis)).collect();
         let mut input = Self {
             frame,
@@ -574,6 +568,7 @@ impl Input {
             planes,
             ends,
             inclined,
+            inclined_levels,
             steps,
             cartesian_envelope,
             deferred,
@@ -586,35 +581,112 @@ impl Input {
         };
         super::levels::turned_envelope(&local, &mut input);
         super::levels::outline_diameters(&mut input);
-        // An inclined line's origin plane locates the others; its own position (an angle and an
-        // offset from the principal frame) is not planned yet: deferred with that reason.
-        for (_, origin) in super::rules::inclined_origins(&input) {
-            let mut faces = origin.faces.clone();
-            faces.sort_unstable();
-            input.deferred.push(Deferred {
-                id: format!("deferred:{}", face_id("inclined origin", &faces)),
-                faces,
-                family: "inclined origin".into(),
-                reason: Some(
-                    "an inclined plane's own position (its angle and offset from the principal frame) is not planned; its line's other planes are located from it"
-                        .into(),
-                ),
-            });
-        }
         input.deferred.sort_by(|a, b| a.id.cmp(&b.id));
         Ok(input)
     }
 }
 
+/// `input` under its policy's draft limit, as `plan` reads it: the inclined planes and step-level
+/// faces within `Policy::draft_angle_max_deg` are deferred as draft faces (`inclined plane`, one
+/// deferral per 0.1 degree), the rest stay inclined lines, and each line's origin plane is
+/// deferred as `inclined origin`. A deferral already present (an `Input` serialised with these
+/// applied) is not repeated.
+pub(super) fn with_draft_limit(input: &Input) -> Input {
+    let draft_max = input.policy.draft_angle_max_deg;
+    // Inclusive, to the 1e-6 degree a face's normal is stored to.
+    let draft = |tilt: f64| tilt <= draft_max + 1e-6;
+    let mut out = input.clone();
+    let reason = |tenths: i64| {
+        format!(
+            "a plane inclined {:.1}\u{b0} to the axis (a draft face) has no principal station",
+            tenths as f64 / 10.
+        )
+    };
+    let push = |deferred: &mut Vec<Deferred>, family: &str, faces: Vec<usize>, why: String| {
+        let mut faces = faces;
+        faces.sort_unstable();
+        faces.dedup();
+        let id = format!("deferred:{}", face_id(family, &faces));
+        if !deferred.iter().any(|d| d.id == id) {
+            deferred.push(Deferred {
+                id,
+                faces,
+                family: family.into(),
+                reason: Some(why),
+            });
+        }
+    };
+    // Step-level draft faces, one deferral per level and inclination (0.1 degree); they are no
+    // inclined plane's.
+    let mut levelled = std::collections::BTreeSet::new();
+    for level in &input.inclined_levels {
+        let mut by_angle: std::collections::BTreeMap<i64, Vec<usize>> = Default::default();
+        for &(f, tilt) in level.faces.iter().filter(|(_, t)| draft(*t)) {
+            by_angle
+                .entry((tilt * 10.).round() as i64)
+                .or_default()
+                .push(f);
+            levelled.insert(f);
+        }
+        for (tenths, faces) in by_angle {
+            push(&mut out.deferred, "inclined plane", faces, reason(tenths));
+        }
+    }
+    // Every other draft face, one deferral per inclination (0.1 degree).
+    let mut drafts: std::collections::BTreeMap<i64, Vec<usize>> = Default::default();
+    out.inclined.clear();
+    for p in &input.inclined {
+        let faces: Vec<usize> = p
+            .support
+            .faces
+            .iter()
+            .copied()
+            .filter(|f| !levelled.contains(f))
+            .collect();
+        match p.inclination_deg {
+            Some(tilt) if draft(tilt) => drafts
+                .entry((tilt * 10.).round() as i64)
+                .or_default()
+                .extend(faces),
+            _ if faces.is_empty() => {}
+            _ => {
+                let mut p = p.clone();
+                if faces.len() != p.support.faces.len() {
+                    p.support.faces = faces;
+                    p.support.feature = face_id("plane", &p.support.faces);
+                }
+                out.inclined.push(p);
+            }
+        }
+    }
+    for (tenths, faces) in drafts {
+        if !faces.is_empty() {
+            push(&mut out.deferred, "inclined plane", faces, reason(tenths));
+        }
+    }
+    // An inclined line's origin plane locates the others; its own position (an angle and an
+    // offset from the principal frame) is not planned yet: deferred with that reason.
+    for (_, origin) in super::rules::inclined_origins(&out) {
+        push(
+            &mut out.deferred,
+            "inclined origin",
+            origin.faces.clone(),
+            "an inclined plane's own position (its angle and offset from the principal frame) is not planned; its line's other planes are located from it".into(),
+        );
+    }
+    out.deferred.sort_by(|a, b| a.id.cmp(&b.id));
+    out
+}
+
 /// The planes on no principal axis a location may measure (Specify's general.rs lines/levels,
 /// at exact plane stations): grouped into lines by parallel normal, each line's planes sharing
-/// its first plane's canonical direction, and into one plane per body and station. Draft faces
-/// (deferred as inclined planes), chamfers, fillets, blends and a hole's own faces are not.
+/// its first plane's canonical direction, and into one plane per body and station, each with its
+/// inclination to its nearest principal direction. Chamfers, fillets, blends and a hole's own
+/// faces are not. Draft faces are kept: `plan` defers them (`with_draft_limit`).
 fn inclined_planes(
     part: &crate::Part,
     found: &crate::features::Features,
-    deferred: &mut Vec<Deferred>,
-    draft_max: f64,
+    deferred: &[Deferred],
 ) -> Vec<Inclined> {
     let excluded: std::collections::BTreeSet<usize> = deferred
         .iter()
@@ -636,8 +708,6 @@ fn inclined_planes(
         .collect();
     let mut lines: Vec<Point> = Vec::new();
     let mut out: Vec<Inclined> = Vec::new();
-    // Draft faces (within `draft_max` of a principal direction), one deferral per 0.1 degree.
-    let mut drafts: std::collections::BTreeMap<i64, Vec<usize>> = Default::default();
     for (f, face) in part.faces.iter().enumerate() {
         let Surface::Plane { frame } = &face.surface else {
             continue;
@@ -658,14 +728,6 @@ fn inclined_planes(
             .min(1.)
             .acos()
             .to_degrees();
-        // Inclusive, to the 1e-6 degree a face's normal is stored to.
-        if tilt <= draft_max + 1e-6 {
-            drafts
-                .entry((tilt * 10.).round() as i64)
-                .or_default()
-                .push(f);
-            continue;
-        }
         let direction = match lines.iter().find(|d| (dot(**d, n).abs() - 1.).abs() < 1e-9) {
             Some(d) => *d,
             None => {
@@ -693,27 +755,12 @@ fn inclined_planes(
                 },
                 direction,
                 body,
+                inclination_deg: Some(tilt),
             });
         }
     }
     for p in &mut out {
         p.support.feature = face_id("plane", &p.support.faces);
     }
-    for (tenths, faces) in drafts {
-        let id = format!("deferred:{}", face_id("inclined plane", &faces));
-        if deferred.iter().any(|d| d.id == id) {
-            continue;
-        }
-        deferred.push(Deferred {
-            id,
-            faces,
-            family: "inclined plane".into(),
-            reason: Some(format!(
-                "a plane inclined {:.1}\u{b0} to the axis (a draft face) has no principal station",
-                tenths as f64 / 10.
-            )),
-        });
-    }
-    deferred.sort_by(|a, b| a.id.cmp(&b.id));
     out
 }

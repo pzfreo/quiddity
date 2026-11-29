@@ -113,6 +113,15 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Changed
 
+- `dimensioning::plan` applies `Policy::draft_angle_max_deg`, not `Input::from_recognition`, so
+  the same `Input` plans under either draft limit (Specify's process answer: 0° machined,
+  printed or sheet metal; 5° moulded or cast) without reading the STEP again. `Input.inclined`
+  now keeps every candidate inclined plane, draft faces included, each with its
+  `Inclined::inclination_deg`; the new `Input.inclined_levels` keeps step-level faces on no
+  principal plane with theirs. The `inclined plane` (draft) and `inclined origin` deferrals are
+  added by `plan` and no longer appear in `Input.deferred`. Plans are unchanged at any given
+  limit; both new fields default when absent, and an older serialised `Input` (no
+  inclinations) plans as before.
 - The dimensioning plan locates every interior principal plane level from its axis's origin at
   the plane's exact station (Specify's general.rs plane levels, without its centroids): the
   turned, pocket, slot, section-recess, channel and flat families' planes, plate thicknesses,

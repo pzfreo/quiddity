@@ -17,6 +17,7 @@ fn input() -> Input {
         planes: vec![],
         ends: vec![],
         inclined: vec![],
+        inclined_levels: vec![],
         steps: StepLevels::default(),
         cartesian_envelope: true,
         deferred: vec![],
@@ -2566,7 +2567,8 @@ fn draft_faces_are_deferred_and_designed_inclines_located() {
     };
     let (i, rs, cs) = planned("nist/nist_ftc_07_asme1_rd.stp", Policy::default());
     assert!(inclined(&rs).iter().all(|t| *t > 5.));
-    assert!(i.inclined.iter().all(|p| tilt(&p.direction) > 5.));
+    // The Input keeps the draft faces with their inclinations; only `plan` defers them.
+    assert!(i.inclined.iter().any(|p| tilt(&p.direction) < 5.));
     let drafts: Vec<_> = cs
         .iter()
         .filter(|c| c.id.starts_with("deferred:inclined plane:"))
@@ -2847,4 +2849,40 @@ fn inclined_line_origins_are_invariant_under_rigid_motion() {
             }
         }
     }
+}
+
+#[test]
+fn one_input_plans_under_either_draft_limit() {
+    // Specify picks the draft limit from the part's process after the analysis: the Input keeps
+    // every inclined plane with its inclination and `plan` applies the limit. FTC-07's 1 degree
+    // face 201 (an inclined plane) and 2 degree face 213 (a step level's) are draft faces at 5
+    // and located along their normals at 0, from the same Input.
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/nist_ftc_07_asme1_ap242-e2.stp.gz");
+    let part = crate::read_step_file(&path).unwrap();
+    let mut i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let deferred = |cs: &[Conveyed], face: &str| {
+        cs.iter().any(|c| {
+            c.id.strip_prefix("deferred:inclined plane:")
+                .is_some_and(|faces| faces.split('.').any(|f| f == face))
+        })
+    };
+    let located = |rs: &[Required], id: &str| {
+        rs.iter().any(|r| {
+            r.id == id
+                && matches!(&r.kind, Kind::Location { direction, .. }
+                    if r.kind.axis().is_none() && super::rules::principal(*direction).is_none())
+        })
+    };
+    let ids = [
+        "dim:plane:5.294/to/plane:201/normal",
+        "dim:plane:141/to/plane:213/normal",
+    ];
+    let (rs, cs) = plan(&i);
+    assert!(deferred(&cs, "201") && deferred(&cs, "213"));
+    assert!(ids.iter().all(|id| !located(&rs, id)));
+    i.policy.draft_angle_max_deg = 0.;
+    let (rs, cs) = plan(&i);
+    assert!(!deferred(&cs, "201") && !deferred(&cs, "213"));
+    assert!(ids.iter().all(|id| located(&rs, id)));
 }

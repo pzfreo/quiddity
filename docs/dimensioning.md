@@ -61,8 +61,10 @@ The height ladder uses only interior horizontal support proposals (0.5 mm cluste
 only finds the levels: each height is one exact principal plane station, so a cluster over
 several planes gives one height per plane, a riser shoulder on no plane (a ramp's end) sits on
 the exact bound of the faces ending there and carries them (and a plane of the body at that
-station) as its physical faces, and a level face on no principal plane is deferred
-as `inclined plane`, with its inclination ("a plane inclined N° to the axis (a draft face)").
+station) as its physical faces, and a level face on no principal plane is recorded with its
+inclination (`Input.inclined_levels`): within the draft limit, `plan` defers it as
+`inclined plane` ("a plane inclined N° to the axis (a draft face)"); a steeper one is an
+inclined plane like any other (below).
 Pocket/recess floors and walls, slot walls, boss/pad tops and turned faces never become
 heights on the ladder; their families' other quantities (corner radii, chamfers, fillets) remain
 deferred. Every interior principal plane level that is not a height is a shoulder located from its
@@ -89,9 +91,11 @@ is conveyed (`on the axis:`, empty `by`). Where both bounds of an axis are one c
 tangents, the overall extent is that cylinder's diameter (a turned step's, else
 `envelope:<faces>`), which conveys it. An interior plane none of these locates is deferred as `non-step plane`. A plane inclined to its nearest principal direction by at most
 `Policy::draft_angle_max_deg` (5° by default; 0 turns this off) is a draft face: deferred as
-`inclined plane` with its inclination, never a level or a location. Planes on no
-principal axis (`Input.inclined`, excluding draft faces, chamfers, fillets, blends and holes' own
-faces) are grouped into lines of parallel normals, each sharing one exact canonical direction;
+`inclined plane` with its inclination, never a level or a location. `plan` applies the limit:
+`Input` keeps every inclined plane with its inclination (`Inclined::inclination_deg`), so one
+`Input` plans under any limit (machined 0°, moulded 5°) without recognising again. Planes on no
+principal axis (`Input.inclined`, excluding chamfers, fillets, blends and holes' own faces; draft
+faces are dropped at plan time) are grouped into lines of parallel normals, each sharing one exact canonical direction;
 every other plane of a line is located along it from the line's origin (a datum plane on it,
 else its lowest station; ids end in `/normal`). The origin plane itself, and a lone inclined
 plane, is deferred as `inclined origin`: its angle and offset from the principal frame are not

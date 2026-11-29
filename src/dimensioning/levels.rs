@@ -200,8 +200,7 @@ pub(super) fn recognise(
     planes: &[Plane],
     constituents: &std::collections::BTreeMap<String, Vec<usize>>,
     supporting: &BTreeSet<usize>,
-    draft_max: f64,
-) -> (StepLevels, bool, Vec<Deferred>) {
+) -> (StepLevels, bool, Vec<Deferred>, Vec<InclinedLevel>) {
     let b = part.bounds();
     let (lo, hi) = (b.min, b.max);
     // Every accepted later-slice family keeps an explicit face-anchored deferral. The aggregate
@@ -487,8 +486,11 @@ pub(super) fn recognise(
     // A clustered level (faces within 0.5 of each other) is evidence, not a station: each
     // height is one exact principal plane (per body), so a cluster spanning several planes
     // splits into one height per plane. A face on no z plane (inclined: a draft face) has no
-    // station: it gives no height and is deferred with its inclination instead.
+    // station: it gives no height. Each is recorded with its inclination; `plan` defers those
+    // within the draft limit (`with_draft_limit`), and the steeper ones are located along
+    // their normals as `Input.inclined` planes.
     let mut heights: Vec<Support> = Vec::new();
+    let mut inclined_levels: Vec<InclinedLevel> = Vec::new();
     for &z in &zs {
         let mut inclined = Vec::new();
         for (_, faces) in levels
@@ -521,8 +523,9 @@ pub(super) fn recognise(
                 }
             }
         }
-        // One deferral per inclination (0.1 degree), naming it: a draft face, not a feature.
-        let mut by_angle: std::collections::BTreeMap<i64, Vec<usize>> = Default::default();
+        // A face on no plane has no inclination: deferred whatever the draft limit.
+        let mut level = InclinedLevel { faces: vec![] };
+        let mut planeless = Vec::new();
         for &f in &inclined {
             let tilt = match &part.faces[f].surface {
                 crate::kernel::geom::Surface::Plane { frame } => {
@@ -532,30 +535,19 @@ pub(super) fn recognise(
                 }
                 _ => f64::NAN,
             };
-            // Steeper than a draft: a designed inclined face, located along its normal.
-            if tilt > draft_max + 1e-6 {
-                continue;
-            }
-            by_angle
-                .entry(if tilt.is_finite() {
-                    (tilt * 10.).round() as i64
-                } else {
-                    -1
-                })
-                .or_default()
-                .push(f);
-        }
-        for (tenths, faces) in by_angle {
-            let mut d = deferred("inclined plane", &faces);
-            d.reason = Some(if tenths < 0 {
-                "a level face on no plane has no principal station".into()
+            if tilt.is_finite() {
+                level.faces.push((f, tilt));
             } else {
-                format!(
-                    "a plane inclined {:.1}\u{b0} to the axis (a draft face) has no principal station",
-                    tenths as f64 / 10.
-                )
-            });
+                planeless.push(f);
+            }
+        }
+        if !planeless.is_empty() {
+            let mut d = deferred("inclined plane", &planeless);
+            d.reason = Some("a level face on no plane has no principal station".into());
             deferreds.push(d);
+        }
+        if !level.faces.is_empty() {
+            inclined_levels.push(level);
         }
     }
     for s in &mut heights {
@@ -814,7 +806,7 @@ pub(super) fn recognise(
     }
     deferreds.sort_by(|a, b| a.id.cmp(&b.id));
     deferreds.dedup_by(|a, b| a.id == b.id);
-    (steps, cartesian, deferreds)
+    (steps, cartesian, deferreds, inclined_levels)
 }
 
 /// The principal plane on `axis` at the part's `end` bound (0 minimum, 1 maximum), if any.
@@ -1222,14 +1214,8 @@ mod tests {
         assert!(!found.holes.is_empty());
         found.turned_bodies.clear();
         found.turned_steps.clear();
-        let (steps, cartesian, deferred) = recognise(
-            &part,
-            &found,
-            &[],
-            &Default::default(),
-            &BTreeSet::new(),
-            5.,
-        );
+        let (steps, cartesian, deferred, _) =
+            recognise(&part, &found, &[], &Default::default(), &BTreeSet::new());
         assert!(!cartesian);
         assert!(steps.heights.is_empty());
         assert_eq!(

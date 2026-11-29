@@ -220,6 +220,19 @@ pub struct Inclined {
     pub support: Support,
     pub direction: Point,
     pub body: usize,
+    /// The plane's inclination to its nearest principal direction, in degrees. `plan` defers a
+    /// plane within `Policy::draft_angle_max_deg` as a draft face; `None` (an `Input` written
+    /// before inclinations were recorded) is always located.
+    #[serde(default)]
+    pub inclination_deg: Option<f64>,
+}
+/// One step level's faces on no principal plane, each with its inclination to the height axis
+/// in degrees. `plan` defers those within `Policy::draft_angle_max_deg` as draft faces, one
+/// deferral per level and 0.1 degree; the others are `Input.inclined` planes like any other.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct InclinedLevel {
+    pub faces: Vec<(usize, f64)>,
 }
 /// Recognised step supports after feature ownership, in the part's height direction.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -294,7 +307,8 @@ pub struct Policy {
     pub references: bool,
     /// A plane inclined to its nearest principal direction by at most this many degrees is a
     /// draft face: deferred (`inclined plane`, with its inclination), never a level or an
-    /// inclined location. 5 by default; 0 locates every inclined plane.
+    /// inclined location. 5 by default; 0 locates every inclined plane. Applied by `plan`, so
+    /// the same `Input` plans under any limit.
     #[serde(default = "default_draft_angle_max_deg")]
     pub draft_angle_max_deg: f64,
 }
@@ -367,10 +381,16 @@ pub struct Input {
     /// axis, bound and body (`support.plane` false, `at` the tangent station on the bound).
     #[serde(default)]
     pub ends: Vec<Plane>,
-    /// Planes on no principal axis that a location may measure (not draft faces, chamfers,
-    /// fillets, blends or a hole's own faces); parallel ones are located from one another.
+    /// Planes on no principal axis that a location may measure (not chamfers, fillets, blends
+    /// or a hole's own faces); parallel ones are located from one another. Every candidate is
+    /// kept with its inclination: `plan` defers those within `Policy::draft_angle_max_deg`
+    /// (draft faces), so one `Input` plans under any limit.
     #[serde(default)]
     pub inclined: Vec<Inclined>,
+    /// Step-level faces on no principal plane, with their inclinations: `plan` defers those
+    /// within `Policy::draft_angle_max_deg` (see `InclinedLevel`).
+    #[serde(default)]
+    pub inclined_levels: Vec<InclinedLevel>,
     pub steps: StepLevels,
     /// False when the envelope belongs to a later-slice round/turned/stock owner.
     pub cartesian_envelope: bool,
@@ -557,7 +577,7 @@ impl Pattern {
 
 /// Deterministic, view- and wording-independent planning. No input or recognition is mutated.
 pub fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
-    rules::plan(input)
+    rules::plan(&recognition::with_draft_limit(input))
 }
 
 /// The group support (feature `pattern[...]`, at its centre) of every established grid and bolt
