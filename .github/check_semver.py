@@ -43,8 +43,12 @@ def release_override(current, baseline, changelog):
         if not pending:
             raise ValueError("Breaking (Rust API) requires 'Pending version: X.Y.Z' under Unreleased")
         pending = pending.group(1)
-    elif version(current) > version(baseline) and breaks(section(changelog, re.escape(current))):
-        # The release PR itself: the manifest's own, not yet published, release section.
+    elif version(current) > version(baseline) and any(
+        version(heading) == version(current) and breaks(section(changelog, re.escape(heading)))
+        for heading in re.findall(rf"^## ({SEMVER})\b", changelog, re.M)
+    ):
+        # The release PR itself: an unpublished section of the manifest's own release, so
+        # 0.7.0-rc.2 and 0.7.0 are covered by the break 0.7.0-rc.1 recorded against 0.6.0.
         pending = current
     else:
         return None
