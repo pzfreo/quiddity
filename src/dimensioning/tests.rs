@@ -1467,3 +1467,27 @@ fn a_flat_bore_floor_is_measured_by_the_depth_not_a_shoulder() {
     assert!(!required.iter().any(|r| matches!(&r.kind,
         Kind::Location { from, to, .. } if from.faces == [5] || to.faces == [5])));
 }
+#[test]
+fn a_depth_conveys_a_plane_location_over_the_same_span() {
+    // A coplanar two-face shoulder on a blind bore's floor, located from the top origin that is
+    // also the bore's entry, states the bore's 8 mm depth again (Specify: CTC-02, mfcad 10252).
+    let mut i = input();
+    add_planes(&mut i, 2, &[0., 2., 10.]);
+    let mut floor = i.planes[1].clone();
+    floor.support.faces = vec![7, 8];
+    i.steps.shoulders = vec![floor];
+    let mut h = hole(1, 50., 30.);
+    h.depth = Some(8.);
+    h.bottom = crate::features::holes::Bottom::Flat;
+    i.holes = vec![h];
+    i.policy.origins[2] = Origin::Maximum;
+    let (required, conveyed) = plan(&i);
+    let depth = "dim:hole:1/bore.depth";
+    assert!(required.iter().any(|r| r.id == depth));
+    let shoulder = "dim:plane:2:2/to/plane:2:1/2";
+    assert!(!required.iter().any(|r| r.id == shoulder));
+    assert_eq!(
+        conveyed.iter().find(|c| c.id == shoulder).unwrap().by,
+        [depth]
+    );
+}

@@ -561,6 +561,7 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
         }
     });
     out.extend(input.specified.clone());
+    depth_spans(&mut out, &mut conveyed, &specified, input);
     let (required, mut conveyed) = consolidate(out, conveyed, &specified, input.policy.references);
     conveyed.extend(input.deferred.iter().map(|d| Conveyed {
         id: d.id.clone(),
@@ -572,6 +573,75 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
     (required, conveyed)
 }
 
+/// Recognition publishes hole and enlargement depths to 0.01 mm.
+const DEPTH_NEAR: f64 = 0.0051;
+
+/// A straight depth states the span from its hole's entry along the drilling axis. A generated
+/// plane-to-plane location over the same exact stations, in the same body, states it again:
+/// convey it by the depth (e.g. a counterbore floor's shoulder measured from its entry face).
+fn depth_spans(
+    out: &mut Vec<Required>,
+    conveyed: &mut Vec<Conveyed>,
+    specified: &BTreeSet<Id>,
+    input: &Input,
+) {
+    let mut spans = Vec::new();
+    for r in out.iter() {
+        let Kind::Size {
+            role,
+            kind: SizeKind::Length,
+            ..
+        } = &r.kind
+        else {
+            continue;
+        };
+        if !role.ends_with(".depth") || role.starts_with("far_steps.") {
+            continue;
+        }
+        for h in input
+            .holes
+            .iter()
+            .filter(|h| r.covers.contains(&h.support.feature))
+        {
+            let Some(axis) = principal(h.direction) else {
+                continue;
+            };
+            let entry = h.support.at[axis];
+            let end = entry + h.direction[axis].signum() * r.nominal;
+            spans.push((h.support.body, axis, entry, end, r.id.clone()));
+        }
+    }
+    out.retain(|r| {
+        let Some((axis, lo, hi)) = plane_span(r) else {
+            return true;
+        };
+        let Kind::Location { from, to, .. } = &r.kind else {
+            unreachable!()
+        };
+        if specified.contains(&r.id) || from.body != to.body {
+            return true;
+        }
+        let by: Vec<_> = spans
+            .iter()
+            .filter(|(body, k, entry, end, _)| {
+                *body == from.body
+                    && *k == axis
+                    && (entry.min(*end) - lo).abs() < DEPTH_NEAR
+                    && (entry.max(*end) - hi).abs() < DEPTH_NEAR
+            })
+            .map(|s| s.4.clone())
+            .collect();
+        if by.is_empty() {
+            return true;
+        }
+        conveyed.push(Conveyed {
+            id: r.id.clone(),
+            by,
+            why: "a depth states the same span from its hole's entry".into(),
+        });
+        false
+    });
+}
 fn span(r: &Required) -> Option<(usize, f64, f64)> {
     if let Kind::Location { from, to, axis } = &r.kind {
         Some((
