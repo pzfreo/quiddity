@@ -282,7 +282,9 @@ fn areas_and_volumes_are_exact() {
 }
 
 /// Drill points written as just their rim circle — a cone face with one loop, no seam and no
-/// apex vertex loop — have an area and reach the apex.
+/// apex vertex loop — reach the apex, with the closed-form lateral area of the cone from the
+/// rim to the apex, π r² / sin α. The files' degree is 0.0174532925 rad, so the rim circle lies
+/// off the cone by about 1e-9 of its radius.
 #[test]
 fn drill_points_bounded_by_their_rim_alone_reach_the_apex() {
     let Some(dir) = common::corpus_dir() else {
@@ -295,7 +297,25 @@ fn drill_points_bounded_by_their_rim_alone_reach_the_apex() {
     ] {
         let part = read_step_file(&dir.join(file)).unwrap();
         let area = part.face_mass(face).expect("drill point has an area")[0];
-        assert!(area > 0.0, "{file} face {face}: area {area}");
+        let haecceity::geom::Surface::Cone { semi_angle, .. } = part.faces[face].surface else {
+            panic!("{file} face {face} is not a cone");
+        };
+        let rims: Vec<f64> = part
+            .face_edges(face)
+            .iter()
+            .filter_map(|&e| match part.edges[e].curve {
+                haecceity::geom::Curve::Circle { radius, .. } => Some(radius),
+                _ => None,
+            })
+            .collect();
+        let [rim] = rims[..] else {
+            panic!("{file} face {face}: one rim circle, not {rims:?}");
+        };
+        let exact = std::f64::consts::PI * rim * rim / semi_angle.abs().sin();
+        assert!(
+            (area - exact).abs() <= 1e-8 * exact,
+            "{file} face {face}: {area} vs the cone's {exact}"
+        );
         let apex = part.faces[face].surface.cone_apex().unwrap();
         let b = part.face_bounds(face);
         assert!(
@@ -815,6 +835,63 @@ fn face_boxes_reach_extremes_between_samples() {
     let part = read_step_file(&dir.join("cadgenbench_inputs/cgb207.step")).unwrap();
     let b = part.solid_bounds(0);
     assert!((b.min[1] + 41.1839642).abs() < 1e-6, "{:?}", b.min);
+}
+
+/// The extreme along *d* of a B-spline face's surface over its trimmed domain, sampled on an
+/// `n` × `n` grid of the surface's parameter domain.
+fn sampled_extreme(part: &haecceity::Part, face: usize, d: [f64; 3], n: usize) -> f64 {
+    use haecceity::geom::Surface;
+    let Surface::Freeform { surface, .. } = &part.faces[face].surface else {
+        panic!("face {face} is not a B-spline");
+    };
+    let domain = part.domain(face).unwrap();
+    let (u0, u1, v0, v1) = surface.domain();
+    let mut best = f64::NEG_INFINITY;
+    for i in 0..=n {
+        for j in 0..=n {
+            let u = u0 + (u1 - u0) * i as f64 / n as f64;
+            let v = v0 + (v1 - v0) * j as f64 / n as f64;
+            if domain.contains(u, v) {
+                let p = surface.value(u, v);
+                best = best.max(p[0] * d[0] + p[1] * d[1] + p[2] * d[2]);
+            }
+        }
+    }
+    best
+}
+
+/// A B-spline face's box reaches its surface's interior bulge between the box's grid samples:
+/// cgb207 face 22 (z min) and cgb203 face 89 (y max). The box is at least as extreme as a dense
+/// sampling of the trimmed surface, and beyond the 13 × 13 grid the box starts from.
+#[test]
+fn face_boxes_reach_interior_bulges_of_bspline_surfaces() {
+    let Some(dir) = common::corpus_dir() else {
+        assert!(std::env::var_os("QUIDDITY_CORPUS_REQUIRED").is_none());
+        return;
+    };
+    for (file, face, axis, sign) in [
+        ("cadgenbench_inputs/cgb207.step", 22, 2, -1.0),
+        ("cadgenbench_inputs/cgb203.step", 89, 1, 1.0),
+    ] {
+        let part = read_step_file(&dir.join(file)).unwrap();
+        let d = std::array::from_fn(|k| if k == axis { sign } else { 0.0 });
+        let b = part.face_bounds(face);
+        let boxed = if sign > 0.0 {
+            b.max[axis]
+        } else {
+            -b.min[axis]
+        };
+        let dense = sampled_extreme(&part, face, d, 600);
+        let grid = sampled_extreme(&part, face, d, 12);
+        assert!(
+            boxed >= dense - 1e-7,
+            "{file} face {face}: box {boxed}, dense {dense}"
+        );
+        assert!(
+            boxed > grid + 1e-5,
+            "{file} face {face}: box {boxed}, grid {grid}"
+        );
+    }
 }
 
 /// An analytic face's box is its surface's, not that of an edge straying from it within its
