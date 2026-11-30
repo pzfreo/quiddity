@@ -284,6 +284,36 @@ fn established<'a>(
     }
     Some(members)
 }
+/// The origin support of a datum given by its plane: `datum:<label>` at the plane's point, with
+/// the datum's faces (sorted; they need not lie on the plane), `plane: true`.
+pub(super) fn plane_support(d: &Datum) -> Support {
+    let mut faces = d.faces.clone();
+    faces.sort_unstable();
+    faces.dedup();
+    Support::new(
+        d.plane_feature(),
+        faces,
+        d.plane.as_ref().map_or([0.; 3], |p| p.at),
+        true,
+    )
+}
+/// Whether a datum's stated plane is parallel to an inclined line's unit `direction`.
+fn on_line(d: &Datum, direction: Point) -> bool {
+    let Some(plane) = &d.plane else {
+        return false;
+    };
+    let n = station(plane.normal, plane.normal).sqrt();
+    if !n.is_finite() || n <= 0. || principal(plane.normal).is_some() {
+        return false;
+    }
+    let along = station(plane.normal, direction) / n;
+    (0..3)
+        .map(|k| plane.normal[k] / n - along * direction[k])
+        .map(|x| x * x)
+        .sum::<f64>()
+        .sqrt()
+        < 1e-6
+}
 pub(super) fn origin(input: &Input, axis: usize) -> Support {
     let mut datums = input.datums.clone();
     datums.sort_by(|a, b| a.label.cmp(&b.label).then(a.faces.cmp(&b.faces)));
@@ -292,6 +322,10 @@ pub(super) fn origin(input: &Input, axis: usize) -> Support {
             .iter()
             .filter(|d| label.is_none_or(|s| s == d.label))
             .find_map(|d| {
+                // A stated plane wins over the faces.
+                if let Some(plane) = &d.plane {
+                    return (principal(plane.normal) == Some(axis)).then(|| plane_support(d));
+                }
                 let mut matches = input.planes.iter().filter(|p| {
                     p.axis == axis
                         && d.faces.iter().all(|f| p.support.faces.contains(f))
@@ -338,9 +372,14 @@ pub(super) fn inclined_origins(input: &Input) -> Vec<(Point, Support)> {
         .into_iter()
         .map(|d| {
             let on: Vec<_> = input.inclined.iter().filter(|p| p.direction == d).collect();
+            // A datum's stated plane parallel to the line wins over the line's own planes.
+            if let Some(datum) = datums.iter().find(|datum| on_line(datum, d)) {
+                return (d, plane_support(datum));
+            }
             let datum = datums.iter().find_map(|datum| {
                 on.iter().find(|p| {
-                    !datum.faces.is_empty()
+                    datum.plane.is_none()
+                        && !datum.faces.is_empty()
                         && datum.faces.iter().all(|f| p.support.faces.contains(f))
                 })
             });
@@ -1014,17 +1053,22 @@ fn contract_claims(input: &Input) -> Vec<Required> {
         }
         sub.contracts.clear();
         sub.specified.clear();
-        let datum_faces: Vec<&Vec<usize>> = sub.datums.iter().map(|d| &d.faces).collect();
+        let from_datum = |from: &Support| {
+            sub.datums.iter().any(|d| {
+                if d.plane.is_some() {
+                    from.feature == d.plane_feature()
+                } else {
+                    !d.faces.is_empty() && d.faces.iter().all(|i| from.faces.contains(i))
+                }
+            })
+        };
         for mut r in generate(&sub, true).0 {
             match &r.kind {
                 // A location from a datum the contract names, or a pitch; a contract naming no
                 // datums governs only its pitches and bolt circle (Specify's behaviour).
                 Kind::Location { from, .. } => {
                     if !matches!(r.pattern, Some(PatternRole::Pitch { .. }))
-                        && (c.datums.is_empty()
-                            || !datum_faces
-                                .iter()
-                                .any(|f| !f.is_empty() && f.iter().all(|i| from.faces.contains(i))))
+                        && (c.datums.is_empty() || !from_datum(from))
                     {
                         continue;
                     }

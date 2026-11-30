@@ -337,20 +337,60 @@ pub struct Deferred {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }
+/// A datum the plan may measure from: its faces, or a stated plane.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Datum {
     pub label: String,
+    /// The datum's faces: its feature's, or for a datum set by datum targets the faces its
+    /// targets lie on (they need not lie on its plane).
     pub faces: Vec<usize>,
+    /// The datum plane when it is stated rather than found from `faces` (a datum set by targets,
+    /// such as a centre plane between opposed faces). It wins over `faces` as an origin: a normal
+    /// on a principal axis gives that axis's origin, any other normal the origin of the inclined
+    /// line parallel to it. The origin is a `datum:<label>` support at this plane's point, with
+    /// this datum's `faces` (see `docs/dimensioning.md`). In the `Input`'s frame;
+    /// `Input::from_recognition` takes it in the part's coordinates, as it takes the faces.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plane: Option<DatumPlane>,
 }
 
 impl Datum {
     /// A `Datum` from its required fields; the others start empty.
     #[must_use]
     pub fn new(label: String, faces: Vec<usize>) -> Self {
-        Self { label, faces }
+        Self {
+            label,
+            faces,
+            plane: None,
+        }
+    }
+    /// A datum given by its plane (a point on it and its normal), with the faces its targets
+    /// lie on (possibly none).
+    #[must_use]
+    pub fn with_plane(label: String, faces: Vec<usize>, at: Point, normal: Point) -> Self {
+        Self {
+            label,
+            faces,
+            plane: Some(DatumPlane { at, normal }),
+        }
+    }
+    /// The feature id of the origin support a stated plane gives: `datum:<label>`.
+    #[must_use]
+    pub fn plane_feature(&self) -> FeatureId {
+        format!("datum:{}", self.label)
     }
 }
+
+/// A stated datum plane: a point on it and its normal (any length, either sense).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct DatumPlane {
+    pub at: Point,
+    pub normal: Point,
+}
+// `Datum` is `Eq`; a datum plane's coordinates are finite.
+impl Eq for DatumPlane {}
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
