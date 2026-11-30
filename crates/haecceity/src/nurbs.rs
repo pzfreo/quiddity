@@ -438,7 +438,10 @@ impl NurbsCurve {
     }
 
     /// The parameter of the curve point nearest *p*: the closest of a dense sampling, refined
-    /// by Newton steps on the squared distance.
+    /// by Newton steps on the squared distance. On a closed curve the steps run on across the
+    /// seam (the seed for a point beside it may be the seam's other end), the nearest point
+    /// they reach is kept (a seam with a corner can make them alternate), and its parameter is
+    /// taken back into `[lo, hi)`.
     pub fn invert(&self, p: V3) -> f64 {
         let (lo, hi) = self.domain();
         let table = self.inverse_table();
@@ -448,23 +451,50 @@ impl NurbsCurve {
             .min_by(|a, b| a.0.total_cmp(&b.0))
             // The table always holds 513 samples.
             .map_or(lo, |(_, t)| t);
+        let closed = self.is_closed() && hi > lo;
+        let wrap = |t: f64| {
+            if closed && !(lo..hi).contains(&t) {
+                lo + (t - lo).rem_euclid(hi - lo)
+            } else {
+                t
+            }
+        };
+        let at = |t: f64| self.value(wrap(t));
         let h = (hi - lo) * 1e-7;
+        let mut best = (geom::dist(p, at(t)), t);
         for _ in 0..30 {
-            let (ta, tb) = ((t - h).max(lo), (t + h).min(hi));
-            let d = geom::scale(geom::sub(self.value(tb), self.value(ta)), 1.0 / (tb - ta));
+            let (ta, tb) = if closed {
+                (t - h, t + h)
+            } else {
+                ((t - h).max(lo), (t + h).min(hi))
+            };
+            let d = geom::scale(geom::sub(at(tb), at(ta)), 1.0 / (tb - ta));
             let dd = geom::dot(d, d);
             if dd < 1e-300 {
                 break;
             }
-            let step = geom::dot(geom::sub(p, self.value(t)), d) / dd;
-            let next = (t + step).clamp(lo, hi);
+            let step = geom::dot(geom::sub(p, at(t)), d) / dd;
+            let next = if closed {
+                t + step
+            } else {
+                (t + step).clamp(lo, hi)
+            };
             if (next - t).abs() < 1e-15 * (1.0 + t.abs()) {
                 t = next;
                 break;
             }
             t = next;
+            if closed {
+                let off = geom::dist(p, at(t));
+                if off < best.0 {
+                    best = (off, t);
+                }
+            }
         }
-        t
+        if closed && geom::dist(p, at(t)) > best.0 {
+            t = best.1;
+        }
+        wrap(t)
     }
 }
 
