@@ -262,11 +262,14 @@ Adapted from pzfreo/draftwright `origin/main` **1c830977** (same copyright owner
   reversed endpoints, and a plain authored location can replace a generated
   first-member location. Remaining coincident claims prefer specified then lexical
   id; all covered claims survive. Pitch and non-pitch never merge. Different bodies
-  never merge coincident supports.
+  never merge coincident supports; on a part with one solid, a face on no body (a face of the
+  file's surface model) agrees with the solid's, and a coincident claim to the solid's face owns
+  one to such a face.
 - `lint/redundancy.rs::path`: a bounded breadth-first station walk detects closed
   physical-plane chains per axis, body and tolerance contract. Its edges also include every
   stated (`specified`) plane location, whatever its tolerance, and each surviving straight depth's
-  span between its entry and floor plane stations (Specify's `station_path`), so a floor located
+  span between its entry and floor plane stations along its drilling axis, principal or an
+  inclined line's normal (Specify's `station_path`), so a floor located
   from the origin that the entry's location and the depth determine is conveyed; a generated depth
   whose entry and floor a chain of stated locations joins is conveyed by them (a reference with
   `policy.references` when untoleranced). A generated plane location whose stations a chain of

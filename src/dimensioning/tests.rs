@@ -3188,3 +3188,67 @@ fn a_station_a_stated_location_locates_is_not_located_again() {
         assert_eq!(c.by[0], "dim:plane:0:0/to/plane:0:3/0", "{c:?}");
     }
 }
+#[test]
+fn no_station_is_located_twice_or_left_unlocated() {
+    // D8 (never a second location in a direction), four cases from Specify.
+    let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
+        return;
+    };
+    let read = |name: &str| {
+        let part = crate::read_step_file(&std::path::PathBuf::from(&corpus).join(name)).unwrap();
+        Input::from_recognition(&part, vec![], Policy::default()).unwrap()
+    };
+    let has = |rs: &[Required], id: &str| rs.iter().any(|r| r.id == id);
+    let by = |cs: &[Conveyed], id: &str| cs.iter().find(|c| c.id == id).map(|c| c.by.clone());
+    // 1. GRM-05 from datum B (plane 2, interior): the file's overall 3-8 replaces the generated
+    // extent, and the origin still gets its one link to the nearer end (2-3).
+    let mut i = read("gramel/GRM-05_depth_lock_bolt.step");
+    i.datums = vec![
+        Datum::new("A".into(), vec![0]),
+        Datum::new("B".into(), vec![2]),
+    ];
+    i.policy.general_tolerance = true;
+    let rs = plan(&i).0;
+    let link = "dim:plane:2/to/plane:3/2";
+    assert!(has(&rs, link));
+    let mut stored = rs
+        .iter()
+        .find(|r| r.id == "dim:plane:3/to/plane:8/2")
+        .unwrap()
+        .clone();
+    stored.id = "stored:3-8".into();
+    stored.tolerance = Tolerance::Explicit("file".into());
+    i.specified = vec![stored];
+    let rs = plan(&i).0;
+    assert!(has(&rs, link) && has(&rs, "stored:3-8"));
+    // 2. CTC-02 y: 134-336 and the counterbore's depth 8 (336 to its floor's plane 663, a face
+    // of the file's surface model on no body) already locate 663.
+    let (rs, cs) = plan(&read("nist/nist_ctc_02_asme1_rc.stp"));
+    let floor = "dim:plane:134/to/plane:663/1";
+    assert!(!has(&rs, floor) && has(&rs, "dim:plane:134/to/plane:336/1"));
+    assert_eq!(
+        by(&cs, floor).unwrap(),
+        [
+            "dim:hole:123.125.337.338.340.342.344.345/counterbore.depth",
+            "dim:plane:134/to/plane:336/1"
+        ]
+    );
+    // 3. CTC-04 z: surface-model plane 517 is coplanar with step 423/429; the station is
+    // located once, to the solid's step.
+    let i = read("nist/nist_ctc_04_asme1_rd.stp");
+    let (rs, cs) = plan(&i);
+    let step = "dim:end:393.395.400.402:axis:2:min/to/step:423.429/2";
+    let stray = "dim:end:393.395.400.402:axis:2:min/to/plane:517/2";
+    assert!(has(&rs, step) && !has(&rs, stray));
+    assert_eq!(by(&cs, stray).unwrap(), [step]);
+    // 4. CTC-04 inclined: the counterbores' depth 20 states 68.73.82.87 to 393.400 along their
+    // axis, the inclined normal, as a depth does on a principal axis.
+    let normal = "dim:plane:68.73.82.87/to/plane:393.400/normal";
+    assert!(!has(&rs, normal));
+    assert_eq!(
+        by(&cs, normal).unwrap(),
+        [
+            "dim:multiple[hole:69.70.71.72.171.172,hole:74.75.76.77.169.170,hole:83.84.85.86.146.147,hole:88.89.90.91.144.145]/counterbore.depth"
+        ]
+    );
+}

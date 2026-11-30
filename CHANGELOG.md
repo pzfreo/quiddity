@@ -271,6 +271,14 @@ in [docs/alpha1.md](docs/alpha1.md).
   planner's direction, so it joins that line's chain. With CTC-04's stated 358 to 271 along the
   normal in either sign, the plan keeps `plane:245/to/plane:358` and conveys
   `plane:245/to/plane:271` through it. Plans without stated locations are unchanged.
+- More D8 (never a second location in a direction): an inclined hole's straight depth now
+  states its span along the line's normal, as on a principal axis, so CTC-04's
+  `plane:68.73.82.87/to/plane:393.400/normal` is conveyed by the counterbores' depth 20. On a
+  part with one solid, a face of the file's surface model (on no body) agrees with the solid's
+  bodies in coincident merges and station walks: CTC-02's `plane:134/to/plane:663/1` is conveyed
+  by `plane:134/to/plane:336/1` and the counterbore depth, and CTC-04's location to plane 517 is
+  stated once, to step 423/429. A stated overall extent now counts as the extent when an interior
+  origin needs its one link to an end (GRM-05 from datum B: the file's 3-8 no longer drops 2-3).
 
 - A lip inside a hole's step is planned as a further step of the hole, not left as a deferred
   boss whose free end the plan claimed a depth measured. LM10UU's ⌀11.2 rings standing on each

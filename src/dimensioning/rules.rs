@@ -840,8 +840,15 @@ fn connect_envelope(required: &mut Vec<Required>, input: &Input) {
         let Some((lo, hi)) = super::levels::overall(input, axis) else {
             continue;
         };
-        let extent = location(&lo, &hi, axis, None, input).id;
-        if !required.iter().any(|r| r.id == extent) {
+        // The overall extent, generated or stated (a stated location between the same two
+        // stations replaces the generated one).
+        let spans_extent = |r: &Required| {
+            r.kind.axis() == Some(axis)
+                && matches!(&r.kind, Kind::Location { from, to, .. }
+                    if (near(from.at[axis], lo.at[axis]) && near(to.at[axis], hi.at[axis]))
+                        || (near(from.at[axis], hi.at[axis]) && near(to.at[axis], lo.at[axis])))
+        };
+        if !required.iter().any(spans_extent) {
             continue;
         }
         let from = origin(input, axis);
@@ -1180,8 +1187,14 @@ fn finish(
     }));
     let spans = depth_spans(&mut out, &mut conveyed, &specified, input);
     specified_chains(&mut out, &mut conveyed, input);
-    let (required, mut conveyed) =
-        consolidate(out, conveyed, &specified, &spans, input.policy.references);
+    let (required, mut conveyed) = consolidate(
+        out,
+        conveyed,
+        &specified,
+        &spans,
+        input.policy.references,
+        sole_body(input),
+    );
     conveyed.extend(input.deferred.iter().map(|d| Conveyed {
         id: d.id.clone(),
         by: vec![],
@@ -1341,6 +1354,7 @@ fn depth_spans(
     specified: &BTreeSet<Id>,
     input: &Input,
 ) -> Vec<DepthSpan> {
+    let sole = sole_body(input);
     let mut spans = Vec::new();
     for r in out.iter() {
         let Kind::Size {
@@ -1362,9 +1376,25 @@ fn depth_spans(
             .iter()
             .filter(|h| r.covers.contains(&h.support.feature))
         {
-            let Some(axis) = principal(h.direction) else {
-                continue;
+            // The planes along the hole's axis: a principal axis's, or the inclined line's whose
+            // normal is the drilling direction (either sign).
+            let (dir, planes): (Point, Vec<&Support>) = if let Some(axis) = principal(h.direction) {
+                let planes = input.planes.iter().filter(|p| p.axis == axis);
+                (axis_direction(axis), planes.map(|p| &p.support).collect())
+            } else {
+                let norm = station(h.direction, h.direction).sqrt();
+                let Some(d) = input
+                    .inclined
+                    .iter()
+                    .map(|p| p.direction)
+                    .find(|&d| (station(d, h.direction).abs() / norm - 1.).abs() < 1e-6)
+                else {
+                    continue;
+                };
+                let planes = input.inclined.iter().filter(|p| p.direction == d);
+                (d, planes.map(|p| &p.support).collect())
             };
+            let at = |s: &Support| station(s.at, dir);
             // A depth starts at its published start faces (the surface the hole opens on).
             let start: &[usize] = if !r.start.is_empty() {
                 &r.start
@@ -1376,45 +1406,30 @@ fn depth_spans(
                     .find(|s| &s.role == role)
                     .map_or(&h.start, |s| &s.start)
             };
-            let entry = input
-                .planes
+            let entry = planes
                 .iter()
-                .find(|p| {
-                    p.axis == axis && start.first().is_some_and(|f| p.support.faces.contains(f))
-                })
-                .map_or(h.support.at[axis], |p| p.support.at[axis]);
-            let end = entry + h.direction[axis].signum() * r.nominal;
+                .find(|p| start.first().is_some_and(|f| p.faces.contains(f)))
+                .map_or(at(&h.support), |p| at(p));
+            let end = entry + station(h.direction, dir).signum() * r.nominal;
             // The depth's own planes: the hole's floor face's plane where it has one, else the
-            // nearest plane in its body at the (0.01 mm published) station.
-            let own = |station: f64| {
-                let near: Vec<_> = input
-                    .planes
+            // nearest plane in its body (or on no body) at the (0.01 mm published) station.
+            let own = |x: f64| {
+                let near: Vec<_> = planes
                     .iter()
                     .filter(|p| {
-                        p.axis == axis
-                            && p.support.body == h.support.body
-                            && (p.support.at[axis] - station).abs() < DEPTH_NEAR
+                        bodies_agree(p.body, h.support.body, sole) && (at(p) - x).abs() < DEPTH_NEAR
                     })
                     .collect();
                 near.iter()
-                    .find(|p| p.support.faces.iter().any(|f| h.support.faces.contains(f)))
+                    .find(|p| p.faces.iter().any(|f| h.support.faces.contains(f)))
                     .or_else(|| {
-                        near.iter().min_by(|a, b| {
-                            (a.support.at[axis] - station)
-                                .abs()
-                                .total_cmp(&(b.support.at[axis] - station).abs())
-                        })
+                        near.iter()
+                            .min_by(|a, b| (at(a) - x).abs().total_cmp(&(at(b) - x).abs()))
                     })
-                    .map(|p| p.support.at[axis])
+                    .map(|p| at(p))
             };
             if let (Some(entry), Some(end)) = (own(entry), own(end)) {
-                spans.push((
-                    h.support.body,
-                    line_of(axis_direction(axis)),
-                    entry,
-                    end,
-                    r.id.clone(),
-                ));
+                spans.push((h.support.body, line_of(dir), entry, end, r.id.clone()));
             }
         }
     }
@@ -1425,14 +1440,15 @@ fn depth_spans(
         let Kind::Location { from, to, .. } = &r.kind else {
             unreachable!()
         };
-        if specified.contains(&r.id) || from.body != to.body {
+        if specified.contains(&r.id) || !bodies_agree(from.body, to.body, sole) {
             return true;
         }
         // Both supports are coplanar with the depth's own entry and floor planes, in its body.
         let by: Vec<_> = spans
             .iter()
             .filter(|(body, k, entry, end, _)| {
-                *body == from.body
+                bodies_agree(*body, from.body, sole)
+                    && bodies_agree(*body, to.body, sole)
                     && *k == axis
                     && (entry.min(*end) - lo).abs() < 1e-6
                     && (entry.max(*end) - hi).abs() < 1e-6
@@ -1504,7 +1520,7 @@ fn specified_equivalent(a: &Required, b: &Required) -> bool {
         _ => a.kind == b.kind && canonical(&a.covers) == canonical(&b.covers),
     }
 }
-fn same(a: &Required, b: &Required) -> bool {
+fn same(a: &Required, b: &Required, sole: Option<usize>) -> bool {
     if a.tolerance != b.tolerance
         || matches!(a.pattern, Some(PatternRole::Pitch { .. }))
             != matches!(b.pattern, Some(PatternRole::Pitch { .. }))
@@ -1521,13 +1537,30 @@ fn same(a: &Required, b: &Required) -> bool {
                 && near(ha, hb)
                 && match (&a.kind, &b.kind) {
                     (Kind::Location { to: a, .. }, Kind::Location { to: b, .. }) => {
-                        a.body == b.body
+                        bodies_agree(a.body, b.body, sole)
                     }
                     _ => false,
                 }
         }
         _ => a.kind == b.kind && near(a.nominal, b.nominal),
     }
+}
+/// Two supports' bodies agree when they are the same body, or when the part has one solid
+/// (`sole`) and the other support is on no body: a face of the file's surface model, outside
+/// every solid, coplanar with the solid's own faces (CTC-02's 663, CTC-04's 517).
+fn bodies_agree(a: Option<usize>, b: Option<usize>, sole: Option<usize>) -> bool {
+    a == b || (sole.is_some() && (a.is_none() || b.is_none()) && (a == sole || b == sole))
+}
+/// The part's one solid, when its planes, inclined planes and holes name exactly one.
+fn sole_body(input: &Input) -> Option<usize> {
+    let bodies: BTreeSet<usize> = input
+        .planes
+        .iter()
+        .filter_map(|p| p.support.body)
+        .chain(input.inclined.iter().filter_map(|p| p.support.body))
+        .chain(input.holes.iter().filter_map(|h| h.support.body))
+        .collect();
+    (bodies.len() == 1).then(|| *bodies.first().unwrap())
 }
 fn plane_span(r: &Required) -> Option<(Line, f64, f64)> {
     match &r.kind {
@@ -1585,11 +1618,15 @@ fn consolidate(
     specified: &BTreeSet<Id>,
     depths: &[DepthSpan],
     references: bool,
+    sole: Option<usize>,
 ) -> (Vec<Required>, Vec<Conveyed>) {
+    // A coincident claim to a solid's face owns one to a face on no body (a surface model's).
+    let bodiless = |r: &Required| matches!(&r.kind, Kind::Location { to, .. } if to.body.is_none());
     out.sort_by(|a, b| {
         specified
             .contains(&b.id)
             .cmp(&specified.contains(&a.id))
+            .then(bodiless(a).cmp(&bodiless(b)))
             .then(a.id.cmp(&b.id))
     });
     let mut kept: Vec<Required> = Vec::new();
@@ -1598,7 +1635,7 @@ fn consolidate(
         let physical_plane_interval = plane_span(&r).is_some();
         r.covers.sort();
         r.covers.dedup();
-        if let Some(owner) = kept.iter_mut().find(|o| same(o, &r)) {
+        if let Some(owner) = kept.iter_mut().find(|o| same(o, &r, sole)) {
             if physical_plane_interval {
                 plane_owners.insert(owner.id.clone());
             }
@@ -1648,7 +1685,7 @@ fn consolidate(
                         &o.id == id
                             && (o.tolerance == r.tolerance || specified.contains(&o.id))
                             && match &o.kind {
-                                Kind::Location { to, .. } => to.body == body,
+                                Kind::Location { to, .. } => bodies_agree(to.body, body, sole),
                                 _ => false,
                             }
                     })
@@ -1657,7 +1694,9 @@ fn consolidate(
                 .chain(
                     depth_edges
                         .iter()
-                        .filter(|(b, tolerance, _)| *b == body && *tolerance == r.tolerance)
+                        .filter(|(b, tolerance, _)| {
+                            bodies_agree(*b, body, sole) && *tolerance == r.tolerance
+                        })
                         .map(|(_, _, edge)| edge.clone()),
                 )
                 .collect::<Vec<_>>();
@@ -1768,6 +1807,7 @@ pub(super) fn test_consolidate(
         &ids.iter().map(|s| s.to_string()).collect(),
         &[],
         references,
+        None,
     )
 }
 #[cfg(test)]
