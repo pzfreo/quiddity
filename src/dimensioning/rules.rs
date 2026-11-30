@@ -102,7 +102,7 @@ fn sizes(owner: &str, members: &[&Hole], input: &Input) -> Vec<Required> {
     )];
     // An unknown bottom leaves the bore's extent unestablished as a blind drilling depth.
     if let Some((depth, start, _)) = first
-        .bore_depth()
+        .bore_depth(input.is_threaded(first))
         .filter(|_| first.bottom != crate::features::holes::Bottom::Unknown)
     {
         let mut size = Size::new("bore.depth".into(), depth, SizeKind::Length);
@@ -153,7 +153,8 @@ fn drillings(members: &[&Hole]) -> usize {
         let along = (0..3).map(|k| at[k] * d[k]).sum::<f64>();
         let line = [0, 1, 2].map(|k| ((at[k] - along * d[k]) * 1000.).round() as i64);
         lines
-            .entry((spec(h), line, h.support.body))
+            // Only through holes reach here: no bore depth, threaded or not.
+            .entry((spec(h, false), line, h.support.body))
             .or_default()
             .push((along, along + depth, h.diameter));
     }
@@ -169,7 +170,8 @@ fn drillings(members: &[&Hole]) -> usize {
     }
     count
 }
-fn spec(h: &Hole) -> String {
+/// *threaded*: [`Input::is_threaded`], which sets the bore depth compared.
+fn spec(h: &Hole, threaded: bool) -> String {
     // Same machining requirement; through traversal length is deliberately absent.
     let details: Vec<_> = h
         .details
@@ -180,7 +182,7 @@ fn spec(h: &Hole) -> String {
     details.sort_by(|a, b| a.0.cmp(b.0));
     serde_json::to_string(&(
         size_key(h.diameter),
-        h.bore_depth().map(|d| size_key(d.0)),
+        h.bore_depth(threaded).map(|d| size_key(d.0)),
         &h.bottom,
         h.direction.map(size_key),
         details,
@@ -245,7 +247,11 @@ fn established<'a>(
         .iter()
         .map(|m| holes.get(m.as_str()).copied())
         .collect::<Option<_>>()?;
-    if members.len() < 2 || members.iter().any(|h| spec(h) != spec(members[0])) {
+    if members.len() < 2
+        || members.iter().any(|h| {
+            spec(h, input.is_threaded(h)) != spec(members[0], input.is_threaded(members[0]))
+        })
+    {
         return None;
     }
     let k = principal(members[0].direction)?;
@@ -648,7 +654,10 @@ fn generate(input: &Input, holes_only: bool) -> (Vec<Required>, Vec<Conveyed>) {
         .values()
         .filter(|h| !taken.contains(&h.support.feature))
     {
-        groups.entry(spec(h)).or_default().push(h);
+        groups
+            .entry(spec(h, input.is_threaded(h)))
+            .or_default()
+            .push(h);
     }
     for members in groups.values() {
         let owner = if members.len() == 1 {
@@ -824,7 +833,7 @@ fn connect_envelope(required: &mut Vec<Required>, input: &Input) {
                 r.covers.contains(&h.support.feature) && principal(h.direction) == Some(axis)
             }) {
                 let ends = if role == "bore.depth" {
-                    h.bore_depth().map_or(&h.ends[..], |d| d.2)
+                    input.bore_depth(h).map_or(&h.ends[..], |d| d.2)
                 } else {
                     match h.details.iter().find(|s| &s.role == role) {
                         Some(s) => &s.ends,
@@ -1321,7 +1330,7 @@ fn depth_spans(
             let start: &[usize] = if !r.start.is_empty() {
                 &r.start
             } else if role == "bore.depth" {
-                h.bore_depth().map_or(&h.start[..], |d| d.1)
+                input.bore_depth(h).map_or(&h.start[..], |d| d.1)
             } else {
                 h.details
                     .iter()

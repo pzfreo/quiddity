@@ -78,9 +78,11 @@ constituent faces from the same recognition run, rather than just defining walls
 depth includes the recesses outside it and the mouth chamfer or countersink outside those, a
 counterbore-class step counts the steps and spotface outside it, and far steps count from the
 far surface; `Size::start` (and `Hole::start`, `Required::start`) names those faces. The one
-exception is a threaded blind hole in a recess (`Hole::thread` with `drill`): its bore depth is
-the bore's own length from the recess floor, and starts there (threaded blind holes keep their
-own drilling depth; Draftwright, 25 Nov). Each depth also
+exception is a threaded blind hole (a modelled thread, `Hole::thread`, or a hole the caller lists in
+`Input::threaded`): its bore depth is `Hole::drill`, the bore's own length plus the mouth chamfer
+at its opening, with no recess or countersink, which recognition publishes on every blind hole with
+a counterbore, spotface, outer step or countersink (threaded blind holes keep their own drilling
+depth; Draftwright, 25 Nov). Each depth also
 publishes its stage (`Size::stage`, `Hole::stage` for the bore: the cylinder faces it measures)
 and its two ends (`ends`: [from, to] `DepthEnd`s), each at its exact station along the hole axis
 and anchored (`Anchor`) on the perpendicular planes bounding the stage there, else its circular

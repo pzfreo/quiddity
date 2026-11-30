@@ -55,11 +55,14 @@ impl Input {
             .map_err(|e| format!("dimensioning recognition: {e}"))?;
         let bounds = local.bounds();
         let bounds = [bounds.min, bounds.max];
+        let hole_faces = found.defining.get("holes").map_or(&[][..], Vec::as_slice);
+        let threads = modelled_threads(&local, &found.modelled_threads, &found.holes, hole_faces);
         let holes: Vec<_> = found
             .holes
             .iter()
-            .zip(found.defining.get("holes").map_or(&[][..], Vec::as_slice))
-            .map(|(h, faces)| {
+            .zip(hole_faces)
+            .enumerate()
+            .map(|(k, (h, faces))| {
                 let depths = super::depth::Depths::new(&local, h, faces, &cylinders);
                 let solid = faces.first().and_then(|&f| local.faces[f].solid);
                 use super::depth::Mouth;
@@ -310,22 +313,30 @@ impl Input {
                 } else {
                     vec![]
                 };
-                // A threaded blind hole keeps the bore's own drilling depth (Draftwright's
-                // settled rule, 25 Nov). Without a recess that is the depth from the face; in
-                // a recess it is the bore's own length from the recess floor (the opening's
-                // chamfer belongs to the recess, not to the bore).
+                // The bore's drilling depth as a threaded hole states it (Draftwright's settled
+                // rule, 25 Nov; draftwright `Hole::depth_from_mouth`): its own length plus the
+                // mouth chamfer at the opening, without any recess or countersink. Published where
+                // it can differ from `depth` (a recess or a countersink); `plan` states it for a
+                // threaded hole.
+                let entry = h
+                    .mouth_chamfers
+                    .iter()
+                    .find(|c| dot(c.axis, h.axis) > 0.)
+                    .map_or(0., |c| c.depth);
                 let recessed =
                     h.cbore.is_some() || h.spotface.is_some() || !h.outer_steps.is_empty();
-                let drill = (h.bottom != Bottom::Through && recessed)
+                let drill = (h.bottom != Bottom::Through && (recessed || h.csink.is_some()))
                     .then(|| depths.floor(None))
                     .flatten()
                     .map(|floor| {
-                        let top = floor - bore_own;
-                        let faces = depths.surface(top, solid);
-                        let ends = depths.ends(&stage, top, &faces, round(bore_own), 1.);
-                        (round(bore_own), faces, ends)
+                        let depth = round(bore_own + entry);
+                        let at = floor - bore_own - entry;
+                        let start = depths.surface(at, solid);
+                        let ends = depths.ends(&stage, at, &start, depth, 1.);
+                        Drill { depth, start, ends }
                     });
-                let thread = modelled_thread(&found.modelled_threads, h).map(|(t, depth)| {
+                let thread = threads[k].map(|(t, depth)| {
+                    let t = &found.modelled_threads[t];
                     let mut faces: Vec<usize> = [
                         &t.flank_faces,
                         &t.crest_faces,
@@ -347,11 +358,11 @@ impl Input {
                         starts: t.starts,
                         length: round(t.length),
                         depth: round(depth),
-                        drill: drill.map(|(depth, start, ends)| Drill { depth, start, ends }),
                     }
                 });
                 Hole {
                     thread,
+                    drill,
                     carriers,
                     stage,
                     ends,
@@ -618,6 +629,7 @@ impl Input {
             specified: vec![],
             contracts: vec![],
             positioned: vec![],
+            threaded: vec![],
             policy,
         };
         super::levels::turned_envelope(&local, &mut input);
@@ -719,42 +731,67 @@ pub(super) fn with_draft_limit(input: &Input) -> Input {
     out
 }
 
+/// Each hole's internal modelled thread (its index in *threads*) and the thread's deep end's
+/// distance from the hole's mouth along its axis. A thread matches a hole on the same solid that
+/// it is coaxial with (within the thread's diameter tolerance), whose bore is its minor
+/// diameter, and whose span it overlaps. Each thread goes to the hole it overlaps most, then the
+/// lowest hole index; each hole keeps its most-overlapping thread, then the lowest thread index.
+fn modelled_threads(
+    part: &crate::Part,
+    threads: &[crate::features::modelled_threads::ModelledThread],
+    holes: &[crate::features::holes::HoleRecord],
+    hole_faces: &[Vec<usize>],
+) -> Vec<Option<(usize, f64)>> {
+    let solid = |faces: &[usize]| faces.first().and_then(|&f| part.faces.get(f)?.solid);
+    // (hole, thread, overlap, deep end)
+    let mut candidates = Vec::new();
+    for (k, h) in holes.iter().enumerate() {
+        let hole_solid = solid(hole_faces.get(k).map_or(&[][..], Vec::as_slice));
+        let mouth = *h.location;
+        for (n, t) in threads.iter().enumerate() {
+            let tol = t.tolerances.diameter.max(1e-3);
+            if t.side != "internal"
+                || solid(&t.flank_faces) != hole_solid
+                || dot(t.axis.direction, h.axis).abs() < 1. - 1e-6
+                || (t.minor_diameter - h.diameter).abs() > tol
+            {
+                continue;
+            }
+            let off = sub(mouth, t.axis.point);
+            let radial = sub(off, scale(t.axis.direction, dot(off, t.axis.direction)));
+            if norm(radial) > tol {
+                continue;
+            }
+            let station = |s: f64| {
+                let p = add(t.axis.point, scale(t.axis.direction, s));
+                dot(sub(p, mouth), h.axis)
+            };
+            let (a, b) = (station(t.start), station(t.end));
+            let (near, far) = (a.min(b).max(0.), a.max(b).min(h.depth));
+            if near < far - tol {
+                candidates.push((k, n, far - near, far));
+            }
+        }
+    }
+    let best = |x: &(usize, usize, f64, f64), y: &(usize, usize, f64, f64)| {
+        y.2.total_cmp(&x.2).then(x.0.cmp(&y.0)).then(x.1.cmp(&y.1))
+    };
+    candidates.sort_by(best);
+    let mut claimed = std::collections::BTreeSet::new();
+    let mut out = vec![None; holes.len()];
+    for (k, n, _, far) in candidates {
+        if out[k].is_none() && claimed.insert(n) {
+            out[k] = Some((n, far));
+        }
+    }
+    out
+}
+
 /// The planes on no principal axis a location may measure (Specify's general.rs lines/levels,
 /// at exact plane stations): grouped into lines by parallel normal, each line's planes sharing
 /// its first plane's canonical direction, and into one plane per body and station, each with its
 /// inclination to its nearest principal direction. Chamfers, fillets, blends and a hole's own
 /// faces are not. Draft faces are kept: `plan` defers them (`with_draft_limit`).
-/// The internal modelled thread in hole *h*'s bore, and its deep end's distance from the mouth
-/// along the hole's axis: coaxial (within the thread's own diameter tolerance), the thread's
-/// minor diameter the bore's, and overlapping the bore's span.
-fn modelled_thread<'t>(
-    threads: &'t [crate::features::modelled_threads::ModelledThread],
-    h: &crate::features::holes::HoleRecord,
-) -> Option<(&'t crate::features::modelled_threads::ModelledThread, f64)> {
-    let mouth = *h.location;
-    threads.iter().find_map(|t| {
-        let tol = t.tolerances.diameter.max(1e-3);
-        if t.side != "internal"
-            || dot(t.axis.direction, h.axis).abs() < 1. - 1e-6
-            || (t.minor_diameter - h.diameter).abs() > tol
-        {
-            return None;
-        }
-        let off = sub(mouth, t.axis.point);
-        let radial = sub(off, scale(t.axis.direction, dot(off, t.axis.direction)));
-        if norm(radial) > tol {
-            return None;
-        }
-        let station = |s: f64| {
-            let p = add(t.axis.point, scale(t.axis.direction, s));
-            dot(sub(p, mouth), h.axis)
-        };
-        let (a, b) = (station(t.start), station(t.end));
-        let (near, far) = (a.min(b), a.max(b));
-        (near.max(0.) < far.min(h.depth) - tol).then_some((t, far.min(h.depth)))
-    })
-}
-
 fn inclined_planes(
     part: &crate::Part,
     found: &crate::features::Features,

@@ -26,6 +26,7 @@ fn input() -> Input {
         specified: vec![],
         contracts: vec![],
         positioned: vec![],
+        threaded: vec![],
         policy: Policy::default(),
     }
 }
@@ -53,6 +54,7 @@ fn hole(n: usize, x: f64, y: f64) -> Hole {
         stage: vec![],
         ends: vec![],
         thread: None,
+        drill: None,
     }
 }
 fn pattern(i: &Input, arrangement: Arrangement) -> Pattern {
@@ -1432,6 +1434,22 @@ fn oblique_counterbore_depth_starts_at_the_axis_entry_plane_intersection() {
         .max_by(f64::total_cmp)
         .unwrap();
     assert!((end - dot(point, axis) - required.nominal).abs() < 0.0000005);
+
+    // CTC-04's ⌀12 drill-point holes under ⌀20 × 20 counterbores: drilled 20 from the
+    // counterbore floor (their threaded drilling depth, `drill`), 40 from the face.
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/ap242/nist/nist_ctc_04_asme1_ap242.stp.gz");
+    let part = crate::read_step_file(&path).unwrap();
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let drilled: Vec<_> = i.holes.iter().filter(|h| h.drill.is_some()).collect();
+    assert_eq!(drilled.len(), 4);
+    for h in drilled {
+        let d = h.drill.as_ref().unwrap();
+        // From the face (planes 394 and 401) 40; from the coplanar counterbore floors 20.
+        assert_eq!((h.depth, &h.start[..]), (Some(40.), &[394, 401][..]));
+        assert_eq!((d.depth, &d.start[..]), (20., &[68, 73, 82, 87][..]));
+        assert!((d.ends[1].station - d.ends[0].station - 20.).abs() < 1e-6);
+    }
 }
 
 #[test]
@@ -2923,22 +2941,49 @@ fn a_modelled_internal_thread_is_carried_on_its_hole() {
 }
 #[test]
 fn a_threaded_counterbored_blind_hole_keeps_its_own_drilling_depth() {
-    // Draftwright's settled rule (25 Nov): threaded blind holes keep the bore's own length; only
-    // unthreaded ones take the depth from the face. Twins: ⌀5 bore 5 deep under a ⌀10 × 3
-    // counterbore (8 from the face, face 9; counterbore floor face 7), one threaded.
+    // Draftwright's settled rule (25 Nov): threaded blind holes keep the bore's own length plus
+    // the mouth chamfer; only unthreaded ones take the depth from the face. ⌀5 bores, each with
+    // its drilling depth (`drill`, 5.5: bore 5 + chamfer 0.5, from face 7):
+    // 1, modelled thread, under a ⌀10 × 3 counterbore (8.5 from face 9); 2, its unthreaded twin;
+    // 3, under a countersink 1.5 deep (7 from face 9), threaded by the caller (PMI).
     let mut i = input();
-    for (n, x) in [(1, 20.), (2, 60.)] {
+    for (n, x, depth, recess) in [
+        (1, 20., 8.5, ("counterbore", 3.)),
+        (2, 50., 8.5, ("counterbore", 3.)),
+        (3, 80., 7., ("countersink", 1.5)),
+    ] {
         let mut h = hole(n, x, 30.);
         h.diameter = 5.;
-        h.depth = Some(8.);
+        h.depth = Some(depth);
         h.bottom = crate::features::holes::Bottom::Flat;
         h.start = vec![9];
-        for (role, nominal, kind) in [
-            ("counterbore.diameter", 10., SizeKind::Diameter),
-            ("counterbore.depth", 3., SizeKind::Length),
-        ] {
-            h.details.push(Size::new(role.into(), nominal, kind));
-        }
+        h.details.push(Size::new(
+            format!("{}.diameter", recess.0),
+            10.,
+            SizeKind::Diameter,
+        ));
+        h.details.push(Size::new(
+            if recess.0 == "counterbore" {
+                "counterbore.depth".into()
+            } else {
+                "countersink.angle".into()
+            },
+            if recess.0 == "counterbore" {
+                recess.1
+            } else {
+                90.
+            },
+            if recess.0 == "counterbore" {
+                SizeKind::Length
+            } else {
+                SizeKind::Angle
+            },
+        ));
+        h.drill = Some(Drill {
+            depth: 5.5,
+            start: vec![7],
+            ends: vec![],
+        });
         i.holes.push(h);
     }
     i.holes[0].thread = Some(HoleThread {
@@ -2950,12 +2995,8 @@ fn a_threaded_counterbored_blind_hole_keeps_its_own_drilling_depth() {
         starts: 1,
         length: 4.,
         depth: 7.,
-        drill: Some(Drill {
-            depth: 5.,
-            start: vec![7],
-            ends: vec![],
-        }),
     });
+    i.threaded = vec!["hole:3".into()];
     let rs = plan(&i).0;
     let depth = |hole: &str| {
         rs.iter()
@@ -2966,6 +3007,7 @@ fn a_threaded_counterbored_blind_hole_keeps_its_own_drilling_depth() {
             .map(|r| (r.nominal, r.start.clone()))
             .unwrap()
     };
-    assert_eq!(depth("hole:1"), (5., vec![7]));
-    assert_eq!(depth("hole:2"), (8., vec![9]));
+    assert_eq!(depth("hole:1"), (5.5, vec![7]));
+    assert_eq!(depth("hole:2"), (8.5, vec![9]));
+    assert_eq!(depth("hole:3"), (5.5, vec![7]));
 }

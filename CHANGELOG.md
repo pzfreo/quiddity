@@ -23,15 +23,21 @@ in [docs/alpha1.md](docs/alpha1.md).
 ### Added
 
 - `dimensioning::Hole.thread` (`HoleThread`, optional, absent in older JSON): the internal
-  screw thread modelled in the hole's bore, from `modelled_threads` (coaxial, its minor
-  diameter the bore's, overlapping the bore): its faces, major and minor diameter, pitch, hand,
-  starts, threaded length, and the depth from the hole's mouth to the thread's deep end. On the
-  corpus, cgb243's three threaded bores carry it.
-- A threaded blind hole in a recess (counterbore, spotface or outer step) keeps its own drilling
-  depth: `plan` states its `bore.depth` as the bore's own length from the recess floor
-  (`HoleThread::drill`, `Hole::bore_depth()`), not the depth from the face, which only
-  unthreaded blind holes take (Draftwright's settled rule, 25 Nov). A threaded hole opening on
-  the face is unchanged; no corpus plan changes.
+  screw thread modelled in the hole's bore, from `modelled_threads` (same solid, coaxial, its
+  minor diameter the bore's, overlapping the bore; each thread goes to one hole, the one it
+  overlaps most): its faces, major and minor diameter, pitch, hand, starts, threaded length, and
+  the depth from the hole's mouth to the thread's deep end. On the corpus, cgb243's three
+  threaded bores carry it.
+- `dimensioning::Hole.drill` (`Drill`, optional): a blind hole's drilling depth as a threaded
+  hole states it, the bore's own length plus the mouth chamfer at its opening, with no recess
+  or countersink, its start faces and ends. Published on blind holes with a counterbore,
+  spotface, outer step or countersink.
+- `dimensioning::Input.threaded` (optional, default empty): hole ids the caller knows are
+  threaded (Specify: from the PMI's thread callouts). `Input::is_threaded`, `Input::bore_depth`.
+- A threaded blind hole (`Hole.thread`, or listed in `Input.threaded`) with a `drill` keeps its
+  own drilling depth: `plan` states its `bore.depth` as `drill` (Draftwright's settled rule,
+  25 Nov, as draftwright's `Hole::depth_from_mouth`); only unthreaded blind holes take the depth
+  from the face. No corpus plan changes.
 - `dimensioning::InclinedLevel`: a step level's faces on no principal plane, each with its
   inclination (`Input.inclined_levels`).
 - `quiddity::mates::cylinder_mates` and `planar_contacts`: across the placed instances of an

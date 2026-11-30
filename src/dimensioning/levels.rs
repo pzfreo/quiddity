@@ -986,7 +986,7 @@ fn floor_depths(input: &Input, f: &MeasuredFloor) -> Vec<Id> {
         .filter(|h| f.holes.contains(&h.support.feature))
     {
         let station = super::rules::station(f.plane.support.at, h.direction);
-        let bore_ends = h.bore_depth().map_or(&h.ends[..], |d| d.2);
+        let bore_ends = input.bore_depth(h).map_or(&h.ends[..], |d| d.2);
         let bore = (!bore_ends.is_empty()).then_some(("bore.depth", bore_ends));
         let steps = h
             .details
