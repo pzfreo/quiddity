@@ -34,6 +34,8 @@ pub mod frames;
 pub mod mates;
 #[path = "part_input.rs"]
 pub(crate) mod part_input;
+#[path = "placement.rs"]
+pub mod placement;
 #[path = "pmi_json.rs"]
 pub mod pmi_json;
 #[path = "published_records.rs"]

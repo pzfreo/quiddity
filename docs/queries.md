@@ -90,3 +90,41 @@ earlier instance. Faces are named by `FaceRef { part, instance, face }`.
 What a mate means (tapped, clearance, H7/h6), "a face whose mates disagree gets none", and which
 contact a part rests on (the most contact area on one plane) stay with the caller; the
 contacts give it each face's contact areas.
+
+## `quiddity::placement`
+
+`placements(part, &recognition) -> Vec<Placement>`: one per record of the recognition
+document (refusals left out), in document order, keyed by its document ID (`record`, such as
+`holes/3`). Where a feature is is reported; how it is worded (`on the −Z side`, `in the Ø70 boss
+around the Ø45 hole`, `round the Ø10 boss`) and what it is measured from (a hole's axis, a
+corner) stay with the caller. Moved from specify-core `src/revision.rs` (`along`, `locate`),
+whose record-position tests (an axis snapped at 0.999, a record's ends within 1 mm of the box,
+0.01 mm and radius + 0.5 mm circle tests) it replaces with exact geometry at haecceity's
+tolerances.
+
+- `axis`: the one axis line (`Line { origin, direction }`, origin nearest the origin, direction
+  largest component positive, exactly ±X/Y/Z when parallel to one, no negative zeros) of the
+  record's analytic cylinders, whatever their diameters; `None` without cylinders or with
+  several lines (a pattern: read its first member's, `Record::members`). A straight fillet or
+  blend is a cylinder too, so it gets `axis`, `part_axis`, `opens_on` and `coaxial_with` from
+  it. `part_axis`: `0`/`1`/`2` when that line is parallel to X/Y/Z
+  (`measure::parallel`).
+- `opens_on`: the ways along the axis (unit vectors, positive first, exactly ±X/Y/Z when
+  parallel to one) in which the record's faces, with the faces its proof consulted
+  (`constituent_faces`: a mouth chamfer, a boss's free end), reach the extreme of the record's
+  own solid within `LEVEL`: in an assembly each solid is its own part. `through`: both ways. A
+  hole through a web thinner than the solid reaches one side only; its record's `bottom: "through"` says it is through. A
+  boss that stands on an inner face reaches neither; which way it stands is its record's
+  `axis`.
+- `hosts`: the bosses the record lies in, smallest first: bosses of the same solid on a parallel
+  axis whose cylinder holds the record's largest cylinder (smaller, and within it, by `LEVEL`)
+  and whose span along the axis overlaps the record's. A coaxial hole beyond the boss's end is
+  not in it.
+- `coaxial_with`: the other records of the same solid on the same axis line
+  (`measure::same_axis`): the bore
+  through a host boss is the host's `coaxial_with` hole.
+- `rounds`: for a fillet or blend, the bosses whose cylindrical face shares an edge with one of
+  its faces, smallest first.
+
+Which host is named, which coaxial hole is "the bore", which larger nearby hole a feature is
+measured from and the corner fallback are the caller's choices.
