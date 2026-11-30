@@ -16,6 +16,19 @@ in [docs/alpha1.md](docs/alpha1.md).
   (one face), `Ambiguous` (an edge or vertex: all candidates) or `None` (no placement, or on no
   face). Only the origin is used, not the target's size or axis. NIST CTC-02's point targets,
   which sit on isolated points, now give A1–A3 → face 411, B1–B4 → 4, 19, 6, 13 and C1 → 18.
+- `haecceity::pmi::datum_frames(part, pmi)` (for specify-pmi#317): for each datum system
+  that cites a datum with targets, the datum reference frame in precedence order. A datum with
+  targets and no feature gets a simulated plane (point, outward normal from its faces) labelled
+  with its `Basis` (three or more coplanar targets; perpendicular to higher datums through the
+  targets; centre plane from opposed targets (equalizing); a single area target's flat face), or
+  `NotDetermined` with a reason (too few, collinear, non-coplanar/stepped, not symmetric,
+  movable, would define an axis, no face, common datum, higher datum without a plane); never a
+  best fit. Datums with a feature are `FromFeature` (their faces, and a plane only when those
+  are flat and coplanar). Findings report draft (face inclined to its simulated plane) and a
+  target axis that disagrees with its face. Tolerances `FRAME_LINEAR_TOLERANCE` (1e-5 of the
+  bounding diagonal) and `FRAME_ANGLE_TOLERANCE` (1e-4 rad). NIST CTC-02: A z = −330, B the
+  centre plane x = 0 (2° draft reported), C y = 9.778, K y = 812. Rules and source grades in
+  `docs/step-ap242.md`, "Datum reference frames from datum targets".
 
 ### Changed
 

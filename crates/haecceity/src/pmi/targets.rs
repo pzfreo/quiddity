@@ -16,6 +16,7 @@ const TOLERANCE_FLOOR_MM: f64 = 1e-7;
 
 /// The faces one datum target lies on, for the datum it helps establish.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct TargetFaces {
     pub datum: DatumId,
@@ -28,6 +29,8 @@ pub struct TargetFaces {
 
 /// How a datum target's faces were found. Face indices use the usual part numbering, ascending.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "json", derive(serde::Serialize))]
+#[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
 pub enum TargetOn {
     /// The file's own link names the faces: the area or curve feature of an area or curve
@@ -43,6 +46,8 @@ pub enum TargetOn {
 
 /// Why a datum target has no faces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "json", derive(serde::Serialize))]
+#[cfg_attr(feature = "json", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
 pub enum NoTargetFaces {
     /// The file names no face and the target has no placement to measure from.
@@ -62,7 +67,7 @@ pub enum NoTargetFaces {
 /// face. A target listed by no datum is not reported.
 #[must_use]
 pub fn target_faces(part: &Part, p: &PartPmi) -> Vec<TargetFaces> {
-    let tolerance = (TARGET_ON_FACE_TOLERANCE * part.bounds().diagonal()).max(TOLERANCE_FLOOR_MM);
+    let tolerance = on_face_tolerance(part);
     let mut out = Vec::new();
     for (d, datum) in p.datums.iter().enumerate() {
         for &t in datum.targets() {
@@ -79,6 +84,11 @@ pub fn target_faces(part: &Part, p: &PartPmi) -> Vec<TargetFaces> {
         }
     }
     out
+}
+
+/// [`TARGET_ON_FACE_TOLERANCE`] of the part's bounding diagonal, in millimetres.
+pub(super) fn on_face_tolerance(part: &Part) -> f64 {
+    (TARGET_ON_FACE_TOLERANCE * part.bounds().diagonal()).max(TOLERANCE_FLOOR_MM)
 }
 
 fn faces_of(part: &Part, p: &PartPmi, target: &DatumTarget, tolerance: f64) -> TargetOn {
