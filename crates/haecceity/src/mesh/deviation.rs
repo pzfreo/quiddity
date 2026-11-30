@@ -52,6 +52,8 @@ impl Part {
     /// to the face's trimming curves, matched by [`FaceMesh::boundary`] where it labels them.
     /// Refused when the face or one of its trimming curves did not resolve, when the mesh has
     /// no triangles, when a projection fails, or when a trimming curve has no boundary near it.
+    /// An unlabelled side is judged physical or a periodic cut from the points given, so pass
+    /// labels (as [`Part::triangulate_for_deviation`] gives them) when the points were moved.
     pub fn mesh_deviation(
         &self,
         face: usize,
