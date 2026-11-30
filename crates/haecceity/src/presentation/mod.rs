@@ -248,18 +248,25 @@ pub fn dimension(d: &Dimension) -> Callout {
 /// repeated features, ASME Y14.5-2018 §1.9.5). The count is on the size only, never in a
 /// tolerance frame.
 pub fn dimension_in(d: &Dimension, p: &PartPmi) -> Callout {
-    let count = match d.kind {
-        DimensionKind::Size { feature, .. } => match p.features.get(feature.0) {
+    // The number of elements: a pattern or multiple-elements group counts its members'
+    // elements, so a group of two 4-hole patterns is 8×.
+    fn elements(p: &PartPmi, f: FeatureId, depth: usize) -> usize {
+        match p.features.get(f.0) {
             Some(Feature::Group {
                 members,
                 kind: GroupKind::PatternOfFeatures | GroupKind::MultipleElements,
-            }) if members.len() > 1 => members.len(),
+            }) if depth <= p.features.len() => {
+                members.iter().map(|m| elements(p, *m, depth + 1)).sum()
+            }
             _ => 1,
-        },
+        }
+    }
+    let count = match d.kind {
+        DimensionKind::Size { feature, .. } => elements(p, feature, 0),
         DimensionKind::Location { .. } => 1,
     };
     // A basic size keeps its framed value alone (the count would need its own cell).
-    if count == 1 || d.tolerance == DimTolerance::Basic {
+    if count <= 1 || d.tolerance == DimTolerance::Basic {
         return dimension(d);
     }
     label(&format!("{count}× {}", dimension_text(d)))
@@ -512,11 +519,13 @@ pub fn thread(t: &Thread, p: &PartPmi) -> Callout {
     label(&value)
 }
 
-/// A turned knurl's callout: its pattern and pitch, and its major diameter as the diameter
-/// after knurling, in Draftwright's knurl wording (`STRAIGHT KNURL P1`, draftwright
-/// src/pmi_lowering.rs). ISO 13444's letter codes (RAA, RGE, …) are not used: they also say
-/// whether a diamond knurl's points are raised or sunk, which `turned_knurl` does not state.
-/// The pitch is the `diametral pitch` parameter, the circular pitch Specify writes.
+/// A turned knurl's callout in Draftwright's knurl order and words (draftwright
+/// src/pmi_lowering.rs `Knurl::text`, "⌀6 MAX AFTER KNURL; STRAIGHT KNURL P1"), except "MAX":
+/// `turned_knurl` states its major diameter as a plain length beside the blank's nominal
+/// diameter, not as a limit, so it reads "⌀10 AFTER KNURL; STRAIGHT KNURL P1". ISO 13444's
+/// letter codes (RAA, RGE, …) are not used: they also say whether a diamond knurl's points are
+/// raised or sunk, which `turned_knurl` does not state. The pitch is the `diametral pitch`
+/// parameter, the circular pitch Specify writes.
 pub fn knurl(k: &Knurl) -> Callout {
     let pattern = match k.pattern {
         KnurlPattern::Straight => "STRAIGHT",
@@ -524,9 +533,9 @@ pub fn knurl(k: &Knurl) -> Callout {
         KnurlPattern::Diagonal => "DIAGONAL",
     };
     let mut value = format!(
-        "{pattern} KNURL P{} ⌀{} MAX",
-        tolerance::number(&k.diametral_pitch.value),
-        tolerance::number(&k.major_diameter.value)
+        "⌀{} AFTER KNURL; {pattern} KNURL P{}",
+        tolerance::number(&k.major_diameter.value),
+        tolerance::number(&k.diametral_pitch.value)
     );
     if k.pattern == KnurlPattern::Diagonal
         && let Some(hand) = k.helix_hand

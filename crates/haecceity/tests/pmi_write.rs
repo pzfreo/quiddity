@@ -2449,14 +2449,14 @@ fn a_written_thread_is_replaced_and_removed() {
     }
 }
 
-/// #401: a knurl gets a callout on its knurled face, its pattern, pitch and diameter after
-/// knurling, linked (as a thread's is) to the `product_definition_shape` of its `turned_knurl`.
+/// #401: a knurl gets a callout on its knurled face, its diameter after knurling, pattern and
+/// pitch, linked (as a thread's is) to the `product_definition_shape` of its `turned_knurl`.
 #[cfg(feature = "presentation")]
 #[test]
 fn a_knurl_has_a_callout_linked_to_its_turned_knurl() {
     let f = spool();
     let w = written(&f, &thread_sets(&f).external_and_knurl);
-    let text = "STRAIGHT KNURL P0.8 ⌀20 MAX";
+    let text = "⌀20 AFTER KNURL; STRAIGHT KNURL P0.8";
     let callout = w
         .added()
         .into_iter()

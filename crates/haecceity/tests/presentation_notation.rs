@@ -852,6 +852,23 @@ fn a_patterns_size_states_its_count_and_its_frame_does_not() {
         presentation::dimension_in(&d, &p).notation(),
         "4× ⌀10.0 ±0.1"
     );
+    // A multiple-elements group of the pattern and one more hole counts all five elements.
+    p.features.push(Feature::Items(vec![]));
+    p.features.push(Feature::Group {
+        members: vec![FeatureId(4), FeatureId(5)],
+        kind: GroupKind::MultipleElements,
+    });
+    let mut grouped = d.clone();
+    grouped.kind = DimensionKind::Size {
+        feature: FeatureId(6),
+        kind: SizeKind::Diameter,
+        path: None,
+        angle: None,
+    };
+    assert_eq!(
+        presentation::dimension_in(&grouped, &p).notation(),
+        "5× ⌀10.0 ±0.1"
+    );
     let mut position = profile();
     position.kind = ToleranceKind::Position;
     position.target = ToleranceTarget::Feature(FeatureId(4));
