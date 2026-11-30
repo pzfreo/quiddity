@@ -2303,3 +2303,59 @@ Their accounting changes from consumed (also used by read tolerances) to reporte
 Unconsumed transition on those auxiliary entities; semantic differences remain
 errors. FTC-06 also exercises four already-defined shared datum-target support
 exceptions, now pinned by entity triple because its write previously failed.
+
+### Datum reference frames from datum targets (2026-11-30)
+
+`pmi::datum_frames(part, pmi)` (for specify-pmi#317) reports, for each datum system that cites
+a datum with targets, each cited datum in precedence order with its simulated datum. The rules
+are the maintainer's decision of 30 Nov 2026 on the standards research
+(draftwright-project `proposals/datum-targets-standards-research-2026-11-30.md`), which had no
+licensed copy of ASME Y14.5 or ISO 5459. Datum targets are section 4.6 of Y14.5M-1994, 4.24 of
+Y14.5-2009 and 7.24 of Y14.5-2018 (section numbers seen in NIST's mapping); the clause numbers
+inside those sections below are as quoted by third parties and not verified. NIST's CTC-02
+applies Y14.5M-1994.
+
+Source grades (`SourceGrade`): **quoted** (standard text seen in an official preview or a NIST
+paper), **quoted, unverified** (standard text as a third party quotes it), **secondary**
+(textbook, metrology software, NIST description), **inferred** (no source says it).
+
+| `Basis` | Rule | Grade |
+|---|---|---|
+| `ThreeOrMoreCoplanarTargets` | A primary from three or more targets not on one line and lying in one plane is that plane. ("A primary datum plane is established by at least three target points or areas not on a straight line", 1994, cited as 4.6.4.) | quoted, unverified |
+| `PerpendicularToHigherThroughTargets` | A secondary or tertiary is the plane perpendicular to the higher-precedence datums through its targets (secondary: two targets apart across the primary's normal; tertiary: one target suffices; more must agree). The faces' own normals and draft are ignored; draft is reported as a finding. (NIST: "three mutually perpendicular datum planes"; Creo and PC-DMIS constrain lower simulators to the primary. Ignoring draft is inferred.) | secondary |
+| `CentrePlaneFromOpposedTargets` | Targets of one letter on two opposed surfaces (outward normals opposed after removing the higher datums' normals) give the centre plane: it passes through the midpoints of mirrored pairs by the same counts as above (three for a primary, two for a secondary, one for a tertiary), and each pair must mirror in it. Labelled "centre plane from opposed targets (equalizing)". (Y14.5M-1994 4.6.6 "Equalizing Datums" and 2009 4.24.6, as quoted; **still to be confirmed against a copy of the standard**, and no figure matching fixed points on opposed drafted walls was found.) | quoted, unverified |
+| `AreaTargetFace` | A single area target (circle, rectangle or area) on a flat face gives that face's plane, made perpendicular to any higher datums. (NIST maps CTC-02's K1 to 4.6.1.3 and 4.6.2; no clause seen says this for a lone target.) | inferred |
+
+Everything else is `NotDetermined` with a reason and text, never a best fit or a guess: too few
+targets, collinear targets, targets not in one plane (a stepped datum: the standard positions it
+by basic offsets, which are not read), opposed targets that do not pair symmetrically, faces
+that point neither one way nor opposed, movable targets, targets that would define an axis or
+point (a circular-curve target, or one on a face that is not flat), a target on no single face
+or with no position, a datum in a common-datum compartment (A–B), and a datum whose higher datum
+has no plane.
+
+- **Material side.** A plane's normal is the outward normal of its targets' faces (for a centre
+  plane, the side of the first target), never the file's target axis. A target whose stated
+  placement axis is not its face's outward normal gets an `AxisDisagrees` finding (CTC-02 states
+  +z for every point target, including those on the −z face 411).
+- **Datums with a feature** are `FromFeature`: the feature's faces, with a plane only when all
+  are flat and lie in one plane with one outward side. Targets on such a datum only mark where it
+  is contacted (FTC-10's K and L). Their plane, when present, orients lower datums.
+- **Targets used.** A target's placement origin is its contact point (a line target's too) and
+  its face comes from `target_faces`; extents are not used.
+- **Tolerances.** `FRAME_LINEAR_TOLERANCE`, 1e-5 of the part's bounding diagonal (floor
+  1e-6 mm), for coplanarity, agreement and symmetry; `FRAME_ANGLE_TOLERANCE`, 1e-4 rad, for
+  reporting draft and axis disagreement.
+
+Results on the NIST files:
+
+| File | Frame | Datum | Result |
+|---|---|---|---|
+| CTC-02 | A\|B\|C | A | z = −330, normal −z, three coplanar targets |
+| | | B | x = 0, normal +x, centre plane from opposed targets; 2° draft on faces 4, 6, 13, 19 |
+| | | C | y = 9.778, normal −y, perpendicular through C1; 2° draft on face 18 |
+| | K | K | y = 812, normal −y, area target face 635 |
+| CTC-05 | C; D | C, D | x = ±263.525, area target faces 2 and 9 (faces measured, not stated) |
+| FTC-06 | D\|H; D\|G | H, G | not determined: circular-curve targets define an axis |
+| | D\|C\|J; D\|C\|K | J, K | x = ±82.55, centre planes of the V faces (25° to the plane) |
+| FTC-10 | H\|K\|L | K, L | from their features (no single plane) |

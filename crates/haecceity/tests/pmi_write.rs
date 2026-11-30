@@ -2722,6 +2722,81 @@ fn merge(a: &mut PartPmi, b: &PartPmi) {
     }
 }
 
+/// PMI practice §6.9.7: one datum system per reference frame of a part. A tolerance Add
+/// writes against a frame the part already has cites that frame's kept `datum_system`
+/// rather than a second, equal one.
+#[test]
+fn add_reuses_an_equal_datum_system() {
+    use common::pmi_usage::is_a;
+    let f = spool();
+    let r0 = pmi::read(&f.doc, &f.parts).unwrap();
+    let old = &r0.parts[0];
+    let ds = old
+        .tolerances
+        .iter()
+        .find_map(|t| t.datums.clone())
+        .expect("a tolerance with a datum system");
+    let cited: Vec<DatumId> = ds
+        .compartments()
+        .iter()
+        .flat_map(|c| c.references.iter().map(|r| r.datum))
+        .collect();
+    let mut add = PartPmi::default();
+    for (i, d) in cited.iter().enumerate() {
+        let datum = &old.datums[d.0];
+        add.features
+            .push(old.features[datum.feature().unwrap().0].clone());
+        add.datums
+            .push(Datum::new(datum.label().clone(), Some(FeatureId(i)), Vec::new()).unwrap());
+    }
+    let index = |d: DatumId| DatumId(cited.iter().position(|&c| c == d).unwrap());
+    let compartments = ds
+        .compartments()
+        .iter()
+        .map(|c| {
+            let mut built = c.clone();
+            for r in &mut built.references {
+                r.datum = index(r.datum);
+            }
+            built
+        })
+        .collect();
+    add.features.push(faces(&free_faces(&f, 0, 1)));
+    let mut t = tolerance(
+        ToleranceKind::Perpendicularity,
+        ToleranceTarget::Feature(FeatureId(cited.len())),
+        "0.04",
+    );
+    t.datums = Some(DatumSystem::new(compartments).unwrap());
+    add.tolerances = vec![t];
+    let systems = |doc: &Document| -> Vec<String> {
+        doc.ids()
+            .filter(|&id| is_a(doc, id, "datum_system"))
+            .map(|id| {
+                refs_of(doc, id)
+                    .into_iter()
+                    .skip(1)
+                    .map(|c| format!("{:?}", doc.get(c).unwrap()))
+                    .collect::<Vec<_>>()
+                    .join("|")
+            })
+            .collect()
+    };
+    let w = write(&f, &[(PartId(0), add)], Mode::Add).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(w.report.reused_datums.len(), cited.len());
+    let after = systems(&w.doc);
+    assert_eq!(after.len(), systems(&f.doc).len(), "{after:#?}");
+    let new = w.read.parts[0]
+        .tolerances
+        .iter()
+        .find(|t| t.kind == ToleranceKind::Perpendicularity && t.magnitude == Some(mm("0.04")))
+        .unwrap();
+    assert_eq!(
+        new.datums.as_ref().map(|d| d.compartments().len()),
+        Some(ds.compartments().len())
+    );
+}
+
 /// Add resolves a label the part already has to its datum (same faces); other faces are
 /// refused by name.
 #[test]
@@ -2780,6 +2855,283 @@ fn add_resolves_an_existing_datum_label() {
         }
         other => panic!("refused: {:?}", other.err()),
     }
+}
+
+/// Add resolves a label the part sets up by datum targets when the planned datum feature is
+/// the faces those targets lie on (`target_faces`): new frames cite the file's datum, whose
+/// targets stay as written, and no datum feature is made; other faces are refused by name
+/// (for specify-pmi#317).
+#[test]
+fn add_resolves_a_datum_set_up_by_targets_on_its_faces() {
+    let f = fixture("ap242/nist/nist_ctc_02_asme1_ap242-e2.stp.gz");
+    let r0 = pmi::read(&f.doc, &f.parts).unwrap();
+    let old = &r0.parts[0];
+    assert_eq!((old.datums.len(), old.datum_targets.len()), (10, 9));
+    // The datum entity read as datum `d`.
+    let entity = |doc: &Document, r: &PmiRead, d: usize| {
+        r.provenance.parts[0].datums[d]
+            .iter()
+            .copied()
+            .find(|&id| {
+                matches!(doc.get(id), Some(RawEntity::Simple { name, .. })
+                    if name.eq_ignore_ascii_case("datum"))
+            })
+            .unwrap()
+    };
+    let by_label = |l: &str| {
+        let d = old.datums.iter().position(|d| d.label().as_str() == l);
+        entity(&f.doc, &r0, d.unwrap())
+    };
+    let (a, c) = (by_label("A"), by_label("C"));
+    let free = free_faces(&f, 0, 1);
+    let mut t = tolerance(
+        ToleranceKind::Position,
+        ToleranceTarget::Feature(FeatureId(2)),
+        "0.1",
+    );
+    t.datums = Some(system(&[0, 1]));
+    let add = |a_on: usize| {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[a_on]), faces(&[18]), faces(&free)];
+        built.datums = vec![datum("A", 0), datum("C", 1)];
+        built.tolerances = vec![t.clone()];
+        built
+    };
+    let w = write(&f, &[(PartId(0), add(411))], Mode::Add).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(w.report.reused_datums.len(), 2);
+    for id in w.added() {
+        let names = w.names(id);
+        assert!(
+            !names.iter().any(|n| n == "datum" || n == "datum_feature"),
+            "#{id} {names:?}"
+        );
+    }
+    let after = &w.read.parts[0];
+    assert_eq!(after.datums, old.datums);
+    assert_eq!(after.datum_targets, old.datum_targets);
+    assert_eq!(after.tolerances.len(), old.tolerances.len() + 1);
+    let pos = after
+        .tolerances
+        .iter()
+        .find(|t| matches!(t.target, ToleranceTarget::Feature(x) if after.features[x.0] == faces(&free)))
+        .expect("the added position tolerance");
+    assert_eq!(pos.kind, ToleranceKind::Position);
+    let cited: Vec<u64> = pos
+        .datums
+        .as_ref()
+        .unwrap()
+        .compartments()
+        .iter()
+        .map(|c| entity(&w.doc, &w.read, c.references[0].datum.0))
+        .collect();
+    assert_eq!(cited, vec![a, c]);
+
+    // Face 74 is not where A's targets lie (face 411).
+    match write(&f, &[(PartId(0), add(74))], Mode::Add) {
+        Err(WriteError::Refused(r)) => {
+            assert_eq!(r[0].item, ItemRef::Datum(0));
+            assert!(
+                r[0].why.contains("other faces")
+                    && r[0].why.contains("targets on faces 411")
+                    && r[0].why.contains("faces 74"),
+                "{}",
+                r[0].why
+            );
+        }
+        other => panic!("refused: {:?}", other.err()),
+    }
+}
+
+/// A location measured from a datum (CTC-02's B, the centre plane its targets set up, for
+/// specify-pmi#317): Add writes a `dimensional_location` whose `relating_shape_aspect` is the
+/// file's `datum` B itself, and it reads back as a location from that datum. A location from
+/// B's faces still relates the faces' shape aspect. Its callout measures along B's plane
+/// normal (x) when the nominal fits, and is refused with a reason, not measured along y, when
+/// it does not.
+#[test]
+fn add_writes_a_location_from_a_datum_as_relating_the_datum() {
+    let f = fixture("ap242/nist/nist_ctc_02_asme1_ap242-e2.stp.gz");
+    let r0 = pmi::read(&f.doc, &f.parts).unwrap();
+    let old = &r0.parts[0];
+    let b = old
+        .datums
+        .iter()
+        .position(|d| d.label().as_str() == "B")
+        .unwrap();
+    let b_entity = r0.provenance.parts[0].datums[b]
+        .iter()
+        .copied()
+        .find(|&id| {
+            matches!(f.doc.get(id), Some(RawEntity::Simple { name, .. })
+                if name.eq_ignore_ascii_case("datum"))
+        })
+        .unwrap();
+    // A hole 20 mm from B's centre plane x = 0, its axis across x.
+    let hole = vec![470];
+    let location = |from: usize, nominal: &str| {
+        let mut built = Dimension::new(
+            DimensionKind::Location {
+                from: FeatureId(from),
+                to: FeatureId(2),
+                kind: LocationKind::LinearDistance,
+                path: None,
+                directed: false,
+                angle: None,
+            },
+            DimTolerance::None,
+        );
+        built.nominal = Some(mm(nominal));
+        built
+    };
+    let mut add = PartPmi::default();
+    // B as Specify plans it: the faces its targets lie on, resolved to the file's datum.
+    add.features = vec![
+        faces(&[4, 6, 13, 19]),
+        Feature::Datum(DatumId(0)),
+        faces(&hole),
+    ];
+    add.datums = vec![datum("B", 0)];
+    add.dimensions = vec![location(1, "20"), location(0, "341"), location(1, "340")];
+    let w = write(&f, &[(PartId(0), add)], Mode::Add).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(w.report.reused_datums.len(), 1);
+    let relating: Vec<(u64, Vec<String>)> = w
+        .added()
+        .into_iter()
+        .filter(|&id| w.names(id) == ["dimensional_location"])
+        .map(|id| {
+            let t = w.text(id);
+            let refs: Vec<u64> = t
+                .split('#')
+                .skip(2)
+                .map(|x| {
+                    x.trim_end_matches(|c: char| !c.is_ascii_digit())
+                        .split(|c: char| !c.is_ascii_digit())
+                        .next()
+                        .unwrap()
+                        .parse()
+                        .unwrap()
+                })
+                .collect();
+            (refs[0], w.names(refs[0]))
+        })
+        .collect();
+    assert_eq!(relating.len(), 3, "{relating:?}");
+    let datum = (b_entity, vec!["datum".to_string()]);
+    assert_eq!(relating.iter().filter(|r| **r == datum).count(), 2);
+    assert!(
+        relating
+            .iter()
+            .any(|(id, n)| *id != b_entity && n.iter().any(|n| n.ends_with("shape_aspect"))),
+        "{relating:?}"
+    );
+
+    // Read back: the location from B ends on the datum itself; nothing else changed.
+    let after = &w.read.parts[0];
+    assert_eq!(after.datums, old.datums);
+    assert_eq!(after.dimensions.len(), old.dimensions.len() + 3);
+    let from_datum: Vec<&Dimension> = after
+        .dimensions
+        .iter()
+        .filter(|d| {
+            matches!(d.kind, DimensionKind::Location { from, .. }
+                if matches!(after.features[from.0], Feature::Datum(x) if x.0 == b))
+        })
+        .collect();
+    assert_eq!(from_datum.len(), 2);
+    let DimensionKind::Location { to, .. } = from_datum[0].kind else {
+        unreachable!()
+    };
+    assert_eq!(after.features[to.0], faces(&hole));
+    assert_eq!(from_datum[0].nominal, Some(mm("20.")));
+    #[cfg(feature = "presentation")]
+    {
+        let defs = read_part_definitions(w.doc.bytes()).unwrap();
+        let part = haecceity::step::read_part(w.doc.bytes(), &defs[0]).unwrap();
+        let ms = haecceity::presentation::linear::measurements(&part, &defs[0], after);
+        // The location from the datum (not from B's faces) with this nominal.
+        let measured = |nominal: &str| {
+            let i = after
+                .dimensions
+                .iter()
+                .position(|d| {
+                    d.nominal == Some(mm(nominal)) && from_datum.iter().any(|x| std::ptr::eq(*x, d))
+                })
+                .unwrap();
+            ms[i].as_ref().map(|m| m.direction)
+        };
+        let along = measured("20.").expect("measured from B's plane");
+        assert!((along[0].abs() - 1.).abs() < 1e-9, "{along:?}");
+        assert_eq!(measured("340."), None);
+        assert_eq!(
+            w.report
+                .presentation_warnings
+                .iter()
+                .filter(|m| m.contains("not the distance from the datum's plane"))
+                .count(),
+            1,
+            "{:?}",
+            w.report.presentation_warnings
+        );
+    }
+    // Written again as read, it reads back the same.
+    let again = written(&f, after);
+    assert!(pmi::write::differences(after, &again.read.parts[0]).is_empty());
+}
+
+/// FTC-10's hole on faces 238/239 runs along y; the reader derives its axis as `-0., 1., 0.`.
+/// A derived axis written as `0, 1, 0` (as Specify states it) verifies: a negative zero is
+/// zero, not a different axis (Specify's Save on FTC-10 was refused for it).
+#[test]
+fn a_derived_axis_stated_with_zero_verifies_against_a_negative_zero() {
+    let f = fixture("ap242/nist/nist_ftc_10_asme1_ap242-e2.stp.gz");
+    let l = |t: &str| length(t, LengthUnit::Millimetre);
+    let mut axis = DerivedGeometry::new(
+        DerivedGeometryKind::Axis,
+        [l("31.9"), l("21"), l("-30")],
+        Direction([dec("0"), dec("1"), dec("0")]),
+    );
+    axis.deriving_faces = vec![FaceIndex(238), FaceIndex(239)];
+    axis.radius = Some(l("1.2295"));
+    let mut p = PartPmi::default();
+    p.features = vec![
+        faces(&[238, 239]),
+        Feature::Derived {
+            kind: DerivedKind::Derived,
+            from: vec![FeatureId(0)],
+            geometry: Some(DerivedGeometryId(0)),
+        },
+        faces(&free_faces(&f, 0, 1)),
+    ];
+    p.derived_geometry = vec![axis];
+    p.dimensions = vec![{
+        let mut built = Dimension::new(
+            DimensionKind::Location {
+                from: FeatureId(1),
+                to: FeatureId(2),
+                kind: LocationKind::LinearDistance,
+                path: None,
+                directed: false,
+                angle: None,
+            },
+            DimTolerance::None,
+        );
+        built.nominal = Some(mm("10"));
+        built
+    }];
+    let w = write(&f, &[(PartId(0), p.clone())], Mode::Add).unwrap_or_else(|e| panic!("{e}"));
+    let read = &w.read.parts[0];
+    let g = read
+        .features
+        .iter()
+        .find_map(|x| match x {
+            Feature::Derived {
+                geometry: Some(g), ..
+            } => Some(&read.derived_geometry[g.0]),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(g.direction.0[0].as_str(), "-0");
+    assert_verified_as(&f, &w, &p, Mode::Add);
 }
 
 /// Remove on a specify-core-written file removes exactly its PMI: nothing is read afterwards,
@@ -3834,6 +4186,291 @@ fn a_part_written_alone_reads_back_its_notes() {
         Row::new(Source::Material, "MATERIAL: Steel C45"),
     ]);
     assert_general_notes_names(&f.doc, blocks[0], &expected);
+}
+
+/// An area target that shares its face owns the face's usage (§6.6.2 Figure 44), but nothing
+/// else is written on the target: a flatness on that face and the placed targets lying on it
+/// (§6.6.3) relate to a plain shape aspect of the face, composed of the target, and read back.
+#[test]
+fn features_on_an_area_targets_face_are_not_the_target() {
+    use common::pmi_usage::{is_a, reference};
+    let mut p = common::pmi_targets::separate_support(common::pmi_targets::every_kind());
+    p.tolerances.push(tolerance(
+        ToleranceKind::Flatness,
+        ToleranceTarget::Feature(FeatureId(1)),
+        "0.02",
+    ));
+    let w = written(&gap_spool(), &p);
+    let area = w
+        .doc
+        .ids()
+        .find(|&id| {
+            is_a(&w.doc, id, "datum_target")
+                && test_attribute(&w.doc, id, "shape_aspect", "description")
+                    == Some(&Attribute::String("area".into()))
+        })
+        .unwrap();
+    let plain = |id: u64| matches!(w.doc.get(id), Some(RawEntity::Simple { name, .. }) if name.eq_ignore_ascii_case("shape_aspect"));
+    let flatness = w
+        .doc
+        .ids()
+        .find(|&id| is_a(&w.doc, id, "flatness_tolerance"))
+        .unwrap();
+    let face = reference(
+        &w.doc,
+        flatness,
+        "geometric_tolerance",
+        "toleranced_shape_aspect",
+    )
+    .unwrap();
+    assert!(plain(face), "flatness on #{face}");
+    let supports: Vec<_> = w
+        .doc
+        .ids()
+        .filter(|&id| is_a(&w.doc, id, "feature_for_datum_target_relationship"))
+        .map(|id| {
+            reference(
+                &w.doc,
+                id,
+                "shape_aspect_relationship",
+                "relating_shape_aspect",
+            )
+            .unwrap()
+        })
+        .collect();
+    assert_eq!(supports.len(), 5);
+    assert!(supports.iter().all(|&s| s == face), "{supports:?} {face}");
+    assert!(w.doc.referrers(face).iter().any(|&r| {
+        is_a(&w.doc, r, "shape_aspect_relationship")
+            && reference(
+                &w.doc,
+                r,
+                "shape_aspect_relationship",
+                "related_shape_aspect",
+            ) == Some(area)
+    }));
+}
+
+/// PMI practice §8.3: Add to NIST's CTC-05, presented only by polylines (22 curve
+/// occurrences), writes its new callouts as polylines too, never tessellated, and each new
+/// callout reads back linked to the item it presents.
+#[cfg(feature = "presentation")]
+#[test]
+fn add_to_a_polyline_file_writes_polyline_callouts() {
+    use common::pmi_usage::is_a;
+    let f = fixture("ap242/nist/nist_ctc_05_asme1_ap242.stp.gz");
+    let count = |doc: &Document, ty: &str| doc.ids().filter(|&id| is_a(doc, id, ty)).count();
+    assert_eq!(count(&f.doc, "annotation_curve_occurrence"), 22);
+    assert_eq!(count(&f.doc, "tessellated_annotation_occurrence"), 0);
+    let free = free_faces(&f, 0, 1);
+    let mut p = PartPmi::default();
+    p.features = vec![faces(&[free[0]])];
+    p.datums = vec![datum("Z", 0)];
+    p.tolerances = vec![tolerance(
+        ToleranceKind::Flatness,
+        ToleranceTarget::Feature(FeatureId(0)),
+        "0.05",
+    )];
+    let w = write(&f, &[(PartId(0), p)], Mode::Add).unwrap();
+    assert_eq!(count(&w.doc, "tessellated_annotation_occurrence"), 0);
+    let new: Vec<_> = w.read.callouts.iter().filter(|c| c.id > w.max).collect();
+    assert_eq!(new.len(), 2, "the datum symbol and the flatness frame");
+    assert_eq!(count(&w.doc, "annotation_curve_occurrence"), 22 + 2);
+    for c in new {
+        assert!(
+            c.links.len() == 1 && !c.links[0].targets.is_empty(),
+            "{}: {:?}",
+            c.name,
+            c.links
+        );
+    }
+    common::pmi_conformance::assert_conforms(&w.doc);
+}
+
+/// #395: every datum target gets one symbol, a callout named for its label whose set is
+/// Table 18's 'datum target', linked (§7.3) to that target alone: all seven shapes in
+/// `datum_targets`, CTC-02's nine (A1–A3, B1–B4, C1, K1). As in NIST's CTC-02, a datum
+/// established only by targets gets no separate datum symbol: §7.3 links presentation to
+/// datum features and targets, never to a datum.
+#[cfg(feature = "presentation")]
+#[test]
+fn every_datum_target_reads_back_with_its_own_symbol() {
+    for (name, labels) in [
+        (
+            "datum_targets",
+            vec!["A1", "A2", "A3", "A4", "A5", "A6", "A7"],
+        ),
+        (
+            "nist_ctc_02_targets",
+            vec!["A1", "A2", "A3", "B1", "B2", "B3", "B4", "C1", "K1"],
+        ),
+    ] {
+        let f = open(&write_dir().join(format!("{name}.step.gz")));
+        let reading = pmi::read(&f.doc, &f.parts).unwrap();
+        let p = &reading.parts[0];
+        let mut found = Vec::new();
+        for (i, t) in p.datum_targets.iter().enumerate() {
+            let d = p
+                .datums
+                .iter()
+                .find(|d| d.targets().contains(&DatumTargetId(i)))
+                .unwrap();
+            let label = format!("{}{}", d.label().as_str(), t.number());
+            let symbols: Vec<_> = reading
+                .callouts
+                .iter()
+                .filter(|c| {
+                    c.links.iter().any(|l| {
+                        l.targets
+                            .iter()
+                            .any(|t| t.item == PresentedItem::DatumTarget(DatumTargetId(i)))
+                    })
+                })
+                .collect();
+            assert_eq!(symbols.len(), 1, "{name} {label} {symbols:#?}");
+            let c = symbols[0];
+            assert_eq!(c.name, format!("Datum target {label}"), "{name}");
+            assert_eq!(c.links.len(), 1, "{name} {label}");
+            // An explicit (area or curve) target's aspect is also its feature's.
+            assert!(
+                c.links[0]
+                    .targets
+                    .iter()
+                    .all(|x| x.item == PresentedItem::DatumTarget(DatumTargetId(i))
+                        || matches!(t.shape(), TargetShape::Area(f) | TargetShape::Curve(f)
+                        if x.item == PresentedItem::Feature(*f))),
+                "{name} {label}: {:?}",
+                c.links[0].targets
+            );
+            // §6.6.1 / §6.6.2: each target has a property_definition; an area target's
+            // face is identified by a usage whose definition is the target itself.
+            let entity = c.links[0].definition;
+            let users = |ty: &str, declared: &str, attribute: &str| {
+                f.doc
+                    .referrers(entity)
+                    .iter()
+                    .filter(|&&r| {
+                        common::pmi_usage::is_a(&f.doc, r, ty)
+                            && common::pmi_usage::reference(&f.doc, r, declared, attribute)
+                                == Some(entity)
+                    })
+                    .count()
+            };
+            assert_eq!(
+                users("property_definition", "property_definition", "definition"),
+                1,
+                "{name} {label}"
+            );
+            if matches!(t.shape(), TargetShape::Area(_)) {
+                assert_eq!(
+                    users(
+                        "geometric_item_specific_usage",
+                        "item_identified_representation_usage",
+                        "definition"
+                    ),
+                    1,
+                    "{name} {label}"
+                );
+            }
+            // Each occurrence's set is Table 18's 'datum target'; its strokes, per occurrence.
+            let reals = |a: &Attribute| match a {
+                Attribute::List(v) => v
+                    .iter()
+                    .map(|x| match x {
+                        Attribute::Real(r) => *r,
+                        Attribute::Integer(i) => *i as f64,
+                        _ => panic!("coordinate"),
+                    })
+                    .collect::<Vec<_>>(),
+                _ => panic!("list"),
+            };
+            let occurrences: Vec<Vec<Vec<[f64; 3]>>> = refs_of(&f.doc, c.id)
+                .into_iter()
+                .map(|o| {
+                    let set = *refs_of(&f.doc, o).last().unwrap();
+                    assert_eq!(
+                        test_attribute(&f.doc, set, "representation_item", "name"),
+                        Some(&Attribute::String("datum target".into())),
+                        "{name} {label}"
+                    );
+                    let curves = refs_of(&f.doc, set)[0];
+                    let list = refs_of(&f.doc, curves)[0];
+                    let Some(Attribute::List(coords)) =
+                        test_attribute(&f.doc, list, "coordinates_list", "position_coords")
+                    else {
+                        panic!("coordinates")
+                    };
+                    let coords: Vec<[f64; 3]> = coords
+                        .iter()
+                        .map(|p| reals(p).try_into().unwrap())
+                        .collect();
+                    let Some(Attribute::List(strips)) =
+                        test_attribute(&f.doc, curves, "tessellated_curve_set", "line_strips")
+                    else {
+                        panic!("strips")
+                    };
+                    strips
+                        .iter()
+                        .map(|s| reals(s).iter().map(|&i| coords[i as usize - 1]).collect())
+                        .collect()
+                })
+                .collect();
+            // A placed target's leader starts at the target. On its surface: a point's cross
+            // there (CTC-02's targets on isolated points too); a circle's ring of its diameter
+            // with section lines; a rectangle's closed outline with section lines; a circular
+            // curve's ring alone. Other targets draw nothing on the surface.
+            if let Some(placement) = t.placement() {
+                let at = placement.origin.each_ref().map(|l| l.value.to_f64());
+                let near = |p: [f64; 3]| (0..3).all(|k| (p[k] - at[k]).abs() < 1e-5);
+                let distance =
+                    |p: [f64; 3]| (0..3).map(|k| (p[k] - at[k]).powi(2)).sum::<f64>().sqrt();
+                assert!(
+                    near(occurrences[0].last().unwrap()[0]),
+                    "{name} {label}: leader tip"
+                );
+                let surface = occurrences.get(1).cloned().unwrap_or_default();
+                let ring = |d: &Length| {
+                    surface.iter().any(|l| {
+                        l.len() > 4
+                            && l.iter()
+                                .all(|&p| (distance(p) - d.value.to_f64() / 2.).abs() < 1e-4)
+                    })
+                };
+                let closed = |l: &Vec<[f64; 3]>| l.len() > 4 && l.first() == l.last();
+                let hatched = surface.iter().filter(|l| l.len() == 2).count() >= 3;
+                match t.shape() {
+                    TargetShape::Point => assert!(
+                        surface.len() == 2
+                            && surface.iter().all(|l| l.len() == 2
+                                && near([0, 1, 2].map(|k| (l[0][k] + l[1][k]) / 2.))),
+                        "{name} {label}: cross {surface:?}"
+                    ),
+                    TargetShape::Circle { diameter } => {
+                        assert!(ring(diameter) && hatched, "{name} {label}")
+                    }
+                    TargetShape::CircularCurve { diameter } => {
+                        assert!(ring(diameter) && surface.len() == 1, "{name} {label}")
+                    }
+                    TargetShape::Rectangle { .. } => assert!(
+                        surface.iter().filter(|l| closed(l)).count() == 1 && hatched,
+                        "{name} {label}"
+                    ),
+                    _ => assert!(surface.is_empty(), "{name} {label}"),
+                }
+            }
+            found.push(label);
+        }
+        found.sort();
+        assert_eq!(found, labels, "{name}");
+        assert!(
+            !reading.callouts.iter().any(|c| c.links.iter().any(|l| l
+                .targets
+                .iter()
+                .any(|t| matches!(t.item, PresentedItem::Datum(d)
+                    if p.datums[d.0].feature().is_none())))),
+            "{name}: a symbol for a datum established only by targets"
+        );
+    }
 }
 
 /// These six AP203 files (the corpus's copies of NIST's) have only the two closed upgrade
@@ -9336,12 +9973,14 @@ fn edition_one_add_notes_succeeds_without_upgrading_or_repairing_source() {
 #[test]
 fn nist_replace_presentation_counts_match_main() {
     use common::pmi_usage::is_a;
+    // #395: one generated symbol per datum target, and a second occurrence on the
+    // surface for each point, circle, rectangle and circular-curve target.
     for (name, callouts, occurrences, removed) in [
         ("nist_ctc_01_asme1_ap242-e1", 21, 21, 487),
-        ("nist_ctc_02_asme1_ap242-e2", 37, 37, 1473),
+        ("nist_ctc_02_asme1_ap242-e2", 37 + 9, 37 + 9 + 9, 1473),
         ("nist_ctc_03_asme1_ap242-e2", 29, 30, 939),
-        ("nist_ctc_05_asme1_ap242", 20, 40, 96),
-        ("nist_ftc_06_asme1_ap242-e2", 64, 65, 2066),
+        ("nist_ctc_05_asme1_ap242", 20 + 2, 40 + 2 + 2, 96),
+        ("nist_ftc_06_asme1_ap242-e2", 64 + 6, 65 + 6 + 2, 2066),
         ("nist_stc_10_asme1_ap242-e2", 96, 96, 2459),
     ] {
         let input = fixture(&format!("ap242/nist/{name}.stp.gz"));

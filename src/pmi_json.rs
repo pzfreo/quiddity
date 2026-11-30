@@ -973,6 +973,7 @@ fn feature_json(f: &Feature) -> Json {
                 .opt("geometry", geometry.map(|g| json!(g.0)))
                 .done(),
         ),
+        Feature::Datum(d) => one("datum", json!(d.0)),
         _ => unreachable!("haecceity is pinned exactly; every variant is mapped"),
     }
 }
@@ -982,9 +983,10 @@ fn feature_id(v: &Json, path: &str) -> R<FeatureId> {
 }
 
 fn feature_from(v: &Json, path: &str) -> R<Feature> {
-    let (tag, x, p) = tagged(v, path, &["items", "group", "derived"])?;
+    let (tag, x, p) = tagged(v, path, &["items", "group", "derived", "datum"])?;
     Ok(match tag {
         "items" => Feature::Items(list(x, &p, anchor_from)?),
+        "datum" => Feature::Datum(DatumId(uint(x, &p)?)),
         "group" => {
             let o = object(x, &p, &["kind", "members"])?;
             let kind = match o.req_with("kind", |v, p| term(&GROUP_KINDS, v, p))? {

@@ -72,6 +72,7 @@ fn node(kind: &str) -> Node {
                     ("geometry", Choice(&[Ref("DerivedGeometryId"), Null])),
                 ]),
             )]),
+            Fields(&[("datum", Ref("DatumId"))]),
         ]),
         "DerivedGeometry" => Fields(&[
             ("kind", Ref("DerivedGeometryKind")),

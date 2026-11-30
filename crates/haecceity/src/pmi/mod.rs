@@ -14,6 +14,7 @@
 //! Append preserves foreign callouts and symbol representations.
 
 mod derived;
+mod frames;
 pub mod model;
 mod read;
 pub(crate) use read::{
@@ -21,6 +22,7 @@ pub(crate) use read::{
 };
 pub(crate) mod sites;
 pub mod standards;
+mod targets;
 pub(crate) mod text;
 mod unit_identity;
 pub mod verify;
@@ -31,10 +33,15 @@ pub mod write;
 // as display text from a separately stated material name, without empty text.
 pub(crate) const MATERIAL_ID_FALLBACK_REP: &str = "material identification (no separate name)";
 
+pub use frames::{
+    Basis, DatumFrame, DatumPlane, FRAME_ANGLE_TOLERANCE, FRAME_LINEAR_TOLERANCE, FrameDatum,
+    FrameFinding, NotDetermined, Simulated, SourceGrade, datum_frames,
+};
 pub use model::*;
 pub use read::read;
 #[cfg(feature = "json-import")]
 pub use read::read_native;
+pub use targets::{NoTargetFaces, TARGET_ON_FACE_TOLERANCE, TargetFaces, TargetOn, target_faces};
 pub use verify::{Problem, Snapshot, Verification, verify};
 pub use without::without;
 pub(crate) use without::{Kept, without_kept};

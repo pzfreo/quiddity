@@ -70,7 +70,8 @@ pub fn coincident(input: &Input, required: &[Required]) -> BTreeMap<Id, Vec<Feat
 impl Input {
     /// The unit direction a stated location from `from` to `to` measures along, by the rule
     /// `plan` locates by: the normal of a principal plane (`planes`, `ends`, step heights) or
-    /// inclined plane it measures from, else of the one it measures to; between two axes or
+    /// inclined plane or stated datum plane (`datum:<label>`) it measures from, else of the one
+    /// it measures to; between two axes or
     /// points (holes, pattern centres), the one principal axis their offset lies along once each
     /// hole's own axis component is removed (as a pitch is). `None` when that offset is zero or
     /// spans more than one principal axis, or a hole's axis is on no principal axis or not
@@ -97,10 +98,19 @@ impl Input {
                 .find(|p| p.support.feature == s.feature)
                 .map(|p| p.direction)
         };
+        // A datum's stated plane (`datum:<label>`).
+        let datum = |s: &Support| {
+            self.datums
+                .iter()
+                .find(|d| d.plane.is_some() && d.plane_feature() == s.feature)
+                .and_then(|d| super::rules::datum_direction(self, d))
+        };
         if let Some(d) = principal_plane(from)
             .or_else(|| inclined(from))
+            .or_else(|| datum(from))
             .or_else(|| principal_plane(to))
             .or_else(|| inclined(to))
+            .or_else(|| datum(to))
         {
             return Some(d);
         }

@@ -228,6 +228,7 @@ impl Reader<'_> {
                     self.deriving_faces(st, m, seen, faces)?;
                 }
             }
+            Feature::Datum(_) => return Err("a datum is not a deriving aspect".into()),
         }
         Ok(())
     }

@@ -109,6 +109,11 @@ pub fn feature_site(part: &Part, p: &PartPmi, f: FeatureId) -> Option<(V3, V3, u
                     faces(p, *f, depth + 1, out);
                 }
             }
+            Feature::Datum(d) => {
+                for f in p.datum_supports(*d) {
+                    faces(p, f, depth + 1, out);
+                }
+            }
         }
     }
     let mut fs = Vec::new();

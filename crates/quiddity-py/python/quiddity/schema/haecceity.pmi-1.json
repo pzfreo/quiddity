@@ -527,6 +527,18 @@
             "derived"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "datum": {
+              "$ref": "#/$defs/DatumId"
+            }
+          },
+          "required": [
+            "datum"
+          ],
+          "additionalProperties": false
         }
       ]
     },

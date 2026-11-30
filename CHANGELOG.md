@@ -4,6 +4,96 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## 0.7.0-rc.6 (2026-11-30)
+
+### Added
+
+- `haecceity::pmi::target_faces(part, pmi)` (for specify-pmi#317): for each target of each
+  datum, the part faces it lies on, keyed by datum, label, target id and number. `Stated` when
+  the file's own link names faces (an area or curve target's feature, else the target's
+  `feature_for_datum_target_relationship`); otherwise measured from the target's placement
+  origin within `TARGET_ON_FACE_TOLERANCE` (1e-6) of the part's bounding diagonal: `Measured`
+  (one face), `Ambiguous` (an edge or vertex: all candidates) or `None` (no placement, or on no
+  face). Only the origin is used, not the target's size or axis. NIST CTC-02's point targets,
+  which sit on isolated points, now give A1–A3 → face 411, B1–B4 → 4, 19, 6, 13 and C1 → 18.
+- `haecceity::pmi::datum_frames(part, pmi)` (for specify-pmi#317): for each datum system
+  that cites a datum with targets, the datum reference frame in precedence order. A datum with
+  targets and no feature gets a simulated plane (point, outward normal from its faces) labelled
+  with its `Basis` (three or more coplanar targets; perpendicular to higher datums through the
+  targets; centre plane from opposed targets (equalizing); a single area target's flat face), or
+  `NotDetermined` with a reason (too few, collinear, non-coplanar/stepped, not symmetric,
+  movable, would define an axis, no face, common datum, higher datum without a plane); never a
+  best fit. Datums with a feature are `FromFeature` (their faces, and a plane only when those
+  are flat and coplanar). Findings report draft (face inclined to its simulated plane) and a
+  target axis that disagrees with its face. Tolerances `FRAME_LINEAR_TOLERANCE` (1e-5 of the
+  bounding diagonal) and `FRAME_ANGLE_TOLERANCE` (1e-4 rad). NIST CTC-02: A z = −330, B the
+  centre plane x = 0 (2° draft reported), C y = 9.778, K y = 812. Rules and source grades in
+  `docs/step-ap242.md`, "Datum reference frames from datum targets".
+- `dimensioning::Datum.plane` (`DatumPlane { at, normal, body }`, optional, absent in older JSON;
+  `Datum::with_plane`, `Datum::plane_feature`): a datum given by its plane rather than faces,
+  such as one set by datum targets with no face on its plane (CTC-02's centre plane B). A stated
+  plane wins over the faces: a principal normal gives that axis's origin, another normal the
+  origin of the inclined line parallel to it. The origin is a `datum:<label>` support at the
+  plane, carrying the datum's faces for attachment and their solid when they share one
+  (`Input::location_direction` reads it too), so locations read
+  `dim:datum:<label>/to/<to>/<axis>`. Face-given datums plan as before. For specify-pmi#317.
+- `pmi::write` draws a datum target symbol for every datum target it writes: the ISO 5459 /
+  ASME Y14.5 circle divided horizontally, the label (`A1`) below and an area target's size
+  (`⌀85`, `5×3`) above, with a leader to the target and, for a point target, its cross at the
+  point. Each is a tessellated callout whose set is named 'datum target' (CAx-IF PMI 4.1 §8.4
+  Table 18), in its own annotation plane, linked to its target by a
+  `draughting_model_item_association` (§7.3), so tools that import only PMI with a callout (Solid
+  Edge) see the targets. A datum established only by targets gets no separate datum symbol, as in
+  NIST's CTC-02: §7.3 links presentation to datum features and targets, not to a datum. Semantic
+  output and existing callouts are unchanged; the symbols are placed after them.
+  `presentation::datum_target` and `presentation::gdt::cad_datum_target` give the symbol's
+  geometry. For #395.
+- The datum target symbol also draws the target on its surface, as a second coplanar
+  occurrence of the callout (§8.3.1): a point target's cross, a circle's or rectangle's outline
+  with section lines (ASME Y14.5M-1994 area target), a circular curve's outline. For #395.
+- `pmi::Feature::Datum(DatumId)` (for specify-pmi#317): a location dimension's end may be a
+  datum itself, such as a centre plane its targets set up (CTC-02's B, x = 0), rather than the
+  datum's faces. The writer makes the `dimensional_location`'s relating (or related)
+  `shape_aspect` the `datum` entity (a `datum` is a `shape_aspect`; CAx-IF PMI 4.1 §5.1.1 takes
+  any shape aspect as an end), reusing the file's datum in Add; the reader reads such a
+  location back to the same model, and the JSON forms carry it as `{"datum": <id>}`. Model
+  validation refuses it anywhere but a location's `from`/`to` (not both). A callout measures
+  from the datum's plane where `datum_frames` determines one (in Add, the file's datum), along
+  that plane's normal only; a nominal that is not the distance along the normal gets no measured
+  callout and a `presentation_warnings` entry, rather than being measured along another axis.
+  Otherwise it measures from what the datum rests on. Misusing it is refused as "a datum can
+  only be a location's end". Feature-origin locations are written as before.
+
+### Changed
+
+- PMI write, add mode (for specify-pmi#317): a planned datum whose label the file sets up by
+  datum targets is resolved to the file's datum when the planned datum feature is exactly the
+  union of the faces `target_faces` gives for its targets (`Stated` or `Measured`; `Ambiguous`
+  and `None` targets add nothing, and at least one face must be found). New frames cite the
+  file's datum; its targets, their relationships and presentation stay as written, and no datum
+  feature is made on those faces. A datum with both a feature and targets (FTC-10's K, L)
+  matches on its feature, now also when that feature is a group (compared on its members'
+  faces). Any other mismatch is refused as before, and for a datum set up by targets the
+  refusal names the targets' faces and the planned ones.
+
+### Fixed
+
+- NIST SFA conformance of written PMI (CAx-IF PMI 4.1), for #395:
+  - every datum target has its `property_definition`, an area or curve target too (§6.6.1,
+    §6.6.2);
+  - an area target on a face another feature also uses owns the face's usage, so its
+    geometry is identified with the target as definition (§6.6.2 Figure 44); features on that
+    face (a tolerance's, placed targets' supports) stay their own shape aspects, composed of
+    the target, and the reader reads that composition;
+  - Add cites a kept `datum_system` equal to the frame it needs instead of writing a second
+    (§6.9.7);
+  - Add to a file presented only by polylines writes its callouts as
+    `annotation_curve_occurrence` polylines, not tessellated (§8.3).
+- PMI verification (`pmi::verify`, `write::differences`) takes a direction ratio or coordinate
+  of `-0` as `0`: Specify's Save on NIST FTC-10 was refused because the reader derives the hole axis on
+  faces 238/239 as (-0, 1, 0) while Specify states (0, 1, 0), so the planned derived axis read
+  back as "not written".
+
 ## 0.7.0-rc.5 (2026-11-30)
 
 ### Fixed

@@ -1499,7 +1499,13 @@ impl<'a> Reader<'a> {
             else {
                 continue;
             };
-            if self.is(m, "datum") || self.is(m, "datum_target") {
+            // An explicit (area or curve) target that itself identifies the geometry of a
+            // face it shares (§6.6.2 Figure 44, the writer's one usage per face) composes the
+            // features on that face; other targets and datums never do.
+            if self.is(m, "datum")
+                || (self.is(m, "datum_target")
+                    && (self.is(m, "placed_datum_target_feature") || self.usages(m).is_empty()))
+            {
                 continue;
             }
             out.push((r, m));
@@ -1567,6 +1573,24 @@ impl<'a> Reader<'a> {
         }
         st.nesting += 1;
         true
+    }
+
+    /// The end of a location: the datum itself where `id` is a read `datum` (a location
+    /// measured from a datum), else the feature of shape aspect `id`.
+    fn location_end(&mut self, st: &mut PartState, id: u64) -> Option<FeatureId> {
+        let Some(&datum) = st.datums.get(&id) else {
+            return self.feature(st, id);
+        };
+        if let Some(&r) = st.features.get(&id) {
+            return r;
+        }
+        let fid = FeatureId(st.pmi.features.len());
+        st.pmi.features.push(Feature::Datum(datum));
+        st.prov.features.push(vec![id]);
+        // The datum holds the instance's identifier and presentation.
+        st.identifiers.features.push(None);
+        st.features.insert(id, Some(fid));
+        Some(fid)
     }
 
     /// The feature of shape aspect `id`, registered in the part (memoised).
@@ -3045,7 +3069,8 @@ impl<'a> Reader<'a> {
                 .unwrap_or_default();
             let a = self.get_ref(id, "shape_aspect_relationship", "relating_shape_aspect")?;
             let b = self.get_ref(id, "shape_aspect_relationship", "related_shape_aspect")?;
-            let (Some(from), Some(to)) = (self.feature(st, a), self.feature(st, b)) else {
+            let (Some(from), Some(to)) = (self.location_end(st, a), self.location_end(st, b))
+            else {
                 self.find(
                     FindingKind::Unresolved,
                     part,
@@ -6588,6 +6613,7 @@ fn feature_has_face(pmi: &PartPmi, feature: FeatureId) -> bool {
             Feature::Group { members, .. } | Feature::Derived { from: members, .. } => {
                 pending.extend(members);
             }
+            Feature::Datum(_) => {}
         }
     }
     false

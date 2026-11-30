@@ -509,6 +509,10 @@ fn occt_semantic_features(p: &PartPmi) -> BTreeSet<usize> {
     let mut out = BTreeSet::new();
     while let Some(f) = todo.pop() {
         let c = f.0;
+        // A datum as a location's end is the datum itself, not a carrier of geometry.
+        if matches!(p.features[c], Feature::Datum(_)) {
+            continue;
+        }
         if out.insert(c)
             && let Feature::Group { members, .. } | Feature::Derived { from: members, .. } =
                 &p.features[c]
@@ -2833,6 +2837,9 @@ struct PartPlan<'a> {
     referenced: BTreeSet<usize>,
     /// Datums resolved to the part's existing datum (add): datum → (`#datum`, `#datum_feature`).
     existing_datums: BTreeMap<usize, (u64, Option<u64>)>,
+    /// Features not written: the planned datum feature of a datum resolved to the part's
+    /// existing datum set up by targets, which nothing else names.
+    unwritten: BTreeSet<usize>,
     /// Source datum entities with an equal replacement (including their feature content).
     replacement_datums: BTreeMap<u64, usize>,
     replacement_dimensions: BTreeMap<u64, usize>,
@@ -2843,6 +2850,9 @@ struct PartPlan<'a> {
     kept_occt_carriers: BTreeSet<u64>,
     /// Existing datum system names on the part (kept ones).
     system_names: BTreeSet<String>,
+    /// Add: the part's PMI as read, whose datums' planes callouts measure from.
+    #[cfg(feature = "presentation")]
+    existing_pmi: Option<PartPmi>,
 }
 
 impl<'a> PartPlan<'a> {
@@ -2938,6 +2948,7 @@ impl<'a> PartPlan<'a> {
             twins: BTreeSet::new(),
             referenced: BTreeSet::new(),
             existing_datums: BTreeMap::new(),
+            unwritten: BTreeSet::new(),
             replacement_datums: BTreeMap::new(),
             replacement_dimensions: BTreeMap::new(),
             retained_dimensions: BTreeSet::new(),
@@ -2945,6 +2956,8 @@ impl<'a> PartPlan<'a> {
             kept_groups: BTreeMap::new(),
             kept_occt_carriers: BTreeSet::new(),
             system_names: BTreeSet::new(),
+            #[cfg(feature = "presentation")]
+            existing_pmi: None,
         };
         if mode == Mode::Replace {
             let old = &read.parts[id.0];
@@ -3034,6 +3047,10 @@ impl<'a> PartPlan<'a> {
             }
         }
 
+        #[cfg(feature = "presentation")]
+        if self.mode == Mode::Add {
+            self.existing_pmi = Some(existing.clone());
+        }
         self.refusals.extend(model_refusals(self.id, p));
         for (i, t) in p.datum_targets.iter().enumerate() {
             if let Some(placement) = t.placement() {
@@ -3208,13 +3225,12 @@ impl<'a> PartPlan<'a> {
         // Features something refers to other than as a thread's or knurl's area or a thread's
         // runout.
         let mut referenced: BTreeSet<usize> = BTreeSet::new();
+        // The same, leaving out datums.
+        let besides_datums: BTreeSet<usize>;
         {
             let mut add = |f: FeatureId| {
                 referenced.insert(self.canonical[f.0]);
             };
-            for d in &p.datums {
-                d.feature().into_iter().for_each(&mut add);
-            }
             for d in &p.dimensions {
                 match &d.kind {
                     DimensionKind::Size { feature, path, .. } => {
@@ -3263,6 +3279,12 @@ impl<'a> PartPlan<'a> {
             }
             for s in &p.surface_textures {
                 s.on.into_iter().for_each(&mut add);
+            }
+            besides_datums = referenced.clone();
+            for d in &p.datums {
+                d.feature().into_iter().for_each(|f| {
+                    referenced.insert(self.canonical[f.0]);
+                });
             }
         }
         for (f, rs) in roles {
@@ -3336,6 +3358,10 @@ impl<'a> PartPlan<'a> {
                 }
             }
         }
+        // The faces each of the file's datum targets lies on, found once when first needed.
+        let mut target_faces: Option<Result<Vec<super::TargetFaces>, String>> = None;
+        // Planned datums resolved to a file datum set up by targets on the planned faces.
+        let mut on_targets: Vec<usize> = Vec::new();
         for (i, d) in p.datums.iter().enumerate() {
             if self.mode != Mode::Add {
                 continue;
@@ -3355,13 +3381,85 @@ impl<'a> PartPlan<'a> {
                         }
                         _ => None,
                     };
-                    old.targets().is_empty()
-                        && set(&existing.features[a.0]).is_some()
-                        && set(&existing.features[a.0]) == set(&p.features[b.0])
+                    // A grouped datum feature (FTC-10's K and L, also set up by targets)
+                    // matches on the faces of its members.
+                    let grouped = matches!(existing.features[a.0], Feature::Group { .. }) && {
+                        let faces = super::targets::stated_faces(existing, a);
+                        !faces.is_empty() && faces == super::targets::stated_faces(p, b)
+                    };
+                    grouped
+                        || set(&existing.features[a.0]).is_some()
+                            && set(&existing.features[a.0]) == set(&p.features[b.0])
                 }
                 _ => false,
             };
-            if !same {
+            // A datum the file sets up by targets is the planned one when the planned datum
+            // feature is exactly the faces its targets lie on (stated or measured; a target on
+            // an edge or on no face says nothing). The file's datum, targets and presentation
+            // stay as written; new frames cite it.
+            let mut by_targets = false;
+            if !same && !old.targets().is_empty() {
+                let found = target_faces.get_or_insert_with(|| {
+                    crate::step::read_part(self.doc.bytes(), self.def)
+                        .map(|part| super::target_faces(&part, existing))
+                        .map_err(|e| e.to_string())
+                });
+                let found = match found {
+                    Ok(found) => found,
+                    Err(why) => {
+                        let why = format!(
+                            "datum {} is set up by targets, whose faces could not be found ({why})",
+                            d.label()
+                        );
+                        self.refuse(ItemRef::Datum(i), why);
+                        continue;
+                    }
+                };
+                let mut faces: Vec<FaceIndex> = found
+                    .iter()
+                    .filter(|t| t.datum == DatumId(e))
+                    .filter_map(|t| match &t.faces {
+                        super::TargetOn::Stated(f) | super::TargetOn::Measured(f) => Some(f),
+                        _ => None,
+                    })
+                    .flatten()
+                    .copied()
+                    .collect();
+                faces.sort_unstable();
+                faces.dedup();
+                // The planned feature's faces, through groups.
+                let planned = d
+                    .feature()
+                    .map(|b| super::targets::stated_faces(p, b))
+                    .filter(|v| !v.is_empty());
+                by_targets = !faces.is_empty() && planned.as_ref() == Some(&faces);
+                if !by_targets {
+                    let list = |v: &[FaceIndex]| {
+                        v.iter()
+                            .map(|f| f.0.to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    };
+                    let on = if faces.is_empty() {
+                        "targets on no face found".to_string()
+                    } else {
+                        format!("targets on faces {}", list(&faces))
+                    };
+                    let plan = match &planned {
+                        Some(v) => format!("puts it on faces {}", list(v)),
+                        None => "does not put it on faces".to_string(),
+                    };
+                    self.refuse(
+                        ItemRef::Datum(i),
+                        format!(
+                            "the part already has datum {0} on other faces (one datum per label per part): datum {0} is set up by {on}; the plan {plan}",
+                            d.label()
+                        ),
+                    );
+                    continue;
+                }
+            }
+            if !same && !by_targets {
                 self.refuse(
                     ItemRef::Datum(i),
                     format!("the part already has datum {} on other faces (one datum per label per part)", d.label()),
@@ -3372,6 +3470,22 @@ impl<'a> PartPlan<'a> {
                 .iter()
                 .copied()
                 .find(|&x| is_a(self.doc, x, "datum"));
+            if by_targets {
+                match datum {
+                    Some(dx) => {
+                        self.existing_datums.insert(i, (dx, None));
+                        on_targets.push(i);
+                    }
+                    None => self.refuse(
+                        ItemRef::Datum(i),
+                        format!(
+                            "the part's datum {} could not be resolved to its instances",
+                            d.label()
+                        ),
+                    ),
+                }
+                continue;
+            }
             let feature = datum.and_then(|dx| {
                 self.doc.referrers(dx).iter().copied().find_map(|r| {
                     (is_a(self.doc, r, "shape_aspect_relationship")
@@ -3404,6 +3518,33 @@ impl<'a> PartPlan<'a> {
                         d.label()
                     ),
                 ),
+            }
+        }
+        // The planned datum feature of a datum resolved to the file's targets is not written as
+        // a datum feature: not at all when only that datum names it, else as a plain feature.
+        for &i in &on_targets {
+            let Some(f) = p.datums[i].feature() else {
+                continue;
+            };
+            let c = self.canonical[f.0];
+            let other_datum = p.datums.iter().enumerate().any(|(j, d)| {
+                !on_targets.contains(&j) && d.feature().is_some_and(|g| self.canonical[g.0] == c)
+            });
+            if other_datum {
+                continue;
+            }
+            let target_feature = p.datum_targets.iter().any(|t| {
+                matches!(t.shape(), TargetShape::Area(g) | TargetShape::Curve(g) if self.canonical[g.0] == c)
+                    || t.on().is_some_and(|g| self.canonical[g.0] == c)
+            });
+            if besides_datums.contains(&c)
+                || target_feature
+                || self.twins.iter().any(|(x, _)| *x == c)
+            {
+                self.roles.insert(c, Role::Plain);
+            } else {
+                self.roles.remove(&c);
+                self.unwritten.insert(c);
             }
         }
         if self.mode == Mode::Add {
@@ -3719,6 +3860,7 @@ impl<'a> PartPlan<'a> {
             .filter(|(_, (_, fx))| fx.is_some())
             .filter_map(|(d, _)| p.datums[*d].feature())
             .map(|f| self.canonical[f.0])
+            .chain(self.unwritten.iter().copied())
             .collect();
         let mut keys: BTreeMap<(R, Vec<R>), usize> = BTreeMap::new();
         let mut done = BTreeSet::new();
@@ -3781,8 +3923,38 @@ impl<'a> PartPlan<'a> {
             .filter(|(_, n)| *n > 1)
             .map(|(k, _)| k)
             .collect();
+        // §6.6.2 Figure 44: an explicit target's geometry is identified by a usage whose
+        // definition is the target. Where its face is shared, the target owns the face's one
+        // usage (UR1); every feature on the face is its own aspect, composed of the target, so
+        // tolerances and placed targets (§6.6.3) never relate to the target itself.
+        for (i, t) in p.datum_targets.iter().enumerate() {
+            if let TargetShape::Area(f) | TargetShape::Curve(f) = t.shape() {
+                let c = self.canonical[f.0];
+                let target = st.targets[&i];
+                if st.features.get(&c) != Some(&target)
+                    && let Feature::Items(items) = &p.features[c]
+                {
+                    for key in self.usage_keys(em, &st, items)? {
+                        if let (rep, [item]) = (key.0, key.1.as_slice())
+                            && st.shared_keys.contains(&key)
+                            && !st.shared.contains_key(&key)
+                            && !self.has_kept_usage(em, rep, *item)
+                        {
+                            Self::usage(em, target, rep, *item)?;
+                            st.shared.insert(key, target);
+                            st.target_carriers.insert(target);
+                        }
+                    }
+                }
+            }
+        }
         for i in 0..p.features.len() {
-            self.feature(em, &mut st, pds, i)?;
+            // A datum as a location's end is the datum's own instance, written below.
+            if !self.unwritten.contains(&self.canonical[i])
+                && !matches!(p.features[i], Feature::Datum(_))
+            {
+                self.feature(em, &mut st, pds, i)?;
+            }
         }
         // Resolve the graph of carriers reached by other semantic PMI only when an
         // outgoing controlled/support SAR might be read as composition by XCAF or SFA.
@@ -3799,7 +3971,11 @@ impl<'a> PartPlan<'a> {
                     .filter(|id| !em.removed.contains(id) && !em.retired.contains(id))
                     .map(R::Old),
             );
-            for i in self.occt_protected_features() {
+            for i in self
+                .occt_protected_features()
+                .into_iter()
+                .filter(|i| !self.unwritten.contains(i))
+            {
                 st.occt_protected.insert(st.features[&self.canonical[i]]);
                 if let Feature::Items(items) = &p.features[i]
                     && items.len() > 1
@@ -4127,7 +4303,12 @@ impl<'a> PartPlan<'a> {
             let c = self.canonical[f.0];
             if let Feature::Items(items) = &self.pmi.features[c] {
                 let own = (st.features.get(&c) == Some(&target)).then_some(c);
-                self.usages(em, st, pds, target, own, items)?;
+                // Items whose usage the target already owns (a shared face) need nothing more.
+                let mut keys = self.usage_keys(em, st, items)?;
+                keys.retain(|k| st.shared.get(k) != Some(&target));
+                if !keys.is_empty() {
+                    self.keyed_usages(em, st, pds, target, own, keys)?;
+                }
             } else {
                 let member = self.feature(em, st, pds, f.0)?;
                 em.simple(
@@ -4212,15 +4393,18 @@ impl<'a> PartPlan<'a> {
                 &d.0.iter().collect::<Vec<_>>(),
             )?);
         }
+        // §6.6.1 Figure 43 / §6.6.2 Figure 44: every target has its property_definition,
+        // an explicit one too (as NIST's FTC-10 writes), though only placed ones carry
+        // parameters.
+        let prop = em.simple(
+            "property_definition",
+            &[
+                ("name", s("")),
+                ("description", A::Unset),
+                ("definition", target.a()),
+            ],
+        )?;
         if !parameters.is_empty() {
-            let prop = em.simple(
-                "property_definition",
-                &[
-                    ("name", s("")),
-                    ("description", A::Unset),
-                    ("definition", target.a()),
-                ],
-            )?;
             let rep = em.simple(
                 "shape_representation_with_parameters",
                 &[
@@ -4375,6 +4559,11 @@ impl<'a> PartPlan<'a> {
             Feature::Group { members, .. } | Feature::Derived { from: members, .. } => {
                 members.iter().find_map(|m| self.feature_point(m.0))
             }
+            Feature::Datum(d) => self
+                .pmi
+                .datum_supports(*d)
+                .iter()
+                .find_map(|m| self.feature_point(m.0)),
         }
     }
 
@@ -4414,6 +4603,7 @@ impl<'a> PartPlan<'a> {
             Feature::Group { members, .. } | Feature::Derived { from: members, .. } => {
                 members.iter().find_map(|f| self.feature_axis(f.0))
             }
+            Feature::Datum(_) => None,
         }
     }
 
@@ -4480,9 +4670,28 @@ impl<'a> PartPlan<'a> {
             )
         };
         #[cfg(feature = "presentation")]
+        // Datums' planes, the file's first (a planned datum resolved to it carries no targets).
+        #[cfg(feature = "presentation")]
+        let planes = presentation_part.as_ref().map(|part| {
+            let mut planes = self
+                .existing_pmi
+                .as_ref()
+                .map(|e| crate::presentation::linear::datum_planes(part, e))
+                .unwrap_or_default();
+            for (label, plane) in crate::presentation::linear::datum_planes(part, self.pmi) {
+                planes.entry(label).or_insert(plane);
+            }
+            planes
+        });
+        #[cfg(feature = "presentation")]
         let measurements = presentation_part
             .as_ref()
-            .map(|part| crate::presentation::linear::measurements(part, self.def, self.pmi));
+            .zip(planes.as_ref())
+            .map(|(part, planes)| {
+                crate::presentation::linear::measurements_with_planes(
+                    part, self.def, self.pmi, planes,
+                )
+            });
         #[cfg(all(feature = "json-import", feature = "presentation"))]
         let source_height = local_layout.text_height() * factor;
         #[cfg(all(feature = "json-import", feature = "presentation"))]
@@ -4496,6 +4705,11 @@ impl<'a> PartPlan<'a> {
             local_layout.reserve_ink(lines, plane[1], plane[2]);
         }
         let mut graphics = Vec::new();
+        // Ink of a callout's definition in a further coplanar occurrence (§8.3.1).
+        #[cfg(feature = "presentation")]
+        let mut surface_ink: BTreeMap<R, Vec<Vec<[f64; 3]>>> = BTreeMap::new();
+        #[cfg(not(feature = "presentation"))]
+        let surface_ink: BTreeMap<R, Vec<Vec<[f64; 3]>>> = BTreeMap::new();
         #[cfg(feature = "presentation")]
         let mut note_pieces: BTreeMap<R, Vec<Vec<[f64; 3]>>> = BTreeMap::new();
         for ((feature, labels, _feature_index), tip) in symbols.iter().zip(&tips) {
@@ -4565,6 +4779,16 @@ impl<'a> PartPlan<'a> {
                     continue;
                 }
                 let f = feature_of_dimension(d);
+                if measurements.as_ref().is_some_and(|ms| ms[i].is_none())
+                    && planes.as_ref().is_some_and(|planes| {
+                        presentation::linear::from_datum_plane(planes, self.pmi, d)
+                    })
+                {
+                    report.presentation_warnings.push(format!(
+                        "dimension {i}: its nominal is not the distance from the datum's plane \
+                         along the plane's normal; no measured callout (only its value is shown)"
+                    ));
+                }
                 let tip = self
                     .feature_point(f.0)
                     .unwrap_or(points.first().copied().unwrap_or([0.; 3]));
@@ -4987,6 +5211,112 @@ impl<'a> PartPlan<'a> {
                 ));
             }
         }
+        // #395: a datum target symbol per target (ISO 5459 §6.3; PMI practice §8.4 Table 18
+        // 'datum target'), linked to the target (§7.3). Placed last, so that the callouts
+        // above keep their places. A point target's cross is drawn at the target, in the
+        // callout's plane so that the callout stays one coplanar occurrence (§8.3.1).
+        #[cfg(feature = "presentation")]
+        {
+            use crate::geom;
+            for (_, kind, _, _, lines) in &graphics {
+                if *kind == "note" {
+                    local_layout.reserve(lines);
+                }
+            }
+            for (i, t) in self.pmi.datum_targets.iter().enumerate() {
+                let target = _st.targets[&i];
+                if is_placed(target) {
+                    continue;
+                }
+                let letter = self
+                    .pmi
+                    .datums
+                    .iter()
+                    .find(|d| d.targets().contains(&DatumTargetId(i)))
+                    .map_or("", |d| d.label().as_str());
+                let label = format!("{letter}{}", t.number());
+                let c = crate::presentation::datum_target(&label, t.shape());
+                let p = if let Some(placement) = t.placement() {
+                    let anchor = placement.origin.each_ref().map(|l| l.value.to_f64());
+                    let axis = placement
+                        .axis
+                        .as_ref()
+                        .map(|d| d.0.each_ref().map(Decimal::to_f64));
+                    match axis {
+                        Some(outward) => local_layout.on_face(anchor, outward, &c),
+                        None => local_layout.place(anchor, None, &c),
+                    }
+                } else {
+                    let (TargetShape::Area(f) | TargetShape::Curve(f)) = *t.shape() else {
+                        return Err(WriteError::Internal(format!(
+                            "datum target {label} has no placement"
+                        )));
+                    };
+                    let tip = self.feature_point(f.0).ok_or_else(|| {
+                        WriteError::Internal(format!(
+                            "datum target {label}: its feature has no point for its symbol"
+                        ))
+                    })?;
+                    match presentation_part.as_ref().and_then(|part| {
+                        crate::presentation::placement::feature_site(part, self.pmi, f)
+                    }) {
+                        Some((point, normal, _)) => {
+                            local_layout.on_face(point.map(|x| x / factor), normal, &c)
+                        }
+                        None => local_layout.place(tip, self.feature_axis(f.0), &c),
+                    }
+                };
+                let mut lines = p.lines;
+                // The target drawn on its surface (ASME Y14.5M-1994 §4.6.1, ISO 5459 §6.3),
+                // in the placement's XY plane: a point's cross; a circle's or rectangle's
+                // outline, hatched as an area; a circular curve's outline. A separate
+                // coplanar occurrence of the callout (PMI practice §8.3.1).
+                let surface = t
+                    .placement()
+                    .and_then(|pl| {
+                        let o = pl.origin.each_ref().map(|l| l.value.to_f64());
+                        let z = geom::unit(pl.axis.as_ref()?.0.each_ref().map(Decimal::to_f64))?;
+                        let x = pl
+                            .ref_direction
+                            .as_ref()
+                            .map(|d| d.0.each_ref().map(Decimal::to_f64))
+                            .and_then(|d| geom::unit(geom::sub(d, geom::scale(z, geom::dot(d, z)))))
+                            .unwrap_or_else(|| geom::default_x_axis(z));
+                        let y = geom::cross(z, x);
+                        let at = |u: f64, v: f64| {
+                            geom::add(o, geom::add(geom::scale(x, u), geom::scale(y, v)))
+                        };
+                        Some(target_surface_ink(
+                            t.shape(),
+                            0.5 * local_layout.text_height(),
+                            &at,
+                        ))
+                    })
+                    .unwrap_or_default();
+                if surface.is_empty() && matches!(t.shape(), TargetShape::Point) {
+                    // No surface normal: the cross in the callout's plane.
+                    use crate::geom::{add, cross, scale, sub};
+                    let s = 0.5 * local_layout.text_height();
+                    let up = cross(p.normal, p.along);
+                    let leader = lines.pop();
+                    for d in [add(p.along, up), sub(p.along, up)] {
+                        let d = scale(d, s / 2f64.sqrt());
+                        lines.push(vec![sub(p.anchor, d), add(p.anchor, d)]);
+                    }
+                    lines.extend(leader);
+                }
+                if !surface.is_empty() {
+                    surface_ink.insert(target, surface);
+                }
+                graphics.push((
+                    vec![target],
+                    "datum target",
+                    format!("Datum target {label}"),
+                    [p.origin, p.normal, p.along],
+                    lines,
+                ));
+            }
+        }
         // A dimension with no stated text has no new ink to place. Its source
         // presentation can still be retained and linked to the written dimension.
         graphics.retain(|g| !g.4.is_empty());
@@ -5081,6 +5411,15 @@ impl<'a> PartPlan<'a> {
                 }
             }
         }
+        // Add to a file presented only by polylines writes polylines (§8.3).
+        let polyline = self.mode == Mode::Add && {
+            let (mut curves, mut tessellated) = (false, false);
+            for id in self.doc.ids().filter(|id| !em.removed.contains(id)) {
+                curves |= is_a(self.doc, id, "annotation_curve_occurrence");
+                tessellated |= is_a(self.doc, id, "tessellated_annotation_occurrence");
+            }
+            curves && !tessellated
+        };
         let mut notes_planes = Vec::new();
         let mut note_elements = Vec::new();
         let mut note_surface = None;
@@ -5137,6 +5476,10 @@ impl<'a> PartPlan<'a> {
                 } else {
                     vec![(source_lines.as_slice(), false)]
                 };
+                let mut subsets = subsets;
+                if let Some(ink) = surface_ink.get(&definition) {
+                    subsets.push((ink.as_slice(), false));
+                }
                 let first_occurrence = occurrences.len();
                 for (source_lines, leader) in subsets {
                     // Blank note rows still occupy their measured height in the block,
@@ -5145,57 +5488,77 @@ impl<'a> PartPlan<'a> {
                     if source_lines.is_empty() {
                         continue;
                     }
-                    let coordinates: Vec<A> = source_lines
-                        .iter()
-                        .flatten()
-                        .map(|p| A::List(p.map(A::Real).to_vec()))
-                        .collect();
-                    let mut strips = Vec::new();
-                    let mut first = 1i64;
-                    for l in source_lines {
-                        strips.push(A::List(
-                            (0..l.len() as i64).map(|k| A::Integer(first + k)).collect(),
-                        ));
-                        first += l.len() as i64;
-                    }
-                    let list = em.simple(
-                        "coordinates_list",
-                        &[
-                            ("name", s("")),
-                            ("npoints", A::Integer(coordinates.len() as i64)),
-                            ("position_coords", A::List(coordinates)),
-                        ],
-                    )?;
-                    let curves = em.simple(
-                        "tessellated_curve_set",
-                        &[
-                            (
-                                "name",
-                                s(if leader {
-                                    "haecceity leader"
-                                } else {
-                                    presented_type(annotation_type)
-                                }),
-                            ),
-                            ("coordinates", list.a()),
-                            ("line_strips", A::List(strips)),
-                        ],
-                    )?;
-                    let set = em.simple(
-                        "tessellated_geometric_set",
-                        &[
-                            ("name", s(presented_type(annotation_type))),
-                            ("children", refs([curves])),
-                        ],
-                    )?;
-                    let occurrence = em.simple(
-                        "tessellated_annotation_occurrence",
-                        &[
-                            ("name", s(title)),
-                            ("styles", refs([line_style])),
-                            ("item", set.a()),
-                        ],
-                    )?;
+                    let set_name = presented_type(annotation_type);
+                    let curve_name = if leader { "haecceity leader" } else { set_name };
+                    let occurrence = if polyline {
+                        // PMI practice §8.1 / §8.3: one approach per file, so a file whose
+                        // kept presentation is polylines gains polylines (as NIST's CTC-05).
+                        let mut curves = Vec::new();
+                        for l in source_lines {
+                            let mut points = Vec::new();
+                            for &q in l {
+                                points.push(point(em, q)?);
+                            }
+                            curves.push(em.simple(
+                                "polyline",
+                                &[("name", s(curve_name)), ("points", refs(points))],
+                            )?);
+                        }
+                        let set = em.simple(
+                            "geometric_curve_set",
+                            &[("name", s(set_name)), ("elements", refs(curves))],
+                        )?;
+                        em.simple(
+                            "annotation_curve_occurrence",
+                            &[
+                                ("name", s(title)),
+                                ("styles", refs([line_style])),
+                                ("item", set.a()),
+                            ],
+                        )?
+                    } else {
+                        let coordinates: Vec<A> = source_lines
+                            .iter()
+                            .flatten()
+                            .map(|p| A::List(p.map(A::Real).to_vec()))
+                            .collect();
+                        let mut strips = Vec::new();
+                        let mut first = 1i64;
+                        for l in source_lines {
+                            strips.push(A::List(
+                                (0..l.len() as i64).map(|k| A::Integer(first + k)).collect(),
+                            ));
+                            first += l.len() as i64;
+                        }
+                        let list = em.simple(
+                            "coordinates_list",
+                            &[
+                                ("name", s("")),
+                                ("npoints", A::Integer(coordinates.len() as i64)),
+                                ("position_coords", A::List(coordinates)),
+                            ],
+                        )?;
+                        let curves = em.simple(
+                            "tessellated_curve_set",
+                            &[
+                                ("name", s(curve_name)),
+                                ("coordinates", list.a()),
+                                ("line_strips", A::List(strips)),
+                            ],
+                        )?;
+                        let set = em.simple(
+                            "tessellated_geometric_set",
+                            &[("name", s(set_name)), ("children", refs([curves]))],
+                        )?;
+                        em.simple(
+                            "tessellated_annotation_occurrence",
+                            &[
+                                ("name", s(title)),
+                                ("styles", refs([line_style])),
+                                ("item", set.a()),
+                            ],
+                        )?
+                    };
                     occurrences.push(occurrence);
                 }
                 if annotation_type == "note"
@@ -5528,6 +5891,14 @@ impl<'a> PartPlan<'a> {
         if let Some(&r) = st.features.get(&c) {
             return Ok(r);
         }
+        // A datum as a location's end: the `datum` itself is the shape aspect (§5.1.1).
+        if let Feature::Datum(d) = &self.pmi.features[c] {
+            let r = *st.datums.get(&d.0).ok_or_else(|| {
+                WriteError::Internal("a location from a datum before the datum".into())
+            })?;
+            st.features.insert(c, r);
+            return Ok(r);
+        }
         // A datum of add resolved to the part's existing datum: its datum feature.
         for (d, &(_, fx)) in &self.existing_datums {
             if let (Some(f), Some(fx)) = (self.pmi.datums[*d].feature(), fx)
@@ -5633,7 +6004,25 @@ impl<'a> PartPlan<'a> {
                 }
                 if role == Role::Plain && keys.len() == 1 {
                     let key = &keys[0];
-                    let carrier = if let Some(&carrier) = st.shared.get(key) {
+                    let carrier = if let Some(&target) = st
+                        .shared
+                        .get(key)
+                        .filter(|r| st.target_carriers.contains(r))
+                    {
+                        // A face an explicit target owns: the feature is its own aspect,
+                        // composed of the target.
+                        let carrier = em.instance(&["shape_aspect"], &base(true), &[])?;
+                        em.simple(
+                            "shape_aspect_relationship",
+                            &[
+                                ("name", s("")),
+                                ("description", s("")),
+                                ("relating_shape_aspect", carrier.a()),
+                                ("related_shape_aspect", target.a()),
+                            ],
+                        )?;
+                        carrier
+                    } else if let Some(&carrier) = st.shared.get(key) {
                         carrier
                     } else if let Some(&owner) = st.owners.get(key).filter(|owner| **owner != c) {
                         self.feature(em, st, pds, owner)?
@@ -5835,6 +6224,9 @@ impl<'a> PartPlan<'a> {
                 }
                 st.features.insert(c, r);
                 r
+            }
+            Feature::Datum(_) => {
+                return Err(WriteError::Internal("a datum end handled above".into()));
             }
         };
         Ok(r)
@@ -7391,6 +7783,15 @@ impl<'a> PartPlan<'a> {
         if let Some(&r) = st.systems.get(&key) {
             return Ok(r);
         }
+        // §6.9.7: one datum system per reference frame of the part. Add reuses a kept one
+        // with the same compartments, in order, with the same modifiers.
+        if self.mode == Mode::Add
+            && let Some(id) = self.kept_datum_system(em, st, pds, ds)
+        {
+            let r = em.reference(id)?;
+            st.systems.insert(key, r);
+            return Ok(r);
+        }
         let label = |d: DatumId| self.pmi.datums[d.0].label().as_str().to_string();
         let base_name = ds
             .compartments()
@@ -7468,6 +7869,80 @@ impl<'a> PartPlan<'a> {
         )?;
         st.systems.insert(key, r);
         Ok(r)
+    }
+
+    /// A kept `datum_system` of the part equal to `ds`: each compartment, in order, has the
+    /// same datum (or, for a common datum, the same datums in order) and the same simple
+    /// modifiers. Modifiers with values are never matched.
+    fn kept_datum_system(
+        &self,
+        em: &Emitter<'_>,
+        st: &Emitted,
+        pds: R,
+        ds: &DatumSystem,
+    ) -> Option<u64> {
+        let simple = |ms: &[DatumModifier]| -> Option<Vec<A>> {
+            ms.iter()
+                .map(|m| match m {
+                    DatumModifier::Simple(x) => SimpleDatumModifier::ALL
+                        .iter()
+                        .find(|(_, v)| v == x)
+                        .map(|(n, _)| typed("simple_datum_reference_modifier", en(n))),
+                    DatumModifier::WithValue { .. } => None,
+                })
+                .collect()
+        };
+        let same_modifiers = |id: u64, ours: &[A]| match attr(
+            self.doc,
+            id,
+            "general_datum_reference",
+            "modifiers",
+        ) {
+            None | Some(A::Unset) => ours.is_empty(),
+            Some(A::List(theirs)) => theirs.as_slice() == ours,
+            Some(_) => false,
+        };
+        let datum = |d: DatumId| st.datums.get(&d.0).map(|r| r.a());
+        let R::Old(shape) = pds else { return None };
+        let wanted: Vec<_> = ds.compartments().iter().collect();
+        self.doc.referrers(shape).iter().copied().find(|&sys| {
+            is_a(self.doc, sys, "datum_system") && !em.removed.contains(&sys) && {
+                let theirs = attr_refs(self.doc, sys, "datum_system", "constituents");
+                theirs.len() == wanted.len()
+                    && theirs.iter().zip(&wanted).all(|(&comp, c)| {
+                        let base = attr(self.doc, comp, "general_datum_reference", "base");
+                        match c.references.as_slice() {
+                            [one] => {
+                                let mut m = c.modifiers.clone();
+                                m.extend(one.modifiers.iter().cloned());
+                                simple(&m).is_some_and(|m| same_modifiers(comp, &m))
+                                    && base.is_some()
+                                    && base.cloned() == datum(one.datum)
+                            }
+                            many => {
+                                let Some(A::Typed { type_name, value }) = base else {
+                                    return false;
+                                };
+                                let A::List(elements) = value.as_ref() else {
+                                    return false;
+                                };
+                                type_name.eq_ignore_ascii_case("common_datum_list")
+                                    && elements.len() == many.len()
+                                    && simple(&c.modifiers)
+                                        .is_some_and(|m| same_modifiers(comp, &m))
+                                    && elements.iter().zip(many).all(|(e, r)| {
+                                        let A::EntityRef(e) = *e else { return false };
+                                        attr(self.doc, e, "general_datum_reference", "base")
+                                            .cloned()
+                                            == datum(r.datum)
+                                            && simple(&r.modifiers)
+                                                .is_some_and(|m| same_modifiers(e, &m))
+                                    })
+                            }
+                        }
+                    })
+            }
+        })
     }
 
     fn datum_modifiers(&self, em: &mut Emitter<'_>, ms: &[DatumModifier]) -> Result<A, WriteError> {
@@ -8272,6 +8747,7 @@ fn needs_callouts(p: &PartPmi) -> bool {
     #[cfg(feature = "presentation")]
     {
         !p.dimensions.is_empty()
+            || !p.datum_targets.is_empty()
             || !p.threads.is_empty()
             || !p.tolerances.is_empty()
             || p.surface_textures.iter().any(|t| t.on.is_some())
@@ -8306,6 +8782,8 @@ struct Emitted {
     derived_geometry: BTreeMap<(usize, usize), (R, Option<R>)>,
     datums: BTreeMap<usize, R>,
     targets: BTreeMap<usize, R>,
+    /// Explicit targets that own a shared face's usage (§6.6.2 Figure 44).
+    target_carriers: BTreeSet<R>,
     dimensions: BTreeMap<usize, R>,
     dimension_values: BTreeSet<usize>,
     tolerances: BTreeMap<usize, R>,
@@ -8320,6 +8798,82 @@ struct Emitted {
     /// Per shared key, the feature that owns it (a referenced feature of exactly those items).
     owners: BTreeMap<(R, Vec<R>), usize>,
     twins: BTreeMap<(usize, Role), R>,
+}
+
+/// A target's ink on its surface, `at(u, v)` mapping the placement's XY plane (§6.6.1
+/// Table 10): a point's cross of half-size `cross`; a circle's or rectangle's outline with
+/// 45° section lines, ten across (an area target, ASME Y14.5M-1994 Fig. 4-41); a circular
+/// curve's outline. Lines and explicit targets have none.
+#[cfg(feature = "presentation")]
+fn target_surface_ink(
+    shape: &TargetShape,
+    cross: f64,
+    at: &dyn Fn(f64, f64) -> [f64; 3],
+) -> Vec<Vec<[f64; 3]>> {
+    let round = |p: [f64; 3]| p.map(|x| (x * 1e6).round() / 1e6 + 0.);
+    let circle = |r: f64| -> Vec<[f64; 3]> {
+        (0..=64)
+            .map(|i| {
+                let t = f64::from(i) * std::f64::consts::TAU / 64.;
+                round(at(r * t.cos(), r * t.sin()))
+            })
+            .collect()
+    };
+    // Section lines along (1, 1), at offsets t across them, each clipped to [lo, hi] in u.
+    let hatch = |size: f64, clip: &dyn Fn(f64) -> Option<(f64, f64)>| -> Vec<Vec<[f64; 3]>> {
+        let step = size / 10.;
+        let mut out = Vec::new();
+        let n = (size / step).ceil() as i64;
+        for k in -n..=n {
+            let t = k as f64 * step;
+            if let Some((lo, hi)) = clip(t).filter(|(lo, hi)| hi - lo > 1e-9) {
+                let h = std::f64::consts::FRAC_1_SQRT_2;
+                let p = |u: f64| round(at((t + u) * h, (u - t) * h));
+                out.push(vec![p(lo), p(hi)]);
+            }
+        }
+        out
+    };
+    match shape {
+        TargetShape::Point => {
+            let d = cross * std::f64::consts::FRAC_1_SQRT_2;
+            vec![
+                vec![round(at(-d, -d)), round(at(d, d))],
+                vec![round(at(-d, d)), round(at(d, -d))],
+            ]
+        }
+        TargetShape::Circle { diameter } => {
+            let r = diameter.value.to_f64() / 2.;
+            let mut ink = vec![circle(r)];
+            ink.extend(hatch(2. * r, &|t: f64| {
+                (t.abs() < r).then(|| {
+                    let h = (r * r - t * t).sqrt();
+                    (-h, h)
+                })
+            }));
+            ink
+        }
+        TargetShape::CircularCurve { diameter } => vec![circle(diameter.value.to_f64() / 2.)],
+        TargetShape::Rectangle { length, width } => {
+            let (a, b) = (length.value.to_f64() / 2., width.value.to_f64() / 2.);
+            let mut ink = vec![vec![
+                round(at(-a, -b)),
+                round(at(a, -b)),
+                round(at(a, b)),
+                round(at(-a, b)),
+                round(at(-a, -b)),
+            ]];
+            // |(t + u)/√2| ≤ a and |(u − t)/√2| ≤ b.
+            let s = std::f64::consts::SQRT_2;
+            ink.extend(hatch(2. * a.max(b), &|t: f64| {
+                let lo = (-a * s - t).max(-b * s + t);
+                let hi = (a * s - t).min(b * s + t);
+                (lo < hi).then_some((lo, hi))
+            }));
+            ink
+        }
+        _ => Vec::new(),
+    }
 }
 
 fn target_shape_name(shape: &TargetShape) -> &'static str {
@@ -8943,7 +9497,16 @@ struct Keys<'p> {
 impl Keys<'_> {
     // Native REALs cannot retain integer mantissas or lower-case e. Comparison
     // accepts exactly the shared emitter's spelling, retaining legal precision.
+    /// A decimal as encoded, a negative zero as zero: a computed axis or point can come out
+    /// `-0.` where the caller states `0.` (FTC-10's holes along y), and they are one value.
     fn encoded(d: &Decimal) -> Decimal {
+        let zero;
+        let d = if d.is_zero() {
+            zero = Decimal::parse("0").unwrap_or_else(|_| d.clone());
+            &zero
+        } else {
+            d
+        };
         real_text(d)
             .ok()
             .and_then(|text| Decimal::parse(&text).ok())
@@ -9123,6 +9686,7 @@ impl Keys<'_> {
                 });
                 format!("{kind:?}<-({}) geometry {computed:?}", v.join(", "))
             }
+            Feature::Datum(d) => format!("datum {}", self.label(*d)),
         }
     }
 
