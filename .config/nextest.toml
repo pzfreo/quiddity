@@ -66,3 +66,9 @@ default-filter = '''
 '''
 fail-fast = false
 test-threads = 1
+
+# #391: fails if the bolt-circle search on a 100-hole staggered plate goes back to being slow
+# (well under a second in debug with the fix; much longer without it).
+[[profile.default.overrides]]
+filter = 'test(a_staggered_perforation_beside_a_bolt_circle_is_searched_quickly)'
+slow-timeout = { period = "20s", terminate-after = 3 }
