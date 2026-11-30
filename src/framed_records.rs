@@ -2679,6 +2679,7 @@ fn oriented_slot(out: &mut Out, r: OrientedSlot) -> OrientedSlot {
         length,
         center,
         body_key,
+        mut walls,
     } = r;
     let source = section_passage(out, source);
     // The centre is the source's mid-run point: published, measured on the published source as
@@ -2698,6 +2699,13 @@ fn oriented_slot(out: &mut Out, r: OrientedSlot) -> OrientedSlot {
         length,
         center,
         body_key: out.body_key(body_key, "body_key"),
+        // Face indices are the file's; the end points carry with the part, and the directions
+        // keep their sense, so the ends do not swap.
+        walls: {
+            walls.end_lo = walls.end_lo.map(|p| out.placed_point(p));
+            walls.end_hi = walls.end_hi.map(|p| out.placed_point(p));
+            walls
+        },
     }
 }
 

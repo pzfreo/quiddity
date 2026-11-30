@@ -1060,4 +1060,41 @@ mod tests {
             .unwrap();
         assert_eq!(hits.len(), 1, "only the apex of the covered nappe");
     }
+
+    #[test]
+    fn closed_nurbs_parameter_reaches_both_sides_of_its_seam() {
+        // A rational quadratic full circle: a point just before the seam's far end must not
+        // be pulled to the near end (the seed table's first sample is the seam too).
+        let r = 50.0;
+        let points = vec![
+            [r, 0.0, 0.0],
+            [r, r, 0.0],
+            [0.0, r, 0.0],
+            [-r, r, 0.0],
+            [-r, 0.0, 0.0],
+            [-r, -r, 0.0],
+            [0.0, -r, 0.0],
+            [r, -r, 0.0],
+            [r, 0.0, 0.0],
+        ];
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        let n = NurbsCurve::new(
+            2,
+            points,
+            vec![1.0, w, 1.0, w, 1.0, w, 1.0, w, 1.0],
+            vec![
+                0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
+            ],
+        )
+        .unwrap();
+        let curve = Curve::Nurbs(n);
+        for t in [0.0002, 0.9998] {
+            let p = curve.value(t);
+            let found = curve.parameter(p);
+            assert!(
+                dist(p, curve.value(found)) < 1e-8,
+                "seam {t}: found {found}"
+            );
+        }
+    }
 }

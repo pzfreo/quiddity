@@ -82,7 +82,12 @@ coaxial with the hole, narrower than the step it stands in, its free end meeting
 that step, as LM10UU's ⌀11.2 rings in its ⌀16.4 counterbores) is a further step of the hole and no
 longer a deferred boss: `lips.<i>.diameter` and `lips.<i>.depth`, its free end's depth from the
 surface the hole opens on (`far_lips.<i>` from the far surface for one in a far step). Each step's
-diameter names its own cylinders as its stage (`Size::stage`), as its depth does. Each depth also
+diameter names its own cylinders as its stage (`Size::stage`), as its depth does. The one
+exception to depths from the surface is a threaded blind hole (a modelled thread, `Hole::thread`, or a hole the caller lists in
+`Input::threaded`): its bore depth is `Hole::drill`, the bore's own length plus the mouth chamfer
+at its opening, with no recess or countersink, which recognition publishes on every blind hole with
+a counterbore, spotface, outer step or countersink (threaded blind holes keep their own drilling
+depth; Draftwright, 25 Nov). Each depth also
 publishes its stage (`Size::stage`, `Hole::stage` for the bore: the cylinder faces it measures)
 and its two ends (`ends`: [from, to] `DepthEnd`s), each at its exact station along the hole axis
 and anchored (`Anchor`) on the perpendicular planes bounding the stage there, else its circular

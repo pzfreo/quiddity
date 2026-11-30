@@ -1,6 +1,6 @@
 use super::*;
 use crate::features::{hole_patterns::HolePattern, holes::Bottom};
-use crate::kernel::geom::{Surface, dot};
+use crate::kernel::geom::{Surface, add, dot, norm, scale, sub};
 
 pub(super) fn face_id(role: &str, faces: &[usize]) -> String {
     let mut faces = faces.to_vec();
@@ -57,11 +57,14 @@ impl Input {
         let bounds = [bounds.min, bounds.max];
         // The bosses planned as a hole's lips: no longer deferred.
         let mut lip_bosses = std::collections::BTreeSet::new();
+        let hole_faces = found.defining.get("holes").map_or(&[][..], Vec::as_slice);
+        let threads = modelled_threads(&local, &found.modelled_threads, &found.holes, hole_faces);
         let holes: Vec<_> = found
             .holes
             .iter()
-            .zip(found.defining.get("holes").map_or(&[][..], Vec::as_slice))
-            .map(|(h, faces)| {
+            .zip(hole_faces)
+            .enumerate()
+            .map(|(k, (h, faces))| {
                 let depths = super::depth::Depths::new(&local, h, faces, &cylinders);
                 let solid = faces.first().and_then(|&f| local.faces[f].solid);
                 use super::depth::Mouth;
@@ -432,7 +435,56 @@ impl Input {
                 } else {
                     vec![]
                 };
+                // The bore's drilling depth as a threaded hole states it (Draftwright's settled
+                // rule, 25 Nov; draftwright `Hole::depth_from_mouth`): its own length plus the
+                // mouth chamfer at the opening, without any recess or countersink. Published where
+                // it can differ from `depth` (a recess or a countersink); `plan` states it for a
+                // threaded hole.
+                let entry = h
+                    .mouth_chamfers
+                    .iter()
+                    .find(|c| dot(c.axis, h.axis) > 0.)
+                    .map_or(0., |c| c.depth);
+                let recessed =
+                    h.cbore.is_some() || h.spotface.is_some() || !h.outer_steps.is_empty();
+                let drill = (h.bottom != Bottom::Through && (recessed || h.csink.is_some()))
+                    .then(|| depths.floor(None))
+                    .flatten()
+                    .map(|floor| {
+                        let depth = round(bore_own + entry);
+                        let at = floor - bore_own - entry;
+                        let start = depths.surface(at, solid);
+                        let ends = depths.ends(&stage, at, &start, depth, 1.);
+                        Drill { depth, start, ends }
+                    });
+                let thread = threads[k].map(|(t, depth)| {
+                    let t = &found.modelled_threads[t];
+                    let mut faces: Vec<usize> = [
+                        &t.flank_faces,
+                        &t.crest_faces,
+                        &t.root_faces,
+                        &t.runout_faces,
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .collect();
+                    faces.sort_unstable();
+                    faces.dedup();
+                    HoleThread {
+                        faces,
+                        major_diameter: round(t.major_diameter),
+                        minor_diameter: round(t.minor_diameter),
+                        pitch: round(t.pitch),
+                        hand: t.hand.into(),
+                        starts: t.starts,
+                        length: round(t.length),
+                        depth: round(depth),
+                    }
+                });
                 Hole {
+                    thread,
+                    drill,
                     carriers,
                     stage,
                     ends,
@@ -585,7 +637,7 @@ impl Input {
                         let b = local.face_bounds(f);
                         let t = if z[axis].abs() <= 1e-9 {
                             let middle: Point = std::array::from_fn(|k| (b.min[k] + b.max[k]) / 2.);
-                            dot(crate::kernel::geom::sub(middle, frame.origin), z)
+                            dot(sub(middle, frame.origin), z)
                         } else {
                             (bound - frame.origin[axis] - radius * u[axis]) / z[axis]
                         };
@@ -699,6 +751,7 @@ impl Input {
             specified: vec![],
             contracts: vec![],
             positioned: vec![],
+            threaded: vec![],
             policy,
         };
         super::levels::turned_envelope(&local, &mut input);
@@ -797,6 +850,62 @@ pub(super) fn with_draft_limit(input: &Input) -> Input {
         );
     }
     out.deferred.sort_by(|a, b| a.id.cmp(&b.id));
+    out
+}
+
+/// Each hole's internal modelled thread (its index in *threads*) and the thread's deep end's
+/// distance from the hole's mouth along its axis. A thread matches a hole on the same solid that
+/// it is coaxial with (within the thread's diameter tolerance), whose bore is its minor
+/// diameter, and whose span it overlaps. Each thread goes to the hole it overlaps most, then the
+/// lowest hole index; each hole keeps its most-overlapping thread, then the lowest thread index.
+fn modelled_threads(
+    part: &crate::Part,
+    threads: &[crate::features::modelled_threads::ModelledThread],
+    holes: &[crate::features::holes::HoleRecord],
+    hole_faces: &[Vec<usize>],
+) -> Vec<Option<(usize, f64)>> {
+    let solid = |faces: &[usize]| faces.first().and_then(|&f| part.faces.get(f)?.solid);
+    // (hole, thread, overlap, deep end)
+    let mut candidates = Vec::new();
+    for (k, h) in holes.iter().enumerate() {
+        let hole_solid = solid(hole_faces.get(k).map_or(&[][..], Vec::as_slice));
+        let mouth = *h.location;
+        for (n, t) in threads.iter().enumerate() {
+            let tol = t.tolerances.diameter.max(1e-3);
+            if t.side != "internal"
+                || solid(&t.flank_faces) != hole_solid
+                || dot(t.axis.direction, h.axis).abs() < 1. - 1e-6
+                || (t.minor_diameter - h.diameter).abs() > tol
+            {
+                continue;
+            }
+            let off = sub(mouth, t.axis.point);
+            let radial = sub(off, scale(t.axis.direction, dot(off, t.axis.direction)));
+            if norm(radial) > tol {
+                continue;
+            }
+            let station = |s: f64| {
+                let p = add(t.axis.point, scale(t.axis.direction, s));
+                dot(sub(p, mouth), h.axis)
+            };
+            let (a, b) = (station(t.start), station(t.end));
+            let (near, far) = (a.min(b).max(0.), a.max(b).min(h.depth));
+            if near < far - tol {
+                candidates.push((k, n, far - near, far));
+            }
+        }
+    }
+    let best = |x: &(usize, usize, f64, f64), y: &(usize, usize, f64, f64)| {
+        y.2.total_cmp(&x.2).then(x.0.cmp(&y.0)).then(x.1.cmp(&y.1))
+    };
+    candidates.sort_by(best);
+    let mut claimed = std::collections::BTreeSet::new();
+    let mut out = vec![None; holes.len()];
+    for (k, n, _, far) in candidates {
+        if out[k].is_none() && claimed.insert(n) {
+            out[k] = Some((n, far));
+        }
+    }
     out
 }
 

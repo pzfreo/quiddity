@@ -42,6 +42,31 @@ in [docs/alpha1.md](docs/alpha1.md).
   the records of its solid on its axis (`coaxial_with`) and, for a fillet or blend, the bosses whose
   cylinder it shares an edge with (`rounds`). Replaces the position heuristics of Specify's
   revision report (`locate`); additive, no recognition output changes.
+- Oriented slots (published as `slots` with vector axes) now carry `wall_faces`, `end_walls`
+  and `end_lo`/`end_hi`, with the same meaning as a principal slot's; the end points lie on
+  the end walls' own planes. A slot found from its end caps alone (NIST FTC-08's two short
+  obround slots) now publishes its side walls as `wall_faces`. Specify no longer needs to
+  derive end planes or side walls from the slot's faces. No other output changes.
+- `haecceity::Part::mesh_deviation(face, &FaceMesh)`: the measured deviation of a face's mesh
+  from the exact face (`MeshDeviation`: triangle samples to the surface, boundary sides to the
+  trimming curves, unmatched trimming curves to the boundary), as specify-core's
+  `max_deviation_mm` check measured it.
+- `dimensioning::Hole.thread` (`HoleThread`, optional, absent in older JSON): the internal
+  screw thread modelled in the hole's bore, from `modelled_threads` (same solid, coaxial, its
+  minor diameter the bore's, overlapping the bore; each thread goes to one hole, the one it
+  overlaps most): its faces, major and minor diameter, pitch, hand, starts, threaded length, and
+  the depth from the hole's mouth to the thread's deep end. On the corpus, cgb243's three
+  threaded bores carry it.
+- `dimensioning::Hole.drill` (`Drill`, optional): a blind hole's drilling depth as a threaded
+  hole states it, the bore's own length plus the mouth chamfer at its opening, with no recess
+  or countersink, its start faces and ends. Published on blind holes with a counterbore,
+  spotface, outer step or countersink.
+- `dimensioning::Input.threaded` (optional, default empty): hole ids the caller knows are
+  threaded (Specify: from the PMI's thread callouts). `Input::is_threaded`, `Input::bore_depth`.
+- A threaded blind hole (`Hole.thread`, or listed in `Input.threaded`) with a `drill` keeps its
+  own drilling depth: `plan` states its `bore.depth` as `drill` (Draftwright's settled rule,
+  25 Nov, as draftwright's `Hole::depth_from_mouth`); only unthreaded blind holes take the depth
+  from the face. No corpus plan changes.
 - `dimensioning::InclinedLevel`: a step level's faces on no principal plane, each with its
   inclination (`Input.inclined_levels`).
 - `quiddity::mates::cylinder_mates` and `planar_contacts`: across the placed instances of an
@@ -195,6 +220,14 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- `Part::face_anchor`'s triangle fallback ranks areas in billionths of the largest, ties by
+  index, so a face of equal triangles (pin.step's annulus) anchors at the same point on wasm32
+  and native, whose last bits differ.
+- haecceity's `Curve::parameter` on a closed NURBS curve finds a point just before the seam's
+  far end: the seed table's nearest sample could be the seam's near end, and the Newton steps,
+  clamped to the knot domain, could not cross back. They now run on across the seam and the
+  parameter is taken back into the domain. planner_parity re-recorded: on cgb217 the tangent
+  anchors of the radius-7.5 cylinder ends move by up to 9e-5 mm and nominals by under 1e-9 mm.
 - haecceity's mesher no longer leaves triangles facing into the solid: refinement judges
   triangles by the surface's points at their corners' parameters (not by a boundary point's edge
   position, off the surface by the edge's gap); a triangle on a boundary side, thin beside it

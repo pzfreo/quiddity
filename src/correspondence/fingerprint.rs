@@ -1178,6 +1178,11 @@ pub const FAMILIES: &[FamilyFingerprint] = &[
         members: None,
         variants: false,
         fields: &[
+            // Face indices, and unrounded restatements of the ends.
+            ("wall_faces", Ignored),
+            ("end_walls", Ignored),
+            ("end_lo", Ignored),
+            ("end_hi", Ignored),
             ("long_direction", Axis),
             ("width", Size),
             ("length", Size),

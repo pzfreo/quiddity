@@ -323,6 +323,97 @@ fn slots_and_channels_publish_their_walls_and_exact_ends() {
     assert!((dot(run, vector(&channel["long_axis"])) - length).abs() < 1e-9);
 }
 
+/// An oriented slot publishes its walls as a principal slot does: the side walls, each end's
+/// planar wall, and end points on the centre line that lie on those walls' own planes and on
+/// the published axis at `lo` and `hi` (within the section's serialization), under motion too.
+#[test]
+fn oriented_slots_publish_their_walls_and_exact_ends() {
+    use quiddity::kernel::geom::{Surface, dot, sub};
+    use quiddity::kernel::step::IDENTITY;
+    let vector = |v: &serde_json::Value| -> [f64; 3] { serde_json::from_value(v.clone()).unwrap() };
+    let (s, c) = 0.37_f64.sin_cos();
+    for placement in [
+        IDENTITY,
+        [[c, -s, 0., 12.5], [s, c, 0., -3.25], [0., 0., 1., 7.]],
+    ] {
+        let part = quiddity::read_step_file(&common::fixtures().join("golden_oriented_slots.step"))
+            .unwrap()
+            .transformed(&placement)
+            .unwrap();
+        let document = quiddity::recognition::document(
+            &quiddity::correspondence::recognise(&part),
+            part.faces.len(),
+        );
+        let slots: Vec<_> = document
+            .records
+            .iter()
+            .filter(|r| r.family == "slots")
+            .map(|r| &r.parameters)
+            .collect();
+        let walls: Vec<_> = slots
+            .iter()
+            .map(|s| (s["wall_faces"].clone(), s["end_walls"].clone()))
+            .collect();
+        assert_eq!(
+            walls,
+            [
+                (serde_json::json!([14, 16]), serde_json::json!([15, 17])),
+                (serde_json::json!([10, 13]), serde_json::json!([11, 12])),
+                (serde_json::json!([6, 9]), serde_json::json!([7, 8])),
+            ]
+        );
+        for slot in slots {
+            let axis = vector(&slot["long_axis"]);
+            let origin = vector(&slot["origin"]);
+            for (k, (end, at)) in [("end_lo", "lo"), ("end_hi", "hi")].into_iter().enumerate() {
+                let point = vector(&slot[end]);
+                let wall = slot["end_walls"][k].as_u64().unwrap() as usize;
+                let Surface::Plane { frame } = &part.faces[wall].surface else {
+                    panic!("end wall {wall} is not a plane")
+                };
+                assert!(
+                    dot(sub(point, frame.origin), frame.z).abs() < 1e-6,
+                    "{end} {slot:?}"
+                );
+                let along = dot(sub(point, origin), axis);
+                assert!(
+                    (along - slot[at].as_f64().unwrap()).abs() < 1e-3,
+                    "{end} {slot:?}"
+                );
+            }
+        }
+    }
+}
+
+/// NIST FTC-08's two short obround slots are found from their end caps; their side walls,
+/// each side split by crossing features, are published from the slot's own wall planes.
+#[test]
+fn cap_found_slots_publish_their_side_walls() {
+    let Some(dir) = common::corpus_dir() else {
+        assert!(std::env::var_os("QUIDDITY_CORPUS_REQUIRED").is_none());
+        return;
+    };
+    let part = quiddity::read_step_file(&dir.join("nist/nist_ftc_08_asme1_rc.stp")).unwrap();
+    let document = quiddity::recognition::document(
+        &quiddity::correspondence::recognise(&part),
+        part.faces.len(),
+    );
+    let walls: Vec<_> = document
+        .records
+        .iter()
+        .filter(|r| r.family == "slots")
+        .map(|r| r.parameters["wall_faces"].clone())
+        .collect();
+    assert_eq!(
+        walls,
+        [
+            serde_json::json!([151, 153, 155]),
+            serde_json::json!([219, 221, 223, 225]),
+            serde_json::json!([117, 121]),
+        ]
+    );
+}
+
 /// Equal holes that no pattern claims form hole sets, named by record id: the plate's two
 /// ⌀5 holes (its ⌀6.6 holes are a pattern, its ⌀22 counterbore stands alone), and CTC-05's
 /// unpatterned ⌀7.94 and ⌀19.05 holes. Members share one specification, and every
