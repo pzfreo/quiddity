@@ -2782,6 +2782,91 @@ fn add_resolves_an_existing_datum_label() {
     }
 }
 
+/// Add resolves a label the part sets up by datum targets when the planned datum feature is
+/// the faces those targets lie on (`target_faces`): new frames cite the file's datum, whose
+/// targets stay as written, and no datum feature is made; other faces are refused by name
+/// (for specify-pmi#317).
+#[test]
+fn add_resolves_a_datum_set_up_by_targets_on_its_faces() {
+    let f = fixture("ap242/nist/nist_ctc_02_asme1_ap242-e2.stp.gz");
+    let r0 = pmi::read(&f.doc, &f.parts).unwrap();
+    let old = &r0.parts[0];
+    assert_eq!((old.datums.len(), old.datum_targets.len()), (10, 9));
+    // The datum entity read as datum `d`.
+    let entity = |doc: &Document, r: &PmiRead, d: usize| {
+        r.provenance.parts[0].datums[d]
+            .iter()
+            .copied()
+            .find(|&id| {
+                matches!(doc.get(id), Some(RawEntity::Simple { name, .. })
+                    if name.eq_ignore_ascii_case("datum"))
+            })
+            .unwrap()
+    };
+    let by_label = |l: &str| {
+        let d = old.datums.iter().position(|d| d.label().as_str() == l);
+        entity(&f.doc, &r0, d.unwrap())
+    };
+    let (a, c) = (by_label("A"), by_label("C"));
+    let free = free_faces(&f, 0, 1);
+    let mut t = tolerance(
+        ToleranceKind::Position,
+        ToleranceTarget::Feature(FeatureId(2)),
+        "0.1",
+    );
+    t.datums = Some(system(&[0, 1]));
+    let add = |a_on: usize| {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[a_on]), faces(&[18]), faces(&free)];
+        built.datums = vec![datum("A", 0), datum("C", 1)];
+        built.tolerances = vec![t.clone()];
+        built
+    };
+    let w = write(&f, &[(PartId(0), add(411))], Mode::Add).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(w.report.reused_datums.len(), 2);
+    for id in w.added() {
+        let names = w.names(id);
+        assert!(
+            !names.iter().any(|n| n == "datum" || n == "datum_feature"),
+            "#{id} {names:?}"
+        );
+    }
+    let after = &w.read.parts[0];
+    assert_eq!(after.datums, old.datums);
+    assert_eq!(after.datum_targets, old.datum_targets);
+    assert_eq!(after.tolerances.len(), old.tolerances.len() + 1);
+    let pos = after
+        .tolerances
+        .iter()
+        .find(|t| matches!(t.target, ToleranceTarget::Feature(x) if after.features[x.0] == faces(&free)))
+        .expect("the added position tolerance");
+    assert_eq!(pos.kind, ToleranceKind::Position);
+    let cited: Vec<u64> = pos
+        .datums
+        .as_ref()
+        .unwrap()
+        .compartments()
+        .iter()
+        .map(|c| entity(&w.doc, &w.read, c.references[0].datum.0))
+        .collect();
+    assert_eq!(cited, vec![a, c]);
+
+    // Face 74 is not where A's targets lie (face 411).
+    match write(&f, &[(PartId(0), add(74))], Mode::Add) {
+        Err(WriteError::Refused(r)) => {
+            assert_eq!(r[0].item, ItemRef::Datum(0));
+            assert!(
+                r[0].why.contains("other faces")
+                    && r[0].why.contains("targets on faces 411")
+                    && r[0].why.contains("faces 74"),
+                "{}",
+                r[0].why
+            );
+        }
+        other => panic!("refused: {:?}", other.err()),
+    }
+}
+
 /// Remove on a specify-core-written file removes exactly its PMI: nothing is read afterwards,
 /// every instance the reader did not consume stays byte for byte (presentation containers
 /// rewritten, listed), and what the reader consumed is gone.

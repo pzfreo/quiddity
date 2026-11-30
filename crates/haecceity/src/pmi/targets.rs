@@ -113,7 +113,7 @@ fn faces_of(part: &Part, p: &PartPmi, target: &DatumTarget, tolerance: f64) -> T
 }
 
 /// The faces a feature is made of, through groups and derivations, ascending.
-fn stated_faces(p: &PartPmi, f: FeatureId) -> Vec<FaceIndex> {
+pub(super) fn stated_faces(p: &PartPmi, f: FeatureId) -> Vec<FaceIndex> {
     fn walk(p: &PartPmi, f: FeatureId, depth: usize, out: &mut Vec<FaceIndex>) {
         if depth > p.features.len() {
             return;

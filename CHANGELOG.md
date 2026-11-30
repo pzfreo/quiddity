@@ -17,6 +17,18 @@ in [docs/alpha1.md](docs/alpha1.md).
   face). Only the origin is used, not the target's size or axis. NIST CTC-02's point targets,
   which sit on isolated points, now give A1–A3 → face 411, B1–B4 → 4, 19, 6, 13 and C1 → 18.
 
+### Changed
+
+- PMI write, add mode (for specify-pmi#317): a planned datum whose label the file sets up by
+  datum targets is resolved to the file's datum when the planned datum feature is exactly the
+  union of the faces `target_faces` gives for its targets (`Stated` or `Measured`; `Ambiguous`
+  and `None` targets add nothing, and at least one face must be found). New frames cite the
+  file's datum; its targets, their relationships and presentation stay as written, and no datum
+  feature is made on those faces. A datum with both a feature and targets (FTC-10's K, L)
+  matches on its feature, now also when that feature is a group (compared on its members'
+  faces). Any other mismatch is refused as before, and for a datum set up by targets the
+  refusal names the targets' faces and the planned ones.
+
 ## 0.7.0-rc.4 (2026-11-30)
 
 ### Breaking (Rust API)

@@ -2833,6 +2833,9 @@ struct PartPlan<'a> {
     referenced: BTreeSet<usize>,
     /// Datums resolved to the part's existing datum (add): datum → (`#datum`, `#datum_feature`).
     existing_datums: BTreeMap<usize, (u64, Option<u64>)>,
+    /// Features not written: the planned datum feature of a datum resolved to the part's
+    /// existing datum set up by targets, which nothing else names.
+    unwritten: BTreeSet<usize>,
     /// Source datum entities with an equal replacement (including their feature content).
     replacement_datums: BTreeMap<u64, usize>,
     replacement_dimensions: BTreeMap<u64, usize>,
@@ -2938,6 +2941,7 @@ impl<'a> PartPlan<'a> {
             twins: BTreeSet::new(),
             referenced: BTreeSet::new(),
             existing_datums: BTreeMap::new(),
+            unwritten: BTreeSet::new(),
             replacement_datums: BTreeMap::new(),
             replacement_dimensions: BTreeMap::new(),
             retained_dimensions: BTreeSet::new(),
@@ -3208,13 +3212,12 @@ impl<'a> PartPlan<'a> {
         // Features something refers to other than as a thread's or knurl's area or a thread's
         // runout.
         let mut referenced: BTreeSet<usize> = BTreeSet::new();
+        // The same, leaving out datums.
+        let besides_datums: BTreeSet<usize>;
         {
             let mut add = |f: FeatureId| {
                 referenced.insert(self.canonical[f.0]);
             };
-            for d in &p.datums {
-                d.feature().into_iter().for_each(&mut add);
-            }
             for d in &p.dimensions {
                 match &d.kind {
                     DimensionKind::Size { feature, path, .. } => {
@@ -3263,6 +3266,12 @@ impl<'a> PartPlan<'a> {
             }
             for s in &p.surface_textures {
                 s.on.into_iter().for_each(&mut add);
+            }
+            besides_datums = referenced.clone();
+            for d in &p.datums {
+                d.feature().into_iter().for_each(|f| {
+                    referenced.insert(self.canonical[f.0]);
+                });
             }
         }
         for (f, rs) in roles {
@@ -3336,6 +3345,10 @@ impl<'a> PartPlan<'a> {
                 }
             }
         }
+        // The faces each of the file's datum targets lies on, found once when first needed.
+        let mut target_faces: Option<Result<Vec<super::TargetFaces>, String>> = None;
+        // Planned datums resolved to a file datum set up by targets on the planned faces.
+        let mut on_targets: Vec<usize> = Vec::new();
         for (i, d) in p.datums.iter().enumerate() {
             if self.mode != Mode::Add {
                 continue;
@@ -3355,13 +3368,85 @@ impl<'a> PartPlan<'a> {
                         }
                         _ => None,
                     };
-                    old.targets().is_empty()
-                        && set(&existing.features[a.0]).is_some()
-                        && set(&existing.features[a.0]) == set(&p.features[b.0])
+                    // A grouped datum feature (FTC-10's K and L, also set up by targets)
+                    // matches on the faces of its members.
+                    let grouped = matches!(existing.features[a.0], Feature::Group { .. }) && {
+                        let faces = super::targets::stated_faces(existing, a);
+                        !faces.is_empty() && faces == super::targets::stated_faces(p, b)
+                    };
+                    grouped
+                        || set(&existing.features[a.0]).is_some()
+                            && set(&existing.features[a.0]) == set(&p.features[b.0])
                 }
                 _ => false,
             };
-            if !same {
+            // A datum the file sets up by targets is the planned one when the planned datum
+            // feature is exactly the faces its targets lie on (stated or measured; a target on
+            // an edge or on no face says nothing). The file's datum, targets and presentation
+            // stay as written; new frames cite it.
+            let mut by_targets = false;
+            if !same && !old.targets().is_empty() {
+                let found = target_faces.get_or_insert_with(|| {
+                    crate::step::read_part(self.doc.bytes(), self.def)
+                        .map(|part| super::target_faces(&part, existing))
+                        .map_err(|e| e.to_string())
+                });
+                let found = match found {
+                    Ok(found) => found,
+                    Err(why) => {
+                        let why = format!(
+                            "datum {} is set up by targets, whose faces could not be found ({why})",
+                            d.label()
+                        );
+                        self.refuse(ItemRef::Datum(i), why);
+                        continue;
+                    }
+                };
+                let mut faces: Vec<FaceIndex> = found
+                    .iter()
+                    .filter(|t| t.datum == DatumId(e))
+                    .filter_map(|t| match &t.faces {
+                        super::TargetOn::Stated(f) | super::TargetOn::Measured(f) => Some(f),
+                        _ => None,
+                    })
+                    .flatten()
+                    .copied()
+                    .collect();
+                faces.sort_unstable();
+                faces.dedup();
+                // The planned feature's faces, through groups.
+                let planned = d
+                    .feature()
+                    .map(|b| super::targets::stated_faces(p, b))
+                    .filter(|v| !v.is_empty());
+                by_targets = !faces.is_empty() && planned.as_ref() == Some(&faces);
+                if !by_targets {
+                    let list = |v: &[FaceIndex]| {
+                        v.iter()
+                            .map(|f| f.0.to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    };
+                    let on = if faces.is_empty() {
+                        "targets on no face found".to_string()
+                    } else {
+                        format!("targets on faces {}", list(&faces))
+                    };
+                    let plan = match &planned {
+                        Some(v) => format!("puts it on faces {}", list(v)),
+                        None => "does not put it on faces".to_string(),
+                    };
+                    self.refuse(
+                        ItemRef::Datum(i),
+                        format!(
+                            "the part already has datum {0} on other faces (one datum per label per part): datum {0} is set up by {on}; the plan {plan}",
+                            d.label()
+                        ),
+                    );
+                    continue;
+                }
+            }
+            if !same && !by_targets {
                 self.refuse(
                     ItemRef::Datum(i),
                     format!("the part already has datum {} on other faces (one datum per label per part)", d.label()),
@@ -3372,6 +3457,22 @@ impl<'a> PartPlan<'a> {
                 .iter()
                 .copied()
                 .find(|&x| is_a(self.doc, x, "datum"));
+            if by_targets {
+                match datum {
+                    Some(dx) => {
+                        self.existing_datums.insert(i, (dx, None));
+                        on_targets.push(i);
+                    }
+                    None => self.refuse(
+                        ItemRef::Datum(i),
+                        format!(
+                            "the part's datum {} could not be resolved to its instances",
+                            d.label()
+                        ),
+                    ),
+                }
+                continue;
+            }
             let feature = datum.and_then(|dx| {
                 self.doc.referrers(dx).iter().copied().find_map(|r| {
                     (is_a(self.doc, r, "shape_aspect_relationship")
@@ -3404,6 +3505,33 @@ impl<'a> PartPlan<'a> {
                         d.label()
                     ),
                 ),
+            }
+        }
+        // The planned datum feature of a datum resolved to the file's targets is not written as
+        // a datum feature: not at all when only that datum names it, else as a plain feature.
+        for &i in &on_targets {
+            let Some(f) = p.datums[i].feature() else {
+                continue;
+            };
+            let c = self.canonical[f.0];
+            let other_datum = p.datums.iter().enumerate().any(|(j, d)| {
+                !on_targets.contains(&j) && d.feature().is_some_and(|g| self.canonical[g.0] == c)
+            });
+            if other_datum {
+                continue;
+            }
+            let target_feature = p.datum_targets.iter().any(|t| {
+                matches!(t.shape(), TargetShape::Area(g) | TargetShape::Curve(g) if self.canonical[g.0] == c)
+                    || t.on().is_some_and(|g| self.canonical[g.0] == c)
+            });
+            if besides_datums.contains(&c)
+                || target_feature
+                || self.twins.iter().any(|(x, _)| *x == c)
+            {
+                self.roles.insert(c, Role::Plain);
+            } else {
+                self.roles.remove(&c);
+                self.unwritten.insert(c);
             }
         }
         if self.mode == Mode::Add {
@@ -3719,6 +3847,7 @@ impl<'a> PartPlan<'a> {
             .filter(|(_, (_, fx))| fx.is_some())
             .filter_map(|(d, _)| p.datums[*d].feature())
             .map(|f| self.canonical[f.0])
+            .chain(self.unwritten.iter().copied())
             .collect();
         let mut keys: BTreeMap<(R, Vec<R>), usize> = BTreeMap::new();
         let mut done = BTreeSet::new();
@@ -3782,7 +3911,9 @@ impl<'a> PartPlan<'a> {
             .map(|(k, _)| k)
             .collect();
         for i in 0..p.features.len() {
-            self.feature(em, &mut st, pds, i)?;
+            if !self.unwritten.contains(&self.canonical[i]) {
+                self.feature(em, &mut st, pds, i)?;
+            }
         }
         // Resolve the graph of carriers reached by other semantic PMI only when an
         // outgoing controlled/support SAR might be read as composition by XCAF or SFA.
@@ -3799,7 +3930,11 @@ impl<'a> PartPlan<'a> {
                     .filter(|id| !em.removed.contains(id) && !em.retired.contains(id))
                     .map(R::Old),
             );
-            for i in self.occt_protected_features() {
+            for i in self
+                .occt_protected_features()
+                .into_iter()
+                .filter(|i| !self.unwritten.contains(i))
+            {
                 st.occt_protected.insert(st.features[&self.canonical[i]]);
                 if let Feature::Items(items) = &p.features[i]
                     && items.len() > 1
