@@ -258,7 +258,12 @@ Adapted from pzfreo/draftwright `origin/main` **1c830977** (same copyright owner
   span between its entry and floor plane stations (Specify's `station_path`), so a floor located
   from the origin that the entry's location and the depth determine is conveyed; a generated depth
   whose entry and floor a chain of stated locations joins is conveyed by them (a reference with
-  `policy.references` when untoleranced). Point locations and
+  `policy.references` when untoleranced). A generated plane location whose stations a chain of
+  stated locations joins is conveyed by them; a chain the origin does not reach gets one
+  generated connection, to the nearest of its stations no stated location locates (D8: never a
+  second location in a direction), and the others are conveyed through it. A stated location
+  along a principal axis or an inclined normal in the other sign takes the planner's direction
+  for this. Point locations and
   pitches alone never supply plane edges; a survivor carrying a merged plane claim
   retains that interval’s graph ownership. Already specified requirements are authoritative;
   generated determined intervals are conveyed by the existing path. With

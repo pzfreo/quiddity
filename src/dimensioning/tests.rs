@@ -2931,3 +2931,74 @@ fn stated_location_direction_never_snaps_to_the_larger_offset() {
     // Diagonal holes: no direction.
     assert_eq!(i.location_direction(&s(0), &s(2)), None);
 }
+#[test]
+fn a_station_a_stated_location_locates_is_not_located_again() {
+    // D8 (never a second location in a direction). CTC-04's inclined line 246, 272, 359 (245,
+    // 271, 358 in the NIST rd file Specify reads) is rooted at 246. The file states 272 from
+    // 359; a consumer's direction of the same normal in the other sign is the same line, so the
+    // one generated connection into that chain goes to its reference 359, and 246-272 is
+    // conveyed through it, not planned beside the stored 359-272.
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/ap242/nist/nist_ctc_04_asme1_ap242.stp.gz");
+    let part = crate::read_step_file(&path).unwrap();
+    let mut i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let plane = |f: &str| {
+        i.inclined
+            .iter()
+            .find(|p| p.support.feature == f)
+            .unwrap()
+            .clone()
+    };
+    let (from, to) = (plane("plane:359"), plane("plane:272"));
+    let mut stored = super::rules::location_along(
+        &from.support,
+        &to.support,
+        from.direction.map(|x| -x),
+        None,
+        &i,
+    );
+    stored.id = "stored:359-272".into();
+    stored.tolerance = Tolerance::Explicit("file".into());
+    i.specified = vec![stored];
+    let (rs, cs) = plan(&i);
+    let twice = "dim:plane:246/to/plane:272/normal";
+    assert!(!rs.iter().any(|r| r.id == twice));
+    let c = cs.iter().find(|c| c.id == twice).unwrap();
+    assert_eq!(
+        c.by,
+        ["dim:plane:246/to/plane:359/normal", "stored:359-272"]
+    );
+    assert!(rs.iter().any(|r| r.id == "stored:359-272"));
+    // Principal: stated 20 from 80 and 80 from 100 locate 20 and 80, so the chain's one
+    // connection from the origin (0) goes to 100, which no stated location locates, though 20 is
+    // nearer; 0-20 and 0-80 are conveyed through it and every plane stays located.
+    let mut i = input();
+    add_planes(&mut i, 0, &[0., 20., 80., 100.]);
+    i.steps.shoulders = i.planes[1..3].to_vec();
+    let at = |j: usize| i.planes[j].support.clone();
+    i.specified = [(2, 1), (3, 2)]
+        .iter()
+        .map(|&(a, b)| {
+            let mut r = super::rules::location(&at(a), &at(b), 0, None, &i);
+            r.id = format!("stored:{a}-{b}");
+            r.tolerance = Tolerance::Explicit("file".into());
+            r
+        })
+        .collect();
+    let (rs, cs) = plan(&i);
+    let x: Vec<_> = rs
+        .iter()
+        .filter(|r| r.kind.axis() == Some(0))
+        .map(|r| r.id.as_str())
+        .collect();
+    assert!(x.contains(&"dim:plane:0:0/to/plane:0:3/0"), "{x:?}");
+    for j in [1, 2] {
+        let id = format!("dim:plane:0:0/to/plane:0:{j}/0");
+        assert!(!x.contains(&id.as_str()), "{x:?}");
+        let c = cs
+            .iter()
+            .find(|c| c.id == id)
+            .unwrap_or_else(|| panic!("{x:?} {cs:?}"));
+        assert_eq!(c.by[0], "dim:plane:0:0/to/plane:0:3/0", "{c:?}");
+    }
+}

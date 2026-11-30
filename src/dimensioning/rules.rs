@@ -766,6 +766,8 @@ fn generate(input: &Input, holes_only: bool) -> (Vec<Required>, Vec<Conveyed>) {
 }
 
 pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
+    let snapped = snap_specified(input);
+    let input = snapped.as_ref().unwrap_or(input);
     if input.contracts.is_empty() {
         let (mut out, mut conveyed) = generate(input, false);
         on_outline_axis(&mut out, &mut conveyed, input);
@@ -786,6 +788,38 @@ pub(super) fn plan(input: &Input) -> (Vec<Required>, Vec<Conveyed>) {
     positioned(&mut required, &effective);
     connect_envelope(&mut required, &effective);
     (required, conveyed)
+}
+
+/// A stated location along one of the planner's lines (a principal axis or an inclined plane's
+/// normal) in another sign or rounding states the same line: it takes the planner's direction,
+/// so its stations and line match the generated locations' (D8: a station a stated location
+/// locates is not located again). `None` when every stated direction is already the planner's.
+fn snap_specified(input: &Input) -> Option<Input> {
+    let lines: Vec<Point> = (0..3)
+        .map(axis_direction)
+        .chain(input.inclined.iter().map(|p| p.direction))
+        .collect();
+    let snap = |d: Point| {
+        let norm = station(d, d).sqrt();
+        lines
+            .iter()
+            .copied()
+            .find(|&c| norm > 0. && (station(d, c).abs() / norm - 1.).abs() < 1e-9)
+            .filter(|&c| line_of(c) != line_of(d))
+    };
+    let needs = |r: &Required| matches!(&r.kind, Kind::Location { direction, .. } if snap(*direction).is_some());
+    if !input.specified.iter().any(needs) {
+        return None;
+    }
+    let mut snapped = input.clone();
+    for r in &mut snapped.specified {
+        if let Kind::Location { direction, .. } = &mut r.kind
+            && let Some(c) = snap(*direction)
+        {
+            *direction = c;
+        }
+    }
+    Some(snapped)
 }
 
 /// An axis's overall extent ties both its ends together, but not to an interior origin (a datum
@@ -1155,7 +1189,8 @@ fn finish(
 /// Stated locations already connect their stations. A generated plane interval whose two
 /// stations a chain of specified locations joins adds nothing; a chain the origin does not
 /// reach gets one generated connection, to its station nearest that interval's other end (the
-/// origin), and every other generated interval from there into the chain is conveyed by it.
+/// origin) among those no stated location locates (D8), else the nearest, and every other
+/// generated interval from there into the chain is conveyed by it.
 fn specified_chains(out: &mut Vec<Required>, conveyed: &mut Vec<Conveyed>, input: &Input) {
     type Edge = (Line, Option<usize>, f64, f64, Id);
     type Chain = (Line, Option<usize>, i64, i64);
@@ -1248,19 +1283,20 @@ fn specified_chains(out: &mut Vec<Required>, conveyed: &mut Vec<Conveyed>, input
                 .total_cmp(&(y.1 - origin).abs())
                 .then(out[x.0].id.cmp(&out[y.0].id))
         });
-        // When every stated location in the chain shares one reference station (Specify's
-        // rule, taken by Paul), the connection goes to that reference.
+        // The connection goes to a station no stated location of the chain locates (D8: never
+        // a second location in a direction), the nearest such; when every stated location
+        // shares one reference station (Specify's rule, taken by Paul), that reference.
         let first = candidates[0].1;
         let chain: Vec<_> = edges
             .iter()
             .filter(|e| e.0 == axis && e.1 == body && route(axis, body, first, e.2).is_some())
             .collect();
-        let reference = chain
-            .first()
-            .map(|e| e.2)
-            .filter(|&r| chain.iter().all(|e| near(e.2, r)));
-        if let Some(i) = reference.and_then(|r| candidates.iter().position(|c| near(c.1, r))) {
-            candidates.swap(0, i);
+        if let Some(i) = candidates
+            .iter()
+            .position(|c| !chain.iter().any(|e| near(e.3, c.1)))
+        {
+            let kept = candidates.remove(i);
+            candidates.insert(0, kept);
         }
         let (kept, at) = candidates[0];
         for &(n, b) in &candidates[1..] {
