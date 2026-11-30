@@ -263,6 +263,14 @@ in [docs/alpha1.md](docs/alpha1.md).
   two-plane line swaps `from`/`to` with the same value, and the interior planes of a longer
   line are measured from the new end (CTC-04 `plane:245/to/plane:271` 55.0 replaces
   `plane:358/to/plane:271` 15.967).
+- A plane a stated location locates is no longer located again from the origin (D8: never a
+  second location in a direction). The one generated location into a chain of stated locations
+  now goes to a station none of them locates (the nearest such), where it went to the nearest
+  station unless every stated location shared one reference; and a stated location along a
+  principal axis or an inclined line's normal in the other sign (or parallel to it within |cos| 1e-9 of 1, about 0.003°) takes the
+  planner's direction, so it joins that line's chain. With CTC-04's stated 358 to 271 along the
+  normal in either sign, the plan keeps `plane:245/to/plane:358` and conveys
+  `plane:245/to/plane:271` through it. Plans without stated locations are unchanged.
 
 - A lip inside a hole's step is planned as a further step of the hole, not left as a deferred
   boss whose free end the plan claimed a depth measured. LM10UU's ⌀11.2 rings standing on each
