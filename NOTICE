@@ -67,3 +67,8 @@ Andrew Mustun (RibbonSoft), copied unchanged. QCAD's licence file states that it
 in the fonts directory are released as public domain, all copyright waived. They draw the
 text and symbols of GD&T frames, matching the sizes CAD systems give a native TOLERANCE.
 
+
+Test fixture tests/fixtures/specify/bearing-lm10uu.step.gz is the unmodified LM10UU by
+Francisco from FreeCAD-library (Mechanical Parts/Bearings/linear_bearings/LM10uu.step),
+licensed under CC-BY-3.0 (https://creativecommons.org/licenses/by/3.0/); its source and hash
+are recorded in tests/fixtures/specify/README.md.
