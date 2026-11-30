@@ -28,8 +28,9 @@ pub struct Placement {
     /// it has such faces and they share one line: a hole's, boss's or turned step's axis, and
     /// also a straight fillet's or blend's (its cylinder's), so those get `part_axis`,
     /// `opens_on` and `coaxial_with` too. `None` for a record with no cylinder or with
-    /// cylinders on several lines (a pattern). A record with no cylinder (a notch, channel, slot,
-    /// groove, step, rib) takes the axis it publishes instead (its `axis`, else `long_axis`,
+    /// cylinders on several lines (a pattern). A record that is not a pattern and has no
+    /// cylinder face (a notch, channel, slot, groove, step, rib) takes the axis it publishes
+    /// instead (its `axis`, else `long_axis`,
     /// `axis_direction` or `direction`), as a line where it also publishes a point on it
     /// (`axis_point`, `axis_origin`); `opens_on`, `hosts` and `coaxial_with` still come from
     /// cylinders only. The direction is exactly ±X, Y or Z when parallel to one.
@@ -133,8 +134,11 @@ pub fn placements(part: &Part, recognition: &Recognition) -> Vec<Placement> {
     let mut out = Vec::with_capacity(records.len());
     for (i, r) in records.iter().enumerate() {
         let axis = axes[i];
-        // Without a cylinder line: the direction (and the axis point) the record publishes.
-        let published = if axis.is_none() {
+        // Without a cylinder face: the direction (and the axis point) the record publishes. Not
+        // a pattern's: its direction is a pitch or a pattern axis, not a feature's own.
+        let pattern = !r.members.is_empty() || r.family.ends_with("_patterns");
+        let cylindrical = r.faces.iter().any(|&f| measure::axis(part, f).is_some());
+        let published = if axis.is_none() && !pattern && !cylindrical {
             published_axis(&r.parameters)
         } else {
             None

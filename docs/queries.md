@@ -107,12 +107,13 @@ tolerances.
   record's analytic cylinders, whatever their diameters; `None` without cylinders or with
   several lines (a pattern: read its first member's, `Record::members`). A straight fillet or
   blend is a cylinder too, so it gets `axis`, `part_axis`, `opens_on` and `coaxial_with` from
-  it. A record with no cylinder line (a notch, channel, slot, groove, step, rib) takes
-  the axis it publishes: its `axis` (a letter or three numbers), else `long_axis`,
-  `axis_direction` or `direction`, snapped the same way. That direction gives `part_axis`; it
-  is an `axis` line only where the record also publishes a point on it (`axis_point`,
-  `axis_origin`). `opens_on`, `hosts` and `coaxial_with` still come from cylinders only. `part_axis`: `0`/`1`/`2` when that line is parallel to X/Y/Z
-  (`measure::parallel`).
+  it. A record that is not a pattern (no `members`, not a `*_patterns` family) and has no
+  cylinder face (a notch, channel, slot, groove, step, rib) takes the axis it publishes: its
+  `axis` (a letter or three numbers), else `long_axis`, `axis_direction` or `direction`,
+  snapped the same way. That direction gives `part_axis`; it is an `axis` line only where the
+  record also publishes a point on it (`axis_point`, `axis_origin`). `opens_on`, `hosts` and
+  `coaxial_with` still come from cylinders only. `part_axis`: `0`/`1`/`2` when the record's
+  axis is parallel to X/Y/Z (`measure::parallel`).
 - `opens_on`: the ways along the axis (unit vectors, positive first, exactly ±X/Y/Z when
   parallel to one) in which the record's faces, with the faces its proof consulted
   (`constituent_faces`: a mouth chamfer, a boss's free end), reach the extreme of the record's

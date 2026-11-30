@@ -23,7 +23,7 @@ fn of<'a>(all: &'a [Placement], id: &str) -> &'a Placement {
 /// the housing reaches one side. In an assembly each solid is measured alone: the base's and
 /// the cover's holes each run through their own solid. From the corpus, when present: CTC-02's
 /// holes open on its top plane at z = 40, which its tilted bores' snapped top edges once stood
-/// 2.1e-6 above, and CTC-01's notch runs along Z, the axis it publishes.
+/// 0.0021 mm (2.1 µm) above, and CTC-01's notch runs along Z, the axis it publishes.
 #[test]
 fn a_hole_opens_on_the_box_sides_its_faces_reach() {
     let spindle = placed("specify/spindle-sample.step.gz");
@@ -43,9 +43,14 @@ fn a_hole_opens_on_the_box_sides_its_faces_reach() {
         let ctc = placements(&part, &recognise(&part));
         assert_eq!(of(&ctc, "rectangular_through_notches/0").part_axis, Some(2));
     }
-    // A record with no cylinder runs along the axis it publishes (a channel's `long_axis`).
+    // A record with no cylinder face runs along the axis it publishes (a channel's `long_axis`).
     let channels = placed("golden_open_channels.step");
     assert_eq!(of(&channels, "channels/0").part_axis, Some(0));
+    // A pattern's published direction is its pitch or pattern axis, not a feature's.
+    let slots = placed("golden_straight_and_obround_slots.step");
+    assert_eq!(of(&slots, "slot_patterns/0").part_axis, None);
+    let stock = placed("golden_polygonal_stock.step");
+    assert!(of(&stock, "circular_face_patterns/0").axis.is_none());
     let housing = placed("stock_envelope_housing.step.gz");
     let flange = of(&housing, "holes/0");
     assert_eq!(flange.opens_on, vec![[0.0, 0.0, -1.0]]);

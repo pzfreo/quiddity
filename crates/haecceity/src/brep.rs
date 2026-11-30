@@ -1555,7 +1555,7 @@ impl Part {
         // An edge point on a neighbouring plane stays on it: the face ends there, so the snap
         // keeps only its move within that plane (nist_ctc_02 face 210: a tilted bore's top edge
         // 609 lies on the z = 40 plane but 0.033 off the cylinder, and its foot on the
-        // cylinder stood 2.1e-6 above the plane).
+        // cylinder stood 0.0021 mm (2.1 µm) above the plane).
         let edge_faces = self.edge_faces();
         let mut span = from_edge.iter().peekable();
         let mut edge = None;

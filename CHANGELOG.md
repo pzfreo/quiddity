@@ -210,7 +210,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 - dimensioning: a tilted cylinder's tangent point need only lie in the face's box within
   `RESOLUTION` (0.005 mm), not 1e-4: its extreme generator meets the bound a little off the
   face's contact on its boundary edge (CTC-02's bores: 5e-4 mm above their top plane). Their
-  tangents had passed only while the faces' extents stood 2.1e-6 mm proud.
+  tangents had passed only while the faces' extents stood 0.0021 mm (2.1 µm) proud.
 - `Part::face_anchor`'s triangle fallback ranks areas in billionths of the largest, ties by
   index, so a face of equal triangles (pin.step's annulus) anchors at the same point on wasm32
   and native, whose last bits differ.
