@@ -28,6 +28,23 @@ impl Input {
         let inferred = crate::frames::infer_part_frame(part)
             .map_err(|r| format!("dimensioning frame: {}", r.as_str()))?;
         let frame = super::levels::planning_frame(inferred);
+        // A stated datum plane, measured in the planning frame like the faces.
+        let mut datums = datums;
+        for d in &mut datums {
+            let solids: std::collections::BTreeSet<_> = d
+                .faces
+                .iter()
+                .map(|&f| part.faces.get(f).and_then(|f| f.solid))
+                .collect();
+            if let Some(p) = &mut d.plane {
+                p.body = match solids.into_iter().collect::<Vec<_>>()[..] {
+                    [Some(b)] => Some(b),
+                    _ => None,
+                };
+                p.at = frame.to_local(p.at);
+                p.normal = [frame.x, frame.y, frame.z].map(|a| super::rules::station(p.normal, a));
+            }
+        }
         let local = part
             .transformed_carrying_integrals(&frame.normalisation())
             .map_err(|e| format!("dimensioning frame transform: {e:?}"))?;
@@ -846,7 +863,15 @@ pub(super) fn with_draft_limit(input: &Input) -> Input {
     }
     // An inclined line's origin plane locates the others; its own position (an angle and an
     // offset from the principal frame) is not planned yet: deferred with that reason.
+    // A stated datum plane's position is the datum's, not planned: no deferral.
     for (_, origin) in super::rules::inclined_origins(&out) {
+        if out
+            .datums
+            .iter()
+            .any(|d| d.plane.is_some() && d.plane_feature() == origin.feature)
+        {
+            continue;
+        }
         push(
             &mut out.deferred,
             "inclined origin",

@@ -590,10 +590,12 @@ fn datums_choose_label_order_explicit_origin_overrides_and_zero_is_omitted() {
         Datum {
             label: "B".into(),
             faces: vec![0],
+            plane: None,
         },
         Datum {
             label: "A".into(),
             faces: vec![2],
+            plane: None,
         },
     ];
     i.holes.push(hole(1, 20., 30.));
@@ -937,6 +939,7 @@ fn zero_length_paths_and_patterns_on_both_origins_never_convey_by_nothing() {
             i.datums.push(Datum {
                 label: format!("D{k}"),
                 faces: vec![900 + k],
+                plane: None,
             });
         }
         i.patterns.push(pattern(&i, arrangement));
@@ -992,6 +995,7 @@ fn step_and_hole_origins_follow_top_datum_maximum_and_x_max_datum() {
             i.datums.push(Datum {
                 label: "A".into(),
                 faces: top.faces,
+                plane: None,
             });
         }
         let rs = plan(&i).0;
@@ -1048,6 +1052,7 @@ fn counted_step_ladder_reverses_at_maximum_and_expands_at_interior_origin() {
     i.datums.push(Datum {
         label: "A".into(),
         faces: vec![2],
+        plane: None,
     });
     i.policy.origins[2] = Origin::Automatic;
     let rs = plan(&i).0;
@@ -3282,4 +3287,123 @@ fn a_stated_link_from_a_curved_ends_location_locates_its_station_once() {
     assert!(rs.iter().any(|r| r.id == link) && !rs.iter().any(|r| r.id == twice));
     let c = cs.iter().find(|c| c.id == twice).unwrap();
     assert_eq!(c.by, [link, "stored:dim:plane:4/to/plane:12/1"]);
+}
+
+#[test]
+fn a_datum_given_by_a_plane_with_no_face_on_it_is_an_origin() {
+    // specify-pmi#317: CTC-02's datum B is the centre plane x = 0 its targets B1-B4 set on the
+    // drafted side faces 4, 19, 6, 13; no face lies on it. A is face 411 (z = -330), C face 18.
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/ap242/nist/nist_ctc_02_asme1_ap242-e2.stp.gz");
+    let part = crate::read_step_file(&path).unwrap();
+    let a = Datum::new("A".into(), vec![411]);
+    let c = Datum::new("C".into(), vec![18]);
+    let targets = vec![4, 19, 6, 13];
+    // The normal's length and sense do not matter.
+    let b = Datum::with_plane("B".into(), targets.clone(), [0.; 3], [-2., 0., 0.]);
+    let datums = |b| vec![a.clone(), b, c.clone()];
+    let with = Input::from_recognition(&part, datums(b), Policy::default()).unwrap();
+    // B by its target faces alone: none is on a principal plane, so x has no datum origin.
+    let mut without = with.clone();
+    without.datums = datums(Datum::new("B".into(), targets));
+    let (rs, _) = plan(&with);
+    let x0 = with.frame.to_local([0.; 3])[0];
+    for (hole, x) in [
+        ("hole:106.442.611.612", 35.),
+        ("hole:123.425.577.578", 185.),
+    ] {
+        let r = rs
+            .iter()
+            .find(|r| r.id == format!("dim:datum:B/to/{hole}/0"))
+            .unwrap();
+        let Kind::Location { from, to, .. } = &r.kind else {
+            panic!("{r:?}")
+        };
+        assert_eq!(
+            (
+                from.feature.as_str(),
+                &from.faces[..],
+                from.plane,
+                to.feature.as_str()
+            ),
+            ("datum:B", &[4, 6, 13, 19][..], true, hole)
+        );
+        assert!(
+            (from.at[0] - x0).abs() < 1e-9 && (r.nominal - x).abs() < 1e-6,
+            "{r:?}"
+        );
+        // On the targets' solid, as the hole is; a stated location from it measures along x.
+        assert!(from.body.is_some() && from.body == to.body, "{r:?}");
+        assert_eq!(with.location_direction(from, to), Some(axis_direction(0)));
+    }
+    // The plane's point need not be on the origin: x = 10 through [10, 5, 7], normal +x.
+    let mut shifted = with.clone();
+    if let Some(p) = &mut shifted.datums[1].plane {
+        p.at = shifted.frame.to_local([10., 5., 7.]);
+        p.normal = [1., 0., 0.];
+    }
+    let (moved, _) = plan(&shifted);
+    for (hole, x) in [
+        ("hole:106.442.611.612", 25.),
+        ("hole:123.425.577.578", 195.),
+    ] {
+        let id = format!("dim:datum:B/to/{hole}/0");
+        let r = moved.iter().find(|r| r.id == id).unwrap();
+        assert!((r.nominal - x).abs() < 1e-6, "{r:?}");
+    }
+    // Face-given datum A still measures z from face 411's plane, and nothing off x changes.
+    let (old, _) = plan(&without);
+    assert!(!old.iter().any(|r| r.id.contains("datum:B")));
+    let off_x = |rs: &[Required]| -> Vec<Required> {
+        rs.iter()
+            .filter(|r| r.kind.axis() != Some(0))
+            .cloned()
+            .collect()
+    };
+    assert_eq!(off_x(&rs), off_x(&old));
+    let z = rs
+        .iter()
+        .find(|r| r.id == "dim:plane:91.411/to/hole:103.104.205.206.301.302.443.444/2")
+        .unwrap();
+    assert!((z.nominal - 190.).abs() < 1e-6, "{z:?}");
+}
+
+#[test]
+fn a_datum_plane_parallel_to_an_inclined_line_is_its_origin() {
+    // Older JSON (no `plane`) still reads.
+    let old: Datum = serde_json::from_str(r#"{"label":"A","faces":[1]}"#).unwrap();
+    assert_eq!(old, Datum::new("A".into(), vec![1]));
+    let mut i = input();
+    let d = [0.6, 0., 0.8];
+    for (n, t) in [(1, 10.), (2, 30.)] {
+        let mut s = support(&format!("plane:{n}"), d.map(|x| x * t), true);
+        s.faces = vec![n];
+        i.inclined.push(Inclined {
+            support: s,
+            direction: d,
+            body: 0,
+            inclination_deg: Some(36.87),
+        });
+    }
+    let (_, cs) = plan(&i);
+    assert!(cs.iter().any(|c| c.id == "deferred:inclined origin:1"));
+    // Datum I is a plane through the origin with no face on it, normal opposite the line's.
+    i.datums = vec![Datum::with_plane(
+        "I".into(),
+        vec![],
+        [0.; 3],
+        [-3., 0., -4.],
+    )];
+    let (rs, cs) = plan(&i);
+    for (n, t) in [(1, 10.), (2, 30.)] {
+        let r = rs
+            .iter()
+            .find(|r| r.id == format!("dim:datum:I/to/plane:{n}/normal"))
+            .unwrap();
+        assert!((r.nominal - t).abs() < 1e-9, "{r:?}");
+    }
+    assert!(
+        !cs.iter()
+            .any(|c| c.id.starts_with("deferred:inclined origin"))
+    );
 }

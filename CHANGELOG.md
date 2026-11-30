@@ -29,6 +29,14 @@ in [docs/alpha1.md](docs/alpha1.md).
   bounding diagonal) and `FRAME_ANGLE_TOLERANCE` (1e-4 rad). NIST CTC-02: A z = −330, B the
   centre plane x = 0 (2° draft reported), C y = 9.778, K y = 812. Rules and source grades in
   `docs/step-ap242.md`, "Datum reference frames from datum targets".
+- `dimensioning::Datum.plane` (`DatumPlane { at, normal, body }`, optional, absent in older JSON;
+  `Datum::with_plane`, `Datum::plane_feature`): a datum given by its plane rather than faces,
+  such as one set by datum targets with no face on its plane (CTC-02's centre plane B). A stated
+  plane wins over the faces: a principal normal gives that axis's origin, another normal the
+  origin of the inclined line parallel to it. The origin is a `datum:<label>` support at the
+  plane, carrying the datum's faces for attachment and their solid when they share one
+  (`Input::location_direction` reads it too), so locations read
+  `dim:datum:<label>/to/<to>/<axis>`. Face-given datums plan as before. For specify-pmi#317.
 
 ### Changed
 
