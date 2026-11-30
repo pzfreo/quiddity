@@ -206,9 +206,11 @@ in [docs/alpha1.md](docs/alpha1.md).
   boundary edge lies on that plane but off the face's surface; the snap onto the surface now
   converges on the plane-surface intersection. On `nist_ctc_02` the tilted bores' top edges
   had lifted the part's +Z extreme to 40.0021 (the top is at 40), so no hole opened on the
-  top. The planner's CTC-02 bore ends lose their `tangent` (its tangent point is 5e-4 above the
-  bores' true top, beyond its 1e-4 inside test); other planner and PMI values move in the last
-  digits.
+  top.
+- dimensioning: a tilted cylinder's tangent point need only lie in the face's box within
+  `RESOLUTION` (0.005 mm), not 1e-4: its extreme generator meets the bound a little off the
+  face's contact on its boundary edge (CTC-02's bores: 5e-4 mm above their top plane). Their
+  tangents had passed only while the faces' extents stood 2.1e-6 mm proud.
 - `Part::face_anchor`'s triangle fallback ranks areas in billionths of the largest, ties by
   index, so a face of equal triangles (pin.step's annulus) anchors at the same point on wasm32
   and native, whose last bits differ.

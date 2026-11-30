@@ -474,8 +474,13 @@ impl Input {
                         } else {
                             std::array::from_fn(|k| frame.origin[k] + t * z[k] + radius * u[k])
                         };
-                        let inside = (0..3)
-                            .all(|k| point[k] >= b.min[k] - 1e-4 && point[k] <= b.max[k] + 1e-4);
+                        // Tilted, the extreme generator meets the bound a little off the face's
+                        // own contact, which lies on its boundary edge (CTC-02's bores: 0.023 mm
+                        // across and 5e-4 mm above their top plane), so the point is inside the
+                        // face's box within the drawing resolution, not the 1e-4 bound test.
+                        let inside = (0..3).all(|k| {
+                            point[k] >= b.min[k] - RESOLUTION && point[k] <= b.max[k] + RESOLUTION
+                        });
                         ((point[axis] - bound).abs() < 1e-4 && inside).then_some(Tangent {
                             face: f,
                             point,
