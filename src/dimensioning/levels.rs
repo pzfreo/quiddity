@@ -976,8 +976,8 @@ pub(super) fn outline_diameters(input: &mut Input) {
         .sort_by(|a, b| a.support.feature.cmp(&b.support.feature));
 }
 
-/// The depths ending on a measured floor: each of its holes' near depths (bore or step) whose
-/// far end lies on the floor's plane, else all of them.
+/// The depths ending on a measured floor: each of its holes' depths (bore or step, near or far)
+/// whose far end lies on the floor's plane, else all of its near depths.
 fn floor_depths(input: &Input, f: &MeasuredFloor) -> Vec<Id> {
     let mut by = Vec::new();
     for h in input
@@ -987,14 +987,18 @@ fn floor_depths(input: &Input, f: &MeasuredFloor) -> Vec<Id> {
     {
         let station = super::rules::station(f.plane.support.at, h.direction);
         let bore = (!h.ends.is_empty()).then_some(("bore.depth", &h.ends));
+        let far =
+            |s: &&super::Size| s.role.starts_with("far_steps.") || s.role.starts_with("far_lips.");
         let steps = h
             .details
             .iter()
-            .filter(|s| s.role.ends_with(".depth") && !s.role.starts_with("far_steps."))
-            .map(|s| (s.role.as_str(), &s.ends));
-        let all: Vec<_> = bore.into_iter().chain(steps).collect();
-        let ending: Vec<_> = all
+            .filter(|s| s.role.ends_with(".depth"))
+            .map(|s| (far(&s), (s.role.as_str(), &s.ends)));
+        let every: Vec<_> = bore.map(|b| (false, b)).into_iter().chain(steps).collect();
+        let all: Vec<_> = every.iter().filter(|s| !s.0).map(|s| s.1).collect();
+        let ending: Vec<_> = every
             .iter()
+            .map(|s| &s.1)
             .filter(|(_, ends)| {
                 ends.get(1)
                     .is_some_and(|e| (e.station - station).abs() < 0.0051)

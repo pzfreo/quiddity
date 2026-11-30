@@ -140,7 +140,8 @@ pub struct Size {
     /// its coplanar faces in the body); empty for other sizes or a nonplanar start.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub start: Vec<usize>,
-    /// For a depth, the cylinder faces of the stage it measures.
+    /// For a depth, the cylinder faces of the stage it measures; for a step's diameter, that
+    /// step's own cylinder faces.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stage: Vec<usize>,
     /// For a depth, its two ends (from, to) with their anchors; empty when unresolved.

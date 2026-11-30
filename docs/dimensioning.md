@@ -77,14 +77,20 @@ Supporting (a boss's free-end cap). Pocket floor and cylindrical boss cap owners
 constituent faces from the same recognition run, rather than just defining walls. Hole depths are stated from the surface the hole opens on (the face it is drilled from): a bore
 depth includes the recesses outside it and the mouth chamfer or countersink outside those, a
 counterbore-class step counts the steps and spotface outside it, and far steps count from the
-far surface; `Size::start` (and `Hole::start`, `Required::start`) names those faces. Each depth also
+far surface; `Size::start` (and `Hole::start`, `Required::start`) names those faces. A lip (a boss
+coaxial with the hole, narrower than the step it stands in, its free end meeting the bore inside
+that step, as LM10UU's ⌀11.2 rings in its ⌀16.4 counterbores) is a further step of the hole and no
+longer a deferred boss: `lips.<i>.diameter` and `lips.<i>.depth`, its free end's depth from the
+surface the hole opens on (`far_lips.<i>` from the far surface for one in a far step). Each step's
+diameter names its own cylinders as its stage (`Size::stage`), as its depth does. Each depth also
 publishes its stage (`Size::stage`, `Hole::stage` for the bore: the cylinder faces it measures)
 and its two ends (`ends`: [from, to] `DepthEnd`s), each at its exact station along the hole axis
 and anchored (`Anchor`) on the perpendicular planes bounding the stage there, else its circular
 rim edges, else a point on the axis derived from the stage's cylinders (CAx-IF PMI RP §5.1.4),
 the start too when no planar surface starts it;
 the far end is the stage's real station nearest the nominal within the published 0.01 mm. Hole floors and bounded axial annular shoulders adjacent to recognised hole walls
-belong to their hole size/depth; larger entry/support faces remain step evidence.
+belong to their hole size/depth (a hole floor's location is conveyed by the depths, near or far, that
+end on it); larger entry/support faces remain step evidence.
 A hole, pattern centre or plane containing the axis of a round outline (a cylinder filling the extent along
 the location's direction) is located across that axis by the axis: its location from the tangent
 is conveyed (`on the axis:`, empty `by`). Where both bounds of an axis are one cylinder's

@@ -2931,3 +2931,50 @@ fn stated_location_direction_never_snaps_to_the_larger_offset() {
     // Diagonal holes: no direction.
     assert_eq!(i.location_direction(&s(0), &s(2)), None);
 }
+
+#[test]
+fn a_lip_inside_a_counterbore_is_a_further_step_of_the_hole() {
+    // LM10UU: a ⌀10 through bore (face 14) with a ⌀16.4 × 1.4 counterbore at each end (18 near,
+    // 10 far). On each counterbore floor stands a ⌀11.2 lip round the bore (cylinders 16 and 12),
+    // its free end (15, 13) 0.7 below the end face. Recognition reads each lip as a boss; the
+    // hole states its diameter and level, and every step's diameter names its own cylinder.
+    let (i, rs, cs) = specify_part("bearing-lm10uu.step.gz");
+    let hole = i
+        .holes
+        .iter()
+        .find(|h| h.support.feature == "hole:10.14.18")
+        .unwrap();
+    assert_eq!(hole.diameter, 10.);
+    let detail = |role: &str| hole.details.iter().find(|s| s.role == role).unwrap();
+    for (step, diameter, depth, cylinder, floor) in [
+        ("counterbore", 16.4, 1.4, 18, 17),
+        ("far_steps.0", 16.4, 1.4, 10, 11),
+        ("lips.0", 11.2, 0.7, 16, 15),
+        ("far_lips.0", 11.2, 0.7, 12, 13),
+    ] {
+        let id = |q: &str| format!("dim:{}/{step}.{q}", hole.support.feature);
+        let nominal = |q: &str| rs.iter().find(|r| r.id == id(q)).map(|r| r.nominal);
+        assert_eq!(nominal("diameter"), Some(diameter), "{step}");
+        assert_eq!(nominal("depth"), Some(depth), "{step}");
+        assert_eq!(
+            detail(&format!("{step}.diameter")).stage,
+            [cylinder],
+            "{step}"
+        );
+        let d = detail(&format!("{step}.depth"));
+        assert_eq!(d.stage, [cylinder], "{step}");
+        assert!(matches!(&d.ends[1].anchor, Anchor::Faces(faces) if faces == &[floor]));
+        // The floor's location is conveyed by the depth that ends on it, and by nothing else.
+        let floor_id = format!("plane:{floor}");
+        let c = cs
+            .iter()
+            .find(|c| c.id.ends_with(&format!("/to/{floor_id}/1")))
+            .unwrap_or_else(|| panic!("{floor_id} is conveyed"));
+        assert_eq!(c.by, [id("depth")], "{floor_id}");
+    }
+    assert!(
+        !i.deferred.iter().any(|d| d.family == "bosses"),
+        "{:?}",
+        i.deferred
+    );
+}

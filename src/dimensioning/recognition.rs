@@ -55,6 +55,8 @@ impl Input {
             .map_err(|e| format!("dimensioning recognition: {e}"))?;
         let bounds = local.bounds();
         let bounds = [bounds.min, bounds.max];
+        // The bosses planned as a hole's lips: no longer deferred.
+        let mut lip_bosses = std::collections::BTreeSet::new();
         let holes: Vec<_> = found
             .holes
             .iter()
@@ -250,9 +252,14 @@ impl Input {
                 let far_square = far_start.first().and_then(|&f| perpendicular(f));
                 let far_station =
                     far_square.or_else(|| far_start.first().and_then(|&f| depths.axis_station(f)));
+                // Each step's diameter and depth name that step's own cylinders as their stage.
                 for size in &mut details {
-                    let Some(role) = size.role.strip_suffix(".depth") else {
-                        continue;
+                    let (role, is_depth) = match size.role.strip_suffix(".depth") {
+                        Some(role) => (role, true),
+                        None => match size.role.strip_suffix(".diameter") {
+                            Some(role) => (role, false),
+                            None => continue,
+                        },
                     };
                     let step = match role {
                         "counterbore" => h.cbore.as_ref(),
@@ -274,6 +281,10 @@ impl Input {
                         step.depth,
                         if far { Mouth::Far } else { Mouth::Near },
                     );
+                    if !is_depth {
+                        size.stage = stage;
+                        continue;
+                    }
                     let (start, faces, sign) = if far {
                         let Some(at) = far_station else {
                             continue;
@@ -289,6 +300,117 @@ impl Input {
                     };
                     size.ends = depths.ends(&stage, start, &faces, size.nominal, sign);
                     size.stage = stage;
+                }
+                // A lip: a boss coaxial with the hole, standing on one of its step floors round
+                // the bore, narrower than that step and its free end meeting the bore inside it
+                // (lm10uu's ⌀11.2 rings inside each ⌀16.4 counterbore). Recognition reads it as
+                // a boss; it is a further step of the hole: its diameter, and the level of its
+                // free end by the hole-depth rules, from the surface the hole opens on
+                // (`lips.<i>`), else from the far one (`far_lips.<i>`).
+                let steps: Vec<(bool, f64, Vec<usize>, f64)> = details
+                    .iter()
+                    .filter(|d| !d.stage.is_empty())
+                    .filter_map(|d| {
+                        let step = d.role.strip_suffix(".depth")?;
+                        let diameter = details
+                            .iter()
+                            .find(|s| s.role == format!("{step}.diameter"))?
+                            .nominal;
+                        Some((
+                            step.starts_with("far_steps."),
+                            diameter,
+                            d.stage.clone(),
+                            d.nominal,
+                        ))
+                    })
+                    .collect();
+                let stands_on = |cylinder: &[usize], stage: &[usize]| {
+                    cylinder
+                        .iter()
+                        .flat_map(|&c| local.neighbours(c))
+                        .filter(|&f| perpendicular(f).is_some())
+                        .any(|f| local.neighbours(f).iter().any(|g| stage.contains(g)))
+                };
+                let mut lips: Vec<(bool, f64, Vec<usize>, f64)> = Vec::new();
+                for (b, bfaces) in found
+                    .bosses
+                    .iter()
+                    .zip(found.defining.get("bosses").map_or(&[][..], Vec::as_slice))
+                {
+                    let off = crate::kernel::geom::sub(b.location, *h.location);
+                    let across = crate::kernel::geom::sub(
+                        off,
+                        crate::kernel::geom::scale(axis, dot(off, axis)),
+                    );
+                    if dot(b.axis, axis).abs() < 1. - 1e-9
+                        || dot(across, across).sqrt() > 1e-4
+                        || b.diameter <= h.diameter
+                    {
+                        continue;
+                    }
+                    let id = face_id("bosses", bfaces);
+                    let Some(at) = constituents
+                        .get(&id)
+                        .into_iter()
+                        .flatten()
+                        .copied()
+                        .filter(|f| {
+                            !bfaces.contains(f)
+                                && local.neighbours(*f).iter().any(|g| faces.contains(g))
+                        })
+                        .find_map(perpendicular)
+                    else {
+                        continue;
+                    };
+                    let Some(&(far, ..)) = steps.iter().find(|(far, diameter, stage, depth)| {
+                        let from = if *far { far_station } else { Some(near_start) };
+                        let sign = if *far { -1. } else { 1. };
+                        b.diameter < *diameter
+                            && stands_on(bfaces, stage)
+                            && from.is_some_and(|from| {
+                                let reading = sign * (at - from);
+                                reading > 0. && reading < *depth
+                            })
+                    }) else {
+                        continue;
+                    };
+                    lips.push((far, b.diameter, bfaces.clone(), at));
+                    lip_bosses.insert(id);
+                }
+                lips.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)));
+                let mut counts = [0usize; 2];
+                for (far, diameter, cylinder, at) in lips {
+                    let (role, start_at, start_faces, sign, published_at) = match far_station {
+                        Some(from) if far => (
+                            "far_lips",
+                            from,
+                            if far_square.is_some() {
+                                far_start.clone()
+                            } else {
+                                vec![]
+                            },
+                            -1.,
+                            far_start.clone(),
+                        ),
+                        _ => ("lips", near_start, square.clone(), 1., start.clone()),
+                    };
+                    let role = format!("{role}.{}", counts[usize::from(far)]);
+                    counts[usize::from(far)] += 1;
+                    let reading = sign * (at - start_at);
+                    let nominal = round(if start_faces.is_empty() {
+                        reading
+                    } else {
+                        published(reading)
+                    });
+                    let mut size =
+                        Size::new(format!("{role}.diameter"), diameter, SizeKind::Diameter);
+                    size.stage = cylinder.clone();
+                    details.push(size);
+                    let mut size = Size::new(format!("{role}.depth"), nominal, SizeKind::Length);
+                    size.start = published_at;
+                    size.ends = depths.ends(&cylinder, start_at, &start_faces, nominal, sign);
+                    size.stage = cylinder;
+                    details.push(size);
                 }
                 let (stage, ends) = if h.bottom == Bottom::Through {
                     (vec![], vec![])
@@ -553,9 +675,9 @@ impl Input {
             super::levels::recognise(&local, &found, &planes, &constituents, &supporting);
         // A feature whose size is now planned is no longer deferred.
         deferred.retain(|d| {
-            !sizes
-                .iter()
-                .any(|s| d.id.strip_prefix("deferred:") == Some(s.support.feature.as_str()))
+            let id = d.id.strip_prefix("deferred:");
+            !sizes.iter().any(|s| id == Some(s.support.feature.as_str()))
+                && !id.is_some_and(|id| lip_bosses.contains(id))
         });
         let inclined = inclined_planes(&local, &found, &deferred);
         let round_axes = found.bosses.iter().map(|b| (b.location, b.axis)).collect();

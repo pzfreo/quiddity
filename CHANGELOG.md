@@ -231,6 +231,22 @@ in [docs/alpha1.md](docs/alpha1.md).
   line are measured from the new end (CTC-04 `plane:245/to/plane:271` 55.0 replaces
   `plane:358/to/plane:271` 15.967).
 
+- A lip inside a hole's step is planned as a further step of the hole, not left as a deferred
+  boss whose free end the plan claimed a depth measured. LM10UU's ⌀11.2 rings standing on each
+  ⌀16.4 counterbore floor round its ⌀10 bore were `deferred:bosses:12`/`16`, and their end planes
+  13 and 15 were conveyed by `counterbore.depth`, which ends on neither. The hole now states
+  `lips.0` (⌀11.2, 0.7 deep from the face it opens on) and `far_lips.0` (⌀11.2, 0.7 from the far
+  face), and those boss deferrals go. A lip is a boss coaxial with the hole, narrower than the
+  step it stands in, its free end meeting the bore inside that step; recognition is unchanged.
+  The radial-fin housing's ⌀56 hub in its ⌀92 recess is now `lips.0` the same way.
+- A hole floor's location is conveyed by the depths, near or far, that end on it: a far step's
+  floor was credited to the near `counterbore.depth` (CTC-02's and FTC-10's far counterbores,
+  STC-10, the double-mouth ties). Only a floor no depth ends on keeps the near depths.
+- Each step's diameter (`counterbore`, `spotface`, `outer_steps`, `far_steps`, `lips`,
+  `far_lips`) names its own cylinders as its `Size::stage`, as its depth does, so a PMI writer
+  can attach the two ⌀16.4 counterbores of a through hole to their own cylinders instead of the
+  whole hole. The bore's diameter, and planned output, are unchanged.
+
 ### Tests
 
 - No Python fixtures remain: `tests/fixtures/captured/` and the last Python-captured inputs

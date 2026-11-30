@@ -1306,7 +1306,10 @@ fn depth_spans(
         else {
             continue;
         };
-        if !role.ends_with(".depth") || role.starts_with("far_steps.") {
+        if !role.ends_with(".depth")
+            || role.starts_with("far_steps.")
+            || role.starts_with("far_lips.")
+        {
             continue;
         }
         for h in input
