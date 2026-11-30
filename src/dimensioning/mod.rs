@@ -372,7 +372,11 @@ impl Datum {
         Self {
             label,
             faces,
-            plane: Some(DatumPlane { at, normal }),
+            plane: Some(DatumPlane {
+                at,
+                normal,
+                body: None,
+            }),
         }
     }
     /// The feature id of the origin support a stated plane gives: `datum:<label>`.
@@ -388,6 +392,10 @@ impl Datum {
 pub struct DatumPlane {
     pub at: Point,
     pub normal: Point,
+    /// The solid its origin support belongs to: `Input::from_recognition` sets it when the
+    /// datum's faces all lie on one solid; None otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<usize>,
 }
 // `Datum` is `Eq`; a datum plane's coordinates are finite.
 impl Eq for DatumPlane {}

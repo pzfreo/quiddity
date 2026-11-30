@@ -285,17 +285,32 @@ fn established<'a>(
     Some(members)
 }
 /// The origin support of a datum given by its plane: `datum:<label>` at the plane's point, with
-/// the datum's faces (sorted; they need not lie on the plane), `plane: true`.
+/// the datum's faces (sorted; they need not lie on the plane), `plane: true`, on the plane's body.
 pub(super) fn plane_support(d: &Datum) -> Support {
     let mut faces = d.faces.clone();
     faces.sort_unstable();
     faces.dedup();
-    Support::new(
+    let mut s = Support::new(
         d.plane_feature(),
         faces,
         d.plane.as_ref().map_or([0.; 3], |p| p.at),
         true,
-    )
+    );
+    s.body = d.plane.as_ref().and_then(|p| p.body);
+    s
+}
+/// The direction a location from a datum's stated plane measures along, as `plan` measures
+/// it: its principal axis, else the inclined line parallel to it.
+pub(super) fn datum_direction(input: &Input, d: &Datum) -> Option<Point> {
+    let plane = d.plane.as_ref()?;
+    if let Some(k) = principal(plane.normal) {
+        return Some(axis_direction(k));
+    }
+    input
+        .inclined
+        .iter()
+        .map(|p| p.direction)
+        .find(|&direction| on_line(d, direction))
 }
 /// Whether a datum's stated plane is parallel to an inclined line's unit `direction`.
 fn on_line(d: &Datum, direction: Point) -> bool {

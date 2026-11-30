@@ -243,7 +243,8 @@ Adapted from pzfreo/draftwright `origin/main` **1c830977** (same copyright owner
   `inclined origin`); its plane wins over its faces. Its origin is a synthetic support with
   feature id `datum:<label>` (no recognised feature uses that prefix, so location ids
   `dim:datum:<label>/to/<to>/<axis>` are stable and never collide), `at` the plane's point,
-  `plane: true` and `faces` the datum's own (sorted) faces, which need not lie on the plane:
+  `plane: true`, `body` the faces' solid when they share one, and `faces` the datum's own
+  (sorted) faces, which need not lie on the plane:
   a consumer reads the `datum:` prefix as "the origin is the datum plane at `at`, not a face".
   `Input::from_recognition` takes the plane in part coordinates and measures it in the
   planning frame. The same origin selector applies to holes, step heights and shoulders

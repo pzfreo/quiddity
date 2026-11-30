@@ -31,7 +31,16 @@ impl Input {
         // A stated datum plane, measured in the planning frame like the faces.
         let mut datums = datums;
         for d in &mut datums {
+            let solids: std::collections::BTreeSet<_> = d
+                .faces
+                .iter()
+                .map(|&f| part.faces.get(f).and_then(|f| f.solid))
+                .collect();
             if let Some(p) = &mut d.plane {
+                p.body = match solids.into_iter().collect::<Vec<_>>()[..] {
+                    [Some(b)] => Some(b),
+                    _ => None,
+                };
                 p.at = frame.to_local(p.at);
                 p.normal = [frame.x, frame.y, frame.z].map(|a| super::rules::station(p.normal, a));
             }

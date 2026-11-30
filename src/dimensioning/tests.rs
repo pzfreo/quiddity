@@ -3332,6 +3332,24 @@ fn a_datum_given_by_a_plane_with_no_face_on_it_is_an_origin() {
             (from.at[0] - x0).abs() < 1e-9 && (r.nominal - x).abs() < 1e-6,
             "{r:?}"
         );
+        // On the targets' solid, as the hole is; a stated location from it measures along x.
+        assert!(from.body.is_some() && from.body == to.body, "{r:?}");
+        assert_eq!(with.location_direction(from, to), Some(axis_direction(0)));
+    }
+    // The plane's point need not be on the origin: x = 10 through [10, 5, 7], normal +x.
+    let mut shifted = with.clone();
+    if let Some(p) = &mut shifted.datums[1].plane {
+        p.at = shifted.frame.to_local([10., 5., 7.]);
+        p.normal = [1., 0., 0.];
+    }
+    let (moved, _) = plan(&shifted);
+    for (hole, x) in [
+        ("hole:106.442.611.612", 25.),
+        ("hole:123.425.577.578", 195.),
+    ] {
+        let id = format!("dim:datum:B/to/{hole}/0");
+        let r = moved.iter().find(|r| r.id == id).unwrap();
+        assert!((r.nominal - x).abs() < 1e-6, "{r:?}");
     }
     // Face-given datum A still measures z from face 411's plane, and nothing off x changes.
     let (old, _) = plan(&without);
