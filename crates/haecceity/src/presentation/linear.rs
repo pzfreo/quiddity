@@ -147,6 +147,17 @@ fn elements(
     {
         return vec![Element::Point(g.point.clone().map(|x| x.mm()))];
     }
+    // A datum: its plane where its frame determines one (a simulated plane from targets,
+    // or its feature's one flat plane), as for a median plane; else what it rests on.
+    if let Feature::Datum(d) = &p.features[feature.0] {
+        let label = p.datums.get(d.0).map(Datum::label);
+        if let Some(plane) = crate::pmi::datum_frames(part, p)
+            .iter()
+            .find_map(|f| f.plane(label?))
+        {
+            return vec![Element::Point(plane.point)];
+        }
+    }
     match &p.features[feature.0] {
         Feature::Items(items) => items
             .iter()
@@ -180,6 +191,11 @@ fn elements(
         Feature::Group { members, .. } | Feature::Derived { from: members, .. } => members
             .iter()
             .flat_map(|f| elements(part, edges, p, *f, depth + 1))
+            .collect(),
+        Feature::Datum(d) => p
+            .datum_supports(*d)
+            .into_iter()
+            .flat_map(|f| elements(part, edges, p, f, depth + 1))
             .collect(),
     }
 }
@@ -393,6 +409,8 @@ fn witnesses(
             .flat_map(|f| witnesses(part, edges, p, *f, depth + 1))
             .take(32)
             .collect(),
+        // A datum's elements already fall back to what it rests on.
+        Feature::Datum(_) => elements(part, edges, p, feature, depth + 1),
     }
 }
 fn semantic_edges(part: &Part, def: &crate::step::PartDefinition) -> Vec<Option<usize>> {

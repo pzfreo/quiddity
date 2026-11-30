@@ -509,6 +509,10 @@ fn occt_semantic_features(p: &PartPmi) -> BTreeSet<usize> {
     let mut out = BTreeSet::new();
     while let Some(f) = todo.pop() {
         let c = f.0;
+        // A datum as a location's end is the datum itself, not a carrier of geometry.
+        if matches!(p.features[c], Feature::Datum(_)) {
+            continue;
+        }
         if out.insert(c)
             && let Feature::Group { members, .. } | Feature::Derived { from: members, .. } =
                 &p.features[c]
@@ -3936,7 +3940,10 @@ impl<'a> PartPlan<'a> {
             }
         }
         for i in 0..p.features.len() {
-            if !self.unwritten.contains(&self.canonical[i]) {
+            // A datum as a location's end is the datum's own instance, written below.
+            if !self.unwritten.contains(&self.canonical[i])
+                && !matches!(p.features[i], Feature::Datum(_))
+            {
                 self.feature(em, &mut st, pds, i)?;
             }
         }
@@ -4543,6 +4550,11 @@ impl<'a> PartPlan<'a> {
             Feature::Group { members, .. } | Feature::Derived { from: members, .. } => {
                 members.iter().find_map(|m| self.feature_point(m.0))
             }
+            Feature::Datum(d) => self
+                .pmi
+                .datum_supports(*d)
+                .iter()
+                .find_map(|m| self.feature_point(m.0)),
         }
     }
 
@@ -4582,6 +4594,7 @@ impl<'a> PartPlan<'a> {
             Feature::Group { members, .. } | Feature::Derived { from: members, .. } => {
                 members.iter().find_map(|f| self.feature_axis(f.0))
             }
+            Feature::Datum(_) => None,
         }
     }
 
@@ -5840,6 +5853,14 @@ impl<'a> PartPlan<'a> {
         if let Some(&r) = st.features.get(&c) {
             return Ok(r);
         }
+        // A datum as a location's end: the `datum` itself is the shape aspect (§5.1.1).
+        if let Feature::Datum(d) = &self.pmi.features[c] {
+            let r = *st.datums.get(&d.0).ok_or_else(|| {
+                WriteError::Internal("a location from a datum before the datum".into())
+            })?;
+            st.features.insert(c, r);
+            return Ok(r);
+        }
         // A datum of add resolved to the part's existing datum: its datum feature.
         for (d, &(_, fx)) in &self.existing_datums {
             if let (Some(f), Some(fx)) = (self.pmi.datums[*d].feature(), fx)
@@ -6165,6 +6186,9 @@ impl<'a> PartPlan<'a> {
                 }
                 st.features.insert(c, r);
                 r
+            }
+            Feature::Datum(_) => {
+                return Err(WriteError::Internal("a datum end handled above".into()));
             }
         };
         Ok(r)
@@ -9441,8 +9465,17 @@ impl Keys<'_> {
             .and_then(|text| Decimal::parse(&text).ok())
             .unwrap_or_else(|| d.clone())
     }
+    /// A direction's ratios as encoded, a negative zero as zero: a computed axis can come out
+    /// `-0.` where the caller states `0.` (FTC-10's holes along y), and they are one value.
     fn direction(d: &Direction) -> Direction {
-        Direction(d.0.clone().map(|d| Self::encoded(&d)))
+        Direction(d.0.clone().map(|d| {
+            let d = if d.is_zero() {
+                Decimal::parse("0").unwrap_or(d)
+            } else {
+                d
+            };
+            Self::encoded(&d)
+        }))
     }
     fn length_unit(unit: &LengthUnit) -> LengthUnit {
         match unit {
@@ -9615,6 +9648,7 @@ impl Keys<'_> {
                 });
                 format!("{kind:?}<-({}) geometry {computed:?}", v.join(", "))
             }
+            Feature::Datum(d) => format!("datum {}", self.label(*d)),
         }
     }
 

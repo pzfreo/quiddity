@@ -214,7 +214,7 @@ not AP242 entities.
 | JSON types | AP242 entities/types represented | Practice |
 | --- | --- | --- |
 | `Decimal`, `Length`, `Angle`, `Quantity`, `Value`, `Ratio`, `Count`, `Bounds`, `LengthUnit`, `AngleUnit` | length_measure_with_unit, plane_angle_measure_with_unit, measure_representation_item, value_format_type_qualifier, plus_minus_tolerance, tolerance_value, si_unit, conversion_based_unit | PMI §§5.2–5.4 |
-| `Anchor`, `Feature`, `GroupKind`, `DerivedKind`, `DerivedGeometry`, `DerivedGeometryKind` | shape_aspect, composite_group_shape_aspect, derived_shape_aspect and subtypes, shape_aspect_deriving_relationship, geometric_item_specific_usage | PMI §§3.8–3.9, 5.1.4, 6.4 |
+| `Anchor`, `Feature`, `GroupKind`, `DerivedKind`, `DerivedGeometry`, `DerivedGeometryKind` | shape_aspect, composite_group_shape_aspect, derived_shape_aspect and subtypes, shape_aspect_deriving_relationship, geometric_item_specific_usage; `{"datum": id}` is a datum as a location's end | PMI §§3.8–3.9, 5.1.1, 5.1.4, 6.4 |
 | `Geometry`, `GeometryItem`, `GeometryValue` | geometric_representation_item and its typed geometry tree, constructive_geometry_representation | PMI §§3.9.1, 9.4.2; Supplemental Geometry §§5.1–5.4 |
 | `DatumLabel`, `Datum` | datum, datum_feature, datum_feature_relationship | PMI §6.5 |
 | `Placement`, `Direction`, `TargetShape`, `DatumTarget` | axis2_placement_3d, direction, datum_target, placed_datum_target_feature, target parameters, feature_for_datum_target_relationship | PMI §6.6, Tables 10–11 |

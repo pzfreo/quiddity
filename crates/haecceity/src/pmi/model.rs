@@ -784,6 +784,12 @@ pub enum Feature {
         /// Computed geometry, absent when the derivation is refused (see findings).
         geometry: Option<DerivedGeometryId>,
     },
+    /// A datum itself (`datum` is a `shape_aspect`), as an end of a location dimension: a
+    /// location measured from a datum rather than from its features, e.g. from a centre plane
+    /// that datum targets establish. Written as the `dimensional_location`'s
+    /// `relating_shape_aspect` (or related) being the `datum` (CAx-IF PMI 4.1 §5.1.1: the ends
+    /// are shape aspects). Refused anywhere else.
+    Datum(DatumId),
 }
 
 /// Geometry computed from a derived shape aspect's deriving faces. Coordinates are in the
@@ -3537,6 +3543,32 @@ pub struct PartPmi {
 }
 
 impl PartPmi {
+    /// The features datum `d` rests on: its datum feature, else its targets' own features (an
+    /// area or curve target's) and the features they lie on. Empty for a missing datum.
+    pub(crate) fn datum_supports(&self, d: DatumId) -> Vec<FeatureId> {
+        let Some(datum) = self.datums.get(d.0) else {
+            return Vec::new();
+        };
+        if let Some(f) = datum.feature {
+            return vec![f];
+        }
+        let mut out = Vec::new();
+        for t in datum
+            .targets
+            .iter()
+            .filter_map(|t| self.datum_targets.get(t.0))
+        {
+            if let TargetShape::Area(f) | TargetShape::Curve(f) = t.shape {
+                out.push(f);
+            }
+            out.extend(t.on);
+        }
+        out.retain(|f| !matches!(self.features.get(f.0), Some(Feature::Datum(_)) | None));
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
     /// Whether two tolerance targets are one: equal, or features of equal content (a file may
     /// state the same faces twice as two shape aspects).
     #[must_use]
@@ -3586,7 +3618,9 @@ impl PartPmi {
     pub fn validate(&self) -> Result<(), Vec<ModelError>> {
         let mut out = Vec::new();
         let mut bad = |why: String| out.push(ModelError(why));
-        let feature = |f: FeatureId| f.0 < self.features.len();
+        // A datum as a feature is only a location's end; anywhere else it names no feature.
+        let is_datum = |f: FeatureId| matches!(self.features.get(f.0), Some(Feature::Datum(_)));
+        let feature = |f: FeatureId| f.0 < self.features.len() && !is_datum(f);
         let nf = self.features.len();
         for (i, f) in self.features.iter().enumerate() {
             if let Feature::Items(items) = f {
@@ -3604,14 +3638,17 @@ impl PartPmi {
                 }
                 Feature::Group { members, .. } | Feature::Derived { from: members, .. } => {
                     for m in members {
-                        if m.0 >= nf {
+                        if m.0 >= nf || is_datum(*m) {
                             bad(format!("feature {i} names missing feature {}", m.0));
                         } else if m.0 == i {
                             bad(format!("feature {i} is its own member"));
                         }
                     }
                 }
-                Feature::Items(_) => {}
+                Feature::Datum(d) if d.0 >= self.datums.len() => {
+                    bad(format!("feature {i} names missing datum {}", d.0));
+                }
+                Feature::Items(_) | Feature::Datum(_) => {}
             }
         }
         for (i, f) in self.features.iter().enumerate() {
@@ -3719,10 +3756,18 @@ impl PartPmi {
                     }
                 }
                 DimensionKind::Location { from, to, path, .. } => {
-                    for f in [from, to].into_iter().chain(path.iter()) {
-                        if !feature(*f) {
+                    for f in [from, to] {
+                        if f.0 >= nf {
                             bad(format!("dimension {i} names missing feature {}", f.0));
                         }
+                    }
+                    if is_datum(*from) && is_datum(*to) {
+                        bad(format!("dimension {i} locates a datum from a datum"));
+                    }
+                    if let Some(f) = path
+                        && !feature(*f)
+                    {
+                        bad(format!("dimension {i} names missing feature {}", f.0));
                     }
                 }
             }
