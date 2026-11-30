@@ -26,6 +26,21 @@ in [docs/alpha1.md](docs/alpha1.md).
 - PMI presentation: a turned knurl gets a leader callout, "⌀10 AFTER KNURL; STRAIGHT KNURL P1",
   linked to its `turned_knurl` (#401).
 
+### Fixed
+
+- PMI presentation placement (#403, the one-rule faults):
+  - A control frame stacks on the same plane as its size, keyed by faces. The mounting plate's
+    4× position frame no longer sits edge-on on a −Y plane.
+  - Callout text reads from outside the part: a callout whose plane normal points to −X/−Z is
+    turned to face +X/+Z.
+  - Callouts on a shaft or spigot stand side by side outside the feature instead of in the
+    material.
+  - `presentation::generated` lays callouts out in an order that does not depend on the input
+    order (items sorted by their faces, then text).
+  - Not changed in this release (layout rework, sized in #403): callouts anchored at
+    mid-thickness instead of at a hole's mouth; extension lines that cross callouts; one
+    layout engine shared by `generated` and `pmi::write`.
+
 ## 0.7.0-rc.6 (2026-11-30)
 
 ### Added
