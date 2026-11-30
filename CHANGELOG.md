@@ -12,6 +12,13 @@ in [docs/alpha1.md](docs/alpha1.md).
   search kept its seen circles in a list scanned once per hole triple, and now keeps them in a
   hash set and skips slow exact arithmetic where it cannot change the answer (Specify's
   500-hole plate: 11.5 min to 3 s on one machine). For #391. The patterns found are unchanged.
+- For #392: `Part::mesh` and `Part::triangulate` give the same mesh on wasm32 and native. Four
+  points on one circle (every cell of a refined grid) are a tie, broken by insertion order rather
+  than by the last bits libm leaves in the positions; triangles and vertices come out in that
+  order. Native meshes change where such ties fell the other way (on the corpus, 3,252 of 6,827
+  faces' triangles and 115 faces' vertices), with the same counts, convergence and refusals.
+  `Part::face_anchor` takes the largest triangle, so a face's anchor can move where its mesh
+  changed.
 
 ## 0.7.0-rc.4 (2026-11-30)
 
