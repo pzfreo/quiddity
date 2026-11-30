@@ -4,6 +4,19 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## Unreleased
+
+### Added
+
+- `haecceity::pmi::target_faces(part, pmi)` (for specify-pmi#317): for each target of each
+  datum, the part faces it lies on, keyed by datum, label, target id and number. `Stated` when
+  the file's own link names faces (an area or curve target's feature, else the target's
+  `feature_for_datum_target_relationship`); otherwise measured from the target's placement
+  origin within `TARGET_ON_FACE_TOLERANCE` (1e-6) of the part's bounding diagonal: `Measured`
+  (one face), `Ambiguous` (an edge or vertex: all candidates) or `None` (no placement, or on no
+  face). Only the origin is used, not the target's size or axis. NIST CTC-02's point targets,
+  which sit on isolated points, now give A1–A3 → face 411, B1–B4 → 4, 19, 6, 13 and C1 → 18.
+
 ## 0.7.0-rc.4 (2026-11-30)
 
 ### Breaking (Rust API)

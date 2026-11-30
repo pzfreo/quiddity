@@ -21,6 +21,7 @@ pub(crate) use read::{
 };
 pub(crate) mod sites;
 pub mod standards;
+mod targets;
 pub(crate) mod text;
 mod unit_identity;
 pub mod verify;
@@ -35,6 +36,7 @@ pub use model::*;
 pub use read::read;
 #[cfg(feature = "json-import")]
 pub use read::read_native;
+pub use targets::{NoTargetFaces, TARGET_ON_FACE_TOLERANCE, TargetFaces, TargetOn, target_faces};
 pub use verify::{Problem, Snapshot, Verification, verify};
 pub use without::without;
 pub(crate) use without::{Kept, without_kept};
