@@ -4,7 +4,7 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
-## Unreleased
+## 0.7.0-rc.7 (2026-11-30)
 
 ### Changed
 
@@ -17,6 +17,14 @@ in [docs/alpha1.md](docs/alpha1.md).
   curved end at its tangent (overall 134.009 unchanged). In the corpus this changes cgb203 z,
   cgb245 y and z, and NIST CTC-04 z (planner parity re-recorded for cgb203 and CTC-04).
   `Origin::Minimum`/`Maximum` are unchanged. No API change.
+- PMI presentation (generated and written): a size on a pattern or multiple-elements group
+  now carries its count, "4× ⌀5.5 H11" (a group of patterns counts all their elements).
+  Callers must not add their own count to sizes. Control frames are never counted.
+- PMI presentation: an external thread's callout no longer uses the depth symbol ↧; a minimum
+  full thread reads "; 20 MIN FULL THREAD" (Draftwright's form) and a stated thread length
+  "; 20 THREAD LENGTH". Internal threads are unchanged.
+- PMI presentation: a turned knurl gets a leader callout, "⌀10 AFTER KNURL; STRAIGHT KNURL P1",
+  linked to its `turned_knurl` (#401).
 
 ## 0.7.0-rc.6 (2026-11-30)
 

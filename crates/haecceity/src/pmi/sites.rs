@@ -91,9 +91,10 @@ pub fn surface_sites(part: &Part, f: usize) -> Vec<(V3, V3)> {
     sites
 }
 
-pub fn feature_site(part: &Part, p: &PartPmi, f: FeatureId) -> Option<(V3, V3, usize)> {
+/// The faces a feature stands for, through its groups, derivations and datum, ascending.
+pub(crate) fn feature_faces(p: &PartPmi, f: FeatureId) -> Vec<usize> {
     fn faces(p: &PartPmi, f: FeatureId, depth: usize, out: &mut Vec<usize>) {
-        if depth > p.features.len() {
+        if depth > p.features.len() || f.0 >= p.features.len() {
             return;
         }
         match &p.features[f.0] {
@@ -120,6 +121,11 @@ pub fn feature_site(part: &Part, p: &PartPmi, f: FeatureId) -> Option<(V3, V3, u
     faces(p, f, 0, &mut fs);
     fs.sort_unstable();
     fs.dedup();
+    fs
+}
+
+pub fn feature_site(part: &Part, p: &PartPmi, f: FeatureId) -> Option<(V3, V3, usize)> {
+    let mut fs = feature_faces(p, f);
     fs.sort_by(|&a, &b| {
         part.face_bounds(b)
             .diagonal()
@@ -128,4 +134,20 @@ pub fn feature_site(part: &Part, p: &PartPmi, f: FeatureId) -> Option<(V3, V3, u
     });
     fs.into_iter()
         .find_map(|f| face_site(part, f).map(|(p, n)| (p, n, f)))
+}
+
+/// [`feature_site`], and whether the site is on a hole: an internal cylinder, whose face
+/// normal points to its axis. A hole's stacked callouts straddle its site (#403).
+#[cfg(feature = "presentation")]
+pub fn callout_site(part: &Part, p: &PartPmi, f: FeatureId) -> Option<(V3, V3, usize, bool)> {
+    let (point, normal, face) = feature_site(part, p, f)?;
+    let hole = match part.faces.get(face).map(|x| &x.surface) {
+        Some(geom::Surface::Cylinder { frame, .. }) => geom::unit(frame.z).is_some_and(|axis| {
+            let along = geom::dot(geom::sub(point, frame.origin), axis);
+            let from_axis = geom::sub(point, geom::add(frame.origin, geom::scale(axis, along)));
+            geom::dot(from_axis, normal) < 0.
+        }),
+        _ => false,
+    };
+    Some((point, normal, face, hole))
 }

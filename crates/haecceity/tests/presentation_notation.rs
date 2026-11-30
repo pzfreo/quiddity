@@ -828,3 +828,53 @@ fn independent_label_lines_have_unpadded_geometry_and_no_lane_offsets() {
     );
     assert!(presentation::label_lines_with_width(&[], &|_, _| panic!("empty input")).is_empty());
 }
+
+/// #403: a size on a pattern of four holes states the count first, "4× ⌀10.0 ±0.1" (ISO
+/// 129-1, ASME Y14.5-2018 §1.9.5); a size on one hole, and the pattern's position frame, do not.
+#[test]
+fn a_patterns_size_states_its_count_and_its_frame_does_not() {
+    let mut p = PartPmi::default();
+    p.features = (0..4).map(|_| Feature::Items(vec![])).collect();
+    p.features.push(Feature::Group {
+        members: (0..4).map(FeatureId).collect(),
+        kind: GroupKind::PatternOfFeatures,
+    });
+    let band = DimTolerance::Deviations(Bounds::new(mm("0.1"), mm("-0.1")).unwrap());
+    let mut d = dimension(band);
+    assert_eq!(presentation::dimension_in(&d, &p).notation(), "⌀10.0 ±0.1");
+    d.kind = DimensionKind::Size {
+        feature: FeatureId(4),
+        kind: SizeKind::Diameter,
+        path: None,
+        angle: None,
+    };
+    assert_eq!(
+        presentation::dimension_in(&d, &p).notation(),
+        "4× ⌀10.0 ±0.1"
+    );
+    // A multiple-elements group of the pattern and one more hole counts all five elements.
+    p.features.push(Feature::Items(vec![]));
+    p.features.push(Feature::Group {
+        members: vec![FeatureId(4), FeatureId(5)],
+        kind: GroupKind::MultipleElements,
+    });
+    let mut grouped = d.clone();
+    grouped.kind = DimensionKind::Size {
+        feature: FeatureId(6),
+        kind: SizeKind::Diameter,
+        path: None,
+        angle: None,
+    };
+    assert_eq!(
+        presentation::dimension_in(&grouped, &p).notation(),
+        "5× ⌀10.0 ±0.1"
+    );
+    let mut position = profile();
+    position.kind = ToleranceKind::Position;
+    position.target = ToleranceTarget::Feature(FeatureId(4));
+    assert!(
+        !presentation::tolerance(&position, &p)
+            .notation()
+            .contains('×')
+    );
+}
