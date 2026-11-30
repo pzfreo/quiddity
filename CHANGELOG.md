@@ -20,6 +20,14 @@ in [docs/alpha1.md](docs/alpha1.md).
   `Part::face_anchor` takes the largest triangle, so a face's anchor can move where its mesh
   changed.
 
+### Tests
+
+- For #394: haecceity's `face_moments` test binary again checks `Part::face_moments` area and
+  centroid against an independent Green's-theorem integration (restored from before #378, now
+  standalone: no OpenCascade capture), on every analytic face it can integrate of four committed
+  NIST parts (467 of 490 faces: planes, cylinders, cones, spheres, tori, holed and seamed faces),
+  within specify-core's 1e-6, with a floor on the faces checked per part.
+
 ## 0.7.0-rc.4 (2026-11-30)
 
 ### Breaking (Rust API)
