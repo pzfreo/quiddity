@@ -199,13 +199,13 @@
     "tests/fixtures/ap242/write-presentation/thumbwheel_notes_add.step.gz": "3adc19c127db0dca57d81bbe9b23bc8a7eebd2d5d23a3da6da5c7cd7f60af27d",
     "tests/fixtures/ap242/write-presentation/thumbwheel_thread_knurl_intent.step.gz": "e8fd39892cea001862ac552060dfcd9329eb6cd560c159774f172d560e8d9b41",
     "tests/fixtures/ap242/write/assembly_plate_pin_intent.step.gz": "5050c7eb6dfd93bc1a42f430b2b61a764c2be29e7781222b8e1aa98d88bf44d6",
-    "tests/fixtures/ap242/write/datum_targets.step.gz": "0ce2489d72805b6e5e815564399ae52c0bbb2a6b7dc0209b19f045ca4e2ab533",
-    "tests/fixtures/ap242/write/datum_targets_shared_support.step.gz": "71886172604549b84d8c6654d7cade333d5ace1eb83ea269ef0080ca4e032474",
+    "tests/fixtures/ap242/write/datum_targets.step.gz": "a6293c537d4b639141d5e1e6f3218345c3162bcb2d89f21eae61e998884ac12c",
+    "tests/fixtures/ap242/write/datum_targets_shared_support.step.gz": "7b62dfcbf7f05bab621c2a69d83a0ac08811398430e32b04332890b2c8b90c74",
     "tests/fixtures/ap242/write/decimal_default.step.gz": "ad42c7966cbc5d3143882bd719cfabfa7a2835acc9e2adb14f77ec5475ff13f5",
     "tests/fixtures/ap242/write/editor_assembly_pin_alone.step.gz": "180ce2192f4fe10cd6a33eefc6f631bbcedfbb5c026aa2cf1f2e7d318d7c0eb0",
     "tests/fixtures/ap242/write/every_kind.step.gz": "d819975c946d89a701ba6001b9b3c6abd72763207f16d956293f3c4c0411a14f",
     "tests/fixtures/ap242/write/nist_ctc_02_targets.step.gz": "2bbc339cc80f16f61716b9174354ccc6d69c690f1f79743e2718a74b4f4e025f",
-    "tests/fixtures/ap242/write/nist_ftc_10_targets.step.gz": "4f61e721306a9b43e64d7d1276b1d35279970ac1a8c09c968e555e4b2c9183a3",
+    "tests/fixtures/ap242/write/nist_ftc_10_targets.step.gz": "cf18605c92cebd036458b9818d29fc519dfd61fce99d600c33bce1e5a0e8a5b0",
     "tests/fixtures/ap242/write/pmi_gaps.step.gz": "02774746f447e08802a953ce97c56ad700ab8abbf0945adcd7c6d217bef6034e",
     "tests/fixtures/ap242/write/pmi_gaps_gram.step.gz": "7db8d39f1c8bc363afd59f47b9d5077da8ca4a9786ca44c9cc14a54e43b4b1c5",
     "tests/fixtures/ap242/write/spool_fits_intent.step.gz": "3b7697bd5d6e792b24d5de779c61f4bb347775e83414d97383f490164c7d2aa1",
@@ -861,5 +861,5 @@
     "planner_parity.json.gz": "f4ed72baa7a029a6e4200d2f59a3ec22c84069b43cdfa2e887104e6346f7d9dc",
     "pmi.json.gz": "0ae5c3cd67ea6fefde18dbb14fd5f896656ae340e4dc71b77ba0e5820e4e212c"
   },
-  "source_commit": "9525f1d6fb535de75ea6ebf8c6881df73081ee45"
+  "source_commit": "fa72a15917d2c272666af97a83369de2a9d40e1b"
 }
