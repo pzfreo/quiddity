@@ -42,6 +42,11 @@ in [docs/alpha1.md](docs/alpha1.md).
   the records of its solid on its axis (`coaxial_with`) and, for a fillet or blend, the bosses whose
   cylinder it shares an edge with (`rounds`). Replaces the position heuristics of Specify's
   revision report (`locate`); additive, no recognition output changes.
+- Oriented slots (published as `slots` with vector axes) now carry `wall_faces`, `end_walls`
+  and `end_lo`/`end_hi`, with the same meaning as a principal slot's; the end points lie on
+  the end walls' own planes. A slot found from its end caps alone (NIST FTC-08's two short
+  obround slots) now publishes its side walls as `wall_faces`. Specify no longer needs to
+  derive end planes or side walls from the slot's faces. No other output changes.
 - `dimensioning::InclinedLevel`: a step level's faces on no principal plane, each with its
   inclination (`Input.inclined_levels`).
 - `quiddity::mates::cylinder_mates` and `planar_contacts`: across the placed instances of an
