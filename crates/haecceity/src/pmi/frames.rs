@@ -24,9 +24,10 @@ const LINEAR_FLOOR_MM: f64 = 1e-6;
 /// about 0.006°: above the round-off of written directions, below any real draft).
 pub const FRAME_ANGLE_TOLERANCE: f64 = 1e-4;
 
-/// A plane: a point on it and its unit normal, pointing away from the material of the faces it
-/// was taken from (the faces' outward normal, never the file's target axis). Millimetres, part
-/// coordinates.
+/// A plane: a point on it and its unit normal. For a plane taken from faces the normal points
+/// away from their material (the faces' outward normal, never the file's target axis); for a
+/// centre plane between opposed targets it points to the side of the datum's first listed
+/// target. Millimetres, part coordinates.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[non_exhaustive]
