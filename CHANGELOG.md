@@ -37,6 +37,20 @@ in [docs/alpha1.md](docs/alpha1.md).
   plane, carrying the datum's faces for attachment and their solid when they share one
   (`Input::location_direction` reads it too), so locations read
   `dim:datum:<label>/to/<to>/<axis>`. Face-given datums plan as before. For specify-pmi#317.
+- `pmi::write` draws a datum target symbol for every datum target it writes: the ISO 5459 /
+  ASME Y14.5 circle divided horizontally, the label (`A1`) below and an area target's size
+  (`⌀85`, `5×3`) above, with a leader to the target and, for a point target, its cross at the
+  point. Each is a tessellated callout whose set is named 'datum target' (CAx-IF PMI 4.1 §8.4
+  Table 18), in its own annotation plane, linked to its target by a
+  `draughting_model_item_association` (§7.3), so tools that import only PMI with a callout (Solid
+  Edge) see the targets. A datum established only by targets gets no separate datum symbol, as in
+  NIST's CTC-02: §7.3 links presentation to datum features and targets, not to a datum. Semantic
+  output and existing callouts are unchanged; the symbols are placed after them.
+  `presentation::datum_target` and `presentation::gdt::cad_datum_target` give the symbol's
+  geometry. For #395.
+- The datum target symbol also draws the target on its surface, as a second coplanar
+  occurrence of the callout (§8.3.1): a point target's cross, a circle's or rectangle's outline
+  with section lines (ASME Y14.5M-1994 area target), a circular curve's outline. For #395.
 
 ### Changed
 
@@ -49,6 +63,20 @@ in [docs/alpha1.md](docs/alpha1.md).
   matches on its feature, now also when that feature is a group (compared on its members'
   faces). Any other mismatch is refused as before, and for a datum set up by targets the
   refusal names the targets' faces and the planned ones.
+
+### Fixed
+
+- NIST SFA conformance of written PMI (CAx-IF PMI 4.1), for #395:
+  - every datum target has its `property_definition`, an area or curve target too (§6.6.1,
+    §6.6.2);
+  - an area target on a face another feature also uses owns the face's usage, so its
+    geometry is identified with the target as definition (§6.6.2 Figure 44); features on that
+    face (a tolerance's, placed targets' supports) stay their own shape aspects, composed of
+    the target, and the reader reads that composition;
+  - Add cites a kept `datum_system` equal to the frame it needs instead of writing a second
+    (§6.9.7);
+  - Add to a file presented only by polylines writes its callouts as
+    `annotation_curve_occurrence` polylines, not tessellated (§8.3).
 
 ## 0.7.0-rc.5 (2026-11-30)
 
