@@ -4,6 +4,30 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## 0.7.0-rc.5 (2026-11-30)
+
+### Fixed
+
+- Hole-pattern recognition is fast on plates with hundreds of equal holes: bolt-circle
+  search kept its seen circles in a list scanned once per hole triple, and now keeps them in a
+  hash set and skips slow exact arithmetic where it cannot change the answer (Specify's
+  500-hole plate: 11.5 min to 3 s on one machine). For #391. The patterns found are unchanged.
+- For #392: `Part::mesh` and `Part::triangulate` give the same mesh on wasm32 and native. Four
+  points on one circle (every cell of a refined grid) are a tie, broken by insertion order rather
+  than by the last bits libm leaves in the positions; triangles and vertices come out in that
+  order. Native meshes change where such ties fell the other way (on the corpus, 3,252 of 6,827
+  faces' triangles and 115 faces' vertices), with the same counts, convergence and refusals.
+  `Part::face_anchor` takes the largest triangle, so a face's anchor can move where its mesh
+  changed.
+
+### Tests
+
+- For #394: haecceity's `face_moments` test binary again checks `Part::face_moments` area and
+  centroid against an independent Green's-theorem integration (restored from before #378, now
+  standalone: no OpenCascade capture), on every analytic face it can integrate of four committed
+  NIST parts (467 of 490 faces: planes, cylinders, cones, spheres, tori, holed and seamed faces),
+  within specify-core's 1e-6, with a floor on the faces checked per part.
+
 ## 0.7.0-rc.4 (2026-11-30)
 
 ### Breaking (Rust API)
