@@ -108,6 +108,66 @@ pub struct Hole {
     pub stage: Vec<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ends: Vec<DepthEnd>,
+    /// The internal screw thread modelled in this hole's bore, as recognition measured it
+    /// (`modelled_threads`): on the hole's solid, coaxial, its minor diameter the bore's,
+    /// overlapping the bore along the axis. None when the bore carries no modelled thread (a
+    /// cosmetic or PMI-only thread is not geometry: see [`Input::threaded`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<HoleThread>,
+    /// A blind hole's drilling depth as a threaded hole states it: the bore's own length plus
+    /// the mouth chamfer at its opening, without any recess or countersink (Draftwright's
+    /// settled rule, 25 Nov). Published where it can differ from `depth` (a counterbore,
+    /// spotface, outer step or countersink); None otherwise and for through holes. `plan`
+    /// states it as the `bore.depth` of a threaded hole ([`Input::is_threaded`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drill: Option<Drill>,
+}
+
+/// A hole's modelled internal thread ([`Hole::thread`]), in millimetres. No nominal
+/// designation is inferred.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct HoleThread {
+    /// The thread's faces (flanks, crests, roots and runouts), ascending.
+    pub faces: Vec<usize>,
+    pub major_diameter: f64,
+    pub minor_diameter: f64,
+    pub pitch: f64,
+    /// `right` or `left`.
+    pub hand: String,
+    pub starts: usize,
+    /// The threaded length along the axis.
+    pub length: f64,
+    /// From the hole's mouth (`support.at`) along `direction` to the thread's deep end: a
+    /// blind hole's full-thread depth.
+    pub depth: f64,
+}
+
+/// A blind hole's threaded drilling depth ([`Hole::drill`]): its nominal, the faces it starts
+/// from (the planar face at its start, perpendicular to the axis, in the hole's body; empty
+/// when there is none) and its two ends, as [`Hole::depth`], [`Hole::start`] and
+/// [`Hole::ends`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Drill {
+    pub depth: f64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub start: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ends: Vec<DepthEnd>,
+}
+
+impl Hole {
+    /// The bore depth `plan` states, with the faces it starts from and its ends: for a
+    /// *threaded* hole with a [`Hole::drill`], that; else [`Hole::depth`], [`Hole::start`] and
+    /// [`Hole::ends`].
+    #[must_use]
+    pub fn bore_depth(&self, threaded: bool) -> Option<(f64, &[usize], &[DepthEnd])> {
+        match self.drill.as_ref() {
+            Some(d) if threaded && self.depth.is_some() => Some((d.depth, &d.start, &d.ends)),
+            _ => self.depth.map(|d| (d, &self.start[..], &self.ends[..])),
+        }
+    }
 }
 
 /// A recognised feature's own size, stated as recognised: a turned step's diameter (its
@@ -408,7 +468,26 @@ pub struct Input {
     /// unpositioned features keeps only those (see `docs/dimensioning.md`).
     #[serde(default)]
     pub positioned: Vec<FeatureId>,
+    /// Holes (ids; a pattern's members one by one) the caller knows are threaded, as a thread
+    /// callout in the file's PMI owns them, whether or not the thread is modelled.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub threaded: Vec<FeatureId>,
     pub policy: Policy,
+}
+
+impl Input {
+    /// Whether hole *h* is threaded: a modelled thread ([`Hole::thread`]) or one the caller
+    /// marks ([`Input::threaded`]).
+    #[must_use]
+    pub fn is_threaded(&self, h: &Hole) -> bool {
+        h.thread.is_some() || self.threaded.contains(&h.support.feature)
+    }
+
+    /// Hole *h*'s planned bore depth ([`Hole::bore_depth`]).
+    #[must_use]
+    pub fn bore_depth<'h>(&self, h: &'h Hole) -> Option<(f64, &'h [usize], &'h [DepthEnd])> {
+        h.bore_depth(self.is_threaded(h))
+    }
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
