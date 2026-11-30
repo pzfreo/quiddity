@@ -3911,6 +3911,69 @@ fn a_part_written_alone_reads_back_its_notes() {
     assert_general_notes_names(&f.doc, blocks[0], &expected);
 }
 
+/// An area target that shares its face owns the face's usage (§6.6.2 Figure 44), but nothing
+/// else is written on the target: a flatness on that face and the placed targets lying on it
+/// (§6.6.3) relate to a plain shape aspect of the face, composed of the target, and read back.
+#[test]
+fn features_on_an_area_targets_face_are_not_the_target() {
+    use common::pmi_usage::{is_a, reference};
+    let mut p = common::pmi_targets::separate_support(common::pmi_targets::every_kind());
+    p.tolerances.push(tolerance(
+        ToleranceKind::Flatness,
+        ToleranceTarget::Feature(FeatureId(1)),
+        "0.02",
+    ));
+    let w = written(&gap_spool(), &p);
+    let area = w
+        .doc
+        .ids()
+        .find(|&id| {
+            is_a(&w.doc, id, "datum_target")
+                && test_attribute(&w.doc, id, "shape_aspect", "description")
+                    == Some(&Attribute::String("area".into()))
+        })
+        .unwrap();
+    let plain = |id: u64| matches!(w.doc.get(id), Some(RawEntity::Simple { name, .. }) if name.eq_ignore_ascii_case("shape_aspect"));
+    let flatness = w
+        .doc
+        .ids()
+        .find(|&id| is_a(&w.doc, id, "flatness_tolerance"))
+        .unwrap();
+    let face = reference(
+        &w.doc,
+        flatness,
+        "geometric_tolerance",
+        "toleranced_shape_aspect",
+    )
+    .unwrap();
+    assert!(plain(face), "flatness on #{face}");
+    let supports: Vec<_> = w
+        .doc
+        .ids()
+        .filter(|&id| is_a(&w.doc, id, "feature_for_datum_target_relationship"))
+        .map(|id| {
+            reference(
+                &w.doc,
+                id,
+                "shape_aspect_relationship",
+                "relating_shape_aspect",
+            )
+            .unwrap()
+        })
+        .collect();
+    assert_eq!(supports.len(), 5);
+    assert!(supports.iter().all(|&s| s == face), "{supports:?} {face}");
+    assert!(w.doc.referrers(face).iter().any(|&r| {
+        is_a(&w.doc, r, "shape_aspect_relationship")
+            && reference(
+                &w.doc,
+                r,
+                "shape_aspect_relationship",
+                "related_shape_aspect",
+            ) == Some(area)
+    }));
+}
+
 /// PMI practice §8.3: Add to NIST's CTC-05, presented only by polylines (22 curve
 /// occurrences), writes its new callouts as polylines too, never tessellated, and each new
 /// callout reads back linked to the item it presents.

@@ -29,7 +29,9 @@ in [docs/alpha1.md](docs/alpha1.md).
   - every datum target has its `property_definition`, an area or curve target too (§6.6.1,
     §6.6.2);
   - an area target on a face another feature also uses owns the face's usage, so its
-    geometry is identified with the target as definition (§6.6.2 Figure 44);
+    geometry is identified with the target as definition (§6.6.2 Figure 44); features on that
+    face (a tolerance's, placed targets' supports) stay their own shape aspects, composed of
+    the target, and the reader reads that composition;
   - Add cites a kept `datum_system` equal to the frame it needs instead of writing a second
     (§6.9.7);
   - Add to a file presented only by polylines writes its callouts as

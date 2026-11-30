@@ -3783,9 +3783,8 @@ impl<'a> PartPlan<'a> {
             .collect();
         // §6.6.2 Figure 44: an explicit target's geometry is identified by a usage whose
         // definition is the target. Where its face is shared, the target owns the face's one
-        // usage (UR1). A plain feature of that face alone is then the target's aspect, so a
-        // placed target on the face relates to the area target (read back as on that face);
-        // other features on it are composed of the target.
+        // usage (UR1); every feature on the face is its own aspect, composed of the target, so
+        // tolerances and placed targets (§6.6.3) never relate to the target itself.
         for (i, t) in p.datum_targets.iter().enumerate() {
             if let TargetShape::Area(f) | TargetShape::Curve(f) = t.shape() {
                 let c = self.canonical[f.0];
@@ -3801,6 +3800,7 @@ impl<'a> PartPlan<'a> {
                         {
                             Self::usage(em, target, rep, *item)?;
                             st.shared.insert(key, target);
+                            st.target_carriers.insert(target);
                         }
                     }
                 }
@@ -4152,7 +4152,12 @@ impl<'a> PartPlan<'a> {
             let c = self.canonical[f.0];
             if let Feature::Items(items) = &self.pmi.features[c] {
                 let own = (st.features.get(&c) == Some(&target)).then_some(c);
-                self.usages(em, st, pds, target, own, items)?;
+                // Items whose usage the target already owns (a shared face) need nothing more.
+                let mut keys = self.usage_keys(em, st, items)?;
+                keys.retain(|k| st.shared.get(k) != Some(&target));
+                if !keys.is_empty() {
+                    self.keyed_usages(em, st, pds, target, own, keys)?;
+                }
             } else {
                 let member = self.feature(em, st, pds, f.0)?;
                 em.simple(
@@ -5805,7 +5810,25 @@ impl<'a> PartPlan<'a> {
                 }
                 if role == Role::Plain && keys.len() == 1 {
                     let key = &keys[0];
-                    let carrier = if let Some(&carrier) = st.shared.get(key) {
+                    let carrier = if let Some(&target) = st
+                        .shared
+                        .get(key)
+                        .filter(|r| st.target_carriers.contains(r))
+                    {
+                        // A face an explicit target owns: the feature is its own aspect,
+                        // composed of the target.
+                        let carrier = em.instance(&["shape_aspect"], &base(true), &[])?;
+                        em.simple(
+                            "shape_aspect_relationship",
+                            &[
+                                ("name", s("")),
+                                ("description", s("")),
+                                ("relating_shape_aspect", carrier.a()),
+                                ("related_shape_aspect", target.a()),
+                            ],
+                        )?;
+                        carrier
+                    } else if let Some(&carrier) = st.shared.get(key) {
                         carrier
                     } else if let Some(&owner) = st.owners.get(key).filter(|owner| **owner != c) {
                         self.feature(em, st, pds, owner)?
@@ -6456,8 +6479,6 @@ impl<'a> PartPlan<'a> {
                 None
             };
             match member {
-                // The feature already identifies the item itself (a target that owns it).
-                Some(m) if m == feature => {}
                 Some(m) => {
                     em.simple(
                         "shape_aspect_relationship",
@@ -8564,6 +8585,8 @@ struct Emitted {
     derived_geometry: BTreeMap<(usize, usize), (R, Option<R>)>,
     datums: BTreeMap<usize, R>,
     targets: BTreeMap<usize, R>,
+    /// Explicit targets that own a shared face's usage (§6.6.2 Figure 44).
+    target_carriers: BTreeSet<R>,
     dimensions: BTreeMap<usize, R>,
     dimension_values: BTreeSet<usize>,
     tolerances: BTreeMap<usize, R>,

@@ -1499,7 +1499,13 @@ impl<'a> Reader<'a> {
             else {
                 continue;
             };
-            if self.is(m, "datum") || self.is(m, "datum_target") {
+            // An explicit (area or curve) target that itself identifies the geometry of a
+            // face it shares (§6.6.2 Figure 44, the writer's one usage per face) composes the
+            // features on that face; other targets and datums never do.
+            if self.is(m, "datum")
+                || (self.is(m, "datum_target")
+                    && (self.is(m, "placed_datum_target_feature") || self.usages(m).is_empty()))
+            {
                 continue;
             }
             out.push((r, m));
