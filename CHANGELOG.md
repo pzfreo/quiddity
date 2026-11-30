@@ -4,6 +4,15 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## Unreleased
+
+### Fixed
+
+- Hole-pattern recognition is fast on plates with hundreds of equal holes: bolt-circle
+  search kept its seen circles in a list scanned once per hole triple, and now keeps them in a
+  hash set and skips slow exact arithmetic where it cannot change the answer (Specify's
+  500-hole plate: about 36 min to seconds). The patterns found are unchanged.
+
 ## 0.7.0-rc.4 (2026-11-30)
 
 ### Breaking (Rust API)

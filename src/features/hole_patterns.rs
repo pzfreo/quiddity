@@ -257,6 +257,69 @@ fn circumcircle(p0: (f64, f64), p1: (f64, f64), p2: (f64, f64)) -> Option<(f64, 
     Some((ux, uy, py::hypot(&[ax - ux, ay - uy])))
 }
 
+/// `py::round_to(x, 2)` without formatting. Away from a rounding tie `x * 100` (within
+/// 1.2e-7 of the exact product below 1e9) rounds to the same integer `q` as the exact value,
+/// and `q / 100.0` is the double nearest the decimal `q/100`, as parsing that decimal gives.
+/// Anything near a tie, or too large, is formatted.
+fn round2(x: f64) -> f64 {
+    let y = x * 100.0;
+    if y.abs() < 1e9 && ((y - y.floor()) - 0.5).abs() > 1e-6 {
+        let fast = y.round() / 100.0;
+        debug_assert_eq!(fast.to_bits(), py::round_to(x, 2).to_bits(), "{x}");
+        return fast;
+    }
+    py::round_to(x, 2)
+}
+
+/// The points within *tol* of the circle *c*, *r*: `|hypot2(c, p) - r| <= tol`, in point
+/// order. The squared distance decides a point unless it lies within a rounding margin of
+/// the band's edges; the margin is far above the squares' rounding error, so only a point that
+/// close needs the correctly rounded `hypot2`.
+fn points_on_circle(c: (f64, f64), r: f64, tol: f64, pts: &[(f64, f64)], idx: &mut Vec<usize>) {
+    idx.clear();
+    let margin = 1e-9 * (1.0 + r.abs() + tol);
+    let sq = |x: f64| x.max(0.0) * x.max(0.0);
+    let (out_hi, in_hi) = (sq(r + tol + margin), sq(r + tol - margin));
+    let (out_lo, in_lo) = (sq(r - tol - margin), sq(r - tol + margin));
+    let fast = [r, tol, margin, out_hi].iter().all(|v| v.is_finite());
+    for (m, &p) in pts.iter().enumerate() {
+        let (dx, dy) = (p.0 - c.0, p.1 - c.1);
+        let d2 = dx * dx + dy * dy;
+        let hit = if fast && (d2 > out_hi || d2 < out_lo) {
+            false
+        } else if fast && d2 < in_hi && d2 > in_lo {
+            true
+        } else {
+            (hypot2(c, p) - r).abs() <= tol
+        };
+        if hit {
+            idx.push(m);
+        }
+    }
+}
+
+/// True only when [`as_bolt_circle`] would surely reject *pts* for a radius off the mean by
+/// more than `pattern_tol`: plain sums and square roots stand in for the compensated ones, and
+/// the bound is widened by a margin far above their rounding error, so a near-bound case is
+/// left to `as_bolt_circle`.
+fn radii_clearly_uneven(pts: &[(f64, f64)]) -> bool {
+    let n = pts.len() as f64;
+    let c = (
+        pts.iter().map(|p| p.0).sum::<f64>() / n,
+        pts.iter().map(|p| p.1).sum::<f64>() / n,
+    );
+    let radius = |p: &(f64, f64)| ((p.0 - c.0).powi(2) + (p.1 - c.1).powi(2)).sqrt();
+    let r = pts.iter().map(radius).sum::<f64>() / n;
+    let scale = pts.iter().fold(c.0.abs() + c.1.abs() + r, |s, p| {
+        s.max(p.0.abs() + p.1.abs())
+    });
+    let margin = 1e-6 * (1.0 + scale);
+    scale.is_finite()
+        && pts
+            .iter()
+            .any(|p| (radius(p) - r).abs() > pattern_tol(r) + margin)
+}
+
 /// Every bolt circle in a group: each triple seeds a circle, the points on it are gathered and
 /// kept if evenly populated (`_bolt_circle_candidates`). Indices are local to *pts*.
 fn bolt_circle_candidates(
@@ -264,7 +327,8 @@ fn bolt_circle_candidates(
     pts: &[(f64, f64)],
 ) -> Vec<Candidate<HolePattern>> {
     let n = pts.len();
-    let (mut out, mut seen) = (Vec::new(), Vec::<[f64; 3]>::new());
+    let (mut out, mut seen) = (Vec::new(), std::collections::HashSet::<[u64; 3]>::new());
+    let (mut idx, mut sub_pts) = (Vec::<usize>::new(), Vec::<(f64, f64)>::new());
     for i in 0..n {
         for j in i + 1..n {
             for k in j + 1..n {
@@ -274,22 +338,26 @@ fn bolt_circle_candidates(
                 if r < PATTERN_ABS_TOL {
                     continue;
                 }
-                let key = [py::round_to(cx, 2), py::round_to(cy, 2), py::round_to(r, 2)];
-                if seen.contains(&key) {
+                let key = [round2(cx), round2(cy), round2(r)];
+                // The rounded circle seen before, compared as `==` would: a set of bits with
+                // -0.0 folded into 0.0. A NaN never equals a seen key, so it is never stored.
+                if key.iter().all(|c| !c.is_nan()) && !seen.insert(key.map(|c| (c + 0.0).to_bits()))
+                {
                     continue;
                 }
-                seen.push(key);
                 let tol = pattern_tol(r);
-                let idx: Vec<usize> = (0..n)
-                    .filter(|&m| (hypot2((cx, cy), pts[m]) - r).abs() <= tol)
-                    .collect();
+                points_on_circle((cx, cy), r, tol, pts, &mut idx);
                 if idx.len() < 3 {
                     continue;
                 }
+                sub_pts.clear();
+                sub_pts.extend(idx.iter().map(|&m| pts[m]));
+                if radii_clearly_uneven(&sub_pts) {
+                    continue;
+                }
                 let sub: Vec<&HoleRecord> = idx.iter().map(|&m| members[m]).collect();
-                let sub_pts: Vec<(f64, f64)> = idx.iter().map(|&m| pts[m]).collect();
                 if let Some(p) = as_bolt_circle(&sub, &sub_pts) {
-                    out.push((p, idx));
+                    out.push((p, idx.clone()));
                 }
             }
         }
