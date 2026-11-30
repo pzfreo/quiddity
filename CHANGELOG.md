@@ -290,6 +290,10 @@ in [docs/alpha1.md](docs/alpha1.md).
   by `plane:134/to/plane:336/1` and the counterbore depth, and CTC-04's location to plane 517 is
   stated once, to step 423/429. A stated overall extent now counts as the extent when an interior
   origin needs its one link to an end (GRM-05 from datum B: the file's 3-8 no longer drops 2-3).
+- A generated location from a curved end's tangent (or any origin that is not a plane) now
+  joins a chain of stated locations like one from a plane: the gramil spindle's stated 4-12 and
+  the generated end-4 convey `dim:end:0.1:axis:1:min/to/plane:12/1` instead of locating 12 a
+  second time along y.
 
 - A lip inside a hole's step is planned as a further step of the hole, not left as a deferred
   boss whose free end the plan claimed a depth measured. LM10UU's ⌀11.2 rings standing on each

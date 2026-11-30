@@ -1249,10 +1249,13 @@ fn specified_chains(out: &mut Vec<Required>, conveyed: &mut Vec<Conveyed>, input
         }
         path(&edges, (axis, a, b))
     };
+    // A generated location to a plane, from any origin: a plane, or a curved end's tangent.
     let generated = |r: &Required| {
         !input.specified.iter().any(|s| s.id == r.id)
-            && plane_span(r).is_some()
-            && matches!(&r.kind, Kind::Location { from, to, .. } if from.body == to.body)
+            && r.count == 1
+            && r.pattern.is_none()
+            && r.reference.is_none()
+            && matches!(&r.kind, Kind::Location { from, to, .. } if to.plane && from.body == to.body)
     };
     // Each candidate: (index, axis, body, origin end, chain end).
     let mut joined = Vec::new();

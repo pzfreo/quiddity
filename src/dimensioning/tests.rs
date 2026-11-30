@@ -3252,3 +3252,34 @@ fn no_station_is_located_twice_or_left_unlocated() {
         ]
     );
 }
+#[test]
+fn a_stated_link_from_a_curved_ends_location_locates_its_station_once() {
+    // D8 (never a second location in a direction): the gramil spindle (Specify's
+    // spindle_pmi_after.step, the same 17 faces) is located along y from its curved end's tangent
+    // (end:0.1, #314). The file states 12 from 4 (4.75); end-4 (1.625) and that link already
+    // locate 12, so end-12 (6.375) is conveyed through them, not planned beside them.
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/ap242/presentation-placement/spindle.step.gz");
+    let part = crate::read_step_file(&path).unwrap();
+    let mut i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let plane = |f: &str| {
+        i.planes
+            .iter()
+            .find(|p| p.support.feature == f)
+            .unwrap()
+            .support
+            .clone()
+    };
+    let mut stored = super::rules::location(&plane("plane:4"), &plane("plane:12"), 1, None, &i);
+    stored.id = "stored:dim:plane:4/to/plane:12/1".into();
+    stored.tolerance = Tolerance::Explicit("file".into());
+    i.specified = vec![stored];
+    let (rs, cs) = plan(&i);
+    let (link, twice) = (
+        "dim:end:0.1:axis:1:min/to/plane:4/1",
+        "dim:end:0.1:axis:1:min/to/plane:12/1",
+    );
+    assert!(rs.iter().any(|r| r.id == link) && !rs.iter().any(|r| r.id == twice));
+    let c = cs.iter().find(|c| c.id == twice).unwrap();
+    assert_eq!(c.by, [link, "stored:dim:plane:4/to/plane:12/1"]);
+}
