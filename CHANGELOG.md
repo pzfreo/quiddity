@@ -42,6 +42,8 @@ in [docs/alpha1.md](docs/alpha1.md).
   the records of its solid on its axis (`coaxial_with`) and, for a fillet or blend, the bosses whose
   cylinder it shares an edge with (`rounds`). Replaces the position heuristics of Specify's
   revision report (`locate`); additive, no recognition output changes.
+  A record with no cylinder (a notch, channel, slot) takes `part_axis`, and `axis` where it
+  publishes an axis point, from the axis it publishes.
 - Oriented slots (published as `slots` with vector axes) now carry `wall_faces`, `end_walls`
   and `end_lo`/`end_hi`, with the same meaning as a principal slot's; the end points lie on
   the end walls' own planes. A slot found from its end caps alone (NIST FTC-08's two short
@@ -200,6 +202,13 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- haecceity: a face's extent and box no longer stand proud of a neighbouring plane where its
+  boundary edge lies on that plane but off the face's surface; the snap onto the surface now
+  converges on the plane-surface intersection. On `nist_ctc_02` the tilted bores' top edges
+  had lifted the part's +Z extreme to 40.0021 (the top is at 40), so no hole opened on the
+  top. The planner's CTC-02 bore ends lose their `tangent` (its tangent point is 5e-4 above the
+  bores' true top, beyond its 1e-4 inside test); other planner and PMI values move in the last
+  digits.
 - `Part::face_anchor`'s triangle fallback ranks areas in billionths of the largest, ties by
   index, so a face of equal triangles (pin.step's annulus) anchors at the same point on wasm32
   and native, whose last bits differ.
