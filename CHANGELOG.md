@@ -182,6 +182,9 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- `Part::face_anchor`'s triangle fallback ranks areas in billionths of the largest, ties by
+  index, so a face of equal triangles (pin.step's annulus) anchors at the same point on wasm32
+  and native, whose last bits differ.
 - haecceity's mesher no longer leaves triangles facing into the solid: refinement judges
   triangles by the surface's points at their corners' parameters (not by a boundary point's edge
   position, off the surface by the edge's gap); a triangle on a boundary side, thin beside it
