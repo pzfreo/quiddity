@@ -4,6 +4,20 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## Unreleased
+
+### Changed
+
+- `dimensioning`: with no datum fixing an axis, the automatic origin (`Origin::Automatic`, and a
+  named `Origin::Datum` that does not resolve) is the minimum end when a principal plane lies on
+  it (unchanged); else the maximum end when a principal plane lies there; else, with neither end
+  flat, the minimum end as before (its curved face(s) at the tangent station). A turned part
+  with a curved minimum end and a flat maximum end now measures its lengths from the flat end:
+  cadgenbench cgb203 z states 90.000 from plane 148 to plane 145 instead of 44.009 from the
+  curved end at its tangent (overall 134.009 unchanged). In the corpus this changes cgb203 z,
+  cgb245 y and z, and NIST CTC-04 z (planner parity re-recorded for cgb203 and CTC-04).
+  `Origin::Minimum`/`Maximum` are unchanged. No API change.
+
 ## 0.7.0-rc.6 (2026-11-30)
 
 ### Added

@@ -235,9 +235,14 @@ Adapted from pzfreo/draftwright `origin/main` **1c830977** (same copyright owner
   requirements. Plain coaxial through segments separated by less than one bore
   diameter count one drilling; wide gaps, blind or enlarged bores remain separate.
 - `dims/pmi_policy.rs::{origins,selected_origins}`: Automatic uses the first usable
-  datum ordered by label then face set per axis; otherwise the box minimum. Policy
-  Minimum/Maximum/Datum overrides it. A missing or unusable datum falls back to
-  minimum. A datum given by a plane (`Datum::plane`, e.g. one set by datum targets with no
+  datum ordered by label then face set per axis. With no usable datum on an axis, the origin
+  is a flat end: the principal plane on the minimum bound if there is one; else the principal
+  plane on the maximum bound (a turned part with a curved minimum end and a flat maximum end
+  measures from the flat end, as a drawing would); else, with neither end flat, the minimum
+  end as before (its curved face(s) at the tangent station, or the faceless placeholder when
+  no face touches it). Policy Minimum/Maximum use that end (plane, else curved face at the
+  tangent) regardless of flatness; Datum overrides it. A missing or unusable datum (Automatic
+  or a named Datum) falls back to the same flat-end choice as no datum. A datum given by a plane (`Datum::plane`, e.g. one set by datum targets with no
   face on its plane) is usable on the axis of its normal (principal within the planner's
   1e-6 tolerance), else as the origin of the inclined line parallel to it (not deferred as
   `inclined origin`); its plane wins over its faces. Its origin is a synthetic support with
