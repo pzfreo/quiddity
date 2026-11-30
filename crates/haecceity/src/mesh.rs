@@ -49,9 +49,10 @@
 //! The method is specify-core-rust's stand-in (its `triangulate.rs`, upstream need U4), with
 //! the boundary discretised per edge instead of per face.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::f64::consts::TAU;
 
+use spade::handles::FixedVertexHandle;
 use spade::{ConstrainedDelaunayTriangulation, HasPosition, Point2, Triangulation};
 
 use super::brep::Part;
@@ -85,6 +86,47 @@ const CUT_SAMPLES: usize = 128;
 const BOUNDARY_LEVELS: [f64; 4] = [1.0, 0.25, 1.0 / 16.0, 1e-6];
 
 /// Why a face's boundary cannot be triangulated as it is thinned.
+/// An in-circle test within this share of its terms' magnitude is a tie (four points on one
+/// circle: every cell of a regular parameter grid). Delaunay leaves a tie's diagonal to the
+/// positions' last bits, which differ between targets (wasm32 and native libm, through the
+/// parameter scale and inverted boundary parameters); [`Mesher::triangles`] decides it by the
+/// vertices' insertion order instead. Between wasm32 and native the share differs by at most
+/// 4e-13 on the editor's samples, and ties sit at or below about 1e-11; on the corpus fewer
+/// shares fall within a decade of 1e-7 than of its neighbours, and a point that near the
+/// circle (a ten-millionth of its radius) is a tie for any drawing.
+const COCIRCULAR: f64 = 1e-7;
+/// An inside triangle's corners, counter-clockwise from the earliest inserted, whether each
+/// side (from corner k to k + 1) is a constraint (the face's boundary), and the index of the
+/// triangulation face it occupies (for per-round caches checked by the corners).
+type Triangle = ([FixedVertexHandle; 3], [bool; 3], usize);
+
+/// A fast deterministic hasher (FxHash's mixing) for the refinement's per-round lookups.
+#[derive(Default)]
+struct Fx(u64);
+
+impl std::hash::Hasher for Fx {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(u64::from(b));
+        }
+    }
+    fn write_u64(&mut self, x: u64) {
+        self.0 = (self.0.rotate_left(5) ^ x).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+    }
+    fn write_usize(&mut self, x: usize) {
+        self.write_u64(x as u64);
+    }
+}
+
+type FxBuild = std::hash::BuildHasherDefault<Fx>;
+
+/// A triangle's side: its vertex pair (lower first), whether a constraint, its ends and the
+/// opposite corner.
+type Side<'a> = ((usize, usize), bool, &'a Node, &'a Node, &'a Node);
+
 const CROSSES: &str = "its boundary crosses itself in parameter space";
 
 /// A mesh vertex on the part's edges, the same in every face that uses that edge: a vertex of
@@ -2933,8 +2975,28 @@ impl SphereChart {
     }
 }
 
+/// Twice the signed area of (a, b, c): positive counter-clockwise.
+fn orient(a: Point2<f64>, b: Point2<f64>, c: Point2<f64>) -> f64 {
+    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+}
+
+/// Whether four points lie on one circle, to [`COCIRCULAR`] of the in-circle determinant's
+/// terms.
+fn cocircular(p: [Point2<f64>; 4]) -> bool {
+    let d = p[3];
+    let [(ax, ay), (bx, by), (cx, cy)] = [p[0], p[1], p[2]].map(|q| (q.x - d.x, q.y - d.y));
+    let lift = |x: f64, y: f64| x * x + y * y;
+    let (al, bl, cl) = (lift(ax, ay), lift(bx, by), lift(cx, cy));
+    let det = al * (bx * cy - cx * by) + bl * (cx * ay - ax * cy) + cl * (ax * by - bx * ay);
+    let terms = al * ((bx * cy).abs() + (cx * by).abs())
+        + bl * ((cx * ay).abs() + (ax * cy).abs())
+        + cl * ((ax * by).abs() + (bx * ay).abs());
+    det.abs() <= COCIRCULAR * terms
+}
+
 type MeshSample = ((u64, u64), V3);
 
+/// The surface's point at `uv`, cached per triangulation face (checked by its parameters).
 fn mesh_sample(
     cache: &mut [Option<MeshSample>],
     index: usize,
@@ -3140,6 +3202,145 @@ impl<'a> Mesher<'a> {
         state.into_iter().map(|s| s == Some(true)).collect()
     }
 
+    /// The inside triangles, each counter-clockwise from its earliest-inserted vertex. Delaunay with ties decided by insertion order, not by the
+    /// positions' last bits: a non-constraint edge between two inside triangles whose four
+    /// points are cocircular (to [`COCIRCULAR`]) is the diagonal that avoids the earliest of
+    /// the four (as if that point were lifted a hair off the circle, which keeps the choice
+    /// consistent where more than four points share a circle). Insertion order follows the
+    /// boundary polygons and then refinement's sorted points, so it is the same on every target.
+    fn triangles(&self) -> Vec<Triangle> {
+        let inside = self.inside_faces();
+        let n = inside.len();
+        let none = FixedVertexHandle::from_index(0);
+        let mut corners = vec![[none; 3]; n];
+        let mut boundary = vec![[false; 3]; n];
+        let position = |v: FixedVertexHandle| self.cdt.vertex(v).data().position;
+        // Whether the side from a to b, with c beyond it in its triangle and d in the other,
+        // is a tie whose diagonal must move off the earliest of the four.
+        let flips = |a: FixedVertexHandle,
+                     b: FixedVertexHandle,
+                     c: FixedVertexHandle,
+                     d: FixedVertexHandle| {
+            a.index().min(b.index()) < c.index().min(d.index())
+                && cocircular([a, b, c, d].map(position))
+                && orient(position(c), position(a), position(d)) > 0.0
+                && orient(position(d), position(b), position(c)) > 0.0
+        };
+        let mut work = Vec::new();
+        for face in self.cdt.inner_faces() {
+            let t = face.fix().index();
+            if !inside[t] {
+                continue;
+            }
+            for (k, edge) in face.adjacent_edges().into_iter().enumerate() {
+                corners[t][k] = edge.from().fix();
+                boundary[t][k] = edge.as_undirected().is_constraint_edge();
+                let rev = edge.rev();
+                // Each side once, from the lower-numbered of its two triangles.
+                if !boundary[t][k]
+                    && rev
+                        .face()
+                        .as_inner()
+                        .is_some_and(|g| g.fix().index() > t && inside[g.fix().index()])
+                    && let (Some(c), Some(d)) = (edge.opposite_vertex(), rev.opposite_vertex())
+                    && flips(edge.from().fix(), edge.to().fix(), c.fix(), d.fix())
+                {
+                    work.push((t, k));
+                }
+            }
+        }
+        // Across each side (from corner k to k + 1): the inside triangle and its side there,
+        // only wanted where something flips.
+        let mut across: Vec<[Option<(usize, usize)>; 3]> = Vec::new();
+        if !work.is_empty() {
+            across = vec![[None; 3]; n];
+            for face in self.cdt.inner_faces() {
+                let t = face.fix().index();
+                if !inside[t] {
+                    continue;
+                }
+                for (k, edge) in face.adjacent_edges().into_iter().enumerate() {
+                    let rev = edge.rev();
+                    across[t][k] = rev
+                        .face()
+                        .as_inner()
+                        .filter(|g| inside[g.fix().index()])
+                        .and_then(|g| {
+                            let slot = g
+                                .adjacent_edges()
+                                .iter()
+                                .position(|e| e.fix() == rev.fix())?;
+                            Some((g.fix().index(), slot))
+                        });
+                }
+            }
+        }
+        // Flips towards the triangulation of the points with the earliest lifted a hair: it
+        // is unique, so the order they are tried in does not matter. The cap guards against
+        // tolerance edge cases.
+        let mut budget = 4 * work.len() + 16;
+        while let Some((t1, k1)) = work.pop() {
+            let Some((t2, k2)) = across[t1][k1] else {
+                continue;
+            };
+            if boundary[t1][k1] || budget == 0 {
+                continue;
+            }
+            let [a, b, c] = [0, 1, 2].map(|i| corners[t1][(k1 + i) % 3]);
+            let d = corners[t2][(k2 + 2) % 3];
+            if !flips(a, b, c, d) {
+                continue;
+            }
+            budget -= 1;
+            // (a, b, c) and (b, a, d) become (c, a, d) and (d, b, c).
+            let outer = |t: usize, k: usize| (across[t][k % 3], boundary[t][k % 3]);
+            let sides = [
+                (t1, 0, outer(t1, k1 + 2)), // c -> a
+                (t1, 1, outer(t2, k2 + 1)), // a -> d
+                (t2, 0, outer(t2, k2 + 2)), // d -> b
+                (t2, 1, outer(t1, k1 + 1)), // b -> c
+            ];
+            corners[t1] = [c, a, d];
+            corners[t2] = [d, b, c];
+            for (t, k, (other, edge)) in sides {
+                across[t][k] = other;
+                boundary[t][k] = edge;
+                if let Some((u, j)) = other {
+                    across[u][j] = Some((t, k));
+                }
+                work.push((t, k));
+            }
+            across[t1][2] = Some((t2, 2));
+            across[t2][2] = Some((t1, 2));
+            boundary[t1][2] = false;
+            boundary[t2][2] = false;
+        }
+        let mut triangles = Vec::with_capacity(n);
+        triangles.extend((0..n).filter(|&t| inside[t]).map(|t| {
+            let first = (0..3).min_by_key(|&k| corners[t][k].index()).unwrap_or(0);
+            let (mut v, mut e) = (corners[t], boundary[t]);
+            v.rotate_left(first);
+            e.rotate_left(first);
+            (v, e, t)
+        }));
+        triangles
+    }
+
+    /// A triangle's sides (from corner k to k + 1), given its corners' nodes: their vertex
+    /// pair, whether a constraint (the boundary), their ends and the opposite corner.
+    fn sides<'n>((tri, boundary, _): &Triangle, nodes: &'n [Node; 3]) -> [Side<'n>; 3] {
+        std::array::from_fn(|k| {
+            let (a, b) = (tri[k].index(), tri[(k + 1) % 3].index());
+            (
+                (a.min(b), a.max(b)),
+                boundary[k],
+                &nodes[k],
+                &nodes[(k + 1) % 3],
+                &nodes[(k + 2) % 3],
+            )
+        })
+    }
+
     /// Inserts edge midpoints and centroids until every inside triangle meets the deflections,
     /// or a cap stops it. Returns whether it converged.
     ///
@@ -3159,45 +3360,43 @@ impl<'a> Mesher<'a> {
         let angle_test = AngularTest::new(angular, true);
         let lean_limit = angular.min(1.5).tan();
         let freeform = matches!(self.surface.surface, Surface::Freeform { .. });
-        let mut edge_values = Vec::new();
+        let mut edge_values: HashMap<_, _, FxBuild> = HashMap::default();
         let mut face_values = Vec::new();
         let mut settled = Vec::new();
         for _ in 0..MAX_ROUNDS {
-            let inside = self.inside_faces();
-            edge_values.resize(self.cdt.num_undirected_edges(), None);
-            face_values.resize(inside.len(), None);
-            settled.resize(inside.len(), None);
-            let mut seen = vec![false; self.cdt.num_undirected_edges()];
-            let mut wanted: Vec<(f64, f64)> = Vec::new();
-            let mut want_edge = |index: usize, a: &Node, b: &Node, wanted: &mut Vec<(f64, f64)>| {
-                if !seen[index] {
-                    seen[index] = true;
-                    wanted.push(self.mean_uv(&[*a, *b]));
+            let triangles = self.triangles();
+            face_values.resize(self.cdt.num_all_faces(), None);
+            settled.resize(self.cdt.num_all_faces(), None);
+            let mut seen: std::collections::HashSet<_, FxBuild> = Default::default();
+            // Each point to insert, by the vertices it is made from: inserted in that order, so
+            // insertion order (which breaks ties, see `triangles`) is the same on every target.
+            let mut wanted: Vec<([usize; 3], (f64, f64))> = Vec::new();
+            let mut want_edge = |key: (usize, usize), a: &Node, b: &Node, wanted: &mut Vec<_>| {
+                if seen.insert(key) {
+                    wanted.push(([key.0, key.1, usize::MAX], self.mean_uv(&[*a, *b])));
                 }
             };
-            for face in self.cdt.inner_faces() {
-                if !inside[face.fix().index()] {
+            for triangle in &triangles {
+                let corners = triangle.0;
+                let identity = corners.map(|v| v.index());
+                let slot = triangle.2;
+                if settled[slot] == Some(identity) {
                     continue;
                 }
-                let identity = face.vertices().map(|v| v.fix().index());
-                if settled[face.fix().index()] == Some(identity) {
-                    continue;
-                }
+                let nodes = corners.map(|v| *self.cdt.vertex(v).data());
+                let sides = Self::sides(triangle, &nodes);
                 let mut split = false;
                 // The longest inner edge, for a triangle refined as a whole.
-                let mut longest: Option<(f64, usize, Node, Node)> = None;
-                for edge in face.adjacent_edges() {
-                    let undirected = edge.as_undirected();
-                    if undirected.is_constraint_edge() {
+                let mut longest: Option<(f64, (usize, usize), &Node, &Node)> = None;
+                for &(key, constraint, a, b, _) in &sides {
+                    if constraint {
                         continue;
                     }
-                    let index = undirected.fix().index();
-                    let [a, b] = edge.vertices().map(|v| *v.data());
                     let length = geom::dist(a.point, b.point);
                     if longest.is_none_or(|l| length > l.0) {
-                        longest = Some((length, index, a, b));
+                        longest = Some((length, key, a, b));
                     }
-                    let mid = self.mean_uv(&[a, b]);
+                    let mid = self.mean_uv(&[*a, *b]);
                     let bent = match (a.normal, b.normal) {
                         (Some(na), Some(nb)) => angle_test.exceeded(na, nb) && length > deflection,
                         _ => false,
@@ -3207,20 +3406,22 @@ impl<'a> Mesher<'a> {
                     let off = if bent {
                         0.
                     } else {
-                        let point = mesh_sample(&mut edge_values, index, self.surface, mid);
+                        let point = *edge_values
+                            .entry(key)
+                            .or_insert_with(|| self.surface.value(mid.0, mid.1));
                         segment_distance(point, a.point, b.point)
                     };
                     if bent || off > deflection {
                         split = true;
-                        want_edge(index, &a, &b, &mut wanted);
+                        want_edge(key, a, b, &mut wanted);
                     }
                 }
                 if split {
                     continue;
                 }
-                let [a, b, c] = face.vertices().map(|v| *v.data());
+                let [a, b, c] = nodes;
                 if parameter_sliver(&a, &b, &c) {
-                    settled[face.fix().index()] = Some(identity);
+                    settled[slot] = Some(identity);
                     continue;
                 }
                 let uv = self.mean_uv(&[a, b, c]);
@@ -3246,7 +3447,7 @@ impl<'a> Mesher<'a> {
                     && !angle_test.exceeded(nb, nc)
                     && !angle_test.exceeded(nc, na)
                 {
-                    settled[face.fix().index()] = Some(identity);
+                    settled[slot] = Some(identity);
                     continue;
                 }
                 let askew = size > 1e-3 * deflection
@@ -3265,18 +3466,15 @@ impl<'a> Mesher<'a> {
                     // it is not judged by its lean. (A third point beyond the side's ends in
                     // parameter space, as a pole's at the end of a meridian side, is not beside
                     // it: splitting does help there.)
-                    && !face.adjacent_edges().into_iter().any(|edge| {
-                        edge.as_undirected().is_constraint_edge() && {
-                            let [p, q] = edge.vertices().map(|v| *v.data());
-                            let r = edge
-                                .opposite_vertex()
-                                .map_or(p.position, |v| v.data().position);
+                    && !sides.iter().any(|&(_, constraint, p, q, r)| {
+                        constraint && {
+                            let r = r.position;
                             let (p2, q2) = (p.position, q.position);
                             let side = (q2.x - p2.x, q2.y - p2.y);
                             let along = (side.0 * (r.x - p2.x) + side.1 * (r.y - p2.y))
                                 / (side.0 * side.0 + side.1 * side.1);
                             let length = geom::dist(p.point, q.point);
-                            let mid = self.mean_uv(&[p, q]);
+                            let mid = self.mean_uv(&[*p, *q]);
                             let sag = segment_distance(
                                 self.surface.value(mid.0, mid.1),
                                 p.point,
@@ -3297,22 +3495,23 @@ impl<'a> Mesher<'a> {
                 let off = if askew {
                     0.
                 } else {
-                    let point = mesh_sample(&mut face_values, face.fix().index(), self.surface, uv);
+                    let point = mesh_sample(&mut face_values, slot, self.surface, uv);
                     triangle_distance(point, a.point, b.point, c.point)
                 };
                 if off > deflection || askew {
                     match longest {
-                        Some((_, index, a, b)) => want_edge(index, &a, &b, &mut wanted),
-                        None => wanted.push(uv),
+                        Some((_, key, a, b)) => want_edge(key, a, b, &mut wanted),
+                        None => wanted.push((identity, uv)),
                     }
                 } else {
-                    settled[face.fix().index()] = Some(identity);
+                    settled[slot] = Some(identity);
                 }
             }
             if wanted.is_empty() {
                 return true;
             }
-            for uv in wanted {
+            wanted.sort_unstable_by_key(|w| w.0);
+            for (_, uv) in wanted {
                 if self.cdt.num_vertices() >= MAX_VERTICES {
                     return false;
                 }
@@ -3360,7 +3559,6 @@ impl<'a> Mesher<'a> {
     /// The inside triangles on the surface, wound outward, with degenerate ones (no area in
     /// space: two corners one point, as on a pole) left out.
     fn finish(self, reversed: bool, deflection: f64) -> (FaceMesh, Vec<[BoundaryPoint; 2]>) {
-        let inside = self.inside_faces();
         let mut index = vec![usize::MAX; self.cdt.num_vertices()];
         let mut by_key: BTreeMap<Key, usize> = BTreeMap::new();
         let mut points = Vec::new();
@@ -3378,11 +3576,10 @@ impl<'a> Mesher<'a> {
         let thin = 1e-6 * deflection;
         let mut folded_dropped = (0, 0.0);
         let mut sides = Vec::new();
-        for face in self.cdt.inner_faces() {
-            if !inside[face.fix().index()] {
-                continue;
-            }
-            let corners = face.vertices();
+        let mut inside = self.triangles();
+        inside.sort_unstable_by_key(|(v, _, _)| v.map(|v| v.index()));
+        for triangle in inside {
+            let corners = triangle.0.map(|v| self.cdt.vertex(v));
             let [a, b, c] = corners.map(|v| v.data().out);
             let longest = geom::dist(a, b).max(geom::dist(b, c)).max(geom::dist(c, a));
             let [na, nb, nc] = corners.map(|v| *v.data());
@@ -3427,14 +3624,13 @@ impl<'a> Mesher<'a> {
                 folded_dropped.1 += 0.5 * geom::norm(doubled);
                 // Its boundary chords on an edge are divided, if the edge has a sample inside
                 // them, and the face meshed again (see `PartMesher::force_splits`).
-                for edge in face.adjacent_edges() {
-                    if edge.as_undirected().is_constraint_edge() {
+                for (_, constraint, p, q, _) in Self::sides(&triangle, &[na, nb, nc]) {
+                    if constraint {
                         let shared = |v: &Node| match v.key {
                             Some(Key::Shared(p)) => Some(p),
                             _ => None,
                         };
-                        let [p, q] = edge.vertices().map(|v| *v.data());
-                        if let (Some(p), Some(q)) = (shared(&p), shared(&q)) {
+                        if let (Some(p), Some(q)) = (shared(p), shared(q)) {
                             sides.push([p, q]);
                         }
                     }
@@ -3562,6 +3758,127 @@ mod boundary_tests {
         assert!(
             matches!(Mesher::new(Sheet::new(&surface), (1., 1.), &[crossing], 0.01, None), Err(why) if why == CROSSES)
         );
+    }
+
+    /// `x` moved by `n` units in the last place.
+    fn nudge(x: f64, n: i64) -> f64 {
+        if x == 0.0 {
+            return x;
+        }
+        f64::from_bits((x.to_bits() as i64 + n) as u64)
+    }
+
+    /// A ladder of squares (every cell four points on a circle) triangulates the same, to the
+    /// vertex, however its points' last bits are moved, though Delaunay alone does not.
+    #[test]
+    fn cocircular_cells_triangulate_the_same_under_last_bit_changes() {
+        let surface = plane();
+        let mut points: Vec<(f64, f64)> = (0..6).map(|i| (0.3 * i as f64, 0.0)).collect();
+        points.extend((0..6).rev().map(|i| (0.3 * i as f64, 0.7)));
+        let mesh = |shift: &dyn Fn(usize) -> i64| {
+            let moved: Vec<(f64, f64)> = points
+                .iter()
+                .enumerate()
+                .map(|(i, &(u, v))| (nudge(u, shift(2 * i)), nudge(v, shift(2 * i + 1))))
+                .collect();
+            let mesher = Mesher::new(
+                Sheet::new(&surface),
+                (1., 1.),
+                &[polygon(&moved, 0)],
+                0.01,
+                None,
+            )
+            .unwrap();
+            let raw: Vec<[usize; 3]> = mesher
+                .cdt
+                .inner_faces()
+                .map(|f| {
+                    let mut v = f.vertices().map(|v| v.fix().index());
+                    v.sort_unstable();
+                    v
+                })
+                .collect();
+            let mut raw = raw;
+            raw.sort_unstable();
+            (raw, mesher.finish(false, 0.01).0.triangles)
+        };
+        let (first_raw, first) = mesh(&|_| 0);
+        assert_eq!(first.len(), 10);
+        let mut raw_differs = false;
+        for seed in 1..40_i64 {
+            let (raw, triangles) = mesh(&|i| (seed * 7 + i as i64 * 13) % 5 - 2);
+            raw_differs |= raw != first_raw;
+            assert_eq!(triangles, first, "shift pattern {seed}");
+        }
+        assert!(raw_differs, "the shifts never moved a Delaunay diagonal");
+    }
+
+    /// A quarter torus (the mounting plate's fillet: a regular grid after refinement) meshes
+    /// the same when its parameter scale and boundary parameters move by a few units in the
+    /// last place, as they do between wasm32 and native libm.
+    #[test]
+    fn a_refined_torus_grid_is_the_same_under_last_bit_changes() {
+        let surface = Surface::Torus {
+            frame: geom::Frame {
+                origin: [32.0, -11.0, 7.3],
+                x: [1., 0., 0.],
+                y: [0., 1., 0.],
+                z: [0., 0., 1.],
+            },
+            major: 4.0,
+            minor: 0.8,
+        };
+        let sheet = Sheet::new(&surface);
+        let (u0, u1, v0, v1) = (
+            0.0,
+            std::f64::consts::PI,
+            std::f64::consts::FRAC_PI_2,
+            std::f64::consts::PI,
+        );
+        let mut uv: Vec<(f64, f64)> = (0..=20)
+            .map(|i| (u0 + (u1 - u0) * i as f64 / 20.0, v0))
+            .collect();
+        uv.extend((1..=10).map(|j| (u1, v0 + (v1 - v0) * j as f64 / 10.0)));
+        uv.extend(
+            (0..20)
+                .rev()
+                .map(|i| (u0 + (u1 - u0) * i as f64 / 20.0, v1)),
+        );
+        uv.extend(
+            (1..10)
+                .rev()
+                .map(|j| (u0, v0 + (v1 - v0) * j as f64 / 10.0)),
+        );
+        let mesh = |shift: i64| {
+            let boundary: Vec<BNode> = uv
+                .iter()
+                .enumerate()
+                .map(|(i, &(u, v))| {
+                    let k = (shift * (i as i64 % 7 - 3)) % 9;
+                    BNode {
+                        uv: (nudge(u, k), nudge(v, -k)),
+                        point: surface.value(u, v),
+                        key: Some(Key::Cut(i)),
+                    }
+                })
+                .collect();
+            let scale = (
+                nudge(6.494995360224404, -89 * shift),
+                nudge(6.666666639244177, 41 * shift),
+            );
+            let mut mesher = Mesher::new(sheet, scale, &[boundary], 0.12, None).unwrap();
+            assert!(mesher.refine(0.12, 0.3));
+            mesher.finish(false, 0.12).0
+        };
+        let first = mesh(0);
+        assert!(first.points.len() > 200, "{} points", first.points.len());
+        for shift in [-2, -1, 1, 2] {
+            let other = mesh(shift);
+            assert_eq!(other.triangles, first.triangles, "shift {shift}");
+            for (p, q) in other.points.iter().zip(&first.points) {
+                assert!(geom::dist(*p, *q) < 1e-9, "{p:?} against {q:?}");
+            }
+        }
     }
 }
 
