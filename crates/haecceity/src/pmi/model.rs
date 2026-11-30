@@ -3621,6 +3621,13 @@ impl PartPmi {
         // A datum as a feature is only a location's end; anywhere else it names no feature.
         let is_datum = |f: FeatureId| matches!(self.features.get(f.0), Some(Feature::Datum(_)));
         let feature = |f: FeatureId| f.0 < self.features.len() && !is_datum(f);
+        let named = |f: FeatureId| {
+            if is_datum(f) {
+                format!("feature {}: a datum can only be a location's end", f.0)
+            } else {
+                format!("missing feature {}", f.0)
+            }
+        };
         let nf = self.features.len();
         for (i, f) in self.features.iter().enumerate() {
             if let Feature::Items(items) = f {
@@ -3639,7 +3646,7 @@ impl PartPmi {
                 Feature::Group { members, .. } | Feature::Derived { from: members, .. } => {
                     for m in members {
                         if m.0 >= nf || is_datum(*m) {
-                            bad(format!("feature {i} names missing feature {}", m.0));
+                            bad(format!("feature {i} names {}", named(*m)));
                         } else if m.0 == i {
                             bad(format!("feature {i} is its own member"));
                         }
@@ -3706,7 +3713,7 @@ impl PartPmi {
             }
             for f in fs {
                 if !feature(f) {
-                    bad(format!("datum target {i} names missing feature {}", f.0));
+                    bad(format!("datum target {i} names {}", named(f)));
                 }
             }
         }
@@ -3720,7 +3727,7 @@ impl PartPmi {
             if let Some(f) = d.feature
                 && !feature(f)
             {
-                bad(format!("datum {} names missing feature {}", d.label, f.0));
+                bad(format!("datum {} names {}", d.label, named(f)));
             }
             let mut numbers = Vec::new();
             for t in &d.targets {
@@ -3751,14 +3758,14 @@ impl PartPmi {
                 } => {
                     for f in std::iter::once(f).chain(path.iter()) {
                         if !feature(*f) {
-                            bad(format!("dimension {i} names missing feature {}", f.0));
+                            bad(format!("dimension {i} names {}", named(*f)));
                         }
                     }
                 }
                 DimensionKind::Location { from, to, path, .. } => {
                     for f in [from, to] {
                         if f.0 >= nf {
-                            bad(format!("dimension {i} names missing feature {}", f.0));
+                            bad(format!("dimension {i} names {}", named(*f)));
                         }
                     }
                     if is_datum(*from) && is_datum(*to) {
@@ -3767,7 +3774,7 @@ impl PartPmi {
                     if let Some(f) = path
                         && !feature(*f)
                     {
-                        bad(format!("dimension {i} names missing feature {}", f.0));
+                        bad(format!("dimension {i} names {}", named(*f)));
                     }
                 }
             }
@@ -3817,7 +3824,7 @@ impl PartPmi {
         for (i, t) in self.tolerances.iter().enumerate() {
             match &t.target {
                 ToleranceTarget::Feature(f) if !feature(*f) => {
-                    bad(format!("tolerance {i} names missing feature {}", f.0));
+                    bad(format!("tolerance {i} names {}", named(*f)));
                 }
                 ToleranceTarget::Dimension(d) if d.0 >= self.dimensions.len() => {
                     bad(format!("tolerance {i} names missing dimension {}", d.0));
@@ -3827,7 +3834,7 @@ impl PartPmi {
                 } => {
                     for f in [relating, related] {
                         if !feature(*f) {
-                            bad(format!("tolerance {i} names missing feature {}", f.0));
+                            bad(format!("tolerance {i} names {}", named(*f)));
                         }
                     }
                 }
@@ -3860,10 +3867,7 @@ impl PartPmi {
                     .chain(z.affected_plane);
                 for f in fs {
                     if !feature(f) {
-                        bad(format!(
-                            "tolerance {i}'s zone names missing feature {}",
-                            f.0
-                        ));
+                        bad(format!("tolerance {i}'s zone names {}", named(f)));
                     }
                 }
             }
@@ -3936,18 +3940,18 @@ impl PartPmi {
                 .chain(th.runout)
             {
                 if !feature(f) {
-                    bad(format!("thread {i} names missing feature {}", f.0));
+                    bad(format!("thread {i} names {}", named(f)));
                 }
             }
         }
         for (i, h) in self.holes.iter().enumerate() {
             if !feature(h.feature) {
-                bad(format!("hole {i} names missing feature {}", h.feature.0));
+                bad(format!("hole {i} names {}", named(h.feature)));
             }
         }
         for (i, k) in self.knurls.iter().enumerate() {
             if !feature(k.feature) {
-                bad(format!("knurl {i} names missing feature {}", k.feature.0));
+                bad(format!("knurl {i} names {}", named(k.feature)));
             }
             match k.pattern {
                 KnurlPattern::Diamond | KnurlPattern::Diagonal if k.helix_angle.is_none() => {
@@ -3968,7 +3972,7 @@ impl PartPmi {
             if let Some(f) = s.on
                 && !feature(f)
             {
-                bad(format!("surface texture {i} names missing feature {}", f.0));
+                bad(format!("surface texture {i} names {}", named(f)));
             }
             if s.parameters.is_empty() {
                 bad(format!("surface texture {i} has no parameter"));
@@ -3986,7 +3990,7 @@ impl PartPmi {
         for (i, n) in self.notes.iter().enumerate() {
             for f in n.callouts.iter().flat_map(|c| &c.features) {
                 if !feature(*f) {
-                    bad(format!("note {i}'s callout names missing feature {}", f.0));
+                    bad(format!("note {i}'s callout names {}", named(*f)));
                 }
             }
         }

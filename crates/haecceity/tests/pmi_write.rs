@@ -2945,7 +2945,9 @@ fn add_resolves_a_datum_set_up_by_targets_on_its_faces() {
 /// A location measured from a datum (CTC-02's B, the centre plane its targets set up, for
 /// specify-pmi#317): Add writes a `dimensional_location` whose `relating_shape_aspect` is the
 /// file's `datum` B itself, and it reads back as a location from that datum. A location from
-/// B's faces still relates the faces' shape aspect.
+/// B's faces still relates the faces' shape aspect. Its callout measures along B's plane
+/// normal (x) when the nominal fits, and is refused with a reason, not measured along y, when
+/// it does not.
 #[test]
 fn add_writes_a_location_from_a_datum_as_relating_the_datum() {
     let f = fixture("ap242/nist/nist_ctc_02_asme1_ap242-e2.stp.gz");
@@ -2964,7 +2966,8 @@ fn add_writes_a_location_from_a_datum_as_relating_the_datum() {
                 if name.eq_ignore_ascii_case("datum"))
         })
         .unwrap();
-    let hole = free_faces(&f, 0, 1);
+    // A hole 20 mm from B's centre plane x = 0, its axis across x.
+    let hole = vec![470];
     let location = |from: usize, nominal: &str| {
         let mut built = Dimension::new(
             DimensionKind::Location {
@@ -2988,7 +2991,7 @@ fn add_writes_a_location_from_a_datum_as_relating_the_datum() {
         faces(&hole),
     ];
     add.datums = vec![datum("B", 0)];
-    add.dimensions = vec![location(1, "340"), location(0, "341")];
+    add.dimensions = vec![location(1, "20"), location(0, "341"), location(1, "340")];
     let w = write(&f, &[(PartId(0), add)], Mode::Add).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(w.report.reused_datums.len(), 1);
     let relating: Vec<(u64, Vec<String>)> = w
@@ -3012,8 +3015,9 @@ fn add_writes_a_location_from_a_datum_as_relating_the_datum() {
             (refs[0], w.names(refs[0]))
         })
         .collect();
-    assert_eq!(relating.len(), 2, "{relating:?}");
-    assert!(relating.contains(&(b_entity, vec!["datum".to_string()])));
+    assert_eq!(relating.len(), 3, "{relating:?}");
+    let datum = (b_entity, vec!["datum".to_string()]);
+    assert_eq!(relating.iter().filter(|r| **r == datum).count(), 2);
     assert!(
         relating
             .iter()
@@ -3024,7 +3028,7 @@ fn add_writes_a_location_from_a_datum_as_relating_the_datum() {
     // Read back: the location from B ends on the datum itself; nothing else changed.
     let after = &w.read.parts[0];
     assert_eq!(after.datums, old.datums);
-    assert_eq!(after.dimensions.len(), old.dimensions.len() + 2);
+    assert_eq!(after.dimensions.len(), old.dimensions.len() + 3);
     let from_datum: Vec<&Dimension> = after
         .dimensions
         .iter()
@@ -3033,12 +3037,42 @@ fn add_writes_a_location_from_a_datum_as_relating_the_datum() {
                 if matches!(after.features[from.0], Feature::Datum(x) if x.0 == b))
         })
         .collect();
-    assert_eq!(from_datum.len(), 1);
+    assert_eq!(from_datum.len(), 2);
     let DimensionKind::Location { to, .. } = from_datum[0].kind else {
         unreachable!()
     };
     assert_eq!(after.features[to.0], faces(&hole));
-    assert_eq!(from_datum[0].nominal, Some(mm("340.")));
+    assert_eq!(from_datum[0].nominal, Some(mm("20.")));
+    #[cfg(feature = "presentation")]
+    {
+        let defs = read_part_definitions(w.doc.bytes()).unwrap();
+        let part = haecceity::step::read_part(w.doc.bytes(), &defs[0]).unwrap();
+        let ms = haecceity::presentation::linear::measurements(&part, &defs[0], after);
+        // The location from the datum (not from B's faces) with this nominal.
+        let measured = |nominal: &str| {
+            let i = after
+                .dimensions
+                .iter()
+                .position(|d| {
+                    d.nominal == Some(mm(nominal)) && from_datum.iter().any(|x| std::ptr::eq(*x, d))
+                })
+                .unwrap();
+            ms[i].as_ref().map(|m| m.direction)
+        };
+        let along = measured("20.").expect("measured from B's plane");
+        assert!((along[0].abs() - 1.).abs() < 1e-9, "{along:?}");
+        assert_eq!(measured("340."), None);
+        assert_eq!(
+            w.report
+                .presentation_warnings
+                .iter()
+                .filter(|m| m.contains("not the distance from the datum's plane"))
+                .count(),
+            1,
+            "{:?}",
+            w.report.presentation_warnings
+        );
+    }
     // Written again as read, it reads back the same.
     let again = written(&f, after);
     assert!(pmi::write::differences(after, &again.read.parts[0]).is_empty());

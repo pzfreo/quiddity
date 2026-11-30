@@ -15,13 +15,16 @@ in [docs/alpha1.md](docs/alpha1.md).
   any shape aspect as an end), reusing the file's datum in Add; the reader reads such a
   location back to the same model, and the JSON forms carry it as `{"datum": <id>}`. Model
   validation refuses it anywhere but a location's `from`/`to` (not both). A callout measures
-  from the datum's plane where `datum_frames` determines one, else from what the datum rests on.
-  Feature-origin locations are written as before.
+  from the datum's plane where `datum_frames` determines one (in Add, the file's datum), along
+  that plane's normal only; a nominal that is not the distance along the normal gets no measured
+  callout and a `presentation_warnings` entry, rather than being measured along another axis.
+  Otherwise it measures from what the datum rests on. Misusing it is refused as "a datum can
+  only be a location's end". Feature-origin locations are written as before.
 
 ### Fixed
 
-- PMI verification (`pmi::verify`, `write::differences`) takes a direction ratio of `-0` as
-  `0`: Specify's Save on NIST FTC-10 was refused because the reader derives the hole axis on
+- PMI verification (`pmi::verify`, `write::differences`) takes a direction ratio or coordinate
+  of `-0` as `0`: Specify's Save on NIST FTC-10 was refused because the reader derives the hole axis on
   faces 238/239 as (-0, 1, 0) while Specify states (0, 1, 0), so the planned derived axis read
   back as "not written".
 
