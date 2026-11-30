@@ -498,4 +498,39 @@ mod tests {
         let c = policy::cluster_coordinates(&[0.0, 0.4, 0.8, 1.2], 0.5);
         assert_eq!(c, vec![vec![0, 1], vec![2, 3]]);
     }
+
+    /// #391: a staggered perforation is not a rectangular grid, so every triple of its holes
+    /// seeds the bolt-circle search. 100 equal holes plus one 8-hole circle: the search took
+    /// seconds in release before the fix (debug far longer) and well under one second after.
+    /// `.config/nextest.toml` gives this test a time limit, so the slow search fails it.
+    #[test]
+    fn a_staggered_perforation_beside_a_bolt_circle_is_searched_quickly() {
+        let template: HoleRecord = serde_json::from_value(serde_json::json!({
+            "axis": [0.0, 0.0, 1.0], "location": [0.0, 0.0, 0.0], "diameter": 3.0, "depth": 2.0,
+            "bottom": "through", "cbore": null, "spotface": null, "csink": null
+        }))
+        .unwrap();
+        let at = |x: f64, y: f64| {
+            let mut h = template.clone();
+            h.location = [x, y, 0.0].into();
+            h
+        };
+        let mut holes = Vec::new();
+        for i in 0..10 {
+            for j in 0..10 {
+                let stagger = if i % 2 == 1 { 5.0 } else { 0.0 };
+                holes.push(at(10.0 * j as f64 + stagger, 5.0 * 3f64.sqrt() * i as f64));
+            }
+        }
+        for k in 0..8 {
+            let a = TAU * k as f64 / 8.0;
+            holes.push(at(-100.0 + 37.0 * a.cos(), -100.0 + 37.0 * a.sin()));
+        }
+        let patterns = recognise_hole_patterns(&holes);
+        assert!(
+            matches!(&patterns[..], [HolePattern::BoltCircle { holes, diameter, .. }]
+                if holes.len() == 8 && *diameter == 74.0),
+            "{patterns:?}"
+        );
+    }
 }
