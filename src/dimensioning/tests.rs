@@ -3239,11 +3239,12 @@ fn no_station_is_located_twice_or_left_unlocated() {
         ]
     );
     // 3. CTC-04 z: surface-model plane 517 is coplanar with step 423/429; the station is
-    // located once, to the solid's step.
+    // located once, to the solid's step. With no datum, z runs from the flat maximum end (plane
+    // 381), not the curved minimum end.
     let i = read("nist/nist_ctc_04_asme1_rd.stp");
     let (rs, cs) = plan(&i);
-    let step = "dim:end:393.395.400.402:axis:2:min/to/step:423.429/2";
-    let stray = "dim:end:393.395.400.402:axis:2:min/to/plane:517/2";
+    let step = "dim:plane:381/to/step:423.429/2";
+    let stray = "dim:plane:381/to/plane:517/2";
     assert!(has(&rs, step) && !has(&rs, stray));
     assert_eq!(by(&cs, stray).unwrap(), [step]);
     // 4. CTC-04 inclined: the counterbores' depth 20 states 68.73.82.87 to 393.400 along their
@@ -3405,5 +3406,45 @@ fn a_datum_plane_parallel_to_an_inclined_line_is_its_origin() {
     assert!(
         !cs.iter()
             .any(|c| c.id.starts_with("deferred:inclined origin"))
+    );
+}
+
+#[test]
+fn without_a_datum_a_flat_maximum_end_is_the_origin_over_a_curved_minimum_cgb203() {
+    // cgb203's minimum z end is curved (measured at its tangent, -105.709), its maximum end is
+    // plane 148 (+28.3). With no datum the lengths run from the flat end: 134.009 overall and
+    // the 90 mm length to plane 145.
+    let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(corpus).join("cadgenbench_inputs/cgb203.step");
+    let part = crate::read_step_file(&path).unwrap();
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    assert_eq!(rules::origin(&i, 2).faces, [148]);
+    let mut z: Vec<(String, String, f64)> = plan(&i)
+        .0
+        .iter()
+        .filter_map(|r| match &r.kind {
+            Kind::Location {
+                from,
+                to,
+                direction,
+            } if direction[2].abs() > 0.99 => Some((
+                from.feature.clone(),
+                to.feature.clone(),
+                (r.nominal * 1e3).round() / 1e3,
+            )),
+            _ => None,
+        })
+        .collect();
+    z.sort_by(|a, b| a.2.total_cmp(&b.2));
+    // The overall extent runs between the two ends; every other z length starts at plane 148.
+    let end = "end:69.81.93.105.117.129.140:axis:2:min";
+    assert_eq!(
+        z,
+        [
+            ("plane:148".into(), "plane:145".into(), 90.),
+            (end.into(), "plane:148".into(), 134.009),
+        ]
     );
 }

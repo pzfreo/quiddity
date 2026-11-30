@@ -810,7 +810,7 @@ pub(super) fn recognise(
 }
 
 /// The principal plane on `axis` at the part's `end` bound (0 minimum, 1 maximum), if any.
-fn bound_plane(input: &Input, axis: usize, end: usize) -> Option<Support> {
+pub(super) fn bound_plane(input: &Input, axis: usize, end: usize) -> Option<Support> {
     input
         .planes
         .iter()

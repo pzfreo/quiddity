@@ -361,13 +361,15 @@ pub(super) fn origin(input: &Input, axis: usize) -> Support {
                 return s;
             }
         }
-        _ => {}
+        Origin::Minimum => return super::levels::envelope(input, axis, 0),
+        Origin::Maximum => return super::levels::envelope(input, axis, 1),
     }
-    super::levels::envelope(
-        input,
-        axis,
-        usize::from(input.policy.origins[axis] == Origin::Maximum),
-    )
+    // No datum fixes the axis: the minimum end when a plane lies on it, else the maximum end
+    // when a plane lies there (a turned part's flat end, not its curved one), else the minimum
+    // end as `envelope` gives it (a curved end at its tangent, or the placeholder).
+    super::levels::bound_plane(input, axis, 0)
+        .or_else(|| super::levels::bound_plane(input, axis, 1))
+        .unwrap_or_else(|| super::levels::envelope(input, axis, 0))
 }
 /// Each inclined line's direction and origin: the plane on it a datum names (by label, then
 /// faces), else the end plane (lowest or highest station, within 1e-6) with the smallest face
