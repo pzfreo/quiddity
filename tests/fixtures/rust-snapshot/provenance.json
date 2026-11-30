@@ -768,8 +768,9 @@
     "tests/fixtures/specify/GRM-02_shaft.step.gz": "86bb95cafc6ba8442cd0cc8c2624ccd7d722e961d226fea6d2216508e89cee26",
     "tests/fixtures/specify/GRM-03_thumbwheel_drive_screw.step.gz": "2b818d32c17fa6fe0ab0e461000e42aae596fa69a368c2eb4bd1962922eea2d1",
     "tests/fixtures/specify/GRM-05_depth_lock_bolt.step.gz": "31a85ec1793f22a039b931ddb3802c422a7708ea571d58d1f2fbad727856af56",
-    "tests/fixtures/specify/README.md": "4f18ae72341a08df167e8661d3c7e840b2411d7466477a63b65129ca5a8c72df",
+    "tests/fixtures/specify/README.md": "636b5a46a4531584968316b36b76bfa3564b76301eb2984a0df8f3f575cb7d24",
     "tests/fixtures/specify/assembly.step.gz": "fca3c12d4d1959414b4495d7b3418216356c4d2d877d868076c4b14dc4a42040",
+    "tests/fixtures/specify/bearing-lm10uu.step.gz": "a8f62789ebd06dcf7ec0420311322633f5c4b2745797b945d7daa0cd0f1fc373",
     "tests/fixtures/specify/general_locations_plate.step.gz": "902c87ebaf31152965bb227c2c0183edb6db58331fcbf1c338c33b692e5b0cbe",
     "tests/fixtures/specify/nist_ctc_05_asme1_ap242.stp.gz": "6a6089f3cabdb2982d4b47c366eeeccc7d6bc8ae0b1a4bfc1ceaf4e8b861e854",
     "tests/fixtures/specify/pin.step.gz": "f2edc6f486b035a4cc29201cf2b19ccbeb0cd0305b89ffa8600c2de93dfaddff",
@@ -857,8 +858,8 @@
     "notes/spool_fits/0.json.gz": "64406e753d82e11c6bd63d1d04bb6aa083eefa0a46949bbfce994d556b989f0f",
     "notes/string_post_tapped/0.json.gz": "a1cacce84c4535a0f023e5b54574fa39ea97ede36766c26edd2e3b0d91901b29",
     "notes/thumbwheel_thread_knurl/0.json.gz": "836536023429ec1d6f9490a3345cbbbbdd65a9879171ab119a9ac504c7335a1a",
-    "planner_parity.json.gz": "60e5fb7c592605b32edc7718addd4ea6265d3e363f86a6f1f3ead42c5f6e8e07",
+    "planner_parity.json.gz": "d3c83dc54d03eb86d4a56a26640e51aae88cf9ea949d7901906f3ce169497a1b",
     "pmi.json.gz": "a0e2e6a5ddead71f4ab3b92e6357c16897af2c0a1664ebe32274cad02d3a8018"
   },
-  "source_commit": "4b9fff063724f8dd166281ac4d3f53335e7ef367"
+  "source_commit": "b8675fa39f518589c485380afae8ae6b37469247"
 }
