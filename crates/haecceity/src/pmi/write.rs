@@ -3781,6 +3781,31 @@ impl<'a> PartPlan<'a> {
             .filter(|(_, n)| *n > 1)
             .map(|(k, _)| k)
             .collect();
+        // §6.6.2 Figure 44: an explicit target's geometry is identified by a usage whose
+        // definition is the target. Where its face is shared, the target owns the face's one
+        // usage (UR1). A plain feature of that face alone is then the target's aspect, so a
+        // placed target on the face relates to the area target (read back as on that face);
+        // other features on it are composed of the target.
+        for (i, t) in p.datum_targets.iter().enumerate() {
+            if let TargetShape::Area(f) | TargetShape::Curve(f) = t.shape() {
+                let c = self.canonical[f.0];
+                let target = st.targets[&i];
+                if st.features.get(&c) != Some(&target)
+                    && let Feature::Items(items) = &p.features[c]
+                {
+                    for key in self.usage_keys(em, &st, items)? {
+                        if let (rep, [item]) = (key.0, key.1.as_slice())
+                            && st.shared_keys.contains(&key)
+                            && !st.shared.contains_key(&key)
+                            && !self.has_kept_usage(em, rep, *item)
+                        {
+                            Self::usage(em, target, rep, *item)?;
+                            st.shared.insert(key, target);
+                        }
+                    }
+                }
+            }
+        }
         for i in 0..p.features.len() {
             self.feature(em, &mut st, pds, i)?;
         }
@@ -4212,15 +4237,18 @@ impl<'a> PartPlan<'a> {
                 &d.0.iter().collect::<Vec<_>>(),
             )?);
         }
+        // §6.6.1 Figure 43 / §6.6.2 Figure 44: every target has its property_definition,
+        // an explicit one too (as NIST's FTC-10 writes), though only placed ones carry
+        // parameters.
+        let prop = em.simple(
+            "property_definition",
+            &[
+                ("name", s("")),
+                ("description", A::Unset),
+                ("definition", target.a()),
+            ],
+        )?;
         if !parameters.is_empty() {
-            let prop = em.simple(
-                "property_definition",
-                &[
-                    ("name", s("")),
-                    ("description", A::Unset),
-                    ("definition", target.a()),
-                ],
-            )?;
             let rep = em.simple(
                 "shape_representation_with_parameters",
                 &[
@@ -4496,6 +4524,11 @@ impl<'a> PartPlan<'a> {
             local_layout.reserve_ink(lines, plane[1], plane[2]);
         }
         let mut graphics = Vec::new();
+        // Ink of a callout's definition in a further coplanar occurrence (§8.3.1).
+        #[cfg(feature = "presentation")]
+        let mut surface_ink: BTreeMap<R, Vec<Vec<[f64; 3]>>> = BTreeMap::new();
+        #[cfg(not(feature = "presentation"))]
+        let surface_ink: BTreeMap<R, Vec<Vec<[f64; 3]>>> = BTreeMap::new();
         #[cfg(feature = "presentation")]
         let mut note_pieces: BTreeMap<R, Vec<Vec<[f64; 3]>>> = BTreeMap::new();
         for ((feature, labels, _feature_index), tip) in symbols.iter().zip(&tips) {
@@ -4993,6 +5026,7 @@ impl<'a> PartPlan<'a> {
         // callout's plane so that the callout stays one coplanar occurrence (§8.3.1).
         #[cfg(feature = "presentation")]
         {
+            use crate::geom;
             for (_, kind, _, _, lines) in &graphics {
                 if *kind == "note" {
                     local_layout.reserve(lines);
@@ -5042,7 +5076,34 @@ impl<'a> PartPlan<'a> {
                     }
                 };
                 let mut lines = p.lines;
-                if matches!(t.shape(), TargetShape::Point) {
+                // The target drawn on its surface (ASME Y14.5M-1994 §4.6.1, ISO 5459 §6.3),
+                // in the placement's XY plane: a point's cross; a circle's or rectangle's
+                // outline, hatched as an area; a circular curve's outline. A separate
+                // coplanar occurrence of the callout (PMI practice §8.3.1).
+                let surface = t
+                    .placement()
+                    .and_then(|pl| {
+                        let o = pl.origin.each_ref().map(|l| l.value.to_f64());
+                        let z = geom::unit(pl.axis.as_ref()?.0.each_ref().map(Decimal::to_f64))?;
+                        let x = pl
+                            .ref_direction
+                            .as_ref()
+                            .map(|d| d.0.each_ref().map(Decimal::to_f64))
+                            .and_then(|d| geom::unit(geom::sub(d, geom::scale(z, geom::dot(d, z)))))
+                            .unwrap_or_else(|| geom::default_x_axis(z));
+                        let y = geom::cross(z, x);
+                        let at = |u: f64, v: f64| {
+                            geom::add(o, geom::add(geom::scale(x, u), geom::scale(y, v)))
+                        };
+                        Some(target_surface_ink(
+                            t.shape(),
+                            0.5 * local_layout.text_height(),
+                            &at,
+                        ))
+                    })
+                    .unwrap_or_default();
+                if surface.is_empty() && matches!(t.shape(), TargetShape::Point) {
+                    // No surface normal: the cross in the callout's plane.
                     use crate::geom::{add, cross, scale, sub};
                     let s = 0.5 * local_layout.text_height();
                     let up = cross(p.normal, p.along);
@@ -5052,6 +5113,9 @@ impl<'a> PartPlan<'a> {
                         lines.push(vec![sub(p.anchor, d), add(p.anchor, d)]);
                     }
                     lines.extend(leader);
+                }
+                if !surface.is_empty() {
+                    surface_ink.insert(target, surface);
                 }
                 graphics.push((
                     vec![target],
@@ -5156,6 +5220,15 @@ impl<'a> PartPlan<'a> {
                 }
             }
         }
+        // Add to a file presented only by polylines writes polylines (§8.3).
+        let polyline = self.mode == Mode::Add && {
+            let (mut curves, mut tessellated) = (false, false);
+            for id in self.doc.ids().filter(|id| !em.removed.contains(id)) {
+                curves |= is_a(self.doc, id, "annotation_curve_occurrence");
+                tessellated |= is_a(self.doc, id, "tessellated_annotation_occurrence");
+            }
+            curves && !tessellated
+        };
         let mut notes_planes = Vec::new();
         let mut note_elements = Vec::new();
         let mut note_surface = None;
@@ -5212,6 +5285,10 @@ impl<'a> PartPlan<'a> {
                 } else {
                     vec![(source_lines.as_slice(), false)]
                 };
+                let mut subsets = subsets;
+                if let Some(ink) = surface_ink.get(&definition) {
+                    subsets.push((ink.as_slice(), false));
+                }
                 let first_occurrence = occurrences.len();
                 for (source_lines, leader) in subsets {
                     // Blank note rows still occupy their measured height in the block,
@@ -5220,57 +5297,77 @@ impl<'a> PartPlan<'a> {
                     if source_lines.is_empty() {
                         continue;
                     }
-                    let coordinates: Vec<A> = source_lines
-                        .iter()
-                        .flatten()
-                        .map(|p| A::List(p.map(A::Real).to_vec()))
-                        .collect();
-                    let mut strips = Vec::new();
-                    let mut first = 1i64;
-                    for l in source_lines {
-                        strips.push(A::List(
-                            (0..l.len() as i64).map(|k| A::Integer(first + k)).collect(),
-                        ));
-                        first += l.len() as i64;
-                    }
-                    let list = em.simple(
-                        "coordinates_list",
-                        &[
-                            ("name", s("")),
-                            ("npoints", A::Integer(coordinates.len() as i64)),
-                            ("position_coords", A::List(coordinates)),
-                        ],
-                    )?;
-                    let curves = em.simple(
-                        "tessellated_curve_set",
-                        &[
-                            (
-                                "name",
-                                s(if leader {
-                                    "haecceity leader"
-                                } else {
-                                    presented_type(annotation_type)
-                                }),
-                            ),
-                            ("coordinates", list.a()),
-                            ("line_strips", A::List(strips)),
-                        ],
-                    )?;
-                    let set = em.simple(
-                        "tessellated_geometric_set",
-                        &[
-                            ("name", s(presented_type(annotation_type))),
-                            ("children", refs([curves])),
-                        ],
-                    )?;
-                    let occurrence = em.simple(
-                        "tessellated_annotation_occurrence",
-                        &[
-                            ("name", s(title)),
-                            ("styles", refs([line_style])),
-                            ("item", set.a()),
-                        ],
-                    )?;
+                    let set_name = presented_type(annotation_type);
+                    let curve_name = if leader { "haecceity leader" } else { set_name };
+                    let occurrence = if polyline {
+                        // PMI practice §8.1 / §8.3: one approach per file, so a file whose
+                        // kept presentation is polylines gains polylines (as NIST's CTC-05).
+                        let mut curves = Vec::new();
+                        for l in source_lines {
+                            let mut points = Vec::new();
+                            for &q in l {
+                                points.push(point(em, q)?);
+                            }
+                            curves.push(em.simple(
+                                "polyline",
+                                &[("name", s(curve_name)), ("points", refs(points))],
+                            )?);
+                        }
+                        let set = em.simple(
+                            "geometric_curve_set",
+                            &[("name", s(set_name)), ("elements", refs(curves))],
+                        )?;
+                        em.simple(
+                            "annotation_curve_occurrence",
+                            &[
+                                ("name", s(title)),
+                                ("styles", refs([line_style])),
+                                ("item", set.a()),
+                            ],
+                        )?
+                    } else {
+                        let coordinates: Vec<A> = source_lines
+                            .iter()
+                            .flatten()
+                            .map(|p| A::List(p.map(A::Real).to_vec()))
+                            .collect();
+                        let mut strips = Vec::new();
+                        let mut first = 1i64;
+                        for l in source_lines {
+                            strips.push(A::List(
+                                (0..l.len() as i64).map(|k| A::Integer(first + k)).collect(),
+                            ));
+                            first += l.len() as i64;
+                        }
+                        let list = em.simple(
+                            "coordinates_list",
+                            &[
+                                ("name", s("")),
+                                ("npoints", A::Integer(coordinates.len() as i64)),
+                                ("position_coords", A::List(coordinates)),
+                            ],
+                        )?;
+                        let curves = em.simple(
+                            "tessellated_curve_set",
+                            &[
+                                ("name", s(curve_name)),
+                                ("coordinates", list.a()),
+                                ("line_strips", A::List(strips)),
+                            ],
+                        )?;
+                        let set = em.simple(
+                            "tessellated_geometric_set",
+                            &[("name", s(set_name)), ("children", refs([curves]))],
+                        )?;
+                        em.simple(
+                            "tessellated_annotation_occurrence",
+                            &[
+                                ("name", s(title)),
+                                ("styles", refs([line_style])),
+                                ("item", set.a()),
+                            ],
+                        )?
+                    };
                     occurrences.push(occurrence);
                 }
                 if annotation_type == "note"
@@ -6359,6 +6456,8 @@ impl<'a> PartPlan<'a> {
                 None
             };
             match member {
+                // The feature already identifies the item itself (a target that owns it).
+                Some(m) if m == feature => {}
                 Some(m) => {
                     em.simple(
                         "shape_aspect_relationship",
@@ -7466,6 +7565,15 @@ impl<'a> PartPlan<'a> {
         if let Some(&r) = st.systems.get(&key) {
             return Ok(r);
         }
+        // §6.9.7: one datum system per reference frame of the part. Add reuses a kept one
+        // with the same compartments, in order, with the same modifiers.
+        if self.mode == Mode::Add
+            && let Some(id) = self.kept_datum_system(em, st, pds, ds)
+        {
+            let r = em.reference(id)?;
+            st.systems.insert(key, r);
+            return Ok(r);
+        }
         let label = |d: DatumId| self.pmi.datums[d.0].label().as_str().to_string();
         let base_name = ds
             .compartments()
@@ -7543,6 +7651,80 @@ impl<'a> PartPlan<'a> {
         )?;
         st.systems.insert(key, r);
         Ok(r)
+    }
+
+    /// A kept `datum_system` of the part equal to `ds`: each compartment, in order, has the
+    /// same datum (or, for a common datum, the same datums in order) and the same simple
+    /// modifiers. Modifiers with values are never matched.
+    fn kept_datum_system(
+        &self,
+        em: &Emitter<'_>,
+        st: &Emitted,
+        pds: R,
+        ds: &DatumSystem,
+    ) -> Option<u64> {
+        let simple = |ms: &[DatumModifier]| -> Option<Vec<A>> {
+            ms.iter()
+                .map(|m| match m {
+                    DatumModifier::Simple(x) => SimpleDatumModifier::ALL
+                        .iter()
+                        .find(|(_, v)| v == x)
+                        .map(|(n, _)| typed("simple_datum_reference_modifier", en(n))),
+                    DatumModifier::WithValue { .. } => None,
+                })
+                .collect()
+        };
+        let same_modifiers = |id: u64, ours: &[A]| match attr(
+            self.doc,
+            id,
+            "general_datum_reference",
+            "modifiers",
+        ) {
+            None | Some(A::Unset) => ours.is_empty(),
+            Some(A::List(theirs)) => theirs.as_slice() == ours,
+            Some(_) => false,
+        };
+        let datum = |d: DatumId| st.datums.get(&d.0).map(|r| r.a());
+        let R::Old(shape) = pds else { return None };
+        let wanted: Vec<_> = ds.compartments().iter().collect();
+        self.doc.referrers(shape).iter().copied().find(|&sys| {
+            is_a(self.doc, sys, "datum_system") && !em.removed.contains(&sys) && {
+                let theirs = attr_refs(self.doc, sys, "datum_system", "constituents");
+                theirs.len() == wanted.len()
+                    && theirs.iter().zip(&wanted).all(|(&comp, c)| {
+                        let base = attr(self.doc, comp, "general_datum_reference", "base");
+                        match c.references.as_slice() {
+                            [one] => {
+                                let mut m = c.modifiers.clone();
+                                m.extend(one.modifiers.iter().cloned());
+                                simple(&m).is_some_and(|m| same_modifiers(comp, &m))
+                                    && base.is_some()
+                                    && base.cloned() == datum(one.datum)
+                            }
+                            many => {
+                                let Some(A::Typed { type_name, value }) = base else {
+                                    return false;
+                                };
+                                let A::List(elements) = value.as_ref() else {
+                                    return false;
+                                };
+                                type_name.eq_ignore_ascii_case("common_datum_list")
+                                    && elements.len() == many.len()
+                                    && simple(&c.modifiers)
+                                        .is_some_and(|m| same_modifiers(comp, &m))
+                                    && elements.iter().zip(many).all(|(e, r)| {
+                                        let A::EntityRef(e) = *e else { return false };
+                                        attr(self.doc, e, "general_datum_reference", "base")
+                                            .cloned()
+                                            == datum(r.datum)
+                                            && simple(&r.modifiers)
+                                                .is_some_and(|m| same_modifiers(e, &m))
+                                    })
+                            }
+                        }
+                    })
+            }
+        })
     }
 
     fn datum_modifiers(&self, em: &mut Emitter<'_>, ms: &[DatumModifier]) -> Result<A, WriteError> {
@@ -8396,6 +8578,82 @@ struct Emitted {
     /// Per shared key, the feature that owns it (a referenced feature of exactly those items).
     owners: BTreeMap<(R, Vec<R>), usize>,
     twins: BTreeMap<(usize, Role), R>,
+}
+
+/// A target's ink on its surface, `at(u, v)` mapping the placement's XY plane (§6.6.1
+/// Table 10): a point's cross of half-size `cross`; a circle's or rectangle's outline with
+/// 45° section lines, ten across (an area target, ASME Y14.5M-1994 Fig. 4-41); a circular
+/// curve's outline. Lines and explicit targets have none.
+#[cfg(feature = "presentation")]
+fn target_surface_ink(
+    shape: &TargetShape,
+    cross: f64,
+    at: &dyn Fn(f64, f64) -> [f64; 3],
+) -> Vec<Vec<[f64; 3]>> {
+    let round = |p: [f64; 3]| p.map(|x| (x * 1e6).round() / 1e6 + 0.);
+    let circle = |r: f64| -> Vec<[f64; 3]> {
+        (0..=64)
+            .map(|i| {
+                let t = f64::from(i) * std::f64::consts::TAU / 64.;
+                round(at(r * t.cos(), r * t.sin()))
+            })
+            .collect()
+    };
+    // Section lines along (1, 1), at offsets t across them, each clipped to [lo, hi] in u.
+    let hatch = |size: f64, clip: &dyn Fn(f64) -> Option<(f64, f64)>| -> Vec<Vec<[f64; 3]>> {
+        let step = size / 10.;
+        let mut out = Vec::new();
+        let n = (size / step).ceil() as i64;
+        for k in -n..=n {
+            let t = k as f64 * step;
+            if let Some((lo, hi)) = clip(t).filter(|(lo, hi)| hi - lo > 1e-9) {
+                let h = std::f64::consts::FRAC_1_SQRT_2;
+                let p = |u: f64| round(at((t + u) * h, (u - t) * h));
+                out.push(vec![p(lo), p(hi)]);
+            }
+        }
+        out
+    };
+    match shape {
+        TargetShape::Point => {
+            let d = cross * std::f64::consts::FRAC_1_SQRT_2;
+            vec![
+                vec![round(at(-d, -d)), round(at(d, d))],
+                vec![round(at(-d, d)), round(at(d, -d))],
+            ]
+        }
+        TargetShape::Circle { diameter } => {
+            let r = diameter.value.to_f64() / 2.;
+            let mut ink = vec![circle(r)];
+            ink.extend(hatch(2. * r, &|t: f64| {
+                (t.abs() < r).then(|| {
+                    let h = (r * r - t * t).sqrt();
+                    (-h, h)
+                })
+            }));
+            ink
+        }
+        TargetShape::CircularCurve { diameter } => vec![circle(diameter.value.to_f64() / 2.)],
+        TargetShape::Rectangle { length, width } => {
+            let (a, b) = (length.value.to_f64() / 2., width.value.to_f64() / 2.);
+            let mut ink = vec![vec![
+                round(at(-a, -b)),
+                round(at(a, -b)),
+                round(at(a, b)),
+                round(at(-a, b)),
+                round(at(-a, -b)),
+            ]];
+            // |(t + u)/√2| ≤ a and |(u − t)/√2| ≤ b.
+            let s = std::f64::consts::SQRT_2;
+            ink.extend(hatch(2. * a.max(b), &|t: f64| {
+                let lo = (-a * s - t).max(-b * s + t);
+                let hi = (a * s - t).min(b * s + t);
+                (lo < hi).then_some((lo, hi))
+            }));
+            ink
+        }
+        _ => Vec::new(),
+    }
 }
 
 fn target_shape_name(shape: &TargetShape) -> &'static str {

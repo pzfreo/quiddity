@@ -2722,6 +2722,81 @@ fn merge(a: &mut PartPmi, b: &PartPmi) {
     }
 }
 
+/// PMI practice §6.9.7: one datum system per reference frame of a part. A tolerance Add
+/// writes against a frame the part already has cites that frame's kept `datum_system`
+/// rather than a second, equal one.
+#[test]
+fn add_reuses_an_equal_datum_system() {
+    use common::pmi_usage::is_a;
+    let f = spool();
+    let r0 = pmi::read(&f.doc, &f.parts).unwrap();
+    let old = &r0.parts[0];
+    let ds = old
+        .tolerances
+        .iter()
+        .find_map(|t| t.datums.clone())
+        .expect("a tolerance with a datum system");
+    let cited: Vec<DatumId> = ds
+        .compartments()
+        .iter()
+        .flat_map(|c| c.references.iter().map(|r| r.datum))
+        .collect();
+    let mut add = PartPmi::default();
+    for (i, d) in cited.iter().enumerate() {
+        let datum = &old.datums[d.0];
+        add.features
+            .push(old.features[datum.feature().unwrap().0].clone());
+        add.datums
+            .push(Datum::new(datum.label().clone(), Some(FeatureId(i)), Vec::new()).unwrap());
+    }
+    let index = |d: DatumId| DatumId(cited.iter().position(|&c| c == d).unwrap());
+    let compartments = ds
+        .compartments()
+        .iter()
+        .map(|c| {
+            let mut built = c.clone();
+            for r in &mut built.references {
+                r.datum = index(r.datum);
+            }
+            built
+        })
+        .collect();
+    add.features.push(faces(&free_faces(&f, 0, 1)));
+    let mut t = tolerance(
+        ToleranceKind::Perpendicularity,
+        ToleranceTarget::Feature(FeatureId(cited.len())),
+        "0.04",
+    );
+    t.datums = Some(DatumSystem::new(compartments).unwrap());
+    add.tolerances = vec![t];
+    let systems = |doc: &Document| -> Vec<String> {
+        doc.ids()
+            .filter(|&id| is_a(doc, id, "datum_system"))
+            .map(|id| {
+                refs_of(doc, id)
+                    .into_iter()
+                    .skip(1)
+                    .map(|c| format!("{:?}", doc.get(c).unwrap()))
+                    .collect::<Vec<_>>()
+                    .join("|")
+            })
+            .collect()
+    };
+    let w = write(&f, &[(PartId(0), add)], Mode::Add).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(w.report.reused_datums.len(), cited.len());
+    let after = systems(&w.doc);
+    assert_eq!(after.len(), systems(&f.doc).len(), "{after:#?}");
+    let new = w.read.parts[0]
+        .tolerances
+        .iter()
+        .find(|t| t.kind == ToleranceKind::Perpendicularity && t.magnitude == Some(mm("0.04")))
+        .unwrap();
+    assert_eq!(
+        new.datums.as_ref().map(|d| d.compartments().len()),
+        Some(ds.compartments().len())
+    );
+}
+
 /// Add resolves a label the part already has to its datum (same faces); other faces are
 /// refused by name.
 #[test]
@@ -3836,6 +3911,42 @@ fn a_part_written_alone_reads_back_its_notes() {
     assert_general_notes_names(&f.doc, blocks[0], &expected);
 }
 
+/// PMI practice §8.3: Add to NIST's CTC-05, presented only by polylines (22 curve
+/// occurrences), writes its new callouts as polylines too, never tessellated, and each new
+/// callout reads back linked to the item it presents.
+#[cfg(feature = "presentation")]
+#[test]
+fn add_to_a_polyline_file_writes_polyline_callouts() {
+    use common::pmi_usage::is_a;
+    let f = fixture("ap242/nist/nist_ctc_05_asme1_ap242.stp.gz");
+    let count = |doc: &Document, ty: &str| doc.ids().filter(|&id| is_a(doc, id, ty)).count();
+    assert_eq!(count(&f.doc, "annotation_curve_occurrence"), 22);
+    assert_eq!(count(&f.doc, "tessellated_annotation_occurrence"), 0);
+    let free = free_faces(&f, 0, 1);
+    let mut p = PartPmi::default();
+    p.features = vec![faces(&[free[0]])];
+    p.datums = vec![datum("Z", 0)];
+    p.tolerances = vec![tolerance(
+        ToleranceKind::Flatness,
+        ToleranceTarget::Feature(FeatureId(0)),
+        "0.05",
+    )];
+    let w = write(&f, &[(PartId(0), p)], Mode::Add).unwrap();
+    assert_eq!(count(&w.doc, "tessellated_annotation_occurrence"), 0);
+    let new: Vec<_> = w.read.callouts.iter().filter(|c| c.id > w.max).collect();
+    assert_eq!(new.len(), 2, "the datum symbol and the flatness frame");
+    assert_eq!(count(&w.doc, "annotation_curve_occurrence"), 22 + 2);
+    for c in new {
+        assert!(
+            c.links.len() == 1 && !c.links[0].targets.is_empty(),
+            "{}: {:?}",
+            c.name,
+            c.links
+        );
+    }
+    common::pmi_conformance::assert_conforms(&w.doc);
+}
+
 /// #395: every datum target gets one symbol, a callout named for its label whose set is
 /// Table 18's 'datum target', linked (§7.3) to that target alone: all seven shapes in
 /// `datum_targets`, CTC-02's nine (A1–A3, B1–B4, C1, K1). As in NIST's CTC-02, a datum
@@ -3891,66 +4002,121 @@ fn every_datum_target_reads_back_with_its_own_symbol() {
                 "{name} {label}: {:?}",
                 c.links[0].targets
             );
-            let sets: Vec<_> = refs_of(&f.doc, c.id)
-                .into_iter()
-                .filter_map(|o| refs_of(&f.doc, o).last().copied())
-                .map(|set| test_attribute(&f.doc, set, "representation_item", "name").cloned())
-                .collect();
+            // §6.6.1 / §6.6.2: each target has a property_definition; an area target's
+            // face is identified by a usage whose definition is the target itself.
+            let entity = c.links[0].definition;
+            let users = |ty: &str, declared: &str, attribute: &str| {
+                f.doc
+                    .referrers(entity)
+                    .iter()
+                    .filter(|&&r| {
+                        common::pmi_usage::is_a(&f.doc, r, ty)
+                            && common::pmi_usage::reference(&f.doc, r, declared, attribute)
+                                == Some(entity)
+                    })
+                    .count()
+            };
             assert_eq!(
-                sets,
-                [Some(Attribute::String("datum target".into()))],
+                users("property_definition", "property_definition", "definition"),
+                1,
                 "{name} {label}"
             );
-            // A placed target's leader starts at the target; a point target (CTC-02's on
-            // isolated points too) also has its cross there, two strokes about that point.
+            if matches!(t.shape(), TargetShape::Area(_)) {
+                assert_eq!(
+                    users(
+                        "geometric_item_specific_usage",
+                        "item_identified_representation_usage",
+                        "definition"
+                    ),
+                    1,
+                    "{name} {label}"
+                );
+            }
+            // Each occurrence's set is Table 18's 'datum target'; its strokes, per occurrence.
+            let reals = |a: &Attribute| match a {
+                Attribute::List(v) => v
+                    .iter()
+                    .map(|x| match x {
+                        Attribute::Real(r) => *r,
+                        Attribute::Integer(i) => *i as f64,
+                        _ => panic!("coordinate"),
+                    })
+                    .collect::<Vec<_>>(),
+                _ => panic!("list"),
+            };
+            let occurrences: Vec<Vec<Vec<[f64; 3]>>> = refs_of(&f.doc, c.id)
+                .into_iter()
+                .map(|o| {
+                    let set = *refs_of(&f.doc, o).last().unwrap();
+                    assert_eq!(
+                        test_attribute(&f.doc, set, "representation_item", "name"),
+                        Some(&Attribute::String("datum target".into())),
+                        "{name} {label}"
+                    );
+                    let curves = refs_of(&f.doc, set)[0];
+                    let list = refs_of(&f.doc, curves)[0];
+                    let Some(Attribute::List(coords)) =
+                        test_attribute(&f.doc, list, "coordinates_list", "position_coords")
+                    else {
+                        panic!("coordinates")
+                    };
+                    let coords: Vec<[f64; 3]> = coords
+                        .iter()
+                        .map(|p| reals(p).try_into().unwrap())
+                        .collect();
+                    let Some(Attribute::List(strips)) =
+                        test_attribute(&f.doc, curves, "tessellated_curve_set", "line_strips")
+                    else {
+                        panic!("strips")
+                    };
+                    strips
+                        .iter()
+                        .map(|s| reals(s).iter().map(|&i| coords[i as usize - 1]).collect())
+                        .collect()
+                })
+                .collect();
+            // A placed target's leader starts at the target. On its surface: a point's cross
+            // there (CTC-02's targets on isolated points too); a circle's ring of its diameter
+            // with section lines; a rectangle's closed outline with section lines; a circular
+            // curve's ring alone. Other targets draw nothing on the surface.
             if let Some(placement) = t.placement() {
                 let at = placement.origin.each_ref().map(|l| l.value.to_f64());
                 let near = |p: [f64; 3]| (0..3).all(|k| (p[k] - at[k]).abs() < 1e-5);
-                let set = refs_of(&f.doc, refs_of(&f.doc, c.id)[0])
-                    .last()
-                    .copied()
-                    .unwrap();
-                let curves = refs_of(&f.doc, set)[0];
-                let reals = |a: &Attribute| match a {
-                    Attribute::List(v) => v
-                        .iter()
-                        .map(|x| match x {
-                            Attribute::Real(r) => *r,
-                            Attribute::Integer(i) => *i as f64,
-                            _ => panic!("coordinate"),
-                        })
-                        .collect::<Vec<_>>(),
-                    _ => panic!("list"),
-                };
-                let list = refs_of(&f.doc, curves)[0];
-                let Some(Attribute::List(coords)) =
-                    test_attribute(&f.doc, list, "coordinates_list", "position_coords")
-                else {
-                    panic!("coordinates")
-                };
-                let coords: Vec<[f64; 3]> = coords
-                    .iter()
-                    .map(|p| reals(p).try_into().unwrap())
-                    .collect();
-                let Some(Attribute::List(strips)) =
-                    test_attribute(&f.doc, curves, "tessellated_curve_set", "line_strips")
-                else {
-                    panic!("strips")
-                };
-                let strips: Vec<Vec<[f64; 3]>> = strips
-                    .iter()
-                    .map(|s| reals(s).iter().map(|&i| coords[i as usize - 1]).collect())
-                    .collect();
+                let distance =
+                    |p: [f64; 3]| (0..3).map(|k| (p[k] - at[k]).powi(2)).sum::<f64>().sqrt();
                 assert!(
-                    near(strips.last().unwrap()[0]),
+                    near(occurrences[0].last().unwrap()[0]),
                     "{name} {label}: leader tip"
                 );
-                let crosses = strips
-                    .iter()
-                    .filter(|s| s.len() == 2 && near([0, 1, 2].map(|k| (s[0][k] + s[1][k]) / 2.)))
-                    .count();
-                let point = matches!(t.shape(), TargetShape::Point);
-                assert_eq!(crosses, if point { 2 } else { 0 }, "{name} {label}: cross");
+                let surface = occurrences.get(1).cloned().unwrap_or_default();
+                let ring = |d: &Length| {
+                    surface.iter().any(|l| {
+                        l.len() > 4
+                            && l.iter()
+                                .all(|&p| (distance(p) - d.value.to_f64() / 2.).abs() < 1e-4)
+                    })
+                };
+                let closed = |l: &Vec<[f64; 3]>| l.len() > 4 && l.first() == l.last();
+                let hatched = surface.iter().filter(|l| l.len() == 2).count() >= 3;
+                match t.shape() {
+                    TargetShape::Point => assert!(
+                        surface.len() == 2
+                            && surface.iter().all(|l| l.len() == 2
+                                && near([0, 1, 2].map(|k| (l[0][k] + l[1][k]) / 2.))),
+                        "{name} {label}: cross {surface:?}"
+                    ),
+                    TargetShape::Circle { diameter } => {
+                        assert!(ring(diameter) && hatched, "{name} {label}")
+                    }
+                    TargetShape::CircularCurve { diameter } => {
+                        assert!(ring(diameter) && surface.len() == 1, "{name} {label}")
+                    }
+                    TargetShape::Rectangle { .. } => assert!(
+                        surface.iter().filter(|l| closed(l)).count() == 1 && hatched,
+                        "{name} {label}"
+                    ),
+                    _ => assert!(surface.is_empty(), "{name} {label}"),
+                }
             }
             found.push(label);
         }
@@ -9467,13 +9633,14 @@ fn edition_one_add_notes_succeeds_without_upgrading_or_repairing_source() {
 #[test]
 fn nist_replace_presentation_counts_match_main() {
     use common::pmi_usage::is_a;
-    // Each `+ n` is one generated symbol per datum target (#395).
+    // #395: one generated symbol per datum target, and a second occurrence on the
+    // surface for each point, circle, rectangle and circular-curve target.
     for (name, callouts, occurrences, removed) in [
         ("nist_ctc_01_asme1_ap242-e1", 21, 21, 487),
-        ("nist_ctc_02_asme1_ap242-e2", 37 + 9, 37 + 9, 1473),
+        ("nist_ctc_02_asme1_ap242-e2", 37 + 9, 37 + 9 + 9, 1473),
         ("nist_ctc_03_asme1_ap242-e2", 29, 30, 939),
-        ("nist_ctc_05_asme1_ap242", 20 + 2, 40 + 2, 96),
-        ("nist_ftc_06_asme1_ap242-e2", 64 + 6, 65 + 6, 2066),
+        ("nist_ctc_05_asme1_ap242", 20 + 2, 40 + 2 + 2, 96),
+        ("nist_ftc_06_asme1_ap242-e2", 64 + 6, 65 + 6 + 2, 2066),
         ("nist_stc_10_asme1_ap242-e2", 96, 96, 2459),
     ] {
         let input = fixture(&format!("ap242/nist/{name}.stp.gz"));

@@ -19,6 +19,21 @@ in [docs/alpha1.md](docs/alpha1.md).
   output and existing callouts are unchanged; the symbols are placed after them.
   `presentation::datum_target` and `presentation::gdt::cad_datum_target` give the symbol's
   geometry. For #395.
+- The datum target symbol also draws the target on its surface, as a second coplanar
+  occurrence of the callout (§8.3.1): a point target's cross, a circle's or rectangle's outline
+  with section lines (ASME Y14.5M-1994 area target), a circular curve's outline. For #395.
+
+### Fixed
+
+- NIST SFA conformance of written PMI (CAx-IF PMI 4.1), for #395:
+  - every datum target has its `property_definition`, an area or curve target too (§6.6.1,
+    §6.6.2);
+  - an area target on a face another feature also uses owns the face's usage, so its
+    geometry is identified with the target as definition (§6.6.2 Figure 44);
+  - Add cites a kept `datum_system` equal to the frame it needs instead of writing a second
+    (§6.9.7);
+  - Add to a file presented only by polylines writes its callouts as
+    `annotation_curve_occurrence` polylines, not tessellated (§8.3).
 
 ## 0.7.0-rc.4 (2026-11-30)
 
