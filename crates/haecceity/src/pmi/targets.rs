@@ -138,7 +138,7 @@ pub(super) fn stated_faces(p: &PartPmi, f: FeatureId) -> Vec<FaceIndex> {
                     walk(p, *m, depth + 1, out);
                 }
             }
-            None => {}
+            Some(Feature::Datum(_)) | None => {}
         }
     }
     let mut out = Vec::new();

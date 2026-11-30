@@ -373,7 +373,7 @@ pub fn tolerance(t: &GeometricTolerance, p: &PartPmi) -> Callout {
             Feature::Group { members, .. } | Feature::Derived { from: members, .. } => {
                 members.iter().any(|f| around(p, *f, depth + 1))
             }
-            Feature::Items(_) => false,
+            Feature::Items(_) | Feature::Datum(_) => false,
         }
     }
     c.leader_rings = if t.target == ToleranceTarget::WholePart

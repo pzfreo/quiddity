@@ -435,6 +435,6 @@ fn explicit_target_geometry(p: &PartPmi, f: FeatureId, area: bool) -> bool {
                     .iter()
                     .all(|f| explicit_target_geometry(p, *f, area))
         }
-        Feature::Derived { .. } => false,
+        Feature::Derived { .. } | Feature::Datum(_) => false,
     }
 }

@@ -55,7 +55,7 @@ pub(crate) fn without_kept(p: &PartPmi, refused: &[ItemRef]) -> (PartPmi, Kept) 
                 Feature::Group { members, .. } | Feature::Derived { from: members, .. } => {
                     members.clone()
                 }
-                Feature::Items(_) => Vec::new(),
+                Feature::Items(_) | Feature::Datum(_) => Vec::new(),
             };
             if members.iter().any(|m| gone_f[m.0]) {
                 gone_f[i] = true;
@@ -87,6 +87,15 @@ pub(crate) fn without_kept(p: &PartPmi, refused: &[ItemRef]) -> (PartPmi, Kept) 
                 || d.targets().iter().any(|t| gone_t[t.0])
         })
         .collect();
+    // A datum as a location's end goes with its datum (a datum never rests on one).
+    for (i, x) in p.features.iter().enumerate() {
+        if let Feature::Datum(d) = x
+            && gone_d[d.0]
+        {
+            gone_f[i] = true;
+        }
+    }
+    let f_ok = |f: FeatureId| !gone_f[f.0];
     let gone_n: Vec<bool> = p
         .dimensions
         .iter()
@@ -172,6 +181,7 @@ pub(crate) fn without_kept(p: &PartPmi, refused: &[ItemRef]) -> (PartPmi, Kept) 
         .filter(|(i, _)| !gone_f[*i])
         .map(|(_, x)| match x {
             Feature::Items(a) => Feature::Items(a.clone()),
+            Feature::Datum(d) => Feature::Datum(DatumId(di[d.0].unwrap())),
             Feature::Group { members, kind } => Feature::Group {
                 members: members.iter().map(|m| f(*m)).collect(),
                 kind: kind.clone(),

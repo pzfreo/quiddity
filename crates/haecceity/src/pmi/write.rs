@@ -509,6 +509,10 @@ fn occt_semantic_features(p: &PartPmi) -> BTreeSet<usize> {
     let mut out = BTreeSet::new();
     while let Some(f) = todo.pop() {
         let c = f.0;
+        // A datum as a location's end is the datum itself, not a carrier of geometry.
+        if matches!(p.features[c], Feature::Datum(_)) {
+            continue;
+        }
         if out.insert(c)
             && let Feature::Group { members, .. } | Feature::Derived { from: members, .. } =
                 &p.features[c]
@@ -2846,6 +2850,9 @@ struct PartPlan<'a> {
     kept_occt_carriers: BTreeSet<u64>,
     /// Existing datum system names on the part (kept ones).
     system_names: BTreeSet<String>,
+    /// Add: the part's PMI as read, whose datums' planes callouts measure from.
+    #[cfg(feature = "presentation")]
+    existing_pmi: Option<PartPmi>,
 }
 
 impl<'a> PartPlan<'a> {
@@ -2949,6 +2956,8 @@ impl<'a> PartPlan<'a> {
             kept_groups: BTreeMap::new(),
             kept_occt_carriers: BTreeSet::new(),
             system_names: BTreeSet::new(),
+            #[cfg(feature = "presentation")]
+            existing_pmi: None,
         };
         if mode == Mode::Replace {
             let old = &read.parts[id.0];
@@ -3038,6 +3047,10 @@ impl<'a> PartPlan<'a> {
             }
         }
 
+        #[cfg(feature = "presentation")]
+        if self.mode == Mode::Add {
+            self.existing_pmi = Some(existing.clone());
+        }
         self.refusals.extend(model_refusals(self.id, p));
         for (i, t) in p.datum_targets.iter().enumerate() {
             if let Some(placement) = t.placement() {
@@ -3936,7 +3949,10 @@ impl<'a> PartPlan<'a> {
             }
         }
         for i in 0..p.features.len() {
-            if !self.unwritten.contains(&self.canonical[i]) {
+            // A datum as a location's end is the datum's own instance, written below.
+            if !self.unwritten.contains(&self.canonical[i])
+                && !matches!(p.features[i], Feature::Datum(_))
+            {
                 self.feature(em, &mut st, pds, i)?;
             }
         }
@@ -4543,6 +4559,11 @@ impl<'a> PartPlan<'a> {
             Feature::Group { members, .. } | Feature::Derived { from: members, .. } => {
                 members.iter().find_map(|m| self.feature_point(m.0))
             }
+            Feature::Datum(d) => self
+                .pmi
+                .datum_supports(*d)
+                .iter()
+                .find_map(|m| self.feature_point(m.0)),
         }
     }
 
@@ -4582,6 +4603,7 @@ impl<'a> PartPlan<'a> {
             Feature::Group { members, .. } | Feature::Derived { from: members, .. } => {
                 members.iter().find_map(|f| self.feature_axis(f.0))
             }
+            Feature::Datum(_) => None,
         }
     }
 
@@ -4648,9 +4670,28 @@ impl<'a> PartPlan<'a> {
             )
         };
         #[cfg(feature = "presentation")]
+        // Datums' planes, the file's first (a planned datum resolved to it carries no targets).
+        #[cfg(feature = "presentation")]
+        let planes = presentation_part.as_ref().map(|part| {
+            let mut planes = self
+                .existing_pmi
+                .as_ref()
+                .map(|e| crate::presentation::linear::datum_planes(part, e))
+                .unwrap_or_default();
+            for (label, plane) in crate::presentation::linear::datum_planes(part, self.pmi) {
+                planes.entry(label).or_insert(plane);
+            }
+            planes
+        });
+        #[cfg(feature = "presentation")]
         let measurements = presentation_part
             .as_ref()
-            .map(|part| crate::presentation::linear::measurements(part, self.def, self.pmi));
+            .zip(planes.as_ref())
+            .map(|(part, planes)| {
+                crate::presentation::linear::measurements_with_planes(
+                    part, self.def, self.pmi, planes,
+                )
+            });
         #[cfg(all(feature = "json-import", feature = "presentation"))]
         let source_height = local_layout.text_height() * factor;
         #[cfg(all(feature = "json-import", feature = "presentation"))]
@@ -4738,6 +4779,16 @@ impl<'a> PartPlan<'a> {
                     continue;
                 }
                 let f = feature_of_dimension(d);
+                if measurements.as_ref().is_some_and(|ms| ms[i].is_none())
+                    && planes.as_ref().is_some_and(|planes| {
+                        presentation::linear::from_datum_plane(planes, self.pmi, d)
+                    })
+                {
+                    report.presentation_warnings.push(format!(
+                        "dimension {i}: its nominal is not the distance from the datum's plane \
+                         along the plane's normal; no measured callout (only its value is shown)"
+                    ));
+                }
                 let tip = self
                     .feature_point(f.0)
                     .unwrap_or(points.first().copied().unwrap_or([0.; 3]));
@@ -5840,6 +5891,14 @@ impl<'a> PartPlan<'a> {
         if let Some(&r) = st.features.get(&c) {
             return Ok(r);
         }
+        // A datum as a location's end: the `datum` itself is the shape aspect (§5.1.1).
+        if let Feature::Datum(d) = &self.pmi.features[c] {
+            let r = *st.datums.get(&d.0).ok_or_else(|| {
+                WriteError::Internal("a location from a datum before the datum".into())
+            })?;
+            st.features.insert(c, r);
+            return Ok(r);
+        }
         // A datum of add resolved to the part's existing datum: its datum feature.
         for (d, &(_, fx)) in &self.existing_datums {
             if let (Some(f), Some(fx)) = (self.pmi.datums[*d].feature(), fx)
@@ -6165,6 +6224,9 @@ impl<'a> PartPlan<'a> {
                 }
                 st.features.insert(c, r);
                 r
+            }
+            Feature::Datum(_) => {
+                return Err(WriteError::Internal("a datum end handled above".into()));
             }
         };
         Ok(r)
@@ -9435,7 +9497,16 @@ struct Keys<'p> {
 impl Keys<'_> {
     // Native REALs cannot retain integer mantissas or lower-case e. Comparison
     // accepts exactly the shared emitter's spelling, retaining legal precision.
+    /// A decimal as encoded, a negative zero as zero: a computed axis or point can come out
+    /// `-0.` where the caller states `0.` (FTC-10's holes along y), and they are one value.
     fn encoded(d: &Decimal) -> Decimal {
+        let zero;
+        let d = if d.is_zero() {
+            zero = Decimal::parse("0").unwrap_or_else(|_| d.clone());
+            &zero
+        } else {
+            d
+        };
         real_text(d)
             .ok()
             .and_then(|text| Decimal::parse(&text).ok())
@@ -9615,6 +9686,7 @@ impl Keys<'_> {
                 });
                 format!("{kind:?}<-({}) geometry {computed:?}", v.join(", "))
             }
+            Feature::Datum(d) => format!("datum {}", self.label(*d)),
         }
     }
 

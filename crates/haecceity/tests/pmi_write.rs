@@ -2942,6 +2942,198 @@ fn add_resolves_a_datum_set_up_by_targets_on_its_faces() {
     }
 }
 
+/// A location measured from a datum (CTC-02's B, the centre plane its targets set up, for
+/// specify-pmi#317): Add writes a `dimensional_location` whose `relating_shape_aspect` is the
+/// file's `datum` B itself, and it reads back as a location from that datum. A location from
+/// B's faces still relates the faces' shape aspect. Its callout measures along B's plane
+/// normal (x) when the nominal fits, and is refused with a reason, not measured along y, when
+/// it does not.
+#[test]
+fn add_writes_a_location_from_a_datum_as_relating_the_datum() {
+    let f = fixture("ap242/nist/nist_ctc_02_asme1_ap242-e2.stp.gz");
+    let r0 = pmi::read(&f.doc, &f.parts).unwrap();
+    let old = &r0.parts[0];
+    let b = old
+        .datums
+        .iter()
+        .position(|d| d.label().as_str() == "B")
+        .unwrap();
+    let b_entity = r0.provenance.parts[0].datums[b]
+        .iter()
+        .copied()
+        .find(|&id| {
+            matches!(f.doc.get(id), Some(RawEntity::Simple { name, .. })
+                if name.eq_ignore_ascii_case("datum"))
+        })
+        .unwrap();
+    // A hole 20 mm from B's centre plane x = 0, its axis across x.
+    let hole = vec![470];
+    let location = |from: usize, nominal: &str| {
+        let mut built = Dimension::new(
+            DimensionKind::Location {
+                from: FeatureId(from),
+                to: FeatureId(2),
+                kind: LocationKind::LinearDistance,
+                path: None,
+                directed: false,
+                angle: None,
+            },
+            DimTolerance::None,
+        );
+        built.nominal = Some(mm(nominal));
+        built
+    };
+    let mut add = PartPmi::default();
+    // B as Specify plans it: the faces its targets lie on, resolved to the file's datum.
+    add.features = vec![
+        faces(&[4, 6, 13, 19]),
+        Feature::Datum(DatumId(0)),
+        faces(&hole),
+    ];
+    add.datums = vec![datum("B", 0)];
+    add.dimensions = vec![location(1, "20"), location(0, "341"), location(1, "340")];
+    let w = write(&f, &[(PartId(0), add)], Mode::Add).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(w.report.reused_datums.len(), 1);
+    let relating: Vec<(u64, Vec<String>)> = w
+        .added()
+        .into_iter()
+        .filter(|&id| w.names(id) == ["dimensional_location"])
+        .map(|id| {
+            let t = w.text(id);
+            let refs: Vec<u64> = t
+                .split('#')
+                .skip(2)
+                .map(|x| {
+                    x.trim_end_matches(|c: char| !c.is_ascii_digit())
+                        .split(|c: char| !c.is_ascii_digit())
+                        .next()
+                        .unwrap()
+                        .parse()
+                        .unwrap()
+                })
+                .collect();
+            (refs[0], w.names(refs[0]))
+        })
+        .collect();
+    assert_eq!(relating.len(), 3, "{relating:?}");
+    let datum = (b_entity, vec!["datum".to_string()]);
+    assert_eq!(relating.iter().filter(|r| **r == datum).count(), 2);
+    assert!(
+        relating
+            .iter()
+            .any(|(id, n)| *id != b_entity && n.iter().any(|n| n.ends_with("shape_aspect"))),
+        "{relating:?}"
+    );
+
+    // Read back: the location from B ends on the datum itself; nothing else changed.
+    let after = &w.read.parts[0];
+    assert_eq!(after.datums, old.datums);
+    assert_eq!(after.dimensions.len(), old.dimensions.len() + 3);
+    let from_datum: Vec<&Dimension> = after
+        .dimensions
+        .iter()
+        .filter(|d| {
+            matches!(d.kind, DimensionKind::Location { from, .. }
+                if matches!(after.features[from.0], Feature::Datum(x) if x.0 == b))
+        })
+        .collect();
+    assert_eq!(from_datum.len(), 2);
+    let DimensionKind::Location { to, .. } = from_datum[0].kind else {
+        unreachable!()
+    };
+    assert_eq!(after.features[to.0], faces(&hole));
+    assert_eq!(from_datum[0].nominal, Some(mm("20.")));
+    #[cfg(feature = "presentation")]
+    {
+        let defs = read_part_definitions(w.doc.bytes()).unwrap();
+        let part = haecceity::step::read_part(w.doc.bytes(), &defs[0]).unwrap();
+        let ms = haecceity::presentation::linear::measurements(&part, &defs[0], after);
+        // The location from the datum (not from B's faces) with this nominal.
+        let measured = |nominal: &str| {
+            let i = after
+                .dimensions
+                .iter()
+                .position(|d| {
+                    d.nominal == Some(mm(nominal)) && from_datum.iter().any(|x| std::ptr::eq(*x, d))
+                })
+                .unwrap();
+            ms[i].as_ref().map(|m| m.direction)
+        };
+        let along = measured("20.").expect("measured from B's plane");
+        assert!((along[0].abs() - 1.).abs() < 1e-9, "{along:?}");
+        assert_eq!(measured("340."), None);
+        assert_eq!(
+            w.report
+                .presentation_warnings
+                .iter()
+                .filter(|m| m.contains("not the distance from the datum's plane"))
+                .count(),
+            1,
+            "{:?}",
+            w.report.presentation_warnings
+        );
+    }
+    // Written again as read, it reads back the same.
+    let again = written(&f, after);
+    assert!(pmi::write::differences(after, &again.read.parts[0]).is_empty());
+}
+
+/// FTC-10's hole on faces 238/239 runs along y; the reader derives its axis as `-0., 1., 0.`.
+/// A derived axis written as `0, 1, 0` (as Specify states it) verifies: a negative zero is
+/// zero, not a different axis (Specify's Save on FTC-10 was refused for it).
+#[test]
+fn a_derived_axis_stated_with_zero_verifies_against_a_negative_zero() {
+    let f = fixture("ap242/nist/nist_ftc_10_asme1_ap242-e2.stp.gz");
+    let l = |t: &str| length(t, LengthUnit::Millimetre);
+    let mut axis = DerivedGeometry::new(
+        DerivedGeometryKind::Axis,
+        [l("31.9"), l("21"), l("-30")],
+        Direction([dec("0"), dec("1"), dec("0")]),
+    );
+    axis.deriving_faces = vec![FaceIndex(238), FaceIndex(239)];
+    axis.radius = Some(l("1.2295"));
+    let mut p = PartPmi::default();
+    p.features = vec![
+        faces(&[238, 239]),
+        Feature::Derived {
+            kind: DerivedKind::Derived,
+            from: vec![FeatureId(0)],
+            geometry: Some(DerivedGeometryId(0)),
+        },
+        faces(&free_faces(&f, 0, 1)),
+    ];
+    p.derived_geometry = vec![axis];
+    p.dimensions = vec![{
+        let mut built = Dimension::new(
+            DimensionKind::Location {
+                from: FeatureId(1),
+                to: FeatureId(2),
+                kind: LocationKind::LinearDistance,
+                path: None,
+                directed: false,
+                angle: None,
+            },
+            DimTolerance::None,
+        );
+        built.nominal = Some(mm("10"));
+        built
+    }];
+    let w = write(&f, &[(PartId(0), p.clone())], Mode::Add).unwrap_or_else(|e| panic!("{e}"));
+    let read = &w.read.parts[0];
+    let g = read
+        .features
+        .iter()
+        .find_map(|x| match x {
+            Feature::Derived {
+                geometry: Some(g), ..
+            } => Some(&read.derived_geometry[g.0]),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(g.direction.0[0].as_str(), "-0");
+    assert_verified_as(&f, &w, &p, Mode::Add);
+}
+
 /// Remove on a specify-core-written file removes exactly its PMI: nothing is read afterwards,
 /// every instance the reader did not consume stays byte for byte (presentation containers
 /// rewritten, listed), and what the reader consumed is gone.

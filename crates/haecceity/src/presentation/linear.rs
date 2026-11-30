@@ -37,17 +37,25 @@ enum Element {
     Plane(usize),
     Axis(usize),
     Point(V3),
+    /// A datum's plane (a simulated plane from its targets): unbounded, measured only along
+    /// its normal.
+    DatumPlane {
+        point: V3,
+        normal: V3,
+    },
 }
 impl Element {
     fn bounds(&self, part: &Part) -> Bounds {
         match *self {
             Self::Plane(f) | Self::Axis(f) => part.face_bounds(f),
             Self::Point(p) => Bounds { min: p, max: p },
+            // The plane is unbounded: any section of the part crosses it.
+            Self::DatumPlane { .. } => part.bounds(),
         }
     }
     fn point(&self, part: &Part) -> V3 {
         match *self {
-            Self::Point(p) => p,
+            Self::Point(p) | Self::DatumPlane { point: p, .. } => p,
             Self::Axis(f) => match part.faces[f].surface {
                 Surface::Cylinder { frame, .. }
                 | Surface::Cone { frame, .. }
@@ -71,8 +79,12 @@ impl Element {
             _ => None,
         }
     }
+    fn is_datum_plane(&self) -> bool {
+        matches!(self, Self::DatumPlane { .. })
+    }
     fn normal(&self, part: &Part) -> Option<V3> {
         match *self {
+            Self::DatumPlane { normal, .. } => Some(canonical(normal)),
             Self::Plane(f) => match part.faces[f].surface {
                 Surface::Plane { frame } => Some(canonical(frame.z)),
                 _ => None,
@@ -92,6 +104,8 @@ impl Element {
         let p = self.point(part);
         match *self {
             Self::Point(p) => ((geom::dot(p, w) - level).abs() < 1e-6).then_some(p),
+            // `w` lies in the plane (it is normal to `d`, the plane's normal).
+            Self::DatumPlane { .. } => Some(geom::add(p, geom::scale(w, level - geom::dot(p, w)))),
             Self::Axis(_) => {
                 let a = self.axis(part)?;
                 let den = geom::dot(a, w);
@@ -129,9 +143,25 @@ fn edge_midpoint(e: &crate::brep::Edge) -> V3 {
     // interpolation back onto the actual curve before using it as an extension foot.
     e.curve.value(e.curve.parameter(e.midpoint()))
 }
+/// Datums' planes by label (`pmi::datum_frames`): a location from one of these datums is
+/// measured from its plane.
+pub(crate) type Planes = std::collections::BTreeMap<DatumLabel, crate::pmi::DatumPlane>;
+/// The planes `datum_frames` determines for `p`'s datums.
+pub(crate) fn datum_planes(part: &Part, p: &PartPmi) -> Planes {
+    let mut out = Planes::new();
+    for frame in crate::pmi::datum_frames(part, p) {
+        for d in &frame.datums {
+            if let Some(plane) = frame.plane(&d.label) {
+                out.entry(d.label.clone()).or_insert_with(|| plane.clone());
+            }
+        }
+    }
+    out
+}
 fn elements(
     part: &Part,
     edges: &[Option<usize>],
+    planes: &Planes,
     p: &PartPmi,
     feature: FeatureId,
     depth: usize,
@@ -146,6 +176,16 @@ fn elements(
         && g.kind == DerivedGeometryKind::MedianPlane
     {
         return vec![Element::Point(g.point.clone().map(|x| x.mm()))];
+    }
+    // A datum: its plane where its frame determines one (a simulated plane from targets,
+    // or its feature's one flat plane), measured along its normal; else what it rests on.
+    if let Feature::Datum(d) = &p.features[feature.0]
+        && let Some(plane) = p.datums.get(d.0).and_then(|d| planes.get(d.label()))
+    {
+        return vec![Element::DatumPlane {
+            point: plane.point,
+            normal: plane.normal,
+        }];
     }
     match &p.features[feature.0] {
         Feature::Items(items) => items
@@ -179,9 +219,25 @@ fn elements(
             .collect(),
         Feature::Group { members, .. } | Feature::Derived { from: members, .. } => members
             .iter()
-            .flat_map(|f| elements(part, edges, p, *f, depth + 1))
+            .flat_map(|f| elements(part, edges, planes, p, *f, depth + 1))
+            .collect(),
+        Feature::Datum(d) => p
+            .datum_supports(*d)
+            .into_iter()
+            .flat_map(|f| elements(part, edges, planes, p, f, depth + 1))
             .collect(),
     }
+}
+/// Whether location `d` is measured from a datum whose plane its frame determines: such a
+/// location is measured only along that plane's normal, at its nominal.
+pub(crate) fn from_datum_plane(planes: &Planes, p: &PartPmi, d: &Dimension) -> bool {
+    let DimensionKind::Location { from, to, .. } = d.kind else {
+        return false;
+    };
+    [from, to].into_iter().any(|f| {
+        matches!(p.features.get(f.0), Some(Feature::Datum(x))
+            if p.datums.get(x.0).is_some_and(|x| planes.contains_key(x.label())))
+    })
 }
 /// True for a straight distance or size, excluding angular and circular/radial notation.
 pub fn is_linear(d: &Dimension) -> bool {
@@ -243,6 +299,14 @@ fn pair(
         }
         let separation = geom::dot(delta, d).abs();
         if separation < 1e-9 {
+            continue;
+        }
+        // From a datum's plane the nominal must be the distance along its normal: a value that
+        // does not fit is not measured along another axis instead.
+        if (a.is_datum_plane() || b.is_datum_plane())
+            && (separation - nominal).abs()
+                > crate::pmi::FRAME_LINEAR_TOLERANCE * part.bounds().diagonal().max(1.)
+        {
             continue;
         }
         let score = (separation - nominal).abs() / nominal.max(1e-9) + priority as f64 * 1e-12;
@@ -345,6 +409,7 @@ fn pair(
 fn witnesses(
     part: &Part,
     edges: &[Option<usize>],
+    planes: &Planes,
     p: &PartPmi,
     feature: FeatureId,
     depth: usize,
@@ -384,15 +449,17 @@ fn witnesses(
                         Element::Point(e.end),
                     ]
                 }
-                Anchor::Geometry(_) => elements(part, edges, p, feature, depth + 1),
+                Anchor::Geometry(_) => elements(part, edges, planes, p, feature, depth + 1),
             })
             .take(32)
             .collect(),
         Feature::Group { members, .. } | Feature::Derived { from: members, .. } => members
             .iter()
-            .flat_map(|f| witnesses(part, edges, p, *f, depth + 1))
+            .flat_map(|f| witnesses(part, edges, planes, p, *f, depth + 1))
             .take(32)
             .collect(),
+        // A datum's elements already fall back to what it rests on.
+        Feature::Datum(_) => elements(part, edges, planes, p, feature, depth + 1),
     }
 }
 fn semantic_edges(part: &Part, def: &crate::step::PartDefinition) -> Vec<Option<usize>> {
@@ -413,7 +480,16 @@ pub fn measurements(
     def: &crate::step::PartDefinition,
     p: &PartPmi,
 ) -> Vec<Option<Measurement>> {
-    measurements_with_edges(part, p, &semantic_edges(part, def))
+    measurements_with_planes(part, def, p, &datum_planes(part, p))
+}
+/// [`measurements`] with the datums' planes given (the writer's add takes them from the file).
+pub(crate) fn measurements_with_planes(
+    part: &Part,
+    def: &crate::step::PartDefinition,
+    p: &PartPmi,
+    planes: &Planes,
+) -> Vec<Option<Measurement>> {
+    measurements_with_edges(part, p, &semantic_edges(part, def), planes)
 }
 /// Resolve PMI edge indices from the same face/loop order as PartDefinition,
 /// without reparsing geometry when generating an in-session presentation.
@@ -436,12 +512,13 @@ pub fn measurements_for_part(part: &Part, p: &PartPmi) -> Vec<Option<Measurement
             }
         }
     }
-    measurements_with_edges(part, p, &edges)
+    measurements_with_edges(part, p, &edges, &datum_planes(part, p))
 }
 fn measurements_with_edges(
     part: &Part,
     p: &PartPmi,
     edges: &[Option<usize>],
+    planes: &Planes,
 ) -> Vec<Option<Measurement>> {
     let caster = RayCaster::for_faces(part, (0..part.faces.len()).collect());
     p.dimensions
@@ -456,11 +533,11 @@ fn measurements_with_edges(
             }
             let (a, b) = match d.kind {
                 DimensionKind::Location { from, to, .. } => (
-                    elements(part, edges, p, from, 0),
-                    elements(part, edges, p, to, 0),
+                    elements(part, edges, planes, p, from, 0),
+                    elements(part, edges, planes, p, to, 0),
                 ),
                 DimensionKind::Size { feature, .. } => {
-                    let a = elements(part, edges, p, feature, 0);
+                    let a = elements(part, edges, planes, p, feature, 0);
                     let b = if a.len() > 1 {
                         a.clone()
                     } else {
@@ -480,11 +557,11 @@ fn measurements_with_edges(
                 .or_else(|| {
                     let (a, b) = match d.kind {
                         DimensionKind::Location { from, to, .. } => (
-                            witnesses(part, edges, p, from, 0),
-                            witnesses(part, edges, p, to, 0),
+                            witnesses(part, edges, planes, p, from, 0),
+                            witnesses(part, edges, planes, p, to, 0),
                         ),
                         DimensionKind::Size { feature, .. } => {
-                            let a = witnesses(part, edges, p, feature, 0);
+                            let a = witnesses(part, edges, planes, p, feature, 0);
                             (a.clone(), a)
                         }
                     };
@@ -907,10 +984,10 @@ mod tests {
             let e = &part.edges[actual];
             let mid = e.curve.value(e.curve.parameter(e.midpoint()));
             assert_eq!(
-                elements(&part, &edges, &p, FeatureId(i), 0)[0].point(&part),
+                elements(&part, &edges, &Planes::new(), &p, FeatureId(i), 0)[0].point(&part),
                 mid
             );
-            let boundary: Vec<_> = witnesses(&part, &edges, &p, FeatureId(i), 0)
+            let boundary: Vec<_> = witnesses(&part, &edges, &Planes::new(), &p, FeatureId(i), 0)
                 .iter()
                 .map(|e| e.point(&part))
                 .collect();
@@ -944,11 +1021,11 @@ mod tests {
         });
         p.features
             .push(Feature::Items(vec![Anchor::Geometry(GeometryId(0))]));
-        let point = elements(&part, &[], &p, FeatureId(0), 0)[0].point(&part);
+        let point = elements(&part, &[], &Planes::new(), &p, FeatureId(0), 0)[0].point(&part);
         assert!(geom::dist(point, [25.4, 50.8, 76.2]) < 1e-12);
         p.geometry[0].length_unit = Some(LengthUnit::Millimetre);
         assert_eq!(
-            elements(&part, &[], &p, FeatureId(0), 0)[0].point(&part),
+            elements(&part, &[], &Planes::new(), &p, FeatureId(0), 0)[0].point(&part),
             [1., 2., 3.]
         );
     }
