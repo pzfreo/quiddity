@@ -4,6 +4,22 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## Unreleased
+
+### Added
+
+- `pmi::write` draws a datum target symbol for every datum target it writes: the ISO 5459 /
+  ASME Y14.5 circle divided horizontally, the label (`A1`) below and an area target's size
+  (`⌀85`, `5×3`) above, with a leader to the target and, for a point target, its cross at the
+  point. Each is a tessellated callout whose set is named 'datum target' (CAx-IF PMI 4.1 §8.4
+  Table 18), in its own annotation plane, linked to its target by a
+  `draughting_model_item_association` (§7.3), so tools that import only PMI with a callout (Solid
+  Edge) see the targets. A datum established only by targets gets no separate datum symbol, as in
+  NIST's CTC-02: §7.3 links presentation to datum features and targets, not to a datum. Semantic
+  output and existing callouts are unchanged; the symbols are placed after them.
+  `presentation::datum_target` and `presentation::gdt::cad_datum_target` give the symbol's
+  geometry. For #395.
+
 ## 0.7.0-rc.4 (2026-11-30)
 
 ### Breaking (Rust API)

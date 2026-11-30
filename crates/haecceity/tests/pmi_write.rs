@@ -3836,6 +3836,137 @@ fn a_part_written_alone_reads_back_its_notes() {
     assert_general_notes_names(&f.doc, blocks[0], &expected);
 }
 
+/// #395: every datum target gets one symbol, a callout named for its label whose set is
+/// Table 18's 'datum target', linked (§7.3) to that target alone: all seven shapes in
+/// `datum_targets`, CTC-02's nine (A1–A3, B1–B4, C1, K1). As in NIST's CTC-02, a datum
+/// established only by targets gets no separate datum symbol: §7.3 links presentation to
+/// datum features and targets, never to a datum.
+#[cfg(feature = "presentation")]
+#[test]
+fn every_datum_target_reads_back_with_its_own_symbol() {
+    for (name, labels) in [
+        (
+            "datum_targets",
+            vec!["A1", "A2", "A3", "A4", "A5", "A6", "A7"],
+        ),
+        (
+            "nist_ctc_02_targets",
+            vec!["A1", "A2", "A3", "B1", "B2", "B3", "B4", "C1", "K1"],
+        ),
+    ] {
+        let f = open(&write_dir().join(format!("{name}.step.gz")));
+        let reading = pmi::read(&f.doc, &f.parts).unwrap();
+        let p = &reading.parts[0];
+        let mut found = Vec::new();
+        for (i, t) in p.datum_targets.iter().enumerate() {
+            let d = p
+                .datums
+                .iter()
+                .find(|d| d.targets().contains(&DatumTargetId(i)))
+                .unwrap();
+            let label = format!("{}{}", d.label().as_str(), t.number());
+            let symbols: Vec<_> = reading
+                .callouts
+                .iter()
+                .filter(|c| {
+                    c.links.iter().any(|l| {
+                        l.targets
+                            .iter()
+                            .any(|t| t.item == PresentedItem::DatumTarget(DatumTargetId(i)))
+                    })
+                })
+                .collect();
+            assert_eq!(symbols.len(), 1, "{name} {label} {symbols:#?}");
+            let c = symbols[0];
+            assert_eq!(c.name, format!("Datum target {label}"), "{name}");
+            assert_eq!(c.links.len(), 1, "{name} {label}");
+            // An explicit (area or curve) target's aspect is also its feature's.
+            assert!(
+                c.links[0]
+                    .targets
+                    .iter()
+                    .all(|x| x.item == PresentedItem::DatumTarget(DatumTargetId(i))
+                        || matches!(t.shape(), TargetShape::Area(f) | TargetShape::Curve(f)
+                        if x.item == PresentedItem::Feature(*f))),
+                "{name} {label}: {:?}",
+                c.links[0].targets
+            );
+            let sets: Vec<_> = refs_of(&f.doc, c.id)
+                .into_iter()
+                .filter_map(|o| refs_of(&f.doc, o).last().copied())
+                .map(|set| test_attribute(&f.doc, set, "representation_item", "name").cloned())
+                .collect();
+            assert_eq!(
+                sets,
+                [Some(Attribute::String("datum target".into()))],
+                "{name} {label}"
+            );
+            // A placed target's leader starts at the target; a point target (CTC-02's on
+            // isolated points too) also has its cross there, two strokes about that point.
+            if let Some(placement) = t.placement() {
+                let at = placement.origin.each_ref().map(|l| l.value.to_f64());
+                let near = |p: [f64; 3]| (0..3).all(|k| (p[k] - at[k]).abs() < 1e-5);
+                let set = refs_of(&f.doc, refs_of(&f.doc, c.id)[0])
+                    .last()
+                    .copied()
+                    .unwrap();
+                let curves = refs_of(&f.doc, set)[0];
+                let reals = |a: &Attribute| match a {
+                    Attribute::List(v) => v
+                        .iter()
+                        .map(|x| match x {
+                            Attribute::Real(r) => *r,
+                            Attribute::Integer(i) => *i as f64,
+                            _ => panic!("coordinate"),
+                        })
+                        .collect::<Vec<_>>(),
+                    _ => panic!("list"),
+                };
+                let list = refs_of(&f.doc, curves)[0];
+                let Some(Attribute::List(coords)) =
+                    test_attribute(&f.doc, list, "coordinates_list", "position_coords")
+                else {
+                    panic!("coordinates")
+                };
+                let coords: Vec<[f64; 3]> = coords
+                    .iter()
+                    .map(|p| reals(p).try_into().unwrap())
+                    .collect();
+                let Some(Attribute::List(strips)) =
+                    test_attribute(&f.doc, curves, "tessellated_curve_set", "line_strips")
+                else {
+                    panic!("strips")
+                };
+                let strips: Vec<Vec<[f64; 3]>> = strips
+                    .iter()
+                    .map(|s| reals(s).iter().map(|&i| coords[i as usize - 1]).collect())
+                    .collect();
+                assert!(
+                    near(strips.last().unwrap()[0]),
+                    "{name} {label}: leader tip"
+                );
+                let crosses = strips
+                    .iter()
+                    .filter(|s| s.len() == 2 && near([0, 1, 2].map(|k| (s[0][k] + s[1][k]) / 2.)))
+                    .count();
+                let point = matches!(t.shape(), TargetShape::Point);
+                assert_eq!(crosses, if point { 2 } else { 0 }, "{name} {label}: cross");
+            }
+            found.push(label);
+        }
+        found.sort();
+        assert_eq!(found, labels, "{name}");
+        assert!(
+            !reading.callouts.iter().any(|c| c.links.iter().any(|l| l
+                .targets
+                .iter()
+                .any(|t| matches!(t.item, PresentedItem::Datum(d)
+                    if p.datums[d.0].feature().is_none())))),
+            "{name}: a symbol for a datum established only by targets"
+        );
+    }
+}
+
 /// These six AP203 files (the corpus's copies of NIST's) have only the two closed upgrade
 /// defects. Adding a datum must upgrade them and read it back; an empty add must preserve even
 /// their defective bytes.
@@ -9336,12 +9467,13 @@ fn edition_one_add_notes_succeeds_without_upgrading_or_repairing_source() {
 #[test]
 fn nist_replace_presentation_counts_match_main() {
     use common::pmi_usage::is_a;
+    // Each `+ n` is one generated symbol per datum target (#395).
     for (name, callouts, occurrences, removed) in [
         ("nist_ctc_01_asme1_ap242-e1", 21, 21, 487),
-        ("nist_ctc_02_asme1_ap242-e2", 37, 37, 1473),
+        ("nist_ctc_02_asme1_ap242-e2", 37 + 9, 37 + 9, 1473),
         ("nist_ctc_03_asme1_ap242-e2", 29, 30, 939),
-        ("nist_ctc_05_asme1_ap242", 20, 40, 96),
-        ("nist_ftc_06_asme1_ap242-e2", 64, 65, 2066),
+        ("nist_ctc_05_asme1_ap242", 20 + 2, 40 + 2, 96),
+        ("nist_ftc_06_asme1_ap242-e2", 64 + 6, 65 + 6, 2066),
         ("nist_stc_10_asme1_ap242-e2", 96, 96, 2459),
     ] {
         let input = fixture(&format!("ap242/nist/{name}.stp.gz"));

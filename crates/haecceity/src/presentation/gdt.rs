@@ -307,6 +307,64 @@ pub fn cad_datum_frame(letter: &str) -> Laid {
     laid
 }
 
+/// A datum target symbol about its centre (ISO 5459:2011 §6.3, ASME Y14.5-2018 §7.24.1): a
+/// circle divided horizontally, the target's label (`A1`) in the lower half and its size, if
+/// any, in the upper half; `diameter` prefixes the size with `⌀`. The circle is twice the text
+/// height in radius, larger only if the text needs it. Geometry only, like `cad_datum_frame`.
+pub fn cad_datum_target(label: &str, size: Option<(bool, &str)>) -> Laid {
+    let h = TEXT_HEIGHT;
+    let lower = cxf::lay(&[(Face::Standard, label)]);
+    let diameter = 'n'.to_string();
+    let upper = size.map(|(d, s)| {
+        let mut parts = Vec::new();
+        if d {
+            parts.push((Face::Gdt, diameter.as_str()));
+        }
+        parts.push((Face::Standard, s));
+        cxf::lay(&parts)
+    });
+    let widest = upper
+        .as_ref()
+        .map_or(0.0, |u| u.width(h))
+        .max(lower.width(h));
+    // Each half's text is centred half a radius from the dividing line; its outer corners
+    // stay a quarter text height inside the circle.
+    let mut r = CAD_H;
+    while (r * r - (r / 2. + h / 2.).powi(2)).max(0.).sqrt() < widest / 2. + h / 4. {
+        r += h / 4.;
+    }
+    let mut laid = Laid::default();
+    laid.strokes.push([[-r, 0.], [r, 0.]]);
+    laid.frame_strokes = 1;
+    laid.arcs.push(circle([0., 0.], r));
+    laid.text_symbols = true;
+    laid.cell_boxes = vec![[[-r, -r], [r, 0.]]];
+    lower.place(
+        h,
+        [-lower.width(h) / 2., -r / 2. - h / 2.],
+        &mut laid.strokes,
+        &mut laid.arcs,
+    );
+    if let Some(u) = &upper {
+        u.place(
+            h,
+            [-u.width(h) / 2., r / 2. - h / 2.],
+            &mut laid.strokes,
+            &mut laid.arcs,
+        );
+    }
+    laid.runs.push(text(label, [0., -r / 2.], h));
+    laid.cells = vec![label.to_string()];
+    if let Some((d, s)) = size {
+        let run = format!("{}{s}", if d { "⌀" } else { "" });
+        laid.cell_boxes.push([[-r, 0.], [r, r]]);
+        laid.runs.push(text(&run, [0., r / 2.], h));
+        laid.cells.push(run);
+    }
+    laid.size = [2. * r, 2. * r];
+    laid
+}
+
 /// A local ISO 1101 frame from plain cells, independent of `PartPmi`.
 ///
 /// Superseded by [`cad_control_frame`], which lays the frame out as CAD does and needs no

@@ -4987,6 +4987,81 @@ impl<'a> PartPlan<'a> {
                 ));
             }
         }
+        // #395: a datum target symbol per target (ISO 5459 §6.3; PMI practice §8.4 Table 18
+        // 'datum target'), linked to the target (§7.3). Placed last, so that the callouts
+        // above keep their places. A point target's cross is drawn at the target, in the
+        // callout's plane so that the callout stays one coplanar occurrence (§8.3.1).
+        #[cfg(feature = "presentation")]
+        {
+            for (_, kind, _, _, lines) in &graphics {
+                if *kind == "note" {
+                    local_layout.reserve(lines);
+                }
+            }
+            for (i, t) in self.pmi.datum_targets.iter().enumerate() {
+                let target = _st.targets[&i];
+                if is_placed(target) {
+                    continue;
+                }
+                let letter = self
+                    .pmi
+                    .datums
+                    .iter()
+                    .find(|d| d.targets().contains(&DatumTargetId(i)))
+                    .map_or("", |d| d.label().as_str());
+                let label = format!("{letter}{}", t.number());
+                let c = crate::presentation::datum_target(&label, t.shape());
+                let p = if let Some(placement) = t.placement() {
+                    let anchor = placement.origin.each_ref().map(|l| l.value.to_f64());
+                    let axis = placement
+                        .axis
+                        .as_ref()
+                        .map(|d| d.0.each_ref().map(Decimal::to_f64));
+                    match axis {
+                        Some(outward) => local_layout.on_face(anchor, outward, &c),
+                        None => local_layout.place(anchor, None, &c),
+                    }
+                } else {
+                    let (TargetShape::Area(f) | TargetShape::Curve(f)) = *t.shape() else {
+                        return Err(WriteError::Internal(format!(
+                            "datum target {label} has no placement"
+                        )));
+                    };
+                    let tip = self.feature_point(f.0).ok_or_else(|| {
+                        WriteError::Internal(format!(
+                            "datum target {label}: its feature has no point for its symbol"
+                        ))
+                    })?;
+                    match presentation_part.as_ref().and_then(|part| {
+                        crate::presentation::placement::feature_site(part, self.pmi, f)
+                    }) {
+                        Some((point, normal, _)) => {
+                            local_layout.on_face(point.map(|x| x / factor), normal, &c)
+                        }
+                        None => local_layout.place(tip, self.feature_axis(f.0), &c),
+                    }
+                };
+                let mut lines = p.lines;
+                if matches!(t.shape(), TargetShape::Point) {
+                    use crate::geom::{add, cross, scale, sub};
+                    let s = 0.5 * local_layout.text_height();
+                    let up = cross(p.normal, p.along);
+                    let leader = lines.pop();
+                    for d in [add(p.along, up), sub(p.along, up)] {
+                        let d = scale(d, s / 2f64.sqrt());
+                        lines.push(vec![sub(p.anchor, d), add(p.anchor, d)]);
+                    }
+                    lines.extend(leader);
+                }
+                graphics.push((
+                    vec![target],
+                    "datum target",
+                    format!("Datum target {label}"),
+                    [p.origin, p.normal, p.along],
+                    lines,
+                ));
+            }
+        }
         // A dimension with no stated text has no new ink to place. Its source
         // presentation can still be retained and linked to the written dimension.
         graphics.retain(|g| !g.4.is_empty());
@@ -8272,6 +8347,7 @@ fn needs_callouts(p: &PartPmi) -> bool {
     #[cfg(feature = "presentation")]
     {
         !p.dimensions.is_empty()
+            || !p.datum_targets.is_empty()
             || !p.threads.is_empty()
             || !p.tolerances.is_empty()
             || p.surface_textures.iter().any(|t| t.on.is_some())

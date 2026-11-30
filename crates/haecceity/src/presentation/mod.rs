@@ -402,6 +402,28 @@ pub fn datum(letter: &str) -> Callout {
     gdt::cad_datum_frame(letter)
 }
 
+/// A datum target's symbol, `label` being its datum's letter and its number (`A1`). Area
+/// targets state their size in the upper half (ISO 5459:2011 §6.3): a circle or circular curve
+/// its diameter, a rectangle its length × width. Points, lines and explicit targets leave it
+/// empty.
+pub fn datum_target(label: &str, shape: &TargetShape) -> Callout {
+    let size = match shape {
+        TargetShape::Circle { diameter } | TargetShape::CircularCurve { diameter } => {
+            Some((true, tolerance::number(&diameter.value)))
+        }
+        TargetShape::Rectangle { length, width } => Some((
+            false,
+            format!(
+                "{}×{}",
+                tolerance::number(&length.value),
+                tolerance::number(&width.value)
+            ),
+        )),
+        _ => None,
+    };
+    gdt::cad_datum_target(label, size.as_ref().map(|(d, s)| (*d, s.as_str())))
+}
+
 /// A thread's stated designation, class and manufacturing depth. Never infer a
 /// pitch or a depth from the tap drill; AP242 threads need not state either.
 pub fn thread(t: &Thread, p: &PartPmi) -> Callout {
