@@ -264,7 +264,8 @@ Adapted from pzfreo/draftwright `origin/main` **1c830977** (same copyright owner
   id; all covered claims survive. Pitch and non-pitch never merge. Different bodies
   never merge coincident supports; on a part with one solid, a face on no body (a face of the
   file's surface model) agrees with the solid's, and a coincident claim to the solid's face owns
-  one to such a face.
+  one to such a face. The match is by station alone: a separate surface that happens to be
+  coplanar with a solid face (e.g. a displaced copy of the shell) is taken as located with it.
 - `lint/redundancy.rs::path`: a bounded breadth-first station walk detects closed
   physical-plane chains per axis, body and tolerance contract. Its edges also include every
   stated (`specified`) plane location, whatever its tolerance, and each surviving straight depth's
