@@ -84,9 +84,18 @@ impl<'a> Depths<'a> {
     /// The depth of a step entered from `mouth`: the near (drilled) end, or the far end of a
     /// through hole (`far_steps`), whose entry is the stage's deep station along the axis.
     pub fn enlargement(&self, diameter: f64, nominal: f64, mouth: Mouth) -> (f64, Option<usize>) {
-        self.stage(diameter, nominal, mouth)
-            .and_then(|(start, end, stage)| self.axial_depth(&stage, start, end, mouth))
-            .map_or((nominal, None), |(d, f)| (d, Some(f)))
+        let Some((start, end, stage)) = self.stage(diameter, nominal, mouth) else {
+            return (nominal, None);
+        };
+        self.axial_depth(&stage, start, end, mouth).map_or_else(
+            || {
+                (
+                    round_measurement(nominal + self.floor_round(&stage, mouth).1, 6),
+                    None,
+                )
+            },
+            |(d, f)| (d, Some(f)),
+        )
     }
 
     /// The deep station (`dot(point, axis)`) of a near step's floor, or of the bore's bottom
@@ -143,7 +152,17 @@ impl<'a> Depths<'a> {
             .iter()
             .flat_map(|&f| self.part.face_edges(f))
             .collect();
-        let planes = |station: f64, within: f64| -> Vec<(usize, f64)> {
+        // The far end may also lie on the floor plane past a round or chamfer at the walls' end.
+        let blended: std::collections::BTreeSet<usize> = stage
+            .iter()
+            .flat_map(|&f| self.floor_blends(f))
+            .flat_map(|b| self.part.face_edges(b.0))
+            .chain(edges.iter().copied())
+            .collect();
+        let planes = |station: f64,
+                      within: f64,
+                      edges: &std::collections::BTreeSet<usize>|
+         -> Vec<(usize, f64)> {
             self.part
                 .faces
                 .iter()
@@ -182,7 +201,7 @@ impl<'a> Depths<'a> {
                 faces: stage.to_vec(),
             }
         };
-        let anchor = |station: f64| -> (f64, Anchor) {
+        let anchor = |station: f64, floor: bool| -> (f64, Anchor) {
             // The nearest real station within the published quantisation, never invented.
             let nearest = |found: Vec<(usize, f64)>| {
                 let best = found
@@ -197,7 +216,11 @@ impl<'a> Depths<'a> {
                 ids.sort_unstable();
                 Some((best, ids))
             };
-            if let Some((at, faces)) = nearest(planes(station, 0.0051)) {
+            if let Some((at, faces)) = nearest(planes(
+                station,
+                0.0051,
+                if floor { &blended } else { &edges },
+            )) {
                 (at, Anchor::Faces(faces))
             } else if let Some((at, rims)) = nearest(rims(station, 0.0051)) {
                 (at, Anchor::Edges(rims))
@@ -211,7 +234,7 @@ impl<'a> Depths<'a> {
         // With no planar surface to start from, the start falls back as the far end does: a
         // perpendicular plane, else a circular rim (cgb217's bore entry), else an axis point.
         let from = if start_faces.is_empty() {
-            let (station, anchor) = anchor(start);
+            let (station, anchor) = anchor(start, false);
             DepthEnd { station, anchor }
         } else {
             let mut faces = start_faces.to_vec();
@@ -221,7 +244,7 @@ impl<'a> Depths<'a> {
                 anchor: Anchor::Faces(faces),
             }
         };
-        let (station, anchor) = anchor(start + sign * nominal);
+        let (station, anchor) = anchor(start + sign * nominal, true);
         vec![from, DepthEnd { station, anchor }]
     }
 
@@ -265,7 +288,88 @@ impl<'a> Depths<'a> {
             Mouth::Near => stages.first(),
             Mouth::Far => stages.last(),
         };
-        stage.cloned()
+        // A step's floor is the plane past a round between its wall and floor: the wall's
+        // trimmed extent stops where the round starts (a filleted counterbore floor).
+        stage.cloned().map(|(start, end, stage)| {
+            let (_, past) = self.floor_round(&stage, mouth);
+            match mouth {
+                Mouth::Near => (start, end + past, stage),
+                Mouth::Far => (start - past, end, stage),
+            }
+        })
+    }
+
+    /// The floor blends adjacent to `face`: a round (torus) or chamfer (cone) coaxial with the
+    /// hole, each with the stations of its two circular rims along the axis.
+    fn floor_blends(&self, face: usize) -> Vec<(usize, Vec<f64>)> {
+        let axis = self.hole.axis;
+        self.part
+            .face_edges(face)
+            .iter()
+            .flat_map(|&e| self.part.edge_faces()[e].iter().copied())
+            .filter(|&f| f != face)
+            .filter(|&f| {
+                matches!(&self.part.faces[f].surface,
+                    Surface::Torus { frame, .. } | Surface::Cone { frame, .. }
+                        if dot(frame.z, axis).abs() > 1. - 1e-9)
+            })
+            .map(|f| {
+                let rims = self
+                    .part
+                    .face_edges(f)
+                    .iter()
+                    .filter_map(|&e| match &self.part.edges[e].curve {
+                        crate::kernel::geom::Curve::Circle { frame, .. }
+                            if dot(frame.z, axis).abs() > 1. - 1e-9 =>
+                        {
+                            Some(dot(frame.origin, axis))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                (f, rims)
+            })
+            .collect()
+    }
+
+    /// How far past a stage's deep end (its walls' end station) the floor plane lies when a round
+    /// or chamfer joins wall to floor: the blend starts at the walls' end and its other rim lies
+    /// on a plane across the axis that it meets. Zero where the walls meet their floor.
+    fn floor_round(&self, stage: &[&CylinderEvidence], mouth: Mouth) -> (Vec<usize>, f64) {
+        let Some((start, end)) = self.bounds(stage) else {
+            return (vec![], 0.);
+        };
+        let axis = self.hole.axis;
+        let (deep, sign) = match mouth {
+            Mouth::Near => (end, 1.),
+            Mouth::Far => (start, -1.),
+        };
+        for c in stage {
+            for (blend, rims) in self.floor_blends(c.face) {
+                if !rims.iter().any(|r| (r - deep).abs() < 1e-6) {
+                    continue;
+                }
+                let Some(floor) = rims
+                    .iter()
+                    .copied()
+                    .filter(|r| sign * (r - deep) > 1e-6)
+                    .reduce(|a, b| if sign * (b - a) > 0. { b } else { a })
+                else {
+                    continue;
+                };
+                let meets = self.part.face_edges(blend).iter().any(|&e| {
+                    self.part.edge_faces()[e].iter().any(|&f| {
+                        matches!(&self.part.faces[f].surface, Surface::Plane { frame }
+                            if dot(frame.z, axis).abs() > 1. - 1e-9
+                                && (dot(frame.origin, axis) - floor).abs() < 1e-6)
+                    })
+                });
+                if meets {
+                    return (vec![blend], sign * (floor - deep));
+                }
+            }
+        }
+        (vec![], 0.)
     }
 
     fn at_diameter(&self, diameter: f64) -> Vec<&'a CylinderEvidence> {

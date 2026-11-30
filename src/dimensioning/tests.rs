@@ -2977,4 +2977,18 @@ fn a_lip_inside_a_counterbore_is_a_further_step_of_the_hole() {
         "{:?}",
         i.deferred
     );
+    // A step's depth ends on its real floor plane past a round between wall and floor: the
+    // hub's ⌀73 counterbore wall stops 15 deep where its R3 floor round starts; floor 18 is 18.
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/interrupted_fillet_hub.step");
+    let part = crate::read_step_file(&path).unwrap();
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let depth = i
+        .holes
+        .iter()
+        .find(|h| h.support.feature == "hole:16.22")
+        .and_then(|h| h.details.iter().find(|s| s.role == "counterbore.depth"))
+        .unwrap();
+    assert_eq!(depth.nominal, 18.);
+    assert!(matches!(&depth.ends[1].anchor, Anchor::Faces(faces) if faces == &[18]));
 }

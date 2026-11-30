@@ -242,6 +242,13 @@ in [docs/alpha1.md](docs/alpha1.md).
 - A hole floor's location is conveyed by the depths, near or far, that end on it: a far step's
   floor was credited to the near `counterbore.depth` (CTC-02's and FTC-10's far counterbores,
   STC-10, the double-mouth ties). Only a floor no depth ends on keeps the near depths.
+- A step's depth ends on its real floor plane when a round or chamfer joins its wall to the
+  floor: the wall's trimmed extent stops where the blend starts, so the depth fell short by the
+  blend. The interrupted-fillet hub's ⌀73 counterbore is 18 deep to floor 18 (was 15, at its R3
+  round); STC-10's four ⌀10 counterbores are 2.0 deep to their floors (was 1.8, at R0.2); the
+  collared-floor fixture's filleted and chamfered ⌀40 counterbores are 4 deep like its plain one
+  (were 3). Those floors were credited to depths that did not end on them. Recognition records
+  are unchanged.
 - Each step's diameter (`counterbore`, `spotface`, `outer_steps`, `far_steps`, `lips`,
   `far_lips`) names its own cylinders as its `Size::stage`, as its depth does, so a PMI writer
   can attach the two ⌀16.4 counterbores of a through hole to their own cylinders instead of the

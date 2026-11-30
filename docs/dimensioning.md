@@ -88,7 +88,7 @@ and its two ends (`ends`: [from, to] `DepthEnd`s), each at its exact station alo
 and anchored (`Anchor`) on the perpendicular planes bounding the stage there, else its circular
 rim edges, else a point on the axis derived from the stage's cylinders (CAx-IF PMI RP §5.1.4),
 the start too when no planar surface starts it;
-the far end is the stage's real station nearest the nominal within the published 0.01 mm. Hole floors and bounded axial annular shoulders adjacent to recognised hole walls
+the far end is the stage's real station nearest the nominal within the published 0.01 mm. A step whose wall meets its floor through a round or chamfer (a filleted counterbore floor) is measured to the floor plane past the round, not to the wall's end. Hole floors and bounded axial annular shoulders adjacent to recognised hole walls
 belong to their hole size/depth (a hole floor's location is conveyed by the depths, near or far, that
 end on it); larger entry/support faces remain step evidence.
 A hole, pattern centre or plane containing the axis of a round outline (a cylinder filling the extent along
