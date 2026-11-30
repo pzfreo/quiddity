@@ -2449,6 +2449,38 @@ fn a_written_thread_is_replaced_and_removed() {
     }
 }
 
+/// #401: a knurl gets a callout on its knurled face, its pattern, pitch and diameter after
+/// knurling, linked (as a thread's is) to the `product_definition_shape` of its `turned_knurl`.
+#[cfg(feature = "presentation")]
+#[test]
+fn a_knurl_has_a_callout_linked_to_its_turned_knurl() {
+    let f = spool();
+    let w = written(&f, &thread_sets(&f).external_and_knurl);
+    let text = "STRAIGHT KNURL P0.8 ⌀20 MAX";
+    let callout = w
+        .added()
+        .into_iter()
+        .find(|&id| {
+            w.names(id) == ["draughting_callout"]
+                && test_attribute(&w.doc, id, "representation_item", "name")
+                    == Some(&Attribute::String(text.into()))
+        })
+        .expect("a knurl callout");
+    let links: Vec<_> = w
+        .added()
+        .into_iter()
+        .filter(|&id| {
+            w.names(id) == ["draughting_model_item_association"]
+                && refs_of(&w.doc, id).last() == Some(&callout)
+        })
+        .collect();
+    assert_eq!(links.len(), 1);
+    let shape = refs_of(&w.doc, links[0])[0];
+    assert_eq!(w.names(shape), ["product_definition_shape"]);
+    assert_eq!(w.names(refs_of(&w.doc, shape)[0]), ["turned_knurl"]);
+    assert!(w.read.callouts.iter().any(|c| c.name == text));
+}
+
 /// The removal plan takes a feature definition's `product_definition_shape` only with what
 /// uses it (`product_definition_shape` WR1 and UR1: the shape of a characterized object is that
 /// object's), and still refuses a part's own shape as shared infrastructure and a feature

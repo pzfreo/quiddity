@@ -1,7 +1,7 @@
 //! Feature-local model annotation placement and a deterministic stagger; no sheet layout.
 use super::Callout;
 use crate::geom::{self, Bounds, V3};
-pub use crate::pmi::sites::{face_site, feature_site, surface_sites, text_height};
+pub use crate::pmi::sites::{callout_site, face_site, feature_site, surface_sites, text_height};
 
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -137,8 +137,7 @@ impl Layout {
             let outward = geom::unit(outward)?;
             let mut along = self.along(outward);
             let mut normal = geom::unit(geom::cross(along, outward))?;
-            let k = geom::dominant_axis(normal);
-            if (k == 1 && normal[k] > 0.) || (k != 1 && normal[k] < 0.) {
+            if faces_away(normal) {
                 normal = geom::scale(normal, -1.);
                 along = geom::scale(along, -1.);
             }
@@ -306,7 +305,7 @@ impl Layout {
         if geom::dot(geom::sub(anchor, self.bounds.centre()), outward) < 0. {
             outward = geom::scale(outward, -1.);
         }
-        if geom::dominant_axis(view) == 1 {
+        if faces_away(view) {
             view = geom::scale(view, -1.);
         }
         self.draw(anchor, [along, outward, view], c, false, None)
@@ -352,13 +351,15 @@ impl Layout {
             },
         )
     }
-    /// Pack related ink together in one plane, with the size above its control
-    /// frames. The feature lies in the first inter-callout gap, so neither row
-    /// has to drift a full stack height away from a small bore.
+    /// Pack related ink together in one plane. On a hole (`hole`) the size stands above
+    /// its control frames and the hole lies in the first inter-callout gap, so neither row
+    /// has to drift a full stack height away from a small bore. Elsewhere the callouts
+    /// stand side by side, size first, a gap outside the feature, as a single callout does.
     pub(crate) fn stack(
         &mut self,
         anchor: V3,
         outward: V3,
+        hole: bool,
         callouts: &[&Callout],
         extent: f64,
     ) -> Vec<Placed> {
@@ -366,6 +367,7 @@ impl Layout {
         let mut combined = Callout::default();
         let mut transforms = vec![];
         let mut top = -gap / 2.;
+        let mut right = 0.;
         for (i, c) in callouts.iter().enumerate() {
             let mut ink = Bounds::empty();
             for p in c.polylines().iter().flatten() {
@@ -373,12 +375,23 @@ impl Layout {
             }
             let scale = (self.height / 3.)
                 .min(0.32 * self.bounds.max_extent().max(self.height) / c.size[0].max(1.));
-            let y = if i == 0 {
-                gap / 2. - ink.min[1] * scale
+            let offset = if !hole {
+                // Off a hole, the callouts stand side by side in one row outside the
+                // feature (#403): rows straddling the site put the lower ones inside a
+                // shaft, and rows stacked outward put each leader across the nearer rows.
+                let x = if i == 0 {
+                    -c.runs[0].at[0] * scale
+                } else {
+                    right - ink.min[0] * scale
+                };
+                right = x + ink.max[0] * scale + self.height;
+                [x, gap / 2. - ink.min[1] * scale]
+            } else if i == 0 {
+                [-c.runs[0].at[0] * scale, gap / 2. - ink.min[1] * scale]
             } else {
-                top - ink.max[1] * scale
+                [-c.runs[0].at[0] * scale, top - ink.max[1] * scale]
             };
-            let offset = [-c.runs[0].at[0] * scale, y];
+            let y = offset[1];
             transforms.push((offset, scale, ink));
             for line in c.polylines() {
                 combined
@@ -409,7 +422,7 @@ impl Layout {
             Packing {
                 ink_bounds: true,
                 align_start: true,
-                feature_origin: true,
+                feature_origin: hole,
                 scale: Some(1.),
                 ..Packing::default()
             },
@@ -472,8 +485,7 @@ impl Layout {
             let Some(mut normal) = geom::unit(geom::cross(along, outward)) else {
                 continue;
             };
-            let axis = geom::dominant_axis(normal);
-            if (axis == 1 && normal[axis] > 0.) || (axis != 1 && normal[axis] < 0.) {
+            if faces_away(normal) {
                 normal = geom::scale(normal, -1.);
             }
             let mut candidate = self.clone();
@@ -563,8 +575,7 @@ impl Layout {
         let outward = geom::unit(outward).unwrap_or([0., 0., 1.]);
         let along = self.along(outward);
         let mut view = geom::unit(geom::cross(along, outward)).unwrap_or([0., -1., 0.]);
-        let k = geom::dominant_axis(view);
-        if (k == 1 && view[k] > 0.) || (k != 1 && view[k] < 0.) {
+        if faces_away(view) {
             view = geom::scale(view, -1.);
         }
         self.draw(anchor, [along, outward, view], c, true, extent)
@@ -728,6 +739,19 @@ impl Layout {
         );
         self.reserve_notes_ink(&placed.lines);
         placed
+    }
+}
+
+/// Whether text in a plane of this normal reads from the wrong side: a callout reads from
+/// −Y (front), +Z (top) or +X (side), by the normal's largest component in magnitude, as the
+/// linear ladder's planes do (#403: a signed largest component never turned −X or −Z, so a
+/// hole's callout on the top face read from below).
+fn faces_away(normal: V3) -> bool {
+    let k = geom::dominant_axis_preferring_z(normal);
+    if k == 1 {
+        normal[k] > 0.
+    } else {
+        normal[k] < 0.
     }
 }
 

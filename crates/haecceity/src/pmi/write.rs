@@ -4134,20 +4134,8 @@ impl<'a> PartPlan<'a> {
         for (_i, t) in threads {
             self.thread(em, &mut st, pds, t, _i)?;
         }
-        let knurls = p.knurls.iter();
-        #[cfg(feature = "json-import")]
-        let knurls = knurls.enumerate();
-        #[cfg(not(feature = "json-import"))]
-        let knurls = knurls.map(|item| ((), item));
-        for (_i, k) in knurls {
-            self.knurl(
-                em,
-                &mut st,
-                pds,
-                k,
-                #[cfg(feature = "json-import")]
-                _i,
-            )?;
+        for (i, k) in p.knurls.iter().enumerate() {
+            self.knurl(em, &mut st, pds, k, i)?;
         }
         if let Some(m) = &p.material {
             let material_name = m.name.as_deref().filter(|name| !name.is_empty());
@@ -4792,7 +4780,7 @@ impl<'a> PartPlan<'a> {
                 let tip = self
                     .feature_point(f.0)
                     .unwrap_or(points.first().copied().unwrap_or([0.; 3]));
-                let c = presentation::dimension(d);
+                let c = presentation::dimension_in(d, self.pmi);
                 let name = c.notation();
                 let p = if c.polylines().is_empty()
                     || measurements.as_ref().is_some_and(|ms| ms[i].is_some())
@@ -4882,19 +4870,25 @@ impl<'a> PartPlan<'a> {
             }
         }
         #[cfg(feature = "presentation")]
-        if !self.pmi.threads.is_empty() {
+        if !self.pmi.threads.is_empty() || !self.pmi.knurls.is_empty() {
             use crate::{geom, presentation};
-            // Repack only thread-bearing features. Keep thread-free serialization
-            // identical; an old independent frame must not choose another plane.
+            // Repack only thread- and knurl-bearing features. Keep thread- and knurl-free
+            // serialization identical; an old independent frame must not choose another plane.
             let mut features = Vec::<FeatureId>::new();
-            for t in &self.pmi.threads {
-                if !features.iter().any(|&f| {
+            for f in self
+                .pmi
+                .threads
+                .iter()
+                .map(|t| t.feature)
+                .chain(self.pmi.knurls.iter().map(|k| k.feature))
+            {
+                if !features.iter().any(|&other| {
                     self.pmi.same_target(
+                        &ToleranceTarget::Feature(other),
                         &ToleranceTarget::Feature(f),
-                        &ToleranceTarget::Feature(t.feature),
                     )
                 }) {
-                    features.push(t.feature);
+                    features.push(f);
                 }
             }
             let key = |f| {
@@ -4908,7 +4902,9 @@ impl<'a> PartPlan<'a> {
             let mut stacks = BTreeMap::<usize, Vec<(usize, presentation::Callout)>>::new();
             for (i, d) in self.pmi.dimensions.iter().enumerate() {
                 if self.retained_dimensions.contains(&i)
-                    || presentation::dimension(d).polylines().is_empty()
+                    || presentation::dimension_in(d, self.pmi)
+                        .polylines()
+                        .is_empty()
                     || is_placed(_st.dimensions[&i])
                     || measurements.as_ref().is_some_and(|m| m[i].is_some())
                 {
@@ -4920,7 +4916,7 @@ impl<'a> PartPlan<'a> {
                     stacks
                         .entry(f.0)
                         .or_default()
-                        .push((symbols.len() + i, presentation::dimension(d)));
+                        .push((symbols.len() + i, presentation::dimension_in(d, self.pmi)));
                 }
             }
             for (i, t) in self.pmi.threads.iter().enumerate() {
@@ -4940,6 +4936,28 @@ impl<'a> PartPlan<'a> {
                 ));
                 let f = key(t.feature)
                     .ok_or_else(|| WriteError::Internal("thread stack feature missing".into()))?;
+                stacks.entry(f.0).or_default().push((index, c));
+            }
+            // #401: a knurl's callout, linked to its turned_knurl's shape (as a thread's is
+            // to its thread's): RP §7.3 lists no knurl, and the feature the knurl is on is not
+            // a semantic PMI item.
+            for (i, k) in self.pmi.knurls.iter().enumerate() {
+                #[cfg(feature = "json-import")]
+                if let Some(g) = placed.iter().find(|g| g.0.contains(&_st.knurls[&i])) {
+                    graphics.push(g.clone());
+                    continue;
+                }
+                let c = presentation::knurl(k);
+                let index = graphics.len();
+                graphics.push((
+                    vec![_st.knurls[&i]],
+                    "knurl",
+                    c.notation(),
+                    [[0.; 3]; 3],
+                    Vec::new(),
+                ));
+                let f = key(k.feature)
+                    .ok_or_else(|| WriteError::Internal("knurl stack feature missing".into()))?;
                 stacks.entry(f.0).or_default().push((index, c));
             }
             for (i, t) in self.pmi.tolerances.iter().enumerate() {
@@ -4986,13 +5004,13 @@ impl<'a> PartPlan<'a> {
             }
             for (feature, stack) in stacks {
                 let site = presentation_part.as_ref().and_then(|part| {
-                    presentation::placement::feature_site(part, self.pmi, FeatureId(feature)).map(
-                        |(point, normal, face)| {
-                            (point, normal, part.face_bounds(face).max_extent())
+                    presentation::placement::callout_site(part, self.pmi, FeatureId(feature)).map(
+                        |(point, normal, face, hole)| {
+                            (point, normal, hole, part.face_bounds(face).max_extent())
                         },
                     )
                 });
-                let positions = if let Some((point, normal, extent)) = site {
+                let positions = if let Some((point, normal, hole, extent)) = site {
                     let callouts: Vec<_> = stack.iter().map(|(_, c)| c).collect();
                     if stack.len() == 1 {
                         vec![packed.on_label(
@@ -5005,6 +5023,7 @@ impl<'a> PartPlan<'a> {
                         packed.stack(
                             point.map(|x| x / factor),
                             normal,
+                            hole,
                             &callouts,
                             extent / factor,
                         )
@@ -5069,7 +5088,10 @@ impl<'a> PartPlan<'a> {
             order.sort_by(|a, b| a.1.length().total_cmp(&b.1.length()).then(a.0.cmp(&b.0)));
             for (i, m) in order {
                 let p = ladder
-                    .draw(m, &presentation::dimension(&self.pmi.dimensions[i]))
+                    .draw(
+                        m,
+                        &presentation::dimension_in(&self.pmi.dimensions[i], self.pmi),
+                    )
                     .placed;
                 let g = &mut graphics[symbols.len() + i];
                 g.3 = [p.origin.map(|x| x / factor), p.normal, p.along];
@@ -8204,7 +8226,7 @@ impl<'a> PartPlan<'a> {
         st: &mut Emitted,
         pds: R,
         k: &Knurl,
-        #[cfg(feature = "json-import")] index: usize,
+        index: usize,
     ) -> Result<(), WriteError> {
         let pattern = match k.pattern {
             KnurlPattern::Diamond => "diamond",
@@ -8216,6 +8238,10 @@ impl<'a> PartPlan<'a> {
             &[("name", s("")), ("description", s(pattern))],
         )?;
         let shape = self.applied(em, st, pds, def, k.feature)?;
+        #[cfg(feature = "presentation")]
+        st.knurls.insert(index, shape);
+        #[cfg(not(any(feature = "presentation", feature = "json-import")))]
+        let _ = index;
         #[cfg(feature = "json-import")]
         self.identify(em, "knurls", index, shape)?;
         let area = self.role_instance(em, st, pds, k.feature, Role::AppliedArea)?;
@@ -8789,6 +8815,8 @@ struct Emitted {
     tolerances: BTreeMap<usize, R>,
     #[cfg(feature = "presentation")]
     threads: BTreeMap<usize, R>,
+    #[cfg(feature = "presentation")]
+    knurls: BTreeMap<usize, R>,
     tolerance_targets: BTreeMap<usize, R>,
     systems: BTreeMap<String, R>,
     /// Usage keys (representation, items) several features need: each one shape aspect.
@@ -9901,7 +9929,7 @@ impl Keys<'_> {
 fn presented_type(kind: &str) -> &str {
     match kind {
         "feature note" | "placed note" => "note",
-        "thread" => "label",
+        "thread" | "knurl" => "label",
         other => other,
     }
 }

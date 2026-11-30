@@ -782,6 +782,18 @@ pub fn validate(v: &Value) -> Result<()> {
     layout::validate(v)
 }
 
+/// Items with their indices, in the order of `key` (then index, for equal keys).
+#[cfg(feature = "presentation")]
+fn in_order<T, K: Ord>(items: &[T], key: impl Fn(&T) -> K) -> Vec<(usize, &T)> {
+    let mut out: Vec<_> = items
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (key(t), i, t))
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+    out.into_iter().map(|(_, i, t)| (i, t)).collect()
+}
+
 /// Generate current notation placed on the part's geometry in model millimetres.
 #[cfg(feature = "presentation")]
 pub fn generated(semantic: &Semantic, part: &crate::brep::Part) -> Result<Presentation> {
@@ -793,9 +805,50 @@ pub fn generated(semantic: &Semantic, part: &crate::brep::Part) -> Result<Presen
     let mut layout = presentation::placement::Layout::for_views(part.bounds());
     let measurements = presentation::linear::measurements_for_part(part, &semantic.pmi);
     let mut placed = BTreeMap::new();
+    // #403: the greedy layout is order-dependent, so lay items out in an order of what they
+    // are (their faces, then their text), never of their places in the PartPmi: the same
+    // set of items, in any order and under any feature numbering, gets the same layout.
+    let faces = |f: crate::pmi::FeatureId| crate::pmi::sites::feature_faces(&semantic.pmi, f);
+    let datum_key = |d: &crate::pmi::Datum| {
+        (
+            d.feature().map(faces).unwrap_or_default(),
+            d.label().to_string(),
+        )
+    };
+    let dimension_key = |d: &crate::pmi::Dimension| {
+        let fs = match d.kind {
+            crate::pmi::DimensionKind::Size { feature, .. } => faces(feature),
+            crate::pmi::DimensionKind::Location { from, to, .. } => {
+                [faces(from), faces(to)].concat()
+            }
+        };
+        (fs, presentation::dimension_in(d, &semantic.pmi).notation())
+    };
+    let tolerance_key = |t: &crate::pmi::GeometricTolerance| {
+        use crate::pmi::{DimensionKind, ToleranceTarget};
+        let fs = match t.target {
+            ToleranceTarget::Feature(f) => faces(f),
+            ToleranceTarget::Relation {
+                relating, related, ..
+            } => [faces(relating), faces(related)].concat(),
+            ToleranceTarget::Dimension(d) => match semantic.pmi.dimensions[d.0].kind {
+                DimensionKind::Size { feature, .. } => faces(feature),
+                DimensionKind::Location { from, to, .. } => [faces(from), faces(to)].concat(),
+            },
+            ToleranceTarget::WholePart => Vec::new(),
+        };
+        (fs, presentation::tolerance(t, &semantic.pmi).notation())
+    };
+    let thread_key = |t: &crate::pmi::Thread| {
+        (
+            faces(t.feature),
+            presentation::thread(t, &semantic.pmi).notation(),
+        )
+    };
+    let knurl_key = |k: &crate::pmi::Knurl| (faces(k.feature), presentation::knurl(k).notation());
     // Datums are attached first. Linear numbers must not consume bare-label
     // slots which displace the feature flags before the ladder is measured.
-    for (i, d) in semantic.pmi.datums.iter().enumerate() {
+    for (i, d) in in_order(&semantic.pmi.datums, datum_key) {
         let c = presentation::datum(d.label().as_str());
         let p = if let Some((point, normal, _)) = d
             .feature()
@@ -809,27 +862,48 @@ pub fn generated(semantic: &Semantic, part: &crate::brep::Part) -> Result<Presen
     }
     // A feature's size and controls are one drawing stack. Independently
     // minimizing each leader can choose different planes and superimpose ink.
-    let mut stacks = BTreeMap::<_, Vec<_>>::new();
-    for (i, d) in semantic.pmi.dimensions.iter().enumerate() {
+    // Keyed by the faces a feature stands for: a pattern's size and its frame may name
+    // different features (a group of holes, the holes' faces as one item) of the same faces.
+    let key = |f: crate::pmi::FeatureId| {
+        let faces = crate::pmi::sites::feature_faces(&semantic.pmi, f);
+        if faces.is_empty() {
+            (vec![f.0], true)
+        } else {
+            (faces, false)
+        }
+    };
+    let mut stacks = BTreeMap::<_, (crate::pmi::FeatureId, Vec<_>)>::new();
+    for (i, d) in in_order(&semantic.pmi.dimensions, dimension_key) {
         if measurements[i].is_none()
             && d.nominal.is_some()
             && let crate::pmi::DimensionKind::Size { feature, .. } = d.kind
         {
-            stacks.entry(feature.0).or_default().push((
-                "dimensions",
-                i,
-                presentation::dimension(d),
-            ));
+            stacks
+                .entry(key(feature))
+                .or_insert_with(|| (feature, Vec::new()))
+                .1
+                .push((
+                    "dimensions",
+                    i,
+                    presentation::dimension_in(d, &semantic.pmi),
+                ));
         }
     }
-    for (i, t) in semantic.pmi.threads.iter().enumerate() {
-        stacks.entry(t.feature.0).or_default().push((
-            "threads",
-            i,
-            presentation::thread(t, &semantic.pmi),
-        ));
+    for (i, t) in in_order(&semantic.pmi.threads, thread_key) {
+        stacks
+            .entry(key(t.feature))
+            .or_insert_with(|| (t.feature, Vec::new()))
+            .1
+            .push(("threads", i, presentation::thread(t, &semantic.pmi)));
     }
-    for (i, t) in semantic.pmi.tolerances.iter().enumerate() {
+    for (i, k) in in_order(&semantic.pmi.knurls, knurl_key) {
+        stacks
+            .entry(key(k.feature))
+            .or_insert_with(|| (k.feature, Vec::new()))
+            .1
+            .push(("knurls", i, presentation::knurl(k)));
+    }
+    for (i, t) in in_order(&semantic.pmi.tolerances, tolerance_key) {
         let feature = match t.target {
             crate::pmi::ToleranceTarget::Feature(f)
             | crate::pmi::ToleranceTarget::Relation { relating: f, .. } => Some(f),
@@ -840,26 +914,25 @@ pub fn generated(semantic: &Semantic, part: &crate::brep::Part) -> Result<Presen
             _ => None,
         };
         if let Some(f) = feature {
-            stacks.entry(f.0).or_default().push((
-                "tolerances",
-                i,
-                presentation::tolerance(t, &semantic.pmi),
-            ));
+            stacks
+                .entry(key(f))
+                .or_insert_with(|| (f, Vec::new()))
+                .1
+                .push(("tolerances", i, presentation::tolerance(t, &semantic.pmi)));
         }
     }
-    for (feature, stack) in stacks {
+    for (_, (feature, stack)) in stacks {
         if stack.len() < 2 {
             continue;
         }
-        if let Some((point, normal, face)) = presentation::placement::feature_site(
-            part,
-            &semantic.pmi,
-            crate::pmi::FeatureId(feature),
-        ) {
+        if let Some((point, normal, face, hole)) =
+            presentation::placement::callout_site(part, &semantic.pmi, feature)
+        {
             let callouts: Vec<_> = stack.iter().map(|(_, _, c)| c).collect();
             let positions = layout.stack(
                 point,
                 normal,
+                hole,
                 &callouts,
                 part.face_bounds(face).max_extent(),
             );
@@ -868,11 +941,11 @@ pub fn generated(semantic: &Semantic, part: &crate::brep::Part) -> Result<Presen
             }
         }
     }
-    for (i, d) in semantic.pmi.dimensions.iter().enumerate() {
+    for (i, d) in in_order(&semantic.pmi.dimensions, dimension_key) {
         if measurements[i].is_some() || placed.contains_key(&("dimensions", i)) {
             continue;
         }
-        let c = presentation::dimension(d);
+        let c = presentation::dimension_in(d, &semantic.pmi);
         let f = match d.kind {
             crate::pmi::DimensionKind::Size { feature, .. } => feature,
             crate::pmi::DimensionKind::Location { from, .. } => from,
@@ -886,7 +959,7 @@ pub fn generated(semantic: &Semantic, part: &crate::brep::Part) -> Result<Presen
         };
         placed.insert(("dimensions", i), (c, p));
     }
-    for (i, t) in semantic.pmi.tolerances.iter().enumerate() {
+    for (i, t) in in_order(&semantic.pmi.tolerances, tolerance_key) {
         if placed.contains_key(&("tolerances", i)) {
             continue;
         }
@@ -951,7 +1024,7 @@ pub fn generated(semantic: &Semantic, part: &crate::brep::Part) -> Result<Presen
         };
         placed.insert(("tolerances", i), (c, p));
     }
-    for (i, t) in semantic.pmi.threads.iter().enumerate() {
+    for (i, t) in in_order(&semantic.pmi.threads, thread_key) {
         if placed.contains_key(&("threads", i)) {
             continue;
         }
@@ -964,6 +1037,20 @@ pub fn generated(semantic: &Semantic, part: &crate::brep::Part) -> Result<Presen
             layout.notes(&c)
         };
         placed.insert(("threads", i), (c, p));
+    }
+    for (i, k) in in_order(&semantic.pmi.knurls, knurl_key) {
+        if placed.contains_key(&("knurls", i)) {
+            continue;
+        }
+        let c = presentation::knurl(k);
+        let p = if let Some((point, normal, face)) =
+            presentation::placement::feature_site(part, &semantic.pmi, k.feature)
+        {
+            layout.on_label(point, normal, &c, part.face_bounds(face).max_extent())
+        } else {
+            layout.notes(&c)
+        };
+        placed.insert(("knurls", i), (c, p));
     }
     let mut ladder = presentation::linear::Ladder::for_views(part.bounds());
     for (_, p) in placed.values() {
@@ -983,10 +1070,18 @@ pub fn generated(semantic: &Semantic, part: &crate::brep::Part) -> Result<Presen
         .enumerate()
         .filter_map(|(i, m)| m.as_ref().map(|m| (i, m)))
         .collect();
-    order.sort_by(|a, b| a.1.length().total_cmp(&b.1.length()).then(a.0.cmp(&b.0)));
+    order.sort_by(|a, b| {
+        a.1.length()
+            .total_cmp(&b.1.length())
+            .then_with(|| {
+                dimension_key(&semantic.pmi.dimensions[a.0])
+                    .cmp(&dimension_key(&semantic.pmi.dimensions[b.0]))
+            })
+            .then(a.0.cmp(&b.0))
+    });
     let mut directions: Vec<(geom::V3, geom::V3)> = Vec::new();
     for (i, m) in order {
-        let c = presentation::dimension(&semantic.pmi.dimensions[i]);
+        let c = presentation::dimension_in(&semantic.pmi.dimensions[i], &semantic.pmi);
         let reference = geom::scale(geom::add(m.feet[0], m.feet[1]), 0.5);
         let outward = directions
             .iter()
@@ -1088,8 +1183,15 @@ pub fn generated(semantic: &Semantic, part: &crate::brep::Part) -> Result<Presen
     for (i, t) in semantic.pmi.threads.iter().enumerate() {
         add("threads", i, presentation::thread(t, &semantic.pmi))?;
     }
+    for (i, k) in semantic.pmi.knurls.iter().enumerate() {
+        add("knurls", i, presentation::knurl(k))?;
+    }
     for (i, d) in semantic.pmi.dimensions.iter().enumerate() {
-        add("dimensions", i, presentation::dimension(d))?;
+        add(
+            "dimensions",
+            i,
+            presentation::dimension_in(d, &semantic.pmi),
+        )?;
     }
     for (i, t) in semantic.pmi.tolerances.iter().enumerate() {
         add("tolerances", i, presentation::tolerance(t, &semantic.pmi))?;
