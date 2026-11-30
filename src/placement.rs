@@ -28,11 +28,16 @@ pub struct Placement {
     /// it has such faces and they share one line: a hole's, boss's or turned step's axis, and
     /// also a straight fillet's or blend's (its cylinder's), so those get `part_axis`,
     /// `opens_on` and `coaxial_with` too. `None` for a record with no cylinder or with
-    /// cylinders on several lines (a pattern). The direction is exactly ±X, Y or Z when
-    /// parallel to one.
+    /// cylinders on several lines (a pattern). A record that is not a pattern and has no
+    /// cylinder face (a notch, channel, slot, groove, step, rib) takes the axis it publishes
+    /// instead (its `axis`, else `long_axis`,
+    /// `axis_direction` or `direction`), as a line where it also publishes a point on it
+    /// (`axis_point`, `axis_origin`); `opens_on`, `hosts` and `coaxial_with` still come from
+    /// cylinders only. The direction is exactly ±X, Y or Z when parallel to one.
     pub axis: Option<Line>,
     /// The part axis (`0` X, `1` Y, `2` Z) the record's axis runs along, when it is parallel to
-    /// one within [`measure::parallel`].
+    /// one within [`measure::parallel`]: its cylinder line's, else the direction it publishes
+    /// (as for `axis`, with or without a point).
     pub part_axis: Option<usize>,
     /// The ways along its axis, as unit vectors pointing out of the part (exactly ±X, Y or Z
     /// when parallel to one), in which the record's faces (with the faces its proof consulted:
@@ -129,6 +134,15 @@ pub fn placements(part: &Part, recognition: &Recognition) -> Vec<Placement> {
     let mut out = Vec::with_capacity(records.len());
     for (i, r) in records.iter().enumerate() {
         let axis = axes[i];
+        // Without a cylinder face: the direction (and the axis point) the record publishes. Not
+        // a pattern's: its direction is a pitch or a pattern axis, not a feature's own.
+        let pattern = !r.members.is_empty() || r.family.ends_with("_patterns");
+        let cylindrical = r.faces.iter().any(|&f| measure::axis(part, f).is_some());
+        let published = if axis.is_none() && !pattern && !cylindrical {
+            published_axis(&r.parameters)
+        } else {
+            None
+        };
         let mut opens_on = Vec::new();
         if let Some(a) = axis {
             let d = canonical(a.direction);
@@ -203,17 +217,30 @@ pub fn placements(part: &Part, recognition: &Recognition) -> Vec<Placement> {
         };
         out.push(Placement {
             record: r.id.clone(),
-            axis: axis.map(|a| Line {
-                origin: a.foot(),
-                direction: canonical(a.direction),
-            }),
-            part_axis: axis.and_then(|a| {
-                (0..3).find(|&k| {
-                    let mut unit = [0.0; 3];
-                    unit[k] = 1.0;
-                    measure::parallel(a.direction, unit)
-                })
-            }),
+            axis: match axis {
+                Some(a) => Some(Line {
+                    origin: a.foot(),
+                    direction: canonical(a.direction),
+                }),
+                None => published.and_then(|(d, point)| {
+                    let point = point?;
+                    let t = geom::dot(point, d);
+                    Some(Line {
+                        origin: unsigned(geom::sub(point, geom::scale(d, t))),
+                        direction: canonical(d),
+                    })
+                }),
+            },
+            part_axis: axis
+                .map(|a| a.direction)
+                .or(published.map(|(d, _)| d))
+                .and_then(|d| {
+                    (0..3).find(|&k| {
+                        let mut unit = [0.0; 3];
+                        unit[k] = 1.0;
+                        measure::parallel(d, unit)
+                    })
+                }),
             through: opens_on.len() == 2,
             opens_on,
             hosts,
@@ -222,6 +249,35 @@ pub fn placements(part: &Part, recognition: &Recognition) -> Vec<Placement> {
         });
     }
     out
+}
+
+/// The axis a record publishes, as a unit direction with the axis point when it gives one: its
+/// `axis` (a letter or three numbers), else its `long_axis`, `axis_direction` or `direction`;
+/// the point is its `axis_point` or `axis_origin`.
+fn published_axis(p: &serde_json::Map<String, serde_json::Value>) -> Option<(V3, Option<V3>)> {
+    let vector = |key: &str| -> Option<V3> {
+        match p.get(key)? {
+            serde_json::Value::String(s) => match s.as_str() {
+                "x" => Some([1.0, 0.0, 0.0]),
+                "y" => Some([0.0, 1.0, 0.0]),
+                "z" => Some([0.0, 0.0, 1.0]),
+                _ => None,
+            },
+            serde_json::Value::Array(items) if items.len() == 3 => {
+                let mut out = [0.0; 3];
+                for (slot, item) in out.iter_mut().zip(items) {
+                    *slot = item.as_f64().filter(|x| x.is_finite())?;
+                }
+                Some(out)
+            }
+            _ => None,
+        }
+    };
+    let direction = ["axis", "long_axis", "axis_direction", "direction"]
+        .into_iter()
+        .find_map(|k| vector(k).and_then(geom::unit))?;
+    let point = vector("axis_point").or_else(|| vector("axis_origin"));
+    Some((direction, point))
 }
 
 /// The one axis line of `faces`' analytic cylinders (the first one's radius), or `None` when
