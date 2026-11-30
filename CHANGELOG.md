@@ -4,30 +4,6 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
-## Unreleased
-
-### Added
-
-- `pmi::Feature::Datum(DatumId)` (for specify-pmi#317): a location dimension's end may be a
-  datum itself, such as a centre plane its targets set up (CTC-02's B, x = 0), rather than the
-  datum's faces. The writer makes the `dimensional_location`'s relating (or related)
-  `shape_aspect` the `datum` entity (a `datum` is a `shape_aspect`; CAx-IF PMI 4.1 §5.1.1 takes
-  any shape aspect as an end), reusing the file's datum in Add; the reader reads such a
-  location back to the same model, and the JSON forms carry it as `{"datum": <id>}`. Model
-  validation refuses it anywhere but a location's `from`/`to` (not both). A callout measures
-  from the datum's plane where `datum_frames` determines one (in Add, the file's datum), along
-  that plane's normal only; a nominal that is not the distance along the normal gets no measured
-  callout and a `presentation_warnings` entry, rather than being measured along another axis.
-  Otherwise it measures from what the datum rests on. Misusing it is refused as "a datum can
-  only be a location's end". Feature-origin locations are written as before.
-
-### Fixed
-
-- PMI verification (`pmi::verify`, `write::differences`) takes a direction ratio or coordinate
-  of `-0` as `0`: Specify's Save on NIST FTC-10 was refused because the reader derives the hole axis on
-  faces 238/239 as (-0, 1, 0) while Specify states (0, 1, 0), so the planned derived axis read
-  back as "not written".
-
 ## 0.7.0-rc.6 (2026-11-30)
 
 ### Added
@@ -75,6 +51,18 @@ in [docs/alpha1.md](docs/alpha1.md).
 - The datum target symbol also draws the target on its surface, as a second coplanar
   occurrence of the callout (§8.3.1): a point target's cross, a circle's or rectangle's outline
   with section lines (ASME Y14.5M-1994 area target), a circular curve's outline. For #395.
+- `pmi::Feature::Datum(DatumId)` (for specify-pmi#317): a location dimension's end may be a
+  datum itself, such as a centre plane its targets set up (CTC-02's B, x = 0), rather than the
+  datum's faces. The writer makes the `dimensional_location`'s relating (or related)
+  `shape_aspect` the `datum` entity (a `datum` is a `shape_aspect`; CAx-IF PMI 4.1 §5.1.1 takes
+  any shape aspect as an end), reusing the file's datum in Add; the reader reads such a
+  location back to the same model, and the JSON forms carry it as `{"datum": <id>}`. Model
+  validation refuses it anywhere but a location's `from`/`to` (not both). A callout measures
+  from the datum's plane where `datum_frames` determines one (in Add, the file's datum), along
+  that plane's normal only; a nominal that is not the distance along the normal gets no measured
+  callout and a `presentation_warnings` entry, rather than being measured along another axis.
+  Otherwise it measures from what the datum rests on. Misusing it is refused as "a datum can
+  only be a location's end". Feature-origin locations are written as before.
 
 ### Changed
 
@@ -101,6 +89,10 @@ in [docs/alpha1.md](docs/alpha1.md).
     (§6.9.7);
   - Add to a file presented only by polylines writes its callouts as
     `annotation_curve_occurrence` polylines, not tessellated (§8.3).
+- PMI verification (`pmi::verify`, `write::differences`) takes a direction ratio or coordinate
+  of `-0` as `0`: Specify's Save on NIST FTC-10 was refused because the reader derives the hole axis on
+  faces 238/239 as (-0, 1, 0) while Specify states (0, 1, 0), so the planned derived axis read
+  back as "not written".
 
 ## 0.7.0-rc.5 (2026-11-30)
 
