@@ -85,7 +85,6 @@ const CUT_SAMPLES: usize = 128;
 /// crosses is tried again with its edges thinned less, down to the samples themselves.
 const BOUNDARY_LEVELS: [f64; 4] = [1.0, 0.25, 1.0 / 16.0, 1e-6];
 
-/// Why a face's boundary cannot be triangulated as it is thinned.
 /// An in-circle test within this share of its terms' magnitude is a tie (four points on one
 /// circle: every cell of a regular parameter grid). Delaunay leaves a tie's diagonal to the
 /// positions' last bits, which differ between targets (wasm32 and native libm, through the
@@ -127,6 +126,7 @@ type FxBuild = std::hash::BuildHasherDefault<Fx>;
 /// opposite corner.
 type Side<'a> = ((usize, usize), bool, &'a Node, &'a Node, &'a Node);
 
+/// Why a face's boundary cannot be triangulated as it is thinned.
 const CROSSES: &str = "its boundary crosses itself in parameter space";
 
 /// A mesh vertex on the part's edges, the same in every face that uses that edge: a vertex of

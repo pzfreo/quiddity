@@ -13,6 +13,8 @@ in [docs/alpha1.md](docs/alpha1.md).
   than by the last bits libm leaves in the positions; triangles and vertices come out in that
   order. Native meshes change where such ties fell the other way (on the corpus, 3,252 of 6,827
   faces' triangles and 115 faces' vertices), with the same counts, convergence and refusals.
+  `Part::face_anchor` takes the largest triangle, so a face's anchor can move where its mesh
+  changed.
 
 ## 0.7.0-rc.4 (2026-11-30)
 
