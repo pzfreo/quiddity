@@ -21,7 +21,9 @@ fn of<'a>(all: &'a [Placement], id: &str) -> &'a Placement {
 /// hole whose bore runs the plate's full thickness is through (Specify read it as on +Z only,
 /// from its location and the counterbore's depth). A through hole in a flange thinner than
 /// the housing reaches one side. In an assembly each solid is measured alone: the base's and
-/// the cover's holes each run through their own solid.
+/// the cover's holes each run through their own solid. From the corpus, when present: CTC-02's
+/// holes open on its top plane at z = 40, which its tilted bores' snapped top edges once stood
+/// 0.0021 mm (2.1 µm) above, and CTC-01's notch runs along Z, the axis it publishes.
 #[test]
 fn a_hole_opens_on_the_box_sides_its_faces_reach() {
     let spindle = placed("specify/spindle-sample.step.gz");
@@ -33,6 +35,22 @@ fn a_hole_opens_on_the_box_sides_its_faces_reach() {
     let bore = of(&plate, "holes/3");
     assert_eq!(bore.opens_on, vec![[0.0, 0.0, 1.0], [0.0, 0.0, -1.0]]);
     assert!(bore.through);
+    if let Some(corpus) = common::corpus_dir() {
+        let part = read_step_file(&corpus.join("nist/nist_ctc_02_asme1_rc.stp")).unwrap();
+        let ctc = placements(&part, &recognise(&part));
+        assert!(of(&ctc, "holes/35").opens_on.contains(&[0.0, 0.0, 1.0]));
+        let part = read_step_file(&corpus.join("nist/nist_ctc_01_asme1_rd.stp")).unwrap();
+        let ctc = placements(&part, &recognise(&part));
+        assert_eq!(of(&ctc, "rectangular_through_notches/0").part_axis, Some(2));
+    }
+    // A record with no cylinder face runs along the axis it publishes (a channel's `long_axis`).
+    let channels = placed("golden_open_channels.step");
+    assert_eq!(of(&channels, "channels/0").part_axis, Some(0));
+    // A pattern's published direction is its pitch or pattern axis, not a feature's.
+    let slots = placed("golden_straight_and_obround_slots.step");
+    assert_eq!(of(&slots, "slot_patterns/0").part_axis, None);
+    let stock = placed("golden_polygonal_stock.step");
+    assert!(of(&stock, "circular_face_patterns/0").axis.is_none());
     let housing = placed("stock_envelope_housing.step.gz");
     let flange = of(&housing, "holes/0");
     assert_eq!(flange.opens_on, vec![[0.0, 0.0, -1.0]]);
