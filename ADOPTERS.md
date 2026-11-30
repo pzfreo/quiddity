@@ -11,4 +11,5 @@ to be named.
 | Project or organisation | Uses | What for |
 |---|---|---|
 | [draftwright](https://github.com/pzfreo/draftwright) | quiddity, haecceity | Technical drawings generated from STEP files |
+| [lithocam](https://github.com/libishm1/lithocam) | quiddity | Stone feature input from STEP parts for an open stone CAM layer |
 | [specify-core](https://github.com/pzfreo/specify-core) | quiddity, haecceity | Interview-driven AP242 PMI authoring for STEP parts |
