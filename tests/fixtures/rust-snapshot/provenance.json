@@ -274,7 +274,7 @@
     "tests/fixtures/cast_bearing_unit.step.gz": "98c957d80789316ff7ce4fc5689469381b6a571b9d11c304385a4bfdac03aa61",
     "tests/fixtures/collared_floor_variants.step.gz": "3aa2373e98c757bbc214aa57fc185b8699cc5f9c66c4eaf6605947d89ebf4dae",
     "tests/fixtures/corpus.json": "f9cce4b1fada3fae0dfa04e816c41aea20fa31441e80f184ead43379c3ccfdce",
-    "tests/fixtures/correspondence/README.md": "83891d5586e7b000530e89464ceb298f9a43c5b2304ade146c455fd3d8d761b5",
+    "tests/fixtures/correspondence/README.md": "698599a4127a41b3a262c00822ae6b0ad527723bebb6f670ed03c8d2f24760a8",
     "tests/fixtures/correspondence/cgb217.fingerprint4.json.gz": "34b7c2035ac2930339f6c1d569a07c7814366b75c474fe1b6faf41bffa592398",
     "tests/fixtures/correspondence/complex.old.step.gz": "326c9cb5312b3775cc35f1b9aff45dc5fb9fb971b4389d4fd305de4a8267fbd6",
     "tests/fixtures/correspondence/complex_counterbore.new.step.gz": "06d9f93fdfe1f814ebc2ca21409b07fa1c0246f452ceb52a65d0704b609e2a0b",
@@ -282,6 +282,8 @@
     "tests/fixtures/correspondence/complex_pattern.new.step.gz": "74106c64eb516f64eca1cc610262ceabc7acb8e02ec0c9de2e379e00904e128c",
     "tests/fixtures/correspondence/flat_translated.new.step.gz": "cafc055a917f675584f2ac003f79b40d2493bca257e3f9cea0521d544fc6c1df",
     "tests/fixtures/correspondence/flat_translated.old.step.gz": "b75a6f5bed46fde99dcf2aa53fcb0f169b3b21a703b8309dd370c21188900861",
+    "tests/fixtures/correspondence/pocket_moved.new.step.gz": "b3580d16cc4e5533fe1ca7dda976e0eade3318fb1136df3d4ecbf6c80017e37c",
+    "tests/fixtures/correspondence/pocket_moved.old.step.gz": "d3d19f1076c09ad4e00efe868cbdcef768c566bcb3378f43d617afbce3ad7ff2",
     "tests/fixtures/correspondence/pocket_pin.new.step.gz": "f0fc13572c966b243e3fa3fff21d5aaaf8abfc0f80f9fb0defb41f71c1688fc6",
     "tests/fixtures/correspondence/pocket_pin.old.step.gz": "df41735d231b5ad20d24a680ba3798e55a0ad85d12e23d4fcc2bb3e30f6f78b3",
     "tests/fixtures/correspondence/string_post.fingerprint4.json.gz": "17d94c51b9e2c63bf0e3e45c390096a5af67da0662e1ada40f50a127ed14bb29",
@@ -764,11 +766,16 @@
     "tests/fixtures/slot_end_rounds.README.md": "24e7844cf928a6e7b9ea75aa76e627c53f876ee13bfa3e32b21adf40bf1a3b34",
     "tests/fixtures/slot_end_rounds.step.gz": "b3752148ac339bfa26fc68d18cdbd5f9bf0cbf80d9348eedb19d17c06178cd1b",
     "tests/fixtures/specify/GRM-02_shaft.step.gz": "86bb95cafc6ba8442cd0cc8c2624ccd7d722e961d226fea6d2216508e89cee26",
+    "tests/fixtures/specify/GRM-03_thumbwheel_drive_screw.step.gz": "2b818d32c17fa6fe0ab0e461000e42aae596fa69a368c2eb4bd1962922eea2d1",
+    "tests/fixtures/specify/GRM-05_depth_lock_bolt.step.gz": "31a85ec1793f22a039b931ddb3802c422a7708ea571d58d1f2fbad727856af56",
+    "tests/fixtures/specify/README.md": "636b5a46a4531584968316b36b76bfa3564b76301eb2984a0df8f3f575cb7d24",
     "tests/fixtures/specify/assembly.step.gz": "fca3c12d4d1959414b4495d7b3418216356c4d2d877d868076c4b14dc4a42040",
+    "tests/fixtures/specify/bearing-lm10uu.step.gz": "a8f62789ebd06dcf7ec0420311322633f5c4b2745797b945d7daa0cd0f1fc373",
     "tests/fixtures/specify/general_locations_plate.step.gz": "902c87ebaf31152965bb227c2c0183edb6db58331fcbf1c338c33b692e5b0cbe",
     "tests/fixtures/specify/nist_ctc_05_asme1_ap242.stp.gz": "6a6089f3cabdb2982d4b47c366eeeccc7d6bc8ae0b1a4bfc1ceaf4e8b861e854",
     "tests/fixtures/specify/pin.step.gz": "f2edc6f486b035a4cc29201cf2b19ccbeb0cd0305b89ffa8600c2de93dfaddff",
     "tests/fixtures/specify/plate.step.gz": "f3ae5bd31d0c9a7228c6b4c61447399f7269f3e387a58f124e1ac98bda2dff77",
+    "tests/fixtures/specify/slotted_block.step.gz": "0676beb745a6f4473f3ee3aa24dbecae05672052548ec9da2995a0b26573ac69",
     "tests/fixtures/specify/spindle-sample.step.gz": "bc6dc3d52b6f7b3d544a92c8a2519250043ece53a0196b1a1286a6bef9432914",
     "tests/fixtures/spindle_flats.step": "b5b390ceae9f76d23da67d2d9fe8e8ee8fd2347137b5778787a33c98547892de",
     "tests/fixtures/spindle_plain.step": "edd539ffd9e05fedb63c15d7cfffd66567227a4b0432bd81680ba336905b5caf",
@@ -851,8 +858,8 @@
     "notes/spool_fits/0.json.gz": "64406e753d82e11c6bd63d1d04bb6aa083eefa0a46949bbfce994d556b989f0f",
     "notes/string_post_tapped/0.json.gz": "a1cacce84c4535a0f023e5b54574fa39ea97ede36766c26edd2e3b0d91901b29",
     "notes/thumbwheel_thread_knurl/0.json.gz": "836536023429ec1d6f9490a3345cbbbbdd65a9879171ab119a9ac504c7335a1a",
-    "planner_parity.json.gz": "71cd7cd00ec663fe7945eefc8a8e17d87115bc60ddad8bd5e28b4c85e5bda18a",
-    "pmi.json.gz": "a0e2e6a5ddead71f4ab3b92e6357c16897af2c0a1664ebe32274cad02d3a8018"
+    "planner_parity.json.gz": "f4ed72baa7a029a6e4200d2f59a3ec22c84069b43cdfa2e887104e6346f7d9dc",
+    "pmi.json.gz": "0ae5c3cd67ea6fefde18dbb14fd5f896656ae340e4dc71b77ba0e5820e4e212c"
   },
-  "source_commit": "4b9fff063724f8dd166281ac4d3f53335e7ef367"
+  "source_commit": "2a4725e3585f1032a78294ace50ecbdf321cc44b"
 }

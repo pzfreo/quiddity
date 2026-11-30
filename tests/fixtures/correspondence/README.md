@@ -24,6 +24,9 @@ for the Specify parity tests in `tests/internal/correspondence.rs`:
 
 - `pocket_pin.{old,new}.step.gz` (`small_moves.py`, build123d 0.11.0): a plate with a pocket;
   the new revision cuts a Ø0.5 hole through the pocket's floor, so no face of the pocket moves.
+- `pocket_moved.{old,new}.step.gz` (`small_moves.py`, build123d 0.11.0; specify-core 20d92ddb):
+  the same plate, whose 30 × 14 × 4 pocket at (50, 30) moves 3 mm in X; its two anchor holes are
+  too few for an alignment, so the pocket is carried and moved in the parts' own frames.
 - `flat_translated.{old,new}.step.gz` (`edge_treatment_controls.py`, build123d 0.10.0): a finite
   flat moved 3 mm along a Ø16 × 40 cylinder within its unchanged plane, and a 1.5 × 45° top
   chamfer added.

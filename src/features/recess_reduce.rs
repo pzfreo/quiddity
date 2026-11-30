@@ -316,6 +316,7 @@ pub fn collapse_collinear_proposals(
                 body_key: Some(Vec::new().into()),
                 end_radius: None,
                 corner_radius: None,
+                walls: Default::default(),
             };
             let members: Vec<&Proposal<Slot>> = members.iter().map(|&m| &proposals[m]).collect();
             combine(spanned, &members)
@@ -366,6 +367,7 @@ mod tests {
             body_key: None,
             end_radius: None,
             corner_radius: None,
+            walls: Default::default(),
         };
         for noise in [-1e-12, 0.0, 1e-12] {
             let a = slot(noise, 10.0);
@@ -403,6 +405,7 @@ mod role_motion_tests {
                     body_key: None,
                     end_radius: None,
                     corner_radius: None,
+                    walls: Default::default(),
                 };
                 let mut proposals = vec![Proposal::new(slot(x, y)), Proposal::new(slot(y, x))];
                 // Two equal 2x6 arms of a plus-shaped void have no unique single-box record.
@@ -443,6 +446,7 @@ mod depth_tie_tests {
                     body_key: None,
                     end_radius: None,
                     corner_radius: None,
+                    walls: Default::default(),
                 };
                 let mut proposals = vec![
                     Proposal::new(slot(x, y, 2., 6.)),

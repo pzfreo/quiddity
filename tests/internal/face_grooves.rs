@@ -11,7 +11,7 @@ fn frame(z: f64) -> Frame {
 
 /// Revolve a clockwise meridian polygon. Optional toroidal segments specify the centre
 /// and radius of a circular meridian arc. This is constructed from numbers, not a STEP.
-fn revolve(points: &[(f64, f64)], rounds: &[(usize, f64, f64, f64)]) -> Part {
+pub(crate) fn revolve(points: &[(f64, f64)], rounds: &[(usize, f64, f64, f64)]) -> Part {
     let mut edges: Vec<_> = points
         .iter()
         .enumerate()

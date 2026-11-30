@@ -386,6 +386,7 @@ impl<'c, 'a> Scan<'c, 'a> {
             body_key: Some(Vec::new().into()),
             end_radius: None,
             corner_radius: None,
+            walls: Default::default(),
         })
     }
 
@@ -483,6 +484,7 @@ impl<'c, 'a> Scan<'c, 'a> {
                         d_hi: Placed::new(d_hi, Grid::Decimals(2)),
                         open_sign,
                         body_key: Some(Vec::new().into()),
+                        walls: Default::default(),
                     })
                 }
             };

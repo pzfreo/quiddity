@@ -44,6 +44,7 @@ pub mod geom;
 pub mod gvp;
 pub mod hlr;
 pub mod mass;
+pub mod measure;
 pub mod mesh;
 pub mod nurbs;
 mod orientation;

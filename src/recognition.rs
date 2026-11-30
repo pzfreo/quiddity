@@ -108,6 +108,10 @@ pub struct RecognitionDocument {
     pub face_count: usize,
     /// In `Features`' family order, then each family's own.
     pub records: Vec<Record>,
+    /// Equal holes that no hole pattern claims, grouped ([`HoleSet`]). Absent when there are
+    /// none and in older documents.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hole_sets: Vec<HoleSet>,
     /// Array index is the file face index. None means an older, unaccounted document;
     /// every newly produced document contains exactly `face_count` entries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -200,6 +204,24 @@ impl Bodies {
     }
 }
 
+/// Two or more holes of one specification (drilling direction, bore, bottom, blind depth,
+/// counterbore, spotface, outer and far steps and countersink, each size within quiddity's
+/// length tolerance) that no hole pattern claims. A grouping of equal holes, not a layout:
+/// nothing is claimed about their spacing. Every member is a recognised hole with faces: a hole
+/// that would define a face whose area and centroid cannot be computed (an
+/// `unmeasured_face_refusals` face) is no hole record, and no hole claims such a face, so no
+/// set holds one.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct HoleSet {
+    /// The holes' record ids (`holes/<n>`), in record order.
+    pub members: Vec<String>,
+    /// The members' faces, ascending.
+    pub faces: Vec<usize>,
+    /// The members' bore diameter (the first member's).
+    pub diameter: f64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Package {
@@ -226,6 +248,18 @@ pub struct Record {
     /// Refusals and records from older documents are unproved.
     #[serde(default)]
     pub evidence_status: EvidenceStatus,
+    /// A derived record's members, as the ids of their own records in this document, in the
+    /// record's member order: a hole, gusset rib, slot or pocket pattern's members, a section
+    /// recess pattern's recesses, a fillet chain's fillets, a fillet group's chains. Empty for
+    /// every other record and in older documents.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<String>,
+    /// The faces that physically belong to the feature, ascending (the evidence view's
+    /// `constituent_faces`): its `faces` and the further faces its proof consulted, such as a
+    /// hole's floor and the planes it opens from, or a section recess's floor and end walls.
+    /// A derived record's are its members'. Empty for refusals and in older documents.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub constituent_faces: Vec<usize>,
 }
 
 impl Record {
@@ -244,6 +278,8 @@ impl Record {
             faces,
             parameters,
             evidence_status: EvidenceStatus::default(),
+            members: Vec::new(),
+            constituent_faces: Vec::new(),
         }
     }
 
@@ -275,23 +311,28 @@ impl Record {
     /// A published explanation of a refused projection, rather than a feature claim.
     /// Consumers should inspect its type and reason separately from feature evidence status.
     pub fn is_refusal(&self) -> bool {
-        matches!(
-            self.record_type.as_str(),
-            "SectionRecessRefusal"
-                | "SectionRecessSourceRefusal"
-                | "ModelledThreadRefusal"
-                | "InteriorVoidRefusal"
-                | "PadRefusal"
-                | "PocketRefusal"
-                | "PrismaticPocketRefusal"
-                | "SectionPassageRefusal"
-                | "OrientedSlotRefusal"
-                | "ReconciliationRefusal"
-                | "PolygonalBossRefusal"
-                | "UnmeasuredFaceRefusal"
-                | "IntegrationBudgetRefusal"
-        )
+        is_refusal_type(&self.record_type)
     }
+}
+
+/// Whether records of this class are published refusals.
+fn is_refusal_type(record_type: &str) -> bool {
+    matches!(
+        record_type,
+        "SectionRecessRefusal"
+            | "SectionRecessSourceRefusal"
+            | "ModelledThreadRefusal"
+            | "InteriorVoidRefusal"
+            | "PadRefusal"
+            | "PocketRefusal"
+            | "PrismaticPocketRefusal"
+            | "SectionPassageRefusal"
+            | "OrientedSlotRefusal"
+            | "ReconciliationRefusal"
+            | "PolygonalBossRefusal"
+            | "UnmeasuredFaceRefusal"
+            | "IntegrationBudgetRefusal"
+    )
 }
 
 /// The record type names for each family's records, in [`Features`]' order: one, or one
@@ -608,8 +649,31 @@ pub fn document(recognition: &Recognition, face_count: usize) -> RecognitionDocu
                     .to_vec()
             };
             let (working_family, working_n) = recognition.features.working_record(family, n);
+            let ty = record_type(working, working_family, working_n);
+            let refusal = is_refusal_type(ty);
+            let members = if refusal {
+                Vec::new()
+            } else {
+                member_indices(&recognition.features, family, n, parameters, &families)
+                    .map(|(base, at)| at.into_iter().map(|k| format!("{base}/{k}")).collect())
+                    .unwrap_or_default()
+            };
+            // A derived record's are its members', gathered once every record is made.
+            let constituent_faces = if refusal || !members.is_empty() {
+                Vec::new()
+            } else if family == "section_recesses" {
+                sorted(working.section_recesses[n].evidence().constituent_faces())
+            } else {
+                let mut all = working
+                    .constituent_faces(working_family, working_n)
+                    .unwrap_or_default();
+                all.extend(&faces);
+                sorted(&all)
+            };
             records.push(Record {
-                record_type: record_type(working, working_family, working_n).into(),
+                record_type: ty.into(),
+                members,
+                constituent_faces,
                 faces,
                 id,
                 family: family.clone(),
@@ -624,6 +688,8 @@ pub fn document(recognition: &Recognition, face_count: usize) -> RecognitionDocu
             });
         }
     }
+    derived_constituents(&mut records);
+    let hole_sets = hole_sets(&records, &working.holes);
     let supports: Vec<(String, &[usize])> = records
         .iter()
         .filter(|r| r.family == "bosses")
@@ -650,6 +716,7 @@ pub fn document(recognition: &Recognition, face_count: usize) -> RecognitionDocu
         face_count,
         face_accounting: Some(face_accounting),
         records,
+        hole_sets,
         source_sha256: recognition.source_sha256.clone(),
         run_mode: working.run_mode,
         input_repairs: recognition.input_repairs.clone(),
@@ -663,6 +730,111 @@ pub fn document(recognition: &Recognition, face_count: usize) -> RecognitionDocu
             );
             budget
         }),
+    }
+}
+
+/// *faces* ascending, each once.
+fn sorted(faces: &[usize]) -> Vec<usize> {
+    let mut out = faces.to_vec();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// A derived record's members as their base family and published indices, in the record's
+/// member order, or `None` for a record that is not derived. Section recess patterns and
+/// fillet chains and groups hold their members' indices. Other patterns hold copies of their
+/// members' records; each is the first record of the base family equal to it not yet taken,
+/// as the fingerprints find them (a hole's copy carries its `bore_faces`, so equal holes stay
+/// distinct). A member with no such record is left out.
+fn member_indices(
+    features: &crate::published_records::PublishedFeatures,
+    family: &str,
+    n: usize,
+    parameters: &Map<String, Value>,
+    families: &[(String, Vec<Value>)],
+) -> Option<(&'static str, Vec<usize>)> {
+    let working = features.working();
+    match family {
+        "section_recess_patterns" => {
+            return Some((
+                "section_recesses",
+                working.section_recess_patterns[n].members().to_vec(),
+            ));
+        }
+        "fillet_chains" => return Some(("fillets", working.fillet_chains[n].fillets.clone())),
+        "fillet_groups" => {
+            return Some(("fillet_chains", working.fillet_groups[n].chains.clone()));
+        }
+        _ => {}
+    }
+    let (field, base) = crate::correspondence::fingerprint::family(family)?.members?;
+    let members = parameters.get(field).and_then(Value::as_array)?;
+    let (_, pool) = families.iter().find(|(f, _)| f == base)?;
+    let mut taken = vec![false; pool.len()];
+    let at = members
+        .iter()
+        .filter_map(|member| {
+            let k = (0..pool.len()).find(|&k| {
+                !taken[k] && crate::correspondence::fingerprint::same_member(base, &pool[k], member)
+            })?;
+            taken[k] = true;
+            Some(k)
+        })
+        .collect();
+    Some((base, at))
+}
+
+/// The document's [`HoleSet`]s: equal holes outside every hole pattern's members.
+fn hole_sets(records: &[Record], holes: &[crate::features::holes::HoleRecord]) -> Vec<HoleSet> {
+    let id = |k: usize| format!("holes/{k}");
+    let patterned: std::collections::BTreeSet<usize> = records
+        .iter()
+        .filter(|r| r.family == "hole_patterns")
+        .flat_map(|r| &r.members)
+        .filter_map(|m| m.strip_prefix("holes/")?.parse().ok())
+        .collect();
+    crate::features::hole_patterns::hole_sets(holes, &patterned)
+        .into_iter()
+        .map(|set| {
+            let members: Vec<String> = set.iter().map(|&k| id(k)).collect();
+            let faces: Vec<usize> = records
+                .iter()
+                .filter(|r| members.contains(&r.id))
+                .flat_map(|r| r.faces.iter().copied())
+                .collect();
+            HoleSet {
+                diameter: holes[set[0]].diameter,
+                faces: sorted(&faces),
+                members,
+            }
+        })
+        .collect()
+}
+
+/// Each derived record's constituent faces: its own faces and its members' constituent faces
+/// (a fillet group's through its chains).
+fn derived_constituents(records: &mut [Record]) {
+    fn gather(records: &[Record], at: usize, depth: usize, out: &mut Vec<usize>) {
+        let record = &records[at];
+        out.extend(&record.faces);
+        if record.members.is_empty() || depth > 2 {
+            out.extend(&record.constituent_faces);
+            return;
+        }
+        for member in &record.members {
+            if let Some(m) = records.iter().position(|r| &r.id == member) {
+                gather(records, m, depth + 1, out);
+            }
+        }
+    }
+    for at in 0..records.len() {
+        if records[at].members.is_empty() || records[at].is_refusal() {
+            continue;
+        }
+        let mut faces = Vec::new();
+        gather(records, at, 0, &mut faces);
+        records[at].constituent_faces = sorted(&faces);
     }
 }
 
@@ -797,6 +969,7 @@ mod accounting_tests {
         let record=Record {
             id:"holes/0".into(),family:"holes".into(),record_type:"HoleRecord".into(),
             faces:vec![3,10],evidence_status:EvidenceStatus::Verified,
+            members:Vec::new(),constituent_faces:Vec::new(),
             parameters:serde_json::from_value(serde_json::json!({
                 "mouth_chamfers":[{"faces":[1,1],"location":[0,0,2],"size":0.25,"depth":0.25,"angle":45}],
                 "exit_obstructions":[{"faces":[5]}]
@@ -834,6 +1007,8 @@ mod accounting_tests {
             )
             .unwrap(),
             evidence_status: EvidenceStatus::Unproved,
+            members: Vec::new(),
+            constituent_faces: Vec::new(),
         };
         let records = vec![
             record("feature/0", false, vec![0]),
@@ -883,6 +1058,8 @@ mod accounting_tests {
             faces,
             evidence_status: EvidenceStatus::Verified,
             parameters: Map::new(),
+            members: Vec::new(),
+            constituent_faces: Vec::new(),
         };
         let records = [record("bosses/0", vec![0]), record("bosses/1", vec![1])];
         let body = BTreeMap::from([(2, BodyReason::StockEnvelope)]);

@@ -37,17 +37,18 @@ through traversal lengths and recognition measurements keep their existing meani
 The Python bindings expose recognition, not dimensioning plans, so their depths
 continue to match the Rust recognition API.
 
-The adapter supplies `holes`, `patterns`, all principal `planes` (including later-slice
+The adapter supplies `holes`, `sizes`, `patterns`, all principal `planes` (including later-slice
 planes for datum lookup), `steps`, `cartesian_envelope`, `deferred`, `round_axes`,
 `bounds`, `datums`, `specified` and `policy`. `StepLevels` contains the ladder axis,
-its accepted height supports and tied shoulder planes. Merely appearing in `planes`
-does **not** make a plane a requirement. `Deferred` contains a face-derived id,
+its accepted height supports and its shoulder planes, located from their axis's origin. `Deferred` contains a face-derived id,
 faces and the owning family. A deferral counts an ownership claim, not a dimension:
 several recognised families can describe the same face. A turned/round or whole-stock
-envelope has three explicit deferred Cartesian extent claims. A corroborated cylinder
+envelope has three deferred Cartesian extent claims, dropped for the axes its length and outer
+diameter state. A corroborated cylinder
 whose two radial diameters exactly fill the box establishes a round envelope even
-without a turned-step record (for example a threaded axial body). Later slices will
-supply the owner's diameter/length/across-flats grammar.
+without a turned-step record (for example a threaded axial body). `sizes` holds recognised
+feature sizes other than holes': each turned step's diameter on its cylinder faces, which the
+plan states as `dim:turned_steps:<faces>/diameter` (a planned feature is no longer deferred).
 
 The ladder axis comes from the **file orientation**: the inferred frame's directions
 are named by their nearest file axes, and its Z direction is the height ladder.
@@ -58,22 +59,73 @@ choice or a claim of rotational invariance for the requirement grammar.
 The height ladder uses only interior horizontal support proposals (0.5 mm clustering,
 1% projected area, interior margin min(0.6 mm, a quarter of the body's height)). Clustering
 only finds the levels: each height is one exact principal plane station, so a cluster over
-several planes gives one height per plane, and a level face on no principal plane is deferred
-as `inclined plane`, with its inclination ("a plane inclined N° to the axis (a draft face)").
-Pocket/recess floors and walls, slot walls, boss/pad tops, turned faces, chamfers,
-fillets and other later-slice feature faces remain owned by their accepted families;
-they never become raw plane intervals. Pocket floor and cylindrical boss cap ownership includes consulted
+several planes gives one height per plane, a riser shoulder on no plane (a ramp's end) sits on
+the exact bound of the faces ending there and carries them (and a plane of the body at that
+station) as its physical faces, and a level face on no principal plane is recorded with its
+inclination (`Input.inclined_levels`): within the draft limit, `plan` defers it as
+`inclined plane` ("a plane inclined N° to the axis (a draft face)"); a steeper one is an
+inclined plane like any other (below).
+Pocket/recess floors and walls, slot walls, boss/pad tops and turned faces never become
+heights on the ladder; their families' other quantities (corner radii, chamfers, fillets) remain
+deferred. Every interior principal plane level that is not a height is a shoulder located from its
+axis's origin at its exact plane station (Specify's general.rs plane levels): the recognised step
+levels, the planes of the turned, pocket, slot, section-recess, channel and flat families, plate
+thicknesses and through-step sections (whose own grammar stays deferred), and planes no family
+claims. The exceptions are a plane on a bound of the part (the envelope states it), a hole step's
+floor, a bore floor whose entry is located (its depth measures it), and a face accounting calls
+Supporting (a boss's free-end cap). Pocket floor and cylindrical boss cap ownership includes consulted
 constituent faces from the same recognition run, rather than just defining walls. Hole depths are stated from the surface the hole opens on (the face it is drilled from): a bore
 depth includes the recesses outside it and the mouth chamfer or countersink outside those, a
 counterbore-class step counts the steps and spotface outside it, and far steps count from the
-far surface; `Size::start` (and `Hole::start`, `Required::start`) names those faces. Hole floors and bounded axial annular shoulders adjacent to recognised hole walls
-belong to their hole size/depth; larger entry/support faces remain step evidence.
-Unclaimed interior planes outside the ladder/shoulders are explicitly deferred as
-`non-step plane`. Outer prismatic extents are required between real faces on both bounds. A side
+far surface; `Size::start` (and `Hole::start`, `Required::start`) names those faces. A lip (a boss
+coaxial with the hole, narrower than the step it stands in, its free end meeting the bore inside
+that step, as LM10UU's ⌀11.2 rings in its ⌀16.4 counterbores) is a further step of the hole and no
+longer a deferred boss: `lips.<i>.diameter` and `lips.<i>.depth`, its free end's depth from the
+surface the hole opens on (`far_lips.<i>` from the far surface for one in a far step). Each step's
+diameter names its own cylinders as its stage (`Size::stage`), as its depth does. The one
+exception to depths from the surface is a threaded blind hole (a modelled thread, `Hole::thread`, or a hole the caller lists in
+`Input::threaded`): its bore depth is `Hole::drill`, the bore's own length plus the mouth chamfer
+at its opening, with no recess or countersink, which recognition publishes on every blind hole with
+a counterbore, spotface, outer step or countersink (threaded blind holes keep their own drilling
+depth; Draftwright, 25 Nov). Each depth also
+publishes its stage (`Size::stage`, `Hole::stage` for the bore: the cylinder faces it measures)
+and its two ends (`ends`: [from, to] `DepthEnd`s), each at its exact station along the hole axis
+and anchored (`Anchor`) on the perpendicular planes bounding the stage there, else its circular
+rim edges, else a point on the axis derived from the stage's cylinders (CAx-IF PMI RP §5.1.4),
+the start too when no planar surface starts it;
+the far end is the stage's real station nearest the nominal within the published 0.01 mm. A step whose wall meets its floor through a round or chamfer (a filleted counterbore floor) is measured to the floor plane past the round, not to the wall's end. Hole floors and bounded axial annular shoulders adjacent to recognised hole walls
+belong to their hole size/depth (a hole floor's location is conveyed by the depths, near or far, that
+end on it); larger entry/support faces remain step evidence.
+A hole, pattern centre or plane containing the axis of a round outline (a cylinder filling the extent along
+the location's direction) is located across that axis by the axis: its location from the tangent
+is conveyed (`on the axis:`, empty `by`). Where both bounds of an axis are one cylinder's
+tangents, the overall extent is that cylinder's diameter (a turned step's, else
+`envelope:<faces>`), which conveys it. An interior plane none of these locates is deferred as `non-step plane`. A plane inclined to its nearest principal direction by at most
+`Policy::draft_angle_max_deg` (5° by default; 0 turns this off) is a draft face: deferred as
+`inclined plane` with its inclination, never a level or a location. `plan` applies the limit:
+`Input` keeps every inclined plane with its inclination (`Inclined::inclination_deg`), so one
+`Input` plans under any limit (machined 0°, moulded 5°) without recognising again. Planes on no
+principal axis (`Input.inclined`, excluding chamfers, fillets, blends and holes' own faces; draft
+faces are dropped at plan time) are grouped into lines of parallel normals, each sharing one exact canonical direction;
+every other plane of a line is located along it from the line's origin (a datum plane on it,
+else its lowest station; ids end in `/normal`). The origin plane itself, and a lone inclined
+plane, is deferred as `inclined origin`: its angle and offset from the principal frame are not
+planned. An unpatterned hole on no principal axis is
+located from each principal origin and each inclined line origin whose normal is square to its
+axis. Outer prismatic extents are required between real faces on both bounds. When an axis's origin is interior (a datum between the ends) and no location joins its
+station to either end (a stated depth's span counts as a link), one location joins it to the
+nearer end, so every station is reached
+from the origin without closing a chain. A side
 with no principal plane on its bound measures from the curved (or inclined) face(s) touching it,
-at the tangent station (`Input.ends`, `plane: false`); only a side with no face on its bound gets
+at the tangent station (`Input.ends`, `plane: false`; on a cylinder `Support::tangent` gives the
+tangent point, its face, the cylinder's axis and radius); only a side with no face on its bound gets
 no location, conveyed as having no physical support (no location is anchored to the bounding
-box). A zero-length location is conveyed as `zero length`, never dropped silently. A turned envelope acquires no Cartesian requirements. An
+box). A zero-length location (under 0.005 mm, half the published 0.01 mm resolution) is conveyed as
+`zero length`, never dropped silently; a plane that close to a bound is on the bound. A turned or stock envelope acquires no Cartesian box extents: it states its overall
+extent only on an axis with a plane on a bound (its length; a stock's principal across-flats), and
+across an axis whose two bounds are curved its outer diameter, which the turned step on that
+cylinder states, or else the envelope cylinder (`envelope:<faces>` in `sizes`). Only an axis with
+neither keeps its `deferred:envelope:<axis>` claim. An
 unknown hole bottom states no depth, a depth conveys a plane location over its own span, and a
 boss cap no manufacturing record claims gets no shoulder location.
 
@@ -83,15 +135,30 @@ positive sizes, valid axes `0..3`, normalized drilling directions and canonical
 size-role names. When known, `Plane.body` and `Support.body` must agree. Do not substitute
 recognition ordinals for identity. `Hole.depth` is blind depth; `traversal` is a
 through segment's material length, used only to count drilling across narrow slits.
-`Hole.bottom` reuses recognition’s typed `Bottom` enum.
+`Hole.bottom` reuses recognition’s typed `Bottom` enum. `Hole.carriers` is the faces its sizes and locations are carried on:
+its support's faces without a planar floor (empty when it has none); location supports of holes,
+pitch witnesses and pattern group supports use them, while the id and depths keep the floor.
 `specified` contains the file's already stated requirements, with its tolerance
-classes and ids; the adapter does not read or reinterpret semantic PMI itself.
+classes and ids; the adapter does not read or reinterpret semantic PMI itself. `contracts` holds
+location contracts (member holes, a `Tolerance`, datum labels): the plan locates each contract's
+members by their own hole grammar from the datums it names (only locations from them, pitches
+and a bolt circle's diameter; a contract naming no datums governs only its pitches and bolt circle
+diameter, as Specify's contracts did), with the
+contract's tolerance, as specified requirements `contract:<generated id>` added before any
+coincident consolidation. A generated location of contracted members along a line the contract
+locates them on is conveyed by the contract's claims. `positioned` lists features a position
+tolerance controls (Specify's `retain_unpositioned_targets`): after consolidation, a General
+location (not a pitch) to a hole or pattern that also covers unpositioned features keeps only
+those in its covers, its target moved to an unpositioned member on the same station (1e-4) when it
+named a positioned one; where no unpositioned member shares the station the row is kept as it is,
+for the consumer's rule on a wholly positioned measurement.
 
 ## Output and PMI
 
 `plan(&Input) -> (Vec<Required>, Vec<Conveyed>)` returns sorted, deterministic values.
 `Required` has an id, `Kind::Size { feature, role, kind }` or
-`Kind::Location { from, to, axis }`, nominal, count, optional `PatternRole`, tolerance,
+`Kind::Location { from, to, direction }` (a unit normal; `Kind::axis()` names a principal
+one, and older JSON's integer `axis` reads as its direction), nominal, count, optional `PatternRole`, tolerance,
 optional reference carrying ids, and all covered feature ids. Separate bore, blind
 depth, counterbore, spotface, outer-step and countersink quantities are separate size
 requirements. A drawing may combine these into one callout; a callout count and an
@@ -117,9 +184,21 @@ these records promise no surviving requirement. An empty `by` means either such 
 deferral or a quantity that is not established: a depth whose bottom is unknown
 (`why` starts `bottom is unknown`), a location with no physical support (`why` starts
 `no physical support`), or a zero-length location, whose target lies on its origin's station
-(`why` starts `zero length`). A zero-length station walk cannot convey a requirement, and a member
+(`why` starts `zero length`), or a hole on a round outline's axis (`why` starts `on the axis:`). A zero-length station walk cannot convey a requirement, and a member
 location without a nonempty pattern proof stays required. Their typed metadata is in
 `input.deferred`. `covers` retains displaced claims.
+
+`coincident(&input, &required)` reports, for each non-pitch location, the features it covers
+that lie at its target's station along its direction (within 1e-4, same body): covered hole,
+plane, step-height, feature-size and location-end supports, and a pattern origin (from
+`pattern_origins`) in place of its members when the location covers them all. A location whose
+only such feature is its own target has no entry. Pass the requirements as they will be lowered:
+their ends are among the supports. `Input::location_direction(&from, &to)` gives the direction a
+stated location measures along by the rule `plan` uses: the normal of the principal (`planes`,
+`ends`, step heights) or inclined plane it measures from, else to; between holes or pattern
+centres, the single principal axis their offset spans once the (common, principal) hole axis is
+removed. It returns `None` when the offset is zero or spans two axes, or the axes differ: it never
+snaps to the larger offset, so the caller reports such a location rather than guessing.
 
 `Required::dimension_kind(resolve)` returns haecceity's `pmi::DimensionKind` using a
 consumer-supplied feature-arena resolver. Planner string ids never pretend to be
@@ -130,6 +209,15 @@ consumer’s feature arena. `Pattern::pmi_feature(resolve)` returns
 sizes, consumers can build a `MultipleElements` group from `covers`. Support face
 sets can be lowered to `Feature::Items` with `Anchor::Face`. Angles lower as angular
 sizes with Equal selection; the nominal remains in degrees.
+
+`located(part, &Recognition, &PartPmi)` (with the `presentation` feature) reports where the
+file's own PMI already locates the recognised holes (`hole:<faces>` ids), direction by direction,
+in file coordinates: a location dimension locates the holes on its located side (its `to`, or its
+`from` when only that side has holes) and every other hole whose axis lies on the same line across
+the direction, measured along the direction haecceity's `presentation::linear` resolves from the
+dimension's own geometry; an angular or unresolved one locates in every direction (`None`); a
+datum on a hole locates it across its axis where no other datum plane measures. Which of these a
+drawing rule (D8) needs is the consumer's choice.
 
 ## Rules and provenance
 
@@ -174,9 +262,23 @@ Adapted from pzfreo/draftwright `origin/main` **1c830977** (same copyright owner
   reversed endpoints, and a plain authored location can replace a generated
   first-member location. Remaining coincident claims prefer specified then lexical
   id; all covered claims survive. Pitch and non-pitch never merge. Different bodies
-  never merge coincident supports.
+  never merge coincident supports; on a part with one solid, a face on no body (a face of the
+  file's surface model) agrees with the solid's, and a coincident claim to the solid's face owns
+  one to such a face. The match is by station alone: a separate surface that happens to be
+  coplanar with a solid face (e.g. a displaced copy of the shell) is taken as located with it.
 - `lint/redundancy.rs::path`: a bounded breadth-first station walk detects closed
-  physical-plane chains per axis, body and tolerance contract. Point locations and
+  physical-plane chains per axis, body and tolerance contract. Its edges also include every
+  stated (`specified`) plane location, whatever its tolerance, and each surviving straight depth's
+  span between its entry and floor plane stations along its drilling axis, principal or an
+  inclined line's normal (Specify's `station_path`), so a floor located
+  from the origin that the entry's location and the depth determine is conveyed; a generated depth
+  whose entry and floor a chain of stated locations joins is conveyed by them (a reference with
+  `policy.references` when untoleranced). A generated plane location whose stations a chain of
+  stated locations joins is conveyed by them; a chain the origin does not reach gets one
+  generated connection, to the nearest of its stations no stated location locates (D8: never a
+  second location in a direction), and the others are conveyed through it. A stated location
+  along a principal axis or an inclined normal in the other sign takes the planner's direction
+  for this. Point locations and
   pitches alone never supply plane edges; a survivor carrying a merged plane claim
   retains that interval’s graph ownership. Already specified requirements are authoritative;
   generated determined intervals are conveyed by the existing path. With
@@ -188,7 +290,7 @@ Adapted from pzfreo/draftwright `origin/main` **1c830977** (same copyright owner
   do not expand an approximate mean rise into exact virtual plane stations. Unrelated equal values do not
   determine one another. Layout and optional sheet references play no role.
 
-Defaults request general tolerance, automatic origins and no references. There is
+Defaults request general tolerance, automatic origins, no references and a 5° draft angle. There is
 no precision/label key: any stated precision that must prevent merging belongs in
 `Tolerance::Explicit`. Inputs and recognition are never mutated.
 

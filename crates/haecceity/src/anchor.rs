@@ -40,7 +40,7 @@ impl Part {
     /// contains its parameters; otherwise, from the face's triangulation ([`Part::triangulate`]
     /// at specify-core's deflections, 1e-3 of the part's diagonal and 0.3 rad), the surface's
     /// point at the parameters of the centroid of the largest triangle whose centroid the domain
-    /// contains (larger triangles first, ties by index). Refused, naming the face, where the face
+    /// contains (larger triangles first, areas equal to a billionth of the largest tied, ties by index). Refused, naming the face, where the face
     /// has no trimming domain, cannot be triangulated, or no triangle's centroid is inside.
     pub fn face_anchor(&self, face: usize) -> Result<FaceAnchor, AnchorRefusal> {
         let refuse = |why: String| {
@@ -77,7 +77,8 @@ impl Part {
         };
         let mut order: Vec<usize> = (0..mesh.triangles.len()).collect();
         let areas: Vec<f64> = order.iter().map(|&t| mesh.triangle_area(t)).collect();
-        order.sort_by(|&a, &b| areas[b].total_cmp(&areas[a]).then(a.cmp(&b)));
+        let keys = area_keys(&areas);
+        order.sort_by(|&a, &b| keys[b].cmp(&keys[a]).then(a.cmp(&b)));
         // A vertex on a seam carries the parameters of one side: the others are taken the
         // nearest turn round from the first vertex's.
         let (pu, pv) = surface.periodic();
@@ -104,5 +105,31 @@ impl Part {
             "neither its centre nor any of its {} triangles' centroids is inside it",
             mesh.triangles.len()
         ))
+    }
+}
+
+/// Each area as a whole number of billionths of the largest: triangles of one size (an
+/// annulus's) differ in their last bits between targets (wasm32 and native libm), so their
+/// order must not depend on those bits.
+fn area_keys(areas: &[f64]) -> Vec<i64> {
+    let largest = areas.iter().copied().fold(0.0, f64::max);
+    if largest <= 0.0 {
+        return vec![0; areas.len()];
+    }
+    areas
+        .iter()
+        .map(|a| (a / largest * 1e9).round() as i64)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn triangles_of_one_size_tie_whatever_their_last_bits() {
+        // pin.step face 1's largest triangles: one size, apart in the 15th digit.
+        let areas = [1.151_721_539_170_484_7, 1.151_721_539_170_501_1, 1.0];
+        let keys = super::area_keys(&areas);
+        assert_eq!(keys[0], keys[1]);
+        assert!(keys[2] < keys[0]);
     }
 }

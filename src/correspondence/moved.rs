@@ -6,7 +6,7 @@ use crate::kernel::geom::{self, V3};
 
 use super::align::Motion;
 use super::fingerprint::{FaceFingerprint, Fingerprints};
-use super::{Class, Entry, same_value};
+use super::{Change, Class, Entry, same_value};
 
 /// The tolerances the comparisons use: `Thresholds::position_tol` of the scale, `angle_tol`,
 /// and the relative tolerance an area agrees within.
@@ -233,16 +233,38 @@ fn slid(
 
 /// Set `moved` on every carried or adapted face and feature entry: a face's from
 /// [`faces_moved`]; a feature's `true` when any of its matched faces moved, `false` when
-/// some are matched and told and none moved, `None` when none are.
+/// some are matched and told and none moved, `None` when none are. Set `trimmed` on the faces
+/// that kept their surface (see [`Entry::trimmed`]) and, unaligned, `unaligned_position` on the
+/// features that moved.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn mark(
     old: &Fingerprints,
+    new: &Fingerprints,
     moved: &[Option<bool>],
+    frame: &Frame,
+    tol: Tolerances,
+    aligned: bool,
+    same_rel: f64,
     features: &mut [Entry<String>],
     faces: &mut [Entry<usize>],
 ) {
     for e in faces.iter_mut() {
-        if matches!(e.class, Class::Carried | Class::Adapted) {
-            e.moved = moved[e.old];
+        if !matches!(e.class, Class::Carried | Class::Adapted) {
+            continue;
+        }
+        e.moved = moved[e.old];
+        if let Some(b) = e.new
+            && (e.class == Class::Adapted || !aligned)
+        {
+            let (was, now) = (&old.faces[e.old], &new.faces[b]);
+            e.trimmed = on_surface(was, now, frame, [0.0; 3], tol) == Some(true)
+                && was.parameters.len() == now.parameters.len()
+                && was.parameters.iter().all(|(k, x)| {
+                    now.parameters
+                        .get(k)
+                        .is_some_and(|y| same_value(*x, *y, same_rel))
+                });
+            surface_move(was, now, frame, tol, e);
         }
     }
     for (e, f) in features.iter_mut().zip(&old.features) {
@@ -251,7 +273,83 @@ pub(crate) fn mark(
         }
         let told: Vec<bool> = f.faces.iter().filter_map(|&i| moved[i]).collect();
         e.moved = (!told.is_empty()).then(|| told.iter().any(|&x| x));
+        if !aligned
+            && e.moved == Some(true)
+            && let Some(g) = e
+                .new
+                .as_ref()
+                .and_then(|n| new.features.iter().find(|g| &g.id == n))
+            && let (Some(p0), Some(p1)) = (f.position, g.position)
+        {
+            e.unaligned_position = Some(Change {
+                old: super::rounded(p0),
+                new: super::rounded(p1),
+            });
+        }
     }
+}
+
+/// Set a face entry's `offset`, `tilt` and `axis_move` (see [`Entry::offset`]): *was* and *now*
+/// are its old and new faces, of the same exactly placed kind with an axis.
+fn surface_move<T>(
+    was: &FaceFingerprint,
+    now: &FaceFingerprint,
+    frame: &Frame,
+    tol: Tolerances,
+    e: &mut Entry<T>,
+) {
+    let plane = was.surface == "plane";
+    if was.surface != now.surface
+        || !(plane || matches!(was.surface.as_str(), "cylinder" | "cone" | "torus"))
+    {
+        return;
+    }
+    let (Some(a0), Some(a1), Some(p0), Some(p1)) = (was.axis, now.axis, was.support, now.support)
+    else {
+        return;
+    };
+    let m = &frame.m;
+    let (a0, p0) = (m.dir(a0), m.point(p0));
+    // As `on_surface` compares them: about a free line, directions by their angles to it.
+    let tilt = frame.agreement(a0, a1, !plane).clamp(-1.0, 1.0).acos();
+    e.tilt = (tilt > tol.angle).then(|| super::round(tilt.to_degrees()));
+    if plane {
+        let along = match frame.axis {
+            // About a free line, a plane's offset from the line's point, whatever the turn.
+            Some((o, _)) => geom::dot(geom::sub(p1, o), a1) - geom::dot(geom::sub(p0, o), a0),
+            None => geom::dot(geom::sub(p1, p0), a1),
+        };
+        e.offset = (along.abs() > tol.position).then(|| super::round(along));
+        return;
+    }
+    // About a free line the turn taken is arbitrary: the old placing point is turned about the
+    // line into the new one's half-plane, so only its distances along and from the line count.
+    let p0 = match frame.axis {
+        Some((o, l)) => {
+            let radial = |p: V3| {
+                let v = geom::sub(p, o);
+                geom::sub(v, geom::scale(l, geom::dot(v, l)))
+            };
+            let (u, w) = (radial(p0), radial(p1));
+            let (nu, nw) = (geom::norm(u), geom::norm(w));
+            if nu > tol.position && nw > tol.position {
+                let (u, w) = (geom::scale(u, 1.0 / nu), geom::scale(w, 1.0 / nw));
+                let (c, s) = (geom::dot(u, w), geom::dot(l, geom::cross(u, w)));
+                let v = geom::sub(p0, o);
+                let turned = geom::add(
+                    geom::add(geom::scale(v, c), geom::scale(geom::cross(l, v), s)),
+                    geom::scale(l, geom::dot(l, v) * (1.0 - c)),
+                );
+                geom::add(o, turned)
+            } else {
+                p0
+            }
+        }
+        None => p0,
+    };
+    let d = geom::sub(p1, p0);
+    let side = geom::sub(d, geom::scale(a1, geom::dot(d, a1)));
+    e.axis_move = (geom::norm(side) > tol.position).then(|| side.map(super::round));
 }
 
 /// Whether the frame's motion takes the part of *prints* onto itself (`Correspondence::self_fit`),

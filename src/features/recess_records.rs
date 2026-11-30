@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use super::body::BodyKey;
 use super::placed::{Grid, Placed};
-use crate::kernel::geom::V3;
+use crate::kernel::brep::Part;
+use crate::kernel::geom::{self, Surface, V3};
 
 pub const AXES: [char; 3] = ['x', 'y', 'z'];
 
@@ -44,6 +45,368 @@ pub struct Slot {
     pub body_key: Option<BodyKey>,
     pub end_radius: Option<f64>,
     pub corner_radius: Option<f64>,
+    /// The faces bounding the slot, once recognition has finished ([`RecessWalls`]).
+    #[serde(flatten)]
+    pub walls: RecessWalls,
+}
+
+/// What a recognised slot's or channel's own faces bound it with, read after reconciliation
+/// from its defining faces (including end walls claimed then). Absent from records of the
+/// single-family recognisers and from older records.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct RecessWalls {
+    /// The planar side walls, square to `width_axis`, ascending.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wall_faces: Vec<usize>,
+    /// The planar wall closing each end (`lo`, then `hi`) along `long_axis`: the one defining
+    /// plane square to it at that end. `None` where the end is open, rounded, or not one plane.
+    #[serde(default, skip_serializing_if = "no_end_walls")]
+    pub end_walls: [Option<usize>; 2],
+    /// The centre line's end points at `lo` and `hi`, in file coordinates, unrounded (the
+    /// record's scalar positions are published on a 0.01 mm grid).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_lo: Option<Placed<V3>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_hi: Option<Placed<V3>>,
+}
+
+fn no_end_walls(walls: &[Option<usize>; 2]) -> bool {
+    walls.iter().all(Option::is_none)
+}
+
+impl RecessWalls {
+    /// Read from *defining* faces of a recess whose width and length run along axes *w* and
+    /// *l*, centred at *centre* and spanning `lo..hi` along *l* (raw, unpublished values).
+    pub(crate) fn read(
+        part: &Part,
+        defining: &[usize],
+        (w, l): (usize, usize),
+        centre: V3,
+        (lo, hi): (f64, f64),
+    ) -> Self {
+        let axis = |i: usize| {
+            let mut a = [0.; 3];
+            a[i] = 1.;
+            a
+        };
+        let tol = |at: f64| super::policy::length_tol(at.abs(), 1e-9);
+        let mut walls = Self::faces(part, defining, (axis(w), axis(l)), (lo, hi), tol);
+        let point = |at: f64| {
+            let mut p = centre;
+            p[l] = at;
+            Some(Placed::new(p, Grid::Figures(11)))
+        };
+        walls.end_lo = point(lo);
+        walls.end_hi = point(hi);
+        walls
+    }
+
+    /// The side walls among *defining* square to *w*, and the one end wall square to *l* at
+    /// each of the levels `lo` and `hi` along *l* (within `tol(level)`); no end points.
+    fn faces(
+        part: &Part,
+        defining: &[usize],
+        (w, l): (V3, V3),
+        (lo, hi): (f64, f64),
+        tol: impl Fn(f64) -> f64,
+    ) -> Self {
+        let square_to = |d: V3| {
+            move |&f: &usize| match &part.faces[f].surface {
+                Surface::Plane { frame } if geom::dot(frame.z, d).abs() >= 1. - 1e-9 => {
+                    Some((f, geom::dot(frame.origin, d)))
+                }
+                _ => None,
+            }
+        };
+        let mut wall_faces: Vec<usize> = defining
+            .iter()
+            .filter_map(square_to(w))
+            .map(|(f, _)| f)
+            .collect();
+        wall_faces.sort_unstable();
+        wall_faces.dedup();
+        let end = |at: f64| {
+            let tol = tol(at);
+            let mut found: Vec<usize> = defining
+                .iter()
+                .filter_map(square_to(l))
+                .filter(|&(_, level)| (level - at).abs() <= tol)
+                .map(|(f, _)| f)
+                .collect();
+            found.sort_unstable();
+            found.dedup();
+            match found.as_slice() {
+                [one] => Some(*one),
+                _ => None,
+            }
+        };
+        Self {
+            wall_faces,
+            end_walls: [end(lo), end(hi)],
+            end_lo: None,
+            end_hi: None,
+        }
+    }
+
+    /// An oriented slot's walls, read as a principal slot's are, along its own width and long
+    /// directions. Its section is published to 0.0001 and its directions to six decimals, so
+    /// an end wall is matched within the serialization quantum; the end points are where the
+    /// centre line meets each end wall's own plane (else the published section's end), and
+    /// the centre line lies midway between the side wall planes when both sides have one.
+    pub(crate) fn read_oriented(
+        part: &Part,
+        defining: &[usize],
+        slot: &super::oriented_slots::OrientedSlot,
+    ) -> Self {
+        let frame = &slot.source.frame;
+        let (Some(w), Some(l)) = (
+            geom::unit(slot.width_direction),
+            geom::unit(slot.long_direction),
+        ) else {
+            return Self::default();
+        };
+        let origin = *frame.origin.raw();
+        let project = |d: V3| {
+            slot.source
+                .section
+                .boundary
+                .iter()
+                .map(|vertex| {
+                    let [a, b] = vertex.point;
+                    geom::dot(
+                        geom::add(geom::scale(frame.u, a), geom::scale(frame.v, b)),
+                        d,
+                    )
+                })
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| {
+                    (lo.min(x), hi.max(x))
+                })
+        };
+        let (w_lo, w_hi) = project(w);
+        let (lo, hi) = project(l);
+        if !(w_lo.is_finite() && w_hi.is_finite() && lo.is_finite() && hi.is_finite()) {
+            return Self::default();
+        }
+        let base = geom::dot(origin, l);
+        let mut walls = Self::faces(part, defining, (w, l), (base + lo, base + hi), |_| {
+            super::oriented_slots::SERIALIZATION_QUANTUM
+        });
+        let plane = |f: usize| match &part.faces[f].surface {
+            Surface::Plane { frame } => Some((frame.origin, frame.z)),
+            _ => None,
+        };
+        // Midway between the side walls when each side has one, measured from the frame origin.
+        let w_base = geom::dot(origin, w);
+        let sides: Vec<f64> = walls
+            .wall_faces
+            .iter()
+            .filter_map(|&f| plane(f))
+            .map(|(o, _)| geom::dot(o, w) - w_base)
+            .collect();
+        let middle = (w_lo + w_hi) / 2.;
+        let below = sides
+            .iter()
+            .copied()
+            .filter(|&x| x < middle)
+            .reduce(f64::max);
+        let above = sides
+            .iter()
+            .copied()
+            .filter(|&x| x > middle)
+            .reduce(f64::min);
+        let w_mid = match (below, above) {
+            (Some(a), Some(b)) => (a + b) / 2.,
+            _ => middle,
+        };
+        let (d_lo, d_hi) = *slot.source.run_interval.raw();
+        let centre = geom::add(
+            geom::add(origin, geom::scale(w, w_mid)),
+            geom::scale(frame.run, (d_lo + d_hi) / 2.),
+        );
+        let point = |at: f64, wall: Option<usize>| {
+            let along = match wall.and_then(plane) {
+                Some((o, n)) => geom::dot(geom::sub(o, centre), n) / geom::dot(l, n),
+                None => at,
+            };
+            Some(Placed::new(
+                geom::add(centre, geom::scale(l, along)),
+                Grid::Figures(11),
+            ))
+        };
+        walls.end_lo = point(lo, walls.end_walls[0]);
+        walls.end_hi = point(hi, walls.end_walls[1]);
+        walls
+    }
+
+    /// A slot whose side walls are not among its defining faces (one found from its end caps
+    /// alone): the planar faces of its solid on the two wall planes `w_center ± width/2`
+    /// (within the width's publication half-step), facing into the slot and lying within its
+    /// run and depth. Ascending; empty unless both sides have one.
+    fn side_walls(part: &Part, defining: &[usize], slot: &Slot) -> Vec<usize> {
+        let (w, l) = (axis_index(slot.width_axis), axis_index(slot.long_axis));
+        let d = third_axis(w, l);
+        let Some(solid) = defining.first().and_then(|&f| part.faces[f].solid) else {
+            return Vec::new();
+        };
+        let unmeasured = super::unmeasured_faces(part);
+        let centre = *slot.w_center.raw();
+        let half_step = 0.005;
+        let tol = |at: f64| half_step + super::policy::length_tol(at.abs(), 1e-9);
+        let within = |lo: f64, hi: f64, a: f64, b: f64| a >= lo - tol(lo) && b <= hi + tol(hi);
+        let mut sides = [false; 2];
+        let mut found: Vec<usize> = part.solids[solid]
+            .faces
+            .iter()
+            .copied()
+            .filter(|f| !unmeasured.contains(f))
+            .filter(|&f| {
+                let Surface::Plane { frame } = &part.faces[f].surface else {
+                    return false;
+                };
+                let Some(n) = part.face_normal(f, 0., 0.) else {
+                    return false;
+                };
+                let level = frame.origin[w];
+                let side = usize::from(level > centre);
+                let wanted = centre + if side == 1 { 1. } else { -1. } * slot.width / 2.;
+                let b = part.face_bounds(f);
+                let ok = frame.z[w].abs() >= 1. - 1e-9
+                    && (level - wanted).abs() <= tol(wanted)
+                    && n[w] * (centre - level) > 0.
+                    && within(*slot.lo.raw(), *slot.hi.raw(), b.min[l], b.max[l])
+                    && within(*slot.d_lo.raw(), *slot.d_hi.raw(), b.min[d], b.max[d]);
+                if ok {
+                    sides[side] = true;
+                }
+                ok
+            })
+            .collect();
+        if sides != [true, true] {
+            return Vec::new();
+        }
+        found.sort_unstable();
+        found
+    }
+}
+
+/// Read every recognised slot's and channel's [`RecessWalls`] from its final defining faces.
+/// A slot pattern's members are copies of its slots: each takes the walls of the slot it
+/// equals (the first not yet taken), found before the slots change.
+pub(crate) fn read_walls(part: &Part, features: &mut super::Features) {
+    use super::recess_patterns::SlotPattern;
+    let slots = &features.slots;
+    let members: Vec<Vec<Option<usize>>> = features
+        .slot_patterns
+        .iter()
+        .map(|pattern| {
+            let (SlotPattern::SlotGrid { slots: copies, .. }
+            | SlotPattern::SlotArray { slots: copies, .. }) = pattern;
+            let mut taken = vec![false; slots.len()];
+            copies
+                .iter()
+                .map(|copy| {
+                    let k = (0..slots.len()).find(|&k| !taken[k] && slots[k] == *copy)?;
+                    taken[k] = true;
+                    Some(k)
+                })
+                .collect()
+        })
+        .collect();
+    if let Some(defining) = features
+        .defining
+        .get("slots")
+        .filter(|d| d.len() == features.slots.len())
+    {
+        for (slot, faces) in features.slots.iter_mut().zip(defining) {
+            let (w, l) = (axis_index(slot.width_axis), axis_index(slot.long_axis));
+            slot.walls = RecessWalls::read(
+                part,
+                faces,
+                (w, l),
+                slot.raw_center(),
+                (*slot.lo.raw(), *slot.hi.raw()),
+            );
+            if slot.walls.wall_faces.is_empty() {
+                slot.walls.wall_faces = RecessWalls::side_walls(part, faces, slot);
+            }
+        }
+    }
+    for (pattern, members) in features.slot_patterns.iter_mut().zip(members) {
+        let (SlotPattern::SlotGrid { slots: copies, .. }
+        | SlotPattern::SlotArray { slots: copies, .. }) = pattern;
+        for (copy, k) in copies.iter_mut().zip(members) {
+            if let Some(slot) = k.and_then(|k| features.slots.get(k)) {
+                copy.walls = slot.walls.clone();
+            }
+        }
+    }
+    read_oriented_walls(part, features);
+    if let Some(defining) = features
+        .defining
+        .get("channels")
+        .filter(|d| d.len() == features.channels.len())
+    {
+        for (channel, faces) in features.channels.iter_mut().zip(defining) {
+            let (w, l) = (
+                axis_index(channel.width_axis),
+                axis_index(channel.long_axis),
+            );
+            let mut centre = [0.; 3];
+            centre[w] = *channel.w_center.raw();
+            centre[third_axis(w, l)] = (channel.d_lo.raw() + channel.d_hi.raw()) / 2.;
+            channel.walls = RecessWalls::read(
+                part,
+                faces,
+                (w, l),
+                centre,
+                (*channel.lo.raw(), *channel.hi.raw()),
+            );
+        }
+    }
+}
+
+/// Every oriented slot's [`RecessWalls`], and its pattern members', as [`read_walls`] reads a
+/// slot's.
+fn read_oriented_walls(part: &Part, features: &mut super::Features) {
+    use super::oriented_slots::OrientedSlotPattern;
+    let slots = &features.oriented_slots;
+    let members: Vec<Vec<Option<usize>>> = features
+        .oriented_slot_patterns
+        .iter()
+        .map(|pattern| {
+            let (OrientedSlotPattern::OrientedSlotGrid { slots: copies, .. }
+            | OrientedSlotPattern::OrientedSlotArray { slots: copies, .. }) = pattern;
+            let mut taken = vec![false; slots.len()];
+            copies
+                .iter()
+                .map(|copy| {
+                    let k = (0..slots.len()).find(|&k| !taken[k] && slots[k] == *copy)?;
+                    taken[k] = true;
+                    Some(k)
+                })
+                .collect()
+        })
+        .collect();
+    let Some(defining) = features
+        .defining
+        .get("oriented_slots")
+        .filter(|d| d.len() == features.oriented_slots.len())
+    else {
+        return;
+    };
+    for (slot, faces) in features.oriented_slots.iter_mut().zip(defining) {
+        slot.walls = RecessWalls::read_oriented(part, faces, slot);
+    }
+    for (pattern, members) in features.oriented_slot_patterns.iter_mut().zip(members) {
+        let (OrientedSlotPattern::OrientedSlotGrid { slots: copies, .. }
+        | OrientedSlotPattern::OrientedSlotArray { slots: copies, .. }) = pattern;
+        for (copy, k) in copies.iter_mut().zip(members) {
+            if let Some(slot) = k.and_then(|k| features.oriented_slots.get(k)) {
+                copy.walls = slot.walls.clone();
+            }
+        }
+    }
 }
 
 impl Slot {
@@ -117,6 +480,9 @@ pub struct Channel {
     pub d_hi: Placed<f64>,
     pub open_sign: i32,
     pub body_key: Option<BodyKey>,
+    /// The faces bounding the channel, once recognition has finished ([`RecessWalls`]).
+    #[serde(flatten)]
+    pub walls: RecessWalls,
 }
 
 /// What the shared reductions read and rewrite of a slot or pocket.

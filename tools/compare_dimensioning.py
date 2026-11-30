@@ -107,10 +107,19 @@ def q_quantities(doc):
             count = r["count"]
         else:
             role = "pitch" if isinstance(r["pattern"], dict) and "pitch" in r["pattern"] else "location"
-            local_axis = r["kind"].get("location", {}).get("axis", 0)
-            direction = doc["input"]["frame"]["xyz"[local_axis]]
-            world_axis = max(range(3), key=lambda k: abs(direction[k]))
-            along = "xyz"[world_axis] if role == "location" else None
+            location = r["kind"].get("location", {})
+            # `direction` (a unit vector in the part frame); older plans had an integer `axis`.
+            local = location.get("direction")
+            if local is None:
+                local = [1.0 if k == location.get("axis", 0) else 0.0 for k in range(3)]
+            frame = doc["input"]["frame"]
+            world = [sum(local[j] * frame["xyz"[j]][k] for j in range(3)) for k in range(3)]
+            world_axis = max(range(3), key=lambda k: abs(world[k]))
+            principal = abs(abs(world[world_axis]) - 1.0) < 1e-6
+            if role != "location":
+                along = None
+            else:
+                along = "xyz"[world_axis] if principal else "oblique"
             count = r["pattern"]["pitch"]["intervals"] if role == "pitch" else 1
         result.append({"key": [role, round(r["nominal"], 3), along, count], "id": r["id"]})
     return result

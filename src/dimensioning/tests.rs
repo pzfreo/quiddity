@@ -12,15 +12,21 @@ fn input() -> Input {
         },
         bounds: [[0.; 3], [100., 60., 10.]],
         holes: vec![],
+        sizes: vec![],
         patterns: vec![],
         planes: vec![],
         ends: vec![],
+        inclined: vec![],
+        inclined_levels: vec![],
         steps: StepLevels::default(),
         cartesian_envelope: true,
         deferred: vec![],
         datums: vec![],
         round_axes: vec![],
         specified: vec![],
+        contracts: vec![],
+        positioned: vec![],
+        threaded: vec![],
         policy: Policy::default(),
     }
 }
@@ -31,6 +37,7 @@ fn support(id: &str, at: Point, plane: bool) -> Support {
         body: None,
         at,
         plane,
+        tangent: None,
     }
 }
 fn hole(n: usize, x: f64, y: f64) -> Hole {
@@ -43,6 +50,11 @@ fn hole(n: usize, x: f64, y: f64) -> Hole {
         bottom: crate::features::holes::Bottom::Through,
         details: vec![],
         start: vec![],
+        carriers: vec![],
+        stage: vec![],
+        ends: vec![],
+        thread: None,
+        drill: None,
     }
 }
 fn pattern(i: &Input, arrangement: Arrangement) -> Pattern {
@@ -57,7 +69,7 @@ fn loc(id: &str, a: f64, b: f64, plane: bool) -> Required {
         kind: Kind::Location {
             from: support(&format!("{id}:a"), [a, 0., 0.], plane),
             to: support(&format!("{id}:b"), [b, 0., 0.], plane),
-            axis: 0,
+            direction: axis_direction(0),
         },
         nominal: (b - a).abs(),
         count: 1,
@@ -609,7 +621,9 @@ fn swapping_datum_a_replans_hole_locations_from_the_new_datum() {
         ["hole:1", "hole:2"].map(|h| {
             rs.iter()
                 .find_map(|r| match &r.kind {
-                    Kind::Location { from, to, axis: 0 } if to.feature == h => {
+                    Kind::Location { from, to, .. }
+                        if r.kind.axis() == Some(0) && to.feature == h =>
+                    {
                         Some((from.faces.clone(), r.nominal))
                     }
                     _ => None,
@@ -777,9 +791,10 @@ fn a_pitch_witness_pair_lies_on_one_row_not_a_diagonal() {
         .iter()
         .filter(|r| matches!(r.pattern, Some(PatternRole::Pitch { .. })))
     {
-        let Kind::Location { from, to, axis } = &r.kind else {
+        let Kind::Location { from, to, .. } = &r.kind else {
             panic!("pitch must be a location")
         };
+        let axis = &r.kind.axis().unwrap();
         let other = 1 - axis;
         assert!((from.at[other] - to.at[other]).abs() < 1e-9, "{}", r.id);
         assert!((r.nominal - (to.at[*axis] - from.at[*axis]).abs()).abs() < 1e-9);
@@ -806,9 +821,10 @@ fn pitch_endpoints_are_actual_members_with_only_their_own_faces() {
             .iter()
             .filter(|r| matches!(r.pattern, Some(PatternRole::Pitch { .. })))
         {
-            let Kind::Location { from, to, axis } = &r.kind else {
+            let Kind::Location { from, to, .. } = &r.kind else {
                 panic!("pitch must be a location")
             };
+            let axis = &r.kind.axis().unwrap();
             for endpoint in [from, to] {
                 let member = i
                     .holes
@@ -867,7 +883,9 @@ fn a_side_without_a_plane_locates_from_its_curved_end_face_or_reports_no_support
         let (from, n) = rs
             .iter()
             .find_map(|r| match &r.kind {
-                Kind::Location { from, to, axis: 0 } if to.feature == "hole:1" => {
+                Kind::Location { from, to, .. }
+                    if r.kind.axis() == Some(0) && to.feature == "hole:1" =>
+                {
                     Some((from, r.nominal))
                 }
                 _ => None,
@@ -875,7 +893,7 @@ fn a_side_without_a_plane_locates_from_its_curved_end_face_or_reports_no_support
             .unwrap();
         assert_eq!((from.faces.as_slice(), n), (&[face][..], nominal));
         assert!(rs.iter().any(|r| matches!(&r.kind,
-            Kind::Location { from, to, axis: 0 } if from.faces == [50] && to.faces == [51])
+            Kind::Location { from, to, .. } if r.kind.axis() == Some(0) && from.faces == [50] && to.faces == [51])
             && r.nominal == 100.));
         assert!(rs.iter().all(|r| !matches!(&r.kind,
             Kind::Location { from, to, .. } if from.faces.is_empty() || to.faces.is_empty())));
@@ -958,7 +976,9 @@ fn step_and_hole_origins_follow_top_datum_maximum_and_x_max_datum() {
         let nominal = |rs: &[Required], target: &str, axis| {
             rs.iter()
                 .find_map(|r| match &r.kind {
-                    Kind::Location { to, axis: k, .. } if to.feature == target && *k == axis => {
+                    Kind::Location { to, .. }
+                        if to.feature == target && r.kind.axis() == Some(axis) =>
+                    {
                         Some(r.nominal)
                     }
                     _ => None,
@@ -996,8 +1016,9 @@ fn step_and_hole_origins_follow_top_datum_maximum_and_x_max_datum() {
         assert!(
             rs.iter()
                 .filter_map(|r| match &r.kind {
-                    Kind::Location { from, to, axis: k }
-                        if *k == axis && (to.feature == "hole:1" || &to.feature == target) =>
+                    Kind::Location { from, to, .. }
+                        if r.kind.axis() == Some(axis)
+                            && (to.feature == "hole:1" || &to.feature == target) =>
                         Some(from.feature.as_str()),
                     _ => None,
                 })
@@ -1163,10 +1184,9 @@ fn pocket_floor_is_deferred_and_never_acquires_a_step_height() {
     assert!(!pockets.is_empty());
     assert!(i.steps.heights.is_empty());
     let (rs, cs) = plan(&i);
-    // The envelope, and an interim location of the floor's recognised step level: the pocket
-    // family is not dimensioned by the planner yet (after 0.7.0), so its floor level is located
-    // as a shoulder, never as a height on the ladder.
-    assert_eq!(rs.len(), 4);
+    // The envelope, and the pocket's plane levels (its floor and four walls), each located from
+    // its axis's origin as a shoulder, never as a height on the ladder.
+    assert_eq!(rs.len(), 8);
     let floor: Vec<_> = i.steps.shoulders.iter().filter(|p| p.axis == 2).collect();
     assert_eq!(floor.len(), 1);
     assert!(
@@ -1213,21 +1233,46 @@ fn arbitrary_interior_planes_are_not_step_requirements() {
 }
 
 #[test]
-fn turned_body_envelope_is_explicitly_deferred() {
+fn turned_envelope_states_its_length_and_outer_diameter() {
+    // A turned envelope has no Cartesian box extents: its length between the end planes, and
+    // its outer diameter as a diameter (the pin: 32 overall, the 10 mm step is the OD). Nothing
+    // is left deferred to the envelope.
+    let (i, rs, cs) = specify_part("pin.step.gz");
+    assert!(!i.cartesian_envelope);
+    let lengths: Vec<_> = rs
+        .iter()
+        .filter(|r| {
+            matches!(&r.kind, Kind::Location { from, to, .. }
+            if r.kind.axis() == Some(2) && from.plane && to.plane && r.covers.contains(&from.feature)
+                && r.covers.contains(&to.feature))
+        })
+        .map(|r| r.nominal)
+        .collect();
+    assert_eq!(lengths, [32.]);
+    assert!(!rs.iter().any(
+        |r| matches!(&r.kind, Kind::Location { .. } if r.kind.axis() != Some(2)
+        && r.covers.len() == 2 && r.covers.iter().all(|c| c.starts_with("end:")))
+    ));
+    assert!(rs.iter().any(|r| r.nominal == 10.
+        && matches!(
+            &r.kind,
+            Kind::Size {
+                kind: SizeKind::Diameter,
+                ..
+            }
+        )));
+    assert!(!cs.iter().any(|c| c.id.starts_with("deferred:envelope:")));
+    // Without a turned step on the outline (the disc), the envelope cylinder states it.
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/turned_body_disc.step");
     let part = crate::read_step_file(&path).unwrap();
-    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let mut i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
     assert!(!i.cartesian_envelope);
-    let (rs, cs) = plan(&i);
-    assert!(rs.iter().all(|r| matches!(r.kind, Kind::Size { .. })
-        || r.covers.iter().all(|c| !c.starts_with("envelope:"))));
-    assert_eq!(
-        cs.iter()
-            .filter(|c| c.id.starts_with("deferred:envelope:"))
-            .count(),
-        3
-    );
+    i.sizes
+        .retain(|s| s.support.feature.starts_with("envelope:"));
+    assert_eq!(i.sizes.len(), 1);
+    let across = i.bounds[1][0] - i.bounds[0][0];
+    assert!((i.sizes[0].size.nominal - across).abs() < 1e-6);
 }
 
 #[test]
@@ -1389,6 +1434,22 @@ fn oblique_counterbore_depth_starts_at_the_axis_entry_plane_intersection() {
         .max_by(f64::total_cmp)
         .unwrap();
     assert!((end - dot(point, axis) - required.nominal).abs() < 0.0000005);
+
+    // CTC-04's ⌀12 drill-point holes under ⌀20 × 20 counterbores: drilled 20 from the
+    // counterbore floor (their threaded drilling depth, `drill`), 40 from the face.
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/ap242/nist/nist_ctc_04_asme1_ap242.stp.gz");
+    let part = crate::read_step_file(&path).unwrap();
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let drilled: Vec<_> = i.holes.iter().filter(|h| h.drill.is_some()).collect();
+    assert_eq!(drilled.len(), 4);
+    for h in drilled {
+        let d = h.drill.as_ref().unwrap();
+        // From the face (planes 394 and 401) 40; from the coplanar counterbore floors 20.
+        assert_eq!((h.depth, &h.start[..]), (Some(40.), &[394, 401][..]));
+        assert_eq!((d.depth, &d.start[..]), (20., &[68, 73, 82, 87][..]));
+        assert!((d.ends[1].station - d.ends[0].station - 20.).abs() < 1e-6);
+    }
 }
 
 #[test]
@@ -1678,8 +1739,8 @@ fn step_heights_sit_on_exact_plane_stations_and_split_mixed_clusters() {
     let on = required
         .iter()
         .filter(|r| {
-            matches!(&r.kind, Kind::Location { to, axis: 2, .. }
-            if (to.at[2] - station.support.at[2]).abs() < 1e-4)
+            matches!(&r.kind, Kind::Location { to, .. }
+            if r.kind.axis() == Some(2) && (to.at[2] - station.support.at[2]).abs() < 1e-4)
         })
         .count();
     assert_eq!(on, 1);
@@ -1748,7 +1809,7 @@ fn a_chamfered_bores_depth_starts_at_the_face_it_is_drilled_from() {
         .unwrap();
     assert_eq!(depth.nominal, 101.6);
     assert!(!rs.iter().any(|r| matches!(&r.kind,
-        Kind::Location { to, axis: 2, .. } if to.faces == [38])));
+        Kind::Location { to, .. } if r.kind.axis() == Some(2) && to.faces == [38])));
     // The spindle: the 4.2 bore under a 0.8 mm chamfer on the top face (0), floor face 5.
     let i = read("spindle-sample.step.gz");
     let hole = i.holes.iter().find(|h| h.diameter == 4.2).unwrap();
@@ -1777,11 +1838,11 @@ fn curved_ends_are_measured_at_their_tangent_on_real_parts() {
     let from_end = |rs: &[Required], to: &str, axis: usize| {
         rs.iter()
             .find_map(|r| match &r.kind {
-                Kind::Location {
-                    from,
-                    to: t,
-                    axis: k,
-                } if *k == axis && t.feature == to && from.feature.starts_with("end:") => {
+                Kind::Location { from, to: t, .. }
+                    if r.kind.axis() == Some(axis)
+                        && t.feature == to
+                        && from.feature.starts_with("end:") =>
+                {
                     Some((from.clone(), r.nominal))
                 }
                 _ => None,
@@ -1802,8 +1863,8 @@ fn curved_ends_are_measured_at_their_tangent_on_real_parts() {
     }
     assert!(
         rs.iter()
-            .any(|r| matches!(&r.kind, Kind::Location { from, to, axis: 0 }
-        if from.feature.starts_with("end:") && to.feature.starts_with("end:"))
+            .any(|r| matches!(&r.kind, Kind::Location { from, to, .. }
+        if r.kind.axis() == Some(0) && from.feature.starts_with("end:") && to.feature.starts_with("end:"))
                 && (r.nominal - 680.).abs() < 1e-6)
     );
     // cgb202: hole 1279 from the true x extreme, not from plane 1634 inside it.
@@ -1812,9 +1873,24 @@ fn curved_ends_are_measured_at_their_tangent_on_real_parts() {
     assert_eq!(from.at[0], i.bounds[0][0]);
     assert!(!from.faces.contains(&1634));
     // threaded_connector_109: hole 155 is located on x and y, not dropped.
-    let (_, rs) = planned("cadgenbench/threaded_connector_109.step");
+    // threaded_connector_109: hole 155 is not dropped silently on x and y: it lies on the axis of
+    // the round outline, which locates it (conveyed so), and its curved end is that outline.
+    let (i, _) = planned("cadgenbench/threaded_connector_109.step");
+    let cs = plan(&i).1;
     for axis in [0, 1] {
-        assert!(from_end(&rs, "hole:155", axis).1 > 1.);
+        assert!(cs.iter().any(|c| c.id.starts_with("dim:end:")
+            && c.id.ends_with(&format!("/to/hole:155/{axis}"))
+            && c.why.starts_with("on the axis:")));
+    }
+    // So are the planes through that axis (65.47, the radius, from the tangent).
+    for plane in [
+        "plane:182.206.225.249.284.308/0",
+        "plane:170.194.237.261.272.296/1",
+    ] {
+        assert!(
+            cs.iter()
+                .any(|c| c.id.ends_with(plane) && c.why.starts_with("on the axis:"))
+        );
     }
 }
 #[test]
@@ -1835,12 +1911,35 @@ fn a_plain_blind_holes_floor_gets_no_shoulder_on_specifys_parts() {
             .collect::<Vec<_>>()
     };
     assert_eq!(shoulders("pin.step.gz"), [("plane:2".to_string(), 0)]);
-    let assembly = shoulders("assembly.step.gz");
+    // The floor is not dropped silently: its location is conveyed by the depth.
+    let (_, _, cs) = specify_part("pin.step.gz");
+    let c = cs
+        .iter()
+        .find(|c| c.id == "dim:plane:6/to/plane:5/2")
+        .unwrap();
+    assert_eq!(c.by, ["dim:hole:3.5/bore.depth"]);
+    // Each pin of the assembly: its bottom (z 3.616) and shoulder (15.616) are located, but not
+    // its bore floor, 8 below its top face (27.616).
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/specify/assembly.step.gz");
+    let part = crate::read_step_file(&path).unwrap();
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let floor = i.bounds[1][2] - 8.;
     for body in [1, 2] {
-        assert_eq!(
-            assembly.iter().filter(|(_, b)| *b == body).count(),
-            1,
-            "{assembly:?}"
+        let mut stations: Vec<_> = i
+            .steps
+            .shoulders
+            .iter()
+            .filter(|p| p.body == body && p.axis == 2)
+            .map(|p| ((p.support.at[2] - i.bounds[0][2]) * 1000.).round() / 1000.)
+            .collect();
+        stations.sort_by(f64::total_cmp);
+        assert_eq!(stations, [10., 22.], "body {body}");
+        assert!(
+            i.steps
+                .shoulders
+                .iter()
+                .all(|p| p.axis != 2 || (p.support.at[2] - floor).abs() > 1e-3)
         );
     }
 }
@@ -1876,12 +1975,18 @@ fn stated_locations_are_one_chain_the_plan_connects_once() {
     let x_from_4: Vec<_> = rs
         .iter()
         .filter(|r| {
-            matches!(&r.kind, Kind::Location { from, to, axis: 0 }
-            if from.feature == "plane:4" && to.plane)
+            matches!(&r.kind, Kind::Location { from, to, .. }
+            if r.kind.axis() == Some(0) && from.feature == "plane:4" && to.plane)
         })
         .map(|r| r.id.as_str())
         .collect();
-    assert_eq!(x_from_4, ["dim:plane:4/to/plane:24/0"]);
+    // Other x levels (2.2) are located from plane 4 too; of the chain, only 24 is.
+    assert!(x_from_4.contains(&"dim:plane:4/to/plane:24/0"));
+    assert!(
+        !x_from_4
+            .iter()
+            .any(|id| id.ends_with("plane:20.28/0") || id.ends_with("plane:8.44/0"))
+    );
     for id in [
         "dim:plane:4/to/plane:8.44/0",
         "dim:plane:4/to/plane:20.28/0",
@@ -1959,4 +2064,1222 @@ fn counterbored_depths_count_from_the_face_and_a_stated_floor_depth_keeps_its_st
         "{}",
         c.why
     );
+}
+
+fn specify_part(name: &str) -> (Input, Vec<Required>, Vec<Conveyed>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/specify")
+        .join(name);
+    let part = crate::read_step_file(&path).unwrap();
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let (rs, cs) = plan(&i);
+    (i, rs, cs)
+}
+
+#[test]
+fn turned_step_diameters_are_stated_on_their_cylinders() {
+    // Specify's general.rs:296-307: each turned step's diameter, on its cylinder faces (the pin's
+    // 10 and 6), no longer deferred.
+    let (i, rs, cs) = specify_part("pin.step.gz");
+    let mut diameters: Vec<_> = rs
+        .iter()
+        .filter_map(|r| match &r.kind {
+            Kind::Size {
+                feature,
+                role,
+                kind: SizeKind::Diameter,
+            } if feature.starts_with("turned_steps:") && role == "diameter" => {
+                Some((feature.clone(), r.nominal))
+            }
+            _ => None,
+        })
+        .collect();
+    diameters.sort_by(|a, b| a.1.total_cmp(&b.1));
+    assert_eq!(
+        diameters,
+        [
+            ("turned_steps:4".into(), 6.),
+            ("turned_steps:0".into(), 10.)
+        ]
+    );
+    let part = crate::read_step_file(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/specify/pin.step.gz"),
+    )
+    .unwrap();
+    for s in &i.sizes {
+        assert!(!s.support.faces.is_empty());
+        assert!(s.support.faces.iter().all(|&f| matches!(
+            part.faces[f].surface,
+            crate::kernel::geom::Surface::Cylinder { .. }
+        )));
+    }
+    assert!(
+        !cs.iter()
+            .any(|c| c.id.starts_with("deferred:turned_steps:"))
+    );
+}
+
+#[test]
+fn every_interior_plane_level_is_located_at_its_exact_station() {
+    // Specify's general.rs levels: every plane level of the pocket, slot, channel, flat and
+    // turned families, and planes no family claims, is located from its axis's origin at the
+    // plane's own station; none is left deferred as a non-step plane or turned profile.
+    for name in ["GRM-02_shaft.step.gz", "general_locations_plate.step.gz"] {
+        let (i, rs, cs) = specify_part(name);
+        for p in &i.planes {
+            let at = p.support.at[p.axis];
+            if (at - i.bounds[0][p.axis]).abs() < 1e-4 || (at - i.bounds[1][p.axis]).abs() < 1e-4 {
+                continue;
+            }
+            let located = rs.iter().any(|r| {
+                matches!(&r.kind, Kind::Location { to, .. }
+                    if r.kind.axis() == Some(p.axis) && to.body == p.support.body && to.at[p.axis] == at)
+            }) || cs.iter().any(|c| {
+                c.id.ends_with(&format!("/to/{}/{}", p.support.feature, p.axis))
+            });
+            let hole_floor = i
+                .holes
+                .iter()
+                .any(|h| p.support.faces.iter().any(|f| h.support.faces.contains(f)));
+            assert!(
+                located || hole_floor,
+                "{name}: {} at {at}",
+                p.support.feature
+            );
+        }
+        assert!(
+            !cs.iter()
+                .any(|c| c.why.contains("non-step plane") || c.why.contains("turned profile")),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn depth_spans_and_stated_locations_close_station_paths() {
+    // Specify's station_path: a depth's span is an edge of the walk, so the counterbore floor
+    // (plane 26.27) located from plane 4 is determined by the top (plane 2) and the counterbore
+    // depth, and conveyed by them.
+    let (mut i, rs, cs) = specify_part("general_locations_plate.step.gz");
+    let floor = "dim:plane:4/to/plane:26.27/2";
+    let depth = "dim:hole:13.25/counterbore.depth";
+    assert!(!rs.iter().any(|r| r.id == floor) && rs.iter().any(|r| r.id == depth));
+    let c = cs.iter().find(|c| c.id == floor).unwrap();
+    assert_eq!(c.by, [depth, "dim:plane:4/to/plane:2/2"]);
+    // Stated locations of the top and the floor, of any tolerance, join the depth's entry and
+    // floor: the generated depth states nothing new.
+    let plane = |f: &str| {
+        i.planes
+            .iter()
+            .find(|p| p.support.feature == f)
+            .unwrap()
+            .support
+            .clone()
+    };
+    i.specified = ["plane:2", "plane:26.27"]
+        .iter()
+        .map(|to| {
+            let mut r = super::rules::location(&plane("plane:4"), &plane(to), 2, None, &i);
+            r.id = format!("stored:{to}");
+            r.tolerance = Tolerance::Explicit("file".into());
+            r
+        })
+        .collect();
+    let (rs, cs) = plan(&i);
+    assert!(!rs.iter().any(|r| r.id == depth));
+    let c = cs.iter().find(|c| c.id == depth).unwrap();
+    assert_eq!(c.by, ["stored:plane:2", "stored:plane:26.27"]);
+}
+
+#[test]
+fn inclined_holes_and_planes_are_located_along_their_normals() {
+    // A location is along a direction: older JSON's integer axis still reads.
+    let old = r#"{"location":{"from":{"feature":"a","faces":[1],"body":0,"at":[0,0,1],"plane":true},
+        "to":{"feature":"b","faces":[2],"body":0,"at":[0,0,3],"plane":true},"axis":2}}"#;
+    let kind: Kind = serde_json::from_str(old).unwrap();
+    assert!(matches!(&kind, Kind::Location { direction, .. } if *direction == [0., 0., 1.]));
+    assert_eq!(kind.axis(), Some(2));
+    // CTC-03: the 45-degree holes 77-80 (Specify's locations.rs along/references/distance) are
+    // located along y and along the inclined face's normal, from plane 45 (12.7 and 44.45).
+    let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(corpus).join("nist/nist_ctc_03_asme1_rc.stp");
+    let part = crate::read_step_file(&path).unwrap();
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let (rs, _) = plan(&i);
+    let of = |hole: &str| {
+        let mut v: Vec<_> = rs
+            .iter()
+            .filter(|r| r.covers.iter().any(|c| c == hole))
+            .filter_map(|r| match &r.kind {
+                Kind::Location {
+                    from, direction, ..
+                } => Some((from.feature.clone(), *direction, r.nominal)),
+                _ => None,
+            })
+            .collect();
+        v.sort_by(|a, b| a.0.cmp(&b.0));
+        v
+    };
+    for (hole, along) in [("hole:77", 12.7), ("hole:79", 44.45)] {
+        let v = of(hole);
+        assert_eq!(v.len(), 2, "{v:?}");
+        assert_eq!((v[0].0.as_str(), v[0].1[1]), ("plane:45", 0.));
+        assert!((v[0].1[0] * v[0].1[0] + v[0].1[2] * v[0].1[2] - 1.).abs() < 1e-9);
+        assert!((v[0].2 - along).abs() < 1e-6, "{v:?}");
+        assert_eq!(v[1].1, axis_direction(1));
+        let hole = i.holes.iter().find(|h| h.support.feature == hole).unwrap();
+        assert!(super::rules::principal(hole.direction).is_none());
+        assert!(super::rules::station(hole.direction, v[0].1).abs() < 1e-6);
+    }
+    assert!(i.inclined.iter().any(|p| p.support.feature == "plane:45"));
+    // The lines' own origin planes (45, 5) are reported, not silently unlocated.
+    let (_, cs) = plan(&i);
+    for origin in ["deferred:inclined origin:45", "deferred:inclined origin:5"] {
+        let c = cs.iter().find(|c| c.id == origin).unwrap();
+        assert!(
+            c.by.is_empty()
+                && c.why
+                    .starts_with("deferred: an inclined plane's own position")
+        );
+    }
+}
+
+#[test]
+fn a_location_contract_is_planned_before_a_general_neighbour_can_swallow_it() {
+    // Specify's answered hole.position: hole 1 is positioned (Basic) from datums A and B; hole 2
+    // shares its x station but is General. The contract's claims are planned before coincident
+    // consolidation: hole 1's Basic x location survives beside hole 2's General one, and hole 1's
+    // generated General locations are the contract's.
+    let mut i = input();
+    box_planes(&mut i);
+    i.holes = vec![hole(1, 20., 30.), hole(2, 20., 45.)];
+    i.datums = vec![
+        Datum::new("A".into(), vec![1000]),
+        Datum::new("B".into(), vec![1002]),
+    ];
+    let (rs, _) = plan(&i);
+    let x = |rs: &[Required]| {
+        rs.iter()
+            .filter(|r| r.kind.axis() == Some(0) && r.covers.iter().all(|c| c.starts_with("hole:")))
+            .map(|r| (r.id.clone(), r.tolerance.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(x(&rs).len(), 1, "{:?}", x(&rs));
+    i.contracts = vec![Contract::new(
+        vec!["hole:1".into()],
+        Tolerance::Basic,
+        vec!["A".into(), "B".into()],
+    )];
+    let (rs, cs) = plan(&i);
+    assert_eq!(
+        x(&rs),
+        [
+            (
+                "contract:dim:plane:0:min/to/hole:1/0".into(),
+                Tolerance::Basic
+            ),
+            ("dim:plane:0:min/to/hole:2/0".into(), Tolerance::General),
+        ]
+    );
+    for axis in [0, 1] {
+        let id = format!("dim:plane:{axis}:min/to/hole:1/{axis}");
+        let c = cs.iter().find(|c| c.id == id).unwrap();
+        assert_eq!(c.by, [format!("contract:{id}")]);
+    }
+    // A contract naming no datums governs only pitches and bolt circles: none here.
+    i.contracts[0].datums.clear();
+    assert!(!plan(&i).0.iter().any(|r| r.id.starts_with("contract:")));
+}
+
+#[test]
+fn depths_publish_their_stage_and_anchored_ends() {
+    // Specify's writer recomputed these (depth_cylinders, planar_depth_entry, resolve_depth_kind):
+    // each depth's ends lie on real geometry and span its nominal within the published 0.01 mm.
+    let check = |i: &Input| {
+        let mut kinds = std::collections::BTreeSet::new();
+        for h in &i.holes {
+            let bore = h
+                .depth
+                .filter(|_| h.bottom != crate::features::holes::Bottom::Through)
+                .map(|d| (d, &h.stage, &h.ends, &h.start));
+            let steps = h
+                .details
+                .iter()
+                .filter(|s| s.role.ends_with(".depth"))
+                .map(|s| (s.nominal, &s.stage, &s.ends, &s.start));
+            for (nominal, stage, ends, start) in bore.into_iter().chain(steps) {
+                assert!(
+                    !stage.is_empty() && ends.len() == 2,
+                    "{}",
+                    h.support.feature
+                );
+                assert!(((ends[1].station - ends[0].station).abs() - nominal).abs() < 0.0051);
+                if !start.is_empty() {
+                    assert!(
+                        matches!(&ends[0].anchor, Anchor::Faces(f) if f.iter().all(|x| start.contains(x)))
+                    );
+                }
+                kinds.insert(match &ends[1].anchor {
+                    Anchor::Faces(_) => "faces",
+                    Anchor::Edges(_) => "edges",
+                    Anchor::AxisPoint { .. } => "axis point",
+                });
+            }
+        }
+        kinds
+    };
+    // The pin's 8 mm bore ends on its flat floor (face 5); the plate's counterbore on its floor.
+    let (i, _, _) = specify_part("pin.step.gz");
+    check(&i);
+    assert!(matches!(&i.holes[0].ends[1].anchor, Anchor::Faces(f) if f == &[5]));
+    let (i, _, _) = specify_part("general_locations_plate.step.gz");
+    check(&i);
+    let cbore = i
+        .holes
+        .iter()
+        .flat_map(|h| &h.details)
+        .find(|s| s.role == "counterbore.depth")
+        .unwrap();
+    assert!(matches!(&cbore.ends[1].anchor, Anchor::Faces(f) if f == &[26]));
+    // CTC-04's drilled bores end on their drill-point rims.
+    let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(&corpus).join("nist/nist_ctc_04_asme1_rd.stp");
+    let part = crate::read_step_file(&path).unwrap();
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    assert!(check(&i).contains("edges"));
+    // An inch part's counterbores (20.6375 published as 20.64) still find their stage.
+    let path = std::path::PathBuf::from(&corpus).join("nist/nist_ftc_06_asme1_rd.stp");
+    let part = crate::read_step_file(&path).unwrap();
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    check(&i);
+}
+
+#[test]
+fn a_positioned_holes_shared_offset_keeps_its_unpositioned_part() {
+    // Specify's retain_unpositioned_targets: hole 1 is positioned by a position tolerance; hole 2
+    // shares its x station, so one General x location covers both. It keeps hole 2's part: its
+    // target moves to hole 2 and its covers drop hole 1. Hole 1's own y location, which no
+    // unpositioned member shares, is kept as it is.
+    let mut i = input();
+    box_planes(&mut i);
+    i.holes = vec![hole(1, 20., 30.), hole(2, 20., 45.)];
+    i.positioned = vec!["hole:1".into()];
+    let (rs, _) = plan(&i);
+    let row = |id: &str| rs.iter().find(|r| r.id == id).unwrap();
+    let x = row("dim:plane:0:min/to/hole:1/0");
+    assert!(matches!(&x.kind, Kind::Location { to, .. } if to.feature == "hole:2"));
+    assert_eq!(x.covers, ["hole:2"]);
+    assert_eq!(row("dim:plane:1:min/to/hole:1/1").covers, ["hole:1"]);
+}
+
+#[test]
+fn holes_on_a_round_outlines_axis_need_no_location_across_it() {
+    // The pin's coaxial 4.2 bore and the spindle's cross hole 7 lie on their OD's axis: a location
+    // from the OD's tangent (just the radius) is conveyed. The spindle's hole 7 keeps its axial one.
+    let on_axis = |cs: &[Conveyed], id: &str| {
+        let c = cs.iter().find(|c| c.id == id).unwrap();
+        assert!(
+            c.by.is_empty() && c.why.starts_with("on the axis:"),
+            "{c:?}"
+        );
+    };
+    let (i, rs, cs) = specify_part("pin.step.gz");
+    for axis in [0, 1] {
+        on_axis(
+            &cs,
+            &format!("dim:end:0:axis:{axis}:min/to/hole:3.5/{axis}"),
+        );
+    }
+    assert!(
+        !rs.iter()
+            .any(|r| r.kind.axis().is_some() && r.covers.iter().any(|c| c == "hole:3.5"))
+    );
+    // The end support says where the bound touches the cylinder (face 0, radius 5).
+    let end = i
+        .ends
+        .iter()
+        .find(|e| e.support.feature == "end:0:axis:0:min")
+        .unwrap();
+    let t = end.support.tangent.as_ref().unwrap();
+    assert_eq!((t.face, t.radius), (0, 5.));
+    assert!((t.point[0] - i.bounds[0][0]).abs() < 1e-6);
+    let (_, rs, cs) = specify_part("spindle-sample.step.gz");
+    on_axis(&cs, "dim:end:9:axis:1:min/to/hole:7/1");
+    assert!(rs.iter().any(|r| r.id == "dim:plane:10/to/hole:7/2"));
+    // GRM-02's 8 mm bar: its transverse extent is its diameter, not a face-to-itself location;
+    // its cross hole 14 is on the axis.
+    let (_, rs, cs) = specify_part("GRM-02_shaft.step.gz");
+    let extent = cs
+        .iter()
+        .find(|c| c.id == "dim:end:0.1:axis:1:min/to/end:0.1:axis:1:max/1")
+        .unwrap();
+    assert_eq!(extent.by, ["dim:envelope:0.1/diameter"]);
+    assert!(
+        rs.iter()
+            .any(|r| r.id == "dim:envelope:0.1/diameter" && r.nominal == 8.)
+    );
+    on_axis(&cs, "dim:end:0.1:axis:1:min/to/hole:14/1");
+}
+
+#[test]
+fn ramp_shoulder_stations_have_their_own_physical_faces() {
+    // CTC-04's inclined face 393 bounds two x shoulders (60.016 and 130.016): each station gets
+    // the faces that end there (398, 399), at their exact bound, so the two no longer share one
+    // face set (Specify's length:planes:234-393 id clash). Where a plane of the body lies at the
+    // exact station (mfcad 10224's plane 15) it is the shoulder's face, stated once.
+    let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
+        return;
+    };
+    let read = |name: &str| {
+        let part = crate::read_step_file(&std::path::PathBuf::from(&corpus).join(name)).unwrap();
+        Input::from_recognition(&part, vec![], Policy::default()).unwrap()
+    };
+    let i = read("nist/nist_ctc_04_asme1_rd.stp");
+    let ramp: Vec<_> = i
+        .steps
+        .shoulders
+        .iter()
+        .filter(|p| p.axis == 0 && p.support.faces.contains(&393))
+        .map(|p| (p.support.faces.clone(), p.support.at[0]))
+        .collect();
+    assert_eq!(ramp.len(), 2, "{ramp:?}");
+    assert_ne!(ramp[0].0, ramp[1].0);
+    assert!(
+        ramp.iter().any(|(f, _)| f.contains(&398)) && ramp.iter().any(|(f, _)| f.contains(&399))
+    );
+    let i = read("mfcadpp/10224.step");
+    let s = i
+        .steps
+        .shoulders
+        .iter()
+        .find(|p| p.axis == 0 && p.support.faces.contains(&3))
+        .unwrap();
+    assert!(s.support.plane && s.support.faces.contains(&15));
+    let plane15 = i.planes.iter().find(|p| p.support.faces == [15]).unwrap();
+    assert_eq!(s.support.at[0], plane15.support.at[0]);
+    let rs = plan(&i).0;
+    assert!(!rs.iter().any(|r| r.id == "dim:plane:0/to/plane:15/0"));
+    assert!(
+        rs.iter()
+            .any(|r| r.id.starts_with("dim:plane:0/to/shoulder:3:")
+                && r.covers.contains(&"plane:15".to_string()))
+    );
+}
+#[cfg(feature = "presentation")]
+#[test]
+fn located_reads_where_the_files_pmi_locates_holes() {
+    // Specify's feature_table.rs Located: CTC-04's one location dimension on a hole locates it
+    // along its measured direction (y, from the dimension's own geometry), and the hole on the
+    // same line too; CTC-01's datum holes B and C are origins across their axes.
+    let read = |name: &str| {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/ap242/nist")
+            .join(name);
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(
+            &mut flate2::read::GzDecoder::new(std::fs::File::open(&path).unwrap()),
+            &mut bytes,
+        )
+        .unwrap();
+        let defs = crate::kernel::step::read_part_definitions(&bytes).unwrap();
+        let doc = crate::kernel::p21::Document::parse(bytes).unwrap();
+        let pmi = crate::kernel::pmi::read(&doc, &defs)
+            .unwrap()
+            .parts
+            .remove(0);
+        let part = crate::read_step_file(&path).unwrap();
+        let found = located(&part, &crate::correspondence::recognise(&part), &pmi);
+        (pmi, found)
+    };
+    let (pmi, found) = read("nist_ctc_04_asme1_ap242.stp.gz");
+    let y: Vec<_> = found
+        .iter()
+        .filter(|l| l.direction.is_some_and(|d| (d[1].abs() - 1.).abs() < 1e-9))
+        .collect();
+    assert_eq!(
+        y.iter().map(|l| l.feature.as_str()).collect::<Vec<_>>(),
+        ["hole:15.16", "hole:53.54"]
+    );
+    for l in &y {
+        let [LocatedBy::Dimension(d)] = l.by[..] else {
+            panic!("{l:?}")
+        };
+        assert!(matches!(
+            pmi.dimensions[d].kind,
+            pmi::DimensionKind::Location { .. }
+        ));
+    }
+    let (_, found) = read("nist_ctc_01_asme1_ap242-e1.stp.gz");
+    assert!(
+        found
+            .iter()
+            .any(|l| l.direction.is_none() && matches!(l.by[..], [LocatedBy::Datum(_)]))
+    );
+}
+
+#[test]
+fn lengths_below_the_published_resolution_are_coincidences() {
+    // Plans publish to 0.01 mm: a location under 0.005 reads 0.00 (cgb243's 0.00043 between two
+    // inclined planes is conveyed as zero length), and a plane 3 µm inside a curved end's tangent
+    // (cgb241's plane 21) is on the bound, its origin, not 0.0029 from it.
+    let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
+        return;
+    };
+    let planned = |name: &str| {
+        let part = crate::read_step_file(&std::path::PathBuf::from(&corpus).join(name)).unwrap();
+        plan(&Input::from_recognition(&part, vec![], Policy::default()).unwrap())
+    };
+    let (rs, cs) = planned("cadgenbench_inputs/cgb243.step.gz");
+    // The line is rooted at its end plane with the smaller face ids (231), whatever the pose.
+    let id = "dim:plane:231/to/plane:236/normal";
+    assert!(!rs.iter().any(|r| r.id == id));
+    assert!(
+        cs.iter()
+            .any(|c| c.id == id && c.why.starts_with("zero length"))
+    );
+    let (rs, _) = planned("cadgenbench_inputs/cgb241.step");
+    assert!(rs.iter().all(
+        |r| matches!(&r.kind, Kind::Location { .. }) && r.nominal >= RESOLUTION
+            || matches!(&r.kind, Kind::Size { .. })
+    ));
+    assert!(
+        rs.iter()
+            .any(|r| r.id.starts_with("dim:plane:21/to/") && r.kind.axis() == Some(0))
+    );
+}
+
+#[test]
+fn draft_faces_are_deferred_and_designed_inclines_located() {
+    // Paul (finding 1, option a): a plane within Policy::draft_angle_max_deg (5) of a principal
+    // direction is a draft face, deferred with its inclination, never located. FTC-07's 1 and 2
+    // degree faces are all deferred; CTC-02's compound 10.4 degree faces stay located; with the
+    // threshold at 0, FTC-07's draft faces are located again.
+    let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
+        return;
+    };
+    let tilt = |d: &Point| {
+        d.iter()
+            .fold(0f64, |m, x| m.max(x.abs()))
+            .min(1.)
+            .acos()
+            .to_degrees()
+    };
+    let planned = |name: &str, policy: Policy| {
+        let part = crate::read_step_file(&std::path::PathBuf::from(&corpus).join(name)).unwrap();
+        let i = Input::from_recognition(&part, vec![], policy).unwrap();
+        let (rs, cs) = plan(&i);
+        (i, rs, cs)
+    };
+    let inclined = |rs: &[Required]| -> Vec<f64> {
+        rs.iter()
+            .filter_map(|r| match &r.kind {
+                Kind::Location { direction, .. } if r.kind.axis().is_none() => {
+                    Some(tilt(direction))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let (i, rs, cs) = planned("nist/nist_ftc_07_asme1_rd.stp", Policy::default());
+    assert!(inclined(&rs).iter().all(|t| *t > 5.));
+    // The Input keeps the draft faces with their inclinations; only `plan` defers them.
+    assert!(i.inclined.iter().any(|p| tilt(&p.direction) < 5.));
+    let drafts: Vec<_> = cs
+        .iter()
+        .filter(|c| c.id.starts_with("deferred:inclined plane:"))
+        .collect();
+    assert!(!drafts.is_empty());
+    assert!(
+        drafts
+            .iter()
+            .all(|c| c.why.contains("(a draft face) has no principal station"))
+    );
+    let (_, rs, _) = planned("nist/nist_ctc_02_asme1_rc.stp", Policy::default());
+    assert!(inclined(&rs).iter().any(|t| (t - 10.4).abs() < 0.05));
+    assert!(inclined(&rs).iter().all(|t| *t > 5.));
+    let policy = Policy {
+        draft_angle_max_deg: 0.,
+        ..Default::default()
+    };
+    let (_, rs, _) = planned("nist/nist_ftc_07_asme1_rd.stp", policy);
+    assert!(inclined(&rs).iter().any(|t| *t < 5.));
+}
+
+#[test]
+fn hole_sizes_and_locations_are_carried_on_the_bore_not_its_floor() {
+    // Specify's bore_supports (bug 4): CTC-05's hole 37.38 keeps its id, but its locations sit on
+    // its bore (37), not its flat floor (38); string_post's blind 17.19 is carried on 17 alone,
+    // so a group with hole 5 is {5, 17}.
+    let (i, rs, _) = specify_part("nist_ctc_05_asme1_ap242.stp.gz");
+    let h = i
+        .holes
+        .iter()
+        .find(|h| h.support.feature == "hole:37.38")
+        .unwrap();
+    assert_eq!(
+        (h.support.faces.as_slice(), h.carriers.as_slice()),
+        (&[37, 38][..], &[37][..])
+    );
+    let r = rs
+        .iter()
+        .find(|r| r.id == "dim:plane:9/to/hole:37.38/0")
+        .unwrap();
+    assert!(matches!(&r.kind, Kind::Location { to, .. } if to.faces == [37]));
+    let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
+        return;
+    };
+    let part =
+        crate::read_step_file(&std::path::PathBuf::from(corpus).join("gramel/string_post.step"))
+            .unwrap();
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let h = i
+        .holes
+        .iter()
+        .find(|h| h.support.feature == "hole:17.19")
+        .unwrap();
+    assert_eq!(h.carriers, [17]);
+}
+
+#[test]
+fn a_depth_with_no_planar_start_starts_on_its_circular_rim() {
+    // Specify's a_circular_entry_wins_over_a_conservative_cylinder_trim_bound: cgb217's 24.5
+    // bore 105.106 opens on no plane; its depth starts on the bore's circular entry rim, not an
+    // invented point on the axis.
+    let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(corpus).join("cadgenbench_inputs/cgb217.step.gz");
+    let part = crate::read_step_file(&path).unwrap();
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let h = i
+        .holes
+        .iter()
+        .find(|h| h.support.feature == "hole:105.106")
+        .unwrap();
+    assert!(h.start.is_empty());
+    assert_eq!(h.depth, Some(24.5));
+    let Anchor::Edges(rims) = &h.ends[0].anchor else {
+        panic!("{:?}", h.ends[0])
+    };
+    assert!(rims.iter().all(|&e| matches!(
+        part.edges[e].curve,
+        crate::kernel::geom::Curve::Circle { .. }
+    )));
+    assert!(((h.ends[1].station - h.ends[0].station).abs() - 24.5).abs() < 0.0051);
+}
+
+#[test]
+fn an_interior_origin_is_joined_to_the_envelope() {
+    // GRM-05 with Specify's default datums (A the cylinder, B the shoulder plane 2): the overall
+    // 32 joined planes 3 and 8 to each other but neither to datum B, so B's place along the bolt
+    // was undetermined. One location from B to the nearer end (plane 3, 14) joins them; the other
+    // end is not located again (no closed chain).
+    let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(corpus).join("gramel/GRM-05_depth_lock_bolt.step");
+    let part = crate::read_step_file(&path).unwrap();
+    let mut i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    i.datums = vec![
+        Datum::new("A".into(), vec![0]),
+        Datum::new("B".into(), vec![2]),
+    ];
+    let rs = plan(&i).0;
+    let along: Vec<_> = rs
+        .iter()
+        .filter(|r| r.kind.axis() == Some(2))
+        .map(|r| (r.id.as_str(), (r.nominal * 1000.).round() / 1000.))
+        .collect();
+    assert!(
+        along.contains(&("dim:plane:2/to/plane:3/2", 14.)),
+        "{along:?}"
+    );
+    assert!(
+        along.contains(&("dim:plane:3/to/plane:8/2", 32.)),
+        "{along:?}"
+    );
+    assert!(
+        !along
+            .iter()
+            .any(|(id, _)| *id == "dim:plane:2/to/plane:8/2")
+    );
+    // A stated depth is a link too: GRM-03 with its blind bore's floor (plane 13) as the datum.
+    // The 3.8 bore depth from plane 11 already joins the origin to that end; no bridge repeats it.
+    let path = std::path::PathBuf::from(std::env::var_os("QUIDDITY_CORPUS").unwrap())
+        .join("gramel/GRM-03_thumbwheel_drive_screw.step");
+    let part = crate::read_step_file(&path).unwrap();
+    let mut i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    i.datums = vec![Datum::new("A".into(), vec![13])];
+    let rs = plan(&i).0;
+    assert!(rs.iter().any(|r| r.id == "dim:hole:12.13/bore.depth"));
+    assert!(
+        !rs.iter().any(|r| r.id.starts_with("dim:plane:13/to/plane:")
+            && r.kind.axis() == Some(0)
+            && (r.nominal - 3.8).abs() < 1e-6),
+        "{:?}",
+        rs.iter().map(|r| (&r.id, r.nominal)).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn equal_counterbores_at_both_mouths_are_both_stated() {
+    // Specify #169: a 10 mm through bore with a 26 x 7 counterbore at each end. Recognition
+    // reads one counterbore claiming both mouths; the plan states the near one (z 0 -> 7) and
+    // the far one as far_steps.0 (z 40 -> 33), each with its own stage and ends.
+    let part = crate::regression_tests::face_grooves::revolve(
+        &[
+            (20., 0.),
+            (20., 40.),
+            (13., 40.),
+            (13., 33.),
+            (5., 33.),
+            (5., 7.),
+            (13., 7.),
+            (13., 0.),
+        ],
+        &[],
+    );
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let h = i
+        .holes
+        .iter()
+        .find(|h| (h.diameter - 10.).abs() < 1e-6)
+        .unwrap();
+    let size = |role: &str| h.details.iter().find(|s| s.role == role).unwrap();
+    assert_eq!(size("counterbore.diameter").nominal, 26.);
+    assert_eq!(size("far_steps.0.diameter").nominal, 26.);
+    let (near, far) = (size("counterbore.depth"), size("far_steps.0.depth"));
+    assert_eq!((near.nominal, far.nominal), (7., 7.));
+    assert!(!near.stage.is_empty() && !far.stage.is_empty() && near.stage != far.stage);
+    // The two depths run from opposite faces to their own floors: stations 7 apart, and the
+    // far one starts where the near one does not.
+    for s in [near, far] {
+        assert!(((s.ends[1].station - s.ends[0].station).abs() - 7.).abs() < 1e-6);
+    }
+    assert!((near.ends[0].station - far.ends[0].station).abs() > 39.);
+    let rs = plan(&i).0;
+    assert!(
+        rs.iter()
+            .any(|r| matches!(&r.kind, Kind::Size { role, .. } if role == "far_steps.0.depth"))
+    );
+}
+
+#[test]
+fn a_drafted_cylinder_end_has_its_tangent_point() {
+    // #314: CTC-02's rounded x ends are cylinders tilted about 3 degrees to the bound plane. The
+    // bound touches each at one point, on the face's extreme generator: published as its tangent
+    // (on the face's cylinder, at the bound station). CTC-04's z-min end is two inclined planes
+    // (393, 400) and two r30 cylinders whose axis is the bound's own (395, 402): the bound meets
+    // those only at an edge (the planes' lower edges, the cylinders' end circles), so no cylinder
+    // touches it tangentially and there is no tangent.
+    let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
+        return;
+    };
+    let read = |name: &str| {
+        let part = crate::read_step_file(&std::path::PathBuf::from(&corpus).join(name)).unwrap();
+        Input::from_recognition(&part, vec![], Policy::default()).unwrap()
+    };
+    let i = read("nist/nist_ctc_02_asme1_rc.stp");
+    for (feature, end) in [
+        ("end:210.211.212.217.218.219:axis:0:min", 0),
+        ("end:354.355.356.361.362.363:axis:0:max", 1),
+    ] {
+        let e = i
+            .ends
+            .iter()
+            .find(|e| e.support.feature == feature)
+            .unwrap();
+        let t = e.support.tangent.as_ref().unwrap();
+        assert!(e.support.faces.contains(&t.face));
+        assert!((t.point[0] - i.bounds[end][0]).abs() < 1e-4);
+        // On the cylinder: its distance from the axis line is the radius.
+        let d = crate::kernel::geom::sub(t.point, t.axis_point);
+        let along = super::rules::station(d, t.axis);
+        let off = (super::rules::station(d, d) - along * along).sqrt();
+        assert!((off - t.radius).abs() < 1e-6, "{off} vs {}", t.radius);
+        assert!(
+            t.axis[0].abs() > 1e-3,
+            "a drafted cylinder, not one square to the bound"
+        );
+    }
+    let i = read("nist/nist_ctc_04_asme1_rd.stp");
+    let e = i
+        .ends
+        .iter()
+        .find(|e| e.support.feature == "end:393.395.400.402:axis:2:min")
+        .unwrap();
+    assert!(e.support.tangent.is_none());
+}
+#[test]
+fn inclined_line_origins_are_invariant_under_rigid_motion() {
+    // Specify's schema6 poses of golden_oriented_slots: the mixed pose (a proper rotation plus a
+    // translation) flips the sign-normalised direction of the slots' inclined lines.
+    use crate::kernel::step::{IDENTITY, Placement, read_step_file_placed};
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/golden_oriented_slots.step");
+    let (s, c) = std::f64::consts::FRAC_PI_6.sin_cos();
+    let (b, a) = 37_f64.to_radians().sin_cos();
+    let poses: [(&str, Placement); 4] = [
+        ("base", IDENTITY),
+        (
+            "z30",
+            [[c, -s, 0., 37.], [s, c, 0., -19.], [0., 0., 1., 11.]],
+        ),
+        (
+            "generic",
+            [
+                [0.8 * c, -s, 0.6 * c, 37.],
+                [0.8 * s, c, 0.6 * s, -19.],
+                [-0.6, 0., 0.8, 11.],
+            ],
+        ),
+        (
+            "mixed",
+            [
+                [-c, -s, 0., 37.],
+                [a * s, -a * c, -b, -19.],
+                [b * s, -b * c, a, 11.],
+            ],
+        ),
+    ];
+    let mut reference: Option<Vec<(String, f64)>> = None;
+    for (name, placement) in poses {
+        let part = read_step_file_placed(&path, &placement).unwrap();
+        let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+        let normal: Vec<(String, f64)> = plan(&i)
+            .0
+            .into_iter()
+            .filter(|r| r.id.ends_with("/normal"))
+            .map(|r| (r.id, r.nominal))
+            .collect();
+        assert!(!normal.is_empty(), "{name}: no inclined locations");
+        match &reference {
+            None => reference = Some(normal),
+            Some(base) => {
+                let ids = |v: &[(String, f64)]| v.iter().map(|r| r.0.clone()).collect::<Vec<_>>();
+                assert_eq!(ids(&normal), ids(base), "{name}: inclined location ids");
+                for ((id, x), (_, y)) in normal.iter().zip(base) {
+                    assert!((x - y).abs() < 1e-6, "{name}: {id} is {x}, base {y}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn one_input_plans_under_either_draft_limit() {
+    // Specify picks the draft limit from the part's process after the analysis: the Input keeps
+    // every inclined plane with its inclination and `plan` applies the limit. FTC-07's 1 degree
+    // face 201 (an inclined plane) and 2 degree face 213 (a step level's) are draft faces at 5
+    // and located along their normals at 0, from the same Input.
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/nist_ftc_07_asme1_ap242-e2.stp.gz");
+    let part = crate::read_step_file(&path).unwrap();
+    let mut i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let deferred = |cs: &[Conveyed], face: &str| {
+        cs.iter().any(|c| {
+            c.id.strip_prefix("deferred:inclined plane:")
+                .is_some_and(|faces| faces.split('.').any(|f| f == face))
+        })
+    };
+    let located = |rs: &[Required], id: &str| {
+        rs.iter().any(|r| {
+            r.id == id
+                && matches!(&r.kind, Kind::Location { direction, .. }
+                    if r.kind.axis().is_none() && super::rules::principal(*direction).is_none())
+        })
+    };
+    let ids = [
+        "dim:plane:5.294/to/plane:201/normal",
+        "dim:plane:141/to/plane:213/normal",
+    ];
+    let (rs, cs) = plan(&i);
+    assert!(deferred(&cs, "201") && deferred(&cs, "213"));
+    assert!(ids.iter().all(|id| !located(&rs, id)));
+    i.policy.draft_angle_max_deg = 0.;
+    let (rs, cs) = plan(&i);
+    assert!(!deferred(&cs, "201") && !deferred(&cs, "213"));
+    assert!(ids.iter().all(|id| located(&rs, id)));
+}
+#[test]
+fn coincident_reports_covered_features_at_the_target_station() {
+    // Two unequal holes on one x station: one x location covers both (Specify's
+    // `coincident:<id>` group); the y locations' targets stand alone.
+    let mut i = input();
+    box_planes(&mut i);
+    let mut wide = hole(2, 15., 45.);
+    wide.diameter = 9.;
+    i.holes = vec![hole(1, 15., 15.), wide];
+    let rs = plan(&i).0;
+    let groups = coincident(&i, &rs);
+    let x = rs
+        .iter()
+        .find(|r| r.kind.axis() == Some(0) && r.covers.len() == 2)
+        .expect("one x location covers both holes");
+    assert_eq!(groups.len(), 1, "{groups:?}");
+    assert_eq!(groups[&x.id], ["hole:1", "hole:2"]);
+}
+#[test]
+fn stated_location_direction_never_snaps_to_the_larger_offset() {
+    let mut i = input();
+    box_planes(&mut i);
+    i.holes = vec![hole(1, 15., 15.), hole(2, 45., 15.), hole(3, 40., 50.)];
+    let s = |n: usize| i.holes[n].support.clone();
+    let plane = |f: &str| {
+        i.planes
+            .iter()
+            .find(|p| p.support.feature == f)
+            .unwrap()
+            .support
+            .clone()
+    };
+    // To a plane: its normal, though the offset is larger along x.
+    assert_eq!(
+        i.location_direction(&s(1), &plane("plane:1:min")),
+        Some([0., 1., 0.])
+    );
+    // Two holes on one row: along the row, whatever their axial stations.
+    let mut deeper = s(1);
+    deeper.at[2] = 3.;
+    assert_eq!(i.location_direction(&s(0), &deeper), Some([1., 0., 0.]));
+    // Diagonal holes: no direction.
+    assert_eq!(i.location_direction(&s(0), &s(2)), None);
+}
+
+#[test]
+fn a_lip_inside_a_counterbore_is_a_further_step_of_the_hole() {
+    // LM10UU: a ⌀10 through bore (face 14) with a ⌀16.4 × 1.4 counterbore at each end (18 near,
+    // 10 far). On each counterbore floor stands a ⌀11.2 lip round the bore (cylinders 16 and 12),
+    // its free end (15, 13) 0.7 below the end face. Recognition reads each lip as a boss; the
+    // hole states its diameter and level, and every step's diameter names its own cylinder.
+    let (i, rs, cs) = specify_part("bearing-lm10uu.step.gz");
+    let hole = i
+        .holes
+        .iter()
+        .find(|h| h.support.feature == "hole:10.14.18")
+        .unwrap();
+    assert_eq!(hole.diameter, 10.);
+    let detail = |role: &str| hole.details.iter().find(|s| s.role == role).unwrap();
+    for (step, diameter, depth, cylinder, floor) in [
+        ("counterbore", 16.4, 1.4, 18, 17),
+        ("far_steps.0", 16.4, 1.4, 10, 11),
+        ("lips.0", 11.2, 0.7, 16, 15),
+        ("far_lips.0", 11.2, 0.7, 12, 13),
+    ] {
+        let id = |q: &str| format!("dim:{}/{step}.{q}", hole.support.feature);
+        let nominal = |q: &str| rs.iter().find(|r| r.id == id(q)).map(|r| r.nominal);
+        assert_eq!(nominal("diameter"), Some(diameter), "{step}");
+        assert_eq!(nominal("depth"), Some(depth), "{step}");
+        assert_eq!(
+            detail(&format!("{step}.diameter")).stage,
+            [cylinder],
+            "{step}"
+        );
+        let d = detail(&format!("{step}.depth"));
+        assert_eq!(d.stage, [cylinder], "{step}");
+        assert!(matches!(&d.ends[1].anchor, Anchor::Faces(faces) if faces == &[floor]));
+        // The floor's location is conveyed by the depth that ends on it, and by nothing else.
+        let floor_id = format!("plane:{floor}");
+        let c = cs
+            .iter()
+            .find(|c| c.id.ends_with(&format!("/to/{floor_id}/1")))
+            .unwrap_or_else(|| panic!("{floor_id} is conveyed"));
+        assert_eq!(c.by, [id("depth")], "{floor_id}");
+    }
+    assert!(
+        !i.deferred.iter().any(|d| d.family == "bosses"),
+        "{:?}",
+        i.deferred
+    );
+    // A step's depth ends on its real floor plane past a round between wall and floor: the
+    // hub's ⌀73 counterbore wall stops 15 deep where its R3 floor round starts; floor 18 is 18.
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/interrupted_fillet_hub.step");
+    let part = crate::read_step_file(&path).unwrap();
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let depth = i
+        .holes
+        .iter()
+        .find(|h| h.support.feature == "hole:16.22")
+        .and_then(|h| h.details.iter().find(|s| s.role == "counterbore.depth"))
+        .unwrap();
+    assert_eq!(depth.nominal, 18.);
+    assert!(matches!(&depth.ends[1].anchor, Anchor::Faces(faces) if faces == &[18]));
+}
+
+#[test]
+fn a_modelled_internal_thread_is_carried_on_its_hole() {
+    // cgb243: M13.6×1.5 and M61.6×1.5 internal threads are modelled in three bores (⌀12 through,
+    // ⌀60 through, ⌀60 blind); the ⌀60 bore along x lies inside an external thread and carries
+    // none. The blind hole's full thread ends 11.13 in from its mouth, short of its 14.96 drill.
+    let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(corpus).join("cadgenbench_inputs/cgb243.step.gz");
+    let i = Input::from_recognition(
+        &crate::read_step_file(&path).unwrap(),
+        vec![],
+        Policy::default(),
+    )
+    .unwrap();
+    let threaded: Vec<_> = i
+        .holes
+        .iter()
+        .filter_map(|h| Some((h.diameter, h.depth, h.thread.as_ref()?)))
+        .collect();
+    assert_eq!(threaded.len(), 3);
+    assert!(threaded.iter().all(|(d, _, t)| t.pitch == 1.5
+        && t.minor_diameter == d.round()
+        && t.hand == "right"
+        && !t.faces.is_empty()));
+    let blind: Vec<_> = threaded
+        .iter()
+        .filter(|(_, depth, _)| depth.is_some())
+        .collect();
+    assert_eq!(blind.len(), 1);
+    let (_, depth, t) = blind[0];
+    assert!(t.depth < depth.unwrap() && (t.depth - t.length).abs() < 1e-3);
+}
+#[test]
+fn a_threaded_counterbored_blind_hole_keeps_its_own_drilling_depth() {
+    // Draftwright's settled rule (25 Nov): threaded blind holes keep the bore's own length plus
+    // the mouth chamfer; only unthreaded ones take the depth from the face. ⌀5 bores, each with
+    // its drilling depth (`drill`, 5.5: bore 5 + chamfer 0.5, from face 7):
+    // 1, modelled thread, under a ⌀10 × 3 counterbore (8.5 from face 9); 2, its unthreaded twin;
+    // 3, under a countersink 1.5 deep (7 from face 9), threaded by the caller (PMI).
+    let mut i = input();
+    for (n, x, depth, recess) in [
+        (1, 20., 8.5, ("counterbore", 3.)),
+        (2, 50., 8.5, ("counterbore", 3.)),
+        (3, 80., 7., ("countersink", 1.5)),
+    ] {
+        let mut h = hole(n, x, 30.);
+        h.diameter = 5.;
+        h.depth = Some(depth);
+        h.bottom = crate::features::holes::Bottom::Flat;
+        h.start = vec![9];
+        h.details.push(Size::new(
+            format!("{}.diameter", recess.0),
+            10.,
+            SizeKind::Diameter,
+        ));
+        h.details.push(Size::new(
+            if recess.0 == "counterbore" {
+                "counterbore.depth".into()
+            } else {
+                "countersink.angle".into()
+            },
+            if recess.0 == "counterbore" {
+                recess.1
+            } else {
+                90.
+            },
+            if recess.0 == "counterbore" {
+                SizeKind::Length
+            } else {
+                SizeKind::Angle
+            },
+        ));
+        h.drill = Some(Drill {
+            depth: 5.5,
+            start: vec![7],
+            ends: vec![],
+        });
+        i.holes.push(h);
+    }
+    i.holes[0].thread = Some(HoleThread {
+        faces: vec![11, 12],
+        major_diameter: 6.,
+        minor_diameter: 5.,
+        pitch: 1.,
+        hand: "right".into(),
+        starts: 1,
+        length: 4.,
+        depth: 7.,
+    });
+    i.threaded = vec!["hole:3".into()];
+    let rs = plan(&i).0;
+    let depth = |hole: &str| {
+        rs.iter()
+            .find(|r| {
+                r.covers == [hole]
+                    && matches!(&r.kind, Kind::Size { role, .. } if role == "bore.depth")
+            })
+            .map(|r| (r.nominal, r.start.clone()))
+            .unwrap()
+    };
+    assert_eq!(depth("hole:1"), (5.5, vec![7]));
+    assert_eq!(depth("hole:2"), (8.5, vec![9]));
+    assert_eq!(depth("hole:3"), (5.5, vec![7]));
+}
+#[test]
+fn a_station_a_stated_location_locates_is_not_located_again() {
+    // D8 (never a second location in a direction). CTC-04's inclined line 246, 272, 359 (245,
+    // 271, 358 in the NIST rd file Specify reads) is rooted at 246. The file states 272 from
+    // 359; a consumer's direction of the same normal in the other sign is the same line, so the
+    // one generated connection into that chain goes to its reference 359, and 246-272 is
+    // conveyed through it, not planned beside the stored 359-272.
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/ap242/nist/nist_ctc_04_asme1_ap242.stp.gz");
+    let part = crate::read_step_file(&path).unwrap();
+    let mut i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let plane = |f: &str| {
+        i.inclined
+            .iter()
+            .find(|p| p.support.feature == f)
+            .unwrap()
+            .clone()
+    };
+    let (from, to) = (plane("plane:359"), plane("plane:272"));
+    let mut stored = super::rules::location_along(
+        &from.support,
+        &to.support,
+        from.direction.map(|x| -x),
+        None,
+        &i,
+    );
+    stored.id = "stored:359-272".into();
+    stored.tolerance = Tolerance::Explicit("file".into());
+    i.specified = vec![stored];
+    let (rs, cs) = plan(&i);
+    let twice = "dim:plane:246/to/plane:272/normal";
+    assert!(!rs.iter().any(|r| r.id == twice));
+    let c = cs.iter().find(|c| c.id == twice).unwrap();
+    assert_eq!(
+        c.by,
+        ["dim:plane:246/to/plane:359/normal", "stored:359-272"]
+    );
+    assert!(rs.iter().any(|r| r.id == "stored:359-272"));
+    // Principal: stated 20 from 80 and 80 from 100 locate 20 and 80, so the chain's one
+    // connection from the origin (0) goes to 100, which no stated location locates, though 20 is
+    // nearer; 0-20 and 0-80 are conveyed through it and every plane stays located.
+    let mut i = input();
+    add_planes(&mut i, 0, &[0., 20., 80., 100.]);
+    i.steps.shoulders = i.planes[1..3].to_vec();
+    let at = |j: usize| i.planes[j].support.clone();
+    i.specified = [(2, 1), (3, 2)]
+        .iter()
+        .map(|&(a, b)| {
+            let mut r = super::rules::location(&at(a), &at(b), 0, None, &i);
+            r.id = format!("stored:{a}-{b}");
+            r.tolerance = Tolerance::Explicit("file".into());
+            r
+        })
+        .collect();
+    let (rs, cs) = plan(&i);
+    let x: Vec<_> = rs
+        .iter()
+        .filter(|r| r.kind.axis() == Some(0))
+        .map(|r| r.id.as_str())
+        .collect();
+    assert!(x.contains(&"dim:plane:0:0/to/plane:0:3/0"), "{x:?}");
+    for j in [1, 2] {
+        let id = format!("dim:plane:0:0/to/plane:0:{j}/0");
+        assert!(!x.contains(&id.as_str()), "{x:?}");
+        let c = cs
+            .iter()
+            .find(|c| c.id == id)
+            .unwrap_or_else(|| panic!("{x:?} {cs:?}"));
+        assert_eq!(c.by[0], "dim:plane:0:0/to/plane:0:3/0", "{c:?}");
+    }
+}
+#[test]
+fn no_station_is_located_twice_or_left_unlocated() {
+    // D8 (never a second location in a direction), four cases from Specify.
+    let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
+        return;
+    };
+    let read = |name: &str| {
+        let part = crate::read_step_file(&std::path::PathBuf::from(&corpus).join(name)).unwrap();
+        Input::from_recognition(&part, vec![], Policy::default()).unwrap()
+    };
+    let has = |rs: &[Required], id: &str| rs.iter().any(|r| r.id == id);
+    let by = |cs: &[Conveyed], id: &str| cs.iter().find(|c| c.id == id).map(|c| c.by.clone());
+    // 1. GRM-05 from datum B (plane 2, interior): the file's overall 3-8 replaces the generated
+    // extent, and the origin still gets its one link to the nearer end (2-3).
+    let mut i = read("gramel/GRM-05_depth_lock_bolt.step");
+    i.datums = vec![
+        Datum::new("A".into(), vec![0]),
+        Datum::new("B".into(), vec![2]),
+    ];
+    i.policy.general_tolerance = true;
+    let rs = plan(&i).0;
+    let link = "dim:plane:2/to/plane:3/2";
+    assert!(has(&rs, link));
+    let mut stored = rs
+        .iter()
+        .find(|r| r.id == "dim:plane:3/to/plane:8/2")
+        .unwrap()
+        .clone();
+    stored.id = "stored:3-8".into();
+    stored.tolerance = Tolerance::Explicit("file".into());
+    i.specified = vec![stored];
+    let rs = plan(&i).0;
+    assert!(has(&rs, link) && has(&rs, "stored:3-8"));
+    // 2. CTC-02 y: 134-336 and the counterbore's depth 8 (336 to its floor's plane 663, a face
+    // of the file's surface model on no body) already locate 663.
+    let (rs, cs) = plan(&read("nist/nist_ctc_02_asme1_rc.stp"));
+    let floor = "dim:plane:134/to/plane:663/1";
+    assert!(!has(&rs, floor) && has(&rs, "dim:plane:134/to/plane:336/1"));
+    assert_eq!(
+        by(&cs, floor).unwrap(),
+        [
+            "dim:hole:123.125.337.338.340.342.344.345/counterbore.depth",
+            "dim:plane:134/to/plane:336/1"
+        ]
+    );
+    // 3. CTC-04 z: surface-model plane 517 is coplanar with step 423/429; the station is
+    // located once, to the solid's step.
+    let i = read("nist/nist_ctc_04_asme1_rd.stp");
+    let (rs, cs) = plan(&i);
+    let step = "dim:end:393.395.400.402:axis:2:min/to/step:423.429/2";
+    let stray = "dim:end:393.395.400.402:axis:2:min/to/plane:517/2";
+    assert!(has(&rs, step) && !has(&rs, stray));
+    assert_eq!(by(&cs, stray).unwrap(), [step]);
+    // 4. CTC-04 inclined: the counterbores' depth 20 states 68.73.82.87 to 393.400 along their
+    // axis, the inclined normal, as a depth does on a principal axis.
+    let normal = "dim:plane:68.73.82.87/to/plane:393.400/normal";
+    assert!(!has(&rs, normal));
+    assert_eq!(
+        by(&cs, normal).unwrap(),
+        [
+            "dim:multiple[hole:69.70.71.72.171.172,hole:74.75.76.77.169.170,hole:83.84.85.86.146.147,hole:88.89.90.91.144.145]/counterbore.depth"
+        ]
+    );
+}
+#[test]
+fn a_stated_link_from_a_curved_ends_location_locates_its_station_once() {
+    // D8 (never a second location in a direction): the gramil spindle (Specify's
+    // spindle_pmi_after.step, the same 17 faces) is located along y from its curved end's tangent
+    // (end:0.1, #314). The file states 12 from 4 (4.75); end-4 (1.625) and that link already
+    // locate 12, so end-12 (6.375) is conveyed through them, not planned beside them.
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/ap242/presentation-placement/spindle.step.gz");
+    let part = crate::read_step_file(&path).unwrap();
+    let mut i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let plane = |f: &str| {
+        i.planes
+            .iter()
+            .find(|p| p.support.feature == f)
+            .unwrap()
+            .support
+            .clone()
+    };
+    let mut stored = super::rules::location(&plane("plane:4"), &plane("plane:12"), 1, None, &i);
+    stored.id = "stored:dim:plane:4/to/plane:12/1".into();
+    stored.tolerance = Tolerance::Explicit("file".into());
+    i.specified = vec![stored];
+    let (rs, cs) = plan(&i);
+    let (link, twice) = (
+        "dim:end:0.1:axis:1:min/to/plane:4/1",
+        "dim:end:0.1:axis:1:min/to/plane:12/1",
+    );
+    assert!(rs.iter().any(|r| r.id == link) && !rs.iter().any(|r| r.id == twice));
+    let c = cs.iter().find(|c| c.id == twice).unwrap();
+    assert_eq!(c.by, [link, "stored:dim:plane:4/to/plane:12/1"]);
 }

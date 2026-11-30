@@ -199,8 +199,21 @@ fn within(a: V3, m: V3, b: V3, deflection: f64) -> bool {
 /// The runs still to split are kept on a stack of their own rather than the thread's: a run can
 /// split one sample at a time, as deep as an edge has samples (#52).
 pub fn thin(samples: &[V3], deflection: f64, out: &mut Vec<V3>) {
+    thin_to(samples, deflection, Some(ANGULAR_DEFLECTION), out);
+}
+
+/// The polyline thinned (Douglas–Peucker) to the chordal `deflection` alone, appended: every
+/// skipped sample within `deflection` of its chord, however far the chord turns (an edge
+/// overlay drawn over a mesh, where [`thin`]'s angular deflection keeps several times the
+/// points on small arcs). The first and last samples are always kept.
+pub fn thin_chordal(samples: &[V3], deflection: f64, out: &mut Vec<V3>) {
+    thin_to(samples, deflection, None, out);
+}
+
+/// [`thin`] to the chordal `deflection` and, if given, the `angular` deflection (radians).
+fn thin_to(samples: &[V3], deflection: f64, angular: Option<f64>, out: &mut Vec<V3>) {
     /// Where a run `s` splits, if it must: its farthest sample.
-    fn split_at(s: &[V3], deflection: f64) -> Option<usize> {
+    fn split_at(s: &[V3], deflection: f64, angular: Option<f64>) -> Option<usize> {
         if s.len() <= 2 {
             return None;
         }
@@ -218,6 +231,9 @@ pub fn thin(samples: &[V3], deflection: f64, out: &mut Vec<V3>) {
             .iter()
             .position(|&o| o >= far - OFFSET_TIE)
             .unwrap_or(0);
+        let Some(angular) = angular else {
+            return (far > deflection).then_some(k);
+        };
         // The turn from the run's first direction to its last.
         let turned = match (
             geom::unit(geom::sub(s[1], a)),
@@ -226,7 +242,7 @@ pub fn thin(samples: &[V3], deflection: f64, out: &mut Vec<V3>) {
             (Some(x), Some(y)) => geom::dot(x, y).clamp(-1.0, 1.0).acos(),
             _ => 0.0,
         };
-        (far > deflection || turned > ANGULAR_DEFLECTION).then_some(k)
+        (far > deflection || turned > angular).then_some(k)
     }
     /// A run to split (its first and last sample), or a kept sample to append.
     enum Step {
@@ -243,7 +259,7 @@ pub fn thin(samples: &[V3], deflection: f64, out: &mut Vec<V3>) {
         match step {
             Step::Keep(k) => out.push(samples[k]),
             Step::Split(lo, hi) => {
-                if let Some(k) = split_at(&samples[lo..=hi], deflection) {
+                if let Some(k) = split_at(&samples[lo..=hi], deflection, angular) {
                     stack.push(Step::Split(lo + k, hi));
                     stack.push(Step::Keep(lo + k));
                     stack.push(Step::Split(lo, lo + k));
@@ -405,6 +421,36 @@ mod tests {
         for _ in 0..50 {
             let offset = [next(), next(), next()];
             assert_eq!(kept(offset), unmoved, "{offset:?}");
+        }
+    }
+
+    /// A small arc thinned to the chord alone keeps fewer samples than with the angular
+    /// deflection, every skipped sample still within the deflection of its chord.
+    #[test]
+    fn chordal_thinning_ignores_the_turn() {
+        let samples: Vec<V3> = (0..=200)
+            .map(|k| {
+                let t = std::f64::consts::PI * k as f64 / 200.0;
+                [2.0 * t.cos(), 2.0 * t.sin(), 0.0]
+            })
+            .collect();
+        let (mut chordal, mut angular) = (Vec::new(), Vec::new());
+        thin_chordal(&samples, 0.01, &mut chordal);
+        thin(&samples, 0.01, &mut angular);
+        assert!(
+            chordal.len() < angular.len(),
+            "{} {}",
+            chordal.len(),
+            angular.len()
+        );
+        assert_eq!(chordal.first(), samples.first());
+        assert_eq!(chordal.last(), samples.last());
+        for s in &samples {
+            let near = chordal
+                .windows(2)
+                .map(|w| crate::mesh::segment_distance(*s, w[0], w[1]))
+                .fold(f64::INFINITY, f64::min);
+            assert!(near <= 0.01, "{near}");
         }
     }
 }

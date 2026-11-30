@@ -4,6 +4,331 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## 0.7.0-rc.4 (2026-11-30)
+
+### Breaking (Rust API)
+
+- `dimensioning::Kind::Location`'s `axis: usize` is now `direction: Point`, the unit normal of the
+  planes it measures (a principal location is along `[1, 0, 0]`, `[0, 1, 0]` or `[0, 0, 1]`), so
+  a location can run along an inclined plane's normal. `Kind::axis()` gives a principal
+  location's axis index and `dimensioning::axis_direction(k)` the direction of axis `k`. JSON
+  with the old integer `axis` still reads. Principal location ids are unchanged
+  (`dim:<from>/to/<to>/<k>`); an inclined one ends in `/normal`.
+- `dimensioning::Policy` gains `draft_angle_max_deg` (default 5; absent in older JSON) and is
+  no longer `Eq` (it holds an `f64`).
+- `dimensioning::Input.inclined` now includes draft faces, and `Input.deferred` no longer holds
+  the `inclined plane` (draft) or `inclined origin` deferrals: `plan` applies the draft limit
+  and adds them (see Changed). Code reading those fields directly sees different contents.
+
+### Added
+
+- `correspondence::Entry` facts for callers that reword a revision diff (additive, absent when
+  false or unset): on a face entry, `trimmed` (an adapted face, or a carried one where no
+  alignment was found, kept its surface, placement and parameters: only its boundary changed) and
+  how its surface moved, `offset` (a plane's signed move along its normal, mm), `tilt` (degrees)
+  and `axis_move` (an axis's sideways move, mm), each past the tolerances `moved` uses; on a
+  feature entry of an unaligned result that moved, `unaligned_position` (its position before and
+  after in the parts' own frames). No existing value changes.
+- `dimensioning::coincident(input, required)`: for each non-pitch location, the covered
+  features (supports and pattern origins) at its target's station along its direction, keyed by
+  requirement id, as Specify's `coincident:<id>` groups were computed. A function rather than a
+  `Required` field, so planned output and its serialisation are unchanged.
+- `dimensioning::Input::location_direction(from, to)`: the direction a stated location measures
+  along, by the planner's own rule (the measured plane's normal, else the one principal axis two
+  holes' offset lies along); `None` where that is undetermined, never a snap to the larger offset.
+- `quiddity::placement::placements`: where each recognised record sits on its part, from exact
+  geometry and topology: its cylinders' common axis line and the part axis it runs along, the
+  sides of the part's box it reaches (`opens_on`, `through`), the bosses it lies in (`hosts`),
+  the records of its solid on its axis (`coaxial_with`) and, for a fillet or blend, the bosses whose
+  cylinder it shares an edge with (`rounds`). Replaces the position heuristics of Specify's
+  revision report (`locate`); additive, no recognition output changes.
+  A record with no cylinder (a notch, channel, slot) takes `part_axis`, and `axis` where it
+  publishes an axis point, from the axis it publishes.
+- Oriented slots (published as `slots` with vector axes) now carry `wall_faces`, `end_walls`
+  and `end_lo`/`end_hi`, with the same meaning as a principal slot's; the end points lie on
+  the end walls' own planes. A slot found from its end caps alone (NIST FTC-08's two short
+  obround slots) now publishes its side walls as `wall_faces`. Specify no longer needs to
+  derive end planes or side walls from the slot's faces. No other output changes.
+- `haecceity::Part::mesh_deviation(face, &FaceMesh)`: the measured deviation of a face's mesh
+  from the exact face (`MeshDeviation`: triangle samples to the surface, boundary sides to the
+  trimming curves, unmatched trimming curves to the boundary), as specify-core's
+  `max_deviation_mm` check measured it.
+- `dimensioning::Hole.thread` (`HoleThread`, optional, absent in older JSON): the internal
+  screw thread modelled in the hole's bore, from `modelled_threads` (same solid, coaxial, its
+  minor diameter the bore's, overlapping the bore; each thread goes to one hole, the one it
+  overlaps most): its faces, major and minor diameter, pitch, hand, starts, threaded length, and
+  the depth from the hole's mouth to the thread's deep end. On the corpus, cgb243's three
+  threaded bores carry it.
+- `dimensioning::Hole.drill` (`Drill`, optional): a blind hole's drilling depth as a threaded
+  hole states it, the bore's own length plus the mouth chamfer at its opening, with no recess
+  or countersink, its start faces and ends. Published on blind holes with a counterbore,
+  spotface, outer step or countersink.
+- `dimensioning::Input.threaded` (optional, default empty): hole ids the caller knows are
+  threaded (Specify: from the PMI's thread callouts). `Input::is_threaded`, `Input::bore_depth`.
+- A threaded blind hole (`Hole.thread`, or listed in `Input.threaded`) with a `drill` keeps its
+  own drilling depth: `plan` states its `bore.depth` as `drill` (Draftwright's settled rule,
+  25 Nov, as draftwright's `Hole::depth_from_mouth`); only unthreaded blind holes take the depth
+  from the face. No corpus plan changes.
+- `dimensioning::InclinedLevel`: a step level's faces on no principal plane, each with its
+  inclination (`Input.inclined_levels`).
+- `quiddity::mates::cylinder_mates` and `planar_contacts`: across the placed instances of an
+  assembly's parts, the cylindrical faces that share an axis and meet along it (with which side
+  is a bore, and both diameters), and the flat faces that face each other in one plane with
+  their exact common area (haecceity's `common_area_placed`) or the reason it could not be
+  measured. Replaces the geometry in Specify's `mates.rs` (`cylinders`, `mated`, `touching`,
+  `contacts_with_refusals`); the suggestions stay Specify's.
+- `quiddity::datums::candidates(part, &recognition)`: the datum candidates, as facts: every
+  coaxial axis group and every coplanar plane group (per body, unlike Specify) by area, the
+  turned axis and its recognised seats when the part is turned (Specify's dominance test), and
+  on each plane group its recess faces (slot, channel, pocket, section-recess and hole planes,
+  closed slot and channel end walls, flat hole bottoms) and the faces at a slot's or channel's
+  open end, found from exact geometry rather than the records' rounded levels; and
+  `datums::coplanar_faces(part, face)` for a coplanar pick. Replaces the geometry in Specify's
+  `rules/datums.rs` (`primary_cylinder`, `turned_axis`, `recess_planes`, `planes_by_area`,
+  `coplanar_ids`) and the UI's `coplanarFaces`; the choice of A, B and C stays Specify's.
+- `haecceity::measure::between(part, from, to)`: the distance from coplanar flat faces to
+  parallel flat faces at one level, or to one hole's axis, from exact planes and axes, refused
+  with a named `MeasureRefusal`; and the plane/axis tests (`coplanar`, `coaxial`, `same_axis`,
+  with the tolerances `LEVEL`, `PARALLEL`, `RADIUS`) the datum candidates share. Replaces
+  Specify's `extras.rs` `distance`/`foot`. See [docs/queries.md](docs/queries.md).
+- `haecceity::measure::between_values(from, to)`: `between` on faces' stored planes and axes
+  rather than a part, with the same refusals, order and tolerances (`between` now calls it), for
+  callers without the part (Specify's rules, browser engine, MCP). `Plane` and `Axis` gain
+  `new` and, under the `json` feature, `Deserialize`.
+- Recognition facts Specify re-derived (#384; docs/recognition-6.md, "Facts callers used to
+  re-derive"), all additive under schema `/6`: hole `bore_faces` (the exact bore cylinders);
+  record `members` (a pattern's, chain's or group's member record ids) and `constituent_faces`
+  (the evidence view's); interior void `cylinder` `{diameter, length, axis}`; slot and channel
+  `wall_faces`, `end_walls` and unrounded `end_lo`/`end_hi`; and the document's `hole_sets`,
+  equal holes no pattern claims, compared within quiddity's length tolerance.
+- `dimensioning::FeatureSize` and `Input::sizes` (absent in older JSON): recognised feature sizes
+  other than holes'. The plan states each turned step's diameter on its cylinder faces
+  (`dim:turned_steps:<faces>/diameter`, Specify's general.rs turned-step rule); its
+  `deferred:turned_steps:*` claim is no longer reported.
+- A turned or stock envelope's own quantities: its overall extent on every axis with a plane on
+  a bound (the length between its end faces), and its outer diameter across an axis whose two
+  bounds are curved, stated by the turned step on that cylinder or else on the envelope
+  cylinder's faces (`dim:envelope:<faces>/diameter`). The `deferred:envelope:<axis>` claims these
+  state are dropped (the pin's 32, the spindle's 52, cgb203's 360 diameter).
+- `dimensioning::Inclined` and `Input::inclined` (absent in older JSON): planes on no principal
+  axis, grouped into lines of parallel normals at exact stations (draft faces, chamfers, fillets,
+  blends and holes' own faces excluded). The plan locates every other plane of a line from its
+  origin (a datum plane on it, else its lowest station), and an unpatterned hole on no principal
+  axis from each principal origin and each line origin whose normal is square to its axis
+  (Specify's general.rs lines/levels and locations.rs along/references/distance, without
+  centroids): CTC-03's 45° holes along y and the inclined face's normal, FTC-07's and CTC-04's
+  inclined holes, which had no location. Each line's origin plane (a lone inclined plane is its
+  own line) is deferred as `inclined origin`, with the reason that its own position (an angle and
+  an offset from the principal frame) is not planned.
+- `dimensioning::Contract` and `Input::contracts` (absent in older JSON): location contracts (an
+  answered `hole.location` or `hole.position`: member holes, a `Tolerance`, datum labels). The
+  plan states each contract's member locations (and bolt circle diameter) from the datums it names
+  by their own hole grammar (a contract naming no datums governs only its pitches and bolt
+  circle, as Specify's did), before coincident consolidation, as specified requirements
+  `contract:<id>`, so a General neighbour on the same station cannot swallow a Basic origin; a
+  generated location of contracted members along a line the contract locates them on is
+  conveyed by it. Specify's per-contract re-plans, coincident replay and `generation_covered`.
+- `dimensioning::Anchor`, `DepthEnd`, and `stage`/`ends` on `Size` (a step's depth) and `Hole`
+  (its bore depth): the cylinder faces of the stage a depth measures and its two ends, each at
+  its exact station along the hole axis and anchored on the perpendicular planes bounding the
+  stage there, else its circular rims (a drill-point shoulder), else a point on the axis derived
+  from the stage's cylinders (a sloping or nonplanar entry). The far end is the stage's real
+  station within the published 0.01 mm; a start with no planar surface falls back the same way
+  (cgb217's 24.5 bore starts on its circular entry rim). Specify's writer recomputed these (`depth_cylinders`,
+  `planar_depth_entry`, `resolve_depth_kind`).
+- `dimensioning::Input::positioned` (absent in older JSON): features a position tolerance
+  controls. After consolidation, a General location (not a pitch) to a hole or pattern that also
+  covers unpositioned features keeps only those, its target moved to an unpositioned member on
+  the same station (1e-4) when it named a positioned one; with no such member the row is kept
+  (Specify's `retain_unpositioned_targets`).
+- `dimensioning::Tangent` and `Support::tangent` (absent in older JSON): a curved end (`end:`)
+  on a cylinder carries where the bound touches it: a point on the tangent line, the face it lies
+  on, the cylinder's axis point and direction and its radius, so a writer can anchor a location
+  to the tangent rather than the axis. A cylinder tilted to the bound (a drafted one: CTC-02's
+  rounded x ends, about 3°) gets the point where its extreme generator crosses the bound, at or
+  within a few hundredths of a millimetre of the face's own contact (#314); a cylinder whose axis
+  is the bound's own meets it only at an edge and has none.
+- `dimensioning::located(part, &Recognition, &PartPmi) -> Vec<Located>` (`presentation`
+  feature): where a file's own PMI already locates the recognised holes, direction by direction
+  (`Located { feature, direction, by }`, `by` naming the PMI dimensions or datums). A location
+  dimension locates the holes on its located side and the other holes on the same line, along
+  the direction its own semantic geometry measures (`presentation::linear::measurements_for_part`),
+  never a principal-axis snap or a value-matching guess; an angle locates in every direction
+  (`direction: None`); a datum hole is the origin across its axis where no other datum plane
+  measures. Specify's feature_table.rs `Located`.
+- haecceity meshing API for Specify's swap to `Part::triangulate`/`Part::mesh`:
+  `cloud::thin_chordal` (an edge polyline thinned to the chordal deflection alone, for edge
+  overlays), `Part::face_periods` (a face's parameter periods, including a closed freeform
+  surface's, for seam cuts), and `Part::triangulate_for_deviation` (opt-in: a whole sphere as a
+  latitude–longitude grid and a whole torus or cylindrical band as a regular grid, otherwise
+  `triangulate`), ported from Specify's `triangulate.rs`.
+
+### Changed
+
+- `dimensioning::plan` applies `Policy::draft_angle_max_deg`, not `Input::from_recognition`, so
+  the same `Input` plans under either draft limit (Specify's process answer: 0° machined,
+  printed or sheet metal; 5° moulded or cast) without reading the STEP again. `Input.inclined`
+  now keeps every candidate inclined plane, draft faces included, each with its
+  `Inclined::inclination_deg`; the new `Input.inclined_levels` keeps step-level faces on no
+  principal plane with theirs. The `inclined plane` (draft) and `inclined origin` deferrals are
+  added by `plan` and no longer appear in `Input.deferred`. Plans are unchanged at any given
+  limit; both new fields default when absent, and an older serialised `Input` (no
+  inclinations) plans as before.
+- The dimensioning plan locates every interior principal plane level from its axis's origin at
+  the plane's exact station (Specify's general.rs plane levels, without its centroids): the
+  turned, pocket, slot, section-recess, channel and flat families' planes, plate thicknesses,
+  through-step sections and planes no family claims, beside the step levels it already located.
+  They are no longer deferred as `non-step plane` or `turned profile` (the families' other
+  quantities stay deferred). Exceptions: planes on a bound, hole step floors, a bore floor whose
+  entry is located (now also mfcad 10127's, whose entry plane is located), and Supporting
+  boss caps. A plane level on a hole's axis station merges into the hole's location as before.
+- The dimensioning plan's station walk (closed plane chains) also walks each stated plane location
+  whatever its tolerance and each straight depth's span (Specify's `station_path`): a plane
+  location determined through a depth is conveyed (general_locations_plate's counterbore floor,
+  cgb202 plane 1880, FTC-07 plane 217...), and a generated depth whose entry and floor stated
+  locations join is conveyed by them.
+- A hole, pattern centre or plane on the axis of a round outline (a cylinder filling the part's extent
+  along the location's direction) gets no location from that cylinder's tangent, which was just
+  its radius: it is conveyed `on the axis:` (empty `by`). The pin's coaxial bore (5.0 on x and
+  y), the spindle's bore and cross hole, flanged_spool_132, cgb203, GRM-02, GRM-03, string_post,
+  threaded_connector_109 and CTC-05's centre holes, and threaded_connector_109's two planes
+  through its axis (65.47 each).
+- Where both bounds of an axis are one cylinder's tangents (a round bar across its axis), the
+  overall extent is its diameter: the location from the face to itself is conveyed by the turned
+  step's diameter on it, else by a new `envelope:<faces>` diameter (GRM-02's 8 mm).
+- A riser shoulder station on no plane (a ramp's end) sits on the exact bound of the faces that
+  end there, not the riser evidence's 0.001 mm position, and its support adds those faces (and a
+  plane of the body at that exact station, which makes it a plane support): each station has its
+  own physical faces (CTC-04's ramp 393 at x 60.016 and 130.016 no longer share one face set;
+  mfcad 10224's plane 15 and 13975's plane 8 are the shoulder's face, stated once).
+- Lengths below half the published 0.01 mm resolution (0.005) are coincidences: such a location
+  is conveyed `zero length` (cgb243's 0.00043 between inclined planes), and a principal plane
+  that close to a part bound is on the bound (cgb241's plane 21, 3 µm inside its curved end, is
+  now its x origin; CTC-02's top plane 189... is its z extent's end).
+- A hole's floor that its depth measures from a located entry (a bore floor, a counterbore
+  floor) is reported, not dropped: its location from the origin is conveyed by that depth
+  (`StepLevels::floors`, `MeasuredFloor`; mfcad 10127's plane 8.17, the pin's face 5). A plane
+  that became a riser shoulder's face is in that shoulder's `covers` (mfcad 10224's plane 15).
+- A plane inclined to its nearest principal direction by at most `Policy::draft_angle_max_deg`
+  (5 by default) is a draft face: deferred as `inclined plane` with its inclination ("a plane
+  inclined N° to the axis (a draft face) has no principal station"), both as a level and among
+  `Input::inclined`, never located along its normal. Steeper planes are designed inclines and
+  stay located (CTC-02's compound 10.4°, 27.7° and 30° faces, CTC-03's 45°). FTC-07's 1° and 2°
+  faces and CTC-02's 2°, 3° and 5° faces are deferred; 0 locates every inclined plane.
+- `dimensioning::Hole::carriers` (absent in older JSON): the faces a hole's sizes and locations
+  are carried on, its support's faces without a planar floor (Specify's `bore_supports`). Hole
+  locations, pitches and pattern supports use them; the hole's id and its depths keep the floor
+  (CTC-05's hole 37.38 is located on 37; string_post's 17.19 on 17).
+
+### Fixed
+
+- `pmi::write`: derived aspects whose explicit supplemental points are equal each get their own
+  point, so GRM-03's PMI (four pairs of derived aspects on faces with equal axis points) is now
+  carried whole by `brep_write`, every derived aspect with its point; it was all refused
+  (`item_identified_representation_usage.UR1`).
+- haecceity: a face's extent and box no longer stand proud of a neighbouring plane where its
+  boundary edge lies on that plane but off the face's surface; the snap onto the surface now
+  converges on the plane-surface intersection. On `nist_ctc_02` the tilted bores' top edges
+  had lifted the part's +Z extreme to 40.0021 (the top is at 40), so no hole opened on the
+  top.
+- dimensioning: a tilted cylinder's tangent point need only lie in the face's box within
+  `RESOLUTION` (0.005 mm), not 1e-4: its extreme generator meets the bound a little off the
+  face's contact on its boundary edge (CTC-02's bores: 5e-4 mm above their top plane). Their
+  tangents had passed only while the faces' extents stood 0.0021 mm (2.1 µm) proud.
+- `Part::face_anchor`'s triangle fallback ranks areas in billionths of the largest, ties by
+  index, so a face of equal triangles (pin.step's annulus) anchors at the same point on wasm32
+  and native, whose last bits differ.
+- haecceity's `Curve::parameter` on a closed NURBS curve finds a point just before the seam's
+  far end: the seed table's nearest sample could be the seam's near end, and the Newton steps,
+  clamped to the knot domain, could not cross back. They now run on across the seam and the
+  parameter is taken back into the domain. planner_parity re-recorded: on cgb217 the tangent
+  anchors of the radius-7.5 cylinder ends move by up to 9e-5 mm and nominals by under 1e-9 mm.
+- haecceity's mesher no longer leaves triangles facing into the solid: refinement judges
+  triangles by the surface's points at their corners' parameters (not by a boundary point's edge
+  position, off the surface by the edge's gap); a triangle on a boundary side, thin beside it
+  in parameters on an analytic surface, is not split further for a lean that side's sag alone
+  explains; a triangle across a fold of a freeform parameterisation is settled; a boundary chord a
+  folded triangle stands on is divided at an edge sample inside it, in both faces of the edge;
+  and any triangle still facing against the surface, larger than a speck, is left out and
+  counted in `FaceMesh::folded_dropped` (a closed shell's mesh is open where it was). A closed
+  freeform direction's edge samples inverted onto the end of its range are inverted again from
+  the other end, and a boundary side whose ends stand off the surface by the edge's own gap is
+  not refused as a jump (cgb217 face 29 meshes for deviation down to 3 µm, within 0.1 mm).
+  Over the 100-file corpus (`Part::mesh`, the surface point nearest each centroid, triangles
+  over 1e-4 mm²), against 700a3977: faces with inward triangles 212 → 0 (14.8 mm² of inward
+  triangles kept → 0); left-out folded area 0.217 → 0.240 mm² (outside threaded_connector_109's
+  run-out ribbons 0.014 → 0.125 mm², most of it four cgb242 torus cusps whose chords cannot be
+  divided), faces leaving any out 180 → 110; faces stopped short of the deflections 27 → 1
+  (13975 face 1); refusals unchanged.
+
+- mfcad 10127's bore floor is now measured by its depth: stage 2 locates the bore's entry plane,
+  so rc.3's unlocated-entry exception no longer applies to it (cgb217's 24.5 bores keep theirs).
+- When an axis's origin lies between its ends (an interior datum such as GRM-05's shoulder B)
+  and no stated location joins it to either end, the plan adds one location from the origin to
+  the nearer end: the overall extent alone left the origin's place along the part undetermined.
+- A through hole with identical counterbores (or spotfaces, outer steps) at both mouths states
+  both: recognition records one step claiming both mouths, and the plan adds the far one as
+  `far_steps.N` (diameter, and depth from the far face with its own stage and ends). The record
+  and its id are unchanged (Specify #169; FTC-10's four counterbored holes).
+- An inclined line's origin no longer moves under a rigid motion. It was the plane at the lowest
+  station along the line's sign-normalised normal, so a pose that flipped that normal rooted the
+  line at its other end (Specify's oriented-slots `mixed` pose: faces 15 and 14 instead of 8
+  and 9). Without a datum, the origin is now whichever end plane (lowest or highest station) has
+  the smaller face ids. On 21 parity parts the root moves to the other end of its line: a
+  two-plane line swaps `from`/`to` with the same value, and the interior planes of a longer
+  line are measured from the new end (CTC-04 `plane:245/to/plane:271` 55.0 replaces
+  `plane:358/to/plane:271` 15.967).
+- A plane a stated location locates is no longer located again from the origin (D8: never a
+  second location in a direction). The one generated location into a chain of stated locations
+  now goes to a station none of them locates (the nearest such), where it went to the nearest
+  station unless every stated location shared one reference; and a stated location along a
+  principal axis or an inclined line's normal in the other sign (or parallel to it within |cos| 1e-9 of 1, about 0.003°) takes the
+  planner's direction, so it joins that line's chain. With CTC-04's stated 358 to 271 along the
+  normal in either sign, the plan keeps `plane:245/to/plane:358` and conveys
+  `plane:245/to/plane:271` through it. Plans without stated locations are unchanged.
+- More D8 (never a second location in a direction): an inclined hole's straight depth now
+  states its span along the line's normal, as on a principal axis, so CTC-04's
+  `plane:68.73.82.87/to/plane:393.400/normal` is conveyed by the counterbores' depth 20. On a
+  part with one solid, a face of the file's surface model (on no body) agrees with the solid's
+  bodies in coincident merges and station walks: CTC-02's `plane:134/to/plane:663/1` is conveyed
+  by `plane:134/to/plane:336/1` and the counterbore depth, and CTC-04's location to plane 517 is
+  stated once, to step 423/429. A stated overall extent now counts as the extent when an interior
+  origin needs its one link to an end (GRM-05 from datum B: the file's 3-8 no longer drops 2-3).
+- A generated location from a curved end's tangent (or any origin that is not a plane) now
+  joins a chain of stated locations like one from a plane: the gramil spindle's stated 4-12 and
+  the generated end-4 convey `dim:end:0.1:axis:1:min/to/plane:12/1` instead of locating 12 a
+  second time along y.
+
+- A lip inside a hole's step is planned as a further step of the hole, not left as a deferred
+  boss whose free end the plan claimed a depth measured. LM10UU's ⌀11.2 rings standing on each
+  ⌀16.4 counterbore floor round its ⌀10 bore were `deferred:bosses:12`/`16`, and their end planes
+  13 and 15 were conveyed by `counterbore.depth`, which ends on neither. The hole now states
+  `lips.0` (⌀11.2, 0.7 deep from the face it opens on) and `far_lips.0` (⌀11.2, 0.7 from the far
+  face), and those boss deferrals go. A lip is a boss coaxial with the hole, narrower than the
+  step it stands in, its free end meeting the bore inside that step; recognition is unchanged.
+  The radial-fin housing's ⌀56 hub in its ⌀92 recess is now `lips.0` the same way.
+- A hole floor's location is conveyed by the depths, near or far, that end on it: a far step's
+  floor was credited to the near `counterbore.depth` (CTC-02's and FTC-10's far counterbores,
+  STC-10, the double-mouth ties). Only a floor no depth ends on keeps the near depths.
+- A step's depth ends on its real floor plane when a round or chamfer joins its wall to the
+  floor: the wall's trimmed extent stops where the blend starts, so the depth fell short by the
+  blend. The interrupted-fillet hub's ⌀73 counterbore is 18 deep to floor 18 (was 15, at its R3
+  round); STC-10's four ⌀10 counterbores are 2.0 deep to their floors (was 1.8, at R0.2); the
+  collared-floor fixture's filleted and chamfered ⌀40 counterbores are 4 deep like its plain one
+  (were 3). Those floors were credited to depths that did not end on them. Recognition records
+  are unchanged.
+- Each step's diameter (`counterbore`, `spotface`, `outer_steps`, `far_steps`, `lips`,
+  `far_lips`) names its own cylinders as its `Size::stage`, as its depth does, so a PMI writer
+  can attach the two ⌀16.4 counterbores of a through hole to their own cylinders instead of the
+  whole hole. The bore's diameter, and planned output, are unchanged.
+
+### Tests
+
+- No Python fixtures remain: `tests/fixtures/captured/` and the last Python-captured inputs
+  (classify, probes, patches) are gone; tests read the corpus and named parts and assert rules
+  or specific results. One corpus change alarm (`corpus_summary`) replaces the `corpus` and
+  `kernel` snapshots and `inventory_floor.json` (#386).
+
 ## 0.7.0-rc.3 (2026-11-29)
 
 ### Added

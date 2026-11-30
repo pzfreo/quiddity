@@ -60,6 +60,8 @@ mod recognition;
 mod recognition_evidence;
 #[path = "reconcile.rs"]
 mod reconcile;
+#[path = "record_facts.rs"]
+mod record_facts;
 #[path = "sealed_voids.rs"]
 mod sealed_voids;
 #[path = "section_geometry.rs"]
@@ -97,7 +99,7 @@ mod wiring;
 mod vector_publication;
 
 #[path = "face_grooves.rs"]
-mod face_grooves;
+pub(crate) mod face_grooves;
 #[path = "round_grooves.rs"]
 mod round_grooves;
 #[path = "turned_bodies.rs"]

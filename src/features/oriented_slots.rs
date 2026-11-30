@@ -33,7 +33,7 @@ use crate::kernel::py;
 
 /// Dimensions are serialized to 0.001 model units; these projection bounds stay conservative
 /// for the section's 0.0001 points. They are not a feature-size tolerance.
-const SERIALIZATION_QUANTUM: f64 = 1e-3;
+pub(crate) const SERIALIZATION_QUANTUM: f64 = 1e-3;
 const VECTOR_ERROR: f64 = 4.0 * SERIALIZATION_QUANTUM;
 
 type Checked<T> = Result<T, PassageError>;
@@ -52,6 +52,10 @@ pub struct OrientedSlot {
     pub length: f64,
     pub center: V3,
     pub body_key: Option<BodyKey>,
+    /// The faces bounding the slot, once recognition has finished, as a principal slot's
+    /// ([`RecessWalls`](super::recess_records::RecessWalls)).
+    #[serde(flatten)]
+    pub walls: super::recess_records::RecessWalls,
 }
 
 impl OrientedSlot {
@@ -215,6 +219,7 @@ fn project(source: &SectionPassage, body_key: Option<BodyKey>) -> Checked<Option
         length: py::round_to(length, 3),
         center: [0, 1, 2].map(|a| py::round_to(f.origin[a] + run_midpoint * f.run[a], 3)),
         body_key,
+        walls: Default::default(),
     }))
 }
 

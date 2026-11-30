@@ -430,6 +430,8 @@ pub const FAMILIES: &[FamilyFingerprint] = &[
             // Edge-break annotations do not redefine the cylindrical hole's identity.
             ("mouth_chamfers", Ignored),
             ("exit_obstructions", Derived),
+            // Face indices, which a revision renumbers.
+            ("bore_faces", Ignored),
             ("csink", Trait),
             ("csink.major_diameter", Size),
             ("csink.drill_diameter", Size),
@@ -531,6 +533,8 @@ pub const FAMILIES: &[FamilyFingerprint] = &[
             ("grid_pitch", Ignored),
             ("enclosed_samples", Ignored),
             ("air_samples", Ignored),
+            // A reading of the void faces' geometry, which the volume already fingerprints.
+            ("cylinder", Ignored),
         ],
     },
     FamilyFingerprint {
@@ -856,6 +860,11 @@ pub const FAMILIES: &[FamilyFingerprint] = &[
         members: None,
         variants: false,
         fields: &[
+            // Face indices, and unrounded restatements of the ends.
+            ("wall_faces", Ignored),
+            ("end_walls", Ignored),
+            ("end_lo", Ignored),
+            ("end_hi", Ignored),
             ("long_axis", Axis),
             ("width", Size),
             ("length", Size),
@@ -932,6 +941,11 @@ pub const FAMILIES: &[FamilyFingerprint] = &[
         members: None,
         variants: false,
         fields: &[
+            // Face indices, and unrounded restatements of the ends.
+            ("wall_faces", Ignored),
+            ("end_walls", Ignored),
+            ("end_lo", Ignored),
+            ("end_hi", Ignored),
             ("long_axis", Axis),
             ("width", Size),
             ("width_axis", Placement),
@@ -1164,6 +1178,11 @@ pub const FAMILIES: &[FamilyFingerprint] = &[
         members: None,
         variants: false,
         fields: &[
+            // Face indices, and unrounded restatements of the ends.
+            ("wall_faces", Ignored),
+            ("end_walls", Ignored),
+            ("end_lo", Ignored),
+            ("end_hi", Ignored),
             ("long_direction", Axis),
             ("width", Size),
             ("length", Size),

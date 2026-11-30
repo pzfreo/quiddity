@@ -39,6 +39,62 @@ pub struct InteriorVoid {
     pub grid_pitch: f64,
     pub enclosed_samples: usize,
     pub air_samples: usize,
+    /// Present when the void's faces are one cylinder (possibly split into coaxial patches of
+    /// one radius) and at least two planar caps square to its axis.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cylinder: Option<VoidCylinder>,
+}
+
+/// A cylindrical void's size: `length` is the distance between its outermost caps along
+/// `axis` (a unit vector in file coordinates, either sense).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct VoidCylinder {
+    pub diameter: f64,
+    pub length: f64,
+    pub axis: V3,
+}
+
+impl VoidCylinder {
+    /// The cylinder *faces* bound, if they are one capped cylinder.
+    pub fn of(part: &Part, faces: &[usize]) -> Option<Self> {
+        let parallel = |a: V3, b: V3| geom::dot(a, b).abs() >= 1.0 - geom::SMOOTH_ARC_GAP;
+        let mut cylinder: Option<(V3, V3, f64)> = None;
+        let mut caps = Vec::new();
+        for &face in faces {
+            match &part.faces[face].surface {
+                Surface::Cylinder { frame, radius } => match cylinder {
+                    None => cylinder = Some((frame.origin, frame.z, *radius)),
+                    Some((origin, axis, r)) => {
+                        let offset = geom::sub(frame.origin, origin);
+                        let off_axis =
+                            geom::sub(offset, geom::scale(axis, geom::dot(offset, axis)));
+                        if !parallel(frame.z, axis)
+                            || (radius - r).abs() > COORD_FLOOR
+                            || geom::dot(off_axis, off_axis).sqrt() > COORD_FLOOR
+                        {
+                            return None;
+                        }
+                    }
+                },
+                Surface::Plane { frame } => caps.push((frame.z, frame.origin)),
+                _ => return None,
+            }
+        }
+        let (_, axis, radius) = cylinder?;
+        if caps.len() < 2 || caps.iter().any(|&(normal, _)| !parallel(normal, axis)) {
+            return None;
+        }
+        let along = caps.iter().map(|&(_, at)| geom::dot(at, axis));
+        let (lo, hi) = along.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| {
+            (lo.min(x), hi.max(x))
+        });
+        (hi - lo > COORD_FLOOR).then_some(Self {
+            diameter: 2.0 * radius,
+            length: hi - lo,
+            axis,
+        })
+    }
 }
 
 /// A bounded-air candidate whose sampled throat does not establish an interior chamber.
@@ -544,6 +600,7 @@ pub(super) fn analyse(ctx: &Context<'_>) -> Analysis {
                 grid_pitch: 0.0,
                 enclosed_samples: 0,
                 air_samples: 0,
+                cylinder: VoidCylinder::of(part, &shell.faces),
             },
             defining: shell.faces.clone(),
             context: Vec::new(),
@@ -620,6 +677,7 @@ pub(super) fn analyse(ctx: &Context<'_>) -> Analysis {
                 grid_pitch: grid.pitch,
                 enclosed_samples: component.len(),
                 air_samples: grid.air_samples,
+                cylinder: VoidCylinder::of(part, &skin),
             };
             // A curved core can stay broad right to its opening; otherwise require a sampled
             // widening behind a throat. Refused candidates remain visible, without claiming
@@ -696,6 +754,7 @@ mod tests {
                 } else {
                     0
                 },
+                cylinder: None,
             },
             defining: vec![face],
             context: Vec::new(),

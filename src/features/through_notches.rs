@@ -455,6 +455,7 @@ mod tests {
                 d_hi: at(80.),
                 open_sign: 1,
                 body_key: None,
+                walls: Default::default(),
             },
             defining: vec![11, 14],
             context: Vec::new(),

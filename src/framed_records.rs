@@ -613,6 +613,7 @@ fn carry(
         section_recess_patterns,
         section_recess_refusal,
         defining,
+        constituents,
         fillet_chains,
         fillet_groups,
     } = features;
@@ -879,6 +880,7 @@ fn carry(
         fillet_groups,
         // The working part's faces are the caller's, under the same indices.
         defining,
+        constituents,
     };
     crate::published_records::PublishedFeatures::new(features, relative, *motion, source, reach)
 }
@@ -1240,6 +1242,7 @@ fn hole(out: &mut Out, r: HoleRecord) -> HoleRecord {
         csink,
         mouth_chamfers,
         exit_obstructions,
+        bore_faces,
     } = r;
     HoleRecord {
         superseded_by,
@@ -1268,6 +1271,7 @@ fn hole(out: &mut Out, r: HoleRecord) -> HoleRecord {
                 obstruction
             })
             .collect(),
+        bore_faces,
     }
 }
 
@@ -1502,6 +1506,7 @@ fn interior_void(out: &mut Out, r: InteriorVoid) -> InteriorVoid {
         grid_pitch,
         enclosed_samples,
         air_samples,
+        cylinder,
     } = r;
     InteriorVoid {
         body_index,
@@ -1513,6 +1518,10 @@ fn interior_void(out: &mut Out, r: InteriorVoid) -> InteriorVoid {
         grid_pitch,
         enclosed_samples,
         air_samples,
+        cylinder: cylinder.map(|mut c| {
+            c.axis = out.direction(c.axis);
+            c
+        }),
     }
 }
 
@@ -2072,6 +2081,7 @@ fn slot(out: &mut Out, r: Slot) -> Slot {
         body_key,
         end_radius,
         corner_radius,
+        walls,
     } = r;
     let axes = RecessAxes::of(width_axis, long_axis);
     // The legacy two-decimal grid describes absolute file-axis positions. In a
@@ -2107,7 +2117,24 @@ fn slot(out: &mut Out, r: Slot) -> Slot {
         body_key: out.body_key(body_key, "body_key"),
         end_radius,
         corner_radius,
+        walls: recess_walls(out, axes.long, walls),
     }
+}
+
+/// End points carry with the part; face indices are the file's. Where the long axis maps to a
+/// file axis reversed, the carried `lo` and `hi` swap ([`Out::interval`]), and so do the ends.
+fn recess_walls(
+    out: &mut Out,
+    long: usize,
+    mut walls: crate::features::recess_records::RecessWalls,
+) -> crate::features::recess_records::RecessWalls {
+    walls.end_lo = walls.end_lo.map(|p| out.placed_point(p));
+    walls.end_hi = walls.end_hi.map(|p| out.placed_point(p));
+    if out.axes.is_some_and(|axes| axes[long].1 < 0.0) {
+        std::mem::swap(&mut walls.end_lo, &mut walls.end_hi);
+        walls.end_walls.reverse();
+    }
+    walls
 }
 
 fn pocket(out: &mut Out, r: Pocket) -> Pocket {
@@ -2168,6 +2195,7 @@ fn channel(out: &mut Out, r: Channel) -> Channel {
         d_hi,
         open_sign,
         body_key,
+        walls,
     } = r;
     let axes = RecessAxes::of(width_axis, long_axis);
     let (w_center, (lo, hi), (d_lo, d_hi)) =
@@ -2183,6 +2211,7 @@ fn channel(out: &mut Out, r: Channel) -> Channel {
         d_hi,
         open_sign: out.sign(axes.depth, open_sign, "open_sign"),
         body_key: out.body_key(body_key, "body_key"),
+        walls: recess_walls(out, axes.long, walls),
     }
 }
 
@@ -2650,6 +2679,7 @@ fn oriented_slot(out: &mut Out, r: OrientedSlot) -> OrientedSlot {
         length,
         center,
         body_key,
+        mut walls,
     } = r;
     let source = section_passage(out, source);
     // The centre is the source's mid-run point: published, measured on the published source as
@@ -2669,6 +2699,13 @@ fn oriented_slot(out: &mut Out, r: OrientedSlot) -> OrientedSlot {
         length,
         center,
         body_key: out.body_key(body_key, "body_key"),
+        // Face indices are the file's; the end points carry with the part, and the directions
+        // keep their sense, so the ends do not swap.
+        walls: {
+            walls.end_lo = walls.end_lo.map(|p| out.placed_point(p));
+            walls.end_hi = walls.end_hi.map(|p| out.placed_point(p));
+            walls
+        },
     }
 }
 
@@ -3216,6 +3253,7 @@ mod publication_tests {
                     body_key: None,
                     end_radius: None,
                     corner_radius: None,
+                    walls: Default::default(),
                 });
             }
         }

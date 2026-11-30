@@ -148,6 +148,11 @@ pub struct HoleRecord {
     /// Partial caps on otherwise through mouths. Absent for unobstructed or blind holes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exit_obstructions: Vec<ExitObstruction>,
+    /// The bore's own cylinder faces, ascending: every coaxial patch of the narrowest
+    /// segment's diameter (the bore `diameter` reports), not counterbores, steps or the
+    /// floor. Empty only in records from before the field.
+    #[serde(default)]
+    pub bore_faces: Vec<usize>,
 }
 
 /// Options named as `recognise_holes`' keyword arguments.
@@ -1184,6 +1189,13 @@ pub fn discover(
         }
         ;
         let location = Placed::new(location, Grid::Figures(11));
+        let mut bore_faces: Vec<usize> = stack
+            .iter()
+            .filter(|s| same_diameter(s.diameter, bore.diameter))
+            .flat_map(|s| s.faces.iter().copied())
+            .collect();
+        bore_faces.sort_unstable();
+        bore_faces.dedup();
         let mut record = HoleRecord {
             superseded_by: None,
             axis,
@@ -1198,6 +1210,7 @@ pub fn discover(
             csink: None,
             mouth_chamfers: Vec::new(),
             exit_obstructions,
+            bore_faces,
         };
         let mouth = HoleMouth {
             axis: record.axis,
