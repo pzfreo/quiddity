@@ -1517,12 +1517,16 @@ impl Part {
     fn face_extreme_points(&self, face: usize, dirs: &[V3]) -> Vec<V3> {
         let f = &self.faces[face];
         let mut out = Vec::new();
+        // Where each edge's points start in `out`, to snap them knowing the edge's faces.
+        let mut from_edge: Vec<(usize, Option<usize>)> = Vec::new();
         for lp in &f.loops {
             if let Some(p) = lp.vertex {
+                from_edge.push((out.len(), None));
                 out.push(p);
             }
             for &(e, _) in &lp.edges {
                 let edge = &self.edges[e];
+                from_edge.push((out.len(), Some(e)));
                 out.extend(&edge.samples);
                 // Conics' extremes in closed form: their samples are taken in the part's
                 // placement, so would put the box's sampling error there too. A B-spline's
@@ -1548,12 +1552,39 @@ impl Part {
         // tolerance) does not carry the box past it (cgb202 torus face 1870: edge 1077 dips
         // 0.0122 below the torus's lowest y). A point within the coordinate floor of the
         // surface is on it, and keeps its exact coordinates.
-        for p in &mut out {
-            if let Some(q) = f.surface.foot(*p)
-                && geom::dist(*p, q) > geom::COORD_FLOOR
-            {
-                *p = q;
+        // An edge point on a neighbouring plane stays on it: the face ends there, so the snap
+        // keeps only its move within that plane (nist_ctc_02 face 210: a tilted bore's top edge
+        // 609 lies on the z = 40 plane but 0.033 off the cylinder, and its foot on the
+        // cylinder stood 2.1e-6 above the plane).
+        let edge_faces = self.edge_faces();
+        let mut span = from_edge.iter().peekable();
+        let mut edge = None;
+        for (i, p) in out.iter_mut().enumerate() {
+            while let Some(&&(start, e)) = span.peek() {
+                if start > i {
+                    break;
+                }
+                edge = e;
+                span.next();
             }
+            let Some(mut q) = f.surface.foot(*p) else {
+                continue;
+            };
+            if geom::dist(*p, q) <= geom::COORD_FLOOR {
+                continue;
+            }
+            for &g in edge.map_or(&[][..], |e| &edge_faces[e][..]) {
+                if g == face {
+                    continue;
+                }
+                if let Surface::Plane { frame } = &self.faces[g].surface
+                    && geom::dot(geom::sub(*p, frame.origin), frame.z).abs() <= geom::COORD_FLOOR
+                {
+                    let off = geom::dot(geom::sub(q, *p), frame.z);
+                    q = geom::sub(q, geom::scale(frame.z, off));
+                }
+            }
+            *p = q;
         }
         // Doubly-curved faces can bulge past their boundary: add their interior extremes that
         // lie on the face.

@@ -21,7 +21,9 @@ fn of<'a>(all: &'a [Placement], id: &str) -> &'a Placement {
 /// hole whose bore runs the plate's full thickness is through (Specify read it as on +Z only,
 /// from its location and the counterbore's depth). A through hole in a flange thinner than
 /// the housing reaches one side. In an assembly each solid is measured alone: the base's and
-/// the cover's holes each run through their own solid.
+/// the cover's holes each run through their own solid. From the corpus, when present: CTC-02's
+/// holes open on its top plane at z = 40, which its tilted bores' snapped top edges once stood
+/// 2.1e-6 above.
 #[test]
 fn a_hole_opens_on_the_box_sides_its_faces_reach() {
     let spindle = placed("specify/spindle-sample.step.gz");
@@ -33,6 +35,11 @@ fn a_hole_opens_on_the_box_sides_its_faces_reach() {
     let bore = of(&plate, "holes/3");
     assert_eq!(bore.opens_on, vec![[0.0, 0.0, 1.0], [0.0, 0.0, -1.0]]);
     assert!(bore.through);
+    if let Some(corpus) = common::corpus_dir() {
+        let part = read_step_file(&corpus.join("nist/nist_ctc_02_asme1_rc.stp")).unwrap();
+        let ctc = placements(&part, &recognise(&part));
+        assert!(of(&ctc, "holes/35").opens_on.contains(&[0.0, 0.0, 1.0]));
+    }
     let housing = placed("stock_envelope_housing.step.gz");
     let flange = of(&housing, "holes/0");
     assert_eq!(flange.opens_on, vec![[0.0, 0.0, -1.0]]);
