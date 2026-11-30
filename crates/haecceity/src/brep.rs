@@ -1573,15 +1573,32 @@ impl Part {
             if geom::dist(*p, q) <= geom::COORD_FLOOR {
                 continue;
             }
-            for &g in edge.map_or(&[][..], |e| &edge_faces[e][..]) {
-                if g == face {
-                    continue;
-                }
-                if let Surface::Plane { frame } = &self.faces[g].surface
-                    && geom::dot(geom::sub(*p, frame.origin), frame.z).abs() <= geom::COORD_FLOOR
-                {
-                    let off = geom::dot(geom::sub(q, *p), frame.z);
+            let planes: Vec<&geom::Frame> = edge
+                .map_or(&[][..], |e| &edge_faces[e][..])
+                .iter()
+                .filter(|&&g| g != face)
+                .filter_map(|&g| match &self.faces[g].surface {
+                    Surface::Plane { frame }
+                        if geom::dot(geom::sub(*p, frame.origin), frame.z).abs()
+                            <= geom::COORD_FLOOR =>
+                    {
+                        Some(frame)
+                    }
+                    _ => None,
+                })
+                .collect();
+            // Alternate projections onto the planes and the surface converge on their
+            // intersection (quickly where they cross steeply, as a bore meets its face).
+            for _ in 0..if planes.is_empty() { 0 } else { 16 } {
+                for frame in &planes {
+                    let off = geom::dot(geom::sub(q, frame.origin), frame.z);
                     q = geom::sub(q, geom::scale(frame.z, off));
+                }
+                let Some(r) = f.surface.foot(q) else { break };
+                let step = geom::dist(q, r);
+                q = r;
+                if step <= 1e-12 {
+                    break;
                 }
             }
             *p = q;
