@@ -222,6 +222,10 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- `pmi::write`: derived aspects whose explicit supplemental points are equal each get their own
+  point, so GRM-03's PMI (four pairs of derived aspects on faces with equal axis points) is now
+  carried whole by `brep_write`, every derived aspect with its point; it was all refused
+  (`item_identified_representation_usage.UR1`).
 - haecceity: a face's extent and box no longer stand proud of a neighbouring plane where its
   boundary edge lies on that plane but off the face's surface; the snap onto the surface now
   converges on the plane-surface intersection. On `nist_ctc_02` the tilted bores' top edges

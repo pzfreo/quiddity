@@ -602,7 +602,9 @@ fn pmi_check(files: &[PathBuf]) -> (usize, usize) {
 }
 
 /// PMI over a sample: every written kind, an assembly's two parts, CTC-01 including
-/// its dimensions without a value, and the named GRM-03 carry failure.
+/// its dimensions without a value, and CTC-05's refusals named (its supplemental geometry is
+/// in inches, the part's context in millimetres). GRM-03, whose derived aspects carry equal
+/// explicit points in pairs, is carried whole.
 #[test]
 fn sample_pmi_is_carried_or_refused_by_name() {
     let files: Vec<PathBuf> = [
@@ -611,7 +613,7 @@ fn sample_pmi_is_carried_or_refused_by_name() {
         "ap242/specify/bolt_thread_knurl.step.gz",
         "ap242/assembly/assembly.step",
         "ap242/nist/nist_ctc_01_asme1_ap242-e1.stp.gz",
-        "ap242/derived/GRM-03_thumbwheel_drive_screw_AP242_PMI.step.gz",
+        "ap242/nist/nist_ctc_05_asme1_ap242.stp.gz",
     ]
     .iter()
     .map(|f| fixtures().join(f))
@@ -620,6 +622,12 @@ fn sample_pmi_is_carried_or_refused_by_name() {
     assert!(
         whole >= 5 && refused == 1,
         "{whole} whole, {refused} with refusals"
+    );
+    let grm03 = fixtures().join("ap242/derived/GRM-03_thumbwheel_drive_screw_AP242_PMI.step.gz");
+    assert_eq!(
+        pmi_check(&[grm03]),
+        (1, 0),
+        "GRM-03: (whole, with refusals)"
     );
 }
 
