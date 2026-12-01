@@ -39,6 +39,9 @@ in [docs/alpha1.md](docs/alpha1.md).
   the 50's). A datum target's symbol stands beside its point again, at the nearest spot clear of
   the other graphics (straight out, or a column aside), not far off with a leader across the
   part; target symbols are kept apart from each other in every view.
+- `pmi::write`: `presentation_warnings` can now carry "no spot clear of the part and the other
+  graphics; placed at the best available" warnings, one per callout the layout found no clear
+  spot for.
 
 ### Known limits
 
@@ -47,9 +50,9 @@ in [docs/alpha1.md](docs/alpha1.md).
 - Holes on one axis line (a shaft's two ends) keep their callouts at their face sites, inside
   the part, and those are not kept clear of its outline.
 - A datum target's symbol stands beside its point, so in its plane's view it may lie across
-  the part's outline (most of NIST CTC-02's targets); targets inside a casting's cavity
-  (CTC-02's A1, B1, B3) can be hidden from every principal direction; their symbols are not
-  moved off their surfaces' planes.
+  the part's outline, and its plane may be read from a side the part hides: NIST CTC-02's A1,
+  A2, A3, B1, B2, B3, B4 and C1 (A1, B1 and B3 lie inside the casting's cavity, hidden from
+  every principal direction). Their symbols are not moved off their surfaces' planes.
 
 ## 0.7.0-rc.7 (2026-11-30)
 

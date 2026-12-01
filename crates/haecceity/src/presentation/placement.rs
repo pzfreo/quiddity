@@ -47,7 +47,7 @@ pub struct Layout {
     corridors: Vec<(Vec<V3>, V3)>,
     /// The part's visible edges seen along each principal direction, in millimetres (#403):
     /// a callout keeps clear of them as its plane is read.
-    edges: std::rc::Rc<Edges>,
+    edges: std::sync::Arc<Edges>,
     mm: f64,
     /// Whether the last placement found a clear spot.
     clear: bool,
@@ -93,7 +93,7 @@ impl Layout {
             marks: Vec::new(),
             target: false,
             corridors: Vec::new(),
-            edges: std::rc::Rc::new(Edges::default()),
+            edges: std::sync::Arc::new(Edges::default()),
             mm: mm_per_unit,
             clear: true,
             facing: None,
@@ -155,7 +155,7 @@ impl Layout {
     /// The part's visible edges (hidden-line projections along the six principal directions,
     /// millimetres) that callouts keep clear of in their plane's view (#403).
     pub(crate) fn set_edges(&mut self, part: &crate::Part) {
-        self.edges = std::rc::Rc::new(Edges {
+        self.edges = std::sync::Arc::new(Edges {
             part: Some(crate::Part::new(
                 part.faces.clone(),
                 part.edges.clone(),
@@ -1077,15 +1077,16 @@ impl Seen {
 #[derive(Default)]
 struct Edges {
     part: Option<crate::Part>,
-    views: std::cell::RefCell<Vec<(V3, crate::hlr::View, std::rc::Rc<Seen>)>>,
+    views: std::sync::Mutex<Vec<(V3, crate::hlr::View, std::sync::Arc<Seen>)>>,
 }
 
 impl Edges {
-    fn seen(&self, normal: V3) -> Option<(crate::hlr::View, std::rc::Rc<Seen>)> {
+    fn seen(&self, normal: V3) -> Option<(crate::hlr::View, std::sync::Arc<Seen>)> {
         let part = self.part.as_ref()?;
         if let Some((_, view, seen)) = self
             .views
-            .borrow()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
             .find(|(n, _, _)| geom::dot(*n, normal) > 1. - 1e-9)
         {
@@ -1168,8 +1169,11 @@ impl Edges {
                 _ => {}
             }
         }
-        let seen = std::rc::Rc::new(Seen::new(segments));
-        self.views.borrow_mut().push((normal, view, seen.clone()));
+        let seen = std::sync::Arc::new(Seen::new(segments));
+        self.views
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((normal, view, seen.clone()));
         Some((view, seen))
     }
 }
@@ -1582,6 +1586,12 @@ fn runs_along(leader: [V3; 2], line: [V3; 2], basis: [V3; 2], h: f64) -> bool {
     };
     across(at(lo)).max(across(at(hi))) < h
 }
+
+// A layout is plain data that can move between threads (an API promise since 0.6).
+const _: () = {
+    const fn auto<T: Send + Sync + std::panic::UnwindSafe + std::panic::RefUnwindSafe>() {}
+    auto::<Layout>();
+};
 
 #[cfg(test)]
 mod tests {

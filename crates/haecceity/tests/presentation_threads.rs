@@ -1384,7 +1384,11 @@ fn callouts_keep_clear_of_the_part_and_of_extension_lines() {
                 .into_iter()
                 .flatten()
             {
-                found.retain(|v| !v.starts_with(&format!("{:?} ", g.name)));
+                // Only the outline checks give way: crossing another callout or a line still fails.
+                found.retain(|v| {
+                    v != &format!("{:?} reads from a side the part hides", g.name)
+                        && !v.starts_with(&format!("{:?} crosses a part edge at ", g.name))
+                });
                 let Some(plane) = g
                     .plane_id
                     .as_ref()
