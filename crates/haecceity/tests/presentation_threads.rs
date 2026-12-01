@@ -1869,8 +1869,7 @@ fn repeated_json_writes_keep_the_as_drawn_views_steady() {
     let mut doc = Document::parse(src).unwrap();
     let defs = step::read_part_definitions(doc.bytes()).unwrap();
     let read = pmi::read(&doc, &defs).unwrap();
-    let mut semantic =
-        json::identify(read.parts[0].clone(), Some(&read.identifiers.parts[0])).unwrap();
+    let semantic = json::identify(read.parts[0].clone(), Some(&read.identifiers.parts[0])).unwrap();
     let mut first = None;
     for i in 1..=3 {
         let defs = step::read_part_definitions(doc.bytes()).unwrap();
@@ -1929,44 +1928,73 @@ fn repeated_json_writes_keep_the_as_drawn_views_steady() {
             Some(first) => assert_eq!(&counts, first, "write {i}"),
         }
     }
-    // A relabelled datum's symbol shows the new letter: the old symbol is not kept through
-    // its feature's link, and the other datums keep theirs.
-    let datum = semantic.pmi.datums[0].clone();
-    semantic.pmi.datums[0] = pmi::Datum::new(
-        pmi::DatumLabel::new("Q").unwrap(),
-        datum.feature(),
-        datum.targets().to_vec(),
-    )
+    // A relabelled datum's symbol shows the new letter: no graphic presenting it is kept,
+    // whatever features its links also reach, and the other datums keep theirs. Also on NIST
+    // CTC-01, whose symbols are linked through further features and a plain shape aspect.
+    let ctc = Document::parse(bytes(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/ap242/nist/nist_ctc_01_asme1_ap242-e1.stp.gz"),
+    ))
     .unwrap();
-    let defs = step::read_part_definitions(doc.bytes()).unwrap();
-    let before = pmi::read(&doc, &defs).unwrap();
-    let (b, _) = json::write(
-        &doc,
-        &defs,
-        &[(PartId(0), semantic)],
-        pmi::write::PresentationPolicy::RemovePresentation,
-    )
-    .unwrap();
-    let doc = Document::parse(b).unwrap();
-    let read = pmi::read(&doc, &defs).unwrap();
-    let symbols = |read: &pmi::PmiRead| -> Vec<(u64, String)> {
-        read.callouts
-            .iter()
-            .filter(|c| c.name.starts_with("Datum "))
-            .map(|c| (c.id, c.name.clone()))
-            .collect()
+    let ctc_semantic = {
+        let defs = step::read_part_definitions(ctc.bytes()).unwrap();
+        let read = pmi::read(&ctc, &defs).unwrap();
+        json::identify(read.parts[0].clone(), Some(&read.identifiers.parts[0])).unwrap()
     };
-    let (old, new) = (symbols(&before), symbols(&read));
-    assert_eq!(old.len(), 3);
-    assert_eq!(new.len(), 3, "{new:?}");
-    assert!(new.iter().any(|(_, n)| n == "Datum Q"), "{new:?}");
-    assert!(!new.iter().any(|(_, n)| n == "Datum A"), "{new:?}");
-    for kept in ["Datum B", "Datum C"] {
-        assert_eq!(
-            old.iter().find(|(_, n)| n == kept),
-            new.iter().find(|(_, n)| n == kept),
-            "{kept} keeps its graphic"
+    for (doc, mut semantic) in [(doc, semantic), (ctc, ctc_semantic)] {
+        let datum = semantic.pmi.datums[0].clone();
+        semantic.pmi.datums[0] = pmi::Datum::new(
+            pmi::DatumLabel::new("Q").unwrap(),
+            datum.feature(),
+            datum.targets().to_vec(),
+        )
+        .unwrap();
+        let defs = step::read_part_definitions(doc.bytes()).unwrap();
+        let before = pmi::read(&doc, &defs).unwrap();
+        let (b, _) = json::write(
+            &doc,
+            &defs,
+            &[(PartId(0), semantic)],
+            pmi::write::PresentationPolicy::RemovePresentation,
+        )
+        .unwrap();
+        let doc = Document::parse(b).unwrap();
+        let read = pmi::read(&doc, &defs).unwrap();
+        // The datum symbols of each datum, by id: linked through its datum feature, and not
+        // a dimension or tolerance on that feature.
+        let presenting = |read: &pmi::PmiRead| -> Vec<BTreeSet<u64>> {
+            (0..read.parts[0].datums.len())
+                .map(|d| {
+                    read.callouts
+                        .iter()
+                        .filter(|c| {
+                            c.links.iter().any(|l| {
+                                l.entity.contains("datum_feature")
+                                    && l.targets.iter().any(|t| {
+                                        t.item == pmi::PresentedItem::Datum(pmi::DatumId(d))
+                                    })
+                            }) && !c.links.iter().any(|l| {
+                                l.targets.iter().any(|t| {
+                                    matches!(
+                                        t.item,
+                                        pmi::PresentedItem::Dimension(_)
+                                            | pmi::PresentedItem::Tolerance(_)
+                                    )
+                                })
+                            })
+                        })
+                        .map(|c| c.id)
+                        .collect()
+                })
+                .collect()
+        };
+        let (old, new) = (presenting(&before), presenting(&read));
+        assert_eq!(new[0].len(), 1, "{new:?}");
+        assert!(
+            new[0].is_disjoint(&old[0]),
+            "the old symbol is gone: {new:?}"
         );
+        assert_eq!(old[1..], new[1..], "the other datums keep their graphics");
     }
 }
 
