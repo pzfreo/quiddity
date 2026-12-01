@@ -1869,7 +1869,8 @@ fn repeated_json_writes_keep_the_as_drawn_views_steady() {
     let mut doc = Document::parse(src).unwrap();
     let defs = step::read_part_definitions(doc.bytes()).unwrap();
     let read = pmi::read(&doc, &defs).unwrap();
-    let semantic = json::identify(read.parts[0].clone(), Some(&read.identifiers.parts[0])).unwrap();
+    let mut semantic =
+        json::identify(read.parts[0].clone(), Some(&read.identifiers.parts[0])).unwrap();
     let mut first = None;
     for i in 1..=3 {
         let defs = step::read_part_definitions(doc.bytes()).unwrap();
@@ -1927,6 +1928,45 @@ fn repeated_json_writes_keep_the_as_drawn_views_steady() {
             None => first = Some(counts),
             Some(first) => assert_eq!(&counts, first, "write {i}"),
         }
+    }
+    // A relabelled datum's symbol shows the new letter: the old symbol is not kept through
+    // its feature's link, and the other datums keep theirs.
+    let datum = semantic.pmi.datums[0].clone();
+    semantic.pmi.datums[0] = pmi::Datum::new(
+        pmi::DatumLabel::new("Q").unwrap(),
+        datum.feature(),
+        datum.targets().to_vec(),
+    )
+    .unwrap();
+    let defs = step::read_part_definitions(doc.bytes()).unwrap();
+    let before = pmi::read(&doc, &defs).unwrap();
+    let (b, _) = json::write(
+        &doc,
+        &defs,
+        &[(PartId(0), semantic)],
+        pmi::write::PresentationPolicy::RemovePresentation,
+    )
+    .unwrap();
+    let doc = Document::parse(b).unwrap();
+    let read = pmi::read(&doc, &defs).unwrap();
+    let symbols = |read: &pmi::PmiRead| -> Vec<(u64, String)> {
+        read.callouts
+            .iter()
+            .filter(|c| c.name.starts_with("Datum "))
+            .map(|c| (c.id, c.name.clone()))
+            .collect()
+    };
+    let (old, new) = (symbols(&before), symbols(&read));
+    assert_eq!(old.len(), 3);
+    assert_eq!(new.len(), 3, "{new:?}");
+    assert!(new.iter().any(|(_, n)| n == "Datum Q"), "{new:?}");
+    assert!(!new.iter().any(|(_, n)| n == "Datum A"), "{new:?}");
+    for kept in ["Datum B", "Datum C"] {
+        assert_eq!(
+            old.iter().find(|(_, n)| n == kept),
+            new.iter().find(|(_, n)| n == kept),
+            "{kept} keeps its graphic"
+        );
     }
 }
 

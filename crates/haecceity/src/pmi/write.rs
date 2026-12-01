@@ -1245,6 +1245,8 @@ fn write_attempt(
             })
             .flatten()
             .collect();
+        // A cleanup the removal refuses is left as it is: the leftover is harmless, and the
+        // save the caller asked for must not fail over it.
         if !seeds.is_empty()
             && let Ok(plan) = removal::plan_with_rebindings(doc, &seeds, policy, &BTreeSet::new())
         {
@@ -1848,13 +1850,54 @@ fn written_cameras_left_alone(doc: &Document, removed: &BTreeSet<u64>) -> Vec<u6
         .collect()
 }
 
-/// #418: the part's written "PMI callouts" model (lowest id) that Add extends.
+/// #418: the part's written "PMI callouts" model (lowest id) that Add extends: one whose
+/// links all present PMI of this part (`shape`, its product definition shape), since parts
+/// can share a representation context. None when no model can be shown to be this part's.
 #[cfg(feature = "presentation")]
-fn written_callouts_model(doc: &Document, removed: &BTreeSet<u64>, context: u64) -> Option<u64> {
+fn written_callouts_model(
+    doc: &Document,
+    removed: &BTreeSet<u64>,
+    context: u64,
+    shape: u64,
+) -> Option<u64> {
+    // The product definition shapes a link's definition is of, through what it names.
+    let shapes = |definition: u64| {
+        let mut out = BTreeSet::new();
+        let mut seen = BTreeSet::from([definition]);
+        let mut work = vec![definition];
+        while let Some(id) = work.pop() {
+            if is_a(doc, id, "product_definition_shape") {
+                out.insert(id);
+                continue;
+            }
+            for next in references(doc, id) {
+                if seen.len() < 256 && seen.insert(next) {
+                    work.push(next);
+                }
+            }
+        }
+        out
+    };
     doc.ids()
         .filter(|m| !removed.contains(m))
         .filter(|&m| attr_ref(doc, m, "representation", "context_of_items") == Some(context))
         .filter(|&m| written_callouts_camera(doc, m).is_some())
+        .filter(|&m| {
+            let mut of = BTreeSet::new();
+            for &link in doc.referrers(m) {
+                if is_a(doc, link, "item_identified_representation_usage")
+                    && let Some(definition) = attr_ref(
+                        doc,
+                        link,
+                        "item_identified_representation_usage",
+                        "definition",
+                    )
+                {
+                    of.extend(shapes(definition));
+                }
+            }
+            of == BTreeSet::from([shape])
+        })
         .min()
 }
 
@@ -5266,7 +5309,7 @@ impl<'a> PartPlan<'a> {
                 false
             }
         } {
-            written_callouts_model(self.doc, em.removed, self.context)
+            written_callouts_model(self.doc, em.removed, self.context, self.def.shape)
         } else {
             None
         };
@@ -5404,17 +5447,29 @@ impl<'a> PartPlan<'a> {
         };
         let has = |c: &str, i: usize| kept.contains(&(self.id, c.to_string(), i));
         match *key {
+            // A symbol or target shows its datum's letter: kept only when its own graphic is
+            // and its datum is unchanged (`json::preserve`), so a relabelled datum is drawn
+            // again.
             Key::Symbol(i) => symbols.get(i).is_some_and(|(_, _, f)| {
-                has("features", *f)
-                    || self.pmi.datums.iter().enumerate().any(|(d, datum)| {
-                        datum.feature() == Some(FeatureId(*f)) && has("datums", d)
-                    })
+                let mut on = self
+                    .pmi
+                    .datums
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, datum)| datum.feature() == Some(FeatureId(*f)))
+                    .peekable();
+                has("features", *f) && on.peek().is_some() && on.all(|(d, _)| has("datums", d))
             }),
             Key::Dimension(i) => has("dimensions", i),
             Key::Tolerance(i) => has("tolerances", i),
             Key::Thread(i) => has("threads", i),
             Key::Knurl(i) => has("knurls", i),
-            Key::Target(i) => has("datum_targets", i),
+            Key::Target(i) => {
+                has("datum_targets", i)
+                    && self.pmi.datums.iter().enumerate().all(|(d, datum)| {
+                        !datum.targets().contains(&DatumTargetId(i)) || has("datums", d)
+                    })
+            }
             Key::Property(Source::Material) => has("material", 0),
             Key::Property(Source::General(i)) => has("general", i),
             Key::Property(Source::Texture(i)) => has("surface_textures", i),

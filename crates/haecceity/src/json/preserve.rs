@@ -27,7 +27,7 @@ pub(super) fn detach(
     doc: &Document,
     parts: &[PartDefinition],
     requested: &[(pmi::PartId, Semantic)],
-) -> Result<(Document, Vec<Kept>, BTreeSet<u64>)> {
+) -> Result<(Document, Vec<Kept>, BTreeSet<u64>, Unchanged)> {
     let read = match pmi::read(doc, parts) {
         Ok(read) => read,
         Err(pmi::ReadError::Transport(_)) => {
@@ -191,6 +191,50 @@ pub(super) fn detach(
             kept.retain(|k| k.part != *part || !held.contains(&(k.collection.clone(), k.index)));
         }
     }
+    // A datum symbol or datum target shows its datum's letter (#418): their foreign graphics
+    // are kept only with the datum's, so a relabelled datum is drawn again.
+    let mut unchanged = BTreeSet::new();
+    for (part, new) in requested {
+        let before = identify(
+            read.parts[part.0].clone(),
+            Some(&read.identifiers.parts[part.0]),
+        )?;
+        let old_raw = serde_json::to_value(&before.pmi)?;
+        let new_raw = serde_json::to_value(&new.pmi)?;
+        let mut lettered = BTreeSet::new();
+        for (d, datum) in new.pmi.datums.iter().enumerate() {
+            let old = new
+                .ids
+                .get("datums")
+                .and_then(|ids| ids.get(d))
+                .and_then(|id| before.ids.get("datums")?.iter().position(|o| o == id));
+            let same = match old {
+                Some(old) => {
+                    identity::content(
+                        &old_raw,
+                        "datums",
+                        old,
+                        &Anchors::default(),
+                        &mut BTreeSet::new(),
+                    )? == identity::content(
+                        &new_raw,
+                        "datums",
+                        d,
+                        &Anchors::default(),
+                        &mut BTreeSet::new(),
+                    )?
+                }
+                None => false,
+            };
+            if same {
+                unchanged.insert((*part, "datums".to_string(), d));
+            } else {
+                lettered.extend(datum.feature().map(|f| ("features", f.0)));
+                lettered.extend(datum.targets().iter().map(|t| ("datum_targets", t.0)));
+            }
+        }
+        kept.retain(|k| k.part != *part || !lettered.contains(&(k.collection.as_str(), k.index)));
+    }
     for k in &kept {
         if detached.insert(k.source_id) {
             edit.remove(k.source_id);
@@ -218,8 +262,12 @@ pub(super) fn detach(
         Document::parse(bytes).map_err(|e| Error(e.to_string()))?,
         kept,
         protected,
+        unchanged,
     ))
 }
+/// Items with no kept graphics of their own whose content is unchanged: the datums, whose
+/// letters their symbols and targets show.
+pub(super) type Unchanged = BTreeSet<(pmi::PartId, String, usize)>;
 /// The item a general-notes block row presents, as the reader's carriers name it.
 #[cfg(feature = "presentation")]
 fn block_row(source: crate::presentation::notes::Source) -> (String, usize) {
