@@ -306,9 +306,14 @@ fn callout_gaps(
                     0
                 };
                 let end = if start == 0
-                    && matches!(collection.as_str(), "dimensions" | "tolerances" | "datums")
-                {
-                    // An unstated value has no ink, and so no leader, at all.
+                    && matches!(
+                        collection.as_str(),
+                        "dimensions" | "tolerances" | "datums" | "threads"
+                    ) {
+                    // Without its leader (the last polyline): a thread's runs out to its stack
+                    // stepped aside of a dimension's extension line, past its frame's box (the
+                    // plate's M5 beside the 95, #403). An unstated value has no ink, and so no
+                    // leader, at all.
                     g.polylines.len().saturating_sub(1)
                 } else {
                     g.polylines.len()

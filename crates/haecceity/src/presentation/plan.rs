@@ -50,6 +50,17 @@ pub(crate) struct Input<'a> {
     pub placed: Vec<Graphic>,
     /// Kept foreign callouts' ink, in file units: obstacles.
     pub kept: Vec<Vec<Vec<V3>>>,
+    /// Graphics already placed, fixed obstacles for everything laid out here (file units):
+    /// their ink, plane normal and x axis, and their extension and dimension lines.
+    pub obstacles: Vec<Obstacle>,
+}
+
+/// A fixed graphic the layout keeps clear of (`json::presentation::generated_around`).
+pub(crate) struct Obstacle {
+    pub ink: Vec<Vec<V3>>,
+    pub lines: Vec<Vec<V3>>,
+    pub normal: V3,
+    pub along: V3,
 }
 
 pub(crate) struct Output {
@@ -74,6 +85,8 @@ pub(crate) struct Output {
 pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
     let factor = inp.factor;
     let mut warnings = Vec::new();
+    // Callouts no clear spot was found for, from layouts replaced along the way.
+    let mut unclear: Vec<String> = Vec::new();
     let mut local_layout = {
         let mut bounds = Bounds::empty();
         // The B-rep includes circular-arc and surface extrema, not just seam vertices.
@@ -100,6 +113,17 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
     for (_, _, _, plane, lines) in &placed {
         local_layout.reserve_ink(lines, plane[1], plane[2]);
     }
+    let fixed = |layout: &mut Layout| {
+        for o in &inp.obstacles {
+            if !o.ink.is_empty() {
+                layout.reserve_ink(&o.ink, o.normal, o.along);
+            }
+            for line in &o.lines {
+                layout.reserve_corridor(line, o.normal);
+            }
+        }
+    };
+    fixed(&mut local_layout);
     // #403: the measured dimensions' extension lines, reserved before any callout, so that
     // none stands where they will run (a pattern's size across its locating dimensions').
     let mut corridors = Vec::new();
@@ -529,6 +553,8 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
         for (lines, normal, _) in &corridors {
             packed.reserve_corridor(&lines[0], *normal);
         }
+        fixed(&mut packed);
+        unclear.extend(local_layout.unclear().iter().cloned());
         for (i, (_, _, _, plane, lines)) in graphics.iter().enumerate() {
             if !stacked.contains(&i) {
                 packed.reserve_ink(&lines[..lines.len().saturating_sub(1)], plane[1], plane[2]);
@@ -675,6 +701,13 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
             .as_ref()
             .ok_or_else(|| "missing linear measurements".to_string())?;
         let mut ladder = linear::Ladder::compact(part.bounds());
+        for o in &inp.obstacles {
+            let mut b = crate::geom::Bounds::empty();
+            for p in o.ink.iter().chain(&o.lines).flatten() {
+                b.add(p.map(|x| x * factor));
+            }
+            ladder.reserve_dimension(b, o.normal, o.along);
+        }
         for (i, (_, _, _, plane, lines)) in graphics.iter().enumerate() {
             if i < inp.symbols.len()
                 || i >= inp.symbols.len() + inp.pmi.dimensions.len()
@@ -724,6 +757,13 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
         // empty space between distant annotations remains available.
         for lines in &inp.kept {
             local_layout.reserve(lines);
+        }
+        for o in &inp.obstacles {
+            for lines in [&o.ink, &o.lines] {
+                if !lines.is_empty() {
+                    local_layout.reserve(lines);
+                }
+            }
         }
         for (row, feature) in notes::feature_notes(inp.pmi) {
             let property = Key::Property(row.source);
@@ -877,7 +917,7 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
                     .as_ref()
                     .map(|d| d.0.each_ref().map(Decimal::to_f64));
                 match axis {
-                    Some(outward) => local_layout.on_face(anchor, outward, &c),
+                    Some(outward) => local_layout.on_target(anchor, outward, &c),
                     None => local_layout.place(anchor, None, &c),
                 }
             } else {
@@ -892,7 +932,7 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
                     .and_then(|part| crate::presentation::placement::feature_site(part, inp.pmi, f))
                 {
                     Some((point, normal, _)) => {
-                        local_layout.on_face(point.map(|x| x / factor), normal, &c)
+                        local_layout.on_target(point.map(|x| x / factor), normal, &c)
                     }
                     None => local_layout.place(tip, (inp.feature_axis)(f.0), &c),
                 }
@@ -962,6 +1002,13 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
     // A dimension with no stated text has no new ink to place. Its source
     // presentation can still be retained and linked to the written dimension.
 
+    unclear.extend(local_layout.unclear().iter().cloned());
+    unclear.dedup();
+    warnings.extend(unclear.into_iter().map(|name| {
+        format!(
+            "{name}: no spot clear of the part and the other graphics; placed at the best available"
+        )
+    }));
     Ok(Output {
         graphics,
         surface_ink,

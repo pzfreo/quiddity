@@ -4787,6 +4787,7 @@ impl<'a> PartPlan<'a> {
                 retained: &self.retained_dimensions,
                 placed: source,
                 kept: kept_callout_points(self.doc, em.removed),
+                obstacles: Vec::new(),
             })
             .map_err(WriteError::Internal)?;
             for (_, labels, _) in symbols {

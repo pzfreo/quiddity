@@ -740,7 +740,10 @@ impl Ladder {
         let h = super::placement::text_height(self.bounds.max_extent());
         let gap = h / 3.;
         let first = if self.compact { 0.6 * h } else { 10. * h / 3. };
-        let level = range(self.bounds, v)[1] + first + 2. * h / 3.;
+        // As far as the ladder may take it: a callout pushes the rungs past it, and the
+        // extension lines then run across it.
+        let level =
+            range(self.bounds, v)[1] + first + 2. * h / 3. + 0.25 * self.bounds.max_extent();
         let line = |foot: V3| {
             vec![
                 project(geom::add(foot, geom::scale(v, gap))),

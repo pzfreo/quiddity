@@ -813,9 +813,11 @@ fn glyph_placements(name: &str, scene: &Presentation) {
 /// A callout's distance from its feature, and its bound (#403, approved: callouts at the hole's
 /// mouth and clear of the part). The callout stands at the nearest clear spot, so its nearest
 /// ink is within what it takes to clear the part's outline in its plane, from where it is
-/// called out, plus 5 text heights of slack (a row further out for a frame under its size), and
-/// never more than a quarter of the part's diagonal. (Before: its text within 2 text heights of
-/// the feature, which held only while callouts stood over the part.)
+/// called out, plus 6 text heights of slack (a row further out for a frame under its size, and a
+/// step aside of a dimension's extension line running out past the feature: the plate's M5 and
+/// its 95), and never more than a quarter of the part's diagonal. (Before: its text within 2
+/// text heights of the feature, which held only while callouts stood over the part; 5 text
+/// heights before extension lines were kept clear their whole length.)
 fn nearest_clear(
     part: &haecceity::Part,
     p: &pmi::PartPmi,
@@ -874,7 +876,7 @@ fn nearest_clear(
         .fold(f64::INFINITY, f64::min)
         .max(0.);
     let text = notation::placement::text_height(b.max_extent());
-    (near, (clear + 5. * text).min(0.25 * b.diagonal()))
+    (near, (clear + 6. * text).min(0.25 * b.diagonal()))
 }
 
 fn thumbwheel() -> (json::Semantic, haecceity::Part) {
@@ -1309,6 +1311,46 @@ fn clearance_violations(
                     break;
                 }
             }
+            // Its leader does not run along the other's extension and dimension lines (within
+            // a text height, parallel, for more than half a text height).
+            let text = notation::placement::text_height(part.bounds().max_extent());
+            let lines: Vec<[[f64; 2]; 2]> = h
+                .polylines
+                .iter()
+                .zip(&hroles)
+                .filter(|(_, r)| matches!(r, Role::Extension | Role::Dimension))
+                .flat_map(|(l, _)| {
+                    l.windows(2)
+                        .map(|w| [view.map(w[0]), view.map(w[1])])
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            let leaders = g
+                .polylines
+                .iter()
+                .zip(&roles)
+                .filter(|(l, r)| {
+                    matches!(r, Role::Leader)
+                        && l.iter()
+                            .all(|p| geom::dot(geom::sub(*p, plane.origin), n).abs() < 1e-3)
+                })
+                .map(|(l, _)| l);
+            'leaders: for l in leaders {
+                for w in l.windows(2) {
+                    let (a, b) = (view.map(w[0]), view.map(w[1]));
+                    for e in &lines {
+                        if let Some(near) = runs_along(a, b, e[0], e[1], text / 2.)
+                            && near < text
+                        {
+                            out.push(format!(
+                                "{:?}'s leader runs along {:?}'s line {near:.2} away",
+                                g.name, h.name
+                            ));
+                            break 'leaders;
+                        }
+                    }
+                }
+            }
         }
     }
     out
@@ -1326,6 +1368,51 @@ fn callouts_keep_clear_of_the_part_and_of_extension_lines() {
         let semantic = json::identify(p, None).unwrap();
         let scene = presentation::generated(&semantic, &part).unwrap();
         let mut found = clearance_violations(&part, &scene, 0.1);
+        // A datum target's symbol stands beside its point (#403, as in rc.7): the nearest spot
+        // clear of the other graphics, over the part's outline where the face's view crosses
+        // it, never far off. Its leader is held to the frames' proximity rule instead: what it
+        // takes to clear the part's outline in the symbol's plane plus 5 text heights, capped
+        // at a quarter of the part's diagonal.
+        let text = 0.5 + 0.018 * part.bounds().max_extent();
+        for (i, t) in semantic.pmi.datum_targets.iter().enumerate() {
+            let Some(at) = t.placement().map(|p| p.origin.each_ref().map(|l| l.mm())) else {
+                continue;
+            };
+            for g in scene
+                .items
+                .get(&semantic.ids["datum_targets"][i])
+                .into_iter()
+                .flatten()
+            {
+                found.retain(|v| !v.starts_with(&format!("{:?} ", g.name)));
+                let Some(plane) = g
+                    .plane_id
+                    .as_ref()
+                    .and_then(|p| scene.planes.iter().find(|q| &q.id == p))
+                else {
+                    continue;
+                };
+                let leader = g
+                    .polylines
+                    .iter()
+                    .filter(|l| {
+                        l.len() >= 2
+                            && (geom::dist(l[0], at) < 1e-6
+                                || geom::dist(*l.last().unwrap(), at) < 1e-6)
+                    })
+                    .map(|l| l.windows(2).map(|w| geom::dist(w[0], w[1])).sum::<f64>())
+                    .fold(0., f64::max);
+                let clear = clear_distance(part.bounds(), at, plane.normal, plane.x_axis);
+                let bound = (clear + 5. * text).min(0.25 * part.bounds().diagonal());
+                println!("{name}: {:?} leader {leader:.1} (bound {bound:.1})", g.name);
+                if leader > bound {
+                    found.push(format!(
+                        "{:?} stands {leader:.1} from its point, past {bound:.1}",
+                        g.name
+                    ));
+                }
+            }
+        }
         // End-on to a shaft, a callout reads from the shaft's free end.
         let features = semantic
             .pmi
@@ -1366,16 +1453,6 @@ fn callouts_keep_clear_of_the_part_and_of_extension_lines() {
         println!("{name}: {} clearance violations", found.len());
         all.extend(found.into_iter().map(|v| format!("{name}: {v}")));
     }
-    // Cases that cannot be met, reported rather than allowed for in the check: CTC-02's
-    // targets B1 and B3 lie inside the casting, hidden along all six principal directions,
-    // and A1 is seen only from +Z, down into its cavity, while a target's symbol stands in a
-    // plane through its surface's normal.
-    let unmet = [
-        "NIST CTC-02: \"Datum target A1\" reads from a side the part hides",
-        "NIST CTC-02: \"Datum target B1\" reads from a side the part hides",
-        "NIST CTC-02: \"Datum target B3\" reads from a side the part hides",
-    ];
-    all.retain(|v| !unmet.contains(&v.as_str()));
     assert!(all.is_empty(), "{all:#?}");
 }
 
@@ -1407,4 +1484,204 @@ fn a_layout_projects_the_outline_once_per_direction() {
         "{made} projections for {} plane directions",
         normals.len()
     );
+}
+
+/// Every polyline coordinate's bits, by item id: positions compared exactly.
+fn bits(scene: &Presentation) -> std::collections::BTreeMap<String, Vec<u64>> {
+    scene
+        .items
+        .iter()
+        .map(|(id, gs)| {
+            (
+                id.clone(),
+                gs.iter()
+                    .flat_map(|g| g.polylines.iter().flatten().flatten().map(|x| x.to_bits()))
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+/// Specify's live preview (#348): the items Save writes laid out on their own (`generated`),
+/// then unsaved suggestions around them (`generated_around`). On the plate, the dimensions,
+/// notes and datums are written and the position tolerances suggested: the written items'
+/// placement is bit-identical with and without the suggestions (and as `generated_around`
+/// with nothing placed); the suggestions stand clear of them; their placement does not depend
+/// on their order; and a suggestion with no clear spot is placed at the best one, reported.
+#[test]
+fn suggestions_are_laid_out_around_placed_items() {
+    let (_, doc, p) = layout_cases().remove(0);
+    let defs = step::read_part_definitions(doc.bytes()).unwrap();
+    let part = step::read_part(doc.bytes(), &defs[0]).unwrap();
+    let mut written = p.clone();
+    written.tolerances.clear();
+    let mut suggested = p.clone();
+    suggested.dimensions.clear();
+    suggested.general.clear();
+    suggested.material = None;
+    suggested.notes.clear();
+    suggested.surface_textures.clear();
+    suggested.attributes.clear();
+    assert!(!suggested.tolerances.is_empty());
+    let written = json::identify(written, None).unwrap();
+    let alone = presentation::generated(&written, &part).unwrap();
+    let around_nothing =
+        presentation::generated_around(&written, &part, &Presentation::default()).unwrap();
+    assert_eq!(bits(&around_nothing.presentation), bits(&alone));
+
+    let semantic = json::identify(suggested.clone(), None).unwrap();
+    let around = presentation::generated_around(&semantic, &part, &alone).unwrap();
+    assert!(around.warnings.is_empty(), "{:?}", around.warnings);
+    // The written items are where they were.
+    assert_eq!(
+        bits(&presentation::generated(&written, &part).unwrap()),
+        bits(&alone)
+    );
+    // Only the suggestions come back, clear of the part and of the written items' lines.
+    for id in semantic.ids["tolerances"].iter() {
+        assert!(around.presentation.items.contains_key(id));
+    }
+    for id in written.ids["dimensions"].iter() {
+        assert!(!around.presentation.items.contains_key(id));
+    }
+    let mut both = alone.clone();
+    for (id, gs) in &around.presentation.items {
+        both.items
+            .entry(format!("suggested {id}"))
+            .or_default()
+            .extend(gs.iter().cloned());
+    }
+    both.planes
+        .extend(around.presentation.planes.iter().cloned());
+    let found = clearance_violations(&part, &both, 0.1);
+    assert!(found.is_empty(), "{found:#?}");
+    // Nor do they overlap a written callout in its plane.
+    let ink_box = |g: &Graphic, plane: &json::presentation::Plane| {
+        let y = geom::cross(plane.normal, plane.x_axis);
+        let roles = g.polyline_roles.clone().unwrap_or_default();
+        let mut lo = [f64::INFINITY; 2];
+        let mut hi = [f64::NEG_INFINITY; 2];
+        for (l, r) in g.polylines.iter().zip(&roles) {
+            if matches!(
+                r,
+                presentation::PolylineRole::Text
+                    | presentation::PolylineRole::Frame
+                    | presentation::PolylineRole::Symbol
+            ) {
+                for q in l {
+                    for (k, axis) in [plane.x_axis, y].into_iter().enumerate() {
+                        lo[k] = lo[k].min(geom::dot(*q, axis));
+                        hi[k] = hi[k].max(geom::dot(*q, axis));
+                    }
+                }
+            }
+        }
+        (lo, hi)
+    };
+    let plane_of = |scene: &Presentation, g: &Graphic| {
+        g.plane_id
+            .as_ref()
+            .and_then(|id| scene.planes.iter().find(|q| &q.id == id))
+            .cloned()
+    };
+    for g in around.presentation.items.values().flatten() {
+        let Some(a) = plane_of(&around.presentation, g) else {
+            continue;
+        };
+        for h in alone.items.values().flatten() {
+            let Some(b) = plane_of(&alone, h) else {
+                continue;
+            };
+            if geom::dot(a.normal, b.normal) < 1. - 1e-9
+                || geom::dot(geom::sub(a.origin, b.origin), a.normal).abs() > 1e-6
+            {
+                continue;
+            }
+            let (x, y) = (ink_box(g, &a), ink_box(h, &a));
+            let apart = (0..2).any(|k| x.1[k] < y.0[k] || y.1[k] < x.0[k]);
+            assert!(apart, "{:?} overlaps the written {:?}", g.name, h.name);
+        }
+    }
+    // The same whatever the suggestions' order.
+    let mut reordered = suggested.clone();
+    reordered.tolerances.reverse();
+    let again =
+        presentation::generated_around(&json::identify(reordered, None).unwrap(), &part, &alone)
+            .unwrap();
+    assert_eq!(bits(&again.presentation), bits(&around.presentation));
+    // With the space around the part filled, a suggestion is placed at the best spot and
+    // reported, not silently laid over the fixed graphics.
+    let mut wall = Graphic::new(json::presentation::Source::Generated, "wall".into());
+    let b = part.bounds();
+    let (lo, hi) = (geom::sub(b.min, [500.; 3]), geom::add(b.max, [500.; 3]));
+    wall.polylines = vec![
+        vec![lo, hi],
+        vec![[lo[0], hi[1], lo[2]], [hi[0], lo[1], hi[2]]],
+    ];
+    let mut full = Presentation::default();
+    full.unlinked.push(wall);
+    let crowded = presentation::generated_around(&semantic, &part, &full).unwrap();
+    assert!(
+        crowded
+            .warnings
+            .iter()
+            .any(|w| w.contains("placed at the best available")),
+        "{:?}",
+        crowded.warnings
+    );
+}
+
+/// How far a point is inside the part's bounds as seen in a plane (normal, x axis): the
+/// shortest distance out of them projected into the plane; 0 outside them.
+fn clear_distance(bounds: geom::Bounds, at: V3, normal: V3, x: V3) -> f64 {
+    let y = geom::cross(normal, x);
+    let mut lo = [f64::INFINITY; 2];
+    let mut hi = [f64::NEG_INFINITY; 2];
+    for i in 0..8 {
+        let c = [0, 1, 2].map(|k| {
+            if i & (1 << k) == 0 {
+                bounds.min[k]
+            } else {
+                bounds.max[k]
+            }
+        });
+        for (k, axis) in [x, y].into_iter().enumerate() {
+            lo[k] = lo[k].min(geom::dot(c, axis));
+            hi[k] = hi[k].max(geom::dot(c, axis));
+        }
+    }
+    let p = [geom::dot(at, x), geom::dot(at, y)];
+    (0..2)
+        .flat_map(|k| [p[k] - lo[k], hi[k] - p[k]])
+        .fold(f64::INFINITY, f64::min)
+        .max(0.)
+}
+
+/// Whether segment a–b runs parallel to c–d (within 10°) for more than `overlap` of their
+/// length side by side: then the greatest distance between them over that stretch.
+fn runs_along(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2], overlap: f64) -> Option<f64> {
+    let u = [d[0] - c[0], d[1] - c[1]];
+    let len = u[0].hypot(u[1]);
+    let v = [b[0] - a[0], b[1] - a[1]];
+    let lv = v[0].hypot(v[1]);
+    if len < 1e-12 || lv < 1e-12 {
+        return None;
+    }
+    let u = [u[0] / len, u[1] / len];
+    if ((v[0] * u[0] + v[1] * u[1]) / lv).abs() < 10f64.to_radians().cos() {
+        return None;
+    }
+    let along = |p: [f64; 2]| (p[0] - c[0]) * u[0] + (p[1] - c[1]) * u[1];
+    let across = |p: [f64; 2]| ((p[0] - c[0]) * u[1] - (p[1] - c[1]) * u[0]).abs();
+    let (ta, tb) = (along(a), along(b));
+    let lo = ta.min(tb).max(0.);
+    let hi = ta.max(tb).min(len);
+    if hi - lo <= overlap {
+        return None;
+    }
+    let at = |t: f64| {
+        let s = (t - ta) / (tb - ta);
+        [a[0] + s * v[0], a[1] + s * v[1]]
+    };
+    Some(across(at(lo)).max(across(at(hi))))
 }

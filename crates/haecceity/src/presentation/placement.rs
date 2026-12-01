@@ -38,6 +38,11 @@ pub struct Layout {
     notes_ink: Vec<Vec<V3>>,
     view_local: bool,
     callouts: Vec<Vec<V3>>,
+    /// Datum targets' symbols, kept apart from each other in every view: set beside their
+    /// points, two on faces meeting at a corner could overlap there.
+    marks: Vec<Vec<V3>>,
+    /// Placing a datum target's symbol.
+    target: bool,
     /// Extension lines to come, with their plane's normal: kept clear in that plane (#403).
     corridors: Vec<(Vec<V3>, V3)>,
     /// The part's visible edges seen along each principal direction, in millimetres (#403):
@@ -48,6 +53,8 @@ pub struct Layout {
     clear: bool,
     /// The side a shaft's end-on callouts read from (its free end), while placing them.
     facing: Option<V3>,
+    /// The callouts placed at the best spot available because no spot was clear.
+    unclear: Vec<String>,
     notes_bottom: Option<f64>,
 }
 impl Layout {
@@ -83,11 +90,14 @@ impl Layout {
             notes_ink: Vec::new(),
             view_local: false,
             callouts: Vec::new(),
+            marks: Vec::new(),
+            target: false,
             corridors: Vec::new(),
             edges: std::rc::Rc::new(Edges::default()),
             mm: mm_per_unit,
             clear: true,
             facing: None,
+            unclear: Vec::new(),
             notes_bottom: None,
         }
     }
@@ -173,6 +183,10 @@ impl Layout {
     /// The side end-on callouts of the feature being placed read from (a shaft's free end).
     pub(crate) fn set_facing(&mut self, facing: Option<V3>) {
         self.facing = facing;
+    }
+    /// The callouts placed so far at the best spot available because none was clear.
+    pub(crate) fn unclear(&self) -> &[String] {
+        &self.unclear
     }
     /// Whether the last placement found a clear spot (else it took its last candidate).
     pub(crate) fn was_clear(&self) -> bool {
@@ -392,6 +406,13 @@ impl Layout {
     pub fn on_face(&mut self, anchor: V3, outward: V3, c: &Callout) -> Placed {
         self.face_callout(anchor, outward, c, None)
     }
+    /// A datum target's symbol on its face: beside its point (#403).
+    pub(crate) fn on_target(&mut self, anchor: V3, outward: V3, c: &Callout) -> Placed {
+        self.target = true;
+        let p = self.face_callout(anchor, outward, c, None);
+        self.target = false;
+        p
+    }
     pub fn on_feature(&mut self, anchor: V3, outward: V3, c: &Callout, extent: f64) -> Placed {
         self.feature_callout(anchor, outward, None, c, extent, Packing::default())
     }
@@ -527,6 +548,9 @@ impl Layout {
             }
         }
         let p = self.feature_callout(anchor, outward, end_on, &combined, extent, packing);
+        if !self.clear {
+            self.unclear.extend(callouts.iter().map(|c| c.notation()));
+        }
         let up = geom::cross(p.normal, p.along);
         callouts
             .iter()
@@ -785,11 +809,16 @@ impl Layout {
                 })
                 .to_vec()
         };
-        let columns: &[f64] = packing.columns.unwrap_or(if face && c.cells.len() == 1 {
-            &[0.]
-        } else {
-            &[0., -1., 1., -2., 2., -3., 3.]
-        });
+        let columns: &[f64] = packing
+            .columns
+            .unwrap_or(if self.target && c.cells.len() == 1 {
+                // Straight out from its point, or beside that spot when another symbol has it.
+                &[0., -1., 1.]
+            } else if face && c.cells.len() == 1 {
+                &[0.]
+            } else {
+                &[0., -1., 1., -2., 2., -3., 3.]
+            });
         let gap = feature_extent.map_or(0.6 * h, |e| (0.6 * h).min(0.12 * e))
             + 2.4 * f64::from(c.leader_rings > 0) * h;
         let mut candidates: Vec<_> = (0..8)
@@ -811,7 +840,13 @@ impl Layout {
         } else {
             8..24
         };
+        let mark = self.target && face;
         let mut found = false;
+        // A datum target's symbol stands beside its point: past this reach, the
+        // nearest spot clear of the other graphics is taken, over the part's outline if need be,
+        // rather than one far off with a leader across the part (#403).
+        let beside = gap + height + h + width / 2.;
+        let mut near: Option<(V3, Bounds)> = None;
         for (row, column, _) in candidates
             .into_iter()
             .chain(extra_rows.flat_map(|row| columns.iter().map(move |&column| (row, column, 0.))))
@@ -842,9 +877,17 @@ impl Layout {
                     ));
                 }
             }
+            if mark
+                && geom::dist(centre, anchor) > beside
+                && let Some((c, b)) = near
+            {
+                (chosen, chosen_box) = (c, b);
+                found = true;
+                break;
+            }
             chosen = centre;
             chosen_box = b;
-            if !self
+            let others = !self
                 .occupied
                 .iter()
                 .zip(&self.occupied_normals)
@@ -852,15 +895,24 @@ impl Layout {
                     (!self.view_local || n.is_none_or(|n| geom::dot(n, normal).abs() > 1. - 1e-8))
                         && boxes_overlap(b, *r, 0.2 * h)
                 })
-                // A stack straddling a hole's face site (a coaxial hole) is inside the part
-                // already: it cannot clear its edges (#403).
-                && (packing.feature_origin || self.clears_edges(&rectangle(centre), normal, 0.2 * h))
                 && self.corridors.iter().all(|(line, n)| {
                     geom::dot(*n, normal).abs() < 1. - 1e-6
                         || geom::dot(geom::sub(line[0], centre), normal).abs() > 0.5 * h
                         || line.windows(2).all(|seg| {
                             super::linear::projected_clearance(&rectangle(centre), seg, normal)
                                 >= 0.2 * h
+                                // Nor does its leader run along the line (a hole's callout
+                                // straight out along its locating dimension's extension line):
+                                // straight to the callout, or up to its middle and across.
+                                && [
+                                    nearest_on(&rectangle(centre), anchor),
+                                    geom::add(
+                                        anchor,
+                                        geom::scale(up, geom::dot(geom::sub(centre, anchor), up)),
+                                    ),
+                                ]
+                                .into_iter()
+                                .all(|end| !runs_along([anchor, end], [seg[0], seg[1]], [along, up], h))
                         })
                 })
                 && (!projected
@@ -887,17 +939,37 @@ impl Layout {
                                     || polygon_clearance(&rectangle(centre), other, view) >= 0.2 * h
                             })
                         }
-                    }))
-            {
+                    }));
+            let others = others
+                && (!mark
+                    || self.marks.iter().all(|other| {
+                        super::linear::VIEWS.into_iter().all(|view| {
+                            polygon_clearance(&rectangle(centre), other, view) >= 0.2 * h
+                        })
+                    }));
+            // A stack straddling a hole's face site (a coaxial hole) is inside the part
+            // already: it cannot clear its edges (#403).
+            let edges = packing.feature_origin
+                || (others && self.clears_edges(&rectangle(centre), normal, 0.2 * h));
+            if others && edges {
                 found = true;
                 break;
             }
+            if others && near.is_none() {
+                near = Some((centre, b));
+            }
         }
         self.clear = found;
+        if !found && !c.notation().is_empty() {
+            self.unclear.push(c.notation());
+        }
         self.occupied.push(chosen_box);
         self.occupied_normals.push(Some(normal));
         if projected {
             self.callouts.push(rectangle(chosen));
+        }
+        if mark {
+            self.marks.push(rectangle(chosen));
         }
         let placed = stroke(
             anchor,
@@ -1456,6 +1528,59 @@ fn leader_lines(
         lines.push(vec![round(anchor), round(end)]);
     }
     lines
+}
+
+/// The point of a convex polygon's outline nearest `p`, its projection into the polygon's plane.
+fn nearest_on(polygon: &[V3], p: V3) -> V3 {
+    let mut best = polygon[0];
+    let mut distance = f64::INFINITY;
+    for (i, &a) in polygon.iter().enumerate() {
+        let b = polygon[(i + 1) % polygon.len()];
+        let ab = geom::sub(b, a);
+        let t = (geom::dot(geom::sub(p, a), ab) / geom::dot(ab, ab).max(1e-300)).clamp(0., 1.);
+        let q = geom::add(a, geom::scale(ab, t));
+        let d = geom::dist(p, q);
+        if d < distance {
+            (best, distance) = (q, d);
+        }
+    }
+    best
+}
+
+/// Whether a leader runs along a line in the plane (`basis`): parallel within 10°, closer than
+/// a text height `h`, side by side for more than half of it.
+fn runs_along(leader: [V3; 2], line: [V3; 2], basis: [V3; 2], h: f64) -> bool {
+    let flat = |p: V3| [geom::dot(p, basis[0]), geom::dot(p, basis[1])];
+    let (a, b, c, d) = (
+        flat(leader[0]),
+        flat(leader[1]),
+        flat(line[0]),
+        flat(line[1]),
+    );
+    let u = [d[0] - c[0], d[1] - c[1]];
+    let len = u[0].hypot(u[1]);
+    let v = [b[0] - a[0], b[1] - a[1]];
+    let lv = v[0].hypot(v[1]);
+    if len < 1e-12 || lv < 1e-12 {
+        return false;
+    }
+    let u = [u[0] / len, u[1] / len];
+    if ((v[0] * u[0] + v[1] * u[1]) / lv).abs() < 10f64.to_radians().cos() {
+        return false;
+    }
+    let along = |p: [f64; 2]| (p[0] - c[0]) * u[0] + (p[1] - c[1]) * u[1];
+    let across = |p: [f64; 2]| ((p[0] - c[0]) * u[1] - (p[1] - c[1]) * u[0]).abs();
+    let (ta, tb) = (along(a), along(b));
+    let lo = ta.min(tb).max(0.);
+    let hi = ta.max(tb).min(len);
+    if hi - lo <= h / 2. {
+        return false;
+    }
+    let at = |t: f64| {
+        let s = (t - ta) / (tb - ta);
+        [a[0] + s * v[0], a[1] + s * v[1]]
+    };
+    across(at(lo)).max(across(at(hi))) < h
 }
 
 #[cfg(test)]

@@ -787,10 +787,65 @@ pub fn validate(v: &Value) -> Result<()> {
 /// `pmi::write` writes for the same items into a file in millimetres with no other PMI.
 #[cfg(feature = "presentation")]
 pub fn generated(semantic: &Semantic, part: &crate::brep::Part) -> Result<Presentation> {
+    Ok(generated_around(semantic, part, &Presentation::default())?.presentation)
+}
+
+/// What [`generated_around`] gives: the new items' presentation, and a warning for each callout
+/// no spot clear of the part and the fixed graphics was found for (placed at the best spot
+/// available, reported, never silently over them).
+#[cfg(feature = "presentation")]
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct Arranged {
+    pub presentation: Presentation,
+    pub warnings: Vec<String>,
+}
+
+/// [`generated`] for `semantic`'s items laid out around graphics already placed: `placed`'s
+/// callouts, dimension and extension lines and notes (another presentation of the part, in
+/// millimetres) are fixed obstacles that never move. Only the new items' presentation is
+/// returned; `generated(s, p)` is `generated_around(s, p, &Presentation::default())`'s. For a
+/// preview that shows unsaved suggestions around what Save will write.
+#[cfg(feature = "presentation")]
+pub fn generated_around(
+    semantic: &Semantic,
+    part: &crate::brep::Part,
+    placed: &Presentation,
+) -> Result<Arranged> {
     use crate::presentation::{
         linear, notes,
         plan::{self, Key},
     };
+    let mut obstacles = Vec::new();
+    let mut seen = BTreeSet::new();
+    for g in placed.items.values().flatten().chain(&placed.unlinked) {
+        let key = format!("{:?}", (&g.id, &g.name, g.polylines.first()));
+        if g.polylines.is_empty() || !seen.insert(key) {
+            continue;
+        }
+        let plane = g
+            .plane_id
+            .as_ref()
+            .and_then(|id| placed.planes.iter().find(|p| &p.id == id));
+        let (normal, along) = match plane {
+            Some(p) => (p.normal, p.x_axis),
+            None => ([0., 0., 1.], [1., 0., 0.]),
+        };
+        let roles = g.polyline_roles.clone().unwrap_or_default();
+        let (mut ink, mut lines) = (Vec::new(), Vec::new());
+        for (i, l) in g.polylines.iter().enumerate() {
+            match roles.get(i) {
+                Some(PolylineRole::Extension | PolylineRole::Dimension) => lines.push(l.clone()),
+                _ => ink.push(l.clone()),
+            }
+        }
+        obstacles.push(plan::Obstacle {
+            ink,
+            lines,
+            normal,
+            along,
+        });
+    }
     let pmi = &semantic.pmi;
     let mut out = Presentation {
         semantic_ids: id_set(semantic)?,
@@ -844,8 +899,10 @@ pub fn generated(semantic: &Semantic, part: &crate::brep::Part) -> Result<Presen
         retained: &retained,
         placed: Vec::new(),
         kept: Vec::new(),
+        obstacles,
     })
     .map_err(Error)?;
+    let warnings = laid.warnings.clone();
     let ids = |key: &Key| -> Result<Vec<(&'static str, String)>> {
         let id = |collection: &'static str, i: usize| {
             semantic
@@ -956,7 +1013,10 @@ pub fn generated(semantic: &Semantic, part: &crate::brep::Part) -> Result<Presen
     }
     #[cfg(feature = "json-import")]
     validate(&serde_json::to_value(&out)?)?;
-    Ok(out)
+    Ok(Arranged {
+        presentation: out,
+        warnings,
+    })
 }
 
 #[cfg(feature = "presentation")]

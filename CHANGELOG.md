@@ -6,6 +6,17 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ## 0.7.0-rc.8 (2026-12-01)
 
+### Added
+
+- `json::presentation::generated_around(semantic, part, placed) -> Result<Arranged>`
+  (`presentation` feature): `semantic`'s items laid out with `placed`'s callouts, dimension and
+  extension lines and notes as fixed obstacles that never move; returns only the new items'
+  presentation (`Arranged::presentation`) and a warning for each callout no clear spot was found
+  for, placed at the best one available (`Arranged::warnings`), never silently over a fixed
+  graphic. `generated(s, p)` equals `generated_around(s, p, &Presentation::default())`'s
+  presentation. For a live preview that adds unsaved suggestions around what Save writes. See
+  `docs/pmi-json.md`.
+
 ### Changed
 
 - PMI presentation has one layout (#348): `json::presentation::generated` now places every
@@ -23,6 +34,11 @@ in [docs/alpha1.md](docs/alpha1.md).
   its cylinders', cones' and spheres' silhouettes) in their plane's view, read from a side the
   part does not hide, and a shaft's end-on callouts read from its free end. Layout cost stays
   within about twice rc.7's (instructions retired).
+- PMI presentation layout: a linear dimension's extension lines are kept clear as far as its
+  rungs may reach, and no callout's leader runs along one (the mounting plate's ⌀28 H11 beside
+  the 50's). A datum target's symbol stands beside its point again, at the nearest spot clear of
+  the other graphics (straight out, or a column aside), not far off with a leader across the
+  part; target symbols are kept apart from each other in every view.
 
 ### Known limits
 
@@ -30,8 +46,10 @@ in [docs/alpha1.md](docs/alpha1.md).
   an isometric view two of them can overlap (the mounting plate's 76 dimension and datum B).
 - Holes on one axis line (a shaft's two ends) keep their callouts at their face sites, inside
   the part, and those are not kept clear of its outline.
-- Datum targets inside a casting's cavity (NIST CTC-02's A1, B1, B3) can be hidden from every
-  principal direction; their symbols are not moved off their surfaces' planes.
+- A datum target's symbol stands beside its point, so in its plane's view it may lie across
+  the part's outline (most of NIST CTC-02's targets); targets inside a casting's cavity
+  (CTC-02's A1, B1, B3) can be hidden from every principal direction; their symbols are not
+  moved off their surfaces' planes.
 
 ## 0.7.0-rc.7 (2026-11-30)
 

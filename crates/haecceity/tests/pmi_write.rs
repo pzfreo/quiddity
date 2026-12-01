@@ -6184,9 +6184,11 @@ fn sample_datums_and_frames(doc: &Document, read: &PmiRead, def: &PartDefinition
         let extent = feature_bounds.max_extent();
         // #403 (approved: callouts at the hole's mouth and clear of the part): a frame stands at
         // the nearest clear spot, so its nearest ink is at most what it takes to clear the
-        // part's outline in the frame's plane plus 5 text heights of slack from its feature
-        // (a frame under its size or thread is a row further out), and never more than a
-        // quarter of the part's diagonal. (Before, its leader within a quarter of the
+        // part's outline in the frame's plane plus 6 text heights of slack from its feature
+        // (a frame under its size or thread is a row further out, and a step aside of a
+        // dimension's extension line running out past the feature; 5 before extension lines
+        // were kept clear their whole length), and never more than a quarter of the part's
+        // diagonal. (Before, its leader within a quarter of the
         // feature's extent, which held only while frames stood over the part.)
         let (_, normal, x_axis) = annotation_basis(doc, callout);
         // The layout's capital height for this part (`placement::text_height`).
@@ -6199,8 +6201,8 @@ fn sample_datums_and_frames(doc: &Document, read: &PmiRead, def: &PartDefinition
             .map(|q| geom::dist(*q, leader[0]))
             .fold(f64::INFINITY, f64::min);
         assert!(
-            nearest <= (clear + 5. * text).min(0.25 * diagonal),
-            "frame #{callout}: nearest ink {nearest} exceeds {clear} to clear the part + 5 text \
+            nearest <= (clear + 6. * text).min(0.25 * diagonal),
+            "frame #{callout}: nearest ink {nearest} exceeds {clear} to clear the part + 6 text \
              heights ({text}), capped at a quarter of the diagonal {diagonal} (feature extent \
              {extent}, leader {reach})"
         );
