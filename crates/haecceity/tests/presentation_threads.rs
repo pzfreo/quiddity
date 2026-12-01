@@ -1019,6 +1019,17 @@ fn the_preview_is_what_save_writes() {
             ),
         ),
         ("thumbwheel", thumbwheel),
+        // An inch part as Specify writes it, all its items: its two linear hole patterns'
+        // position frames (#406: the write and the preview chose different planes for them).
+        (
+            "NIST CTC-05 (Specify)",
+            bare(
+                &Document::parse(bytes(
+                    &root().join("one-engine/nist-ctc-05.specify.step.gz"),
+                ))
+                .unwrap(),
+            ),
+        ),
         // An inch part, planned without its source presentation; the two callouts its PMI
         // does not link (regions) are taken out too, so that no foreign ink is in the way.
         ("NIST CTC-05", {
@@ -1063,7 +1074,11 @@ fn the_preview_is_what_save_writes() {
         let file = presentation::read(&written, &read, PartId(0), &semantic).unwrap();
         let ink = |g: &Graphic| g.polylines.iter().flatten().copied().collect::<Vec<_>>();
         // Written to a micrometre of the file's length unit (millimetres or inches).
-        let tolerance = if name == "NIST CTC-05" { 25.4e-6 } else { 1e-6 };
+        let tolerance = if name.starts_with("NIST CTC-05") {
+            25.4e-6
+        } else {
+            1e-6
+        };
         let files: Vec<_> = file
             .items
             .values()

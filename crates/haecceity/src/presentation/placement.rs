@@ -185,6 +185,14 @@ impl Layout {
     pub(crate) fn unclear(&self) -> &[String] {
         &self.unclear
     }
+    /// Whether reach `a` is nearer than `b` by more than rounding (a part in a million of the
+    /// part, beyond the writer's micro-unit coordinates): two sides or planes a symmetric
+    /// feature gives alike reach keep their listed order, in whatever unit the layout works and
+    /// on whatever platform (#406; an inch file's write and its millimetre preview chose
+    /// different planes for a pattern's frame).
+    pub(crate) fn nearer(&self, a: f64, b: f64) -> bool {
+        a < b - 1e-6 * self.bounds.max_extent().max(self.height)
+    }
     /// Whether the last placement found a clear spot (else it took its last candidate).
     pub(crate) fn was_clear(&self) -> bool {
         self.clear
@@ -667,7 +675,7 @@ impl Layout {
             // A clear spot first, then the nearest.
             let score = (!candidate.clear, reach);
             if best.as_ref().is_none_or(|(r, _, _): &((bool, f64), _, _)| {
-                (!score.0 && r.0) || (score.0 == r.0 && score.1 < r.1)
+                (!score.0 && r.0) || (score.0 == r.0 && self.nearer(score.1, r.1))
             }) {
                 best = Some((score, p, candidate));
             }
@@ -706,7 +714,7 @@ impl Layout {
                 .flatten()
                 .map(|p| geom::dist(anchor, *p))
                 .fold(0., f64::max);
-            if best.as_ref().is_none_or(|(r, _, _)| reach < *r) {
+            if best.as_ref().is_none_or(|(r, _, _)| self.nearer(reach, *r)) {
                 best = Some((reach, placed, candidate));
             }
         }
@@ -823,11 +831,14 @@ impl Layout {
                 columns.iter().map(move |&column| {
                     let a = column * (width / 2. + feature_extent.map_or(2. * h, |_| gap));
                     let b = gap + row as f64 * (height + h);
-                    (row, column, a.hypot(b))
+                    (row, column, libm::hypot(a, b))
                 })
             })
             .collect();
-        candidates.sort_by(|a, b| a.2.total_cmp(&b.2));
+        // Nearest first; equal reaches (a column either side) keep their listed order, whatever
+        // rounding separates them (#406).
+        let step = 1e-9 * self.bounds.max_extent().max(1.);
+        candidates.sort_by_key(|c| geom::quantized(c.2, step));
         // Saved-plane packing can keep growing outward: every row advances in
         // its readable projection. Preserve the bounded seven-view search,
         // where an outward step can be invisible in another camera.
@@ -1137,8 +1148,8 @@ impl Edges {
                             geom::add(
                                 frame.origin,
                                 geom::add(
-                                    geom::scale(frame.z, v * semi_angle.cos()),
-                                    geom::scale(side, radius + v * semi_angle.sin()),
+                                    geom::scale(frame.z, v * libm::cos(semi_angle)),
+                                    geom::scale(side, radius + v * libm::sin(semi_angle)),
                                 ),
                             )
                         },
@@ -1155,8 +1166,8 @@ impl Edges {
                             geom::add(
                                 frame.origin,
                                 geom::add(
-                                    geom::scale(e1, radius * t.cos()),
-                                    geom::scale(e2, radius * t.sin()),
+                                    geom::scale(e1, radius * libm::cos(t)),
+                                    geom::scale(e2, radius * libm::sin(t)),
                                 ),
                             )
                         })
@@ -1218,7 +1229,7 @@ fn separated(quad: &[[f64; 2]], segment: &[[f64; 2]; 2], clearance: f64) -> bool
         ]));
     edges
         .filter_map(|d| {
-            let l = d[0].hypot(d[1]);
+            let l = libm::hypot(d[0], d[1]);
             (l > 1e-12).then(|| [-d[1] / l, d[0] / l])
         })
         .chain([[1., 0.], [0., 1.]])
@@ -1512,8 +1523,8 @@ fn leader_lines(
                     round(geom::add(
                         centre,
                         geom::add(
-                            geom::scale(along, r * t.cos()),
-                            geom::scale(up, r * t.sin()),
+                            geom::scale(along, r * libm::cos(t)),
+                            geom::scale(up, r * libm::sin(t)),
                         ),
                     ))
                 })
@@ -1523,7 +1534,8 @@ fn leader_lines(
     if rings > 0 {
         let ring_centre = geom::sub(elbow, geom::scale(outward, 2.4 * h));
         lines.push(vec![round(anchor), round(ring_centre), round(end)]);
-    } else if geom::dist(elbow, end) > 1e-8 {
+    } else if geom::dist(elbow, end) > 1e-6 * h {
+        // (In the layout's unit: an inch write and its millimetre preview draw the same elbow.)
         lines.push(vec![round(anchor), round(elbow), round(end)]);
     } else {
         lines.push(vec![round(anchor), round(end)]);
@@ -1559,14 +1571,14 @@ fn runs_along(leader: [V3; 2], line: [V3; 2], basis: [V3; 2], h: f64) -> bool {
         flat(line[1]),
     );
     let u = [d[0] - c[0], d[1] - c[1]];
-    let len = u[0].hypot(u[1]);
+    let len = libm::hypot(u[0], u[1]);
     let v = [b[0] - a[0], b[1] - a[1]];
-    let lv = v[0].hypot(v[1]);
+    let lv = libm::hypot(v[0], v[1]);
     if len < 1e-12 || lv < 1e-12 {
         return false;
     }
     let u = [u[0] / len, u[1] / len];
-    if ((v[0] * u[0] + v[1] * u[1]) / lv).abs() < 10f64.to_radians().cos() {
+    if ((v[0] * u[0] + v[1] * u[1]) / lv).abs() < libm::cos(10f64.to_radians()) {
         return false;
     }
     let along = |p: [f64; 2]| (p[0] - c[0]) * u[0] + (p[1] - c[1]) * u[1];

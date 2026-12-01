@@ -32,7 +32,7 @@ pub fn face_site(part: &Part, f: usize) -> Option<(V3, V3)> {
     for (u, v) in sites {
         if interior_uv(domain, (du, dv), (u, v)) {
             let point = face.surface.value(u, v);
-            let normal = face.surface.normal(u, v)?;
+            let normal = steady(face.surface.normal(u, v)?)?;
             if point.iter().all(|x| x.is_finite()) {
                 return Some((
                     point,
@@ -42,6 +42,15 @@ pub fn face_site(part: &Part, f: usize) -> Option<(V3, V3)> {
         }
     }
     None
+}
+
+/// A unit direction without the last bits a surface's trigonometry leaves on it: components
+/// in steps of 2^-32, then normalised (exact in IEEE arithmetic). The libm of each platform
+/// (macOS, Linux, wasm) rounds sin and cos its own way; a callout plane built on the raw
+/// normal differed in its last bits between them (#406).
+pub(crate) fn steady(d: V3) -> Option<V3> {
+    const STEP: f64 = 4294967296.;
+    geom::unit(d.map(|x| (x * STEP).round() / STEP))
 }
 
 fn interior_uv(domain: &crate::uv::FaceDomain, (du, dv): (f64, f64), (u, v): (f64, f64)) -> bool {

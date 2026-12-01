@@ -642,9 +642,7 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
                     let clear = candidate.was_clear();
                     if slot.as_ref().is_none_or(|(r, _, old)| {
                         (clear && !old.was_clear())
-                            || (clear == old.was_clear()
-                                && *r > local
-                                && reach < *r - 1e-6 * r.abs().max(1.))
+                            || (clear == old.was_clear() && *r > local && packed.nearer(reach, *r))
                     }) {
                         *slot = Some((reach, positions, candidate));
                     }
@@ -1039,7 +1037,7 @@ fn target_surface_ink(
         (0..=64)
             .map(|i| {
                 let t = f64::from(i) * std::f64::consts::TAU / 64.;
-                round(at(r * t.cos(), r * t.sin()))
+                round(at(r * libm::cos(t), r * libm::sin(t)))
             })
             .collect()
     };

@@ -51,12 +51,15 @@ supplied editor scene's semantic companion (48 items), retained independently of
 the current planner's additional support/provenance rows. The geometry and source
 PMI files are unmodified. Source files remain evidence, not repaired exports.
 
-`one-engine/` (#348): two files Specify wrote, the PMI the preview-equals-written test
+`one-engine/` (#348): three files Specify wrote, the PMI the preview-equals-written test
 lays out both ways. `mounting-plate.specify.step.gz` is draftwright-editor's
 `public/samples/mounting-plate.step` (text-to-cad `models/examples/src/mounting_plate.py`,
 MIT, Copyright (c) 2026 Thompson Labs LLC) after `specify-pmi write` (specify-pmi
 0.4.0rc2) with every question's default and material 6082-T6. `bent-bracket.specify.step.gz`
 is specify-core's `tests/fixtures/parts/sheet-metal/bent-bracket.step.gz` after the same
 command with the answers of specify-pmi's `ui/test/drawn-balloons.test.mjs` (datums A, B,
-C on faces 0, 2, 8 and its five distances). Only their PMI is used; their own
-presentation is replaced.
+C on faces 0, 2, 8 and its five distances). `nist-ctc-05.specify.step.gz` is the
+quiddity-corpus `nist/nist_ctc_05_asme1_rd.stp` (NIST MBE PMI Validation and Conformance
+Testing Project, public domain; inch) after `specify-pmi write` (specify-core 0.3.0 at
+5fa7e378) accepting every suggested answer but the part settings: its linear hole patterns
+carry position frames (#406). Only their PMI is used; their own presentation is replaced.

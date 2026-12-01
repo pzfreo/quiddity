@@ -49,8 +49,14 @@ in [docs/alpha1.md](docs/alpha1.md).
   wrote different files): faces of one size (a pattern's holes), part extents and dimension
   lengths order by a quantized length, then index; a hole's rim point on its face's seam counts
   either side of it; an axis's own direction is never taken as across it; witness pairs and rim
-  reaches compare with a relative margin. Native and wasm32 previews agree bit for bit on the
-  test parts. The thumbwheel's written file changes (thumbwheel_thread_knurl_intent).
+  reaches compare with a relative margin; two planes or sides of alike reach (a symmetric
+  pattern's frame) keep their listed order within a millionth of the part, in any unit (an
+  inch file's write and its millimetre preview had chosen different planes for NIST CTC-05's
+  pattern frames). A callout's plane is built on its face's normal without the last bits a
+  platform's sin and cos leave on it (normal components in steps of 2^-32), and the
+  presentation's own trigonometry (symbols, rings, silhouettes) uses `libm`. The written files
+  are now the same bytes on macOS, Linux x86_64 and wasm32. Written placements change in
+  their last digits (most writer fixtures re-exported).
 - `json::presentation::generated`: the general-notes block's id is `generated:general-notes`
   again (rc.8 had made it its first requirement's id), and graphics are named by their notation
   again ("C", not the written callout's "Datum C"), as in rc.7.

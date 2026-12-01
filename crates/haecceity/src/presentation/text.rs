@@ -19,7 +19,7 @@ fn ring(c: P, r: f64) -> Vec<P> {
     (0..=32)
         .map(|i| {
             let t = (i as f64 * 360. / 32.).to_radians();
-            [c[0] + r * t.cos(), c[1] + r * t.sin()]
+            [c[0] + r * libm::cos(t), c[1] + r * libm::sin(t)]
         })
         .collect()
 }

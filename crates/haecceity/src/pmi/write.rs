@@ -8192,7 +8192,7 @@ fn kept_callout_points(doc: &Document, removed: &BTreeSet<u64>) -> Vec<Vec<Vec<[
                             A::Typed { value, .. } => number(value),
                             A::EntityRef(p) => point_of(doc, *p).map(|p| {
                                 let d = geom::sub(p, origin);
-                                (geom::dot(d, y) / ry).atan2(geom::dot(d, x) / rx)
+                                libm::atan2(geom::dot(d, y) / ry, geom::dot(d, x) / rx)
                             }),
                             _ => number(v),
                         })
@@ -8220,8 +8220,8 @@ fn kept_callout_points(doc: &Document, removed: &BTreeSet<u64>) -> Vec<Vec<Vec<[
                                         geom::add(
                                             origin,
                                             geom::add(
-                                                geom::scale(x, rx * t.cos()),
-                                                geom::scale(y, ry * t.sin()),
+                                                geom::scale(x, rx * libm::cos(t)),
+                                                geom::scale(y, ry * libm::sin(t)),
                                             ),
                                         ),
                                     )

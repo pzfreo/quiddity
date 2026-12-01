@@ -3882,129 +3882,7 @@ fn written_cases() -> Vec<(String, Option<Vec<u8>>)> {
         Some(written(&gap_spool(), &gram).doc.bytes().to_vec()),
     ));
     // Every kind of item, replacing a specify-core part's PMI.
-    let f = spool();
-    let mut p = four_datums();
-    p.features.extend([
-        faces(&[4]),
-        faces(&[5]),
-        faces(&[6]),
-        faces(&[7]),
-        faces(&[8]),
-        faces(&[9, 10]),
-    ]);
-    p.dimensions = vec![
-        size(4, "20.", DimTolerance::Deviations(bounds("0.1", "-0.05"))),
-        size(
-            5,
-            "70.",
-            DimTolerance::Fit {
-                class: fit("g6"),
-                limits: None,
-            },
-        ),
-        size(
-            6,
-            "20.",
-            DimTolerance::Fit {
-                class: fit("H7"),
-                limits: Some(bounds("20.021", "20.000")),
-            },
-        ),
-        size(7, "12.", DimTolerance::Limits(bounds("12.1", "11.9"))),
-        {
-            let mut built = Dimension::new(
-                DimensionKind::Location {
-                    from: FeatureId(0),
-                    to: FeatureId(8),
-                    kind: LocationKind::LinearDistance,
-                    path: None,
-                    directed: false,
-                    angle: None,
-                },
-                DimTolerance::Basic,
-            );
-            built.nominal = Some(mm("30."));
-            built
-        },
-    ];
-    let zone = |form: ZoneForm| Zone::new(form);
-    let mut pos = tolerance(
-        ToleranceKind::Position,
-        ToleranceTarget::Dimension(DimensionId(0)),
-        "0.2",
-    );
-    pos.datums = Some(system(&[0, 1, 2]));
-    pos.modifiers = vec![ToleranceModifier::MaximumMaterialRequirement];
-    pos.zone = Some(zone(ZoneForm::CylindricalOrCircular));
-    let mut perp = tolerance(
-        ToleranceKind::Perpendicularity,
-        ToleranceTarget::Feature(FeatureId(1)),
-        "0.05",
-    );
-    perp.datums = Some(system(&[0]));
-    let mut par = tolerance(
-        ToleranceKind::Parallelism,
-        ToleranceTarget::Feature(FeatureId(3)),
-        "0.04",
-    );
-    par.datums = Some(system(&[3, 1, 2]));
-    let mut run = tolerance(
-        ToleranceKind::CircularRunout,
-        ToleranceTarget::Feature(FeatureId(5)),
-        "0.02",
-    );
-    run.datums = Some(system(&[0, 1]));
-    let mut total = tolerance(
-        ToleranceKind::TotalRunout,
-        ToleranceTarget::Feature(FeatureId(6)),
-        "0.03",
-    );
-    total.datums = Some(system(&[0]));
-    let mut prof = tolerance(
-        ToleranceKind::SurfaceProfile,
-        ToleranceTarget::Feature(FeatureId(9)),
-        "0.1",
-    );
-    prof.datums = Some(system(&[0, 1]));
-    p.tolerances = vec![
-        tolerance(
-            ToleranceKind::Flatness,
-            ToleranceTarget::Feature(FeatureId(0)),
-            "0.02",
-        ),
-        pos,
-        perp,
-        par,
-        run,
-        total,
-        prof,
-    ];
-    p.general = vec![GeneralTolerance::Class {
-        text: "ISO 2768-mK".into(),
-        standard: pmi::standards::Iso2768::recognise("ISO 2768-mK"),
-    }];
-    p.material = Some(Material::new("Aluminium 6082-T6".into()));
-    p.attributes = vec![{
-        let mut built = AttributeSet::default();
-        built.name = "inspection".into();
-        built.on = Some(NoteOwner::Feature(FeatureId(4)));
-        built.items = vec![("gauge".into(), AttributeValue::Text("plug".into()))];
-        built
-    }];
-    p.attributes.extend(part_notes());
-    p.surface_textures = textures(Some(FeatureId(9)));
-    let (edit, _) = pmi::write(
-        &f.doc,
-        &f.parts,
-        &[(PartId(0), p)],
-        Mode::Replace,
-        PresentationPolicy::RemovePresentation,
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
-    out.push((
-        "every_kind".to_string(),
-        Some(f.doc.apply(&edit).unwrap().bytes),
-    ));
+    out.push(("every_kind".to_string(), Some(every_kind_written(spool()))));
 
     let f = gap_spool();
     for (name, p) in [
@@ -4150,6 +4028,129 @@ fn written_cases() -> Vec<(String, Option<Vec<u8>>)> {
         ));
     }
     out
+}
+
+/// The every_kind case: every kind of item, replacing a specify-core part's PMI.
+fn every_kind_written(f: File) -> Vec<u8> {
+    let mut p = four_datums();
+    p.features.extend([
+        faces(&[4]),
+        faces(&[5]),
+        faces(&[6]),
+        faces(&[7]),
+        faces(&[8]),
+        faces(&[9, 10]),
+    ]);
+    p.dimensions = vec![
+        size(4, "20.", DimTolerance::Deviations(bounds("0.1", "-0.05"))),
+        size(
+            5,
+            "70.",
+            DimTolerance::Fit {
+                class: fit("g6"),
+                limits: None,
+            },
+        ),
+        size(
+            6,
+            "20.",
+            DimTolerance::Fit {
+                class: fit("H7"),
+                limits: Some(bounds("20.021", "20.000")),
+            },
+        ),
+        size(7, "12.", DimTolerance::Limits(bounds("12.1", "11.9"))),
+        {
+            let mut built = Dimension::new(
+                DimensionKind::Location {
+                    from: FeatureId(0),
+                    to: FeatureId(8),
+                    kind: LocationKind::LinearDistance,
+                    path: None,
+                    directed: false,
+                    angle: None,
+                },
+                DimTolerance::Basic,
+            );
+            built.nominal = Some(mm("30."));
+            built
+        },
+    ];
+    let zone = |form: ZoneForm| Zone::new(form);
+    let mut pos = tolerance(
+        ToleranceKind::Position,
+        ToleranceTarget::Dimension(DimensionId(0)),
+        "0.2",
+    );
+    pos.datums = Some(system(&[0, 1, 2]));
+    pos.modifiers = vec![ToleranceModifier::MaximumMaterialRequirement];
+    pos.zone = Some(zone(ZoneForm::CylindricalOrCircular));
+    let mut perp = tolerance(
+        ToleranceKind::Perpendicularity,
+        ToleranceTarget::Feature(FeatureId(1)),
+        "0.05",
+    );
+    perp.datums = Some(system(&[0]));
+    let mut par = tolerance(
+        ToleranceKind::Parallelism,
+        ToleranceTarget::Feature(FeatureId(3)),
+        "0.04",
+    );
+    par.datums = Some(system(&[3, 1, 2]));
+    let mut run = tolerance(
+        ToleranceKind::CircularRunout,
+        ToleranceTarget::Feature(FeatureId(5)),
+        "0.02",
+    );
+    run.datums = Some(system(&[0, 1]));
+    let mut total = tolerance(
+        ToleranceKind::TotalRunout,
+        ToleranceTarget::Feature(FeatureId(6)),
+        "0.03",
+    );
+    total.datums = Some(system(&[0]));
+    let mut prof = tolerance(
+        ToleranceKind::SurfaceProfile,
+        ToleranceTarget::Feature(FeatureId(9)),
+        "0.1",
+    );
+    prof.datums = Some(system(&[0, 1]));
+    p.tolerances = vec![
+        tolerance(
+            ToleranceKind::Flatness,
+            ToleranceTarget::Feature(FeatureId(0)),
+            "0.02",
+        ),
+        pos,
+        perp,
+        par,
+        run,
+        total,
+        prof,
+    ];
+    p.general = vec![GeneralTolerance::Class {
+        text: "ISO 2768-mK".into(),
+        standard: pmi::standards::Iso2768::recognise("ISO 2768-mK"),
+    }];
+    p.material = Some(Material::new("Aluminium 6082-T6".into()));
+    p.attributes = vec![{
+        let mut built = AttributeSet::default();
+        built.name = "inspection".into();
+        built.on = Some(NoteOwner::Feature(FeatureId(4)));
+        built.items = vec![("gauge".into(), AttributeValue::Text("plug".into()))];
+        built
+    }];
+    p.attributes.extend(part_notes());
+    p.surface_textures = textures(Some(FeatureId(9)));
+    let (edit, _) = pmi::write(
+        &f.doc,
+        &f.parts,
+        &[(PartId(0), p)],
+        Mode::Replace,
+        PresentationPolicy::RemovePresentation,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    f.doc.apply(&edit).unwrap().bytes
 }
 
 fn write_dir() -> PathBuf {
@@ -10428,4 +10429,105 @@ fn derived_aspects_with_equal_supplemental_points_write_and_read_back() {
         })
         .collect();
     assert_eq!(points.len(), 2);
+}
+
+/// #406: the writer's choices do not hang on rounding noise. every_kind written from its part
+/// turned by a picoradian (every point and direction moved in its last bits, as another
+/// platform's libm moves them) writes the same entities, every number within a part in 1e6:
+/// no callout changes its hole, rim, side or slot. (Before #406's fix a datum symbol moved
+/// 80 mm.) Bit-for-bit agreement across platforms is `written_files_are_the_writers_current_output`
+/// on each CI platform.
+#[cfg(feature = "presentation")]
+#[test]
+fn written_choices_do_not_depend_on_rounding_noise() {
+    let input = spool().doc.bytes().to_vec();
+    let turned = |turn: f64, axes: (usize, usize)| {
+        let text = String::from_utf8(input.clone()).unwrap();
+        let mut out = String::new();
+        for line in text.lines() {
+            let entity = ["DIRECTION('',(", "CARTESIAN_POINT('',("]
+                .into_iter()
+                .find_map(|kind| line.split_once(kind).map(|(id, rest)| (id, kind, rest)));
+            match entity {
+                Some((id, kind, rest)) if rest.ends_with("));") => {
+                    let v: Vec<f64> = rest
+                        .trim_end_matches("));")
+                        .split(',')
+                        .map(|v| v.trim().parse().unwrap())
+                        .collect();
+                    let mut w = v.clone();
+                    let (i, j) = axes;
+                    if v.len() == 3 {
+                        w[i] = v[i] - turn * v[j];
+                        w[j] = v[j] + turn * v[i];
+                    }
+                    let w: Vec<_> = w.iter().map(|x| format!("{x:.17E}")).collect();
+                    out.push_str(&format!("{id}{kind}{}));", w.join(",")));
+                }
+                _ => out.push_str(line),
+            }
+            out.push('\n');
+        }
+        out.into_bytes()
+    };
+    // The entities the writer adds, as written.
+    let added = |input: Vec<u8>| {
+        let f = open_bytes(input);
+        let first = f.doc.max_id();
+        let text = String::from_utf8(every_kind_written(f)).unwrap();
+        text.lines()
+            .filter(|l| {
+                l.strip_prefix('#')
+                    .and_then(|l| l.split_once('='))
+                    .and_then(|(id, _)| id.trim().parse::<u64>().ok())
+                    .is_some_and(|id| id > first)
+            })
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    // Every number within a part in 1e6 (absolute below 1), all else exact.
+    let near = |a: &str, b: &str| {
+        let split = |s: &str| -> Vec<String> {
+            let mut parts = Vec::new();
+            let mut cur = String::new();
+            for c in s.chars() {
+                if "(),".contains(c) {
+                    parts.push(std::mem::take(&mut cur));
+                    parts.push(c.to_string());
+                } else {
+                    cur.push(c);
+                }
+            }
+            parts.push(cur);
+            parts
+        };
+        let (x, y) = (split(a), split(b));
+        x.len() == y.len()
+            && x.iter().zip(&y).all(|(p, q)| {
+                p == q
+                    || match (p.parse::<f64>(), q.parse::<f64>()) {
+                        (Ok(u), Ok(v)) => (u - v).abs() <= 1e-6 * u.abs().max(v.abs()).max(1.),
+                        _ => false,
+                    }
+            })
+    };
+    let base = added(input.clone());
+    let mut moved = Vec::new();
+    for (turn, axes) in [
+        (1e-12, (0, 1)),
+        (-4e-12, (1, 2)),
+        (1.2e-12, (0, 2)),
+        (5e-12, (1, 2)),
+    ] {
+        let got = added(turned(turn, axes));
+        assert_eq!(base.len(), got.len(), "turned {turn:e} about {axes:?}");
+        moved.extend(
+            base.iter()
+                .zip(&got)
+                .filter(|(a, b)| !near(a, b))
+                .take(3)
+                .map(|(a, b)| format!("{turn:e} {axes:?}: {a:.120} / {b:.120}")),
+        );
+    }
+    assert!(moved.is_empty(), "{moved:#?}");
 }

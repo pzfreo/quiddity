@@ -76,7 +76,7 @@ impl Callout {
                 (0..=32)
                     .map(|i| {
                         let t = (a + (b - a) * i as f64 / 32.).to_radians();
-                        [x + r * t.cos(), y + r * t.sin()]
+                        [x + r * libm::cos(t), y + r * libm::sin(t)]
                     })
                     .collect(),
             );
