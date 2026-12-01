@@ -4,6 +4,15 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## Unreleased
+
+### Fixed
+
+- For #417: the written "PMI callouts" view looks at the part from the front-top-right
+  isometric (eye at +X -Y +Z, +Z up) instead of from +X +Y +Z, which Solid Edge shows as the
+  back: its general notes no longer read mirrored. The view now looks from the side the Notes
+  view faces.
+
 ## 0.7.0-rc.8 (2026-12-01)
 
 ### Added
