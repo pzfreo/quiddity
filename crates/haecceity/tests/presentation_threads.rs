@@ -339,13 +339,11 @@ fn all_drawing_forms_have_graphics_and_glyphs_agree_with_planes() {
         clear_callouts(name, &generated);
         glyph_placements(name, &generated);
         for (i, t) in semantic.pmi.threads.iter().enumerate() {
-            let site = notation::placement::feature_site(&part, &semantic.pmi, t.feature)
-                .unwrap()
-                .0;
             let g = &generated.items[&semantic.ids["threads"][i]][0];
             let limit = 2. * notation::placement::text_height(part.bounds().max_extent());
             assert!(
-                geom::dist(site, g.text_placements[0].origin) <= limit + 3e-6,
+                attach_distance(&part, &semantic.pmi, t.feature, g.text_placements[0].origin)
+                    <= limit + 3e-6,
                 "{name}: thread too far from feature: {}",
                 g.name
             );
@@ -614,11 +612,9 @@ fn blind_internal_and_external_threads_are_drawn_and_written_without_a_size_dime
             presentation::generated(&json::identify(p.clone(), None).unwrap(), &part).unwrap();
         let g = generated.items.values().flatten().next().unwrap();
         assert_eq!(g.text, [expected]);
-        let site = notation::placement::feature_site(&part, &p, FeatureId(0))
-            .unwrap()
-            .0;
+        // Near where it is called out from: a hole's mouth (#403) or its face site.
         assert!(
-            geom::dist(site, g.text_placements[0].origin)
+            attach_distance(&part, &p, FeatureId(0), g.text_placements[0].origin)
                 <= 2. * notation::placement::text_height(part.bounds().max_extent()) + 2e-6
         );
         let (edit, _) = pmi::write(
@@ -817,6 +813,18 @@ fn glyph_placements(name: &str, scene: &Presentation) {
     }
 }
 
+/// The distance from `at` to the nearest place a feature's callout attaches: its face site, or
+/// (#403) a rim point at a hole's mouth. Callouts at a mouth are near the mouth, not the face's
+/// middle.
+fn attach_distance(part: &haecceity::Part, p: &pmi::PartPmi, f: pmi::FeatureId, at: V3) -> f64 {
+    notation::placement::callout_sites(part, p, f)
+        .into_iter()
+        .map(|s| s.0)
+        .chain(notation::placement::feature_site(part, p, f).map(|s| s.0))
+        .map(|q| geom::dist(q, at))
+        .fold(f64::INFINITY, f64::min)
+}
+
 fn thumbwheel() -> (json::Semantic, haecceity::Part) {
     let path = root().join("thread-callouts/GRM-03_thumbwheel_drive_screw.step.gz");
     let doc = Document::parse(bytes(&path)).unwrap();
@@ -904,5 +912,117 @@ fn generated_layout_does_not_depend_on_item_order() {
     for (id, graphics) in &a.items {
         let lines = |g: &[Graphic]| g.iter().map(|g| g.polylines.clone()).collect::<Vec<_>>();
         assert_eq!(lines(graphics), lines(&b.items[id]), "{id}");
+    }
+}
+
+/// #348: the preview is what Save writes. For a plate with a 4-hole pattern and position
+/// tolerances, the GRM-03 thumbwheel and the sheet-metal bracket, every graphic
+/// `presentation::generated` gives for a part's PMI is, to a micrometre, the graphic of the same
+/// name read back from the file `pmi::write` writes for that PMI into the bare part (as Save
+/// adds it): callouts, linear dimensions and the notes block alike.
+#[test]
+fn the_preview_is_what_save_writes() {
+    use pmi::write::{Mode, PresentationPolicy};
+    let bare = |doc: &Document| {
+        let defs = step::read_part_definitions(doc.bytes()).unwrap();
+        let read = pmi::read(doc, &defs).unwrap();
+        let (edit, _) = pmi::write(
+            doc,
+            &defs,
+            &[(PartId(0), pmi::PartPmi::default())],
+            Mode::Remove,
+            PresentationPolicy::RemovePresentation,
+        )
+        .unwrap();
+        (
+            Document::parse(doc.apply(&edit).unwrap().bytes).unwrap(),
+            read.parts[0].clone(),
+        )
+    };
+    let thumbwheel = {
+        let path = root().join("thread-callouts/GRM-03_thumbwheel_drive_screw.step.gz");
+        let doc = Document::parse(bytes(&path)).unwrap();
+        let (semantic, _) = self::thumbwheel();
+        (doc, semantic.pmi)
+    };
+    let cases = [
+        (
+            "mounting plate",
+            bare(
+                &Document::parse(bytes(
+                    &root().join("one-engine/mounting-plate.specify.step.gz"),
+                ))
+                .unwrap(),
+            ),
+        ),
+        (
+            "bent bracket",
+            bare(
+                &Document::parse(bytes(
+                    &root().join("one-engine/bent-bracket.specify.step.gz"),
+                ))
+                .unwrap(),
+            ),
+        ),
+        ("thumbwheel", thumbwheel),
+    ];
+    for (name, (doc, p)) in cases {
+        let defs = step::read_part_definitions(doc.bytes()).unwrap();
+        let part = step::read_part(doc.bytes(), &defs[0]).unwrap();
+        let preview =
+            presentation::generated(&json::identify(p.clone(), None).unwrap(), &part).unwrap();
+        let (edit, _) = pmi::write(
+            &doc,
+            &defs,
+            &[(PartId(0), p)],
+            Mode::Add,
+            PresentationPolicy::RemovePresentation,
+        )
+        .unwrap();
+        let written = Document::parse(doc.apply(&edit).unwrap().bytes).unwrap();
+        let wdefs = step::read_part_definitions(written.bytes()).unwrap();
+        let read = pmi::read(&written, &wdefs).unwrap();
+        let semantic =
+            json::identify(read.parts[0].clone(), Some(&read.identifiers.parts[0])).unwrap();
+        let file = presentation::read(&written, &read, PartId(0), &semantic).unwrap();
+        let ink = |g: &Graphic| g.polylines.iter().flatten().copied().collect::<Vec<_>>();
+        let files: Vec<_> = file
+            .items
+            .values()
+            .flatten()
+            .chain(&file.unlinked)
+            .collect();
+        let mut kinds = BTreeSet::new();
+        let mut seen = BTreeSet::new();
+        for g in preview.items.values().flatten().chain(&preview.unlinked) {
+            if g.polylines.is_empty() || !seen.insert(g.id.clone()) {
+                continue;
+            }
+            let a = ink(g);
+            let same = files.iter().any(|h| {
+                let b = ink(h);
+                h.name == g.name
+                    && a.len() == b.len()
+                    && a.iter()
+                        .zip(&b)
+                        .all(|(p, q)| (0..3).all(|k| (p[k] - q[k]).abs() <= 1e-6))
+            });
+            assert!(
+                same,
+                "{name}: {:?} is not written where the preview shows it",
+                g.name
+            );
+            kinds.insert(
+                g.polyline_roles
+                    .as_ref()
+                    .is_some_and(|r| r.contains(&presentation::PolylineRole::Dimension)),
+            );
+        }
+        assert!(seen.len() >= 9, "{name}: {} graphics", seen.len());
+        assert_eq!(
+            kinds.len(),
+            2,
+            "{name}: both callouts and linear dimensions compared"
+        );
     }
 }

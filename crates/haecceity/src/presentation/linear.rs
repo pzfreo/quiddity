@@ -695,15 +695,6 @@ impl Ladder {
             ..Self::new(bounds)
         }
     }
-    /// Compact packing for generated per-plane saved views. The writer uses
-    /// `compact` and continues to check every readable principal/isometric view.
-    #[cfg(feature = "json")]
-    pub(crate) fn for_views(bounds: Bounds) -> Self {
-        Self {
-            view_local: true,
-            ..Self::compact(bounds)
-        }
-    }
     pub fn reserve(&mut self, b: Bounds) {
         self.labels.push(b);
     }
@@ -730,6 +721,30 @@ impl Ladder {
             polygons: [polygon.clone(), polygon],
         });
         self.reserve(bounds);
+    }
+    /// The two extension lines `draw` gives `m` at its first rung, in its plane (#403):
+    /// reserved before callouts are placed, so that no callout stands where they run.
+    /// Their plane's normal and the measured direction come with them.
+    pub(crate) fn corridors(&self, m: &Measurement) -> (V3, V3, [Vec<V3>; 2]) {
+        let d = m.direction;
+        let v = m.outward;
+        let mut normal = canonical(geom::cross(d, v));
+        if geom::dominant_axis_preferring_z(normal) == 1 {
+            normal = geom::scale(normal, -1.);
+        }
+        let plane = range(self.bounds, normal)[1];
+        let project = |p| geom::add(p, geom::scale(normal, plane - geom::dot(p, normal)));
+        let h = super::placement::text_height(self.bounds.max_extent());
+        let gap = h / 3.;
+        let first = if self.compact { 0.6 * h } else { 10. * h / 3. };
+        let level = range(self.bounds, v)[1] + first + 2. * h / 3.;
+        let line = |foot: V3| {
+            vec![
+                project(geom::add(foot, geom::scale(v, gap))),
+                project(geom::add(foot, geom::scale(v, level - geom::dot(foot, v)))),
+            ]
+        };
+        (normal, d, [line(m.feet[0]), line(m.feet[1])])
     }
     pub fn draw(&mut self, m: &Measurement, c: &Callout) -> LinearPlaced {
         self.draw_in_view(m, c, None)

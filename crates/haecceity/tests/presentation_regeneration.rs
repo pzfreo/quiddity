@@ -120,17 +120,31 @@ fn regenerated_spindle_keeps_its_saved_callouts_near_their_features() {
                     },
                     _ => semantic.pmi.datums[i].feature().unwrap(),
                 };
-                let site = notation::placement::feature_site(&part, &semantic.pmi, feature)
-                    .unwrap()
-                    .0;
-                let saved_distance = geom::dist(file_origin, site);
+                // The nearest place the callout attaches: its face site, or (#403) a rim point
+                // at a hole's mouth or the outer end the generator places a bore's frame at.
+                let sites: Vec<_> =
+                    notation::placement::callout_sites(&part, &semantic.pmi, feature)
+                        .into_iter()
+                        .map(|s| s.0)
+                        .chain(
+                            notation::placement::feature_site(&part, &semantic.pmi, feature)
+                                .map(|s| s.0),
+                        )
+                        .collect();
+                let nearest = |q: [f64; 3]| {
+                    sites
+                        .iter()
+                        .map(|s| geom::dist(*s, q))
+                        .fold(f64::INFINITY, f64::min)
+                };
+                let saved_distance = nearest(file_origin);
                 // A long source face can put its old glyph far from the chosen
                 // interior site. Also require an absolute two-capital-height
                 // bound, so the saved distance cannot excuse a floating flag.
                 let near_feature =
                     2. * notation::placement::text_height(part.bounds().max_extent());
                 let limit = saved_distance.min(near_feature);
-                let distance = geom::dist(placed.origin, site);
+                let distance = nearest(placed.origin);
                 println!(
                     "{}: saved={file_origin:?}, regenerated={:?}, feature distance={distance:.6} mm <= min(saved={saved_distance:.6}, 2h={near_feature:.6})={limit:.6} mm",
                     actual.name, placed.origin
@@ -294,7 +308,8 @@ fn callout_gaps(
                 let end = if start == 0
                     && matches!(collection.as_str(), "dimensions" | "tolerances" | "datums")
                 {
-                    g.polylines.len() - 1
+                    // An unstated value has no ink, and so no leader, at all.
+                    g.polylines.len().saturating_sub(1)
                 } else {
                     g.polylines.len()
                 };

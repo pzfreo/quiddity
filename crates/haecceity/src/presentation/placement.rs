@@ -1,7 +1,9 @@
 //! Feature-local model annotation placement and a deterministic stagger; no sheet layout.
 use super::Callout;
 use crate::geom::{self, Bounds, V3};
-pub use crate::pmi::sites::{callout_site, face_site, feature_site, surface_sites, text_height};
+pub use crate::pmi::sites::{
+    callout_site, callout_sites, face_site, feature_site, surface_sites, text_height,
+};
 
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -21,6 +23,7 @@ struct Packing<'a> {
     columns: Option<&'a [f64]>,
     align_start: bool,
     ink_bounds: bool,
+    /// Rows straddle the anchor (a hole's stack) instead of standing a gap outside it.
     feature_origin: bool,
     scale: Option<f64>,
 }
@@ -35,15 +38,16 @@ pub struct Layout {
     notes_ink: Vec<Vec<V3>>,
     view_local: bool,
     callouts: Vec<Vec<V3>>,
+    /// Extension lines to come, with their plane's normal: kept clear in that plane (#403).
+    corridors: Vec<(Vec<V3>, V3)>,
     notes_bottom: Option<f64>,
 }
 impl Layout {
     pub fn new(bounds: Bounds) -> Self {
         Self::with_unit(bounds, 1.)
     }
-    /// Generated saved views contain their own annotation planes. Pack parallel
-    /// planes together, without moving text to clear unrelated camera planes.
-    #[cfg(any(feature = "json", test))]
+    /// Pack parallel planes together, without moving text to clear unrelated camera planes.
+    #[cfg(test)]
     pub(crate) fn for_views(bounds: Bounds) -> Self {
         Self {
             view_local: true,
@@ -71,6 +75,7 @@ impl Layout {
             notes_ink: Vec::new(),
             view_local: false,
             callouts: Vec::new(),
+            corridors: Vec::new(),
             notes_bottom: None,
         }
     }
@@ -124,6 +129,13 @@ impl Layout {
             })
             .to_vec(),
         );
+    }
+    /// An extension line still to be drawn, in the plane of the given normal: a callout in that
+    /// plane keeps clear of it there (#403: a pattern's size across its locating dimensions').
+    pub(crate) fn reserve_corridor(&mut self, line: &[V3], normal: V3) {
+        if line.len() >= 2 {
+            self.corridors.push((line.to_vec(), normal));
+        }
     }
     /// ISO 1302's actual tip touches an interior face site; its legs rise normally.
     /// A small fixed list of interior stations avoids existing annotation ink.
@@ -315,118 +327,125 @@ impl Layout {
         self.face_callout(anchor, outward, c, None)
     }
     pub fn on_feature(&mut self, anchor: V3, outward: V3, c: &Callout, extent: f64) -> Placed {
-        self.feature_callout(anchor, outward, c, extent, Packing::default())
+        self.feature_callout(anchor, outward, None, c, extent, Packing::default())
     }
     /// A text label reserves its actual ink, without the notation cell's padding.
-    pub(crate) fn on_label(&mut self, anchor: V3, outward: V3, c: &Callout, extent: f64) -> Placed {
-        self.feature_callout(
-            anchor,
-            outward,
-            c,
-            extent,
-            Packing {
-                ink_bounds: true,
-                ..Packing::default()
-            },
-        )
-    }
-    /// Attach a control frame near its first cell rather than centring its whole
-    /// potentially long datum-reference row on the feature.
-    #[cfg(feature = "json")]
-    pub(crate) fn on_control(
+    /// `end_on`: a hole's axis out of its mouth ([`callout_site`]); the label then lies in the
+    /// hole's end-on plane, read from outside the mouth.
+    pub(crate) fn on_label(
         &mut self,
         anchor: V3,
         outward: V3,
+        end_on: Option<V3>,
         c: &Callout,
         extent: f64,
     ) -> Placed {
         self.feature_callout(
             anchor,
             outward,
+            end_on,
             c,
             extent,
             Packing {
-                align_start: true,
+                ink_bounds: true,
                 ..Packing::default()
             },
         )
     }
-    /// Pack related ink together in one plane. On a hole (`hole`) the size stands above
-    /// its control frames and the hole lies in the first inter-callout gap, so neither row
-    /// has to drift a full stack height away from a small bore. Elsewhere the callouts
-    /// stand side by side, size first, a gap outside the feature, as a single callout does.
+    /// Pack related ink together in one plane, the size first, each callout with its own
+    /// leader from the feature. On a hole (`hole`; at its mouth, `end_on` as for
+    /// [`Layout::on_label`]) the rows straddle the site, the hole lying in the first gap, so that no row drifts a stack
+    /// height from a small bore; the rows below stand over the opening. Elsewhere all rows
+    /// stand outside the feature, as a single callout does (#403: straddling put the lower
+    /// rows inside a shaft), stepped so that the nearer a row is, the farther along it starts:
+    /// each leader then passes clear of the nearer rows' ends instead of across them.
     pub(crate) fn stack(
         &mut self,
         anchor: V3,
         outward: V3,
+        end_on: Option<V3>,
         hole: bool,
         callouts: &[&Callout],
         extent: f64,
     ) -> Vec<Placed> {
         let gap = 0.2 * self.height;
-        let mut combined = Callout::default();
-        let mut transforms = vec![];
-        let mut top = -gap / 2.;
-        let mut right = 0.;
-        for (i, c) in callouts.iter().enumerate() {
-            let mut ink = Bounds::empty();
-            for p in c.polylines().iter().flatten() {
-                ink.add([p[0], p[1], 0.]);
-            }
-            let scale = (self.height / 3.)
-                .min(0.32 * self.bounds.max_extent().max(self.height) / c.size[0].max(1.));
-            let offset = if !hole {
-                // Off a hole, the callouts stand side by side in one row outside the
-                // feature (#403): rows straddling the site put the lower ones inside a
-                // shaft, and rows stacked outward put each leader across the nearer rows.
-                let x = if i == 0 {
-                    -c.runs[0].at[0] * scale
+        let step = 0.5 * self.height;
+        let n = callouts.len();
+        // Rows in local coordinates; `reversed` when the placed plane's up runs toward the
+        // feature, so that the nearest row is still the one starting farthest along.
+        let build = |reversed: bool| {
+            let mut combined = Callout::default();
+            let mut transforms = vec![];
+            let mut top = -gap / 2.;
+            let mut above = 0.;
+            for (i, c) in callouts.iter().enumerate() {
+                let mut ink = Bounds::empty();
+                for p in c.polylines().iter().flatten() {
+                    ink.add([p[0], p[1], 0.]);
+                }
+                let scale = (self.height / 3.)
+                    .min(0.32 * self.bounds.max_extent().max(self.height) / c.size[0].max(1.));
+                let offset = if hole {
+                    let y = if i == 0 {
+                        gap / 2. - ink.min[1] * scale
+                    } else {
+                        top - ink.max[1] * scale
+                    };
+                    if i > 0 {
+                        top = y + ink.min[1] * scale - gap;
+                    }
+                    [-c.runs[0].at[0] * scale, y]
                 } else {
-                    right - ink.min[0] * scale
+                    let y = if i == 0 { gap / 2. } else { above + gap } - ink.min[1] * scale;
+                    above = y + ink.max[1] * scale;
+                    // Row k of n from the feature starts (n - 1 - k) steps along.
+                    let k = if reversed { n - 1 - i } else { i };
+                    let start = gap + (n - 1 - k) as f64 * step;
+                    [start - ink.min[0] * scale, y]
                 };
-                right = x + ink.max[0] * scale + self.height;
-                [x, gap / 2. - ink.min[1] * scale]
-            } else if i == 0 {
-                [-c.runs[0].at[0] * scale, gap / 2. - ink.min[1] * scale]
-            } else {
-                [-c.runs[0].at[0] * scale, top - ink.max[1] * scale]
-            };
-            let y = offset[1];
-            transforms.push((offset, scale, ink));
-            for line in c.polylines() {
-                combined
-                    .strokes
-                    .extend(
-                        line.windows(2)
-                            .map(|w| [w[0], w[1]])
-                            .map(|edge: [[f64; 2]; 2]| {
+                transforms.push((offset, scale, ink));
+                for line in c.polylines() {
+                    combined
+                        .strokes
+                        .extend(line.windows(2).map(|w| [w[0], w[1]]).map(
+                            |edge: [[f64; 2]; 2]| {
                                 edge.map(|p| [p[0] * scale + offset[0], p[1] * scale + offset[1]])
-                            }),
-                    );
+                            },
+                        ));
+                }
             }
-            if i > 0 {
-                top = y + ink.min[1] * scale - gap;
+            combined.runs.push(super::Text {
+                text: String::new(),
+                at: [0., 0.],
+                size: 3.,
+            });
+            combined.cells.push(String::new());
+            (combined, transforms)
+        };
+        let packing = Packing {
+            ink_bounds: true,
+            align_start: true,
+            // Beside the feature before farther out: a reserved extension line through the
+            // feature's centre need not push the stack off the part (#403).
+            columns: Some(if hole {
+                // A hole's straddling stack shifts along in small steps first: its leaders
+                // stay short (#403, a crowded hole beside a slot).
+                &[0., 0.25, -0.25, 0.5, -0.5, 1., -1., 2., -2.][..]
+            } else {
+                &[0., 1., -1., 2., -2., 3., -3.][..]
+            }),
+            feature_origin: hole,
+            scale: Some(1.),
+        };
+        let (mut combined, mut transforms) = build(false);
+        if !hole && n > 1 {
+            let mut trial = self.clone();
+            let p = trial.feature_callout(anchor, outward, end_on, &combined, extent, packing);
+            if geom::dot(geom::cross(p.normal, p.along), outward) < 0. {
+                (combined, transforms) = build(true);
             }
         }
-        combined.runs.push(super::Text {
-            text: String::new(),
-            at: [0., 0.],
-            size: 3.,
-        });
-        combined.cells.push(String::new());
-        let p = self.feature_callout(
-            anchor,
-            outward,
-            &combined,
-            extent,
-            Packing {
-                ink_bounds: true,
-                align_start: true,
-                feature_origin: hole,
-                scale: Some(1.),
-                ..Packing::default()
-            },
-        );
+        let p = self.feature_callout(anchor, outward, end_on, &combined, extent, packing);
         let up = geom::cross(p.normal, p.along);
         callouts
             .iter()
@@ -467,6 +486,7 @@ impl Layout {
         &mut self,
         anchor: V3,
         outward: V3,
+        end_on: Option<V3>,
         c: &Callout,
         extent: f64,
         packing: Packing<'_>,
@@ -474,19 +494,41 @@ impl Layout {
         let outward = geom::unit(outward).unwrap_or([0., 0., 1.]);
         let mut best = None;
         // Try both readable tangents around the feature normal. A small bore need
-        // not inherit a view in which its frame collides with a nearby datum.
-        for k in self.axes {
-            let mut a = [0.; 3];
-            a[k] = 1.;
-            let Some(along) = geom::unit(geom::sub(a, geom::scale(outward, geom::dot(a, outward))))
-            else {
-                continue;
-            };
+        // not inherit a view in which its frame collides with a nearby datum. A hole
+        // called out at its mouth takes only its end-on plane (#403).
+        let mut tangents: Vec<V3> = self
+            .axes
+            .iter()
+            .filter_map(|&k| {
+                let mut a = [0.; 3];
+                a[k] = 1.;
+                // Not an axis along the normal: its rounding residue is no direction.
+                let p = geom::sub(a, geom::scale(outward, geom::dot(a, outward)));
+                (geom::norm(p) > 0.5).then(|| geom::unit(p)).flatten()
+            })
+            .collect();
+        if let Some(axis) = end_on {
+            tangents.retain(|&along| {
+                geom::unit(geom::cross(along, outward))
+                    .is_some_and(|n| geom::dot(n, axis).abs() > 1. - 1e-6)
+            });
+            if tangents.is_empty() {
+                tangents.extend(geom::unit(geom::cross(axis, outward)));
+            }
+        }
+        for mut along in tangents {
             let Some(mut normal) = geom::unit(geom::cross(along, outward)) else {
                 continue;
             };
-            if faces_away(normal) {
+            // A hole's end-on callout reads from outside its mouth, upright there.
+            if end_on.map_or(faces_away(normal), |axis| geom::dot(normal, axis) < 0.) {
                 normal = geom::scale(normal, -1.);
+            }
+            if end_on.is_some() {
+                let up = geom::cross(normal, along);
+                if up[2] < -1e-9 || (up[2].abs() <= 1e-9 && up[1] < -1e-9) {
+                    along = geom::scale(along, -1.);
+                }
             }
             let mut candidate = self.clone();
             let p = candidate.draw_columns(
@@ -701,6 +743,14 @@ impl Layout {
                     (!self.view_local || n.is_none_or(|n| geom::dot(n, normal).abs() > 1. - 1e-8))
                         && boxes_overlap(b, *r, 0.2 * h)
                 })
+                && self.corridors.iter().all(|(line, n)| {
+                    geom::dot(*n, normal).abs() < 1. - 1e-6
+                        || geom::dot(geom::sub(line[0], centre), normal).abs() > 0.5 * h
+                        || line.windows(2).all(|seg| {
+                            super::linear::projected_clearance(&rectangle(centre), seg, normal)
+                                >= 0.2 * h
+                        })
+                })
                 && (!projected
                     || self.callouts.iter().all(|other| {
                         let other_normal = geom::cross(
@@ -711,6 +761,13 @@ impl Layout {
                             geom::unit(other_normal)
                                 .is_none_or(|n| geom::dot(n, normal).abs() < 1. - 1e-8)
                                 || polygon_clearance(&rectangle(centre), other, normal) >= 0.2 * h
+                        } else if geom::unit(other_normal).is_some_and(|n| {
+                            geom::dot(n, normal) < -1. + 1e-6
+                                && geom::dot(geom::sub(other[0], centre), normal) < -0.5 * h
+                        }) {
+                            // Facing away from each other, with this one in front: each is read
+                            // from its own side, past the part (a shaft's two ends, #403).
+                            true
                         } else {
                             super::linear::VIEWS.into_iter().all(|view| {
                                 (geom::dot(normal, view).abs() < 1e-8

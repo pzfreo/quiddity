@@ -13,6 +13,7 @@ pub mod gdt;
 pub mod linear;
 pub mod notes;
 pub mod placement;
+pub(crate) mod plan;
 pub mod text;
 pub mod tolerance;
 

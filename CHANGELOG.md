@@ -4,6 +4,22 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## Unreleased
+
+### Changed
+
+- PMI presentation has one layout (#348): `json::presentation::generated` now places every
+  graphic as `pmi::write` writes it (callouts, linear dimensions, the notes block), to a
+  micrometre for the same items written into the bare part in millimetres. Its placements change
+  (the per-view packing it had is gone); a caller previewing what Save writes calls it with the
+  items it writes, and places anything it shows but does not write separately.
+- PMI presentation layout (#403), in both: each linear dimension's extension lines are kept
+  clear of callouts in their plane; a feature's size, thread, knurl and controls are one stack
+  (a pattern's size and frame together); a hole's callouts stand at its mouth, end-on, read
+  from outside it (holes sharing one axis line keep their face sites); stacked rows each keep a
+  leader without crossing the others; callout anchors and frames' tips come from the B-rep.
+  Written files' placements change accordingly; no item or link changes.
+
 ## 0.7.0-rc.7 (2026-11-30)
 
 ### Changed
