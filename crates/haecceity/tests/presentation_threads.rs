@@ -1773,3 +1773,446 @@ fn placements_do_not_depend_on_rounding_noise() {
     }
     assert!(moved_items.is_empty(), "{moved_items:#?}");
 }
+
+/// The draughting models (name, item count) and the camera count of a document.
+fn views(doc: &Document) -> (Vec<(String, usize)>, usize) {
+    use haecceity::p21::{Attribute, RawEntity};
+    let mut models = vec![];
+    let mut cameras = 0;
+    for id in doc.ids() {
+        if let Some(RawEntity::Simple {
+            name, attributes, ..
+        }) = doc.get(id)
+        {
+            if name == "CAMERA_MODEL_D3" {
+                cameras += 1;
+            }
+            if name == "DRAUGHTING_MODEL"
+                && let [Attribute::String(n), Attribute::List(items), ..] = attributes.as_slice()
+            {
+                models.push((n.clone(), items.len()));
+            }
+        }
+    }
+    (models, cameras)
+}
+
+/// #418: saving a part again with Add (one new note each time) puts the callouts in the
+/// part's written "PMI callouts" view, never a numbered copy, so the views stay as they are.
+#[test]
+fn repeated_add_saves_extend_one_pmi_callouts_view() {
+    let src = bytes(&root().join("one-engine/mounting-plate.specify.step.gz"));
+    let mut doc = Document::parse(src).unwrap();
+    let mut first = None;
+    for i in 1..=3 {
+        let defs = step::read_part_definitions(doc.bytes()).unwrap();
+        let before = pmi::read(&doc, &defs).unwrap().parts[0].clone();
+        let mut add = pmi::PartPmi::default();
+        add.notes
+            .push(pmi::Note::new("general note".into(), format!("SAVE {i}")));
+        let (edit, _) = pmi::write::write(
+            &doc,
+            &defs,
+            &[(PartId(0), add.clone())],
+            pmi::write::Mode::Add,
+            pmi::write::PresentationPolicy::RemovePresentation,
+        )
+        .unwrap();
+        doc = Document::parse(doc.apply(&edit).unwrap().bytes).unwrap();
+        let defs = step::read_part_definitions(doc.bytes()).unwrap();
+        let got = pmi::read(&doc, &defs).unwrap().parts[0].clone();
+        // This file reads a written note back as an attribute set: the save adds exactly
+        // that one, and every other item reads back as before.
+        let mut rest = got.clone();
+        rest.attributes.retain(|a| {
+            a.items
+                != [(
+                    "general note".to_string(),
+                    pmi::AttributeValue::Text(format!("SAVE {i}")),
+                )]
+        });
+        assert_eq!(rest.attributes.len() + 1, got.attributes.len(), "save {i}");
+        assert_eq!(
+            json::identity_differences(&before, &rest),
+            Vec::<String>::new()
+        );
+        let (models, cameras) = views(&doc);
+        let names: Vec<_> = models.iter().map(|(n, _)| n.clone()).collect();
+        // The fixture predates #407, so its "PMI callouts" has no camera of its own: the
+        // first save writes one written view, and every later save extends that one.
+        assert_eq!(
+            names
+                .iter()
+                .filter(|n| n.starts_with("PMI callouts"))
+                .count(),
+            2,
+            "save {i}: {names:?}"
+        );
+        assert!(
+            models.iter().all(|(_, items)| *items > 0),
+            "save {i}: {models:?}"
+        );
+        let counts = (names.clone(), cameras);
+        match &first {
+            None => first = Some(counts),
+            Some(first) => assert_eq!(&counts, first, "save {i}"),
+        }
+    }
+}
+
+/// #418: the JSON path keeps foreign graphics of unchanged items through "As Drawn" link
+/// models, and draws none of its own for them; writing the same annotations again replaces
+/// those models instead of adding more.
+#[test]
+fn repeated_json_writes_keep_the_as_drawn_views_steady() {
+    let src = bytes(&root().join("one-engine/mounting-plate.specify.step.gz"));
+    let mut doc = Document::parse(src).unwrap();
+    let defs = step::read_part_definitions(doc.bytes()).unwrap();
+    let read = pmi::read(&doc, &defs).unwrap();
+    let semantic = json::identify(read.parts[0].clone(), Some(&read.identifiers.parts[0])).unwrap();
+    let mut first = None;
+    for i in 1..=3 {
+        let defs = step::read_part_definitions(doc.bytes()).unwrap();
+        let (b, _) = json::write(
+            &doc,
+            &defs,
+            &[(PartId(0), semantic.clone())],
+            pmi::write::PresentationPolicy::RemovePresentation,
+        )
+        .unwrap();
+        doc = Document::parse(b).unwrap();
+        let defs = step::read_part_definitions(doc.bytes()).unwrap();
+        let got = pmi::read(&doc, &defs).unwrap().parts[0].clone();
+        assert_eq!(
+            json::identity_differences(&semantic.pmi, &got),
+            Vec::<String>::new()
+        );
+        // Each item is drawn once: its kept foreign graphic or a new one, never both.
+        let read = pmi::read(&doc, &defs).unwrap();
+        let mut drawn: std::collections::BTreeMap<String, usize> = Default::default();
+        for callout in &read.callouts {
+            let items: BTreeSet<_> = callout
+                .links
+                .iter()
+                .flat_map(|l| l.targets.iter().map(|t| format!("{:?}", t.item)))
+                .collect();
+            for item in items {
+                *drawn.entry(item).or_default() += 1;
+            }
+        }
+        assert!(!drawn.is_empty());
+        assert!(drawn.values().all(|&n| n == 1), "write {i}: {drawn:?}");
+        let (models, cameras) = views(&doc);
+        assert!(
+            models.iter().all(|(_, items)| *items > 0),
+            "write {i}: {models:?}"
+        );
+        let names: Vec<_> = models.into_iter().map(|(n, _)| n).collect();
+        assert!(names.iter().any(|n| n.starts_with("As Drawn")), "{names:?}");
+        // The views of a fresh write, one written "PMI callouts" with its camera and the Notes
+        // view, plus the source's camera-less "PMI callouts" (written before #407), which
+        // holds the kept foreign graphics, and their "As Drawn" links.
+        let views: Vec<_> = names
+            .iter()
+            .filter(|n| !n.starts_with("As Drawn"))
+            .collect();
+        assert_eq!(
+            views,
+            ["PMI callouts", "PMI callouts (2)", "Notes"],
+            "write {i}"
+        );
+        assert_eq!(cameras, 2, "write {i}");
+        let counts = (names, cameras);
+        match &first {
+            None => first = Some(counts),
+            Some(first) => assert_eq!(&counts, first, "write {i}"),
+        }
+    }
+    // A relabelled datum's symbol shows the new letter: no graphic presenting it is kept,
+    // whatever features its links also reach, and the other datums keep theirs. Also on NIST
+    // CTC-01, whose symbols are linked through further features and a plain shape aspect.
+    let ctc = Document::parse(bytes(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/ap242/nist/nist_ctc_01_asme1_ap242-e1.stp.gz"),
+    ))
+    .unwrap();
+    let ctc_semantic = {
+        let defs = step::read_part_definitions(ctc.bytes()).unwrap();
+        let read = pmi::read(&ctc, &defs).unwrap();
+        json::identify(read.parts[0].clone(), Some(&read.identifiers.parts[0])).unwrap()
+    };
+    for (doc, mut semantic) in [(doc, semantic), (ctc, ctc_semantic)] {
+        let datum = semantic.pmi.datums[0].clone();
+        semantic.pmi.datums[0] = pmi::Datum::new(
+            pmi::DatumLabel::new("Q").unwrap(),
+            datum.feature(),
+            datum.targets().to_vec(),
+        )
+        .unwrap();
+        let defs = step::read_part_definitions(doc.bytes()).unwrap();
+        let before = pmi::read(&doc, &defs).unwrap();
+        let (b, _) = json::write(
+            &doc,
+            &defs,
+            &[(PartId(0), semantic)],
+            pmi::write::PresentationPolicy::RemovePresentation,
+        )
+        .unwrap();
+        let doc = Document::parse(b).unwrap();
+        let read = pmi::read(&doc, &defs).unwrap();
+        // The datum symbols of each datum, by id: linked through its datum feature, and not
+        // a dimension or tolerance on that feature.
+        let presenting = |read: &pmi::PmiRead| -> Vec<BTreeSet<u64>> {
+            (0..read.parts[0].datums.len())
+                .map(|d| {
+                    read.callouts
+                        .iter()
+                        .filter(|c| {
+                            c.links.iter().any(|l| {
+                                l.entity.contains("datum_feature")
+                                    && l.targets.iter().any(|t| {
+                                        t.item == pmi::PresentedItem::Datum(pmi::DatumId(d))
+                                    })
+                            }) && !c.links.iter().any(|l| {
+                                l.targets.iter().any(|t| {
+                                    matches!(
+                                        t.item,
+                                        pmi::PresentedItem::Dimension(_)
+                                            | pmi::PresentedItem::Tolerance(_)
+                                    )
+                                })
+                            })
+                        })
+                        .map(|c| c.id)
+                        .collect()
+                })
+                .collect()
+        };
+        let (old, new) = (presenting(&before), presenting(&read));
+        assert_eq!(new[0].len(), 1, "{new:?}");
+        assert!(
+            new[0].is_disjoint(&old[0]),
+            "the old symbol is gone: {new:?}"
+        );
+        assert_eq!(old[1..], new[1..], "the other datums keep their graphics");
+    }
+}
+
+/// #418: saving a part again keeps its views. Specify writes a bare part by Replace, and saves
+/// a change as specify-pmi's `kernel_write` does: the changed item taken out (`removal::plan`,
+/// adding only what it would empty), then one Add of the new item (the file keeps the others;
+/// an Add does not state again what the file states). On the plate: three surface-finish changes (the general-notes block),
+/// the general tolerance changed, the holes' position tolerances changed (callouts), and a
+/// dimension removed with nothing new. On GRM-01's shank, whose thread links its own feature
+/// definition (as Specify's do), an Add of one note. After each, the views are those the
+/// Replace wrote, nothing dangles, and the PMI reads back with the change.
+#[test]
+fn saving_changes_keeps_the_written_views() {
+    use haecceity::p21::{Attribute, Edit};
+    use haecceity::removal::{self, PresentationPolicy as Policy};
+    let write = |doc: &Document, pmi: pmi::PartPmi, mode| {
+        let defs = step::read_part_definitions(doc.bytes()).unwrap();
+        let (edit, _) = pmi::write::write(
+            doc,
+            &defs,
+            &[(PartId(0), pmi)],
+            mode,
+            pmi::write::PresentationPolicy::RemovePresentation,
+        )
+        .unwrap();
+        Document::parse(doc.apply(&edit).unwrap().bytes).unwrap()
+    };
+    let read = |doc: &Document| {
+        let defs = step::read_part_definitions(doc.bytes()).unwrap();
+        pmi::read(doc, &defs).unwrap()
+    };
+    // Take out `seeds` (and the descriptions on them), then Add what `change` makes.
+    let save = |doc: Document, mut seeds: BTreeSet<u64>, change: &dyn Fn(&mut pmi::PartPmi)| {
+        let mut doc = doc;
+        let descriptions: Vec<u64> = doc
+            .ids()
+            .filter(|&id| {
+                matches!(doc.get(id), Some(haecceity::p21::RawEntity::Simple { name, attributes, .. })
+                    if (name == "DESCRIPTION_ATTRIBUTE" || name == "ID_ATTRIBUTE")
+                        && matches!(attributes.get(1), Some(Attribute::EntityRef(t)) if seeds.contains(t)))
+            })
+            .collect();
+        seeds.extend(descriptions);
+        if !seeds.is_empty() {
+            let plan = loop {
+                match removal::plan(&doc, &seeds, Policy::RemovePresentation) {
+                    Ok(plan) => break plan,
+                    Err(r)
+                        if r.blockers.is_empty()
+                            && r.missing.is_empty()
+                            && r.infrastructure.is_empty()
+                            && r.anchored.is_empty()
+                            && r.emptied.iter().any(|e| !seeds.contains(&e.id)) =>
+                    {
+                        seeds.extend(r.emptied.iter().map(|e| e.id));
+                    }
+                    Err(r) => panic!("{r}"),
+                }
+            };
+            let mut edit = Edit::new();
+            plan.into_edit(&mut edit);
+            doc = Document::parse(doc.apply(&edit).unwrap().bytes).unwrap();
+        }
+        let mut pmi = pmi::PartPmi::default();
+        change(&mut pmi);
+        write(&doc, pmi, pmi::write::Mode::Add)
+    };
+    // The views as written, and every reference resolving.
+    let check = |doc: &Document, written: &(Vec<(String, usize)>, usize), label: &str| {
+        let mut all = vec![];
+        for id in doc.ids() {
+            haecceity::p21::visit_attributes(doc.get(id).unwrap(), &mut |a| {
+                if let Attribute::EntityRef(r) = a {
+                    all.push(*r);
+                }
+            });
+        }
+        assert!(
+            all.iter().all(|id| doc.get(*id).is_some()),
+            "{label}: dangling reference"
+        );
+        let (models, cameras) = views(doc);
+        let names = |m: &[(String, usize)]| m.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&models), names(&written.0), "{label}");
+        assert_eq!(cameras, written.1, "{label}");
+        assert!(
+            models.iter().all(|(_, items)| *items > 1),
+            "{label}: {models:?}"
+        );
+    };
+
+    let plate = Document::parse(bytes(
+        &root().join("one-engine/mounting-plate.specify.step.gz"),
+    ))
+    .unwrap();
+    let mut doc = write(
+        &plate,
+        read(&plate).parts[0].clone(),
+        pmi::write::Mode::Replace,
+    );
+    let written = views(&doc);
+    assert_eq!(
+        written
+            .0
+            .iter()
+            .map(|(n, _)| n.as_str())
+            .collect::<Vec<_>>(),
+        ["PMI callouts", "Notes"]
+    );
+    for ra in ["1.6", "0.8", "3.2"] {
+        let before = read(&doc);
+        let k = before.parts[0]
+            .surface_textures
+            .iter()
+            .position(|s| s.on.is_none())
+            .unwrap();
+        let mut texture = before.parts[0].surface_textures[k].clone();
+        texture.parameters[0].value = pmi::Length::new(
+            pmi::Decimal::parse(ra).unwrap(),
+            pmi::LengthUnit::Micrometre,
+        );
+        let seeds = before.provenance.parts[0].surface_textures[k]
+            .iter()
+            .copied()
+            .collect();
+        doc = save(doc, seeds, &|p| p.surface_textures.push(texture.clone()));
+        check(&doc, &written, &format!("Ra {ra}"));
+        let got = read(&doc).parts[0].clone();
+        let part_wide: Vec<_> = got
+            .surface_textures
+            .iter()
+            .filter(|s| s.on.is_none())
+            .collect();
+        assert_eq!(part_wide, [&texture], "Ra {ra}");
+    }
+    // The general tolerance changed.
+    let before = read(&doc);
+    let general = pmi::GeneralTolerance::Class {
+        text: "ISO 2768-f".into(),
+        standard: pmi::standards::Iso2768::recognise("ISO 2768-f"),
+    };
+    let seeds = before.provenance.parts[0].general[0]
+        .iter()
+        .copied()
+        .collect();
+    doc = save(doc, seeds, &|p| p.general.push(general.clone()));
+    check(&doc, &written, "general tolerance");
+    assert_eq!(read(&doc).parts[0].general, std::slice::from_ref(&general));
+    // The holes' position tolerances changed (they share their datum system, so they go
+    // together): callouts, not notes.
+    let before = read(&doc);
+    let positions: Vec<usize> = (0..before.parts[0].tolerances.len())
+        .filter(|&t| before.parts[0].tolerances[t].kind == pmi::ToleranceKind::Position)
+        .collect();
+    assert!(!positions.is_empty());
+    let changed: Vec<_> = positions
+        .iter()
+        .map(|&t| {
+            let mut changed = before.parts[0].tolerances[t].clone();
+            changed.magnitude = Some(pmi::Value::length(
+                pmi::Decimal::parse("0.3").unwrap(),
+                pmi::LengthUnit::Millimetre,
+            ));
+            changed
+        })
+        .collect();
+    let seeds = positions
+        .iter()
+        .flat_map(|&t| before.provenance.parts[0].tolerances[t].iter().copied())
+        .collect();
+    // With the features and datums they name, which the file states already.
+    let (features, datums) = (
+        before.parts[0].features.clone(),
+        before.parts[0].datums.clone(),
+    );
+    doc = save(doc, seeds, &|p| {
+        p.features = features.clone();
+        p.datums = datums.clone();
+        p.tolerances.extend(changed.iter().cloned());
+    });
+    check(&doc, &written, "position tolerances");
+    let got = read(&doc).parts[0].tolerances.clone();
+    assert!(changed.iter().all(|c| got.contains(c)), "{got:?}");
+    // A dimension removed, nothing new.
+    let before = read(&doc);
+    let last = before.parts[0].dimensions.len() - 1;
+    // With the notes on it, as Specify gives way to them.
+    let mut seeds: BTreeSet<u64> = before.provenance.parts[0].dimensions[last]
+        .iter()
+        .copied()
+        .collect();
+    for (i, set) in before.parts[0].attributes.iter().enumerate() {
+        if set.on == Some(pmi::NoteOwner::Dimension(pmi::DimensionId(last))) {
+            seeds.extend(before.provenance.parts[0].attributes[i].iter().copied());
+        }
+    }
+    doc = save(doc, seeds, &|_| {});
+    check(&doc, &written, "removal");
+    assert_eq!(read(&doc).parts[0].dimensions.len(), last);
+
+    // GRM-01's shank, written by Replace with its thread, then an Add of one note.
+    let shank =
+        Document::parse(bytes(&root().join("thread-callouts/GRM-01_shank.step.gz"))).unwrap();
+    let defs = step::read_part_definitions(shank.bytes()).unwrap();
+    let semantic = json::from_str(
+        std::str::from_utf8(&bytes(
+            &root().join("thread-callouts/GRM-01_shank.step.pmi.json.gz"),
+        ))
+        .unwrap(),
+        &json::Anchors::read(&shank, &defs[0]),
+    )
+    .unwrap();
+    assert!(!semantic.pmi.threads.is_empty());
+    let doc = write(&shank, semantic.pmi, pmi::write::Mode::Replace);
+    let written = views(&doc);
+    let doc = save(doc, BTreeSet::new(), &|p| {
+        p.notes
+            .push(pmi::Note::new("semantic text".into(), "DEBURR".into()))
+    });
+    check(&doc, &written, "shank note");
+}

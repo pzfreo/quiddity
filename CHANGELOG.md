@@ -4,6 +4,33 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## 0.7.0-rc.9 (2026-12-01)
+
+### Fixed
+
+- For #409: meshing a face that refinement cannot settle (it runs all 40 rounds) costs much
+  less again. Each round read every triangle's tie-breaking from scratch, the inside triangles
+  twice and every side's neighbour; it now reads them in one pass, keeps each side's tie test
+  while its four vertices stay the same, and looks a neighbour up only where a tie is flipped.
+  Refinement also judges only the triangles it has not settled, without a per-round set of the
+  edges it splits, and evaluates the surface at a boundary side's middle once, only when the
+  side's sag is needed. Meshes are unchanged, every vertex and triangle in the same order. On
+  the reporter's twisted B-spline ribbon and 256-shell housing, meshing took 2.0× and 2.15×
+  0.6.0's instructions in rc.8; it now takes 1.34× and 1.37×.
+- For #418: saving a part again no longer piles up saved views. `pmi::write` in Add mode puts the
+  new callouts in the part's existing written "PMI callouts" view (the one with its own camera)
+  instead of a new "PMI callouts (2)", "(3)", …, and removes a written "PMI callouts" view left
+  holding only its camera (as Specify's change-then-add leaves one), as Replace already did. The
+  JSON writer (`json::write`, Python `quiddity.pmi.write`) replaces the "As Drawn" view it made for
+  a kept callout, under the same name, instead of adding another one each time; it no longer
+  draws a second graphic for an item whose own graphic it keeps (a general-notes block only
+  partly kept is drawn again whole, and the old block goes); and it puts what it draws in the
+  existing written "PMI callouts" view.
+- For #417: the written "PMI callouts" view looks at the part from the front-top-right
+  isometric (eye at +X -Y +Z, +Z up) instead of from +X +Y +Z, which Solid Edge shows as the
+  back: its general notes no longer read mirrored. The view now looks from the side the Notes
+  view faces.
+
 ## 0.7.0-rc.8 (2026-12-01)
 
 ### Added

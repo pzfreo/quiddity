@@ -678,12 +678,17 @@ pub fn write_with_presentation(
 
 /// The JSON path supplies item ids; the ordinary writer always supplies None.
 #[cfg(feature = "json-import")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the writer's inputs plus the JSON path's identities"
+)]
 pub(crate) fn write_identified(
     doc: &Document,
     parts: &[PartDefinition],
     pmi: &[(PartId, PartPmi)],
     ids: &BTreeMap<PartId, BTreeMap<String, Vec<String>>>,
     protected: &BTreeSet<u64>,
+    kept_graphics: &BTreeSet<(PartId, String, usize)>,
     policy: PresentationPolicy,
     presentation: &[(PartId, crate::json::presentation::Presentation)],
 ) -> Result<(Edit, WriteReport), WriteError> {
@@ -694,7 +699,7 @@ pub(crate) fn write_identified(
         Mode::Replace,
         policy,
         presentation,
-        Some((ids, protected)),
+        Some((ids, protected, kept_graphics)),
     )
 }
 
@@ -702,6 +707,7 @@ pub(crate) fn write_identified(
 type IdentityInput<'a> = (
     &'a BTreeMap<PartId, BTreeMap<String, Vec<String>>>,
     &'a BTreeSet<u64>,
+    &'a BTreeSet<(PartId, String, usize)>,
 );
 
 fn write_inner(
@@ -760,8 +766,10 @@ fn write_attempt(
     allow_notes_upgrade: bool,
 ) -> Result<(Edit, WriteReport, notes_view::State), WriteError> {
     #[cfg(feature = "json-import")]
-    let (identifiers, protected) =
-        identity.map_or((None, None), |(ids, kept)| (Some(ids), Some(kept)));
+    let (identifiers, protected, kept_graphics) = identity
+        .map_or((None, None, None), |(ids, kept, graphics)| {
+            (Some(ids), Some(kept), Some(graphics))
+        });
     #[cfg(all(feature = "json-import", not(feature = "presentation")))]
     if !presentation.is_empty() {
         return Err(WriteError::Parts(
@@ -881,6 +889,7 @@ fn write_attempt(
         let plan = {
             let mut plan = PartPlan {
                 identifiers: identifiers.and_then(|ids| ids.get(p)),
+                kept_graphics,
                 #[cfg(feature = "presentation")]
                 source: source_presentation::prepare(
                     part_pmi,
@@ -997,6 +1006,8 @@ fn write_attempt(
 
     // Replace and remove: one removal plan for every named part's consumed instances.
     let mut removed: BTreeSet<u64> = BTreeSet::new();
+    // The removal's rewrites, made with the emitter's (#418: a view that is extended).
+    let mut removal_rewrites = BTreeMap::new();
     let mut rebound = BTreeSet::new();
     let mut kept_dimension_ink = BTreeSet::new();
     if mode == Mode::Replace {
@@ -1157,7 +1168,10 @@ fn write_attempt(
             } else {
                 plan
             };
-            plan.into_edit(&mut edit);
+            for &id in &plan.removed {
+                edit.remove(id);
+            }
+            removal_rewrites.extend(plan.rewritten.clone());
             removed = plan.removed.clone();
             report.removed = plan.removed.iter().copied().collect();
             report.rewritten = plan.rewritten.keys().copied().collect();
@@ -1212,6 +1226,42 @@ fn write_attempt(
         }
     }
 
+    // #418: a written "PMI callouts" model of a part Add writes that holds only its own camera
+    // (an earlier removal took its callouts) goes, with that camera, as Replace removes it.
+    #[cfg_attr(not(feature = "presentation"), allow(unused_mut))]
+    let mut cleared: BTreeSet<u64> = BTreeSet::new();
+    #[cfg(feature = "presentation")]
+    if mode == Mode::Add && policy == PresentationPolicy::RemovePresentation {
+        let contexts: BTreeSet<u64> = plans.iter().map(|p| p.context).collect();
+        let seeds: BTreeSet<u64> = doc
+            .ids()
+            .filter(|&m| {
+                attr_ref(doc, m, "representation", "context_of_items")
+                    .is_some_and(|c| contexts.contains(&c))
+            })
+            .filter_map(|m| {
+                let camera = written_callouts_camera(doc, m)?;
+                (attr_refs(doc, m, "representation", "items") == [camera]).then_some([m, camera])
+            })
+            .flatten()
+            .collect();
+        // A cleanup the removal refuses is left as it is: the leftover is harmless, and the
+        // save the caller asked for must not fail over it.
+        if !seeds.is_empty()
+            && let Ok(plan) = removal::plan_with_rebindings(doc, &seeds, policy, &BTreeSet::new())
+        {
+            for &id in &plan.removed {
+                edit.remove(id);
+            }
+            removal_rewrites.extend(plan.rewritten.clone());
+            removed = plan.removed.clone();
+            cleared.extend(plan.removed.iter().chain(plan.rewritten.keys()));
+            report.removed = plan.removed.iter().copied().collect();
+            report.rewritten = plan.rewritten.keys().copied().collect();
+            report.presentation_removed = plan.presentation_removed.clone();
+        }
+    }
+
     // Parse geometry once for the entire write, only when a new callout needs it. Parts
     // share the parsed STEP model; each B-rep and ray caster is still local to its part.
     let presentation_reader = plans
@@ -1224,6 +1274,8 @@ fn write_attempt(
     // Preserve the complete source document, including other selected parts and
     // incidental legacy normalization, for every Add write.
     em.preserve_kept = mode == Mode::Add;
+    em.view_edits.extend(cleared);
+    em.kept_rewrites.extend(removal_rewrites);
     let mut semantic_replacements = BTreeMap::new();
     for plan in &plans {
         plan.emit(
@@ -1769,28 +1821,88 @@ fn geometry_rep(doc: &Document, item: u64) -> Option<u64> {
         .find(|&r| is_a(doc, r, "shape_representation") && !is_a(doc, r, "draughting_model"))
 }
 
-/// The cameras of written "PMI callouts" models (#407: the camera named as its model) whose
-/// every other item a removal takes: with them, the model is emptied and removed.
+/// The camera of a written "PMI callouts" model (#407: the camera named as its model).
+fn written_callouts_camera(doc: &Document, m: u64) -> Option<u64> {
+    if !is_a(doc, m, "draughting_model") {
+        return None;
+    }
+    let name = attr_str(doc, m, "representation", "name")
+        .filter(|n| n == "PMI callouts" || n.starts_with("PMI callouts ("))?;
+    attr_refs(doc, m, "representation", "items")
+        .into_iter()
+        .find(|&c| {
+            is_a(doc, c, "camera_model_d3")
+                && attr_str(doc, c, "representation_item", "name").as_ref() == Some(&name)
+        })
+}
+
+/// The cameras of written "PMI callouts" models whose every other item a removal takes:
+/// with them, the model is emptied and removed.
 fn written_cameras_left_alone(doc: &Document, removed: &BTreeSet<u64>) -> Vec<u64> {
     doc.ids()
-        .filter(|&m| {
-            is_a(doc, m, "draughting_model")
-                && attr_str(doc, m, "representation", "name")
-                    .is_some_and(|n| n == "PMI callouts" || n.starts_with("PMI callouts ("))
-        })
         .filter_map(|m| {
-            let name = attr_str(doc, m, "representation", "name");
-            let items = attr_refs(doc, m, "representation", "items");
-            let camera = items.iter().copied().find(|&c| {
-                is_a(doc, c, "camera_model_d3")
-                    && attr_str(doc, c, "representation_item", "name") == name
-            })?;
-            items
+            let camera = written_callouts_camera(doc, m)?;
+            attr_refs(doc, m, "representation", "items")
                 .iter()
                 .all(|i| *i == camera || removed.contains(i))
                 .then_some(camera)
         })
         .collect()
+}
+
+/// #418: the part's written "PMI callouts" model (lowest id) that Add extends: one whose
+/// links present PMI of this part (`shape`, its product definition shape) and of no other,
+/// since parts can share a representation context. A link is placed by the product
+/// definitions its definition leads to; one that leads to none (a feature definition's own
+/// shape, as Specify's thread, or nothing) neither qualifies nor disqualifies the model. None
+/// when no model can be shown to be this part's.
+#[cfg(feature = "presentation")]
+fn written_callouts_model(
+    doc: &Document,
+    removed: &BTreeSet<u64>,
+    context: u64,
+    shape: u64,
+) -> Option<u64> {
+    let part = attr_ref(doc, shape, "property_definition", "definition")?;
+    // The product definitions a link's definition is of, through what it names.
+    let products = |definition: u64| {
+        let mut out = BTreeSet::new();
+        let mut seen = BTreeSet::from([definition]);
+        let mut work = vec![definition];
+        while let Some(id) = work.pop() {
+            if is_a(doc, id, "product_definition") {
+                out.insert(id);
+                continue;
+            }
+            for next in references(doc, id) {
+                if seen.len() < 256 && seen.insert(next) {
+                    work.push(next);
+                }
+            }
+        }
+        out
+    };
+    doc.ids()
+        .filter(|m| !removed.contains(m))
+        .filter(|&m| attr_ref(doc, m, "representation", "context_of_items") == Some(context))
+        .filter(|&m| written_callouts_camera(doc, m).is_some())
+        .filter(|&m| {
+            let mut of = BTreeSet::new();
+            for &link in doc.referrers(m) {
+                if is_a(doc, link, "item_identified_representation_usage")
+                    && let Some(definition) = attr_ref(
+                        doc,
+                        link,
+                        "item_identified_representation_usage",
+                        "definition",
+                    )
+                {
+                    of.extend(products(definition));
+                }
+            }
+            of == BTreeSet::from([part])
+        })
+        .min()
 }
 
 /// A geometric validation property (or its representation link) of something removed: the
@@ -2851,6 +2963,10 @@ struct PartPlan<'a> {
     source: source_presentation::Placements,
     #[cfg(feature = "json-import")]
     identifiers: Option<&'a BTreeMap<String, Vec<String>>>,
+    /// #418: the JSON path's items whose foreign graphics are kept: not drawn again.
+    #[cfg(feature = "json-import")]
+    #[cfg_attr(not(feature = "presentation"), allow(dead_code))]
+    kept_graphics: Option<&'a BTreeSet<(PartId, String, usize)>>,
     doc: &'a Document,
     def: &'a PartDefinition,
     id: PartId,
@@ -2966,6 +3082,8 @@ impl<'a> PartPlan<'a> {
         let mut plan = PartPlan {
             #[cfg(feature = "json-import")]
             identifiers: None,
+            #[cfg(feature = "json-import")]
+            kept_graphics: None,
             #[cfg(all(feature = "json-import", feature = "presentation"))]
             source: BTreeMap::new(),
             doc,
@@ -4838,6 +4956,12 @@ impl<'a> PartPlan<'a> {
                         rs.push(r);
                     }
                 }
+                // #418: an item whose foreign graphics the JSON path keeps is not drawn
+                // again; a graphic with any other item (a general-notes block) is drawn whole.
+                #[cfg(feature = "json-import")]
+                if !ks.is_empty() && ks.iter().all(|k| self.keeps_graphics(k, symbols)) {
+                    continue;
+                }
                 graphics.push((rs, kind, name, plane, lines));
             }
             let mut surface_ink: BTreeMap<R, Vec<Vec<[f64; 3]>>> = BTreeMap::new();
@@ -5176,46 +5300,100 @@ impl<'a> PartPlan<'a> {
             planes.push(plane);
             notes_planes.push((plane, note_elements));
         }
-        let model_name = em.model_name(if cfg!(feature = "presentation") {
-            "PMI callouts"
-        } else {
-            "datum feature symbols"
-        });
-        // #407: a camera, so that a viewer opens the model as a view of the part, not from
-        // below it: an isometric from +X +Y +Z with +Z up, as NIST's saved views look, framing
-        // the part (CAx-IF PMI 4.1 §9.4.2.6).
+        // #418: Add and the JSON path put their callouts in the part's existing written
+        // "PMI callouts" view (the one holding its own camera, #407), never in a numbered copy.
         #[cfg(feature = "presentation")]
-        let planes = {
-            let mut frame = Vec::new();
-            if let Some(part) = &presentation_part {
-                let b = part.bounds();
-                for i in 0..8 {
-                    frame.push(
-                        [0, 1, 2].map(|k| if i & (1 << k) == 0 { b.min[k] } else { b.max[k] } / factor),
-                    );
-                }
-            } else {
-                frame.extend(points.iter().copied());
+        let reused = if self.mode == Mode::Add || {
+            #[cfg(feature = "json-import")]
+            {
+                self.identifiers.is_some()
             }
-            let third = 1. / 3f64.sqrt();
-            let half = 1. / 2f64.sqrt();
-            let (camera, _) = notes_view::camera(
-                em,
-                &model_name,
-                &frame,
-                [-third, -third, -third],
-                [half, -half, 0.],
-            )?;
-            std::iter::once(camera).chain(planes).collect::<Vec<_>>()
+            #[cfg(not(feature = "json-import"))]
+            {
+                false
+            }
+        } {
+            written_callouts_model(self.doc, em.removed, self.context, self.def.shape)
+        } else {
+            None
         };
-        let model = em.simple(
-            "draughting_model",
-            &[
-                ("name", s(&model_name)),
-                ("items", refs(planes)),
-                ("context_of_items", context.a()),
-            ],
-        )?;
+        #[cfg(not(feature = "presentation"))]
+        let reused = None;
+        let model = if let Some(existing) = reused {
+            let record = em
+                .kept_rewrites
+                .get(&existing)
+                .or_else(|| self.doc.get(existing))
+                .cloned()
+                .ok_or_else(|| WriteError::Internal("missing PMI callouts model".into()))?;
+            let RawEntity::Simple {
+                id,
+                name,
+                mut attributes,
+            } = record
+            else {
+                return Err(WriteError::Internal("complex PMI callouts model".into()));
+            };
+            let Some(A::List(items)) = attributes.get_mut(1) else {
+                return Err(WriteError::Internal(
+                    "PMI callouts model without items".into(),
+                ));
+            };
+            items.extend(planes.iter().map(|p| p.a()));
+            em.kept_rewrites.insert(
+                existing,
+                RawEntity::Simple {
+                    id,
+                    name,
+                    attributes,
+                },
+            );
+            em.view_edits.insert(existing);
+            em.reference(existing)?
+        } else {
+            let model_name = em.model_name(if cfg!(feature = "presentation") {
+                "PMI callouts"
+            } else {
+                "datum feature symbols"
+            });
+            // #407: a camera, so that a viewer opens the model as a view of the part, not from
+            // below it, framing the part (CAx-IF PMI 4.1 §9.4.2.6). #417: the front-top-right
+            // isometric, the eye at +X -Y +Z with +Z up: the front is -Y, as the layout reads
+            // front views (presentation/linear.rs) and as the Notes view faces, so notes do not
+            // read mirrored (Solid Edge 2026 showed TOP/RIGHT/BACK from +X +Y +Z).
+            #[cfg(feature = "presentation")]
+            let planes = {
+                let mut frame = Vec::new();
+                if let Some(part) = &presentation_part {
+                    let b = part.bounds();
+                    for i in 0..8 {
+                        frame.push(
+                            [0, 1, 2].map(|k| if i & (1 << k) == 0 { b.min[k] } else { b.max[k] } / factor),
+                        );
+                    }
+                } else {
+                    frame.extend(points.iter().copied());
+                }
+                let third = 1. / 3f64.sqrt();
+                let half = 1. / 2f64.sqrt();
+                let (camera, _) = notes_view::camera(
+                    em,
+                    &model_name,
+                    &frame,
+                    [-third, third, -third],
+                    [-half, -half, 0.],
+                )?;
+                std::iter::once(camera).chain(planes).collect::<Vec<_>>()
+            };
+            em.simple(
+                "draughting_model",
+                &[
+                    ("name", s(&model_name)),
+                    ("items", refs(planes)),
+                    ("context_of_items", context.a()),
+                ],
+            )?
+        };
         if !notes_planes.is_empty() {
             self.notes_view(em, model, &notes_planes, notes_view, report)?;
         }
@@ -5258,6 +5436,52 @@ impl<'a> PartPlan<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Whether the JSON path keeps foreign graphics of the item `key` presents (#418), by
+    /// the reader's carrier names, as `json::preserve` pairs them.
+    #[cfg(all(feature = "json-import", feature = "presentation"))]
+    fn keeps_graphics(
+        &self,
+        key: &crate::presentation::plan::Key,
+        symbols: &[(R, Vec<String>, usize)],
+    ) -> bool {
+        use crate::presentation::notes::Source;
+        use crate::presentation::plan::Key;
+        let Some(kept) = self.kept_graphics else {
+            return false;
+        };
+        let has = |c: &str, i: usize| kept.contains(&(self.id, c.to_string(), i));
+        match *key {
+            // A symbol or target shows its datum's letter: kept only when its own graphic is
+            // and its datum is unchanged (`json::preserve`), so a relabelled datum is drawn
+            // again.
+            Key::Symbol(i) => symbols.get(i).is_some_and(|(_, _, f)| {
+                let mut on = self
+                    .pmi
+                    .datums
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, datum)| datum.feature() == Some(FeatureId(*f)))
+                    .peekable();
+                has("features", *f) && on.peek().is_some() && on.all(|(d, _)| has("datums", d))
+            }),
+            Key::Dimension(i) => has("dimensions", i),
+            Key::Tolerance(i) => has("tolerances", i),
+            Key::Thread(i) => has("threads", i),
+            Key::Knurl(i) => has("knurls", i),
+            Key::Target(i) => {
+                has("datum_targets", i)
+                    && self.pmi.datums.iter().enumerate().all(|(d, datum)| {
+                        !datum.targets().contains(&DatumTargetId(i)) || has("datums", d)
+                    })
+            }
+            Key::Property(Source::Material) => has("material", 0),
+            Key::Property(Source::General(i)) => has("general", i),
+            Key::Property(Source::Texture(i)) => has("surface_textures", i),
+            Key::Property(Source::Attribute(i)) => has("attributes", i),
+            Key::Property(Source::Note(i)) => has("notes", i),
+        }
     }
 
     /// Preserve each stated REAL on the JSON path; retain historical default bytes.
