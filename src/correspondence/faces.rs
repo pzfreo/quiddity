@@ -13,8 +13,9 @@ use std::collections::{BTreeMap, HashMap};
 use serde_json::json;
 
 use super::{Change, Class, Ctx, Entry, Outcome, assign, multiset_changes, multiset_distance};
-use super::{same_value, sizes_distance};
+use super::{FaceFingerprint, same_value, sizes_distance};
 use crate::kernel::geom;
+use crate::kernel::geom::V3;
 
 /// The surfaces the kernel integrates exactly; the rest are freeform.
 const ANALYTIC: [&str; 5] = ["plane", "cylinder", "cone", "sphere", "torus"];
@@ -187,8 +188,80 @@ impl Ctx<'_> {
         out
     }
 
-    /// The geometrically coincident faces whose counterpart is unique in both directions.
+    /// The faces that are identical in both revisions (every measured value bit for bit) and
+    /// whose counterpart is unique in both directions, when the chosen motion leaves the part
+    /// where it was: nothing tells such a pair apart, so they are one face however close another
+    /// face lies. Without it two faces nearer than the margin are ambiguous even when a part is
+    /// compared with itself. Under any other motion (a symmetric part turned) a face that only
+    /// landed in an old face's place is not that face, so none are paired.
+    fn identical_faces(&self) -> Vec<Option<usize>> {
+        let mut matches = vec![None; self.old.faces.len()];
+        let identity = super::Motion::IDENTITY;
+        let unmoved = (self.motion.r == identity.r && self.motion.t == identity.t)
+            || super::align::same_motion(
+                &self.motion,
+                &identity,
+                self.tol(),
+                self.th.angle_tol,
+                self.scale,
+            );
+        if !unmoved {
+            return matches;
+        }
+        // `+ 0.0` folds -0.0 into 0.0; NaN keys never repeat across revisions in practice and,
+        // if they do, only pair faces that are the same bits.
+        let bits = |x: f64| (x + 0.0).to_bits();
+        let v3 = |v: V3| v.map(bits);
+        let key = |f: &FaceFingerprint| {
+            (
+                f.surface.clone(),
+                f.parameters
+                    .iter()
+                    .map(|(k, x)| (k.clone(), bits(*x)))
+                    .collect::<Vec<_>>(),
+                f.axis.map(v3),
+                f.support.map(v3),
+                f.area.map(bits),
+                v3(f.centroid),
+                f.normal.map(v3),
+                f.adjacency.clone(),
+            )
+        };
+        let mut by_key: HashMap<_, (Vec<usize>, Vec<usize>)> = HashMap::new();
+        for (a, f) in self.old.faces.iter().enumerate() {
+            by_key.entry(key(f)).or_default().0.push(a);
+        }
+        for (b, f) in self.new.faces.iter().enumerate() {
+            by_key.entry(key(f)).or_default().1.push(b);
+        }
+        for (olds, news) in by_key.values() {
+            if let ([a], [b]) = (&olds[..], &news[..]) {
+                matches[*a] = Some(*b);
+            }
+        }
+        matches
+    }
+
+    /// The identical faces, then the geometrically coincident faces whose counterpart is unique
+    /// in both directions.
     pub(super) fn coincident_faces(&self) -> Vec<Option<usize>> {
+        let identical = self.identical_faces();
+        let mut taken = vec![false; self.new.faces.len()];
+        for &b in identical.iter().flatten() {
+            taken[b] = true;
+        }
+        let mut matches = self.geometrically_coincident_faces();
+        for (a, m) in matches.iter_mut().enumerate() {
+            *m = match identical[a] {
+                Some(b) => Some(b),
+                None => m.filter(|&b| !taken[b]),
+            };
+        }
+        matches
+    }
+
+    /// The geometrically coincident faces whose counterpart is unique in both directions.
+    fn geometrically_coincident_faces(&self) -> Vec<Option<usize>> {
         let mut matches = vec![None; self.old.faces.len()];
         if !self.aligned || self.axis.is_some() {
             return matches;
