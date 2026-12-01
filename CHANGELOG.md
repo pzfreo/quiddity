@@ -12,9 +12,11 @@ in [docs/alpha1.md](docs/alpha1.md).
   less again. Each round read every triangle's tie-breaking from scratch, the inside triangles
   twice and every side's neighbour; it now reads them in one pass, keeps each side's tie test
   while its four vertices stay the same, and looks a neighbour up only where a tie is flipped.
-  Meshes are unchanged, every vertex and triangle in the same order. On the reporter's twisted
-  B-spline ribbon and 256-shell housing, meshing took 2.0× and 2.15× 0.6.0's instructions in
-  rc.8; it now takes 1.39× and 1.44×.
+  Refinement also judges only the triangles it has not settled, without a per-round set of the
+  edges it splits, and evaluates the surface at a boundary side's middle once, only when the
+  side's sag is needed. Meshes are unchanged, every vertex and triangle in the same order. On
+  the reporter's twisted B-spline ribbon and 256-shell housing, meshing took 2.0× and 2.15×
+  0.6.0's instructions in rc.8; it now takes 1.34× and 1.37×.
 
 ## 0.7.0-rc.8 (2026-12-01)
 

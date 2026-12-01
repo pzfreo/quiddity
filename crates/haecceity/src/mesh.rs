@@ -3222,7 +3222,10 @@ impl<'a> Mesher<'a> {
     /// every round on faces of tens of thousands of triangles (#409): a side whose four
     /// vertices were tested before keeps its answer, and the neighbour across a side is looked
     /// up only where a tie is flipped.
-    fn triangles(&self) -> Vec<Triangle> {
+    ///
+    /// A triangle whose slot `settled` holds its corners (counter-clockwise from the earliest)
+    /// is left out: refinement settled it in an earlier round and it has not changed since.
+    fn triangles(&self, settled: &[Option<[usize; 3]>]) -> Vec<Triangle> {
         let n = self.cdt.num_all_faces();
         // Per face: 0 not yet reached, 1 outside, 2 inside.
         const OUTSIDE: u8 = 1;
@@ -3378,17 +3381,20 @@ impl<'a> Mesher<'a> {
             boundary[t1][2] = false;
             boundary[t2][2] = false;
         }
-        let mut triangles = Vec::with_capacity(n);
-        triangles.extend((0..n).filter(|&t| state[t] == INSIDE).map(|t| {
+        let mut triangles = Vec::new();
+        for t in 0..n {
+            if state[t] != INSIDE {
+                continue;
+            }
             let (v, e) = (corners[t], boundary[t]);
             let first = (0..3).min_by_key(|&k| v[k].index()).unwrap_or(0);
             let turn = |k: usize| (first + k) % 3;
-            (
-                [v[turn(0)], v[turn(1)], v[turn(2)]],
-                [e[turn(0)], e[turn(1)], e[turn(2)]],
-                t,
-            )
-        }));
+            let v = [v[turn(0)], v[turn(1)], v[turn(2)]];
+            if settled.get(t).copied().flatten() == Some(v.map(|v| v.index())) {
+                continue;
+            }
+            triangles.push((v, [e[turn(0)], e[turn(1)], e[turn(2)]], t));
+        }
         triangles
     }
 
@@ -3430,25 +3436,22 @@ impl<'a> Mesher<'a> {
         let mut face_values = Vec::new();
         let mut settled = Vec::new();
         for _ in 0..MAX_ROUNDS {
-            let triangles = self.triangles();
             face_values.resize(self.cdt.num_all_faces(), None);
             settled.resize(self.cdt.num_all_faces(), None);
-            let mut seen: std::collections::HashSet<_, FxBuild> = Default::default();
+            // Only the triangles not settled in an earlier round, as they now stand.
+            let triangles = self.triangles(&settled);
             // Each point to insert, by the vertices it is made from: inserted in that order, so
             // insertion order (which breaks ties, see `triangles`) is the same on every target.
+            // An edge both its triangles split is listed twice, with the same point: the copies
+            // are dropped once sorted.
             let mut wanted: Vec<([usize; 3], (f64, f64))> = Vec::new();
-            let mut want_edge = |key: (usize, usize), a: &Node, b: &Node, wanted: &mut Vec<_>| {
-                if seen.insert(key) {
-                    wanted.push(([key.0, key.1, usize::MAX], self.mean_uv(&[*a, *b])));
-                }
+            let want_edge = |key: (usize, usize), a: &Node, b: &Node, wanted: &mut Vec<_>| {
+                wanted.push(([key.0, key.1, usize::MAX], self.mean_uv(&[*a, *b])));
             };
             for triangle in &triangles {
                 let corners = triangle.0;
                 let identity = corners.map(|v| v.index());
                 let slot = triangle.2;
-                if settled[slot] == Some(identity) {
-                    continue;
-                }
                 let nodes = corners.map(|v| *self.cdt.vertex(v).data());
                 let sides = Self::sides(triangle, &nodes);
                 let mut split = false;
@@ -3532,7 +3535,7 @@ impl<'a> Mesher<'a> {
                     // it is not judged by its lean. (A third point beyond the side's ends in
                     // parameter space, as a pole's at the end of a meridian side, is not beside
                     // it: splitting does help there.)
-                    && !sides.iter().any(|&(_, constraint, p, q, r)| {
+                    && !sides.iter().any(|&(key, constraint, p, q, r)| {
                         constraint && {
                             let r = r.position;
                             let (p2, q2) = (p.position, q.position);
@@ -3540,12 +3543,6 @@ impl<'a> Mesher<'a> {
                             let along = (side.0 * (r.x - p2.x) + side.1 * (r.y - p2.y))
                                 / (side.0 * side.0 + side.1 * side.1);
                             let length = geom::dist(p.point, q.point);
-                            let mid = self.mean_uv(&[*p, *q]);
-                            let sag = segment_distance(
-                                self.surface.value(mid.0, mid.1),
-                                p.point,
-                                q.point,
-                            );
                             // Its height above the side in (scaled) parameters: on an analytic
                             // surface only a triangle refinement has already brought thin
                             // beside the side is left (a freeform surface's sides also stand
@@ -3555,7 +3552,17 @@ impl<'a> Mesher<'a> {
                             (0.0..1.0).contains(&along)
                                 && (freeform || across < THIN_BESIDE)
                                 && length > 0.0
-                                && geom::norm(doubled) / length * lean_limit < sag
+                                && {
+                                    // The surface at the side's middle, kept with the inner
+                                    // edges' (by the side's vertices): a side is judged every
+                                    // round its triangle is not settled (#409).
+                                    let point = *edge_values.entry(key).or_insert_with(|| {
+                                        let mid = self.mean_uv(&[*p, *q]);
+                                        self.surface.value(mid.0, mid.1)
+                                    });
+                                    let sag = segment_distance(point, p.point, q.point);
+                                    geom::norm(doubled) / length * lean_limit < sag
+                                }
                         }
                     });
                 let off = if askew {
@@ -3577,6 +3584,7 @@ impl<'a> Mesher<'a> {
                 return true;
             }
             wanted.sort_unstable_by_key(|w| w.0);
+            wanted.dedup_by_key(|w| w.0);
             for (_, uv) in wanted {
                 if self.cdt.num_vertices() >= MAX_VERTICES {
                     return false;
@@ -3642,7 +3650,7 @@ impl<'a> Mesher<'a> {
         let thin = 1e-6 * deflection;
         let mut folded_dropped = (0, 0.0);
         let mut sides = Vec::new();
-        let mut inside = self.triangles();
+        let mut inside = self.triangles(&[]);
         inside.sort_unstable_by_key(|(v, _, _)| v.map(|v| v.index()));
         for triangle in inside {
             let corners = triangle.0.map(|v| self.cdt.vertex(v));
