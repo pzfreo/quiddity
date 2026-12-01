@@ -45,6 +45,11 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- Correspondence of a part with itself is "unchanged" with every face carried to itself, even
+  when two faces are near-coincident (two one-face shells 0.1 µm apart came back "changed"
+  with both ambiguous): faces whose fingerprints are bit-identical and unique both ways are
+  paired first, when the motion leaves the part in place.
+
 - `Part::mesh` on faces that refinement stops short of the deflections (`FaceMesh::converged`
   false) is back to 0.6.0's cost: since rc.4 such a face asked to divide every boundary chord a
   folded triangle stood on, and was meshed again once per kept sample, up to six rounds (68
