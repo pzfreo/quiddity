@@ -99,6 +99,9 @@ const COCIRCULAR: f64 = 1e-7;
 /// triangulation face it occupies (for per-round caches checked by the corners).
 type Triangle = ([FixedVertexHandle; 3], [bool; 3], usize);
 
+/// A side's tie test: the four vertices tested (see `Mesher::triangles`) and whether they tied.
+type TieTest = ([u32; 4], bool);
+
 /// A fast deterministic hasher (FxHash's mixing) for the refinement's per-round lookups.
 #[derive(Default)]
 struct Fx(u64);
@@ -461,6 +464,7 @@ fn periodic_grid(
 
 thread_local! {
     static FACE_MESHINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static TIE_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// How many times the mesher has meshed a face on this thread, each attempt counted (refused
@@ -469,6 +473,16 @@ thread_local! {
 #[doc(hidden)]
 pub fn face_meshings() -> usize {
     FACE_MESHINGS.with(std::cell::Cell::get)
+}
+
+/// How much tie-breaking work the mesher has done on this thread (see `Mesher::triangles`):
+/// four-vertex tie tests made plus neighbours looked up across a side. A side keeps its answer
+/// while its four vertices do, and a neighbour is looked up only for a flip, so this grows with
+/// the sides refinement changed, not with every side every round. A deterministic measure of
+/// that work, for tests to bound (#409).
+#[doc(hidden)]
+pub fn tie_work() -> usize {
+    TIE_WORK.with(std::cell::Cell::get)
 }
 
 impl PartMesher<'_> {
@@ -3045,6 +3059,10 @@ struct Mesher<'a> {
     sphere: Option<SphereChart>,
     cdt: ConstrainedDelaunayTriangulation<Node>,
     node_evaluation: Option<Box<std::cell::RefCell<crate::nurbs::SurfaceEvaluation<'a>>>>,
+    /// Per triangulation face and side, the last tie test `triangles` made there: the four
+    /// vertices it tested and whether they tied. Refinement asks for the triangles every round
+    /// and most sides keep their four vertices from one round to the next (#409).
+    ties: std::cell::RefCell<Vec<[TieTest; 3]>>,
 }
 
 impl<'a> Mesher<'a> {
@@ -3069,6 +3087,7 @@ impl<'a> Mesher<'a> {
                 ))),
                 _ => None,
             },
+            ties: Default::default(),
         };
         // Constraint insertion does not create vertices here: crossings are
         // refused, and all boundary vertices are inserted explicitly. Keep
@@ -3189,50 +3208,26 @@ impl<'a> Mesher<'a> {
             .unwrap_or(hint)
     }
 
-    /// Whether each face (by index) lies inside the polygons: flooded from the convex hull,
-    /// crossing a constraint (a polygon side) toggles inside and outside.
-    fn inside_faces(&self) -> Vec<bool> {
-        let mut state: Vec<Option<bool>> = vec![None; self.cdt.num_all_faces()];
-        let mut queue = VecDeque::new();
-        for edge in self.cdt.convex_hull() {
-            for side in [edge, edge.rev()] {
-                if let Some(face) = side.face().as_inner() {
-                    let index = face.fix().index();
-                    if state[index].is_none() {
-                        state[index] = Some(edge.is_constraint_edge());
-                        queue.push_back(face.fix());
-                    }
-                }
-            }
-        }
-        while let Some(fixed) = queue.pop_front() {
-            let face = self.cdt.face(fixed);
-            // A face is queued only once its state is set.
-            let Some(here) = state[fixed.index()] else {
-                continue;
-            };
-            for edge in face.adjacent_edges() {
-                if let Some(next) = edge.rev().face().as_inner() {
-                    let index = next.fix().index();
-                    if state[index].is_none() {
-                        state[index] = Some(here != edge.is_constraint_edge());
-                        queue.push_back(next.fix());
-                    }
-                }
-            }
-        }
-        state.into_iter().map(|s| s == Some(true)).collect()
-    }
-
-    /// The inside triangles, each counter-clockwise from its earliest-inserted vertex. Delaunay with ties decided by insertion order, not by the
-    /// positions' last bits: a non-constraint edge between two inside triangles whose four
-    /// points are cocircular (to [`COCIRCULAR`]) is the diagonal that avoids the earliest of
-    /// the four (as if that point were lifted a hair off the circle, which keeps the choice
-    /// consistent where more than four points share a circle). Insertion order follows the
-    /// boundary polygons and then refinement's sorted points, so it is the same on every target.
+    /// The inside triangles, each counter-clockwise from its earliest-inserted vertex. Delaunay
+    /// with ties decided by insertion order, not by the positions' last bits: a non-constraint
+    /// edge between two inside triangles whose four points are cocircular (to [`COCIRCULAR`]) is
+    /// the diagonal that avoids the earliest of the four (as if that point were lifted a hair
+    /// off the circle, which keeps the choice consistent where more than four points share a
+    /// circle). Insertion order follows the boundary polygons and then refinement's sorted
+    /// points, so it is the same on every target.
+    ///
+    /// One pass over the triangulation: the faces inside the polygons are flooded from the
+    /// convex hull (crossing a constraint, a polygon side, toggles inside and outside), and each
+    /// inside face's corners and tied sides are read as it is reached. Refinement calls this
+    /// every round on faces of tens of thousands of triangles (#409): a side whose four
+    /// vertices were tested before keeps its answer, and the neighbour across a side is looked
+    /// up only where a tie is flipped.
     fn triangles(&self) -> Vec<Triangle> {
-        let inside = self.inside_faces();
-        let n = inside.len();
+        let n = self.cdt.num_all_faces();
+        // Per face: 0 not yet reached, 1 outside, 2 inside.
+        const OUTSIDE: u8 = 1;
+        const INSIDE: u8 = 2;
+        let mut state = vec![0u8; n];
         let none = FixedVertexHandle::from_index(0);
         let mut corners = vec![[none; 3]; n];
         let mut boundary = vec![[false; 3]; n];
@@ -3248,61 +3243,106 @@ impl<'a> Mesher<'a> {
                 && orient(position(c), position(a), position(d)) > 0.0
                 && orient(position(d), position(b), position(c)) > 0.0
         };
+        let toggled =
+            |here: bool, constraint: bool| if here != constraint { INSIDE } else { OUTSIDE };
+        let mut queue = VecDeque::new();
+        for edge in self.cdt.convex_hull() {
+            for side in [edge, edge.rev()] {
+                if let Some(face) = side.face().as_inner() {
+                    let index = face.fix().index();
+                    if state[index] == 0 {
+                        state[index] = toggled(false, edge.is_constraint_edge());
+                        queue.push_back(face.fix());
+                    }
+                }
+            }
+        }
+        let mut ties = self.ties.borrow_mut();
+        ties.resize(n, [([u32::MAX; 4], false); 3]);
         let mut work = Vec::new();
-        for face in self.cdt.inner_faces() {
-            let t = face.fix().index();
-            if !inside[t] {
+        while let Some(fixed) = queue.pop_front() {
+            let face = self.cdt.face(fixed);
+            let t = fixed.index();
+            let here = state[t] == INSIDE;
+            let edges = face.adjacent_edges();
+            let mut across = [None; 3];
+            for (k, edge) in edges.into_iter().enumerate() {
+                let constraint = edge.as_undirected().is_constraint_edge();
+                let next = edge.rev().face().as_inner();
+                if let Some(next) = next {
+                    let index = next.fix().index();
+                    if state[index] == 0 {
+                        state[index] = toggled(here, constraint);
+                        queue.push_back(next.fix());
+                    }
+                    across[k] = Some(index);
+                }
+                if here {
+                    corners[t][k] = edge.from().fix();
+                    boundary[t][k] = constraint;
+                }
+            }
+            if !here {
                 continue;
             }
-            for (k, edge) in face.adjacent_edges().into_iter().enumerate() {
-                corners[t][k] = edge.from().fix();
-                boundary[t][k] = edge.as_undirected().is_constraint_edge();
-                let rev = edge.rev();
+            for k in 0..3 {
                 // Each side once, from the lower-numbered of its two triangles.
+                let [a, b, c] = [0, 1, 2].map(|i| corners[t][(k + i) % 3]);
                 if !boundary[t][k]
-                    && rev
-                        .face()
-                        .as_inner()
-                        .is_some_and(|g| g.fix().index() > t && inside[g.fix().index()])
-                    && let (Some(c), Some(d)) = (edge.opposite_vertex(), rev.opposite_vertex())
-                    && flips(edge.from().fix(), edge.to().fix(), c.fix(), d.fix())
+                    // The tie test's first condition, before the far corner is looked up.
+                    && a.index().min(b.index()) < c.index()
+                    && across[k].is_some_and(|g| g > t && state[g] == INSIDE)
+                    && let Some(d) = edges[k].rev().opposite_vertex()
+                    && {
+                        let four = [a, b, c, d.fix()].map(|v| v.index() as u32);
+                        let (tested, tied) = &mut ties[t][k];
+                        if *tested != four {
+                            TIE_WORK.with(|n| n.set(n.get() + 1));
+                            *tested = four;
+                            *tied = flips(a, b, c, d.fix());
+                        }
+                        *tied
+                    }
                 {
                     work.push((t, k));
                 }
             }
         }
-        // Across each side (from corner k to k + 1): the inside triangle and its side there,
-        // only wanted where something flips.
-        let mut across: Vec<[Option<(usize, usize)>; 3]> = Vec::new();
-        if !work.is_empty() {
-            across = vec![[None; 3]; n];
-            for face in self.cdt.inner_faces() {
-                let t = face.fix().index();
-                if !inside[t] {
-                    continue;
-                }
-                for (k, edge) in face.adjacent_edges().into_iter().enumerate() {
-                    let rev = edge.rev();
-                    across[t][k] = rev
-                        .face()
-                        .as_inner()
-                        .filter(|g| inside[g.fix().index()])
-                        .and_then(|g| {
-                            let slot = g
-                                .adjacent_edges()
-                                .iter()
-                                .position(|e| e.fix() == rev.fix())?;
-                            Some((g.fix().index(), slot))
-                        });
-                }
+        // In the order a scan by face index finds them.
+        work.sort_unstable();
+        // Across each side (from corner k to k + 1): the inside triangle and its side there.
+        // A side no flip has moved is read from the triangulation (its corners are still the
+        // triangulation's); one a flip has moved is kept here.
+        let mut moved: HashMap<(usize, usize), Option<(usize, usize)>, FxBuild> =
+            HashMap::default();
+        let across = |moved: &HashMap<(usize, usize), Option<(usize, usize)>, FxBuild>,
+                      corners: &[[FixedVertexHandle; 3]],
+                      t: usize,
+                      k: usize| {
+            if let Some(&other) = moved.get(&(t, k)) {
+                return other;
             }
-        }
+            TIE_WORK.with(|n| n.set(n.get() + 1));
+            let rev = self
+                .cdt
+                .get_edge_from_neighbors(corners[t][k], corners[t][(k + 1) % 3])?
+                .rev();
+            let g = rev.face().as_inner()?;
+            if state[g.fix().index()] != INSIDE {
+                return None;
+            }
+            let slot = g
+                .adjacent_edges()
+                .iter()
+                .position(|e| e.fix() == rev.fix())?;
+            Some((g.fix().index(), slot))
+        };
         // Flips towards the triangulation of the points with the earliest lifted a hair: it
         // is unique, so the order they are tried in does not matter. The cap guards against
         // tolerance edge cases.
         let mut budget = 4 * work.len() + 16;
         while let Some((t1, k1)) = work.pop() {
-            let Some((t2, k2)) = across[t1][k1] else {
+            let Some((t2, k2)) = across(&moved, &corners, t1, k1) else {
                 continue;
             };
             if boundary[t1][k1] || budget == 0 {
@@ -3315,7 +3355,8 @@ impl<'a> Mesher<'a> {
             }
             budget -= 1;
             // (a, b, c) and (b, a, d) become (c, a, d) and (d, b, c).
-            let outer = |t: usize, k: usize| (across[t][k % 3], boundary[t][k % 3]);
+            let outer =
+                |t: usize, k: usize| (across(&moved, &corners, t, k % 3), boundary[t][k % 3]);
             let sides = [
                 (t1, 0, outer(t1, k1 + 2)), // c -> a
                 (t1, 1, outer(t2, k2 + 1)), // a -> d
@@ -3325,25 +3366,28 @@ impl<'a> Mesher<'a> {
             corners[t1] = [c, a, d];
             corners[t2] = [d, b, c];
             for (t, k, (other, edge)) in sides {
-                across[t][k] = other;
+                moved.insert((t, k), other);
                 boundary[t][k] = edge;
                 if let Some((u, j)) = other {
-                    across[u][j] = Some((t, k));
+                    moved.insert((u, j), Some((t, k)));
                 }
                 work.push((t, k));
             }
-            across[t1][2] = Some((t2, 2));
-            across[t2][2] = Some((t1, 2));
+            moved.insert((t1, 2), Some((t2, 2)));
+            moved.insert((t2, 2), Some((t1, 2)));
             boundary[t1][2] = false;
             boundary[t2][2] = false;
         }
         let mut triangles = Vec::with_capacity(n);
-        triangles.extend((0..n).filter(|&t| inside[t]).map(|t| {
-            let first = (0..3).min_by_key(|&k| corners[t][k].index()).unwrap_or(0);
-            let (mut v, mut e) = (corners[t], boundary[t]);
-            v.rotate_left(first);
-            e.rotate_left(first);
-            (v, e, t)
+        triangles.extend((0..n).filter(|&t| state[t] == INSIDE).map(|t| {
+            let (v, e) = (corners[t], boundary[t]);
+            let first = (0..3).min_by_key(|&k| v[k].index()).unwrap_or(0);
+            let turn = |k: usize| (first + k) % 3;
+            (
+                [v[turn(0)], v[turn(1)], v[turn(2)]],
+                [e[turn(0)], e[turn(1)], e[turn(2)]],
+                t,
+            )
         }));
         triangles
     }

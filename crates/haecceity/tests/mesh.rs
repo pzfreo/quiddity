@@ -171,7 +171,8 @@ fn unpaired_edges(faces: &[usize], meshes: &[Result<FaceMesh, MeshRefusal>]) -> 
 /// A twisted B-spline ribbon (one face in an open shell; see the fixtures' README) that
 /// refinement cannot bring within the deflections. Its mesh folds where refinement stopped, not
 /// on its boundary chords, so it asks for no chord splits and is meshed once: rc.4 to rc.7 asked
-/// for them and meshed it again once per kept sample, 68 times (75 times 0.6.0's work).
+/// for them and meshed it again once per kept sample, 68 times (75 times 0.6.0's work). Its
+/// 40 refinement rounds keep their tie-breaking to the sides each round changed (#409).
 #[test]
 fn an_unconverged_ribbon_is_meshed_once() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -179,13 +180,21 @@ fn an_unconverged_ribbon_is_meshed_once() {
     let part = read_step_file(&path).unwrap();
     assert_eq!(part.faces.len(), 1);
     let before = haecceity::mesh::face_meshings();
+    let work_before = haecceity::mesh::tie_work();
     let meshes = part.mesh(0.04612, ANGULAR);
     let meshings = haecceity::mesh::face_meshings() - before;
+    let tie_work = haecceity::mesh::tie_work() - work_before;
     let mesh = meshes[0].as_ref().unwrap();
     assert!(!mesh.converged);
     assert_eq!(
         meshings, 1,
         "the unconverged face was meshed {meshings} times"
+    );
+    // rc.8 rebuilt every side's tie test and neighbour every refinement round (826,593 here);
+    // a side now keeps its answer while its four vertices do (#409): 165,483.
+    assert!(
+        tie_work <= 200_000,
+        "tie-breaking work {tie_work} on the unconverged face"
     );
 }
 

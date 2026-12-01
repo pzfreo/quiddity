@@ -4,6 +4,18 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## Unreleased
+
+### Fixed
+
+- For #409: meshing a face that refinement cannot settle (it runs all 40 rounds) costs much
+  less again. Each round read every triangle's tie-breaking from scratch, the inside triangles
+  twice and every side's neighbour; it now reads them in one pass, keeps each side's tie test
+  while its four vertices stay the same, and looks a neighbour up only where a tie is flipped.
+  Meshes are unchanged, every vertex and triangle in the same order. On the reporter's twisted
+  B-spline ribbon and 256-shell housing, meshing took 2.0× and 2.15× 0.6.0's instructions in
+  rc.8; it now takes 1.39× and 1.44×.
+
 ## 0.7.0-rc.8 (2026-12-01)
 
 ### Added
