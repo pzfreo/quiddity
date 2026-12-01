@@ -168,6 +168,27 @@ fn unpaired_edges(faces: &[usize], meshes: &[Result<FaceMesh, MeshRefusal>]) -> 
         .count()
 }
 
+/// A twisted B-spline ribbon (one face in an open shell; see the fixtures' README) that
+/// refinement cannot bring within the deflections. Its mesh folds where refinement stopped, not
+/// on its boundary chords, so it asks for no chord splits and is meshed once: rc.4 to rc.7 asked
+/// for them and meshed it again once per kept sample, 68 times (75 times 0.6.0's work).
+#[test]
+fn an_unconverged_ribbon_is_meshed_once() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/twisted-ribbon-unconverged.step.gz");
+    let part = read_step_file(&path).unwrap();
+    assert_eq!(part.faces.len(), 1);
+    let before = haecceity::mesh::face_meshings();
+    let meshes = part.mesh(0.04612, ANGULAR);
+    let meshings = haecceity::mesh::face_meshings() - before;
+    let mesh = meshes[0].as_ref().unwrap();
+    assert!(!mesh.converged);
+    assert_eq!(
+        meshings, 1,
+        "the unconverged face was meshed {meshings} times"
+    );
+}
+
 #[test]
 fn square_mesh_distinguishes_a_selected_trim_from_the_spatial_fallback() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

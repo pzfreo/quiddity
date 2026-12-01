@@ -45,6 +45,13 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- `Part::mesh` on faces that refinement stops short of the deflections (`FaceMesh::converged`
+  false) is back to 0.6.0's cost: since rc.4 such a face asked to divide every boundary chord a
+  folded triangle stood on, and was meshed again once per kept sample, up to six rounds (68
+  meshes of one twisted B-spline ribbon, 75 times 0.6.0's instructions). A face is now meshed
+  again once per round however many samples it keeps, and an unconverged face keeps none (its
+  folds are where refinement stopped, not on its boundary).
+
 - PMI presentation layout no longer makes choices on rounding noise (#406: Linux and macOS
   wrote different files): faces of one size (a pattern's holes), part extents and dimension
   lengths order by a quantized length, then index; a hole's rim point on its face's seam counts
