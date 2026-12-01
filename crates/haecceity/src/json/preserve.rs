@@ -13,6 +13,15 @@ pub(super) struct Kept {
     model: u64,
     item: u64,
     context: u64,
+    /// #418: the "As Drawn" model a previous write made for this link alone, which the new
+    /// link replaces.
+    own_model: bool,
+}
+fn as_drawn(name: &str) -> bool {
+    name == "As Drawn"
+        || name
+            .strip_prefix("As Drawn (")
+            .is_some_and(|n| n.ends_with(')'))
 }
 pub(super) fn detach(
     doc: &Document,
@@ -148,6 +157,9 @@ pub(super) fn detach(
             .ok_or_else(|| Error(format!("#{id}: presentation has no item")))?;
             let context = reference(attr(doc, model, "representation", "context_of_items"))
                 .ok_or_else(|| Error(format!("#{model}: presentation has no context")))?;
+            let own_model = matches!(attr(doc, model, "representation", "name"), Some(Attribute::String(n)) if as_drawn(n))
+                && doc.referrers(model) == [id]
+                && matches!(attr(doc, model, "representation", "items"), Some(Attribute::List(items)) if items == &[Attribute::EntityRef(item)]);
             if detached.insert(id) {
                 edit.remove(id);
             }
@@ -161,6 +173,7 @@ pub(super) fn detach(
                 model,
                 item,
                 context,
+                own_model,
             });
         }
     }
@@ -204,10 +217,24 @@ pub(super) fn attach(
     doc: &Document,
     read: &pmi::PmiRead,
     kept: Vec<Kept>,
-) -> Result<(Vec<u8>, usize)> {
+) -> Result<(Vec<u8>, usize, Vec<u64>)> {
     let mut edit = Edit::new();
     let mut attached = BTreeSet::new();
     let mut added = 0;
+    // #418: a model a previous write made for one kept link goes with that link, and its new
+    // model takes its name, so rewriting the same annotations leaves the views as they were.
+    let mut removed = BTreeSet::new();
+    let mut reuse = BTreeMap::new();
+    for k in &kept {
+        if k.own_model
+            && doc.referrers(k.model).is_empty()
+            && let Some(Attribute::String(name)) = attr(doc, k.model, "representation", "name")
+            && removed.insert(k.model)
+        {
+            edit.remove(k.model);
+            reuse.insert(k.source_id, name.clone());
+        }
+    }
     let mut names: BTreeSet<_> = doc
         .ids()
         .filter(|id| is(doc, *id, "draughting_model"))
@@ -233,15 +260,20 @@ pub(super) fn attach(
         // A source can attach several definitions/placeholders to one callout, and
         // support aliases can split during typed emission. Separate linking models
         // keep UR1/UR2 valid while reusing all original drawn graphics and placements.
-        let name = loop {
-            let candidate = if serial == 1 {
-                "As Drawn".into()
-            } else {
-                format!("As Drawn ({serial})")
-            };
-            serial += 1;
-            if names.insert(candidate.clone()) {
-                break candidate;
+        // The old names stay in `names`, so no other link takes them.
+        let name = if let Some(name) = reuse.remove(&k.source_id) {
+            name
+        } else {
+            loop {
+                let candidate = if serial == 1 {
+                    "As Drawn".into()
+                } else {
+                    format!("As Drawn ({serial})")
+                };
+                serial += 1;
+                if names.insert(candidate.clone()) {
+                    break candidate;
+                }
             }
         };
         let model = edit.add(crate::p21::simple(
@@ -274,5 +306,6 @@ pub(super) fn attach(
     Ok((
         doc.apply(&edit).map_err(|e| Error(e.to_string()))?.bytes,
         added,
+        removed.into_iter().collect(),
     ))
 }

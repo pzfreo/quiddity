@@ -1769,28 +1769,43 @@ fn geometry_rep(doc: &Document, item: u64) -> Option<u64> {
         .find(|&r| is_a(doc, r, "shape_representation") && !is_a(doc, r, "draughting_model"))
 }
 
-/// The cameras of written "PMI callouts" models (#407: the camera named as its model) whose
-/// every other item a removal takes: with them, the model is emptied and removed.
+/// The camera of a written "PMI callouts" model (#407: the camera named as its model).
+fn written_callouts_camera(doc: &Document, m: u64) -> Option<u64> {
+    if !is_a(doc, m, "draughting_model") {
+        return None;
+    }
+    let name = attr_str(doc, m, "representation", "name")
+        .filter(|n| n == "PMI callouts" || n.starts_with("PMI callouts ("))?;
+    attr_refs(doc, m, "representation", "items")
+        .into_iter()
+        .find(|&c| {
+            is_a(doc, c, "camera_model_d3")
+                && attr_str(doc, c, "representation_item", "name").as_ref() == Some(&name)
+        })
+}
+
+/// The cameras of written "PMI callouts" models whose every other item a removal takes:
+/// with them, the model is emptied and removed.
 fn written_cameras_left_alone(doc: &Document, removed: &BTreeSet<u64>) -> Vec<u64> {
     doc.ids()
-        .filter(|&m| {
-            is_a(doc, m, "draughting_model")
-                && attr_str(doc, m, "representation", "name")
-                    .is_some_and(|n| n == "PMI callouts" || n.starts_with("PMI callouts ("))
-        })
         .filter_map(|m| {
-            let name = attr_str(doc, m, "representation", "name");
-            let items = attr_refs(doc, m, "representation", "items");
-            let camera = items.iter().copied().find(|&c| {
-                is_a(doc, c, "camera_model_d3")
-                    && attr_str(doc, c, "representation_item", "name") == name
-            })?;
-            items
+            let camera = written_callouts_camera(doc, m)?;
+            attr_refs(doc, m, "representation", "items")
                 .iter()
                 .all(|i| *i == camera || removed.contains(i))
                 .then_some(camera)
         })
         .collect()
+}
+
+/// #418: the part's written "PMI callouts" model (lowest id) that Add extends.
+#[cfg(feature = "presentation")]
+fn written_callouts_model(doc: &Document, removed: &BTreeSet<u64>, context: u64) -> Option<u64> {
+    doc.ids()
+        .filter(|m| !removed.contains(m))
+        .filter(|&m| attr_ref(doc, m, "representation", "context_of_items") == Some(context))
+        .filter(|&m| written_callouts_camera(doc, m).is_some())
+        .min()
 }
 
 /// A geometric validation property (or its representation link) of something removed: the
@@ -5176,46 +5191,89 @@ impl<'a> PartPlan<'a> {
             planes.push(plane);
             notes_planes.push((plane, note_elements));
         }
-        let model_name = em.model_name(if cfg!(feature = "presentation") {
-            "PMI callouts"
-        } else {
-            "datum feature symbols"
-        });
-        // #407: a camera, so that a viewer opens the model as a view of the part, not from
-        // below it: an isometric from +X +Y +Z with +Z up, as NIST's saved views look, framing
-        // the part (CAx-IF PMI 4.1 §9.4.2.6).
+        // #418: Add puts its callouts in the part's existing written "PMI callouts" view
+        // (the one holding its own camera, #407), never in a numbered copy of it.
         #[cfg(feature = "presentation")]
-        let planes = {
-            let mut frame = Vec::new();
-            if let Some(part) = &presentation_part {
-                let b = part.bounds();
-                for i in 0..8 {
-                    frame.push(
-                        [0, 1, 2].map(|k| if i & (1 << k) == 0 { b.min[k] } else { b.max[k] } / factor),
-                    );
-                }
-            } else {
-                frame.extend(points.iter().copied());
-            }
-            let third = 1. / 3f64.sqrt();
-            let half = 1. / 2f64.sqrt();
-            let (camera, _) = notes_view::camera(
-                em,
-                &model_name,
-                &frame,
-                [-third, -third, -third],
-                [half, -half, 0.],
-            )?;
-            std::iter::once(camera).chain(planes).collect::<Vec<_>>()
+        let reused = if self.mode == Mode::Add {
+            written_callouts_model(self.doc, em.removed, self.context)
+        } else {
+            None
         };
-        let model = em.simple(
-            "draughting_model",
-            &[
-                ("name", s(&model_name)),
-                ("items", refs(planes)),
-                ("context_of_items", context.a()),
-            ],
-        )?;
+        #[cfg(not(feature = "presentation"))]
+        let reused = None;
+        let model = if let Some(existing) = reused {
+            let record = em
+                .kept_rewrites
+                .get(&existing)
+                .or_else(|| self.doc.get(existing))
+                .cloned()
+                .ok_or_else(|| WriteError::Internal("missing PMI callouts model".into()))?;
+            let RawEntity::Simple {
+                id,
+                name,
+                mut attributes,
+            } = record
+            else {
+                return Err(WriteError::Internal("complex PMI callouts model".into()));
+            };
+            let Some(A::List(items)) = attributes.get_mut(1) else {
+                return Err(WriteError::Internal(
+                    "PMI callouts model without items".into(),
+                ));
+            };
+            items.extend(planes.iter().map(|p| p.a()));
+            em.kept_rewrites.insert(
+                existing,
+                RawEntity::Simple {
+                    id,
+                    name,
+                    attributes,
+                },
+            );
+            em.view_edits.insert(existing);
+            em.reference(existing)?
+        } else {
+            let model_name = em.model_name(if cfg!(feature = "presentation") {
+                "PMI callouts"
+            } else {
+                "datum feature symbols"
+            });
+            // #407: a camera, so that a viewer opens the model as a view of the part, not from
+            // below it: an isometric from +X +Y +Z with +Z up, as NIST's saved views look, framing
+            // the part (CAx-IF PMI 4.1 §9.4.2.6).
+            #[cfg(feature = "presentation")]
+            let planes = {
+                let mut frame = Vec::new();
+                if let Some(part) = &presentation_part {
+                    let b = part.bounds();
+                    for i in 0..8 {
+                        frame.push(
+                            [0, 1, 2].map(|k| if i & (1 << k) == 0 { b.min[k] } else { b.max[k] } / factor),
+                        );
+                    }
+                } else {
+                    frame.extend(points.iter().copied());
+                }
+                let third = 1. / 3f64.sqrt();
+                let half = 1. / 2f64.sqrt();
+                let (camera, _) = notes_view::camera(
+                    em,
+                    &model_name,
+                    &frame,
+                    [-third, -third, -third],
+                    [half, -half, 0.],
+                )?;
+                std::iter::once(camera).chain(planes).collect::<Vec<_>>()
+            };
+            em.simple(
+                "draughting_model",
+                &[
+                    ("name", s(&model_name)),
+                    ("items", refs(planes)),
+                    ("context_of_items", context.a()),
+                ],
+            )?
+        };
         if !notes_planes.is_empty() {
             self.notes_view(em, model, &notes_planes, notes_view, report)?;
         }

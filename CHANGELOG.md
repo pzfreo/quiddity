@@ -4,6 +4,16 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## Unreleased
+
+### Fixed
+
+- For #418: saving a part again no longer piles up saved views. `pmi::write` in Add mode puts the
+  new callouts in the part's existing written "PMI callouts" view (the one with its own camera)
+  instead of a new "PMI callouts (2)", "(3)", …; the JSON writer (`json::write`, Python
+  `quiddity.pmi.write`) replaces the "As Drawn" view it made for a kept callout, under the same
+  name, instead of adding another one each time, so the number of views stays the same.
+
 ## 0.7.0-rc.8 (2026-12-01)
 
 ### Added

@@ -179,9 +179,55 @@ fn write(f: &File, pmi: &[(PartId, PartPmi)], mode: Mode) -> Result<Written, Wri
     })
 }
 
+/// #418: whether `id` is a written "PMI callouts" model (named so, holding its own camera)
+/// that `after` only extends with more items: Add puts its callouts there.
+fn extends_written_callouts(before: &Document, after: &Document, id: u64) -> bool {
+    let (
+        Some(RawEntity::Simple {
+            name,
+            attributes: x,
+            ..
+        }),
+        Some(RawEntity::Simple { attributes: y, .. }),
+    ) = (before.get(id), after.get(id))
+    else {
+        return false;
+    };
+    let ([Attribute::String(n), Attribute::List(old), c], [m, Attribute::List(new), d]) =
+        (x.as_slice(), y.as_slice())
+    else {
+        return false;
+    };
+    let camera = old.iter().any(|a| {
+        matches!(a, Attribute::EntityRef(c) if matches!(before.get(*c),
+            Some(RawEntity::Simple { name, attributes, .. })
+                if name == "CAMERA_MODEL_D3" && attributes.first() == Some(&Attribute::String(n.clone()))))
+    });
+    name == "DRAUGHTING_MODEL"
+        && n.starts_with("PMI callouts")
+        && camera
+        && m == &x[0]
+        && c == d
+        && new.len() > old.len()
+        && new.starts_with(old)
+}
+
+/// The ids a write rewrote must be written "PMI callouts" models it only extended (#418).
+fn assert_rewrites_only_extend_callouts(before: &Document, after: &Written) {
+    for &id in &after.report.rewritten {
+        assert!(
+            extends_written_callouts(before, &after.doc, id),
+            "#{id} rewritten"
+        );
+    }
+}
+
 /// Original instance text, including producer spelling/spacing, must survive at its id.
 fn assert_original_entities_unchanged(before: &Document, after: &Document) {
-    for id in before.ids() {
+    for id in before
+        .ids()
+        .filter(|&id| !extends_written_callouts(before, after, id))
+    {
         let span = after
             .span(id)
             .unwrap_or_else(|| panic!("original #{id} removed"));
@@ -227,7 +273,12 @@ fn assert_notes_add_preserves_other_bytes(before: &Document, view: &SavedView, a
         r(placement, "axis2_placement_3d", "ref_direction"),
     ]);
     assert_eq!(removed.len(), 11, "exact private camera support");
-    let rewritten = BTreeSet::from([view.id, view.representation]);
+    let mut rewritten = BTreeSet::from([view.id, view.representation]);
+    rewritten.extend(
+        before
+            .ids()
+            .filter(|&id| extends_written_callouts(before, &after.doc, id)),
+    );
     assert_eq!(
         after.report.removed,
         removed.iter().copied().collect::<Vec<_>>()
@@ -237,7 +288,7 @@ fn assert_notes_add_preserves_other_bytes(before: &Document, view: &SavedView, a
         rewritten.iter().copied().collect::<Vec<_>>()
     );
     let excluded: BTreeSet<_> = removed.union(&rewritten).copied().collect();
-    assert_eq!(excluded.len(), 13);
+    assert_eq!(excluded.len(), 13 + rewritten.len() - 2);
     for id in before.ids().filter(|id| !excluded.contains(id)) {
         let span = after
             .doc
@@ -1221,7 +1272,7 @@ fn add_datum_preserves_the_kept_geometric_carrier() {
         };
         let w = write(&g, &[(PartId(0), add)], Mode::Add).unwrap();
         assert!(!common::pmi_usage::is_a(&w.doc, owner, "datum_feature"));
-        assert!(w.report.rewritten.is_empty());
+        assert_rewrites_only_extend_callouts(&g.doc, &w);
         assert!(w.report.removed.is_empty());
         assert_original_entities_unchanged(&g.doc, &w.doc);
         assert_eq!(
@@ -8629,7 +8680,7 @@ fn add_a_datum_to_a_kept_pattern_with_a_position_tolerance() {
     assert!(!is_a(&w.doc, group, "datum_feature"));
     assert!(is_a(&w.doc, group, "composite_group_shape_aspect"));
     assert_eq!(geometry(&w.doc, group), geometry(&input.doc, group));
-    assert!(w.report.rewritten.is_empty());
+    assert_rewrites_only_extend_callouts(&input.doc, &w);
     assert_original_entities_unchanged(&input.doc, &w.doc);
     assert_eq!(w.report.geometry_carrier_exemptions.len(), 1);
     let exemption = &w.report.geometry_carrier_exemptions[0];
@@ -8960,7 +9011,7 @@ fn shared_carrier_isolation_tracks_add_sharing_and_datum_promotion() {
         "kept-carrier-independent-feature"
     );
     assert_eq!(exemptions(&shared.doc).len(), 1);
-    assert!(shared.report.rewritten.is_empty());
+    assert_rewrites_only_extend_callouts(&input.doc, &shared);
     assert_original_entities_unchanged(&input.doc, &shared.doc);
     assert!(!shared.report.preserved_normalizations.is_empty());
     assert!(
@@ -9041,7 +9092,7 @@ fn shared_carrier_isolation_tracks_add_sharing_and_datum_promotion() {
     );
     assert_eq!(exemptions(&support.doc).len(), 1);
     assert_original_entities_unchanged(&input.doc, &support.doc);
-    assert!(support.report.rewritten.is_empty());
+    assert_rewrites_only_extend_callouts(&input.doc, &support);
     assert!(
         violations(&support.doc).is_empty(),
         "{:?}",
@@ -9762,12 +9813,13 @@ fn notes_on_several_planes_leave_add_views_unchanged_and_report_a_fact() {
     for id in before.doc.ids() {
         assert_same_record(&before.doc, &added.doc, id);
     }
-    // The views are as they were, and the added model is a view of its own (#407: a camera).
+    // The views are as they were: the added callouts go in the written "PMI callouts" view
+    // (#418), not a view of their own.
     assert_eq!(
         views_but_callouts(&added.read.saved_views),
         views_but_callouts(&w.read.saved_views)
     );
-    assert_eq!(added.read.saved_views.len(), w.read.saved_views.len() + 1);
+    assert_eq!(added.read.saved_views.len(), w.read.saved_views.len());
     assert!(
         added
             .report
@@ -9857,6 +9909,9 @@ fn foreign_saved_view_camera_survives_without_duplicating_replaced_ink() {
 
 #[cfg(feature = "presentation")]
 fn assert_same_record(before: &Document, after: &Document, id: u64) {
+    if extends_written_callouts(before, after, id) {
+        return;
+    }
     match (before.get(id).unwrap(), after.get(id).unwrap()) {
         (
             RawEntity::Simple {

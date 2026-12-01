@@ -690,7 +690,8 @@ pub fn write_with_presentation(
     let after = Document::parse(bytes.clone()).map_err(|e| Error(e.to_string()))?;
     let after_read = pmi::read(&after, &definitions).map_err(|e| Error(e.to_string()))?;
     let prior_rules = crate::express_rules::check_all(&after);
-    let (bytes, added) = preserve::attach(&after, &after_read, kept)?;
+    let (bytes, added, removed) = preserve::attach(&after, &after_read, kept)?;
+    report.removed.extend(removed);
     report.long_strings = crate::pmi::text::long_strings(&bytes);
     report.added += added;
     let after = Document::parse(bytes.clone()).map_err(|e| Error(e.to_string()))?;
