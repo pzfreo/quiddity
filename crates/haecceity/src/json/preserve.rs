@@ -202,6 +202,7 @@ pub(super) fn detach(
         let old_raw = serde_json::to_value(&before.pmi)?;
         let new_raw = serde_json::to_value(&new.pmi)?;
         let mut lettered = BTreeSet::new();
+        let mut same_old = BTreeSet::new();
         for (d, datum) in new.pmi.datums.iter().enumerate() {
             let old = new
                 .ids
@@ -228,12 +229,42 @@ pub(super) fn detach(
             };
             if same {
                 unchanged.insert((*part, "datums".to_string(), d));
+                same_old.extend(old);
             } else {
                 lettered.extend(datum.feature().map(|f| ("features", f.0)));
                 lettered.extend(datum.targets().iter().map(|t| ("datum_targets", t.0)));
             }
         }
         kept.retain(|k| k.part != *part || !lettered.contains(&(k.collection.as_str(), k.index)));
+        // A datum symbol of a changed datum shows the old letter, whatever else it is linked to
+        // (its feature, further features, a plain shape aspect): none of its links is kept.
+        let changed: BTreeSet<_> = (0..before.pmi.datums.len())
+            .filter(|o| !same_old.contains(o))
+            .map(|o| pmi::PresentedItem::Datum(pmi::DatumId(o)))
+            .collect();
+        let shows_old_letter: BTreeSet<u64> = read
+            .callouts
+            .iter()
+            .filter(|c| {
+                c.links.iter().any(|l| {
+                    lettered_link(&l.entity)
+                        && l.targets
+                            .iter()
+                            .any(|t| t.part == *part && changed.contains(&t.item))
+                }) && !c.links.iter().any(|l| {
+                    // A dimension or tolerance graphic on the datum feature is that item's:
+                    // its own content decides (a frame citing the letter has changed).
+                    l.targets.iter().any(|t| {
+                        matches!(
+                            t.item,
+                            pmi::PresentedItem::Dimension(_) | pmi::PresentedItem::Tolerance(_)
+                        )
+                    })
+                })
+            })
+            .flat_map(|c| c.links.iter().map(|l| l.association))
+            .collect();
+        kept.retain(|k| !shows_old_letter.contains(&k.source_id));
     }
     for k in &kept {
         if detached.insert(k.source_id) {
@@ -268,6 +299,16 @@ pub(super) fn detach(
 /// Items with no kept graphics of their own whose content is unchanged: the datums, whose
 /// letters their symbols and targets show.
 pub(super) type Unchanged = BTreeSet<(pmi::PartId, String, usize)>;
+/// A link to a datum, datum feature or datum target: its graphic shows the datum's letter (a
+/// tolerance on a datum feature does not).
+fn lettered_link(entity: &str) -> bool {
+    entity.split('+').any(|leaf| {
+        matches!(
+            leaf,
+            "datum" | "datum_target" | "placed_datum_target_feature"
+        ) || leaf.ends_with("datum_feature")
+    })
+}
 /// The item a general-notes block row presents, as the reader's carriers name it.
 #[cfg(feature = "presentation")]
 fn block_row(source: crate::presentation::notes::Source) -> (String, usize) {
