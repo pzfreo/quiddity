@@ -160,9 +160,6 @@ pub(super) fn detach(
             let own_model = matches!(attr(doc, model, "representation", "name"), Some(Attribute::String(n)) if as_drawn(n))
                 && doc.referrers(model) == [id]
                 && matches!(attr(doc, model, "representation", "items"), Some(Attribute::List(items)) if items == &[Attribute::EntityRef(item)]);
-            if detached.insert(id) {
-                edit.remove(id);
-            }
             kept.push(Kept {
                 part: *part,
                 collection: c.clone(),
@@ -175,6 +172,28 @@ pub(super) fn detach(
                 context,
                 own_model,
             });
+        }
+    }
+    // A general-notes block is drawn whole (#418): when only some of its rows keep their
+    // foreign graphics, the block is drawn again and those graphics go with the old PMI.
+    #[cfg(feature = "presentation")]
+    for (part, new) in requested {
+        let rows: BTreeSet<(String, usize)> = crate::presentation::notes::general_notes(&new.pmi)
+            .iter()
+            .map(|row| block_row(row.source))
+            .collect();
+        let held: BTreeSet<(String, usize)> = kept
+            .iter()
+            .filter(|k| k.part == *part && rows.contains(&(k.collection.clone(), k.index)))
+            .map(|k| (k.collection.clone(), k.index))
+            .collect();
+        if !held.is_empty() && held != rows {
+            kept.retain(|k| k.part != *part || !held.contains(&(k.collection.clone(), k.index)));
+        }
+    }
+    for k in &kept {
+        if detached.insert(k.source_id) {
+            edit.remove(k.source_id);
         }
     }
     let mut protected = BTreeSet::new();
@@ -200,6 +219,24 @@ pub(super) fn detach(
         kept,
         protected,
     ))
+}
+/// The item a general-notes block row presents, as the reader's carriers name it.
+#[cfg(feature = "presentation")]
+fn block_row(source: crate::presentation::notes::Source) -> (String, usize) {
+    use crate::presentation::notes::Source;
+    match source {
+        Source::Material => ("material".into(), 0),
+        Source::General(i) => ("general".into(), i),
+        Source::Texture(i) => ("surface_textures".into(), i),
+        Source::Attribute(i) => ("attributes".into(), i),
+        Source::Note(i) => ("notes".into(), i),
+    }
+}
+impl Kept {
+    /// The written item whose foreign graphics this keeps.
+    pub(super) fn key(&self) -> (pmi::PartId, String, usize) {
+        (self.part, self.collection.clone(), self.index)
+    }
 }
 fn replace(a: &mut Attribute, old: u64, new: &Attribute) {
     match a {

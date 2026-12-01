@@ -1861,7 +1861,8 @@ fn repeated_add_saves_extend_one_pmi_callouts_view() {
 }
 
 /// #418: the JSON path keeps foreign graphics of unchanged items through "As Drawn" link
-/// models; writing the same annotations again replaces those models instead of adding more.
+/// models, and draws none of its own for them; writing the same annotations again replaces
+/// those models instead of adding more.
 #[test]
 fn repeated_json_writes_keep_the_as_drawn_views_steady() {
     let src = bytes(&root().join("one-engine/mounting-plate.specify.step.gz"));
@@ -1886,6 +1887,21 @@ fn repeated_json_writes_keep_the_as_drawn_views_steady() {
             json::identity_differences(&semantic.pmi, &got),
             Vec::<String>::new()
         );
+        // Each item is drawn once: its kept foreign graphic or a new one, never both.
+        let read = pmi::read(&doc, &defs).unwrap();
+        let mut drawn: std::collections::BTreeMap<String, usize> = Default::default();
+        for callout in &read.callouts {
+            let items: BTreeSet<_> = callout
+                .links
+                .iter()
+                .flat_map(|l| l.targets.iter().map(|t| format!("{:?}", t.item)))
+                .collect();
+            for item in items {
+                *drawn.entry(item).or_default() += 1;
+            }
+        }
+        assert!(!drawn.is_empty());
+        assert!(drawn.values().all(|&n| n == 1), "write {i}: {drawn:?}");
         let (models, cameras) = views(&doc);
         assert!(
             models.iter().all(|(_, items)| *items > 0),
@@ -1893,6 +1909,19 @@ fn repeated_json_writes_keep_the_as_drawn_views_steady() {
         );
         let names: Vec<_> = models.into_iter().map(|(n, _)| n).collect();
         assert!(names.iter().any(|n| n.starts_with("As Drawn")), "{names:?}");
+        // The views of a fresh write, one written "PMI callouts" with its camera and the Notes
+        // view, plus the source's camera-less "PMI callouts" (written before #407), which
+        // holds the kept foreign graphics, and their "As Drawn" links.
+        let views: Vec<_> = names
+            .iter()
+            .filter(|n| !n.starts_with("As Drawn"))
+            .collect();
+        assert_eq!(
+            views,
+            ["PMI callouts", "PMI callouts (2)", "Notes"],
+            "write {i}"
+        );
+        assert_eq!(cameras, 2, "write {i}");
         let counts = (names, cameras);
         match &first {
             None => first = Some(counts),

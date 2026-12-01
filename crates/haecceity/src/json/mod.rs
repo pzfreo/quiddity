@@ -674,12 +674,15 @@ pub fn write_with_presentation(
         ids.insert(*part, item_ids);
     }
     let (base, kept, protected) = preserve::detach(doc, parts, requested)?;
+    // #418: an item whose foreign graphics are kept is not drawn again.
+    let drawn: BTreeSet<_> = kept.iter().map(preserve::Kept::key).collect();
     let (edit, mut report) = pmi::write::write_identified(
         &base,
         parts,
         &values,
         &ids,
         &protected,
+        &drawn,
         policy,
         presentation,
     )

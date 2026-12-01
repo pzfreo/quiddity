@@ -678,12 +678,17 @@ pub fn write_with_presentation(
 
 /// The JSON path supplies item ids; the ordinary writer always supplies None.
 #[cfg(feature = "json-import")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the writer's inputs plus the JSON path's identities"
+)]
 pub(crate) fn write_identified(
     doc: &Document,
     parts: &[PartDefinition],
     pmi: &[(PartId, PartPmi)],
     ids: &BTreeMap<PartId, BTreeMap<String, Vec<String>>>,
     protected: &BTreeSet<u64>,
+    kept_graphics: &BTreeSet<(PartId, String, usize)>,
     policy: PresentationPolicy,
     presentation: &[(PartId, crate::json::presentation::Presentation)],
 ) -> Result<(Edit, WriteReport), WriteError> {
@@ -694,7 +699,7 @@ pub(crate) fn write_identified(
         Mode::Replace,
         policy,
         presentation,
-        Some((ids, protected)),
+        Some((ids, protected, kept_graphics)),
     )
 }
 
@@ -702,6 +707,7 @@ pub(crate) fn write_identified(
 type IdentityInput<'a> = (
     &'a BTreeMap<PartId, BTreeMap<String, Vec<String>>>,
     &'a BTreeSet<u64>,
+    &'a BTreeSet<(PartId, String, usize)>,
 );
 
 fn write_inner(
@@ -760,8 +766,10 @@ fn write_attempt(
     allow_notes_upgrade: bool,
 ) -> Result<(Edit, WriteReport, notes_view::State), WriteError> {
     #[cfg(feature = "json-import")]
-    let (identifiers, protected) =
-        identity.map_or((None, None), |(ids, kept)| (Some(ids), Some(kept)));
+    let (identifiers, protected, kept_graphics) = identity
+        .map_or((None, None, None), |(ids, kept, graphics)| {
+            (Some(ids), Some(kept), Some(graphics))
+        });
     #[cfg(all(feature = "json-import", not(feature = "presentation")))]
     if !presentation.is_empty() {
         return Err(WriteError::Parts(
@@ -881,6 +889,7 @@ fn write_attempt(
         let plan = {
             let mut plan = PartPlan {
                 identifiers: identifiers.and_then(|ids| ids.get(p)),
+                kept_graphics,
                 #[cfg(feature = "presentation")]
                 source: source_presentation::prepare(
                     part_pmi,
@@ -997,6 +1006,8 @@ fn write_attempt(
 
     // Replace and remove: one removal plan for every named part's consumed instances.
     let mut removed: BTreeSet<u64> = BTreeSet::new();
+    // The removal's rewrites, made with the emitter's (#418: a view that is extended).
+    let mut removal_rewrites = BTreeMap::new();
     let mut rebound = BTreeSet::new();
     let mut kept_dimension_ink = BTreeSet::new();
     if mode == Mode::Replace {
@@ -1157,7 +1168,10 @@ fn write_attempt(
             } else {
                 plan
             };
-            plan.into_edit(&mut edit);
+            for &id in &plan.removed {
+                edit.remove(id);
+            }
+            removal_rewrites.extend(plan.rewritten.clone());
             removed = plan.removed.clone();
             report.removed = plan.removed.iter().copied().collect();
             report.rewritten = plan.rewritten.keys().copied().collect();
@@ -1234,7 +1248,10 @@ fn write_attempt(
         if !seeds.is_empty()
             && let Ok(plan) = removal::plan_with_rebindings(doc, &seeds, policy, &BTreeSet::new())
         {
-            plan.into_edit(&mut edit);
+            for &id in &plan.removed {
+                edit.remove(id);
+            }
+            removal_rewrites.extend(plan.rewritten.clone());
             removed = plan.removed.clone();
             cleared.extend(plan.removed.iter().chain(plan.rewritten.keys()));
             report.removed = plan.removed.iter().copied().collect();
@@ -1256,6 +1273,7 @@ fn write_attempt(
     // incidental legacy normalization, for every Add write.
     em.preserve_kept = mode == Mode::Add;
     em.view_edits.extend(cleared);
+    em.kept_rewrites.extend(removal_rewrites);
     let mut semantic_replacements = BTreeMap::new();
     for plan in &plans {
         plan.emit(
@@ -2898,6 +2916,10 @@ struct PartPlan<'a> {
     source: source_presentation::Placements,
     #[cfg(feature = "json-import")]
     identifiers: Option<&'a BTreeMap<String, Vec<String>>>,
+    /// #418: the JSON path's items whose foreign graphics are kept: not drawn again.
+    #[cfg(feature = "json-import")]
+    #[cfg_attr(not(feature = "presentation"), allow(dead_code))]
+    kept_graphics: Option<&'a BTreeSet<(PartId, String, usize)>>,
     doc: &'a Document,
     def: &'a PartDefinition,
     id: PartId,
@@ -3013,6 +3035,8 @@ impl<'a> PartPlan<'a> {
         let mut plan = PartPlan {
             #[cfg(feature = "json-import")]
             identifiers: None,
+            #[cfg(feature = "json-import")]
+            kept_graphics: None,
             #[cfg(all(feature = "json-import", feature = "presentation"))]
             source: BTreeMap::new(),
             doc,
@@ -4885,6 +4909,12 @@ impl<'a> PartPlan<'a> {
                         rs.push(r);
                     }
                 }
+                // #418: an item whose foreign graphics the JSON path keeps is not drawn
+                // again; a graphic with any other item (a general-notes block) is drawn whole.
+                #[cfg(feature = "json-import")]
+                if !ks.is_empty() && ks.iter().all(|k| self.keeps_graphics(k, symbols)) {
+                    continue;
+                }
                 graphics.push((rs, kind, name, plane, lines));
             }
             let mut surface_ink: BTreeMap<R, Vec<Vec<[f64; 3]>>> = BTreeMap::new();
@@ -5223,10 +5253,19 @@ impl<'a> PartPlan<'a> {
             planes.push(plane);
             notes_planes.push((plane, note_elements));
         }
-        // #418: Add puts its callouts in the part's existing written "PMI callouts" view
-        // (the one holding its own camera, #407), never in a numbered copy of it.
+        // #418: Add and the JSON path put their callouts in the part's existing written
+        // "PMI callouts" view (the one holding its own camera, #407), never in a numbered copy.
         #[cfg(feature = "presentation")]
-        let reused = if self.mode == Mode::Add {
+        let reused = if self.mode == Mode::Add || {
+            #[cfg(feature = "json-import")]
+            {
+                self.identifiers.is_some()
+            }
+            #[cfg(not(feature = "json-import"))]
+            {
+                false
+            }
+        } {
             written_callouts_model(self.doc, em.removed, self.context)
         } else {
             None
@@ -5348,6 +5387,40 @@ impl<'a> PartPlan<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Whether the JSON path keeps foreign graphics of the item `key` presents (#418), by
+    /// the reader's carrier names, as `json::preserve` pairs them.
+    #[cfg(all(feature = "json-import", feature = "presentation"))]
+    fn keeps_graphics(
+        &self,
+        key: &crate::presentation::plan::Key,
+        symbols: &[(R, Vec<String>, usize)],
+    ) -> bool {
+        use crate::presentation::notes::Source;
+        use crate::presentation::plan::Key;
+        let Some(kept) = self.kept_graphics else {
+            return false;
+        };
+        let has = |c: &str, i: usize| kept.contains(&(self.id, c.to_string(), i));
+        match *key {
+            Key::Symbol(i) => symbols.get(i).is_some_and(|(_, _, f)| {
+                has("features", *f)
+                    || self.pmi.datums.iter().enumerate().any(|(d, datum)| {
+                        datum.feature() == Some(FeatureId(*f)) && has("datums", d)
+                    })
+            }),
+            Key::Dimension(i) => has("dimensions", i),
+            Key::Tolerance(i) => has("tolerances", i),
+            Key::Thread(i) => has("threads", i),
+            Key::Knurl(i) => has("knurls", i),
+            Key::Target(i) => has("datum_targets", i),
+            Key::Property(Source::Material) => has("material", 0),
+            Key::Property(Source::General(i)) => has("general", i),
+            Key::Property(Source::Texture(i)) => has("surface_textures", i),
+            Key::Property(Source::Attribute(i)) => has("attributes", i),
+            Key::Property(Source::Note(i)) => has("notes", i),
+        }
     }
 
     /// Preserve each stated REAL on the JSON path; retain historical default bytes.

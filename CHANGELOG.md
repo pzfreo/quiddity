@@ -10,9 +10,13 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 - For #418: saving a part again no longer piles up saved views. `pmi::write` in Add mode puts the
   new callouts in the part's existing written "PMI callouts" view (the one with its own camera)
-  instead of a new "PMI callouts (2)", "(3)", …; the JSON writer (`json::write`, Python
-  `quiddity.pmi.write`) replaces the "As Drawn" view it made for a kept callout, under the same
-  name, instead of adding another one each time, so the number of views stays the same.
+  instead of a new "PMI callouts (2)", "(3)", …, and removes a written "PMI callouts" view left
+  holding only its camera (as Specify's change-then-add leaves one), as Replace already did. The
+  JSON writer (`json::write`, Python `quiddity.pmi.write`) replaces the "As Drawn" view it made for
+  a kept callout, under the same name, instead of adding another one each time; it no longer
+  draws a second graphic for an item whose own graphic it keeps (a general-notes block only
+  partly kept is drawn again whole, and the old block goes); and it puts what it draws in the
+  existing written "PMI callouts" view.
 
 ## 0.7.0-rc.8 (2026-12-01)
 
