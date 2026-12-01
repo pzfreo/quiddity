@@ -1998,124 +1998,72 @@ fn repeated_json_writes_keep_the_as_drawn_views_steady() {
     }
 }
 
-/// #418: Specify changes a part's surface finish by taking the old one out (with its
-/// presentation, the general-notes block) and adding the new one. Saved three times on an
-/// rc.8-style file (a "PMI callouts" with its camera, plus a leftover numbered copy holding only
-/// its camera), the new block goes in the existing "PMI callouts" view, the leftover goes, and
-/// nothing is left dangling.
+/// #418: saving a part again keeps its views. Specify writes a bare part by Replace, and saves
+/// a change as specify-pmi's `kernel_write` does: the changed item taken out (`removal::plan`,
+/// adding only what it would empty), then one Add of the new item (the file keeps the others;
+/// an Add does not state again what the file states). On the plate: three surface-finish changes (the general-notes block),
+/// the general tolerance changed, the holes' position tolerances changed (callouts), and a
+/// dimension removed with nothing new. On GRM-01's shank, whose thread links its own feature
+/// definition (as Specify's do), an Add of one note. After each, the views are those the
+/// Replace wrote, nothing dangles, and the PMI reads back with the change.
 #[test]
-fn changing_the_surface_finish_keeps_one_pmi_callouts_view() {
-    use haecceity::p21::{Attribute, Edit, RawEntity};
+fn saving_changes_keeps_the_written_views() {
+    use haecceity::p21::{Attribute, Edit};
     use haecceity::removal::{self, PresentationPolicy as Policy};
-    let src = bytes(&root().join("one-engine/mounting-plate.specify.step.gz"));
-    let doc = Document::parse(src).unwrap();
-    let defs = step::read_part_definitions(doc.bytes()).unwrap();
-    let pmi = pmi::read(&doc, &defs).unwrap().parts[0].clone();
-    let (edit, _) = pmi::write::write(
-        &doc,
-        &defs,
-        &[(PartId(0), pmi)],
-        pmi::write::Mode::Replace,
-        pmi::write::PresentationPolicy::RemovePresentation,
-    )
-    .unwrap();
-    let doc = Document::parse(doc.apply(&edit).unwrap().bytes).unwrap();
-    // A numbered copy holding only its camera, as rc.8's Add left behind.
-    let (camera, model) = doc
-        .ids()
-        .find_map(|id| match doc.get(id) {
-            Some(RawEntity::Simple {
-                name, attributes, ..
-            }) if name == "DRAUGHTING_MODEL"
-                && attributes[0] == Attribute::String("PMI callouts".into()) =>
-            {
-                let Attribute::List(items) = &attributes[1] else {
-                    return None;
-                };
-                Some((items[0].clone(), attributes.clone()))
-            }
-            _ => None,
-        })
-        .unwrap();
-    let Attribute::EntityRef(camera) = camera else {
-        panic!()
-    };
-    let Some(RawEntity::Simple {
-        attributes: mut camera_attributes,
-        ..
-    }) = doc.get(camera).cloned()
-    else {
-        panic!()
-    };
-    camera_attributes[0] = Attribute::String("PMI callouts (2)".into());
-    let mut edit = Edit::new();
-    let copy = edit.add(haecceity::p21::simple("CAMERA_MODEL_D3", camera_attributes));
-    edit.add(haecceity::p21::simple(
-        "DRAUGHTING_MODEL",
-        vec![
-            Attribute::String("PMI callouts (2)".into()),
-            Attribute::List(vec![copy.to_ref()]),
-            model[2].clone(),
-        ],
-    ));
-    let mut doc = Document::parse(doc.apply(&edit).unwrap().bytes).unwrap();
-    let mut first = None;
-    for (i, ra) in ["1.6", "0.8", "3.2"].into_iter().enumerate() {
-        let defs = step::read_part_definitions(doc.bytes()).unwrap();
-        let read = pmi::read(&doc, &defs).unwrap();
-        let k = read.parts[0]
-            .surface_textures
-            .iter()
-            .position(|s| s.on.is_none())
-            .unwrap();
-        let mut seeds: BTreeSet<u64> = read.provenance.parts[0].surface_textures[k]
-            .iter()
-            .copied()
-            .collect();
-        let plan = loop {
-            match removal::plan(&doc, &seeds, Policy::RemovePresentation) {
-                Ok(plan) => break plan,
-                Err(r) => {
-                    let more: Vec<_> = r
-                        .emptied
-                        .iter()
-                        .map(|e| e.id)
-                        .chain(r.blockers.iter().map(|b| b.id))
-                        .collect();
-                    assert!(more.iter().any(|id| !seeds.contains(id)), "{r}");
-                    seeds.extend(more);
-                }
-            }
-        };
-        let mut edit = Edit::new();
-        plan.into_edit(&mut edit);
-        doc = Document::parse(doc.apply(&edit).unwrap().bytes).unwrap();
-        let mut texture = read.parts[0].surface_textures[k].clone();
-        texture.parameters[0].value = pmi::Length::new(
-            pmi::Decimal::parse(ra).unwrap(),
-            pmi::LengthUnit::Micrometre,
-        );
-        let mut add = pmi::PartPmi::default();
-        add.surface_textures.push(texture.clone());
+    let write = |doc: &Document, pmi: pmi::PartPmi, mode| {
         let defs = step::read_part_definitions(doc.bytes()).unwrap();
         let (edit, _) = pmi::write::write(
-            &doc,
+            doc,
             &defs,
-            &[(PartId(0), add)],
-            pmi::write::Mode::Add,
+            &[(PartId(0), pmi)],
+            mode,
             pmi::write::PresentationPolicy::RemovePresentation,
         )
         .unwrap();
-        doc = Document::parse(doc.apply(&edit).unwrap().bytes).unwrap();
+        Document::parse(doc.apply(&edit).unwrap().bytes).unwrap()
+    };
+    let read = |doc: &Document| {
         let defs = step::read_part_definitions(doc.bytes()).unwrap();
-        let got = pmi::read(&doc, &defs).unwrap().parts[0].clone();
-        let part_wide: Vec<_> = got
-            .surface_textures
-            .iter()
-            .filter(|s| s.on.is_none())
+        pmi::read(doc, &defs).unwrap()
+    };
+    // Take out `seeds` (and the descriptions on them), then Add what `change` makes.
+    let save = |doc: Document, mut seeds: BTreeSet<u64>, change: &dyn Fn(&mut pmi::PartPmi)| {
+        let mut doc = doc;
+        let descriptions: Vec<u64> = doc
+            .ids()
+            .filter(|&id| {
+                matches!(doc.get(id), Some(haecceity::p21::RawEntity::Simple { name, attributes, .. })
+                    if (name == "DESCRIPTION_ATTRIBUTE" || name == "ID_ATTRIBUTE")
+                        && matches!(attributes.get(1), Some(Attribute::EntityRef(t)) if seeds.contains(t)))
+            })
             .collect();
-        assert_eq!(part_wide, [&texture], "save {i}");
-        // Every reference resolves.
+        seeds.extend(descriptions);
+        if !seeds.is_empty() {
+            let plan = loop {
+                match removal::plan(&doc, &seeds, Policy::RemovePresentation) {
+                    Ok(plan) => break plan,
+                    Err(r)
+                        if r.blockers.is_empty()
+                            && r.missing.is_empty()
+                            && r.infrastructure.is_empty()
+                            && r.anchored.is_empty()
+                            && r.emptied.iter().any(|e| !seeds.contains(&e.id)) =>
+                    {
+                        seeds.extend(r.emptied.iter().map(|e| e.id));
+                    }
+                    Err(r) => panic!("{r}"),
+                }
+            };
+            let mut edit = Edit::new();
+            plan.into_edit(&mut edit);
+            doc = Document::parse(doc.apply(&edit).unwrap().bytes).unwrap();
+        }
+        let mut pmi = pmi::PartPmi::default();
+        change(&mut pmi);
+        write(&doc, pmi, pmi::write::Mode::Add)
+    };
+    // The views as written, and every reference resolving.
+    let check = |doc: &Document, written: &(Vec<(String, usize)>, usize), label: &str| {
         let mut all = vec![];
         for id in doc.ids() {
             haecceity::p21::visit_attributes(doc.get(id).unwrap(), &mut |a| {
@@ -2126,23 +2074,145 @@ fn changing_the_surface_finish_keeps_one_pmi_callouts_view() {
         }
         assert!(
             all.iter().all(|id| doc.get(*id).is_some()),
-            "save {i}: dangling reference"
+            "{label}: dangling reference"
         );
-        let (models, cameras) = views(&doc);
-        let callouts: Vec<_> = models
-            .iter()
-            .filter(|(n, _)| n.starts_with("PMI callouts"))
-            .collect();
-        assert_eq!(callouts.len(), 1, "save {i}: {models:?}");
-        assert_eq!(callouts[0].0, "PMI callouts");
+        let (models, cameras) = views(doc);
+        let names = |m: &[(String, usize)]| m.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&models), names(&written.0), "{label}");
+        assert_eq!(cameras, written.1, "{label}");
         assert!(
             models.iter().all(|(_, items)| *items > 1),
-            "save {i}: {models:?}"
+            "{label}: {models:?}"
         );
-        let counts = (models.len(), cameras);
-        match &first {
-            None => first = Some(counts),
-            Some(first) => assert_eq!(&counts, first, "save {i}"),
+    };
+
+    let plate = Document::parse(bytes(
+        &root().join("one-engine/mounting-plate.specify.step.gz"),
+    ))
+    .unwrap();
+    let mut doc = write(
+        &plate,
+        read(&plate).parts[0].clone(),
+        pmi::write::Mode::Replace,
+    );
+    let written = views(&doc);
+    assert_eq!(
+        written
+            .0
+            .iter()
+            .map(|(n, _)| n.as_str())
+            .collect::<Vec<_>>(),
+        ["PMI callouts", "Notes"]
+    );
+    for ra in ["1.6", "0.8", "3.2"] {
+        let before = read(&doc);
+        let k = before.parts[0]
+            .surface_textures
+            .iter()
+            .position(|s| s.on.is_none())
+            .unwrap();
+        let mut texture = before.parts[0].surface_textures[k].clone();
+        texture.parameters[0].value = pmi::Length::new(
+            pmi::Decimal::parse(ra).unwrap(),
+            pmi::LengthUnit::Micrometre,
+        );
+        let seeds = before.provenance.parts[0].surface_textures[k]
+            .iter()
+            .copied()
+            .collect();
+        doc = save(doc, seeds, &|p| p.surface_textures.push(texture.clone()));
+        check(&doc, &written, &format!("Ra {ra}"));
+        let got = read(&doc).parts[0].clone();
+        let part_wide: Vec<_> = got
+            .surface_textures
+            .iter()
+            .filter(|s| s.on.is_none())
+            .collect();
+        assert_eq!(part_wide, [&texture], "Ra {ra}");
+    }
+    // The general tolerance changed.
+    let before = read(&doc);
+    let general = pmi::GeneralTolerance::Class {
+        text: "ISO 2768-f".into(),
+        standard: pmi::standards::Iso2768::recognise("ISO 2768-f"),
+    };
+    let seeds = before.provenance.parts[0].general[0]
+        .iter()
+        .copied()
+        .collect();
+    doc = save(doc, seeds, &|p| p.general.push(general.clone()));
+    check(&doc, &written, "general tolerance");
+    assert_eq!(read(&doc).parts[0].general, std::slice::from_ref(&general));
+    // The holes' position tolerances changed (they share their datum system, so they go
+    // together): callouts, not notes.
+    let before = read(&doc);
+    let positions: Vec<usize> = (0..before.parts[0].tolerances.len())
+        .filter(|&t| before.parts[0].tolerances[t].kind == pmi::ToleranceKind::Position)
+        .collect();
+    assert!(!positions.is_empty());
+    let changed: Vec<_> = positions
+        .iter()
+        .map(|&t| {
+            let mut changed = before.parts[0].tolerances[t].clone();
+            changed.magnitude = Some(pmi::Value::length(
+                pmi::Decimal::parse("0.3").unwrap(),
+                pmi::LengthUnit::Millimetre,
+            ));
+            changed
+        })
+        .collect();
+    let seeds = positions
+        .iter()
+        .flat_map(|&t| before.provenance.parts[0].tolerances[t].iter().copied())
+        .collect();
+    // With the features and datums they name, which the file states already.
+    let (features, datums) = (
+        before.parts[0].features.clone(),
+        before.parts[0].datums.clone(),
+    );
+    doc = save(doc, seeds, &|p| {
+        p.features = features.clone();
+        p.datums = datums.clone();
+        p.tolerances.extend(changed.iter().cloned());
+    });
+    check(&doc, &written, "position tolerances");
+    let got = read(&doc).parts[0].tolerances.clone();
+    assert!(changed.iter().all(|c| got.contains(c)), "{got:?}");
+    // A dimension removed, nothing new.
+    let before = read(&doc);
+    let last = before.parts[0].dimensions.len() - 1;
+    // With the notes on it, as Specify gives way to them.
+    let mut seeds: BTreeSet<u64> = before.provenance.parts[0].dimensions[last]
+        .iter()
+        .copied()
+        .collect();
+    for (i, set) in before.parts[0].attributes.iter().enumerate() {
+        if set.on == Some(pmi::NoteOwner::Dimension(pmi::DimensionId(last))) {
+            seeds.extend(before.provenance.parts[0].attributes[i].iter().copied());
         }
     }
+    doc = save(doc, seeds, &|_| {});
+    check(&doc, &written, "removal");
+    assert_eq!(read(&doc).parts[0].dimensions.len(), last);
+
+    // GRM-01's shank, written by Replace with its thread, then an Add of one note.
+    let shank =
+        Document::parse(bytes(&root().join("thread-callouts/GRM-01_shank.step.gz"))).unwrap();
+    let defs = step::read_part_definitions(shank.bytes()).unwrap();
+    let semantic = json::from_str(
+        std::str::from_utf8(&bytes(
+            &root().join("thread-callouts/GRM-01_shank.step.pmi.json.gz"),
+        ))
+        .unwrap(),
+        &json::Anchors::read(&shank, &defs[0]),
+    )
+    .unwrap();
+    assert!(!semantic.pmi.threads.is_empty());
+    let doc = write(&shank, semantic.pmi, pmi::write::Mode::Replace);
+    let written = views(&doc);
+    let doc = save(doc, BTreeSet::new(), &|p| {
+        p.notes
+            .push(pmi::Note::new("semantic text".into(), "DEBURR".into()))
+    });
+    check(&doc, &written, "shank note");
 }

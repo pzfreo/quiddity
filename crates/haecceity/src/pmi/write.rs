@@ -1851,8 +1851,11 @@ fn written_cameras_left_alone(doc: &Document, removed: &BTreeSet<u64>) -> Vec<u6
 }
 
 /// #418: the part's written "PMI callouts" model (lowest id) that Add extends: one whose
-/// links all present PMI of this part (`shape`, its product definition shape), since parts
-/// can share a representation context. None when no model can be shown to be this part's.
+/// links present PMI of this part (`shape`, its product definition shape) and of no other,
+/// since parts can share a representation context. A link is placed by the product
+/// definitions its definition leads to; one that leads to none (a feature definition's own
+/// shape, as Specify's thread, or nothing) neither qualifies nor disqualifies the model. None
+/// when no model can be shown to be this part's.
 #[cfg(feature = "presentation")]
 fn written_callouts_model(
     doc: &Document,
@@ -1860,13 +1863,14 @@ fn written_callouts_model(
     context: u64,
     shape: u64,
 ) -> Option<u64> {
-    // The product definition shapes a link's definition is of, through what it names.
-    let shapes = |definition: u64| {
+    let part = attr_ref(doc, shape, "property_definition", "definition")?;
+    // The product definitions a link's definition is of, through what it names.
+    let products = |definition: u64| {
         let mut out = BTreeSet::new();
         let mut seen = BTreeSet::from([definition]);
         let mut work = vec![definition];
         while let Some(id) = work.pop() {
-            if is_a(doc, id, "product_definition_shape") {
+            if is_a(doc, id, "product_definition") {
                 out.insert(id);
                 continue;
             }
@@ -1893,10 +1897,10 @@ fn written_callouts_model(
                         "definition",
                     )
                 {
-                    of.extend(shapes(definition));
+                    of.extend(products(definition));
                 }
             }
-            of == BTreeSet::from([shape])
+            of == BTreeSet::from([part])
         })
         .min()
 }
