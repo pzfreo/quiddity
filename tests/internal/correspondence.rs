@@ -561,6 +561,32 @@ fn a_stepped_shaft_against_itself_is_unchanged() {
     assert!(c.alternatives.is_empty());
 }
 
+/// A part compared with itself is unchanged, every face carried to itself, even where two faces
+/// lie 0.1 µm apart (closer than the margin tells): on a solid, which aligns, and on open shells,
+/// which do not.
+#[test]
+fn a_part_with_near_coincident_faces_against_itself_is_unchanged() {
+    for name in ["blend_r5.step", "open_shell.step"] {
+        let part = quiddity::read_step_file(&common::fixtures().join(name)).unwrap();
+        let mut f = correspondence::recognise(&part).fingerprints;
+        // A twin of a plane, 1e-4 mm off along its normal, with the same neighbours.
+        let plane = f.faces.iter().find(|x| x.surface == "plane").unwrap();
+        let mut twin = plane.clone();
+        let n = twin.axis.unwrap();
+        let shift = |p: [f64; 3]| [0, 1, 2].map(|i| p[i] + 1e-4 * n[i]);
+        twin.index = f.faces.len();
+        twin.centroid = shift(twin.centroid);
+        twin.support = twin.support.map(shift);
+        f.faces.push(twin);
+        let c = correspondence::correspond(&f, &f).unwrap();
+        assert_eq!(c.verdict, correspondence::Verdict::Unchanged, "{name}");
+        assert!(c.questions.is_empty(), "{name}: {:?}", c.questions);
+        for e in &c.faces {
+            assert_eq!((e.class, e.new), (Class::Carried, Some(e.old)), "{name}");
+        }
+    }
+}
+
 /// The fingerprints of a revision pair's two files, *old* and *new*, under *dir* of the fixtures.
 fn revisions(dir: &str, old: &str, new: &str) -> (Fingerprints, Fingerprints) {
     let read = |name: &str| {

@@ -730,7 +730,7 @@ fn distance_from_identity(m: &Motion, scale: f64) -> f64 {
     (3.0 - trace) + geom::norm(m.t) / scale
 }
 
-fn same_motion(a: &Motion, b: &Motion, tol: f64, angle_tol: f64, scale: f64) -> bool {
+pub(super) fn same_motion(a: &Motion, b: &Motion, tol: f64, angle_tol: f64, scale: f64) -> bool {
     let rotation = (0..3).all(|i| geom::dot(a.dir(b_axis(i)), b.dir(b_axis(i))) >= angle_tol.cos());
     // Compare where the two motions put points across the part, not their translations alone.
     rotation && geom::dist(a.t, b.t) <= tol + scale * angle_tol
