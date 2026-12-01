@@ -1900,3 +1900,152 @@ fn repeated_json_writes_keep_the_as_drawn_views_steady() {
         }
     }
 }
+
+/// #418: Specify changes a part's surface finish by taking the old one out (with its
+/// presentation, the general-notes block) and adding the new one. Saved three times on an
+/// rc.8-style file (a "PMI callouts" with its camera, plus a leftover numbered copy holding only
+/// its camera), the new block goes in the existing "PMI callouts" view, the leftover goes, and
+/// nothing is left dangling.
+#[test]
+fn changing_the_surface_finish_keeps_one_pmi_callouts_view() {
+    use haecceity::p21::{Attribute, Edit, RawEntity};
+    use haecceity::removal::{self, PresentationPolicy as Policy};
+    let src = bytes(&root().join("one-engine/mounting-plate.specify.step.gz"));
+    let doc = Document::parse(src).unwrap();
+    let defs = step::read_part_definitions(doc.bytes()).unwrap();
+    let pmi = pmi::read(&doc, &defs).unwrap().parts[0].clone();
+    let (edit, _) = pmi::write::write(
+        &doc,
+        &defs,
+        &[(PartId(0), pmi)],
+        pmi::write::Mode::Replace,
+        pmi::write::PresentationPolicy::RemovePresentation,
+    )
+    .unwrap();
+    let doc = Document::parse(doc.apply(&edit).unwrap().bytes).unwrap();
+    // A numbered copy holding only its camera, as rc.8's Add left behind.
+    let (camera, model) = doc
+        .ids()
+        .find_map(|id| match doc.get(id) {
+            Some(RawEntity::Simple {
+                name, attributes, ..
+            }) if name == "DRAUGHTING_MODEL"
+                && attributes[0] == Attribute::String("PMI callouts".into()) =>
+            {
+                let Attribute::List(items) = &attributes[1] else {
+                    return None;
+                };
+                Some((items[0].clone(), attributes.clone()))
+            }
+            _ => None,
+        })
+        .unwrap();
+    let Attribute::EntityRef(camera) = camera else {
+        panic!()
+    };
+    let Some(RawEntity::Simple {
+        attributes: mut camera_attributes,
+        ..
+    }) = doc.get(camera).cloned()
+    else {
+        panic!()
+    };
+    camera_attributes[0] = Attribute::String("PMI callouts (2)".into());
+    let mut edit = Edit::new();
+    let copy = edit.add(haecceity::p21::simple("CAMERA_MODEL_D3", camera_attributes));
+    edit.add(haecceity::p21::simple(
+        "DRAUGHTING_MODEL",
+        vec![
+            Attribute::String("PMI callouts (2)".into()),
+            Attribute::List(vec![copy.to_ref()]),
+            model[2].clone(),
+        ],
+    ));
+    let mut doc = Document::parse(doc.apply(&edit).unwrap().bytes).unwrap();
+    let mut first = None;
+    for (i, ra) in ["1.6", "0.8", "3.2"].into_iter().enumerate() {
+        let defs = step::read_part_definitions(doc.bytes()).unwrap();
+        let read = pmi::read(&doc, &defs).unwrap();
+        let k = read.parts[0]
+            .surface_textures
+            .iter()
+            .position(|s| s.on.is_none())
+            .unwrap();
+        let mut seeds: BTreeSet<u64> = read.provenance.parts[0].surface_textures[k]
+            .iter()
+            .copied()
+            .collect();
+        let plan = loop {
+            match removal::plan(&doc, &seeds, Policy::RemovePresentation) {
+                Ok(plan) => break plan,
+                Err(r) => {
+                    let more: Vec<_> = r
+                        .emptied
+                        .iter()
+                        .map(|e| e.id)
+                        .chain(r.blockers.iter().map(|b| b.id))
+                        .collect();
+                    assert!(more.iter().any(|id| !seeds.contains(id)), "{r}");
+                    seeds.extend(more);
+                }
+            }
+        };
+        let mut edit = Edit::new();
+        plan.into_edit(&mut edit);
+        doc = Document::parse(doc.apply(&edit).unwrap().bytes).unwrap();
+        let mut texture = read.parts[0].surface_textures[k].clone();
+        texture.parameters[0].value = pmi::Length::new(
+            pmi::Decimal::parse(ra).unwrap(),
+            pmi::LengthUnit::Micrometre,
+        );
+        let mut add = pmi::PartPmi::default();
+        add.surface_textures.push(texture.clone());
+        let defs = step::read_part_definitions(doc.bytes()).unwrap();
+        let (edit, _) = pmi::write::write(
+            &doc,
+            &defs,
+            &[(PartId(0), add)],
+            pmi::write::Mode::Add,
+            pmi::write::PresentationPolicy::RemovePresentation,
+        )
+        .unwrap();
+        doc = Document::parse(doc.apply(&edit).unwrap().bytes).unwrap();
+        let defs = step::read_part_definitions(doc.bytes()).unwrap();
+        let got = pmi::read(&doc, &defs).unwrap().parts[0].clone();
+        let part_wide: Vec<_> = got
+            .surface_textures
+            .iter()
+            .filter(|s| s.on.is_none())
+            .collect();
+        assert_eq!(part_wide, [&texture], "save {i}");
+        // Every reference resolves.
+        let mut all = vec![];
+        for id in doc.ids() {
+            haecceity::p21::visit_attributes(doc.get(id).unwrap(), &mut |a| {
+                if let Attribute::EntityRef(r) = a {
+                    all.push(*r);
+                }
+            });
+        }
+        assert!(
+            all.iter().all(|id| doc.get(*id).is_some()),
+            "save {i}: dangling reference"
+        );
+        let (models, cameras) = views(&doc);
+        let callouts: Vec<_> = models
+            .iter()
+            .filter(|(n, _)| n.starts_with("PMI callouts"))
+            .collect();
+        assert_eq!(callouts.len(), 1, "save {i}: {models:?}");
+        assert_eq!(callouts[0].0, "PMI callouts");
+        assert!(
+            models.iter().all(|(_, items)| *items > 1),
+            "save {i}: {models:?}"
+        );
+        let counts = (models.len(), cameras);
+        match &first {
+            None => first = Some(counts),
+            Some(first) => assert_eq!(&counts, first, "save {i}"),
+        }
+    }
+}

@@ -1212,6 +1212,37 @@ fn write_attempt(
         }
     }
 
+    // #418: a written "PMI callouts" model of a part Add writes that holds only its own camera
+    // (an earlier removal took its callouts) goes, with that camera, as Replace removes it.
+    #[cfg_attr(not(feature = "presentation"), allow(unused_mut))]
+    let mut cleared: BTreeSet<u64> = BTreeSet::new();
+    #[cfg(feature = "presentation")]
+    if mode == Mode::Add && policy == PresentationPolicy::RemovePresentation {
+        let contexts: BTreeSet<u64> = plans.iter().map(|p| p.context).collect();
+        let seeds: BTreeSet<u64> = doc
+            .ids()
+            .filter(|&m| {
+                attr_ref(doc, m, "representation", "context_of_items")
+                    .is_some_and(|c| contexts.contains(&c))
+            })
+            .filter_map(|m| {
+                let camera = written_callouts_camera(doc, m)?;
+                (attr_refs(doc, m, "representation", "items") == [camera]).then_some([m, camera])
+            })
+            .flatten()
+            .collect();
+        if !seeds.is_empty()
+            && let Ok(plan) = removal::plan_with_rebindings(doc, &seeds, policy, &BTreeSet::new())
+        {
+            plan.into_edit(&mut edit);
+            removed = plan.removed.clone();
+            cleared.extend(plan.removed.iter().chain(plan.rewritten.keys()));
+            report.removed = plan.removed.iter().copied().collect();
+            report.rewritten = plan.rewritten.keys().copied().collect();
+            report.presentation_removed = plan.presentation_removed.clone();
+        }
+    }
+
     // Parse geometry once for the entire write, only when a new callout needs it. Parts
     // share the parsed STEP model; each B-rep and ray caster is still local to its part.
     let presentation_reader = plans
@@ -1224,6 +1255,7 @@ fn write_attempt(
     // Preserve the complete source document, including other selected parts and
     // incidental legacy normalization, for every Add write.
     em.preserve_kept = mode == Mode::Add;
+    em.view_edits.extend(cleared);
     let mut semantic_replacements = BTreeMap::new();
     for plan in &plans {
         plan.emit(
