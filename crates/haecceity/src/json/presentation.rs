@@ -782,491 +782,221 @@ pub fn validate(v: &Value) -> Result<()> {
     layout::validate(v)
 }
 
-/// Items with their indices, in the order of `key` (then index, for equal keys).
-#[cfg(feature = "presentation")]
-fn in_order<T, K: Ord>(items: &[T], key: impl Fn(&T) -> K) -> Vec<(usize, &T)> {
-    let mut out: Vec<_> = items
-        .iter()
-        .enumerate()
-        .map(|(i, t)| (key(t), i, t))
-        .collect();
-    out.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
-    out.into_iter().map(|(_, i, t)| (i, t)).collect()
-}
-
-/// Generate current notation placed on the part's geometry in model millimetres.
+/// Generate current notation placed on the part's geometry in model millimetres: the
+/// writer's own placement (`presentation::plan`, #348), so what this shows is what
+/// `pmi::write` writes for the same items into a file in millimetres with no other PMI.
 #[cfg(feature = "presentation")]
 pub fn generated(semantic: &Semantic, part: &crate::brep::Part) -> Result<Presentation> {
-    use crate::presentation;
+    Ok(generated_around(semantic, part, &Presentation::default())?.presentation)
+}
+
+/// What [`generated_around`] gives: the new items' presentation, and a warning for each callout
+/// no spot clear of the part and the fixed graphics was found for (placed at the best spot
+/// available, reported, never silently over them).
+#[cfg(feature = "presentation")]
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct Arranged {
+    pub presentation: Presentation,
+    pub warnings: Vec<String>,
+}
+
+/// [`generated`] for `semantic`'s items laid out around graphics already placed: `placed`'s
+/// callouts, dimension and extension lines and notes (another presentation of the part, in
+/// millimetres) are fixed obstacles that never move. Only the new items' presentation is
+/// returned; `generated(s, p)` is `generated_around(s, p, &Presentation::default())`'s. For a
+/// preview that shows unsaved suggestions around what Save will write.
+#[cfg(feature = "presentation")]
+pub fn generated_around(
+    semantic: &Semantic,
+    part: &crate::brep::Part,
+    placed: &Presentation,
+) -> Result<Arranged> {
+    use crate::presentation::{
+        linear, notes,
+        plan::{self, Key},
+    };
+    let mut obstacles = Vec::new();
+    let mut seen = BTreeSet::new();
+    for g in placed.items.values().flatten().chain(&placed.unlinked) {
+        let key = format!("{:?}", (&g.id, &g.name, g.polylines.first()));
+        if g.polylines.is_empty() || !seen.insert(key) {
+            continue;
+        }
+        let plane = g
+            .plane_id
+            .as_ref()
+            .and_then(|id| placed.planes.iter().find(|p| &p.id == id));
+        let (normal, along) = match plane {
+            Some(p) => (p.normal, p.x_axis),
+            None => ([0., 0., 1.], [1., 0., 0.]),
+        };
+        let roles = g.polyline_roles.clone().unwrap_or_default();
+        let (mut ink, mut lines) = (Vec::new(), Vec::new());
+        for (i, l) in g.polylines.iter().enumerate() {
+            match roles.get(i) {
+                Some(PolylineRole::Extension | PolylineRole::Dimension) => lines.push(l.clone()),
+                _ => ink.push(l.clone()),
+            }
+        }
+        obstacles.push(plan::Obstacle {
+            ink,
+            lines,
+            normal,
+            along,
+        });
+    }
+    let pmi = &semantic.pmi;
     let mut out = Presentation {
         semantic_ids: id_set(semantic)?,
         ..Presentation::default()
     };
-    let mut layout = presentation::placement::Layout::for_views(part.bounds());
-    let measurements = presentation::linear::measurements_for_part(part, &semantic.pmi);
-    let mut placed = BTreeMap::new();
-    // #403: the greedy layout is order-dependent, so lay items out in an order of what they
-    // are (their faces, then their text), never of their places in the PartPmi: the same
-    // set of items, in any order and under any feature numbering, gets the same layout.
-    let faces = |f: crate::pmi::FeatureId| crate::pmi::sites::feature_faces(&semantic.pmi, f);
-    let datum_key = |d: &crate::pmi::Datum| {
-        (
-            d.feature().map(faces).unwrap_or_default(),
-            d.label().to_string(),
-        )
-    };
-    let dimension_key = |d: &crate::pmi::Dimension| {
-        let fs = match d.kind {
-            crate::pmi::DimensionKind::Size { feature, .. } => faces(feature),
-            crate::pmi::DimensionKind::Location { from, to, .. } => {
-                [faces(from), faces(to)].concat()
-            }
-        };
-        (fs, presentation::dimension_in(d, &semantic.pmi).notation())
-    };
-    let tolerance_key = |t: &crate::pmi::GeometricTolerance| {
-        use crate::pmi::{DimensionKind, ToleranceTarget};
-        let fs = match t.target {
-            ToleranceTarget::Feature(f) => faces(f),
-            ToleranceTarget::Relation {
-                relating, related, ..
-            } => [faces(relating), faces(related)].concat(),
-            ToleranceTarget::Dimension(d) => match semantic.pmi.dimensions[d.0].kind {
-                DimensionKind::Size { feature, .. } => faces(feature),
-                DimensionKind::Location { from, to, .. } => [faces(from), faces(to)].concat(),
-            },
-            ToleranceTarget::WholePart => Vec::new(),
-        };
-        (fs, presentation::tolerance(t, &semantic.pmi).notation())
-    };
-    let thread_key = |t: &crate::pmi::Thread| {
-        (
-            faces(t.feature),
-            presentation::thread(t, &semantic.pmi).notation(),
-        )
-    };
-    let knurl_key = |k: &crate::pmi::Knurl| (faces(k.feature), presentation::knurl(k).notation());
-    // Datums are attached first. Linear numbers must not consume bare-label
-    // slots which displace the feature flags before the ladder is measured.
-    for (i, d) in in_order(&semantic.pmi.datums, datum_key) {
-        let c = presentation::datum(d.label().as_str());
-        let p = if let Some((point, normal, _)) = d
-            .feature()
-            .and_then(|f| presentation::placement::feature_site(part, &semantic.pmi, f))
-        {
-            layout.on_face(point, normal, &c)
-        } else {
-            layout.notes(&c)
-        };
-        placed.insert(("datums", i), (c, p));
-    }
-    // A feature's size and controls are one drawing stack. Independently
-    // minimizing each leader can choose different planes and superimpose ink.
-    // Keyed by the faces a feature stands for: a pattern's size and its frame may name
-    // different features (a group of holes, the holes' faces as one item) of the same faces.
-    let key = |f: crate::pmi::FeatureId| {
-        let faces = crate::pmi::sites::feature_faces(&semantic.pmi, f);
-        if faces.is_empty() {
-            (vec![f.0], true)
-        } else {
-            (faces, false)
-        }
-    };
-    let mut stacks = BTreeMap::<_, (crate::pmi::FeatureId, Vec<_>)>::new();
-    for (i, d) in in_order(&semantic.pmi.dimensions, dimension_key) {
-        if measurements[i].is_none()
-            && d.nominal.is_some()
-            && let crate::pmi::DimensionKind::Size { feature, .. } = d.kind
-        {
-            stacks
-                .entry(key(feature))
-                .or_insert_with(|| (feature, Vec::new()))
-                .1
-                .push((
-                    "dimensions",
-                    i,
-                    presentation::dimension_in(d, &semantic.pmi),
-                ));
-        }
-    }
-    for (i, t) in in_order(&semantic.pmi.threads, thread_key) {
-        stacks
-            .entry(key(t.feature))
-            .or_insert_with(|| (t.feature, Vec::new()))
-            .1
-            .push(("threads", i, presentation::thread(t, &semantic.pmi)));
-    }
-    for (i, k) in in_order(&semantic.pmi.knurls, knurl_key) {
-        stacks
-            .entry(key(k.feature))
-            .or_insert_with(|| (k.feature, Vec::new()))
-            .1
-            .push(("knurls", i, presentation::knurl(k)));
-    }
-    for (i, t) in in_order(&semantic.pmi.tolerances, tolerance_key) {
-        let feature = match t.target {
-            crate::pmi::ToleranceTarget::Feature(f)
-            | crate::pmi::ToleranceTarget::Relation { relating: f, .. } => Some(f),
-            crate::pmi::ToleranceTarget::Dimension(d) => match semantic.pmi.dimensions[d.0].kind {
-                crate::pmi::DimensionKind::Size { feature, .. } => Some(feature),
-                _ => None,
-            },
-            _ => None,
-        };
-        if let Some(f) = feature {
-            stacks
-                .entry(key(f))
-                .or_insert_with(|| (f, Vec::new()))
-                .1
-                .push(("tolerances", i, presentation::tolerance(t, &semantic.pmi)));
-        }
-    }
-    for (_, (feature, stack)) in stacks {
-        if stack.len() < 2 {
-            continue;
-        }
-        if let Some((point, normal, face, hole)) =
-            presentation::placement::callout_site(part, &semantic.pmi, feature)
-        {
-            let callouts: Vec<_> = stack.iter().map(|(_, _, c)| c).collect();
-            let positions = layout.stack(
-                point,
-                normal,
-                hole,
-                &callouts,
-                part.face_bounds(face).max_extent(),
-            );
-            for ((collection, i, c), p) in stack.into_iter().zip(positions) {
-                placed.insert((collection, i), (c, p));
+    // One symbol per datum feature, datums on one feature sharing it, as the writer's.
+    let mut symbols: Vec<(Vec<String>, usize)> = Vec::new();
+    for d in &pmi.datums {
+        if let Some(f) = d.feature() {
+            let label = d.label().as_str().to_string();
+            // One per written feature: features of equal content are one (the writer's
+            // shared shape aspect).
+            match symbols.iter_mut().find(|(_, g)| {
+                *g == f.0
+                    || pmi.same_target(
+                        &crate::pmi::ToleranceTarget::Feature(crate::pmi::FeatureId(*g)),
+                        &crate::pmi::ToleranceTarget::Feature(f),
+                    )
+            }) {
+                Some((labels, _)) => labels.push(label),
+                None => symbols.push((vec![label], f.0)),
             }
         }
     }
-    for (i, d) in in_order(&semantic.pmi.dimensions, dimension_key) {
-        if measurements[i].is_some() || placed.contains_key(&("dimensions", i)) {
-            continue;
-        }
-        let c = presentation::dimension_in(d, &semantic.pmi);
-        let f = match d.kind {
-            crate::pmi::DimensionKind::Size { feature, .. } => feature,
-            crate::pmi::DimensionKind::Location { from, .. } => from,
-        };
-        let p = if let Some((point, normal, face)) =
-            presentation::placement::feature_site(part, &semantic.pmi, f)
-        {
-            layout.on_label(point, normal, &c, part.face_bounds(face).max_extent())
-        } else {
-            layout.notes(&c)
-        };
-        placed.insert(("dimensions", i), (c, p));
-    }
-    for (i, t) in in_order(&semantic.pmi.tolerances, tolerance_key) {
-        if placed.contains_key(&("tolerances", i)) {
-            continue;
-        }
-        use crate::pmi::{DimensionKind, ToleranceTarget};
-        let f = match t.target {
-            ToleranceTarget::Feature(f) | ToleranceTarget::Relation { relating: f, .. } => Some(f),
-            ToleranceTarget::Dimension(d) => Some(match semantic.pmi.dimensions[d.0].kind {
-                DimensionKind::Size { feature, .. } => feature,
-                DimensionKind::Location { from, .. } => from,
-            }),
-            ToleranceTarget::WholePart => None,
-        };
-        let c = presentation::tolerance(t, &semantic.pmi);
-        let p = if let Some((point, normal, face)) =
-            f.and_then(|f| presentation::placement::feature_site(part, &semantic.pmi, f))
-        {
-            let extent = part.face_bounds(face).max_extent();
-            let mut candidate = layout.clone();
-            let radial = candidate.on_control(point, normal, &c, extent);
-            let (p, chosen) = match part.faces[face].surface {
-                geom::Surface::Cylinder { frame, .. }
-                | geom::Surface::Cone { frame, .. }
-                | geom::Surface::Torus { frame, .. } => {
-                    let axis = geom::scale(
-                        frame.z,
-                        if geom::dot(geom::sub(point, part.bounds().centre()), frame.z) < 0. {
-                            -1.
-                        } else {
-                            1.
-                        },
-                    );
-                    let mut axial_layout = layout.clone();
-                    let axial = axial_layout.on_axis(point, axis, &c, extent);
-                    let distance = |p: &presentation::placement::Placed| {
-                        let run = &c.runs[0];
-                        geom::dist(
-                            point,
-                            geom::add(
-                                p.text_origin,
-                                geom::add(
-                                    geom::scale(p.along, run.at[0] * p.text_scale),
-                                    geom::scale(
-                                        geom::cross(p.normal, p.along),
-                                        run.at[1] * p.text_scale,
-                                    ),
-                                ),
-                            ),
-                        )
-                    };
-                    if distance(&axial) < distance(&radial) {
-                        (axial, axial_layout)
-                    } else {
-                        (radial, candidate)
-                    }
-                }
-                _ => (radial, candidate),
-            };
-            layout = chosen;
-            p
-        } else {
-            layout.notes(&c)
-        };
-        placed.insert(("tolerances", i), (c, p));
-    }
-    for (i, t) in in_order(&semantic.pmi.threads, thread_key) {
-        if placed.contains_key(&("threads", i)) {
-            continue;
-        }
-        let c = presentation::thread(t, &semantic.pmi);
-        let p = if let Some((point, normal, face)) =
-            presentation::placement::feature_site(part, &semantic.pmi, t.feature)
-        {
-            layout.on_label(point, normal, &c, part.face_bounds(face).max_extent())
-        } else {
-            layout.notes(&c)
-        };
-        placed.insert(("threads", i), (c, p));
-    }
-    for (i, k) in in_order(&semantic.pmi.knurls, knurl_key) {
-        if placed.contains_key(&("knurls", i)) {
-            continue;
-        }
-        let c = presentation::knurl(k);
-        let p = if let Some((point, normal, face)) =
-            presentation::placement::feature_site(part, &semantic.pmi, k.feature)
-        {
-            layout.on_label(point, normal, &c, part.face_bounds(face).max_extent())
-        } else {
-            layout.notes(&c)
-        };
-        placed.insert(("knurls", i), (c, p));
-    }
-    let mut ladder = presentation::linear::Ladder::for_views(part.bounds());
-    for (_, p) in placed.values() {
-        let mut b = geom::Bounds::empty();
-        for &q in p
-            .lines
-            .iter()
-            .take(p.lines.len().saturating_sub(1))
-            .flatten()
-        {
-            b.add(q);
-        }
-        ladder.reserve_dimension(b, p.normal, p.along);
-    }
-    let mut order: Vec<_> = measurements
+    let tips = symbols
         .iter()
-        .enumerate()
-        .filter_map(|(i, m)| m.as_ref().map(|m| (i, m)))
-        .collect();
-    order.sort_by(|a, b| {
-        a.1.length()
-            .total_cmp(&b.1.length())
-            .then_with(|| {
-                dimension_key(&semantic.pmi.dimensions[a.0])
-                    .cmp(&dimension_key(&semantic.pmi.dimensions[b.0]))
+        .map(|(labels, f)| {
+            plan::feature_point(part, pmi, *f).ok_or_else(|| {
+                Error(format!(
+                    "datum {}: its feature has no point for its symbol",
+                    labels.join(",")
+                ))
             })
-            .then(a.0.cmp(&b.0))
-    });
-    let mut directions: Vec<(geom::V3, geom::V3)> = Vec::new();
-    for (i, m) in order {
-        let c = presentation::dimension_in(&semantic.pmi.dimensions[i], &semantic.pmi);
-        let reference = geom::scale(geom::add(m.feet[0], m.feet[1]), 0.5);
-        let outward = directions
-            .iter()
-            .find(|(d, _)| geom::dot(*d, m.direction) > 1. - 1e-8)
-            .map(|(_, v)| {
-                if geom::dot(geom::sub(reference, part.bounds().centre()), *v) < 0. {
-                    geom::scale(*v, -1.)
-                } else {
-                    *v
-                }
-            });
-        let mut candidates = vec![outward.unwrap_or(m.outward)];
-        if outward.is_none() {
-            for axis in [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]] {
-                if let Some(v) = geom::unit(geom::sub(
-                    axis,
-                    geom::scale(m.direction, geom::dot(axis, m.direction)),
-                )) {
-                    candidates.extend([v, geom::scale(v, -1.)]);
-                }
-            }
-        }
-        let mut best = None;
-        for outward in candidates {
-            let cross = geom::unit(geom::cross(m.direction, outward))
-                .ok_or_else(|| Error("degenerate annotation plane".into()))?;
-            let mut normal = cross;
-            let dominant = geom::dominant_axis_preferring_z(normal);
-            if (dominant == 1 && normal[dominant] > 0.) || (dominant != 1 && normal[dominant] < 0.)
-            {
-                normal = geom::scale(normal, -1.);
-            }
-            // Prefer the normal front/top/side camera on a tie; also allow the
-            // opposite outer plane when the actual feature lies nearer that side.
-            for normal in [normal, geom::scale(normal, -1.)] {
-                let mut candidate = ladder.clone();
-                let mut measurement = m.clone();
-                measurement.outward = outward;
-                let p = candidate
-                    .draw_in_view(&measurement, &c, Some(normal))
-                    .placed;
-                let distance = geom::dist(p.origin, reference);
-                if best
-                    .as_ref()
-                    .is_none_or(|(d, _, _, _)| distance < *d - 1e-8)
-                {
-                    best = Some((distance, p, candidate, outward));
-                }
-            }
-        }
-        let (_, p, chosen, outward) =
-            best.ok_or_else(|| Error("no linear annotation plane".into()))?;
-        ladder = chosen;
-        if directions
-            .iter()
-            .all(|(d, _)| geom::dot(*d, m.direction) <= 1. - 1e-8)
-        {
-            directions.push((m.direction, outward));
-        }
-        layout.reserve(&p.lines);
-        placed.insert(("dimensions", i), (c, p));
-    }
-    let mut add =
-        |collection: &'static str, index: usize, callout: presentation::Callout| -> Result<()> {
-            let key = semantic
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let point = |f: usize| plan::feature_point(part, pmi, f);
+    let axis = |f: usize| plan::feature_axis(part, pmi, f);
+    let retained = BTreeSet::new();
+    let laid = plan::layout(plan::Input {
+        part: Some(part),
+        pmi,
+        factor: 1.,
+        part_index: 0,
+        symbols: symbols.clone(),
+        tips,
+        points: Vec::new(),
+        feature_point: &point,
+        feature_axis: &axis,
+        planes: Some(linear::datum_planes(part, pmi)),
+        measurements: Some(linear::measurements_for_part(part, pmi)),
+        retained: &retained,
+        placed: Vec::new(),
+        kept: Vec::new(),
+        obstacles,
+    })
+    .map_err(Error)?;
+    let warnings = laid.warnings.clone();
+    let ids = |key: &Key| -> Result<Vec<(&'static str, String)>> {
+        let id = |collection: &'static str, i: usize| {
+            semantic
                 .ids
                 .get(collection)
-                .and_then(|ids| ids.get(index))
-                .ok_or_else(|| Error(format!("missing id {collection}/{index}")))?;
-            let placed = if let Some((_, p)) = placed.remove(&(collection, index)) {
-                p
-            } else if collection == "surface_textures" {
-                let t = &semantic.pmi.surface_textures[index];
-                if let Some((_, _, face)) =
-                    t.on.and_then(|f| presentation::placement::feature_site(part, &semantic.pmi, f))
-                {
-                    layout
-                        .surface(
-                            &presentation::placement::surface_sites(part, face),
-                            &callout,
-                        )
-                        .unwrap_or_else(|| layout.notes(&callout))
-                } else {
-                    layout.notes(&callout)
-                }
-            } else {
-                layout.notes(&callout)
-            };
-            let (g, plane) = generated_graphic(
-                format!("generated:{collection}:{key}"),
-                callout.notation(),
-                callout,
-                placed,
-            );
-            out.planes.push(plane);
-            out.items.entry(key.clone()).or_default().push(g);
-            Ok(())
+                .and_then(|ids| ids.get(i))
+                .map(|id| (collection, id.clone()))
+                .ok_or_else(|| Error(format!("missing id {collection}/{i}")))
         };
-    for (i, t) in semantic.pmi.threads.iter().enumerate() {
-        add("threads", i, presentation::thread(t, &semantic.pmi))?;
-    }
-    for (i, k) in semantic.pmi.knurls.iter().enumerate() {
-        add("knurls", i, presentation::knurl(k))?;
-    }
-    for (i, d) in semantic.pmi.dimensions.iter().enumerate() {
-        add(
-            "dimensions",
-            i,
-            presentation::dimension_in(d, &semantic.pmi),
-        )?;
-    }
-    for (i, t) in semantic.pmi.tolerances.iter().enumerate() {
-        add("tolerances", i, presentation::tolerance(t, &semantic.pmi))?;
-    }
-    for (i, d) in semantic.pmi.datums.iter().enumerate() {
-        add("datums", i, presentation::datum(d.label().as_str()))?;
-    }
-    for (i, t) in semantic
-        .pmi
-        .surface_textures
-        .iter()
-        .enumerate()
-        .filter(|(_, t)| t.on.is_some())
-    {
-        add(
-            "surface_textures",
-            i,
-            presentation::notes::surface_texture(t),
-        )?;
-    }
-    let rows = presentation::notes::general_notes(&semantic.pmi);
-    if !rows.is_empty() {
-        let c = presentation::notes::notes_block(&rows);
-        let placed = layout.notes(&c);
-        let (g, plane) = generated_graphic(
-            "generated:general-notes".into(),
-            "General notes".into(),
-            c,
-            placed,
-        );
-        out.planes.push(plane);
-        // As for a read STEP callout with several linked occurrences, each
-        // requirement keeps its key and aliases the same render-once graphic.
-        let mut keys = BTreeSet::new();
-        for row in rows {
-            use presentation::notes::Source;
-            let (collection, index) = match row.source {
-                Source::General(i) => ("general", i),
-                Source::Texture(i) => ("surface_textures", i),
-                Source::Attribute(i) => ("attributes", i),
-                Source::Note(i) => ("notes", i),
-                Source::Material => continue,
-            };
-            let key = semantic
-                .ids
-                .get(collection)
-                .and_then(|ids| ids.get(index))
-                .ok_or_else(|| Error(format!("missing id {collection}/{index}")))?;
-            keys.insert(key.clone());
+        Ok(match *key {
+            Key::Symbol(i) => symbols[i]
+                .0
+                .iter()
+                .filter_map(|label| pmi.datums.iter().position(|d| d.label().as_str() == label))
+                .map(|j| id("datums", j))
+                .collect::<Result<_>>()?,
+            Key::Dimension(i) => vec![id("dimensions", i)?],
+            Key::Tolerance(i) => vec![id("tolerances", i)?],
+            Key::Thread(i) => vec![id("threads", i)?],
+            Key::Knurl(i) => vec![id("knurls", i)?],
+            Key::Target(i) => vec![id("datum_targets", i)?],
+            Key::Property(notes::Source::General(i)) => vec![id("general", i)?],
+            Key::Property(notes::Source::Texture(i)) => vec![id("surface_textures", i)?],
+            Key::Property(notes::Source::Attribute(i)) => vec![id("attributes", i)?],
+            Key::Property(notes::Source::Note(i)) => vec![id("notes", i)?],
+            Key::Property(_) => Vec::new(),
+        })
+    };
+    let mut drawn = laid.drawn;
+    for (index, (keys, kind, name, _, lines)) in laid.graphics.iter().cloned().enumerate() {
+        // A dimension with no stated text keeps an (inkless) graphic, as before; the writer
+        // writes nothing for it.
+        let _ = lines;
+        let Some((callout, placed)) = drawn.remove(&index) else {
+            continue;
+        };
+        // As before the one layout: a graphic is named by its notation ("C", not the written
+        // callout's "Datum C"), the notes block "General notes".
+        let _ = name;
+        let title = if kind == "note" {
+            "General notes".to_string()
+        } else {
+            callout.notation()
+        };
+        let mut owners = Vec::new();
+        for key in &keys {
+            owners.extend(ids(key)?);
         }
-        // Material has no independent PartIdentifiers carrier.
-        if keys.is_empty() {
+        let first = owners
+            .first()
+            .map_or_else(|| "unlinked".to_string(), |(c, id)| format!("{c}:{id}"));
+        // The notes block keeps one stable id whatever requirements it holds.
+        let id = if kind == "note" {
+            "generated:general-notes".to_string()
+        } else {
+            format!("generated:{first}")
+        };
+        let (mut g, plane) = generated_graphic(id, title, callout, placed);
+        out.planes.push(plane);
+        // A datum target drawn on its surface: that occurrence follows, as written and read.
+        for key in &keys {
+            if let Some(ink) = laid.surface_ink.get(key) {
+                g.polylines.extend(ink.iter().cloned());
+                if let Some(roles) = g.polyline_roles.as_mut() {
+                    roles.extend(vec![PolylineRole::Symbol; ink.len()]);
+                }
+            }
+        }
+        if kind == "note" {
+            // As written and read back: the block is its notes' rows, note by note, each note
+            // one occurrence of it (RP §8.3).
+            let mut block = g.clone();
+            block.polylines = keys
+                .iter()
+                .flat_map(|key| {
+                    laid.note_pieces
+                        .iter()
+                        .filter(move |(k, _)| k == key)
+                        .flat_map(|(_, lines)| lines.iter().cloned())
+                })
+                .collect();
+            block.polyline_roles = Some(vec![PolylineRole::Text; block.polylines.len()]);
+            for (_, id) in owners {
+                out.items.entry(id).or_default().push(block.clone());
+            }
+            continue;
+        }
+        if owners.is_empty() {
             out.unlinked.push(g);
         } else {
-            for key in keys {
-                out.items.entry(key).or_default().push(g.clone());
+            for (_, id) in owners {
+                out.items.entry(id).or_default().push(g.clone());
             }
         }
-    }
-    // Feature-owned fallback labels must not consume the part block's first
-    // notes station. File-owned note graphics are handled by read, unchanged.
-    for (i, n) in semantic
-        .pmi
-        .notes
-        .iter()
-        .enumerate()
-        .filter(|(_, n)| n.on.is_some())
-    {
-        let key = &semantic.ids["notes"][i];
-        let c = presentation::label(&n.text);
-        let placed = layout.notes(&c);
-        let (g, plane) =
-            generated_graphic(format!("generated:notes:{key}"), c.notation(), c, placed);
-        out.planes.push(plane);
-        out.items.entry(key.clone()).or_default().push(g);
     }
     // The existing view model stores orientation and membership, not a camera
     // position or scale. Clients fit the part and these graphics themselves.
@@ -1291,7 +1021,10 @@ pub fn generated(semantic: &Semantic, part: &crate::brep::Part) -> Result<Presen
     }
     #[cfg(feature = "json-import")]
     validate(&serde_json::to_value(&out)?)?;
-    Ok(out)
+    Ok(Arranged {
+        presentation: out,
+        warnings,
+    })
 }
 
 #[cfg(feature = "presentation")]

@@ -322,19 +322,23 @@ fn pair(
         } else {
             let mut candidates = AXES;
             let mut extents = [0, 1, 2];
-            extents.sort_by(|&a, &b| {
-                (part.bounds().max[b] - part.bounds().min[b])
-                    .total_cmp(&(part.bounds().max[a] - part.bounds().min[a]))
+            let step = 1e-6 * part.bounds().max_extent().max(1.);
+            extents.sort_by_key(|&a| {
+                (
+                    -geom::quantized(part.bounds().max[a] - part.bounds().min[a], step),
+                    a,
+                )
             });
             let rod = part.bounds().max_extent()
                 > 3. * (part.bounds().max[extents[1]] - part.bounds().min[extents[1]]);
-            candidates.sort_by(|x, y| {
-                let bx = range(part.bounds(), *x);
-                let by = range(part.bounds(), *y);
+            // Stable: candidates of one extent keep AXES order.
+            candidates.sort_by_key(|x| {
+                let b = range(part.bounds(), *x);
+                let e = geom::quantized(b[1] - b[0], step);
                 if rod && geom::dot(d, AXES[extents[0]]).abs() > 1. - 1e-8 {
-                    (by[1] - by[0]).total_cmp(&(bx[1] - bx[0]))
+                    -e
                 } else {
-                    (bx[1] - bx[0]).total_cmp(&(by[1] - by[0]))
+                    e
                 }
             });
             candidates
@@ -505,8 +509,11 @@ pub fn measurements_for_part(part: &Part, p: &PartPmi) -> Vec<Option<Measurement
                     j
                 };
                 let i = boundary.edges[j].0;
-                let key = part.edge_source(i).map_or(i as u64, |s| s.entity);
-                if seen.insert(key) {
+                // As `read_part_definitions` lists them: by their file entity, an edge with
+                // none (made in reading) not at all, so that later indices agree (#348).
+                if let Some(s) = part.edge_source(i)
+                    && seen.insert(s.entity)
+                {
                     edges.push(Some(i));
                 }
             }
@@ -552,7 +559,13 @@ fn measurements_with_edges(
             let resolved = a
                 .iter()
                 .flat_map(|a| b.iter().filter_map(|b| pair(part, &caster, a, b, nominal)))
-                .min_by(|a, b| a.0.total_cmp(&b.0));
+                .reduce(|a, b| {
+                    if b.0 < a.0 - 1e-9 * a.0.abs().max(1.) {
+                        b
+                    } else {
+                        a
+                    }
+                });
             resolved
                 .or_else(|| {
                     let (a, b) = match d.kind {
@@ -567,7 +580,13 @@ fn measurements_with_edges(
                     };
                     a.iter()
                         .flat_map(|a| b.iter().filter_map(|b| pair(part, &caster, a, b, nominal)))
-                        .min_by(|a, b| a.0.total_cmp(&b.0))
+                        .reduce(|a, b| {
+                            if b.0 < a.0 - 1e-9 * a.0.abs().max(1.) {
+                                b
+                            } else {
+                                a
+                            }
+                        })
                 })
                 .map(|(_, m)| m)
         })
@@ -695,15 +714,6 @@ impl Ladder {
             ..Self::new(bounds)
         }
     }
-    /// Compact packing for generated per-plane saved views. The writer uses
-    /// `compact` and continues to check every readable principal/isometric view.
-    #[cfg(feature = "json")]
-    pub(crate) fn for_views(bounds: Bounds) -> Self {
-        Self {
-            view_local: true,
-            ..Self::compact(bounds)
-        }
-    }
     pub fn reserve(&mut self, b: Bounds) {
         self.labels.push(b);
     }
@@ -730,6 +740,33 @@ impl Ladder {
             polygons: [polygon.clone(), polygon],
         });
         self.reserve(bounds);
+    }
+    /// The two extension lines `draw` gives `m` at its first rung, in its plane (#403):
+    /// reserved before callouts are placed, so that no callout stands where they run.
+    /// Their plane's normal and the measured direction come with them.
+    pub(crate) fn corridors(&self, m: &Measurement) -> (V3, V3, [Vec<V3>; 2]) {
+        let d = m.direction;
+        let v = m.outward;
+        let mut normal = canonical(geom::cross(d, v));
+        if geom::dominant_axis_preferring_z(normal) == 1 {
+            normal = geom::scale(normal, -1.);
+        }
+        let plane = range(self.bounds, normal)[1];
+        let project = |p| geom::add(p, geom::scale(normal, plane - geom::dot(p, normal)));
+        let h = super::placement::text_height(self.bounds.max_extent());
+        let gap = h / 3.;
+        let first = if self.compact { 0.6 * h } else { 10. * h / 3. };
+        // As far as the ladder may take it: a callout pushes the rungs past it, and the
+        // extension lines then run across it.
+        let level =
+            range(self.bounds, v)[1] + first + 2. * h / 3. + 0.25 * self.bounds.max_extent();
+        let line = |foot: V3| {
+            vec![
+                project(geom::add(foot, geom::scale(v, gap))),
+                project(geom::add(foot, geom::scale(v, level - geom::dot(foot, v)))),
+            ]
+        };
+        (normal, d, [line(m.feet[0]), line(m.feet[1])])
     }
     pub fn draw(&mut self, m: &Measurement, c: &Callout) -> LinearPlaced {
         self.draw_in_view(m, c, None)
@@ -781,7 +818,9 @@ impl Ladder {
         let mut rung = group.map_or(0, |i| self.groups[i].2);
         let (centre, offset, label_bounds, ink) = loop {
             let offset = if self.compact {
-                (0.6 + rung as f64 * 0.2) * h
+                // The first rung keeps the whole label (a basic dimension's frame too) a fifth
+                // of a capital height clear of the part's extent (#403).
+                (0.6 * h).max(ink_size[1] * scale / 2. + 0.2 * h) + rung as f64 * 0.2 * h
             } else {
                 (10. + rung as f64 * 7.) * h / 3.
             };

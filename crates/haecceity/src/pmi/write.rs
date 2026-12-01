@@ -1078,6 +1078,15 @@ fn write_attempt(
             let mut emptied: Vec<(u64, String)> = Vec::new();
             let plan = loop {
                 match removal::plan_with_rebindings(doc, &seeds, policy, &rebound) {
+                    // #407: a written "PMI callouts" model left holding only its own camera
+                    // goes with the callouts it framed, as it went before it had one.
+                    Ok(plan)
+                        if policy == PresentationPolicy::RemovePresentation && {
+                            let lone = written_cameras_left_alone(doc, &plan.removed);
+                            let new = lone.iter().any(|c| !seeds.contains(c));
+                            seeds.extend(lone);
+                            new
+                        } => {}
                     Ok(plan) => break plan,
                     Err(r)
                         if policy == PresentationPolicy::RemovePresentation
@@ -1758,6 +1767,30 @@ fn geometry_rep(doc: &Document, item: u64) -> Option<u64> {
     using_representations(doc, item)
         .into_iter()
         .find(|&r| is_a(doc, r, "shape_representation") && !is_a(doc, r, "draughting_model"))
+}
+
+/// The cameras of written "PMI callouts" models (#407: the camera named as its model) whose
+/// every other item a removal takes: with them, the model is emptied and removed.
+fn written_cameras_left_alone(doc: &Document, removed: &BTreeSet<u64>) -> Vec<u64> {
+    doc.ids()
+        .filter(|&m| {
+            is_a(doc, m, "draughting_model")
+                && attr_str(doc, m, "representation", "name")
+                    .is_some_and(|n| n == "PMI callouts" || n.starts_with("PMI callouts ("))
+        })
+        .filter_map(|m| {
+            let name = attr_str(doc, m, "representation", "name");
+            let items = attr_refs(doc, m, "representation", "items");
+            let camera = items.iter().copied().find(|&c| {
+                is_a(doc, c, "camera_model_d3")
+                    && attr_str(doc, c, "representation_item", "name") == name
+            })?;
+            items
+                .iter()
+                .all(|i| *i == camera || removed.contains(i))
+                .then_some(camera)
+        })
+        .collect()
 }
 
 /// A geometric validation property (or its representation link) of something removed: the
@@ -4627,7 +4660,16 @@ impl<'a> PartPlan<'a> {
         let factor = self.context_length_unit().map_or(1., |u| u.millimetres());
         let mut tips = Vec::new();
         for (_, labels, f) in symbols {
-            tips.push(self.feature_point(*f).ok_or_else(|| {
+            // From the B-rep when there is one, as `generated` has it (#348).
+            #[cfg(feature = "presentation")]
+            let point = presentation_part
+                .as_ref()
+                .and_then(|part| crate::presentation::plan::feature_point(part, self.pmi, *f))
+                .map(|p| p.map(|x| x / factor))
+                .or_else(|| self.feature_point(*f));
+            #[cfg(not(feature = "presentation"))]
+            let point = self.feature_point(*f);
+            tips.push(point.ok_or_else(|| {
                 WriteError::Internal(format!(
                     "datum {}: its feature has no point for its symbol",
                     labels.join(",")
@@ -4638,8 +4680,8 @@ impl<'a> PartPlan<'a> {
         points.extend(tips.iter().copied());
         #[cfg(not(feature = "presentation"))]
         let mut layout = SymbolLayout::new(&points, factor);
-        #[cfg(feature = "presentation")]
-        let mut local_layout = {
+        #[cfg(all(feature = "json-import", feature = "presentation"))]
+        let local_layout = {
             let mut bounds = crate::geom::Bounds::empty();
             // The B-rep includes circular-arc and surface extrema, not just seam vertices.
             if let Some(part) = &presentation_part {
@@ -4684,31 +4726,13 @@ impl<'a> PartPlan<'a> {
         let source_height = local_layout.text_height() * factor;
         #[cfg(all(feature = "json-import", feature = "presentation"))]
         let placed = self.source_graphics(symbols, _st, factor, source_height, report)?;
-        #[cfg(all(feature = "json-import", feature = "presentation"))]
-        let is_placed = |definition: R| placed.iter().any(|g| g.0.contains(&definition));
-        #[cfg(all(not(feature = "json-import"), feature = "presentation"))]
-        let is_placed = |_: R| false;
-        #[cfg(all(feature = "json-import", feature = "presentation"))]
-        for (_, _, _, plane, lines) in &placed {
-            local_layout.reserve_ink(lines, plane[1], plane[2]);
-        }
+        #[cfg(not(feature = "presentation"))]
         let mut graphics = Vec::new();
-        // Ink of a callout's definition in a further coplanar occurrence (§8.3.1).
-        #[cfg(feature = "presentation")]
-        let mut surface_ink: BTreeMap<R, Vec<Vec<[f64; 3]>>> = BTreeMap::new();
         #[cfg(not(feature = "presentation"))]
         let surface_ink: BTreeMap<R, Vec<Vec<[f64; 3]>>> = BTreeMap::new();
-        #[cfg(feature = "presentation")]
-        let mut note_pieces: BTreeMap<R, Vec<Vec<[f64; 3]>>> = BTreeMap::new();
+        #[cfg(not(feature = "presentation"))]
         for ((feature, labels, _feature_index), tip) in symbols.iter().zip(&tips) {
             let label = labels.join(",");
-            #[cfg(all(feature = "json-import", feature = "presentation"))]
-            if let Some(g) = placed.iter().find(|g| g.0.contains(feature)) {
-                graphics.push(g.clone());
-                report.datum_symbols.push((self.id, label));
-                continue;
-            }
-            #[cfg(not(feature = "presentation"))]
             let (plane, lines) = if let Some((point, normal, _)) =
                 presentation_part.as_ref().and_then(|part| {
                     super::sites::feature_site(part, self.pmi, FeatureId(*_feature_index))
@@ -4716,23 +4740,6 @@ impl<'a> PartPlan<'a> {
                 layout.draw_on_face(point.map(|x| x / factor), normal, &label)
             } else {
                 layout.draw(*tip, &label)
-            };
-            #[cfg(feature = "presentation")]
-            let (plane, lines) = {
-                let c = crate::presentation::datum(&label);
-                let p = if let Some((point, normal, _)) =
-                    presentation_part.as_ref().and_then(|part| {
-                        crate::presentation::placement::feature_site(
-                            part,
-                            self.pmi,
-                            FeatureId(*_feature_index),
-                        )
-                    }) {
-                    local_layout.on_face(point.map(|x| x / factor), normal, &c)
-                } else {
-                    local_layout.place(*tip, self.feature_axis(*_feature_index), &c)
-                };
-                ([p.origin, p.normal, p.along], p.lines)
             };
             graphics.push((
                 vec![*feature],
@@ -4743,602 +4750,106 @@ impl<'a> PartPlan<'a> {
             ));
             report.datum_symbols.push((self.id, label));
         }
+        // #348: the one placement, shared with `json::presentation::generated`.
         #[cfg(feature = "presentation")]
-        {
-            use crate::presentation;
-            let feature_of_dimension = |d: &Dimension| match d.kind {
-                DimensionKind::Size { feature, .. } => feature,
-                DimensionKind::Location { from, .. } => from,
+        let (mut graphics, surface_ink, note_pieces, text_height) = {
+            use crate::presentation::plan::{self, Key};
+            let mut keys: BTreeMap<R, Key> = BTreeMap::new();
+            for (i, (r, _, _)) in symbols.iter().enumerate() {
+                keys.entry(*r).or_insert(Key::Symbol(i));
+            }
+            keys.extend(_st.dimensions.iter().map(|(&i, &r)| (r, Key::Dimension(i))));
+            keys.extend(_st.tolerances.iter().map(|(&i, &r)| (r, Key::Tolerance(i))));
+            keys.extend(_st.threads.iter().map(|(&i, &r)| (r, Key::Thread(i))));
+            keys.extend(_st.knurls.iter().map(|(&i, &r)| (r, Key::Knurl(i))));
+            keys.extend(_st.properties.iter().map(|(&s, &r)| (r, Key::Property(s))));
+            keys.extend(_st.targets.iter().map(|(&i, &r)| (r, Key::Target(i))));
+            let r_of = |k: &Key| -> Result<R, WriteError> {
+                match *k {
+                    Key::Symbol(i) => symbols.get(i).map(|s| s.0),
+                    Key::Dimension(i) => _st.dimensions.get(&i).copied(),
+                    Key::Tolerance(i) => _st.tolerances.get(&i).copied(),
+                    Key::Thread(i) => _st.threads.get(&i).copied(),
+                    Key::Knurl(i) => _st.knurls.get(&i).copied(),
+                    Key::Property(s) => _st.properties.get(&s).copied(),
+                    Key::Target(i) => _st.targets.get(&i).copied(),
+                }
+                .ok_or_else(|| WriteError::Internal(format!("{k:?} was not written")))
             };
-            for (i, d) in self.pmi.dimensions.iter().enumerate() {
-                #[cfg(feature = "json-import")]
-                if let Some(g) = placed.iter().find(|g| g.0.contains(&_st.dimensions[&i])) {
-                    graphics.push(g.clone());
-                    continue;
-                }
-                if self.retained_dimensions.contains(&i) {
-                    graphics.push((
-                        vec![_st.dimensions[&i]],
-                        presentation::dimension_type(d),
-                        String::new(),
-                        [[0.; 3], [0., 0., 1.], [1., 0., 0.]],
-                        Vec::new(),
-                    ));
-                    continue;
-                }
-                let f = feature_of_dimension(d);
-                if measurements.as_ref().is_some_and(|ms| ms[i].is_none())
-                    && planes.as_ref().is_some_and(|planes| {
-                        presentation::linear::from_datum_plane(planes, self.pmi, d)
-                    })
-                {
-                    report.presentation_warnings.push(format!(
-                        "dimension {i}: its nominal is not the distance from the datum's plane \
-                         along the plane's normal; no measured callout (only its value is shown)"
-                    ));
-                }
-                let tip = self
-                    .feature_point(f.0)
-                    .unwrap_or(points.first().copied().unwrap_or([0.; 3]));
-                let c = presentation::dimension_in(d, self.pmi);
-                let name = c.notation();
-                let p = if c.polylines().is_empty()
-                    || measurements.as_ref().is_some_and(|ms| ms[i].is_some())
-                {
-                    // The measured ladder below places it. Do not reserve a discarded
-                    // bare-number slot that would push the control frames away.
-                    crate::presentation::placement::Placed {
-                        anchor: tip,
-                        text_origin: tip,
-                        text_scale: 1.,
-                        origin: tip,
-                        normal: [0., 0., 1.],
-                        along: [1., 0., 0.],
-                        lines: Vec::new(),
-                    }
-                } else {
-                    local_layout.place(tip, self.feature_axis(f.0), &c)
-                };
-                let (plane, lines) = ([p.origin, p.normal, p.along], p.lines);
-                graphics.push((
-                    vec![_st.dimensions[&i]],
-                    presentation::dimension_type(d),
-                    name,
-                    plane,
-                    lines,
-                ));
-            }
-            for (i, t) in self.pmi.tolerances.iter().enumerate() {
-                #[cfg(feature = "json-import")]
-                if let Some(g) = placed.iter().find(|g| g.0.contains(&_st.tolerances[&i])) {
-                    graphics.push(g.clone());
-                    continue;
-                }
-                let f = match &t.target {
-                    ToleranceTarget::Feature(f) => Some(*f),
-                    ToleranceTarget::Dimension(d) => {
-                        Some(feature_of_dimension(&self.pmi.dimensions[d.0]))
-                    }
-                    ToleranceTarget::Relation { relating, .. } => Some(*relating),
-                    ToleranceTarget::WholePart => None,
-                };
-                let tip = f
-                    .and_then(|f| self.feature_point(f.0))
-                    .unwrap_or(points.first().copied().unwrap_or([0.; 3]));
-                let c = presentation::tolerance(t, self.pmi);
-                let name = c.notation();
-                let site = f.and_then(|f| {
-                    presentation_part.as_ref().and_then(|part| {
-                        crate::presentation::placement::feature_site(part, self.pmi, f)
-                    })
-                });
-                let p = if let Some((point, normal, face)) = site {
-                    let part = presentation_part.as_ref().ok_or_else(|| {
-                        WriteError::Internal("missing annotation geometry".into())
-                    })?;
-                    let extent = part.face_bounds(face).max_extent() / factor;
-                    if matches!(part.faces[face].surface, crate::geom::Surface::Plane { .. }) {
-                        local_layout.on_feature(point.map(|x| x / factor), normal, &c, extent)
-                    } else if let Some(axis) = f
-                        .and_then(|f| self.feature_axis(f.0))
-                        .and_then(crate::geom::unit)
-                    {
-                        let centre = part.bounds().centre().map(|x| x / factor);
-                        let axis = crate::geom::scale(
-                            axis,
-                            if crate::geom::dot(crate::geom::sub(tip, centre), axis) < 0. {
-                                -1.
-                            } else {
-                                1.
-                            },
-                        );
-                        local_layout.on_axis(tip, axis, &c, extent)
-                    } else {
-                        local_layout.place(tip, None, &c)
-                    }
-                } else {
-                    local_layout.place(tip, f.and_then(|f| self.feature_axis(f.0)), &c)
-                };
-                let (plane, lines) = ([p.origin, p.normal, p.along], p.lines);
-                graphics.push((
-                    vec![_st.tolerances[&i]],
-                    presentation::tolerance_type(t),
-                    name,
-                    plane,
-                    lines,
-                ));
-            }
-        }
-        #[cfg(feature = "presentation")]
-        if !self.pmi.threads.is_empty() || !self.pmi.knurls.is_empty() {
-            use crate::{geom, presentation};
-            // Repack only thread- and knurl-bearing features. Keep thread- and knurl-free
-            // serialization identical; an old independent frame must not choose another plane.
-            let mut features = Vec::<FeatureId>::new();
-            for f in self
-                .pmi
-                .threads
-                .iter()
-                .map(|t| t.feature)
-                .chain(self.pmi.knurls.iter().map(|k| k.feature))
-            {
-                if !features.iter().any(|&other| {
-                    self.pmi.same_target(
-                        &ToleranceTarget::Feature(other),
-                        &ToleranceTarget::Feature(f),
-                    )
-                }) {
-                    features.push(f);
-                }
-            }
-            let key = |f| {
-                features.iter().copied().find(|&other| {
-                    self.pmi.same_target(
-                        &ToleranceTarget::Feature(f),
-                        &ToleranceTarget::Feature(other),
-                    )
-                })
-            };
-            let mut stacks = BTreeMap::<usize, Vec<(usize, presentation::Callout)>>::new();
-            for (i, d) in self.pmi.dimensions.iter().enumerate() {
-                if self.retained_dimensions.contains(&i)
-                    || presentation::dimension_in(d, self.pmi)
-                        .polylines()
-                        .is_empty()
-                    || is_placed(_st.dimensions[&i])
-                    || measurements.as_ref().is_some_and(|m| m[i].is_some())
-                {
-                    continue;
-                }
-                if let DimensionKind::Size { feature, .. } = d.kind
-                    && let Some(f) = key(feature)
-                {
-                    stacks
-                        .entry(f.0)
-                        .or_default()
-                        .push((symbols.len() + i, presentation::dimension_in(d, self.pmi)));
-                }
-            }
-            for (i, t) in self.pmi.threads.iter().enumerate() {
-                #[cfg(feature = "json-import")]
-                if let Some(g) = placed.iter().find(|g| g.0.contains(&_st.threads[&i])) {
-                    graphics.push(g.clone());
-                    continue;
-                }
-                let c = presentation::thread(t, self.pmi);
-                let index = graphics.len();
-                graphics.push((
-                    vec![_st.threads[&i]],
-                    "thread",
-                    c.notation(),
-                    [[0.; 3]; 3],
-                    Vec::new(),
-                ));
-                let f = key(t.feature)
-                    .ok_or_else(|| WriteError::Internal("thread stack feature missing".into()))?;
-                stacks.entry(f.0).or_default().push((index, c));
-            }
-            // #401: a knurl's callout, linked to its turned_knurl's shape (as a thread's is
-            // to its thread's): RP §7.3 lists no knurl, and the feature the knurl is on is not
-            // a semantic PMI item.
-            for (i, k) in self.pmi.knurls.iter().enumerate() {
-                #[cfg(feature = "json-import")]
-                if let Some(g) = placed.iter().find(|g| g.0.contains(&_st.knurls[&i])) {
-                    graphics.push(g.clone());
-                    continue;
-                }
-                let c = presentation::knurl(k);
-                let index = graphics.len();
-                graphics.push((
-                    vec![_st.knurls[&i]],
-                    "knurl",
-                    c.notation(),
-                    [[0.; 3]; 3],
-                    Vec::new(),
-                ));
-                let f = key(k.feature)
-                    .ok_or_else(|| WriteError::Internal("knurl stack feature missing".into()))?;
-                stacks.entry(f.0).or_default().push((index, c));
-            }
-            for (i, t) in self.pmi.tolerances.iter().enumerate() {
-                if is_placed(_st.tolerances[&i]) {
-                    continue;
-                }
-                let feature = match t.target {
-                    ToleranceTarget::Feature(f) | ToleranceTarget::Relation { relating: f, .. } => {
-                        Some(f)
-                    }
-                    ToleranceTarget::Dimension(d) => match self.pmi.dimensions[d.0].kind {
-                        DimensionKind::Size { feature, .. } => Some(feature),
-                        _ => None,
-                    },
-                    ToleranceTarget::WholePart => None,
-                };
-                if let Some(f) = feature.and_then(key) {
-                    stacks.entry(f.0).or_default().push((
-                        symbols.len() + self.pmi.dimensions.len() + i,
-                        presentation::tolerance(t, self.pmi),
-                    ));
-                }
-            }
-            let stacked: BTreeSet<_> = stacks.values().flatten().map(|(i, _)| *i).collect();
-            let mut bounds = geom::Bounds::empty();
-            if let Some(part) = &presentation_part {
-                let b = part.bounds();
-                bounds.add(b.min.map(|x| x / factor));
-                bounds.add(b.max.map(|x| x / factor));
-            } else {
-                for &p in &points {
-                    bounds.add(p);
-                }
-            }
-            let mut packed = presentation::placement::Layout::with_unit(bounds, factor);
             #[cfg(feature = "json-import")]
-            for (_, _, _, plane, lines) in &placed {
-                packed.reserve_ink(lines, plane[1], plane[2]);
-            }
-            for (i, (_, _, _, plane, lines)) in graphics.iter().enumerate() {
-                if !stacked.contains(&i) {
-                    packed.reserve_ink(&lines[..lines.len().saturating_sub(1)], plane[1], plane[2]);
-                }
-            }
-            for (feature, stack) in stacks {
-                let site = presentation_part.as_ref().and_then(|part| {
-                    presentation::placement::callout_site(part, self.pmi, FeatureId(feature)).map(
-                        |(point, normal, face, hole)| {
-                            (point, normal, hole, part.face_bounds(face).max_extent())
-                        },
-                    )
-                });
-                let positions = if let Some((point, normal, hole, extent)) = site {
-                    let callouts: Vec<_> = stack.iter().map(|(_, c)| c).collect();
-                    if stack.len() == 1 {
-                        vec![packed.on_label(
-                            point.map(|x| x / factor),
-                            normal,
-                            callouts[0],
-                            extent / factor,
-                        )]
-                    } else {
-                        packed.stack(
-                            point.map(|x| x / factor),
-                            normal,
-                            hole,
-                            &callouts,
-                            extent / factor,
-                        )
-                    }
-                } else {
-                    stack
+            let source = placed
+                .iter()
+                .map(|(definitions, kind, name, plane, lines)| {
+                    let keys = definitions
                         .iter()
-                        .map(|(_, c)| {
-                            packed.place(
-                                self.feature_point(feature).unwrap_or([0.; 3]),
-                                self.feature_axis(feature),
-                                c,
-                            )
+                        .map(|r| {
+                            keys.get(r).copied().ok_or_else(|| {
+                                WriteError::Internal("placed graphic of no written item".into())
+                            })
                         })
-                        .collect()
-                };
-                for ((i, _), p) in stack.into_iter().zip(positions) {
-                    graphics[i].3 = [p.origin, p.normal, p.along];
-                    graphics[i].4 = p.lines;
-                }
+                        .collect::<Result<Vec<_>, _>>()?;
+                    Ok((keys, *kind, name.clone(), *plane, lines.clone()))
+                })
+                .collect::<Result<Vec<_>, WriteError>>()?;
+            #[cfg(not(feature = "json-import"))]
+            let source = Vec::new();
+            let part_ref = presentation_part.as_ref();
+            // From the B-rep, as `generated` has them (the file's own first point otherwise).
+            let point = |f: usize| match part_ref {
+                Some(part) => plan::feature_point(part, self.pmi, f)
+                    .map(|p| p.map(|x| x / factor))
+                    .or_else(|| self.feature_point(f)),
+                None => self.feature_point(f),
+            };
+            let axis = |f: usize| match part_ref {
+                Some(part) => plan::feature_axis(part, self.pmi, f),
+                None => self.feature_axis(f),
+            };
+            let out = plan::layout(plan::Input {
+                part: part_ref,
+                pmi: self.pmi,
+                factor,
+                part_index: self.id.0,
+                symbols: symbols.iter().map(|(_, l, f)| (l.clone(), *f)).collect(),
+                tips: tips.clone(),
+                points: points.clone(),
+                feature_point: &point,
+                feature_axis: &axis,
+                planes,
+                measurements,
+                retained: &self.retained_dimensions,
+                placed: source,
+                kept: kept_callout_points(self.doc, em.removed),
+                obstacles: Vec::new(),
+            })
+            .map_err(WriteError::Internal)?;
+            for (_, labels, _) in symbols {
+                report.datum_symbols.push((self.id, labels.join(",")));
             }
-            local_layout = packed;
-        }
-        // The measured ladder already avoids annotations. Include placed notes
-        // and finishes before that pass, even though generated ones follow it.
-        #[cfg(all(feature = "presentation", feature = "json-import"))]
-        for g in &placed {
-            if !graphics.iter().any(|old| old.0 == g.0) {
-                graphics.push(g.clone());
-            }
-        }
-        #[cfg(feature = "presentation")]
-        if let Some(part) = &presentation_part {
-            use crate::presentation::{self, linear};
-            let measurements = measurements
-                .as_ref()
-                .ok_or_else(|| WriteError::Internal("missing linear measurements".into()))?;
-            let mut ladder = linear::Ladder::compact(part.bounds());
-            for (i, (_, _, _, plane, lines)) in graphics.iter().enumerate() {
-                if i < symbols.len()
-                    || i >= symbols.len() + self.pmi.dimensions.len()
-                    || is_placed(graphics[i].0[0])
-                    || measurements[i - symbols.len()].is_none()
-                {
-                    let mut b = crate::geom::Bounds::empty();
-                    for p in lines.iter().take(lines.len().saturating_sub(1)).flatten() {
-                        b.add(p.map(|x| x * factor));
+            report.presentation_warnings.extend(out.warnings);
+            let mut graphics = Vec::new();
+            for (ks, kind, name, plane, lines) in out.graphics {
+                // In the layout's order (a notes block's rows note by note, as the preview
+                // has them); several notes may share one written property: once each.
+                let mut rs: Vec<R> = Vec::new();
+                for k in &ks {
+                    let r = r_of(k)?;
+                    if !rs.contains(&r) {
+                        rs.push(r);
                     }
-                    if i >= symbols.len() && i < symbols.len() + self.pmi.dimensions.len() {
-                        ladder.reserve_dimension(b, plane[1], plane[2]);
-                    } else {
-                        ladder.reserve_annotation(b, plane[1]);
-                    }
                 }
+                graphics.push((rs, kind, name, plane, lines));
             }
-            let mut order: Vec<_> = measurements
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| !is_placed(_st.dimensions[i]))
-                .filter_map(|(i, m)| m.as_ref().map(|m| (i, m)))
-                .collect();
-            order.sort_by(|a, b| a.1.length().total_cmp(&b.1.length()).then(a.0.cmp(&b.0)));
-            for (i, m) in order {
-                let p = ladder
-                    .draw(
-                        m,
-                        &presentation::dimension_in(&self.pmi.dimensions[i], self.pmi),
-                    )
-                    .placed;
-                let g = &mut graphics[symbols.len() + i];
-                g.3 = [p.origin.map(|x| x / factor), p.normal, p.along];
-                g.4 = p
-                    .lines
-                    .into_iter()
-                    .map(|l| l.into_iter().map(|p| p.map(|x| x / factor)).collect())
-                    .collect();
+            let mut surface_ink: BTreeMap<R, Vec<Vec<[f64; 3]>>> = BTreeMap::new();
+            for (k, lines) in out.surface_ink {
+                surface_ink.entry(r_of(&k)?).or_default().extend(lines);
             }
-        }
-        #[cfg(feature = "presentation")]
-        {
-            use crate::presentation::{self, notes};
-            // Discard preliminary packing strokes: only the final graphics occupy
-            // the notes search, including extension lines and source placements.
-            local_layout.clear_notes_ink();
-            for (_, _, _, _, lines) in &graphics {
-                local_layout.reserve(lines);
+            let mut note_pieces: BTreeMap<R, Vec<Vec<[f64; 3]>>> = BTreeMap::new();
+            for (k, lines) in out.note_pieces {
+                note_pieces.entry(r_of(&k)?).or_default().extend(lines);
             }
-            // Kept foreign callouts are obstacles too; reserve each separately so
-            // empty space between distant annotations remains available.
-            for lines in kept_callout_points(self.doc, em.removed) {
-                local_layout.reserve(&lines);
-            }
-            for (row, feature) in notes::feature_notes(self.pmi) {
-                let property = _st.properties[&row.source];
-                if is_placed(property) {
-                    continue;
-                }
-                if let Some(missing) = row
-                    .text
-                    .chars()
-                    .find(|&c| !presentation::font().supports(c))
-                {
-                    report.presentation_warnings.push(format!("part {} feature note {:?}: no generated callout for unsupported glyph {missing:?}; semantic text retained", self.id.0, row.source));
-                    continue;
-                }
-                let c = presentation::label(&row.text);
-                if c.polylines().is_empty() {
-                    report.presentation_warnings.push(format!(
-                        "part {} feature note {:?}: no visible text ink; semantic text retained",
-                        self.id.0, row.source
-                    ));
-                    continue;
-                }
-                let p = if let Some((point, normal, extent)) =
-                    presentation_part.as_ref().and_then(|part| {
-                        presentation::placement::feature_site(part, self.pmi, feature).map(
-                            |(point, normal, face)| {
-                                (point, normal, part.face_bounds(face).max_extent() / factor)
-                            },
-                        )
-                    }) {
-                    local_layout.on_label(point.map(|x| x / factor), normal, &c, extent)
-                } else {
-                    local_layout.place(
-                        self.feature_point(feature.0).unwrap_or([0.; 3]),
-                        self.feature_axis(feature.0),
-                        &c,
-                    )
-                };
-                graphics.push((
-                    vec![property],
-                    "feature note",
-                    c.notation(),
-                    [p.origin, p.normal, p.along],
-                    p.lines,
-                ));
-            }
-            for (i, t) in self
-                .pmi
-                .surface_textures
-                .iter()
-                .enumerate()
-                .filter(|(_, t)| t.on.is_some())
-            {
-                if is_placed(_st.properties[&notes::Source::Texture(i)]) {
-                    continue;
-                }
-                let f =
-                    t.on.ok_or_else(|| WriteError::Internal("missing texture feature".into()))?;
-                let part = presentation_part
-                    .as_ref()
-                    .ok_or_else(|| WriteError::Internal("texture geometry unavailable".into()))?;
-                let (_, _, face) = presentation::placement::feature_site(part, self.pmi, f)
-                    .ok_or_else(|| {
-                        WriteError::Internal("surface texture has no interior face site".into())
-                    })?;
-                let sites = presentation::placement::surface_sites(part, face)
-                    .into_iter()
-                    .map(|(point, normal)| (point.map(|x| x / factor), normal))
-                    .collect::<Vec<_>>();
-                let c = notes::surface_texture(t);
-                let p = local_layout.surface(&sites, &c).ok_or_else(|| {
-                    WriteError::Internal("surface texture has no interior tip site".into())
-                })?;
-                graphics.push((
-                    vec![_st.properties[&notes::Source::Texture(i)]],
-                    "surface roughness",
-                    c.notation(),
-                    [p.origin, p.normal, p.along],
-                    p.lines,
-                ));
-            }
-            let rows: Vec<_> = notes::general_notes(self.pmi)
-                .into_iter()
-                .filter(|r| !is_placed(_st.properties[&r.source]))
-                .collect();
-            if !rows.is_empty() {
-                let c = notes::notes_block(&rows);
-                let p = local_layout.notes(&c);
-                let scale = local_layout.text_height() / 3.;
-                for (i, text) in c.letters.iter().enumerate() {
-                    let row = &rows[i.saturating_sub(1)];
-                    let lines = presentation::font().text(&text.text, text.size).lines;
-                    note_pieces
-                        .entry(_st.properties[&row.source])
-                        .or_default()
-                        .extend(lines.into_iter().map(|line| {
-                            line.into_iter()
-                                .map(|q| {
-                                    [
-                                        p.origin[0] + (q[0] + text.at[0]) * scale,
-                                        p.origin[1],
-                                        p.origin[2] + (q[1] + text.at[1]) * scale,
-                                    ]
-                                })
-                                .collect()
-                        }));
-                }
-                let definitions: BTreeSet<_> =
-                    rows.iter().map(|r| _st.properties[&r.source]).collect();
-                graphics.push((
-                    definitions.into_iter().collect(),
-                    "note",
-                    c.cells.join("\n"),
-                    [p.origin, p.normal, p.along],
-                    p.lines,
-                ));
-            }
-        }
-        // #395: a datum target symbol per target (ISO 5459 §6.3; PMI practice §8.4 Table 18
-        // 'datum target'), linked to the target (§7.3). Placed last, so that the callouts
-        // above keep their places. A point target's cross is drawn at the target, in the
-        // callout's plane so that the callout stays one coplanar occurrence (§8.3.1).
-        #[cfg(feature = "presentation")]
-        {
-            use crate::geom;
-            for (_, kind, _, _, lines) in &graphics {
-                if *kind == "note" {
-                    local_layout.reserve(lines);
-                }
-            }
-            for (i, t) in self.pmi.datum_targets.iter().enumerate() {
-                let target = _st.targets[&i];
-                if is_placed(target) {
-                    continue;
-                }
-                let letter = self
-                    .pmi
-                    .datums
-                    .iter()
-                    .find(|d| d.targets().contains(&DatumTargetId(i)))
-                    .map_or("", |d| d.label().as_str());
-                let label = format!("{letter}{}", t.number());
-                let c = crate::presentation::datum_target(&label, t.shape());
-                let p = if let Some(placement) = t.placement() {
-                    let anchor = placement.origin.each_ref().map(|l| l.value.to_f64());
-                    let axis = placement
-                        .axis
-                        .as_ref()
-                        .map(|d| d.0.each_ref().map(Decimal::to_f64));
-                    match axis {
-                        Some(outward) => local_layout.on_face(anchor, outward, &c),
-                        None => local_layout.place(anchor, None, &c),
-                    }
-                } else {
-                    let (TargetShape::Area(f) | TargetShape::Curve(f)) = *t.shape() else {
-                        return Err(WriteError::Internal(format!(
-                            "datum target {label} has no placement"
-                        )));
-                    };
-                    let tip = self.feature_point(f.0).ok_or_else(|| {
-                        WriteError::Internal(format!(
-                            "datum target {label}: its feature has no point for its symbol"
-                        ))
-                    })?;
-                    match presentation_part.as_ref().and_then(|part| {
-                        crate::presentation::placement::feature_site(part, self.pmi, f)
-                    }) {
-                        Some((point, normal, _)) => {
-                            local_layout.on_face(point.map(|x| x / factor), normal, &c)
-                        }
-                        None => local_layout.place(tip, self.feature_axis(f.0), &c),
-                    }
-                };
-                let mut lines = p.lines;
-                // The target drawn on its surface (ASME Y14.5M-1994 §4.6.1, ISO 5459 §6.3),
-                // in the placement's XY plane: a point's cross; a circle's or rectangle's
-                // outline, hatched as an area; a circular curve's outline. A separate
-                // coplanar occurrence of the callout (PMI practice §8.3.1).
-                let surface = t
-                    .placement()
-                    .and_then(|pl| {
-                        let o = pl.origin.each_ref().map(|l| l.value.to_f64());
-                        let z = geom::unit(pl.axis.as_ref()?.0.each_ref().map(Decimal::to_f64))?;
-                        let x = pl
-                            .ref_direction
-                            .as_ref()
-                            .map(|d| d.0.each_ref().map(Decimal::to_f64))
-                            .and_then(|d| geom::unit(geom::sub(d, geom::scale(z, geom::dot(d, z)))))
-                            .unwrap_or_else(|| geom::default_x_axis(z));
-                        let y = geom::cross(z, x);
-                        let at = |u: f64, v: f64| {
-                            geom::add(o, geom::add(geom::scale(x, u), geom::scale(y, v)))
-                        };
-                        Some(target_surface_ink(
-                            t.shape(),
-                            0.5 * local_layout.text_height(),
-                            &at,
-                        ))
-                    })
-                    .unwrap_or_default();
-                if surface.is_empty() && matches!(t.shape(), TargetShape::Point) {
-                    // No surface normal: the cross in the callout's plane.
-                    use crate::geom::{add, cross, scale, sub};
-                    let s = 0.5 * local_layout.text_height();
-                    let up = cross(p.normal, p.along);
-                    let leader = lines.pop();
-                    for d in [add(p.along, up), sub(p.along, up)] {
-                        let d = scale(d, s / 2f64.sqrt());
-                        lines.push(vec![sub(p.anchor, d), add(p.anchor, d)]);
-                    }
-                    lines.extend(leader);
-                }
-                if !surface.is_empty() {
-                    surface_ink.insert(target, surface);
-                }
-                graphics.push((
-                    vec![target],
-                    "datum target",
-                    format!("Datum target {label}"),
-                    [p.origin, p.normal, p.along],
-                    lines,
-                ));
-            }
-        }
+            (graphics, surface_ink, note_pieces, out.text_height)
+        };
         // A dimension with no stated text has no new ink to place. Its source
         // presentation can still be retained and linked to the written dimension.
         graphics.retain(|g| !g.4.is_empty());
@@ -5356,7 +4867,7 @@ impl<'a> PartPlan<'a> {
         #[cfg(not(feature = "presentation"))]
         let width = (layout.height / 14. * 1e6).round() / 1e6;
         #[cfg(feature = "presentation")]
-        let width = ((local_layout.text_height() / 14. * 1e6).round() / 1e6).max(1e-6);
+        let width = ((text_height / 14. * 1e6).round() / 1e6).max(1e-6);
         let curve = em.simple(
             "curve_style",
             &[
@@ -5670,6 +5181,33 @@ impl<'a> PartPlan<'a> {
         } else {
             "datum feature symbols"
         });
+        // #407: a camera, so that a viewer opens the model as a view of the part, not from
+        // below it: an isometric from +X +Y +Z with +Z up, as NIST's saved views look, framing
+        // the part (CAx-IF PMI 4.1 §9.4.2.6).
+        #[cfg(feature = "presentation")]
+        let planes = {
+            let mut frame = Vec::new();
+            if let Some(part) = &presentation_part {
+                let b = part.bounds();
+                for i in 0..8 {
+                    frame.push(
+                        [0, 1, 2].map(|k| if i & (1 << k) == 0 { b.min[k] } else { b.max[k] } / factor),
+                    );
+                }
+            } else {
+                frame.extend(points.iter().copied());
+            }
+            let third = 1. / 3f64.sqrt();
+            let half = 1. / 2f64.sqrt();
+            let (camera, _) = notes_view::camera(
+                em,
+                &model_name,
+                &frame,
+                [-third, -third, -third],
+                [half, -half, 0.],
+            )?;
+            std::iter::once(camera).chain(planes).collect::<Vec<_>>()
+        };
         let model = em.simple(
             "draughting_model",
             &[
@@ -8714,7 +8252,7 @@ fn kept_callout_points(doc: &Document, removed: &BTreeSet<u64>) -> Vec<Vec<Vec<[
                             A::Typed { value, .. } => number(value),
                             A::EntityRef(p) => point_of(doc, *p).map(|p| {
                                 let d = geom::sub(p, origin);
-                                (geom::dot(d, y) / ry).atan2(geom::dot(d, x) / rx)
+                                libm::atan2(geom::dot(d, y) / ry, geom::dot(d, x) / rx)
                             }),
                             _ => number(v),
                         })
@@ -8742,8 +8280,8 @@ fn kept_callout_points(doc: &Document, removed: &BTreeSet<u64>) -> Vec<Vec<Vec<[
                                         geom::add(
                                             origin,
                                             geom::add(
-                                                geom::scale(x, rx * t.cos()),
-                                                geom::scale(y, ry * t.sin()),
+                                                geom::scale(x, rx * libm::cos(t)),
+                                                geom::scale(y, ry * libm::sin(t)),
                                             ),
                                         ),
                                     )
@@ -8826,82 +8364,6 @@ struct Emitted {
     /// Per shared key, the feature that owns it (a referenced feature of exactly those items).
     owners: BTreeMap<(R, Vec<R>), usize>,
     twins: BTreeMap<(usize, Role), R>,
-}
-
-/// A target's ink on its surface, `at(u, v)` mapping the placement's XY plane (§6.6.1
-/// Table 10): a point's cross of half-size `cross`; a circle's or rectangle's outline with
-/// 45° section lines, ten across (an area target, ASME Y14.5M-1994 Fig. 4-41); a circular
-/// curve's outline. Lines and explicit targets have none.
-#[cfg(feature = "presentation")]
-fn target_surface_ink(
-    shape: &TargetShape,
-    cross: f64,
-    at: &dyn Fn(f64, f64) -> [f64; 3],
-) -> Vec<Vec<[f64; 3]>> {
-    let round = |p: [f64; 3]| p.map(|x| (x * 1e6).round() / 1e6 + 0.);
-    let circle = |r: f64| -> Vec<[f64; 3]> {
-        (0..=64)
-            .map(|i| {
-                let t = f64::from(i) * std::f64::consts::TAU / 64.;
-                round(at(r * t.cos(), r * t.sin()))
-            })
-            .collect()
-    };
-    // Section lines along (1, 1), at offsets t across them, each clipped to [lo, hi] in u.
-    let hatch = |size: f64, clip: &dyn Fn(f64) -> Option<(f64, f64)>| -> Vec<Vec<[f64; 3]>> {
-        let step = size / 10.;
-        let mut out = Vec::new();
-        let n = (size / step).ceil() as i64;
-        for k in -n..=n {
-            let t = k as f64 * step;
-            if let Some((lo, hi)) = clip(t).filter(|(lo, hi)| hi - lo > 1e-9) {
-                let h = std::f64::consts::FRAC_1_SQRT_2;
-                let p = |u: f64| round(at((t + u) * h, (u - t) * h));
-                out.push(vec![p(lo), p(hi)]);
-            }
-        }
-        out
-    };
-    match shape {
-        TargetShape::Point => {
-            let d = cross * std::f64::consts::FRAC_1_SQRT_2;
-            vec![
-                vec![round(at(-d, -d)), round(at(d, d))],
-                vec![round(at(-d, d)), round(at(d, -d))],
-            ]
-        }
-        TargetShape::Circle { diameter } => {
-            let r = diameter.value.to_f64() / 2.;
-            let mut ink = vec![circle(r)];
-            ink.extend(hatch(2. * r, &|t: f64| {
-                (t.abs() < r).then(|| {
-                    let h = (r * r - t * t).sqrt();
-                    (-h, h)
-                })
-            }));
-            ink
-        }
-        TargetShape::CircularCurve { diameter } => vec![circle(diameter.value.to_f64() / 2.)],
-        TargetShape::Rectangle { length, width } => {
-            let (a, b) = (length.value.to_f64() / 2., width.value.to_f64() / 2.);
-            let mut ink = vec![vec![
-                round(at(-a, -b)),
-                round(at(a, -b)),
-                round(at(a, b)),
-                round(at(-a, b)),
-                round(at(-a, -b)),
-            ]];
-            // |(t + u)/√2| ≤ a and |(u − t)/√2| ≤ b.
-            let s = std::f64::consts::SQRT_2;
-            ink.extend(hatch(2. * a.max(b), &|t: f64| {
-                let lo = (-a * s - t).max(-b * s + t);
-                let hi = (a * s - t).min(b * s + t);
-                (lo < hi).then_some((lo, hi))
-            }));
-            ink
-        }
-        _ => Vec::new(),
-    }
 }
 
 fn target_shape_name(shape: &TargetShape) -> &'static str {

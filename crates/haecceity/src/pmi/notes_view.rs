@@ -262,103 +262,7 @@ impl PartPlan<'_> {
         }
         let z = normal.map(|x| -x);
         let x = along.map(|v| -v);
-        let y = cross(z, x);
-        let axes = [x, y, z];
-        let mut min = [f64::INFINITY; 3];
-        let mut max = [f64::NEG_INFINITY; 3];
-        for p in frame.points {
-            for i in 0..3 {
-                let v = dot(p, axes[i]);
-                min[i] = min[i].min(v);
-                max[i] = max[i].max(v);
-            }
-        }
-        let size: [f64; 3] = std::array::from_fn(|i| (max[i] - min[i]).max(1e-6));
-        let d = 2. * dot(size, size).sqrt();
-        let centre: [f64; 3] = std::array::from_fn(|i| (min[i] + max[i]) / 2.);
-        // z points camera -> target, hence the eye is centre - D*z.
-        let eye: [f64; 3] =
-            std::array::from_fn(|i| (0..3).map(|j| axes[j][i] * centre[j]).sum::<f64>() - d * z[i]);
-        let w = size[0] * 1.1;
-        let h = size[1] * 1.1;
-        let point = |em: &mut Emitter<'_>, p: &[f64]| {
-            em.simple(
-                "cartesian_point",
-                &[
-                    ("name", s("")),
-                    (
-                        "coordinates",
-                        A::List(p.iter().copied().map(A::Real).collect()),
-                    ),
-                ],
-            )
-        };
-        let direction = |em: &mut Emitter<'_>, p: [f64; 3]| {
-            em.simple(
-                "direction",
-                &[
-                    ("name", s("")),
-                    ("direction_ratios", A::List(p.map(A::Real).to_vec())),
-                ],
-            )
-        };
-        let eye = point(em, &eye)?;
-        let z = direction(em, z)?;
-        let x = direction(em, x)?;
-        let vrs = em.simple(
-            "axis2_placement_3d",
-            &[
-                ("name", s("")),
-                ("location", eye.a()),
-                ("axis", z.a()),
-                ("ref_direction", x.a()),
-            ],
-        )?;
-        // The window origin is on the view plane in camera coordinates (§9.4.2.6).
-        let corner = point(em, &[-w / 2., -h / 2., d])?;
-        let window_z = direction(em, [0., 0., 1.])?;
-        let window_x = direction(em, [1., 0., 0.])?;
-        let placement = em.simple(
-            "axis2_placement_3d",
-            &[
-                ("name", s("")),
-                ("location", corner.a()),
-                ("axis", window_z.a()),
-                ("ref_direction", window_x.a()),
-            ],
-        )?;
-        let win = em.simple(
-            "planar_box",
-            &[
-                ("name", s("")),
-                ("size_in_x", A::Real(w)),
-                ("size_in_y", A::Real(h)),
-                ("placement", placement.a()),
-            ],
-        )?;
-        let origin = point(em, &[0.; 3])?;
-        let volume = em.simple(
-            "view_volume",
-            &[
-                ("projection_type", en("parallel")),
-                ("projection_point", origin.a()),
-                ("view_plane_distance", A::Real(d)),
-                ("front_plane_distance", A::Real(0.)),
-                ("front_plane_clipping", en("f")),
-                ("back_plane_distance", A::Real(2. * d)),
-                ("back_plane_clipping", en("f")),
-                ("view_volume_sides_clipping", en("t")),
-                ("view_window", win.a()),
-            ],
-        )?;
-        let cam = em.simple(
-            "camera_model_d3",
-            &[
-                ("name", s("Notes")),
-                ("view_reference_system", vrs.a()),
-                ("perspective_of_volume", volume.a()),
-            ],
-        )?;
+        let (cam, origin) = camera(em, "Notes", &frame.points, z, x)?;
         // Saved-view membership includes both the plane and its callouts, as in
         // RP §9.4.2.1 Fig. 96. SFA does not traverse annotation_plane.elements.
         let mut items = vec![cam];
@@ -544,6 +448,116 @@ impl PartPlan<'_> {
         em.notes_view_state = State::Written;
         Ok(())
     }
+}
+
+/// A saved view's camera (CAx-IF PMI 4.1 §9.4.2.6): parallel projection looking along `z`
+/// (camera to target), `x` across, framing `points` with a margin. Returns the camera and the
+/// origin point it wrote.
+pub(super) fn camera(
+    em: &mut Emitter<'_>,
+    name: &str,
+    points: &[[f64; 3]],
+    z: [f64; 3],
+    x: [f64; 3],
+) -> Result<(R, R), WriteError> {
+    let y = cross(z, x);
+    let axes = [x, y, z];
+    let mut min = [f64::INFINITY; 3];
+    let mut max = [f64::NEG_INFINITY; 3];
+    for &p in points {
+        for i in 0..3 {
+            let v = dot(p, axes[i]);
+            min[i] = min[i].min(v);
+            max[i] = max[i].max(v);
+        }
+    }
+    let size: [f64; 3] = std::array::from_fn(|i| (max[i] - min[i]).max(1e-6));
+    let d = 2. * dot(size, size).sqrt();
+    let centre: [f64; 3] = std::array::from_fn(|i| (min[i] + max[i]) / 2.);
+    // z points camera -> target, hence the eye is centre - D*z.
+    let eye: [f64; 3] =
+        std::array::from_fn(|i| (0..3).map(|j| axes[j][i] * centre[j]).sum::<f64>() - d * z[i]);
+    let w = size[0] * 1.1;
+    let h = size[1] * 1.1;
+    let point = |em: &mut Emitter<'_>, p: &[f64]| {
+        em.simple(
+            "cartesian_point",
+            &[
+                ("name", s("")),
+                (
+                    "coordinates",
+                    A::List(p.iter().copied().map(A::Real).collect()),
+                ),
+            ],
+        )
+    };
+    let direction = |em: &mut Emitter<'_>, p: [f64; 3]| {
+        em.simple(
+            "direction",
+            &[
+                ("name", s("")),
+                ("direction_ratios", A::List(p.map(A::Real).to_vec())),
+            ],
+        )
+    };
+    let eye = point(em, &eye)?;
+    let z = direction(em, z)?;
+    let x = direction(em, x)?;
+    let vrs = em.simple(
+        "axis2_placement_3d",
+        &[
+            ("name", s("")),
+            ("location", eye.a()),
+            ("axis", z.a()),
+            ("ref_direction", x.a()),
+        ],
+    )?;
+    // The window origin is on the view plane in camera coordinates (§9.4.2.6).
+    let corner = point(em, &[-w / 2., -h / 2., d])?;
+    let window_z = direction(em, [0., 0., 1.])?;
+    let window_x = direction(em, [1., 0., 0.])?;
+    let placement = em.simple(
+        "axis2_placement_3d",
+        &[
+            ("name", s("")),
+            ("location", corner.a()),
+            ("axis", window_z.a()),
+            ("ref_direction", window_x.a()),
+        ],
+    )?;
+    let win = em.simple(
+        "planar_box",
+        &[
+            ("name", s("")),
+            ("size_in_x", A::Real(w)),
+            ("size_in_y", A::Real(h)),
+            ("placement", placement.a()),
+        ],
+    )?;
+    let origin = point(em, &[0.; 3])?;
+    let volume = em.simple(
+        "view_volume",
+        &[
+            ("projection_type", en("parallel")),
+            ("projection_point", origin.a()),
+            ("view_plane_distance", A::Real(d)),
+            ("front_plane_distance", A::Real(0.)),
+            ("front_plane_clipping", en("f")),
+            ("back_plane_distance", A::Real(2. * d)),
+            ("back_plane_clipping", en("f")),
+            ("view_volume_sides_clipping", en("t")),
+            ("view_window", win.a()),
+        ],
+    )?;
+    let cam = em.simple(
+        "camera_model_d3",
+        &[
+            ("name", s(name)),
+            ("view_reference_system", vrs.a()),
+            ("perspective_of_volume", volume.a()),
+        ],
+    )?;
+    Ok((cam, origin))
 }
 
 pub(super) struct OwnView {

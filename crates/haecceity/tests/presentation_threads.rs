@@ -339,14 +339,11 @@ fn all_drawing_forms_have_graphics_and_glyphs_agree_with_planes() {
         clear_callouts(name, &generated);
         glyph_placements(name, &generated);
         for (i, t) in semantic.pmi.threads.iter().enumerate() {
-            let site = notation::placement::feature_site(&part, &semantic.pmi, t.feature)
-                .unwrap()
-                .0;
             let g = &generated.items[&semantic.ids["threads"][i]][0];
-            let limit = 2. * notation::placement::text_height(part.bounds().max_extent());
+            let (near, bound) = nearest_clear(&part, &semantic.pmi, t.feature, g, &generated);
             assert!(
-                geom::dist(site, g.text_placements[0].origin) <= limit + 3e-6,
-                "{name}: thread too far from feature: {}",
+                near <= bound,
+                "{name}: thread too far from feature: {} {near} > {bound}",
                 g.name
             );
         }
@@ -614,13 +611,9 @@ fn blind_internal_and_external_threads_are_drawn_and_written_without_a_size_dime
             presentation::generated(&json::identify(p.clone(), None).unwrap(), &part).unwrap();
         let g = generated.items.values().flatten().next().unwrap();
         assert_eq!(g.text, [expected]);
-        let site = notation::placement::feature_site(&part, &p, FeatureId(0))
-            .unwrap()
-            .0;
-        assert!(
-            geom::dist(site, g.text_placements[0].origin)
-                <= 2. * notation::placement::text_height(part.bounds().max_extent()) + 2e-6
-        );
+        // At the nearest clear spot to where it is called out from (#403).
+        let (near, bound) = nearest_clear(&part, &p, FeatureId(0), g, &generated);
+        assert!(near <= bound, "{near} > {bound}");
         let (edit, _) = pmi::write(
             &doc,
             &defs,
@@ -817,6 +810,75 @@ fn glyph_placements(name: &str, scene: &Presentation) {
     }
 }
 
+/// A callout's distance from its feature, and its bound (#403, approved: callouts at the hole's
+/// mouth and clear of the part). The callout stands at the nearest clear spot, so its nearest
+/// ink is within what it takes to clear the part's outline in its plane, from where it is
+/// called out, plus 6 text heights of slack (a row further out for a frame under its size, and a
+/// step aside of a dimension's extension line running out past the feature: the plate's M5 and
+/// its 95), and never more than a quarter of the part's diagonal. (Before: its text within 2
+/// text heights of the feature, which held only while callouts stood over the part; 5 text
+/// heights before extension lines were kept clear their whole length.)
+fn nearest_clear(
+    part: &haecceity::Part,
+    p: &pmi::PartPmi,
+    f: pmi::FeatureId,
+    g: &Graphic,
+    scene: &Presentation,
+) -> (f64, f64) {
+    let plane = g
+        .plane_id
+        .as_ref()
+        .and_then(|id| scene.planes.iter().find(|q| &q.id == id))
+        .unwrap();
+    let sites: Vec<V3> = notation::placement::callout_sites(part, p, f)
+        .into_iter()
+        .map(|s| s.0)
+        .chain(notation::placement::feature_site(part, p, f).map(|s| s.0))
+        .collect();
+    let roles = g.polyline_roles.clone().unwrap_or_default();
+    let ink: Vec<V3> = g
+        .polylines
+        .iter()
+        .zip(&roles)
+        .filter(|(_, r)| !matches!(r, presentation::PolylineRole::Leader))
+        .flat_map(|(l, _)| l.iter().copied())
+        .collect();
+    let (site, near) = sites
+        .iter()
+        .map(|s| {
+            (
+                *s,
+                ink.iter()
+                    .map(|q| geom::dist(*s, *q))
+                    .fold(f64::INFINITY, f64::min),
+            )
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .unwrap();
+    let b = part.bounds();
+    let y = geom::cross(plane.normal, plane.x_axis);
+    let mut lo = [f64::INFINITY; 2];
+    let mut hi = [f64::NEG_INFINITY; 2];
+    for i in 0..8 {
+        let c = [
+            if i & 1 == 0 { b.min[0] } else { b.max[0] },
+            if i & 2 == 0 { b.min[1] } else { b.max[1] },
+            if i & 4 == 0 { b.min[2] } else { b.max[2] },
+        ];
+        for (k, axis) in [plane.x_axis, y].into_iter().enumerate() {
+            lo[k] = lo[k].min(geom::dot(c, axis));
+            hi[k] = hi[k].max(geom::dot(c, axis));
+        }
+    }
+    let at = [geom::dot(site, plane.x_axis), geom::dot(site, y)];
+    let clear = (0..2)
+        .flat_map(|k| [at[k] - lo[k], hi[k] - at[k]])
+        .fold(f64::INFINITY, f64::min)
+        .max(0.);
+    let text = notation::placement::text_height(b.max_extent());
+    (near, (clear + 6. * text).min(0.25 * b.diagonal()))
+}
+
 fn thumbwheel() -> (json::Semantic, haecceity::Part) {
     let path = root().join("thread-callouts/GRM-03_thumbwheel_drive_screw.step.gz");
     let doc = Document::parse(bytes(&path)).unwrap();
@@ -905,4 +967,809 @@ fn generated_layout_does_not_depend_on_item_order() {
         let lines = |g: &[Graphic]| g.iter().map(|g| g.polylines.clone()).collect::<Vec<_>>();
         assert_eq!(lines(graphics), lines(&b.items[id]), "{id}");
     }
+}
+
+/// #348: the preview is what Save writes. For a plate with a 4-hole pattern and position
+/// tolerances, the GRM-03 thumbwheel and the sheet-metal bracket, every graphic
+/// `presentation::generated` gives for a part's PMI is, to a micrometre, the graphic of the same
+/// name read back from the file `pmi::write` writes for that PMI into the bare part (as Save
+/// adds it): callouts, linear dimensions and the notes block alike.
+#[test]
+fn the_preview_is_what_save_writes() {
+    use pmi::write::{Mode, PresentationPolicy};
+    let bare = |doc: &Document| {
+        let defs = step::read_part_definitions(doc.bytes()).unwrap();
+        let read = pmi::read(doc, &defs).unwrap();
+        let (edit, _) = pmi::write(
+            doc,
+            &defs,
+            &[(PartId(0), pmi::PartPmi::default())],
+            Mode::Remove,
+            PresentationPolicy::RemovePresentation,
+        )
+        .unwrap();
+        (
+            Document::parse(doc.apply(&edit).unwrap().bytes).unwrap(),
+            read.parts[0].clone(),
+        )
+    };
+    let thumbwheel = {
+        let path = root().join("thread-callouts/GRM-03_thumbwheel_drive_screw.step.gz");
+        let doc = Document::parse(bytes(&path)).unwrap();
+        let (semantic, _) = self::thumbwheel();
+        (doc, semantic.pmi)
+    };
+    let cases = [
+        (
+            "mounting plate",
+            bare(
+                &Document::parse(bytes(
+                    &root().join("one-engine/mounting-plate.specify.step.gz"),
+                ))
+                .unwrap(),
+            ),
+        ),
+        (
+            "bent bracket",
+            bare(
+                &Document::parse(bytes(
+                    &root().join("one-engine/bent-bracket.specify.step.gz"),
+                ))
+                .unwrap(),
+            ),
+        ),
+        ("thumbwheel", thumbwheel),
+        // An inch part as Specify writes it, all its items: its two linear hole patterns'
+        // position frames (#406: the write and the preview chose different planes for them).
+        (
+            "NIST CTC-05 (Specify)",
+            bare(
+                &Document::parse(bytes(
+                    &root().join("one-engine/nist-ctc-05.specify.step.gz"),
+                ))
+                .unwrap(),
+            ),
+        ),
+        // An inch part, planned without its source presentation; the two callouts its PMI
+        // does not link (regions) are taken out too, so that no foreign ink is in the way.
+        ("NIST CTC-05", {
+            let (doc, p) = bare(
+                &Document::parse(bytes(&root().join(
+                    "../../../../../tests/fixtures/ap242/nist/nist_ctc_05_asme1_ap242.stp.gz",
+                )))
+                .unwrap(),
+            );
+            let callouts: BTreeSet<u64> = doc
+                .ids()
+                .filter(|&id| {
+                    haecceity::removal::entity_name(doc.get(id).unwrap()) == "draughting_callout"
+                })
+                .collect();
+            let plan =
+                haecceity::removal::plan(&doc, &callouts, PresentationPolicy::RemovePresentation)
+                    .unwrap();
+            let mut edit = haecceity::p21::Edit::new();
+            plan.into_edit(&mut edit);
+            (Document::parse(doc.apply(&edit).unwrap().bytes).unwrap(), p)
+        }),
+    ];
+    for (name, (doc, p)) in cases {
+        let defs = step::read_part_definitions(doc.bytes()).unwrap();
+        let part = step::read_part(doc.bytes(), &defs[0]).unwrap();
+        let preview =
+            presentation::generated(&json::identify(p.clone(), None).unwrap(), &part).unwrap();
+        let (edit, _) = pmi::write(
+            &doc,
+            &defs,
+            &[(PartId(0), p)],
+            Mode::Add,
+            PresentationPolicy::RemovePresentation,
+        )
+        .unwrap();
+        let written = Document::parse(doc.apply(&edit).unwrap().bytes).unwrap();
+        let wdefs = step::read_part_definitions(written.bytes()).unwrap();
+        let read = pmi::read(&written, &wdefs).unwrap();
+        let semantic =
+            json::identify(read.parts[0].clone(), Some(&read.identifiers.parts[0])).unwrap();
+        let file = presentation::read(&written, &read, PartId(0), &semantic).unwrap();
+        let ink = |g: &Graphic| g.polylines.iter().flatten().copied().collect::<Vec<_>>();
+        // Written to a micrometre of the file's length unit (millimetres or inches).
+        let tolerance = if name.starts_with("NIST CTC-05") {
+            25.4e-6
+        } else {
+            1e-6
+        };
+        let files: Vec<_> = file
+            .items
+            .values()
+            .flatten()
+            .chain(&file.unlinked)
+            .collect();
+        let mut kinds = BTreeSet::new();
+        let mut seen = BTreeSet::new();
+        for g in preview.items.values().flatten().chain(&preview.unlinked) {
+            if g.polylines.is_empty() || !seen.insert(g.id.clone()) {
+                continue;
+            }
+            let a = ink(g);
+            let same = files.iter().any(|h| {
+                let b = ink(h);
+                // Matched by ink alone: the preview names a datum's or target's graphic by its
+                // notation ("C"), the file by its callout's name ("Datum C"), as in rc.7.
+                a.len() == b.len()
+                    && a.iter()
+                        .zip(&b)
+                        .all(|(p, q)| (0..3).all(|k| (p[k] - q[k]).abs() <= tolerance))
+            });
+            assert!(
+                same,
+                "{name}: {:?} is not written where the preview shows it: {} points from {:?}; file {:?}",
+                g.name,
+                a.len(),
+                a.first(),
+                files
+                    .iter()
+                    .filter(|h| h.name == g.name)
+                    .map(|h| {
+                        let b = ink(h);
+                        let worst = a
+                            .iter()
+                            .zip(&b)
+                            .enumerate()
+                            .map(|(i, (p, q))| {
+                                ((0..3).map(|k| (p[k] - q[k]).abs()).fold(0., f64::max), i)
+                            })
+                            .fold((0., 0), |m, x| if x.0 > m.0 { x } else { m });
+                        (b.len(), worst)
+                    })
+                    .collect::<Vec<_>>()
+            );
+            kinds.insert(
+                g.polyline_roles
+                    .as_ref()
+                    .is_some_and(|r| r.contains(&presentation::PolylineRole::Dimension)),
+            );
+        }
+        assert!(seen.len() >= 9, "{name}: {} graphics", seen.len());
+        assert_eq!(
+            kinds.len(),
+            2,
+            "{name}: both callouts and linear dimensions compared"
+        );
+    }
+}
+
+/// The parts the layout is held to (#403): the 4-hole plate, the GRM-03 thumbwheel, the bent
+/// bracket and NIST CTC-02 with its datum targets, each with its PMI and its bare part.
+fn layout_cases() -> Vec<(&'static str, Document, pmi::PartPmi)> {
+    use pmi::write::{Mode, PresentationPolicy};
+    let bare = |doc: &Document, part: usize| {
+        let defs = step::read_part_definitions(doc.bytes()).unwrap();
+        let read = pmi::read(doc, &defs).unwrap();
+        let (edit, _) = pmi::write(
+            doc,
+            &defs,
+            &[(PartId(part), pmi::PartPmi::default())],
+            Mode::Remove,
+            PresentationPolicy::RemovePresentation,
+        )
+        .unwrap();
+        (
+            Document::parse(doc.apply(&edit).unwrap().bytes).unwrap(),
+            read.parts[part].clone(),
+        )
+    };
+    let file = |p: &str| Document::parse(bytes(&root().join(p))).unwrap();
+    let (plate, plate_pmi) = bare(&file("one-engine/mounting-plate.specify.step.gz"), 0);
+    let (bracket, bracket_pmi) = bare(&file("one-engine/bent-bracket.specify.step.gz"), 0);
+    let (ctc, ctc_pmi) = bare(
+        &file("../../../../../tests/fixtures/ap242/write-presentation/nist_ctc_02_targets.step.gz"),
+        0,
+    );
+    let wheel = file("thread-callouts/GRM-03_thumbwheel_drive_screw.step.gz");
+    vec![
+        ("mounting plate", plate, plate_pmi),
+        ("thumbwheel", wheel, thumbwheel().0.pmi),
+        ("bent bracket", bracket, bracket_pmi),
+        ("NIST CTC-02", ctc, ctc_pmi),
+    ]
+}
+
+/// Clearance violations of a part's generated (= written) presentation (#403): in each
+/// annotation plane, seen along its normal, a callout's ink box (its text, frames and symbols;
+/// not its leader) must keep `clearance` mm from the part's visible edges (hidden-line
+/// projection) and from every extension and dimension line of another graphic in that plane.
+fn clearance_violations(
+    part: &haecceity::Part,
+    scene: &Presentation,
+    clearance: f64,
+) -> Vec<String> {
+    use haecceity::hlr;
+    use presentation::PolylineRole as Role;
+    let mut out = Vec::new();
+    let mut graphics: Vec<&Graphic> = Vec::new();
+    let mut seen = BTreeSet::new();
+    for g in scene.items.values().flatten().chain(&scene.unlinked) {
+        if seen.insert(g.id.clone()) {
+            graphics.push(g);
+        }
+    }
+    let plane_of = |g: &Graphic| {
+        g.plane_id
+            .as_ref()
+            .and_then(|id| scene.planes.iter().find(|p| &p.id == id))
+    };
+    let mut views: Vec<(V3, Vec<[[f64; 2]; 2]>)> = Vec::new();
+    for g in &graphics {
+        let Some(plane) = plane_of(g) else { continue };
+        let roles = g.polyline_roles.clone().unwrap_or_default();
+        if roles.is_empty() || g.name == "General notes" {
+            continue;
+        }
+        let n = plane.normal;
+        // One view per direction (its edges are cached by direction).
+        let up = if n[2].abs() > 0.9 {
+            [0., 1., 0.]
+        } else {
+            [0., 0., 1.]
+        };
+        let Some(view) = hlr::View::new(n, up) else {
+            continue;
+        };
+        // The callout's own ink in its plane: not a datum target's drawing on its surface (a
+        // further occurrence there, like a leader touching its feature).
+        let ink: Vec<[f64; 2]> = g
+            .polylines
+            .iter()
+            .zip(&roles)
+            .filter(|(l, r)| {
+                matches!(r, Role::Text | Role::Frame | Role::Symbol)
+                    && l.iter()
+                        .all(|p| geom::dot(geom::sub(*p, plane.origin), n).abs() < 1e-3)
+            })
+            .flat_map(|(l, _)| l.iter().map(|p| view.map(*p)))
+            .collect();
+        if ink.is_empty() {
+            continue;
+        }
+        let lo = [0, 1].map(|k| ink.iter().map(|p| p[k]).fold(f64::INFINITY, f64::min) + clearance);
+        let hi =
+            [0, 1].map(|k| ink.iter().map(|p| p[k]).fold(f64::NEG_INFINITY, f64::max) - clearance);
+        if lo[0] >= hi[0] || lo[1] >= hi[1] {
+            continue;
+        }
+        if !views.iter().any(|(m, _)| geom::dot(*m, n) > 1. - 1e-9) {
+            let edges = hlr::project(part, &view)
+                .unwrap()
+                .into_iter()
+                .filter(|e| e.visible)
+                .flat_map(|e| {
+                    e.points
+                        .windows(2)
+                        .map(|w| [w[0], w[1]])
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            views.push((n, edges));
+        }
+        let edges = &views
+            .iter()
+            .find(|(m, _)| geom::dot(*m, n) > 1. - 1e-9)
+            .unwrap()
+            .1;
+        let crosses = |a: [f64; 2], b: [f64; 2]| {
+            // Liang–Barsky clip of the segment against the shrunken box.
+            let (mut t0, mut t1) = (0f64, 1f64);
+            let d = [b[0] - a[0], b[1] - a[1]];
+            for k in 0..2 {
+                for (p, q) in [(-d[k], a[k] - lo[k]), (d[k], hi[k] - a[k])] {
+                    if p.abs() < 1e-15 {
+                        if q < 0. {
+                            return false;
+                        }
+                    } else {
+                        let r = q / p;
+                        if p < 0. {
+                            t0 = t0.max(r);
+                        } else {
+                            t1 = t1.min(r);
+                        }
+                    }
+                }
+            }
+            t0 < t1
+        };
+        // Read from the side its plane faces: the part does not stand in front of its text
+        // there (a shaft's end-on size read from behind its wheel would be mirrored from
+        // the free end).
+        let centre = {
+            let pts: Vec<V3> = g
+                .polylines
+                .iter()
+                .zip(&roles)
+                .filter(|(_, r)| matches!(r, Role::Text))
+                .flat_map(|(l, _)| l.iter().copied())
+                .filter(|p| geom::dot(geom::sub(*p, plane.origin), n).abs() < 1e-3)
+                .collect();
+            (!pts.is_empty()).then(|| {
+                pts.iter().fold([0.; 3], |m, p| {
+                    geom::add(m, geom::scale(*p, 1. / pts.len() as f64))
+                })
+            })
+        };
+        if let Some(c) = centre
+            && haecceity::rays::RayCaster::for_faces(part, (0..part.faces.len()).collect())
+                .any_hit(c, n, 1e-6, 1e9)
+                == Some(true)
+        {
+            out.push(format!("{:?} reads from a side the part hides", g.name));
+        }
+        if let Some(e) = edges.iter().find(|e| crosses(e[0], e[1])) {
+            out.push(format!("{:?} crosses a part edge at {:?}", g.name, e));
+        }
+        for h in &graphics {
+            if std::ptr::eq(*h, *g) {
+                continue;
+            }
+            let Some(other) = plane_of(h) else { continue };
+            if geom::dot(other.normal, n).abs() < 1. - 1e-9
+                || geom::dot(geom::sub(other.origin, plane.origin), n).abs() > 1e-6
+            {
+                continue;
+            }
+            let hroles = h.polyline_roles.clone().unwrap_or_default();
+            for (l, r) in h.polylines.iter().zip(&hroles) {
+                if matches!(r, Role::Extension | Role::Dimension)
+                    && l.windows(2)
+                        .any(|w| crosses(view.map(w[0]), view.map(w[1])))
+                {
+                    out.push(format!("{:?} crosses {:?}'s {r:?} line", g.name, h.name));
+                    break;
+                }
+            }
+            // Its leader does not run along the other's extension and dimension lines (within
+            // a text height, parallel, for more than half a text height).
+            let text = notation::placement::text_height(part.bounds().max_extent());
+            let lines: Vec<[[f64; 2]; 2]> = h
+                .polylines
+                .iter()
+                .zip(&hroles)
+                .filter(|(_, r)| matches!(r, Role::Extension | Role::Dimension))
+                .flat_map(|(l, _)| {
+                    l.windows(2)
+                        .map(|w| [view.map(w[0]), view.map(w[1])])
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            let leaders = g
+                .polylines
+                .iter()
+                .zip(&roles)
+                .filter(|(l, r)| {
+                    matches!(r, Role::Leader)
+                        && l.iter()
+                            .all(|p| geom::dot(geom::sub(*p, plane.origin), n).abs() < 1e-3)
+                })
+                .map(|(l, _)| l);
+            'leaders: for l in leaders {
+                for w in l.windows(2) {
+                    let (a, b) = (view.map(w[0]), view.map(w[1]));
+                    for e in &lines {
+                        if let Some(near) = runs_along(a, b, e[0], e[1], text / 2.)
+                            && near < text
+                        {
+                            out.push(format!(
+                                "{:?}'s leader runs along {:?}'s line {near:.2} away",
+                                g.name, h.name
+                            ));
+                            break 'leaders;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// #403: on the plate, the thumbwheel, the bracket and CTC-02, no callout's ink comes within
+/// 0.1 mm of a visible part edge or of another graphic's extension or dimension line in its
+/// plane (its own leader excepted).
+#[test]
+fn callouts_keep_clear_of_the_part_and_of_extension_lines() {
+    let mut all = Vec::new();
+    for (name, doc, p) in layout_cases() {
+        let defs = step::read_part_definitions(doc.bytes()).unwrap();
+        let part = step::read_part(doc.bytes(), &defs[0]).unwrap();
+        let semantic = json::identify(p, None).unwrap();
+        let scene = presentation::generated(&semantic, &part).unwrap();
+        let mut found = clearance_violations(&part, &scene, 0.1);
+        // A datum target's symbol stands beside its point (#403, as in rc.7): the nearest spot
+        // clear of the other graphics, over the part's outline where the face's view crosses
+        // it, never far off. Its leader is held to the frames' proximity rule instead: what it
+        // takes to clear the part's outline in the symbol's plane plus 5 text heights, capped
+        // at a quarter of the part's diagonal.
+        let text = 0.5 + 0.018 * part.bounds().max_extent();
+        for (i, t) in semantic.pmi.datum_targets.iter().enumerate() {
+            let Some(at) = t.placement().map(|p| p.origin.each_ref().map(|l| l.mm())) else {
+                continue;
+            };
+            for g in scene
+                .items
+                .get(&semantic.ids["datum_targets"][i])
+                .into_iter()
+                .flatten()
+            {
+                // Only the outline checks give way: crossing another callout or a line still fails.
+                found.retain(|v| {
+                    v != &format!("{:?} reads from a side the part hides", g.name)
+                        && !v.starts_with(&format!("{:?} crosses a part edge at ", g.name))
+                });
+                let Some(plane) = g
+                    .plane_id
+                    .as_ref()
+                    .and_then(|p| scene.planes.iter().find(|q| &q.id == p))
+                else {
+                    continue;
+                };
+                let leader = g
+                    .polylines
+                    .iter()
+                    .filter(|l| {
+                        l.len() >= 2
+                            && (geom::dist(l[0], at) < 1e-6
+                                || geom::dist(*l.last().unwrap(), at) < 1e-6)
+                    })
+                    .map(|l| l.windows(2).map(|w| geom::dist(w[0], w[1])).sum::<f64>())
+                    .fold(0., f64::max);
+                let clear = clear_distance(part.bounds(), at, plane.normal, plane.x_axis);
+                let bound = (clear + 5. * text).min(0.25 * part.bounds().diagonal());
+                println!("{name}: {:?} leader {leader:.1} (bound {bound:.1})", g.name);
+                if leader > bound {
+                    found.push(format!(
+                        "{:?} stands {leader:.1} from its point, past {bound:.1}",
+                        g.name
+                    ));
+                }
+            }
+        }
+        // End-on to a shaft, a callout reads from the shaft's free end.
+        let features = semantic
+            .pmi
+            .dimensions
+            .iter()
+            .zip(&semantic.ids["dimensions"])
+            .filter_map(|(d, id)| match d.kind {
+                pmi::DimensionKind::Size { feature, .. } => Some((feature, id)),
+                _ => None,
+            })
+            .chain(
+                semantic
+                    .pmi
+                    .tolerances
+                    .iter()
+                    .zip(&semantic.ids["tolerances"])
+                    .filter_map(|(t, id)| match t.target {
+                        pmi::ToleranceTarget::Feature(f) => Some((f, id)),
+                        _ => None,
+                    }),
+            );
+        for (f, id) in features {
+            let Some(end) = notation::placement::shaft_end(&part, &semantic.pmi, f) else {
+                continue;
+            };
+            for g in scene.items.get(id).into_iter().flatten() {
+                let plane = g
+                    .plane_id
+                    .as_ref()
+                    .and_then(|p| scene.planes.iter().find(|q| &q.id == p));
+                if let Some(plane) = plane
+                    && geom::dot(plane.normal, end) < -1. + 1e-6
+                {
+                    found.push(format!("{:?} reads from the shaft's fixed end", g.name));
+                }
+            }
+        }
+        println!("{name}: {} clearance violations", found.len());
+        all.extend(found.into_iter().map(|v| format!("{name}: {v}")));
+    }
+    assert!(all.is_empty(), "{all:#?}");
+}
+
+/// #403/#348: the layout's expensive work is bounded, so the live preview stays quick: on CTC-02
+/// it projects the part's outline at most once per direction it tries callout planes in (each
+/// distinct annotation-plane normal), never once per callout or per candidate spot.
+#[test]
+fn a_layout_projects_the_outline_once_per_direction() {
+    let (_, doc, p) = layout_cases().pop().unwrap();
+    let defs = step::read_part_definitions(doc.bytes()).unwrap();
+    let part = step::read_part(doc.bytes(), &defs[0]).unwrap();
+    let semantic = json::identify(p, None).unwrap();
+    let before = notation::placement::projections_made();
+    let scene = presentation::generated(&semantic, &part).unwrap();
+    let made = notation::placement::projections_made() - before;
+    let mut normals: Vec<V3> = Vec::new();
+    for plane in &scene.planes {
+        if !normals
+            .iter()
+            .any(|n| geom::dot(*n, plane.normal) > 1. - 1e-9)
+        {
+            normals.push(plane.normal);
+        }
+    }
+    // Candidate planes the layout tried but did not keep add at most the six principal
+    // directions beyond those kept.
+    assert!(
+        made <= normals.len() + 6,
+        "{made} projections for {} plane directions",
+        normals.len()
+    );
+}
+
+/// Every polyline coordinate's bits, by item id: positions compared exactly.
+fn bits(scene: &Presentation) -> std::collections::BTreeMap<String, Vec<u64>> {
+    scene
+        .items
+        .iter()
+        .map(|(id, gs)| {
+            (
+                id.clone(),
+                gs.iter()
+                    .flat_map(|g| g.polylines.iter().flatten().flatten().map(|x| x.to_bits()))
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+/// Specify's live preview (#348): the items Save writes laid out on their own (`generated`),
+/// then unsaved suggestions around them (`generated_around`). On the plate, the dimensions,
+/// notes and datums are written and the position tolerances suggested: the written items'
+/// placement is bit-identical with and without the suggestions (and as `generated_around`
+/// with nothing placed); the suggestions stand clear of them; their placement does not depend
+/// on their order; and a suggestion with no clear spot is placed at the best one, reported.
+#[test]
+fn suggestions_are_laid_out_around_placed_items() {
+    let (_, doc, p) = layout_cases().remove(0);
+    let defs = step::read_part_definitions(doc.bytes()).unwrap();
+    let part = step::read_part(doc.bytes(), &defs[0]).unwrap();
+    let mut written = p.clone();
+    written.tolerances.clear();
+    let mut suggested = p.clone();
+    suggested.dimensions.clear();
+    suggested.general.clear();
+    suggested.material = None;
+    suggested.notes.clear();
+    suggested.surface_textures.clear();
+    suggested.attributes.clear();
+    assert!(!suggested.tolerances.is_empty());
+    let written = json::identify(written, None).unwrap();
+    let alone = presentation::generated(&written, &part).unwrap();
+    let around_nothing =
+        presentation::generated_around(&written, &part, &Presentation::default()).unwrap();
+    assert_eq!(bits(&around_nothing.presentation), bits(&alone));
+
+    let semantic = json::identify(suggested.clone(), None).unwrap();
+    let around = presentation::generated_around(&semantic, &part, &alone).unwrap();
+    assert!(around.warnings.is_empty(), "{:?}", around.warnings);
+    // The written items are where they were.
+    assert_eq!(
+        bits(&presentation::generated(&written, &part).unwrap()),
+        bits(&alone)
+    );
+    // Only the suggestions come back, clear of the part and of the written items' lines.
+    for id in semantic.ids["tolerances"].iter() {
+        assert!(around.presentation.items.contains_key(id));
+    }
+    for id in written.ids["dimensions"].iter() {
+        assert!(!around.presentation.items.contains_key(id));
+    }
+    let mut both = alone.clone();
+    for (id, gs) in &around.presentation.items {
+        both.items
+            .entry(format!("suggested {id}"))
+            .or_default()
+            .extend(gs.iter().cloned());
+    }
+    both.planes
+        .extend(around.presentation.planes.iter().cloned());
+    let found = clearance_violations(&part, &both, 0.1);
+    assert!(found.is_empty(), "{found:#?}");
+    // Nor do they overlap a written callout in its plane.
+    let ink_box = |g: &Graphic, plane: &json::presentation::Plane| {
+        let y = geom::cross(plane.normal, plane.x_axis);
+        let roles = g.polyline_roles.clone().unwrap_or_default();
+        let mut lo = [f64::INFINITY; 2];
+        let mut hi = [f64::NEG_INFINITY; 2];
+        for (l, r) in g.polylines.iter().zip(&roles) {
+            if matches!(
+                r,
+                presentation::PolylineRole::Text
+                    | presentation::PolylineRole::Frame
+                    | presentation::PolylineRole::Symbol
+            ) {
+                for q in l {
+                    for (k, axis) in [plane.x_axis, y].into_iter().enumerate() {
+                        lo[k] = lo[k].min(geom::dot(*q, axis));
+                        hi[k] = hi[k].max(geom::dot(*q, axis));
+                    }
+                }
+            }
+        }
+        (lo, hi)
+    };
+    let plane_of = |scene: &Presentation, g: &Graphic| {
+        g.plane_id
+            .as_ref()
+            .and_then(|id| scene.planes.iter().find(|q| &q.id == id))
+            .cloned()
+    };
+    for g in around.presentation.items.values().flatten() {
+        let Some(a) = plane_of(&around.presentation, g) else {
+            continue;
+        };
+        for h in alone.items.values().flatten() {
+            let Some(b) = plane_of(&alone, h) else {
+                continue;
+            };
+            if geom::dot(a.normal, b.normal) < 1. - 1e-9
+                || geom::dot(geom::sub(a.origin, b.origin), a.normal).abs() > 1e-6
+            {
+                continue;
+            }
+            let (x, y) = (ink_box(g, &a), ink_box(h, &a));
+            let apart = (0..2).any(|k| x.1[k] < y.0[k] || y.1[k] < x.0[k]);
+            assert!(apart, "{:?} overlaps the written {:?}", g.name, h.name);
+        }
+    }
+    // The same whatever the suggestions' order.
+    let mut reordered = suggested.clone();
+    reordered.tolerances.reverse();
+    let again =
+        presentation::generated_around(&json::identify(reordered, None).unwrap(), &part, &alone)
+            .unwrap();
+    assert_eq!(bits(&again.presentation), bits(&around.presentation));
+    // With the space around the part filled, a suggestion is placed at the best spot and
+    // reported, not silently laid over the fixed graphics.
+    let mut wall = Graphic::new(json::presentation::Source::Generated, "wall".into());
+    let b = part.bounds();
+    let (lo, hi) = (geom::sub(b.min, [500.; 3]), geom::add(b.max, [500.; 3]));
+    wall.polylines = vec![
+        vec![lo, hi],
+        vec![[lo[0], hi[1], lo[2]], [hi[0], lo[1], hi[2]]],
+    ];
+    let mut full = Presentation::default();
+    full.unlinked.push(wall);
+    let crowded = presentation::generated_around(&semantic, &part, &full).unwrap();
+    assert!(
+        crowded
+            .warnings
+            .iter()
+            .any(|w| w.contains("placed at the best available")),
+        "{:?}",
+        crowded.warnings
+    );
+}
+
+/// How far a point is inside the part's bounds as seen in a plane (normal, x axis): the
+/// shortest distance out of them projected into the plane; 0 outside them.
+fn clear_distance(bounds: geom::Bounds, at: V3, normal: V3, x: V3) -> f64 {
+    let y = geom::cross(normal, x);
+    let mut lo = [f64::INFINITY; 2];
+    let mut hi = [f64::NEG_INFINITY; 2];
+    for i in 0..8 {
+        let c = [0, 1, 2].map(|k| {
+            if i & (1 << k) == 0 {
+                bounds.min[k]
+            } else {
+                bounds.max[k]
+            }
+        });
+        for (k, axis) in [x, y].into_iter().enumerate() {
+            lo[k] = lo[k].min(geom::dot(c, axis));
+            hi[k] = hi[k].max(geom::dot(c, axis));
+        }
+    }
+    let p = [geom::dot(at, x), geom::dot(at, y)];
+    (0..2)
+        .flat_map(|k| [p[k] - lo[k], hi[k] - p[k]])
+        .fold(f64::INFINITY, f64::min)
+        .max(0.)
+}
+
+/// Whether segment a–b runs parallel to c–d (within 10°) for more than `overlap` of their
+/// length side by side: then the greatest distance between them over that stretch.
+fn runs_along(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2], overlap: f64) -> Option<f64> {
+    let u = [d[0] - c[0], d[1] - c[1]];
+    let len = u[0].hypot(u[1]);
+    let v = [b[0] - a[0], b[1] - a[1]];
+    let lv = v[0].hypot(v[1]);
+    if len < 1e-12 || lv < 1e-12 {
+        return None;
+    }
+    let u = [u[0] / len, u[1] / len];
+    if ((v[0] * u[0] + v[1] * u[1]) / lv).abs() < 10f64.to_radians().cos() {
+        return None;
+    }
+    let along = |p: [f64; 2]| (p[0] - c[0]) * u[0] + (p[1] - c[1]) * u[1];
+    let across = |p: [f64; 2]| ((p[0] - c[0]) * u[1] - (p[1] - c[1]) * u[0]).abs();
+    let (ta, tb) = (along(a), along(b));
+    let lo = ta.min(tb).max(0.);
+    let hi = ta.max(tb).min(len);
+    if hi - lo <= overlap {
+        return None;
+    }
+    let at = |t: f64| {
+        let s = (t - ta) / (tb - ta);
+        [a[0] + s * v[0], a[1] + s * v[1]]
+    };
+    Some(across(at(lo)).max(across(at(hi))))
+}
+
+/// #406: the layout's choices do not hang on rounding noise. Moving the part by a rigid motion
+/// of a few nanometres and a picoradian (another platform's libm or summation order differs
+/// as little) moves every graphic by as little: no callout changes its hole, rim, side or
+/// slot. (Linux and macOS wrote different every_kind files: a pattern's equal holes ordered by
+/// noise, a hole's rim on its face's seam, an axis's own direction taken as across it.)
+#[test]
+fn placements_do_not_depend_on_rounding_noise() {
+    let mut cases: Vec<(&str, Document, pmi::PartPmi)> = layout_cases()
+        .into_iter()
+        .filter(|c| c.0 != "NIST CTC-02")
+        .collect();
+    let every_kind = Document::parse(bytes(
+        &root().join("../../../../../tests/fixtures/ap242/write-presentation/every_kind.step.gz"),
+    ))
+    .unwrap();
+    let defs = step::read_part_definitions(every_kind.bytes()).unwrap();
+    let p = pmi::read(&every_kind, &defs).unwrap().parts[0].clone();
+    cases.push(("every_kind", every_kind, p));
+    let points = |scene: &Presentation| -> Vec<(String, String, Vec<V3>)> {
+        scene
+            .items
+            .iter()
+            .map(|(id, gs)| {
+                (
+                    id.clone(),
+                    gs[0].name.clone(),
+                    gs.iter()
+                        .flat_map(|g| g.polylines.iter().flatten().copied())
+                        .collect(),
+                )
+            })
+            .collect()
+    };
+    let mut moved_items = Vec::new();
+    for (name, doc, p) in cases {
+        let defs = step::read_part_definitions(doc.bytes()).unwrap();
+        let part = step::read_part(doc.bytes(), &defs[0]).unwrap();
+        let semantic = json::identify(p, None).unwrap();
+        let base = points(&presentation::generated(&semantic, &part).unwrap());
+        for (k, d) in [
+            (0, -4e-9),
+            (1, 4e-9),
+            (2, 1.2e-9),
+            (1, 5e-9),
+            (2, -5e-9),
+            (0, 1.5e-9),
+        ] {
+            // A rotation of d/1000 rad in one principal plane and a shift of d mm.
+            let mut t = step::IDENTITY;
+            t[k][3] = d;
+            let (i, j) = [(0, 1), (1, 2), (0, 2)][k];
+            let a: f64 = d * 1e-3;
+            (t[i][i], t[j][j], t[i][j], t[j][i]) = (a.cos(), a.cos(), -a.sin(), a.sin());
+            let got = points(
+                &presentation::generated(&semantic, &part.transformed(&t).unwrap()).unwrap(),
+            );
+            for ((id, n, a), (_, _, b)) in base.iter().zip(&got) {
+                let far =
+                    a.len() != b.len() || a.iter().zip(b).any(|(p, q)| geom::dist(*p, *q) > 1e-5);
+                if far {
+                    moved_items.push(format!("{name}: {n:?} ({id}) moved at k={k} d={d:e}"));
+                }
+            }
+        }
+    }
+    assert!(moved_items.is_empty(), "{moved_items:#?}");
 }

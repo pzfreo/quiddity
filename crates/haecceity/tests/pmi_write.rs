@@ -193,6 +193,17 @@ fn assert_original_entities_unchanged(before: &Document, after: &Document) {
     }
 }
 
+/// A file's saved views but the writer's "PMI callouts" models, each a view since it has a
+/// camera (#407): the Notes and foreign views these tests are about, in the reader's order.
+#[cfg(feature = "presentation")]
+fn views_but_callouts(views: &[SavedView]) -> Vec<SavedView> {
+    views
+        .iter()
+        .filter(|v| !v.name.starts_with("PMI callouts"))
+        .cloned()
+        .collect()
+}
+
 /// Pin the only original DATA edits permitted when Add reuses our Notes view.
 #[cfg(feature = "presentation")]
 fn assert_notes_add_preserves_other_bytes(before: &Document, view: &SavedView, after: &Written) {
@@ -2518,27 +2529,11 @@ fn removal_takes_a_feature_definitions_shape_only_with_its_feature() {
                 "thread callout requires RemovePresentation"
             );
         } else {
-            let plan = if cfg!(feature = "presentation") {
-                // Generic removal preserves independently named models. With the
-                // last thread annotation gone, the caller explicitly removes its
-                // now-empty generated model too (the existing container contract).
-                let refusal = result.unwrap_err();
-                assert!(
-                    refusal
-                        .emptied
-                        .iter()
-                        .any(|e| e.attribute == "representation.items")
-                );
-                let mut seeds = thread.clone();
-                seeds.extend(
-                    w.added()
-                        .into_iter()
-                        .filter(|&id| w.names(id) == ["draughting_model"]),
-                );
-                removal::plan(&g.doc, &seeds, policy).unwrap()
-            } else {
-                result.unwrap_or_else(|e| panic!("{policy:?}: {e}"))
-            };
+            // Generic removal preserves independently named models: the written model keeps
+            // its camera (#407; before it had one, the removal emptied it and was refused until
+            // the caller named the model; the writer removes a model left with only its
+            // camera).
+            let plan = result.unwrap_or_else(|e| panic!("{policy:?}: {e}"));
             assert!(plan.removed.contains(&shape), "{policy:?}");
         }
 
@@ -3882,129 +3877,7 @@ fn written_cases() -> Vec<(String, Option<Vec<u8>>)> {
         Some(written(&gap_spool(), &gram).doc.bytes().to_vec()),
     ));
     // Every kind of item, replacing a specify-core part's PMI.
-    let f = spool();
-    let mut p = four_datums();
-    p.features.extend([
-        faces(&[4]),
-        faces(&[5]),
-        faces(&[6]),
-        faces(&[7]),
-        faces(&[8]),
-        faces(&[9, 10]),
-    ]);
-    p.dimensions = vec![
-        size(4, "20.", DimTolerance::Deviations(bounds("0.1", "-0.05"))),
-        size(
-            5,
-            "70.",
-            DimTolerance::Fit {
-                class: fit("g6"),
-                limits: None,
-            },
-        ),
-        size(
-            6,
-            "20.",
-            DimTolerance::Fit {
-                class: fit("H7"),
-                limits: Some(bounds("20.021", "20.000")),
-            },
-        ),
-        size(7, "12.", DimTolerance::Limits(bounds("12.1", "11.9"))),
-        {
-            let mut built = Dimension::new(
-                DimensionKind::Location {
-                    from: FeatureId(0),
-                    to: FeatureId(8),
-                    kind: LocationKind::LinearDistance,
-                    path: None,
-                    directed: false,
-                    angle: None,
-                },
-                DimTolerance::Basic,
-            );
-            built.nominal = Some(mm("30."));
-            built
-        },
-    ];
-    let zone = |form: ZoneForm| Zone::new(form);
-    let mut pos = tolerance(
-        ToleranceKind::Position,
-        ToleranceTarget::Dimension(DimensionId(0)),
-        "0.2",
-    );
-    pos.datums = Some(system(&[0, 1, 2]));
-    pos.modifiers = vec![ToleranceModifier::MaximumMaterialRequirement];
-    pos.zone = Some(zone(ZoneForm::CylindricalOrCircular));
-    let mut perp = tolerance(
-        ToleranceKind::Perpendicularity,
-        ToleranceTarget::Feature(FeatureId(1)),
-        "0.05",
-    );
-    perp.datums = Some(system(&[0]));
-    let mut par = tolerance(
-        ToleranceKind::Parallelism,
-        ToleranceTarget::Feature(FeatureId(3)),
-        "0.04",
-    );
-    par.datums = Some(system(&[3, 1, 2]));
-    let mut run = tolerance(
-        ToleranceKind::CircularRunout,
-        ToleranceTarget::Feature(FeatureId(5)),
-        "0.02",
-    );
-    run.datums = Some(system(&[0, 1]));
-    let mut total = tolerance(
-        ToleranceKind::TotalRunout,
-        ToleranceTarget::Feature(FeatureId(6)),
-        "0.03",
-    );
-    total.datums = Some(system(&[0]));
-    let mut prof = tolerance(
-        ToleranceKind::SurfaceProfile,
-        ToleranceTarget::Feature(FeatureId(9)),
-        "0.1",
-    );
-    prof.datums = Some(system(&[0, 1]));
-    p.tolerances = vec![
-        tolerance(
-            ToleranceKind::Flatness,
-            ToleranceTarget::Feature(FeatureId(0)),
-            "0.02",
-        ),
-        pos,
-        perp,
-        par,
-        run,
-        total,
-        prof,
-    ];
-    p.general = vec![GeneralTolerance::Class {
-        text: "ISO 2768-mK".into(),
-        standard: pmi::standards::Iso2768::recognise("ISO 2768-mK"),
-    }];
-    p.material = Some(Material::new("Aluminium 6082-T6".into()));
-    p.attributes = vec![{
-        let mut built = AttributeSet::default();
-        built.name = "inspection".into();
-        built.on = Some(NoteOwner::Feature(FeatureId(4)));
-        built.items = vec![("gauge".into(), AttributeValue::Text("plug".into()))];
-        built
-    }];
-    p.attributes.extend(part_notes());
-    p.surface_textures = textures(Some(FeatureId(9)));
-    let (edit, _) = pmi::write(
-        &f.doc,
-        &f.parts,
-        &[(PartId(0), p)],
-        Mode::Replace,
-        PresentationPolicy::RemovePresentation,
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
-    out.push((
-        "every_kind".to_string(),
-        Some(f.doc.apply(&edit).unwrap().bytes),
-    ));
+    out.push(("every_kind".to_string(), Some(every_kind_written(spool()))));
 
     let f = gap_spool();
     for (name, p) in [
@@ -4152,6 +4025,129 @@ fn written_cases() -> Vec<(String, Option<Vec<u8>>)> {
     out
 }
 
+/// The every_kind case: every kind of item, replacing a specify-core part's PMI.
+fn every_kind_written(f: File) -> Vec<u8> {
+    let mut p = four_datums();
+    p.features.extend([
+        faces(&[4]),
+        faces(&[5]),
+        faces(&[6]),
+        faces(&[7]),
+        faces(&[8]),
+        faces(&[9, 10]),
+    ]);
+    p.dimensions = vec![
+        size(4, "20.", DimTolerance::Deviations(bounds("0.1", "-0.05"))),
+        size(
+            5,
+            "70.",
+            DimTolerance::Fit {
+                class: fit("g6"),
+                limits: None,
+            },
+        ),
+        size(
+            6,
+            "20.",
+            DimTolerance::Fit {
+                class: fit("H7"),
+                limits: Some(bounds("20.021", "20.000")),
+            },
+        ),
+        size(7, "12.", DimTolerance::Limits(bounds("12.1", "11.9"))),
+        {
+            let mut built = Dimension::new(
+                DimensionKind::Location {
+                    from: FeatureId(0),
+                    to: FeatureId(8),
+                    kind: LocationKind::LinearDistance,
+                    path: None,
+                    directed: false,
+                    angle: None,
+                },
+                DimTolerance::Basic,
+            );
+            built.nominal = Some(mm("30."));
+            built
+        },
+    ];
+    let zone = |form: ZoneForm| Zone::new(form);
+    let mut pos = tolerance(
+        ToleranceKind::Position,
+        ToleranceTarget::Dimension(DimensionId(0)),
+        "0.2",
+    );
+    pos.datums = Some(system(&[0, 1, 2]));
+    pos.modifiers = vec![ToleranceModifier::MaximumMaterialRequirement];
+    pos.zone = Some(zone(ZoneForm::CylindricalOrCircular));
+    let mut perp = tolerance(
+        ToleranceKind::Perpendicularity,
+        ToleranceTarget::Feature(FeatureId(1)),
+        "0.05",
+    );
+    perp.datums = Some(system(&[0]));
+    let mut par = tolerance(
+        ToleranceKind::Parallelism,
+        ToleranceTarget::Feature(FeatureId(3)),
+        "0.04",
+    );
+    par.datums = Some(system(&[3, 1, 2]));
+    let mut run = tolerance(
+        ToleranceKind::CircularRunout,
+        ToleranceTarget::Feature(FeatureId(5)),
+        "0.02",
+    );
+    run.datums = Some(system(&[0, 1]));
+    let mut total = tolerance(
+        ToleranceKind::TotalRunout,
+        ToleranceTarget::Feature(FeatureId(6)),
+        "0.03",
+    );
+    total.datums = Some(system(&[0]));
+    let mut prof = tolerance(
+        ToleranceKind::SurfaceProfile,
+        ToleranceTarget::Feature(FeatureId(9)),
+        "0.1",
+    );
+    prof.datums = Some(system(&[0, 1]));
+    p.tolerances = vec![
+        tolerance(
+            ToleranceKind::Flatness,
+            ToleranceTarget::Feature(FeatureId(0)),
+            "0.02",
+        ),
+        pos,
+        perp,
+        par,
+        run,
+        total,
+        prof,
+    ];
+    p.general = vec![GeneralTolerance::Class {
+        text: "ISO 2768-mK".into(),
+        standard: pmi::standards::Iso2768::recognise("ISO 2768-mK"),
+    }];
+    p.material = Some(Material::new("Aluminium 6082-T6".into()));
+    p.attributes = vec![{
+        let mut built = AttributeSet::default();
+        built.name = "inspection".into();
+        built.on = Some(NoteOwner::Feature(FeatureId(4)));
+        built.items = vec![("gauge".into(), AttributeValue::Text("plug".into()))];
+        built
+    }];
+    p.attributes.extend(part_notes());
+    p.surface_textures = textures(Some(FeatureId(9)));
+    let (edit, _) = pmi::write(
+        &f.doc,
+        &f.parts,
+        &[(PartId(0), p)],
+        Mode::Replace,
+        PresentationPolicy::RemovePresentation,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    f.doc.apply(&edit).unwrap().bytes
+}
+
 fn write_dir() -> PathBuf {
     common::fixtures().join(if cfg!(feature = "presentation") {
         "ap242/write-presentation"
@@ -4178,16 +4174,28 @@ fn export_written_files() {
     }
 }
 
+/// Each written case, written twice on one machine, is the same bytes: the writer is
+/// deterministic, whatever tolerance the committed files are compared with.
+#[test]
+fn written_twice_is_the_same_bytes() {
+    let (first, second) = (written_cases(), written_cases());
+    for ((name, a), (_, b)) in first.into_iter().zip(second) {
+        assert!(a == b, "{name}: two writes differ");
+    }
+}
+
 /// The committed written files are what the writer writes now; re-export them when this fails.
 #[test]
 fn written_files_are_the_writers_current_output() {
     for (name, bytes) in written_cases() {
         let Some(bytes) = bytes else { continue };
         let committed = file_bytes(&write_dir().join(format!("{name}.step.gz")));
-        assert!(
-            committed == bytes,
-            "{name}: the writer's output changed; run export_written_files"
-        );
+        // Equivalent as data, reals to a part in 1e9: a last bit another platform's arithmetic
+        // leaves is not a change (Paul, #406); `written_twice_is_the_same_bytes` pins that
+        // the writer itself is deterministic.
+        if let Err(at) = common::step_equivalent::step_equivalent(&committed, &bytes, 1e-9) {
+            panic!("{name}: the writer's output changed ({at}); run export_written_files");
+        }
         let doc = Document::parse(bytes).unwrap();
         common::pmi_conformance::assert_conforms(&doc);
         assert_composite_components(&doc);
@@ -5974,6 +5982,48 @@ fn occurrence_lines(doc: &Document, occurrence: u64) -> Vec<Vec<haecceity::geom:
         })
         .collect()
 }
+/// How far a point is inside the part's outline as seen in a plane (normal, x axis): the
+/// shortest distance out of the part's bounds projected into the plane; 0 outside them.
+fn clear_distance(
+    bounds: haecceity::geom::Bounds,
+    at: [f64; 3],
+    normal: [f64; 3],
+    x: [f64; 3],
+) -> f64 {
+    use haecceity::geom;
+    let y = geom::cross(normal, x);
+    let mut lo = [f64::INFINITY; 2];
+    let mut hi = [f64::NEG_INFINITY; 2];
+    for i in 0..8 {
+        let c = [
+            if i & 1 == 0 {
+                bounds.min[0]
+            } else {
+                bounds.max[0]
+            },
+            if i & 2 == 0 {
+                bounds.min[1]
+            } else {
+                bounds.max[1]
+            },
+            if i & 4 == 0 {
+                bounds.min[2]
+            } else {
+                bounds.max[2]
+            },
+        ];
+        for (k, axis) in [x, y].into_iter().enumerate() {
+            let t = geom::dot(c, axis);
+            lo[k] = lo[k].min(t);
+            hi[k] = hi[k].max(t);
+        }
+    }
+    let p = [geom::dot(at, x), geom::dot(at, y)];
+    (0..2)
+        .flat_map(|k| [p[k] - lo[k], hi[k] - p[k]])
+        .fold(f64::INFINITY, f64::min)
+        .max(0.)
+}
 fn annotation_basis(doc: &Document, callout: u64) -> ([f64; 3], [f64; 3], [f64; 3]) {
     let plane=doc.ids().find(|&id|matches!(doc.get(id),Some(RawEntity::Simple{name,..}) if name.eq_ignore_ascii_case("annotation_plane")) && refs_of(doc,id).contains(&callout)).unwrap();
     let geometric = refs_of(doc, plane)[1];
@@ -6140,9 +6190,29 @@ fn sample_datums_and_frames(doc: &Document, read: &PmiRead, def: &PartDefinition
             feature_bounds.merge(&part.face_bounds(f));
         }
         let extent = feature_bounds.max_extent();
+        // #403 (approved: callouts at the hole's mouth and clear of the part): a frame stands at
+        // the nearest clear spot, so its nearest ink is at most what it takes to clear the
+        // part's outline in the frame's plane plus 6 text heights of slack from its feature
+        // (a frame under its size or thread is a row further out, and a step aside of a
+        // dimension's extension line running out past the feature; 5 before extension lines
+        // were kept clear their whole length), and never more than a quarter of the part's
+        // diagonal. (Before, its leader within a quarter of the
+        // feature's extent, which held only while frames stood over the part.)
+        let (_, normal, x_axis) = annotation_basis(doc, callout);
+        // The layout's capital height for this part (`placement::text_height`).
+        let text = 0.5 + 0.018 * largest;
+        let clear = clear_distance(part.bounds(), leader[0], normal, x_axis);
+        let diagonal = part.bounds().diagonal();
+        let nearest = lines[..lines.len() - 1]
+            .iter()
+            .flatten()
+            .map(|q| geom::dist(*q, leader[0]))
+            .fold(f64::INFINITY, f64::min);
         assert!(
-            reach <= 0.25 * extent,
-            "frame #{callout}: leader {reach} exceeds 0.25 * feature extent {extent}"
+            nearest <= (clear + 6. * text).min(0.25 * diagonal),
+            "frame #{callout}: nearest ink {nearest} exceeds {clear} to clear the part + 6 text \
+             heights ({text}), capped at a quarter of the diagonal {diagonal} (feature extent \
+             {extent}, leader {reach})"
         );
         println!(
             "frame #{callout} leader={reach:.6}, feature extent={extent:.6} ({:.6} part lengths)",
@@ -7374,7 +7444,11 @@ fn absent_settings_add_no_notes_and_append_does_not_restate_foreign_settings() {
     };
     let w = write(&carried, &[(PartId(0), new.clone())], Mode::Add).unwrap();
     assert_verified_as(&carried, &w, &new, Mode::Add);
-    assert_notes_add_preserves_other_bytes(&carried.doc, &original.read.saved_views[0], &w);
+    assert_notes_add_preserves_other_bytes(
+        &carried.doc,
+        &views_but_callouts(&original.read.saved_views)[0],
+        &w,
+    );
     assert_notes_clear(&w.doc);
     let new_notes: Vec<_> = w
         .added()
@@ -9066,7 +9140,11 @@ fn shared_carrier_isolation_tracks_add_sharing_and_datum_promotion() {
     let retained = write(&input, &[(PartId(0), add.clone())], Mode::Add).unwrap();
     assert_verified_as(&input, &retained, &add, Mode::Add);
     #[cfg(feature = "presentation")]
-    assert_notes_add_preserves_other_bytes(&input.doc, &initial.read.saved_views[0], &retained);
+    assert_notes_add_preserves_other_bytes(
+        &input.doc,
+        &views_but_callouts(&initial.read.saved_views)[0],
+        &retained,
+    );
     #[cfg(not(feature = "presentation"))]
     assert_original_entities_unchanged(&input.doc, &retained.doc);
     assert!(
@@ -9575,8 +9653,9 @@ fn notes_saved_view_frames_part_and_ink_and_roundtrips() {
     assert!(refs_of(doc, global).contains(&plane));
     let reopened = open_bytes(w.doc.bytes().to_vec());
     let again = written(&reopened, &w.read.parts[0]);
-    assert_eq!(again.read.saved_views.len(), 1);
-    assert!(again.read.saved_views[0].is_default);
+    let views = views_but_callouts(&again.read.saved_views);
+    assert_eq!(views.len(), 1);
+    assert!(views[0].is_default);
     let removed = write(&reopened, &[(PartId(0), PartPmi::default())], Mode::Remove).unwrap();
     assert!(removed.read.saved_views.is_empty());
     for id in [
@@ -9597,7 +9676,7 @@ fn notes_saved_view_frames_part_and_ink_and_roundtrips() {
 #[test]
 fn notes_add_keeps_existing_default_and_reports_an_ordinary_view() {
     let w = written(&gap_spool(), &settings_pmi());
-    let model = w.read.saved_views[0].representation;
+    let model = views_but_callouts(&w.read.saved_views)[0].representation;
     let RawEntity::Simple {
         name, attributes, ..
     } = w.doc.get(model).unwrap()
@@ -9627,8 +9706,9 @@ fn notes_add_keeps_existing_default_and_reports_an_ordinary_view() {
             .count(),
         1
     );
-    assert_eq!(added.read.saved_views.len(), 2);
-    assert!(!added.read.saved_views[1].is_default);
+    let views = views_but_callouts(&added.read.saved_views);
+    assert_eq!(views.len(), 2);
+    assert!(!views[1].is_default);
     assert!(
         added
             .report
@@ -9682,7 +9762,12 @@ fn notes_on_several_planes_leave_add_views_unchanged_and_report_a_fact() {
     for id in before.doc.ids() {
         assert_same_record(&before.doc, &added.doc, id);
     }
-    assert_eq!(added.read.saved_views, w.read.saved_views);
+    // The views are as they were, and the added model is a view of its own (#407: a camera).
+    assert_eq!(
+        views_but_callouts(&added.read.saved_views),
+        views_but_callouts(&w.read.saved_views)
+    );
+    assert_eq!(added.read.saved_views.len(), w.read.saved_views.len() + 1);
     assert!(
         added
             .report
@@ -9709,7 +9794,7 @@ fn source_general_notes_on_several_planes_have_no_notes_view() {
     .unwrap();
     let f = open_bytes(bytes);
     let read = pmi::read(&f.doc, &f.parts).unwrap();
-    assert!(read.saved_views.is_empty());
+    assert!(views_but_callouts(&read.saved_views).is_empty());
     assert!(
         report
             .saved_view_findings
@@ -9724,7 +9809,7 @@ fn source_general_notes_on_several_planes_have_no_notes_view() {
 #[test]
 fn foreign_saved_view_camera_survives_without_duplicating_replaced_ink() {
     let w = written(&gap_spool(), &settings_pmi());
-    let view = w.read.saved_views[0].clone();
+    let view = views_but_callouts(&w.read.saved_views)[0].clone();
     let RawEntity::Simple {
         name, attributes, ..
     } = w.doc.get(view.representation).unwrap()
@@ -9820,8 +9905,9 @@ fn coplanar_source_general_notes_share_one_saved_view_plane() {
     assert!(report.saved_view_findings.is_empty());
     let f = open_bytes(bytes);
     let read = pmi::read(&f.doc, &f.parts).unwrap();
-    assert_eq!(read.saved_views.len(), 1);
-    let view = &read.saved_views[0];
+    let views = views_but_callouts(&read.saved_views);
+    assert_eq!(views.len(), 1);
+    let view = &views[0];
     assert_eq!(view.name, "Notes");
     assert!(view.is_default);
     assert_eq!(view.contents.len(), 5);
@@ -9918,7 +10004,7 @@ fn foreign_saved_views_do_not_orphan_semantic_placeholders() {
 #[test]
 fn add_reuses_owned_notes_model_and_camera_up_is_upright() {
     let w = written(&gap_spool(), &settings_pmi());
-    let old = w.read.saved_views[0].clone();
+    let old = views_but_callouts(&w.read.saved_views)[0].clone();
     let before = open_bytes(w.doc.bytes().to_vec());
     let added = write(
         &before,
@@ -9930,8 +10016,9 @@ fn add_reuses_owned_notes_model_and_camera_up_is_upright() {
         Mode::Add,
     )
     .unwrap();
-    assert_eq!(added.read.saved_views.len(), 1);
-    let view = &added.read.saved_views[0];
+    let views = views_but_callouts(&added.read.saved_views);
+    assert_eq!(views.len(), 1);
+    let view = &views[0];
     assert_eq!(view.id, old.id);
     assert_eq!(view.representation, old.representation);
     assert!(view.is_default);
@@ -10006,14 +10093,17 @@ fn edition_one_add_notes_succeeds_without_upgrading_or_repairing_source() {
 fn nist_replace_presentation_counts_match_main() {
     use common::pmi_usage::is_a;
     // #395: one generated symbol per datum target, and a second occurrence on the
-    // surface for each point, circle, rectangle and circular-curve target.
+    // surface for each point, circle, rectangle and circular-curve target. #407: a source
+    // callout the replacement takes a part of goes whole (CTC-02's note Text.1, one of
+    // FTC-06's and six of STC-10's had stayed without it: 37 → 36, 64 → 63, 96 → 90 kept
+    // callouts, their occurrences and parts removed with them).
     for (name, callouts, occurrences, removed) in [
         ("nist_ctc_01_asme1_ap242-e1", 21, 21, 487),
-        ("nist_ctc_02_asme1_ap242-e2", 37 + 9, 37 + 9 + 9, 1473),
+        ("nist_ctc_02_asme1_ap242-e2", 36 + 9, 36 + 9 + 9, 1492),
         ("nist_ctc_03_asme1_ap242-e2", 29, 30, 939),
         ("nist_ctc_05_asme1_ap242", 20 + 2, 40 + 2 + 2, 96),
-        ("nist_ftc_06_asme1_ap242-e2", 64 + 6, 65 + 6 + 2, 2066),
-        ("nist_stc_10_asme1_ap242-e2", 96, 96, 2459),
+        ("nist_ftc_06_asme1_ap242-e2", 63 + 6, 64 + 6 + 2, 2081),
+        ("nist_stc_10_asme1_ap242-e2", 90, 90, 2635),
     ] {
         let input = fixture(&format!("ap242/nist/{name}.stp.gz"));
         let mut p = pmi::read(&input.doc, &input.parts).unwrap().parts;
@@ -10366,4 +10456,199 @@ fn derived_aspects_with_equal_supplemental_points_write_and_read_back() {
         })
         .collect();
     assert_eq!(points.len(), 2);
+}
+
+/// #406: the writer's choices do not hang on rounding noise. every_kind written from its part
+/// turned by a picoradian (every point and direction moved in its last bits, as another
+/// platform's libm moves them) writes the same entities, every number within a part in 1e6:
+/// no callout changes its hole, rim, side or slot. (Before #406's fix a datum symbol moved
+/// 80 mm.) Bit-for-bit agreement across platforms is `written_files_are_the_writers_current_output`
+/// on each CI platform.
+#[cfg(feature = "presentation")]
+#[test]
+fn written_choices_do_not_depend_on_rounding_noise() {
+    let input = spool().doc.bytes().to_vec();
+    let turned = |turn: f64, axes: (usize, usize)| {
+        let text = String::from_utf8(input.clone()).unwrap();
+        let mut out = String::new();
+        for line in text.lines() {
+            let entity = ["DIRECTION('',(", "CARTESIAN_POINT('',("]
+                .into_iter()
+                .find_map(|kind| line.split_once(kind).map(|(id, rest)| (id, kind, rest)));
+            match entity {
+                Some((id, kind, rest)) if rest.ends_with("));") => {
+                    let v: Vec<f64> = rest
+                        .trim_end_matches("));")
+                        .split(',')
+                        .map(|v| v.trim().parse().unwrap())
+                        .collect();
+                    let mut w = v.clone();
+                    let (i, j) = axes;
+                    if v.len() == 3 {
+                        w[i] = v[i] - turn * v[j];
+                        w[j] = v[j] + turn * v[i];
+                    }
+                    let w: Vec<_> = w.iter().map(|x| format!("{x:.17E}")).collect();
+                    out.push_str(&format!("{id}{kind}{}));", w.join(",")));
+                }
+                _ => out.push_str(line),
+            }
+            out.push('\n');
+        }
+        out.into_bytes()
+    };
+    // The entities the writer adds, as written.
+    let added = |input: Vec<u8>| {
+        let f = open_bytes(input);
+        let first = f.doc.max_id();
+        let text = String::from_utf8(every_kind_written(f)).unwrap();
+        text.lines()
+            .filter(|l| {
+                l.strip_prefix('#')
+                    .and_then(|l| l.split_once('='))
+                    .and_then(|(id, _)| id.trim().parse::<u64>().ok())
+                    .is_some_and(|id| id > first)
+            })
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    // Every number within a part in 1e6 (absolute below 1), all else exact.
+    let near = |a: &str, b: &str| {
+        let split = |s: &str| -> Vec<String> {
+            let mut parts = Vec::new();
+            let mut cur = String::new();
+            for c in s.chars() {
+                if "(),".contains(c) {
+                    parts.push(std::mem::take(&mut cur));
+                    parts.push(c.to_string());
+                } else {
+                    cur.push(c);
+                }
+            }
+            parts.push(cur);
+            parts
+        };
+        let (x, y) = (split(a), split(b));
+        x.len() == y.len()
+            && x.iter().zip(&y).all(|(p, q)| {
+                p == q
+                    || match (p.parse::<f64>(), q.parse::<f64>()) {
+                        (Ok(u), Ok(v)) => (u - v).abs() <= 1e-6 * u.abs().max(v.abs()).max(1.),
+                        _ => false,
+                    }
+            })
+    };
+    let base = added(input.clone());
+    let mut moved = Vec::new();
+    for (turn, axes) in [
+        (1e-12, (0, 1)),
+        (-4e-12, (1, 2)),
+        (1.2e-12, (0, 2)),
+        (5e-12, (1, 2)),
+    ] {
+        let got = added(turned(turn, axes));
+        assert_eq!(base.len(), got.len(), "turned {turn:e} about {axes:?}");
+        moved.extend(
+            base.iter()
+                .zip(&got)
+                .filter(|(a, b)| !near(a, b))
+                .take(3)
+                .map(|(a, b)| format!("{turn:e} {axes:?}: {a:.120} / {b:.120}")),
+        );
+    }
+    assert!(moved.is_empty(), "{moved:#?}");
+}
+
+/// #407: a source callout goes whole or stays whole. CTC-02 rewritten with its targets only:
+/// every source callout that is still there has every occurrence it had, and its annotation
+/// plane, associations and representation links still name it; the note `Text.1`, whose
+/// placeholder (anchor and leader) the replacement takes, is gone with all its parts (kept
+/// without it, Solid Edge drew its text as a fan from the origin). And the written "PMI
+/// callouts" model is a view with a camera, an isometric from +X +Y +Z (Solid Edge opened the
+/// camera-less model from below).
+#[cfg(feature = "presentation")]
+#[test]
+fn a_source_callout_goes_whole_and_the_written_view_has_a_camera() {
+    use common::pmi_usage::{is_a, reference};
+    let f = fixture("ap242/nist/nist_ctc_02_asme1_ap242-e2.stp.gz");
+    let read = pmi::read(&f.doc, &f.parts).unwrap();
+    let p = common::pmi_targets::with_occt_probes(common::pmi_targets::from_read(&read.parts[0]));
+    let w = written(&f, &p);
+    let contents = |doc: &Document, id: u64| match doc.get(id) {
+        Some(RawEntity::Simple { attributes, .. }) => attributes.get(1).cloned(),
+        _ => None,
+    };
+    let holders = |doc: &Document, id: u64| -> BTreeSet<u64> {
+        doc.referrers(id)
+            .iter()
+            .copied()
+            .filter(|&r| {
+                ["draughting_model_item_association", "annotation_plane"]
+                    .iter()
+                    .chain(&["characterized_item_within_representation"])
+                    .any(|ty| is_a(doc, r, ty))
+            })
+            .collect()
+    };
+    let mut kept = 0;
+    for id in f
+        .doc
+        .ids()
+        .filter(|&id| is_a(&f.doc, id, "draughting_callout"))
+    {
+        if w.doc.get(id).is_none() {
+            continue;
+        }
+        kept += 1;
+        assert_eq!(
+            contents(&f.doc, id),
+            contents(&w.doc, id),
+            "callout #{id} kept without all its occurrences"
+        );
+        let lost: Vec<_> = holders(&f.doc, id)
+            .into_iter()
+            .filter(|r| w.doc.get(*r).is_none())
+            .collect();
+        assert!(lost.is_empty(), "callout #{id} kept without {lost:?}");
+    }
+    let names = |doc: &Document, name: &str| {
+        doc.ids()
+            .filter(|&id| {
+                matches!(doc.get(id), Some(RawEntity::Simple { attributes, .. })
+                    if attributes.first() == Some(&Attribute::String(name.into())))
+            })
+            .count()
+    };
+    assert!(names(&f.doc, "Text.1") > 0);
+    assert_eq!(names(&w.doc, "Text.1"), 0, "Text.1 is removed completely");
+    println!("{kept} source callouts kept whole");
+    // It reads again as written (`written` asserts the read-back), and has its view.
+    let view = w
+        .read
+        .saved_views
+        .iter()
+        .find(|v| v.name == "PMI callouts")
+        .expect("the written model is a view");
+    assert!(is_a(&w.doc, view.camera, "camera_model_d3"));
+    let vrs = reference(
+        &w.doc,
+        view.camera,
+        "camera_model_d3",
+        "view_reference_system",
+    )
+    .unwrap();
+    let axis = reference(&w.doc, vrs, "axis2_placement_3d", "axis").unwrap();
+    let Some(RawEntity::Simple { attributes, .. }) = w.doc.get(axis) else {
+        panic!("axis")
+    };
+    let Some(Attribute::List(ratios)) = attributes.get(1) else {
+        panic!("ratios")
+    };
+    let third = -1. / 3f64.sqrt();
+    for r in ratios {
+        let Attribute::Real(x) = r else {
+            panic!("real")
+        };
+        assert!((x - third).abs() < 1e-12, "{ratios:?}");
+    }
 }

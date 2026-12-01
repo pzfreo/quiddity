@@ -51,7 +51,7 @@
    "practice/schema conflicts": {
     "datum_target.WR5": 9
    },
-   "presentation removed": 1473,
+   "presentation removed": 1492,
    "refuse policy": "refused: 181 presentation blockers of 181",
    "sha256": "99a0a2079ddeb64d05c2432cbe931fa17c89da60d8b0bcb0b11bd0ed94fa2e68"
   },
@@ -66,7 +66,7 @@
    "practice/schema conflicts": {
     "datum_target.WR5": 6
    },
-   "presentation removed": 2066,
+   "presentation removed": 2081,
    "refuse policy": "refused: 194 presentation blockers of 194",
    "retained shared support": [
     302,
@@ -113,7 +113,7 @@
   },
   "nist_stc_06_asme1_ap242-e3": {
    "edition": "undetermined: AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 4 1 4 } has no table; validated against AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 7 1 4 }",
-   "presentation removed": 2291,
+   "presentation removed": 2312,
    "refuse policy": "refused: 218 presentation blockers of 218",
    "sha256": "71777c28da76da0e8a667e4cbe792d5f72c09b5c56440c9744d3d50ca96ecc8d"
   },
@@ -137,7 +137,7 @@
   },
   "nist_stc_10_asme1_ap242-e2": {
    "edition": "undetermined: AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 3 1 4 } has no table; validated against AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 7 1 4 }",
-   "presentation removed": 2459,
+   "presentation removed": 2635,
    "refuse policy": "refused: 135 presentation blockers of 135",
    "sha256": "fba4f46cab1ce1402362038036884631b4a41afe1c9efc5681d358c39db7ed5f"
   },

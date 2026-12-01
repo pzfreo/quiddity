@@ -299,6 +299,19 @@ uses the generated saved-view model. The STEP writer uses the same compact ink
 spacing while retaining its seven-view clearance policy. Text origins and heights come from the actual stroke transform,
 including the span clipping of short dimensions and the tip offset of surface symbols.
 
+`json::presentation::generated_around(semantic, part, placed)` lays out
+`semantic`'s items around graphics already placed: `placed` is another
+presentation of the same part in millimetres (typically `generated` for the items
+Save will write), and its callouts, dimension and extension lines and notes are
+fixed obstacles that never move. It returns an `Arranged` with only the new
+items' `presentation` and its `warnings`; `generated(s, p)` is
+`generated_around(s, p, &Presentation::default()).presentation`. A callout for
+which no spot clear of the part and the fixed graphics exists is placed at the
+best spot available and named in a warning ("…: no spot clear of the part and
+the other graphics; placed at the best available"); it is never laid over a fixed
+graphic silently. The fixed items' own placement is not affected by what is laid
+out around them.
+
 Camera direction points into the scene (negative camera Z), and up is camera Y.
 A draughting model without a camera still supplies a membership group, omitting
 both direction and up. File cameras are never guessed. Generated output supplies

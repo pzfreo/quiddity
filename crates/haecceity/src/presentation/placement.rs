@@ -1,7 +1,9 @@
 //! Feature-local model annotation placement and a deterministic stagger; no sheet layout.
 use super::Callout;
 use crate::geom::{self, Bounds, V3};
-pub use crate::pmi::sites::{callout_site, face_site, feature_site, surface_sites, text_height};
+pub use crate::pmi::sites::{
+    callout_site, callout_sites, face_site, feature_site, shaft_end, surface_sites, text_height,
+};
 
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -21,6 +23,7 @@ struct Packing<'a> {
     columns: Option<&'a [f64]>,
     align_start: bool,
     ink_bounds: bool,
+    /// Rows straddle the anchor (a hole's stack) instead of standing a gap outside it.
     feature_origin: bool,
     scale: Option<f64>,
 }
@@ -35,15 +38,31 @@ pub struct Layout {
     notes_ink: Vec<Vec<V3>>,
     view_local: bool,
     callouts: Vec<Vec<V3>>,
+    /// Datum targets' symbols, kept apart from each other in every view: set beside their
+    /// points, two on faces meeting at a corner could overlap there.
+    marks: Vec<Vec<V3>>,
+    /// Placing a datum target's symbol.
+    target: bool,
+    /// Extension lines to come, with their plane's normal: kept clear in that plane (#403).
+    corridors: Vec<(Vec<V3>, V3)>,
+    /// The part's visible edges seen along each principal direction, in millimetres (#403):
+    /// a callout keeps clear of them as its plane is read.
+    edges: std::sync::Arc<Edges>,
+    mm: f64,
+    /// Whether the last placement found a clear spot.
+    clear: bool,
+    /// The side a shaft's end-on callouts read from (its free end), while placing them.
+    facing: Option<V3>,
+    /// The callouts placed at the best spot available because no spot was clear.
+    unclear: Vec<String>,
     notes_bottom: Option<f64>,
 }
 impl Layout {
     pub fn new(bounds: Bounds) -> Self {
         Self::with_unit(bounds, 1.)
     }
-    /// Generated saved views contain their own annotation planes. Pack parallel
-    /// planes together, without moving text to clear unrelated camera planes.
-    #[cfg(any(feature = "json", test))]
+    /// Pack parallel planes together, without moving text to clear unrelated camera planes.
+    #[cfg(test)]
     pub(crate) fn for_views(bounds: Bounds) -> Self {
         Self {
             view_local: true,
@@ -52,11 +71,8 @@ impl Layout {
     }
     pub fn with_unit(bounds: Bounds, mm_per_unit: f64) -> Self {
         let mut axes = [0, 1, 2];
-        axes.sort_by(|&a, &b| {
-            (bounds.max[b] - bounds.min[b])
-                .total_cmp(&(bounds.max[a] - bounds.min[a]))
-                .then(a.cmp(&b))
-        });
+        let step = 1e-6 * bounds.max_extent().max(1.);
+        axes.sort_by_key(|&a| (-geom::quantized(bounds.max[a] - bounds.min[a], step), a));
         let largest = if bounds.max_extent().is_finite() {
             bounds.max_extent().max(1e-6)
         } else {
@@ -71,6 +87,14 @@ impl Layout {
             notes_ink: Vec::new(),
             view_local: false,
             callouts: Vec::new(),
+            marks: Vec::new(),
+            target: false,
+            corridors: Vec::new(),
+            edges: std::sync::Arc::new(Edges::default()),
+            mm: mm_per_unit,
+            clear: true,
+            facing: None,
+            unclear: Vec::new(),
             notes_bottom: None,
         }
     }
@@ -124,6 +148,79 @@ impl Layout {
             })
             .to_vec(),
         );
+    }
+    /// The part's visible edges (hidden-line projections along the six principal directions,
+    /// millimetres) that callouts keep clear of in their plane's view (#403).
+    pub(crate) fn set_edges(&mut self, part: &crate::Part) {
+        self.edges = std::sync::Arc::new(Edges {
+            part: Some(crate::Part::new(
+                part.faces.clone(),
+                part.edges.clone(),
+                part.solids.clone(),
+            )),
+            views: Default::default(),
+        });
+    }
+    /// The part's edges another layout of the same part keeps clear of.
+    pub(crate) fn share_edges(&mut self, other: &Layout) {
+        self.edges = other.edges.clone();
+    }
+    /// Whether the part stands in front of a point seen from `toward` (one ray).
+    fn hidden_from(&self, at: V3, toward: V3) -> bool {
+        let Some(part) = self.edges.part.as_ref() else {
+            return false;
+        };
+        crate::rays::RayCaster::for_faces(part, (0..part.faces.len()).collect()).any_hit(
+            at.map(|x| x * self.mm),
+            toward,
+            1e-6,
+            1e12,
+        ) == Some(true)
+    }
+    /// The side end-on callouts of the feature being placed read from (a shaft's free end).
+    pub(crate) fn set_facing(&mut self, facing: Option<V3>) {
+        self.facing = facing;
+    }
+    /// The callouts placed so far at the best spot available because none was clear.
+    pub(crate) fn unclear(&self) -> &[String] {
+        &self.unclear
+    }
+    /// Whether reach `a` is nearer than `b` by more than rounding (a part in a million of the
+    /// part, beyond the writer's micro-unit coordinates): two sides or planes a symmetric
+    /// feature gives alike reach keep their listed order, in whatever unit the layout works and
+    /// on whatever platform (#406; an inch file's write and its millimetre preview chose
+    /// different planes for a pattern's frame).
+    pub(crate) fn nearer(&self, a: f64, b: f64) -> bool {
+        a < b - 1e-6 * self.bounds.max_extent().max(self.height)
+    }
+    /// Whether the last placement found a clear spot (else it took its last candidate).
+    pub(crate) fn was_clear(&self) -> bool {
+        self.clear
+    }
+    /// Whether a rectangle in a plane of `normal` keeps `clearance` from the part's visible
+    /// edges as that plane is read.
+    fn clears_edges(&self, rectangle: &[V3], normal: V3, clearance: f64) -> bool {
+        let Some((view, seen)) = self.edges.seen(normal) else {
+            return true;
+        };
+        let quad: Vec<[f64; 2]> = rectangle
+            .iter()
+            .map(|p| view.map(p.map(|x| x * self.mm)))
+            .collect();
+        let c = clearance * self.mm;
+        let lo = [0, 1].map(|k| quad.iter().map(|p| p[k]).fold(f64::INFINITY, f64::min) - c);
+        let hi = [0, 1].map(|k| quad.iter().map(|p| p[k]).fold(f64::NEG_INFINITY, f64::max) + c);
+        seen.near(lo, hi).into_iter().all(|s| {
+            (0..2).any(|k| s[0][k].max(s[1][k]) < lo[k] || s[0][k].min(s[1][k]) > hi[k])
+                || separated(&quad, s, c)
+        })
+    }
+    /// An extension line still to be drawn, in the plane of the given normal: a callout in that
+    /// plane keeps clear of it there (#403: a pattern's size across its locating dimensions').
+    pub(crate) fn reserve_corridor(&mut self, line: &[V3], normal: V3) {
+        if line.len() >= 2 {
+            self.corridors.push((line.to_vec(), normal));
+        }
     }
     /// ISO 1302's actual tip touches an interior face site; its legs rise normally.
     /// A small fixed list of interior stations avoids existing annotation ink.
@@ -314,119 +411,151 @@ impl Layout {
     pub fn on_face(&mut self, anchor: V3, outward: V3, c: &Callout) -> Placed {
         self.face_callout(anchor, outward, c, None)
     }
+    /// A datum target's symbol on its face: beside its point (#403).
+    pub(crate) fn on_target(&mut self, anchor: V3, outward: V3, c: &Callout) -> Placed {
+        self.target = true;
+        let p = self.face_callout(anchor, outward, c, None);
+        self.target = false;
+        p
+    }
     pub fn on_feature(&mut self, anchor: V3, outward: V3, c: &Callout, extent: f64) -> Placed {
-        self.feature_callout(anchor, outward, c, extent, Packing::default())
+        self.feature_callout(anchor, outward, None, c, extent, Packing::default())
     }
     /// A text label reserves its actual ink, without the notation cell's padding.
-    pub(crate) fn on_label(&mut self, anchor: V3, outward: V3, c: &Callout, extent: f64) -> Placed {
-        self.feature_callout(
-            anchor,
-            outward,
-            c,
-            extent,
-            Packing {
-                ink_bounds: true,
-                ..Packing::default()
-            },
-        )
-    }
-    /// Attach a control frame near its first cell rather than centring its whole
-    /// potentially long datum-reference row on the feature.
-    #[cfg(feature = "json")]
-    pub(crate) fn on_control(
+    /// `end_on`: a hole's axis out of its mouth ([`callout_site`]); the label then lies in the
+    /// hole's end-on plane, read from outside the mouth.
+    pub(crate) fn on_label(
         &mut self,
         anchor: V3,
         outward: V3,
+        end_on: Option<V3>,
         c: &Callout,
         extent: f64,
     ) -> Placed {
         self.feature_callout(
             anchor,
             outward,
+            end_on,
             c,
             extent,
             Packing {
-                align_start: true,
+                ink_bounds: true,
                 ..Packing::default()
             },
         )
     }
-    /// Pack related ink together in one plane. On a hole (`hole`) the size stands above
-    /// its control frames and the hole lies in the first inter-callout gap, so neither row
-    /// has to drift a full stack height away from a small bore. Elsewhere the callouts
-    /// stand side by side, size first, a gap outside the feature, as a single callout does.
+    /// Pack related ink together in one plane, the size first, each callout with its own
+    /// leader from the feature. On a hole (`hole`; at its mouth, `end_on` as for
+    /// [`Layout::on_label`]) the rows straddle the site, the hole lying in the first gap, so that no row drifts a stack
+    /// height from a small bore; the rows below stand over the opening. Elsewhere all rows
+    /// stand outside the feature, as a single callout does (#403: straddling put the lower
+    /// rows inside a shaft), stepped so that the nearer a row is, the farther along it starts:
+    /// each leader then passes clear of the nearer rows' ends instead of across them.
     pub(crate) fn stack(
         &mut self,
         anchor: V3,
         outward: V3,
+        end_on: Option<V3>,
         hole: bool,
         callouts: &[&Callout],
         extent: f64,
     ) -> Vec<Placed> {
         let gap = 0.2 * self.height;
-        let mut combined = Callout::default();
-        let mut transforms = vec![];
-        let mut top = -gap / 2.;
-        let mut right = 0.;
-        for (i, c) in callouts.iter().enumerate() {
-            let mut ink = Bounds::empty();
-            for p in c.polylines().iter().flatten() {
-                ink.add([p[0], p[1], 0.]);
+        let step = 0.5 * self.height;
+        let n = callouts.len();
+        // Rows in local coordinates; `reversed` when the placed plane's up runs toward the
+        // feature, so that the nearest row is still the one starting farthest along.
+        let build = |reversed: bool| {
+            let mut combined = Callout::default();
+            let mut transforms = vec![];
+            let mut top = -gap / 2.;
+            // Off a hole, rows from the last (the bottom) up: the size on top, above its
+            // frames, as a drawing stacks them.
+            let mut rows_y = vec![0.; n];
+            let mut above = 0.;
+            for i in (0..n).rev() {
+                let mut ink = Bounds::empty();
+                for p in callouts[i].polylines().iter().flatten() {
+                    ink.add([p[0], p[1], 0.]);
+                }
+                let scale = (self.height / 3.).min(
+                    0.32 * self.bounds.max_extent().max(self.height) / callouts[i].size[0].max(1.),
+                );
+                let y = if i == n - 1 { gap / 2. } else { above + gap } - ink.min[1] * scale;
+                above = y + ink.max[1] * scale;
+                rows_y[i] = y;
             }
-            let scale = (self.height / 3.)
-                .min(0.32 * self.bounds.max_extent().max(self.height) / c.size[0].max(1.));
-            let offset = if !hole {
-                // Off a hole, the callouts stand side by side in one row outside the
-                // feature (#403): rows straddling the site put the lower ones inside a
-                // shaft, and rows stacked outward put each leader across the nearer rows.
-                let x = if i == 0 {
-                    -c.runs[0].at[0] * scale
+            for (i, c) in callouts.iter().enumerate() {
+                let mut ink = Bounds::empty();
+                for p in c.polylines().iter().flatten() {
+                    ink.add([p[0], p[1], 0.]);
+                }
+                let scale = (self.height / 3.)
+                    .min(0.32 * self.bounds.max_extent().max(self.height) / c.size[0].max(1.));
+                let offset = if hole {
+                    let y = if i == 0 {
+                        gap / 2. - ink.min[1] * scale
+                    } else {
+                        top - ink.max[1] * scale
+                    };
+                    if i > 0 {
+                        top = y + ink.min[1] * scale - gap;
+                    }
+                    [-c.runs[0].at[0] * scale, y]
                 } else {
-                    right - ink.min[0] * scale
+                    let y = rows_y[i];
+                    // Row k of n from the feature starts (n - 1 - k) steps along: the bottom
+                    // row is nearest unless the plane's up runs toward the feature.
+                    let k = if reversed { i } else { n - 1 - i };
+                    let start = gap + (n - 1 - k) as f64 * step;
+                    [start - ink.min[0] * scale, y]
                 };
-                right = x + ink.max[0] * scale + self.height;
-                [x, gap / 2. - ink.min[1] * scale]
-            } else if i == 0 {
-                [-c.runs[0].at[0] * scale, gap / 2. - ink.min[1] * scale]
-            } else {
-                [-c.runs[0].at[0] * scale, top - ink.max[1] * scale]
-            };
-            let y = offset[1];
-            transforms.push((offset, scale, ink));
-            for line in c.polylines() {
-                combined
-                    .strokes
-                    .extend(
-                        line.windows(2)
-                            .map(|w| [w[0], w[1]])
-                            .map(|edge: [[f64; 2]; 2]| {
+                transforms.push((offset, scale, ink));
+                for line in c.polylines() {
+                    combined
+                        .strokes
+                        .extend(line.windows(2).map(|w| [w[0], w[1]]).map(
+                            |edge: [[f64; 2]; 2]| {
                                 edge.map(|p| [p[0] * scale + offset[0], p[1] * scale + offset[1]])
-                            }),
-                    );
+                            },
+                        ));
+                }
             }
-            if i > 0 {
-                top = y + ink.min[1] * scale - gap;
+            combined.runs.push(super::Text {
+                text: String::new(),
+                at: [0., 0.],
+                size: 3.,
+            });
+            combined.cells.push(String::new());
+            (combined, transforms)
+        };
+        let packing = Packing {
+            ink_bounds: true,
+            align_start: true,
+            // Beside the feature before farther out: a reserved extension line through the
+            // feature's centre need not push the stack off the part (#403).
+            columns: Some(if hole {
+                // A hole's straddling stack shifts along in small steps first: its leaders
+                // stay short (#403, a crowded hole beside a slot).
+                &[0., 0.25, -0.25, 0.5, -0.5, 1., -1., 2., -2.][..]
+            } else {
+                &[0., 1., -1., 2., -2., 3., -3.][..]
+            }),
+            feature_origin: hole,
+            scale: Some(1.),
+        };
+        let (mut combined, mut transforms) = build(false);
+        if !hole && n > 1 {
+            let mut trial = self.clone();
+            let p = trial.feature_callout(anchor, outward, end_on, &combined, extent, packing);
+            if geom::dot(geom::cross(p.normal, p.along), outward) < 0. {
+                (combined, transforms) = build(true);
             }
         }
-        combined.runs.push(super::Text {
-            text: String::new(),
-            at: [0., 0.],
-            size: 3.,
-        });
-        combined.cells.push(String::new());
-        let p = self.feature_callout(
-            anchor,
-            outward,
-            &combined,
-            extent,
-            Packing {
-                ink_bounds: true,
-                align_start: true,
-                feature_origin: hole,
-                scale: Some(1.),
-                ..Packing::default()
-            },
-        );
+        let p = self.feature_callout(anchor, outward, end_on, &combined, extent, packing);
+        if !self.clear {
+            self.unclear.extend(callouts.iter().map(|c| c.notation()));
+        }
         let up = geom::cross(p.normal, p.along);
         callouts
             .iter()
@@ -467,6 +596,7 @@ impl Layout {
         &mut self,
         anchor: V3,
         outward: V3,
+        end_on: Option<V3>,
         c: &Callout,
         extent: f64,
         packing: Packing<'_>,
@@ -474,19 +604,45 @@ impl Layout {
         let outward = geom::unit(outward).unwrap_or([0., 0., 1.]);
         let mut best = None;
         // Try both readable tangents around the feature normal. A small bore need
-        // not inherit a view in which its frame collides with a nearby datum.
-        for k in self.axes {
-            let mut a = [0.; 3];
-            a[k] = 1.;
-            let Some(along) = geom::unit(geom::sub(a, geom::scale(outward, geom::dot(a, outward))))
-            else {
-                continue;
-            };
+        // not inherit a view in which its frame collides with a nearby datum. A hole
+        // called out at its mouth takes only its end-on plane (#403).
+        let mut tangents: Vec<V3> = self
+            .axes
+            .iter()
+            .filter_map(|&k| {
+                let mut a = [0.; 3];
+                a[k] = 1.;
+                // Not an axis along the normal: its rounding residue is no direction.
+                let p = geom::sub(a, geom::scale(outward, geom::dot(a, outward)));
+                (geom::norm(p) > 0.5).then(|| geom::unit(p)).flatten()
+            })
+            .collect();
+        if let Some(axis) = end_on {
+            tangents.retain(|&along| {
+                geom::unit(geom::cross(along, outward))
+                    .is_some_and(|n| geom::dot(n, axis).abs() > 1. - 1e-6)
+            });
+            if tangents.is_empty() {
+                tangents.extend(geom::unit(geom::cross(axis, outward)));
+            }
+        }
+        for mut along in tangents {
             let Some(mut normal) = geom::unit(geom::cross(along, outward)) else {
                 continue;
             };
-            if faces_away(normal) {
+            // A hole's end-on callout reads from outside its mouth, and a shaft's from its free
+            // end, upright there (#403).
+            let toward = end_on.or(self
+                .facing
+                .filter(|d| geom::dot(normal, *d).abs() > 1. - 1e-6));
+            if toward.map_or(faces_away(normal), |axis| geom::dot(normal, axis) < 0.) {
                 normal = geom::scale(normal, -1.);
+            }
+            if toward.is_some() {
+                let up = geom::cross(normal, along);
+                if up[2] < -1e-9 || (up[2].abs() <= 1e-9 && up[1] < -1e-9) {
+                    along = geom::scale(along, -1.);
+                }
             }
             let mut candidate = self.clone();
             let p = candidate.draw_columns(
@@ -516,8 +672,12 @@ impl Layout {
                     .map(|q| geom::dist(anchor, *q))
                     .fold(0., f64::max)
             };
-            if best.as_ref().is_none_or(|(r, _, _)| reach < *r) {
-                best = Some((reach, p, candidate));
+            // A clear spot first, then the nearest.
+            let score = (!candidate.clear, reach);
+            if best.as_ref().is_none_or(|(r, _, _): &((bool, f64), _, _)| {
+                (!score.0 && r.0) || (score.0 == r.0 && self.nearer(score.1, r.1))
+            }) {
+                best = Some((score, p, candidate));
             }
         }
         if let Some((_, p, layout)) = best {
@@ -554,7 +714,7 @@ impl Layout {
                 .flatten()
                 .map(|p| geom::dist(anchor, *p))
                 .fold(0., f64::max);
-            if best.as_ref().is_none_or(|(r, _, _)| reach < *r) {
+            if best.as_ref().is_none_or(|(r, _, _)| self.nearer(reach, *r)) {
                 best = Some((reach, placed, candidate));
             }
         }
@@ -573,10 +733,24 @@ impl Layout {
         extent: Option<f64>,
     ) -> Placed {
         let outward = geom::unit(outward).unwrap_or([0., 0., 1.]);
-        let along = self.along(outward);
+        let mut along = self.along(outward);
         let mut view = geom::unit(geom::cross(along, outward)).unwrap_or([0., -1., 0.]);
         if faces_away(view) {
             view = geom::scale(view, -1.);
+        }
+        // Read from a side the part does not hide (a target on an inner wall, #403): turned
+        // about the face normal, the text stays upright.
+        let lift = geom::add(anchor, geom::scale(outward, self.height));
+        if self.hidden_from(lift, view) {
+            view = geom::scale(view, -1.);
+            along = geom::scale(along, -1.);
+            if self.hidden_from(lift, view) && !self.hidden_from(lift, outward) {
+                // Hidden both ways (a target inside a pocket): the callout lies on its face,
+                // read from in front of it, beside the point.
+                let aside = self.along(outward);
+                let across = geom::unit(geom::cross(aside, outward)).unwrap_or(along);
+                return self.draw(anchor, [across, aside, outward], c, true, extent);
+            }
         }
         self.draw(anchor, [along, outward, view], c, true, extent)
     }
@@ -640,11 +814,16 @@ impl Layout {
                 })
                 .to_vec()
         };
-        let columns: &[f64] = packing.columns.unwrap_or(if face && c.cells.len() == 1 {
-            &[0.]
-        } else {
-            &[0., -1., 1., -2., 2., -3., 3.]
-        });
+        let columns: &[f64] = packing
+            .columns
+            .unwrap_or(if self.target && c.cells.len() == 1 {
+                // Straight out from its point, or beside that spot when another symbol has it.
+                &[0., -1., 1.]
+            } else if face && c.cells.len() == 1 {
+                &[0.]
+            } else {
+                &[0., -1., 1., -2., 2., -3., 3.]
+            });
         let gap = feature_extent.map_or(0.6 * h, |e| (0.6 * h).min(0.12 * e))
             + 2.4 * f64::from(c.leader_rings > 0) * h;
         let mut candidates: Vec<_> = (0..8)
@@ -652,15 +831,30 @@ impl Layout {
                 columns.iter().map(move |&column| {
                     let a = column * (width / 2. + feature_extent.map_or(2. * h, |_| gap));
                     let b = gap + row as f64 * (height + h);
-                    (row, column, a.hypot(b))
+                    (row, column, libm::hypot(a, b))
                 })
             })
             .collect();
-        candidates.sort_by(|a, b| a.2.total_cmp(&b.2));
+        // Nearest first; equal reaches (a column either side) keep their listed order, whatever
+        // rounding separates them (#406).
+        let step = 1e-9 * self.bounds.max_extent().max(1.);
+        candidates.sort_by_key(|c| geom::quantized(c.2, step));
         // Saved-plane packing can keep growing outward: every row advances in
         // its readable projection. Preserve the bounded seven-view search,
         // where an outward step can be invisible in another camera.
-        let extra_rows = if self.view_local { 8..usize::MAX } else { 8..8 };
+        // Farther out when nothing near clears (the part's edges): a bounded search.
+        let extra_rows = if self.view_local {
+            8..usize::MAX
+        } else {
+            8..24
+        };
+        let mark = self.target && face;
+        let mut found = false;
+        // A datum target's symbol stands beside its point: past this reach, the
+        // nearest spot clear of the other graphics is taken, over the part's outline if need be,
+        // rather than one far off with a leader across the part (#403).
+        let beside = gap + height + h + width / 2.;
+        let mut near: Option<(V3, Bounds)> = None;
         for (row, column, _) in candidates
             .into_iter()
             .chain(extra_rows.flat_map(|row| columns.iter().map(move |&column| (row, column, 0.))))
@@ -691,15 +885,43 @@ impl Layout {
                     ));
                 }
             }
+            if mark
+                && geom::dist(centre, anchor) > beside
+                && let Some((c, b)) = near
+            {
+                (chosen, chosen_box) = (c, b);
+                found = true;
+                break;
+            }
             chosen = centre;
             chosen_box = b;
-            if !self
+            let others = !self
                 .occupied
                 .iter()
                 .zip(&self.occupied_normals)
                 .any(|(r, n)| {
                     (!self.view_local || n.is_none_or(|n| geom::dot(n, normal).abs() > 1. - 1e-8))
                         && boxes_overlap(b, *r, 0.2 * h)
+                })
+                && self.corridors.iter().all(|(line, n)| {
+                    geom::dot(*n, normal).abs() < 1. - 1e-6
+                        || geom::dot(geom::sub(line[0], centre), normal).abs() > 0.5 * h
+                        || line.windows(2).all(|seg| {
+                            super::linear::projected_clearance(&rectangle(centre), seg, normal)
+                                >= 0.2 * h
+                                // Nor does its leader run along the line (a hole's callout
+                                // straight out along its locating dimension's extension line):
+                                // straight to the callout, or up to its middle and across.
+                                && [
+                                    nearest_on(&rectangle(centre), anchor),
+                                    geom::add(
+                                        anchor,
+                                        geom::scale(up, geom::dot(geom::sub(centre, anchor), up)),
+                                    ),
+                                ]
+                                .into_iter()
+                                .all(|end| !runs_along([anchor, end], [seg[0], seg[1]], [along, up], h))
+                        })
                 })
                 && (!projected
                     || self.callouts.iter().all(|other| {
@@ -711,6 +933,13 @@ impl Layout {
                             geom::unit(other_normal)
                                 .is_none_or(|n| geom::dot(n, normal).abs() < 1. - 1e-8)
                                 || polygon_clearance(&rectangle(centre), other, normal) >= 0.2 * h
+                        } else if geom::unit(other_normal).is_some_and(|n| {
+                            geom::dot(n, normal) < -1. + 1e-6
+                                && geom::dot(geom::sub(other[0], centre), normal) < -0.5 * h
+                        }) {
+                            // Facing away from each other, with this one in front: each is read
+                            // from its own side, past the part (a shaft's two ends, #403).
+                            true
                         } else {
                             super::linear::VIEWS.into_iter().all(|view| {
                                 (geom::dot(normal, view).abs() < 1e-8
@@ -718,15 +947,37 @@ impl Layout {
                                     || polygon_clearance(&rectangle(centre), other, view) >= 0.2 * h
                             })
                         }
-                    }))
-            {
+                    }));
+            let others = others
+                && (!mark
+                    || self.marks.iter().all(|other| {
+                        super::linear::VIEWS.into_iter().all(|view| {
+                            polygon_clearance(&rectangle(centre), other, view) >= 0.2 * h
+                        })
+                    }));
+            // A stack straddling a hole's face site (a coaxial hole) is inside the part
+            // already: it cannot clear its edges (#403).
+            let edges = packing.feature_origin
+                || (others && self.clears_edges(&rectangle(centre), normal, 0.2 * h));
+            if others && edges {
+                found = true;
                 break;
             }
+            if others && near.is_none() {
+                near = Some((centre, b));
+            }
+        }
+        self.clear = found;
+        if !found && !c.notation().is_empty() {
+            self.unclear.push(c.notation());
         }
         self.occupied.push(chosen_box);
         self.occupied_normals.push(Some(normal));
         if projected {
             self.callouts.push(rectangle(chosen));
+        }
+        if mark {
+            self.marks.push(rectangle(chosen));
         }
         let placed = stroke(
             anchor,
@@ -740,6 +991,259 @@ impl Layout {
         self.reserve_notes_ink(&placed.lines);
         placed
     }
+}
+
+thread_local! {
+    /// Outline projections layouts on this thread have made: a test's measure of their cost.
+    static PROJECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many outline projections presentation layouts have made so far on this thread
+/// (#403: at most one per annotation-plane direction per layout).
+#[doc(hidden)]
+pub fn projections_made() -> usize {
+    PROJECTIONS.with(std::cell::Cell::get)
+}
+
+/// A part's outline seen in one view (millimetres, view coordinates), bucketed for queries.
+struct Seen {
+    segments: Vec<[[f64; 2]; 2]>,
+    lo: [f64; 2],
+    cell: f64,
+    n: [usize; 2],
+    cells: Vec<Vec<u32>>,
+}
+
+impl Seen {
+    fn new(segments: Vec<[[f64; 2]; 2]>) -> Self {
+        let mut lo = [f64::INFINITY; 2];
+        let mut hi = [f64::NEG_INFINITY; 2];
+        for s in &segments {
+            for p in s {
+                for k in 0..2 {
+                    lo[k] = lo[k].min(p[k]);
+                    hi[k] = hi[k].max(p[k]);
+                }
+            }
+        }
+        if segments.is_empty() {
+            return Seen {
+                segments,
+                lo: [0.; 2],
+                cell: 1.,
+                n: [1, 1],
+                cells: vec![Vec::new()],
+            };
+        }
+        let cell = ((hi[0] - lo[0]).max(hi[1] - lo[1]) / 64.).max(1e-6);
+        let n = [0, 1].map(|k| (((hi[k] - lo[k]) / cell) as usize + 1).min(256));
+        let mut cells = vec![Vec::new(); n[0] * n[1]];
+        let index = |v: f64, k: usize| (((v - lo[k]) / cell) as usize).min(n[k] - 1);
+        for (i, s) in segments.iter().enumerate() {
+            let (x0, x1) = (s[0][0].min(s[1][0]), s[0][0].max(s[1][0]));
+            let (y0, y1) = (s[0][1].min(s[1][1]), s[0][1].max(s[1][1]));
+            for x in index(x0, 0)..=index(x1, 0) {
+                for y in index(y0, 1)..=index(y1, 1) {
+                    cells[x * n[1] + y].push(i as u32);
+                }
+            }
+        }
+        Seen {
+            segments,
+            lo,
+            cell,
+            n,
+            cells,
+        }
+    }
+    /// The segments whose cells meet a box.
+    fn near(&self, lo: [f64; 2], hi: [f64; 2]) -> Vec<&[[f64; 2]; 2]> {
+        let index = |v: f64, k: usize| {
+            (((v - self.lo[k]) / self.cell).floor().max(0.) as usize).min(self.n[k] - 1)
+        };
+        if (0..2).any(|k| hi[k] < self.lo[k] || lo[k] > self.lo[k] + self.cell * self.n[k] as f64) {
+            return Vec::new();
+        }
+        let mut ids: Vec<u32> = Vec::new();
+        for x in index(lo[0], 0)..=index(hi[0], 0) {
+            for y in index(lo[1], 1)..=index(hi[1], 1) {
+                ids.extend(&self.cells[x * self.n[1] + y]);
+            }
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        ids.into_iter()
+            .map(|i| &self.segments[i as usize])
+            .collect()
+    }
+}
+
+/// A part's outline seen along each view direction, made when first asked for (#403): every
+/// B-rep edge and every cylinder's, cone's and sphere's silhouette, projected, hidden or not
+/// (a callout clear of them is clear of what is visible). No hidden-line projection: it is
+/// far too slow for a live preview.
+#[derive(Default)]
+struct Edges {
+    part: Option<crate::Part>,
+    views: std::sync::Mutex<Vec<(V3, crate::hlr::View, std::sync::Arc<Seen>)>>,
+}
+
+impl Edges {
+    fn seen(&self, normal: V3) -> Option<(crate::hlr::View, std::sync::Arc<Seen>)> {
+        let part = self.part.as_ref()?;
+        if let Some((_, view, seen)) = self
+            .views
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .find(|(n, _, _)| geom::dot(*n, normal) > 1. - 1e-9)
+        {
+            return Some((*view, seen.clone()));
+        }
+        let up = if normal[2].abs() > 0.9 {
+            [0., 1., 0.]
+        } else {
+            [0., 0., 1.]
+        };
+        let view = crate::hlr::View::new(normal, up)?;
+        PROJECTIONS.with(|n| n.set(n.get() + 1));
+        let mut segments: Vec<[[f64; 2]; 2]> = Vec::new();
+        let mut polyline = |points: &[V3]| {
+            segments.extend(points.windows(2).map(|w| [view.map(w[0]), view.map(w[1])]));
+        };
+        for e in &part.edges {
+            if e.samples.len() >= 2 {
+                polyline(&e.samples);
+            } else {
+                polyline(&[e.start, e.end]);
+            }
+        }
+        for (f, face) in part.faces.iter().enumerate() {
+            match face.surface {
+                geom::Surface::Cylinder { frame, radius } => {
+                    silhouette(
+                        part,
+                        f,
+                        frame,
+                        |v, side| {
+                            geom::add(
+                                frame.origin,
+                                geom::add(geom::scale(frame.z, v), geom::scale(side, radius)),
+                            )
+                        },
+                        normal,
+                        &mut polyline,
+                    );
+                }
+                geom::Surface::Cone {
+                    frame,
+                    radius,
+                    semi_angle,
+                } => {
+                    silhouette(
+                        part,
+                        f,
+                        frame,
+                        |v, side| {
+                            geom::add(
+                                frame.origin,
+                                geom::add(
+                                    geom::scale(frame.z, v * libm::cos(semi_angle)),
+                                    geom::scale(side, radius + v * libm::sin(semi_angle)),
+                                ),
+                            )
+                        },
+                        normal,
+                        &mut polyline,
+                    );
+                }
+                geom::Surface::Sphere { frame, radius } => {
+                    let e1 = geom::default_x_axis(normal);
+                    let e2 = geom::cross(normal, e1);
+                    let circle: Vec<V3> = (0..=48)
+                        .map(|i| {
+                            let t = std::f64::consts::TAU * i as f64 / 48.;
+                            geom::add(
+                                frame.origin,
+                                geom::add(
+                                    geom::scale(e1, radius * libm::cos(t)),
+                                    geom::scale(e2, radius * libm::sin(t)),
+                                ),
+                            )
+                        })
+                        .collect();
+                    polyline(&circle);
+                }
+                _ => {}
+            }
+        }
+        let seen = std::sync::Arc::new(Seen::new(segments));
+        self.views
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((normal, view, seen.clone()));
+        Some((view, seen))
+    }
+}
+
+/// A surface of revolution's outline lines seen along `normal`: its generators on either side of
+/// the axis across the view, over the face's axial range, where the face has them.
+fn silhouette(
+    part: &crate::Part,
+    face: usize,
+    frame: geom::Frame,
+    at: impl Fn(f64, V3) -> V3,
+    normal: V3,
+    polyline: &mut dyn FnMut(&[V3]),
+) {
+    let Some(axis) = geom::unit(frame.z) else {
+        return;
+    };
+    let Some(side) = geom::unit(geom::cross(axis, normal)) else {
+        return;
+    };
+    let (Some((_, _, v0, v1)), Some(domain)) = (part.uv_bounds(face), part.domain(face)) else {
+        return;
+    };
+    let surface = &part.faces[face].surface;
+    for side in [side, geom::scale(side, -1.)] {
+        let mid = at(0.5 * (v0 + v1), side);
+        if surface
+            .parameters(mid, None)
+            .is_some_and(|(u, v)| domain.contains(u, v))
+        {
+            polyline(&[at(v0, side), at(v1, side)]);
+        }
+    }
+}
+
+/// Whether a 2D segment keeps `clearance` from a convex quadrilateral (separating axis).
+fn separated(quad: &[[f64; 2]], segment: &[[f64; 2]; 2], clearance: f64) -> bool {
+    let edges = quad
+        .iter()
+        .zip(quad.iter().cycle().skip(1))
+        .map(|(a, b)| [b[0] - a[0], b[1] - a[1]])
+        .chain(std::iter::once([
+            segment[1][0] - segment[0][0],
+            segment[1][1] - segment[0][1],
+        ]));
+    edges
+        .filter_map(|d| {
+            let l = libm::hypot(d[0], d[1]);
+            (l > 1e-12).then(|| [-d[1] / l, d[0] / l])
+        })
+        .chain([[1., 0.], [0., 1.]])
+        .any(|axis| {
+            let span = |points: &mut dyn Iterator<Item = [f64; 2]>| {
+                points.fold([f64::INFINITY, f64::NEG_INFINITY], |r, p| {
+                    let t = p[0] * axis[0] + p[1] * axis[1];
+                    [r[0].min(t), r[1].max(t)]
+                })
+            };
+            let a = span(&mut quad.iter().copied());
+            let b = span(&mut segment.iter().copied());
+            (a[0] - b[1]).max(b[0] - a[1]) >= clearance
+        })
 }
 
 /// Whether text in a plane of this normal reads from the wrong side: a callout reads from
@@ -1019,8 +1523,8 @@ fn leader_lines(
                     round(geom::add(
                         centre,
                         geom::add(
-                            geom::scale(along, r * t.cos()),
-                            geom::scale(up, r * t.sin()),
+                            geom::scale(along, r * libm::cos(t)),
+                            geom::scale(up, r * libm::sin(t)),
                         ),
                     ))
                 })
@@ -1030,13 +1534,73 @@ fn leader_lines(
     if rings > 0 {
         let ring_centre = geom::sub(elbow, geom::scale(outward, 2.4 * h));
         lines.push(vec![round(anchor), round(ring_centre), round(end)]);
-    } else if geom::dist(elbow, end) > 1e-8 {
+    } else if geom::dist(elbow, end) > 1e-6 * h {
+        // (In the layout's unit: an inch write and its millimetre preview draw the same elbow.)
         lines.push(vec![round(anchor), round(elbow), round(end)]);
     } else {
         lines.push(vec![round(anchor), round(end)]);
     }
     lines
 }
+
+/// The point of a convex polygon's outline nearest `p`, its projection into the polygon's plane.
+fn nearest_on(polygon: &[V3], p: V3) -> V3 {
+    let mut best = polygon[0];
+    let mut distance = f64::INFINITY;
+    for (i, &a) in polygon.iter().enumerate() {
+        let b = polygon[(i + 1) % polygon.len()];
+        let ab = geom::sub(b, a);
+        let t = (geom::dot(geom::sub(p, a), ab) / geom::dot(ab, ab).max(1e-300)).clamp(0., 1.);
+        let q = geom::add(a, geom::scale(ab, t));
+        let d = geom::dist(p, q);
+        if d < distance {
+            (best, distance) = (q, d);
+        }
+    }
+    best
+}
+
+/// Whether a leader runs along a line in the plane (`basis`): parallel within 10°, closer than
+/// a text height `h`, side by side for more than half of it.
+fn runs_along(leader: [V3; 2], line: [V3; 2], basis: [V3; 2], h: f64) -> bool {
+    let flat = |p: V3| [geom::dot(p, basis[0]), geom::dot(p, basis[1])];
+    let (a, b, c, d) = (
+        flat(leader[0]),
+        flat(leader[1]),
+        flat(line[0]),
+        flat(line[1]),
+    );
+    let u = [d[0] - c[0], d[1] - c[1]];
+    let len = libm::hypot(u[0], u[1]);
+    let v = [b[0] - a[0], b[1] - a[1]];
+    let lv = libm::hypot(v[0], v[1]);
+    if len < 1e-12 || lv < 1e-12 {
+        return false;
+    }
+    let u = [u[0] / len, u[1] / len];
+    if ((v[0] * u[0] + v[1] * u[1]) / lv).abs() < libm::cos(10f64.to_radians()) {
+        return false;
+    }
+    let along = |p: [f64; 2]| (p[0] - c[0]) * u[0] + (p[1] - c[1]) * u[1];
+    let across = |p: [f64; 2]| ((p[0] - c[0]) * u[1] - (p[1] - c[1]) * u[0]).abs();
+    let (ta, tb) = (along(a), along(b));
+    let lo = ta.min(tb).max(0.);
+    let hi = ta.max(tb).min(len);
+    if hi - lo <= h / 2. {
+        return false;
+    }
+    let at = |t: f64| {
+        let s = (t - ta) / (tb - ta);
+        [a[0] + s * v[0], a[1] + s * v[1]]
+    };
+    across(at(lo)).max(across(at(hi))) < h
+}
+
+// A layout is plain data that can move between threads (an API promise since 0.6).
+const _: () = {
+    const fn auto<T: Send + Sync + std::panic::UnwindSafe + std::panic::RefUnwindSafe>() {}
+    auto::<Layout>();
+};
 
 #[cfg(test)]
 mod tests {

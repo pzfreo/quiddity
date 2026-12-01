@@ -4,6 +4,97 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## 0.7.0-rc.8 (2026-12-01)
+
+### Added
+
+- `json::presentation::generated_around(semantic, part, placed) -> Result<Arranged>`
+  (`presentation` feature): `semantic`'s items laid out with `placed`'s callouts, dimension and
+  extension lines and notes as fixed obstacles that never move; returns only the new items'
+  presentation (`Arranged::presentation`) and a warning for each callout no clear spot was found
+  for, placed at the best one available (`Arranged::warnings`), never silently over a fixed
+  graphic. `generated(s, p)` equals `generated_around(s, p, &Presentation::default())`'s
+  presentation. For a live preview that adds unsaved suggestions around what Save writes. See
+  `docs/pmi-json.md`.
+
+### Changed
+
+- PMI presentation has one layout (#348): `json::presentation::generated` now places every
+  graphic as `pmi::write` writes it (callouts, linear dimensions, the notes block), to a
+  micrometre for the same items written into the bare part in millimetres. Its placements change
+  (the per-view packing it had is gone); a caller previewing what Save writes calls it with the
+  items it writes, and places anything it shows but does not write separately.
+- PMI presentation layout (#403), in both: each linear dimension's extension lines are kept
+  clear of callouts in their plane; a feature's size, thread, knurl and controls are one stack
+  (a pattern's size and frame together); a hole's callouts stand at its mouth, end-on, read
+  from outside it (holes sharing one axis line keep their face sites); stacked rows each keep a
+  leader without crossing the others; callout anchors and frames' tips come from the B-rep.
+  Written files' placements change accordingly; no item or link changes.
+- PMI presentation layout: callouts keep clear of the part's projected outline (its edges and
+  its cylinders', cones' and spheres' silhouettes) in their plane's view, read from a side the
+  part does not hide, and a shaft's end-on callouts read from its free end. Layout cost stays
+  within about twice rc.7's (instructions retired).
+- PMI presentation layout: a linear dimension's extension lines are kept clear as far as its
+  rungs may reach, and no callout's leader runs along one (the mounting plate's ⌀28 H11 beside
+  the 50's). A datum target's symbol stands beside its point again, at the nearest spot clear of
+  the other graphics (straight out, or a column aside), not far off with a leader across the
+  part; target symbols are kept apart from each other in every view.
+- `pmi::write`: `presentation_warnings` can now carry "no spot clear of the part and the other
+  graphics; placed at the best available" warnings, one per callout the layout found no clear
+  spot for.
+
+### Fixed
+
+- Correspondence of a part with itself is "unchanged" with every face carried to itself, even
+  when two faces are near-coincident (two one-face shells 0.1 µm apart came back "changed"
+  with both ambiguous): faces whose fingerprints are bit-identical and unique both ways are
+  paired first, when the motion leaves the part in place.
+
+- `Part::mesh` on faces that refinement stops short of the deflections (`FaceMesh::converged`
+  false) is back to 0.6.0's cost: since rc.4 such a face asked to divide every boundary chord a
+  folded triangle stood on, and was meshed again once per kept sample, up to six rounds (68
+  meshes of one twisted B-spline ribbon, 75 times 0.6.0's instructions). A face is now meshed
+  again once per round however many samples it keeps, and an unconverged face keeps none (its
+  folds are where refinement stopped, not on its boundary).
+
+- PMI presentation layout no longer makes choices on rounding noise (#406: Linux and macOS
+  wrote different files): faces of one size (a pattern's holes), part extents and dimension
+  lengths order by a quantized length, then index; a hole's rim point on its face's seam counts
+  either side of it; an axis's own direction is never taken as across it; witness pairs and rim
+  reaches compare with a relative margin; two planes or sides of alike reach (a symmetric
+  pattern's frame) keep their listed order within a millionth of the part, in any unit (an
+  inch file's write and its millimetre preview had chosen different planes for NIST CTC-05's
+  pattern frames). A callout's plane is built on its face's normal without the last bits a
+  platform's sin and cos leave on it (normal components in steps of 2^-32), and the
+  presentation's own trigonometry (symbols, rings, silhouettes) uses `libm`. The written files
+  are now the same bytes on macOS, Linux x86_64 and wasm32. Written placements change in
+  their last digits (most writer fixtures re-exported).
+- `json::presentation::generated`: the general-notes block's id is `generated:general-notes`
+  again (rc.8 had made it its first requirement's id), and graphics are named by their notation
+  again ("C", not the written callout's "Datum C"), as in rc.7.
+
+- `pmi::write` Replace (#407): a source callout goes whole or stays whole. One the
+  replacement takes a part of (NIST CTC-02's note `Text.1`, its placeholder occurrence, the
+  anchor and leader) is removed with its plane, occurrences, geometry, associations and
+  draughting-model entry; it was kept without that part, and Solid Edge drew it as a fan of
+  lines from the model origin. `removal`: a `draughting_callout` is no longer rewritten
+  without a removed member (it joins the removal). NIST CTC-02, FTC-06 and STC-10 rewrites
+  keep 1, 1 and 6 fewer source callouts.
+- The written "PMI callouts" draughting model has a camera (an isometric from +X +Y +Z, +Z
+  up, framing the part), so it is a saved view and opens the right way up (Solid Edge opened
+  it from below, text mirrored). A rewrite removes the previous model with its camera.
+
+### Known limits
+
+- Callouts in different annotation planes are kept apart only in their own planes' views: in
+  an isometric view two of them can overlap (the mounting plate's 76 dimension and datum B).
+- Holes on one axis line (a shaft's two ends) keep their callouts at their face sites, inside
+  the part, and those are not kept clear of its outline.
+- A datum target's symbol stands beside its point, so in its plane's view it may lie across
+  the part's outline, and its plane may be read from a side the part hides: NIST CTC-02's A1,
+  A2, A3, B1, B2, B3, B4 and C1 (A1, B1 and B3 lie inside the casting's cavity, hidden from
+  every principal direction). Their symbols are not moved off their surfaces' planes.
+
 ## 0.7.0-rc.7 (2026-11-30)
 
 ### Changed

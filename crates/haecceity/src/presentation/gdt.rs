@@ -62,10 +62,13 @@ pub fn characteristic(name: &str, c: P2, laid: &mut Laid) {
     let mut st: Vec<[P2; 2]> = Vec::new();
     let mut arcs: Vec<[f64; 5]> = Vec::new();
     let barbs = |tip: P2, back: P2, size: f64| -> [[P2; 2]; 2] {
-        let a = (back[1] - tip[1]).atan2(back[0] - tip[0]);
+        let a = libm::atan2(back[1] - tip[1], back[0] - tip[0]);
         [20f64, -20.0].map(|d| {
             let t = a + d.to_radians();
-            [tip, [tip[0] + size * t.cos(), tip[1] + size * t.sin()]]
+            [
+                tip,
+                [tip[0] + size * libm::cos(t), tip[1] + size * libm::sin(t)],
+            ]
         })
     };
     match name {
@@ -615,7 +618,12 @@ mod cad_tests {
             .copied()
             .collect();
         for &[x, y, r, a1, a2] in &frame.arcs {
-            let at = |a: f64| [x + r * a.to_radians().cos(), y + r * a.to_radians().sin()];
+            let at = |a: f64| {
+                [
+                    x + r * libm::cos(a.to_radians()),
+                    y + r * libm::sin(a.to_radians()),
+                ]
+            };
             pts.extend([at(a1), at(a2)]);
             for axis in [0., 90., 180., 270.] {
                 if axis + 360. * ((a1 - axis) / 360.).ceil() <= a2 {
