@@ -642,7 +642,9 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
                     let clear = candidate.was_clear();
                     if slot.as_ref().is_none_or(|(r, _, old)| {
                         (clear && !old.was_clear())
-                            || (clear == old.was_clear() && *r > local && reach < *r - 1e-9)
+                            || (clear == old.was_clear()
+                                && *r > local
+                                && reach < *r - 1e-6 * r.abs().max(1.))
                     }) {
                         *slot = Some((reach, positions, candidate));
                     }
@@ -731,7 +733,9 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
             .filter(|(i, _)| !is_placed(Key::Dimension(*i)))
             .filter_map(|(i, m)| m.as_ref().map(|m| (i, m)))
             .collect();
-        order.sort_by(|a, b| a.1.length().total_cmp(&b.1.length()).then(a.0.cmp(&b.0)));
+        // Shortest first; equal lengths by index, whatever rounding noise separates them.
+        let step = 1e-6 * inp.part.map_or(1., |p| p.bounds().max_extent().max(1.));
+        order.sort_by_key(|(i, m)| (crate::geom::quantized(m.length(), step), *i));
         for (i, m) in order {
             let c = presentation::dimension_in(&inp.pmi.dimensions[i], inp.pmi);
             let p = ladder.draw(m, &c).placed;

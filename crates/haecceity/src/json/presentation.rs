@@ -939,10 +939,13 @@ pub fn generated_around(
         let Some((callout, placed)) = drawn.remove(&index) else {
             continue;
         };
+        // As before the one layout: a graphic is named by its notation ("C", not the written
+        // callout's "Datum C"), the notes block "General notes".
+        let _ = name;
         let title = if kind == "note" {
             "General notes".to_string()
         } else {
-            name
+            callout.notation()
         };
         let mut owners = Vec::new();
         for key in &keys {
@@ -951,8 +954,13 @@ pub fn generated_around(
         let first = owners
             .first()
             .map_or_else(|| "unlinked".to_string(), |(c, id)| format!("{c}:{id}"));
-        let (mut g, plane) =
-            generated_graphic(format!("generated:{first}"), title, callout, placed);
+        // The notes block keeps one stable id whatever requirements it holds.
+        let id = if kind == "note" {
+            "generated:general-notes".to_string()
+        } else {
+            format!("generated:{first}")
+        };
+        let (mut g, plane) = generated_graphic(id, title, callout, placed);
         out.planes.push(plane);
         // A datum target drawn on its surface: that occurrence follows, as written and read.
         for key in &keys {

@@ -43,6 +43,18 @@ in [docs/alpha1.md](docs/alpha1.md).
   graphics; placed at the best available" warnings, one per callout the layout found no clear
   spot for.
 
+### Fixed
+
+- PMI presentation layout no longer makes choices on rounding noise (#406: Linux and macOS
+  wrote different files): faces of one size (a pattern's holes), part extents and dimension
+  lengths order by a quantized length, then index; a hole's rim point on its face's seam counts
+  either side of it; an axis's own direction is never taken as across it; witness pairs and rim
+  reaches compare with a relative margin. Native and wasm32 previews agree bit for bit on the
+  test parts. The thumbwheel's written file changes (thumbwheel_thread_knurl_intent).
+- `json::presentation::generated`: the general-notes block's id is `generated:general-notes`
+  again (rc.8 had made it its first requirement's id), and graphics are named by their notation
+  again ("C", not the written callout's "Datum C"), as in rc.7.
+
 ### Known limits
 
 - Callouts in different annotation planes are kept apart only in their own planes' views: in

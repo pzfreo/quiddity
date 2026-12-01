@@ -71,11 +71,8 @@ impl Layout {
     }
     pub fn with_unit(bounds: Bounds, mm_per_unit: f64) -> Self {
         let mut axes = [0, 1, 2];
-        axes.sort_by(|&a, &b| {
-            (bounds.max[b] - bounds.min[b])
-                .total_cmp(&(bounds.max[a] - bounds.min[a]))
-                .then(a.cmp(&b))
-        });
+        let step = 1e-6 * bounds.max_extent().max(1.);
+        axes.sort_by_key(|&a| (-geom::quantized(bounds.max[a] - bounds.min[a], step), a));
         let largest = if bounds.max_extent().is_finite() {
             bounds.max_extent().max(1e-6)
         } else {

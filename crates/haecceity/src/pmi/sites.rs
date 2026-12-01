@@ -126,12 +126,10 @@ pub(crate) fn feature_faces(p: &PartPmi, f: FeatureId) -> Vec<usize> {
 
 pub fn feature_site(part: &Part, p: &PartPmi, f: FeatureId) -> Option<(V3, V3, usize)> {
     let mut fs = feature_faces(p, f);
-    fs.sort_by(|&a, &b| {
-        part.face_bounds(b)
-            .diagonal()
-            .total_cmp(&part.face_bounds(a).diagonal())
-            .then(a.cmp(&b))
-    });
+    // Largest face first; faces of one size (a pattern's holes) by index, whatever rounding
+    // noise separates their sizes (#406: Linux and macOS chose different holes).
+    let step = 1e-6 * part.bounds().max_extent().max(1.);
+    fs.sort_by_key(|&a| (-geom::quantized(part.face_bounds(a).diagonal(), step), a));
     fs.into_iter()
         .find_map(|f| face_site(part, f).map(|(p, n)| (p, n, f)))
 }
@@ -219,24 +217,28 @@ fn mouth(part: &Part, face: usize, point: V3, normal: V3) -> Option<(Vec<(V3, V3
     // that places nearest (clear of the opening and of extension lines from its centre).
     let b = part.bounds();
     let mut axes = [0, 1, 2];
-    axes.sort_by(|&a, &c| {
-        (b.max[c] - b.min[c])
-            .total_cmp(&(b.max[a] - b.min[a]))
-            .then(a.cmp(&c))
-    });
+    axes.sort_by_key(|&a| (-geom::quantized(b.max[a] - b.min[a], tie), a));
     let mut rims = Vec::new();
     if let Some(along) = axes.iter().find_map(|&k| {
         let mut e = [0.; 3];
         e[k] = 1.;
-        geom::unit(geom::sub(e, geom::scale(axis, geom::dot(e, axis))))
+        // Not the axis's own direction: its remainder there is rounding noise (#406).
+        let across = geom::sub(e, geom::scale(axis, geom::dot(e, axis)));
+        (geom::norm(across) > 0.1)
+            .then(|| geom::unit(across))
+            .flatten()
     }) && let Some(up) = geom::unit(geom::cross(out, along))
     {
         let centre = geom::sub(q, from_axis);
         let r = geom::norm(from_axis);
         for dir in [up, geom::scale(up, -1.), along, geom::scale(along, -1.)] {
             let rim = geom::add(centre, geom::scale(dir, r));
+            // A rim point on the face's boundary (a hole split in halves along its seam) counts
+            // on either side of it: in or out, not by rounding noise (#406).
             if let Some((ru, _)) = surface.parameters(rim, Some((u, end)))
-                && domain.contains(ru, v)
+                && [0., 1e-7, -1e-7]
+                    .into_iter()
+                    .any(|du| domain.contains(ru + du, v))
             {
                 rims.push((rim, dir));
             }

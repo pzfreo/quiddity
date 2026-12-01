@@ -1079,8 +1079,9 @@ fn the_preview_is_what_save_writes() {
             let a = ink(g);
             let same = files.iter().any(|h| {
                 let b = ink(h);
-                h.name == g.name
-                    && a.len() == b.len()
+                // Matched by ink alone: the preview names a datum's or target's graphic by its
+                // notation ("C"), the file by its callout's name ("Datum C"), as in rc.7.
+                a.len() == b.len()
                     && a.iter()
                         .zip(&b)
                         .all(|(p, q)| (0..3).all(|k| (p[k] - q[k]).abs() <= tolerance))
@@ -1688,4 +1689,72 @@ fn runs_along(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2], overlap: f64) 
         [a[0] + s * v[0], a[1] + s * v[1]]
     };
     Some(across(at(lo)).max(across(at(hi))))
+}
+
+/// #406: the layout's choices do not hang on rounding noise. Moving the part by a rigid motion
+/// of a few nanometres and a picoradian (another platform's libm or summation order differs
+/// as little) moves every graphic by as little: no callout changes its hole, rim, side or
+/// slot. (Linux and macOS wrote different every_kind files: a pattern's equal holes ordered by
+/// noise, a hole's rim on its face's seam, an axis's own direction taken as across it.)
+#[test]
+fn placements_do_not_depend_on_rounding_noise() {
+    let mut cases: Vec<(&str, Document, pmi::PartPmi)> = layout_cases()
+        .into_iter()
+        .filter(|c| c.0 != "NIST CTC-02")
+        .collect();
+    let every_kind = Document::parse(bytes(
+        &root().join("../../../../../tests/fixtures/ap242/write-presentation/every_kind.step.gz"),
+    ))
+    .unwrap();
+    let defs = step::read_part_definitions(every_kind.bytes()).unwrap();
+    let p = pmi::read(&every_kind, &defs).unwrap().parts[0].clone();
+    cases.push(("every_kind", every_kind, p));
+    let points = |scene: &Presentation| -> Vec<(String, String, Vec<V3>)> {
+        scene
+            .items
+            .iter()
+            .map(|(id, gs)| {
+                (
+                    id.clone(),
+                    gs[0].name.clone(),
+                    gs.iter()
+                        .flat_map(|g| g.polylines.iter().flatten().copied())
+                        .collect(),
+                )
+            })
+            .collect()
+    };
+    let mut moved_items = Vec::new();
+    for (name, doc, p) in cases {
+        let defs = step::read_part_definitions(doc.bytes()).unwrap();
+        let part = step::read_part(doc.bytes(), &defs[0]).unwrap();
+        let semantic = json::identify(p, None).unwrap();
+        let base = points(&presentation::generated(&semantic, &part).unwrap());
+        for (k, d) in [
+            (0, -4e-9),
+            (1, 4e-9),
+            (2, 1.2e-9),
+            (1, 5e-9),
+            (2, -5e-9),
+            (0, 1.5e-9),
+        ] {
+            // A rotation of d/1000 rad in one principal plane and a shift of d mm.
+            let mut t = step::IDENTITY;
+            t[k][3] = d;
+            let (i, j) = [(0, 1), (1, 2), (0, 2)][k];
+            let a: f64 = d * 1e-3;
+            (t[i][i], t[j][j], t[i][j], t[j][i]) = (a.cos(), a.cos(), -a.sin(), a.sin());
+            let got = points(
+                &presentation::generated(&semantic, &part.transformed(&t).unwrap()).unwrap(),
+            );
+            for ((id, n, a), (_, _, b)) in base.iter().zip(&got) {
+                let far =
+                    a.len() != b.len() || a.iter().zip(b).any(|(p, q)| geom::dist(*p, *q) > 1e-5);
+                if far {
+                    moved_items.push(format!("{name}: {n:?} ({id}) moved at k={k} d={d:e}"));
+                }
+            }
+        }
+    }
+    assert!(moved_items.is_empty(), "{moved_items:#?}");
 }

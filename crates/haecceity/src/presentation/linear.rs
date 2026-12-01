@@ -322,19 +322,23 @@ fn pair(
         } else {
             let mut candidates = AXES;
             let mut extents = [0, 1, 2];
-            extents.sort_by(|&a, &b| {
-                (part.bounds().max[b] - part.bounds().min[b])
-                    .total_cmp(&(part.bounds().max[a] - part.bounds().min[a]))
+            let step = 1e-6 * part.bounds().max_extent().max(1.);
+            extents.sort_by_key(|&a| {
+                (
+                    -geom::quantized(part.bounds().max[a] - part.bounds().min[a], step),
+                    a,
+                )
             });
             let rod = part.bounds().max_extent()
                 > 3. * (part.bounds().max[extents[1]] - part.bounds().min[extents[1]]);
-            candidates.sort_by(|x, y| {
-                let bx = range(part.bounds(), *x);
-                let by = range(part.bounds(), *y);
+            // Stable: candidates of one extent keep AXES order.
+            candidates.sort_by_key(|x| {
+                let b = range(part.bounds(), *x);
+                let e = geom::quantized(b[1] - b[0], step);
                 if rod && geom::dot(d, AXES[extents[0]]).abs() > 1. - 1e-8 {
-                    (by[1] - by[0]).total_cmp(&(bx[1] - bx[0]))
+                    -e
                 } else {
-                    (bx[1] - bx[0]).total_cmp(&(by[1] - by[0]))
+                    e
                 }
             });
             candidates
@@ -555,7 +559,13 @@ fn measurements_with_edges(
             let resolved = a
                 .iter()
                 .flat_map(|a| b.iter().filter_map(|b| pair(part, &caster, a, b, nominal)))
-                .min_by(|a, b| a.0.total_cmp(&b.0));
+                .reduce(|a, b| {
+                    if b.0 < a.0 - 1e-9 * a.0.abs().max(1.) {
+                        b
+                    } else {
+                        a
+                    }
+                });
             resolved
                 .or_else(|| {
                     let (a, b) = match d.kind {
@@ -570,7 +580,13 @@ fn measurements_with_edges(
                     };
                     a.iter()
                         .flat_map(|a| b.iter().filter_map(|b| pair(part, &caster, a, b, nominal)))
-                        .min_by(|a, b| a.0.total_cmp(&b.0))
+                        .reduce(|a, b| {
+                            if b.0 < a.0 - 1e-9 * a.0.abs().max(1.) {
+                                b
+                            } else {
+                                a
+                            }
+                        })
                 })
                 .map(|(_, m)| m)
         })

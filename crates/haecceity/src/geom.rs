@@ -887,6 +887,20 @@ pub const COORD_FLOOR: f64 = 1e-6;
 /// Unit normals or directions within this of parallel are one (`SMOOTH_ARC_GAP`).
 pub const SMOOTH_ARC_GAP: f64 = 1e-9;
 
+/// `x` in steps of `step` (a length's resolution for ordering): equal lengths that differ by
+/// rounding noise, a few ulps from another platform's libm or a summation order, order
+/// alike, and ties then fall to a deterministic key. Not for measuring.
+pub(crate) fn quantized(x: f64, step: f64) -> i64 {
+    if !x.is_finite() || step.is_nan() || step <= 0. {
+        return if x.is_nan() {
+            i64::MAX
+        } else {
+            x.signum() as i64 * i64::MAX
+        };
+    }
+    (x / step).round() as i64
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
