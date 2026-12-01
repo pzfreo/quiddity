@@ -575,10 +575,14 @@ impl PartMesher<'_> {
             }
             let mut touched: Vec<usize> = added.iter().map(|&(e, _)| e).collect();
             loop {
-                for &e in &touched {
-                    for &g in &edge_faces[e] {
-                        out[g] = Some(self.face(g, &|e| level[e]));
-                    }
+                // Each face on a touched edge is meshed again once, however many of its edges'
+                // samples were kept (one per sample was quadratic on a face with many folds).
+                let faces: std::collections::BTreeSet<usize> = touched
+                    .iter()
+                    .flat_map(|&e| edge_faces[e].iter().copied())
+                    .collect();
+                for g in faces {
+                    out[g] = Some(self.face(g, &|e| level[e]));
                 }
                 let broken_faces: Vec<usize> = (0..n)
                     .filter(|&g| meshed[g] && !matches!(out[g], Some(Ok(_))))
@@ -1682,8 +1686,13 @@ fn triangulate_face(
     } else {
         true
     };
-    let (mut mesh, sides) = mesher.finish(f.reversed, deflection);
+    let (mut mesh, mut sides) = mesher.finish(f.reversed, deflection);
     mesh.converged = converged;
+    // A face refinement stopped short of the deflections folds where it stopped, not on its
+    // boundary chords: dividing them does not help, and each try meshes the face again.
+    if !converged {
+        sides.clear();
+    }
     Ok((mesh, sides))
 }
 
