@@ -59,3 +59,12 @@ at (0.5, 0.0004). The other three edges agree exactly.
 `selected-affine-strip.step` is an original 1 × 0.001 mm planar strip. Its lower
 master pcurve lies 0.00004 mm above the spatial edge. Pinning the two mesh
 endpoints to the STEP vertices leaves the interior of that pcurve offset.
+
+## Unconverged ribbon
+
+`twisted-ribbon-unconverged.step.gz` is an original synthetic fixture under Apache-2.0:
+one bicubic B-spline face in an open shell, a 40 × 1 mm ribbon that waves and twists
+along its length, built by `twisted-ribbon-unconverged.py` (build123d 0.11.0, OCCT 7.9
+STEP export, then `gzip -9 -n`). At deflection 0.04612 mm and 0.3 rad refinement stops at
+its vertex cap, unconverged, as in 0.6.0; `an_unconverged_ribbon_is_meshed_once` in
+`tests/mesh.rs` bounds how often `Part::mesh` meshes it.

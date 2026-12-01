@@ -459,6 +459,18 @@ fn periodic_grid(
     Some(Ok(grid_mesh(f, uv, triangles)))
 }
 
+thread_local! {
+    static FACE_MESHINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times the mesher has meshed a face on this thread, each attempt counted (refused
+/// ones too): a deterministic measure of the work [`Part::mesh`] and [`Part::triangulate`]
+/// did, for tests to bound.
+#[doc(hidden)]
+pub fn face_meshings() -> usize {
+    FACE_MESHINGS.with(std::cell::Cell::get)
+}
+
 impl PartMesher<'_> {
     fn triangulate(&mut self, face: usize) -> Result<FaceMesh, String> {
         let mut result = Err(CROSSES.to_owned());
@@ -1335,6 +1347,7 @@ impl<'a> PartMesher<'a> {
 
     /// The face meshed, each edge `e` at thinning level `level(e)`.
     fn face(&mut self, face: usize, level: &dyn Fn(usize) -> usize) -> Meshed {
+        FACE_MESHINGS.with(|n| n.set(n.get() + 1));
         let part = self.part;
         let edges = part.face_edges(face);
         self.setup(face);
