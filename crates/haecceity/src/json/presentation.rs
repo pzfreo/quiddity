@@ -801,7 +801,15 @@ pub fn generated(semantic: &Semantic, part: &crate::brep::Part) -> Result<Presen
     for d in &pmi.datums {
         if let Some(f) = d.feature() {
             let label = d.label().as_str().to_string();
-            match symbols.iter_mut().find(|(_, g)| *g == f.0) {
+            // One per written feature: features of equal content are one (the writer's
+            // shared shape aspect).
+            match symbols.iter_mut().find(|(_, g)| {
+                *g == f.0
+                    || pmi.same_target(
+                        &crate::pmi::ToleranceTarget::Feature(crate::pmi::FeatureId(*g)),
+                        &crate::pmi::ToleranceTarget::Feature(f),
+                    )
+            }) {
                 Some((labels, _)) => labels.push(label),
                 None => symbols.push((vec![label], f.0)),
             }
@@ -886,8 +894,18 @@ pub fn generated(semantic: &Semantic, part: &crate::brep::Part) -> Result<Presen
         let first = owners
             .first()
             .map_or_else(|| "unlinked".to_string(), |(c, id)| format!("{c}:{id}"));
-        let (g, plane) = generated_graphic(format!("generated:{first}"), title, callout, placed);
+        let (mut g, plane) =
+            generated_graphic(format!("generated:{first}"), title, callout, placed);
         out.planes.push(plane);
+        // A datum target drawn on its surface: that occurrence follows, as written and read.
+        for key in &keys {
+            if let Some(ink) = laid.surface_ink.get(key) {
+                g.polylines.extend(ink.iter().cloned());
+                if let Some(roles) = g.polyline_roles.as_mut() {
+                    roles.extend(vec![PolylineRole::Symbol; ink.len()]);
+                }
+            }
+        }
         if kind == "note" {
             // As written and read back: the block is its notes' rows, note by note, each note
             // one occurrence of it (RP §8.3).

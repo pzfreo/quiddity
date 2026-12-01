@@ -40,6 +40,12 @@ pub struct Layout {
     callouts: Vec<Vec<V3>>,
     /// Extension lines to come, with their plane's normal: kept clear in that plane (#403).
     corridors: Vec<(Vec<V3>, V3)>,
+    /// The part's visible edges seen along each principal direction, in millimetres (#403):
+    /// a callout keeps clear of them as its plane is read.
+    edges: std::rc::Rc<Edges>,
+    mm: f64,
+    /// Whether the last placement found a clear spot.
+    clear: bool,
     notes_bottom: Option<f64>,
 }
 impl Layout {
@@ -76,6 +82,9 @@ impl Layout {
             view_local: false,
             callouts: Vec::new(),
             corridors: Vec::new(),
+            edges: std::rc::Rc::new(Edges::default()),
+            mm: mm_per_unit,
+            clear: true,
             notes_bottom: None,
         }
     }
@@ -129,6 +138,44 @@ impl Layout {
             })
             .to_vec(),
         );
+    }
+    /// The part's visible edges (hidden-line projections along the six principal directions,
+    /// millimetres) that callouts keep clear of in their plane's view (#403).
+    pub(crate) fn set_edges(&mut self, part: &crate::Part) {
+        self.edges = std::rc::Rc::new(Edges {
+            part: Some(crate::Part::new(
+                part.faces.clone(),
+                part.edges.clone(),
+                part.solids.clone(),
+            )),
+            views: Default::default(),
+        });
+    }
+    /// The part's edges another layout of the same part keeps clear of.
+    pub(crate) fn share_edges(&mut self, other: &Layout) {
+        self.edges = other.edges.clone();
+    }
+    /// Whether the last placement found a clear spot (else it took its last candidate).
+    pub(crate) fn was_clear(&self) -> bool {
+        self.clear
+    }
+    /// Whether a rectangle in a plane of `normal` keeps `clearance` from the part's visible
+    /// edges as that plane is read.
+    fn clears_edges(&self, rectangle: &[V3], normal: V3, clearance: f64) -> bool {
+        let Some((view, segments)) = self.edges.seen(normal) else {
+            return true;
+        };
+        let quad: Vec<[f64; 2]> = rectangle
+            .iter()
+            .map(|p| view.map(p.map(|x| x * self.mm)))
+            .collect();
+        let c = clearance * self.mm;
+        let lo = [0, 1].map(|k| quad.iter().map(|p| p[k]).fold(f64::INFINITY, f64::min) - c);
+        let hi = [0, 1].map(|k| quad.iter().map(|p| p[k]).fold(f64::NEG_INFINITY, f64::max) + c);
+        segments.iter().all(|s| {
+            (0..2).any(|k| s[0][k].max(s[1][k]) < lo[k] || s[0][k].min(s[1][k]) > hi[k])
+                || separated(&quad, s, c)
+        })
     }
     /// An extension line still to be drawn, in the plane of the given normal: a callout in that
     /// plane keeps clear of it there (#403: a pattern's size across its locating dimensions').
@@ -377,7 +424,22 @@ impl Layout {
             let mut combined = Callout::default();
             let mut transforms = vec![];
             let mut top = -gap / 2.;
+            // Off a hole, rows from the last (the bottom) up: the size on top, above its
+            // frames, as a drawing stacks them.
+            let mut rows_y = vec![0.; n];
             let mut above = 0.;
+            for i in (0..n).rev() {
+                let mut ink = Bounds::empty();
+                for p in callouts[i].polylines().iter().flatten() {
+                    ink.add([p[0], p[1], 0.]);
+                }
+                let scale = (self.height / 3.).min(
+                    0.32 * self.bounds.max_extent().max(self.height) / callouts[i].size[0].max(1.),
+                );
+                let y = if i == n - 1 { gap / 2. } else { above + gap } - ink.min[1] * scale;
+                above = y + ink.max[1] * scale;
+                rows_y[i] = y;
+            }
             for (i, c) in callouts.iter().enumerate() {
                 let mut ink = Bounds::empty();
                 for p in c.polylines().iter().flatten() {
@@ -396,10 +458,10 @@ impl Layout {
                     }
                     [-c.runs[0].at[0] * scale, y]
                 } else {
-                    let y = if i == 0 { gap / 2. } else { above + gap } - ink.min[1] * scale;
-                    above = y + ink.max[1] * scale;
-                    // Row k of n from the feature starts (n - 1 - k) steps along.
-                    let k = if reversed { n - 1 - i } else { i };
+                    let y = rows_y[i];
+                    // Row k of n from the feature starts (n - 1 - k) steps along: the bottom
+                    // row is nearest unless the plane's up runs toward the feature.
+                    let k = if reversed { i } else { n - 1 - i };
                     let start = gap + (n - 1 - k) as f64 * step;
                     [start - ink.min[0] * scale, y]
                 };
@@ -558,8 +620,12 @@ impl Layout {
                     .map(|q| geom::dist(anchor, *q))
                     .fold(0., f64::max)
             };
-            if best.as_ref().is_none_or(|(r, _, _)| reach < *r) {
-                best = Some((reach, p, candidate));
+            // A clear spot first, then the nearest.
+            let score = (!candidate.clear, reach);
+            if best.as_ref().is_none_or(|(r, _, _): &((bool, f64), _, _)| {
+                (!score.0 && r.0) || (score.0 == r.0 && score.1 < r.1)
+            }) {
+                best = Some((score, p, candidate));
             }
         }
         if let Some((_, p, layout)) = best {
@@ -702,7 +768,13 @@ impl Layout {
         // Saved-plane packing can keep growing outward: every row advances in
         // its readable projection. Preserve the bounded seven-view search,
         // where an outward step can be invisible in another camera.
-        let extra_rows = if self.view_local { 8..usize::MAX } else { 8..8 };
+        // Farther out when nothing near clears (the part's edges): a bounded search.
+        let extra_rows = if self.view_local {
+            8..usize::MAX
+        } else {
+            8..24
+        };
+        let mut found = false;
         for (row, column, _) in candidates
             .into_iter()
             .chain(extra_rows.flat_map(|row| columns.iter().map(move |&column| (row, column, 0.))))
@@ -743,6 +815,9 @@ impl Layout {
                     (!self.view_local || n.is_none_or(|n| geom::dot(n, normal).abs() > 1. - 1e-8))
                         && boxes_overlap(b, *r, 0.2 * h)
                 })
+                // A stack straddling a hole's face site (a coaxial hole) is inside the part
+                // already: it cannot clear its edges (#403).
+                && (packing.feature_origin || self.clears_edges(&rectangle(centre), normal, 0.2 * h))
                 && self.corridors.iter().all(|(line, n)| {
                     geom::dot(*n, normal).abs() < 1. - 1e-6
                         || geom::dot(geom::sub(line[0], centre), normal).abs() > 0.5 * h
@@ -777,9 +852,11 @@ impl Layout {
                         }
                     }))
             {
+                found = true;
                 break;
             }
         }
+        self.clear = found;
         self.occupied.push(chosen_box);
         self.occupied_normals.push(Some(normal));
         if projected {
@@ -797,6 +874,84 @@ impl Layout {
         self.reserve_notes_ink(&placed.lines);
         placed
     }
+}
+
+/// Visible edge stretches seen in one view, in that view's coordinates (millimetres).
+type Segments = std::rc::Rc<Vec<[[f64; 2]; 2]>>;
+
+/// A part's visible edges by view direction, projected when first asked for (millimetres).
+#[derive(Default)]
+struct Edges {
+    part: Option<crate::Part>,
+    views: std::cell::RefCell<Vec<(V3, crate::hlr::View, Segments)>>,
+}
+
+impl Edges {
+    fn seen(&self, normal: V3) -> Option<(crate::hlr::View, Segments)> {
+        let part = self.part.as_ref()?;
+        if let Some((_, view, segments)) = self
+            .views
+            .borrow()
+            .iter()
+            .find(|(n, _, _)| geom::dot(*n, normal) > 1. - 1e-9)
+        {
+            return Some((*view, segments.clone()));
+        }
+        let up = if normal[2].abs() > 0.9 {
+            [0., 1., 0.]
+        } else {
+            [0., 0., 1.]
+        };
+        let view = crate::hlr::View::new(normal, up)?;
+        let segments: Vec<[[f64; 2]; 2]> = crate::hlr::project(part, &view)
+            .map(|projected| {
+                projected
+                    .into_iter()
+                    .filter(|e| e.visible)
+                    .flat_map(|e| {
+                        e.points
+                            .windows(2)
+                            .map(|w| [w[0], w[1]])
+                            .collect::<Vec<_>>()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let segments = std::rc::Rc::new(segments);
+        self.views
+            .borrow_mut()
+            .push((normal, view, segments.clone()));
+        Some((view, segments))
+    }
+}
+
+/// Whether a 2D segment keeps `clearance` from a convex quadrilateral (separating axis).
+fn separated(quad: &[[f64; 2]], segment: &[[f64; 2]; 2], clearance: f64) -> bool {
+    let edges = quad
+        .iter()
+        .zip(quad.iter().cycle().skip(1))
+        .map(|(a, b)| [b[0] - a[0], b[1] - a[1]])
+        .chain(std::iter::once([
+            segment[1][0] - segment[0][0],
+            segment[1][1] - segment[0][1],
+        ]));
+    edges
+        .filter_map(|d| {
+            let l = d[0].hypot(d[1]);
+            (l > 1e-12).then(|| [-d[1] / l, d[0] / l])
+        })
+        .chain([[1., 0.], [0., 1.]])
+        .any(|axis| {
+            let span = |points: &mut dyn Iterator<Item = [f64; 2]>| {
+                points.fold([f64::INFINITY, f64::NEG_INFINITY], |r, p| {
+                    let t = p[0] * axis[0] + p[1] * axis[1];
+                    [r[0].min(t), r[1].max(t)]
+                })
+            };
+            let a = span(&mut quad.iter().copied());
+            let b = span(&mut segment.iter().copied());
+            (a[0] - b[1]).max(b[0] - a[1]) >= clearance
+        })
 }
 
 /// Whether text in a plane of this normal reads from the wrong side: a callout reads from

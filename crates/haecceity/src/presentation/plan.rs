@@ -94,6 +94,9 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
     let points = &inp.points;
     let placed = inp.placed.clone();
     let is_placed = |key: Key| placed.iter().any(|g| g.0.contains(&key));
+    if let Some(part) = inp.part {
+        local_layout.set_edges(part);
+    }
     for (_, _, _, plane, lines) in &placed {
         local_layout.reserve_ink(lines, plane[1], plane[2]);
     }
@@ -519,6 +522,7 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
             }
         }
         let mut packed = presentation::placement::Layout::with_unit(bounds, factor);
+        packed.share_edges(&local_layout);
         for (_, _, _, plane, lines) in &placed {
             packed.reserve_ink(lines, plane[1], plane[2]);
         }
@@ -550,12 +554,11 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
             if on_axis_with_another {
                 sites.retain(|s| s.2.is_none());
             }
-            // A hole whose mouth is crowded (every rim's leaders longer than a quarter of the
-            // hole, the local-callout bound) keeps its face site, as before #403.
+            // A hole on one axis with another keeps its face site, as before #403.
             let fallback = inp.part.and_then(|part| {
                 let (point, normal, face) =
                     presentation::placement::feature_site(part, inp.pmi, FeatureId(feature))?;
-                (on_axis_with_another || sites.iter().any(|s| s.2.is_some())).then(|| {
+                on_axis_with_another.then(|| {
                     (
                         point,
                         normal,
@@ -583,7 +586,16 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
                             extent / factor,
                         )]
                     } else {
-                        candidate.stack(anchor, normal, end_on, hole, &callouts, extent / factor)
+                        // At the mouth the stack stands off the rim, beside the opening, not
+                        // across it; at a face site it straddles as before.
+                        candidate.stack(
+                            anchor,
+                            normal,
+                            end_on,
+                            hole && end_on.is_none(),
+                            &callouts,
+                            extent / factor,
+                        )
                     };
                     let reach = positions
                         .iter()
@@ -595,21 +607,23 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
                     } else {
                         &mut best
                     };
-                    // The first (preferred: text across the part's length) rim within the
-                    // local bound; else the nearest.
-                    if slot
-                        .as_ref()
-                        .is_none_or(|(r, _, _)| *r > local && reach < *r - 1e-9)
-                    {
+                    // A clear placement first; then the first (preferred: text across the
+                    // part's length) rim within the local bound; else the nearest.
+                    let clear = candidate.was_clear();
+                    if slot.as_ref().is_none_or(|(r, _, old)| {
+                        (clear && !old.was_clear())
+                            || (clear == old.was_clear() && *r > local && reach < *r - 1e-9)
+                    }) {
                         *slot = Some((reach, positions, candidate));
                     }
                 }
                 // The mouth unless it is crowded: its leaders longer than a quarter of the
                 // hole (the local-callout bound) where the face site's are not.
                 if let Some(f) = fallen
-                    && best
-                        .as_ref()
-                        .is_none_or(|(r, _, _)| *r > local && f.0 <= local)
+                    && best.as_ref().is_none_or(|(r, _, b)| {
+                        (f.2.was_clear() && !b.was_clear())
+                            || (f.2.was_clear() == b.was_clear() && *r > local && f.0 <= local)
+                    })
                 {
                     best = Some(f);
                 }
@@ -849,7 +863,9 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
             let label = format!("{letter}{}", t.number());
             let c = crate::presentation::datum_target(&label, t.shape());
             let p = if let Some(placement) = t.placement() {
-                let anchor = placement.origin.each_ref().map(|l| l.value.to_f64());
+                // The placement in the layout's unit, whatever the PMI's (#348: an inch part
+                // previewed in millimetres).
+                let anchor = placement.origin.each_ref().map(|l| l.mm() / factor);
                 let axis = placement
                     .axis
                     .as_ref()
@@ -883,7 +899,7 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
             let surface = t
                 .placement()
                 .and_then(|pl| {
-                    let o = pl.origin.each_ref().map(|l| l.value.to_f64());
+                    let o = pl.origin.each_ref().map(|l| l.mm() / factor);
                     let z = geom::unit(pl.axis.as_ref()?.0.each_ref().map(Decimal::to_f64))?;
                     let x = pl
                         .ref_direction
@@ -897,6 +913,7 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
                     };
                     Some(target_surface_ink(
                         t.shape(),
+                        factor,
                         0.5 * local_layout.text_height(),
                         &at,
                     ))
@@ -956,6 +973,7 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
 #[cfg(feature = "presentation")]
 fn target_surface_ink(
     shape: &TargetShape,
+    factor: f64,
     cross: f64,
     at: &dyn Fn(f64, f64) -> [f64; 3],
 ) -> Vec<Vec<[f64; 3]>> {
@@ -992,7 +1010,7 @@ fn target_surface_ink(
             ]
         }
         TargetShape::Circle { diameter } => {
-            let r = diameter.value.to_f64() / 2.;
+            let r = diameter.mm() / factor / 2.;
             let mut ink = vec![circle(r)];
             ink.extend(hatch(2. * r, &|t: f64| {
                 (t.abs() < r).then(|| {
@@ -1002,9 +1020,9 @@ fn target_surface_ink(
             }));
             ink
         }
-        TargetShape::CircularCurve { diameter } => vec![circle(diameter.value.to_f64() / 2.)],
+        TargetShape::CircularCurve { diameter } => vec![circle(diameter.mm() / factor / 2.)],
         TargetShape::Rectangle { length, width } => {
-            let (a, b) = (length.value.to_f64() / 2., width.value.to_f64() / 2.);
+            let (a, b) = (length.mm() / factor / 2., width.mm() / factor / 2.);
             let mut ink = vec![vec![
                 round(at(-a, -b)),
                 round(at(a, -b)),
@@ -1066,7 +1084,12 @@ fn feature_point_at(part: &Part, p: &PartPmi, f: usize, depth: usize) -> Option<
                 }))
             }
             Anchor::Edge(x) => part.edges.get(x.0).map(|e| e.start),
-            Anchor::Geometry(_) => None,
+            // A geometry item's own point, in its stated length unit (#348: an inch file's
+            // derived points, previewed in millimetres).
+            Anchor::Geometry(g) => p.geometry.get(g.0).and_then(|g| {
+                let mm = g.length_unit.as_ref().map_or(1., |u| u.millimetres());
+                crate::pmi::write::geometry_point(&g.item).map(|q| q.map(|x| x * mm))
+            }),
         }),
         Feature::Group { members, .. } | Feature::Derived { from: members, .. } => members
             .iter()

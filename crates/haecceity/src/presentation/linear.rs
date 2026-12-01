@@ -505,8 +505,11 @@ pub fn measurements_for_part(part: &Part, p: &PartPmi) -> Vec<Option<Measurement
                     j
                 };
                 let i = boundary.edges[j].0;
-                let key = part.edge_source(i).map_or(i as u64, |s| s.entity);
-                if seen.insert(key) {
+                // As `read_part_definitions` lists them: by their file entity, an edge with
+                // none (made in reading) not at all, so that later indices agree (#348).
+                if let Some(s) = part.edge_source(i)
+                    && seen.insert(s.entity)
+                {
                     edges.push(Some(i));
                 }
             }
@@ -796,7 +799,9 @@ impl Ladder {
         let mut rung = group.map_or(0, |i| self.groups[i].2);
         let (centre, offset, label_bounds, ink) = loop {
             let offset = if self.compact {
-                (0.6 + rung as f64 * 0.2) * h
+                // The first rung keeps the whole label (a basic dimension's frame too) a fifth
+                // of a capital height clear of the part's extent (#403).
+                (0.6 * h).max(ink_size[1] * scale / 2. + 0.2 * h) + rung as f64 * 0.2 * h
             } else {
                 (10. + rung as f64 * 7.) * h / 3.
             };

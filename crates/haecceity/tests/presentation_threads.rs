@@ -344,8 +344,10 @@ fn all_drawing_forms_have_graphics_and_glyphs_agree_with_planes() {
             assert!(
                 attach_distance(&part, &semantic.pmi, t.feature, g.text_placements[0].origin)
                     <= limit + 3e-6,
-                "{name}: thread too far from feature: {}",
-                g.name
+                "{name}: thread too far from feature: {} {} > {}",
+                g.name,
+                attach_distance(&part, &semantic.pmi, t.feature, g.text_placements[0].origin),
+                limit
             );
         }
         presentation::validate(&serde_json::to_value(&generated).unwrap()).unwrap();
@@ -965,6 +967,28 @@ fn the_preview_is_what_save_writes() {
             ),
         ),
         ("thumbwheel", thumbwheel),
+        // An inch part, planned without its source presentation; the two callouts its PMI
+        // does not link (regions) are taken out too, so that no foreign ink is in the way.
+        ("NIST CTC-05", {
+            let (doc, p) = bare(
+                &Document::parse(bytes(&root().join(
+                    "../../../../../tests/fixtures/ap242/nist/nist_ctc_05_asme1_ap242.stp.gz",
+                )))
+                .unwrap(),
+            );
+            let callouts: BTreeSet<u64> = doc
+                .ids()
+                .filter(|&id| {
+                    haecceity::removal::entity_name(doc.get(id).unwrap()) == "draughting_callout"
+                })
+                .collect();
+            let plan =
+                haecceity::removal::plan(&doc, &callouts, PresentationPolicy::RemovePresentation)
+                    .unwrap();
+            let mut edit = haecceity::p21::Edit::new();
+            plan.into_edit(&mut edit);
+            (Document::parse(doc.apply(&edit).unwrap().bytes).unwrap(), p)
+        }),
     ];
     for (name, (doc, p)) in cases {
         let defs = step::read_part_definitions(doc.bytes()).unwrap();
@@ -986,6 +1010,8 @@ fn the_preview_is_what_save_writes() {
             json::identify(read.parts[0].clone(), Some(&read.identifiers.parts[0])).unwrap();
         let file = presentation::read(&written, &read, PartId(0), &semantic).unwrap();
         let ink = |g: &Graphic| g.polylines.iter().flatten().copied().collect::<Vec<_>>();
+        // Written to a micrometre of the file's length unit (millimetres or inches).
+        let tolerance = if name == "NIST CTC-05" { 25.4e-6 } else { 1e-6 };
         let files: Vec<_> = file
             .items
             .values()
@@ -1005,12 +1031,30 @@ fn the_preview_is_what_save_writes() {
                     && a.len() == b.len()
                     && a.iter()
                         .zip(&b)
-                        .all(|(p, q)| (0..3).all(|k| (p[k] - q[k]).abs() <= 1e-6))
+                        .all(|(p, q)| (0..3).all(|k| (p[k] - q[k]).abs() <= tolerance))
             });
             assert!(
                 same,
-                "{name}: {:?} is not written where the preview shows it",
-                g.name
+                "{name}: {:?} is not written where the preview shows it: {} points from {:?}; file {:?}",
+                g.name,
+                a.len(),
+                a.first(),
+                files
+                    .iter()
+                    .filter(|h| h.name == g.name)
+                    .map(|h| {
+                        let b = ink(h);
+                        let worst = a
+                            .iter()
+                            .zip(&b)
+                            .enumerate()
+                            .map(|(i, (p, q))| {
+                                ((0..3).map(|k| (p[k] - q[k]).abs()).fold(0., f64::max), i)
+                            })
+                            .fold((0., 0), |m, x| if x.0 > m.0 { x } else { m });
+                        (b.len(), worst)
+                    })
+                    .collect::<Vec<_>>()
             );
             kinds.insert(
                 g.polyline_roles
@@ -1025,4 +1069,189 @@ fn the_preview_is_what_save_writes() {
             "{name}: both callouts and linear dimensions compared"
         );
     }
+}
+
+/// The parts the layout is held to (#403): the 4-hole plate, the GRM-03 thumbwheel, the bent
+/// bracket and NIST CTC-02 with its datum targets, each with its PMI and its bare part.
+fn layout_cases() -> Vec<(&'static str, Document, pmi::PartPmi)> {
+    use pmi::write::{Mode, PresentationPolicy};
+    let bare = |doc: &Document, part: usize| {
+        let defs = step::read_part_definitions(doc.bytes()).unwrap();
+        let read = pmi::read(doc, &defs).unwrap();
+        let (edit, _) = pmi::write(
+            doc,
+            &defs,
+            &[(PartId(part), pmi::PartPmi::default())],
+            Mode::Remove,
+            PresentationPolicy::RemovePresentation,
+        )
+        .unwrap();
+        (
+            Document::parse(doc.apply(&edit).unwrap().bytes).unwrap(),
+            read.parts[part].clone(),
+        )
+    };
+    let file = |p: &str| Document::parse(bytes(&root().join(p))).unwrap();
+    let (plate, plate_pmi) = bare(&file("one-engine/mounting-plate.specify.step.gz"), 0);
+    let (bracket, bracket_pmi) = bare(&file("one-engine/bent-bracket.specify.step.gz"), 0);
+    let (ctc, ctc_pmi) = bare(
+        &file("../../../../../tests/fixtures/ap242/write-presentation/nist_ctc_02_targets.step.gz"),
+        0,
+    );
+    let wheel = file("thread-callouts/GRM-03_thumbwheel_drive_screw.step.gz");
+    vec![
+        ("mounting plate", plate, plate_pmi),
+        ("thumbwheel", wheel, thumbwheel().0.pmi),
+        ("bent bracket", bracket, bracket_pmi),
+        ("NIST CTC-02", ctc, ctc_pmi),
+    ]
+}
+
+/// Clearance violations of a part's generated (= written) presentation (#403): in each
+/// annotation plane, seen along its normal, a callout's ink box (its text, frames and symbols;
+/// not its leader) must keep `clearance` mm from the part's visible edges (hidden-line
+/// projection) and from every extension and dimension line of another graphic in that plane.
+fn clearance_violations(
+    part: &haecceity::Part,
+    scene: &Presentation,
+    clearance: f64,
+) -> Vec<String> {
+    use haecceity::hlr;
+    use presentation::PolylineRole as Role;
+    let mut out = Vec::new();
+    let mut graphics: Vec<&Graphic> = Vec::new();
+    let mut seen = BTreeSet::new();
+    for g in scene.items.values().flatten().chain(&scene.unlinked) {
+        if seen.insert(g.id.clone()) {
+            graphics.push(g);
+        }
+    }
+    let plane_of = |g: &Graphic| {
+        g.plane_id
+            .as_ref()
+            .and_then(|id| scene.planes.iter().find(|p| &p.id == id))
+    };
+    let mut views: Vec<(V3, Vec<[[f64; 2]; 2]>)> = Vec::new();
+    for g in &graphics {
+        let Some(plane) = plane_of(g) else { continue };
+        let roles = g.polyline_roles.clone().unwrap_or_default();
+        if roles.is_empty() || g.name == "General notes" {
+            continue;
+        }
+        let n = plane.normal;
+        // One view per direction (its edges are cached by direction).
+        let up = if n[2].abs() > 0.9 {
+            [0., 1., 0.]
+        } else {
+            [0., 0., 1.]
+        };
+        let Some(view) = hlr::View::new(n, up) else {
+            continue;
+        };
+        // The callout's own ink in its plane: not a datum target's drawing on its surface (a
+        // further occurrence there, like a leader touching its feature).
+        let ink: Vec<[f64; 2]> = g
+            .polylines
+            .iter()
+            .zip(&roles)
+            .filter(|(l, r)| {
+                matches!(r, Role::Text | Role::Frame | Role::Symbol)
+                    && l.iter()
+                        .all(|p| geom::dot(geom::sub(*p, plane.origin), n).abs() < 1e-3)
+            })
+            .flat_map(|(l, _)| l.iter().map(|p| view.map(*p)))
+            .collect();
+        if ink.is_empty() {
+            continue;
+        }
+        let lo = [0, 1].map(|k| ink.iter().map(|p| p[k]).fold(f64::INFINITY, f64::min) + clearance);
+        let hi =
+            [0, 1].map(|k| ink.iter().map(|p| p[k]).fold(f64::NEG_INFINITY, f64::max) - clearance);
+        if lo[0] >= hi[0] || lo[1] >= hi[1] {
+            continue;
+        }
+        if !views.iter().any(|(m, _)| geom::dot(*m, n) > 1. - 1e-9) {
+            let edges = hlr::project(part, &view)
+                .unwrap()
+                .into_iter()
+                .filter(|e| e.visible)
+                .flat_map(|e| {
+                    e.points
+                        .windows(2)
+                        .map(|w| [w[0], w[1]])
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            views.push((n, edges));
+        }
+        let edges = &views
+            .iter()
+            .find(|(m, _)| geom::dot(*m, n) > 1. - 1e-9)
+            .unwrap()
+            .1;
+        let crosses = |a: [f64; 2], b: [f64; 2]| {
+            // Liang–Barsky clip of the segment against the shrunken box.
+            let (mut t0, mut t1) = (0f64, 1f64);
+            let d = [b[0] - a[0], b[1] - a[1]];
+            for k in 0..2 {
+                for (p, q) in [(-d[k], a[k] - lo[k]), (d[k], hi[k] - a[k])] {
+                    if p.abs() < 1e-15 {
+                        if q < 0. {
+                            return false;
+                        }
+                    } else {
+                        let r = q / p;
+                        if p < 0. {
+                            t0 = t0.max(r);
+                        } else {
+                            t1 = t1.min(r);
+                        }
+                    }
+                }
+            }
+            t0 < t1
+        };
+        if let Some(e) = edges.iter().find(|e| crosses(e[0], e[1])) {
+            out.push(format!("{:?} crosses a part edge at {:?}", g.name, e));
+        }
+        for h in &graphics {
+            if std::ptr::eq(*h, *g) {
+                continue;
+            }
+            let Some(other) = plane_of(h) else { continue };
+            if geom::dot(other.normal, n).abs() < 1. - 1e-9
+                || geom::dot(geom::sub(other.origin, plane.origin), n).abs() > 1e-6
+            {
+                continue;
+            }
+            let hroles = h.polyline_roles.clone().unwrap_or_default();
+            for (l, r) in h.polylines.iter().zip(&hroles) {
+                if matches!(r, Role::Extension | Role::Dimension)
+                    && l.windows(2)
+                        .any(|w| crosses(view.map(w[0]), view.map(w[1])))
+                {
+                    out.push(format!("{:?} crosses {:?}'s {r:?} line", g.name, h.name));
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// #403: on the plate, the thumbwheel, the bracket and CTC-02, no callout's ink comes within
+/// 0.1 mm of a visible part edge or of another graphic's extension or dimension line in its
+/// plane (its own leader excepted).
+#[test]
+fn callouts_keep_clear_of_the_part_and_of_extension_lines() {
+    let mut all = Vec::new();
+    for (name, doc, p) in layout_cases() {
+        let defs = step::read_part_definitions(doc.bytes()).unwrap();
+        let part = step::read_part(doc.bytes(), &defs[0]).unwrap();
+        let scene = presentation::generated(&json::identify(p, None).unwrap(), &part).unwrap();
+        let found = clearance_violations(&part, &scene, 0.1);
+        println!("{name}: {} clearance violations", found.len());
+        all.extend(found.into_iter().map(|v| format!("{name}: {v}")));
+    }
+    assert!(all.is_empty(), "{all:#?}");
 }
