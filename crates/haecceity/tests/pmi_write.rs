@@ -10619,8 +10619,8 @@ fn written_choices_do_not_depend_on_rounding_noise() {
 /// plane, associations and representation links still name it; the note `Text.1`, whose
 /// placeholder (anchor and leader) the replacement takes, is gone with all its parts (kept
 /// without it, Solid Edge drew its text as a fan from the origin). And the written "PMI
-/// callouts" model is a view with a camera, an isometric from +X +Y +Z (Solid Edge opened the
-/// camera-less model from below).
+/// callouts" model is a view with a camera, the front-top-right isometric from +X -Y +Z
+/// (#417; Solid Edge opened the camera-less model from below).
 #[cfg(feature = "presentation")]
 #[test]
 fn a_source_callout_goes_whole_and_the_written_view_has_a_camera() {
@@ -10699,11 +10699,58 @@ fn a_source_callout_goes_whole_and_the_written_view_has_a_camera() {
     let Some(Attribute::List(ratios)) = attributes.get(1) else {
         panic!("ratios")
     };
-    let third = -1. / 3f64.sqrt();
-    for r in ratios {
+    let third = 1. / 3f64.sqrt();
+    for (r, want) in ratios.iter().zip([-third, third, -third]) {
         let Attribute::Real(x) = r else {
             panic!("real")
         };
-        assert!((x - third).abs() < 1e-12, "{ratios:?}");
+        assert!((x - want).abs() < 1e-12, "{ratios:?}");
     }
+}
+
+/// #417: the written "PMI callouts" view looks at the part from the side its Notes view
+/// faces, so the general notes read the right way round in it (Solid Edge showed them
+/// mirrored from +X +Y +Z).
+#[cfg(feature = "presentation")]
+#[test]
+fn the_callouts_view_looks_from_the_side_the_notes_face() {
+    use common::pmi_usage::reference;
+    let f = open(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/presentation/one-engine/mounting-plate.specify.step.gz"),
+    );
+    let read = pmi::read(&f.doc, &f.parts).unwrap();
+    let w = written(&f, &read.parts[0]);
+    let direction = |name: &str| -> [f64; 3] {
+        let view = w
+            .read
+            .saved_views
+            .iter()
+            .find(|v| v.name == name)
+            .unwrap_or_else(|| panic!("no {name} view"));
+        let vrs = reference(
+            &w.doc,
+            view.camera,
+            "camera_model_d3",
+            "view_reference_system",
+        )
+        .unwrap();
+        let axis = reference(&w.doc, vrs, "axis2_placement_3d", "axis").unwrap();
+        let Some(RawEntity::Simple { attributes, .. }) = w.doc.get(axis) else {
+            panic!("axis")
+        };
+        let Some(Attribute::List(ratios)) = attributes.get(1) else {
+            panic!("ratios")
+        };
+        std::array::from_fn(|i| match ratios[i] {
+            Attribute::Real(x) => x,
+            _ => panic!("real"),
+        })
+    };
+    let (callouts, notes) = (direction("PMI callouts"), direction("Notes"));
+    let along: f64 = (0..3).map(|i| callouts[i] * notes[i]).sum();
+    assert!(
+        along > 0.5,
+        "callouts view {callouts:?} against notes view {notes:?}"
+    );
 }

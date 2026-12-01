@@ -5353,8 +5353,10 @@ impl<'a> PartPlan<'a> {
                 "datum feature symbols"
             });
             // #407: a camera, so that a viewer opens the model as a view of the part, not from
-            // below it: an isometric from +X +Y +Z with +Z up, as NIST's saved views look, framing
-            // the part (CAx-IF PMI 4.1 §9.4.2.6).
+            // below it, framing the part (CAx-IF PMI 4.1 §9.4.2.6). #417: the front-top-right
+            // isometric, the eye at +X -Y +Z with +Z up: the front is -Y, as the layout reads
+            // front views (presentation/linear.rs) and as the Notes view faces, so notes do not
+            // read mirrored (Solid Edge 2026 showed TOP/RIGHT/BACK from +X +Y +Z).
             #[cfg(feature = "presentation")]
             let planes = {
                 let mut frame = Vec::new();
@@ -5374,8 +5376,8 @@ impl<'a> PartPlan<'a> {
                     em,
                     &model_name,
                     &frame,
-                    [-third, -third, -third],
-                    [half, -half, 0.],
+                    [-third, third, -third],
+                    [-half, -half, 0.],
                 )?;
                 std::iter::once(camera).chain(planes).collect::<Vec<_>>()
             };
