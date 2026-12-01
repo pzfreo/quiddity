@@ -1078,6 +1078,15 @@ fn write_attempt(
             let mut emptied: Vec<(u64, String)> = Vec::new();
             let plan = loop {
                 match removal::plan_with_rebindings(doc, &seeds, policy, &rebound) {
+                    // #407: a written "PMI callouts" model left holding only its own camera
+                    // goes with the callouts it framed, as it went before it had one.
+                    Ok(plan)
+                        if policy == PresentationPolicy::RemovePresentation && {
+                            let lone = written_cameras_left_alone(doc, &plan.removed);
+                            let new = lone.iter().any(|c| !seeds.contains(c));
+                            seeds.extend(lone);
+                            new
+                        } => {}
                     Ok(plan) => break plan,
                     Err(r)
                         if policy == PresentationPolicy::RemovePresentation
@@ -1758,6 +1767,30 @@ fn geometry_rep(doc: &Document, item: u64) -> Option<u64> {
     using_representations(doc, item)
         .into_iter()
         .find(|&r| is_a(doc, r, "shape_representation") && !is_a(doc, r, "draughting_model"))
+}
+
+/// The cameras of written "PMI callouts" models (#407: the camera named as its model) whose
+/// every other item a removal takes: with them, the model is emptied and removed.
+fn written_cameras_left_alone(doc: &Document, removed: &BTreeSet<u64>) -> Vec<u64> {
+    doc.ids()
+        .filter(|&m| {
+            is_a(doc, m, "draughting_model")
+                && attr_str(doc, m, "representation", "name")
+                    .is_some_and(|n| n == "PMI callouts" || n.starts_with("PMI callouts ("))
+        })
+        .filter_map(|m| {
+            let name = attr_str(doc, m, "representation", "name");
+            let items = attr_refs(doc, m, "representation", "items");
+            let camera = items.iter().copied().find(|&c| {
+                is_a(doc, c, "camera_model_d3")
+                    && attr_str(doc, c, "representation_item", "name") == name
+            })?;
+            items
+                .iter()
+                .all(|i| *i == camera || removed.contains(i))
+                .then_some(camera)
+        })
+        .collect()
 }
 
 /// A geometric validation property (or its representation link) of something removed: the
@@ -5148,6 +5181,33 @@ impl<'a> PartPlan<'a> {
         } else {
             "datum feature symbols"
         });
+        // #407: a camera, so that a viewer opens the model as a view of the part, not from
+        // below it: an isometric from +X +Y +Z with +Z up, as NIST's saved views look, framing
+        // the part (CAx-IF PMI 4.1 §9.4.2.6).
+        #[cfg(feature = "presentation")]
+        let planes = {
+            let mut frame = Vec::new();
+            if let Some(part) = &presentation_part {
+                let b = part.bounds();
+                for i in 0..8 {
+                    frame.push(
+                        [0, 1, 2].map(|k| if i & (1 << k) == 0 { b.min[k] } else { b.max[k] } / factor),
+                    );
+                }
+            } else {
+                frame.extend(points.iter().copied());
+            }
+            let third = 1. / 3f64.sqrt();
+            let half = 1. / 2f64.sqrt();
+            let (camera, _) = notes_view::camera(
+                em,
+                &model_name,
+                &frame,
+                [-third, -third, -third],
+                [half, -half, 0.],
+            )?;
+            std::iter::once(camera).chain(planes).collect::<Vec<_>>()
+        };
         let model = em.simple(
             "draughting_model",
             &[

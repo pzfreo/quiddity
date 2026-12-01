@@ -61,6 +61,17 @@ in [docs/alpha1.md](docs/alpha1.md).
   again (rc.8 had made it its first requirement's id), and graphics are named by their notation
   again ("C", not the written callout's "Datum C"), as in rc.7.
 
+- `pmi::write` Replace (#407): a source callout goes whole or stays whole. One the
+  replacement takes a part of (NIST CTC-02's note `Text.1`, its placeholder occurrence, the
+  anchor and leader) is removed with its plane, occurrences, geometry, associations and
+  draughting-model entry; it was kept without that part, and Solid Edge drew it as a fan of
+  lines from the model origin. `removal`: a `draughting_callout` is no longer rewritten
+  without a removed member (it joins the removal). NIST CTC-02, FTC-06 and STC-10 rewrites
+  keep 1, 1 and 6 fewer source callouts.
+- The written "PMI callouts" draughting model has a camera (an isometric from +X +Y +Z, +Z
+  up, framing the part), so it is a saved view and opens the right way up (Solid Edge opened
+  it from below, text mirrored). A rewrite removes the previous model with its camera.
+
 ### Known limits
 
 - Callouts in different annotation planes are kept apart only in their own planes' views: in

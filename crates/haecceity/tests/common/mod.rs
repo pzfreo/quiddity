@@ -16,6 +16,7 @@ pub mod pmi_targets;
 pub mod pmi_usage;
 #[path = "../../../../tests/common/snapshot.rs"]
 pub mod snapshot;
+pub mod step_equivalent;
 
 use std::path::{Path, PathBuf};
 
