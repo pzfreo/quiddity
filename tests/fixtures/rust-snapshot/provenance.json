@@ -181,14 +181,14 @@
     "tests/fixtures/ap242/specify/thumbwheel_thread_knurl.intent.json": "295b20d1efbc4432d50c7a6a4638f978976df714fb991424f261cb69981662ec",
     "tests/fixtures/ap242/specify/thumbwheel_thread_knurl.meta.json": "e6f9038d71c4368480e9e88451188443421a3f8bf1690ba1adf10a0fb0219831",
     "tests/fixtures/ap242/specify/thumbwheel_thread_knurl.step.gz": "b805b0f26ec4bea3446d301067eeca7e61dd8fceeec9a44d7af66f53f1a42f52",
-    "tests/fixtures/ap242/write-presentation/assembly_plate_pin_intent.step.gz": "42149bf6618cb01e76565063dd579c2542318b821956e921b104fdf48569e3fd",
-    "tests/fixtures/ap242/write-presentation/datum_targets.step.gz": "f5c331f973a80df98c65716d93b4169d09c4cc51fdbfb54cad484924ffc0ded8",
-    "tests/fixtures/ap242/write-presentation/datum_targets_shared_support.step.gz": "88d15ff37aed5a4fd075a98652284734059e0af3a8223df6fdc0986b3db30ce3",
+    "tests/fixtures/ap242/write-presentation/assembly_plate_pin_intent.step.gz": "2c7abd3ee86d458b427c65ba5b1b6d4a1b117ad77e4587d35084c2a16abdc05f",
+    "tests/fixtures/ap242/write-presentation/datum_targets.step.gz": "e7c3f20d1c7e813a283ef4a2c81f1bb2bda9c986168e425d0ad651f9cc6cbddc",
+    "tests/fixtures/ap242/write-presentation/datum_targets_shared_support.step.gz": "ffea311c217426e421f23fb54a506fa0580b4bc79a03fc47dc681e6caec12d0b",
     "tests/fixtures/ap242/write-presentation/decimal_default.step.gz": "ad42c7966cbc5d3143882bd719cfabfa7a2835acc9e2adb14f77ec5475ff13f5",
     "tests/fixtures/ap242/write-presentation/editor_assembly_pin_alone.step.gz": "8a2be450c29729380d8526ea15af474198545e771361577d49a2b4e02f5d8a61",
     "tests/fixtures/ap242/write-presentation/every_kind.step.gz": "529955fd8a00451eb938915ebb2075fa656f3d66c646fb15aaa9165690074d40",
-    "tests/fixtures/ap242/write-presentation/nist_ctc_02_targets.step.gz": "56902f518e36d229e68f3d2464a3e97ce26fa44e11f794868e782493892745ba",
-    "tests/fixtures/ap242/write-presentation/nist_ftc_10_targets.step.gz": "08992a8bcdf036dfcc0d27acccc3df0510ee0bc3d8d4797726e2a8ccad3092af",
+    "tests/fixtures/ap242/write-presentation/nist_ctc_02_targets.step.gz": "b198d98b975830b171455b3c06d8f3a1125d6f7d80809eefe0ffde8727b2f671",
+    "tests/fixtures/ap242/write-presentation/nist_ftc_10_targets.step.gz": "9c19b994ce5984d7fb29a5e59f447eb59c0d7c820a38be8a2bb516dc6afc205e",
     "tests/fixtures/ap242/write-presentation/pmi_gaps.step.gz": "d56eafa222184beffbeb714c1a53393a3157155267c814dc24161d75bdab9765",
     "tests/fixtures/ap242/write-presentation/pmi_gaps_gram.step.gz": "65d2927695850b96b737e4bb80a6b1eea7d4598f25da9e199de2a84963947681",
     "tests/fixtures/ap242/write-presentation/source_placements_cube.step.gz": "b7f9b82b5bd03bf9596729fa90a23465ebcfbd82cb1885dae1c195a12c13b677",
@@ -861,5 +861,5 @@
     "planner_parity.json.gz": "9b4fee156ab2f3d51578ef6589ca4e467dbdd09c22aa03f8999cb6d5cac97889",
     "pmi.json.gz": "0ae5c3cd67ea6fefde18dbb14fd5f896656ae340e4dc71b77ba0e5820e4e212c"
   },
-  "source_commit": "bd3df7697114511b45baa8d0c023b386c3004fdf"
+  "source_commit": "f0d467d483dad0f42179d2b5086944b0da93581c"
 }
