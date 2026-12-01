@@ -224,9 +224,10 @@ pub(super) fn prepare(
         };
         let callout = match collection.as_str() {
             "datums" => presentation::datum(pmi.datums[*i].label().as_str()),
-            "dimensions" => presentation::dimension(&pmi.dimensions[*i]),
+            "dimensions" => presentation::dimension_in(&pmi.dimensions[*i], pmi),
             "tolerances" => presentation::tolerance(&pmi.tolerances[*i], pmi),
             "threads" => presentation::thread(&pmi.threads[*i], pmi),
+            "knurls" => presentation::knurl(&pmi.knurls[*i]),
             "surface_textures" if pmi.surface_textures[*i].on.is_some() => {
                 notes::surface_texture(&pmi.surface_textures[*i])
             }
@@ -423,6 +424,7 @@ impl PartPlan<'_> {
             "dimensions" => st.dimensions.get(i).copied(),
             "tolerances" => st.tolerances.get(i).copied(),
             "threads" => st.threads.get(i).copied(),
+            "knurls" => st.knurls.get(i).copied(),
             "notes" => st.properties.get(&notes::Source::Note(*i)).copied(),
             "attributes" => st.properties.get(&notes::Source::Attribute(*i)).copied(),
             "general" => st.properties.get(&notes::Source::General(*i)).copied(),
@@ -476,7 +478,7 @@ impl PartPlan<'_> {
                         _ => presentation::dimension_type(&self.pmi.dimensions[key.1]),
                     },
                     "tolerances" => presentation::tolerance_type(&self.pmi.tolerances[key.1]),
-                    "threads" => "label",
+                    "threads" | "knurls" => "label",
                     "surface_textures" => "surface roughness",
                     _ => "placed note",
                 };

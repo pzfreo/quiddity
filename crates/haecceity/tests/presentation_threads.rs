@@ -572,7 +572,8 @@ fn blind_internal_and_external_threads_are_drawn_and_written_without_a_size_dime
     let value = |s| Value::length(Decimal::parse(s).unwrap(), LengthUnit::Millimetre);
     for (side, depth, expected) in [
         (ThreadSide::Internal, "12.", "M3×0.5-6H ↧ 12"),
-        (ThreadSide::External, "8.", "M3×0.5-6g LH ↧ 8"),
+        // #402: ↧ is a hole's depth; an external thread states its length in words.
+        (ThreadSide::External, "8.", "M3×0.5-6g LH; 8 THREAD LENGTH"),
     ] {
         thread.side = side;
         if side == ThreadSide::External {
@@ -813,5 +814,95 @@ fn glyph_placements(name: &str, scene: &Presentation) {
                 "{name}: text height disagrees with glyphs"
             );
         }
+    }
+}
+
+fn thumbwheel() -> (json::Semantic, haecceity::Part) {
+    let path = root().join("thread-callouts/GRM-03_thumbwheel_drive_screw.step.gz");
+    let doc = Document::parse(bytes(&path)).unwrap();
+    let defs = step::read_part_definitions(doc.bytes()).unwrap();
+    let semantic = json::from_str(
+        std::str::from_utf8(&bytes(
+            &path.with_file_name("GRM-03_thumbwheel_drive_screw.step.pmi.json.gz"),
+        ))
+        .unwrap(),
+        &json::Anchors::read(&doc, &defs[0]),
+    )
+    .unwrap();
+    (semantic, step::read_part(doc.bytes(), &defs[0]).unwrap())
+}
+
+/// #403, on GRM-03 (axis X; the spigot ⌀4, hub and wheel ⌀10 are shafts; the M2 tapped hole
+/// is face 14): every diameter's text on a shaft lies outside the shaft, not straddling its
+/// surface; and a frame naming the hole's face through another feature than its thread's is
+/// still stacked with the thread, in its plane.
+#[test]
+fn shaft_callouts_stand_outside_and_a_frame_stacks_with_its_holes_thread() {
+    let (mut semantic, part) = thumbwheel();
+    let hole = semantic.pmi.threads[0].feature;
+    semantic
+        .pmi
+        .features
+        .push(semantic.pmi.features[hole.0].clone());
+    semantic
+        .ids
+        .get_mut("features")
+        .unwrap()
+        .push("features:hole-again".into());
+    semantic.pmi.tolerances[0].target =
+        pmi::ToleranceTarget::Feature(pmi::FeatureId(semantic.pmi.features.len() - 1));
+    let scene = presentation::generated(&semantic, &part).unwrap();
+    for (d, id) in semantic
+        .pmi
+        .dimensions
+        .iter()
+        .zip(&semantic.ids["dimensions"])
+    {
+        let pmi::DimensionKind::Size { .. } = d.kind else {
+            continue;
+        };
+        let radius = d.nominal.as_ref().unwrap().si() / 2.;
+        let g = &scene.items[id][0];
+        let roles = g.polyline_roles.as_ref().unwrap();
+        for (line, role) in g.polylines.iter().zip(roles) {
+            if *role == presentation::PolylineRole::Text {
+                for p in line {
+                    assert!(p[1].hypot(p[2]) >= radius - 1e-6, "{}: {p:?}", g.name);
+                }
+            }
+        }
+    }
+    let plane = |collection: &str| {
+        let g = &scene.items[&semantic.ids[collection][0]][0];
+        let p = &scene
+            .planes
+            .iter()
+            .find(|p| Some(&p.id) == g.plane_id.as_ref())
+            .unwrap();
+        (p.origin, p.normal)
+    };
+    let (thread, frame) = (plane("threads"), plane("tolerances"));
+    assert!(geom::dot(thread.1, frame.1) > 1. - 1e-9);
+    assert!(geom::dot(geom::sub(frame.0, thread.0), thread.1).abs() < 1e-6);
+}
+
+/// #403: the generated layout is the same whatever the order of the items in the PartPmi
+/// (Specify's live plan and its re-read saved file list the same items in different orders).
+#[test]
+fn generated_layout_does_not_depend_on_item_order() {
+    let (semantic, part) = thumbwheel();
+    let mut reversed = semantic.clone();
+    reversed.pmi.dimensions.reverse();
+    reversed.pmi.tolerances.reverse();
+    reversed.pmi.threads.reverse();
+    for collection in ["dimensions", "tolerances", "threads"] {
+        reversed.ids.get_mut(collection).unwrap().reverse();
+    }
+    let a = presentation::generated(&semantic, &part).unwrap();
+    let b = presentation::generated(&reversed, &part).unwrap();
+    assert_eq!(a.items.len(), b.items.len());
+    for (id, graphics) in &a.items {
+        let lines = |g: &[Graphic]| g.iter().map(|g| g.polylines.clone()).collect::<Vec<_>>();
+        assert_eq!(lines(graphics), lines(&b.items[id]), "{id}");
     }
 }

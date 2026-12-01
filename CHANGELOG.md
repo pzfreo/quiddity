@@ -4,6 +4,43 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## 0.7.0-rc.7 (2026-11-30)
+
+### Changed
+
+- `dimensioning`: with no datum fixing an axis, the automatic origin (`Origin::Automatic`, and a
+  named `Origin::Datum` that does not resolve) is the minimum end when a principal plane lies on
+  it (unchanged); else the maximum end when a principal plane lies there; else, with neither end
+  flat, the minimum end as before (its curved face(s) at the tangent station). A turned part
+  with a curved minimum end and a flat maximum end now measures its lengths from the flat end:
+  cadgenbench cgb203 z states 90.000 from plane 148 to plane 145 instead of 44.009 from the
+  curved end at its tangent (overall 134.009 unchanged). In the corpus this changes cgb203 z,
+  cgb245 y and z, and NIST CTC-04 z (planner parity re-recorded for cgb203 and CTC-04).
+  `Origin::Minimum`/`Maximum` are unchanged. No API change.
+- PMI presentation (generated and written): a size on a pattern or multiple-elements group
+  now carries its count, "4× ⌀5.5 H11" (a group of patterns counts all their elements).
+  Callers must not add their own count to sizes. Control frames are never counted.
+- PMI presentation: an external thread's callout no longer uses the depth symbol ↧; a minimum
+  full thread reads "; 20 MIN FULL THREAD" (Draftwright's form) and a stated thread length
+  "; 20 THREAD LENGTH". Internal threads are unchanged.
+- PMI presentation: a turned knurl gets a leader callout, "⌀10 AFTER KNURL; STRAIGHT KNURL P1",
+  linked to its `turned_knurl` (#401).
+
+### Fixed
+
+- PMI presentation placement (#403, the one-rule faults):
+  - A control frame stacks on the same plane as its size, keyed by faces. The mounting plate's
+    4× position frame no longer sits edge-on on a −Y plane.
+  - Callout text reads from outside the part: a callout whose plane normal points to −X/−Z is
+    turned to face +X/+Z.
+  - Callouts on a shaft or spigot stand side by side outside the feature instead of in the
+    material.
+  - `presentation::generated` lays callouts out in an order that does not depend on the input
+    order (items sorted by their faces, then text).
+  - Not changed in this release (layout rework, sized in #403): callouts anchored at
+    mid-thickness instead of at a hole's mouth; extension lines that cross callouts; one
+    layout engine shared by `generated` and `pmi::write`.
+
 ## 0.7.0-rc.6 (2026-11-30)
 
 ### Added
