@@ -3584,6 +3584,8 @@ impl<'a> Mesher<'a> {
                 return true;
             }
             wanted.sort_unstable_by_key(|w| w.0);
+            // Both copies of a shared edge carry the same uv to the bit (`mean_uv` of two nodes
+            // is symmetric), so which one the unstable sort keeps does not change the mesh.
             wanted.dedup_by_key(|w| w.0);
             for (_, uv) in wanted {
                 if self.cdt.num_vertices() >= MAX_VERTICES {
