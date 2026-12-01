@@ -193,6 +193,17 @@ fn assert_original_entities_unchanged(before: &Document, after: &Document) {
     }
 }
 
+/// A file's saved views but the writer's "PMI callouts" models, each a view since it has a
+/// camera (#407): the Notes and foreign views these tests are about, in the reader's order.
+#[cfg(feature = "presentation")]
+fn views_but_callouts(views: &[SavedView]) -> Vec<SavedView> {
+    views
+        .iter()
+        .filter(|v| !v.name.starts_with("PMI callouts"))
+        .cloned()
+        .collect()
+}
+
 /// Pin the only original DATA edits permitted when Add reuses our Notes view.
 #[cfg(feature = "presentation")]
 fn assert_notes_add_preserves_other_bytes(before: &Document, view: &SavedView, after: &Written) {
@@ -2518,27 +2529,11 @@ fn removal_takes_a_feature_definitions_shape_only_with_its_feature() {
                 "thread callout requires RemovePresentation"
             );
         } else {
-            let plan = if cfg!(feature = "presentation") {
-                // Generic removal preserves independently named models. With the
-                // last thread annotation gone, the caller explicitly removes its
-                // now-empty generated model too (the existing container contract).
-                let refusal = result.unwrap_err();
-                assert!(
-                    refusal
-                        .emptied
-                        .iter()
-                        .any(|e| e.attribute == "representation.items")
-                );
-                let mut seeds = thread.clone();
-                seeds.extend(
-                    w.added()
-                        .into_iter()
-                        .filter(|&id| w.names(id) == ["draughting_model"]),
-                );
-                removal::plan(&g.doc, &seeds, policy).unwrap()
-            } else {
-                result.unwrap_or_else(|e| panic!("{policy:?}: {e}"))
-            };
+            // Generic removal preserves independently named models: the written model keeps
+            // its camera (#407; before it had one, the removal emptied it and was refused until
+            // the caller named the model; the writer removes a model left with only its
+            // camera).
+            let plan = result.unwrap_or_else(|e| panic!("{policy:?}: {e}"));
             assert!(plan.removed.contains(&shape), "{policy:?}");
         }
 
@@ -4179,16 +4174,28 @@ fn export_written_files() {
     }
 }
 
+/// Each written case, written twice on one machine, is the same bytes: the writer is
+/// deterministic, whatever tolerance the committed files are compared with.
+#[test]
+fn written_twice_is_the_same_bytes() {
+    let (first, second) = (written_cases(), written_cases());
+    for ((name, a), (_, b)) in first.into_iter().zip(second) {
+        assert!(a == b, "{name}: two writes differ");
+    }
+}
+
 /// The committed written files are what the writer writes now; re-export them when this fails.
 #[test]
 fn written_files_are_the_writers_current_output() {
     for (name, bytes) in written_cases() {
         let Some(bytes) = bytes else { continue };
         let committed = file_bytes(&write_dir().join(format!("{name}.step.gz")));
-        assert!(
-            committed == bytes,
-            "{name}: the writer's output changed; run export_written_files"
-        );
+        // Equivalent as data, reals to a part in 1e9: a last bit another platform's arithmetic
+        // leaves is not a change (Paul, #406); `written_twice_is_the_same_bytes` pins that
+        // the writer itself is deterministic.
+        if let Err(at) = common::step_equivalent::step_equivalent(&committed, &bytes, 1e-9) {
+            panic!("{name}: the writer's output changed ({at}); run export_written_files");
+        }
         let doc = Document::parse(bytes).unwrap();
         common::pmi_conformance::assert_conforms(&doc);
         assert_composite_components(&doc);
@@ -7437,7 +7444,11 @@ fn absent_settings_add_no_notes_and_append_does_not_restate_foreign_settings() {
     };
     let w = write(&carried, &[(PartId(0), new.clone())], Mode::Add).unwrap();
     assert_verified_as(&carried, &w, &new, Mode::Add);
-    assert_notes_add_preserves_other_bytes(&carried.doc, &original.read.saved_views[0], &w);
+    assert_notes_add_preserves_other_bytes(
+        &carried.doc,
+        &views_but_callouts(&original.read.saved_views)[0],
+        &w,
+    );
     assert_notes_clear(&w.doc);
     let new_notes: Vec<_> = w
         .added()
@@ -9129,7 +9140,11 @@ fn shared_carrier_isolation_tracks_add_sharing_and_datum_promotion() {
     let retained = write(&input, &[(PartId(0), add.clone())], Mode::Add).unwrap();
     assert_verified_as(&input, &retained, &add, Mode::Add);
     #[cfg(feature = "presentation")]
-    assert_notes_add_preserves_other_bytes(&input.doc, &initial.read.saved_views[0], &retained);
+    assert_notes_add_preserves_other_bytes(
+        &input.doc,
+        &views_but_callouts(&initial.read.saved_views)[0],
+        &retained,
+    );
     #[cfg(not(feature = "presentation"))]
     assert_original_entities_unchanged(&input.doc, &retained.doc);
     assert!(
@@ -9638,8 +9653,9 @@ fn notes_saved_view_frames_part_and_ink_and_roundtrips() {
     assert!(refs_of(doc, global).contains(&plane));
     let reopened = open_bytes(w.doc.bytes().to_vec());
     let again = written(&reopened, &w.read.parts[0]);
-    assert_eq!(again.read.saved_views.len(), 1);
-    assert!(again.read.saved_views[0].is_default);
+    let views = views_but_callouts(&again.read.saved_views);
+    assert_eq!(views.len(), 1);
+    assert!(views[0].is_default);
     let removed = write(&reopened, &[(PartId(0), PartPmi::default())], Mode::Remove).unwrap();
     assert!(removed.read.saved_views.is_empty());
     for id in [
@@ -9660,7 +9676,7 @@ fn notes_saved_view_frames_part_and_ink_and_roundtrips() {
 #[test]
 fn notes_add_keeps_existing_default_and_reports_an_ordinary_view() {
     let w = written(&gap_spool(), &settings_pmi());
-    let model = w.read.saved_views[0].representation;
+    let model = views_but_callouts(&w.read.saved_views)[0].representation;
     let RawEntity::Simple {
         name, attributes, ..
     } = w.doc.get(model).unwrap()
@@ -9690,8 +9706,9 @@ fn notes_add_keeps_existing_default_and_reports_an_ordinary_view() {
             .count(),
         1
     );
-    assert_eq!(added.read.saved_views.len(), 2);
-    assert!(!added.read.saved_views[1].is_default);
+    let views = views_but_callouts(&added.read.saved_views);
+    assert_eq!(views.len(), 2);
+    assert!(!views[1].is_default);
     assert!(
         added
             .report
@@ -9745,7 +9762,12 @@ fn notes_on_several_planes_leave_add_views_unchanged_and_report_a_fact() {
     for id in before.doc.ids() {
         assert_same_record(&before.doc, &added.doc, id);
     }
-    assert_eq!(added.read.saved_views, w.read.saved_views);
+    // The views are as they were, and the added model is a view of its own (#407: a camera).
+    assert_eq!(
+        views_but_callouts(&added.read.saved_views),
+        views_but_callouts(&w.read.saved_views)
+    );
+    assert_eq!(added.read.saved_views.len(), w.read.saved_views.len() + 1);
     assert!(
         added
             .report
@@ -9772,7 +9794,7 @@ fn source_general_notes_on_several_planes_have_no_notes_view() {
     .unwrap();
     let f = open_bytes(bytes);
     let read = pmi::read(&f.doc, &f.parts).unwrap();
-    assert!(read.saved_views.is_empty());
+    assert!(views_but_callouts(&read.saved_views).is_empty());
     assert!(
         report
             .saved_view_findings
@@ -9787,7 +9809,7 @@ fn source_general_notes_on_several_planes_have_no_notes_view() {
 #[test]
 fn foreign_saved_view_camera_survives_without_duplicating_replaced_ink() {
     let w = written(&gap_spool(), &settings_pmi());
-    let view = w.read.saved_views[0].clone();
+    let view = views_but_callouts(&w.read.saved_views)[0].clone();
     let RawEntity::Simple {
         name, attributes, ..
     } = w.doc.get(view.representation).unwrap()
@@ -9883,8 +9905,9 @@ fn coplanar_source_general_notes_share_one_saved_view_plane() {
     assert!(report.saved_view_findings.is_empty());
     let f = open_bytes(bytes);
     let read = pmi::read(&f.doc, &f.parts).unwrap();
-    assert_eq!(read.saved_views.len(), 1);
-    let view = &read.saved_views[0];
+    let views = views_but_callouts(&read.saved_views);
+    assert_eq!(views.len(), 1);
+    let view = &views[0];
     assert_eq!(view.name, "Notes");
     assert!(view.is_default);
     assert_eq!(view.contents.len(), 5);
@@ -9981,7 +10004,7 @@ fn foreign_saved_views_do_not_orphan_semantic_placeholders() {
 #[test]
 fn add_reuses_owned_notes_model_and_camera_up_is_upright() {
     let w = written(&gap_spool(), &settings_pmi());
-    let old = w.read.saved_views[0].clone();
+    let old = views_but_callouts(&w.read.saved_views)[0].clone();
     let before = open_bytes(w.doc.bytes().to_vec());
     let added = write(
         &before,
@@ -9993,8 +10016,9 @@ fn add_reuses_owned_notes_model_and_camera_up_is_upright() {
         Mode::Add,
     )
     .unwrap();
-    assert_eq!(added.read.saved_views.len(), 1);
-    let view = &added.read.saved_views[0];
+    let views = views_but_callouts(&added.read.saved_views);
+    assert_eq!(views.len(), 1);
+    let view = &views[0];
     assert_eq!(view.id, old.id);
     assert_eq!(view.representation, old.representation);
     assert!(view.is_default);
@@ -10069,14 +10093,17 @@ fn edition_one_add_notes_succeeds_without_upgrading_or_repairing_source() {
 fn nist_replace_presentation_counts_match_main() {
     use common::pmi_usage::is_a;
     // #395: one generated symbol per datum target, and a second occurrence on the
-    // surface for each point, circle, rectangle and circular-curve target.
+    // surface for each point, circle, rectangle and circular-curve target. #407: a source
+    // callout the replacement takes a part of goes whole (CTC-02's note Text.1, one of
+    // FTC-06's and six of STC-10's had stayed without it: 37 → 36, 64 → 63, 96 → 90 kept
+    // callouts, their occurrences and parts removed with them).
     for (name, callouts, occurrences, removed) in [
         ("nist_ctc_01_asme1_ap242-e1", 21, 21, 487),
-        ("nist_ctc_02_asme1_ap242-e2", 37 + 9, 37 + 9 + 9, 1473),
+        ("nist_ctc_02_asme1_ap242-e2", 36 + 9, 36 + 9 + 9, 1492),
         ("nist_ctc_03_asme1_ap242-e2", 29, 30, 939),
         ("nist_ctc_05_asme1_ap242", 20 + 2, 40 + 2 + 2, 96),
-        ("nist_ftc_06_asme1_ap242-e2", 64 + 6, 65 + 6 + 2, 2066),
-        ("nist_stc_10_asme1_ap242-e2", 96, 96, 2459),
+        ("nist_ftc_06_asme1_ap242-e2", 63 + 6, 64 + 6 + 2, 2081),
+        ("nist_stc_10_asme1_ap242-e2", 90, 90, 2635),
     ] {
         let input = fixture(&format!("ap242/nist/{name}.stp.gz"));
         let mut p = pmi::read(&input.doc, &input.parts).unwrap().parts;
@@ -10530,4 +10557,98 @@ fn written_choices_do_not_depend_on_rounding_noise() {
         );
     }
     assert!(moved.is_empty(), "{moved:#?}");
+}
+
+/// #407: a source callout goes whole or stays whole. CTC-02 rewritten with its targets only:
+/// every source callout that is still there has every occurrence it had, and its annotation
+/// plane, associations and representation links still name it; the note `Text.1`, whose
+/// placeholder (anchor and leader) the replacement takes, is gone with all its parts (kept
+/// without it, Solid Edge drew its text as a fan from the origin). And the written "PMI
+/// callouts" model is a view with a camera, an isometric from +X +Y +Z (Solid Edge opened the
+/// camera-less model from below).
+#[cfg(feature = "presentation")]
+#[test]
+fn a_source_callout_goes_whole_and_the_written_view_has_a_camera() {
+    use common::pmi_usage::{is_a, reference};
+    let f = fixture("ap242/nist/nist_ctc_02_asme1_ap242-e2.stp.gz");
+    let read = pmi::read(&f.doc, &f.parts).unwrap();
+    let p = common::pmi_targets::with_occt_probes(common::pmi_targets::from_read(&read.parts[0]));
+    let w = written(&f, &p);
+    let contents = |doc: &Document, id: u64| match doc.get(id) {
+        Some(RawEntity::Simple { attributes, .. }) => attributes.get(1).cloned(),
+        _ => None,
+    };
+    let holders = |doc: &Document, id: u64| -> BTreeSet<u64> {
+        doc.referrers(id)
+            .iter()
+            .copied()
+            .filter(|&r| {
+                ["draughting_model_item_association", "annotation_plane"]
+                    .iter()
+                    .chain(&["characterized_item_within_representation"])
+                    .any(|ty| is_a(doc, r, ty))
+            })
+            .collect()
+    };
+    let mut kept = 0;
+    for id in f
+        .doc
+        .ids()
+        .filter(|&id| is_a(&f.doc, id, "draughting_callout"))
+    {
+        if w.doc.get(id).is_none() {
+            continue;
+        }
+        kept += 1;
+        assert_eq!(
+            contents(&f.doc, id),
+            contents(&w.doc, id),
+            "callout #{id} kept without all its occurrences"
+        );
+        let lost: Vec<_> = holders(&f.doc, id)
+            .into_iter()
+            .filter(|r| w.doc.get(*r).is_none())
+            .collect();
+        assert!(lost.is_empty(), "callout #{id} kept without {lost:?}");
+    }
+    let names = |doc: &Document, name: &str| {
+        doc.ids()
+            .filter(|&id| {
+                matches!(doc.get(id), Some(RawEntity::Simple { attributes, .. })
+                    if attributes.first() == Some(&Attribute::String(name.into())))
+            })
+            .count()
+    };
+    assert!(names(&f.doc, "Text.1") > 0);
+    assert_eq!(names(&w.doc, "Text.1"), 0, "Text.1 is removed completely");
+    println!("{kept} source callouts kept whole");
+    // It reads again as written (`written` asserts the read-back), and has its view.
+    let view = w
+        .read
+        .saved_views
+        .iter()
+        .find(|v| v.name == "PMI callouts")
+        .expect("the written model is a view");
+    assert!(is_a(&w.doc, view.camera, "camera_model_d3"));
+    let vrs = reference(
+        &w.doc,
+        view.camera,
+        "camera_model_d3",
+        "view_reference_system",
+    )
+    .unwrap();
+    let axis = reference(&w.doc, vrs, "axis2_placement_3d", "axis").unwrap();
+    let Some(RawEntity::Simple { attributes, .. }) = w.doc.get(axis) else {
+        panic!("axis")
+    };
+    let Some(Attribute::List(ratios)) = attributes.get(1) else {
+        panic!("ratios")
+    };
+    let third = -1. / 3f64.sqrt();
+    for r in ratios {
+        let Attribute::Real(x) = r else {
+            panic!("real")
+        };
+        assert!((x - third).abs() < 1e-12, "{ratios:?}");
+    }
 }

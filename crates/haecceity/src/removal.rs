@@ -47,13 +47,16 @@
 //!     them; a rewrite that would empty an aggregate whose lower bound is at least 1 is
 //!     refused, naming the instance and the attribute (a model or view is an entity in its own
 //!     right, with a name, a context and views of it: emptying it is the caller's decision);
-//!   - a *group* ([`GROUPS`]: `annotation_plane` by `elements`, `draughting_callout` by
-//!     `contents`, `invisibility` by `invisible_items`, `presentation_layer_assignment` by
-//!     `assigned_items`: instances that only state something about their members) whose
+//!   - a *group* ([`GROUPS`]: `annotation_plane` by `elements`, `invisibility` by
+//!     `invisible_items`, `presentation_layer_assignment` by `assigned_items`: instances that
+//!     only state something about their members) whose
 //!     references to R are all direct members of its list is rewritten without them, or joins
 //!     R when they were all its members (it then states nothing);
 //!   - any other blocker joins R, and with it, by rule 2, what it exclusively owns (a
-//!     callout's annotation occurrences, their geometry, styles and tessellations);
+//!     callout's annotation occurrences, their geometry, styles and tessellations). A
+//!     `draughting_callout` is one such: it goes whole or stays whole, never kept without an
+//!     occurrence it had (#407: a note kept without its placeholder, its anchor and leader,
+//!     was drawn from the model origin);
 //!
 //!   and the blockers of the grown R are classified again, until none is new. Under
 //!   `RemovePresentation` two refinements of rule 2 apply: a list container or group does not
@@ -111,7 +114,6 @@ pub const LIST_CONTAINERS: &[(&str, &str)] = &[("representation", "items")];
 /// when all their members are (module documentation).
 pub const GROUPS: &[(&str, &str)] = &[
     ("annotation_plane", "elements"),
-    ("draughting_callout", "contents"),
     ("invisibility", "invisible_items"),
     ("presentation_layer_assignment", "assigned_items"),
 ];
