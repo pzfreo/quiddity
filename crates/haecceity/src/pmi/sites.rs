@@ -247,3 +247,39 @@ fn mouth(part: &Part, face: usize, point: V3, normal: V3) -> Option<(Vec<(V3, V3
     }
     Some((rims, out))
 }
+
+/// The direction a shaft's free end faces (#403): for a feature whose site is on an external
+/// cylinder, its axis pointing to the end of the face farther from the part's centre. A callout
+/// end-on to the shaft reads from that side.
+#[cfg(feature = "presentation")]
+pub fn shaft_end(part: &Part, p: &PartPmi, f: FeatureId) -> Option<V3> {
+    let (point, normal, face) = feature_site(part, p, f)?;
+    let surface = &part.faces.get(face)?.surface;
+    let geom::Surface::Cylinder { frame, .. } = surface else {
+        return None;
+    };
+    let axis = geom::unit(frame.z)?;
+    let along = geom::dot(geom::sub(point, frame.origin), axis);
+    let from_axis = geom::sub(point, geom::add(frame.origin, geom::scale(axis, along)));
+    if geom::dot(from_axis, normal) <= 0. {
+        return None;
+    }
+    let b = part.face_bounds(face);
+    let centre = part.bounds().centre();
+    let corners = (0..8).map(|i| {
+        [
+            if i & 1 == 0 { b.min[0] } else { b.max[0] },
+            if i & 2 == 0 { b.min[1] } else { b.max[1] },
+            if i & 4 == 0 { b.min[2] } else { b.max[2] },
+        ]
+    });
+    let (lo, hi) = corners.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), q| {
+        let t = geom::dot(geom::sub(q, centre), axis);
+        (lo.min(t), hi.max(t))
+    });
+    Some(if hi.abs() >= lo.abs() {
+        axis
+    } else {
+        geom::scale(axis, -1.)
+    })
+}

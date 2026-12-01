@@ -19,6 +19,19 @@ in [docs/alpha1.md](docs/alpha1.md).
   from outside it (holes sharing one axis line keep their face sites); stacked rows each keep a
   leader without crossing the others; callout anchors and frames' tips come from the B-rep.
   Written files' placements change accordingly; no item or link changes.
+- PMI presentation layout: callouts keep clear of the part's projected outline (its edges and
+  its cylinders', cones' and spheres' silhouettes) in their plane's view, read from a side the
+  part does not hide, and a shaft's end-on callouts read from its free end. Layout cost stays
+  within about twice rc.7's (instructions retired).
+
+### Known limits
+
+- Callouts in different annotation planes are kept apart only in their own planes' views: in
+  an isometric view two of them can overlap (the mounting plate's 76 dimension and datum B).
+- Holes on one axis line (a shaft's two ends) keep their callouts at their face sites, inside
+  the part, and those are not kept clear of its outline.
+- Datum targets inside a casting's cavity (NIST CTC-02's A1, B1, B3) can be hidden from every
+  principal direction; their symbols are not moved off their surfaces' planes.
 
 ## 0.7.0-rc.7 (2026-11-30)
 

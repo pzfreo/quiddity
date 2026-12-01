@@ -574,8 +574,12 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
                 let mut best: Option<(f64, Vec<Placed>, Layout)> = None;
                 let local = sites.first().map_or(0., |s| 0.25 * s.3 / factor);
                 let mut fallen: Option<(f64, Vec<Placed>, Layout)> = None;
+                let facing = inp.part.and_then(|part| {
+                    presentation::placement::shaft_end(part, inp.pmi, FeatureId(feature))
+                });
                 for (point, normal, end_on, extent, hole) in sites.into_iter().chain(fallback) {
                     let mut candidate = packed.clone();
+                    candidate.set_facing(facing);
                     let anchor = point.map(|x| x / factor);
                     let positions = if stack.len() == 1 {
                         vec![candidate.on_label(
@@ -627,7 +631,9 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
                 {
                     best = Some(f);
                 }
-                let (_, positions, chosen) = best.ok_or_else(|| "no callout site".to_string())?;
+                let (_, positions, mut chosen) =
+                    best.ok_or_else(|| "no callout site".to_string())?;
+                chosen.set_facing(None);
                 packed = chosen;
                 // Later callouts keep off these leaders too.
                 for p in &positions {

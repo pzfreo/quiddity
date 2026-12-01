@@ -2,7 +2,7 @@
 use super::Callout;
 use crate::geom::{self, Bounds, V3};
 pub use crate::pmi::sites::{
-    callout_site, callout_sites, face_site, feature_site, surface_sites, text_height,
+    callout_site, callout_sites, face_site, feature_site, shaft_end, surface_sites, text_height,
 };
 
 #[derive(Clone, Debug)]
@@ -46,6 +46,8 @@ pub struct Layout {
     mm: f64,
     /// Whether the last placement found a clear spot.
     clear: bool,
+    /// The side a shaft's end-on callouts read from (its free end), while placing them.
+    facing: Option<V3>,
     notes_bottom: Option<f64>,
 }
 impl Layout {
@@ -85,6 +87,7 @@ impl Layout {
             edges: std::rc::Rc::new(Edges::default()),
             mm: mm_per_unit,
             clear: true,
+            facing: None,
             notes_bottom: None,
         }
     }
@@ -155,6 +158,22 @@ impl Layout {
     pub(crate) fn share_edges(&mut self, other: &Layout) {
         self.edges = other.edges.clone();
     }
+    /// Whether the part stands in front of a point seen from `toward` (one ray).
+    fn hidden_from(&self, at: V3, toward: V3) -> bool {
+        let Some(part) = self.edges.part.as_ref() else {
+            return false;
+        };
+        crate::rays::RayCaster::for_faces(part, (0..part.faces.len()).collect()).any_hit(
+            at.map(|x| x * self.mm),
+            toward,
+            1e-6,
+            1e12,
+        ) == Some(true)
+    }
+    /// The side end-on callouts of the feature being placed read from (a shaft's free end).
+    pub(crate) fn set_facing(&mut self, facing: Option<V3>) {
+        self.facing = facing;
+    }
     /// Whether the last placement found a clear spot (else it took its last candidate).
     pub(crate) fn was_clear(&self) -> bool {
         self.clear
@@ -162,7 +181,7 @@ impl Layout {
     /// Whether a rectangle in a plane of `normal` keeps `clearance` from the part's visible
     /// edges as that plane is read.
     fn clears_edges(&self, rectangle: &[V3], normal: V3, clearance: f64) -> bool {
-        let Some((view, segments)) = self.edges.seen(normal) else {
+        let Some((view, seen)) = self.edges.seen(normal) else {
             return true;
         };
         let quad: Vec<[f64; 2]> = rectangle
@@ -172,7 +191,7 @@ impl Layout {
         let c = clearance * self.mm;
         let lo = [0, 1].map(|k| quad.iter().map(|p| p[k]).fold(f64::INFINITY, f64::min) - c);
         let hi = [0, 1].map(|k| quad.iter().map(|p| p[k]).fold(f64::NEG_INFINITY, f64::max) + c);
-        segments.iter().all(|s| {
+        seen.near(lo, hi).into_iter().all(|s| {
             (0..2).any(|k| s[0][k].max(s[1][k]) < lo[k] || s[0][k].min(s[1][k]) > hi[k])
                 || separated(&quad, s, c)
         })
@@ -582,11 +601,15 @@ impl Layout {
             let Some(mut normal) = geom::unit(geom::cross(along, outward)) else {
                 continue;
             };
-            // A hole's end-on callout reads from outside its mouth, upright there.
-            if end_on.map_or(faces_away(normal), |axis| geom::dot(normal, axis) < 0.) {
+            // A hole's end-on callout reads from outside its mouth, and a shaft's from its free
+            // end, upright there (#403).
+            let toward = end_on.or(self
+                .facing
+                .filter(|d| geom::dot(normal, *d).abs() > 1. - 1e-6));
+            if toward.map_or(faces_away(normal), |axis| geom::dot(normal, axis) < 0.) {
                 normal = geom::scale(normal, -1.);
             }
-            if end_on.is_some() {
+            if toward.is_some() {
                 let up = geom::cross(normal, along);
                 if up[2] < -1e-9 || (up[2].abs() <= 1e-9 && up[1] < -1e-9) {
                     along = geom::scale(along, -1.);
@@ -681,10 +704,24 @@ impl Layout {
         extent: Option<f64>,
     ) -> Placed {
         let outward = geom::unit(outward).unwrap_or([0., 0., 1.]);
-        let along = self.along(outward);
+        let mut along = self.along(outward);
         let mut view = geom::unit(geom::cross(along, outward)).unwrap_or([0., -1., 0.]);
         if faces_away(view) {
             view = geom::scale(view, -1.);
+        }
+        // Read from a side the part does not hide (a target on an inner wall, #403): turned
+        // about the face normal, the text stays upright.
+        let lift = geom::add(anchor, geom::scale(outward, self.height));
+        if self.hidden_from(lift, view) {
+            view = geom::scale(view, -1.);
+            along = geom::scale(along, -1.);
+            if self.hidden_from(lift, view) && !self.hidden_from(lift, outward) {
+                // Hidden both ways (a target inside a pocket): the callout lies on its face,
+                // read from in front of it, beside the point.
+                let aside = self.along(outward);
+                let across = geom::unit(geom::cross(aside, outward)).unwrap_or(along);
+                return self.draw(anchor, [across, aside, outward], c, true, extent);
+            }
         }
         self.draw(anchor, [along, outward, view], c, true, extent)
     }
@@ -876,26 +913,111 @@ impl Layout {
     }
 }
 
-/// Visible edge stretches seen in one view, in that view's coordinates (millimetres).
-type Segments = std::rc::Rc<Vec<[[f64; 2]; 2]>>;
+thread_local! {
+    /// Outline projections layouts on this thread have made: a test's measure of their cost.
+    static PROJECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
-/// A part's visible edges by view direction, projected when first asked for (millimetres).
+/// How many outline projections presentation layouts have made so far on this thread
+/// (#403: at most one per annotation-plane direction per layout).
+#[doc(hidden)]
+pub fn projections_made() -> usize {
+    PROJECTIONS.with(std::cell::Cell::get)
+}
+
+/// A part's outline seen in one view (millimetres, view coordinates), bucketed for queries.
+struct Seen {
+    segments: Vec<[[f64; 2]; 2]>,
+    lo: [f64; 2],
+    cell: f64,
+    n: [usize; 2],
+    cells: Vec<Vec<u32>>,
+}
+
+impl Seen {
+    fn new(segments: Vec<[[f64; 2]; 2]>) -> Self {
+        let mut lo = [f64::INFINITY; 2];
+        let mut hi = [f64::NEG_INFINITY; 2];
+        for s in &segments {
+            for p in s {
+                for k in 0..2 {
+                    lo[k] = lo[k].min(p[k]);
+                    hi[k] = hi[k].max(p[k]);
+                }
+            }
+        }
+        if segments.is_empty() {
+            return Seen {
+                segments,
+                lo: [0.; 2],
+                cell: 1.,
+                n: [1, 1],
+                cells: vec![Vec::new()],
+            };
+        }
+        let cell = ((hi[0] - lo[0]).max(hi[1] - lo[1]) / 64.).max(1e-6);
+        let n = [0, 1].map(|k| (((hi[k] - lo[k]) / cell) as usize + 1).min(256));
+        let mut cells = vec![Vec::new(); n[0] * n[1]];
+        let index = |v: f64, k: usize| (((v - lo[k]) / cell) as usize).min(n[k] - 1);
+        for (i, s) in segments.iter().enumerate() {
+            let (x0, x1) = (s[0][0].min(s[1][0]), s[0][0].max(s[1][0]));
+            let (y0, y1) = (s[0][1].min(s[1][1]), s[0][1].max(s[1][1]));
+            for x in index(x0, 0)..=index(x1, 0) {
+                for y in index(y0, 1)..=index(y1, 1) {
+                    cells[x * n[1] + y].push(i as u32);
+                }
+            }
+        }
+        Seen {
+            segments,
+            lo,
+            cell,
+            n,
+            cells,
+        }
+    }
+    /// The segments whose cells meet a box.
+    fn near(&self, lo: [f64; 2], hi: [f64; 2]) -> Vec<&[[f64; 2]; 2]> {
+        let index = |v: f64, k: usize| {
+            (((v - self.lo[k]) / self.cell).floor().max(0.) as usize).min(self.n[k] - 1)
+        };
+        if (0..2).any(|k| hi[k] < self.lo[k] || lo[k] > self.lo[k] + self.cell * self.n[k] as f64) {
+            return Vec::new();
+        }
+        let mut ids: Vec<u32> = Vec::new();
+        for x in index(lo[0], 0)..=index(hi[0], 0) {
+            for y in index(lo[1], 1)..=index(hi[1], 1) {
+                ids.extend(&self.cells[x * self.n[1] + y]);
+            }
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        ids.into_iter()
+            .map(|i| &self.segments[i as usize])
+            .collect()
+    }
+}
+
+/// A part's outline seen along each view direction, made when first asked for (#403): every
+/// B-rep edge and every cylinder's, cone's and sphere's silhouette, projected, hidden or not
+/// (a callout clear of them is clear of what is visible). No hidden-line projection: it is
+/// far too slow for a live preview.
 #[derive(Default)]
 struct Edges {
     part: Option<crate::Part>,
-    views: std::cell::RefCell<Vec<(V3, crate::hlr::View, Segments)>>,
+    views: std::cell::RefCell<Vec<(V3, crate::hlr::View, std::rc::Rc<Seen>)>>,
 }
 
 impl Edges {
-    fn seen(&self, normal: V3) -> Option<(crate::hlr::View, Segments)> {
+    fn seen(&self, normal: V3) -> Option<(crate::hlr::View, std::rc::Rc<Seen>)> {
         let part = self.part.as_ref()?;
-        if let Some((_, view, segments)) = self
+        if let Some((_, view, seen)) = self
             .views
             .borrow()
             .iter()
             .find(|(n, _, _)| geom::dot(*n, normal) > 1. - 1e-9)
         {
-            return Some((*view, segments.clone()));
+            return Some((*view, seen.clone()));
         }
         let up = if normal[2].abs() > 0.9 {
             [0., 1., 0.]
@@ -903,25 +1025,111 @@ impl Edges {
             [0., 0., 1.]
         };
         let view = crate::hlr::View::new(normal, up)?;
-        let segments: Vec<[[f64; 2]; 2]> = crate::hlr::project(part, &view)
-            .map(|projected| {
-                projected
-                    .into_iter()
-                    .filter(|e| e.visible)
-                    .flat_map(|e| {
-                        e.points
-                            .windows(2)
-                            .map(|w| [w[0], w[1]])
-                            .collect::<Vec<_>>()
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let segments = std::rc::Rc::new(segments);
-        self.views
-            .borrow_mut()
-            .push((normal, view, segments.clone()));
-        Some((view, segments))
+        PROJECTIONS.with(|n| n.set(n.get() + 1));
+        let mut segments: Vec<[[f64; 2]; 2]> = Vec::new();
+        let mut polyline = |points: &[V3]| {
+            segments.extend(points.windows(2).map(|w| [view.map(w[0]), view.map(w[1])]));
+        };
+        for e in &part.edges {
+            if e.samples.len() >= 2 {
+                polyline(&e.samples);
+            } else {
+                polyline(&[e.start, e.end]);
+            }
+        }
+        for (f, face) in part.faces.iter().enumerate() {
+            match face.surface {
+                geom::Surface::Cylinder { frame, radius } => {
+                    silhouette(
+                        part,
+                        f,
+                        frame,
+                        |v, side| {
+                            geom::add(
+                                frame.origin,
+                                geom::add(geom::scale(frame.z, v), geom::scale(side, radius)),
+                            )
+                        },
+                        normal,
+                        &mut polyline,
+                    );
+                }
+                geom::Surface::Cone {
+                    frame,
+                    radius,
+                    semi_angle,
+                } => {
+                    silhouette(
+                        part,
+                        f,
+                        frame,
+                        |v, side| {
+                            geom::add(
+                                frame.origin,
+                                geom::add(
+                                    geom::scale(frame.z, v * semi_angle.cos()),
+                                    geom::scale(side, radius + v * semi_angle.sin()),
+                                ),
+                            )
+                        },
+                        normal,
+                        &mut polyline,
+                    );
+                }
+                geom::Surface::Sphere { frame, radius } => {
+                    let e1 = geom::default_x_axis(normal);
+                    let e2 = geom::cross(normal, e1);
+                    let circle: Vec<V3> = (0..=48)
+                        .map(|i| {
+                            let t = std::f64::consts::TAU * i as f64 / 48.;
+                            geom::add(
+                                frame.origin,
+                                geom::add(
+                                    geom::scale(e1, radius * t.cos()),
+                                    geom::scale(e2, radius * t.sin()),
+                                ),
+                            )
+                        })
+                        .collect();
+                    polyline(&circle);
+                }
+                _ => {}
+            }
+        }
+        let seen = std::rc::Rc::new(Seen::new(segments));
+        self.views.borrow_mut().push((normal, view, seen.clone()));
+        Some((view, seen))
+    }
+}
+
+/// A surface of revolution's outline lines seen along `normal`: its generators on either side of
+/// the axis across the view, over the face's axial range, where the face has them.
+fn silhouette(
+    part: &crate::Part,
+    face: usize,
+    frame: geom::Frame,
+    at: impl Fn(f64, V3) -> V3,
+    normal: V3,
+    polyline: &mut dyn FnMut(&[V3]),
+) {
+    let Some(axis) = geom::unit(frame.z) else {
+        return;
+    };
+    let Some(side) = geom::unit(geom::cross(axis, normal)) else {
+        return;
+    };
+    let (Some((_, _, v0, v1)), Some(domain)) = (part.uv_bounds(face), part.domain(face)) else {
+        return;
+    };
+    let surface = &part.faces[face].surface;
+    for side in [side, geom::scale(side, -1.)] {
+        let mid = at(0.5 * (v0 + v1), side);
+        if surface
+            .parameters(mid, None)
+            .is_some_and(|(u, v)| domain.contains(u, v))
+        {
+            polyline(&[at(v0, side), at(v1, side)]);
+        }
     }
 }
 

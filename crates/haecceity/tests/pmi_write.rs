@@ -5974,6 +5974,48 @@ fn occurrence_lines(doc: &Document, occurrence: u64) -> Vec<Vec<haecceity::geom:
         })
         .collect()
 }
+/// How far a point is inside the part's outline as seen in a plane (normal, x axis): the
+/// shortest distance out of the part's bounds projected into the plane; 0 outside them.
+fn clear_distance(
+    bounds: haecceity::geom::Bounds,
+    at: [f64; 3],
+    normal: [f64; 3],
+    x: [f64; 3],
+) -> f64 {
+    use haecceity::geom;
+    let y = geom::cross(normal, x);
+    let mut lo = [f64::INFINITY; 2];
+    let mut hi = [f64::NEG_INFINITY; 2];
+    for i in 0..8 {
+        let c = [
+            if i & 1 == 0 {
+                bounds.min[0]
+            } else {
+                bounds.max[0]
+            },
+            if i & 2 == 0 {
+                bounds.min[1]
+            } else {
+                bounds.max[1]
+            },
+            if i & 4 == 0 {
+                bounds.min[2]
+            } else {
+                bounds.max[2]
+            },
+        ];
+        for (k, axis) in [x, y].into_iter().enumerate() {
+            let t = geom::dot(c, axis);
+            lo[k] = lo[k].min(t);
+            hi[k] = hi[k].max(t);
+        }
+    }
+    let p = [geom::dot(at, x), geom::dot(at, y)];
+    (0..2)
+        .flat_map(|k| [p[k] - lo[k], hi[k] - p[k]])
+        .fold(f64::INFINITY, f64::min)
+        .max(0.)
+}
 fn annotation_basis(doc: &Document, callout: u64) -> ([f64; 3], [f64; 3], [f64; 3]) {
     let plane=doc.ids().find(|&id|matches!(doc.get(id),Some(RawEntity::Simple{name,..}) if name.eq_ignore_ascii_case("annotation_plane")) && refs_of(doc,id).contains(&callout)).unwrap();
     let geometric = refs_of(doc, plane)[1];
@@ -6140,9 +6182,27 @@ fn sample_datums_and_frames(doc: &Document, read: &PmiRead, def: &PartDefinition
             feature_bounds.merge(&part.face_bounds(f));
         }
         let extent = feature_bounds.max_extent();
+        // #403 (approved: callouts at the hole's mouth and clear of the part): a frame stands at
+        // the nearest clear spot, so its nearest ink is at most what it takes to clear the
+        // part's outline in the frame's plane plus 5 text heights of slack from its feature
+        // (a frame under its size or thread is a row further out), and never more than a
+        // quarter of the part's diagonal. (Before, its leader within a quarter of the
+        // feature's extent, which held only while frames stood over the part.)
+        let (_, normal, x_axis) = annotation_basis(doc, callout);
+        // The layout's capital height for this part (`placement::text_height`).
+        let text = 0.5 + 0.018 * largest;
+        let clear = clear_distance(part.bounds(), leader[0], normal, x_axis);
+        let diagonal = part.bounds().diagonal();
+        let nearest = lines[..lines.len() - 1]
+            .iter()
+            .flatten()
+            .map(|q| geom::dist(*q, leader[0]))
+            .fold(f64::INFINITY, f64::min);
         assert!(
-            reach <= 0.25 * extent,
-            "frame #{callout}: leader {reach} exceeds 0.25 * feature extent {extent}"
+            nearest <= (clear + 5. * text).min(0.25 * diagonal),
+            "frame #{callout}: nearest ink {nearest} exceeds {clear} to clear the part + 5 text \
+             heights ({text}), capped at a quarter of the diagonal {diagonal} (feature extent \
+             {extent}, leader {reach})"
         );
         println!(
             "frame #{callout} leader={reach:.6}, feature extent={extent:.6} ({:.6} part lengths)",

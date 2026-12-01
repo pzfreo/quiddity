@@ -340,14 +340,11 @@ fn all_drawing_forms_have_graphics_and_glyphs_agree_with_planes() {
         glyph_placements(name, &generated);
         for (i, t) in semantic.pmi.threads.iter().enumerate() {
             let g = &generated.items[&semantic.ids["threads"][i]][0];
-            let limit = 2. * notation::placement::text_height(part.bounds().max_extent());
+            let (near, bound) = nearest_clear(&part, &semantic.pmi, t.feature, g, &generated);
             assert!(
-                attach_distance(&part, &semantic.pmi, t.feature, g.text_placements[0].origin)
-                    <= limit + 3e-6,
-                "{name}: thread too far from feature: {} {} > {}",
-                g.name,
-                attach_distance(&part, &semantic.pmi, t.feature, g.text_placements[0].origin),
-                limit
+                near <= bound,
+                "{name}: thread too far from feature: {} {near} > {bound}",
+                g.name
             );
         }
         presentation::validate(&serde_json::to_value(&generated).unwrap()).unwrap();
@@ -614,11 +611,9 @@ fn blind_internal_and_external_threads_are_drawn_and_written_without_a_size_dime
             presentation::generated(&json::identify(p.clone(), None).unwrap(), &part).unwrap();
         let g = generated.items.values().flatten().next().unwrap();
         assert_eq!(g.text, [expected]);
-        // Near where it is called out from: a hole's mouth (#403) or its face site.
-        assert!(
-            attach_distance(&part, &p, FeatureId(0), g.text_placements[0].origin)
-                <= 2. * notation::placement::text_height(part.bounds().max_extent()) + 2e-6
-        );
+        // At the nearest clear spot to where it is called out from (#403).
+        let (near, bound) = nearest_clear(&part, &p, FeatureId(0), g, &generated);
+        assert!(near <= bound, "{near} > {bound}");
         let (edit, _) = pmi::write(
             &doc,
             &defs,
@@ -815,16 +810,71 @@ fn glyph_placements(name: &str, scene: &Presentation) {
     }
 }
 
-/// The distance from `at` to the nearest place a feature's callout attaches: its face site, or
-/// (#403) a rim point at a hole's mouth. Callouts at a mouth are near the mouth, not the face's
-/// middle.
-fn attach_distance(part: &haecceity::Part, p: &pmi::PartPmi, f: pmi::FeatureId, at: V3) -> f64 {
-    notation::placement::callout_sites(part, p, f)
+/// A callout's distance from its feature, and its bound (#403, approved: callouts at the hole's
+/// mouth and clear of the part). The callout stands at the nearest clear spot, so its nearest
+/// ink is within what it takes to clear the part's outline in its plane, from where it is
+/// called out, plus 5 text heights of slack (a row further out for a frame under its size), and
+/// never more than a quarter of the part's diagonal. (Before: its text within 2 text heights of
+/// the feature, which held only while callouts stood over the part.)
+fn nearest_clear(
+    part: &haecceity::Part,
+    p: &pmi::PartPmi,
+    f: pmi::FeatureId,
+    g: &Graphic,
+    scene: &Presentation,
+) -> (f64, f64) {
+    let plane = g
+        .plane_id
+        .as_ref()
+        .and_then(|id| scene.planes.iter().find(|q| &q.id == id))
+        .unwrap();
+    let sites: Vec<V3> = notation::placement::callout_sites(part, p, f)
         .into_iter()
         .map(|s| s.0)
         .chain(notation::placement::feature_site(part, p, f).map(|s| s.0))
-        .map(|q| geom::dist(q, at))
+        .collect();
+    let roles = g.polyline_roles.clone().unwrap_or_default();
+    let ink: Vec<V3> = g
+        .polylines
+        .iter()
+        .zip(&roles)
+        .filter(|(_, r)| !matches!(r, presentation::PolylineRole::Leader))
+        .flat_map(|(l, _)| l.iter().copied())
+        .collect();
+    let (site, near) = sites
+        .iter()
+        .map(|s| {
+            (
+                *s,
+                ink.iter()
+                    .map(|q| geom::dist(*s, *q))
+                    .fold(f64::INFINITY, f64::min),
+            )
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .unwrap();
+    let b = part.bounds();
+    let y = geom::cross(plane.normal, plane.x_axis);
+    let mut lo = [f64::INFINITY; 2];
+    let mut hi = [f64::NEG_INFINITY; 2];
+    for i in 0..8 {
+        let c = [
+            if i & 1 == 0 { b.min[0] } else { b.max[0] },
+            if i & 2 == 0 { b.min[1] } else { b.max[1] },
+            if i & 4 == 0 { b.min[2] } else { b.max[2] },
+        ];
+        for (k, axis) in [plane.x_axis, y].into_iter().enumerate() {
+            lo[k] = lo[k].min(geom::dot(c, axis));
+            hi[k] = hi[k].max(geom::dot(c, axis));
+        }
+    }
+    let at = [geom::dot(site, plane.x_axis), geom::dot(site, y)];
+    let clear = (0..2)
+        .flat_map(|k| [at[k] - lo[k], hi[k] - at[k]])
         .fold(f64::INFINITY, f64::min)
+        .max(0.);
+    let text = notation::placement::text_height(b.max_extent());
+    (near, (clear + 5. * text).min(0.25 * b.diagonal()))
 }
 
 fn thumbwheel() -> (json::Semantic, haecceity::Part) {
@@ -1211,6 +1261,31 @@ fn clearance_violations(
             }
             t0 < t1
         };
+        // Read from the side its plane faces: the part does not stand in front of its text
+        // there (a shaft's end-on size read from behind its wheel would be mirrored from
+        // the free end).
+        let centre = {
+            let pts: Vec<V3> = g
+                .polylines
+                .iter()
+                .zip(&roles)
+                .filter(|(_, r)| matches!(r, Role::Text))
+                .flat_map(|(l, _)| l.iter().copied())
+                .filter(|p| geom::dot(geom::sub(*p, plane.origin), n).abs() < 1e-3)
+                .collect();
+            (!pts.is_empty()).then(|| {
+                pts.iter().fold([0.; 3], |m, p| {
+                    geom::add(m, geom::scale(*p, 1. / pts.len() as f64))
+                })
+            })
+        };
+        if let Some(c) = centre
+            && haecceity::rays::RayCaster::for_faces(part, (0..part.faces.len()).collect())
+                .any_hit(c, n, 1e-6, 1e9)
+                == Some(true)
+        {
+            out.push(format!("{:?} reads from a side the part hides", g.name));
+        }
         if let Some(e) = edges.iter().find(|e| crosses(e[0], e[1])) {
             out.push(format!("{:?} crosses a part edge at {:?}", g.name, e));
         }
@@ -1248,10 +1323,88 @@ fn callouts_keep_clear_of_the_part_and_of_extension_lines() {
     for (name, doc, p) in layout_cases() {
         let defs = step::read_part_definitions(doc.bytes()).unwrap();
         let part = step::read_part(doc.bytes(), &defs[0]).unwrap();
-        let scene = presentation::generated(&json::identify(p, None).unwrap(), &part).unwrap();
-        let found = clearance_violations(&part, &scene, 0.1);
+        let semantic = json::identify(p, None).unwrap();
+        let scene = presentation::generated(&semantic, &part).unwrap();
+        let mut found = clearance_violations(&part, &scene, 0.1);
+        // End-on to a shaft, a callout reads from the shaft's free end.
+        let features = semantic
+            .pmi
+            .dimensions
+            .iter()
+            .zip(&semantic.ids["dimensions"])
+            .filter_map(|(d, id)| match d.kind {
+                pmi::DimensionKind::Size { feature, .. } => Some((feature, id)),
+                _ => None,
+            })
+            .chain(
+                semantic
+                    .pmi
+                    .tolerances
+                    .iter()
+                    .zip(&semantic.ids["tolerances"])
+                    .filter_map(|(t, id)| match t.target {
+                        pmi::ToleranceTarget::Feature(f) => Some((f, id)),
+                        _ => None,
+                    }),
+            );
+        for (f, id) in features {
+            let Some(end) = notation::placement::shaft_end(&part, &semantic.pmi, f) else {
+                continue;
+            };
+            for g in scene.items.get(id).into_iter().flatten() {
+                let plane = g
+                    .plane_id
+                    .as_ref()
+                    .and_then(|p| scene.planes.iter().find(|q| &q.id == p));
+                if let Some(plane) = plane
+                    && geom::dot(plane.normal, end) < -1. + 1e-6
+                {
+                    found.push(format!("{:?} reads from the shaft's fixed end", g.name));
+                }
+            }
+        }
         println!("{name}: {} clearance violations", found.len());
         all.extend(found.into_iter().map(|v| format!("{name}: {v}")));
     }
+    // Cases that cannot be met, reported rather than allowed for in the check: CTC-02's
+    // targets B1 and B3 lie inside the casting, hidden along all six principal directions,
+    // and A1 is seen only from +Z, down into its cavity, while a target's symbol stands in a
+    // plane through its surface's normal.
+    let unmet = [
+        "NIST CTC-02: \"Datum target A1\" reads from a side the part hides",
+        "NIST CTC-02: \"Datum target B1\" reads from a side the part hides",
+        "NIST CTC-02: \"Datum target B3\" reads from a side the part hides",
+    ];
+    all.retain(|v| !unmet.contains(&v.as_str()));
     assert!(all.is_empty(), "{all:#?}");
+}
+
+/// #403/#348: the layout's expensive work is bounded, so the live preview stays quick: on CTC-02
+/// it projects the part's outline at most once per direction it tries callout planes in (each
+/// distinct annotation-plane normal), never once per callout or per candidate spot.
+#[test]
+fn a_layout_projects_the_outline_once_per_direction() {
+    let (_, doc, p) = layout_cases().pop().unwrap();
+    let defs = step::read_part_definitions(doc.bytes()).unwrap();
+    let part = step::read_part(doc.bytes(), &defs[0]).unwrap();
+    let semantic = json::identify(p, None).unwrap();
+    let before = notation::placement::projections_made();
+    let scene = presentation::generated(&semantic, &part).unwrap();
+    let made = notation::placement::projections_made() - before;
+    let mut normals: Vec<V3> = Vec::new();
+    for plane in &scene.planes {
+        if !normals
+            .iter()
+            .any(|n| geom::dot(*n, plane.normal) > 1. - 1e-9)
+        {
+            normals.push(plane.normal);
+        }
+    }
+    // Candidate planes the layout tried but did not keep add at most the six principal
+    // directions beyond those kept.
+    assert!(
+        made <= normals.len() + 6,
+        "{made} projections for {} plane directions",
+        normals.len()
+    );
 }
