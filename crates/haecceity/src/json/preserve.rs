@@ -13,12 +13,21 @@ pub(super) struct Kept {
     model: u64,
     item: u64,
     context: u64,
+    /// #418: the "As Drawn" model a previous write made for this link alone, which the new
+    /// link replaces.
+    own_model: bool,
+}
+fn as_drawn(name: &str) -> bool {
+    name == "As Drawn"
+        || name
+            .strip_prefix("As Drawn (")
+            .is_some_and(|n| n.ends_with(')'))
 }
 pub(super) fn detach(
     doc: &Document,
     parts: &[PartDefinition],
     requested: &[(pmi::PartId, Semantic)],
-) -> Result<(Document, Vec<Kept>, BTreeSet<u64>)> {
+) -> Result<(Document, Vec<Kept>, BTreeSet<u64>, Unchanged)> {
     let read = match pmi::read(doc, parts) {
         Ok(read) => read,
         Err(pmi::ReadError::Transport(_)) => {
@@ -148,9 +157,9 @@ pub(super) fn detach(
             .ok_or_else(|| Error(format!("#{id}: presentation has no item")))?;
             let context = reference(attr(doc, model, "representation", "context_of_items"))
                 .ok_or_else(|| Error(format!("#{model}: presentation has no context")))?;
-            if detached.insert(id) {
-                edit.remove(id);
-            }
+            let own_model = matches!(attr(doc, model, "representation", "name"), Some(Attribute::String(n)) if as_drawn(n))
+                && doc.referrers(model) == [id]
+                && matches!(attr(doc, model, "representation", "items"), Some(Attribute::List(items)) if items == &[Attribute::EntityRef(item)]);
             kept.push(Kept {
                 part: *part,
                 collection: c.clone(),
@@ -161,7 +170,74 @@ pub(super) fn detach(
                 model,
                 item,
                 context,
+                own_model,
             });
+        }
+    }
+    // A general-notes block is drawn whole (#418): when only some of its rows keep their
+    // foreign graphics, the block is drawn again and those graphics go with the old PMI.
+    #[cfg(feature = "presentation")]
+    for (part, new) in requested {
+        let rows: BTreeSet<(String, usize)> = crate::presentation::notes::general_notes(&new.pmi)
+            .iter()
+            .map(|row| block_row(row.source))
+            .collect();
+        let held: BTreeSet<(String, usize)> = kept
+            .iter()
+            .filter(|k| k.part == *part && rows.contains(&(k.collection.clone(), k.index)))
+            .map(|k| (k.collection.clone(), k.index))
+            .collect();
+        if !held.is_empty() && held != rows {
+            kept.retain(|k| k.part != *part || !held.contains(&(k.collection.clone(), k.index)));
+        }
+    }
+    // A datum symbol or datum target shows its datum's letter (#418): their foreign graphics
+    // are kept only with the datum's, so a relabelled datum is drawn again.
+    let mut unchanged = BTreeSet::new();
+    for (part, new) in requested {
+        let before = identify(
+            read.parts[part.0].clone(),
+            Some(&read.identifiers.parts[part.0]),
+        )?;
+        let old_raw = serde_json::to_value(&before.pmi)?;
+        let new_raw = serde_json::to_value(&new.pmi)?;
+        let mut lettered = BTreeSet::new();
+        for (d, datum) in new.pmi.datums.iter().enumerate() {
+            let old = new
+                .ids
+                .get("datums")
+                .and_then(|ids| ids.get(d))
+                .and_then(|id| before.ids.get("datums")?.iter().position(|o| o == id));
+            let same = match old {
+                Some(old) => {
+                    identity::content(
+                        &old_raw,
+                        "datums",
+                        old,
+                        &Anchors::default(),
+                        &mut BTreeSet::new(),
+                    )? == identity::content(
+                        &new_raw,
+                        "datums",
+                        d,
+                        &Anchors::default(),
+                        &mut BTreeSet::new(),
+                    )?
+                }
+                None => false,
+            };
+            if same {
+                unchanged.insert((*part, "datums".to_string(), d));
+            } else {
+                lettered.extend(datum.feature().map(|f| ("features", f.0)));
+                lettered.extend(datum.targets().iter().map(|t| ("datum_targets", t.0)));
+            }
+        }
+        kept.retain(|k| k.part != *part || !lettered.contains(&(k.collection.as_str(), k.index)));
+    }
+    for k in &kept {
+        if detached.insert(k.source_id) {
+            edit.remove(k.source_id);
         }
     }
     let mut protected = BTreeSet::new();
@@ -186,7 +262,29 @@ pub(super) fn detach(
         Document::parse(bytes).map_err(|e| Error(e.to_string()))?,
         kept,
         protected,
+        unchanged,
     ))
+}
+/// Items with no kept graphics of their own whose content is unchanged: the datums, whose
+/// letters their symbols and targets show.
+pub(super) type Unchanged = BTreeSet<(pmi::PartId, String, usize)>;
+/// The item a general-notes block row presents, as the reader's carriers name it.
+#[cfg(feature = "presentation")]
+fn block_row(source: crate::presentation::notes::Source) -> (String, usize) {
+    use crate::presentation::notes::Source;
+    match source {
+        Source::Material => ("material".into(), 0),
+        Source::General(i) => ("general".into(), i),
+        Source::Texture(i) => ("surface_textures".into(), i),
+        Source::Attribute(i) => ("attributes".into(), i),
+        Source::Note(i) => ("notes".into(), i),
+    }
+}
+impl Kept {
+    /// The written item whose foreign graphics this keeps.
+    pub(super) fn key(&self) -> (pmi::PartId, String, usize) {
+        (self.part, self.collection.clone(), self.index)
+    }
 }
 fn replace(a: &mut Attribute, old: u64, new: &Attribute) {
     match a {
@@ -204,10 +302,24 @@ pub(super) fn attach(
     doc: &Document,
     read: &pmi::PmiRead,
     kept: Vec<Kept>,
-) -> Result<(Vec<u8>, usize)> {
+) -> Result<(Vec<u8>, usize, Vec<u64>)> {
     let mut edit = Edit::new();
     let mut attached = BTreeSet::new();
     let mut added = 0;
+    // #418: a model a previous write made for one kept link goes with that link, and its new
+    // model takes its name, so rewriting the same annotations leaves the views as they were.
+    let mut removed = BTreeSet::new();
+    let mut reuse = BTreeMap::new();
+    for k in &kept {
+        if k.own_model
+            && doc.referrers(k.model).is_empty()
+            && let Some(Attribute::String(name)) = attr(doc, k.model, "representation", "name")
+            && removed.insert(k.model)
+        {
+            edit.remove(k.model);
+            reuse.insert(k.source_id, name.clone());
+        }
+    }
     let mut names: BTreeSet<_> = doc
         .ids()
         .filter(|id| is(doc, *id, "draughting_model"))
@@ -233,15 +345,20 @@ pub(super) fn attach(
         // A source can attach several definitions/placeholders to one callout, and
         // support aliases can split during typed emission. Separate linking models
         // keep UR1/UR2 valid while reusing all original drawn graphics and placements.
-        let name = loop {
-            let candidate = if serial == 1 {
-                "As Drawn".into()
-            } else {
-                format!("As Drawn ({serial})")
-            };
-            serial += 1;
-            if names.insert(candidate.clone()) {
-                break candidate;
+        // The old names stay in `names`, so no other link takes them.
+        let name = if let Some(name) = reuse.remove(&k.source_id) {
+            name
+        } else {
+            loop {
+                let candidate = if serial == 1 {
+                    "As Drawn".into()
+                } else {
+                    format!("As Drawn ({serial})")
+                };
+                serial += 1;
+                if names.insert(candidate.clone()) {
+                    break candidate;
+                }
             }
         };
         let model = edit.add(crate::p21::simple(
@@ -274,5 +391,6 @@ pub(super) fn attach(
     Ok((
         doc.apply(&edit).map_err(|e| Error(e.to_string()))?.bytes,
         added,
+        removed.into_iter().collect(),
     ))
 }
