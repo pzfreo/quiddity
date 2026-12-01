@@ -29,21 +29,39 @@ env:
 
 # Ready PRs run the Linux fast tier. Main pushes, manual runs, release* PRs and the
 # full-ci label select the full suite on both platforms. Drafts run lint and DCO.
+# A release bump (our version fields plus documentation, .github/check_version_only.py) runs
+# setup only, on pull requests and main pushes: the run still succeeds, which the publish
+# gates in crates.yml and python.yml require, and crates.yml still packages the crates.
 jobs:
   setup:
     if: github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.label.name == 'full-ci'
     runs-on: ubuntu-latest
     outputs:
       full: ${{ steps.tier.outputs.full }}
+      version_only: ${{ steps.version.outputs.version_only }}
     steps:
       - id: tier
         env:
           FULL: ${{ github.event_name != 'pull_request' || startsWith(github.head_ref, 'release') || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
         run: echo "full=$FULL" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      # A pull request's merge commit against its base; a push against what main was before.
+      - id: version
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        env:
+          BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}
+        run: |
+          if python3 .github/check_version_only.py "$BASE" HEAD; then
+            echo "version_only=true" >> "$GITHUB_OUTPUT"
+          fi
 
   advisories:
     needs: setup
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    if: needs.setup.outputs.version_only != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -57,7 +75,7 @@ jobs:
   # for wasm32-unknown-unknown. Draftwright's and Specify's WASM engines depend on this.
   wasm:
     needs: setup
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    if: needs.setup.outputs.version_only != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -72,6 +90,7 @@ jobs:
 
   lint:
     needs: setup
+    if: needs.setup.outputs.version_only != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -114,7 +133,7 @@ jobs:
 
   linux:
     needs: setup
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    if: needs.setup.outputs.version_only != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     uses: ./.github/workflows/suite.yml
     with:
       os: ubuntu-latest
@@ -122,7 +141,7 @@ jobs:
 
   macos:
     needs: setup
-    if: needs.setup.outputs.full == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: needs.setup.outputs.version_only != 'true' && needs.setup.outputs.full == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     uses: ./.github/workflows/suite.yml
     with:
       os: macos-latest
