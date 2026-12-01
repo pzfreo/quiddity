@@ -29,8 +29,31 @@ permissions:
   contents: read
 
 jobs:
+  # A release bump (our version fields plus documentation, .github/check_version_only.py)
+  # skips the wheels and their tests on pull requests and main pushes; the sdist still builds.
+  # Releases and manual runs build and test everything as before.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      version_only: ${{ steps.version.outputs.version_only }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - id: version
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        env:
+          BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}
+        run: |
+          if python3 .github/check_version_only.py "$BASE" HEAD; then
+            echo "version_only=true" >> "$GITHUB_OUTPUT"
+          fi
+
   wheels:
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    needs: changes
+    if: needs.changes.outputs.version_only != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     strategy:
       fail-fast: false
       # Pull requests skip the macOS wheels: the account shares five macOS runners, and
@@ -118,7 +141,8 @@ jobs:
       - run: .venv/${{ runner.os == 'Windows' && 'Scripts' || 'bin' }}/python -m pytest tests/python -q
 
   test-sdist:
-    needs: sdist
+    needs: [changes, sdist]
+    if: needs.changes.outputs.version_only != 'true'
     runs-on: ubuntu-22.04
     defaults:
       run:
