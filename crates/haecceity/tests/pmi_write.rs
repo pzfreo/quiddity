@@ -1073,6 +1073,35 @@ fn datum_feature_symbols_go_with_their_datums() {
     assert_eq!(datum_symbols(&w4).len(), 4);
 }
 
+/// A description goes with its item, whoever wrote it (maintainer decision 2026-12-02): Specify's
+/// stamp, the caller attribute Specify writes for the editor's project, and anyone else's text
+/// are removed with the dimension they describe, by Replace and by Remove; a description of
+/// the part's shape, which stays, stays.
+#[test]
+fn descriptions_go_with_their_items_whoever_wrote_them() {
+    let text = String::from_utf8(spool().doc.bytes().to_vec()).unwrap();
+    let at = text.rfind("ENDSEC;").unwrap();
+    let f = open_bytes(
+        format!(
+            "{}#9001 = DESCRIPTION_ATTRIBUTE('specify-core:written:v1',#6331);\n\
+             #9002 = DESCRIPTION_ATTRIBUTE('specify-pmi:caller-attribute:v1',#6358);\n\
+             #9003 = DESCRIPTION_ATTRIBUTE('checked by QA',#6368);\n\
+             #9004 = DESCRIPTION_ATTRIBUTE('part note',#10);\n{}",
+            &text[..at],
+            &text[at..]
+        )
+        .into_bytes(),
+    );
+    for mode in [Mode::Replace, Mode::Remove] {
+        let w = write(&f, &[(PartId(0), PartPmi::default())], mode)
+            .unwrap_or_else(|e| panic!("{mode:?}: {e}"));
+        for id in [6331, 6358, 6368, 9001, 9002, 9003] {
+            assert!(w.doc.get(id).is_none(), "{mode:?}: #{id} kept");
+        }
+        assert_eq!(refs_of(&w.doc, 9004), [10], "{mode:?}");
+    }
+}
+
 /// A size and a tolerance on a feature of several faces (maintainer decision 2026-10-09): one
 /// `geometric_item_specific_usage` per face, which OpenCascade reads, never an
 /// `item_identified_representation_usage` of a `set_representation_item`. A shape aspect has

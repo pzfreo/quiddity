@@ -17,6 +17,15 @@ in [docs/alpha1.md](docs/alpha1.md).
   Off by default, so flat levels and the dimensioning planner are unchanged (#424).
 - `haecceity::hlr::drawn_faces` is public: the faces a hidden-line view draws (#428).
 
+### Changed
+
+- A `description_attribute` describing only removed items is now deleted with them, whoever
+  wrote it and whatever its text (`removal::plan`, Replace, Remove); one that also refers to a
+  kept item still blocks. This fixes Replace and Remove refused with "description_attribute
+  (other) references removed" on files whose items carry Specify's caller attribute
+  (`specify-pmi:caller-attribute:v1`, e.g. editor-saved files). The `specify-core:written:v1`
+  special case is gone.
+
 ### Fixed
 
 - `correspond` aligns a revision changed nearly everywhere from what survived the change: the

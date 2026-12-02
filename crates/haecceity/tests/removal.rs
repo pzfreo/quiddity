@@ -527,6 +527,61 @@ fn a_kept_other_instance_referencing_a_seed_is_refused_by_name() {
     }
 }
 
+/// A description goes with the item it describes, whoever wrote it (rule 3): Specify's stamp,
+/// its caller attribute and anyone else's text alike. One that also references a kept instance
+/// stays, and blocks.
+#[test]
+fn a_description_goes_with_its_item_whoever_wrote_it() {
+    let described = |extra: &'static str| {
+        handmade(move |t| {
+            t.replace(
+                "ENDSEC;\nEND-ISO",
+                &format!(
+                    "#60=DESCRIPTION_ATTRIBUTE('specify-core:written:v1',#20);\n\
+                     #61=DESCRIPTION_ATTRIBUTE('specify-pmi:caller-attribute:v1',#20);\n\
+                     #62=DESCRIPTION_ATTRIBUTE('measured on CMM 3',#22);\n{extra}ENDSEC;\nEND-ISO"
+                ),
+            )
+        })
+    };
+    let doc = described("");
+    // Under Refuse only the presentation blocks, as without the descriptions.
+    let r = removal::plan(&doc, &handmade_seeds(&doc), PresentationPolicy::Refuse).unwrap_err();
+    assert_eq!(
+        r.blockers.iter().map(|b| b.id).collect::<Vec<_>>(),
+        [53],
+        "{r}"
+    );
+    let plan = removal::plan(
+        &doc,
+        &handmade_seeds(&doc),
+        PresentationPolicy::RemovePresentation,
+    )
+    .unwrap_or_else(|r| panic!("{r}"));
+    assert!(plan.removed.is_superset(&BTreeSet::from([60, 61, 62])));
+    // They go with the seeds, not because of the presentation policy.
+    assert!(
+        !ids(&plan.presentation_removed)
+            .iter()
+            .any(|id| (60..=62).contains(id))
+    );
+    let doc = described("#63=(DESCRIPTION_ATTRIBUTE('both',#20)ID_ATTRIBUTE('kept',#9));\n");
+    let r = removal::plan(
+        &doc,
+        &handmade_seeds(&doc),
+        PresentationPolicy::RemovePresentation,
+    )
+    .unwrap_err();
+    assert_eq!(
+        r.blockers
+            .iter()
+            .map(|b| (b.id, b.references.clone()))
+            .collect::<Vec<_>>(),
+        vec![(63, vec![20])],
+        "{r}"
+    );
+}
+
 #[test]
 fn a_model_that_would_be_emptied_is_refused() {
     let doc = handmade(|t| {
