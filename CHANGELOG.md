@@ -16,6 +16,12 @@ in [docs/alpha1.md](docs/alpha1.md).
   each flagged with a `LevelDraft` giving its angle and the lowest and highest heights it spans.
   Off by default, so flat levels and the dimensioning planner are unchanged (#424).
 - `haecceity::hlr::drawn_faces` is public: the faces a hidden-line view draws (#428).
+- `json::presentation::read_with_form`: a file's presentation read back with polyline roles and
+  text placements recovered by form, as the fallback behind the file's own annotation
+  placeholders: a graphic whose strokes equal (within 1e-6 of the file's length unit) the graphic
+  this layout generates for the file's own semantic PMI takes its roles, and its text placements
+  where no placeholder gives them. Matches only output of the same layout version and options;
+  plain `read` is unchanged.
 
 ### Changed
 

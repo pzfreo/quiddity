@@ -2230,6 +2230,10 @@ is replaced. `WriteReport.presentation_warnings` (also an optional report JSON
 field) reports edge-on text and overlapping callouts without moving them.
 Placed text insertion frames are carried by AP242 annotation placeholders beside
 the tessellated strokes; edition-1 inputs with placements upgrade to edition 4.
+Reading them back, those placeholders come first; `json::presentation::read_with_form`
+fills roles and, where a graphic has no placeholder, text placements by form, from the
+graphic the same layout generates with identical strokes (see pmi-json.md for the rule
+and its same-layout-version caveat).
 Documents without placements keep existing output bytes and schemas.
 
 Source placement requires the `presentation` drawing feature. With `json-import`
