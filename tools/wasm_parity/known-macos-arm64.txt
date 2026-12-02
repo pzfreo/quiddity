@@ -1,7 +1,7 @@
 # Known native against wasm32 differences for tools/wasm_parity.sh (#413): one face per line,
 # part, mode (M: Part::mesh, T: Part::triangulate), face, surface kind, difference, then the
 # native and wasm32 triangle counts (and, for coordinates, the largest point difference in mm).
-# Recorded 2 Dec 2026. The check fails on any difference not listed here, and on a listed
+# Recorded 2 Dec 2026 on macOS arm64. The check fails on any difference not listed here, and on a listed
 # face that no longer differs (delete its line). Making these agree (tie-breaks robust to
 # last-bit libm differences on curved faces) is separate work.
 corpus/cadgenbench_inputs/cgb242.step.gz M 85 Torus topology 494 495

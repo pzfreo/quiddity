@@ -169,8 +169,12 @@ twisted ribbon, and the five pinned-corpus parts with known differences), and co
 - `json::presentation::generated` for the part's own PMI: the text exactly, its numbers within
   one micrometre rounding step (accepted up to 1.5e-6 mm).
 
-Any difference not listed in `tools/wasm_parity/known.txt` fails the job, and so does a listed
-face that no longer differs, so the list only shrinks deliberately. It guarantees nothing for
+Any difference not listed in the platform's known list fails the job, and so does a listed face
+that no longer differs, so the list only shrinks deliberately. Native meshes themselves differ
+between platforms in the last bits that decide a few ties (the same wasm build differs from
+Linux x86_64 native on 165 faces and from macOS arm64 native on 175, not all the same ones),
+so there is one list per platform: `tools/wasm_parity/known-linux-x86_64.txt` (CI's runner) and
+`tools/wasm_parity/known-macos-arm64.txt`. Other platforms have none and the script says so. It guarantees nothing for
 parts outside the list, for UV parameters or folded-triangle areas, or for
 `wasm32-unknown-unknown`, the browsers' target, which the `wasm` job only builds. Outputs are
 left in `target/wasm-parity/`.

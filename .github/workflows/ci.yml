@@ -89,7 +89,7 @@ jobs:
       - run: cargo build -p quiddity --lib --release --locked --target wasm32-unknown-unknown --no-default-features --features presentation,json
 
   # Native against wasm32 (wasip1 under node's WASI): meshes and generated layouts of the
-  # parts in tools/wasm_parity/parts.txt agree, apart from tools/wasm_parity/known.txt (#413).
+  # parts in tools/wasm_parity/parts.txt agree, apart from tools/wasm_parity/known-linux-x86_64.txt (#413).
   # Runs beside the other jobs: a few minutes, well inside the suite's wall time.
   wasm-parity:
     needs: setup
