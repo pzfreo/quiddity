@@ -522,9 +522,10 @@ fn crosses_along(part: &Part, e: usize, mid: V3, plane: &Plane, step: f64) -> bo
             .is_some_and(|n| geom::norm(geom::cross(n, plane.normal)) * step > ON_TOLERANCE)
 }
 
-/// The faces drawn: the solids' (as draftwright projects them, leaving out loose sheets and
-/// construction faces), or every face of a part without solids.
-fn drawn_faces(part: &Part) -> Vec<usize> {
+/// The faces a hidden-line view draws, as indices into `part.faces`, ascending and without
+/// repeats: every face of the part's solids (leaving out loose sheets and construction faces),
+/// or every face when the part has no solids.
+pub fn drawn_faces(part: &Part) -> Vec<usize> {
     let mut faces: Vec<usize> = part
         .solids
         .iter()
