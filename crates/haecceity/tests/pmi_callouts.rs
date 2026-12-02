@@ -2,7 +2,7 @@
 mod common;
 
 use haecceity::{
-    p21::Document,
+    p21::{Attribute, Document, Edit, RawEntity},
     pmi::{self, PmiRead, PresentedItem},
     step::read_part_definitions,
 };
@@ -171,7 +171,25 @@ fn notes_on_member_occurrences_are_aggregated_without_duplicates() {
             .flat_map(|l| &l.targets)
             .any(|t| matches!(t.item, PresentedItem::Attribute(_)))
     );
-    let r = file(&common::fixtures().join("ap242/specify/bolt_thread_knurl.step.gz"));
+    // The bolt with its notes stated on their aspects (external thread #444 on #446, knurl #475
+    // on #477): notes reach their callouts only through links the file states.
+    let bolt =
+        std::fs::read(common::fixtures().join("ap242/specify/bolt_thread_knurl.step.gz")).unwrap();
+    let mut bytes = Vec::new();
+    flate2::read::GzDecoder::new(bolt.as_slice())
+        .read_to_end(&mut bytes)
+        .unwrap();
+    let doc = Document::parse(bytes).unwrap();
+    let mut edit = Edit::new();
+    for (note, aspect) in [(444, 446), (475, 477)] {
+        let mut record = doc.get(note).unwrap().clone();
+        let RawEntity::Simple { attributes, .. } = &mut record else {
+            panic!("note property");
+        };
+        attributes[2] = Attribute::EntityRef(aspect);
+        edit.replace(note, record);
+    }
+    let r = read(doc.apply(&edit).unwrap().bytes);
     // Existing note associations continue to hold their own occurrence names.
     let notes: Vec<_> = r
         .parts
