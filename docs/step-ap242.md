@@ -1584,8 +1584,10 @@ Settled by the implementation (where the design was open or silent):
 - *Removal* (the caller's decisions `removal.rs` leaves open): under `RemovePresentation` a
   presentation model the removal would empty is removed with what it held, and the
   `id_attribute`s and edition 4 `uuid_attribute`s of removed items and their geometric validation
-  properties (by their description, which some files give free names) go with them; anything
-  else blocks the replace.
+  properties (by their description, which some files give free names) go with them. Under
+  either policy a `description_attribute` whose described item is removed goes with it,
+  whoever wrote it and whatever its text (`removal.rs` rule 3); one that also refers to a kept
+  item stays and blocks. Anything else blocks the replace.
 - *Usages.* A feature of one item is a `geometric_item_specific_usage`; of several items in one
   representation, an `item_identified_representation_usage` of a `set_representation_item`
   (§6.5.1 example; the GISU redeclares its item as one `geometric_model_item`, and UR2 allows one
@@ -2151,9 +2153,10 @@ removes unsupported authoring items without hiding write/removal/linking errors.
 Legacy aliases omitted by ordering are transport-owned; each feature retains only its own native carriers. Native identifiers take precedence over equal-content fallback bindings.
 
 The two legacy Specify spindle callout files also carry `description_attribute`
-writer ownership stamps. The exact `specify-core:written:v1` stamp is removed with
-its replaced item, like an id attribute; arbitrary unconsumed descriptions still
-block removal. This permits full-file round trips without discarding consumer data.
+writer ownership stamps. Since 2026-12-02 a description goes with its item, whoever
+wrote it: any `description_attribute` whose described item is removed is removed
+with it (the `specify-core:written:v1` text is no longer special); one that also
+refers to a kept item still blocks removal.
 
 
 ### Review of shared carriers (2026-11-02)

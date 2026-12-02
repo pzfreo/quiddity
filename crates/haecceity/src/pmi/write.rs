@@ -1117,8 +1117,8 @@ fn write_attempt(
                         // Parts of a removed item's construct the reader does not list: its
                         // `id_attribute`s (§5.1 Figure 4) and edition 4 `uuid_attribute`s and, under RemovePresentation, the
                         // geometric validation properties of it (with their representation
-                        // links), plus Specify's non-semantic writer ownership stamp.
-                        // Other description attributes still block.
+                        // links). A description of a removed item already went with it
+                        // (removal.rs rule 3).
                         let extra: Vec<u64> = r
                             .blockers
                             .iter()
@@ -1126,11 +1126,6 @@ fn write_attempt(
                             .filter(|&b| {
                                 is_a(doc, b, "id_attribute")
                                     || is_a(doc, b, "uuid_attribute")
-                                    // Specify's ownership stamp carries no semantic value;
-                                    // it belongs to the removed construct, like an item id.
-                                    || (is_a(doc, b, "description_attribute")
-                                        && attr_str(doc, b, "description_attribute", "attribute_value").as_deref()
-                                            == Some("specify-core:written:v1"))
                                     || (policy == PresentationPolicy::RemovePresentation
                                         && validation_property(doc, b, &seeds))
                             })
