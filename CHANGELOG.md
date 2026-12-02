@@ -18,9 +18,8 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Changed
 
-- Generated feature control frames, datum flags and datum target symbols are drawn at the part's
-  text height, like every other callout (ISO 3098); they were 5/6 of it, and are now 20% larger
-  (#430).
+- Generated feature control frames and datum flags are drawn at the part's text height, like
+  every other callout (ISO 3098); they were 5/6 of it, and are now 20% larger (#430).
 
 ### Fixed
 
