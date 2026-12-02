@@ -607,10 +607,11 @@ pub fn align_all(
         }
     };
     // Only rivals distinct from the chosen motion and from each other (as `symmetric` always
-    // asked) are refined, and at most a bounded number are tried. A rival that pairs no anchor
-    // otherwise than the chosen motion does is no other alignment: it differs only along what
-    // the anchors leave free (a thickened plate grown up or down, its holes' axes, sides and one
-    // of its faces agreeing either way).
+    // asked) are refined, and at most a bounded number are tried. A rival with the chosen
+    // rotation that pairs no anchor otherwise than the chosen motion does is no other
+    // alignment: it differs only by a translation along what the anchors leave free (a
+    // thickened plate grown up or down, its holes' axes, sides and one of its faces agreeing
+    // either way). Any other rival, a turned one fitting other anchors included, is.
     let (_, _, chosen) = c.inliers(&m, tol, cos_tol);
     let conflicts = |kept: &[Pair]| {
         kept.iter()
@@ -628,7 +629,7 @@ pub fn align_all(
         {
             continue;
         }
-        if !conflicts(&c.inliers(r, tol, cos_tol).2) {
+        if same_rotation(r, &m, th.angle_tol) && !conflicts(&c.inliers(r, tol, cos_tol).2) {
             alike.push(*r);
             continue;
         }
@@ -1024,8 +1025,12 @@ fn distance_from_identity(m: &Motion, scale: f64) -> f64 {
     (3.0 - trace) + geom::norm(m.t) / scale
 }
 
+fn same_rotation(a: &Motion, b: &Motion, angle_tol: f64) -> bool {
+    (0..3).all(|i| geom::dot(a.dir(b_axis(i)), b.dir(b_axis(i))) >= angle_tol.cos())
+}
+
 pub(super) fn same_motion(a: &Motion, b: &Motion, tol: f64, angle_tol: f64, scale: f64) -> bool {
-    let rotation = (0..3).all(|i| geom::dot(a.dir(b_axis(i)), b.dir(b_axis(i))) >= angle_tol.cos());
+    let rotation = same_rotation(a, b, angle_tol);
     // Compare where the two motions put points across the part, not their translations alone.
     rotation && geom::dist(a.t, b.t) <= tol + scale * angle_tol
 }
