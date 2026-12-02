@@ -3106,21 +3106,21 @@ impl<'a> Reader<'a> {
         let items = sdr
             .map(|sdr| self.get_refs(sdr, "representation", "items"))
             .unwrap_or_default();
-        // §5.2 names every value item. One unnamed value, with no named nominal beside it,
-        // can only be the nominal; with more, which is which cannot be told.
+        // §5.2 names every value item. One unnamed value, beside only limits named as §5.2
+        // says, can only be the nominal; with more, which is which cannot be told.
         let unnamed_nominal = {
             let mut unnamed = 0;
-            let mut named_nominal = false;
+            let mut other_name = false;
             for &item in &items {
                 if self.is(item, "measure_representation_item") {
                     match self.name_of(item).as_str() {
                         "" => unnamed += 1,
-                        "nominal value" => named_nominal = true,
-                        _ => {}
+                        "upper limit" | "lower limit" => {}
+                        _ => other_name = true,
                     }
                 }
             }
-            unnamed == 1 && !named_nominal
+            unnamed == 1 && !other_name
         };
         for item in items {
             let mut name = self.name_of(item);
