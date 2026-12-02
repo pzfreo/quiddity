@@ -1073,12 +1073,6 @@ fn datum_feature_symbols_go_with_their_datums() {
     assert_eq!(datum_symbols(&w4).len(), 4);
 }
 
-/// A size and a tolerance on a feature of several faces (maintainer decision 2026-10-09): one
-/// `geometric_item_specific_usage` per face, which OpenCascade reads, never an
-/// `item_identified_representation_usage` of a `set_representation_item`. A shape aspect has
-/// one usage per representation (UR2), so each face is a member shape aspect of its own,
-/// shared by every feature on that face (UR1, §5.1), and the feature is composed of its
-/// members; it reads back as the feature of those faces.
 /// A description goes with its item, whoever wrote it (maintainer decision 2026-12-02): Specify's
 /// stamp, the caller attribute Specify writes for the editor's project, and anyone else's text
 /// are removed with the dimension they describe, by Replace and by Remove; a description of
@@ -1108,6 +1102,12 @@ fn descriptions_go_with_their_items_whoever_wrote_them() {
     }
 }
 
+/// A size and a tolerance on a feature of several faces (maintainer decision 2026-10-09): one
+/// `geometric_item_specific_usage` per face, which OpenCascade reads, never an
+/// `item_identified_representation_usage` of a `set_representation_item`. A shape aspect has
+/// one usage per representation (UR2), so each face is a member shape aspect of its own,
+/// shared by every feature on that face (UR1, §5.1), and the feature is composed of its
+/// members; it reads back as the feature of those faces.
 #[test]
 fn a_feature_of_several_faces_has_a_usage_per_face() {
     let f = spool();

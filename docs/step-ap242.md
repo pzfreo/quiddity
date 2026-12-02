@@ -1587,7 +1587,8 @@ Settled by the implementation (where the design was open or silent):
   properties (by their description, which some files give free names) go with them. Under
   either policy a `description_attribute` whose described item is removed goes with it,
   whoever wrote it and whatever its text (`removal.rs` rule 3); one that also refers to a kept
-  item stays and blocks. Anything else blocks the replace.
+  item stays and blocks. Replace does not carry such a description to the item that replaces
+  it: the caller writes it again if it still applies. Anything else blocks the replace.
 - *Usages.* A feature of one item is a `geometric_item_specific_usage`; of several items in one
   representation, an `item_identified_representation_usage` of a `set_representation_item`
   (§6.5.1 example; the GISU redeclares its item as one `geometric_model_item`, and UR2 allows one
