@@ -9702,7 +9702,6 @@ impl Keys<'_> {
     }
 }
 
-/// CAx-IF PMI 4.1 Table 18. Internal layout categories need not be STEP type names.
 /// The lower-left of `lines` in the plane at `origin` (normal, along): where a placeholder of
 /// graphics with no laid-out text box sits.
 fn lower_left(
@@ -9727,6 +9726,7 @@ fn lower_left(
     )
 }
 
+/// CAx-IF PMI 4.1 Table 18. Internal layout categories need not be STEP type names.
 fn presented_type(kind: &str) -> &str {
     match kind {
         "feature note" | "placed note" => "note",
