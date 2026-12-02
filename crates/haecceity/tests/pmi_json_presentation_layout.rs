@@ -711,6 +711,33 @@ fn clear_space_written_by_pmi_write_and_read_back_by_json_write_is_the_generated
             assert!(r.clear || !s.clear, "{id} {}: read back not clear", g.name);
         }
     }
+    // Read back by form with the same options, the written callouts match the layout they were
+    // written with: their polyline roles come back (never stored in a file), as do the spaces.
+    let shape = haecceity::step::read_part(written.bytes(), &wdefs[0]).unwrap();
+    let formed = presentation::read_with_form_and_layout(
+        &written,
+        &wread,
+        PartId(0),
+        &wsemantic,
+        &shape,
+        &spaced(),
+    )
+    .unwrap();
+    let roled = graphics(&formed)
+        .into_iter()
+        .filter(|g| g.polyline_roles.is_some())
+        .count();
+    assert!(roled > 0, "no written callout matched by form");
+    assert_eq!(
+        graphics(&formed)
+            .into_iter()
+            .filter(|g| g.clear_space.is_some())
+            .count(),
+        graphics(&back)
+            .into_iter()
+            .filter(|g| g.clear_space.is_some())
+            .count()
+    );
 }
 
 #[test]

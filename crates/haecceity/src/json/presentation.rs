@@ -885,8 +885,34 @@ pub fn read_with_form(
     semantic: &Semantic,
     shape: &crate::brep::Part,
 ) -> Result<Presentation> {
-    let mut out = self::read(doc, read, part, semantic)?;
-    let Ok(laid) = generated(semantic, shape) else {
+    read_with_form_and_layout(
+        doc,
+        read,
+        part,
+        semantic,
+        shape,
+        &crate::pmi::write::LayoutOptions::default(),
+    )
+}
+
+/// [`read_with_form`] for a file written with layout options (#431): the read is
+/// [`read_with_layout`]'s (each callout's clear space from its placeholder, when `layout` asks
+/// for one), and the by-form match compares with what [`generated_with_layout`] lays out for the
+/// same options, so a file written with a clear space still matches. Pass the options the file
+/// was written with; with the default options this is [`read_with_form`].
+#[cfg(feature = "presentation")]
+pub fn read_with_form_and_layout(
+    doc: &Document,
+    read: &PmiRead,
+    part: PartId,
+    semantic: &Semantic,
+    shape: &crate::brep::Part,
+    layout: &crate::pmi::write::LayoutOptions,
+) -> Result<Presentation> {
+    let mut out = read_with_layout(doc, read, part, semantic, layout)?;
+    let Ok(laid) = generated_with_layout(semantic, shape, &Presentation::default(), layout)
+        .map(|arranged| arranged.presentation)
+    else {
         return Ok(out);
     };
     // A file graphic linked to several items is one graphic: decide it once, from the first of

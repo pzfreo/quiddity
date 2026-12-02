@@ -19,6 +19,8 @@ in [docs/alpha1.md](docs/alpha1.md).
 - `LayoutOptions::clear_space_beside_text`: on request the callout layout keeps a clear space
   beside each callout's text start and reports it as `Graphic.clear_space`, the same when the
   callout is read back from a written file's annotation placeholder (#431). Off by default.
+  `json::presentation::read_with_form_and_layout` reads a file written with such options back by
+  form against the layout for the same options.
 - `json::presentation::read_with_form`: a file's presentation read back with polyline roles and
   text placements recovered by form, as the fallback behind the file's own annotation
   placeholders: a graphic whose strokes equal (within 1e-6 of the file's length unit) the graphic
