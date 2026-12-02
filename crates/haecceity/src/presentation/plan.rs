@@ -737,14 +737,24 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
         for (i, m) in order {
             let c = presentation::dimension_in(&inp.pmi.dimensions[i], inp.pmi);
             let p = ladder.draw(m, &c).placed;
+            // The ladder works in millimetres; everything else here is in file units.
+            let file = |q: V3| q.map(|x| x / factor);
+            let p = Placed {
+                anchor: file(p.anchor),
+                origin: file(p.origin),
+                text_origin: file(p.text_origin),
+                text_scale: p.text_scale / factor,
+                lines: p
+                    .lines
+                    .into_iter()
+                    .map(|l| l.into_iter().map(file).collect())
+                    .collect(),
+                ..p
+            };
             drawn.insert(inp.symbols.len() + i, (c, p.clone()));
             let g = &mut graphics[inp.symbols.len() + i];
-            g.3 = [p.origin.map(|x| x / factor), p.normal, p.along];
-            g.4 = p
-                .lines
-                .into_iter()
-                .map(|l| l.into_iter().map(|p| p.map(|x| x / factor)).collect())
-                .collect();
+            g.3 = [p.origin, p.normal, p.along];
+            g.4 = p.lines;
         }
     }
     {

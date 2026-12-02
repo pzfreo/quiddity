@@ -186,10 +186,20 @@ pub(super) fn prepare(
         // A plane alone also accompanies regenerated graphic-only callouts. It
         // supplies no text insertion point and requests no source override.
         // Multiple view variants use the first main text placement.
-        let Some(g) = graphics
-            .iter()
-            .find(|g| !g.text_placements.is_empty() || g.leader.is_some())
-        else {
+        // #416: a placement read from a file's bare placeholder (its position and line spacing,
+        // with no text literal, alignment or height: NIST's and the layout's own) records where
+        // the drawn text is and asks for no placement, so the item is laid out as usual and a
+        // re-save draws it the same.
+        let bare = |t: &TextPlacement| {
+            t.text_index.is_none()
+                && t.alignment.is_none()
+                && t.height.is_none()
+                && t.line_spacing.is_some()
+        };
+        let Some(g) = graphics.iter().find(|g| {
+            g.leader.is_some()
+                || (!g.text_placements.is_empty() && !g.text_placements.iter().all(bare))
+        }) else {
             continue;
         };
         let text = g

@@ -914,12 +914,22 @@ fn refs_of(doc: &Document, id: u64) -> Vec<u64> {
 fn datum_symbols(w: &Written) -> Vec<String> {
     let mut out = Vec::new();
     for id in w.doc.ids() {
-        if w.names(id) != ["draughting_model_item_association"] {
-            continue;
-        }
-        let [feature, model, callout] = refs_of(&w.doc, id)[..] else {
-            panic!("#{id}: {}", w.text(id));
-        };
+        // #416: with the callout's placeholder where the schema has them.
+        let (feature, model, callout, placeholder) =
+            match (&w.names(id)[..], &refs_of(&w.doc, id)[..]) {
+                ([n], &[feature, model, callout]) if n == "draughting_model_item_association" => {
+                    (feature, model, callout, None)
+                }
+                ([n], &[feature, model, callout, placeholder])
+                    if n == "draughting_model_item_association_with_placeholder" =>
+                {
+                    (feature, model, callout, Some(placeholder))
+                }
+                ([n], _) if n.starts_with("draughting_model_item_association") => {
+                    panic!("#{id}: {}", w.text(id))
+                }
+                _ => continue,
+            };
         // This helper checks datum symbols only. Other PMI's complete graph is checked by
         // every_requirement_has_a_callout below, including associations to datum features.
         let occurrence = refs_of(&w.doc, callout)[0];
@@ -938,9 +948,16 @@ fn datum_symbols(w: &Written) -> Vec<String> {
         );
         assert_eq!(w.names(model), ["draughting_model"]);
         assert_eq!(w.names(callout), ["draughting_callout"]);
-        let [occurrence] = refs_of(&w.doc, callout)[..] else {
-            panic!("{}", w.text(callout));
+        let contents = refs_of(&w.doc, callout);
+        let (occurrence, held) = match contents[..] {
+            [occurrence] => (occurrence, None),
+            [occurrence, held] => (occurrence, Some(held)),
+            _ => panic!("{}", w.text(callout)),
         };
+        assert_eq!(held, placeholder, "{}", w.text(callout));
+        if let Some(held) = held {
+            assert_eq!(w.names(held), ["annotation_placeholder_occurrence"]);
+        }
         assert_eq!(w.names(occurrence), ["tessellated_annotation_occurrence"]);
         let set = *refs_of(&w.doc, occurrence).last().unwrap();
         assert!(
@@ -2532,8 +2549,8 @@ fn a_knurl_has_a_callout_linked_to_its_turned_knurl() {
         .added()
         .into_iter()
         .filter(|&id| {
-            w.names(id) == ["draughting_model_item_association"]
-                && refs_of(&w.doc, id).last() == Some(&callout)
+            w.names(id)[0].starts_with("draughting_model_item_association")
+                && refs_of(&w.doc, id).get(2) == Some(&callout)
         })
         .collect();
     assert_eq!(links.len(), 1);
@@ -4477,6 +4494,11 @@ fn every_datum_target_reads_back_with_its_own_symbol() {
             };
             let occurrences: Vec<Vec<Vec<[f64; 3]>>> = refs_of(&f.doc, c.id)
                 .into_iter()
+                // A placeholder (#416) draws nothing.
+                .filter(|&o| {
+                    !matches!(f.doc.get(o), Some(RawEntity::Simple { name, .. })
+                        if name.eq_ignore_ascii_case("annotation_placeholder_occurrence"))
+                })
                 .map(|o| {
                     let set = *refs_of(&f.doc, o).last().unwrap();
                     assert_eq!(
@@ -5810,6 +5832,77 @@ fn semantic_callouts_follow_replace_and_remove_without_auxiliary_representations
     }
 }
 
+/// #416: each semantic callout has one placeholder (CAx-IF PMI §7.2.2), its line spacing the
+/// text height drawn (14 curve widths), datums included; a re-save neither duplicates nor
+/// orphans one.
+#[cfg(feature = "presentation")]
+#[test]
+fn every_semantic_callout_has_one_placeholder_at_the_text_height() {
+    // An edition-4 file: edition 1 has no placeholders.
+    let f = fixture("ap242/presentation-placement/spindle.step.gz");
+    let p = pmi::read(&f.doc, &f.parts).unwrap().parts[0].clone();
+    let first = written(&f, &p);
+    let g = open_bytes(first.doc.bytes().to_vec());
+    let again = write(&g, &[(PartId(0), p.clone())], Mode::Replace).unwrap();
+    assert!(new_violations(&g.doc, &again.doc).is_empty());
+    let mut counts = Vec::new();
+    for w in [&first, &again] {
+        let doc = &w.doc;
+        let is = |id: u64, n: &str| w.names(id).iter().any(|k| k == n);
+        let real = |a: Option<&Attribute>| match a {
+            Some(Attribute::Real(x)) => *x,
+            Some(Attribute::Typed { value, .. }) => match **value {
+                Attribute::Real(x) => x,
+                _ => panic!("not a length"),
+            },
+            other => panic!("not a length: {other:?}"),
+        };
+        let widths: BTreeSet<_> = doc
+            .ids()
+            .filter(|&id| is(id, "curve_style"))
+            .map(|id| real(test_attribute(doc, id, "curve_style", "curve_width")).to_bits())
+            .collect();
+        assert_eq!(widths.len(), 1, "one pen");
+        let height = 14. * f64::from_bits(*widths.first().unwrap());
+        let placeholders: Vec<u64> = doc
+            .ids()
+            .filter(|&id| is(id, "annotation_placeholder_occurrence"))
+            .collect();
+        // The general notes block is no item's callout: each note links its own rows.
+        let callouts: Vec<u64> = doc
+            .ids()
+            .filter(|&id| is(id, "draughting_callout") && !w.text(id).contains("'General notes'"))
+            .collect();
+        assert_eq!(placeholders.len(), callouts.len());
+        let mut datums = 0;
+        for &c in &callouts {
+            let held: Vec<u64> = refs_of(doc, c)
+                .into_iter()
+                .filter(|&r| placeholders.contains(&r))
+                .collect();
+            assert_eq!(held.len(), 1, "{}", w.text(c));
+            let spacing = real(test_attribute(
+                doc,
+                held[0],
+                "annotation_placeholder_occurrence",
+                "line_spacing",
+            ));
+            assert!(spacing > 0. && (spacing - height).abs() < 1e-4 * height.max(1.));
+            let links: Vec<u64> = doc
+                .referrers(held[0])
+                .iter()
+                .copied()
+                .filter(|&r| is(r, "draughting_model_item_association_with_placeholder"))
+                .collect();
+            assert_eq!(links.len(), 1);
+            datums += usize::from(w.text(c).contains("'Datum "));
+        }
+        assert_eq!(datums, 2);
+        counts.push(placeholders.len());
+    }
+    assert_eq!(counts[0], counts[1]);
+}
+
 #[cfg(feature = "presentation")]
 fn sample_placement(doc: &Document, bounds: haecceity::geom::Bounds, expected: usize) {
     let number = |a: &Attribute| match a {
@@ -5992,6 +6085,11 @@ fn spindle_datums_have_complete_links_and_circular_edges() {
 fn graphic_lines(doc: &Document, callout: u64) -> Vec<Vec<haecceity::geom::V3>> {
     refs_of(doc, callout)
         .into_iter()
+        // A placeholder (#416) draws nothing.
+        .filter(|&r| {
+            !matches!(doc.get(r), Some(RawEntity::Simple { name, .. })
+                if name.eq_ignore_ascii_case("annotation_placeholder_occurrence"))
+        })
         .flat_map(|occurrence| occurrence_lines(doc, occurrence))
         .collect()
 }
@@ -6393,8 +6491,8 @@ fn sample_linear_dimensions(doc: &Document, read: &PmiRead, def: &PartDefinition
                 _ => false,
             })
             .unwrap();
-        let association=doc.ids().find(|&id|matches!(doc.get(id),Some(RawEntity::Simple{name,..}) if name.eq_ignore_ascii_case("draughting_model_item_association")) && refs_of(doc,id)[0]==root).unwrap();
-        let callout = *refs_of(doc, association).last().unwrap();
+        let association=doc.ids().find(|&id|matches!(doc.get(id),Some(RawEntity::Simple{name,..}) if name.to_ascii_lowercase().starts_with("draughting_model_item_association")) && refs_of(doc,id)[0]==root).unwrap();
+        let callout = refs_of(doc, association)[2];
         let lines = graphic_lines(doc, callout);
         let (origin, n, u) = annotation_basis(doc, callout);
         let v = geom::unit(geom::sub(
@@ -7445,8 +7543,8 @@ fn written_settings_have_one_notes_block_and_face_texture_symbols_with_valid_lin
         .added()
         .into_iter()
         .filter(|&id| {
-            w.names(id) == ["draughting_model_item_association"]
-                && refs_of(&w.doc, id).last() == Some(&texture)
+            w.names(id)[0].starts_with("draughting_model_item_association")
+                && refs_of(&w.doc, id).get(2) == Some(&texture)
         })
         .collect();
     assert_eq!(links.len(), 1);
@@ -10151,14 +10249,16 @@ fn nist_replace_presentation_counts_match_main() {
     // surface for each point, circle, rectangle and circular-curve target. #407: a source
     // callout the replacement takes a part of goes whole (CTC-02's note Text.1, one of
     // FTC-06's and six of STC-10's had stayed without it: 37 → 36, 64 → 63, 96 → 90 kept
-    // callouts, their occurrences and parts removed with them).
+    // callouts, their occurrences and parts removed with them). #416: each written callout
+    // holds its placeholder where the file's edition has them (the last term; none in
+    // edition 1, CTC-01 and CTC-05; CTC-03's and FTC-06's kept callout has NIST's own).
     for (name, callouts, occurrences, removed) in [
         ("nist_ctc_01_asme1_ap242-e1", 21, 21, 487),
-        ("nist_ctc_02_asme1_ap242-e2", 36 + 9, 36 + 9 + 9, 1492),
-        ("nist_ctc_03_asme1_ap242-e2", 29, 30, 939),
+        ("nist_ctc_02_asme1_ap242-e2", 36 + 9, 36 + 9 + 9 + 45, 1492),
+        ("nist_ctc_03_asme1_ap242-e2", 29, 30 + 28, 939),
         ("nist_ctc_05_asme1_ap242", 20 + 2, 40 + 2 + 2, 96),
-        ("nist_ftc_06_asme1_ap242-e2", 63 + 6, 64 + 6 + 2, 2081),
-        ("nist_stc_10_asme1_ap242-e2", 90, 90, 2635),
+        ("nist_ftc_06_asme1_ap242-e2", 63 + 6, 64 + 6 + 2 + 68, 2081),
+        ("nist_stc_10_asme1_ap242-e2", 90, 90 + 90, 2635),
     ] {
         let input = fixture(&format!("ap242/nist/{name}.stp.gz"));
         let mut p = pmi::read(&input.doc, &input.parts).unwrap().parts;

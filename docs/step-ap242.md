@@ -2222,7 +2222,10 @@ absent alignment defaults to centre. All /1 left/centre/right and baseline/botto
 middle/top aliases are honoured against the run's ink bounds; other values are
 refused with the item id. Supplied leaders use the generated bottom-edge attachment,
 clamped towards the tip. Two placements sharing one datum symbol are refused.
-Axes are orthonormalized and omitted height uses the generated layout's text size. A new optional
+Axes are orthonormalized and omitted height uses the generated layout's text size. A
+graphic whose text placements all carry a line spacing but no text index, alignment or height,
+and which has no leader, as one read back from a file's bare annotation placeholder does, asks
+for no placement: the item is laid out as if none were given. A new optional
 `Graphic.leader: [x, y, z]` gives the tip in model-space millimetres. Existing
 source polylines, triangles and saved views are not copied. Subsequent per-view
 placements use the item's main position for this phase.
