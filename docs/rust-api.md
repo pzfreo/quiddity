@@ -61,7 +61,7 @@ minor release. A non-exhaustive annotation is not a general semver exemption.
 - `quiddity::features::holes`: `CounterBore`, `ExitObstruction`, `HoleOptions`, `HoleRecord`, `MouthChamfer`.
 - `quiddity::features::interior_voids`: `InteriorVoid`, `InteriorVoidRefusal`.
 - `quiddity::features::internal_bevels`: `InternalBevel`.
-- `quiddity::features::levels`: `FaceLevel`, `FaceLevelOptions`, `RiserEvidence`, `RiserOptions`.
+- `quiddity::features::levels`: `FaceLevel`, `FaceLevelOptions` (with `drafted_levels_max_deg` for drafted faces, each a `LevelDraft`), `RiserEvidence`, `RiserOptions`, and the functions `face_levels_with_faces`, `risers_with_faces` (`RiserWithFaces`).
 - `quiddity::features::local_steps`: `LocalStep`, `LocalStepEnd`.
 - `quiddity::features`: `FamilyFailure`, `Features`, `Inventory`.
 - `quiddity::features::modelled_threads`: `ModelledThread`, `ModelledThreadRefusal`, `ThreadAxis`.

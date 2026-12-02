@@ -11,6 +11,10 @@ in [docs/alpha1.md](docs/alpha1.md).
 - `features::levels::risers_with_faces` and `features::outer_profile::planar_outer_profile` are
   public: each riser with the faces it was read from (`RiserWithFaces`), and one planar face's
   outer profile as lines and arcs (#423).
+- `FaceLevelOptions::drafted_levels_max_deg`: face levels also return drafted faces (planes
+  inclined to the height axis up to that many degrees whose faces span more than the level band),
+  each flagged with a `LevelDraft` giving its angle and the lowest and highest heights it spans.
+  Off by default, so flat levels and the dimensioning planner are unchanged (#424).
 
 ## 0.7.0 (2026-12-02)
 

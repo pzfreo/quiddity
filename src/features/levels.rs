@@ -49,6 +49,23 @@ pub struct FaceLevel {
     /// horizontal levels.
     #[serde(skip_serializing_if = "is_z")]
     pub height_axis: char,
+    /// Set only on a drafted level ([`FaceLevelOptions::drafted_levels_max_deg`]): its faces
+    /// are inclined to the height axis and span more than the level band along it. `z` is then
+    /// the draft's `lo`. `None` (not serialised) on a flat level.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub draft: Option<LevelDraft>,
+}
+
+/// A drafted level's inclination and the heights its faces span.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct LevelDraft {
+    /// The faces' inclination to the height axis, in degrees (the largest, when they differ).
+    pub angle_deg: f64,
+    /// The lowest height the faces reach along the height axis.
+    pub lo: f64,
+    /// The highest.
+    pub hi: f64,
 }
 
 fn is_z(axis: &char) -> bool {
@@ -164,6 +181,17 @@ impl RiserEvidence {
 pub struct FaceLevelOptions {
     pub tol: Option<f64>,
     pub min_area_frac: f64,
+    /// Also return drafted levels: planes inclined to the height axis by more than zero and at
+    /// most this many degrees whose faces span more than the level band (`tol`) along it, which
+    /// a flat level leaves out. Each carries its [`LevelDraft`]; faces with the same `lo` and
+    /// `hi` (within `tol`) are one level, as flat faces at one height are. `None` (the default)
+    /// returns flat levels only.
+    ///
+    /// Pass the dimensioning `Policy::draft_angle_max_deg` (5 by default) to get exactly the
+    /// planes the planner defers as draft faces: the limit is inclusive in the same way. Planes
+    /// past the levels' own alignment cone (about 8.1 degrees, cos 0.99) are never levels, so a
+    /// larger limit returns no more.
+    pub drafted_levels_max_deg: Option<f64>,
 }
 
 /// Options named as `recognise_risers`' keyword arguments.
@@ -273,9 +301,94 @@ fn level_proposals(
                 y_span: Some((fold(v, false), fold(v, true))),
                 body_key: scope.key.clone(),
                 height_axis: LETTERS[h],
+                draft: None,
             },
             cluster.iter().map(|&i| faces[i]).collect(),
         ));
+    }
+    out
+}
+
+/// The scope's drafted levels along frame axis *height* ([`FaceLevelOptions::drafted_levels_max_deg`]):
+/// planes inclined to that axis by more than zero and at most *max_deg* (within the alignment
+/// cone) that span more than *tol* along it, grouped by equal `lo` and `hi` within *tol*, each
+/// group area-filtered as [`level_proposals`] filters a flat level.
+fn drafted_proposals(
+    part: &Part,
+    scope: &Scope,
+    height: usize,
+    tol: f64,
+    min_area_frac: f64,
+    max_deg: f64,
+) -> Vec<(FaceLevel, Vec<usize>)> {
+    let [u, v, h] = plane_axes(height);
+    // (face, angle, bounds), in face order.
+    let mut drafted: Vec<(usize, f64, Bounds)> = Vec::new();
+    for &f in &scope.faces {
+        if let Surface::Plane { frame } = part.faces[f].surface
+            && frame.z[h].abs() > AXIS_ALIGNED_COS
+            && !flat_along(part, f, h)
+        {
+            let angle = frame.z[h].abs().min(1.0).acos().to_degrees();
+            // Inclusive, to the 1e-6 degree a face's normal is stored to (as `plan` reads it).
+            if angle <= max_deg + 1e-6 {
+                drafted.push((f, angle, part.face_bounds(f)));
+            }
+        }
+    }
+    let b = &scope.bounds;
+    let threshold = min_area_frac * (b.max[u] - b.min[u]) * (b.max[v] - b.min[v]);
+    let los: Vec<f64> = drafted.iter().map(|d| d.2.min[h]).collect();
+    let mut out = Vec::new();
+    for by_lo in cluster_coordinates(&los, tol) {
+        let his: Vec<f64> = by_lo.iter().map(|&i| drafted[i].2.max[h]).collect();
+        for by_hi in cluster_coordinates(&his, tol) {
+            let mut group: Vec<usize> = by_hi.iter().map(|&k| by_lo[k]).collect();
+            group.sort_unstable();
+            if min_area_frac > 0.0 {
+                let areas: Option<Vec<f64>> = group
+                    .iter()
+                    .map(|&i| part.face_mass(drafted[i].0).map(|m| m[0]))
+                    .collect();
+                if !areas.is_some_and(|a| clears_threshold(py::sum(a), threshold)) {
+                    continue;
+                }
+            }
+            let fold = |axis: usize, max: bool| {
+                group
+                    .iter()
+                    .map(|&i| {
+                        if max {
+                            drafted[i].2.max[axis]
+                        } else {
+                            drafted[i].2.min[axis]
+                        }
+                    })
+                    .fold(
+                        if max {
+                            f64::NEG_INFINITY
+                        } else {
+                            f64::INFINITY
+                        },
+                        |a, x| {
+                            if max { a.max(x) } else { a.min(x) }
+                        },
+                    )
+            };
+            let (lo, hi) = (fold(h, false), fold(h, true));
+            let angle_deg = group.iter().map(|&i| drafted[i].1).fold(0.0, f64::max);
+            out.push((
+                FaceLevel {
+                    z: lo,
+                    x_span: Some((fold(u, false), fold(u, true))),
+                    y_span: Some((fold(v, false), fold(v, true))),
+                    body_key: scope.key.clone(),
+                    height_axis: LETTERS[h],
+                    draft: Some(LevelDraft { angle_deg, lo, hi }),
+                },
+                group.iter().map(|&i| drafted[i].0).collect(),
+            ));
+        }
     }
     out
 }
@@ -301,7 +414,20 @@ pub fn face_levels_with_faces(
     let tol = opts.tol.unwrap_or(TOL);
     let mut out: Vec<(FaceLevel, Vec<usize>)> = scopes(&ctx)
         .iter()
-        .flat_map(|scope| level_proposals(part, scope, 2, tol, opts.min_area_frac))
+        .flat_map(|scope| {
+            let mut levels = level_proposals(part, scope, 2, tol, opts.min_area_frac);
+            if let Some(max_deg) = opts.drafted_levels_max_deg {
+                levels.extend(drafted_proposals(
+                    part,
+                    scope,
+                    2,
+                    tol,
+                    opts.min_area_frac,
+                    max_deg,
+                ));
+            }
+            levels
+        })
         .collect();
     out.sort_by(|a, b| a.0.order(&b.0));
     out
