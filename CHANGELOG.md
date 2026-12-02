@@ -9,8 +9,8 @@ in [docs/alpha1.md](docs/alpha1.md).
 ### Added
 
 - `features::levels::risers_with_faces` and `features::outer_profile::planar_outer_profile` are
-  public: each riser with the faces it was read from, and one planar face's outer profile as
-  lines and arcs (#423).
+  public: each riser with the faces it was read from (`RiserWithFaces`), and one planar face's
+  outer profile as lines and arcs (#423).
 
 ## 0.7.0 (2026-12-02)
 

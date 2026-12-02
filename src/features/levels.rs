@@ -440,15 +440,32 @@ pub fn proved<R>(
 /// `recognise_risers`. Reads the part as given: heights are along its own z axis, in the
 /// caller's frame.
 pub fn recognise_risers(part: &Part, opts: &RiserOptions) -> Vec<RiserEvidence> {
-    risers_with_faces(part, opts)
+    riser_pairs(part, opts)
         .into_iter()
         .map(|(riser, _)| riser)
         .collect()
 }
 
-/// [`recognise_risers`]' risers in the same order, each with the faces it was read from
-/// (indices into `part.faces`).
-pub fn risers_with_faces(part: &Part, opts: &RiserOptions) -> Vec<(RiserEvidence, Vec<usize>)> {
+/// One riser with the faces it was read from ([`risers_with_faces`]).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct RiserWithFaces {
+    /// The riser, as [`recognise_risers`] reports it.
+    pub riser: RiserEvidence,
+    /// The faces it was read from: indices into `part.faces`.
+    pub faces: Vec<usize>,
+}
+
+/// [`recognise_risers`]' risers in the same order, each with the faces it was read from.
+pub fn risers_with_faces(part: &Part, opts: &RiserOptions) -> Vec<RiserWithFaces> {
+    riser_pairs(part, opts)
+        .into_iter()
+        .map(|(riser, faces)| RiserWithFaces { riser, faces })
+        .collect()
+}
+
+/// [`risers_with_faces`] as `(riser, faces)` pairs, for the crate's own callers.
+pub(crate) fn riser_pairs(part: &Part, opts: &RiserOptions) -> Vec<(RiserEvidence, Vec<usize>)> {
     let ctx = Context::new(part);
     let tol = opts.tol.unwrap_or(TOL);
     let mut out: Vec<(RiserEvidence, Vec<usize>)> = scopes(&ctx)
