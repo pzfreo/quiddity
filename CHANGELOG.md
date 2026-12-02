@@ -16,6 +16,12 @@ in [docs/alpha1.md](docs/alpha1.md).
   each flagged with a `LevelDraft` giving its angle and the lowest and highest heights it spans.
   Off by default, so flat levels and the dimensioning planner are unchanged (#424).
 
+### Changed
+
+- Generated feature control frames, datum flags and datum target symbols are drawn at the part's
+  text height, like every other callout (ISO 3098); they were 5/6 of it, and are now 20% larger
+  (#430).
+
 ### Fixed
 
 - `pmi::write` and the JSON writer give each semantic item's callout an annotation placeholder
