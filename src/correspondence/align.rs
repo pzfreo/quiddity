@@ -1,8 +1,13 @@
 //! Step 1 of `correspond`: the rigid motion taking the old revision onto the new one, from
 //! fingerprints distinctive in both (`docs/correspondence.md`, "Align"). Candidate pairs are
-//! anchors (features and faces) whose motion-free fingerprints agree; hypotheses are solved
-//! from two or three pairs at a time (Horn's closed form, the quaternion version of Kabsch), and
-//! the one most anchors agree with wins (RANSAC, over a deterministic sample).
+//! anchors whose motion-free fingerprints agree: unchanged features (by their axis line where
+//! they have one) and faces (by their centroid and normal), and, where a face changed, what of it
+//! survives a local change: a cylinder's, cone's or torus's axis line (its radii and angle the
+//! same, its area not compared) and a plane (its neighbours' kinds the same). Hypotheses are
+//! solved from two or three pairs at a time (the rotation from the directions and the offsets
+//! between the anchors, by Horn's closed form, the quaternion version of Kabsch; then the
+//! translation in least squares), and the one most anchors agree with wins (RANSAC, over a
+//! deterministic sample).
 
 // Matrix code reads clearest indexed.
 #![allow(clippy::needless_range_loop)]
@@ -38,23 +43,74 @@ impl Motion {
     }
 }
 
-/// An anchor: a point, and a direction where it has one (signed for a face's normal, a line for
-/// a feature's axis).
+/// What an anchor pins: a point; a line (an axis); or a plane (through its point, along its
+/// outward normal).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Point,
+    Line,
+    Plane,
+}
+
+/// An anchor: what it pins, placed by a point, and a direction where it has one: signed for a
+/// face's normal and a plane's, unsigned for a feature's axis and a line's.
 #[derive(Clone, Copy, Debug)]
 struct Anchor {
     point: V3,
     dir: Option<V3>,
-    line: bool,
+    kind: Kind,
+    signed: bool,
 }
 
 /// A candidate pair: indices into the old and new anchor lists.
 type Pair = (usize, usize);
 
-fn feature_anchor(f: &FeatureFingerprint) -> Option<Anchor> {
-    Some(Anchor {
-        point: f.position?,
-        dir: f.axis,
-        line: true,
+/// A feature's anchor: its faces' centroid, with its axis (unsigned). A pattern's fingerprint
+/// holds its members' layout but not their depth, so its centroid moves along their axes when
+/// they deepen: where its members' faces are turned about parallel axes (cylinders, cones and
+/// tori, any planes among them square to those axes), it anchors by its axis line instead, the
+/// line through its centroid along them.
+fn feature_anchor(
+    f: &FeatureFingerprint,
+    faces: &[FaceFingerprint],
+    angle_tol: f64,
+) -> Option<Anchor> {
+    let point = f.position?;
+    let pattern = super::fingerprint::family(&f.family).is_some_and(|t| t.members.is_some());
+    let parallel = |a: V3, b: V3| geom::norm(geom::cross(a, b)) <= angle_tol;
+    let mut axis: Option<V3> = None;
+    let mut turned = true;
+    for face in f.faces.iter().filter_map(|&i| faces.get(i)) {
+        match (face.surface.as_str(), face.axis) {
+            ("cylinder" | "cone" | "torus", Some(d)) => match axis {
+                None => axis = Some(d),
+                Some(a) => turned &= parallel(a, d),
+            },
+            ("plane", Some(_)) => {}
+            _ => turned = false,
+        }
+    }
+    let line = axis.filter(|&a| {
+        pattern
+            && turned
+            && f.faces
+                .iter()
+                .filter_map(|&i| faces.get(i))
+                .all(|face| face.surface != "plane" || face.axis.is_some_and(|n| parallel(a, n)))
+    });
+    Some(match line {
+        Some(d) => Anchor {
+            point,
+            dir: Some(d),
+            kind: Kind::Line,
+            signed: false,
+        },
+        None => Anchor {
+            point,
+            dir: f.axis,
+            kind: Kind::Point,
+            signed: false,
+        },
     })
 }
 
@@ -62,8 +118,48 @@ fn face_anchor(f: &FaceFingerprint) -> Anchor {
     Anchor {
         point: f.centroid,
         dir: f.normal,
-        line: false,
+        kind: Kind::Point,
+        signed: true,
     }
+}
+
+/// What of a changed face survives a local change: a cylinder's, cone's or torus's axis line,
+/// and a plane (through its centroid, along its outward normal). `None` for other faces.
+fn survivor_anchor(f: &FaceFingerprint) -> Option<Anchor> {
+    match f.surface.as_str() {
+        "cylinder" | "cone" | "torus" => Some(Anchor {
+            point: f.support?,
+            dir: Some(f.axis?),
+            kind: Kind::Line,
+            signed: false,
+        }),
+        "plane" => Some(Anchor {
+            point: f.centroid,
+            dir: Some(f.normal.or(f.axis)?),
+            kind: Kind::Plane,
+            signed: true,
+        }),
+        _ => None,
+    }
+}
+
+/// Whether two faces could be one face changed locally: an axis surface's intrinsic parameters
+/// (radius, half-angle, torus radii) the same, whatever its area; a plane's neighbours of the same
+/// kinds, whatever its area.
+fn same_survivor(a: &FaceFingerprint, b: &FaceFingerprint, rel: f64) -> bool {
+    a.surface == b.surface
+        && match a.surface.as_str() {
+            "cylinder" | "cone" | "torus" => same_parameters(a, b, rel),
+            "plane" => multiset_distance(&a.adjacency, &b.adjacency) == 0.0,
+            _ => false,
+        }
+}
+
+fn same_parameters(a: &FaceFingerprint, b: &FaceFingerprint, rel: f64) -> bool {
+    a.parameters.len() == b.parameters.len()
+        && a.parameters
+            .iter()
+            .all(|(k, x)| b.parameters.get(k).is_some_and(|y| same_value(*x, *y, rel)))
 }
 
 /// Whether two features could be the same feature unmoved and unchanged: everything but their
@@ -82,10 +178,7 @@ fn same_feature(a: &FeatureFingerprint, b: &FeatureFingerprint, rel: f64) -> boo
 
 fn same_face(a: &FaceFingerprint, b: &FaceFingerprint, rel: f64) -> bool {
     a.surface == b.surface
-        && a.parameters.len() == b.parameters.len()
-        && a.parameters
-            .iter()
-            .all(|(k, x)| b.parameters.get(k).is_some_and(|y| same_value(*x, *y, rel)))
+        && same_parameters(a, b, rel)
         && match (a.area, b.area) {
             (Some(x), Some(y)) => same_value(x, y, rel),
             _ => false,
@@ -122,7 +215,8 @@ fn candidates<T>(
         .collect()
 }
 
-/// Both revisions' anchors (features first, then faces) and the candidate pairs between them.
+/// Both revisions' anchors (features first, then unchanged faces, then what survives of changed
+/// ones) and the candidate pairs between them.
 struct Candidates {
     old: Vec<Anchor>,
     new: Vec<Anchor>,
@@ -134,7 +228,8 @@ impl Candidates {
         // Anchors: features first, then faces.
         let mut old_anchors = Vec::new();
         let mut new_anchors = Vec::new();
-        let mut pairs: Vec<(Pair, usize, f64)> = Vec::new();
+        // (pair, candidates, tier: 0 unchanged, 1 a survivor; area, infinite for a feature).
+        let mut pairs: Vec<(Pair, usize, u8, f64)> = Vec::new();
         let feature_pairs = candidates(
             &old.features,
             &new.features,
@@ -145,8 +240,8 @@ impl Candidates {
         let mut index_new = vec![usize::MAX; new.features.len()];
         for (i, j, n) in feature_pairs {
             let (Some(a), Some(b)) = (
-                feature_anchor(&old.features[i]),
-                feature_anchor(&new.features[j]),
+                feature_anchor(&old.features[i], &old.faces, th.angle_tol),
+                feature_anchor(&new.features[j], &new.faces, th.angle_tol),
             ) else {
                 continue;
             };
@@ -158,7 +253,7 @@ impl Candidates {
                 index_new[j] = new_anchors.len();
                 new_anchors.push(b);
             }
-            pairs.push(((index_old[i], index_new[j]), n, f64::INFINITY));
+            pairs.push(((index_old[i], index_new[j]), n, 0, f64::INFINITY));
         }
         let face_pairs = candidates(
             &old.faces,
@@ -180,17 +275,67 @@ impl Candidates {
                 index_new[j] = new_anchors.len();
                 new_anchors.push(face_anchor(&new.faces[j]));
             }
-            pairs.push(((index_old[i], index_new[j]), n, area));
+            pairs.push(((index_old[i], index_new[j]), n, 0, area));
         }
-        // The most distinctive first (fewest candidates; then features, then the larger faces),
-        // as many as the budget allows.
-        pairs.sort_by(|a, b| a.1.cmp(&b.1).then(b.2.total_cmp(&a.2)));
+        // Faces without an unchanged partner: what survives of them.
+        let changed = |faces: &[FaceFingerprint], index: &[usize]| -> Vec<(usize, Anchor)> {
+            (0..faces.len())
+                .filter(|&i| index[i] == usize::MAX)
+                .filter_map(|i| Some((i, survivor_anchor(&faces[i])?)))
+                .collect()
+        };
+        let (old_changed, new_changed) = (
+            changed(&old.faces, &index_old),
+            changed(&new.faces, &index_new),
+        );
+        let survivor_pairs = candidates(
+            &old_changed,
+            &new_changed,
+            |a, b| same_survivor(&old.faces[a.0], &new.faces[b.0], th.same_rel),
+            th.anchor_candidates,
+        );
+        let mut survivor_old = vec![usize::MAX; old_changed.len()];
+        let mut survivor_new = vec![usize::MAX; new_changed.len()];
+        for (i, j, n) in survivor_pairs {
+            if survivor_old[i] == usize::MAX {
+                survivor_old[i] = old_anchors.len();
+                old_anchors.push(old_changed[i].1);
+            }
+            if survivor_new[j] == usize::MAX {
+                survivor_new[j] = new_anchors.len();
+                new_anchors.push(new_changed[j].1);
+            }
+            let area = old.faces[old_changed[i].0].area.unwrap_or(0.0);
+            pairs.push(((survivor_old[i], survivor_new[j]), n, 1, area));
+        }
+        // The most distinctive first (fewest candidates; then features, then the larger faces,
+        // then what survives of changed faces), as many as the budget allows.
+        pairs.sort_by(|a, b| a.1.cmp(&b.1).then(a.2.cmp(&b.2)).then(b.3.total_cmp(&a.3)));
         pairs.truncate(th.anchor_pairs);
         Candidates {
             old: old_anchors,
             new: new_anchors,
             pairs: pairs.into_iter().map(|p| p.0).collect(),
         }
+    }
+
+    /// How far *m* leaves old anchor *a* from new anchor *b* (a point from a point, from a line
+    /// or from a plane), when it turns *a*'s direction onto *b*'s and leaves it within *tol*.
+    fn fit(&self, m: &Motion, (i, j): Pair, tol: f64, cos_tol: f64) -> Option<f64> {
+        let (a, b) = (&self.old[i], &self.new[j]);
+        if let (Some(da), Some(db)) = (a.dir, b.dir) {
+            let c = geom::dot(m.dir(da), db);
+            if (if a.signed { c } else { c.abs() }) < cos_tol {
+                return None;
+            }
+        }
+        let v = geom::sub(m.point(a.point), b.point);
+        let d = match (a.kind, b.dir) {
+            (Kind::Line, Some(db)) => geom::norm(geom::sub(v, geom::scale(db, geom::dot(v, db)))),
+            (Kind::Plane, Some(db)) => geom::dot(v, db).abs(),
+            _ => geom::norm(v),
+        };
+        (d <= tol).then_some(d)
     }
 
     /// How many pairs *m* takes each anchor onto its partner for (each anchor counted once),
@@ -201,17 +346,9 @@ impl Candidates {
         let (mut count, mut sq) = (0, 0.0);
         let mut kept = Vec::new();
         for &(i, j) in &self.pairs {
-            let (a, b) = (&self.old[i], &self.new[j]);
-            let d = geom::dist(m.point(a.point), b.point);
-            if d > tol {
+            let Some(d) = self.fit(m, (i, j), tol, cos_tol) else {
                 continue;
-            }
-            if let (Some(da), Some(db)) = (a.dir, b.dir) {
-                let c = geom::dot(m.dir(da), db);
-                if (if a.line { c.abs() } else { c }) < cos_tol {
-                    continue;
-                }
-            }
+            };
             kept.push((i, j));
             if !hit_old[i] && !hit_new[j] {
                 hit_old[i] = true;
@@ -223,21 +360,151 @@ impl Candidates {
         (count, (sq / count.max(1) as f64).sqrt(), kept)
     }
 
-    /// The points *pairs* fix a motion by, old and new: each anchor's point and, for a face
-    /// with a normal, the point *scale* along it.
-    fn points(&self, pairs: impl IntoIterator<Item = Pair>, scale: f64) -> (Vec<V3>, Vec<V3>) {
-        let mut from = Vec::new();
+    /// The new revision's points of *pairs*: each anchor's point and, for a signed direction
+    /// with a direction, the point *scale* along it.
+    fn new_points(&self, pairs: &[Pair], scale: f64) -> Vec<V3> {
         let mut to = Vec::new();
-        for (i, j) in pairs {
-            let (a, b) = (&self.old[i], &self.new[j]);
-            from.push(a.point);
+        for &(_, j) in pairs {
+            let b = &self.new[j];
             to.push(b.point);
-            if let (Some(da), Some(db), false) = (a.dir, b.dir, a.line) {
-                from.push(geom::add(a.point, geom::scale(da, scale)));
+            if let (Some(db), true) = (b.dir, b.signed) {
                 to.push(geom::add(b.point, geom::scale(db, scale)));
             }
         }
-        (from, to)
+        to
+    }
+
+    /// The motion that best takes the old anchors of *pairs* onto their new ones, a line's
+    /// direction onto its partner's reversed where *flip* says so; and whether it leaves a turn
+    /// free (every direction it is fixed by is one line's). The rotation is fitted to the
+    /// directions and to the offsets between the anchors, which no motion changes (between two
+    /// points, from a line to a point, between two lines); the translation then in least
+    /// squares to the points, lines and planes. `None` when they do not fix a motion: no offset
+    /// or direction to turn by, or a translation they leave free (two parallel lines alone).
+    fn solve(
+        &self,
+        pairs: &[Pair],
+        flip: impl Fn(usize) -> bool,
+        scale: f64,
+        tol: f64,
+    ) -> Option<(Motion, bool)> {
+        let mut from: Vec<V3> = Vec::new();
+        let mut to: Vec<V3> = Vec::new();
+        for (k, &(i, j)) in pairs.iter().enumerate() {
+            let (a, b) = (&self.old[i], &self.new[j]);
+            if let (Some(da), Some(db)) = (a.dir, b.dir) {
+                let sign = if !a.signed && flip(k) { -scale } else { scale };
+                from.push(geom::scale(da, scale));
+                to.push(geom::scale(db, sign));
+            }
+            for &(i2, j2) in &pairs[k + 1..] {
+                if let (Some(u), Some(v)) = (
+                    offset(&self.old[i], &self.old[i2]),
+                    offset(&self.new[j], &self.new[j2]),
+                ) {
+                    from.push(u);
+                    to.push(v);
+                }
+            }
+        }
+        // A rotation needs one direction to turn by; it is fixed when they span a plane.
+        if !from.iter().any(|p| geom::norm(*p) > 10.0 * tol) {
+            return None;
+        }
+        let free = !spread(&[&[[0.0; 3]][..], &from].concat(), tol);
+        let mut s = [[0.0; 3]; 3];
+        for (p, q) in from.iter().zip(&to) {
+            for x in 0..3 {
+                for y in 0..3 {
+                    s[x][y] += p[x] * q[y];
+                }
+            }
+        }
+        let r = rotation_of(s)?;
+        let turned = Motion { r, t: [0.0; 3] };
+        // The translation: each anchor pins its point's offset along the directions it fixes.
+        let mut a = [[0.0; 3]; 3];
+        let mut rhs = [0.0; 3];
+        for &(i, j) in pairs {
+            let (o, n) = (&self.old[i], &self.new[j]);
+            let fixes: [[f64; 3]; 3] = match (o.kind, n.dir) {
+                (Kind::Line, Some(d)) => std::array::from_fn(|x| {
+                    std::array::from_fn(|y| f64::from(u8::from(x == y)) - d[x] * d[y])
+                }),
+                (Kind::Plane, Some(d)) => {
+                    std::array::from_fn(|x| std::array::from_fn(|y| d[x] * d[y]))
+                }
+                _ => std::array::from_fn(|x| std::array::from_fn(|y| f64::from(u8::from(x == y)))),
+            };
+            let gap = geom::sub(n.point, turned.dir(o.point));
+            for x in 0..3 {
+                for y in 0..3 {
+                    a[x][y] += fixes[x][y];
+                    rhs[x] += fixes[x][y] * gap[y];
+                }
+            }
+        }
+        let (values, vectors) = jacobi(&mut a);
+        // A direction no anchor fixes the translation along (a hundredth: lines eight degrees
+        // apart).
+        if values.iter().any(|v| *v < 1e-2) {
+            return None;
+        }
+        let mut t = [0.0; 3];
+        for k in 0..3 {
+            let column = [vectors[0][k], vectors[1][k], vectors[2][k]];
+            let along = geom::dot(column, rhs) / values[k];
+            t = geom::add(t, geom::scale(column, along));
+        }
+        Some((Motion { r, t }, free))
+    }
+
+    /// *m* refitted to every pair of *kept*, each line's direction paired as *m* pairs it.
+    fn refine(&self, m: &Motion, kept: &[Pair], scale: f64, tol: f64) -> Option<Motion> {
+        let flip = |k: usize| {
+            let (i, j) = kept[k];
+            match (self.old[i].dir, self.new[j].dir) {
+                (Some(da), Some(db)) => geom::dot(m.dir(da), db) < 0.0,
+                _ => false,
+            }
+        };
+        self.solve(kept, flip, scale, tol).map(|s| s.0)
+    }
+}
+
+/// The offset from anchor *a* to anchor *b* that no motion changes, turning only with it:
+/// between two points, from a line's nearest point to a point (or back), and between two lines
+/// (across them where they are parallel, along their common perpendicular otherwise). `None`
+/// with a plane, which fixes no point.
+fn offset(a: &Anchor, b: &Anchor) -> Option<V3> {
+    let foot = |line: &Anchor, p: V3| {
+        let d = line.dir.unwrap_or([0.0; 3]);
+        let v = geom::sub(p, line.point);
+        geom::add(line.point, geom::scale(d, geom::dot(v, d)))
+    };
+    match (a.kind, b.kind) {
+        (Kind::Plane, _) | (_, Kind::Plane) => None,
+        (Kind::Point, Kind::Point) => Some(geom::sub(b.point, a.point)),
+        (Kind::Line, Kind::Point) => Some(geom::sub(b.point, foot(a, b.point))),
+        (Kind::Point, Kind::Line) => Some(geom::sub(foot(b, a.point), a.point)),
+        (Kind::Line, Kind::Line) => {
+            let (da, db) = (a.dir?, b.dir?);
+            let n = geom::cross(da, db);
+            if geom::norm(n) < 1e-3 {
+                return Some(geom::sub(b.point, foot(a, b.point)));
+            }
+            // The closest points: a.point + s da and b.point + u db.
+            let w = geom::sub(a.point, b.point);
+            let (aa, ab, bb) = (geom::dot(da, da), geom::dot(da, db), geom::dot(db, db));
+            let (aw, bw) = (geom::dot(da, w), geom::dot(db, w));
+            let det = aa * bb - ab * ab;
+            let s = (ab * bw - bb * aw) / det;
+            let u = (aa * bw - ab * aw) / det;
+            Some(geom::sub(
+                geom::add(b.point, geom::scale(db, u)),
+                geom::add(a.point, geom::scale(da, s)),
+            ))
+        }
     }
 }
 
@@ -288,8 +555,8 @@ pub fn align_all(
     };
     // Refine on every inlier, then recount.
     let (_, _, kept) = c.inliers(&m, tol, cos_tol);
-    let (from, to) = c.points(kept, scale);
-    let refined = horn(&from, &to).unwrap_or(m);
+    let to = c.new_points(&kept, scale);
+    let refined = c.refine(&m, &kept, scale, tol).unwrap_or(m);
     let (count2, rms2, _) = c.inliers(&refined, tol, cos_tol);
     let (m, count, rms) = if count2 >= count {
         (refined, count2, rms2)
@@ -340,15 +607,30 @@ pub fn align_all(
         }
     };
     // Only rivals distinct from the chosen motion and from each other (as `symmetric` always
-    // asked) are refined, and at most a bounded number are tried.
+    // asked) are refined, and at most a bounded number are tried. A rival with the chosen
+    // rotation that pairs no anchor otherwise than the chosen motion does is no other
+    // alignment: it differs only by a translation along what the anchors leave free (a
+    // thickened plate grown up or down, its holes' axes, sides and one of its faces agreeing
+    // either way). Any other rival, a turned one fitting other anchors included, is.
+    let (_, _, chosen) = c.inliers(&m, tol, cos_tol);
+    let conflicts = |kept: &[Pair]| {
+        kept.iter()
+            .any(|p| !chosen.contains(p) && chosen.iter().any(|q| q.0 == p.0 || q.1 == p.1))
+    };
     let mut tried = 0;
     let mut raw: Vec<Motion> = Vec::new();
+    let mut alike: Vec<Motion> = Vec::new();
     for (r, n) in rivals.iter().filter(|(_, n)| *n >= count) {
         if same_motion(r, &m, tol, th.angle_tol, scale)
             || raw
                 .iter()
+                .chain(&alike)
                 .any(|o| same_motion(o, r, tol, th.angle_tol, scale))
         {
+            continue;
+        }
+        if same_rotation(r, &m, th.angle_tol) && !conflicts(&c.inliers(r, tol, cos_tol).2) {
+            alike.push(*r);
             continue;
         }
         raw.push(*r);
@@ -358,8 +640,9 @@ pub fn align_all(
         tried += 1;
         // The rival as the best fit to its own inliers, like the chosen motion.
         let (_, _, kept) = c.inliers(r, tol, cos_tol);
-        let (from, to) = c.points(kept, scale);
-        let refined = horn(&from, &to).filter(|h| c.inliers(h, tol, cos_tol).0 >= *n);
+        let refined = c
+            .refine(r, &kept, scale, tol)
+            .filter(|h| c.inliers(h, tol, cos_tol).0 >= *n);
         distinct(&mut others, refined.unwrap_or(*r));
     }
     // Symmetric as before: another distinct motion fits as well, or the turn is free.
@@ -459,14 +742,13 @@ fn search(
     let mut best: [Best; 2] = [None, None];
     let mut rivals: Vec<(Motion, usize)> = Vec::new();
     for_each_sample(c.pairs.len(), th.hypotheses, |sample| {
-        let Some((m, line)) = hypothesis(c, sample, scale, tol) else {
-            return;
-        };
-        let best = &mut best[usize::from(line)];
-        let (count, rms, _) = c.inliers(&m, tol, cos_tol);
-        rivals.push((m, count));
-        if better(&m, count, rms, best, tol, scale) {
-            *best = Some((m, count, rms));
+        for (m, line) in hypotheses(c, sample, scale, tol, cos_tol) {
+            let best = &mut best[usize::from(line)];
+            let (count, rms, _) = c.inliers(&m, tol, cos_tol);
+            rivals.push((m, count));
+            if better(&m, count, rms, best, tol, scale) {
+                *best = Some((m, count, rms));
+            }
         }
     });
     (best, rivals)
@@ -518,23 +800,36 @@ fn for_each_sample(n: usize, hypotheses: usize, mut consider: impl FnMut(&[usize
     }
 }
 
-/// The motion the pairs of *sample* fix, and whether their points lie on one line; `None` when
-/// they are too close together to fix one or it leaves any of them out of place.
-fn hypothesis(c: &Candidates, sample: &[usize], scale: f64, tol: f64) -> Option<(Motion, bool)> {
-    let (from, to) = c.points(sample.iter().map(|&k| c.pairs[k]), scale);
-    let line = !spread(&from, tol);
-    if line && !far_apart(&from, tol) {
-        return None;
+/// The motions the pairs of *sample* fix, each with whether it leaves a turn free: one for each
+/// way of pairing its lines' directions (a line's direction is unsigned) that fixes a motion and
+/// leaves none of them out of place.
+fn hypotheses(
+    c: &Candidates,
+    sample: &[usize],
+    scale: f64,
+    tol: f64,
+    cos_tol: f64,
+) -> Vec<(Motion, bool)> {
+    let pairs: Vec<Pair> = sample.iter().map(|&k| c.pairs[k]).collect();
+    let lines: Vec<usize> = (0..pairs.len())
+        .filter(|&k| !c.old[pairs[k].0].signed && c.old[pairs[k].0].dir.is_some())
+        .collect();
+    let mut out = Vec::new();
+    for signs in 0..1usize << lines.len() {
+        let flip = |k: usize| {
+            lines
+                .iter()
+                .position(|&l| l == k)
+                .is_some_and(|bit| signs >> bit & 1 == 1)
+        };
+        let Some((m, free)) = c.solve(&pairs, flip, scale, tol) else {
+            continue;
+        };
+        if pairs.iter().all(|&p| c.fit(&m, p, tol, cos_tol).is_some()) {
+            out.push((m, free));
+        }
     }
-    let m = horn(&from, &to)?;
-    if from
-        .iter()
-        .zip(&to)
-        .any(|(p, q)| geom::dist(m.point(*p), *q) > tol)
-    {
-        return None;
-    }
-    Some((m, line))
+    out
 }
 
 /// Whether *m*, with *count* inliers at *rms*, beats *best*: more inliers, then a clearly
@@ -611,8 +906,8 @@ fn resolve_turn(
     );
     for (i, j, _) in feature_pairs {
         if let (Some(a), Some(b)) = (
-            feature_anchor(&old.features[i]),
-            feature_anchor(&new.features[j]),
+            feature_anchor(&old.features[i], &old.faces, th.angle_tol),
+            feature_anchor(&new.features[j], &new.faces, th.angle_tol),
         ) {
             items.push((i, a, b));
         }
@@ -698,7 +993,7 @@ fn resolve_turn(
                     && match (a.dir, b.dir) {
                         (Some(da), Some(db)) => {
                             let c = geom::dot(motion.dir(da), db);
-                            (if a.line { c.abs() } else { c }) >= cos_tol
+                            (if a.signed { c } else { c.abs() }) >= cos_tol
                         }
                         _ => true,
                     }
@@ -730,8 +1025,12 @@ fn distance_from_identity(m: &Motion, scale: f64) -> f64 {
     (3.0 - trace) + geom::norm(m.t) / scale
 }
 
+fn same_rotation(a: &Motion, b: &Motion, angle_tol: f64) -> bool {
+    (0..3).all(|i| geom::dot(a.dir(b_axis(i)), b.dir(b_axis(i))) >= angle_tol.cos())
+}
+
 pub(super) fn same_motion(a: &Motion, b: &Motion, tol: f64, angle_tol: f64, scale: f64) -> bool {
-    let rotation = (0..3).all(|i| geom::dot(a.dir(b_axis(i)), b.dir(b_axis(i))) >= angle_tol.cos());
+    let rotation = same_rotation(a, b, angle_tol);
     // Compare where the two motions put points across the part, not their translations alone.
     rotation && geom::dist(a.t, b.t) <= tol + scale * angle_tol
 }
@@ -740,13 +1039,6 @@ fn b_axis(i: usize) -> V3 {
     let mut v = [0.0; 3];
     v[i] = 1.0;
     v
-}
-
-/// Whether two of the points are far enough apart to fix a line.
-fn far_apart(points: &[V3], tol: f64) -> bool {
-    points
-        .iter()
-        .any(|p| geom::dist(*p, points[0]) > 10.0 * tol)
 }
 
 /// Whether the points span a plane (not all on one line): a rotation is determined by them.
@@ -791,6 +1083,18 @@ pub fn horn(from: &[V3], to: &[V3]) -> Option<Motion> {
             }
         }
     }
+    let r = rotation_of(s)?;
+    let m = Motion { r, t: [0.0; 3] };
+    Some(Motion {
+        r,
+        t: geom::sub(cb, m.dir(ca)),
+    })
+}
+
+/// The proper rotation *R* maximising the sum of `(R a)·b` over the pairs whose correlation
+/// `Σ a bᵀ` is *s* (Horn 1987: the largest eigenvector of a 4×4 symmetric matrix is the
+/// rotation's quaternion).
+fn rotation_of(s: [[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
     let [[sxx, sxy, sxz], [syx, syy, syz], [szx, szy, szz]] = s;
     let mut nm = [
         [sxx + syy + szz, syz - szy, szx - sxz, sxy - syx],
@@ -798,7 +1102,7 @@ pub fn horn(from: &[V3], to: &[V3]) -> Option<Motion> {
         [szx - sxz, sxy + syx, -sxx + syy - szz, syz + szy],
         [sxy - syx, szx + sxz, syz + szy, -sxx - syy + szz],
     ];
-    let (values, vectors) = jacobi4(&mut nm);
+    let (values, vectors) = jacobi(&mut nm);
     let k = (0..4).max_by(|&a, &b| values[a].total_cmp(&values[b]))?;
     let q = [0, 1, 2, 3].map(|i| vectors[i][k]);
     let norm = q.iter().map(|x| x * x).sum::<f64>().sqrt();
@@ -823,30 +1127,26 @@ pub fn horn(from: &[V3], to: &[V3]) -> Option<Motion> {
             w * w - x * x - y * y + z * z,
         ],
     ];
-    let m = Motion { r, t: [0.0; 3] };
-    Some(Motion {
-        r,
-        t: geom::sub(cb, m.dir(ca)),
-    })
+    Some(r)
 }
 
-/// Eigenvalues and eigenvectors (columns) of a symmetric 4×4 matrix, by cyclic Jacobi rotations.
-fn jacobi4(a: &mut [[f64; 4]; 4]) -> ([f64; 4], [[f64; 4]; 4]) {
-    let mut v = [[0.0; 4]; 4];
+/// Eigenvalues and eigenvectors (columns) of a symmetric matrix, by cyclic Jacobi rotations.
+fn jacobi<const N: usize>(a: &mut [[f64; N]; N]) -> ([f64; N], [[f64; N]; N]) {
+    let mut v = [[0.0; N]; N];
     for (i, row) in v.iter_mut().enumerate() {
         row[i] = 1.0;
     }
     for _ in 0..100 {
-        let off: f64 = (0..4)
-            .flat_map(|i| (0..4).filter(move |&j| j != i).map(move |j| (i, j)))
+        let off: f64 = (0..N)
+            .flat_map(|i| (0..N).filter(move |&j| j != i).map(move |j| (i, j)))
             .map(|(i, j)| a[i][j] * a[i][j])
             .sum();
-        let diag: f64 = (0..4).map(|i| a[i][i] * a[i][i]).sum();
+        let diag: f64 = (0..N).map(|i| a[i][i] * a[i][i]).sum();
         if off <= 1e-30 * diag.max(1e-300) {
             break;
         }
-        for p in 0..4 {
-            for q in p + 1..4 {
+        for p in 0..N {
+            for q in p + 1..N {
                 if a[p][q].abs() < 1e-300 {
                     continue;
                 }
@@ -855,12 +1155,12 @@ fn jacobi4(a: &mut [[f64; 4]; 4]) -> ([f64; 4], [[f64; 4]; 4]) {
                 let t = if theta == 0.0 { 1.0 } else { t };
                 let c = 1.0 / (t * t + 1.0).sqrt();
                 let s = t * c;
-                for k in 0..4 {
+                for k in 0..N {
                     let (akp, akq) = (a[k][p], a[k][q]);
                     a[k][p] = c * akp - s * akq;
                     a[k][q] = s * akp + c * akq;
                 }
-                for k in 0..4 {
+                for k in 0..N {
                     let (apk, aqk) = (a[p][k], a[q][k]);
                     a[p][k] = c * apk - s * aqk;
                     a[q][k] = s * apk + c * aqk;
@@ -873,7 +1173,7 @@ fn jacobi4(a: &mut [[f64; 4]; 4]) -> ([f64; 4], [[f64; 4]; 4]) {
             }
         }
     }
-    ([a[0][0], a[1][1], a[2][2], a[3][3]], v)
+    (std::array::from_fn(|i| a[i][i]), v)
 }
 
 #[cfg(test)]

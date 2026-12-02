@@ -1591,8 +1591,11 @@ Settled by the implementation (where the design was open or silent):
 - *Removal* (the caller's decisions `removal.rs` leaves open): under `RemovePresentation` a
   presentation model the removal would empty is removed with what it held, and the
   `id_attribute`s and edition 4 `uuid_attribute`s of removed items and their geometric validation
-  properties (by their description, which some files give free names) go with them; anything
-  else blocks the replace.
+  properties (by their description, which some files give free names) go with them. Under
+  either policy a `description_attribute` whose described item is removed goes with it,
+  whoever wrote it and whatever its text (`removal.rs` rule 3); one that also refers to a kept
+  item stays and blocks. Replace does not carry such a description to the item that replaces
+  it: the caller writes it again if it still applies. Anything else blocks the replace.
 - *Usages.* A feature of one item is a `geometric_item_specific_usage`; of several items in one
   representation, an `item_identified_representation_usage` of a `set_representation_item`
   (§6.5.1 example; the GISU redeclares its item as one `geometric_model_item`, and UR2 allows one
@@ -1740,8 +1743,9 @@ value is not a Part 21 REAL).
 - *Written files* (`tests/fixtures/ap242/write/`): re-exported (no relationship; per-face
   usages; `every_kind` gains three part notes and two surface textures, one on the two faces of
   its profile tolerance) and re-captured. Added since: `thread_replaced` and `thread_removed`
-  (U14) and `thumbwheel_notes_add` (U10, an add beside specify-core's notes on faces, whose
-  callouts OpenCascade links to the faces the reader puts each note on, now compared) load and
+  (U14) and `thumbwheel_notes_add` (U10, an add beside specify-core's notes, stated on their
+  faces by the test's input preparation, whose callouts OpenCascade links to those faces, now
+  compared) load and
   read, with one new difference, specify-core's own kept Ø10 (rust-correct, OpenCascade's known
   misread); decision 1 is cross-checked by `every_kind`'s datums, 2 by its two-face profile and
   the intents' six-face sizes and positions, 3 by its part notes and surface textures.
@@ -1775,35 +1779,21 @@ thread haecceity wrote written again) and U10 (its Python notes on faces), so it
   `pmi::verify` (exactly the items written, no consumed instance surviving), and no feature
   definition's shape is left. Before the change the replace failed with U14's message ("seed
   #6514 product_definition_shape is shared infrastructure").
-- **U10**: specify-core's Python writer (`requirements.append`) writes a thread, knurl or face
-  finish as a part-level 'manufacturing requirement' note of that kind, immediately followed by
-  a plain `shape_aspect` named as the kind whose `geometric_item_specific_usage`s (named alike)
-  identify the faces, and nothing semantic refers to it (its callout's
-  `draughting_model_item_association` does). The reader already read that aspect as a feature in
-  its own right; it now puts the note of its kind written last before it on that feature
-  (`Note.on`), for the kinds specify-core's `existing.notes` reads ('internal thread', 'external
-  thread', 'knurl', 'surface finish', 'surface texture'). A note no aspect follows (a part note,
-  as 'surface texture' unless otherwise specified) stays on the part; an aspect of that form that
-  no unanchored note of its kind precedes is reported (`unresolved`: which note it is for is not
-  stated) and its faces stay a feature. The pairing rests on the writer's order, the only link
-  the file states. Python's `existing.notes` gives one entry per kind with the union of every
-  such usage's faces and no text; haecceity gives each note its own faces (equal to Python's
-  wherever a part has one note of a kind, as in every specify-core file here).
-  `specify_core_notes_on_faces_are_anchored` (`pmi_read.rs`) checks the committed specify-core
-  files against `existing.notes` run on them with specify-core's venv (the assembly's two parts,
-  the bolt, string post and thumbwheel: 7 notes, faces equal), and two finishes and a stray
-  aspect added to the bolt; oracle 5 (`specify_core_outputs`) now also requires each thread and
-  knurl of the intent to have its note on its faces (no new pin). A live write of
-  specify-core-rust's plate with a face finish (its `tests/existing.rs` script) reads the
-  'surface finish' note on face 2 and the 'internal thread' note on face 12, as `existing.notes`
-  does. The notes' owners are in `pmi read`'s output, so `pmi_json::READER` is now
-  `haecceity-pmi-read/4` (the committed fixtures' output changed only in those owners).
+- **U10** (revised 2 Dec 2026): a note is on faces only through a link the file states (its
+  property definition's `definition` is the shape aspect naming them). specify-core's Python and
+  pre-release writers (`requirements.append`) wrote a thread, knurl or face finish as a
+  part-level 'manufacturing requirement' note immediately followed by a plain `shape_aspect`
+  named as the kind whose `geometric_item_specific_usage`s identify the faces, with nothing
+  linking the two; the reader used to pair each such aspect with the note of its kind written
+  last before it (file order, which AP242 does not state). That inference is removed: those
+  notes are read on the part, with no callout, and the aspect is a feature in its own right.
+  No released specify-pmi writes that layout (rc.6 writes stated links).
+  `notes_take_faces_and_callouts_only_by_stated_links` (`pmi_notes.rs`) checks both forms.
 - **Note callouts and attribute properties** (for draftwright-rust, which read both from raw
   Part 21): `Note.callouts` holds the callouts that present a note (§7.3): each
   `draughting_callout` or annotation occurrence a `draughting_model_item_association` relates
   to the note's property definition, or to a shape aspect of the note's feature that is the
-  note's alone (nothing refers to it but its usages, presentation and the note: specify-core's
-  notes on faces), as `Callout { name, features }`, the features those of the part's aspects
+  note's alone (nothing refers to it but its usages, presentation and the note), as `Callout { name, features }`, the features those of the part's aspects
   its associations relate it to (the faces it is attached to; another part's aspect is that
   part's presentation). An associated item that is no callout, or an aspect of the part that is
   no feature, is a `not-modelled` finding. `AttributeSet.description` is the property
@@ -1834,7 +1824,8 @@ thread haecceity wrote written again) and U10 (its Python notes on faces), so it
 - **U9** part display names and one read: *met*, `PartDefinition.name` and `StepFile::read`;
   `tests/step_parts.rs` (`a_wrapped_part_takes_its_assemblys_name`,
   `an_empty_product_name_is_its_id`).
-- **U10** notes on faces: *met* (above), `specify_core_notes_on_faces_are_anchored`.
+- **U10** notes on faces: *met* by stated links only (above, revised 2 Dec 2026),
+  `notes_take_faces_and_callouts_only_by_stated_links`.
 - **U14** replace and remove of a written thread: *met* (above),
   `a_written_thread_is_replaced_and_removed`,
   `removal_takes_a_feature_definitions_shape_only_with_its_feature`.
@@ -2158,9 +2149,10 @@ removes unsupported authoring items without hiding write/removal/linking errors.
 Legacy aliases omitted by ordering are transport-owned; each feature retains only its own native carriers. Native identifiers take precedence over equal-content fallback bindings.
 
 The two legacy Specify spindle callout files also carry `description_attribute`
-writer ownership stamps. The exact `specify-core:written:v1` stamp is removed with
-its replaced item, like an id attribute; arbitrary unconsumed descriptions still
-block removal. This permits full-file round trips without discarding consumer data.
+writer ownership stamps. Since 2026-12-02 a description goes with its item, whoever
+wrote it: any `description_attribute` whose described item is removed is removed
+with it (the `specify-core:written:v1` text is no longer special); one that also
+refers to a kept item still blocks removal.
 
 
 ### Review of shared carriers (2026-11-02)
@@ -2245,6 +2237,10 @@ is replaced. `WriteReport.presentation_warnings` (also an optional report JSON
 field) reports edge-on text and overlapping callouts without moving them.
 Placed text insertion frames are carried by AP242 annotation placeholders beside
 the tessellated strokes; edition-1 inputs with placements upgrade to edition 4.
+Reading them back, those placeholders come first; `json::presentation::read_with_form`
+fills roles and, where a graphic has no placeholder, text placements by form, from the
+graphic the same layout generates with identical strokes (see pmi-json.md for the rule
+and its same-layout-version caveat).
 Documents without placements keep existing output bytes and schemas.
 
 Source placement requires the `presentation` drawing feature. With `json-import`

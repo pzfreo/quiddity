@@ -15,6 +15,28 @@ in [docs/alpha1.md](docs/alpha1.md).
   inclined to the height axis up to that many degrees whose faces span more than the level band),
   each flagged with a `LevelDraft` giving its angle and the lowest and highest heights it spans.
   Off by default, so flat levels and the dimensioning planner are unchanged (#424).
+- `haecceity::hlr::drawn_faces` is public: the faces a hidden-line view draws (#428).
+- `json::presentation::read_with_form`: a file's presentation read back with polyline roles and
+  text placements recovered by form, as the fallback behind the file's own annotation
+  placeholders: a graphic whose strokes equal (within 1e-6 of the file's length unit) the graphic
+  this layout generates for the file's own semantic PMI takes its roles, and its text placements
+  where no placeholder gives them. Matches only output of the same layout version and options;
+  plain `read` is unchanged.
+
+### Changed
+
+- A `description_attribute` describing only removed items is now deleted with them, whoever
+  wrote it and whatever its text (`removal::plan`, Replace, Remove); one that also refers to a
+  kept item still blocks. This fixes Replace and Remove refused with "description_attribute
+  (other) references removed" on files whose items carry Specify's caller attribute
+  (`specify-pmi:caller-attribute:v1`, e.g. editor-saved files). The `specify-core:written:v1`
+  special case is gone.
+
+### Removed
+
+- Notes in a file are attached to faces only by links the file states; the old file-order
+  layout of pre-release Specify files is no longer read, so such a note stays on the part, with
+  no faces and no callouts.
 
 ### Changed
 
@@ -29,11 +51,25 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- `correspond` aligns a revision changed nearly everywhere from what survived the change: the
+  axis lines of cylinders, cones and tori with unchanged radii, planes with neighbours of the
+  same kinds, and a hole pattern's axis line, besides the unchanged faces and features (#427).
+  A plate made thicker, saved turned top for bottom or a half turn, now pairs every face and
+  feature right; before it was matched unaligned, in the identity frame, and swapped holes and
+  side faces.
 - `pmi::write` and the JSON writer give each semantic item's callout an annotation placeholder
   whose `line_spacing` is the drawn text height, datums included, so an importer that redraws PMI
   from it (Solid Edge 2026) sizes the text to the part instead of its own default (#416). AP242
   edition 1 files, which have no placeholders, are written as before. A presentation read
   from a file's bare placeholder (position and line spacing only) asks for no placement.
+
+### Known issues
+
+- When nothing survives a revision (no three unchanged or surviving anchors agree),
+  `correspond` still matches unaligned, by position in the identity frame: right only if the
+  new revision was not turned, and nothing checks that (#427).
+- A symmetric part that changed takes the symmetric copy nearest the identity, and reports
+  `alignment.symmetric` but no `alternatives`, which are listed for unchanged parts only (#427).
 
 ## 0.7.0 (2026-12-02)
 

@@ -11,6 +11,10 @@
 //!    references `t` is in R or *does not hold* `t` (below), and (b) `t` is not *shared
 //!    infrastructure*.
 //!
+//! 3. a `description_attribute` whose described item is in R is in R (a description goes with
+//!    its item, whoever wrote it and whatever its text). One that also references a kept
+//!    instance stays, and blocks like any other kept instance.
+//!
 //! *Shared infrastructure* is never removed by 2, even when only removed instances referenced
 //! it (it is then kept, unreferenced, and listed in [`RemovalReport::left_unreferenced`]):
 //!
@@ -492,7 +496,7 @@ struct Planner<'a> {
 }
 
 impl Planner<'_> {
-    /// Rule 2 to a fixpoint from the newly removed instances `work`.
+    /// Rules 2 and 3 to a fixpoint from the newly removed instances `work`.
     fn close(&mut self, mut work: Vec<u64>) {
         while let Some(x) = work.pop() {
             let record = instance(self.doc, x);
@@ -514,6 +518,19 @@ impl Planner<'_> {
                 }) {
                     self.removed.insert(t);
                     work.push(t);
+                }
+            }
+            // Rule 3: a description goes with the item it describes, whoever wrote it.
+            let doc = self.doc;
+            for &d in doc.referrers(x) {
+                if !self.removed.contains(&d)
+                    && doc.get(d).is_some_and(|e| is_a(e, "description_attribute"))
+                    && forward(instance(doc, d))
+                        .iter()
+                        .all(|t| self.removed.contains(t))
+                {
+                    self.removed.insert(d);
+                    work.push(d);
                 }
             }
         }

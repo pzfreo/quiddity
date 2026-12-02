@@ -2216,3 +2216,149 @@ fn saving_changes_keeps_the_written_views() {
     });
     check(&doc, &written, "shank note");
 }
+
+/// By-form read-back, the fallback behind the file's own placeholders: a file `pmi::write`
+/// writes for a bare part's PMI (the mounting plate, GRM-03) reads back, for every graphic the
+/// layout generates, the generated graphic's polyline roles, with the text placements of its
+/// placeholders; with the placeholders stripped from its bytes, the generated text placements
+/// by form; and with its strokes nudged as well, neither.
+#[test]
+fn a_written_file_reads_back_its_roles_and_text_placements_by_form() {
+    use haecceity::p21::{Attribute as A, Edit, RawEntity};
+    use pmi::write::{Mode, PresentationPolicy};
+    let plate = {
+        let doc = Document::parse(bytes(
+            &root().join("one-engine/mounting-plate.specify.step.gz"),
+        ))
+        .unwrap();
+        let defs = step::read_part_definitions(doc.bytes()).unwrap();
+        let p = pmi::read(&doc, &defs).unwrap().parts[0].clone();
+        let (edit, _) = pmi::write(
+            &doc,
+            &defs,
+            &[(PartId(0), pmi::PartPmi::default())],
+            Mode::Remove,
+            PresentationPolicy::RemovePresentation,
+        )
+        .unwrap();
+        (Document::parse(doc.apply(&edit).unwrap().bytes).unwrap(), p)
+    };
+    let thumb = (
+        Document::parse(bytes(
+            &root().join("thread-callouts/GRM-03_thumbwheel_drive_screw.step.gz"),
+        ))
+        .unwrap(),
+        thumbwheel().0.pmi,
+    );
+    for (name, (doc, p)) in [("mounting plate", plate), ("GRM-03", thumb)] {
+        let defs = step::read_part_definitions(doc.bytes()).unwrap();
+        let (edit, _) = pmi::write(
+            &doc,
+            &defs,
+            &[(PartId(0), p)],
+            Mode::Add,
+            PresentationPolicy::RemovePresentation,
+        )
+        .unwrap();
+        let written = doc.apply(&edit).unwrap().bytes;
+        // Read as a caller would: plain, by form, and the layout's own graphics for the file's PMI.
+        let read_back = |bytes: Vec<u8>| {
+            let doc = Document::parse(bytes).unwrap();
+            let defs = step::read_part_definitions(doc.bytes()).unwrap();
+            let read = pmi::read(&doc, &defs).unwrap();
+            let semantic =
+                json::identify(read.parts[0].clone(), Some(&read.identifiers.parts[0])).unwrap();
+            let shape = step::read_part(doc.bytes(), &defs[0]).unwrap();
+            let plain = presentation::read(&doc, &read, PartId(0), &semantic).unwrap();
+            let by_form =
+                presentation::read_with_form(&doc, &read, PartId(0), &semantic, &shape).unwrap();
+            let generated = presentation::generated(&semantic, &shape).unwrap();
+            (doc, plain, by_form, generated)
+        };
+        // Each generated graphic with ink, and the file graphic of its item with the same roles.
+        let matched = |by_form: &Presentation, generated: &Presentation| {
+            let mut seen = BTreeSet::new();
+            let mut pairs = Vec::new();
+            for (key, graphics) in &generated.items {
+                for g in graphics {
+                    if g.polylines.is_empty() || !seen.insert(g.id.clone()) {
+                        continue;
+                    }
+                    let file = by_form.items[key]
+                        .iter()
+                        .find(|f| {
+                            f.polyline_roles.is_some() && f.polylines.len() == g.polylines.len()
+                        })
+                        .unwrap_or_else(|| panic!("{name}: {} {key} not matched by form", g.name));
+                    assert_eq!(file.polyline_roles, g.polyline_roles, "{name}: {}", g.name);
+                    pairs.push((key.clone(), g.clone(), file.clone()));
+                }
+            }
+            assert!(pairs.len() >= 9, "{name}: {} graphics", pairs.len());
+            pairs
+        };
+        // 1. As written: roles by form, text placements from the file's placeholders.
+        let (_, plain, by_form, generated) = read_back(written.clone());
+        let mut placeholders = 0;
+        for (key, g, file) in matched(&by_form, &generated) {
+            let as_read = plain.items[&key].iter().find(|f| f.id == file.id).unwrap();
+            assert_eq!(as_read.polylines, file.polylines, "{name}: strokes kept");
+            if !as_read.text_placements.is_empty() {
+                placeholders += 1;
+                assert_eq!(file.text_placements, as_read.text_placements);
+            } else {
+                assert_eq!(file.text_placements, g.text_placements);
+            }
+        }
+        assert!(placeholders > 0, "{name}: no placeholder placements");
+        // 2. Placeholders stripped from the bytes: the generated text placements, by form.
+        let stripped = String::from_utf8(written.clone())
+            .unwrap()
+            .replace(
+                "ANNOTATION_PLACEHOLDER_OCCURRENCE(",
+                "STRIPPED_PLACEHOLDER_OCCURRENCE(",
+            )
+            .into_bytes();
+        let (stripped_doc, plain, by_form, generated) = read_back(stripped);
+        assert!(
+            plain
+                .items
+                .values()
+                .flatten()
+                .all(|g| g.text_placements.is_empty()),
+            "{name}: placeholders left"
+        );
+        for (_, g, file) in matched(&by_form, &generated) {
+            assert_eq!(
+                file.text_placements, g.text_placements,
+                "{name}: {}",
+                g.name
+            );
+            assert_eq!(file.text, g.text, "{name}: {}", g.name);
+        }
+        // 3. Every stroke also nudged by 1 µm: nothing by form.
+        let mut nudge = Edit::new();
+        for id in stripped_doc.ids() {
+            if let Some(RawEntity::Simple {
+                name, attributes, ..
+            }) = stripped_doc.get(id)
+                && name.eq_ignore_ascii_case("coordinates_list")
+            {
+                let mut attributes = attributes.clone();
+                if let A::List(points) = &mut attributes[2] {
+                    for p in points {
+                        if let A::List(xyz) = p
+                            && let A::Real(x) = &mut xyz[0]
+                        {
+                            *x += 1e-3;
+                        }
+                    }
+                }
+                nudge.replace(id, haecceity::p21::simple(name, attributes));
+            }
+        }
+        let nudged = stripped_doc.apply(&nudge).unwrap().bytes;
+        let (_, plain, by_form, _) = read_back(nudged);
+        assert_eq!(by_form, plain, "{name}: nudged strokes matched by form");
+    }
+}

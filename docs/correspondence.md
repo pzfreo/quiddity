@@ -41,15 +41,29 @@ rebind.
 
 ### 1. Align
 
-- **Find a rigid motion.** From features and planar faces whose fingerprints are distinctive in
-  both revisions (unique holes, unique large faces), solve for a rigid motion: Kabsch over
-  candidate pairs, with RANSAC.
+- **Find a rigid motion.** From anchors whose fingerprints are distinctive in both revisions,
+  solve for a rigid motion: Kabsch over candidate pairs, with RANSAC. The anchors are:
+  - unchanged features (a point at their faces' centroid; a pattern of holes instead by its
+    members' axis line, since its centroid rises when they deepen) and unchanged faces (a point
+    at the centroid, with the normal);
+  - what survives of a changed face (#427): the **axis line** of a cylinder, cone or torus whose
+    radius, half-angle or radii are unchanged, whatever its area; and the **plane** of a planar
+    face whose neighbours are of the same kinds, whatever its area. A plane agrees only where it
+    has not moved along its normal.
+
+  So a part changed nearly everywhere (a plate made thicker: every face but its top and bottom
+  changes area) is still aligned by its holes' axes and its side planes, also when the new
+  revision was saved turned.
 - **Accept it** when enough fingerprints agree under it.
 - **Otherwise** use the identity and mark the result `unaligned`, which down-weights positions in
-  the costs below.
-- **Symmetry.** Another distinct motion that as many anchors agree with makes the part
-  `symmetric`. Those motions are the alternatives: the rival hypotheses RANSAC tried that fit
-  as many anchors, each refined on its own inliers; on a turned part, each other turn the
+  the costs below. This is what happens when nothing survives (no three anchors agree): the
+  matching then guesses by position in the identity frame, which is right only if the new
+  revision was not turned, and nothing checks that.
+- **Symmetry.** Another distinct motion that as many anchors agree with, and that pairs some
+  anchor otherwise, makes the part `symmetric`. (A motion that differs only along what the
+  surviving lines and planes leave free pairs every anchor as the chosen one does, and is no
+  other alignment: the thickened plate grown up or down.) Those motions are the alternatives:
+  the rival hypotheses RANSAC tried that fit as many anchors, each refined on its own inliers; on a turned part, each other turn the
   off-axis repeats vote for equally; and on an axisymmetric part whose turn about the axis is
   free, the end-for-end flip about the middle of the anchors when the anchors agree with it
   too. The free turn itself changes no face map and is not enumerated. Each alternative is
@@ -463,10 +477,17 @@ remain mandatory. Python-written fingerprints remain readable test inputs.
   rather than indexed out of range: the version, a finite positive scale, each face at its own
   index, and every face a feature or a face's neighbours name among the faces (review finding L2).
 - **Align** (`align.rs`): candidate pairs are features and faces whose motion-free fingerprints
-  agree, with at most four candidates either way; hypotheses come from every pair and triple of
-  pairs (or 3000 of each, sampled deterministically), solved by Horn's quaternion method (Kabsch
-  without reflections); the most inliers win, then the smallest residual, then the motion nearest
-  the identity. When every agreeing anchor lies on one line (a turned part), the alignment is
+  agree, then the surviving axis lines and planes of the faces left without one, with at most
+  four candidates either way; hypotheses come from every pair and triple of pairs (or 3000 of
+  each, sampled deterministically). Each is solved in two steps: the rotation by Horn's
+  quaternion method (Kabsch without reflections) on the anchors' directions and the offsets
+  between them that no motion changes (point to point, line to point, across two parallel lines,
+  along two skew lines' common perpendicular), every way of pairing the lines' unsigned
+  directions; then the translation in least squares, each point fixing it fully, each line
+  across itself and each plane along its normal. A sample that leaves a translation free (two
+  parallel lines alone) fixes no motion. An anchor agrees when its point lies within the
+  tolerance of its partner's point, line or plane and their directions agree. The most inliers
+  win, then the smallest residual, then the motion nearest the identity. When every agreeing anchor lies on one line (a turned part), the alignment is
   *axisymmetric*: positions are compared by their distance along and from that line and
   directions by their angle to it. The turn about the line is then fixed from the off-axis
   repeats (features and faces alike with up to 64 candidates): each pair votes for the turn
@@ -483,7 +504,7 @@ remain mandatory. Python-written fingerprints remain readable test inputs.
   only the candidates under the bound are solved again. Matches are carried when nothing changed
   within the tolerances, adapted otherwise with the changes field by field. Unaligned, there is
   no common frame, so placement is left out of the changes: carried then means unchanged in
-  everything but placement (the thickened plate's top face, 5 mm higher, is carried).
+  everything but placement (an unchanged face that moved is carried).
 - **Faces** (`faces.rs`): seeds are faces on one surface after alignment that overlap (estimated:
   areas within 80% and centroids within 20% of the smaller face's size; the fingerprints carry no
   boundary to intersect), then the faces of carried and adapted features assigned within each
@@ -504,7 +525,7 @@ remain mandatory. Python-written fingerprints remain readable test inputs.
 | `position_tol`, `angle_tol` | 1e-5 × scale, 1e-5 rad | round-off, far below a design change |
 | `anchor_candidates` | 4 | keeps two- and four-fold symmetric faces as anchors |
 | `turn_candidates` | 64 | a turned part's off-axis repeats (24 alike holes on the spool's two flanges) vote for the turn |
-| `min_inliers`, `min_inlier_fraction` | 3, 0.5 | aligned revision pairs keep ≥ 70% |
+| `min_inliers`, `min_inlier_fraction` | 3, 0.5 | aligned revision pairs keep ≥ 55% (with the surviving lines and planes) |
 | `placement_reach`, `unaligned_placement` | 0.25 × scale, 0.1 | a whole-reach move costs 1 |
 | `cutoff` | 1.0 | matched revision costs are 0.06–0.5 |
 | `margin` | 0.05 | unaligned swaps: 20 mm apart 0.064 (kept), 5–10 mm 0.016–0.032 (ambiguous) |
@@ -525,8 +546,10 @@ The ten revision pairs exercise these results: moving a hole adapts its position
 a boss adapts its diameter; adding a hole makes it new; removing a hole or boss orphans it;
 moving the whole part carries every feature and face; moving the part and one hole adapts
 that hole; growing a four-hole row to six adapts the pattern count and adds two holes;
-resizing a fillet adapts it; and thickening the plate leaves the pair unaligned, adapting
-distinct holes and the 20 mm row by depth while the 5 mm row is ambiguous. The test checks
+resizing a fillet adapts it; and thickening the plate is aligned by its holes' axes and side
+planes (#427), adapting every hole by depth and both rows by position. Enlarging the four
+corner holes of a plate symmetric under three half turns (`symplate`) is aligned and
+`symmetric`. The test checks
 the unchanged features as carried and the carried features' faces (patterns aside) against
 their partners. Its exact expectations and listed verdicts remain in the fixtures.
 

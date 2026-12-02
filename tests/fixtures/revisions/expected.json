@@ -102,7 +102,7 @@
     },
     {
       "name": "plate_thickened",
-      "aligned": false,
+      "aligned": true,
       "expect": [
         {
           "label": "the 5 mm hole at (15, 15) deepened",
@@ -213,9 +213,9 @@
           ]
         },
         {
-          "label": "the close row's hole at x = 55",
+          "label": "the close row's hole at x = 55 deepened",
           "family": "holes",
-          "class": "ambiguous",
+          "class": "adapted",
           "old_at": [
             55.0,
             52.0,
@@ -225,12 +225,15 @@
             55.0,
             52.0,
             6.0
+          ],
+          "changes": [
+            "sizes.depth"
           ]
         },
         {
-          "label": "the close row's hole at x = 60",
+          "label": "the close row's hole at x = 60 deepened",
           "family": "holes",
-          "class": "ambiguous",
+          "class": "adapted",
           "old_at": [
             60.0,
             52.0,
@@ -240,12 +243,15 @@
             60.0,
             52.0,
             6.0
+          ],
+          "changes": [
+            "sizes.depth"
           ]
         },
         {
-          "label": "the close row's hole at x = 65",
+          "label": "the close row's hole at x = 65 deepened",
           "family": "holes",
-          "class": "ambiguous",
+          "class": "adapted",
           "old_at": [
             65.0,
             52.0,
@@ -255,12 +261,15 @@
             65.0,
             52.0,
             6.0
+          ],
+          "changes": [
+            "sizes.depth"
           ]
         },
         {
-          "label": "the wide row",
+          "label": "the wide row deepened",
           "family": "hole_patterns",
-          "class": "carried",
+          "class": "adapted",
           "old_at": [
             50.0,
             30.0,
@@ -270,12 +279,15 @@
             50.0,
             30.0,
             6.0
+          ],
+          "changes": [
+            "position"
           ]
         },
         {
-          "label": "the close row",
+          "label": "the close row deepened",
           "family": "hole_patterns",
-          "class": "carried",
+          "class": "adapted",
           "old_at": [
             60.0,
             52.0,
@@ -285,6 +297,9 @@
             60.0,
             52.0,
             6.0
+          ],
+          "changes": [
+            "position"
           ]
         }
       ]
@@ -420,6 +435,84 @@
           ],
           "changes": [
             "sizes.radius"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "symplate",
+      "aligned": true,
+      "expect": [
+        {
+          "label": "the corner hole at (10, 10) enlarged",
+          "family": "holes",
+          "class": "adapted",
+          "old_at": [
+            10.0,
+            10.0,
+            5.0
+          ],
+          "new_at": [
+            10.0,
+            10.0,
+            5.0
+          ],
+          "changes": [
+            "sizes.diameter"
+          ]
+        },
+        {
+          "label": "the corner hole at (90, 10) enlarged",
+          "family": "holes",
+          "class": "adapted",
+          "old_at": [
+            90.0,
+            10.0,
+            5.0
+          ],
+          "new_at": [
+            90.0,
+            10.0,
+            5.0
+          ],
+          "changes": [
+            "sizes.diameter"
+          ]
+        },
+        {
+          "label": "the corner hole at (10, 50) enlarged",
+          "family": "holes",
+          "class": "adapted",
+          "old_at": [
+            10.0,
+            50.0,
+            5.0
+          ],
+          "new_at": [
+            10.0,
+            50.0,
+            5.0
+          ],
+          "changes": [
+            "sizes.diameter"
+          ]
+        },
+        {
+          "label": "the corner hole at (90, 50) enlarged",
+          "family": "holes",
+          "class": "adapted",
+          "old_at": [
+            90.0,
+            50.0,
+            5.0
+          ],
+          "new_at": [
+            90.0,
+            50.0,
+            5.0
+          ],
+          "changes": [
+            "sizes.diameter"
           ]
         }
       ]
