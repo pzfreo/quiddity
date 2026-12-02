@@ -1170,3 +1170,161 @@ fn a_turned_part_is_compared_about_its_axis() {
     let c = correspondence::correspond(&old, &with_hole(1.5, 8.0, true)).unwrap();
     assert!(c.replacements.is_empty(), "{:?}", c.replacements);
 }
+
+/// Revision pair *name* of `revisions/`, the new part turned by *r* about the plate's centre
+/// (50, 30, 5); and the truth, each old face's index in the new part, from the unturned new
+/// part (the turn keeps face indices): the face of its kind and direction (a plane's normal
+/// signed, an axis not) whose centroid is nearest, one to one.
+fn turned_revision(name: &str, r: [[f64; 3]; 3]) -> (Fingerprints, Fingerprints, Vec<usize>) {
+    let path = |which: &str| {
+        common::fixtures()
+            .join("revisions")
+            .join(format!("{name}.{which}.step.gz"))
+    };
+    let read = |which: &str, r: [[f64; 3]; 3]| {
+        let c = [50.0, 30.0, 5.0];
+        let at: [[f64; 4]; 3] = std::array::from_fn(|i| {
+            let rc: f64 = (0..3).map(|j| r[i][j] * c[j]).sum();
+            [r[i][0], r[i][1], r[i][2], c[i] - rc]
+        });
+        let part = quiddity::kernel::step::read_step_file_placed(&path(which), &at).unwrap();
+        correspondence::caller_space_recognise(&part).fingerprints
+    };
+    let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let (old, unturned, new) = (read("old", identity), read("new", identity), read("new", r));
+    let dot = |a: [f64; 3], b: [f64; 3]| (0..3).map(|i| a[i] * b[i]).sum::<f64>();
+    let truth: Vec<usize> = old
+        .faces
+        .iter()
+        .map(|a| {
+            unturned
+                .faces
+                .iter()
+                .filter(|b| {
+                    b.surface == a.surface
+                        && match (a.axis, b.axis) {
+                            (Some(x), Some(y)) if a.surface == "plane" => dot(x, y) > 0.999,
+                            (Some(x), Some(y)) => dot(x, y).abs() > 0.999,
+                            _ => true,
+                        }
+                })
+                .min_by(|b, c| {
+                    let d =
+                        |f: [f64; 3]| (0..3).map(|i| (f[i] - a.centroid[i]).powi(2)).sum::<f64>();
+                    d(b.centroid).total_cmp(&d(c.centroid))
+                })
+                .unwrap()
+                .index
+        })
+        .collect();
+    let mut sorted = truth.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(
+        sorted.len(),
+        truth.len(),
+        "{name}: the truth is not one to one"
+    );
+    (old, new, truth)
+}
+
+/// The pairs of *c* that are not the truth: every face carried or adapted onto its truth, and
+/// every feature onto the new feature whose faces are its faces' truths.
+fn wrong_pairs(
+    old: &Fingerprints,
+    new: &Fingerprints,
+    truth: &[usize],
+    c: &Correspondence,
+) -> Vec<String> {
+    let mut wrong: Vec<String> = c
+        .faces
+        .iter()
+        .filter(|e| {
+            !matches!(e.class, Class::Carried | Class::Adapted) || e.new != Some(truth[e.old])
+        })
+        .map(|e| format!("face {} {:?} → {:?}", e.old, e.class, e.new))
+        .collect();
+    for e in &c.features {
+        let mut want: Vec<usize> = faces_of(old, &e.old).iter().map(|&f| truth[f]).collect();
+        want.sort_unstable();
+        let right = matches!(e.class, Class::Carried | Class::Adapted)
+            && e.new.as_deref().is_some_and(|n| faces_of(new, n) == want);
+        if !right {
+            wrong.push(format!("feature {} {:?} → {:?}", e.old, e.class, e.new));
+        }
+    }
+    wrong.extend(c.new_features.iter().map(|f| format!("new feature {f}")));
+    wrong.extend(c.new_faces.iter().map(|f| format!("new face {f}")));
+    wrong
+}
+
+/// #427: the plate made 2 mm thicker changes every face but its bottom and top, so no three
+/// unchanged anchors agree; what survived aligns it (its holes' axis lines, its side planes, its
+/// patterns' axis lines), and every face and feature is paired right whether the new revision
+/// was saved as it was, turned a half turn about Z, or turned top for bottom (a half turn about
+/// X), the turns no longer matched in the old part's frame.
+#[test]
+fn a_thickened_plate_is_aligned_by_what_survived() {
+    let turns = [
+        (
+            "unturned",
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        ),
+        (
+            "Rz180",
+            [[-1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]],
+        ),
+        (
+            "Rx180",
+            [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]],
+        ),
+    ];
+    for (turn, r) in turns {
+        let (old, new, truth) = turned_revision("plate_thickened", r);
+        let c = correspondence::correspond(&old, &new).unwrap();
+        let a = &c.alignment;
+        assert!(a.found && !a.symmetric && !a.axisymmetric, "{turn}: {a:?}");
+        assert_eq!(c.verdict, correspondence::Verdict::Changed, "{turn}");
+        let wrong = wrong_pairs(&old, &new, &truth, &c);
+        assert!(wrong.is_empty(), "{turn}: {wrong:?}");
+    }
+}
+
+/// #427: a plate that is its own image under three half turns (Rz180, Rx180 and Ry180 about its
+/// centre), its four Ø6 corner holes all enlarged to Ø8 (`revisions/symplate`). Its sides and
+/// its top and bottom planes align it, and the alignment is symmetric. Saved as it was, every
+/// pair is right. Saved turned a half turn about Z, the geometry cannot tell which copy it is:
+/// the copy nearest the identity is taken, so each face is paired with the face now where it
+/// was, and the result says only `symmetric`; alternatives are reported for unchanged parts
+/// alone, so a changed one has none.
+#[test]
+fn a_changed_symmetric_plate_takes_the_nearest_copy() {
+    let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let half_z = [[-1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]];
+    for (turn, r) in [("unturned", identity), ("Rz180", half_z)] {
+        let (old, new, truth) = turned_revision("symplate", r);
+        let c = correspondence::correspond(&old, &new).unwrap();
+        let a = &c.alignment;
+        assert!(a.found && a.symmetric && !a.axisymmetric, "{turn}: {a:?}");
+        assert_eq!(c.verdict, correspondence::Verdict::Changed, "{turn}");
+        assert!(c.alternatives.is_empty(), "{turn}: {:?}", c.alternatives);
+        let near = |x: f64, y: f64| (x - y).abs() < 1e-6;
+        let unmoved = (0..3).all(|i| {
+            near(a.translation[i], 0.0) && (0..3).all(|j| near(a.rotation[i][j], identity[i][j]))
+        });
+        assert!(unmoved, "{turn}: {a:?}");
+        let wrong = wrong_pairs(&old, &new, &truth, &c);
+        if turn == "unturned" {
+            assert!(wrong.is_empty(), "{turn}: {wrong:?}");
+        } else {
+            // Each face is paired with the face now where it was: the sides and the four
+            // holes swap with their images under the half turn; top and bottom stay.
+            for e in &c.faces {
+                let n = &new.faces[e.new.unwrap()];
+                let o = &old.faces[e.old];
+                assert!((0..3).all(|i| near(n.centroid[i], o.centroid[i])), "{e:?}");
+            }
+            assert_eq!(wrong.len(), 4 + 4 + 4, "{wrong:?}");
+        }
+    }
+}
