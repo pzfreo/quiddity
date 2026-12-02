@@ -187,10 +187,11 @@ pub struct FaceLevelOptions {
     /// `hi` (within `tol`) are one level, as flat faces at one height are. `None` (the default)
     /// returns flat levels only.
     ///
-    /// Pass the dimensioning `Policy::draft_angle_max_deg` (5 by default) to get exactly the
-    /// planes the planner defers as draft faces: the limit is inclusive in the same way. Planes
-    /// past the levels' own alignment cone (about 8.1 degrees, cos 0.99) are never levels, so a
-    /// larger limit returns no more.
+    /// Pass the dimensioning `Policy::draft_angle_max_deg` (5 by default) to use the planner's
+    /// draft limit, inclusive in the same way. The planner's draft faces are wider than this:
+    /// it also defers drafted walls inclined to the other axes, and a small drafted face that
+    /// spans no more than `tol` is a flat level here. Planes past the levels' own alignment cone
+    /// (about 8.1 degrees, cos 0.99) are never levels, so a larger limit returns no more.
     pub drafted_levels_max_deg: Option<f64>,
 }
 

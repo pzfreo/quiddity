@@ -2816,7 +2816,6 @@ fn face_level(out: &mut Out, r: FaceLevel) -> FaceLevel {
         body_key,
         height_axis,
         draft,
-        ..
     } = r;
     let body_key = out.body_key(body_key, "body_key");
     let Some(axes) = z_kept(out, height_axis) else {
