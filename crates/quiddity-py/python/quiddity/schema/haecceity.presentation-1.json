@@ -148,6 +148,10 @@
             ]
           },
           "description": "Parallel to polylines when known. Dimension includes arrowheads; extension includes witnesses. Omitted for file graphics unless known."
+        },
+        "clear_space": {
+          "$ref": "#/$defs/ClearSpace",
+          "description": "Output only (#431): the clear space kept beside the callout's text start when the caller asked for one. It spans origin - u*x_axis + v*(normal x x_axis), 0 <= u <= width, 0 <= v <= height, in millimetres."
         }
       },
       "required": [
@@ -279,6 +283,44 @@
         "id",
         "name",
         "graphics"
+      ],
+      "additionalProperties": false
+    },
+    "ClearSpace": {
+      "type": "object",
+      "properties": {
+        "origin": {
+          "$ref": "#/$defs/Vector3",
+          "description": "Corner on the text start edge: the text box's lower-left."
+        },
+        "x_axis": {
+          "$ref": "#/$defs/Vector3",
+          "description": "Text direction."
+        },
+        "normal": {
+          "$ref": "#/$defs/Vector3",
+          "description": "Annotation plane normal."
+        },
+        "width": {
+          "type": "number",
+          "minimum": 0
+        },
+        "height": {
+          "type": "number",
+          "minimum": 0
+        },
+        "clear": {
+          "type": "boolean",
+          "description": "Generated: placed at a clear spot. Read back: no read-back callout ink in its plane lies inside it."
+        }
+      },
+      "required": [
+        "origin",
+        "x_axis",
+        "normal",
+        "width",
+        "height",
+        "clear"
       ],
       "additionalProperties": false
     }
