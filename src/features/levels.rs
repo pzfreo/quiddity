@@ -446,9 +446,8 @@ pub fn recognise_risers(part: &Part, opts: &RiserOptions) -> Vec<RiserEvidence> 
         .collect()
 }
 
-internal_entry! {
-/// `recognise_risers`' risers, each with the faces it was read from (not an evidence path: the
-/// invariance test compares them).
+/// [`recognise_risers`]' risers in the same order, each with the faces it was read from
+/// (indices into `part.faces`).
 pub fn risers_with_faces(part: &Part, opts: &RiserOptions) -> Vec<(RiserEvidence, Vec<usize>)> {
     let ctx = Context::new(part);
     let tol = opts.tol.unwrap_or(TOL);
@@ -461,7 +460,6 @@ pub fn risers_with_faces(part: &Part, opts: &RiserOptions) -> Vec<(RiserEvidence
         .collect();
     out.sort_by(|a, b| a.0.order(&b.0));
     out
-}
 }
 
 /// A riser's facing across frame axis *height*: `(vertical, axis)` when the normal lies along

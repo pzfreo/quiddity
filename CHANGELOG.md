@@ -4,6 +4,14 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## Unreleased
+
+### Added
+
+- `features::levels::risers_with_faces` and `features::outer_profile::planar_outer_profile` are
+  public: each riser with the faces it was read from, and one planar face's outer profile as
+  lines and arcs (#423).
+
 ## 0.7.0 (2026-12-02)
 
 0.7.0 moves the work that Specify and Draftwright used to do for themselves into quiddity, so
