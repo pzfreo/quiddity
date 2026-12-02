@@ -88,6 +88,32 @@ jobs:
       - run: cargo build -p haecceity --release --locked --target wasm32-unknown-unknown --no-default-features --features presentation,json
       - run: cargo build -p quiddity --lib --release --locked --target wasm32-unknown-unknown --no-default-features --features presentation,json
 
+  # Native against wasm32 (wasip1 under node's WASI): meshes and generated layouts of the
+  # parts in tools/wasm_parity/parts.txt agree, apart from tools/wasm_parity/known-linux-x86_64.txt (#413).
+  # Runs beside the other jobs: a few minutes, well inside the suite's wall time.
+  wasm-parity:
+    needs: setup
+    if: needs.setup.outputs.version_only != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      # The pinned corpus, as suite.yml checks it out (some of the parts come from it).
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: pzfreo/quiddity-corpus
+          ref: 3ef06590a7a27ed65ca1f1a6e7f7ea4d5c328f1f
+          path: quiddity-corpus
+      - run: rustup toolchain install
+      - run: rustup target add wasm32-wasip1
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          key: wasm-parity
+      - run: node --version
+      - run: tools/wasm_parity.sh
+        env:
+          QUIDDITY_CORPUS: ${{ github.workspace }}/quiddity-corpus
+
   lint:
     needs: setup
     if: needs.setup.outputs.version_only != 'true'
