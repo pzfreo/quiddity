@@ -6,7 +6,8 @@ type P2 = [f64; 2];
 /// Capital height of the text in the CAD-font frames ([`cad_control_frame`],
 /// [`cad_datum_frame`]), in millimetres: ISO 3098's standard 2.5 mm. Cell and box sizes follow
 /// from it as a CAD system draws a native TOLERANCE: a frame is `2 * TEXT_HEIGHT` tall and each
-/// cell is its ink plus `TEXT_HEIGHT`.
+/// cell is its ink plus `TEXT_HEIGHT`. Placed on a part, a frame is scaled so that this text
+/// is the part's one text height, the height of every other callout's text (#430).
 pub const TEXT_HEIGHT: f64 = 2.5;
 /// The pen intended for frame text, in millimetres: ISO 3098 type B, one tenth of the text
 /// height. Advisory: the CAD-font frames return their text as strokes and arcs, and a renderer
@@ -241,6 +242,7 @@ pub fn cad_control_frame(
     }
     laid.frame_strokes = laid.strokes.len();
     laid.text_symbols = true;
+    laid.cad_font = true;
     laid.cell_boxes = xs.windows(2).map(|x| [[x[0], 0.], [x[1], CAD_H]]).collect();
     // Text is centred on its capital height: the baseline is half a text height below the
     // middle of the box.
@@ -297,6 +299,7 @@ pub fn cad_datum_frame(letter: &str) -> Laid {
     }
     laid.frame_strokes = 4;
     laid.text_symbols = true;
+    laid.cad_font = true;
     laid.cell_boxes = vec![[[-w / 2., -TEXT_HEIGHT], [w / 2., TEXT_HEIGHT]]];
     ink.place(
         TEXT_HEIGHT,
@@ -341,6 +344,7 @@ pub fn cad_datum_target(label: &str, size: Option<(bool, &str)>) -> Laid {
     laid.frame_strokes = 1;
     laid.arcs.push(circle([0., 0.], r));
     laid.text_symbols = true;
+    laid.cad_font = true;
     laid.cell_boxes = vec![[[-r, -r], [r, 0.]]];
     lower.place(
         h,

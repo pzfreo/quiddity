@@ -863,7 +863,7 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
         if !rows.is_empty() {
             let c = notes::notes_block(&rows);
             let p = local_layout.notes(&c);
-            let scale = local_layout.text_height() / 3.;
+            let scale = c.scale_to(local_layout.text_height());
             for (i, text) in c.letters.iter().enumerate() {
                 let row = &rows[i.saturating_sub(1)];
                 let lines = presentation::font().text(&text.text, text.size).lines;

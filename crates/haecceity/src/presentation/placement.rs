@@ -226,7 +226,8 @@ impl Layout {
     /// A small fixed list of interior stations avoids existing annotation ink.
     pub fn surface(&mut self, sites: &[(V3, V3)], c: &Callout) -> Option<Placed> {
         let tip = c.strokes.first()?[1];
-        let scale = (self.height / 3.)
+        let scale = c
+            .scale_to(self.height)
             .min(0.32 * self.bounds.max_extent().max(self.height) / c.size[0].max(1.));
         let local = c.polylines();
         let mut best = None;
@@ -298,7 +299,7 @@ impl Layout {
     /// Subsequent blocks stack down with the same gap. Slide below occupied
     /// ink in the existing readable projections, including kept file graphics.
     pub fn notes(&mut self, c: &Callout) -> Placed {
-        let scale = self.height / 3.;
+        let scale = c.scale_to(self.height);
         let local = c.polylines();
         let mut ink = Bounds::empty();
         for p in local.iter().flatten() {
@@ -478,7 +479,7 @@ impl Layout {
                 for p in callouts[i].polylines().iter().flatten() {
                     ink.add([p[0], p[1], 0.]);
                 }
-                let scale = (self.height / 3.).min(
+                let scale = callouts[i].scale_to(self.height).min(
                     0.32 * self.bounds.max_extent().max(self.height) / callouts[i].size[0].max(1.),
                 );
                 let y = if i == n - 1 { gap / 2. } else { above + gap } - ink.min[1] * scale;
@@ -490,7 +491,8 @@ impl Layout {
                 for p in c.polylines().iter().flatten() {
                     ink.add([p[0], p[1], 0.]);
                 }
-                let scale = (self.height / 3.)
+                let scale = c
+                    .scale_to(self.height)
                     .min(0.32 * self.bounds.max_extent().max(self.height) / c.size[0].max(1.));
                 let offset = if hole {
                     let y = if i == 0 {
@@ -776,7 +778,8 @@ impl Layout {
         let [along, outward, normal] = basis;
         let h = self.height;
         let scale = packing.scale.unwrap_or_else(|| {
-            (h / 3.).min(0.32 * self.bounds.max_extent().max(h) / c.size[0].max(1.))
+            c.scale_to(h)
+                .min(0.32 * self.bounds.max_extent().max(h) / c.size[0].max(1.))
         });
         let local = c.polylines();
         let mut ink = Bounds::empty();
@@ -1432,12 +1435,11 @@ pub(crate) fn boxes_overlap(a: Bounds, b: Bounds, padding: f64) -> bool {
 pub(crate) fn source(
     c: &Callout,
     [origin, normal, along]: [V3; 3],
-    height: f64,
+    scale: f64,
     text_anchor: [f64; 2],
     leader: Option<V3>,
 ) -> Vec<Vec<V3>> {
     let up = geom::cross(normal, along);
-    let scale = height / 3.;
     let anchor = text_anchor;
     let at = |p: [f64; 2]| {
         geom::add(
@@ -1476,7 +1478,8 @@ pub(crate) fn source(
             end,
             [along, up, up],
             c.leader_rings,
-            (scale, height),
+            // The leader's proportions as before #430: three stroke-font units.
+            (scale, scale * super::STROKE_TEXT_HEIGHT),
             |p| p,
         ));
     }
