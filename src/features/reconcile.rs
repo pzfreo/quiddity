@@ -283,7 +283,7 @@ impl Evidence {
                 })
                 .collect(),
             passage_compatibility,
-            risers: levels::risers_with_faces(ctx.part, &levels::RiserOptions::default())
+            risers: levels::riser_pairs(ctx.part, &levels::RiserOptions::default())
                 .into_iter()
                 .map(|(_, faces)| faces)
                 .collect(),

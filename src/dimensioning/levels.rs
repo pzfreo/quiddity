@@ -417,7 +417,7 @@ pub(super) fn recognise(
         .collect();
     zs.sort_by(f64::total_cmp);
     zs.dedup_by_key(|z| station(*z - lo[2]));
-    let risers: Vec<_> = evidence::risers_with_faces(part, &evidence::RiserOptions::default())
+    let risers: Vec<_> = evidence::riser_pairs(part, &evidence::RiserOptions::default())
         .into_iter()
         .filter(|(_, faces)| eligible(faces))
         .collect();
