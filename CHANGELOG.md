@@ -18,8 +18,12 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Changed
 
-- Generated feature control frames and datum flags are drawn at the part's text height, like
-  every other callout (ISO 3098); they were 5/6 of it, and are now 20% larger (#430).
+- One text height per part (#430). Generated feature control frames and datum flags are drawn
+  at the part's text height, like every other callout (ISO 3098); they were 5/6 of it, and are
+  now 20% larger. A long callout (a thread callout, a knurl note) is no longer shrunk to fit 32%
+  of the part's extent; it keeps the part's text height and the placement search finds it room.
+  A paragraph note of three or more lines still shrinks that way. A dimension's text still
+  shrinks to fit between its extension lines.
 
 ### Fixed
 

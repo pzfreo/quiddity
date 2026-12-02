@@ -92,9 +92,11 @@ capped at 12% of the feature extent. Tests bound frame leaders by 25% of their t
 extent on all three samples. No sheet layout engine is imported.
 
 Capital height is **0.5 mm + 1.8% of the largest part extent**, converted to the file's units:
-0.68 mm on a 10 mm part, 2.3 mm on the 100 mm plate and 5.9 mm on a 300 mm part. Very wide
-labels are capped at 32% of the part extent; a short linear span retains its fit-between-arrows
-cap. This replaces 0.8%-only text, which was unreadable in the plate's fit view. Unresolved
+0.68 mm on a 10 mm part, 2.3 mm on the 100 mm plate and 5.9 mm on a 300 mm part. Every
+callout, frames and datum flags included, is drawn at that one height, however long it is; the
+placement search finds it room. The one exception is a paragraph note (three or more lines):
+it still shrinks so its width stays within 32% of the part extent, so a long requirements list
+does not dwarf the part. A short linear span retains its fit-between-arrows cap. This replaces 0.8%-only text, which was unreadable in the plate's fit view. Unresolved
 bare-number slots are no longer reserved for dimensions subsequently drawn by the ladder;
 those discarded slots had pushed frames unnecessarily far away.
 
