@@ -311,6 +311,14 @@ fn compare(native: &str, wasm: &str, known: &str) -> i32 {
         if a.parts.get(*name) != b.parts.get(*name) {
             note((name, "PART", "-".into()), "- header".into());
         }
+        // A part that cannot be read (on either side) is a failure, never a pass with no faces:
+        // a renamed or deleted fixture must not drop out of the comparison silently.
+        if [&a, &b]
+            .iter()
+            .any(|d| d.parts.get(*name).is_some_and(|h| h.contains("unread")))
+        {
+            note((name, "PART", "-".into()), "- unread".into());
+        }
         match (a.layouts.get(*name), b.layouts.get(*name)) {
             (Some(x), Some(y)) if x == y => layouts_identical += 1,
             (Some(x), Some(y)) => match layout_difference(x, y) {
