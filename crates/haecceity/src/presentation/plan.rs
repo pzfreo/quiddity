@@ -80,11 +80,15 @@ pub(crate) struct Output {
     pub drawn: BTreeMap<usize, (super::Callout, Placed)>,
     /// Each laid-out callout's clear space (#431), by its index in `graphics`, when one was
     /// asked for. The notes block has none: it is no callout.
+    #[cfg_attr(not(feature = "json"), allow(dead_code))]
     pub clear_spaces: BTreeMap<usize, super::placement::ClearSpace>,
     /// With a clear space asked for, each callout's text box lower-left, where its annotation
     /// placeholder stands (a datum's frame and a datum target's circle are laid out about their
     /// centres), by its index in `graphics`.
     pub text_corners: BTreeMap<usize, V3>,
+    /// With a clear space asked for, each measured dimension's line end on its text start side,
+    /// written beside its placeholder's axis placement.
+    pub dimension_ends: BTreeMap<usize, V3>,
 }
 
 /// Lays out every graphic of the part, in a fixed order: the measured dimensions' extension
@@ -162,7 +166,7 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
     // Each laid-out graphic's notation and placement, by its index in `graphics`.
     let mut drawn: BTreeMap<usize, (super::Callout, Placed)> = BTreeMap::new();
     // #431: a measured dimension's clear space, outside its extension lines (file units).
-    let mut measured_spaces: BTreeMap<usize, Vec<V3>> = BTreeMap::new();
+    let mut dimension_ends: BTreeMap<usize, V3> = BTreeMap::new();
     for (si, ((labels, _feature_index), tip)) in inp.symbols.iter().zip(&inp.tips).enumerate() {
         let feature = &Key::Symbol(si);
         let label = labels.join(",");
@@ -780,7 +784,9 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
             };
             if let Some(space) = ladder.last_space().filter(|_| inp.clear_space.is_some()) {
                 let corners: Vec<V3> = space.iter().map(|q| q.map(|x| x / factor)).collect();
-                measured_spaces.insert(inp.symbols.len() + i, corners.clone());
+                if let Some(end) = ladder.last_end() {
+                    dimension_ends.insert(inp.symbols.len() + i, end.map(|x| x / factor));
+                }
                 local_layout.keep_space(corners, p.normal);
                 for line in &p.lines {
                     local_layout.keep_line(line.clone(), p.normal);
@@ -1062,7 +1068,19 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
             let clear = !unclear.contains(&c.notation());
             if let Some(mut space) = local_layout.clear_space_of(c, p, clear) {
                 text_corners.insert(i, space.origin);
-                if let Some(corners) = measured_spaces.get(&i) {
+                // A measured dimension's, beyond its line end, by the rule read-back uses.
+                if let Some(end) = dimension_ends.get(&i)
+                    && let Some(corners) = (crate::pmi::write::LayoutOptions {
+                        clear_space_beside_text: inp.clear_space,
+                    })
+                    .clear_space_corners_beyond(
+                        space.origin,
+                        space.x_axis,
+                        space.normal,
+                        local_layout.text_height(),
+                        *end,
+                    )
+                {
                     space.origin = corners[0];
                 }
                 clear_spaces.insert(i, space);
@@ -1083,6 +1101,7 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
         drawn,
         clear_spaces,
         text_corners,
+        dimension_ends,
     })
 }
 

@@ -2267,15 +2267,16 @@ A measured dimension (one drawn with extension lines) is the exception: its spac
 its extension lines, a fifth of a text height beyond the extension line at the dimension line's
 text-start end, level with its text box, so that it is not inside the measured span; `origin` is
 then its corner nearest that extension line. Its placeholder still stands at its text box's
-lower-left.
+lower-left, and its `geometric_set` holds, beside the axis placement, one `cartesian_point`: the
+dimension line's text-start end.
 
 Read back with the same request, a callout's clear space is computed only from its annotation
-placeholder by the beside-the-text rule: origin, axes and line spacing, nothing else. A callout without a
+placeholder by the same rules: origin, axes and line spacing, nothing else. A callout without a
 placeholder reports none, and the strokes are never measured for it. Every file is read the same
 way, as standard AP242, whoever wrote it; `clear` is then whether no read-back callout ink in the
-space's plane lies inside it. A placeholder does not carry where a measured dimension's dimension
-line ends, so a measured dimension's space is not recovered on read-back: what is reported for it
-there is the beside-the-text box, not the space the layout kept. The space is kept only while every write passes the same request: a
+space's plane lies inside it. A placeholder whose `geometric_set` holds a `cartesian_point` beside
+its axis placement has its space a fifth of a text height beyond that point, against the text
+direction, level with the text box; a set without a point has its space beside the text start. The space is kept only while every write passes the same request: a
 save without it lays the callouts out without the space, and they may move.
 
 Source placement requires the `presentation` drawing feature. With `json-import`

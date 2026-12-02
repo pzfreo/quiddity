@@ -629,8 +629,8 @@ fn clear_space_written_by_pmi_write_and_read_back_by_json_write_is_the_generated
             .unwrap()
             .presentation;
     // A measured dimension's space stands outside its extension lines, beyond the dimension
-    // line's end: the placeholder does not carry that end, so it is not read back (see
-    // docs/step-ap242.md). Every other callout's is.
+    // line's end, which its placeholder's set carries as a point; every other callout's
+    // placeholder has no point and its space stands beside its text. Both kinds are read back.
     let measured = |g: &Graphic| {
         g.polyline_roles
             .as_ref()
@@ -638,9 +638,14 @@ fn clear_space_written_by_pmi_write_and_read_back_by_json_write_is_the_generated
     };
     let spaces: Vec<_> = graphics(&generated)
         .into_iter()
-        .filter(|g| !measured(g))
         .filter_map(|g| g.clear_space.clone())
         .collect();
+    assert!(
+        graphics(&generated)
+            .iter()
+            .any(|g| measured(g) && g.clear_space.is_some()),
+        "no measured dimension"
+    );
     assert!(spaces.len() > 3, "{} clear spaces", spaces.len());
     let scale = part.bounds().max_extent();
     // Without the request the presentation reports none, as before.
@@ -695,9 +700,7 @@ fn clear_space_written_by_pmi_write_and_read_back_by_json_write_is_the_generated
         presentation::read_with_layout(&written, &wread, PartId(0), &wsemantic, &spaced()).unwrap();
     for (id, gs) in &generated.items {
         for g in gs {
-            let Some(s) = g.clear_space.as_ref().filter(|_| !measured(g)) else {
-                continue;
-            };
+            let Some(s) = &g.clear_space else { continue };
             let read = back
                 .items
                 .get(id)

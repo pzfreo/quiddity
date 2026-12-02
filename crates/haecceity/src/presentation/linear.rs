@@ -703,6 +703,8 @@ pub struct Ladder {
     spaced: bool,
     /// The last dimension's clear space (millimetres), when one is asked for.
     last_space: Option<Vec<V3>>,
+    /// The last dimension's line end on its text start side (millimetres), with a clear space.
+    last_end: Option<V3>,
 }
 impl Ladder {
     pub fn new(bounds: Bounds) -> Self {
@@ -719,6 +721,7 @@ impl Ladder {
             extensions: Vec::new(),
             spaced: true,
             last_space: None,
+            last_end: None,
         }
     }
     /// Keep a clear space of `size` (in text heights) beside each dimension's text start (#431).
@@ -742,6 +745,11 @@ impl Ladder {
     /// line's side first.
     pub(crate) fn last_space(&self) -> Option<&[V3]> {
         self.last_space.as_deref()
+    }
+    /// The last dimension's line end on its text start side (millimetres): the point its clear
+    /// space stands beyond.
+    pub(crate) fn last_end(&self) -> Option<V3> {
+        self.last_end
     }
     /// Fit-view ladder: start 0.6 capital heights outside the part and try
     /// 0.2-height stations against actual glyph ink rather than padded label cells.
@@ -986,6 +994,7 @@ impl Ladder {
                     fits = false;
                 }
                 self.last_space = space_poly.clone();
+                self.last_end = space_poly.as_ref().map(|_| start_end);
                 if let Some(poly) = space_poly {
                     self.spaces.push((poly, normal));
                 }

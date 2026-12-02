@@ -564,7 +564,11 @@ pub fn read_with_layout(
             t.text_index.is_none() && t.alignment.is_none() && t.line_spacing.is_some()
         })?;
         let h = p.line_spacing.filter(|h| *h > 0.)?;
-        let corners = layout.clear_space_corners(p.origin, p.x_axis, p.normal, h)?;
+        // A measured dimension's line end beside the axis placement: its space stands beyond.
+        let corners = match placeholder_point(doc, g, p) {
+            Some(end) => layout.clear_space_corners_beyond(p.origin, p.x_axis, p.normal, h, end)?,
+            None => layout.clear_space_corners(p.origin, p.x_axis, p.normal, h)?,
+        };
         let size = layout.clear_space_beside_text?.map(|v| v * h);
         let normal = geom::unit(p.normal)?;
         let near = |q: [f64; 3]| geom::dot(geom::sub(q, corners[0]), normal).abs() <= 0.5 * h;
@@ -581,7 +585,7 @@ pub fn read_with_layout(
                 })
         });
         Some(ClearSpace {
-            origin: p.origin,
+            origin: corners[0],
             x_axis: p.x_axis,
             normal: p.normal,
             width: size[0],
@@ -598,6 +602,47 @@ pub fn read_with_layout(
         g.clear_space = space_of(g);
     }
     Ok(out)
+}
+
+/// The `cartesian_point` a callout's annotation placeholder's `geometric_set` holds beside its
+/// axis placement (#431), in model millimetres: placed relative to that axis placement as the
+/// placement itself was read.
+fn placeholder_point(doc: &Document, g: &Graphic, p: &TextPlacement) -> Option<[f64; 3]> {
+    let root: u64 = g.id.as_ref()?.strip_prefix("step:")?.parse().ok()?;
+    let scale = scale_for(doc, root)?;
+    g.step_ids.iter().find_map(|&axis| {
+        if !is(doc, axis, "axis2_placement_3d") {
+            return None;
+        }
+        let set = doc.referrers(axis).iter().copied().find(|&r| {
+            is(doc, r, "geometric_set")
+                && doc
+                    .referrers(r)
+                    .iter()
+                    .any(|&o| is(doc, o, "annotation_placeholder_occurrence"))
+        })?;
+        let at = refs(attr(doc, set, "geometric_set", "elements"))
+            .into_iter()
+            .find(|&e| is(doc, e, "cartesian_point"))
+            .and_then(|e| point(doc, e))?;
+        let frame = placement(doc, axis)?;
+        let d = geom::sub(at, frame.origin);
+        let [x, y, z] = frame.axes.map(|a| geom::unit(a).unwrap_or(a));
+        let up = geom::cross(p.normal, p.x_axis);
+        Some(geom::add(
+            p.origin,
+            geom::scale(
+                geom::add(
+                    geom::add(
+                        geom::scale(p.x_axis, geom::dot(d, x)),
+                        geom::scale(up, geom::dot(d, y)),
+                    ),
+                    geom::scale(p.normal, geom::dot(d, z)),
+                ),
+                scale,
+            ),
+        ))
+    })
 }
 
 /// Read the file's own annotations. The semantic item map is for one part; file

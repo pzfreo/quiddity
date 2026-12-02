@@ -128,9 +128,9 @@ pub struct LayoutOptions {
     /// keeps other callouts' text, frames, leaders, extension and dimension lines and clear
     /// spaces in that plane out of it, and the callout's own leader too, and reports it with
     /// the callout. A measured dimension's space stands instead outside its extension lines,
-    /// beyond its dimension line's text-start end (docs/step-ap242.md); a placeholder does not
-    /// carry that end, so it is not recovered on read-back. Ignored without the `presentation`
-    /// feature. The space is kept only while
+    /// beyond its dimension line's text-start end, which its placeholder's `geometric_set` then
+    /// carries as a `cartesian_point` beside the axis placement, so read-back finds the same space
+    /// (docs/step-ap242.md). Ignored without the `presentation` feature. The space is kept only while
     /// every write passes the same request: a write without it lays callouts out without the
     /// space and they may move.
     pub clear_space_beside_text: Option<[f64; 2]>,
@@ -143,6 +143,27 @@ impl LayoutOptions {
     pub fn with_clear_space_beside_text(mut self, size: [f64; 2]) -> Self {
         self.clear_space_beside_text = Some(size);
         self
+    }
+    /// The clear space of a measured dimension (#431): outside the extension line at `end`, its
+    /// dimension line's end on the text start side (the point a placeholder's `geometric_set`
+    /// carries with the axis placement), a fifth of a text height beyond it, level with the text
+    /// box whose lower-left is `origin`. Corners as [`Self::clear_space_corners`].
+    pub fn clear_space_corners_beyond(
+        &self,
+        origin: [f64; 3],
+        x_axis: [f64; 3],
+        normal: [f64; 3],
+        text_height: f64,
+        end: [f64; 3],
+    ) -> Option<[[f64; 3]; 4]> {
+        use crate::geom::{add, cross, dot, scale, sub, unit};
+        let x = unit(x_axis)?;
+        let up = unit(cross(unit(normal)?, x))?;
+        let corner = add(
+            add(end, scale(x, -0.2 * text_height)),
+            scale(up, dot(sub(origin, end), up)),
+        );
+        self.clear_space_corners(corner, x, normal, text_height)
     }
     /// Refuses a clear space that is not two positive, finite sizes.
     pub fn check(&self) -> Result<(), String> {
@@ -4951,7 +4972,7 @@ impl<'a> PartPlan<'a> {
         #[cfg(not(feature = "presentation"))]
         let mut graphics = Vec::new();
         #[cfg(not(feature = "presentation"))]
-        let mut anchors: Vec<Option<[f64; 3]>> = Vec::new();
+        let mut anchors: Vec<PlaceholderAt> = Vec::new();
         #[cfg(not(feature = "presentation"))]
         let surface_ink: BTreeMap<R, Vec<Vec<[f64; 3]>>> = BTreeMap::new();
         #[cfg(not(feature = "presentation"))]
@@ -4972,7 +4993,7 @@ impl<'a> PartPlan<'a> {
                 plane,
                 lines,
             ));
-            anchors.push(None);
+            anchors.push((None, None));
             report.datum_symbols.push((self.id, label));
         }
         // #348: the one placement, shared with `json::presentation::generated`.
@@ -5055,7 +5076,7 @@ impl<'a> PartPlan<'a> {
             report.presentation_warnings.extend(out.warnings);
             let mut graphics = Vec::new();
             // #416: each callout's text box lower-left, for its placeholder.
-            let mut anchors: Vec<Option<[f64; 3]>> = Vec::new();
+            let mut anchors: Vec<PlaceholderAt> = Vec::new();
             for (index, (ks, kind, name, plane, lines)) in out.graphics.into_iter().enumerate() {
                 // In the layout's order (a notes block's rows note by note, as the preview
                 // has them); several notes may share one written property: once each.
@@ -5076,13 +5097,16 @@ impl<'a> PartPlan<'a> {
                 // #431: with a clear space requested, the text box lower-left (a datum's frame and
                 // a datum target's circle are laid out about their centres), so that the space
                 // read back from the placeholder is the one laid out.
-                anchors.push(
+                // A measured dimension's line end on its text start side goes with it: its
+                // clear space stands outside the extension line there.
+                anchors.push((
                     out.text_corners
                         .get(&index)
                         .copied()
                         .or_else(|| out.drawn.get(&index).map(|(_, p)| p.text_origin))
                         .filter(|o| o.iter().all(|x| x.is_finite())),
-                );
+                    out.dimension_ends.get(&index).copied(),
+                ));
             }
             let mut surface_ink: BTreeMap<R, Vec<Vec<[f64; 3]>>> = BTreeMap::new();
             for (k, lines) in out.surface_ink {
@@ -5099,7 +5123,7 @@ impl<'a> PartPlan<'a> {
         {
             let mut all = std::mem::take(&mut anchors).into_iter();
             graphics.retain(|g| {
-                let anchor = all.next().flatten();
+                let anchor = all.next().unwrap_or((None, None));
                 let keep = !g.4.is_empty();
                 if keep {
                     anchors.push(anchor);
@@ -5222,7 +5246,7 @@ impl<'a> PartPlan<'a> {
         let mut placeholders = BTreeMap::new();
         #[cfg(all(feature = "json-import", feature = "presentation"))]
         let mut alignment_role = None;
-        for ((definition, annotation_type, name, [origin, normal, along], lines), anchor) in
+        for ((definition, annotation_type, name, [origin, normal, along], lines), (anchor, end)) in
             graphics.into_iter().zip(anchors)
         {
             // Solid Edge uses the callout title in its tree. Note wording also
@@ -5413,11 +5437,17 @@ impl<'a> PartPlan<'a> {
                             ("ref_direction", a.a()),
                         ],
                     )?;
+                    // #431: a measured dimension's line end beside its axis placement, when a
+                    // clear space is asked for.
+                    let mut elements = vec![placement];
+                    if let Some(end) = end {
+                        elements.push(point(em, end)?);
+                    }
                     let set = em.simple(
                         "geometric_set",
                         &[
                             ("name", s(presented_type(annotation_type))),
-                            ("elements", refs([placement])),
+                            ("elements", refs(elements)),
                         ],
                     )?;
                     let placeholder = em.simple(
@@ -9810,6 +9840,10 @@ impl Keys<'_> {
         }
     }
 }
+
+/// A placeholder's text box lower-left and, for a measured dimension with a clear space asked
+/// for (#431), its dimension line's end on the text start side.
+type PlaceholderAt = (Option<[f64; 3]>, Option<[f64; 3]>);
 
 /// The lower-left of `lines` in the plane at `origin` (normal, along): where a placeholder of
 /// graphics with no laid-out text box sits.
