@@ -81,6 +81,10 @@ pub(crate) struct Output {
     /// Each laid-out callout's clear space (#431), by its index in `graphics`, when one was
     /// asked for. The notes block has none: it is no callout.
     pub clear_spaces: BTreeMap<usize, super::placement::ClearSpace>,
+    /// With a clear space asked for, each callout's text box lower-left, where its annotation
+    /// placeholder stands (a datum's frame and a datum target's circle are laid out about their
+    /// centres), by its index in `graphics`.
+    pub text_corners: BTreeMap<usize, V3>,
 }
 
 /// Lays out every graphic of the part, in a fixed order: the measured dimensions' extension
@@ -157,6 +161,8 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
     let mut note_pieces: Vec<(Key, Vec<Vec<[f64; 3]>>)> = Vec::new();
     // Each laid-out graphic's notation and placement, by its index in `graphics`.
     let mut drawn: BTreeMap<usize, (super::Callout, Placed)> = BTreeMap::new();
+    // #431: a measured dimension's clear space, outside its extension lines (file units).
+    let mut measured_spaces: BTreeMap<usize, Vec<V3>> = BTreeMap::new();
     for (si, ((labels, _feature_index), tip)) in inp.symbols.iter().zip(&inp.tips).enumerate() {
         let feature = &Key::Symbol(si);
         let label = labels.join(",");
@@ -772,8 +778,9 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
                     .collect(),
                 ..p
             };
-            if let Some(space) = local_layout.clear_space_of(&c, &p, true) {
-                let corners = space_polygon(&space);
+            if let Some(space) = ladder.last_space().filter(|_| inp.clear_space.is_some()) {
+                let corners: Vec<V3> = space.iter().map(|q| q.map(|x| x / factor)).collect();
+                measured_spaces.insert(inp.symbols.len() + i, corners.clone());
                 local_layout.keep_space(corners, p.normal);
                 for line in &p.lines {
                     local_layout.keep_line(line.clone(), p.normal);
@@ -1046,13 +1053,18 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
     unclear.dedup();
     // #431: each callout's clear space by the one rule, from its placement.
     let mut clear_spaces = BTreeMap::new();
+    let mut text_corners = BTreeMap::new();
     if inp.clear_space.is_some() {
         for (&i, (c, p)) in &drawn {
             if graphics[i].1 == "note" || graphics[i].4.is_empty() {
                 continue;
             }
-            if let Some(space) = local_layout.clear_space_of(c, p, !unclear.contains(&c.notation()))
-            {
+            let clear = !unclear.contains(&c.notation());
+            if let Some(mut space) = local_layout.clear_space_of(c, p, clear) {
+                text_corners.insert(i, space.origin);
+                if let Some(corners) = measured_spaces.get(&i) {
+                    space.origin = corners[0];
+                }
                 clear_spaces.insert(i, space);
             }
         }
@@ -1070,19 +1082,8 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
         text_height: local_layout.text_height(),
         drawn,
         clear_spaces,
+        text_corners,
     })
-}
-
-/// A clear space's corners, as the layout keeps them.
-fn space_polygon(s: &super::placement::ClearSpace) -> Vec<V3> {
-    let up = crate::geom::cross(s.normal, s.x_axis);
-    let back = crate::geom::add(s.origin, crate::geom::scale(s.x_axis, -s.width));
-    vec![
-        s.origin,
-        back,
-        crate::geom::add(back, crate::geom::scale(up, s.height)),
-        crate::geom::add(s.origin, crate::geom::scale(up, s.height)),
-    ]
 }
 
 /// A target's ink on its surface, `at(u, v)` mapping the placement's XY plane (§6.6.1

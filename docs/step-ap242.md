@@ -2254,8 +2254,7 @@ The space stands in the callout's annotation plane, against the start edge of it
 frame: its corner on that edge (`origin`) is the text box's lower-left, it runs back along the text
 direction (`x_axis`) by its width and up by its height. During placement it is part of the
 callout's footprint for every callout kind (dimensions, frames, datum symbols and targets, feature
-notes, surface symbols, thread and knurl callouts, measured dimensions, whose dimension-line break
-widens over it): other callouts' text, frames, clear spaces, leaders and extension and dimension
+notes, surface symbols, thread and knurl callouts, measured dimensions): other callouts' text, frames, clear spaces, leaders and extension and dimension
 lines in its plane keep out of it, and a spot whose own leader crosses it loses. Each laid callout
 reports it as the optional `Graphic.clear_space` (`origin`, `x_axis`, `normal`, `width`, `height`
 in millimetres, and `clear`, whether the callout found a clear spot). The general-notes block is no
@@ -2264,11 +2263,19 @@ space's `origin` (the text box's lower-left, also for a datum's frame and a datu
 which are otherwise placed at their centres), its x axis the text direction, its z axis the
 plane's normal and its line spacing the text height.
 
+A measured dimension (one drawn with extension lines) is the exception: its space stands outside
+its extension lines, a fifth of a text height beyond the extension line at the dimension line's
+text-start end, level with its text box, so that it is not inside the measured span; `origin` is
+then its corner nearest that extension line. Its placeholder still stands at its text box's
+lower-left.
+
 Read back with the same request, a callout's clear space is computed only from its annotation
-placeholder by that rule: origin, axes and line spacing, nothing else. A callout without a
+placeholder by the beside-the-text rule: origin, axes and line spacing, nothing else. A callout without a
 placeholder reports none, and the strokes are never measured for it. Every file is read the same
 way, as standard AP242, whoever wrote it; `clear` is then whether no read-back callout ink in the
-space's plane lies inside it. The space is kept only while every write passes the same request: a
+space's plane lies inside it. A placeholder does not carry where a measured dimension's dimension
+line ends, so a measured dimension's space is not recovered on read-back: what is reported for it
+there is the beside-the-text box, not the space the layout kept. The space is kept only while every write passes the same request: a
 save without it lays the callouts out without the space, and they may move.
 
 Source placement requires the `presentation` drawing feature. With `json-import`

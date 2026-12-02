@@ -628,8 +628,17 @@ fn clear_space_written_by_pmi_write_and_read_back_by_json_write_is_the_generated
         presentation::generated_with_layout(&semantic, &part, &Presentation::default(), &spaced())
             .unwrap()
             .presentation;
+    // A measured dimension's space stands outside its extension lines, beyond the dimension
+    // line's end: the placeholder does not carry that end, so it is not read back (see
+    // docs/step-ap242.md). Every other callout's is.
+    let measured = |g: &Graphic| {
+        g.polyline_roles
+            .as_ref()
+            .is_some_and(|r| r.contains(&presentation::PolylineRole::Extension))
+    };
     let spaces: Vec<_> = graphics(&generated)
         .into_iter()
+        .filter(|g| !measured(g))
         .filter_map(|g| g.clear_space.clone())
         .collect();
     assert!(spaces.len() > 3, "{} clear spaces", spaces.len());
@@ -686,7 +695,9 @@ fn clear_space_written_by_pmi_write_and_read_back_by_json_write_is_the_generated
         presentation::read_with_layout(&written, &wread, PartId(0), &wsemantic, &spaced()).unwrap();
     for (id, gs) in &generated.items {
         for g in gs {
-            let Some(s) = &g.clear_space else { continue };
+            let Some(s) = g.clear_space.as_ref().filter(|_| !measured(g)) else {
+                continue;
+            };
             let read = back
                 .items
                 .get(id)
@@ -758,6 +769,19 @@ fn clear_spaces_touch_their_own_callout_and_nothing_else_enters_them() {
                 t0 < t1
             };
             let roles = g.polyline_roles.clone().unwrap_or_default();
+            // A measured dimension's space stands a fifth of a text height outside the
+            // extension line at its dimension line's start, level with its text.
+            let measured = roles.contains(&presentation::PolylineRole::Extension);
+            if measured {
+                let ends: Vec<f64> = (0..2)
+                    .map(|k| flat(*g.polylines[k].last().unwrap())[0])
+                    .collect();
+                assert!(
+                    ends.iter().any(|u| (u - 0.2 * h).abs() <= 1e-6 * h.max(1.)),
+                    "{}: space not beside its extension line: {ends:?}",
+                    g.name
+                );
+            }
             // Its own text or frame stands against the space's start edge.
             let mut own = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY];
             for (i, line) in g.polylines.iter().enumerate() {
@@ -770,10 +794,10 @@ fn clear_spaces_touch_their_own_callout_and_nothing_else_enters_them() {
                             | presentation::PolylineRole::Dimension
                     )
                 ) {
-                    // Its own leader does not cross it.
-                    if role == Some(&presentation::PolylineRole::Leader) {
+                    // Its own leader, extension and dimension lines do not cross it.
+                    if role == Some(&presentation::PolylineRole::Leader) || measured {
                         for w in line.windows(2) {
-                            assert!(!enters(w[0], w[1]), "{}: own leader crosses", g.name);
+                            assert!(!enters(w[0], w[1]), "{}: own {role:?} crosses", g.name);
                         }
                     }
                     continue;
@@ -787,7 +811,7 @@ fn clear_spaces_touch_their_own_callout_and_nothing_else_enters_them() {
                 }
             }
             assert!(
-                own[0] >= -1e-6 * h && own[0] <= 0.7 * h,
+                measured || (own[0] >= -1e-6 * h && own[0] <= 0.7 * h),
                 "{}: space {} from its text",
                 g.name,
                 own[0]

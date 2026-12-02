@@ -127,7 +127,10 @@ pub struct LayoutOptions {
     /// `origin − u·x_axis + v·(normal × x_axis)`, `0 ≤ u ≤ width`, `0 ≤ v ≤ height`. The layout
     /// keeps other callouts' text, frames, leaders, extension and dimension lines and clear
     /// spaces in that plane out of it, and the callout's own leader too, and reports it with
-    /// the callout. Ignored without the `presentation` feature. The space is kept only while
+    /// the callout. A measured dimension's space stands instead outside its extension lines,
+    /// beyond its dimension line's text-start end (docs/step-ap242.md); a placeholder does not
+    /// carry that end, so it is not recovered on read-back. Ignored without the `presentation`
+    /// feature. The space is kept only while
     /// every write passes the same request: a write without it lays callouts out without the
     /// space and they may move.
     pub clear_space_beside_text: Option<[f64; 2]>,
@@ -5070,13 +5073,13 @@ impl<'a> PartPlan<'a> {
                     continue;
                 }
                 graphics.push((rs, kind, name, plane, lines));
-                // #431: with a clear space requested, the text box lower-left its space stands
-                // beside (a datum's frame and a datum target's circle are laid out about their
-                // centres), so that the space read back from the placeholder is the one laid out.
+                // #431: with a clear space requested, the text box lower-left (a datum's frame and
+                // a datum target's circle are laid out about their centres), so that the space
+                // read back from the placeholder is the one laid out.
                 anchors.push(
-                    out.clear_spaces
+                    out.text_corners
                         .get(&index)
-                        .map(|s| s.origin)
+                        .copied()
                         .or_else(|| out.drawn.get(&index).map(|(_, p)| p.text_origin))
                         .filter(|o| o.iter().all(|x| x.is_finite())),
                 );
