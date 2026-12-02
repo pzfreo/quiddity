@@ -4494,6 +4494,11 @@ fn every_datum_target_reads_back_with_its_own_symbol() {
             };
             let occurrences: Vec<Vec<Vec<[f64; 3]>>> = refs_of(&f.doc, c.id)
                 .into_iter()
+                // A placeholder (#416) draws nothing.
+                .filter(|&o| {
+                    !matches!(f.doc.get(o), Some(RawEntity::Simple { name, .. })
+                        if name.eq_ignore_ascii_case("annotation_placeholder_occurrence"))
+                })
                 .map(|o| {
                     let set = *refs_of(&f.doc, o).last().unwrap();
                     assert_eq!(

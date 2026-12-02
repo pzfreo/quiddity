@@ -334,7 +334,10 @@ fn import_keeps_unchanged_foreign_callouts_and_reports_replaced_ones() {
         if let Some(p21::RawEntity::Simple {
             name, attributes, ..
         }) = doc.get(id)
-            && name.eq_ignore_ascii_case("draughting_model_item_association")
+            // With its placeholder (#416) or without.
+            && name
+                .to_ascii_lowercase()
+                .starts_with("draughting_model_item_association")
             && attributes.get(1) == Some(&A::String("haecceity.generated/1".into()))
         {
             let mut record = doc.get(id).unwrap().clone();
