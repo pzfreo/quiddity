@@ -187,10 +187,10 @@ def cases():
 
     # The whole part re-modelled elsewhere: turned a quarter about z and x, and moved.
     rot, pos = (90.0, 0.0, 90.0), (250.0, -40.0, 33.0)
-    # The plate made 2 mm thicker. Every face but the bottom changes, so nothing anchors an
-    # alignment, and positions are down-weighted. The identity placement still separates holes
-    # alike in everything else when they are far apart (a row at 20 mm pitch), but not when the
-    # cost of swapping them is within the margin (a row at 5 mm pitch): those are ambiguous.
+    # The plate made 2 mm thicker. Every face but the bottom and top changes area, but what
+    # survives aligns it (#427): the holes' axis lines (radii unchanged), the side planes and
+    # the patterns' axis lines. Aligned, every hole is matched in place, the close row (5 mm
+    # pitch) included, and the patterns' centroids rise with their deepened holes.
     wide = [(30.0, 30.0, 4.0), (50.0, 30.0, 4.0), (70.0, 30.0, 4.0)]
     close = [(55.0, 52.0, 2.5), (60.0, 52.0, 2.5), (65.0, 52.0, 2.5)]
 
@@ -205,7 +205,7 @@ def cases():
             name="plate_thickened",
             old=thick(10.0),
             new=thick(12.0),
-            aligned=False,
+            aligned=True,
             expect=[
                 dict(
                     label=f"the {d:g} mm hole at ({x:g}, {y:g}) deepened",
@@ -219,21 +219,23 @@ def cases():
             ]
             + [
                 dict(
-                    label=f"the close row's hole at x = {x:g}",
+                    label=f"the close row's hole at x = {x:g} deepened",
                     family="holes",
-                    class_="ambiguous",
+                    class_="adapted",
                     old_at=hole_at(x, y),
                     new_at=[x, y, 6.0],
+                    changes=["sizes.depth"],
                 )
                 for x, y, _ in close
             ]
             + [
                 dict(
-                    label=f"the {name} row",
+                    label=f"the {name} row deepened",
                     family="hole_patterns",
-                    class_="carried",
+                    class_="adapted",
                     old_at=[60.0 if name == "close" else 50.0, y, 5.0],
                     new_at=[60.0 if name == "close" else 50.0, y, 6.0],
+                    changes=["position"],
                 )
                 for name, y in (("wide", 30.0), ("close", 52.0))
             ],
@@ -338,6 +340,31 @@ def cases():
                     ("the corner chain", "fillet_chains"),
                     ("the corner radius group", "fillet_groups"),
                 ]
+            ],
+        )
+    )
+
+    # #427: a fully symmetric plate (Rz180, Rx180 and Ry180 about its centre all map it onto
+    # itself) whose four Ø6 corner holes are all enlarged to Ø8. The alignment is found from
+    # the unchanged sides and the top and bottom planes, and is symmetric; which copy the new
+    # revision is cannot be told from the geometry, so the identity-nearest one is taken.
+    corners = [(10.0, 10.0), (90.0, 10.0), (10.0, 50.0), (90.0, 50.0)]
+    out.append(
+        dict(
+            name="symplate",
+            old=base(holes=[(x, y, 6.0) for x, y in corners], with_boss=False),
+            new=base(holes=[(x, y, 8.0) for x, y in corners], with_boss=False),
+            aligned=True,
+            expect=[
+                dict(
+                    label=f"the corner hole at ({x:g}, {y:g}) enlarged",
+                    family="holes",
+                    class_="adapted",
+                    old_at=hole_at(x, y),
+                    new_at=hole_at(x, y),
+                    changes=["sizes.diameter"],
+                )
+                for x, y in corners
             ],
         )
     )
