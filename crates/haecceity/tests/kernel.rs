@@ -911,3 +911,19 @@ fn analytic_face_boxes_stay_on_their_surface() {
     let max_z = part.face_bounds(8).max[2];
     assert!((max_z - 76.2).abs() < 1e-9, "{max_z}");
 }
+
+/// `hlr::drawn_faces` is public (#428): a solid part's drawn faces are its solids' faces,
+/// ascending and without repeats.
+#[test]
+fn drawn_faces_are_the_solids_faces() {
+    let part = fixture("plate_edge_notches.step");
+    let mut want: Vec<usize> = part
+        .solids
+        .iter()
+        .flat_map(|s| s.faces.iter().copied())
+        .collect();
+    want.sort_unstable();
+    want.dedup();
+    assert!(!want.is_empty());
+    assert_eq!(haecceity::hlr::drawn_faces(&part), want);
+}

@@ -15,6 +15,7 @@ in [docs/alpha1.md](docs/alpha1.md).
   inclined to the height axis up to that many degrees whose faces span more than the level band),
   each flagged with a `LevelDraft` giving its angle and the lowest and highest heights it spans.
   Off by default, so flat levels and the dimensioning planner are unchanged (#424).
+- `haecceity::hlr::drawn_faces` is public: the faces a hidden-line view draws (#428).
 
 ### Fixed
 
