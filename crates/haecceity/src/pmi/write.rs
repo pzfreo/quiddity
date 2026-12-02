@@ -4847,6 +4847,8 @@ impl<'a> PartPlan<'a> {
         #[cfg(not(feature = "presentation"))]
         let mut graphics = Vec::new();
         #[cfg(not(feature = "presentation"))]
+        let mut anchors: Vec<Option<[f64; 3]>> = Vec::new();
+        #[cfg(not(feature = "presentation"))]
         let surface_ink: BTreeMap<R, Vec<Vec<[f64; 3]>>> = BTreeMap::new();
         #[cfg(not(feature = "presentation"))]
         for ((feature, labels, _feature_index), tip) in symbols.iter().zip(&tips) {
@@ -4866,11 +4868,12 @@ impl<'a> PartPlan<'a> {
                 plane,
                 lines,
             ));
+            anchors.push(None);
             report.datum_symbols.push((self.id, label));
         }
         // #348: the one placement, shared with `json::presentation::generated`.
         #[cfg(feature = "presentation")]
-        let (mut graphics, surface_ink, note_pieces, text_height) = {
+        let (mut graphics, mut anchors, surface_ink, note_pieces, text_height) = {
             use crate::presentation::plan::{self, Key};
             let mut keys: BTreeMap<R, Key> = BTreeMap::new();
             for (i, (r, _, _)) in symbols.iter().enumerate() {
@@ -4946,7 +4949,9 @@ impl<'a> PartPlan<'a> {
             }
             report.presentation_warnings.extend(out.warnings);
             let mut graphics = Vec::new();
-            for (ks, kind, name, plane, lines) in out.graphics {
+            // #416: each callout's text box lower-left, for its placeholder.
+            let mut anchors: Vec<Option<[f64; 3]>> = Vec::new();
+            for (index, (ks, kind, name, plane, lines)) in out.graphics.into_iter().enumerate() {
                 // In the layout's order (a notes block's rows note by note, as the preview
                 // has them); several notes may share one written property: once each.
                 let mut rs: Vec<R> = Vec::new();
@@ -4963,6 +4968,12 @@ impl<'a> PartPlan<'a> {
                     continue;
                 }
                 graphics.push((rs, kind, name, plane, lines));
+                anchors.push(
+                    out.drawn
+                        .get(&index)
+                        .map(|(_, p)| p.text_origin)
+                        .filter(|o| o.iter().all(|x| x.is_finite())),
+                );
             }
             let mut surface_ink: BTreeMap<R, Vec<Vec<[f64; 3]>>> = BTreeMap::new();
             for (k, lines) in out.surface_ink {
@@ -4972,11 +4983,21 @@ impl<'a> PartPlan<'a> {
             for (k, lines) in out.note_pieces {
                 note_pieces.entry(r_of(&k)?).or_default().extend(lines);
             }
-            (graphics, surface_ink, note_pieces, out.text_height)
+            (graphics, anchors, surface_ink, note_pieces, out.text_height)
         };
         // A dimension with no stated text has no new ink to place. Its source
         // presentation can still be retained and linked to the written dimension.
-        graphics.retain(|g| !g.4.is_empty());
+        {
+            let mut all = std::mem::take(&mut anchors).into_iter();
+            graphics.retain(|g| {
+                let anchor = all.next().flatten();
+                let keep = !g.4.is_empty();
+                if keep {
+                    anchors.push(anchor);
+                }
+                keep
+            });
+        }
         if graphics.is_empty() {
             return Ok(());
         }
@@ -4992,6 +5013,13 @@ impl<'a> PartPlan<'a> {
         let width = (layout.height / 14. * 1e6).round() / 1e6;
         #[cfg(feature = "presentation")]
         let width = ((text_height / 14. * 1e6).round() / 1e6).max(1e-6);
+        // #416: every placeholder's line spacing is the text height drawn here, so that an
+        // importer that redraws the PMI (Solid Edge) sizes its text to the part.
+        #[cfg(not(feature = "presentation"))]
+        let line_spacing = layout.height;
+        #[cfg(feature = "presentation")]
+        let line_spacing = text_height;
+        let mut null_style = None;
         let curve = em.simple(
             "curve_style",
             &[
@@ -5082,11 +5110,12 @@ impl<'a> PartPlan<'a> {
         let mut note_surface = None;
         let mut planes = Vec::new();
         let mut callouts = Vec::new();
-        #[cfg(all(feature = "json-import", feature = "presentation"))]
         let mut placeholders = BTreeMap::new();
         #[cfg(all(feature = "json-import", feature = "presentation"))]
         let mut alignment_role = None;
-        for (definition, annotation_type, name, [origin, normal, along], lines) in graphics {
+        for ((definition, annotation_type, name, [origin, normal, along], lines), anchor) in
+            graphics.into_iter().zip(anchors)
+        {
             // Solid Edge uses the callout title in its tree. Note wording also
             // remains in the semantic text and the drawn curves.
             let title = if annotation_type == "note" {
@@ -5240,11 +5269,70 @@ impl<'a> PartPlan<'a> {
                 } else {
                     None
                 };
+            #[cfg(not(all(feature = "json-import", feature = "presentation")))]
+            let placeholder: Option<R> = None;
+            // #416: one placeholder per semantic item's callout (CAx-IF PMI §7.2.2, as NIST's
+            // and Solid Edge's files have them); a general note's row is no callout.
+            let placeholder = match placeholder {
+                Some(p) => Some(p),
+                None if annotation_type != "note" => {
+                    let style = match null_style {
+                        Some(style) => style,
+                        None => *null_style.insert(em.simple(
+                            "presentation_style_assignment",
+                            &[("styles", A::List(vec![typed("null_style", en("null"))]))],
+                        )?),
+                    };
+                    let at = anchor.unwrap_or_else(|| lower_left(&lines, origin, normal, along));
+                    let (o, n, a) = (
+                        point(em, at)?,
+                        direction(em, normal)?,
+                        direction(em, along)?,
+                    );
+                    let placement = em.simple(
+                        "axis2_placement_3d",
+                        &[
+                            ("name", s("")),
+                            ("location", o.a()),
+                            ("axis", n.a()),
+                            ("ref_direction", a.a()),
+                        ],
+                    )?;
+                    let set = em.simple(
+                        "geometric_set",
+                        &[
+                            ("name", s(presented_type(annotation_type))),
+                            ("elements", refs([placement])),
+                        ],
+                    )?;
+                    let placeholder = em.simple(
+                        "annotation_placeholder_occurrence",
+                        &[
+                            ("name", s(title)),
+                            ("styles", refs([style])),
+                            ("item", set.a()),
+                            // As the source placements have it: a datum feature's label and a
+                            // thread are outside APO.WR2's GPS correlation.
+                            (
+                                "role",
+                                en(if matches!(annotation_type, "datum" | "thread") {
+                                    "annotation_text"
+                                } else {
+                                    "gps_data"
+                                }),
+                            ),
+                            ("line_spacing", A::Real(line_spacing)),
+                        ],
+                    )?;
+                    occurrences.push(placeholder);
+                    Some(placeholder)
+                }
+                None => None,
+            };
             let callout = em.simple(
                 "draughting_callout",
                 &[("name", s(title)), ("contents", refs(occurrences))],
             )?;
-            #[cfg(all(feature = "json-import", feature = "presentation"))]
             if let Some(placeholder) = placeholder {
                 placeholders.insert(callout, placeholder);
             }
@@ -5422,10 +5510,7 @@ impl<'a> PartPlan<'a> {
                     ("used_representation", model.a()),
                     ("identified_item", callout.a()),
                 ];
-                #[cfg(all(feature = "json-import", feature = "presentation"))]
                 let placeholder = placeholders.get(&callout);
-                #[cfg(not(all(feature = "json-import", feature = "presentation")))]
-                let placeholder: Option<&R> = None;
                 let entity = if let Some(placeholder) = placeholder {
                     attributes.push(("annotation_placeholder", placeholder.a()));
                     "draughting_model_item_association_with_placeholder"
@@ -9612,6 +9697,30 @@ impl Keys<'_> {
 }
 
 /// CAx-IF PMI 4.1 Table 18. Internal layout categories need not be STEP type names.
+/// The lower-left of `lines` in the plane at `origin` (normal, along): where a placeholder of
+/// graphics with no laid-out text box sits.
+fn lower_left(
+    lines: &[Vec<[f64; 3]>],
+    origin: [f64; 3],
+    normal: [f64; 3],
+    along: [f64; 3],
+) -> [f64; 3] {
+    let up = crate::geom::cross(normal, along);
+    let (mut u, mut v) = (f64::INFINITY, f64::INFINITY);
+    for &p in lines.iter().flatten() {
+        let d = crate::geom::sub(p, origin);
+        u = u.min(crate::geom::dot(d, along));
+        v = v.min(crate::geom::dot(d, up));
+    }
+    if !(u.is_finite() && v.is_finite()) {
+        return origin;
+    }
+    crate::geom::add(
+        origin,
+        crate::geom::add(crate::geom::scale(along, u), crate::geom::scale(up, v)),
+    )
+}
+
 fn presented_type(kind: &str) -> &str {
     match kind {
         "feature note" | "placed note" => "note",
