@@ -282,6 +282,24 @@ Placeholders retain their actual placement(s), without manufacturing editable
 strings from requirement names. They have no `text_index`; their declared
 `line_spacing` is distinct from height. Source zero spacing is retained and
 reported as nonconforming. A placeholder planar box may supply its extent height.
+
+A file states no polyline roles, and text placements only through its annotation
+placeholders. `json::presentation::read_with_form` (feature `presentation`; it takes
+the part's shape too) completes a read in this order: (1) the file's own AP242
+annotation placeholders (written since 0.7.0), where a graphic has them, give its
+text placements; (2) otherwise, by form: the file's semantic PMI is laid out with
+`generated`, and a file graphic linked to an item whose strokes equal one of that
+item's generated graphics (every polyline, same order, each point within 1e-6 of
+the file's length unit, so 1e-6 mm in a millimetre file) takes that graphic's
+`polyline_roles`, and its `text_placements` (with the `text` they index, when the
+file graphic has none) where the placeholders gave none; (3) otherwise nothing is
+added. The file's strokes are never moved or changed. The match is by form, not by
+author: any file whose strokes are what this layout draws for its own PMI qualifies,
+whoever wrote it. It therefore matches only output of the same layout version and
+options: a file written by 0.7.0 no longer matches, for instance, frames whose size a
+later layout changes. It costs one `generated` per read (about +12 ms on the mounting
+plate, +7 ms on GRM-03, release build); if that layout fails, the plain `read` is
+returned. Plain `read` is unchanged.
 Generated notation uses the actual placed text runs, centred alignment points and
 scaled capital heights. `stroked: true` means that run's glyphs (including explicit
 geometric symbols) are already in this graphic's polylines: retain the string for

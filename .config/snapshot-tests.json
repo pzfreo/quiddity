@@ -2,9 +2,6 @@
   "corpus_summary": [
     "quiddity regression_tests::corpus::rust_snapshot_corpus_summary"
   ],
-  "notes": [
-    "haecceity::pmi_read rust_snapshot_specify_notes_on_faces_are_anchored"
-  ],
   "planner_parity": [
     "quiddity regression_tests::planner_parity::rust_snapshot_planner_parity"
   ],

@@ -1073,6 +1073,35 @@ fn datum_feature_symbols_go_with_their_datums() {
     assert_eq!(datum_symbols(&w4).len(), 4);
 }
 
+/// A description goes with its item, whoever wrote it (maintainer decision 2026-12-02): Specify's
+/// stamp, the caller attribute Specify writes for the editor's project, and anyone else's text
+/// are removed with the dimension they describe, by Replace and by Remove; a description of
+/// the part's shape, which stays, stays.
+#[test]
+fn descriptions_go_with_their_items_whoever_wrote_them() {
+    let text = String::from_utf8(spool().doc.bytes().to_vec()).unwrap();
+    let at = text.rfind("ENDSEC;").unwrap();
+    let f = open_bytes(
+        format!(
+            "{}#9001 = DESCRIPTION_ATTRIBUTE('specify-core:written:v1',#6331);\n\
+             #9002 = DESCRIPTION_ATTRIBUTE('specify-pmi:caller-attribute:v1',#6358);\n\
+             #9003 = DESCRIPTION_ATTRIBUTE('checked by QA',#6368);\n\
+             #9004 = DESCRIPTION_ATTRIBUTE('part note',#10);\n{}",
+            &text[..at],
+            &text[at..]
+        )
+        .into_bytes(),
+    );
+    for mode in [Mode::Replace, Mode::Remove] {
+        let w = write(&f, &[(PartId(0), PartPmi::default())], mode)
+            .unwrap_or_else(|e| panic!("{mode:?}: {e}"));
+        for id in [6331, 6358, 6368, 9001, 9002, 9003] {
+            assert!(w.doc.get(id).is_none(), "{mode:?}: #{id} kept");
+        }
+        assert_eq!(refs_of(&w.doc, 9004), [10], "{mode:?}");
+    }
+}
+
 /// A size and a tolerance on a feature of several faces (maintainer decision 2026-10-09): one
 /// `geometric_item_specific_usage` per face, which OpenCascade reads, never an
 /// `item_identified_representation_usage` of a `set_representation_item`. A shape aspect has
@@ -3838,34 +3867,21 @@ fn canonical_thumbwheel_input(f: File) -> File {
         }
     }
     let before = pmi::read(&f.doc, &f.parts).unwrap();
-    // The producer's ordering-only note anchor must become explicit when its
-    // presentation-only aspect is shared with another semantic requirement.
-    let mut note_owners = BTreeMap::new();
-    for (i, note) in before.parts[0].notes.iter().enumerate() {
-        let Some(NoteOwner::Feature(feature)) = note.on else {
-            continue;
-        };
-        let owner = before.provenance.parts[0].features[feature.0]
-            .iter()
-            .copied()
-            .find(|id| is_a(&f.doc, *id, "shape_aspect"))
-            .unwrap();
-        for &id in &before.provenance.parts[0].notes[i] {
-            if common::pmi_usage::attr(&f.doc, id, "property_definition", "name")
-                == Some(&Attribute::String("manufacturing requirement".into()))
-            {
-                note_owners.insert(
-                    id,
-                    if owner == 691 {
-                        660
-                    } else {
-                        *aliases.get(&owner).unwrap_or(&owner)
-                    },
-                );
-            }
-        }
-    }
-    assert_eq!(note_owners.len(), 3);
+    // The producer writes each thread or knurl note on the part, followed by the aspect that
+    // names its faces; nothing in the file links the two. State the link (the note's property
+    // definition on its aspect, or on the aspect it is coalesced into): internal thread #689
+    // after #691, knurl #722 after #724, external thread #749 after #751.
+    let note_owners: BTreeMap<u64, u64> = [(689, 691), (722, 724), (749, 751)]
+        .into_iter()
+        .map(|(note, owner)| {
+            let owner = if owner == 691 {
+                660
+            } else {
+                *aliases.get(&owner).unwrap_or(&owner)
+            };
+            (note, owner)
+        })
+        .collect();
     let mut edit = haecceity::p21::Edit::new();
     for id in f.doc.ids() {
         if aliases.contains_key(&id) {
@@ -3907,14 +3923,28 @@ fn canonical_thumbwheel_input(f: File) -> File {
     }
     let result = open_bytes(f.doc.apply(&edit).unwrap().bytes);
     let after = pmi::read(&result.doc, &result.parts).unwrap();
-    let differences = differences_as_stated(&before.parts[0], &after.parts[0]);
+    // As before but for the stated links: those three notes are now on their faces.
+    let mut unlinked = after.parts[0].clone();
+    let mut linked = 0;
+    for (i, note) in unlinked.notes.iter_mut().enumerate() {
+        if after.provenance.parts[0].notes[i]
+            .iter()
+            .any(|id| note_owners.contains_key(id))
+        {
+            assert!(matches!(note.on, Some(NoteOwner::Feature(_))), "{note:?}");
+            note.on = None;
+            linked += 1;
+        }
+    }
+    assert_eq!(linked, 3);
+    let differences = differences_as_stated(&before.parts[0], &unlinked);
     assert!(differences.is_empty(), "{differences:?}");
     result
 }
 
 /// The committed written files: one with every
 /// kind of item the writer makes, on a specify-core part; a written thread replaced and removed
-/// (U14); an add beside specify-core's notes on faces (U10); and specify-core's intents written
+/// (U14); an add beside specify-core's notes, stated on their faces (U10); and specify-core's intents written
 /// onto their original corpus files. `None` for a case whose input is missing (the corpus).
 fn written_cases() -> Vec<(String, Option<Vec<u8>>)> {
     let mut out = Vec::new();
@@ -4001,9 +4031,9 @@ fn written_cases() -> Vec<(String, Option<Vec<u8>>)> {
         out.push((name.to_string(), Some(w.doc.bytes().to_vec())));
     }
 
-    // specify-core's notes on faces (U10, `specify_core_notes_on_faces_are_anchored`): its
-    // thumbwheel, whose external thread, internal thread and knurl notes the reader puts on
-    // their faces, with a flatness added beside them.
+    // specify-core's notes on faces (U10): its thumbwheel, its external thread, internal
+    // thread and knurl notes stated on their faces (`canonical_thumbwheel_input`), with a
+    // flatness added beside them.
     let dir = common::fixtures().join("ap242/specify");
     let f = canonical_thumbwheel_input(open(&dir.join("thumbwheel_thread_knurl.step.gz")));
     let free = free_faces(&f, 0, 1);
@@ -5007,7 +5037,7 @@ fn five_numbered_part_notes_keep_order_on_replace_and_resume() {
 
 #[test]
 fn specify_requirements_replace_as_standard_requirements() {
-    for name in [
+    let mut files: Vec<(&str, File)> = [
         "assembly_plate_pin",
         "bolt_thread_knurl",
         "bracket_positions",
@@ -5015,8 +5045,27 @@ fn specify_requirements_replace_as_standard_requirements() {
         "string_post_tapped",
         "thumbwheel_thread_knurl",
         "nist_ctc_01_merge",
-    ] {
-        let f = fixture(&format!("ap242/specify/{name}.step.gz"));
+    ]
+    .into_iter()
+    .map(|name| (name, fixture(&format!("ap242/specify/{name}.step.gz"))))
+    .collect();
+    // The bolt with its notes stated on their aspects (external thread #444 on #446, knurl
+    // #475 on #477): the callouts associated with those aspects are the notes'.
+    let bolt = fixture("ap242/specify/bolt_thread_knurl.step.gz");
+    let mut edit = haecceity::p21::Edit::new();
+    for (note, aspect) in [(444, 446), (475, 477)] {
+        let mut record = bolt.doc.get(note).unwrap().clone();
+        let RawEntity::Simple { attributes, .. } = &mut record else {
+            panic!("note property");
+        };
+        attributes[2] = Attribute::EntityRef(aspect);
+        edit.replace(note, record);
+    }
+    files.push((
+        "bolt_stated",
+        open_bytes(bolt.doc.apply(&edit).unwrap().bytes),
+    ));
+    for (name, f) in files {
         let old = pmi::read(&f.doc, &f.parts).unwrap();
         let requests: Vec<_> = old
             .parts
@@ -5056,7 +5105,7 @@ fn specify_requirements_replace_as_standard_requirements() {
                     })
             })
             .collect();
-        if matches!(name, "assembly_plate_pin" | "bolt_thread_knurl") {
+        if name == "bolt_stated" {
             assert!(
                 !expected_callouts.is_empty(),
                 "{name} must exercise real specify-core presentation"

@@ -860,6 +860,86 @@ pub fn read(
     Ok(out)
 }
 
+/// [`read`], then the by-form fallback for what a file does not state about its graphics.
+///
+/// The file's own annotation placeholders (written since 0.7.0, #416) come first: a graphic
+/// that has them keeps its text placements from them. Polyline roles are never in a file. For
+/// the rest, the file's own semantic PMI is laid out with [`generated`] on `shape`, and a file
+/// graphic linked to an item whose strokes are the same as one of that item's generated
+/// graphics — every polyline, in the same order, each point within 1e-6 of the file's length
+/// unit (1e-6 mm in a millimetre file) — takes that graphic's polyline roles, and its text
+/// placements (with its text, which they index, when the file graphic has none) where the
+/// file gave none. The file's strokes are never moved or changed; a graphic with no match
+/// stays as [`read`] gives it.
+///
+/// This matches by form, not by author: any file whose strokes are what this layout draws for
+/// the file's own PMI qualifies, whoever wrote it. It therefore only matches output of the
+/// same layout version and options: a file written before a layout change (a new frame size,
+/// say) no longer matches the graphics that change touched. Costs one [`generated`] per call;
+/// when that layout fails, the result is [`read`]'s.
+#[cfg(feature = "presentation")]
+pub fn read_with_form(
+    doc: &Document,
+    read: &PmiRead,
+    part: PartId,
+    semantic: &Semantic,
+    shape: &crate::brep::Part,
+) -> Result<Presentation> {
+    let mut out = self::read(doc, read, part, semantic)?;
+    let Ok(laid) = generated(semantic, shape) else {
+        return Ok(out);
+    };
+    // A file graphic linked to several items is one graphic: decide it once, from the first of
+    // its items with a generated graphic of the same strokes, and complete every copy alike.
+    let mut found: BTreeMap<String, Graphic> = BTreeMap::new();
+    for (key, graphics) in &out.items {
+        let Some(candidates) = laid.items.get(key) else {
+            continue;
+        };
+        for g in graphics {
+            let Some(id) = g.id.as_ref() else {
+                continue;
+            };
+            if g.polylines.is_empty() || found.contains_key(id) {
+                continue;
+            }
+            let unit = id
+                .strip_prefix("step:")
+                .and_then(|id| id.parse().ok())
+                .and_then(|root| scale_for(doc, root))
+                .unwrap_or(1.);
+            let tolerance = 1e-6 * unit;
+            let same = |c: &&Graphic| {
+                c.polylines.len() == g.polylines.len()
+                    && c.polylines.iter().zip(&g.polylines).all(|(a, b)| {
+                        a.len() == b.len()
+                            && a.iter()
+                                .zip(b)
+                                .all(|(p, q)| (0..3).all(|k| (p[k] - q[k]).abs() <= tolerance))
+                    })
+            };
+            if let Some(c) = candidates.iter().find(same) {
+                found.insert(id.clone(), c.clone());
+            }
+        }
+    }
+    for g in out.items.values_mut().flatten() {
+        let Some(c) = g.id.as_ref().and_then(|id| found.get(id)) else {
+            continue;
+        };
+        if g.polyline_roles.is_none() {
+            g.polyline_roles = c.polyline_roles.clone();
+        }
+        if g.text_placements.is_empty() && (g.text.is_empty() || g.text == c.text) {
+            g.text_placements = c.text_placements.clone();
+            g.text = c.text.clone();
+        }
+    }
+    #[cfg(feature = "json-import")]
+    validate(&serde_json::to_value(&out)?)?;
+    Ok(out)
+}
+
 fn scale_for(doc: &Document, id: u64) -> Option<f64> {
     let mut stack = vec![id];
     let mut seen = BTreeSet::new();

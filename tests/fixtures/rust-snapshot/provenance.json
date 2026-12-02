@@ -711,12 +711,12 @@
     "tests/fixtures/rejected_through_slot_mirror.step": "2291a89771e61c286afed9bdd9b2dd91e25c1a2361bdd061498c760b5b8f9a96",
     "tests/fixtures/rejected_through_slot_rot.step": "057a02c1a04201783d170fcef3f25be2f1a53663f9404ac02b698cf5df59eb8c",
     "tests/fixtures/revisions/LICENSE-gramil": "78151c507867d530ee84712f0650ddf9042dfac88340ff71239dc7fd4524b676",
-    "tests/fixtures/revisions/README.md": "9ef59471482e066e2ddb52a53ca8615fb90e7b965160de83f72ddf6ad6c3755d",
+    "tests/fixtures/revisions/README.md": "d95444e6d3e90623123efb9551f65090940511d186153de545d1d8cea2e05e90",
     "tests/fixtures/revisions/boss_removed.new.step.gz": "da1081e1f567e85cfbac3b3f455dcc11ead9969f7251a65e97eadc13c0ce9018",
     "tests/fixtures/revisions/boss_removed.old.step.gz": "9538e03e9c5d001994e8b4523a839c4c59545c8b9422982445be63067ca04e14",
     "tests/fixtures/revisions/boss_resized.new.step.gz": "b294871ec3182d1de2721ac61beb5d522153b40006efa5a82322a170d9e78296",
     "tests/fixtures/revisions/boss_resized.old.step.gz": "9538e03e9c5d001994e8b4523a839c4c59545c8b9422982445be63067ca04e14",
-    "tests/fixtures/revisions/expected.json": "b8b3e42a2b490a2ec16f1e5cb656913c4b35d4acc695ad32c917b3678012ba42",
+    "tests/fixtures/revisions/expected.json": "b0ecef3cf36c7605c9c2c213822bb2551b13d71359ccc4f43202081732e3bc16",
     "tests/fixtures/revisions/fillet_resized.new.step.gz": "91cfee0682ce3306268ca3c1a2e6452b7e25bd9a6b409d1e8a982ed9d13879b9",
     "tests/fixtures/revisions/fillet_resized.old.step.gz": "51dbae28f508423eff52ada8634b733762f3369235df8223ffae93532947efe4",
     "tests/fixtures/revisions/gramil_shaft.flat_moved.step.gz": "bd0d4d9f693ab475abb46e217b7a4ca6c189bb410c7a60d77ddd50120d658508",
@@ -739,6 +739,8 @@
     "tests/fixtures/revisions/q134_plate.old.step.gz": "2f17c607ea12be732289382ab55d82b6ec9434f1eb0d1268d8741f5cb8157724",
     "tests/fixtures/revisions/q134_plate.removed.step.gz": "e5a77be198f91a19af65ca3bb01fe00d0d194a13aa2d693926b04ba7e4387663",
     "tests/fixtures/revisions/q134_plate.thinned.step.gz": "30a0e33d5a654cdc124d15d203d11399f6c7e8a5249c2ea7dd97f6ad950fee50",
+    "tests/fixtures/revisions/symplate.new.step.gz": "fb834f90c042bd7104a72033321da9e5e7c9006bcbf5f08f56e02349ee990a60",
+    "tests/fixtures/revisions/symplate.old.step.gz": "ff0e4ed3765585faae9647e7c792eed145b38dd5c8ab2caf5996cd5843086162",
     "tests/fixtures/revisions/whole_part_moved.new.step.gz": "abc10798e05d941619e8a6bc055511b629186f2a019b00d610ccca2c3b6cc33e",
     "tests/fixtures/revisions/whole_part_moved.old.step.gz": "9538e03e9c5d001994e8b4523a839c4c59545c8b9422982445be63067ca04e14",
     "tests/fixtures/revolution_cone.step.gz": "f33f22161411e67f4e659c48bf405ae62b1e344bd3ca7c79ef5a41658bff2db8",
@@ -852,14 +854,8 @@
   "schema": 1,
   "snapshots": {
     "corpus_summary.json.gz": "88844a1718438978b0a1277ed73ec89f7e305224a926c9b03af530036cce9fe8",
-    "notes/assembly_plate_pin/0.json.gz": "19dc7f558b2e8ad9bc8443af60d3cb41af872a3de20313f2525b6f3f640d54a4",
-    "notes/assembly_plate_pin/1.json.gz": "08336cae85ec602b9ac6c24c262cc15b1d19cf8680678a6927e2cad134e3b2f7",
-    "notes/bolt_thread_knurl/0.json.gz": "d5061935189eb4e8020b3c0bc9b51df947905f7d02b7353b1450ba929b480b46",
-    "notes/spool_fits/0.json.gz": "64406e753d82e11c6bd63d1d04bb6aa083eefa0a46949bbfce994d556b989f0f",
-    "notes/string_post_tapped/0.json.gz": "a1cacce84c4535a0f023e5b54574fa39ea97ede36766c26edd2e3b0d91901b29",
-    "notes/thumbwheel_thread_knurl/0.json.gz": "836536023429ec1d6f9490a3345cbbbbdd65a9879171ab119a9ac504c7335a1a",
     "planner_parity.json.gz": "9b4fee156ab2f3d51578ef6589ca4e467dbdd09c22aa03f8999cb6d5cac97889",
-    "pmi.json.gz": "0ae5c3cd67ea6fefde18dbb14fd5f896656ae340e4dc71b77ba0e5820e4e212c"
+    "pmi.json.gz": "f5b663bd1541b27a1985afe717c2a99ab5c36b6aafa32185ae2eec03b0b5e77b"
   },
-  "source_commit": "4c111fd85588630f8ce8a5be7b933dff857d26a1"
+  "source_commit": "74f7e82e314b9cde9fe74ca5f56d9566ad2ad994"
 }

@@ -10,3 +10,10 @@ are OCL v1, with the full licence in [LICENSE-gramil](LICENSE-gramil).
 `expected.json` checks the feature classes, changed dimensions and surviving
 trimmed face partners. All other revision pairs retain their existing recipe,
 `tools/make_revision_fixtures.py`.
+
+`symplate.*` (#427) is a 100 × 60 × 10 plate with four Ø6 through holes at (10, 10), (90, 10),
+(10, 50) and (90, 50), symmetric under half turns about X, Y and Z through its centre; the new
+revision enlarges all four to Ø8. Its recipe is the `symplate` case of
+`tools/make_revision_fixtures.py`; its two files were written alone (build123d 0.13.0) and its
+`expected.json` case added by hand, so the other pairs' files and the cases from other recipes
+are unchanged.
