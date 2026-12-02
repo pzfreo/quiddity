@@ -4,9 +4,110 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
-## 0.7.0-rc.9 (2026-12-01)
+## 0.7.0 (2026-12-02)
 
-### Fixed
+0.7.0 moves the work that Specify and Draftwright used to do for themselves into quiddity, so
+both get the same answer from one place: `dimensioning::plan` decides which sizes and locations
+a part needs, `pmi::write` and `json::presentation::generated` lay out PMI with one engine, and
+`correspond` gives a verdict on a revision. This entry is written for someone coming from 0.6.0;
+the release candidates' own entries follow below it. The code is 0.7.0-rc.9's, unchanged.
+
+### Added
+
+- **One dimensioning planner.** `dimensioning::plan` states each feature's sizes and locates it
+  once per direction, from a datum or the part's origin. It never locates from the bounding box:
+  where a bound has no flat face, it measures from the curved end face at its tangent. With no
+  datum along an axis, lengths start from a flat end face in preference to a curved one. It covers
+  holes and their steps at either end (counterbores, spotfaces, far steps, lips) with threads and
+  drill depths, each depth measured from the surface the hole opens on; patterns and their
+  pitches; step levels and risers; planes inclined to an axis; curved ends located at their
+  tangent; and locations the caller states, for example from the file's own PMI. Faces inclined
+  by up to `Policy::draft_angle_max_deg` are treated as draft, not located; the caller sets the
+  limit by process (0° for machined, printed and sheet-metal parts, 5° for moulded and cast).
+  Unset, it is 5°.
+- **Written PMI that other software reads.** Written PMI follows CAx-IF PMI 4.1, checked with
+  NIST's STEP File Analyzer, and Solid Edge 2026 imports it. Datums and datum targets are written
+  with their ISO 5459 symbols; a location can be measured from a datum; Replace removes a source
+  callout whole; the written "PMI callouts" view has a camera looking from the front-top-right,
+  the side its notes face. New for callers: `pmi::target_faces` and `pmi::datum_frames`.
+- **Saving a part again keeps its views.** New callouts go into the part's existing "PMI callouts"
+  view, never a numbered copy, and a view a save empties is removed. Python's `quiddity.pmi.write`
+  adds no "As Drawn" view per save, draws an item once when the file already shows it, and
+  redraws a datum whose letter changed.
+- **One PMI layout.** A preview and a saved file place callouts, dimensions and notes identically,
+  within 1e-6 mm, in mm and inch parts. Extension lines are kept clear and callouts stand at a
+  hole's mouth. Layout choices don't depend on rounding noise, and quiddity's written test files
+  are byte-identical on macOS, Linux and wasm32. `generated_around` lays out new items around
+  ones already placed.
+- **A verdict on a revision.** `correspond` says `unchanged`, `symmetric` or `changed`. For a
+  symmetric part it lists the other motions that fit equally well. It reports replaced holes and
+  patterns, and chamfers that carry on round new fillets, and records which quiddity made each set
+  of fingerprints. A part corresponded with itself is "unchanged", even with near-coincident faces.
+- **Facts callers used to work out for themselves:** face levels and risers; an ISO 286 class
+  reader; where each recognised feature sits on its part; cylinder mates and planar contacts
+  across an assembly; datum candidates; `measure::between`; and the hole, slot and envelope facts
+  Specify used to compute itself (#384).
+- **Meshing.** `Part::mesh` and `Part::triangulate` give the same mesh on wasm32 and native on the
+  parts compared for #392. Far fewer triangles face into the solid: on cgb243, one remains at
+  0.194 mm deflection and none at 0.1 mm. `Part::mesh_deviation` measures how far a mesh strays
+  from its face.
+- **One part of an assembly.** Python's `recognise`, `fingerprints`, `evidence`, `anchor`,
+  `anchors` and `correspond` take `part=`, and the command line takes `--part N`; each reads that
+  part in its own frame, as Specify does.
+- **Speed.** Hole-pattern recognition is fast on plates with hundreds of equal holes.
+
+### Breaking (Rust API)
+
+- Public structs and enums are `#[non_exhaustive]`; build them with the new constructors or
+  `Default`, and give a `match` on their enums a `_` arm.
+- `correspond` and `correspond_with` return `CorrespondError`, not a `String` error.
+- `dimensioning::Kind::Location` takes a `direction` instead of an `axis` index.
+- `dimensioning::Policy` gains `draft_angle_max_deg`; `Input.inclined` includes draft faces.
+- `part_input` and `published_records` are no longer public.
+
+### Breaking (Python)
+
+- Every function returns Python objects, not JSON text: drop the `json.loads`.
+- `correspond(old, new)` also takes fingerprints.
+- Every refusal raises `QuiddityError`, a `ValueError` with a `code`; `quiddity.pmi` raises
+  `PmiError`.
+
+Recognition JSON stays schema `/6`; the new fields are additions. `correspond` reads fingerprints
+`/4` as well as `/5`.
+
+### Known issues
+
+- Solid Edge redraws recognised PMI at its own text size, which swamps a small part: quiddity
+  writes no annotation placeholders (#416, planned for 0.7.1).
+- Solid Edge keeps our datums and location dimensions as named items in its "Symbolic PMI Group",
+  while tolerances and sizes become its own objects. A tolerance citing a datum set up by a single
+  target is shown from our graphics only.
+- NIST's STEP File Analyzer still warns that a callout is not in a saved view (#397).
+- Computed values are written unrounded, to full precision; how values are rounded is to be
+  decided for 0.8 (#252).
+- Dimensions between drafted faces can be drawn metres outside the part.
+- In Solid Edge, line, area and curve datum targets appear as an unnamed "Datum Point".
+- A location measured from a datum is valid in the schema and Solid Edge reads it, but other
+  software has not been tested with it.
+- On faces that meshing never settles, meshing still costs more than 0.6.0: 1.19× and 1.55× on
+  the two reporter files (median wall-clock, Linux x86_64), about 1.4× by instructions. The rest
+  is planned for 0.7.1 (#419).
+- A quad lying exactly on the 1e-7 cocircular threshold can still mesh differently on wasm32 and
+  native; CI does not yet compare the two (#413).
+- In an isometric view, callouts in different planes can overlap; holes on one axis keep their
+  callouts at the middle of the face; a datum-target symbol may lie across the part's outline.
+- #408: three presentation sign tests could still decide on rounding noise on tilted or
+  symmetric parts. #410: some triangles still face inward on open-shell parts. #411: on Windows,
+  building the CLI with ThinLTO overflows rustc's stack.
+
+## 0.7.0 release candidates
+
+The candidates' own entries, newest first, kept as history. Each lists what it changed from the
+candidate before.
+
+### 0.7.0-rc.9 (2026-12-01)
+
+#### Fixed
 
 - For #409: meshing a face that refinement cannot settle (it runs all 40 rounds) costs much
   less again. Each round read every triangle's tie-breaking from scratch, the inside triangles
@@ -31,9 +132,9 @@ in [docs/alpha1.md](docs/alpha1.md).
   back: its general notes no longer read mirrored. The view now looks from the side the Notes
   view faces.
 
-## 0.7.0-rc.8 (2026-12-01)
+### 0.7.0-rc.8 (2026-12-01)
 
-### Added
+#### Added
 
 - `json::presentation::generated_around(semantic, part, placed) -> Result<Arranged>`
   (`presentation` feature): `semantic`'s items laid out with `placed`'s callouts, dimension and
@@ -44,7 +145,7 @@ in [docs/alpha1.md](docs/alpha1.md).
   presentation. For a live preview that adds unsaved suggestions around what Save writes. See
   `docs/pmi-json.md`.
 
-### Changed
+#### Changed
 
 - PMI presentation has one layout (#348): `json::presentation::generated` now places every
   graphic as `pmi::write` writes it (callouts, linear dimensions, the notes block), to a
@@ -70,7 +171,7 @@ in [docs/alpha1.md](docs/alpha1.md).
   graphics; placed at the best available" warnings, one per callout the layout found no clear
   spot for.
 
-### Fixed
+#### Fixed
 
 - Correspondence of a part with itself is "unchanged" with every face carried to itself, even
   when two faces are near-coincident (two one-face shells 0.1 µm apart came back "changed"
@@ -111,7 +212,7 @@ in [docs/alpha1.md](docs/alpha1.md).
   up, framing the part), so it is a saved view and opens the right way up (Solid Edge opened
   it from below, text mirrored). A rewrite removes the previous model with its camera.
 
-### Known limits
+#### Known limits
 
 - Callouts in different annotation planes are kept apart only in their own planes' views: in
   an isometric view two of them can overlap (the mounting plate's 76 dimension and datum B).
@@ -122,9 +223,9 @@ in [docs/alpha1.md](docs/alpha1.md).
   A2, A3, B1, B2, B3, B4 and C1 (A1, B1 and B3 lie inside the casting's cavity, hidden from
   every principal direction). Their symbols are not moved off their surfaces' planes.
 
-## 0.7.0-rc.7 (2026-11-30)
+### 0.7.0-rc.7 (2026-11-30)
 
-### Changed
+#### Changed
 
 - `dimensioning`: with no datum fixing an axis, the automatic origin (`Origin::Automatic`, and a
   named `Origin::Datum` that does not resolve) is the minimum end when a principal plane lies on
@@ -144,7 +245,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 - PMI presentation: a turned knurl gets a leader callout, "⌀10 AFTER KNURL; STRAIGHT KNURL P1",
   linked to its `turned_knurl` (#401).
 
-### Fixed
+#### Fixed
 
 - PMI presentation placement (#403, the one-rule faults):
   - A control frame stacks on the same plane as its size, keyed by faces. The mounting plate's
@@ -159,9 +260,9 @@ in [docs/alpha1.md](docs/alpha1.md).
     mid-thickness instead of at a hole's mouth; extension lines that cross callouts; one
     layout engine shared by `generated` and `pmi::write`.
 
-## 0.7.0-rc.6 (2026-11-30)
+### 0.7.0-rc.6 (2026-11-30)
 
-### Added
+#### Added
 
 - `haecceity::pmi::target_faces(part, pmi)` (for specify-pmi#317): for each target of each
   datum, the part faces it lies on, keyed by datum, label, target id and number. `Stated` when
@@ -219,7 +320,7 @@ in [docs/alpha1.md](docs/alpha1.md).
   Otherwise it measures from what the datum rests on. Misusing it is refused as "a datum can
   only be a location's end". Feature-origin locations are written as before.
 
-### Changed
+#### Changed
 
 - PMI write, add mode (for specify-pmi#317): a planned datum whose label the file sets up by
   datum targets is resolved to the file's datum when the planned datum feature is exactly the
@@ -231,7 +332,7 @@ in [docs/alpha1.md](docs/alpha1.md).
   faces). Any other mismatch is refused as before, and for a datum set up by targets the
   refusal names the targets' faces and the planned ones.
 
-### Fixed
+#### Fixed
 
 - NIST SFA conformance of written PMI (CAx-IF PMI 4.1), for #395:
   - every datum target has its `property_definition`, an area or curve target too (§6.6.1,
@@ -249,9 +350,9 @@ in [docs/alpha1.md](docs/alpha1.md).
   faces 238/239 as (-0, 1, 0) while Specify states (0, 1, 0), so the planned derived axis read
   back as "not written".
 
-## 0.7.0-rc.5 (2026-11-30)
+### 0.7.0-rc.5 (2026-11-30)
 
-### Fixed
+#### Fixed
 
 - Hole-pattern recognition is fast on plates with hundreds of equal holes: bolt-circle
   search kept its seen circles in a list scanned once per hole triple, and now keeps them in a
@@ -265,7 +366,7 @@ in [docs/alpha1.md](docs/alpha1.md).
   `Part::face_anchor` takes the largest triangle, so a face's anchor can move where its mesh
   changed.
 
-### Tests
+#### Tests
 
 - For #394: haecceity's `face_moments` test binary again checks `Part::face_moments` area and
   centroid against an independent Green's-theorem integration (restored from before #378, now
@@ -273,9 +374,9 @@ in [docs/alpha1.md](docs/alpha1.md).
   NIST parts (467 of 490 faces: planes, cylinders, cones, spheres, tori, holed and seamed faces),
   within specify-core's 1e-6, with a floor on the faces checked per part.
 
-## 0.7.0-rc.4 (2026-11-30)
+### 0.7.0-rc.4 (2026-11-30)
 
-### Breaking (Rust API)
+#### Breaking (Rust API)
 
 - `dimensioning::Kind::Location`'s `axis: usize` is now `direction: Point`, the unit normal of the
   planes it measures (a principal location is along `[1, 0, 0]`, `[0, 1, 0]` or `[0, 0, 1]`), so
@@ -289,7 +390,7 @@ in [docs/alpha1.md](docs/alpha1.md).
   the `inclined plane` (draft) or `inclined origin` deferrals: `plan` applies the draft limit
   and adds them (see Changed). Code reading those fields directly sees different contents.
 
-### Added
+#### Added
 
 - `correspondence::Entry` facts for callers that reword a revision diff (additive, absent when
   false or unset): on a face entry, `trimmed` (an adapted face, or a carried one where no
@@ -432,7 +533,7 @@ in [docs/alpha1.md](docs/alpha1.md).
   latitude–longitude grid and a whole torus or cylindrical band as a regular grid, otherwise
   `triangulate`), ported from Specify's `triangulate.rs`.
 
-### Changed
+#### Changed
 
 - `dimensioning::plan` applies `Policy::draft_angle_max_deg`, not `Input::from_recognition`, so
   the same `Input` plans under either draft limit (Specify's process answer: 0° machined,
@@ -489,7 +590,7 @@ in [docs/alpha1.md](docs/alpha1.md).
   locations, pitches and pattern supports use them; the hole's id and its depths keep the floor
   (CTC-05's hole 37.38 is located on 37; string_post's 17.19 on 17).
 
-### Fixed
+#### Fixed
 
 - `pmi::write`: derived aspects whose explicit supplemental points are equal each get their own
   point, so GRM-03's PMI (four pairs of derived aspects on faces with equal axis points) is now
@@ -591,16 +692,16 @@ in [docs/alpha1.md](docs/alpha1.md).
   can attach the two ⌀16.4 counterbores of a through hole to their own cylinders instead of the
   whole hole. The bore's diameter, and planned output, are unchanged.
 
-### Tests
+#### Tests
 
 - No Python fixtures remain: `tests/fixtures/captured/` and the last Python-captured inputs
   (classify, probes, patches) are gone; tests read the corpus and named parts and assert rules
   or specific results. One corpus change alarm (`corpus_summary`) replaces the `corpus` and
   `kernel` snapshots and `inventory_floor.json` (#386).
 
-## 0.7.0-rc.3 (2026-11-29)
+### 0.7.0-rc.3 (2026-11-29)
 
-### Added
+#### Added
 
 - `dimensioning::Size::start`, `Hole::start` and `Required::start`: the faces a depth is measured
   from (the planar surface the hole opens on, with its coplanar faces in the body); empty when
@@ -634,7 +735,7 @@ in [docs/alpha1.md](docs/alpha1.md).
   a new turned end chamfer only trimmed, proved on their edges in the new frame (Specify's
   `fold_end_chamfers`), so a flat the chamfer cut into is not read as moved.
 
-### Fixed
+#### Fixed
 
 - The dimensioning plan states no `bore.depth` for a hole whose bottom is unknown: the bore's
   extent is not an established blind drilling depth. It is conveyed with that reason instead
@@ -671,7 +772,7 @@ in [docs/alpha1.md](docs/alpha1.md).
   (was 92.08), CTC-04's counterbored 12 mm bores 40 (was 20), and the floors these depths
   measure need no separate location.
 
-### Changed
+#### Changed
 
 - The dimensioning plan never anchors a location to the bounding box (`envelope:*`, a support
   with no faces). Where a bound has no principal plane, locations and the overall extent measure
@@ -686,7 +787,7 @@ in [docs/alpha1.md](docs/alpha1.md).
   locations. The group comes from the published recognition, a second recognition run inside
   `Input::from_recognition` (about a third of its instructions on cgb202).
 
-### Tests
+#### Tests
 
 - Table-driven unit tests pin every refusal of the section values, cylindrical end surfaces and
   section-recess records.
@@ -699,15 +800,15 @@ in [docs/alpha1.md](docs/alpha1.md).
   (placement invariance, ray parity, exact curves, analytic and independently integrated
   values, haecceity's own PMI read-back). NIST's published expected rows stay.
 
-## 0.7.0-rc.2 (2026-11-29)
+### 0.7.0-rc.2 (2026-11-29)
 
-### Fixed
+#### Fixed
 
 - A far step's planned depth (`far_steps.<i>.depth` in dimensioning) starts where the axis meets
   its tilted far entry plane, as a near step's does (#284), not at the trimmed wall's far reach:
   CTC-02's 115 mm far steps read 19.91329, not 21.92. Recognition records are unchanged.
 
-### Changed
+#### Changed
 
 - The dimensioning plan locates the recognised step levels on every frame axis itself, as
   shoulders on their own axis, so callers no longer add them (Specify did, from 0.5.5). A
@@ -717,9 +818,9 @@ in [docs/alpha1.md](docs/alpha1.md).
   families are located too: an interim location until the planner dimensions those families
   after 0.7.0. Recognition records and snapshots are unchanged.
 
-## 0.7.0-rc.1 (2026-11-28)
+### 0.7.0-rc.1 (2026-11-28)
 
-### Breaking (Rust API)
+#### Breaking (Rust API)
 
 - `Correspondence` gains the `verdict` and `alternatives` fields and is now `#[non_exhaustive]`,
   so later fields will not break code that reads it. Code that built a `Correspondence` literal
@@ -754,7 +855,7 @@ in [docs/alpha1.md](docs/alpha1.md).
   the documentation: they are not a library API, and `quiddity serve`'s JSON lines are the
   stable interface.
 
-### Breaking (Python)
+#### Breaking (Python)
 
 - Every function returns Python objects, not JSON text: `recognise`, `recognise_with_evidence`,
   `evidence`, `anchor`, `anchors`, `fingerprints`, `correspond`, `parts`, `solid_inertia`,
@@ -772,7 +873,7 @@ in [docs/alpha1.md](docs/alpha1.md).
   `QuiddityError`. Manifest functions raise it with `bad_request`. Error messages of calls that read
   a STEP file now begin with the path (`<bytes>:` for bytes).
 
-### Python: one part of an assembly, in the caller's frame
+#### Python: one part of an assembly, in the caller's frame
 
 - `recognise`, `fingerprints`, `evidence`, `anchor`, `anchors` and `correspond` take an optional
   `part=`, so one part of an assembly is recognised in its own frame and face numbering, as
@@ -784,7 +885,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 - An integer is accepted wherever `"pN"` is, and the reverse: `recognise_product` and
   `recognise_products` take `7` for `"p7"`, and `quiddity.pmi`'s `part` takes `"p7"` for `7`.
 
-### CLI: `--part`
+#### CLI: `--part`
 
 - `quiddity <file> --part N`, `quiddity evidence --part N`, `quiddity fingerprints --part N`
   and `quiddity correspond --part N` (or `--old-part N --new-part M`) work on one distinct part
@@ -794,19 +895,19 @@ in [docs/alpha1.md](docs/alpha1.md).
 - The stderr of `quiddity evidence` and `quiddity fingerprints` for an unreadable or broken
   STEP file now begins with the path: `quiddity: <path>: <reason>` (it was `quiddity: <reason>`).
 
-### Serve: `part`
+#### Serve: `part`
 
 - `recognise` takes an optional `part` and `correspond` takes `part` (both revisions), or
   `old_part` and `new_part`: an integer or `"pN"`. A missing part, a malformed one, both forms
   together, or a part for a revision given as fingerprints is `bad_request`.
 
-### Rust API
+#### Rust API
 
 - Added `serve::{recognise_file_part, recognise_bytes_part, fingerprints_file_part,
   read_selected_part, load_part_file, load_part_bytes, parse_part}` and
   `file_api::{evidence_file_part, fingerprints_file_part}`.
 
-### Added
+#### Added
 
 - Holes gain an optional `far_steps` list (`{diameter, depth, faces}`, widest first): the
   counterbore- and spotface-class enlargements at the far end of a through hole, opposite the
@@ -827,12 +928,12 @@ in [docs/alpha1.md](docs/alpha1.md).
 - haecceity `hlr::Exact` and `hlr::Class` derive `Serialize` (feature `json`) and `Deserialize`
   (`json-import`) in serde's default form, so saved projections need no mirror types.
 
-### Documentation
+#### Documentation
 
 - The README no longer claims the same results on Windows: Windows wheels are built and the
   Python tests run there, but recognition results are checked only on Linux and macOS (#345).
 
-### Correspondence
+#### Correspondence
 
 - `correspond` gives a `verdict`: `unchanged`, `symmetric` or `changed`. For a symmetric part
   (another alignment fits as well) `alternatives` lists the old to new face map under each other
