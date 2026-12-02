@@ -464,8 +464,9 @@ fn read_profile(
 }
 
 /// One planar face's outer wire as ordered lines and arcs
-/// (`RecognitionEvidence.planar_outer_profile`); *face* is an index into `part.faces`. Inner loops are counted and excluded; non-native
-/// curves and unproved body ownership refuse (the body check first).
+/// (`RecognitionEvidence.planar_outer_profile`); *face* is an index into `part.faces`, and an
+/// index outside it panics. Inner loops are counted and excluded; non-native curves and unproved
+/// body ownership refuse (the body check first).
 ///
 /// Body ownership is the topological validity `Part::solid_is_valid` proves. This is a pure
 /// function of the part, so callers that ask repeatedly cache it.

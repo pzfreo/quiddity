@@ -251,10 +251,6 @@ pub(crate) use features::turned_steps::recognise_turned_steps;
 
 #[cfg(test)]
 #[allow(unused_imports)]
-pub(crate) use features::outer_profile::planar_outer_profile;
-
-#[cfg(test)]
-#[allow(unused_imports)]
 pub(crate) use features::section_recess_family::build_section_recess_document;
 
 #[cfg(test)]
