@@ -424,6 +424,9 @@ impl Ctx<'_> {
             }
         }
         self.propagate(&mut fwd, &mut back);
+        if self.pair_trimmed(&mut fwd, &mut back, &ambiguous) {
+            self.propagate(&mut fwd, &mut back);
+        }
 
         let mut entries = Vec::with_capacity(n);
         let mut candidate_of = vec![false; m];
@@ -497,6 +500,64 @@ impl Ctx<'_> {
             .filter(|&b| back[b].is_none() && !candidate_of[b])
             .collect();
         (entries, new_faces)
+    }
+
+    /// Pairs, last, an aligned old face left unmatched with a new face left unmatched that lies on
+    /// its very surface (the same placed surface and parameters, as `trimmed` tells it), is
+    /// smaller, and borders a new face with no partner: its trim shrank where a new feature (an
+    /// end chamfer) cut its rim (#434). Each must be the other's only such face. Its area and
+    /// whole adjacency may have changed past the cost cut-off, so no cost decides it. Whether any
+    /// pair was made.
+    fn pair_trimmed(
+        &self,
+        fwd: &mut [Option<usize>],
+        back: &mut [Option<usize>],
+        ambiguous: &BTreeMap<usize, Vec<usize>>,
+    ) -> bool {
+        if !self.aligned {
+            return false;
+        }
+        let candidate: Vec<bool> = {
+            let mut c = vec![false; back.len()];
+            for &b in ambiguous.values().flatten() {
+                c[b] = true;
+            }
+            c
+        };
+        let (frame, tol) = (self.frame(), self.tolerances());
+        let fits = |a: usize, b: usize| {
+            let (was, now) = (&self.old.faces[a], &self.new.faces[b]);
+            matches!((was.area, now.area), (Some(x), Some(y))
+                if y < x && !same_value(x, y, tol.area_rel))
+                && now.neighbours.iter().any(|(h, _)| back[*h].is_none())
+                && was.parameters.len() == now.parameters.len()
+                && was.parameters.iter().all(|(k, x)| {
+                    now.parameters
+                        .get(k)
+                        .is_some_and(|y| same_value(*x, *y, self.th.same_rel))
+                })
+                && super::moved::on_surface(was, now, &frame, [0.0; 3], tol) == Some(true)
+        };
+        let olds: Vec<usize> = (0..fwd.len())
+            .filter(|&a| fwd[a].is_none() && !ambiguous.contains_key(&a))
+            .collect();
+        let news: Vec<usize> = (0..back.len())
+            .filter(|&b| back[b].is_none() && !candidate[b])
+            .collect();
+        let pairs: Vec<(usize, usize)> = olds
+            .iter()
+            .flat_map(|&a| news.iter().map(move |&b| (a, b)))
+            .filter(|&(a, b)| fits(a, b))
+            .collect();
+        let mut made = false;
+        for &(a, b) in &pairs {
+            if pairs.iter().filter(|p| p.0 == a || p.1 == b).count() == 1 {
+                fwd[a] = Some(b);
+                back[b] = Some(a);
+                made = true;
+            }
+        }
+        made
     }
 
     /// Spreads matches across the adjacency graph until none is clear: an unmatched old face

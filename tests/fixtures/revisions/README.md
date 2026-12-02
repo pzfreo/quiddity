@@ -17,3 +17,8 @@ revision enlarges all four to Ø8. Its recipe is the `symplate` case of
 `tools/make_revision_fixtures.py`; its two files were written alone (build123d 0.13.0) and its
 `expected.json` case added by hand, so the other pairs' files and the cases from other recipes
 are unchanged.
+
+`shaft_chamfered.*` (#434) is a Ø20 × 60 shaft along z with a Ø30 × 10 collar at z 10 to 20; the
+new revision adds a 1.5 mm chamfer on the top end. Its recipe is the `shaft_chamfered` case of
+`tools/make_revision_fixtures.py`; like `symplate`, its two files were written alone (build123d
+0.13.0) and its `expected.json` case added by hand.

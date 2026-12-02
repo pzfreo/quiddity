@@ -110,6 +110,9 @@ Faces matter for datums and GD&T targets.
   after alignment (the same surface, overlapping by at least 80%).
 - **Propagate** by adjacency signature over the attributed adjacency graph, preferring a face of
   the same surface type when breaking ties.
+- **Trimmed, last:** when aligned, an old face still unmatched pairs with the one unmatched new
+  face on its very surface that is smaller and borders a new face (its rim cut by a new end
+  chamfer), however much its area and adjacency changed (#434).
 - **Classify** with the same five classes as features.
 
 ### Output

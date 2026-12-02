@@ -23,8 +23,10 @@ from build123d import (
     Axis,
     Box,
     Cylinder,
+    GeomType,
     Pos,
     Rot,
+    chamfer,
     export_step,
     fillet,
 )
@@ -368,6 +370,53 @@ def cases():
             ],
         )
     )
+
+    # #434: a turned shaft, Ø20 × 60 along z with a Ø30 × 10 collar off-centre along it
+    # (z 10 to 20); the new revision adds a 1.5 mm chamfer on the top end. The top end plane
+    # keeps its surface but shrinks, and its one neighbour is now the new cone: it is the same
+    # face, adapted (area and adjacency changed), not orphaned.
+    def shaft(end_chamfer):
+        s = Pos(0, 0, 30) * Cylinder(10, 60) + Pos(0, 0, 15) * Cylinder(15, 10)
+        if end_chamfer:
+            top = s.edges().filter_by(GeomType.CIRCLE).sort_by(Axis.Z)[-1]
+            s = chamfer(top, end_chamfer)
+        return s
+
+    out.append(
+        dict(
+            name="shaft_chamfered",
+            old=shaft(0.0),
+            new=shaft(1.5),
+            aligned=True,
+            # The top end plane, old face 2, is new face 3.
+            face_expect=[
+                {"old": 2, "new": 3, "class": "adapted", "changes": ["area", "adjacency"]}
+            ],
+            expect=[
+                dict(
+                    label="the end chamfer added",
+                    family="chamfers",
+                    class_="new",
+                    old_at=None,
+                    new_at=[0.0, 0.0, 59.23],
+                ),
+                dict(
+                    label="the turned body gained the chamfer",
+                    family="turned_bodies",
+                    class_="adapted",
+                    old_at=[0.0, 0.0, 27.0],
+                    new_at=[0.0, 0.0, 26.64],
+                ),
+                dict(
+                    label="the shaft's top diameter shortened by the chamfer",
+                    family="turned_steps",
+                    class_="adapted",
+                    old_at=[0.0, 0.0, 40.0],
+                    new_at=[0.0, 0.0, 39.25],
+                ),
+            ],
+        )
+    )
     return out
 
 
@@ -392,6 +441,7 @@ def main():
             dict(
                 name=case["name"],
                 aligned=case["aligned"],
+                **({"face_expect": case["face_expect"]} if "face_expect" in case else {}),
                 expect=[
                     {("class" if k == "class_" else k): v for k, v in e.items()}
                     for e in case["expect"]
