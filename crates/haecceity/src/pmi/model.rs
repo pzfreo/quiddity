@@ -3308,7 +3308,7 @@ impl Note {
 /// `draughting_model_item_association` relates to the note (PMI practice §7.3, the link from
 /// semantic PMI to its presentation): to the note's property definition, or to a shape aspect
 /// that is the note's alone (the aspect it is on, which nothing refers to but its usages, its
-/// presentation and the note: specify-core's notes on faces).
+/// presentation and the note).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]

@@ -90,89 +90,32 @@ fn callout_faces(r: &PmiRead, defs: &[PartDefinition], p: usize, c: &Callout) ->
     faces
 }
 
-/// specify-core's notes on faces: each thread or knurl note's callout is related by a
-/// `draughting_model_item_association` to the note's own shape aspect, which identifies its face
-/// (`geometric_item_specific_usage`). draftwright-rust reads the same faces from the raw file
-/// (`PartReader::presentation`: the part's callouts named like the note's representation, their
-/// aspects' items); haecceity keeps each part's own callouts, so on the assembly each part's
-/// 'internal thread' note has its own face.
+/// Notes attach to faces only through links the file states. specify-core's pre-release files
+/// write each thread or knurl note on the part, followed by an aspect naming its face that its
+/// callout's `draughting_model_item_association` relates to; nothing links the note to that
+/// aspect (only the order written did), so the note stays on the part with no callout. A note
+/// stated on such an aspect (its property definition's `definition`) is on its faces and has
+/// the callout related to the aspect.
 #[test]
-fn specify_core_notes_carry_their_callouts_and_faces() {
-    // (file, part shape, note's property definition, callout name, face): the chain is note
-    // → aspect (anchored by `notes_on_faces`) → usage → face, and aspect ← association → callout.
-    let cases: [(&str, u64, u64, &str, u64); 7] = [
-        // #444 'external thread'; aspect #446, usage #447 → #17; association #540 → #452.
-        (
-            "bolt_thread_knurl",
-            4,
-            444,
-            "External thread requirement",
-            17,
-        ),
-        // #475 'knurl'; aspect #477, usage #478 → #197; association #541 → #483.
-        ("bolt_thread_knurl", 4, 475, "Knurl requirement", 197),
-        // The plate (#34): #1526; aspect #1528, usage #1529 → #905; association #1607 → #1534.
-        (
-            "assembly_plate_pin",
-            34,
-            1526,
-            "Internal thread requirement",
-            905,
-        ),
-        // The pin (#971): #1621; aspect #1623, usage #1624 → #1138; association #1692 → #1629.
-        (
-            "assembly_plate_pin",
-            971,
-            1621,
-            "Internal thread requirement",
-            1138,
-        ),
-        // #689; aspect #691, usage #692 → #573; association #818 → #697.
-        (
-            "thumbwheel_thread_knurl",
-            4,
-            689,
-            "Internal thread requirement",
-            573,
-        ),
-        // #722; aspect #724, usage #725 → #479; association #819 → #730.
-        ("thumbwheel_thread_knurl", 4, 722, "Knurl requirement", 479),
-        // #3157; aspect #3159, usage #3160 → #2617; association #3217 → #3165.
-        (
-            "string_post_tapped",
-            4,
-            3157,
-            "Internal thread requirement",
-            2617,
-        ),
+fn notes_take_faces_and_callouts_only_by_stated_links() {
+    // (file, part shape, note's property definition): each note's aspect is unlinked.
+    let cases: [(&str, u64, u64); 8] = [
+        ("bolt_thread_knurl", 4, 444),
+        ("bolt_thread_knurl", 4, 475),
+        ("assembly_plate_pin", 34, 1526),
+        ("assembly_plate_pin", 971, 1621),
+        ("thumbwheel_thread_knurl", 4, 689),
+        ("thumbwheel_thread_knurl", 4, 722),
+        ("thumbwheel_thread_knurl", 4, 749),
+        ("string_post_tapped", 4, 3157),
     ];
-    for (file, shape, pdef, name, face) in cases {
+    for (file, shape, pdef) in cases {
         let (r, defs) = read(&format!("specify/{file}.step.gz"));
-        let p = part_of(&defs, shape);
-        let n = note(&r, p, pdef);
-        assert_eq!(n.callouts.len(), 1, "{file} #{pdef}: {:?}", n.callouts);
-        let c = &n.callouts[0];
-        assert_eq!(c.name, name, "{file} #{pdef}");
-        assert_eq!(callout_faces(&r, &defs, p, c), [face], "{file} #{pdef}");
-        // The callout's feature is the note's own.
-        assert_eq!(
-            n.on,
-            Some(NoteOwner::Feature(c.features[0])),
-            "{file} #{pdef}"
-        );
+        let n = note(&r, part_of(&defs, shape), pdef);
+        assert_eq!(n.on, None, "{file} #{pdef}");
+        assert!(n.callouts.is_empty(), "{file} #{pdef}: {:?}", n.callouts);
     }
-    // The thumbwheel's external thread: #749; aspect #751, usage #752 → #138; association
-    // #820 → #757.
-    let (r, defs) = read("specify/thumbwheel_thread_knurl.step.gz");
-    let n = note(&r, 0, 749);
-    assert_eq!(n.callouts[0].name, "External thread requirement");
-    assert_eq!(callout_faces(&r, &defs, 0, &n.callouts[0]), [138]);
-    // Part notes nothing presents (#780 surface texture, #784 edge condition, #788 general
-    // tolerances: no association names them, and they are on the part).
-    for pdef in [780, 784, 788] {
-        assert!(note(&r, 0, pdef).callouts.is_empty(), "#{pdef}");
-    }
-    // Every note of every specify-core file has at most the callouts above.
+    // No note of any specify-core file has a callout.
     for file in [
         "assembly_plate_pin",
         "bolt_thread_knurl",
@@ -185,18 +128,27 @@ fn specify_core_notes_carry_their_callouts_and_faces() {
         let (r, _) = read(&format!("specify/{file}.step.gz"));
         for (p, part) in r.parts.iter().enumerate() {
             for n in &part.notes {
-                let presented = matches!(
-                    n.kind.as_str(),
-                    "internal thread" | "external thread" | "knurl"
-                );
-                assert_eq!(
-                    n.callouts.len(),
-                    usize::from(presented),
-                    "{file} part {p}: {n:?}"
-                );
+                assert!(n.callouts.is_empty(), "{file} part {p}: {n:?}");
             }
         }
     }
+    // The bolt's external-thread aspect #446 (usage #447 → #17; association #540 → callout
+    // #452), with a note stated on it.
+    let (r, defs) = bolt_with(
+        "#2000=DESCRIPTIVE_REPRESENTATION_ITEM('surface finish','Ra 0.8');
+#2001=REPRESENTATION('surface finish requirement',(#2000),#399);
+#2002=PROPERTY_DEFINITION('manufacturing requirement','surface finish',#446);
+#2003=PROPERTY_DEFINITION_REPRESENTATION(#2002,#2001);",
+    );
+    let n = note(&r, 0, 2002);
+    assert_eq!(n.kind, "surface finish");
+    assert_eq!(n.callouts.len(), 1, "{:?}", n.callouts);
+    let c = &n.callouts[0];
+    assert_eq!(c.name, "External thread requirement");
+    assert_eq!(callout_faces(&r, &defs, 0, c), [17]);
+    assert_eq!(n.on, Some(NoteOwner::Feature(c.features[0])));
+    // The part note written before the aspect stays as it was.
+    assert_eq!(note(&r, 0, 444).on, None);
 }
 
 /// An attribute set holds its property definition's description and its general property:
@@ -305,11 +257,9 @@ fn a_callout_on_the_property_definition_and_what_is_not_held() {
     let f = found(2010);
     assert_eq!(f.kind, FindingKind::NotModelled);
     assert_eq!(f.ids, [2010, 10, 2002]);
-    // The existing notes are as before.
-    assert_eq!(
-        note(&r, 0, 444).callouts[0].name,
-        "External thread requirement"
-    );
+    // The existing notes are as before: the external thread note #444 is on the part with no
+    // callout (nothing the file states links it to its aspect's callout).
+    assert!(note(&r, 0, 444).callouts.is_empty());
 }
 
 #[test]

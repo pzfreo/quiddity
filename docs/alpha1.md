@@ -135,7 +135,7 @@ Each against its "met when" in `upstream-needs.md`.
   (`900c556`); `step_parts.rs` `a_wrapped_part_takes_its_assemblys_name`,
   `an_empty_product_name_is_its_id`.
 - **U10** specify-core's notes on faces: *met* (`0b56d47`); `pmi_read.rs`
-  `specify_core_notes_on_faces_are_anchored`; OpenCascade reads `thumbwheel_notes_add`
+  `specify_core_notes_on_faces_are_anchored` (removed 2 Dec 2026 with the file-order note rule); OpenCascade reads `thumbwheel_notes_add`
   (`d4e9a45`, `opencascade_reads_the_written_files` (removed 29 Nov 2026)).
 - **U11** face moments to 1e-6: (a) *met*, every corpus face has moments (`f0e2104`;
   `face_moments.rs` `cgb217_face_29_has_moments`). (b) *deferred*, blocked on a maintainer
