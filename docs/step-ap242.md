@@ -2240,6 +2240,37 @@ Placed text insertion frames are carried by AP242 annotation placeholders beside
 the tessellated strokes; edition-1 inputs with placements upgrade to edition 4.
 Documents without placements keep existing output bytes and schemas.
 
+#### A clear space beside each callout's text (#431)
+
+A caller may ask the layout to keep a clear space beside every semantic callout's text with
+`pmi::write::LayoutOptions::clear_space_beside_text: Some([width, height])`, in the part's text
+height (`[3.4, 2.]` is 3.4 text heights wide and 2 high). The same options go to every layout entry
+point: `json::presentation::generated_with_layout` (the live scene), `pmi::write::write_with_layout`,
+`json::write_with_layout` and `json::presentation::read_with_layout`; one engine lays the callouts
+out, so a written file places them as the generated presentation shows them for the same request.
+The default asks for nothing: the layout and the written bytes are unchanged.
+
+The space stands in the callout's annotation plane, against the start edge of its text box or
+frame: its corner on that edge (`origin`) is the text box's lower-left, it runs back along the text
+direction (`x_axis`) by its width and up by its height. During placement it is part of the
+callout's footprint for every callout kind (dimensions, frames, datum symbols and targets, feature
+notes, surface symbols, thread and knurl callouts, measured dimensions, whose dimension-line break
+widens over it): other callouts' text, frames, clear spaces, leaders and extension and dimension
+lines in its plane keep out of it, and a spot whose own leader crosses it loses. Each laid callout
+reports it as the optional `Graphic.clear_space` (`origin`, `x_axis`, `normal`, `width`, `height`
+in millimetres, and `clear`, whether the callout found a clear spot). The general-notes block is no
+callout and has none. With the request, the written annotation placeholder's axis placement is the
+space's `origin` (the text box's lower-left, also for a datum's frame and a datum target's circle,
+which are otherwise placed at their centres), its x axis the text direction, its z axis the
+plane's normal and its line spacing the text height.
+
+Read back with the same request, a callout's clear space is computed only from its annotation
+placeholder by that rule: origin, axes and line spacing, nothing else. A callout without a
+placeholder reports none, and the strokes are never measured for it. Every file is read the same
+way, as standard AP242, whoever wrote it; `clear` is then whether no read-back callout ink in the
+space's plane lies inside it. The space is kept only while every write passes the same request: a
+save without it lays the callouts out without the space, and they may move.
+
 Source placement requires the `presentation` drawing feature. With `json-import`
 but without `presentation`, the Rust and JSON APIs refuse a nonempty source input
 with a clear feature error, before writing anything. Ordinary writes without source

@@ -16,6 +16,9 @@ in [docs/alpha1.md](docs/alpha1.md).
   each flagged with a `LevelDraft` giving its angle and the lowest and highest heights it spans.
   Off by default, so flat levels and the dimensioning planner are unchanged (#424).
 - `haecceity::hlr::drawn_faces` is public: the faces a hidden-line view draws (#428).
+- `LayoutOptions::clear_space_beside_text`: on request the callout layout keeps a clear space
+  beside each callout's text start and reports it as `Graphic.clear_space`, the same when the
+  callout is read back from a written file's annotation placeholder (#431). Off by default.
 
 ### Fixed
 
