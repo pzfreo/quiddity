@@ -798,6 +798,10 @@ type IdentityInput<'a> = (
     &'a BTreeSet<(PartId, String, usize)>,
 );
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the writer's inputs plus the JSON path's and the layout options"
+)]
 fn write_inner(
     doc: &Document,
     parts: &[PartDefinition],

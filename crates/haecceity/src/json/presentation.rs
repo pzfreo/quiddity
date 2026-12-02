@@ -547,7 +547,8 @@ pub fn read_with_layout(
         .map(|p| (p.id.clone(), p.normal))
         .collect();
     // Every read-back callout's ink, with its plane's normal where known.
-    let mut ink: Vec<(Option<[f64; 3]>, Vec<[f64; 3]>)> = Vec::new();
+    type Ink = (Option<[f64; 3]>, Vec<[f64; 3]>);
+    let mut ink: Vec<Ink> = Vec::new();
     let mut seen = BTreeSet::new();
     for g in out.items.values().flatten().chain(&out.unlinked) {
         if !seen.insert((g.id.clone(), g.name.clone(), g.step_ids.clone())) {

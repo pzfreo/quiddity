@@ -901,6 +901,28 @@ pub(crate) fn quantized(x: f64, step: f64) -> i64 {
     (x / step).round() as i64
 }
 
+/// Whether segment `s` stays out of the interior of convex quadrilateral `quad`, both seen
+/// along `normal` (separating axes), touching or within `tolerance` of its edges allowed.
+#[cfg_attr(not(feature = "json"), allow(dead_code))]
+pub(crate) fn segment_clears_quad(quad: &[V3; 4], s: [V3; 2], normal: V3, tolerance: f64) -> bool {
+    let edges = (0..4)
+        .map(|i| sub(quad[(i + 1) % 4], quad[i]))
+        .chain(std::iter::once(sub(s[1], s[0])));
+    edges.filter_map(|e| unit(cross(normal, e))).any(|axis| {
+        let span = |points: &[V3]| {
+            points
+                .iter()
+                .fold([f64::INFINITY, f64::NEG_INFINITY], |r, p| {
+                    let t = dot(*p, axis);
+                    [r[0].min(t), r[1].max(t)]
+                })
+        };
+        let a = span(quad);
+        let b = span(&s);
+        (a[0] - b[1]).max(b[0] - a[1]) >= -tolerance
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1111,26 +1133,4 @@ mod tests {
             );
         }
     }
-}
-
-/// Whether segment `s` stays out of the interior of convex quadrilateral `quad`, both seen
-/// along `normal` (separating axes), touching or within `tolerance` of its edges allowed.
-#[cfg_attr(not(feature = "json"), allow(dead_code))]
-pub(crate) fn segment_clears_quad(quad: &[V3; 4], s: [V3; 2], normal: V3, tolerance: f64) -> bool {
-    let edges = (0..4)
-        .map(|i| sub(quad[(i + 1) % 4], quad[i]))
-        .chain(std::iter::once(sub(s[1], s[0])));
-    edges.filter_map(|e| unit(cross(normal, e))).any(|axis| {
-        let span = |points: &[V3]| {
-            points
-                .iter()
-                .fold([f64::INFINITY, f64::NEG_INFINITY], |r, p| {
-                    let t = dot(*p, axis);
-                    [r[0].min(t), r[1].max(t)]
-                })
-        };
-        let a = span(quad);
-        let b = span(&s);
-        (a[0] - b[1]).max(b[0] - a[1]) >= -tolerance
-    })
 }
