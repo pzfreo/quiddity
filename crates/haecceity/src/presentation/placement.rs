@@ -443,6 +443,57 @@ impl Layout {
                                     )
                             })
                             .count()
+                        // As a callout's space (`draw_columns`): its own ink (the symbol and its
+                        // tip) stays out, as do the extension lines to come and, in the projected
+                        // views, the other callouts; and its ink out of the other spaces.
+                        + lines
+                            .iter()
+                            .filter(|line| !line_clears(line, space, normal, self.height, 0.))
+                            .count()
+                        + self
+                            .corridors
+                            .iter()
+                            .filter(|(line, n)| {
+                                geom::dot(*n, normal).abs() >= 1. - 1e-6
+                                    && geom::dot(geom::sub(line[0], space[0]), normal).abs()
+                                        <= 0.5 * self.height
+                                    && line.windows(2).any(|seg| {
+                                        super::linear::projected_clearance(space, seg, normal)
+                                            < 0.2 * self.height
+                                    })
+                            })
+                            .count()
+                        + self
+                            .callouts
+                            .iter()
+                            .filter(|other| {
+                                let other_normal = geom::cross(
+                                    geom::sub(other[1], other[0]),
+                                    geom::sub(other[3], other[0]),
+                                );
+                                !super::linear::VIEWS.into_iter().all(|view| {
+                                    (geom::dot(normal, view).abs() < 1e-8
+                                        && geom::dot(other_normal, view).abs() < 1e-8)
+                                        || polygon_clearance(space, other, view)
+                                            >= 0.2 * self.height
+                                })
+                            })
+                            .count()
+                        + lines
+                            .iter()
+                            .filter(|line| {
+                                self.spaces.iter().any(|(other, n)| {
+                                    geom::dot(*n, normal).abs() > 1. - 1e-6
+                                        && !line_clears(
+                                            line,
+                                            other,
+                                            normal,
+                                            self.height,
+                                            0.1 * self.height,
+                                        )
+                                })
+                            })
+                            .count()
                 });
             if best
                 .as_ref()
@@ -473,6 +524,9 @@ impl Layout {
         self.occupied_normals.push(Some(placed.normal));
         if let Some(space) = space {
             self.keep_space(space, placed.normal);
+            for line in &placed.lines {
+                self.keep_line(line.clone(), placed.normal);
+            }
             if collisions > 0 && !c.notation().is_empty() {
                 self.unclear.push(c.notation());
             }

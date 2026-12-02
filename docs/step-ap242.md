@@ -2276,7 +2276,9 @@ placeholder reports none, and the strokes are never measured for it. Every file 
 way, as standard AP242, whoever wrote it; `clear` is then whether no read-back callout ink in the
 space's plane lies inside it. A placeholder whose `geometric_set` holds a `cartesian_point` beside
 its axis placement has its space a fifth of a text height beyond that point, against the text
-direction, level with the text box; a set without a point has its space beside the text start. The space is kept only while every write passes the same request: a
+direction, level with the text box; a set without a point has its space beside the text start. Read-back takes the first `cartesian_point` in a placeholder's `geometric_set` as that end,
+whoever wrote the file, so a file from other software that carries such a point also gets the space
+outside the extension line. The space is kept only while every write passes the same request: a
 save without it lays the callouts out without the space, and they may move.
 
 Source placement requires the `presentation` drawing feature. With `json-import`
