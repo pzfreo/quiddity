@@ -1423,8 +1423,12 @@ fn polygon_clearance(a: &[V3], b: &[V3], view: V3) -> f64 {
         .fold(super::linear::projected_clearance(a, b, view), f64::max)
 }
 
-/// Compare annotations in parallel planes by their projected boxes too.
+/// Compare annotations in parallel planes by their projected boxes too. Boxes `padding` apart
+/// are clear, to a millionth of it: the layout sets boxes exactly there, and a box sized from
+/// the text height can land exactly there too (#430: a datum flag 2h wide beside a dimension's
+/// label), so rounding noise must not decide it (#406).
 pub(crate) fn boxes_overlap(a: Bounds, b: Bounds, padding: f64) -> bool {
+    let padding = padding - 1e-6 * padding.abs();
     (0..3)
         .filter(|&k| (a.max[k] - a.min[k]).abs() > 1e-9 || (b.max[k] - b.min[k]).abs() > 1e-9)
         .all(|k| a.min[k] < b.max[k] + padding && a.max[k] + padding > b.min[k])

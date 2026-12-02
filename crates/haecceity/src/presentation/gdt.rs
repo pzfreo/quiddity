@@ -344,7 +344,8 @@ pub fn cad_datum_target(label: &str, size: Option<(bool, &str)>) -> Laid {
     laid.frame_strokes = 1;
     laid.arcs.push(circle([0., 0.], r));
     laid.text_symbols = true;
-    laid.cad_font = true;
+    // Not `cad_font`: placed at the stroke font's scale, as before #430. At the text height
+    // the larger circles stand past the #403 proximity bound on NIST CTC-02 (B2, B4, C1).
     laid.cell_boxes = vec![[[-r, -r], [r, 0.]]];
     lower.place(
         h,

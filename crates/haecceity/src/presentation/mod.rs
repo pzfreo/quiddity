@@ -50,8 +50,9 @@ pub struct Callout {
     pub size: [f64; 2],
     /// Draftwright's leader-bend scope symbol: one ring for all-around, two for all-over.
     pub leader_rings: u8,
-    /// Text drawn in the CAD fonts at [`gdt::TEXT_HEIGHT`] (frames, datum flags, datum
-    /// targets) rather than the stroke font at [`STROKE_TEXT_HEIGHT`].
+    /// Text drawn in the CAD fonts at [`gdt::TEXT_HEIGHT`] and placed so that it is the part's
+    /// text height (control frames, datum flags), rather than at the stroke font's
+    /// [`STROKE_TEXT_HEIGHT`].
     pub(crate) cad_font: bool,
 }
 
