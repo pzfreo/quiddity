@@ -94,9 +94,14 @@ extent on all three samples. No sheet layout engine is imported.
 Capital height is **0.5 mm + 1.8% of the largest part extent**, converted to the file's units:
 0.68 mm on a 10 mm part, 2.3 mm on the 100 mm plate and 5.9 mm on a 300 mm part. Every
 callout, frames and datum flags included, is drawn at that one height, however long it is; the
-placement search finds it room. The one exception is a paragraph note (three or more lines):
-it still shrinks so its width stays within 32% of the part extent, so a long requirements list
-does not dwarf the part. A short linear span retains its fit-between-arrows cap. This replaces 0.8%-only text, which was unreadable in the plate's fit view. Unresolved
+placement search finds it room. Three exceptions:
+
+- A paragraph of three or more lines (a long requirements note, or a surface symbol with three
+  or more parameter lines) still shrinks so its width stays within 32% of the part extent, so a
+  long requirements list does not dwarf the part.
+- A datum target's label and circle stay at 5/6 of the height (the stroke font's scale): at the
+  full height the larger circles stand past the #403 proximity bound on NIST CTC-02 (B2, B4, C1).
+- A short linear span retains its fit-between-arrows cap. This replaces 0.8%-only text, which was unreadable in the plate's fit view. Unresolved
 bare-number slots are no longer reserved for dimensions subsequently drawn by the ladder;
 those discarded slots had pushed frames unnecessarily far away.
 
