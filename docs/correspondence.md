@@ -111,8 +111,10 @@ Faces matter for datums and GD&T targets.
 - **Propagate** by adjacency signature over the attributed adjacency graph, preferring a face of
   the same surface type when breaking ties.
 - **Trimmed, last:** when aligned, an old face still unmatched pairs with the one unmatched new
-  face on its very surface that is smaller and borders a new face (its rim cut by a new end
-  chamfer), however much its area and adjacency changed (#434).
+  face on its very surface (same placed surface and parameters) that is smaller and borders any
+  unmatched new face, whose other neighbours are all partners of the old face's neighbours, and
+  whose centroid is within the radius of a disc of the old face's area of the old centroid. Each
+  must be the other's only such face; area and adjacency may have changed however much (#434).
 - **Classify** with the same five classes as features.
 
 ### Output

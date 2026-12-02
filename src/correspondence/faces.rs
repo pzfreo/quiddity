@@ -508,6 +508,13 @@ impl Ctx<'_> {
     /// end chamfer) cut its rim (#434). Each must be the other's only such face. Its area and
     /// whole adjacency may have changed past the cost cut-off, so no cost decides it. Whether any
     /// pair was made.
+    ///
+    /// The fingerprints hold no boundary, so the new face is placed within the old one from what
+    /// they do hold: every neighbour of the new face that has a partner is the partner of one of
+    /// the old face's neighbours, across an edge of the same kind (it kept those edges, and
+    /// gained only new faces), and its centroid is no farther from the old one's than the radius
+    /// of a disc of the old face's area (about an axisymmetric alignment's line, by distance along
+    /// and from it). So a coplanar face elsewhere that grew is not taken for a removed one.
     fn pair_trimmed(
         &self,
         fwd: &mut [Option<usize>],
@@ -537,6 +544,13 @@ impl Ctx<'_> {
                         .is_some_and(|y| same_value(*x, *y, self.th.same_rel))
                 })
                 && super::moved::on_surface(was, now, &frame, [0.0; 3], tol) == Some(true)
+                && now.neighbours.iter().all(|(h, arc)| {
+                    back[*h].is_none_or(|g| was.neighbours.iter().any(|(x, k)| *x == g && k == arc))
+                })
+                && was.area.is_some_and(|x| {
+                    self.gap(was.centroid, now.centroid)
+                        <= (x / std::f64::consts::PI).sqrt() + tol.position
+                })
         };
         let olds: Vec<usize> = (0..fwd.len())
             .filter(|&a| fwd[a].is_none() && !ambiguous.contains_key(&a))
