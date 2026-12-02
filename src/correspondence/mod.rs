@@ -348,8 +348,10 @@ pub(crate) fn caller_space_recognise(part: &Part) -> Recognition {
 ///   the faces of two-fold and four-fold symmetric parts as anchors; RANSAC needs only one clean
 ///   hypothesis among them.
 /// - `min_inliers` and `min_inlier_fraction`: at least three anchors, and half of those with a
-///   candidate, must agree. The aligned revision pairs keep at least 70% of their 8 to 15 anchors; the thickened
-///   plate (every face but one changed) keeps none and is unaligned, as it should be.
+///   candidate, must agree. The aligned revision pairs keep at least 55% of their 7 to 26
+///   anchors, the surviving axis lines and planes of changed faces among them (#427): the
+///   thickened plate (every face but its top and bottom changed in area) keeps 16 of 17. With
+///   these anchors the values needed no retuning.
 /// - `cutoff` and `margin`, on the revision pairs: matched features cost 0.06 to 0.5 (a moved
 ///   hole 0.24, a grown pattern 0.5), so the cut-off of 1 leaves room above the worst. Unaligned,
 ///   swapping two identical holes 20 mm apart on the 100 mm plate costs about 0.064 and 5 to

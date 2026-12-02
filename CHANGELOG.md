@@ -19,11 +19,25 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- `correspond` aligns a revision changed nearly everywhere from what survived the change: the
+  axis lines of cylinders, cones and tori with unchanged radii, planes with neighbours of the
+  same kinds, and a hole pattern's axis line, besides the unchanged faces and features (#427).
+  A plate made thicker, saved turned top for bottom or a half turn, now pairs every face and
+  feature right; before it was matched unaligned, in the identity frame, and swapped holes and
+  side faces.
 - `pmi::write` and the JSON writer give each semantic item's callout an annotation placeholder
   whose `line_spacing` is the drawn text height, datums included, so an importer that redraws PMI
   from it (Solid Edge 2026) sizes the text to the part instead of its own default (#416). AP242
   edition 1 files, which have no placeholders, are written as before. A presentation read
   from a file's bare placeholder (position and line spacing only) asks for no placement.
+
+### Known issues
+
+- When nothing survives a revision (no three unchanged or surviving anchors agree),
+  `correspond` still matches unaligned, by position in the identity frame: right only if the
+  new revision was not turned, and nothing checks that (#427).
+- A symmetric part that changed takes the symmetric copy nearest the identity, and reports
+  `alignment.symmetric` but no `alternatives`, which are listed for unchanged parts only (#427).
 
 ## 0.7.0 (2026-12-02)
 
