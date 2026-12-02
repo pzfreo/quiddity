@@ -4,6 +4,15 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## Unreleased
+
+### Fixed
+
+- `pmi::write` and the JSON writer give each semantic item's callout an annotation placeholder
+  whose `line_spacing` is the drawn text height, datums included, so an importer that redraws PMI
+  from it (Solid Edge 2026) sizes the text to the part instead of its own default (#416). AP242
+  edition 1 files, which have no placeholders, are written as before.
+
 ## 0.7.0 (2026-12-02)
 
 0.7.0 moves the work that Specify and Draftwright used to do for themselves into quiddity, so
