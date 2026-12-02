@@ -15,6 +15,13 @@ in [docs/alpha1.md](docs/alpha1.md).
   inclined to the height axis up to that many degrees whose faces span more than the level band),
   each flagged with a `LevelDraft` giving its angle and the lowest and highest heights it spans.
   Off by default, so flat levels and the dimensioning planner are unchanged (#424).
+- `quiddity validate <file.step>`, `quiddity.validate(step)` and `quiddity::file_api::validate`: a STEP file's instances
+  checked against the AP242 EXPRESS schema (`express::Edition::validate_document`, against the
+  file's edition when haecceity has its table, else edition 4) and the rules
+  `express_rules::check_all` evaluates, printed as JSON with each violation's instance,
+  entity, kind, attribute, rule and detail. Exits 1 when there are violations. Not a full
+  conformance check; [docs/validate.md](docs/validate.md) lists what is and is not checked
+  (#456).
 - `haecceity::hlr::drawn_faces` is public: the faces a hidden-line view draws (#428).
 - `json::presentation::read_with_form`: a file's presentation read back with polyline roles and
   text placements recovered by form, as the fallback behind the file's own annotation
