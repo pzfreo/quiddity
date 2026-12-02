@@ -226,9 +226,7 @@ impl Layout {
     /// A small fixed list of interior stations avoids existing annotation ink.
     pub fn surface(&mut self, sites: &[(V3, V3)], c: &Callout) -> Option<Placed> {
         let tip = c.strokes.first()?[1];
-        let scale = c
-            .scale_to(self.height)
-            .min(0.32 * self.bounds.max_extent().max(self.height) / c.size[0].max(1.));
+        let scale = text_scale(c, self.height, self.bounds.max_extent());
         let local = c.polylines();
         let mut best = None;
         for &(anchor, outward) in sites {
@@ -479,9 +477,7 @@ impl Layout {
                 for p in callouts[i].polylines().iter().flatten() {
                     ink.add([p[0], p[1], 0.]);
                 }
-                let scale = callouts[i].scale_to(self.height).min(
-                    0.32 * self.bounds.max_extent().max(self.height) / callouts[i].size[0].max(1.),
-                );
+                let scale = text_scale(callouts[i], self.height, self.bounds.max_extent());
                 let y = if i == n - 1 { gap / 2. } else { above + gap } - ink.min[1] * scale;
                 above = y + ink.max[1] * scale;
                 rows_y[i] = y;
@@ -491,9 +487,7 @@ impl Layout {
                 for p in c.polylines().iter().flatten() {
                     ink.add([p[0], p[1], 0.]);
                 }
-                let scale = c
-                    .scale_to(self.height)
-                    .min(0.32 * self.bounds.max_extent().max(self.height) / c.size[0].max(1.));
+                let scale = text_scale(c, self.height, self.bounds.max_extent());
                 let offset = if hole {
                     let y = if i == 0 {
                         gap / 2. - ink.min[1] * scale
@@ -777,10 +771,9 @@ impl Layout {
         let (face, feature_extent) = placement;
         let [along, outward, normal] = basis;
         let h = self.height;
-        let scale = packing.scale.unwrap_or_else(|| {
-            c.scale_to(h)
-                .min(0.32 * self.bounds.max_extent().max(h) / c.size[0].max(1.))
-        });
+        let scale = packing
+            .scale
+            .unwrap_or_else(|| text_scale(c, h, self.bounds.max_extent()));
         let local = c.polylines();
         let mut ink = Bounds::empty();
         for p in local.iter().flatten() {
@@ -1488,6 +1481,27 @@ pub(crate) fn source(
         ));
     }
     lines
+}
+
+/// A paragraph note: a callout whose text runs to [`PARAGRAPH_LINES`] lines or more.
+const PARAGRAPH_LINES: usize = 3;
+
+/// The scale that draws *c*'s text at the part's text height *h* (#430: one text height per
+/// part, whatever a callout's length). The one exception is a paragraph note (three or more
+/// lines, such as a long list of requirements): it still shrinks so its width stays within 32%
+/// of the part's extent, so a long note does not dwarf the part it describes.
+fn text_scale(c: &Callout, h: f64, extent: f64) -> f64 {
+    let lines: usize = c
+        .letters
+        .iter()
+        .map(|t| t.text.lines().count().max(1))
+        .sum();
+    let scale = c.scale_to(h);
+    if lines >= PARAGRAPH_LINES {
+        scale.min(0.32 * extent.max(h) / c.size[0].max(1.))
+    } else {
+        scale
+    }
 }
 
 /// The generated and supplied placements use the same bottom-edge attachment.
