@@ -589,6 +589,7 @@ fn snapped_reversed_height_orders_body_levels_and_end_flags_in_the_published_sen
             y_span: Some((-1., 1.)),
             body_key: None,
             height_axis: 'z',
+            draft: None,
         })
         .collect();
     let raw = Features {
@@ -649,6 +650,7 @@ fn levels_along_the_frames_x_publish_their_own_axes() {
         y_span: Some((1., 2.)),
         body_key: None,
         height_axis: 'x',
+        draft: None,
     };
     let raw = Features {
         step_levels: vec![level.clone()],
@@ -702,6 +704,7 @@ fn levels_along_the_frames_x_publish_their_own_axes() {
                 y_span: Some((1., 2.)),
                 body_key: None,
                 height_axis: 'z',
+                draft: None,
             }],
             ..Features::default()
         },

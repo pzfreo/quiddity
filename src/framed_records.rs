@@ -61,7 +61,7 @@ use crate::features::gussets::{GussetRib, GussetRibPattern};
 use crate::features::hole_patterns::HolePattern;
 use crate::features::holes::{CounterBore, HoleRecord};
 use crate::features::interior_voids::InteriorVoid;
-use crate::features::levels::{FaceLevel, RiserEvidence};
+use crate::features::levels::{FaceLevel, LevelDraft, RiserEvidence};
 use crate::features::oblique_through_steps::ObliqueThroughStep;
 use crate::features::oriented_chamfers::OrientedChamfer;
 use crate::features::oriented_slots::{OrientedSlot, OrientedSlotPattern};
@@ -2815,6 +2815,7 @@ fn face_level(out: &mut Out, r: FaceLevel) -> FaceLevel {
         y_span,
         body_key,
         height_axis,
+        draft,
     } = r;
     let body_key = out.body_key(body_key, "body_key");
     let Some(axes) = z_kept(out, height_axis) else {
@@ -2824,15 +2825,25 @@ fn face_level(out: &mut Out, r: FaceLevel) -> FaceLevel {
                 out.mark(path);
             }
         }
+        if draft.is_some() {
+            out.mark("draft");
+        }
         return FaceLevel {
             z,
             x_span,
             y_span,
             body_key,
             height_axis,
+            draft,
         };
     };
-    let z = out.coordinate(2, z, "z");
+    let mut z = out.coordinate(2, z, "z");
+    // A drafted level's ends stay ascending, and its z stays the draft's `lo`.
+    let draft = draft.map(|d| {
+        let (lo, hi) = out.interval(2, (d.lo, d.hi), "draft");
+        z = lo;
+        LevelDraft { lo, hi, ..d }
+    });
     let x = x_span.map(|s| out.interval(0, s, "x_span"));
     let y = y_span.map(|s| out.interval(1, s, "y_span"));
     let (x_span, y_span) = if axes[0].0 == 0 { (x, y) } else { (y, x) };
@@ -2842,6 +2853,7 @@ fn face_level(out: &mut Out, r: FaceLevel) -> FaceLevel {
         y_span,
         body_key,
         height_axis,
+        draft,
     }
 }
 

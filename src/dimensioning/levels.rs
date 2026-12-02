@@ -395,6 +395,7 @@ pub(super) fn recognise(
     let opts = crate::FaceLevelOptions {
         tol: Some(0.5),
         min_area_frac: 0.01,
+        drafted_levels_max_deg: None,
     };
     let levels = evidence::face_levels_with_faces(part, &opts);
     let mut zs: Vec<_> = levels
@@ -1176,6 +1177,7 @@ mod tests {
                 y_span: None,
                 body_key: None,
                 height_axis: 'z',
+                draft: None,
             }],
             body_key: None,
             height_axis: 'z',
