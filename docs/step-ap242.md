@@ -2014,7 +2014,7 @@ identically.
 Replace repairs haecceity's own legacy descriptive metadata:
 the ordering property identifies a JSON-written part's consumed descriptive PMI
 (excluding supplemental source geometry), and representations marked
-`haecceity.pmi/1 attribute` (below) identify producer-owned text directly. Oversized retained legacy
+`haecceity.pmi/1 attribute` (above) identify producer-owned text directly. Oversized retained legacy
 descriptive items become ordered chunk containers **at their original ids**,
 keeping every incoming reference and logical value. Their ids appear in `rewritten`.
 Foreign unconsumed records and presentation are not classified as producer metadata.
