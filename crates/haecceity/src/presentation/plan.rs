@@ -53,6 +53,8 @@ pub(crate) struct Input<'a> {
     /// Graphics already placed, fixed obstacles for everything laid out here (file units):
     /// their ink, plane normal and x axis, and their extension and dimension lines.
     pub obstacles: Vec<Obstacle>,
+    /// The clear space asked for beside each callout's text start, in text heights (#431).
+    pub clear_space: Option<[f64; 2]>,
 }
 
 /// A fixed graphic the layout keeps clear of (`json::presentation::generated_around`).
@@ -76,6 +78,9 @@ pub(crate) struct Output {
     /// Each laid-out graphic's notation and placement, by its index in `graphics`.
     #[cfg_attr(not(feature = "json"), allow(dead_code))]
     pub drawn: BTreeMap<usize, (super::Callout, Placed)>,
+    /// Each laid-out callout's clear space (#431), by its index in `graphics`, when one was
+    /// asked for. The notes block has none: it is no callout.
+    pub clear_spaces: BTreeMap<usize, super::placement::ClearSpace>,
 }
 
 /// Lays out every graphic of the part, in a fixed order: the measured dimensions' extension
@@ -100,7 +105,9 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
                 bounds.add(p);
             }
         }
-        Layout::with_unit(bounds, factor)
+        let mut layout = Layout::with_unit(bounds, factor);
+        layout.set_clear_space(inp.clear_space);
+        layout
     };
     let planes = inp.planes.as_ref();
     let measurements = inp.measurements.as_ref();
@@ -547,6 +554,8 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
         }
         let mut packed = presentation::placement::Layout::with_unit(bounds, factor);
         packed.share_edges(&local_layout);
+        packed.set_clear_space(inp.clear_space);
+        packed.inherit_spaces(&local_layout);
         for (_, _, _, plane, lines) in &placed {
             packed.reserve_ink(lines, plane[1], plane[2]);
         }
@@ -701,6 +710,15 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
             .as_ref()
             .ok_or_else(|| "missing linear measurements".to_string())?;
         let mut ladder = linear::Ladder::compact(part.bounds());
+        // #431: the callouts' clear spaces are kept clear of the dimensions, and theirs of
+        // what follows.
+        ladder.set_clear_space(inp.clear_space);
+        for (space, normal) in local_layout.spaces() {
+            ladder.keep_space(
+                space.iter().map(|p| p.map(|x| x * factor)).collect(),
+                *normal,
+            );
+        }
         for o in &inp.obstacles {
             let mut b = crate::geom::Bounds::empty();
             for p in o.ink.iter().chain(&o.lines).flatten() {
@@ -737,6 +755,9 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
         for (i, m) in order {
             let c = presentation::dimension_in(&inp.pmi.dimensions[i], inp.pmi);
             let p = ladder.draw(m, &c).placed;
+            if inp.clear_space.is_some() && !ladder.was_spaced() {
+                unclear.push(c.notation());
+            }
             // The ladder works in millimetres; everything else here is in file units.
             let file = |q: V3| q.map(|x| x / factor);
             let p = Placed {
@@ -751,6 +772,13 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
                     .collect(),
                 ..p
             };
+            if let Some(space) = local_layout.clear_space_of(&c, &p, true) {
+                let corners = space_polygon(&space);
+                local_layout.keep_space(corners, p.normal);
+                for line in &p.lines {
+                    local_layout.keep_line(line.clone(), p.normal);
+                }
+            }
             drawn.insert(inp.symbols.len() + i, (c, p.clone()));
             let g = &mut graphics[inp.symbols.len() + i];
             g.3 = [p.origin, p.normal, p.along];
@@ -1016,6 +1044,19 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
 
     unclear.extend(local_layout.unclear().iter().cloned());
     unclear.dedup();
+    // #431: each callout's clear space by the one rule, from its placement.
+    let mut clear_spaces = BTreeMap::new();
+    if inp.clear_space.is_some() {
+        for (&i, (c, p)) in &drawn {
+            if graphics[i].1 == "note" || graphics[i].4.is_empty() {
+                continue;
+            }
+            if let Some(space) = local_layout.clear_space_of(c, p, !unclear.contains(&c.notation()))
+            {
+                clear_spaces.insert(i, space);
+            }
+        }
+    }
     warnings.extend(unclear.into_iter().map(|name| {
         format!(
             "{name}: no spot clear of the part and the other graphics; placed at the best available"
@@ -1028,7 +1069,20 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
         warnings,
         text_height: local_layout.text_height(),
         drawn,
+        clear_spaces,
     })
+}
+
+/// A clear space's corners, as the layout keeps them.
+fn space_polygon(s: &super::placement::ClearSpace) -> Vec<V3> {
+    let up = crate::geom::cross(s.normal, s.x_axis);
+    let back = crate::geom::add(s.origin, crate::geom::scale(s.x_axis, -s.width));
+    vec![
+        s.origin,
+        back,
+        crate::geom::add(back, crate::geom::scale(up, s.height)),
+        crate::geom::add(s.origin, crate::geom::scale(up, s.height)),
+    ]
 }
 
 /// A target's ink on its surface, `at(u, v)` mapping the placement's XY plane (§6.6.1

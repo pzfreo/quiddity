@@ -113,6 +113,69 @@ mod source_presentation;
 /// refused. Carried source strings exceeding it produce [`LongStringWarning`]s.
 pub const MAX_STRING_LITERAL_BYTES: usize = super::text::MAX_LITERAL_BYTES;
 
+/// What a caller asks of the generated callout layout, the same for every layout entry point:
+/// [`write_with_layout`], `json::write_with_layout`, `json::presentation::generated_with_layout`
+/// and `json::presentation::read_with_layout`. The default asks for nothing and lays callouts out
+/// exactly as [`write`] does.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct LayoutOptions {
+    /// A clear space kept beside each semantic callout's text start (#431), width × height in
+    /// the part's text height (`[3.4, 2.]` is 3.4 text heights wide and 2 high). It stands in
+    /// the callout's annotation plane against the start edge of its text box (or frame), its
+    /// lower corner at the text box's lower-left: the box spans
+    /// `origin − u·x_axis + v·(normal × x_axis)`, `0 ≤ u ≤ width`, `0 ≤ v ≤ height`. The layout
+    /// keeps other callouts' text, frames, leaders, extension and dimension lines and clear
+    /// spaces in that plane out of it, and the callout's own leader too, and reports it with
+    /// the callout. Ignored without the `presentation` feature. The space is kept only while
+    /// every write passes the same request: a write without it lays callouts out without the
+    /// space and they may move.
+    pub clear_space_beside_text: Option<[f64; 2]>,
+}
+
+impl LayoutOptions {
+    /// These options with a clear space of `size` (width × height, in text heights) beside
+    /// each callout's text start.
+    #[must_use]
+    pub fn with_clear_space_beside_text(mut self, size: [f64; 2]) -> Self {
+        self.clear_space_beside_text = Some(size);
+        self
+    }
+    /// Refuses a clear space that is not two positive, finite sizes.
+    pub fn check(&self) -> Result<(), String> {
+        match self.clear_space_beside_text {
+            Some(s) if !s.iter().all(|v| v.is_finite() && *v > 0.) => Err(format!(
+                "clear_space_beside_text must be two positive finite sizes, not {s:?}"
+            )),
+            _ => Ok(()),
+        }
+    }
+    /// The clear space's corners for a text box whose lower-left is `origin` (text direction
+    /// `x_axis`, plane normal `normal`), at text height `text_height`: the corner on the text
+    /// start edge first, then along −x, up, and back. The one rule generation and read-back
+    /// share (from a file, `origin` and the axes are the callout's annotation placeholder's and
+    /// `text_height` its line spacing).
+    pub fn clear_space_corners(
+        &self,
+        origin: [f64; 3],
+        x_axis: [f64; 3],
+        normal: [f64; 3],
+        text_height: f64,
+    ) -> Option<[[f64; 3]; 4]> {
+        use crate::geom::{add, cross, scale, unit};
+        let [w, h] = self.clear_space_beside_text?.map(|v| v * text_height);
+        let x = unit(x_axis)?;
+        let up = unit(cross(unit(normal)?, x))?;
+        let back = add(origin, scale(x, -w));
+        Some([
+            origin,
+            back,
+            add(back, scale(up, h)),
+            add(origin, scale(up, h)),
+        ])
+    }
+}
+
 /// What [`write`] does with each named part's existing PMI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -647,6 +710,19 @@ pub fn write(
     mode: Mode,
     policy: PresentationPolicy,
 ) -> Result<(Edit, WriteReport), WriteError> {
+    write_with_layout(doc, parts, pmi, mode, policy, &LayoutOptions::default())
+}
+
+/// [`write`] with the caller's [`LayoutOptions`] for the generated callouts (#431). With the
+/// default options it is [`write`].
+pub fn write_with_layout(
+    doc: &Document,
+    parts: &[PartDefinition],
+    pmi: &[(PartId, PartPmi)],
+    mode: Mode,
+    policy: PresentationPolicy,
+    layout: &LayoutOptions,
+) -> Result<(Edit, WriteReport), WriteError> {
     write_inner(
         doc,
         parts,
@@ -657,6 +733,7 @@ pub fn write(
         &[],
         #[cfg(feature = "json-import")]
         None,
+        layout,
     )
 }
 
@@ -673,7 +750,16 @@ pub fn write_with_presentation(
     policy: PresentationPolicy,
     presentation: &[(PartId, crate::json::presentation::Presentation)],
 ) -> Result<(Edit, WriteReport), WriteError> {
-    write_inner(doc, parts, pmi, mode, policy, presentation, None)
+    write_inner(
+        doc,
+        parts,
+        pmi,
+        mode,
+        policy,
+        presentation,
+        None,
+        &LayoutOptions::default(),
+    )
 }
 
 /// The JSON path supplies item ids; the ordinary writer always supplies None.
@@ -691,6 +777,7 @@ pub(crate) fn write_identified(
     kept_graphics: &BTreeSet<(PartId, String, usize)>,
     policy: PresentationPolicy,
     presentation: &[(PartId, crate::json::presentation::Presentation)],
+    layout: &LayoutOptions,
 ) -> Result<(Edit, WriteReport), WriteError> {
     write_inner(
         doc,
@@ -700,6 +787,7 @@ pub(crate) fn write_identified(
         policy,
         presentation,
         Some((ids, protected, kept_graphics)),
+        layout,
     )
 }
 
@@ -721,7 +809,9 @@ fn write_inner(
         crate::json::presentation::Presentation,
     )],
     #[cfg(feature = "json-import")] identity: Option<IdentityInput<'_>>,
+    layout: &LayoutOptions,
 ) -> Result<(Edit, WriteReport), WriteError> {
+    layout.check().map_err(WriteError::Parts)?;
     let attempt = |allow| {
         write_attempt(
             doc,
@@ -734,6 +824,7 @@ fn write_inner(
             #[cfg(feature = "json-import")]
             identity,
             allow,
+            layout,
         )
     };
     // Discover eligibility in the retained edition first. Refused writes never
@@ -764,6 +855,7 @@ fn write_attempt(
     )],
     #[cfg(feature = "json-import")] identity: Option<IdentityInput<'_>>,
     allow_notes_upgrade: bool,
+    layout: &LayoutOptions,
 ) -> Result<(Edit, WriteReport, notes_view::State), WriteError> {
     #[cfg(feature = "json-import")]
     let (identifiers, protected, kept_graphics) = identity
@@ -884,7 +976,8 @@ fn write_attempt(
     let mut refusals = Vec::new();
     let mut plans = Vec::new();
     for (p, part_pmi) in &order {
-        let plan = PartPlan::new(doc, &parts[p.0], *p, part_pmi, &read, mode)?;
+        let mut plan = PartPlan::new(doc, &parts[p.0], *p, part_pmi, &read, mode)?;
+        plan.clear_space = layout.clear_space_beside_text;
         #[cfg(feature = "json-import")]
         let plan = {
             let mut plan = PartPlan {
@@ -2972,6 +3065,9 @@ struct PartPlan<'a> {
     id: PartId,
     pmi: &'a PartPmi,
     mode: Mode,
+    /// #431: the caller's clear space beside each callout's text, in text heights.
+    #[cfg_attr(not(feature = "presentation"), allow(dead_code))]
+    clear_space: Option<[f64; 2]>,
     refusals: Vec<Refusal>,
     /// The part's shape representation and its context.
     shape_rep: u64,
@@ -3091,6 +3187,7 @@ impl<'a> PartPlan<'a> {
             id,
             pmi,
             mode,
+            clear_space: None,
             refusals: Vec::new(),
             shape_rep,
             context,
@@ -4942,6 +5039,7 @@ impl<'a> PartPlan<'a> {
                 placed: source,
                 kept: kept_callout_points(self.doc, em.removed),
                 obstacles: Vec::new(),
+                clear_space: self.clear_space,
             })
             .map_err(WriteError::Internal)?;
             for (_, labels, _) in symbols {
@@ -4968,10 +5066,14 @@ impl<'a> PartPlan<'a> {
                     continue;
                 }
                 graphics.push((rs, kind, name, plane, lines));
+                // #431: with a clear space requested, the text box lower-left its space stands
+                // beside (a datum's frame and a datum target's circle are laid out about their
+                // centres), so that the space read back from the placeholder is the one laid out.
                 anchors.push(
-                    out.drawn
+                    out.clear_spaces
                         .get(&index)
-                        .map(|(_, p)| p.text_origin)
+                        .map(|s| s.origin)
+                        .or_else(|| out.drawn.get(&index).map(|(_, p)| p.text_origin))
                         .filter(|o| o.iter().all(|x| x.is_finite())),
                 );
             }

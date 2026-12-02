@@ -574,3 +574,287 @@ fn stroked_is_optional_boolean_independent_of_graphic_source() {
     literal["text_placements"][0]["stroked"] = json!("yes");
     assert!(presentation::validate(&value).is_err());
 }
+
+// #431: a clear space beside each callout's text start, kept by the layout and read back from
+// the callout's annotation placeholder alone.
+const SPACE: [f64; 2] = [3.4, 2.];
+
+fn spaced() -> pmi::write::LayoutOptions {
+    pmi::write::LayoutOptions::default().with_clear_space_beside_text(SPACE)
+}
+
+/// The plate with its producer's PMI: (document, semantic, B-rep).
+fn plate() -> (Document, json::Semantic, haecceity::brep::Part) {
+    let doc = load("tests/fixtures/xcaf/pmi_plate.geom.step.gz");
+    let defs = read_part_definitions(doc.bytes()).unwrap();
+    let semantic = json::from_str(
+        &std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/xcaf/pmi_plate.pmi.json"),
+        )
+        .unwrap(),
+        &json::Anchors::read(&doc, &defs[0]),
+    )
+    .unwrap();
+    let part = haecceity::step::read_part(doc.bytes(), &defs[0]).unwrap();
+    (doc, semantic, part)
+}
+
+/// Each distinct graphic once.
+fn graphics(p: &Presentation) -> Vec<&Graphic> {
+    let mut out: Vec<&Graphic> = vec![];
+    for g in p.items.values().flatten().chain(&p.unlinked) {
+        if !out.iter().any(|o| o.id == g.id) {
+            out.push(g);
+        }
+    }
+    out
+}
+
+fn same_space(a: &presentation::ClearSpace, b: &presentation::ClearSpace, scale: f64) -> bool {
+    let close = |x: f64, y: f64| (x - y).abs() <= 1e-6 * scale;
+    (0..3).all(|k| {
+        close(a.origin[k], b.origin[k])
+            && (a.x_axis[k] - b.x_axis[k]).abs() <= 1e-6
+            && (a.normal[k] - b.normal[k]).abs() <= 1e-6
+    }) && close(a.width, b.width)
+        && close(a.height, b.height)
+}
+
+#[test]
+fn clear_space_written_by_pmi_write_and_read_back_by_json_write_is_the_generated_one() {
+    let (doc, semantic, part) = plate();
+    let defs = read_part_definitions(doc.bytes()).unwrap();
+    let generated =
+        presentation::generated_with_layout(&semantic, &part, &Presentation::default(), &spaced())
+            .unwrap()
+            .presentation;
+    let spaces: Vec<_> = graphics(&generated)
+        .into_iter()
+        .filter_map(|g| g.clear_space.clone())
+        .collect();
+    assert!(spaces.len() > 3, "{} clear spaces", spaces.len());
+    let scale = part.bounds().max_extent();
+    // Without the request the presentation reports none, as before.
+    let plain = presentation::generated(&semantic, &part).unwrap();
+    assert!(graphics(&plain).iter().all(|g| g.clear_space.is_none()));
+
+    // (a) pmi::write with the same request places each callout's placeholder at its space.
+    let (edit, _) = pmi::write::write_with_layout(
+        &doc,
+        &defs,
+        &[(PartId(0), semantic.pmi.clone())],
+        pmi::write::Mode::Replace,
+        pmi::write::PresentationPolicy::default(),
+        &spaced(),
+    )
+    .unwrap();
+    let written = Document::parse(doc.apply(&edit).unwrap().bytes).unwrap();
+    let wdefs = read_part_definitions(written.bytes()).unwrap();
+    let wread = pmi::read(&written, &wdefs).unwrap();
+    let wsemantic =
+        json::identify(wread.parts[0].clone(), Some(&wread.identifiers.parts[0])).unwrap();
+    let back =
+        presentation::read_with_layout(&written, &wread, PartId(0), &wsemantic, &spaced()).unwrap();
+    let read_spaces: Vec<_> = graphics(&back)
+        .into_iter()
+        .filter_map(|g| g.clear_space.clone())
+        .collect();
+    for s in &spaces {
+        assert!(
+            read_spaces.iter().any(|r| same_space(s, r, scale)),
+            "pmi::write: no placeholder at the generated space {s:?}"
+        );
+    }
+
+    // (b) json::write with the request: each callout read back reports the space it was
+    // generated with, from its placeholder alone.
+    let (bytes, _) = json::write_with_layout(
+        &doc,
+        &defs,
+        &[(PartId(0), semantic.clone())],
+        pmi::write::PresentationPolicy::default(),
+        &[],
+        &spaced(),
+    )
+    .unwrap();
+    let written = Document::parse(bytes).unwrap();
+    let wdefs = read_part_definitions(written.bytes()).unwrap();
+    let wread = pmi::read(&written, &wdefs).unwrap();
+    let wsemantic =
+        json::identify(wread.parts[0].clone(), Some(&wread.identifiers.parts[0])).unwrap();
+    let back =
+        presentation::read_with_layout(&written, &wread, PartId(0), &wsemantic, &spaced()).unwrap();
+    for (id, gs) in &generated.items {
+        for g in gs {
+            let Some(s) = &g.clear_space else { continue };
+            let read = back
+                .items
+                .get(id)
+                .into_iter()
+                .flatten()
+                .find_map(|r| r.clear_space.as_ref().filter(|r| same_space(s, r, scale)));
+            let r = read.unwrap_or_else(|| panic!("{id} {}: space not read back {s:?}", g.name));
+            assert!(r.clear || !s.clear, "{id} {}: read back not clear", g.name);
+        }
+    }
+}
+
+#[test]
+fn clear_spaces_touch_their_own_callout_and_nothing_else_enters_them() {
+    let mut checked = 0;
+    let parts: Vec<(json::Semantic, haecceity::brep::Part)> = {
+        let (_, semantic, part) = plate();
+        let doc = load("../../tests/fixtures/ap242/nist/nist_ctc_01_asme1_ap242-e1.stp.gz");
+        let defs = read_part_definitions(doc.bytes()).unwrap();
+        let read = pmi::read(&doc, &defs).unwrap();
+        let ctc = json::identify(read.parts[0].clone(), None).unwrap();
+        let ctc_part = haecceity::step::read_part(doc.bytes(), &defs[0]).unwrap();
+        vec![(semantic, part), (ctc, ctc_part)]
+    };
+    for (semantic, part) in &parts {
+        let p = presentation::generated_with_layout(
+            semantic,
+            part,
+            &Presentation::default(),
+            &spaced(),
+        )
+        .unwrap()
+        .presentation;
+        let all = graphics(&p);
+        for g in &all {
+            let Some(s) = g.clear_space.as_ref().filter(|s| s.clear) else {
+                continue;
+            };
+            checked += 1;
+            let h = s.height / SPACE[1];
+            let n = s.normal;
+            let x = s.x_axis;
+            let up = cross(n, x);
+            let flat = |q: [f64; 3]| {
+                let d = sub(q, s.origin);
+                [dot(d, x), dot(d, up), dot(d, n)]
+            };
+            // Inside the space's interior, seen in its plane, for a segment in that plane.
+            let enters = |a: [f64; 3], b: [f64; 3]| -> bool {
+                let (a, b) = (flat(a), flat(b));
+                if a[2].abs() > 0.5 * h || b[2].abs() > 0.5 * h {
+                    return false;
+                }
+                let e = 1e-6 * h;
+                // Clip the segment to -width < u < 0, 0 < v < height.
+                let (mut t0, mut t1) = (0f64, 1f64);
+                for (k, lo, hi) in [(0, -s.width + e, -e), (1, e, s.height - e)] {
+                    let d = b[k] - a[k];
+                    if d.abs() < 1e-15 {
+                        if a[k] <= lo || a[k] >= hi {
+                            return false;
+                        }
+                    } else {
+                        let (p, q) = ((lo - a[k]) / d, (hi - a[k]) / d);
+                        t0 = t0.max(p.min(q));
+                        t1 = t1.min(p.max(q));
+                    }
+                }
+                t0 < t1
+            };
+            let roles = g.polyline_roles.clone().unwrap_or_default();
+            // Its own text or frame stands against the space's start edge.
+            let mut own = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY];
+            for (i, line) in g.polylines.iter().enumerate() {
+                let role = roles.get(i);
+                if matches!(
+                    role,
+                    Some(
+                        presentation::PolylineRole::Leader
+                            | presentation::PolylineRole::Extension
+                            | presentation::PolylineRole::Dimension
+                    )
+                ) {
+                    // Its own leader does not cross it.
+                    if role == Some(&presentation::PolylineRole::Leader) {
+                        for w in line.windows(2) {
+                            assert!(!enters(w[0], w[1]), "{}: own leader crosses", g.name);
+                        }
+                    }
+                    continue;
+                }
+                for &q in line {
+                    let f = flat(q);
+                    own = [own[0].min(f[0]), own[1].min(f[1]), own[2].max(f[1])];
+                }
+                for w in line.windows(2) {
+                    assert!(!enters(w[0], w[1]), "{}: own ink inside its space", g.name);
+                }
+            }
+            assert!(
+                own[0] >= -1e-6 * h && own[0] <= 0.7 * h,
+                "{}: space {} from its text",
+                g.name,
+                own[0]
+            );
+            assert!(
+                own[1] < s.height && own[2] > 0.,
+                "{}: beside its text",
+                g.name
+            );
+            for other in &all {
+                // In the space's plane: parallel planes only.
+                let parallel = p
+                    .planes
+                    .iter()
+                    .find(|q| Some(&q.id) == other.plane_id.as_ref())
+                    .is_some_and(|q| dot(q.normal, n).abs() > 1. - 1e-6);
+                if other.id == g.id || !parallel {
+                    continue;
+                }
+                for line in &other.polylines {
+                    for w in line.windows(2) {
+                        assert!(
+                            !enters(w[0], w[1]),
+                            "{}'s space entered by {}",
+                            g.name,
+                            other.name
+                        );
+                    }
+                }
+                if let Some(o) = &other.clear_space
+                    && dot(o.normal, n).abs() > 1. - 1e-6
+                {
+                    let up = cross(o.normal, o.x_axis);
+                    let back = add(o.origin, scale(o.x_axis, -o.width));
+                    let c = [
+                        o.origin,
+                        back,
+                        add(back, scale(up, o.height)),
+                        add(o.origin, scale(up, o.height)),
+                    ];
+                    let inside = (0..4).any(|i| enters(c[i], c[(i + 1) % 4]))
+                        || enters(c[0], c[2])
+                        || enters(c[1], c[3]);
+                    assert!(!inside, "{}'s space overlaps {}'s", g.name, other.name);
+                }
+            }
+        }
+    }
+    assert!(checked > 10, "{checked} clear spaces checked");
+}
+
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+fn add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+fn scale(a: [f64; 3], s: f64) -> [f64; 3] {
+    [a[0] * s, a[1] * s, a[2] * s]
+}
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
