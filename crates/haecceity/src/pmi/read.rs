@@ -4976,8 +4976,8 @@ impl<'a> Reader<'a> {
                 || name == "semantic text"
                 || self
                     .property_representations(pdef)
-                    .iter()
-                    .any(|(_, rep)| self.name_of(*rep) == "haecceity.pmi/1 attribute")
+                    .into_iter()
+                    .any(|(_, rep)| self.attribute_marked(rep).is_some())
             {
                 self.attribute_set(st, pdef, &name, on, &gpas);
                 continue;
@@ -5166,10 +5166,13 @@ impl<'a> Reader<'a> {
                 items.push((key, v));
             }
         }
-        let marked = self
-            .property_representations(pdef)
-            .iter()
-            .any(|(_, rep)| self.name_of(*rep) == "haecceity.pmi/1 attribute");
+        let mut marked = false;
+        for (_, rep) in self.property_representations(pdef) {
+            if let Some(descriptions) = self.attribute_marked(rep) {
+                marked = true;
+                prov.extend(descriptions);
+            }
+        }
         let description = self
             .get_str(pdef, "property_definition", "description")
             .filter(|d| marked || !d.is_empty());
@@ -5188,6 +5191,28 @@ impl<'a> Reader<'a> {
             st.pmi.attributes.len() - 1,
             pdef,
         ));
+    }
+
+    /// Whether `rep` is marked as an attribute set's values ([`super::ATTRIBUTE_MARKER`]): as
+    /// its description (a `description_attribute`, returned), or, in files written before
+    /// #436, as its name (no entities returned).
+    fn attribute_marked(&mut self, rep: u64) -> Option<Vec<u64>> {
+        let descriptions: Vec<u64> = self
+            .referrers_by(
+                rep,
+                "description_attribute",
+                "description_attribute",
+                "described_item",
+            )
+            .into_iter()
+            .filter(|&d| {
+                self.get_str(d, "description_attribute", "attribute_value")
+                    .as_deref()
+                    == Some(super::ATTRIBUTE_MARKER)
+            })
+            .collect();
+        (!descriptions.is_empty() || self.name_of(rep) == super::ATTRIBUTE_MARKER)
+            .then_some(descriptions)
     }
 
     /// The `general_property` an attribute's property definition is associated with by its

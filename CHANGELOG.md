@@ -51,6 +51,11 @@ in [docs/alpha1.md](docs/alpha1.md).
   from it (Solid Edge 2026) sizes the text to the part instead of its own default (#416). AP242
   edition 1 files, which have no placeholders, are written as before. A presentation read
   from a file's bare placeholder (position and line spacing only) asks for no placement.
+- The JSON writer names a user-attribute set's representation `''` (UDA practice §7.1–§7.3,
+  PMI practice §7.4.2) and carries `haecceity.pmi/1 attribute` as its description
+  (`description_attribute`) instead of its name, which NIST's STEP File Analyzer rejected for
+  'semantic text' ("Invalid 'representation.name' attribute"). Files written with the old name
+  read the same (#436).
 
 ### Known issues
 

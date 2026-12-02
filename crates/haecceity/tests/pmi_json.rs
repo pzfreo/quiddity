@@ -671,6 +671,86 @@ fn all_note_kinds_owners_and_optional_attribute_fields_are_identity() {
 }
 
 #[test]
+fn attribute_sets_write_standard_representation_names_and_read_the_pre_436_form() {
+    use haecceity::p21::{self, Attribute as A, RawEntity};
+    let bytes = cube();
+    let doc = Document::parse(bytes.clone()).unwrap();
+    let parts = read_part_definitions(&bytes).unwrap();
+    let mut p = test_model();
+    for (name, description) in [("semantic text", None), ("custom attribute", Some(""))] {
+        p.attributes.push({
+            let mut built = AttributeSet::default();
+            built.name = name.into();
+            built.description = description.map(Into::into);
+            built.items = vec![("field".into(), AttributeValue::Text("stated".into()))];
+            built
+        });
+    }
+    let semantic = json::identify(p, None).unwrap();
+    let expected = json::to_value(&semantic).unwrap();
+    let (output, _) = json::write(
+        &doc,
+        &parts,
+        &[(PartId(0), semantic)],
+        pmi::write::PresentationPolicy::RemovePresentation,
+    )
+    .unwrap();
+    let doc = Document::parse(output).unwrap();
+    let read_back = |doc: &Document| {
+        let parts = read_part_definitions(doc.bytes()).unwrap();
+        let read = pmi::read(doc, &parts).unwrap();
+        json::to_value(
+            &json::identify(read.parts[0].clone(), Some(&read.identifiers.parts[0])).unwrap(),
+        )
+        .unwrap()
+    };
+    assert_eq!(read_back(&doc), expected);
+    // Standard form (UDA practice §7.1, PMI practice §7.4.2): representation('', ...),
+    // the marker as the representation's description.
+    let marker = A::String("haecceity.pmi/1 attribute".into());
+    let marks: Vec<(u64, u64)> = doc
+        .ids()
+        .filter_map(|id| match doc.get(id) {
+            Some(RawEntity::Simple {
+                name, attributes, ..
+            }) if name.eq_ignore_ascii_case("description_attribute")
+                && attributes.first() == Some(&marker) =>
+            {
+                match attributes.get(1) {
+                    Some(A::EntityRef(rep)) => Some((id, *rep)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(marks.len(), 2);
+    assert!(
+        doc.ids().all(|id| !matches!(doc.get(id),
+        Some(RawEntity::Simple { name, attributes, .. })
+            if name.eq_ignore_ascii_case("representation") && attributes.first() == Some(&marker)))
+    );
+    // Files written before #436 name the representation instead; they read the same.
+    let mut edit = p21::Edit::new();
+    for (mark, rep) in marks {
+        let mut record = doc.get(rep).unwrap().clone();
+        let RawEntity::Simple {
+            name, attributes, ..
+        } = &mut record
+        else {
+            panic!("simple representation");
+        };
+        assert!(name.eq_ignore_ascii_case("representation"));
+        assert_eq!(attributes[0], A::String(String::new()));
+        attributes[0] = marker.clone();
+        edit.replace(rep, record);
+        edit.remove(mark);
+    }
+    let old = Document::parse(doc.apply(&edit).unwrap().bytes).unwrap();
+    assert_eq!(read_back(&old), expected);
+}
+
+#[test]
 fn one_identified_property_with_two_tolerance_classes_has_distinct_ids() {
     use haecceity::p21::{self, Attribute as A, RawEntity};
     let bytes = cube();
