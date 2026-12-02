@@ -13,10 +13,19 @@ quiddity validate part.step        # .step, .stp, or gzipped (.gz)
 ```json
 {
   "format": "quiddity-validate",
+  "version": 1,
   "file_schema": "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 7 1 4 }",
   "checked_against": "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 7 1 4 }",
   "valid": false,
   "violations": [
+    {
+      "id": 300,
+      "entity": "thread",
+      "kind": "rule",
+      "attribute": null,
+      "rule": "thread.WR1",
+      "detail": "0 of its property definitions [] have exactly one shape_representation_with_parameters of 8 to 11 items; exactly 1 required"
+    },
     {
       "id": 830,
       "entity": "perpendicularity_tolerance",
@@ -24,20 +33,14 @@ quiddity validate part.step        # .step, .stp, or gzipped (.gz)
       "attribute": "geometric_tolerance_with_datum_reference.datum_system",
       "rule": null,
       "detail": "[1]: #701 is datum_reference_compartment, not an entity type of SELECT datum_system_or_reference"
-    },
-    {
-      "id": 300,
-      "entity": "thread",
-      "kind": "rule",
-      "attribute": null,
-      "rule": "thread.WR1",
-      "detail": "..."
     }
   ]
 }
 ```
 
-- `file_schema`: the first `FILE_SCHEMA` string of the header (null if the header has none).
+- `file_schema`: the first `FILE_SCHEMA` string of the header (null if the header has none or
+  it cannot be read).
+- `version`: 1, the version of this output's shape.
 - `checked_against`: the edition whose table the instances were checked against (below).
 - `violations`, ordered by instance: `id` is the `#N`; `entity` the instance's type, lower
   case (`(a b c)` for a complex instance); `kind` what is wrong (below, or `rule`);

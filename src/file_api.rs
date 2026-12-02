@@ -303,6 +303,7 @@ pub fn validate(step: Vec<u8>) -> Result<serde_json::Value, String> {
     let violations: Vec<_> = rows.into_iter().map(|(_, _, row)| row).collect();
     Ok(json!({
         "format": "quiddity-validate",
+        "version": 1,
         "file_schema": file_schema,
         "checked_against": edition.file_schema,
         "valid": violations.is_empty(),

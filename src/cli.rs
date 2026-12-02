@@ -614,7 +614,10 @@ fn validate(path: &str) -> u8 {
     if count == 0 {
         0
     } else {
-        eprintln!("quiddity: {path}: {count} violations");
+        eprintln!(
+            "quiddity: {path}: {count} violation{}",
+            if count == 1 { "" } else { "s" }
+        );
         1
     }
 }
