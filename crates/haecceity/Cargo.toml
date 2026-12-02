@@ -41,3 +41,8 @@ serde_json = { version = "1.0.151", features = ["float_roundtrip"] }
 name = "json_wasm_size"
 crate-type = ["cdylib"]
 required-features = ["json"]
+
+# Native against wasm32 parity check (#413); tools/wasm_parity.sh runs it.
+[[example]]
+name = "wasm_parity"
+required-features = ["json", "presentation"]

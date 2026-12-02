@@ -36,7 +36,7 @@ QUIDDITY_CORPUS_REQUIRED=1 cargo test --workspace --release
 `VERIFY: PASS` or `VERIFY: FAIL`. Export
 `QUIDDITY_CORPUS` (a checkout of pzfreo/quiddity-corpus at the revision `suite.yml` pins) first.
 It needs `cargo-nextest`, `cargo-semver-checks` 0.51.0, `cargo-audit`, `uv` and the
-`wasm32-unknown-unknown` target; a missing tool fails the run. Jobs it cannot reproduce (other
+`wasm32-unknown-unknown` and `wasm32-wasip1` targets and `node`; a missing tool fails the run. Jobs it cannot reproduce (other
 operating systems, release-only publishing) print `SKIP ... NOT RUN`. `--quick` runs only the
 lint, wasm, packaging and semver steps and ends `VERIFY: PARTIAL`, never PASS.
 
