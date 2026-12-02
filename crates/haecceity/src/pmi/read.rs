@@ -1233,97 +1233,14 @@ impl<'a> Reader<'a> {
                 }
             }
         }
-        self.notes_on_faces(st, &aspects);
         self.note_callouts(st);
-    }
-
-    /// specify-core's notes on faces (its `requirements.append`): a thread, knurl or
-    /// finish is a part-level 'manufacturing requirement' note of that kind, written
-    /// immediately followed by a plain `shape_aspect` named as the kind whose
-    /// `geometric_item_specific_usage`s, named alike, identify the faces; nothing semantic
-    /// refers to that aspect (a presentation link does). Each such aspect, read above as a
-    /// feature in its own right, anchors the note of its kind written last before it; a note
-    /// no aspect follows (a part note) stays on the part. An aspect of that form with no
-    /// unanchored note of its kind before it is reported: which note it is for is not stated.
-    fn notes_on_faces(&mut self, st: &mut PartState, aspects: &[u64]) {
-        const KINDS: [&str; 5] = [
-            "internal thread",
-            "external thread",
-            "knurl",
-            "surface finish",
-            "surface texture",
-        ];
-        let part = Some(st.id);
-        for kind in KINDS {
-            // (id, Ok(note index) | Err(aspect)), in file order.
-            let mut events: Vec<(u64, Result<usize, u64>)> = Vec::new();
-            for (i, note) in st.pmi.notes.iter().enumerate() {
-                if note.kind != kind || note.on.is_some() {
-                    continue;
-                }
-                let pdef = st.prov.notes[i].iter().copied().find(|&id| {
-                    self.is(id, "property_definition")
-                        && self.get_str(id, "property_definition", "name").as_deref()
-                            == Some("manufacturing requirement")
-                });
-                if let Some(pdef) = pdef {
-                    events.push((pdef, Ok(i)));
-                }
-            }
-            for &a in aspects {
-                if self.names(a) != ["shape_aspect"]
-                    || self.get_str(a, "shape_aspect", "name").as_deref() != Some(kind)
-                {
-                    continue;
-                }
-                let usages: Vec<u64> = self.usages(a).into_iter().map(|(u, _, _)| u).collect();
-                let named = !usages.is_empty()
-                    && usages.iter().all(|&u| {
-                        self.names(u) == ["geometric_item_specific_usage"]
-                            && self
-                                .get_str(u, "item_identified_representation_usage", "name")
-                                .as_deref()
-                                == Some(kind)
-                    });
-                let only_presented = self.doc.referrers(a).to_vec().into_iter().all(|r| {
-                    usages.contains(&r) || self.is(r, "draughting_model_item_association")
-                });
-                if named && only_presented && st.features.get(&a).copied().flatten().is_some() {
-                    events.push((a, Err(a)));
-                }
-            }
-            events.sort_by_key(|e| e.0);
-            let mut last: Option<usize> = None;
-            for (_, e) in events {
-                match e {
-                    Ok(note) => last = Some(note),
-                    Err(a) => match last.take() {
-                        Some(note) => {
-                            // Only aspects with a held feature are queued above.
-                            if let Some(f) = st.features.get(&a).copied().flatten() {
-                                st.pmi.notes[note].on = Some(NoteOwner::Feature(f));
-                            }
-                        }
-                        None => self.find(
-                            FindingKind::Unresolved,
-                            part,
-                            a,
-                            &[],
-                            format!(
-                                "specify-core's {kind:?} aspect follows no {kind:?} note; which note it is for is not stated (its faces are read as a feature)"
-                            ),
-                        ),
-                    },
-                }
-            }
-        }
     }
 
     /// The callouts presenting each note (§7.3): the draughting callouts and annotation
     /// occurrences a `draughting_model_item_association` relates to the note's property
     /// definition, or to a shape aspect of the feature it is on that is the note's alone
     /// (nothing refers to the aspect but its usages, presentation associations and the note's
-    /// property definition: specify-core's notes on faces). A callout's features are those of
+    /// property definition). A callout's features are those of
     /// the part's shape aspects its associations relate it to (another part's aspect is that
     /// part's presentation). What cannot be held is reported: an associated item that is no
     /// callout or annotation occurrence, an aspect of the part that is no feature. Presentation

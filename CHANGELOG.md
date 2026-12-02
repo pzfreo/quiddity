@@ -26,6 +26,12 @@ in [docs/alpha1.md](docs/alpha1.md).
   (`specify-pmi:caller-attribute:v1`, e.g. editor-saved files). The `specify-core:written:v1`
   special case is gone.
 
+### Removed
+
+- Notes in a file are attached to faces only by links the file states; the old file-order
+  layout of pre-release Specify files is no longer read, so such a note stays on the part, with
+  no faces and no callouts.
+
 ### Fixed
 
 - `correspond` aligns a revision changed nearly everywhere from what survived the change: the
