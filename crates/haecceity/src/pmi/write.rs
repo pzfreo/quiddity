@@ -5275,7 +5275,13 @@ impl<'a> PartPlan<'a> {
             // and Solid Edge's files have them); a general note's row is no callout.
             let placeholder = match placeholder {
                 Some(p) => Some(p),
-                None if annotation_type != "note" => {
+                // AP242 edition 1 has no placeholders: its files are written without.
+                None if annotation_type != "note"
+                    && em
+                        .edition
+                        .entity("draughting_model_item_association_with_placeholder")
+                        .is_some() =>
+                {
                     let style = match null_style {
                         Some(style) => style,
                         None => *null_style.insert(em.simple(
