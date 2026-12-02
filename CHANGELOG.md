@@ -29,7 +29,8 @@ in [docs/alpha1.md](docs/alpha1.md).
 ### Removed
 
 - Notes in a file are attached to faces only by links the file states; the old file-order
-  layout of pre-release Specify files is no longer read.
+  layout of pre-release Specify files is no longer read, so such a note stays on the part, with
+  no faces and no callouts.
 
 ### Fixed
 
