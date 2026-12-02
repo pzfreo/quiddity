@@ -16,6 +16,7 @@ quiddity validate part.step        # .step, .stp, or gzipped (.gz)
   "version": 1,
   "file_schema": "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 7 1 4 }",
   "checked_against": "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 7 1 4 }",
+  "note": null,
   "valid": false,
   "violations": [
     {
@@ -42,6 +43,8 @@ quiddity validate part.step        # .step, .stp, or gzipped (.gz)
   it cannot be read).
 - `version`: 1, the version of this output's shape.
 - `checked_against`: the edition whose table the instances were checked against (below).
+- `note`: null, or, when the file names an edition with no table here, a sentence saying so:
+  it is checked as edition 4, so a reported rule may not exist in its own edition.
 - `violations`, ordered by instance: `id` is the `#N`; `entity` the instance's type, lower
   case (`(a b c)` for a complex instance); `kind` what is wrong (below, or `rule`);
   `attribute` the `entity.attribute` concerned, or null; `rule` the `entity.label` of a
@@ -64,7 +67,8 @@ A file whose `FILE_SCHEMA` names one of these two (schema name and object identi
 checked against that edition. Any other file is checked against edition 4: AP242 editions 2
 and 3 (no long form table is carried for them), other object identifiers, and other
 application protocols. An AP214 or AP203 file is therefore checked as if it were AP242
-edition 4.
+edition 4. For such a file `note` says so: a violation reported for it may cite a rule or an
+entity type its own edition does not have.
 
 ## What is checked
 
@@ -90,7 +94,12 @@ A reference to an external instance the Part 21 reader records is accepted witho
 check.
 
 Then the rules of `haecceity::express_rules` (`kind` `rule`), each transcribed by hand from
-edition 4's long form and evaluated with edition 4's entity types whatever the file's edition.
+edition 4's long form and evaluated with edition 4's entity types. A file checked against
+edition 1 is held only to the rules edition 1 itself declares on the same entity (by label: the
+edition 1 table carries rule labels, not their text): the INVERSE rule and the global rule
+below, and every rule on an entity edition 1 lacks, are not evaluated for it. For example,
+edition 1 declares only WR1 on `item_identified_representation_usage`, so UR1 and UR2 are not
+reported for an edition 1 file.
 A WHERE rule is violated only when it evaluates to FALSE, so a comparison with an unset (`$`)
 value never violates; a UNIQUE rule ignores instances whose compared values are indeterminate.
 

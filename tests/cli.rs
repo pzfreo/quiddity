@@ -861,6 +861,17 @@ fn validate_reports_schema_and_rule_violations() {
         report["checked_against"],
         "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 7 1 4 }"
     );
+    // An edition 1 file is held only to the rules edition 1 declares: no
+    // item_identified_representation_usage UR1, which edition 1 does not have.
+    let (_, report, _) = run(fixtures.join("nist/nist_ctc_01_asme1_ap242-e1.stp.gz"));
+    assert_eq!(report["note"], serde_json::Value::Null);
+    assert!(
+        report["violations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|v| v["kind"] != "rule")
+    );
     // The rules fixture: a schema violation (with its attribute) and the rules' violations,
     // ordered by instance, with the JSON still on stdout.
     let (code, report, stderr) = run(fixtures.join("rules/invalid.stp"));

@@ -266,7 +266,10 @@ pub fn step_entities(step: Vec<u8>) -> Result<String, String> {
 /// JSON. The DATA instances are checked by `express::Edition::validate_document` against the
 /// table of the file's `FILE_SCHEMA` edition (`express::edition`), or edition 4
 /// (`express::TARGET`) when the file names no edition with a table; then the rules of
-/// `express_rules::check_all` are evaluated. `violations` lists both, ordered by instance:
+/// `express_rules::check_all` are evaluated. Those rules are transcribed from edition 4: against
+/// another edition only the WHERE and UNIQUE rules that edition declares on the same entity are
+/// kept (not the INVERSE or global rules). `note` says when the file names an edition with no
+/// table, and is null otherwise. `violations` lists both, ordered by instance:
 /// `id`, `entity`, `kind` (`express::Kind::as_str`, or `rule`), `attribute` (`entity.attribute`
 /// or null), `rule` (`entity.label` for a rule, else null) and `detail`. `valid` is true when
 /// the list is empty.
@@ -274,10 +277,22 @@ pub fn validate(step: Vec<u8>) -> Result<serde_json::Value, String> {
     use crate::kernel::{express, express_rules};
     let doc = p21::Document::parse(step).map_err(|e| e.to_string())?;
     let file_schema = doc.file_schema().ok().and_then(|s| s.into_iter().next());
-    let edition = file_schema
-        .as_deref()
-        .and_then(express::edition)
-        .unwrap_or(express::TARGET);
+    let declared = file_schema.as_deref().and_then(express::edition);
+    let edition = declared.unwrap_or(express::TARGET);
+    let note = match (&file_schema, declared) {
+        (Some(s), None) => Some(format!(
+            "the file declares {s}, an edition with no table here; it is checked as {}, so a reported rule may not exist in its own edition",
+            express::TARGET.file_schema
+        )),
+        _ => None,
+    };
+    // The transcribed rules are edition 4's; another edition keeps those it declares itself.
+    let in_edition = |rule: &str| {
+        std::ptr::eq(edition, express::TARGET)
+            || rule
+                .split_once('.')
+                .is_some_and(|(entity, label)| edition.rules(entity).any(|l| l == label))
+    };
     let mut rows: Vec<(u64, u8, serde_json::Value)> = edition
         .validate_document(&doc)
         .into_iter()
@@ -290,14 +305,19 @@ pub fn validate(step: Vec<u8>) -> Result<serde_json::Value, String> {
             )
         })
         .collect();
-    rows.extend(express_rules::check_all(&doc).into_iter().map(|v| {
-        (
-            v.id,
-            1,
-            json!({"id": v.id, "entity": v.entity, "kind": "rule",
+    rows.extend(
+        express_rules::check_all(&doc)
+            .into_iter()
+            .filter(|v| in_edition(v.rule))
+            .map(|v| {
+                (
+                    v.id,
+                    1,
+                    json!({"id": v.id, "entity": v.entity, "kind": "rule",
                    "attribute": null, "rule": v.rule, "detail": v.message}),
-        )
-    }));
+                )
+            }),
+    );
     // Stable: each source keeps its own order within an instance.
     rows.sort_by_key(|(id, source, _)| (*id, *source));
     let violations: Vec<_> = rows.into_iter().map(|(_, _, row)| row).collect();
@@ -306,6 +326,7 @@ pub fn validate(step: Vec<u8>) -> Result<serde_json::Value, String> {
         "version": 1,
         "file_schema": file_schema,
         "checked_against": edition.file_schema,
+        "note": note,
         "valid": violations.is_empty(),
         "violations": violations,
     }))

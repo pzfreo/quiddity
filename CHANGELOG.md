@@ -17,8 +17,9 @@ in [docs/alpha1.md](docs/alpha1.md).
   Off by default, so flat levels and the dimensioning planner are unchanged (#424).
 - `quiddity validate <file.step>`, `quiddity.validate(step)` and `quiddity::file_api::validate`: a STEP file's instances
   checked against the AP242 EXPRESS schema (`express::Edition::validate_document`, against the
-  file's edition when haecceity has its table, else edition 4) and the rules
-  `express_rules::check_all` evaluates, printed as JSON with each violation's instance,
+  file's edition when haecceity has its table, else edition 4, with a `note` saying so) and the
+  rules `express_rules::check_all` evaluates (for an edition 1 file, only those edition 1
+  declares), printed as JSON with each violation's instance,
   entity, kind, attribute, rule and detail. Exits 1 when there are violations. Not a full
   conformance check; [docs/validate.md](docs/validate.md) lists what is and is not checked
   (#456).
