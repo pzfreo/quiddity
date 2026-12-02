@@ -59,6 +59,9 @@ in [docs/alpha1.md](docs/alpha1.md).
   (`description_attribute`) instead of its name, which NIST's STEP File Analyzer rejected for
   'semantic text' ("Invalid 'representation.name' attribute"). Files written with the old name
   read the same (#436).
+- `pmi::read` reads a dimension whose representation holds exactly one unnamed value item, and
+  no item named 'nominal value', with that value as its nominal; the nonconformance finding
+  stays, worded as read. Two or more unnamed values still leave the dimension unread (#453).
 
 ### Known issues
 
