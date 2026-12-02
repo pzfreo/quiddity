@@ -46,6 +46,9 @@ in [docs/alpha1.md](docs/alpha1.md).
   A plate made thicker, saved turned top for bottom or a half turn, now pairs every face and
   feature right; before it was matched unaligned, in the identity frame, and swapped holes and
   side faces.
+- `correspond` pairs a face whose surface is unchanged but whose trim shrank where a new face
+  now borders it, as adapted with its area and adjacency changes: a turned shaft's end plane,
+  rimmed by a new end chamfer, was `orphaned` in every orientation (#434).
 - `pmi::write` and the JSON writer give each semantic item's callout an annotation placeholder
   whose `line_spacing` is the drawn text height, datums included, so an importer that redraws PMI
   from it (Solid Edge 2026) sizes the text to the part instead of its own default (#416). AP242
