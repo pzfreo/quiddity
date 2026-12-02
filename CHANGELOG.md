@@ -6,6 +6,12 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ## Unreleased
 
+### Added
+
+- `features::levels::risers_with_faces` and `features::outer_profile::planar_outer_profile` are
+  public: each riser with the faces it was read from (`RiserWithFaces`), and one planar face's
+  outer profile as lines and arcs (#423).
+
 ### Fixed
 
 - `pmi::write` and the JSON writer give each semantic item's callout an annotation placeholder
