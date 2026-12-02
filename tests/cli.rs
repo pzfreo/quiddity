@@ -70,6 +70,7 @@ fn help_prints_usage_and_succeeds() {
             "parts",
             "pmi",
             "brep",
+            "validate",
             "completions",
         ] {
             assert!(
@@ -837,4 +838,52 @@ fn brep_carries_portable_derived_units_from_nist() {
         assert_eq!(units(&again), expected, "FTC-{model}: second write");
     }
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn validate_reports_schema_and_rule_violations() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ap242");
+    let run = |path: PathBuf| {
+        let out = quiddity(&["validate", path.to_str().unwrap()]);
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        (
+            out.status.code(),
+            report,
+            String::from_utf8(out.stderr).unwrap(),
+        )
+    };
+    // A gzipped edition 4 file: no violation.
+    let (code, report, stderr) = run(fixtures.join("presentation-placement/plate.step.gz"));
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(report["valid"], true);
+    assert_eq!(report["violations"], serde_json::json!([]));
+    assert_eq!(
+        report["checked_against"],
+        "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 7 1 4 }"
+    );
+    // The rules fixture: a schema violation (with its attribute) and the rules' violations,
+    // ordered by instance, with the JSON still on stdout.
+    let (code, report, stderr) = run(fixtures.join("rules/invalid.stp"));
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("violations"), "{stderr}");
+    assert_eq!(report["valid"], false);
+    let violations = report["violations"].as_array().unwrap();
+    let ids: Vec<u64> = violations
+        .iter()
+        .map(|v| v["id"].as_u64().unwrap())
+        .collect();
+    assert!(ids.is_sorted());
+    assert!(violations.contains(&serde_json::json!({
+        "id": 830,
+        "entity": "perpendicularity_tolerance",
+        "kind": "reference",
+        "attribute": "geometric_tolerance_with_datum_reference.datum_system",
+        "rule": null,
+        "detail": "[1]: #701 is datum_reference_compartment, not an entity type of SELECT \
+                   datum_system_or_reference",
+    })));
+    assert!(violations.iter().any(|v| v["id"] == 300
+        && v["kind"] == "rule"
+        && v["rule"] == "thread.WR1"
+        && v["attribute"].is_null()));
 }
