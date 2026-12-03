@@ -195,9 +195,9 @@
     "tests/fixtures/ap242/write-presentation/spool_fits_intent.step.gz": "93c51121aa34fad9ac21c30e6f00b18fdd53f6296716abee6d03e1539e9ed139",
     "tests/fixtures/ap242/write-presentation/string_post_tapped_intent.step.gz": "fabdd6ac317b09d50c4be740a8dae5dd4d18004e28e1baf9c37d3f3f5476f409",
     "tests/fixtures/ap242/write-presentation/thread_removed.step.gz": "c4c27d49eb5263831ddeaf33ed735867488c88a2754b9c32760366c1760d9939",
-    "tests/fixtures/ap242/write-presentation/thread_replaced.step.gz": "5263eb37ab3dd3917a416cd86833f915a44d5770de69c5109d88c6270039679b",
+    "tests/fixtures/ap242/write-presentation/thread_replaced.step.gz": "aa2f251f4cbf8e4c573515088c84d344ad954648b589b9c87f3e53a1ec300fed",
     "tests/fixtures/ap242/write-presentation/thumbwheel_notes_add.step.gz": "8fce3670b057cd76dd0fedd690ebfdc5eb836e77a83cb954285a1649a121c3f1",
-    "tests/fixtures/ap242/write-presentation/thumbwheel_thread_knurl_intent.step.gz": "5a960f8a5d4cb1843c6b2f34e8cedb5688b50e8c720aee7350fdff846263cb9b",
+    "tests/fixtures/ap242/write-presentation/thumbwheel_thread_knurl_intent.step.gz": "664870ef5497634ae11035a373ae64a62f7b8514ad8a1dd2d6fac4af0ee2c72e",
     "tests/fixtures/ap242/write/assembly_plate_pin_intent.step.gz": "25d25274839b57d75b19ad384ee0ca0c3943ca414c32f284afe5e3d37c8910ae",
     "tests/fixtures/ap242/write/datum_targets.step.gz": "a6293c537d4b639141d5e1e6f3218345c3162bcb2d89f21eae61e998884ac12c",
     "tests/fixtures/ap242/write/datum_targets_shared_support.step.gz": "7b62dfcbf7f05bab621c2a69d83a0ac08811398430e32b04332890b2c8b90c74",
@@ -859,5 +859,5 @@
     "planner_parity.json.gz": "9b4fee156ab2f3d51578ef6589ca4e467dbdd09c22aa03f8999cb6d5cac97889",
     "pmi.json.gz": "f5b663bd1541b27a1985afe717c2a99ab5c36b6aafa32185ae2eec03b0b5e77b"
   },
-  "source_commit": "6547ddf982e3917ee7a9a7a316aec6ac08d6cdd6"
+  "source_commit": "133c104e41cc81152235bd645d7bd601eb7e38ca"
 }
