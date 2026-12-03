@@ -94,6 +94,11 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Known issues
 
+- A callout stacked above a note broken at its semicolons is placed straight out from its point,
+  so its leader can cross the note's lines: on the GRM-03 thumbwheel drive screw with its
+  knurl and ⌀4 h6 specified, the ⌀4 h6 leader crosses both lines of the broken knurl
+  note, and in the isometric view ⌀4 h6 sits tight on "⌀10". Unbroken, the leader crossed the
+  note's one line (#430).
 - When nothing survives a revision (no three unchanged or surviving anchors agree),
   `correspond` still matches unaligned, by position in the identity frame: right only if the
   new revision was not turned, and nothing checks that (#427).
