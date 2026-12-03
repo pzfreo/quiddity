@@ -2271,6 +2271,51 @@ fn datum_features_without_faces_are_reported() {
     }
 }
 
+/// A dimension value item must be named (§5.2). One unnamed value is read as the nominal, with a
+/// finding; with two, which is which cannot be told and the dimension is not read.
+#[test]
+fn one_unnamed_dimension_value_is_read_as_the_nominal() {
+    let base = String::from_utf8(file_bytes(
+        &common::fixtures().join("ap242/specify/bolt_thread_knurl.step.gz"),
+    ))
+    .unwrap();
+    let one = base.replace(
+        "REPRESENTATION_ITEM(\n  'nominal value') );",
+        "REPRESENTATION_ITEM('') );",
+    );
+    assert_ne!(one, base);
+    let r = read_bytes(one.clone().into_bytes());
+    let dims = &r.parts[0].dimensions;
+    assert_eq!(dims.len(), 1);
+    assert!(close(dims[0].nominal.as_ref().unwrap().si(), 6.0));
+    let f: Vec<_> = r.findings.iter().filter(|f| f.ids[0] == 415).collect();
+    assert_eq!(f.len(), 1);
+    assert_eq!(f[0].kind, pmi::FindingKind::Nonconformance);
+    assert!(
+        f[0].detail.ends_with("read as the nominal value"),
+        "{}",
+        f[0].detail
+    );
+
+    let two = one.replace(
+        "SHAPE_DIMENSION_REPRESENTATION('',(#415),",
+        "SHAPE_DIMENSION_REPRESENTATION('',(#415,#1500),",
+    );
+    let at = two.rfind("ENDSEC;").unwrap();
+    let two = format!(
+        "{}#1500=(LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(POSITIVE_LENGTH_MEASURE(7.),#400) REPRESENTATION_ITEM(''));\n{}",
+        &two[..at],
+        &two[at..]
+    );
+    let r = read_bytes(two.into_bytes());
+    assert!(r.parts[0].dimensions.is_empty());
+    assert!(
+        r.findings
+            .iter()
+            .any(|f| f.ids[0] == 415 && f.detail.ends_with("; dimension not read"))
+    );
+}
+
 #[test]
 fn unreferenced_datums_are_read_and_bad_references_are_findings() {
     let r = with_pmi(

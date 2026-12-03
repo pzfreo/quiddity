@@ -7,7 +7,7 @@ import os as _os
 from . import _native
 from ._native import QuiddityError, PmiError, __version__
 
-__all__ = ["QuiddityError", "PmiError", "__version__", "anchor", "anchors", "capabilities", "correspond", "evidence", "fingerprints", "parts", "recognise", "recognise_with_evidence", "solid_inertia", "step_entities"]
+__all__ = ["QuiddityError", "PmiError", "__version__", "anchor", "anchors", "capabilities", "correspond", "evidence", "fingerprints", "parts", "recognise", "recognise_with_evidence", "solid_inertia", "step_entities", "validate"]
 
 
 def _source(value):
@@ -71,6 +71,14 @@ def solid_inertia(step, solid=0, point=None):
 def step_entities(step):
     """Every STEP entity's id, types and references, as a list of dicts."""
     return _json.loads(_native.step_entities(_source(step)))
+
+
+def validate(step):
+    """The STEP file (path or bytes) checked against the AP242 EXPRESS schema, as ``quiddity
+    validate`` prints it: a dict whose ``violations`` list each instance's ``id``, ``entity``,
+    ``kind``, ``attribute``, ``rule`` and ``detail``, and ``valid`` when there are none.
+    Violations do not raise; an unreadable file raises QuiddityError."""
+    return _json.loads(_native.validate(_source(step)))
 
 
 def capabilities():
