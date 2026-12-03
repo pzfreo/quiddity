@@ -74,6 +74,9 @@ in [docs/alpha1.md](docs/alpha1.md).
   or more parameter lines) still shrinks that way; a datum target's label and circle stay at 5/6
   of the height, since larger circles stand too far from their targets on NIST CTC-02; and a
   dimension's text still shrinks to fit between its extension lines.
+- Slot and pocket discovery no longer measure the same wall prism twice: a recognition run
+  answers each bit-identical `prism_is_empty` question once and reuses the answer. Results are
+  unchanged (#477).
 
 ### Fixed
 
