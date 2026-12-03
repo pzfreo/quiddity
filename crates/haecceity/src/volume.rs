@@ -337,9 +337,17 @@ struct Polyline<'a> {
     straight: bool,
 }
 
+/// A direction with the range of a probe's points along it ([`planar_slabs`]).
+type Slab = (V3, f64, f64);
+
 impl<'a> Side<'a> {
-    fn of_solid(rays: &'a RayCaster<'a>, region: &Bounds) -> Self {
-        let faces = faces_meeting(rays, region);
+    /// The solid's faces whose boxes meet *region* and, when *slabs* are given, reach every
+    /// one of them: a face clear of a slab cannot bend a length inside the probe.
+    fn of_solid(rays: &'a RayCaster<'a>, region: &Bounds, slabs: Option<&[Slab]>) -> Self {
+        let mut faces = faces_meeting(rays, region);
+        if let Some(slabs) = slabs {
+            faces.retain(|&f| !box_misses_slabs(&rays.face_boxes[f], slabs));
+        }
         let part = rays.part;
         let mut ids: Vec<usize> = faces.iter().flat_map(|&f| part.face_edges(f)).collect();
         ids.sort_unstable();
@@ -502,10 +510,15 @@ fn shared_with_witness(
             State::On | State::Unknown => None,
         };
     }
-    let mine = Side::of_solid(rays, &region);
+    // A planar probe's own slabs drop the solid's faces that only its axis-aligned box meets.
+    let slabs = match probe {
+        Probe::Solid(p) => planar_slabs(p),
+        _ => None,
+    };
+    let mine = Side::of_solid(rays, &region, slabs.as_deref());
     let theirs = match probe {
         Probe::Box(b) => Side::of_box(b),
-        Probe::Solid(p) => Side::of_solid(p, &region),
+        Probe::Solid(p) => Side::of_solid(p, &region, None),
         Probe::Prism(p) => Side::of_prism(p),
     };
     // Slices across the probe's longest side, lines along the next.
@@ -701,6 +714,57 @@ fn overlap(a: &Bounds, b: &Bounds) -> Option<Bounds> {
     (0..3)
         .all(|i| min[i] < max[i])
         .then_some(Bounds { min, max })
+}
+
+/// For a probe whose faces are all planar: per face normal, the range of the probe's points
+/// along it. The probe lies inside every one of these slabs.
+fn planar_slabs(rays: &RayCaster<'_>) -> Option<Vec<Slab>> {
+    let part = rays.part;
+    let mut normals = Vec::new();
+    for &f in &rays.faces {
+        match part.faces[f].surface {
+            Surface::Plane { frame } => normals.push(frame.z),
+            _ => return None,
+        }
+    }
+    let points: Vec<V3> = rays
+        .faces
+        .iter()
+        .flat_map(|&f| part.face_edges(f))
+        .flat_map(|e| part.edges[e].samples.iter().copied())
+        .collect();
+    if points.is_empty() {
+        return None;
+    }
+    Some(
+        normals
+            .into_iter()
+            .map(|n| {
+                let (lo, hi) =
+                    points
+                        .iter()
+                        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+                            let d = geom::dot(n, *p);
+                            (lo.min(d), hi.max(d))
+                        });
+                (n, lo, hi)
+            })
+            .collect(),
+    )
+}
+
+/// Whether the box, projected on some slab's normal, misses that slab by more than
+/// `COORD_FLOOR`: such a face cannot reach the probe.
+fn box_misses_slabs(b: &Bounds, slabs: &[Slab]) -> bool {
+    slabs.iter().any(|&(n, lo, hi)| {
+        let (mut bl, mut bh) = (0.0, 0.0);
+        for k in 0..3 {
+            let (a, c) = (n[k] * b.min[k], n[k] * b.max[k]);
+            bl += a.min(c);
+            bh += a.max(c);
+        }
+        bh < lo - COORD_FLOOR || bl > hi + COORD_FLOOR
+    })
 }
 
 /// The faces whose boxes reach the region: only they can bend the length inside it.
