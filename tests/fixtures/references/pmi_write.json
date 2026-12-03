@@ -157,9 +157,6 @@
    "sha256": "20b43b54ce25d4ed17cff794084c406e831c687f5b62471d3371eef33669e355"
   },
   "nist_ctc_05_asme1_ap242": {
-   "practice/schema conflicts": {
-    "datum_target.WR5": 2
-   },
    "presentation removed": 96,
    "refuse policy": "refused: 46 presentation blockers of 46",
    "sha256": "59bbc09a34621c03106e4c1b2a5bc909fdb67463117c16c4965ee7a6fe5c1521"

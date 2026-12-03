@@ -10983,3 +10983,63 @@ fn the_callouts_view_looks_from_the_side_the_notes_face() {
         "callouts view {callouts:?} against notes view {notes:?}"
     );
 }
+
+/// #459: an edition-1 file is held to the rules edition 1 declares. Edition 1 declares only WR1
+/// on `item_identified_representation_usage`, so the UR1 collisions edition 4's rules find in
+/// CTC-01 are not reported as the original's.
+#[test]
+fn edition_one_write_reports_no_rule_edition_one_lacks() {
+    const UR1: &str = "item_identified_representation_usage.UR1";
+    let f = fixture("ap242/nist/nist_ctc_01_asme1_ap242-e1.stp.gz");
+    assert!(
+        haecceity::express_rules::check_all(&f.doc)
+            .iter()
+            .any(|v| v.rule == UR1),
+        "edition 4's UR1 finds collisions in the file"
+    );
+    let mut add = PartPmi::default();
+    add.material = Some(Material::new("6061-T6".into()));
+    let w = write(&f, &[(PartId(0), add)], Mode::Add).unwrap();
+    assert!(
+        !w.report
+            .preexisting_rule_violations
+            .iter()
+            .any(|v| v.rule == UR1)
+    );
+}
+
+/// #459: a write edition 1 allows is accepted though edition 4's UR1 would refuse it. A
+/// `draughting_model_item_association` (an `item_identified_representation_usage`) added to
+/// CTC-01 identifies a face in the part's shape representation; a datum on that face gets its
+/// own usage of the same face in the same representation, a UR1 duplicate edition 1 does not
+/// declare.
+#[test]
+fn edition_one_write_is_not_refused_by_rules_edition_one_lacks() {
+    const UR1: &str = "item_identified_representation_usage.UR1";
+    // #643 is the part's shape representation, #764 one of its faces no usage identifies and
+    // #4269 the part's product_definition_shape.
+    let base = fixture("ap242/nist/nist_ctc_01_asme1_ap242-e1.stp.gz");
+    let text = String::from_utf8(base.doc.bytes().to_vec()).unwrap();
+    let association = base.doc.max_id() + 1;
+    let f = open_bytes(
+        appended(
+            &text,
+            &format!("#{association}=DRAUGHTING_MODEL_ITEM_ASSOCIATION('','',#4269,#643,#764);"),
+        )
+        .into_bytes(),
+    );
+    let face = f.parts[0].faces.iter().position(|&id| id == 764).unwrap();
+    let mut add = PartPmi::default();
+    add.features = vec![faces(&[face])];
+    add.datums = vec![datum("D", 0)];
+    let w = write(&f, &[(PartId(0), add)], Mode::Add).unwrap();
+    // Edition 4's UR1 would refuse it: the association and a new usage now share its key.
+    let ur1: BTreeSet<u64> = haecceity::express_rules::check_all(&w.doc)
+        .into_iter()
+        .filter(|v| v.rule == UR1)
+        .map(|v| v.id)
+        .collect();
+    assert!(ur1.contains(&association));
+    assert!(ur1.iter().any(|&id| id > f.doc.max_id()));
+    assert!(w.report.practice_schema_conflicts.is_empty());
+}

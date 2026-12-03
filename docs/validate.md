@@ -96,8 +96,9 @@ check.
 Then the rules of `haecceity::express_rules` (`kind` `rule`), each transcribed by hand from
 edition 4's long form and evaluated with edition 4's entity types. A file checked against
 edition 1 is held only to the rules edition 1 itself declares on the same entity (by label: the
-edition 1 table carries rule labels, not their text): the INVERSE rule and the global rule
-below, and every rule on an entity edition 1 lacks, are not evaluated for it. For example,
+edition 1 table carries rule labels, not their text); every rule on an entity edition 1 lacks
+is not evaluated for it. The INVERSE rule and the global rule below, which the tables do not
+record, are evaluated when the edition declares their entities, as edition 1 does. For example,
 edition 1 declares only WR1 on `item_identified_representation_usage`, so UR1 and UR2 are not
 reported for an edition 1 file.
 A WHERE rule is violated only when it evaluates to FALSE, so a comparison with an unset (`$`)
