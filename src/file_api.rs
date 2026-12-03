@@ -268,7 +268,7 @@ pub fn step_entities(step: Vec<u8>) -> Result<String, String> {
 /// (`express::TARGET`) when the file names no edition with a table; then the rules of
 /// `express_rules::check_edition` are evaluated. Those rules are transcribed from edition 4: against
 /// another edition only the WHERE and UNIQUE rules that edition declares on the same entity are
-/// kept (not the INVERSE or global rules). `note` says when the file names an edition with no
+/// kept, with the INVERSE and global rules when the edition declares their entities. `note` says when the file names an edition with no
 /// table, and is null otherwise. `violations` lists both, ordered by instance:
 /// `id`, `entity`, `kind` (`express::Kind::as_str`, or `rule`), `attribute` (`entity.attribute`
 /// or null), `rule` (`entity.label` for a rule, else null) and `detail`. `valid` is true when

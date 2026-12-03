@@ -391,13 +391,18 @@ pub const GLOBAL_RULES: &[GlobalRule] = &[GlobalRule {
 
 /// The violations of [`check_all`] that `edition` itself declares. The rules are transcribed
 /// from the target edition ([`TARGET`]), which keeps them all; another edition keeps a WHERE
-/// or UNIQUE rule only when it declares that label on the same entity
-/// ([`Edition::rules`]), so the INVERSE rule and the global rules, which carry no such label
-/// there, are dropped. A file whose edition has no table is checked as [`TARGET`].
+/// or UNIQUE rule only when it declares that label on the same entity ([`Edition::rules`]).
+/// The edition tables record neither INVERSE attributes nor global rules, so those
+/// ([`UNTABLED`]) are kept when the edition declares the entities they are on; edition 1
+/// declares both with the same text as edition 4. A file whose edition has no table is
+/// checked as [`TARGET`].
 pub fn check_edition(doc: &Document, edition: &Edition) -> Vec<RuleViolation> {
     let mut out = check_all(doc);
     if !std::ptr::eq(edition, TARGET) {
         out.retain(|v| {
+            if let Some((_, entities)) = UNTABLED.iter().find(|(rule, _)| *rule == v.rule) {
+                return entities.iter().all(|e| edition.entity(e).is_some());
+            }
             v.rule
                 .split_once('.')
                 .is_some_and(|(entity, label)| edition.rules(entity).any(|l| l == label))
@@ -405,6 +410,19 @@ pub fn check_edition(doc: &Document, edition: &Edition) -> Vec<RuleViolation> {
     }
     out
 }
+
+/// The rules [`check_all`] evaluates that the edition tables do not record, with the entities
+/// each is on: the INVERSE cardinality and the global rules.
+const UNTABLED: &[(&str, &[&str])] = &[
+    (
+        "datum_reference_compartment.owner",
+        &["datum_reference_compartment", "datum_system"],
+    ),
+    (
+        "restrict_representation_for_surface_condition.WR1",
+        &["property_definition_representation"],
+    ),
+];
 
 /// Every violation of [`RULES`] and [`GLOBAL_RULES`] in the document, ordered by instance id,
 /// then rule.

@@ -674,7 +674,7 @@ implemented, with the evidence found doing it; the open points are under
      WHERE rules, `mechanical_design_and_draughting_relationship` WR1–WR3 and the global rule
      on every document it checks (the writer through `express_rules::check_edition`, which for
      a file it keeps in edition 1 keeps only the WHERE and UNIQUE rules edition 1 declares on
-     the same entity); the tests assert its violations rather than repeating the
+     the same entity, plus the INVERSE rule and the global rule, which edition 1 also declares); the tests assert its violations rather than repeating the
      rules by hand. The reader reads this form, and the parameter
      named as the mapping names it; a parameter without exactly one association with
      'surface_condition' (WR5) is reported and its texture not read, as is anything else of a surface condition (direction,
