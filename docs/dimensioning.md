@@ -77,11 +77,17 @@ levels, the planes of the turned, pocket, slot, section-recess, channel and flat
 thicknesses and through-step sections (whose own grammar stays deferred), and planes no family
 claims. The exceptions are a plane on a bound of the part (the envelope states it), a hole step's
 floor, a bore floor whose entry is located (its depth measures it), and a face accounting calls
-Supporting (a boss's free-end cap). A caller that locates some planes by its own callouts (for
-example the walls of a pocket, slot or section recess) lists their faces in `Input::owned_elsewhere`
-(default empty; JSON without it reads as empty): a shoulder with any of those faces is not
-located, and `plan` reports its location as conveyed with no `by` and `why` "deferred: owned by
-the caller's planner". With the list empty the plan is unchanged. Pocket floor and cylindrical boss cap ownership includes consulted
+Supporting (a boss's free-end cap).
+
+A caller that locates some planes by its own callouts (for example the walls of a pocket, slot
+or section recess) lists their faces in `Input::owned_elsewhere` (default empty; JSON without it
+reads as empty). A shoulder is one plane with all its coplanar faces in the body, so **any**
+listed face skips the whole shoulder: every face on that plane goes with it, including a coplanar
+outer step face the caller did not list. The skipped shoulder's location, and the location of
+each plane it covers, is reported as conveyed with no `by` and `why` "deferred: owned by the
+caller's planner". With the list empty the plan is unchanged.
+
+Pocket floor and cylindrical boss cap ownership includes consulted
 constituent faces from the same recognition run, rather than just defining walls. Hole depths are stated from the surface the hole opens on (the face it is drilled from): a bore
 depth includes the recesses outside it and the mouth chamfer or countersink outside those, a
 counterbore-class step counts the steps and spotface outside it, and far steps count from the

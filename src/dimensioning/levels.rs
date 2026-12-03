@@ -1135,17 +1135,28 @@ pub(super) fn requirements(input: &Input, conveyed: &mut Vec<Conveyed>) -> Vec<R
                 })
                 .map(|q| q.support.feature.clone()),
         );
-        // A plane the caller's own planner locates (`Input::owned_elsewhere`).
+        // A plane the caller's own planner locates (`Input::owned_elsewhere`): the shoulder and
+        // every plane it covers are reported, not located.
         if p.support
             .faces
             .iter()
             .any(|f| input.owned_elsewhere.contains(f))
         {
-            conveyed.push(Conveyed {
-                id: r.id,
+            let origin = super::rules::origin(input, p.axis);
+            let covered = input.planes.iter().filter(|q| {
+                q.axis == p.axis
+                    && q.support.feature != p.support.feature
+                    && r.covers.contains(&q.support.feature)
+            });
+            let ids = std::iter::once(r.id).chain(
+                covered
+                    .map(|q| super::rules::location(&origin, &q.support, q.axis, None, input).id),
+            );
+            conveyed.extend(ids.map(|id| Conveyed {
+                id,
                 by: vec![],
                 why: "deferred: owned by the caller's planner".into(),
-            });
+            }));
             continue;
         }
         out.push(r);
