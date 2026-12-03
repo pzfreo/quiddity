@@ -1307,4 +1307,59 @@ mod tests {
         assert!(!fills_at_most(&solid, &probe, 1.0f64.next_down()));
         assert!(fills_at_most(&solid, &probe, 1.0));
     }
+
+    #[test]
+    fn faces_only_a_planar_probes_box_meets_neither_change_nor_cost_its_volume() {
+        // tools/make_inclined_pocket_fixtures.py: a 19-sided blind pocket normal to a 15°
+        // facet, and the same part with bores whose walls stay 1.25 mm or more below the
+        // pocket's floor. The axis-aligned box of a thin slab under that floor reaches them.
+        let (s, c) = 15f64.to_radians().sin_cos();
+        let n = [0.0, -s, c];
+        let mut lines = Vec::new();
+        for file in [
+            "inclined_polygon_pocket.step.gz",
+            "inclined_polygon_pocket_bores_below.step.gz",
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/fixtures/inclined_pocket")
+                .join(file);
+            let part = crate::read_step_file(&path).unwrap();
+            let solid = Classifier::new(&part);
+            let floor = (0..part.faces.len())
+                .find(|&f| {
+                    let face = &part.faces[f];
+                    face.loops.len() == 1
+                        && face.loops[0].edges.len() == 19
+                        && matches!(face.surface, Surface::Plane { frame }
+                            if (geom::dot(frame.z, n).abs() - 1.0).abs() < 1e-9)
+                })
+                .expect(file);
+            // The pocket, a slab over its mouth and a slab under its floor, as the section
+            // recess proof probes them.
+            let t = 9e-4;
+            let probes = [(0.0, 6.0, 0.0), (6.0, t, 0.0), (-t, t, 1.0)];
+            let mut counts = Vec::new();
+            for (from, along, expected) in probes {
+                let swept = crate::sweep::extrude_face(
+                    &part,
+                    floor,
+                    geom::scale(n, from),
+                    geom::scale(n, along),
+                )
+                .unwrap();
+                let probe = Probe::Solid(RayCaster::for_solid(&swept, 0));
+                SHARED_LINES.set(0);
+                let fraction =
+                    common_volume(&solid, &probe).unwrap() / probe_volume(&probe).unwrap();
+                counts.push(SHARED_LINES.get());
+                assert_eq!(fraction, expected, "{file} {from}");
+            }
+            lines.push(counts);
+        }
+        // The bores lie outside every probe: the bored part may take at most twice the lines
+        // of the part without them (it took over eleven times as many before).
+        for (control, bored) in lines[0].iter().zip(&lines[1]) {
+            assert!(*bored <= 2 * control, "{lines:?}");
+        }
+    }
 }

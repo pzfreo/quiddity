@@ -94,6 +94,10 @@ in [docs/alpha1.md](docs/alpha1.md).
   any other empty shape aspect is still not read (#454). The file cannot show whether an aspect
   was meant for the whole part or lost its geometry link through an export fault, so an aspect
   that lost its link is read the same way, on the whole part; the finding marks every such read.
+- haecceity's volume probes leave out a solid's faces that lie clear of an all-planar probe,
+  though inside its axis-aligned box. Bores below an inclined pocket's floor no longer put the
+  section-recess probes of the pocket and of the slab under its floor on the adaptive rule: the
+  answers are unchanged, and those probes retire 7 to 10 times fewer instructions (#470).
 
 ### Known issues
 
