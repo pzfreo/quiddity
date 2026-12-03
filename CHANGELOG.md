@@ -114,6 +114,11 @@ in [docs/alpha1.md](docs/alpha1.md).
   though inside its axis-aligned box. Bores below an inclined pocket's floor no longer put the
   section-recess probes of the pocket and of the slab under its floor on the adaptive rule: the
   answers are unchanged, and those probes retire 7 to 10 times fewer instructions (#470).
+- The section-passage search refuses a line-walled ring with a wall facing out of its section
+  before probing it, since that wall's material lies inside the probe. A block's outer faces
+  formed such rings, and probing them integrated the whole block: with 16 bores through the
+  block below an inclined pocket, recognition took 162 G instructions retired and now takes
+  1.2 G, with the same output (#474).
 
 ### Known issues
 
