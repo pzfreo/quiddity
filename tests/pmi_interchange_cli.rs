@@ -198,8 +198,11 @@ fn every_accepted_semantic_fixture_imports() {
                 "{}",
                 String::from_utf8_lossy(&exported.stderr)
             );
+            // The export states the written file's STEP instance numbers; the fixture has none.
             assert_eq!(
-                serde_json::from_slice::<serde_json::Value>(&exported.stdout).unwrap(),
+                quiddity::pmi_json::without_instances(
+                    serde_json::from_slice::<serde_json::Value>(&exported.stdout).unwrap()
+                ),
                 value
             );
         }

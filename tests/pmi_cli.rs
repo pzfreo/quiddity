@@ -979,7 +979,10 @@ fn roundtrip_cli(path: &Path, pins: &Json) -> (Vec<String>, bool) {
     let (out2, output2) = write_cli(o, &back, &format!("rt2-{stem}"), &replace);
     write_ok(&output2, &format!("{stem} again"));
     let (back2, _) = ok(&["pmi", "read", out2.to_str().unwrap()]);
-    if back2["parts"] != back["parts"] {
+    // Each written file states its own STEP instance numbers; the rest is a fixed point.
+    if pmi_json::without_instances(back2.clone())["parts"]
+        != pmi_json::without_instances(back.clone())["parts"]
+    {
         problems.push(format!("{stem}: the second round trip changed the JSON"));
     }
 
@@ -1426,6 +1429,8 @@ fn derived_geometry_does_not_regress_any_nist_pmi() {
             "{file}"
         );
         let (json, _) = ok(&["pmi", "read", path.to_str().unwrap()]);
+        // The read-only STEP instance numbers are provenance, not semantic content.
+        let json = pmi_json::without_instances(json);
         let semantic = json!({"parts": json["parts"], "findings": json["findings"]});
         let canonical = serde_json::to_vec(&semantic).unwrap();
         assert_eq!(

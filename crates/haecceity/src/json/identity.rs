@@ -198,10 +198,19 @@ pub(super) fn identify(
         .unwrap_or_default();
     #[cfg(not(feature = "json-import"))]
     let anchor_bindings = vec![];
+    let instances = COLLECTIONS
+        .iter()
+        .filter_map(|&c| {
+            let list = identifiers.map_or(&[][..], |i| i.instances.of(c));
+            (list.len() == ids[c].len() && list.iter().any(|n| !n.is_empty()))
+                .then(|| (c.to_string(), list.to_vec()))
+        })
+        .collect();
     Ok(Semantic {
         pmi,
         ids,
         identifiers: source_identifiers,
+        instances,
         unit_table,
         anchor_bindings,
     })

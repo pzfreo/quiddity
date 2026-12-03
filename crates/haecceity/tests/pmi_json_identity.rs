@@ -1,4 +1,5 @@
 #![cfg(feature = "json-import")]
+use haecceity::json::without_instances;
 use haecceity::{
     json::{self, Anchors},
     p21::Document,
@@ -134,7 +135,11 @@ fn whole_json_identity_ctc02_ftc07_xcaf_and_corpus() {
                 &json::identify(model.clone(), Some(&reread.identifiers.parts[i])).unwrap(),
             )
             .unwrap();
-            assert_eq!(actual, expected[i], "{name} part {i}: whole canonical JSON");
+            assert_eq!(
+                without_instances(actual),
+                without_instances(expected[i].clone()),
+                "{name} part {i}: whole canonical JSON"
+            );
             assert!(json::identity_differences(&requested[i].1.pmi, model).is_empty());
         }
         eprintln!(

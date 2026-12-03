@@ -1,5 +1,6 @@
 //! Minimal xcaf-pmi producer regressions for #142.
 #![cfg(feature = "json-import")]
+use haecceity::json::without_instances;
 use haecceity::{
     json::{self, Anchors},
     p21::Document,
@@ -38,7 +39,7 @@ fn identity(value: &Value) -> (Document, pmi::write::WriteReport) {
     let parts = read_part_definitions(after.bytes()).unwrap();
     let read = pmi::read(&after, &parts).unwrap();
     let actual = json::identify(read.parts[0].clone(), Some(&read.identifiers.parts[0])).unwrap();
-    assert_eq!(json::to_value(&actual).unwrap(), *value);
+    assert_eq!(without_instances(json::to_value(&actual).unwrap()), *value);
     assert!(haecceity::express::validate_document(&after).is_empty());
     for violation in haecceity::express_rules::check_all(&after) {
         assert!(

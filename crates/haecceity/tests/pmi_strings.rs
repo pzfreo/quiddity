@@ -1,4 +1,6 @@
 //! Structural interoperability checks for bounded Part 21 text, without byte pins.
+#[cfg(feature = "json-import")]
+use haecceity::json::without_instances;
 use haecceity::{
     p21::{self, Attribute as A, Document, Edit, RawEntity},
     pmi::{self, AttributeSet, AttributeValue, Material, Mode, PartId, PartPmi},
@@ -215,7 +217,7 @@ fn stc10_ordering_map_is_split_and_legacy_long_map_still_reads() {
         .collect();
     let expected: Vec<_> = requested
         .iter()
-        .map(|(_, s)| json::to_value(s).unwrap())
+        .map(|(_, s)| without_instances(json::to_value(s).unwrap()))
         .collect();
     let (bytes, _) = json::write(
         &doc,
@@ -331,10 +333,12 @@ fn stc10_ordering_map_is_split_and_legacy_long_map_still_reads() {
     )
     .unwrap();
     assert_eq!(
-        json::to_value(
-            &json::identify(read.parts[0].clone(), Some(&read.identifiers.parts[0])).unwrap()
-        )
-        .unwrap(),
+        without_instances(
+            json::to_value(
+                &json::identify(read.parts[0].clone(), Some(&read.identifiers.parts[0])).unwrap()
+            )
+            .unwrap()
+        ),
         expected[0]
     );
     for (name, candidate) in [("split", &after), ("legacy", &legacy)] {
@@ -342,10 +346,12 @@ fn stc10_ordering_map_is_split_and_legacy_long_map_still_reads() {
         let read = pmi::read(candidate, &definitions).unwrap();
         for (i, p) in read.parts.iter().enumerate() {
             assert_eq!(
-                json::to_value(
-                    &json::identify(p.clone(), Some(&read.identifiers.parts[i])).unwrap()
-                )
-                .unwrap(),
+                without_instances(
+                    json::to_value(
+                        &json::identify(p.clone(), Some(&read.identifiers.parts[i])).unwrap()
+                    )
+                    .unwrap()
+                ),
                 expected[i],
                 "{name}: whole JSON semantic identity"
             );
