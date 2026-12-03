@@ -143,7 +143,7 @@
     "tests/fixtures/ap242/presentation-placement/corners-flatness.step.gz": "ca8cbe6e63210ac4a705f5d29c0065381472de827fb6918822803e9613c78407",
     "tests/fixtures/ap242/presentation-placement/plate.step.gz": "7334abcbf5128a26768fb896d386a9b282d7d99fd221755598c142d4df5b2188",
     "tests/fixtures/ap242/presentation-placement/spindle.step.gz": "4ef62b408cb99a1addb9ab17bf43ac50d8d7a0f9b46db9121ba7677b48d47395",
-    "tests/fixtures/ap242/read/findings.json": "d04c552b73fef34223a8d2069b19d73b92c11131e1379475bb0db260aa22b27e",
+    "tests/fixtures/ap242/read/findings.json": "7ae255128f18e8c53fcef6d37b515deb8db9ad9b38d690c79ad53f4038f5c27e",
     "tests/fixtures/ap242/reexport/01-NIST-control-ctc01.stp.gz": "42276d82f4d8551a748ebc487a686de6aade2be2c326490388f90e873c105642",
     "tests/fixtures/ap242/reexport/09-NIST-reexported-by-SE.stp.gz": "ccd886dc21959632b2ee99db6f3036b239948848d63b7c131d7b3b0fb6899be9",
     "tests/fixtures/ap242/removal/handmade.stp": "c1050f2d9ef07e4ad9e0d832c5263aeb5e4426486c7c931b49eb72c4b5c5e689",
@@ -697,7 +697,7 @@
     "tests/fixtures/references/pmi.json": "ab418c1d1c6410f43cecdcf750caae32e28f6094386899efb64664382c6152ae",
     "tests/fixtures/references/pmi_geometry_exemptions.json": "f8420912db95d21780370af4095bf80d5494938d27124f9cb1df130d9d64818e",
     "tests/fixtures/references/pmi_write-presentation.json": "04f8d06ff96b70a856fd6c77a84be12415c1bb09ff1579f037f77307ac9be03b",
-    "tests/fixtures/references/pmi_write.json": "611999cd689a2c9c85d51f0022730c6b947089149cba9e8f85ef0efccffc1e5c",
+    "tests/fixtures/references/pmi_write.json": "de3f30e53cf8f4b046796a174be8997ff554ffbeffbe0e4dea3efba7c5f04ad8",
     "tests/fixtures/references/recess_document_motion.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
     "tests/fixtures/references/recess_geometry_motion.json": "88ec24e5dc554141f8ce5bbd7ebbca8a3d01ad2a38bf00739a0b8f16c42b633c",
     "tests/fixtures/references/recognition_evidence_motion.json": "fda546d635ae8236f7c824e1b238659176012e14972d702d5b93655ef31ff276",
@@ -859,5 +859,5 @@
     "planner_parity.json.gz": "9b4fee156ab2f3d51578ef6589ca4e467dbdd09c22aa03f8999cb6d5cac97889",
     "pmi.json.gz": "a9474dd1960eae161b5c65b8097fcba30c1d682b29122078743bf84dd60afd57"
   },
-  "source_commit": "261003f2bda22b8708b0664d0bc5225fef940476"
+  "source_commit": "b10cf62ce2503b88011e7873662171f08a1a851c"
 }
