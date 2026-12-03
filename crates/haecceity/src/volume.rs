@@ -1400,7 +1400,12 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/fixtures/rotated_through_cut");
         let read = |name: &str| crate::read_step_file(&dir.join(name)).unwrap();
+        // The fixture script's rigid motion: its columns carry the part's x, y and z.
+        let (s, c) = 0.37f64.sin_cos();
+        let moved_axes = [[c, s * s, -s * c], [0.0, c, s], [s, -s * c, c * c]];
+        let moved_origin = [123.456, -78.9, 41.3];
         let mut runs = Vec::new();
+        let mut partial = Vec::new();
         for pose in ["base", "moved"] {
             let part = read(&format!("through_cut_19_{pose}.step.gz"));
             let tool = read(&format!("through_cut_19_{pose}_tool.step.gz"));
@@ -1410,6 +1415,50 @@ mod tests {
             let at_most = fills_at_most(&solid, &probe, 1e-9);
             let lines = SHARED_LINES.get();
             runs.push((at_most, common_volume(&solid, &probe), lines));
+            // The tool's section swept over z in [-5, 5] of the part's own frame, so half its
+            // length lies below the block: moved off the hole's axis by (3, 0), into material
+            // and hole alike, and by (4, 4), past the block's sides at x = 5 and y = 5.
+            let [ax, ay, az] = if pose == "base" {
+                [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+            } else {
+                moved_axes
+            };
+            let origin = if pose == "base" {
+                [0.0; 3]
+            } else {
+                moved_origin
+            };
+            let local_z = |p: V3| geom::dot(geom::sub(p, origin), az);
+            let cap = (0..tool.faces.len())
+                .filter(|&f| {
+                    matches!(tool.faces[f].surface, Surface::Plane { frame }
+                        if (geom::dot(frame.z, az).abs() - 1.0).abs() < 1e-9)
+                })
+                .min_by(|&a, &b| {
+                    let z = |f: usize| local_z(tool.edges[tool.face_edges(f)[0]].start);
+                    z(a).total_cmp(&z(b))
+                })
+                .unwrap();
+            let cap_z = local_z(tool.edges[tool.face_edges(cap)[0]].start);
+            for (u, v) in [(3.0, 0.0), (4.0, 4.0)] {
+                let offset = geom::add(
+                    geom::add(geom::scale(ax, u), geom::scale(ay, v)),
+                    geom::scale(az, -5.0 - cap_z),
+                );
+                let swept =
+                    crate::sweep::extrude_face(&tool, cap, offset, geom::scale(az, 10.0)).unwrap();
+                let probe = Probe::Solid(RayCaster::for_solid(&swept, 0));
+                partial.push((
+                    common_volume(&solid, &probe).unwrap(),
+                    probe_volume(&probe).unwrap(),
+                ));
+            }
+        }
+        // Both poses measure the same partial volumes: exact for planar faces up to rounding,
+        // so within 1e-9 of the probe's volume.
+        for (base, moved) in partial[..2].iter().zip(&partial[2..]) {
+            assert!(base.0 > 0.0 && base.0 < 0.75 * base.1, "{partial:?}");
+            assert!((base.0 - moved.0).abs() <= 1e-9 * base.1, "{partial:?}");
         }
         let [(base_at_most, base_volume, base), (at_most, volume, moved)] = runs[..] else {
             unreachable!()
