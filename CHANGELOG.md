@@ -64,7 +64,9 @@ in [docs/alpha1.md](docs/alpha1.md).
   part (`ToleranceTarget::WholePart`), with a nonconformance finding: the file should state it
   on the `product_definition_shape` (§6.3). It was not read ("the toleranced feature was not
   read"). NIST FTC-06's surface profile #348 and STC-08's #234 are read this way; a tolerance on
-  any other empty shape aspect is still not read (#454).
+  any other empty shape aspect is still not read (#454). The file cannot show whether an aspect
+  was meant for the whole part or lost its geometry link through an export fault, so an aspect
+  that lost its link is read the same way, on the whole part; the finding marks every such read.
 
 ### Known issues
 
