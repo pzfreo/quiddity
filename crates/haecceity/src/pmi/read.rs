@@ -3584,7 +3584,8 @@ impl<'a> Reader<'a> {
     /// A toleranced shape aspect that stands for the whole part: exactly a plain
     /// `shape_aspect` (no datum, datum feature, composite or derived subtype, which carry
     /// their own meaning) of this part's `product_definition_shape`, product definitional,
-    /// identifying no geometry and related to no other shape aspect. A general (profile)
+    /// identifying no geometry, related to no other shape aspect and sized by no dimension. A
+    /// general (profile)
     /// tolerance stated this way has nothing narrower to apply to (§6.3).
     fn whole_part_aspect(&mut self, st: &PartState, t: u64) -> bool {
         self.names(t) == ["shape_aspect"]
@@ -3596,7 +3597,7 @@ impl<'a> Reader<'a> {
                 .referrers(t)
                 .to_vec()
                 .into_iter()
-                .any(|r| self.is(r, "shape_aspect_relationship"))
+                .any(|r| self.is(r, "shape_aspect_relationship") || self.is(r, "dimensional_size"))
     }
 
     fn build_tolerance(&mut self, st: &mut PartState, id: u64) -> Option<ToleranceId> {

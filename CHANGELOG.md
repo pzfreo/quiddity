@@ -60,7 +60,7 @@ in [docs/alpha1.md](docs/alpha1.md).
   'semantic text' ("Invalid 'representation.name' attribute"). Files written with the old name
   read the same (#436).
 - `pmi::read` reads a geometric tolerance stated on a plain, product-definitional shape aspect
-  of the part that identifies no geometry and has no shape aspect relationship as on the whole
+  of the part that identifies no geometry and has no shape aspect relationship or size dimension as on the whole
   part (`ToleranceTarget::WholePart`), with a nonconformance finding: the file should state it
   on the `product_definition_shape` (§6.3). It was not read ("the toleranced feature was not
   read"). NIST FTC-06's surface profile #348 and STC-08's #234 are read this way; a tolerance on

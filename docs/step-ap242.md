@@ -1030,8 +1030,8 @@ pub enum Feature {
 There is no "whole part" feature: `product_definition_shape` is not a `shape_aspect`; a tolerance
 on the whole part is a `ToleranceTarget::WholePart` (§6.3). The reader also takes a tolerance
 whose toleranced aspect is exactly a plain `shape_aspect` of the part's `product_definition_shape`,
-product definitional `.T.`, with no geometry usage and no `shape_aspect_relationship` either side,
-as `WholePart`, reported as a nonconformance (NIST FTC-06 #348, STC-08 #234); a tolerance on any
+product definitional `.T.`, with no geometry usage and no `shape_aspect_relationship` either side and
+no `dimensional_size` on it, as `WholePart`, reported as a nonconformance (NIST FTC-06 #348, STC-08 #234); a tolerance on any
 other empty aspect is not read. The writer always states `WholePart` on the
 `product_definition_shape`.
 

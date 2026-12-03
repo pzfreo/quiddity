@@ -10301,7 +10301,7 @@ fn nist_replace_presentation_counts_match_main() {
     // callouts, their occurrences and parts removed with them). #416: each written callout
     // holds its placeholder where the file's edition has them (the last term; none in
     // edition 1, CTC-01 and CTC-05; CTC-03's and FTC-06's kept callout has NIST's own).
-    // #454: FTC-06's surface profile #348 is read (on the whole part), so its callout
+    // #454: FTC-06's surface profile #348 is read (on the whole part), so its
     // callout #2017 and its presentation go with the replacement: 2081 → 2110 removed.
     for (name, callouts, occurrences, removed) in [
         ("nist_ctc_01_asme1_ap242-e1", 21, 21, 487),
