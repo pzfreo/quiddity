@@ -121,10 +121,15 @@ impl Layout {
         }
         let mut broken = super::label(&text.text.replace("; ", ";\n"));
         broken.semicolon_breaks = text.text.matches("; ").count();
+        // The box holds every line drawn (#469): a callout placed by its box (`place`) is
+        // centred on it, so a one-line box let the other lines stand outside it. The margin is
+        // the one-line label's (its 6 against the 3 text height). The letter's `at` stays: the
+        // ink is centred on the box either way, and `at` sets the written text origin.
+        let ink = super::font().text(&broken.letters[0].text, broken.letters[0].size);
+        broken.size[1] = ink.max[1] - ink.min[1] + 3.0;
         // The text stated stays the one line (the graphic's text and name); its text cell is
         // the box of the lines drawn, padded as an unboxed cell is.
         let drawn = &broken.letters[0];
-        let ink = super::font().text(&drawn.text, drawn.size);
         broken.cell_boxes = vec![[
             [
                 drawn.at[0] + ink.min[0] - 0.6,
@@ -1747,6 +1752,37 @@ mod tests {
         assert!(!layout.break_long(brief).letters[0].text.contains('\n'));
         let plain = super::super::label("STRAIGHT KNURL P1 AFTER TURNING TO ⌀10");
         assert!(!layout.break_long(plain).letters[0].text.contains('\n'));
+    }
+
+    #[test]
+    fn a_broken_note_placed_without_a_site_stands_beyond_its_leader_end() {
+        // A feature note with no face site is placed by its box (#469): every line of the
+        // broken note stands beyond the leader's end, none across it.
+        let mut layout = Layout::new(Bounds {
+            min: [0.; 3],
+            max: [30., 10., 10.],
+        });
+        let c = layout.break_long(super::super::label(
+            "⌀10 AFTER KNURL; STRAIGHT KNURL P1; ROLLED AFTER HARDENING",
+        ));
+        assert_eq!(c.letters[0].text.lines().count(), 3, "the note is broken");
+        let p = layout.place([0.; 3], None, &c);
+        let (leader, text) = p.lines.split_last().unwrap();
+        let end = *leader.last().unwrap();
+        let mut up = geom::cross(p.normal, p.along);
+        if geom::dot(geom::sub(end, p.anchor), up) < 0. {
+            up = geom::scale(up, -1.);
+        }
+        let lowest = text
+            .iter()
+            .flatten()
+            .map(|&q| geom::dot(geom::sub(q, end), up))
+            .fold(f64::INFINITY, f64::min);
+        assert!(
+            lowest > 0.,
+            "the text crosses its leader's end by {}",
+            -lowest
+        );
     }
 
     #[test]

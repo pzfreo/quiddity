@@ -55,6 +55,8 @@ in [docs/alpha1.md](docs/alpha1.md).
   (other) references removed" on files whose items carry Specify's caller attribute
   (`specify-pmi:caller-attribute:v1`, e.g. editor-saved files). The `specify-core:written:v1`
   special case is gone.
+- Two-component norms and three-component dot products in `haecceity` use fixed-size arrays
+  for their partial sums, reducing heap allocations during hole pattern recognition.
 - A NURBS surface's inversion without a hint finds its seed grid point by searching the grid's
   blocks nearest first and stopping at a block farther than the best point so far, instead of
   measuring every grid point. The seed is the same point the full scan chose, ties included
@@ -78,9 +80,13 @@ in [docs/alpha1.md](docs/alpha1.md).
   or more parameter lines) still shrinks that way; a datum target's label and circle stay at 5/6
   of the height, since larger circles stand too far from their targets on NIST CTC-02; and a
   dimension's text still shrinks to fit between its extension lines.
+- Slot and pocket discovery no longer measure the same wall prism twice: a recognition run
+  answers each bit-identical `prism_is_empty` question once and reuses the answer. Results are
+  unchanged (#477).
 
 ### Fixed
 
+- A semicolon-broken feature note placed without a face site: its box holds every line (#469).
 - `correspond` aligns a revision changed nearly everywhere from what survived the change: the
   axis lines of cylinders, cones and tori with unchanged radii, planes with neighbours of the
   same kinds, and a hole pattern's axis line, besides the unchanged faces and features (#427).
@@ -111,6 +117,15 @@ in [docs/alpha1.md](docs/alpha1.md).
   any other empty shape aspect is still not read (#454). The file cannot show whether an aspect
   was meant for the whole part or lost its geometry link through an export fault, so an aspect
   that lost its link is read the same way, on the whole part; the finding marks every such read.
+- haecceity's volume probes leave out a solid's faces that lie clear of an all-planar probe,
+  though inside its axis-aligned box. Bores below an inclined pocket's floor no longer put the
+  section-recess probes of the pocket and of the slab under its floor on the adaptive rule: the
+  answers are unchanged, and those probes retire 7 to 10 times fewer instructions (#470).
+- The section-passage search refuses a line-walled ring with a wall facing out of its section
+  before probing it, since that wall's material lies inside the probe. A block's outer faces
+  formed such rings, and probing them integrated the whole block: with 16 bores through the
+  block below an inclined pocket, recognition took 162 G instructions retired and now takes
+  1.2 G, with the same output (#474).
 
 ### Known issues
 
