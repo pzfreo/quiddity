@@ -29,6 +29,7 @@ with open("part.step", "rb") as stream:
 | `parts(step)` | Exactly `quiddity parts`, as a dict: each distinct part's index, name, face and edge counts and placements, and the binding |
 | `solid_inertia(step, solid=0, point=None)` | Signed `volume` (mm³), `centroid` (mm), and symmetric `tensor` (mm⁵) for the zero-based solid, or `None` if unavailable |
 | `step_entities(step)` | Every DATA instance in file order, as a list of `{id, types, refs}`: `id` is the `#N`, `types` the upper-case entity name (each leaf of a complex instance, in written order) and `refs` the referenced `#N`s in attribute order, repeats kept |
+| `validate(step)` | Exactly `quiddity validate`, as a dict: the file's instances checked against the AP242 EXPRESS schema and the rules haecceity evaluates, `violations` each with `id`, `entity`, `kind`, `attribute`, `rule`, `detail`. Violations do not raise. Not a full conformance check: see [Schema validation](validate.md) |
 | `capabilities()` | Versioned supported formats, inputs, operations and PMI import availability |
 | `__version__` | the package version, e.g. `"0.5.5"` (a Python string) |
 
