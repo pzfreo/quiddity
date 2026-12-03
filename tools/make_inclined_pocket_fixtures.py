@@ -1,12 +1,14 @@
-"""Inclined 19-sided blind pocket, without and with bores below its floor (#470).
+"""Inclined 19-sided blind pocket, without and with bores below its floor (#470, #474).
 
 Regenerate with the project's build123d environment:
     python tools/make_inclined_pocket_fixtures.py
-Both parts start from tests/fixtures/golden_triangular_and_hex_pockets.step, cut a 15° facet
+Each part starts from tests/fixtures/golden_triangular_and_hex_pockets.step, cut a 15° facet
 over x in [-20, 12] and sink a 19-sided blind pocket (circumradius 9, depth 6) normal to it.
 The second part adds 16 Ø1.5 bores along x, in two rows parallel to the floor, whose walls
 stay at least 1.25 mm below it. An all-planar probe under that floor has an axis-aligned box
-reaching the bores, though the probe itself does not. They sit in tests/fixtures/inclined_pocket,
+reaching the bores, though the probe itself does not. The third keeps four of those bores, every
+other one of the upper row: through the block along x, they lie along the integration lines of a
+probe filling the block's outer walls (#474). They sit in tests/fixtures/inclined_pocket,
 outside the named fixture set that whole-part tests and the snapshot run over.
 """
 import gzip
@@ -33,13 +35,19 @@ pocket = extrude(pl * RegularPolygon(9, 19), amount=-6)
 pocket = pocket + extrude(pl * RegularPolygon(9, 19), amount=3)  # clear above the facet
 pocket_part = part - pocket
 floor_c = mouth_c - n * 6
-bored = pocket_part
 r = 0.75
-for d in (2.0, 3.6):
-    for k in range(8):
-        c = floor_c - n * d + e * (-10.5 + 3.0 * k)
-        assert d - r >= 1.18, d  # the wall's clearance below the floor plane
-        bored = bored - Pos(0, c.Y, c.Z) * Rot(0, 90, 0) * Cylinder(r, 130)
+
+
+def bores_below(depths, slots):
+    """The pocket part with Ø1.5 through bores along x, centred *depths* below the floor at
+    *slots* of eight 3 mm steps across it."""
+    bored = pocket_part
+    for d in depths:
+        for k in slots:
+            c = floor_c - n * d + e * (-10.5 + 3.0 * k)
+            assert d - r >= 1.18, d  # the wall's clearance below the floor plane
+            bored = bored - Pos(0, c.Y, c.Z) * Rot(0, 90, 0) * Cylinder(r, 130)
+    return bored
 
 
 def write_fixture(shape, name):
@@ -50,4 +58,5 @@ def write_fixture(shape, name):
 
 
 write_fixture(pocket_part, 'inclined_polygon_pocket')
-write_fixture(bored, 'inclined_polygon_pocket_bores_below')
+write_fixture(bores_below((2.0, 3.6), range(8)), 'inclined_polygon_pocket_bores_below')
+write_fixture(bores_below((2.0,), range(0, 8, 2)), 'inclined_polygon_pocket_four_bores')
