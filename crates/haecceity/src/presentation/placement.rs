@@ -101,6 +101,52 @@ impl Layout {
     pub fn text_height(&self) -> f64 {
         self.height
     }
+    /// A long one-line label (a knurl or thread callout, a note) broken after each "; ", the
+    /// semicolon ending its line, so it is not drawn as one very wide line (#430). Its text,
+    /// notation and text cell state the one line; only the drawing is broken. Long is the
+    /// paragraph cap's bound: wider at the text height than 32% of the part's extent. Any other
+    /// callout is returned as it is.
+    pub(crate) fn break_long(&self, c: Callout) -> Callout {
+        let [text] = c.letters.as_slice() else {
+            return c;
+        };
+        if !c.strokes.is_empty()
+            || !c.arcs.is_empty()
+            || text.text.contains('\n')
+            || !text.text.contains("; ")
+            || c.size[0] * c.scale_to(self.height)
+                <= width_cap(self.height, self.bounds.max_extent())
+        {
+            return c;
+        }
+        let mut broken = super::label(&text.text.replace("; ", ";\n"));
+        broken.semicolon_breaks = text.text.matches("; ").count();
+        // The box holds every line drawn (#469): a callout placed by its box (`place`) is
+        // centred on it, so a one-line box let the other lines stand outside it. The margin is
+        // the one-line label's (its 6 against the 3 text height). The letter's `at` stays: the
+        // ink is centred on the box either way, and `at` sets the written text origin.
+        let ink = super::font().text(&broken.letters[0].text, broken.letters[0].size);
+        broken.size[1] = ink.max[1] - ink.min[1] + 3.0;
+        // The text stated stays the one line (the graphic's text and name); its text cell is
+        // the box of the lines drawn, padded as an unboxed cell is.
+        let drawn = &broken.letters[0];
+        broken.cell_boxes = vec![[
+            [
+                drawn.at[0] + ink.min[0] - 0.6,
+                drawn.at[1] + ink.min[1] - 0.6,
+            ],
+            [
+                drawn.at[0] + ink.max[0] + 0.6,
+                drawn.at[1] + ink.max[1] + 0.6,
+            ],
+        ]];
+        broken.runs = vec![super::Text {
+            text: text.text.clone(),
+            ..drawn.clone()
+        }];
+        broken.cells = c.cells;
+        broken
+    }
     /// Reserve completed graphics (including leaders) before placing the notes block.
     pub fn reserve(&mut self, lines: &[Vec<V3>]) {
         self.reserve_notes_ink(lines);
@@ -226,8 +272,7 @@ impl Layout {
     /// A small fixed list of interior stations avoids existing annotation ink.
     pub fn surface(&mut self, sites: &[(V3, V3)], c: &Callout) -> Option<Placed> {
         let tip = c.strokes.first()?[1];
-        let scale = (self.height / 3.)
-            .min(0.32 * self.bounds.max_extent().max(self.height) / c.size[0].max(1.));
+        let scale = text_scale(c, self.height, self.bounds.max_extent());
         let local = c.polylines();
         let mut best = None;
         for &(anchor, outward) in sites {
@@ -298,7 +343,7 @@ impl Layout {
     /// Subsequent blocks stack down with the same gap. Slide below occupied
     /// ink in the existing readable projections, including kept file graphics.
     pub fn notes(&mut self, c: &Callout) -> Placed {
-        let scale = self.height / 3.;
+        let scale = c.scale_to(self.height);
         let local = c.polylines();
         let mut ink = Bounds::empty();
         for p in local.iter().flatten() {
@@ -478,9 +523,7 @@ impl Layout {
                 for p in callouts[i].polylines().iter().flatten() {
                     ink.add([p[0], p[1], 0.]);
                 }
-                let scale = (self.height / 3.).min(
-                    0.32 * self.bounds.max_extent().max(self.height) / callouts[i].size[0].max(1.),
-                );
+                let scale = text_scale(callouts[i], self.height, self.bounds.max_extent());
                 let y = if i == n - 1 { gap / 2. } else { above + gap } - ink.min[1] * scale;
                 above = y + ink.max[1] * scale;
                 rows_y[i] = y;
@@ -490,8 +533,7 @@ impl Layout {
                 for p in c.polylines().iter().flatten() {
                     ink.add([p[0], p[1], 0.]);
                 }
-                let scale = (self.height / 3.)
-                    .min(0.32 * self.bounds.max_extent().max(self.height) / c.size[0].max(1.));
+                let scale = text_scale(c, self.height, self.bounds.max_extent());
                 let offset = if hole {
                     let y = if i == 0 {
                         gap / 2. - ink.min[1] * scale
@@ -775,9 +817,9 @@ impl Layout {
         let (face, feature_extent) = placement;
         let [along, outward, normal] = basis;
         let h = self.height;
-        let scale = packing.scale.unwrap_or_else(|| {
-            (h / 3.).min(0.32 * self.bounds.max_extent().max(h) / c.size[0].max(1.))
-        });
+        let scale = packing
+            .scale
+            .unwrap_or_else(|| text_scale(c, h, self.bounds.max_extent()));
         let local = c.polylines();
         let mut ink = Bounds::empty();
         for p in local.iter().flatten() {
@@ -1420,8 +1462,12 @@ fn polygon_clearance(a: &[V3], b: &[V3], view: V3) -> f64 {
         .fold(super::linear::projected_clearance(a, b, view), f64::max)
 }
 
-/// Compare annotations in parallel planes by their projected boxes too.
+/// Compare annotations in parallel planes by their projected boxes too. Boxes `padding` apart
+/// are clear, to a millionth of it: the layout sets boxes exactly there, and a box sized from
+/// the text height can land exactly there too (#430: a datum flag 2h wide beside a dimension's
+/// label), so rounding noise must not decide it (#406).
 pub(crate) fn boxes_overlap(a: Bounds, b: Bounds, padding: f64) -> bool {
+    let padding = padding - 1e-6 * padding.abs();
     (0..3)
         .filter(|&k| (a.max[k] - a.min[k]).abs() > 1e-9 || (b.max[k] - b.min[k]).abs() > 1e-9)
         .all(|k| a.min[k] < b.max[k] + padding && a.max[k] + padding > b.min[k])
@@ -1432,12 +1478,11 @@ pub(crate) fn boxes_overlap(a: Bounds, b: Bounds, padding: f64) -> bool {
 pub(crate) fn source(
     c: &Callout,
     [origin, normal, along]: [V3; 3],
-    height: f64,
+    scale: f64,
     text_anchor: [f64; 2],
     leader: Option<V3>,
 ) -> Vec<Vec<V3>> {
     let up = geom::cross(normal, along);
-    let scale = height / 3.;
     let anchor = text_anchor;
     let at = |p: [f64; 2]| {
         geom::add(
@@ -1476,11 +1521,42 @@ pub(crate) fn source(
             end,
             [along, up, up],
             c.leader_rings,
-            (scale, height),
+            // The leader's proportions as before #430: three stroke-font units.
+            (scale, scale * super::STROKE_TEXT_HEIGHT),
             |p| p,
         ));
     }
     lines
+}
+
+/// A paragraph note: a callout whose text runs to [`PARAGRAPH_LINES`] lines or more.
+const PARAGRAPH_LINES: usize = 3;
+
+/// The widest a paragraph note may be drawn: 32% of the part's extent. A one-line callout
+/// wider than this at the text height is long, and is broken at its semicolons
+/// ([`Layout::break_long`]).
+fn width_cap(h: f64, extent: f64) -> f64 {
+    0.32 * extent.max(h)
+}
+
+/// The scale that draws *c*'s text at the part's text height *h* (#430: one text height per
+/// part, whatever a callout's length). The one exception is a paragraph note (three or more
+/// lines, such as a long list of requirements): it still shrinks so its width stays within
+/// [`width_cap`], so a long note does not dwarf the part it describes. Lines made by breaking a
+/// long line at its semicolons do not count: the break alone does not make a paragraph.
+fn text_scale(c: &Callout, h: f64, extent: f64) -> f64 {
+    let lines: usize = c
+        .letters
+        .iter()
+        .map(|t| t.text.lines().count().max(1))
+        .sum::<usize>()
+        - c.semicolon_breaks;
+    let scale = c.scale_to(h);
+    if lines >= PARAGRAPH_LINES {
+        scale.min(width_cap(h, extent) / c.size[0].max(1.))
+    } else {
+        scale
+    }
 }
 
 /// The generated and supplied placements use the same bottom-edge attachment.
@@ -1639,6 +1715,73 @@ mod tests {
         assert_eq!(
             notes_slide(&[short, long], &[vec![[8., 0., 0.2], [8., 0., 0.8]]], 0.05),
             0.
+        );
+    }
+
+    #[test]
+    fn long_callouts_break_after_semicolons_and_keep_the_text_height() {
+        let layout = Layout::new(Bounds {
+            min: [0.; 3],
+            max: [30., 10., 10.],
+        });
+        let h = layout.text_height();
+        let short = super::super::label("⌀10 AFTER KNURL; STRAIGHT KNURL P1");
+        assert!(
+            short.size[0] * short.scale_to(h) > width_cap(h, 30.),
+            "the sample is long on a 30 mm part"
+        );
+        let c = layout.break_long(short.clone());
+        assert_eq!(c.letters[0].text, "⌀10 AFTER KNURL;\nSTRAIGHT KNURL P1");
+        assert_eq!(
+            c.notation(),
+            short.notation(),
+            "the notation stays one line"
+        );
+        assert_eq!(c.cells, short.cells, "the text stated stays one line");
+        let [[_, low], [_, high]] = c.cell_boxes[0];
+        assert!(high - low > 2. * 3., "the text cell holds both lines drawn");
+        // Two semicolons make three lines, but the break alone does not make a paragraph:
+        // the text keeps the part's text height.
+        let two = layout.break_long(super::super::label(
+            "⌀10 AFTER KNURL; STRAIGHT KNURL P1; ROLLED AFTER HARDENING",
+        ));
+        assert_eq!(two.letters[0].text.lines().count(), 3);
+        assert_eq!(text_scale(&two, h, 30.), two.scale_to(h));
+        // A short line, or a long one without a semicolon, is left as it is.
+        let brief = super::super::label("P1; RH");
+        assert!(!layout.break_long(brief).letters[0].text.contains('\n'));
+        let plain = super::super::label("STRAIGHT KNURL P1 AFTER TURNING TO ⌀10");
+        assert!(!layout.break_long(plain).letters[0].text.contains('\n'));
+    }
+
+    #[test]
+    fn a_broken_note_placed_without_a_site_stands_beyond_its_leader_end() {
+        // A feature note with no face site is placed by its box (#469): every line of the
+        // broken note stands beyond the leader's end, none across it.
+        let mut layout = Layout::new(Bounds {
+            min: [0.; 3],
+            max: [30., 10., 10.],
+        });
+        let c = layout.break_long(super::super::label(
+            "⌀10 AFTER KNURL; STRAIGHT KNURL P1; ROLLED AFTER HARDENING",
+        ));
+        assert_eq!(c.letters[0].text.lines().count(), 3, "the note is broken");
+        let p = layout.place([0.; 3], None, &c);
+        let (leader, text) = p.lines.split_last().unwrap();
+        let end = *leader.last().unwrap();
+        let mut up = geom::cross(p.normal, p.along);
+        if geom::dot(geom::sub(end, p.anchor), up) < 0. {
+            up = geom::scale(up, -1.);
+        }
+        let lowest = text
+            .iter()
+            .flatten()
+            .map(|&q| geom::dot(geom::sub(q, end), up))
+            .fold(f64::INFINITY, f64::min);
+        assert!(
+            lowest > 0.,
+            "the text crosses its leader's end by {}",
+            -lowest
         );
     }
 

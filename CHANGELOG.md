@@ -55,6 +55,8 @@ in [docs/alpha1.md](docs/alpha1.md).
   (other) references removed" on files whose items carry Specify's caller attribute
   (`specify-pmi:caller-attribute:v1`, e.g. editor-saved files). The `specify-core:written:v1`
   special case is gone.
+- Two-component norms and three-component dot products in `haecceity` use fixed-size arrays
+  for their partial sums, reducing heap allocations during hole pattern recognition.
 
 ### Removed
 
@@ -62,8 +64,22 @@ in [docs/alpha1.md](docs/alpha1.md).
   layout of pre-release Specify files is no longer read, so such a note stays on the part, with
   no faces and no callouts.
 
+### Changed
+
+- One text height per part (#430). Generated feature control frames and datum flags are drawn
+  at the part's text height, like every other callout (ISO 3098); they were 5/6 of it, and are
+  now 20% larger. A long callout (a thread callout, a knurl note) is no longer shrunk to fit 32%
+  of the part's extent; it keeps the part's text height and the placement search finds it room.
+  If such a one-line knurl or thread callout or note would be wider than that 32%, it is broken
+  after each "; ", the semicolon ending its line; those lines do not make it a paragraph.
+  Exceptions: a paragraph of three or more lines (a long note, or a surface symbol with three
+  or more parameter lines) still shrinks that way; a datum target's label and circle stay at 5/6
+  of the height, since larger circles stand too far from their targets on NIST CTC-02; and a
+  dimension's text still shrinks to fit between its extension lines.
+
 ### Fixed
 
+- A semicolon-broken feature note placed without a face site: its box holds every line (#469).
 - `correspond` aligns a revision changed nearly everywhere from what survived the change: the
   axis lines of cylinders, cones and tori with unchanged radii, planes with neighbours of the
   same kinds, and a hole pattern's axis line, besides the unchanged faces and features (#427).
@@ -101,6 +117,11 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Known issues
 
+- A callout stacked above a note broken at its semicolons is placed straight out from its point,
+  so its leader can cross the note's lines: on the GRM-03 thumbwheel drive screw with its
+  knurl and ⌀4 h6 specified, the ⌀4 h6 leader crosses both lines of the broken knurl
+  note, and in the isometric view ⌀4 h6 sits tight on "⌀10". Unbroken, the leader crossed the
+  note's one line (#430).
 - When nothing survives a revision (no three unchanged or surviving anchors agree),
   `correspond` still matches unaligned, by position in the identity frame: right only if the
   new revision was not turned, and nothing checks that (#427).
