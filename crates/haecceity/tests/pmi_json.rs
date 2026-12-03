@@ -1,4 +1,5 @@
 #![cfg(feature = "json-import")]
+use haecceity::json::without_instances;
 use haecceity::{
     json::{self, Anchors},
     p21::Document,
@@ -6,9 +7,6 @@ use haecceity::{
     step::read_part_definitions,
 };
 use serde_json::json;
-#[path = "common/instances.rs"]
-mod instances;
-use instances::without_instances;
 fn cube() -> Vec<u8> {
     std::fs::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -1260,8 +1258,21 @@ fn step_instances_are_absent_on_caller_items_and_ignored_on_write() {
     let with = json::identify(read.parts[0].clone(), Some(&read.identifiers.parts[0])).unwrap();
     assert_eq!(with.instances["datums"].len(), 1);
     assert_eq!(with.instances["dimensions"].len(), 1);
-    let mut without = with.clone();
-    without.instances.clear();
+    // Identity: the same read without its instances gets the same item ids and model, and its
+    // JSON is the read's JSON minus exactly the `instances` fields.
+    let mut bare = read.identifiers.parts[0].clone();
+    bare.instances = pmi::ItemInstances::default();
+    let without = json::identify(read.parts[0].clone(), Some(&bare)).unwrap();
+    assert!(without.instances.is_empty());
+    assert_eq!(without.ids, with.ids);
+    assert!(json::identity_differences(&with.pmi, &without.pmi).is_empty());
+    let (with_json, without_json) = (
+        json::to_value(&with).unwrap(),
+        json::to_value(&without).unwrap(),
+    );
+    assert_ne!(with_json, without_json);
+    assert_eq!(json::without_instances(with_json), without_json);
+    assert_eq!(json::without_instances(without_json.clone()), without_json);
     let write = |s: json::Semantic| {
         json::write(&doc, &parts, &[(PartId(0), s)], policy)
             .unwrap()

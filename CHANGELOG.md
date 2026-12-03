@@ -37,11 +37,18 @@ in [docs/alpha1.md](docs/alpha1.md).
   `quiddity.pmi.read`) and `Semantic.instances`, and an optional per-part `"instances"` table
   beside `"pmi"` in `quiddity pmi read`'s document (`DocumentPart.instances`). Read-only
   provenance: not part of an item's identity or content id, ignored on write (the written file
-  is the same with or without it), absent on items a caller builds. A written file read back
-  states its own instance numbers, so its JSON differs from the caller's by these fields (#455).
+  is the same with or without it), not compared by `DocumentPart`'s `==`, absent on items a
+  caller builds (#455).
+- `haecceity::json::without_instances`, `quiddity::pmi_json::without_instances` and
+  `quiddity.pmi.without_instances`: a document without these `"instances"` fields (and nothing
+  else), for comparing a document read back after a write with the one written (#455).
 
 ### Changed
 
+- PMI JSON read back after a write now differs from the written document in the read-only
+  `"instances"` fields above, since the written file states its own instance numbers. Compare
+  the two with `without_instances` (Rust `haecceity::json` / `quiddity::pmi_json`, Python
+  `quiddity.pmi`) applied to both (#455).
 - A `description_attribute` describing only removed items is now deleted with them, whoever
   wrote it and whatever its text (`removal::plan`, Replace, Remove); one that also refers to a
   kept item still blocks. This fixes Replace and Remove refused with "description_attribute

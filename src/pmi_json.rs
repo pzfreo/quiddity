@@ -2448,6 +2448,31 @@ pub fn document_to_json(d: &Document) -> Json {
 /// The collections whose items state the instances they were read from.
 const INSTANCE_COLLECTIONS: [&str; 4] = ["datum_targets", "datums", "dimensions", "tolerances"];
 
+/// `document` without the read-only STEP instance numbers a read states: each part's
+/// `"instances"` table in a document ([`document_to_json`]), and each item's `"instances"` in a
+/// `haecceity.pmi/1` document (`pmi.read`). A file that is written and read again states its own
+/// instance numbers, so this is how to compare a document read back after a write with the one
+/// written: `without_instances(read_back) == without_instances(written)`. Nothing else is
+/// removed; a document without them is returned unchanged.
+#[must_use]
+pub fn without_instances(mut document: Json) -> Json {
+    if let Some(parts) = document.get_mut("parts").and_then(Json::as_array_mut) {
+        for part in parts.iter_mut().filter_map(Json::as_object_mut) {
+            part.remove("instances");
+        }
+    }
+    if let Some(pmi) = document.get_mut("pmi") {
+        for c in INSTANCE_COLLECTIONS {
+            if let Some(items) = pmi.get_mut(c).and_then(Json::as_array_mut) {
+                for item in items.iter_mut().filter_map(Json::as_object_mut) {
+                    item.remove("instances");
+                }
+            }
+        }
+    }
+    document
+}
+
 /// A part's item instances, `{"dimensions": [[n, …], …], …}`, omitting collections with none;
 /// `None` when no item states any.
 fn instances_json(i: &ItemInstances) -> Option<Json> {

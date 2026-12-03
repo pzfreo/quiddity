@@ -1,5 +1,6 @@
 //! Minimal xcaf-pmi producer regressions for #142.
 #![cfg(feature = "json-import")]
+use haecceity::json::without_instances;
 use haecceity::{
     json::{self, Anchors},
     p21::Document,
@@ -8,9 +9,6 @@ use haecceity::{
 };
 use serde_json::{Value, json};
 use std::io::Read;
-#[path = "common/instances.rs"]
-mod instances;
-use instances::without_instances;
 
 fn fixture(name: &str) -> Value {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

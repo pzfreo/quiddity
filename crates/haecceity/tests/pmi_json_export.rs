@@ -1,10 +1,8 @@
 //! Serializer-only builds retain the exact pre-split wire form, without schemas/import.
 #![cfg(feature = "json")]
+use haecceity::json::without_instances;
 use haecceity::{json, p21::Document, pmi, step::read_part_definitions};
 use std::io::Read;
-#[path = "common/instances.rs"]
-mod instances;
-use instances::without_instances;
 fn unzip(raw: &[u8]) -> Vec<u8> {
     let mut bytes = vec![];
     flate2::read::GzDecoder::new(raw)

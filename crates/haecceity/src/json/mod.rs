@@ -598,6 +598,27 @@ pub fn from_value(v: &Value, anchors: &Anchors) -> Result<Semantic> {
     })
 }
 
+/// `document` (`haecceity.pmi/1`) without the read-only `"instances"` of its `datum_targets`,
+/// `datums`, `dimensions` and `tolerances` items. A file that is written and read again states
+/// its own instance numbers, so this is how to compare a document read back after a write with
+/// the one written: `without_instances(read_back) == without_instances(written)`. Nothing else
+/// is removed; a document without them is returned unchanged.
+#[must_use]
+pub fn without_instances(mut document: Value) -> Value {
+    for &c in INSTANCE_COLLECTIONS {
+        if let Some(items) = document
+            .get_mut("pmi")
+            .and_then(|p| p.get_mut(c))
+            .and_then(Value::as_array_mut)
+        {
+            for item in items.iter_mut().filter_map(Value::as_object_mut) {
+                item.remove("instances");
+            }
+        }
+    }
+    document
+}
+
 /// Exact differences between decoded JSON models, including collection membership,
 /// order, reference indices, stated values, optional fields and callout observations.
 /// Unlike [`pmi::write::differences`], this does not canonicalize native STEP meaning.

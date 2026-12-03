@@ -1,4 +1,5 @@
 #![cfg(feature = "json-import")]
+use haecceity::json::without_instances;
 use haecceity::{
     json::{self, Anchors},
     p21::Document,
@@ -6,9 +7,6 @@ use haecceity::{
     step::read_part_definitions,
 };
 use std::{io::Read, path::Path};
-#[path = "common/instances.rs"]
-mod instances;
-use instances::without_instances;
 fn bytes(path: &Path) -> Vec<u8> {
     let raw = std::fs::read(path).unwrap();
     if path.extension().is_some_and(|e| e == "gz") {

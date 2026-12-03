@@ -1,15 +1,12 @@
 //! Structural interoperability checks for bounded Part 21 text, without byte pins.
+#[cfg(feature = "json-import")]
+use haecceity::json::without_instances;
 use haecceity::{
     p21::{self, Attribute as A, Document, Edit, RawEntity},
     pmi::{self, AttributeSet, AttributeValue, Material, Mode, PartId, PartPmi},
     step::read_part_definitions,
 };
 use std::{io::Read, path::Path};
-#[cfg(feature = "json-import")]
-#[path = "common/instances.rs"]
-mod instances;
-#[cfg(feature = "json-import")]
-use instances::without_instances;
 
 fn fixture(path: &str) -> Document {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
