@@ -752,6 +752,10 @@
     "tests/fixtures/revolution_line_shaft.step.gz": "e4bce9d8b37327f92dfdba957e129a8877769835e5ae89779a36e26fa6253f9a",
     "tests/fixtures/revolution_shaft.step.gz": "df86c9889045e2ab351772906ead5ca38ff81ec3b6156bcec64484261a13dbdc",
     "tests/fixtures/rotated_seam_band.step": "6c57a30a733a59f1b73230746d22db123f59f1911d6fdea4b34f2f0bcf71a761",
+    "tests/fixtures/rotated_through_cut/through_cut_19_base.step.gz": "a503b9545e70d2d00e456ebc03dfc85ea31aaa7e1470a1ac0be0bfa472f47c08",
+    "tests/fixtures/rotated_through_cut/through_cut_19_base_tool.step.gz": "b96306b7fbcac4da6814ba4640e01c391b168acdbcaa9c1acb70e471aec8235b",
+    "tests/fixtures/rotated_through_cut/through_cut_19_moved.step.gz": "5dd8dc9eb35d90fdad3f37251565d7f52813f2af4491ca49ad994d2b02719ba1",
+    "tests/fixtures/rotated_through_cut/through_cut_19_moved_tool.step.gz": "aca0621674458b798353b9f681222689adf68104abddef36f0c521ef36e85e38",
     "tests/fixtures/round_groove_ball_race.step.gz": "e2e974574194c9475e897cd9c65d59d94d25c9c8f3d179b3f3f2eff8027b13cb",
     "tests/fixtures/round_groove_controls.step.gz": "5d556f3f774a964c17679eb3aceb48b3bbd3da045ac0d9c039cc6b8618a9d72f",
     "tests/fixtures/round_groove_face_glands.step.gz": "1c411016d27d9a40dbefeba1fc4cce140526c6ee8bf8524f8dfa8a03fc6e75cd",
@@ -862,5 +866,5 @@
     "planner_parity.json.gz": "9b4fee156ab2f3d51578ef6589ca4e467dbdd09c22aa03f8999cb6d5cac97889",
     "pmi.json.gz": "a9474dd1960eae161b5c65b8097fcba30c1d682b29122078743bf84dd60afd57"
   },
-  "source_commit": "67363d93d81d48842ed79c967fcead714b6d5335"
+  "source_commit": "c68cb1a8538044e969e05a5fbf14d2a2ae7abc70"
 }
