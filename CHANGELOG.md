@@ -39,6 +39,8 @@ in [docs/alpha1.md](docs/alpha1.md).
   (other) references removed" on files whose items carry Specify's caller attribute
   (`specify-pmi:caller-attribute:v1`, e.g. editor-saved files). The `specify-core:written:v1`
   special case is gone.
+- Two-component norms and three-component dot products in `haecceity` use fixed-size arrays
+  for their partial sums, reducing heap allocations during hole pattern recognition.
 
 ### Removed
 
