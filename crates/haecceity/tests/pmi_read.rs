@@ -1056,6 +1056,38 @@ fn nist_expected_pmi() {
     check_pinned("nist", &diffs);
 }
 
+/// #454: NIST FTC-06 states its surface profile #348 on #2818, a plain product-definitional
+/// shape aspect of the part with no geometry and no relationship: read on the whole part,
+/// with the nonconformance reported.
+#[test]
+fn tolerance_on_empty_shape_aspect_reads_as_whole_part() {
+    let (r, doc) = read_doc(file_bytes(
+        &common::fixtures().join("ap242/nist/nist_ftc_06_asme1_ap242-e2.stp.gz"),
+    ));
+    let prov = &r.provenance.parts[0].tolerances;
+    let i = (0..prov.len())
+        .find(|&i| root(&doc, &prov[i], &["geometric_tolerance"]) == 348)
+        .expect("#348 read");
+    let t = &r.parts[0].tolerances[i];
+    assert_eq!(t.kind, ToleranceKind::SurfaceProfile);
+    assert_eq!(t.target, ToleranceTarget::WholePart);
+    let found: Vec<_> = r
+        .findings
+        .iter()
+        .filter(|f| f.ids.first() == Some(&348))
+        .map(|f| (f.kind, f.ids.clone(), f.detail.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [(
+            pmi::FindingKind::Nonconformance,
+            vec![348, 2818],
+            "the tolerance is stated on a shape aspect that identifies no geometry, not on the \
+             product_definition_shape (§6.3); read as on the whole part",
+        )]
+    );
+}
+
 fn face_cover(p: &PartPmi, f: pmi::FeatureId) -> Vec<usize> {
     let mut v: Vec<usize> = cover(p, f)
         .into_iter()

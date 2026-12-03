@@ -701,10 +701,19 @@ fn thirteen_nist_target_subsets_with_datums_and_required_features_roundtrip_into
 
 /// Unread #348/#414 keep their auxiliary support. After the first write that
 /// support is unconsumed, and its compartments must still follow equal datums.
+/// #2818 is made not product definitional so that #348 stays unread (#454 reads it on the
+/// whole part as the file has it).
 #[test]
 fn unread_shared_datum_support_survives_repeated_replacement() {
-    let mut input =
+    let source =
         file_bytes(&common::fixtures().join("ap242/nist/nist_ftc_06_asme1_ap242-e2.stp.gz"));
+    let aspect: &[u8] = b"#2818=SHAPE_ASPECT('','GDT',#9395,.T.);";
+    let at = source
+        .windows(aspect.len())
+        .position(|w| w == aspect)
+        .expect("#2818");
+    let mut input = source;
+    input[at + aspect.len() - 4] = b'F';
     for pass in 0..2 {
         let parts = read_part_definitions(&input).unwrap();
         let doc = Document::parse(input).unwrap();
