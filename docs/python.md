@@ -215,6 +215,10 @@ drawing = pmi.presentation(ap242_step)  # haecceity.presentation/1 dict
 | `pmi.validate(document)` | None on success; schema, references and the same geometry-independent authoring checks as import |
 | `pmi.SCHEMA`, `pmi.PRESENTATION_SCHEMA` | Packaged JSON Schema dicts |
 
+Each dimension, tolerance, datum and datum target that `pmi.read` returns states the STEP
+instance(s) it was read from as `"instances": [n, …]` beside its `id` and `value`
+(read-only provenance, ignored by `pmi.write`; see `docs/pmi-json.md`).
+
 To keep warnings from a successful import, request the optional report:
 
 ```python

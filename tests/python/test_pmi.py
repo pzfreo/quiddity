@@ -18,6 +18,16 @@ FIXTURES = ROOT / "tests/fixtures"
 XCAF = ROOT / "crates/haecceity/tests/fixtures/xcaf"
 
 
+def _semantic(document):
+    """The document without its items' "instances": the STEP instance numbers an item was read
+    from are provenance of that file, so a written file read back states its own."""
+    document = deepcopy(document)
+    for collection in ("datum_targets", "datums", "dimensions", "tolerances"):
+        for item in document["pmi"][collection]:
+            item.pop("instances", None)
+    return document
+
+
 @pytest.fixture(scope="module")
 def producer():
     geometry = gzip.decompress((XCAF / "pmi_plate.geom.step.gz").read_bytes())
@@ -40,7 +50,7 @@ def test_nist_roundtrip_onto_stripped_geometry():
     assert not stripped["pmi"]["dimensions"] and not stripped["pmi"]["tolerances"]
     output = pmi.write(geometry, document)
     assert isinstance(output, bytes)
-    assert pmi.read(output) == document
+    assert _semantic(pmi.read(output)) == _semantic(document)
     faces = re.findall(rb"#\d+\s*=\s*ADVANCED_FACE\b.*?;", geometry, re.DOTALL)
     assert faces and all(face in output for face in faces)
     assert pmi.validate(document) is None
@@ -73,7 +83,7 @@ def test_nist_write_report():
     document = pmi.read(source)
     output, report = pmi.write(source, document, report=True)
     assert output == pmi.write(source, document)
-    assert pmi.read(output) == document
+    assert _semantic(pmi.read(output)) == _semantic(document)
     assert report["schema"] == "haecceity.pmi/1"
     assert report["part"] == 0 and report["differences"] == []
     assert report["added"] > 0
@@ -122,7 +132,7 @@ def test_occt_density_repair_report():
     source = ROOT / "crates/haecceity/tests/fixtures/q142/occt-density-plate.step.gz"
     document = pmi.read(source)
     output, report = pmi.write(source, document, report=True)
-    assert pmi.read(output) == document
+    assert _semantic(pmi.read(output)) == _semantic(document)
     assert report["differences"] == []
     for detail in ("OCCT writes mass^3 · length^2", "density value untyped (OCCT)"):
         assert any(detail in finding["detail"] and 725 in finding["ids"]
@@ -143,13 +153,13 @@ def test_bytes_without_temp_files_or_cli(producer, tmp_path, monkeypatch):
     output, report = pmi.write(geometry, json.dumps(document), report=True)
     assert isinstance(output, bytes) and output.startswith(b"ISO-10303-21;")
     assert report["differences"] == []
-    assert pmi.read(output, anchors="name") == document
+    assert _semantic(pmi.read(output, anchors="name")) == document
     pmi.validate(pmi.presentation(output))
     assert list(tmp_path.iterdir()) == []
 
 
 def test_name_and_index_anchors(authored, producer):
-    assert pmi.read(authored, anchors="name") == producer[1]
+    assert _semantic(pmi.read(authored, anchors="name")) == producer[1]
     indexed = pmi.read(authored)
     assert indexed != producer[1]
     for feature in indexed["pmi"]["features"]:
@@ -157,7 +167,7 @@ def test_name_and_index_anchors(authored, producer):
             if "face" in item:
                 assert isinstance(item["face"], int)
     # Index mode clears original transport bindings; re-import retains the same indices.
-    assert pmi.read(pmi.write(producer[0], indexed)) == indexed
+    assert _semantic(pmi.read(pmi.write(producer[0], indexed))) == _semantic(indexed)
 
 
 def test_generated_presentation(authored):
@@ -176,7 +186,7 @@ def test_paths_and_part_selection(authored, tmp_path):
             return str(path)
     assert pmi.read(StepPath(), part=0) == pmi.read(authored)
     assert pmi.presentation(path, part=0) == pmi.presentation(authored)
-    assert pmi.read(pmi.write(path, pmi.read(path), part=0)) == pmi.read(path)
+    assert _semantic(pmi.read(pmi.write(path, pmi.read(path), part=0))) == _semantic(pmi.read(path))
     with pytest.raises(quiddity.PmiError, match="unknown part"):
         pmi.read(authored, part=999)
     for invalid in (-1, 2**64, True):
@@ -217,7 +227,7 @@ def test_writer_preserves_dimensions_without_values():
     assert pmi.validate(document) is None
     written = pmi.write(source, document)
     after = pmi.read(written)
-    assert after == document
+    assert _semantic(after) == _semantic(document)
     assert [d for d in after["pmi"]["dimensions"] if d["value"]["nominal"] is None] == valueless
 
 
@@ -284,7 +294,7 @@ def test_geometry_carrier_exemptions_are_reported(case, condition, count):
     assert len(exemptions) == count
     assert {e["condition"] for e in exemptions} == {condition}
     assert all(e["part"] == 0 and e["aspect"] != e["feature"] for e in exemptions)
-    assert pmi.read(output) == document
+    assert _semantic(pmi.read(output)) == _semantic(document)
 
 
 def test_write_source_presentation_and_handmade_flag(producer):
@@ -293,7 +303,7 @@ def test_write_source_presentation_and_handmade_flag(producer):
     semantic = json.loads((source_root / "pmi_plate.source.pmi.json").read_text())
     companion = json.loads((source_root / "pmi_plate.source.presentation.json").read_text())
     output, report = pmi.write(geometry, semantic, presentation=companion, report=True)
-    assert pmi.read(output, anchors="name") == semantic
+    assert _semantic(pmi.read(output, anchors="name")) == semantic
     drawn = pmi.presentation(output)
     for item, graphics in companion["items"].items():
         assert drawn["items"][item][0]["text_placements"][0]["origin"] == graphics[0]["text_placements"][0]["origin"]

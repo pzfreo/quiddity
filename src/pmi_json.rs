@@ -28,7 +28,10 @@
 //!   standard term, so a misspelt term is refused rather than kept as a free-text name.
 //! - Optional fields and empty lists are omitted on output and may be omitted (or `null`) on
 //!   input; every other field is required. Unknown fields are refused.
-//! - No `#N` appears in the model's form; [`Finding`]s cite instance ids as file evidence.
+//! - No `#N` appears in the model's form; [`Finding`]s cite instance ids as file evidence. Beside
+//!   the model, a read part's optional `"instances"` states the instance(s) each dimension,
+//!   tolerance, datum and datum target was read from (`{"dimensions": [[n], …], …}`, one list
+//!   per item, collections with none omitted): read-only provenance, ignored on write.
 //!
 //! A document ([`Document`]) adds the format name and version and the binding (the STEP text's
 //! sha256 and the reader version) that the anchors are numbered against.
@@ -100,8 +103,8 @@ impl Binding {
     }
 }
 
-/// One part's PMI in a document.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// One part's PMI in a document. Equality ignores `instances` (provenance, not content).
+#[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct DocumentPart {
     pub part: PartId,
@@ -109,7 +112,17 @@ pub struct DocumentPart {
     /// the file when given).
     pub name: Option<String>,
     pub pmi: PartPmi,
+    /// The STEP instance(s) each item was read from (`ItemInstances`): read-only provenance,
+    /// beside the model rather than in it. Empty for PMI a caller builds.
+    pub instances: ItemInstances,
 }
+
+impl PartialEq for DocumentPart {
+    fn eq(&self, other: &Self) -> bool {
+        self.part == other.part && self.name == other.name && self.pmi == other.pmi
+    }
+}
+impl Eq for DocumentPart {}
 
 /// A PMI document: the binding and the PMI of some parts of one file, and the reader's findings
 /// (output only: read back, not interpreted).
@@ -137,7 +150,12 @@ impl DocumentPart {
     /// One part's PMI: its id, its product name if known, and the model.
     #[must_use]
     pub fn new(part: PartId, name: Option<String>, pmi: PartPmi) -> DocumentPart {
-        DocumentPart { part, name, pmi }
+        DocumentPart {
+            part,
+            name,
+            pmi,
+            instances: ItemInstances::default(),
+        }
     }
 }
 
@@ -2420,10 +2438,54 @@ pub fn document_to_json(d: &Document) -> Json {
                 .put("part", json!(p.part.0))
                 .opt("name", p.name.as_ref().map(|n| json!(n)))
                 .put("pmi", to_json(&p.pmi))
+                .opt("instances", instances_json(&p.instances))
                 .done()
         }).collect::<Vec<_>>(),
         "findings": d.findings.iter().map(finding_json).collect::<Vec<_>>(),
     })
+}
+
+/// The collections whose items state the instances they were read from.
+const INSTANCE_COLLECTIONS: [&str; 4] = ["datum_targets", "datums", "dimensions", "tolerances"];
+
+/// A part's item instances, `{"dimensions": [[n, …], …], …}`, omitting collections with none;
+/// `None` when no item states any.
+fn instances_json(i: &ItemInstances) -> Option<Json> {
+    let mut out = Out::new();
+    for c in INSTANCE_COLLECTIONS {
+        let list = i.of(c);
+        if list.iter().any(|n| !n.is_empty()) {
+            out = out.put(c, json!(list));
+        }
+    }
+    let out = out.done();
+    out.as_object()
+        .is_some_and(|o| !o.is_empty())
+        .then_some(out)
+}
+
+/// A part's item instances from their JSON form: one list per item of the collection.
+fn instances_from(v: &Json, path: &str, pmi: &PartPmi) -> R<ItemInstances> {
+    let o = object(v, path, &INSTANCE_COLLECTIONS)?;
+    let mut out = ItemInstances::default();
+    for (c, items, slot) in [
+        (
+            "datum_targets",
+            pmi.datum_targets.len(),
+            &mut out.datum_targets,
+        ),
+        ("datums", pmi.datums.len(), &mut out.datums),
+        ("dimensions", pmi.dimensions.len(), &mut out.dimensions),
+        ("tolerances", pmi.tolerances.len(), &mut out.tolerances),
+    ] {
+        let list = o.list(c, |x, p| list(x, p, uint::<u64>))?;
+        // Provenance only: a table that no longer matches an edited model is dropped, not
+        // refused, since nothing is written from it.
+        if list.len() == items {
+            *slot = list;
+        }
+    }
+    Ok(out)
 }
 
 /// JSON text as a value, refusing an object that names a key twice (`serde_json` keeps the last
@@ -2525,11 +2587,16 @@ pub fn document_from_json(v: &Json) -> Result<Document, JsonError> {
         })
     })?;
     let parts = o.list("parts", |x, p| {
-        let q = object(x, p, &["part", "name", "pmi"])?;
+        let q = object(x, p, &["part", "name", "pmi", "instances"])?;
+        let pmi = q.req_with("pmi", from_json)?;
+        let instances = q
+            .opt_with("instances", |x, p| instances_from(x, p, &pmi))?
+            .unwrap_or_default();
         Ok(DocumentPart {
             part: q.req_with("part", |x, p| uint(x, p).map(PartId))?,
             name: q.opt_with("name", string)?,
-            pmi: q.req_with("pmi", from_json)?,
+            pmi,
+            instances,
         })
     })?;
     for (i, p) in parts.iter().enumerate() {
@@ -2664,6 +2731,12 @@ pub fn read_document(
                 part: PartId(i),
                 name: parts.get(i).map(|d| d.name.clone()),
                 pmi: pmi.clone(),
+                instances: read
+                    .identifiers
+                    .parts
+                    .get(i)
+                    .map(|p| p.instances.clone())
+                    .unwrap_or_default(),
             })
             .collect(),
         findings: read

@@ -9,6 +9,11 @@ use haecceity::{
     step::{PartDefinition, read_part_definitions},
 };
 use std::{io::Read, path::Path};
+#[cfg(feature = "json-import")]
+#[path = "common/instances.rs"]
+mod instances;
+#[cfg(feature = "json-import")]
+use instances::without_instances;
 
 fn load(path: &Path) -> Vec<u8> {
     let bytes = std::fs::read(path).unwrap();
@@ -261,7 +266,7 @@ fn repeated_and_empty_source_identifiers_do_not_become_ambiguous_wire_ids() {
     .unwrap();
     let (back, _, _) = read(output);
     let back = json::identify(back.parts[0].clone(), Some(&back.identifiers.parts[0])).unwrap();
-    assert_eq!(json::to_value(&back).unwrap(), wire);
+    assert_eq!(without_instances(json::to_value(&back).unwrap()), wire);
 }
 #[cfg(feature = "json-import")]
 #[test]

@@ -101,6 +101,23 @@ unavailable and are reported by the native reader.
 
 `identifier` is an additive field in `haecceity.pmi/1`; closed-object consumers must
 update their schema before accepting new exports. Documents without it remain valid.
+
+An optional sibling `"instances"` on an item of `datum_targets`, `datums`, `dimensions` or
+`tolerances` lists the STEP instance numbers (`#n`) the item was read from: the
+`placed_datum_target_feature` (or `datum_target`), the `datum` (more than one when a datum
+stated twice is read as one), the `dimensional_size` or `dimensional_location`, and the
+`geometric_tolerance`:
+
+```json
+{ "id": "tolerances:…", "value": { … }, "instances": [348] }
+```
+
+It is read-only provenance, like `identifier` an observation and not a reference: it is not
+part of an item's identity or content id, it is ignored on write (the written file is the
+same with or without it), and items a caller builds have none. Native exports state it on
+every such item read from a file; `Semantic.instances` keeps it, by collection, beside the
+model, filled by `identify` from `PartIdentifiers.instances` (`pmi::ItemInstances`). It is an
+additive field in `haecceity.pmi/1`, with the same schema note as `identifier`.
 `Semantic.identifiers` keeps these observations separately from `Semantic.ids` and
 from model values. JSON decoding and transport preserve both the observations and
 their absence: transport-managed wire aliases are not invented characteristic numbers.

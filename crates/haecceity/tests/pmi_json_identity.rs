@@ -6,6 +6,9 @@ use haecceity::{
     step::read_part_definitions,
 };
 use std::{io::Read, path::Path};
+#[path = "common/instances.rs"]
+mod instances;
+use instances::without_instances;
 fn bytes(path: &Path) -> Vec<u8> {
     let raw = std::fs::read(path).unwrap();
     if path.extension().is_some_and(|e| e == "gz") {
@@ -134,7 +137,11 @@ fn whole_json_identity_ctc02_ftc07_xcaf_and_corpus() {
                 &json::identify(model.clone(), Some(&reread.identifiers.parts[i])).unwrap(),
             )
             .unwrap();
-            assert_eq!(actual, expected[i], "{name} part {i}: whole canonical JSON");
+            assert_eq!(
+                without_instances(actual),
+                without_instances(expected[i].clone()),
+                "{name} part {i}: whole canonical JSON"
+            );
             assert!(json::identity_differences(&requested[i].1.pmi, model).is_empty());
         }
         eprintln!(

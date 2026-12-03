@@ -22,6 +22,15 @@ in [docs/alpha1.md](docs/alpha1.md).
   this layout generates for the file's own semantic PMI takes its roles, and its text placements
   where no placeholder gives them. Matches only output of the same layout version and options;
   plain `read` is unchanged.
+- Read PMI states the STEP instance(s) each dimension, tolerance, datum and datum target was
+  read from (the `#n` of its `dimensional_size`/`dimensional_location`, `geometric_tolerance`,
+  `datum`, `placed_datum_target_feature`): `PartIdentifiers.instances` (`pmi::ItemInstances`)
+  in Rust, an optional `"instances": [n, …]` on those items in `haecceity.pmi/1` (also through
+  `quiddity.pmi.read`) and `Semantic.instances`, and an optional per-part `"instances"` table
+  beside `"pmi"` in `quiddity pmi read`'s document (`DocumentPart.instances`). Read-only
+  provenance: not part of an item's identity or content id, ignored on write (the written file
+  is the same with or without it), absent on items a caller builds. A written file read back
+  states its own instance numbers, so its JSON differs from the caller's by these fields (#455).
 
 ### Changed
 

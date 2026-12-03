@@ -2471,6 +2471,10 @@ impl<'a> Reader<'a> {
                         self.find(FindingKind::Nonconformance, part, d, &[other],
                             "merged datum has more than one requirement entity; identifier not read");
                     }
+                    let merged = &mut st.identifiers.instances.datums[existing.0];
+                    merged.push(d);
+                    merged.sort_unstable();
+                    merged.dedup();
                     st.datums.insert(d, existing);
                     self.find(
                         FindingKind::Nonconformance,
@@ -2503,6 +2507,7 @@ impl<'a> Reader<'a> {
                         st.pmi.datums.len() - 1,
                         d,
                     ));
+                    st.identifiers.instances.datums.push(vec![d]);
                     st.datums.insert(d, id);
                 }
                 Err(e) => self.find(FindingKind::Nonconformance, part, d, &[], e.0),
@@ -2785,6 +2790,7 @@ impl<'a> Reader<'a> {
                     st.pmi.datum_targets.len() - 1,
                     id,
                 ));
+                st.identifiers.instances.datum_targets.push(vec![id]);
                 Some(tid)
             }
             Err(e) => {
@@ -3421,6 +3427,7 @@ impl<'a> Reader<'a> {
             st.pmi.dimensions.len() - 1,
             id,
         ));
+        st.identifiers.instances.dimensions.push(vec![id]);
         Some(did)
     }
 
@@ -3908,6 +3915,7 @@ impl<'a> Reader<'a> {
             st.pmi.tolerances.len() - 1,
             id,
         ));
+        st.identifiers.instances.tolerances.push(vec![id]);
         Some(tid)
     }
 
