@@ -30,7 +30,8 @@
 //! written in their descriptions, and Figure 3 decimal-only cells are written without
 //! invented ranges/tolerances. Only `datum_target.WR5` on targets this writer adds and
 //! `default_tolerance_table_cell.WR3/WR4` on its decimal-only cells may be exempted. Actual
-//! violations (rule and final instance id) are in [`WriteReport::practice_schema_conflicts`].
+//! violations (rule and final instance id) are in [`WriteReport::practice_schema_conflicts`]
+//! (in a file kept in edition 1, which declares no `datum_target` WR5, only the cells').
 //! `express_rules` still reports every violation; no kept instance or other rule is exempt.
 //!
 //! **What is refused** (all refusals, [`WriteError::Refused`], naming the item): targets with

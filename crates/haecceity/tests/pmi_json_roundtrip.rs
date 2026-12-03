@@ -246,7 +246,10 @@ fn strict_roundtrip(include_corpus: bool) {
                         path.display(),
                         before_schema.len()
                     );
-                    let rules = haecceity::express_rules::check_all(&after);
+                    // The rules of the written file's own edition.
+                    let edition = haecceity::express::edition(&after.file_schema().unwrap()[0])
+                        .unwrap_or(haecceity::express::TARGET);
+                    let rules = haecceity::express_rules::check_edition(&after, edition);
                     let new_rules = rules.iter().filter(|v| {
                         v.id > doc.max_id()
                             && !report

@@ -40,7 +40,10 @@ fn identity(value: &Value) -> (Document, pmi::write::WriteReport) {
     let actual = json::identify(read.parts[0].clone(), Some(&read.identifiers.parts[0])).unwrap();
     assert_eq!(json::to_value(&actual).unwrap(), *value);
     assert!(haecceity::express::validate_document(&after).is_empty());
-    for violation in haecceity::express_rules::check_all(&after) {
+    // The rules of the file's own edition (edition 1 here, which has no datum_target WR5).
+    let edition = haecceity::express::edition(&after.file_schema().unwrap()[0])
+        .unwrap_or(haecceity::express::TARGET);
+    for violation in haecceity::express_rules::check_edition(&after, edition) {
         assert!(
             report.practice_schema_conflicts.contains(&violation),
             "{violation:?}"
