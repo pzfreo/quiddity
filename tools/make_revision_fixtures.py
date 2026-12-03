@@ -20,6 +20,7 @@ import tempfile
 from pathlib import Path
 
 from build123d import (
+    Align,
     Axis,
     Box,
     Cylinder,
@@ -414,6 +415,95 @@ def cases():
                     old_at=[0.0, 0.0, 40.0],
                     new_at=[0.0, 0.0, 39.25],
                 ),
+            ],
+        )
+    )
+
+    # #466: a 100 × 60 × 10 block with a Ø10 through hole at (50, 30), on the block's mid-line;
+    # the new revision moves only the -X end face 2 mm outward. With that face gone from the
+    # anchors, the hole and the two unchanged ends all lie on the line y = 30, z = 5, so the
+    # anchors leave the turn about it free; the block is not a body of revolution, and nothing
+    # turned.
+    def end_block(left):
+        b = Pos(-left, 0, 0) * Box(100 + left, 60, 10, align=(Align.MIN,) * 3)
+        return b - Pos(50, 30, -20) * Cylinder(
+            5, 60, align=(Align.CENTER, Align.CENTER, Align.MIN)
+        )
+
+    out.append(
+        dict(
+            name="block_end_moved",
+            old=end_block(0.0),
+            new=end_block(2.0),
+            aligned=True,
+            # The end face moved and the four sides it bounds grew: no face is carried whole.
+            expect=[
+                dict(
+                    label="the hole, unchanged",
+                    family="holes",
+                    class_="carried",
+                    old_at=[50.0, 30.0, 5.0],
+                    new_at=[50.0, 30.0, 5.0],
+                )
+            ],
+        )
+    )
+
+    # #466, with the anchors left on one line: the same block bored through along X on that
+    # line (Ø4, counterbored Ø6 × 3 at the +X end); the new revision moves the -X end face 2 mm
+    # outward and rounds its four edges (R2). The rounds give the four side faces a new kind of
+    # neighbour, so none of them anchors; what does (the +X end face, the counterbore and the
+    # bore's axis) lies on the bore's line.
+    def bored_block(left, rounded):
+        def along_x(x0, r, length):
+            return (
+                Pos(x0, 30, 5)
+                * Rot(0, 90, 0)
+                * Cylinder(r, length, align=(Align.CENTER, Align.CENTER, Align.MIN))
+            )
+
+        b = Pos(-left, 0, 0) * Box(100 + left, 60, 10, align=(Align.MIN,) * 3)
+        b = b - along_x(-20, 2, 200) - along_x(97, 3, 10)
+        if rounded:
+            end = b.edges().filter_by(GeomType.LINE).filter_by(lambda e: e.center().X < 0.1 - left)
+            b = fillet(end, 2)
+        return b
+
+    out.append(
+        dict(
+            name="block_end_rounded",
+            old=bored_block(0.0, False),
+            new=bored_block(2.0, True),
+            aligned=True,
+            expect=[
+                dict(
+                    label="the bore lengthened with the block",
+                    family="holes",
+                    class_="adapted",
+                    old_at=[50.72, 30.0, 5.0],
+                    new_at=[49.72, 30.0, 5.0],
+                    changes=["sizes.depth"],
+                )
+            ]
+            + [
+                dict(
+                    label=f"the end round at ({y:g}, {z:g})",
+                    family=family,
+                    class_="new",
+                    old_at=None,
+                    new_at=[-1.2, y, z],
+                )
+                for family in ["fillets", "fillet_chains"]
+                for y, z in [(0.64, 5.0), (59.36, 5.0), (30.0, 0.71), (30.0, 9.29)]
+            ]
+            + [
+                dict(
+                    label="the end rounds' group",
+                    family="fillet_groups",
+                    class_="new",
+                    old_at=None,
+                    new_at=[-1.25, 30.0, 5.0],
+                )
             ],
         )
     )
