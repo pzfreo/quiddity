@@ -218,7 +218,11 @@ def test_writer_preserves_dimensions_without_values():
     written = pmi.write(source, document)
     after = pmi.read(written)
     assert pmi.without_instances(after) == pmi.without_instances(document)
-    assert [d for d in after["pmi"]["dimensions"] if d["value"]["nominal"] is None] == valueless
+    # The file read back states its own instance numbers: compare the items without them.
+    stripped = pmi.without_instances(after)["pmi"]["dimensions"]
+    assert [d for d in stripped if d["value"]["nominal"] is None] == [
+        d for d in pmi.without_instances(document)["pmi"]["dimensions"] if d["value"]["nominal"] is None
+    ]
 
 
 @pytest.mark.parametrize("document", ["{}", "not json", '{"schema":1,"schema":2}', {"schema": "unknown"}, {"bad": float("nan")}])
