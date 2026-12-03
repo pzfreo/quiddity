@@ -3106,8 +3106,24 @@ impl<'a> Reader<'a> {
         let items = sdr
             .map(|sdr| self.get_refs(sdr, "representation", "items"))
             .unwrap_or_default();
+        // §5.2 names every value item. One unnamed value, beside only limits named as §5.2
+        // says, can only be the nominal; with more, which is which cannot be told.
+        let unnamed_nominal = {
+            let mut unnamed = 0;
+            let mut other_name = false;
+            for &item in &items {
+                if self.is(item, "measure_representation_item") {
+                    match self.name_of(item).as_str() {
+                        "" => unnamed += 1,
+                        "upper limit" | "lower limit" => {}
+                        _ => other_name = true,
+                    }
+                }
+            }
+            unnamed == 1 && !other_name
+        };
         for item in items {
-            let name = self.name_of(item);
+            let mut name = self.name_of(item);
             if self.is(item, "descriptive_representation_item")
                 && name.is_empty()
                 && self.text_of(item).as_deref() == Some("")
@@ -3131,6 +3147,16 @@ impl<'a> Reader<'a> {
                 let v = self.value(st, item, want, &mut c)?;
                 prov.extend(c);
                 prov.extend(self.id_attributes(item));
+                if name.is_empty() && unnamed_nominal {
+                    self.find(
+                        FindingKind::Nonconformance,
+                        part,
+                        item,
+                        &[id],
+                        "dimension value item \"\" is none of 'nominal value', 'upper limit', 'lower limit' (§5.2); the one unnamed value, read as the nominal value",
+                    );
+                    name = "nominal value".to_string();
+                }
                 if matches!(name.as_str(), "upper limit" | "lower limit") {
                     limit_items.push(item);
                 }
