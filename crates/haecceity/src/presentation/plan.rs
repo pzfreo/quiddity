@@ -451,7 +451,7 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
                 graphics.push(g.clone());
                 continue;
             }
-            let c = presentation::thread(t, inp.pmi);
+            let c = local_layout.break_long(presentation::thread(t, inp.pmi));
             let index = graphics.len();
             graphics.push((
                 vec![Key::Thread(i)],
@@ -475,7 +475,7 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
                 graphics.push(g.clone());
                 continue;
             }
-            let c = presentation::knurl(k);
+            let c = local_layout.break_long(presentation::knurl(k));
             let index = graphics.len();
             graphics.push((
                 vec![Key::Knurl(i)],
@@ -790,7 +790,7 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
                 warnings.push(format!("part {} feature note {:?}: no generated callout for unsupported glyph {missing:?}; semantic text retained", inp.part_index, row.source));
                 continue;
             }
-            let c = presentation::label(&row.text);
+            let c = local_layout.break_long(presentation::label(&row.text));
             if c.polylines().is_empty() {
                 warnings.push(format!(
                     "part {} feature note {:?}: no visible text ink; semantic text retained",

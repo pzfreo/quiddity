@@ -52,6 +52,8 @@ in [docs/alpha1.md](docs/alpha1.md).
   at the part's text height, like every other callout (ISO 3098); they were 5/6 of it, and are
   now 20% larger. A long callout (a thread callout, a knurl note) is no longer shrunk to fit 32%
   of the part's extent; it keeps the part's text height and the placement search finds it room.
+  If such a one-line knurl or thread callout or note would be wider than that 32%, it is broken
+  after each "; ", the semicolon ending its line; those lines do not make it a paragraph.
   Exceptions: a paragraph of three or more lines (a long note, or a surface symbol with three
   or more parameter lines) still shrinks that way; a datum target's label and circle stay at 5/6
   of the height, since larger circles stand too far from their targets on NIST CTC-02; and a

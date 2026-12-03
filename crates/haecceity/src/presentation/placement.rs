@@ -101,6 +101,47 @@ impl Layout {
     pub fn text_height(&self) -> f64 {
         self.height
     }
+    /// A long one-line label (a knurl or thread callout, a note) broken after each "; ", the
+    /// semicolon ending its line, so it is not drawn as one very wide line (#430). Its text,
+    /// notation and text cell state the one line; only the drawing is broken. Long is the
+    /// paragraph cap's bound: wider at the text height than 32% of the part's extent. Any other
+    /// callout is returned as it is.
+    pub(crate) fn break_long(&self, c: Callout) -> Callout {
+        let [text] = c.letters.as_slice() else {
+            return c;
+        };
+        if !c.strokes.is_empty()
+            || !c.arcs.is_empty()
+            || text.text.contains('\n')
+            || !text.text.contains("; ")
+            || c.size[0] * c.scale_to(self.height)
+                <= width_cap(self.height, self.bounds.max_extent())
+        {
+            return c;
+        }
+        let mut broken = super::label(&text.text.replace("; ", ";\n"));
+        broken.semicolon_breaks = text.text.matches("; ").count();
+        // The text stated stays the one line (the graphic's text and name); its text cell is
+        // the box of the lines drawn, padded as an unboxed cell is.
+        let drawn = &broken.letters[0];
+        let ink = super::font().text(&drawn.text, drawn.size);
+        broken.cell_boxes = vec![[
+            [
+                drawn.at[0] + ink.min[0] - 0.6,
+                drawn.at[1] + ink.min[1] - 0.6,
+            ],
+            [
+                drawn.at[0] + ink.max[0] + 0.6,
+                drawn.at[1] + ink.max[1] + 0.6,
+            ],
+        ]];
+        broken.runs = vec![super::Text {
+            text: text.text.clone(),
+            ..drawn.clone()
+        }];
+        broken.cells = c.cells;
+        broken
+    }
     /// Reserve completed graphics (including leaders) before placing the notes block.
     pub fn reserve(&mut self, lines: &[Vec<V3>]) {
         self.reserve_notes_ink(lines);
@@ -1486,19 +1527,28 @@ pub(crate) fn source(
 /// A paragraph note: a callout whose text runs to [`PARAGRAPH_LINES`] lines or more.
 const PARAGRAPH_LINES: usize = 3;
 
+/// The widest a paragraph note may be drawn: 32% of the part's extent. A one-line callout
+/// wider than this at the text height is long, and is broken at its semicolons
+/// ([`Layout::break_long`]).
+fn width_cap(h: f64, extent: f64) -> f64 {
+    0.32 * extent.max(h)
+}
+
 /// The scale that draws *c*'s text at the part's text height *h* (#430: one text height per
 /// part, whatever a callout's length). The one exception is a paragraph note (three or more
-/// lines, such as a long list of requirements): it still shrinks so its width stays within 32%
-/// of the part's extent, so a long note does not dwarf the part it describes.
+/// lines, such as a long list of requirements): it still shrinks so its width stays within
+/// [`width_cap`], so a long note does not dwarf the part it describes. Lines made by breaking a
+/// long line at its semicolons do not count: the break alone does not make a paragraph.
 fn text_scale(c: &Callout, h: f64, extent: f64) -> f64 {
     let lines: usize = c
         .letters
         .iter()
         .map(|t| t.text.lines().count().max(1))
-        .sum();
+        .sum::<usize>()
+        - c.semicolon_breaks;
     let scale = c.scale_to(h);
     if lines >= PARAGRAPH_LINES {
-        scale.min(0.32 * extent.max(h) / c.size[0].max(1.))
+        scale.min(width_cap(h, extent) / c.size[0].max(1.))
     } else {
         scale
     }
@@ -1661,6 +1711,42 @@ mod tests {
             notes_slide(&[short, long], &[vec![[8., 0., 0.2], [8., 0., 0.8]]], 0.05),
             0.
         );
+    }
+
+    #[test]
+    fn long_callouts_break_after_semicolons_and_keep_the_text_height() {
+        let layout = Layout::new(Bounds {
+            min: [0.; 3],
+            max: [30., 10., 10.],
+        });
+        let h = layout.text_height();
+        let short = super::super::label("⌀10 AFTER KNURL; STRAIGHT KNURL P1");
+        assert!(
+            short.size[0] * short.scale_to(h) > width_cap(h, 30.),
+            "the sample is long on a 30 mm part"
+        );
+        let c = layout.break_long(short.clone());
+        assert_eq!(c.letters[0].text, "⌀10 AFTER KNURL;\nSTRAIGHT KNURL P1");
+        assert_eq!(
+            c.notation(),
+            short.notation(),
+            "the notation stays one line"
+        );
+        assert_eq!(c.cells, short.cells, "the text stated stays one line");
+        let [[_, low], [_, high]] = c.cell_boxes[0];
+        assert!(high - low > 2. * 3., "the text cell holds both lines drawn");
+        // Two semicolons make three lines, but the break alone does not make a paragraph:
+        // the text keeps the part's text height.
+        let two = layout.break_long(super::super::label(
+            "⌀10 AFTER KNURL; STRAIGHT KNURL P1; ROLLED AFTER HARDENING",
+        ));
+        assert_eq!(two.letters[0].text.lines().count(), 3);
+        assert_eq!(text_scale(&two, h, 30.), two.scale_to(h));
+        // A short line, or a long one without a semicolon, is left as it is.
+        let brief = super::super::label("P1; RH");
+        assert!(!layout.break_long(brief).letters[0].text.contains('\n'));
+        let plain = super::super::label("STRAIGHT KNURL P1 AFTER TURNING TO ⌀10");
+        assert!(!layout.break_long(plain).letters[0].text.contains('\n'));
     }
 
     #[test]

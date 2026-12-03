@@ -94,7 +94,10 @@ extent on all three samples. No sheet layout engine is imported.
 Capital height is **0.5 mm + 1.8% of the largest part extent**, converted to the file's units:
 0.68 mm on a 10 mm part, 2.3 mm on the 100 mm plate and 5.9 mm on a 300 mm part. Every
 callout, frames and datum flags included, is drawn at that one height, however long it is; the
-placement search finds it room. Three exceptions:
+placement search finds it room. A one-line knurl or thread callout or note that would be wider
+than 32% of the part extent at that height is broken after each "; ", the semicolon ending its
+line ("⌀10 AFTER KNURL;" over "STRAIGHT KNURL P1"); lines made this way do not count towards a
+paragraph. Three exceptions:
 
 - A paragraph of three or more lines (a long requirements note, or a surface symbol with three
   or more parameter lines) still shrinks so its width stays within 32% of the part extent, so a

@@ -54,6 +54,9 @@ pub struct Callout {
     /// text height (control frames, datum flags), rather than at the stroke font's
     /// [`STROKE_TEXT_HEIGHT`].
     pub(crate) cad_font: bool,
+    /// Line breaks added after semicolons by [`placement::Layout::break_long`], which the
+    /// paragraph rule does not count as lines of their own (#430).
+    pub(crate) semicolon_breaks: usize,
 }
 
 /// Capital height, in callout units, of the stroke-font callouts' text (dimensions, notes,
