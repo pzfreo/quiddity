@@ -1,6 +1,7 @@
 //! Named checks of the AP242 WHERE, UNIQUE and global rules the PMI writer relies on, over a
 //! [`Document`], each a function citing its label in the target edition's long form
-//! (`242_mim_lf.exp`, [`crate::express::TARGET`]), and [`check_all`] running them all.
+//! (`242_mim_lf.exp`, [`crate::express::TARGET`]), and [`check_all`] running them all
+//! ([`check_edition`] keeps those another edition declares).
 //!
 //! [`crate::express`] validates instances (names, attributes, types, bounds, complex
 //! combinations) but evaluates no WHERE, UNIQUE or global rule. This module is not a general EXPRESS
@@ -52,7 +53,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::express::TARGET;
+use crate::express::{Edition, TARGET};
 use crate::p21::{Attribute, Document, RawEntity};
 
 /// One instance that violates one rule.
@@ -387,6 +388,23 @@ pub const GLOBAL_RULES: &[GlobalRule] = &[GlobalRule {
     entities: &["property_definition_representation"],
     check: restrict_representation_for_surface_condition_wr1,
 }];
+
+/// The violations of [`check_all`] that `edition` itself declares. The rules are transcribed
+/// from the target edition ([`TARGET`]), which keeps them all; another edition keeps a WHERE
+/// or UNIQUE rule only when it declares that label on the same entity
+/// ([`Edition::rules`]), so the INVERSE rule and the global rules, which carry no such label
+/// there, are dropped. A file whose edition has no table is checked as [`TARGET`].
+pub fn check_edition(doc: &Document, edition: &Edition) -> Vec<RuleViolation> {
+    let mut out = check_all(doc);
+    if !std::ptr::eq(edition, TARGET) {
+        out.retain(|v| {
+            v.rule
+                .split_once('.')
+                .is_some_and(|(entity, label)| edition.rules(entity).any(|l| l == label))
+        });
+    }
+    out
+}
 
 /// Every violation of [`RULES`] and [`GLOBAL_RULES`] in the document, ordered by instance id,
 /// then rule.

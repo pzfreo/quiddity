@@ -48,6 +48,12 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- `pmi::write` and the JSON writer hold a file kept in AP242 edition 1 to the rules edition 1
+  declares, as `quiddity validate` does: the transcribed edition-4 rules run against it only
+  when edition 1 declares that label on that entity, so the INVERSE rule, the global rule and
+  `item_identified_representation_usage` UR1 and UR2 neither refuse its write nor appear in
+  `preexisting_rule_violations`. A file written or upgraded as edition 4 is checked as before.
+  New `express_rules::check_edition(doc, edition)` is that filter over `check_all` (#459).
 - `correspond` aligns a revision changed nearly everywhere from what survived the change: the
   axis lines of cylinders, cones and tori with unchanged radii, planes with neighbours of the
   same kinds, and a hole pattern's axis line, besides the unchanged faces and features (#427).

@@ -672,7 +672,9 @@ implemented, with the evidence found doing it; the open points are under
      `restrict_representation_for_surface_condition` (`notes_and_surface_textures_are_standard_forms`).
      The writer's rule checks all go through `express_rules::check_all`, which evaluates these
      WHERE rules, `mechanical_design_and_draughting_relationship` WR1–WR3 and the global rule
-     on every document it checks; the tests assert its violations rather than repeating the
+     on every document it checks (the writer through `express_rules::check_edition`, which for
+     a file it keeps in edition 1 keeps only the WHERE and UNIQUE rules edition 1 declares on
+     the same entity); the tests assert its violations rather than repeating the
      rules by hand. The reader reads this form, and the parameter
      named as the mapping names it; a parameter without exactly one association with
      'surface_condition' (WR5) is reported and its texture not read, as is anything else of a surface condition (direction,
@@ -1491,8 +1493,9 @@ and `ap242-cli-read`.
   -> (Edit, WriteReport)`, every part in one edit, deterministic. Every item the writer will not
   write is refused at once, by part and item (`Refusal`, `ItemRef`), before anything is made.
   Before returning, the edit is applied and every added or replaced instance validated against
-  the file's edition table, and `express_rules::check_all` of the result compared with the
-  original's by (instance, rule): a violation the edit introduces refuses it; the original's are
+  the file's edition table, and `express_rules::check_edition` of the result against that same
+  edition (edition 4's transcribed rules; for edition 1 only the WHERE and UNIQUE rules it
+  declares on the same entity) compared with the original's by (instance, rule): a violation the edit introduces refuses it; the original's are
   reported. `pmi::write::differences` compares two `PartPmi` by meaning (indices resolved,
   collections as sets, values as quantities to 1e-12), `differences_as_stated` by value text and
   unit too.

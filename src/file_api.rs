@@ -266,7 +266,7 @@ pub fn step_entities(step: Vec<u8>) -> Result<String, String> {
 /// JSON. The DATA instances are checked by `express::Edition::validate_document` against the
 /// table of the file's `FILE_SCHEMA` edition (`express::edition`), or edition 4
 /// (`express::TARGET`) when the file names no edition with a table; then the rules of
-/// `express_rules::check_all` are evaluated. Those rules are transcribed from edition 4: against
+/// `express_rules::check_edition` are evaluated. Those rules are transcribed from edition 4: against
 /// another edition only the WHERE and UNIQUE rules that edition declares on the same entity are
 /// kept (not the INVERSE or global rules). `note` says when the file names an edition with no
 /// table, and is null otherwise. `violations` lists both, ordered by instance:
@@ -286,13 +286,6 @@ pub fn validate(step: Vec<u8>) -> Result<serde_json::Value, String> {
         )),
         _ => None,
     };
-    // The transcribed rules are edition 4's; another edition keeps those it declares itself.
-    let in_edition = |rule: &str| {
-        std::ptr::eq(edition, express::TARGET)
-            || rule
-                .split_once('.')
-                .is_some_and(|(entity, label)| edition.rules(entity).any(|l| l == label))
-    };
     let mut rows: Vec<(u64, u8, serde_json::Value)> = edition
         .validate_document(&doc)
         .into_iter()
@@ -306,9 +299,8 @@ pub fn validate(step: Vec<u8>) -> Result<serde_json::Value, String> {
         })
         .collect();
     rows.extend(
-        express_rules::check_all(&doc)
+        express_rules::check_edition(&doc, edition)
             .into_iter()
-            .filter(|v| in_edition(v.rule))
             .map(|v| {
                 (
                     v.id,
