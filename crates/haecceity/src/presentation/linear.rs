@@ -793,7 +793,7 @@ impl Ladder {
         let project = |p| geom::add(p, geom::scale(normal, plane - geom::dot(p, normal)));
         let length = m.length();
         let h = super::placement::text_height(self.bounds.max_extent());
-        let scale = (h / 3.).min(length * 0.65 / c.size[0].max(1.));
+        let scale = c.scale_to(h).min(length * 0.65 / c.size[0].max(1.));
         let arrow = (0.9 * h).min(length / 8.);
         let half = arrow / 6.;
         let gap = h / 3.;

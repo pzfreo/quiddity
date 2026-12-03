@@ -5952,6 +5952,84 @@ fn every_semantic_callout_has_one_placeholder_at_the_text_height() {
     assert_eq!(counts[0], counts[1]);
 }
 
+/// #430: frames and datum flags are drawn at the part's one text height, as every other
+/// callout is (ISO 3098): a datum letter is the placeholder's text height tall and every frame
+/// twice that.
+#[cfg(feature = "presentation")]
+#[test]
+fn frames_and_datum_letters_are_drawn_at_the_text_height() {
+    use haecceity::geom;
+    let f = fixture("ap242/presentation-placement/spindle.step.gz");
+    let p = pmi::read(&f.doc, &f.parts).unwrap().parts[0].clone();
+    let w = written(&f, &p);
+    let doc = &w.doc;
+    let is = |id: u64, n: &str| w.names(id).iter().any(|k| k == n);
+    let (mut frames, mut letters) = (0, 0);
+    for c in doc.ids().filter(|&id| is(id, "draughting_callout")) {
+        let Some(&held) = refs_of(doc, c)
+            .iter()
+            .find(|&&r| is(r, "annotation_placeholder_occurrence"))
+        else {
+            continue;
+        };
+        let Some(Attribute::Real(h)) = test_attribute(
+            doc,
+            held,
+            "annotation_placeholder_occurrence",
+            "line_spacing",
+        ) else {
+            panic!("line spacing")
+        };
+        let (_, normal, x) = annotation_basis(doc, c);
+        let y = geom::cross(normal, x);
+        let local = |q: &[f64; 3]| [geom::dot(*q, x), geom::dot(*q, y)];
+        let lines = graphic_lines(doc, c);
+        // A frame: its first four strips are the box's four sides.
+        let sides: Vec<[[f64; 2]; 2]> = lines
+            .iter()
+            .take(4)
+            .filter(|l| l.len() == 2)
+            .map(|l| [local(&l[0]), local(&l[1])])
+            .collect();
+        let straight = |s: &[[f64; 2]; 2], k: usize| (s[0][k] - s[1][k]).abs() < 1e-9 * h;
+        if sides.len() < 4 || !sides.iter().all(|s| straight(s, 0) || straight(s, 1)) {
+            continue;
+        }
+        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for q in sides.iter().flatten() {
+            for k in 0..2 {
+                lo[k] = lo[k].min(q[k]);
+                hi[k] = hi[k].max(q[k]);
+            }
+        }
+        let name = w.text(c);
+        assert!(
+            ((hi[1] - lo[1]) - 2. * h).abs() < 1e-6 * h,
+            "{name}: frame {} tall, text height {h}",
+            hi[1] - lo[1]
+        );
+        frames += 1;
+        if name.contains("'Datum ") {
+            let ink: Vec<[f64; 2]> = lines[4..]
+                .iter()
+                .flatten()
+                .map(local)
+                .filter(|q| (0..2).all(|k| q[k] > lo[k] + 1e-9 && q[k] < hi[k] - 1e-9))
+                .collect();
+            let top = ink.iter().map(|q| q[1]).fold(f64::NEG_INFINITY, f64::max);
+            let bottom = ink.iter().map(|q| q[1]).fold(f64::INFINITY, f64::min);
+            assert!(
+                ((top - bottom) - h).abs() < 1e-6 * h,
+                "{name}: letter {} tall, text height {h}",
+                top - bottom
+            );
+            letters += 1;
+        }
+    }
+    assert_eq!(letters, 2);
+    assert!(frames > letters, "{frames} frames");
+}
+
 #[cfg(feature = "presentation")]
 fn sample_placement(doc: &Document, bounds: haecceity::geom::Bounds, expected: usize) {
     let number = |a: &Attribute| match a {

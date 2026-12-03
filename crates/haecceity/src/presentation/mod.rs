@@ -50,7 +50,18 @@ pub struct Callout {
     pub size: [f64; 2],
     /// Draftwright's leader-bend scope symbol: one ring for all-around, two for all-over.
     pub leader_rings: u8,
+    /// Text drawn in the CAD fonts at [`gdt::TEXT_HEIGHT`] and placed so that it is the part's
+    /// text height (control frames, datum flags), rather than at the stroke font's
+    /// [`STROKE_TEXT_HEIGHT`].
+    pub(crate) cad_font: bool,
+    /// Line breaks added after semicolons by [`placement::Layout::break_long`], which the
+    /// paragraph rule does not count as lines of their own (#430).
+    pub(crate) semicolon_breaks: usize,
 }
+
+/// Capital height, in callout units, of the stroke-font callouts' text (dimensions, notes,
+/// labels).
+pub(crate) const STROKE_TEXT_HEIGHT: f64 = 3.0;
 
 /// Hershey ink width, in drawing units at the supplied capital height.
 pub fn text_width(value: &str, height: f64) -> f64 {
@@ -63,6 +74,18 @@ pub fn font() -> &'static text::Font {
 }
 
 impl Callout {
+    /// The scale from callout units to a drawing whose text is `height` tall: every
+    /// callout's text, frames and datum flags included, is then drawn `height` tall (#430,
+    /// ISO 3098: one text height per drawing).
+    pub(crate) fn scale_to(&self, height: f64) -> f64 {
+        height
+            / if self.cad_font {
+                gdt::TEXT_HEIGHT
+            } else {
+                STROKE_TEXT_HEIGHT
+            }
+    }
+
     /// Full, readable notation, shared by presentation names and drawing clients.
     pub fn notation(&self) -> String {
         self.cells.join(" ")
