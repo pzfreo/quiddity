@@ -55,6 +55,10 @@ in [docs/alpha1.md](docs/alpha1.md).
   (other) references removed" on files whose items carry Specify's caller attribute
   (`specify-pmi:caller-attribute:v1`, e.g. editor-saved files). The `specify-core:written:v1`
   special case is gone.
+- A NURBS surface's inversion without a hint finds its seed grid point by searching the grid's
+  blocks nearest first and stopping at a block farther than the best point so far, instead of
+  measuring every grid point. The seed is the same point the full scan chose, ties included
+  (#478).
 
 ### Removed
 
