@@ -114,6 +114,13 @@ in [docs/alpha1.md](docs/alpha1.md).
   though inside its axis-aligned box. Bores below an inclined pocket's floor no longer put the
   section-recess probes of the pocket and of the slab under its floor on the adaptive rule: the
   answers are unchanged, and those probes retire 7 to 10 times fewer instructions (#470).
+- haecceity's volume probes slice an all-planar prism probe whose run lies off every axis
+  across its own run instead of across a world axis. A 19-sided through-cut under a generic
+  rigid motion, proved in caller coordinates, took 158 times the base pose's integration lines
+  and now takes 3.3 times: `prismatic_through_cuts::discover` on it retires 107 M instructions
+  instead of 1,828 M. The answers are unchanged, and no floating-point output moved: CLI
+  features and evidence JSON are byte-identical on every test fixture and every corpus file
+  under 800 kB, and the snapshots are unchanged (#476).
 
 ### Known issues
 
