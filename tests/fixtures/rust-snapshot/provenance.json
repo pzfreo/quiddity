@@ -857,7 +857,7 @@
   "snapshots": {
     "corpus_summary.json.gz": "88844a1718438978b0a1277ed73ec89f7e305224a926c9b03af530036cce9fe8",
     "planner_parity.json.gz": "9b4fee156ab2f3d51578ef6589ca4e467dbdd09c22aa03f8999cb6d5cac97889",
-    "pmi.json.gz": "f5b663bd1541b27a1985afe717c2a99ab5c36b6aafa32185ae2eec03b0b5e77b"
+    "pmi.json.gz": "a9474dd1960eae161b5c65b8097fcba30c1d682b29122078743bf84dd60afd57"
   },
-  "source_commit": "6547ddf982e3917ee7a9a7a316aec6ac08d6cdd6"
+  "source_commit": "b10cf62ce2503b88011e7873662171f08a1a851c"
 }

@@ -616,6 +616,13 @@ pub(crate) fn restore(doc: &Document, read: &mut PmiRead) -> Result<()> {
                     .map(|&i| old.get(i).cloned().unwrap_or_default())
                     .collect();
             }
+            if let Some(instances) = read.identifiers.parts[part].instances.of_mut(c) {
+                let old = std::mem::take(instances);
+                *instances = order
+                    .iter()
+                    .map(|&i| old.get(i).cloned().unwrap_or_default())
+                    .collect();
+            }
             if c == "notes" {
                 let old = read.provenance.parts[part].note_callouts.clone();
                 read.provenance.parts[part].note_callouts = order
