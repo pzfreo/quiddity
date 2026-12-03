@@ -38,6 +38,9 @@ pub use topology::AnchorBinding;
 pub const PMI_SCHEMA: &str = include_str!("../../schema/haecceity.pmi-1.json");
 #[cfg(feature = "json-import")]
 pub const PRESENTATION_SCHEMA: &str = include_str!("../../schema/haecceity.presentation-1.json");
+/// The collections whose items state the STEP instances they were read from.
+const INSTANCE_COLLECTIONS: &[&str] = &["datum_targets", "datums", "dimensions", "tolerances"];
+
 pub(crate) const COLLECTIONS: &[&str] = &[
     "features",
     "geometry",
@@ -98,6 +101,11 @@ pub struct Semantic {
     /// Original file identifiers/characteristic numbers, including duplicates and empty
     /// strings. These observations are independent of unique wire reference ids.
     pub identifiers: BTreeMap<String, Vec<Option<String>>>,
+    /// The STEP instance numbers each item was read from (`datum_targets`, `datums`,
+    /// `dimensions`, `tolerances`; see [`pmi::ItemInstances`]), index for index. Read-only
+    /// provenance: not part of an item's identity and ignored on write. Empty for items a
+    /// caller builds.
+    pub instances: BTreeMap<String, Vec<Vec<u64>>>,
     /// Optional caller unit table; native quantities remain authoritative.
     pub unit_table: Option<Value>,
     /// Verified original face-name/fingerprint forms; empty for model-only inputs.
@@ -292,6 +300,15 @@ pub fn to_value(p: &Semantic) -> Result<Value> {
             )));
         }
     }
+    for (collection, instances) in &p.instances {
+        if !INSTANCE_COLLECTIONS.contains(&collection.as_str())
+            || p.ids
+                .get(collection)
+                .is_none_or(|ids| ids.len() != instances.len())
+        {
+            return Err(Error(format!("invalid source instances for {collection}")));
+        }
+    }
     let mut raw = serde_json::to_value(&p.pmi)?;
     walk::model(&mut raw, &mut |kind, value| {
         if let Some(collection) = reference_collection(kind) {
@@ -330,6 +347,11 @@ pub fn to_value(p: &Semantic) -> Result<Value> {
             *v = json!({"id":id,"value":v.take()});
             if let Some(Some(identifier)) = p.identifiers.get(c).and_then(|v| v.get(index)) {
                 v["identifier"] = json!(identifier);
+            }
+            if let Some(instances) = p.instances.get(c).and_then(|v| v.get(index))
+                && !instances.is_empty()
+            {
+                v["instances"] = json!(instances);
             }
         }
     }
@@ -517,13 +539,21 @@ pub fn from_value(v: &Value, anchors: &Anchors) -> Result<Semantic> {
     )?;
     let mut ids = BTreeMap::new();
     let mut identifiers = BTreeMap::new();
+    let mut instances = BTreeMap::new();
     for &c in COLLECTIONS {
         let values = raw[c]
             .as_array_mut()
             .ok_or_else(|| Error(format!("missing collection {c}")))?;
         let mut list = Vec::new();
         let mut original = Vec::new();
+        let mut read_from = Vec::new();
         for item in values {
+            read_from.push(
+                item.get("instances")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(Value::as_u64).collect::<Vec<_>>())
+                    .unwrap_or_default(),
+            );
             let id = item["id"]
                 .as_str()
                 .ok_or_else(|| Error("missing item id".into()))?
@@ -543,6 +573,9 @@ pub fn from_value(v: &Value, anchors: &Anchors) -> Result<Semantic> {
         if original.iter().any(Option::is_some) {
             identifiers.insert(c.to_string(), original);
         }
+        if read_from.iter().any(|n| !n.is_empty()) {
+            instances.insert(c.to_string(), read_from);
+        }
     }
     let pmi: PartPmi = serde_json::from_value(raw)?;
     pmi.validate().map_err(|errors| {
@@ -559,9 +592,31 @@ pub fn from_value(v: &Value, anchors: &Anchors) -> Result<Semantic> {
         pmi,
         ids,
         identifiers,
+        instances,
         unit_table: Some(v["units"].clone()),
         anchor_bindings,
     })
+}
+
+/// `document` (`haecceity.pmi/1`) without the read-only `"instances"` of its `datum_targets`,
+/// `datums`, `dimensions` and `tolerances` items. A file that is written and read again states
+/// its own instance numbers, so this is how to compare a document read back after a write with
+/// the one written: `without_instances(read_back) == without_instances(written)`. Nothing else
+/// is removed; a document without them is returned unchanged.
+#[must_use]
+pub fn without_instances(mut document: Value) -> Value {
+    for &c in INSTANCE_COLLECTIONS {
+        if let Some(items) = document
+            .get_mut("pmi")
+            .and_then(|p| p.get_mut(c))
+            .and_then(Value::as_array_mut)
+        {
+            for item in items.iter_mut().filter_map(Value::as_object_mut) {
+                item.remove("instances");
+            }
+        }
+    }
+    document
 }
 
 /// Exact differences between decoded JSON models, including collection membership,

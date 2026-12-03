@@ -307,9 +307,11 @@ impl Placement {
         self.leader.map(|_| self.callout.polylines().len())
     }
     fn scale(&self, default_height: f64) -> f64 {
-        self.text.height.map_or(default_height / 3., |height| {
-            height / self.callout.runs.first().map_or(3., |run| run.size)
-        })
+        self.text
+            .height
+            .map_or(self.callout.scale_to(default_height), |height| {
+                height / self.callout.runs.first().map_or(3., |run| run.size)
+            })
     }
     fn draw(&self, factor: f64, default_height: f64) -> Vec<Vec<[f64; 3]>> {
         presentation::placement::source(
@@ -319,7 +321,7 @@ impl Placement {
                 self.text.normal,
                 self.text.x_axis,
             ],
-            self.scale(default_height) * 3. / factor,
+            self.scale(default_height) / factor,
             self.text_anchor,
             self.leader.map(|p| p.map(|v| v / factor)),
         )

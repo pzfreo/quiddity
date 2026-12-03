@@ -30,15 +30,37 @@ in [docs/alpha1.md](docs/alpha1.md).
   this layout generates for the file's own semantic PMI takes its roles, and its text placements
   where no placeholder gives them. Matches only output of the same layout version and options;
   plain `read` is unchanged.
+- Read PMI states the STEP instance(s) each dimension, tolerance, datum and datum target was
+  read from (the `#n` of its `dimensional_size`/`dimensional_location`, `geometric_tolerance`,
+  `datum`, `placed_datum_target_feature`): `PartIdentifiers.instances` (`pmi::ItemInstances`)
+  in Rust, an optional `"instances": [n, …]` on those items in `haecceity.pmi/1` (also through
+  `quiddity.pmi.read`) and `Semantic.instances`, and an optional per-part `"instances"` table
+  beside `"pmi"` in `quiddity pmi read`'s document (`DocumentPart.instances`). Read-only
+  provenance: not part of an item's identity or content id, ignored on write (the written file
+  is the same with or without it), not compared by `DocumentPart`'s `==`, absent on items a
+  caller builds (#455).
+- `haecceity::json::without_instances`, `quiddity::pmi_json::without_instances` and
+  `quiddity.pmi.without_instances`: a document without these `"instances"` fields (and nothing
+  else), for comparing a document read back after a write with the one written (#455).
 
 ### Changed
 
+- PMI JSON read back after a write now differs from the written document in the read-only
+  `"instances"` fields above, since the written file states its own instance numbers. Compare
+  the two with `without_instances` (Rust `haecceity::json` / `quiddity::pmi_json`, Python
+  `quiddity.pmi`) applied to both (#455).
 - A `description_attribute` describing only removed items is now deleted with them, whoever
   wrote it and whatever its text (`removal::plan`, Replace, Remove); one that also refers to a
   kept item still blocks. This fixes Replace and Remove refused with "description_attribute
   (other) references removed" on files whose items carry Specify's caller attribute
   (`specify-pmi:caller-attribute:v1`, e.g. editor-saved files). The `specify-core:written:v1`
   special case is gone.
+- Two-component norms and three-component dot products in `haecceity` use fixed-size arrays
+  for their partial sums, reducing heap allocations during hole pattern recognition.
+- A NURBS surface's inversion without a hint finds its seed grid point by searching the grid's
+  blocks nearest first and stopping at a block farther than the best point so far, instead of
+  measuring every grid point. The seed is the same point the full scan chose, ties included
+  (#478).
 
 ### Removed
 
@@ -46,8 +68,25 @@ in [docs/alpha1.md](docs/alpha1.md).
   layout of pre-release Specify files is no longer read, so such a note stays on the part, with
   no faces and no callouts.
 
+### Changed
+
+- One text height per part (#430). Generated feature control frames and datum flags are drawn
+  at the part's text height, like every other callout (ISO 3098); they were 5/6 of it, and are
+  now 20% larger. A long callout (a thread callout, a knurl note) is no longer shrunk to fit 32%
+  of the part's extent; it keeps the part's text height and the placement search finds it room.
+  If such a one-line knurl or thread callout or note would be wider than that 32%, it is broken
+  after each "; ", the semicolon ending its line; those lines do not make it a paragraph.
+  Exceptions: a paragraph of three or more lines (a long note, or a surface symbol with three
+  or more parameter lines) still shrinks that way; a datum target's label and circle stay at 5/6
+  of the height, since larger circles stand too far from their targets on NIST CTC-02; and a
+  dimension's text still shrinks to fit between its extension lines.
+- Slot and pocket discovery no longer measure the same wall prism twice: a recognition run
+  answers each bit-identical `prism_is_empty` question once and reuses the answer. Results are
+  unchanged (#477).
+
 ### Fixed
 
+- A semicolon-broken feature note placed without a face site: its box holds every line (#469).
 - `pmi::write` and the JSON writer hold a file kept in AP242 edition 1 to the rules edition 1
   declares, as `quiddity validate` does: the transcribed edition-4 rules run against it only
   when edition 1 declares that label on that entity, so `item_identified_representation_usage`
@@ -74,9 +113,34 @@ in [docs/alpha1.md](docs/alpha1.md).
   (`description_attribute`) instead of its name, which NIST's STEP File Analyzer rejected for
   'semantic text' ("Invalid 'representation.name' attribute"). Files written with the old name
   read the same (#436).
+- `pmi::read` reads a dimension whose representation holds exactly one unnamed value item, and
+  no item named 'nominal value', with that value as its nominal; the nonconformance finding
+  stays, worded as read. Two or more unnamed values still leave the dimension unread (#453).
+- `pmi::read` reads a geometric tolerance stated on a plain, product-definitional shape aspect
+  of the part that identifies no geometry and has no shape aspect relationship or size
+  dimension as on the whole part (`ToleranceTarget::WholePart`), with a nonconformance finding: the file should state it
+  on the `product_definition_shape` (§6.3). It was not read ("the toleranced feature was not
+  read"). NIST FTC-06's surface profile #348 and STC-08's #234 are read this way; a tolerance on
+  any other empty shape aspect is still not read (#454). The file cannot show whether an aspect
+  was meant for the whole part or lost its geometry link through an export fault, so an aspect
+  that lost its link is read the same way, on the whole part; the finding marks every such read.
+- haecceity's volume probes leave out a solid's faces that lie clear of an all-planar probe,
+  though inside its axis-aligned box. Bores below an inclined pocket's floor no longer put the
+  section-recess probes of the pocket and of the slab under its floor on the adaptive rule: the
+  answers are unchanged, and those probes retire 7 to 10 times fewer instructions (#470).
+- The section-passage search refuses a line-walled ring with a wall facing out of its section
+  before probing it, since that wall's material lies inside the probe. A block's outer faces
+  formed such rings, and probing them integrated the whole block: with 16 bores through the
+  block below an inclined pocket, recognition took 162 G instructions retired and now takes
+  1.2 G, with the same output (#474).
 
 ### Known issues
 
+- A callout stacked above a note broken at its semicolons is placed straight out from its point,
+  so its leader can cross the note's lines: on the GRM-03 thumbwheel drive screw with its
+  knurl and ⌀4 h6 specified, the ⌀4 h6 leader crosses both lines of the broken knurl
+  note, and in the isometric view ⌀4 h6 sits tight on "⌀10". Unbroken, the leader crossed the
+  note's one line (#430).
 - When nothing survives a revision (no three unchanged or surviving anchors agree),
   `correspond` still matches unaligned, by position in the identity frame: right only if the
   new revision was not turned, and nothing checks that (#427).

@@ -213,8 +213,14 @@ drawing = pmi.presentation(ap242_step)  # haecceity.presentation/1 dict
 | `pmi.read(step, *, part=None, anchors="name")` | PMI dict with STEP face names; missing or ambiguous referenced names are refused |
 | `pmi.read(step, *, part=None, findings=True)` | `(dict, findings)`: the same dict, and the reader's findings on that part or on no part |
 | `pmi.presentation(step, *, part=None)` | File-owned/generated presentation dict |
+| `pmi.without_instances(document)` | A copy of the dict without its items' read-only `"instances"`; compare a document read back after a write with `pmi.without_instances(read_back) == pmi.without_instances(written)` |
 | `pmi.validate(document)` | None on success; schema, references and the same geometry-independent authoring checks as import |
 | `pmi.SCHEMA`, `pmi.PRESENTATION_SCHEMA` | Packaged JSON Schema dicts |
+
+Each dimension, tolerance, datum and datum target that `pmi.read` returns states the STEP
+instance(s) it was read from as `"instances": [n, …]` beside its `id` and `value`
+(read-only provenance, ignored by `pmi.write`; see `docs/pmi-json.md`). A file written and
+read again states its own instance numbers, so compare the two with `pmi.without_instances`.
 
 To keep warnings from a successful import, request the optional report:
 

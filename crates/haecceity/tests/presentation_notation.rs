@@ -246,7 +246,8 @@ fn scope_rings_follow_draftwright_at_a_bend_clear_of_the_frame() {
         for (i, ring) in actual.iter().enumerate() {
             assert_eq!(ring.len(), 33);
             assert_eq!(ring[0], ring[32]);
-            let r = 0.7 * 2.7 * ((0.5 + 0.018 * 20.) / 3.) * if i == 0 { 1. } else { 1.7 };
+            // At the frame's scale, its text the part's text height (#430: 2.5 units, not 3).
+            let r = 0.7 * 2.7 * ((0.5 + 0.018 * 20.) / 2.5) * if i == 0 { 1. } else { 1.7 };
             for q in ring {
                 assert!((geom::dist(*q, elbow) - r).abs() < 2e-6);
                 assert!(

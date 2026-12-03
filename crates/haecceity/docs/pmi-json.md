@@ -101,9 +101,35 @@ unavailable and are reported by the native reader.
 
 `identifier` is an additive field in `haecceity.pmi/1`; closed-object consumers must
 update their schema before accepting new exports. Documents without it remain valid.
+
 `Semantic.identifiers` keeps these observations separately from `Semantic.ids` and
 from model values. JSON decoding and transport preserve both the observations and
 their absence: transport-managed wire aliases are not invented characteristic numbers.
+
+An optional sibling `"instances"` on an item of `datum_targets`, `datums`, `dimensions` or
+`tolerances` lists the STEP instance numbers (`#n`) the item was read from: the
+`placed_datum_target_feature` (or `datum_target`), the `datum` (more than one when a datum
+stated twice is read as one), the `dimensional_size` or `dimensional_location`, and the
+`geometric_tolerance`:
+
+```json
+{ "id": "tolerances:…", "value": { … }, "instances": [348] }
+```
+
+It is read-only provenance, like `identifier` an observation and not a reference: it is not
+part of an item's identity or content id, it is ignored on write (the written file is the
+same with or without it), and items a caller builds have none. Native exports state it on
+every such item read from a file; `Semantic.instances` keeps it, by collection, beside the
+model, filled by `identify` from `PartIdentifiers.instances` (`pmi::ItemInstances`). It is an
+additive field in `haecceity.pmi/1`, with the same schema note as `identifier`.
+
+A file that is written and read again states its own instance numbers, so a document read
+back after a write differs from the one written by these fields. To compare the two, drop
+them from both: `haecceity::json::without_instances(document)` (Rust; quiddity's
+`quiddity::pmi_json::without_instances` does the same and also drops the per-part
+`"instances"` table of `quiddity pmi read`'s document) or `quiddity.pmi.without_instances`
+(Python). Each removes exactly the `"instances"` fields and nothing else.
+
 All references between items are nonempty **id strings**, never array indices:
 `FeatureId`, `DatumId`, `DatumTargetId`, `DimensionId`, `ToleranceId`,
 `GeometryId` and `DerivedGeometryId` resolve within their named collection.

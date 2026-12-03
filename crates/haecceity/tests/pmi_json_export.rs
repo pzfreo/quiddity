@@ -1,5 +1,6 @@
 //! Serializer-only builds retain the exact pre-split wire form, without schemas/import.
 #![cfg(feature = "json")]
+use haecceity::json::without_instances;
 use haecceity::{json, p21::Document, pmi, step::read_part_definitions};
 use std::io::Read;
 fn unzip(raw: &[u8]) -> Vec<u8> {
@@ -22,9 +23,16 @@ fn export_matches_the_pre_split_cli_with_index_anchors_and_identical_ids() {
         "fixtures/presentation/spindle.semantic.json.gz"
     )))
     .unwrap();
-    assert_eq!(json::to_value(&semantic).unwrap(), expected);
+    // The committed export predates the read-only `instances`; the rest is unchanged.
     assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&json::to_string(&semantic).unwrap()).unwrap(),
+        without_instances(json::to_value(&semantic).unwrap()),
+        expected
+    );
+    assert_eq!(
+        without_instances(
+            serde_json::from_str::<serde_json::Value>(&json::to_string(&semantic).unwrap())
+                .unwrap()
+        ),
         expected
     );
     let drawn = json::presentation::read(&doc, &read, pmi::PartId(0), &semantic).unwrap();

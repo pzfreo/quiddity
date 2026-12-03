@@ -3338,6 +3338,15 @@
               "identifier": {
                 "type": "string",
                 "description": "Original file identifier or characteristic number. May be empty or duplicated; independent of the unique reference id."
+              },
+              "instances": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "minItems": 1,
+                "description": "STEP instance numbers (#n) the item was read from. Read-only provenance: not part of the item's identity, ignored on write, absent on items a caller builds."
               }
             },
             "required": [
@@ -3362,6 +3371,15 @@
               "identifier": {
                 "type": "string",
                 "description": "Original file identifier or characteristic number. May be empty or duplicated; independent of the unique reference id."
+              },
+              "instances": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "minItems": 1,
+                "description": "STEP instance numbers (#n) the item was read from. Read-only provenance: not part of the item's identity, ignored on write, absent on items a caller builds."
               }
             },
             "required": [
@@ -3386,6 +3404,15 @@
               "identifier": {
                 "type": "string",
                 "description": "Original file identifier or characteristic number. May be empty or duplicated; independent of the unique reference id."
+              },
+              "instances": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "minItems": 1,
+                "description": "STEP instance numbers (#n) the item was read from. Read-only provenance: not part of the item's identity, ignored on write, absent on items a caller builds."
               }
             },
             "required": [
@@ -3410,6 +3437,15 @@
               "identifier": {
                 "type": "string",
                 "description": "Original file identifier or characteristic number. May be empty or duplicated; independent of the unique reference id."
+              },
+              "instances": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "minItems": 1,
+                "description": "STEP instance numbers (#n) the item was read from. Read-only provenance: not part of the item's identity, ignored on write, absent on items a caller builds."
               }
             },
             "required": [
