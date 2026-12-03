@@ -8,6 +8,10 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Added
 
+- The dimensioning plan states a hole's mouth chamfer (a cone at its opening below the
+  countersink ratio): `mouth_chamfer.size` (radial, mm) and `mouth_chamfer.angle` (degrees, to
+  the surface the hole opens on) size details on the hole, `far_mouth_chamfer.*` at a through
+  hole's far end, each naming its cone faces. No new `Kind` (#464).
 - `features::levels::risers_with_faces` and `features::outer_profile::planar_outer_profile` are
   public: each riser with the faces it was read from (`RiserWithFaces`), and one planar face's
   outer profile as lines and arcs (#423).

@@ -255,6 +255,24 @@ impl Input {
                         SizeKind::Angle,
                     ));
                 }
+                // A mouth chamfer (below the countersink ratio): its radial size and its angle
+                // to the surface the hole opens on, on its cone faces; `far_mouth_chamfer` at
+                // the far end of a through hole, as far steps are named (#464).
+                for c in &h.mouth_chamfers {
+                    let role = if dot(c.axis, h.axis) > 0. {
+                        "mouth_chamfer"
+                    } else {
+                        "far_mouth_chamfer"
+                    };
+                    for (quantity, nominal, kind) in [
+                        ("size", c.size, SizeKind::Length),
+                        ("angle", c.angle, SizeKind::Angle),
+                    ] {
+                        let mut size = Size::new(format!("{role}.{quantity}"), nominal, kind);
+                        size.stage.clone_from(&c.faces);
+                        details.push(size);
+                    }
+                }
                 // Each depth's stage and its two ends, anchored on the part (3.3): near depths
                 // from the surface the hole opens on, far steps from the far surface.
                 let axis = h.axis;

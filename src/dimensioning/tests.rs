@@ -1828,6 +1828,59 @@ fn a_chamfered_bores_depth_starts_at_the_face_it_is_drilled_from() {
     );
 }
 #[test]
+fn a_mouth_chamfer_is_stated_by_its_size_and_angle() {
+    // #464: the spindle's 4.2 bore opens through a 0.8 x 45 deg chamfer (cone face 1), below the
+    // countersink ratio. It is stated as two size details on the hole, and nothing else moves.
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/specify/spindle-sample.step.gz");
+    let part = crate::read_step_file(&path).unwrap();
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let hole = i.holes.iter().find(|h| h.diameter == 4.2).unwrap();
+    let chamfer: Vec<_> = hole
+        .details
+        .iter()
+        .filter(|s| s.role.contains("mouth_chamfer"))
+        .map(|s| (s.role.as_str(), s.nominal, s.kind, s.stage.clone()))
+        .collect();
+    assert_eq!(
+        chamfer,
+        [
+            ("mouth_chamfer.size", 0.8, SizeKind::Length, vec![1]),
+            ("mouth_chamfer.angle", 45., SizeKind::Angle, vec![1]),
+        ]
+    );
+    let rs = plan(&i).0;
+    let id = &hole.support.feature;
+    for (role, nominal, kind) in [
+        ("mouth_chamfer.size", 0.8, SizeKind::Length),
+        ("mouth_chamfer.angle", 45., SizeKind::Angle),
+    ] {
+        let r = rs
+            .iter()
+            .find(|r| r.id == format!("dim:{id}/{role}"))
+            .unwrap();
+        assert_eq!(
+            r.kind,
+            Kind::Size {
+                feature: id.clone(),
+                role: role.into(),
+                kind
+            }
+        );
+        assert_eq!(r.nominal, nominal);
+    }
+    // Every other requirement is the plan without the chamfer details.
+    let mut without = i.clone();
+    for h in &mut without.holes {
+        h.details.retain(|s| !s.role.contains("mouth_chamfer"));
+    }
+    let others: Vec<_> = rs
+        .into_iter()
+        .filter(|r| !r.id.contains("mouth_chamfer"))
+        .collect();
+    assert_eq!(others, plan(&without).0);
+}
+#[test]
 fn curved_ends_are_measured_at_their_tangent_on_real_parts() {
     // Paul (option b): where a bound has no principal plane, measure from the curved end face.
     let Some(corpus) = std::env::var_os("QUIDDITY_CORPUS") else {
