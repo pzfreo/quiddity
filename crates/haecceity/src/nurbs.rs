@@ -929,7 +929,60 @@ impl NurbsSurface {
         (u, v)
     }
 
+    /// The parameters of the first grid point (row-major) nearest *p*, as a full scan finds it.
     fn nearest_grid(&self, p: V3) -> (f64, f64) {
+        self.nearest_grid_counted(p).0
+    }
+
+    /// [`Self::nearest_grid`], and how many grid points it measured. Blocks are visited nearest
+    /// box first, stopping at a box farther than the best point so far: the blocks cover every
+    /// grid point and a box's distance never exceeds its points' (the clamp lies between *p* and
+    /// each point coordinate-wise, and rounding is monotone), so no nearer point is skipped.
+    /// Points the scan cannot rank (NaN distance) are skipped by both, and ties go to the smaller
+    /// `(i, j)`, the scan's first strict minimum.
+    fn nearest_grid_counted(&self, p: V3) -> ((f64, f64), usize) {
+        let g = self.grid();
+        let gap = |[lo, hi]: [V3; 2]| {
+            // A box of no finite points (lo > hi, or NaN) bounds nothing: read it as touching.
+            let c = [0, 1, 2].map(|k| {
+                if lo[k] <= hi[k] {
+                    p[k].clamp(lo[k], hi[k])
+                } else {
+                    p[k]
+                }
+            });
+            geom::dist(c, p)
+        };
+        let mut order: Vec<(f64, usize)> = g
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(n, b)| (gap(b.4), n))
+            .collect();
+        order.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let (mut best, mut measured) = ((f64::INFINITY, 0, 0), 0);
+        for (lower, n) in order {
+            // The bound is exact; the margin only keeps the stop clear of any doubt.
+            if lower > best.0 * (1.0 + 1e-9) {
+                break;
+            }
+            let (i0, i1, j0, j1, _) = g.blocks[n];
+            measured += (i1 - i0 + 1) * (j1 - j0 + 1);
+            for i in i0..=i1 {
+                for j in j0..=j1 {
+                    let d = geom::dist(g.points[i][j], p);
+                    if d < best.0 || (d == best.0 && (i, j) < (best.1, best.2)) {
+                        best = (d, i, j);
+                    }
+                }
+            }
+        }
+        ((g.us[best.1], g.vs[best.2]), measured)
+    }
+
+    /// The full scan [`Self::nearest_grid`] must agree with.
+    #[cfg(test)]
+    fn nearest_grid_scan(&self, p: V3) -> (f64, f64) {
         let g = self.grid();
         let mut best = (f64::INFINITY, 0, 0);
         for (i, row) in g.points.iter().enumerate() {
@@ -1804,6 +1857,80 @@ mod tests {
             let fv = geom::scale(geom::sub(s.value(u, v + h), s.value(u, v - h)), 0.5 / h);
             assert!(geom::dist(su, fu) < 1e-6 && geom::dist(sv, fv) < 1e-6);
         }
+    }
+
+    #[test]
+    fn nearest_grid_matches_the_full_scan_and_measures_few_points() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/rotated_seam_band.step");
+        let part = crate::step::read_step_file(&path).unwrap();
+        let (mut surfaces, mut ties, mut near_measured, mut near_grid) = (0, 0, 0, 0);
+        for face in &part.faces {
+            let geom::Surface::Freeform { surface: s, .. } = &face.surface else {
+                continue;
+            };
+            surfaces += 1;
+            let g = s.grid();
+            let size = g.us.len() * g.vs.len();
+            let (lo, hi) = s.control_bounds();
+            let centre = [0, 1, 2].map(|k| 0.5 * (lo[k] + hi[k]));
+            let span = geom::dist(lo, hi);
+            // Grid points themselves (a repeated point is a tie), points just off the surface
+            // between grid points, the midpoints of grid neighbours, and far points.
+            let mut near = Vec::new();
+            for i in (0..g.us.len()).step_by(3) {
+                for j in (0..g.vs.len()).step_by(3) {
+                    near.push(g.points[i][j]);
+                    let (u, v) = (
+                        0.3 * g.us[i] + 0.7 * g.us[(i + 1).min(g.us.len() - 1)],
+                        0.6 * g.vs[j] + 0.4 * g.vs[(j + 1).min(g.vs.len() - 1)],
+                    );
+                    near.push(geom::add(s.value(u, v), [1e-3 * span, 0.0, -2e-3 * span]));
+                    if i + 1 < g.us.len() {
+                        let q = g.points[i + 1][j];
+                        near.push([0, 1, 2].map(|k| 0.5 * (g.points[i][j][k] + q[k])));
+                    }
+                }
+            }
+            let mut far = vec![
+                centre,
+                [f64::NAN, 0.0, 0.0],
+                [f64::INFINITY, 0.0, 0.0],
+                [1e300, -1e300, 1e300],
+            ];
+            for k in [0.5, 3.0, 1e3, 1e9] {
+                for dir in [
+                    [1.0, 0.0, 0.0],
+                    [0.0, -1.0, 0.0],
+                    [0.6, 0.0, 0.8],
+                    [-0.5, 0.5, 0.7],
+                ] {
+                    far.push(geom::add(centre, geom::scale(dir, k * span)));
+                }
+            }
+            for (n, p) in near.iter().chain(&far).enumerate() {
+                let (seed, measured) = s.nearest_grid_counted(*p);
+                let want = s.nearest_grid_scan(*p);
+                assert_eq!(
+                    (seed.0.to_bits(), seed.1.to_bits()),
+                    (want.0.to_bits(), want.1.to_bits()),
+                    "query {p:?}"
+                );
+                let d = g.points.iter().flatten().map(|q| geom::dist(*q, *p));
+                let least = d.clone().fold(f64::INFINITY, f64::min);
+                ties += usize::from(d.filter(|&x| x == least).count() > 1);
+                if n < near.len() {
+                    near_measured += measured;
+                    near_grid += size;
+                }
+            }
+        }
+        assert!(surfaces > 0 && ties > 0, "{surfaces} surfaces, {ties} ties");
+        // A full scan measures every grid point; near the surface a handful of blocks do.
+        assert!(
+            5 * near_measured < near_grid,
+            "{near_measured} of {near_grid} grid points measured"
+        );
     }
 
     #[test]
