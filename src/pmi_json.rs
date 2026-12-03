@@ -50,7 +50,8 @@ use serde_json::{Map, Value as Json, json};
 pub const FORMAT: &str = "quiddity-pmi";
 /// The format name of the parts listing (`quiddity parts`).
 pub const PARTS_FORMAT: &str = "quiddity-parts";
-/// The format version: bumped on any change to the JSON form.
+/// The format version: bumped on any change to the JSON form that a reader of the previous form
+/// cannot take (a field added as optional output, such as a part's `"instances"`, keeps it).
 pub const VERSION: u64 = 2;
 /// The reader the anchors and items were produced by; bumped whenever `pmi::read`'s output for
 /// a file can change, so a document read by another reader version is refused, not trusted.
@@ -2504,8 +2505,9 @@ fn instances_from(v: &Json, path: &str, pmi: &PartPmi) -> R<ItemInstances> {
         ("tolerances", pmi.tolerances.len(), &mut out.tolerances),
     ] {
         let list = o.list(c, |x, p| list(x, p, uint::<u64>))?;
-        // Provenance only: a table that no longer matches an edited model is dropped, not
-        // refused, since nothing is written from it.
+        // Provenance only, never written: a table whose length no longer matches the model is
+        // dropped, not refused. A table of the right length is kept as given, so after an edit
+        // that keeps the count it may name the wrong instances.
         if list.len() == items {
             *slot = list;
         }
