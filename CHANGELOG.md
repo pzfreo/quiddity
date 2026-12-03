@@ -77,6 +77,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- A semicolon-broken feature note placed without a face site: its box holds every line (#469).
 - `correspond` aligns a revision changed nearly everywhere from what survived the change: the
   axis lines of cylinders, cones and tori with unchanged radii, planes with neighbours of the
   same kinds, and a hole pattern's axis line, besides the unchanged faces and features (#427).
