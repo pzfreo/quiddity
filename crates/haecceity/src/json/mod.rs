@@ -749,7 +749,16 @@ pub fn write_with_presentation(
         crate::step::read_part_definitions(&bytes).map_err(|e| Error(e.to_string()))?;
     let after = Document::parse(bytes.clone()).map_err(|e| Error(e.to_string()))?;
     let after_read = pmi::read(&after, &definitions).map_err(|e| Error(e.to_string()))?;
-    let prior_rules = crate::express_rules::check_all(&after);
+    // The rules the written file's own edition declares (edition 4 for an edition without a
+    // table, and after an upgrade).
+    let edition = after
+        .file_schema()
+        .ok()
+        .and_then(|s| s.into_iter().next())
+        .as_deref()
+        .and_then(crate::express::edition)
+        .unwrap_or(crate::express::TARGET);
+    let prior_rules = crate::express_rules::check_edition(&after, edition);
     let (bytes, added, removed) = preserve::attach(&after, &after_read, kept)?;
     report.removed.extend(removed);
     report.long_strings = crate::pmi::text::long_strings(&bytes);
@@ -764,7 +773,7 @@ pub fn write_with_presentation(
             "preserved presentation schema violations: {added_schema:?}"
         )));
     }
-    let added_rules: Vec<_> = crate::express_rules::check_all(&after)
+    let added_rules: Vec<_> = crate::express_rules::check_edition(&after, edition)
         .into_iter()
         .filter(|v| !prior_rules.contains(v))
         .collect();

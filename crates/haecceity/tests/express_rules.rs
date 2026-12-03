@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use haecceity::express;
-use haecceity::express_rules::{GLOBAL_RULES, RULES, RuleViolation, check_all};
+use haecceity::express_rules::{GLOBAL_RULES, RULES, RuleViolation, check_all, check_edition};
 use haecceity::p21::{Attribute, Document, RawEntity};
 use serde_json::{Value, json};
 
@@ -758,6 +758,29 @@ fn global_rule_labels() {
         }
     }
     assert!(seen.contains(SURFACE_CONDITION_RULE));
+}
+
+/// The edition tables record no global rule, but edition 1 declares
+/// `restrict_representation_for_surface_condition` as edition 4 does: checked against edition 1,
+/// a violation of it is still reported.
+#[test]
+fn edition_one_keeps_the_global_rule() {
+    let text = every_kind();
+    let pd = instances(&text, "PROPERTY_DEFINITION")
+        .into_iter()
+        .find(|&p| line(&text, p).contains("'surface texture'"))
+        .unwrap();
+    let renamed = edit(&text, pd, "'surface texture'", "'hardness'");
+    let doc = Document::parse(renamed.into_bytes()).unwrap();
+    for edition in [&express::AP242_ED1, express::TARGET] {
+        assert!(
+            check_edition(&doc, edition)
+                .iter()
+                .any(|v| v.rule == SURFACE_CONDITION_RULE),
+            "{}",
+            edition.file_schema
+        );
+    }
 }
 
 /// `restrict_representation_for_surface_condition` on a written document (its surface
