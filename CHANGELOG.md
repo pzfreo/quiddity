@@ -70,6 +70,14 @@ in [docs/alpha1.md](docs/alpha1.md).
 - `pmi::read` reads a dimension whose representation holds exactly one unnamed value item, and
   no item named 'nominal value', with that value as its nominal; the nonconformance finding
   stays, worded as read. Two or more unnamed values still leave the dimension unread (#453).
+- `pmi::read` reads a geometric tolerance stated on a plain, product-definitional shape aspect
+  of the part that identifies no geometry and has no shape aspect relationship or size
+  dimension as on the whole part (`ToleranceTarget::WholePart`), with a nonconformance finding: the file should state it
+  on the `product_definition_shape` (§6.3). It was not read ("the toleranced feature was not
+  read"). NIST FTC-06's surface profile #348 and STC-08's #234 are read this way; a tolerance on
+  any other empty shape aspect is still not read (#454). The file cannot show whether an aspect
+  was meant for the whole part or lost its geometry link through an export fault, so an aspect
+  that lost its link is read the same way, on the whole part; the finding marks every such read.
 
 ### Known issues
 

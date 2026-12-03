@@ -3607,6 +3607,25 @@ impl<'a> Reader<'a> {
         r
     }
 
+    /// A toleranced shape aspect that stands for the whole part: exactly a plain
+    /// `shape_aspect` (no datum, datum feature, composite or derived subtype, which carry
+    /// their own meaning) of this part's `product_definition_shape`, product definitional,
+    /// identifying no geometry, related to no other shape aspect and sized by no dimension. A
+    /// general (profile)
+    /// tolerance stated this way has nothing narrower to apply to (§6.3).
+    fn whole_part_aspect(&mut self, st: &PartState, t: u64) -> bool {
+        self.names(t) == ["shape_aspect"]
+            && self.get_ref(t, "shape_aspect", "of_shape") == Some(st.part.shape)
+            && enum_value(self.get(t, "shape_aspect", "product_definitional")) == Some("T")
+            && self.usages(t).is_empty()
+            && !self
+                .doc
+                .referrers(t)
+                .to_vec()
+                .into_iter()
+                .any(|r| self.is(r, "shape_aspect_relationship") || self.is(r, "dimensional_size"))
+    }
+
     fn build_tolerance(&mut self, st: &mut PartState, id: u64) -> Option<ToleranceId> {
         let part = Some(st.id);
         let names = self.names(id);
@@ -3656,6 +3675,17 @@ impl<'a> Reader<'a> {
                     return None;
                 }
             }
+        } else if self.whole_part_aspect(st, t) {
+            self.find(
+                FindingKind::Nonconformance,
+                part,
+                id,
+                &[t],
+                "the tolerance is stated on a shape aspect that identifies no geometry, not on the \
+                 product_definition_shape (§6.3); read as on the whole part",
+            );
+            prov.push(t);
+            ToleranceTarget::WholePart
         } else if self.is(t, "shape_aspect") {
             match self.feature(st, t) {
                 Some(f) => ToleranceTarget::Feature(f),
