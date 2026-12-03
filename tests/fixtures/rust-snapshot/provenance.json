@@ -382,6 +382,8 @@
     "tests/fixtures/hole_mouth/cbore_chamfer.step": "a6a3289744e2054f6892b4dd04cca5172eed365f1bdb8d0491b2e20162fa67a7",
     "tests/fixtures/hole_mouth/make.py": "7c24fb2fdc7cc1e0cb184bc70d562a74ba9015577ca471a93f88ffda40a91e7c",
     "tests/fixtures/hyperbola_cut_cone.step": "67de49dd4278057e9277e4d8633a8fe49d879e589be224c8429b1d3371168673",
+    "tests/fixtures/inclined_pocket/inclined_polygon_pocket.step.gz": "9cc8d3264743e5188d36a9720e8b11cca8c2a6714d9d3f56c2c75be597c801c9",
+    "tests/fixtures/inclined_pocket/inclined_polygon_pocket_bores_below.step.gz": "3d8a99517f60e35223340076a0189c939d0f6e255a628cdd5d15005a85b48aee",
     "tests/fixtures/integration_budget_sheet.README.md": "36c653973866defa474123ef7782a4fb06ab70a413dfd18c48238a11e5048232",
     "tests/fixtures/integration_budget_sheet.step.gz": "f95c9acb3c56fb0235eca34941873f88e9773b8714572df3edd2d8ee879a8910",
     "tests/fixtures/internal_bore_round.step": "f6657dbb53573bf24d7fdffd4de74438ea3021129cb4967335cb6cad5c807498",
@@ -859,5 +861,5 @@
     "planner_parity.json.gz": "9b4fee156ab2f3d51578ef6589ca4e467dbdd09c22aa03f8999cb6d5cac97889",
     "pmi.json.gz": "a9474dd1960eae161b5c65b8097fcba30c1d682b29122078743bf84dd60afd57"
   },
-  "source_commit": "b10cf62ce2503b88011e7873662171f08a1a851c"
+  "source_commit": "1b2007d45ec75682c3de0eb289c251b5d08c89bb"
 }
