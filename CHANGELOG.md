@@ -57,6 +57,10 @@ in [docs/alpha1.md](docs/alpha1.md).
   special case is gone.
 - Two-component norms and three-component dot products in `haecceity` use fixed-size arrays
   for their partial sums, reducing heap allocations during hole pattern recognition.
+- A NURBS surface's inversion without a hint finds its seed grid point by searching the grid's
+  blocks nearest first and stopping at a block farther than the best point so far, instead of
+  measuring every grid point. The seed is the same point the full scan chose, ties included
+  (#478).
 
 ### Removed
 
