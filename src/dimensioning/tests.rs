@@ -1176,6 +1176,30 @@ fn an_overall_extent_does_not_claim_to_locate_interior_steps() {
 }
 
 #[test]
+fn from_recognition_with_reuses_the_callers_recognition() {
+    use crate::correspondence::RECOGNITIONS;
+    let count = || RECOGNITIONS.with(std::cell::Cell::get);
+    for fixture in [
+        "tests/fixtures/ties/square_hole_grid.step",
+        "tests/fixtures/golden_plates_pads_levels_and_slanted_steps.step",
+        "tests/fixtures/specify/pin.step.gz",
+    ] {
+        let part =
+            crate::read_step_file(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture))
+                .unwrap();
+        let before = count();
+        let recognition = crate::correspondence::recognise(&part);
+        let reused =
+            Input::from_recognition_with(&part, &recognition, vec![], Policy::default()).unwrap();
+        assert_eq!(count() - before, 1, "{fixture}: recognised once");
+        let before = count();
+        let fresh = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+        assert_eq!(count() - before, 1, "{fixture}");
+        assert_eq!(reused, fresh, "{fixture}");
+    }
+}
+
+#[test]
 fn pocket_floor_is_deferred_and_never_acquires_a_step_height() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/ties/square_pocket.step");
