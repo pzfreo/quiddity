@@ -123,10 +123,10 @@ impl Layout {
         broken.semicolon_breaks = text.text.matches("; ").count();
         // The box holds every line drawn (#469): a callout placed by its box (`place`) is
         // centred on it, so a one-line box let the other lines stand outside it. The margin is
-        // the one-line label's (its 6 against the 3 text height).
+        // the one-line label's (its 6 against the 3 text height). The letter's `at` stays: the
+        // ink is centred on the box either way, and `at` sets the written text origin.
         let ink = super::font().text(&broken.letters[0].text, broken.letters[0].size);
         broken.size[1] = ink.max[1] - ink.min[1] + 3.0;
-        broken.letters[0].at[1] = broken.size[1] / 2.0;
         // The text stated stays the one line (the graphic's text and name); its text cell is
         // the box of the lines drawn, padded as an unboxed cell is.
         let drawn = &broken.letters[0];
