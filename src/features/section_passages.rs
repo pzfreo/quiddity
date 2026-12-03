@@ -528,6 +528,12 @@ pub fn end_slab(
 }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Rings [`void_and_open`] has probed on this thread: tests count work by it, not by time.
+    pub(crate) static VOID_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The run empty and both ends open (`_void_and_open`).
 fn void_and_open(
     ctx: &Context<'_>,
@@ -536,6 +542,8 @@ fn void_and_open(
     interval: (f64, f64),
     section: &PlanarSection,
 ) -> bool {
+    #[cfg(test)]
+    VOID_PROBES.with(|count| count.set(count.get() + 1));
     if !empty(ctx, solid, probe_prism(frame, interval, section).as_ref()) {
         return false;
     }
@@ -549,6 +557,34 @@ fn void_and_open(
                 end_slab(frame, end, sign, thickness, section).as_ref(),
             )
         })
+}
+
+/// Every wall's outward normal points into the section (#474). `lines[i]` is the corner between
+/// walls `order[i]` and `order[i + 1]`, so wall `order[i]` is the polygon edge from
+/// `lines[i - 1]` to `lines[i]`, a simple polygon of nonzero area ([`PlanarSection::polygon`]
+/// has accepted it), whose inward side its winding gives.
+///
+/// A wall facing out of the section has its own material right behind it, inside the prism, so
+/// [`void_and_open`] could only refuse the ring (unless that material were thinner than
+/// [`MATERIAL_VOL_FRAC`] of the prism). This answers it from the face senses instead of
+/// integrating the prism, which on a block's outer walls means integrating the whole block.
+/// Every wall is planar, so its normal anywhere is its normal here.
+///
+/// Caveat: this trusts the solid's shell orientation. A solid with inverted face senses would
+/// lose real rings here, where the probe would have accepted them; the end check
+/// ([`observed_planar_ring_ends`]) already relies on the same orientation.
+fn walls_face_inward(part: &Part, order: &[usize], lines: &[[f64; 4]], base: &LocalFrame) -> bool {
+    let k = order.len();
+    let twice_area: f64 = (0..k)
+        .map(|i| lines[i][0] * lines[(i + 1) % k][1] - lines[(i + 1) % k][0] * lines[i][1])
+        .sum();
+    (0..k).all(|i| {
+        let (p, q) = (lines[(i + k - 1) % k], lines[i]);
+        // The left normal of p -> q, which points inward on a counter-clockwise polygon.
+        let inward = [-(q[1] - p[1]) * twice_area, (q[0] - p[0]) * twice_area];
+        normal(part, order[i])
+            .is_some_and(|n| dot(n, base.u) * inward[0] + dot(n, base.v) * inward[1] > 0.0)
+    })
 }
 
 /// A stock plane at both ends of every wall (`_observed_planar_ring_ends`): an untreated ring
@@ -990,6 +1026,9 @@ pub fn section_ring_proposals(ctx: &Context<'_>) -> Result<Vec<SectionRingPropos
                 continue;
             };
             if !observed_planar_ring_ends(part, &order, base.run, (low, high), solid) {
+                continue;
+            }
+            if !walls_face_inward(part, &order, &lines, &base) {
                 continue;
             }
             if !void_and_open(ctx, solid, &frame, (low, high), &section) {

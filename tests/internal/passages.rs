@@ -187,3 +187,33 @@ fn passage_cases() {
     let problems: Vec<String> = problems.into_iter().flatten().collect();
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
+
+#[test]
+fn a_ring_whose_walls_face_out_never_reaches_the_void_probe() {
+    use quiddity::features::Context;
+    use quiddity::features::section_passages::{VOID_PROBES, section_ring_proposals};
+    // tools/make_inclined_pocket_fixtures.py: an inclined blind pocket in a block, and the same
+    // part with four bores through the block along x. The block's outer faces form two rings,
+    // one around z and one around y, whose walls all face out of them. Probing either integrates
+    // the whole block, and on the bored part along lines that run down the bores (#474).
+    let dir = common::fixtures().join("inclined_pocket");
+    let mut found = Vec::new();
+    for file in [
+        "inclined_polygon_pocket.step.gz",
+        "inclined_polygon_pocket_four_bores.step.gz",
+    ] {
+        let part = read_step_file(&dir.join(file)).unwrap();
+        VOID_PROBES.with(|count| count.set(0));
+        let proposals = section_ring_proposals(&Context::new(&part)).unwrap();
+        found.push((
+            file,
+            proposals.len(),
+            VOID_PROBES.with(std::cell::Cell::get),
+        ));
+    }
+    // Neither part has a through ring. Both outer rings used to reach the probe on each part (2
+    // probes, no proposal); the walls' senses now refuse them first, with the same answer.
+    for &(file, proposals, probes) in &found {
+        assert_eq!((proposals, probes), (0, 0), "{file}: {found:?}");
+    }
+}

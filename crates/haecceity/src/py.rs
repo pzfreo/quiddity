@@ -41,24 +41,46 @@ pub fn without_negative_zero(value: f64) -> f64 {
 /// `fsum`: the correctly rounded sum (Shewchuk's algorithm, rounding half to even).
 pub fn fsum(values: impl IntoIterator<Item = f64>) -> f64 {
     let mut partials: Vec<f64> = Vec::new();
-    for mut x in values {
-        let mut i = 0;
-        for j in 0..partials.len() {
-            let mut y = partials[j];
-            if x.abs() < y.abs() {
-                std::mem::swap(&mut x, &mut y);
-            }
-            let hi = x + y;
-            let lo = y - (hi - x);
-            if lo != 0.0 {
-                partials[i] = lo;
-                i += 1;
-            }
-            x = hi;
-        }
+    for x in values {
+        let (i, x) = merge_partials(&mut partials, x);
         partials.truncate(i);
         partials.push(x);
     }
+    round_partials(&partials)
+}
+
+// Each input can add at most one partial, so N slots suffice for N terms.
+fn fsum_array<const N: usize>(values: [f64; N]) -> f64 {
+    let mut partials = [0.0; N];
+    let mut len = 0;
+    for x in values {
+        let (i, x) = merge_partials(&mut partials[..len], x);
+        partials[i] = x;
+        len = i + 1;
+    }
+    round_partials(&partials[..len])
+}
+
+// Compact the nonzero residuals in place and return their count and the high part.
+fn merge_partials(partials: &mut [f64], mut x: f64) -> (usize, f64) {
+    let mut i = 0;
+    for j in 0..partials.len() {
+        let mut y = partials[j];
+        if x.abs() < y.abs() {
+            std::mem::swap(&mut x, &mut y);
+        }
+        let hi = x + y;
+        let lo = y - (hi - x);
+        if lo != 0.0 {
+            partials[i] = lo;
+            i += 1;
+        }
+        x = hi;
+    }
+    (i, x)
+}
+
+fn round_partials(partials: &[f64]) -> f64 {
     let Some(&last) = partials.last() else {
         return 0.0;
     };
@@ -106,12 +128,21 @@ pub fn sum(values: impl IntoIterator<Item = f64>) -> f64 {
 
 /// `quiddity._geometry.dot`: the exactly rounded dot product (`fsum` of the products).
 pub fn dot(a: &[f64], b: &[f64]) -> f64 {
+    if let ([x, y, z], [u, v, w]) = (a, b) {
+        return fsum_array([x * u, y * v, z * w]);
+    }
     fsum(a.iter().zip(b).map(|(x, y)| x * y))
 }
 
 /// `hypot(*values)`: the square root of the correctly rounded sum of the exact squares, within
 /// an ulp of the true norm.
 pub fn hypot(values: &[f64]) -> f64 {
+    // Circle searches repeatedly take two-component norms. Use the same exact square terms
+    // and partial-sum algorithm in fixed storage for this common size.
+    if let &[x, y] = values {
+        let (xx, yy) = (x * x, y * y);
+        return fsum_array([xx, x.mul_add(x, -xx), yy, y.mul_add(y, -yy)]).sqrt();
+    }
     let mut terms = Vec::with_capacity(2 * values.len());
     for &x in values {
         let hi = x * x;
@@ -196,6 +227,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn three_component_dot_matches_dynamic_partials() {
+        let values = [
+            0.0,
+            -0.0,
+            f64::from_bits(1),
+            1.0,
+            -3.0,
+            1e16,
+            -1e16,
+            f64::MAX,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+        ];
+        let b = [1., 0.5, -1.];
+        for x in values {
+            for y in values {
+                for z in values {
+                    let a = [x, y, z];
+                    let measured = dot(&a, &b);
+                    let expected = fsum(a.iter().zip(&b).map(|(x, y)| x * y));
+                    if expected.is_nan() {
+                        assert!(measured.is_nan());
+                    } else {
+                        assert_eq!(measured.to_bits(), expected.to_bits());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn summation_matches_cpython() {
         assert_eq!(fsum([1e16, 1.0, -1e16]), 1.0);
         assert_eq!(fsum([0.1; 10]), 1.0);
@@ -234,6 +297,40 @@ mod tests {
         assert_eq!(hypot(&[3.0, 4.0]), 5.0);
         assert_eq!(hypot(&[2.0, 3.0, 6.0]), 7.0);
         assert_eq!(dist(&[1.0, 1.0, 1.0], &[4.0, 5.0, 1.0]), 5.0);
+    }
+
+    #[test]
+    fn two_component_norm_matches_the_growing_partial_sum_bit_for_bit() {
+        let values = [
+            0.0,
+            -0.0,
+            f64::from_bits(1),
+            1e-165,
+            1e-100,
+            0.49999999999999994,
+            0.5,
+            -1.234567890123,
+            1e100,
+            1e154,
+            f64::MAX,
+            f64::INFINITY,
+            f64::NAN,
+        ];
+        for x in values {
+            for y in values {
+                let exact = [x, y].into_iter().flat_map(|v| {
+                    let square = v * v;
+                    [square, v.mul_add(v, -square)]
+                });
+                let original = fsum(exact).sqrt();
+                let result = hypot(&[x, y]);
+                if original.is_nan() {
+                    assert!(result.is_nan());
+                } else {
+                    assert_eq!(result.to_bits(), original.to_bits());
+                }
+            }
+        }
     }
 
     #[test]
