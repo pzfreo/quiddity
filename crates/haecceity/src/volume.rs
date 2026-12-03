@@ -521,29 +521,63 @@ fn shared_with_witness(
         Probe::Solid(p) => Side::of_solid(p, &region, None),
         Probe::Prism(p) => Side::of_prism(p),
     };
-    // Slices across the probe's longest side, lines along the next.
-    let size = geom::sub(pb.max, pb.min);
-    let z = (0..3)
-        .max_by(|&i, &j| size[i].total_cmp(&size[j]))
-        .unwrap_or(2);
-    let unit = |i: usize| [0, 1, 2].map(|k| if k == i { 1.0 } else { 0.0 });
-    let frame = Frame {
-        origin: [0.0; 3],
-        x: unit((z + 1) % 3),
-        y: unit((z + 2) % 3),
-        z: unit(z),
+    // Slices across the probe's longest side, lines along the next; a prism whose run lies
+    // off every axis is sliced across its run, where its vertices sit at two heights only.
+    let run = match probe {
+        Probe::Solid(p) => slabs.as_deref().and_then(prism_run).map(|r| (p, r)),
+        _ => None,
     };
-    let (h0, h1) = (region.min[z] + inset, region.max[z] - inset);
-    let across = (
-        region.min[(z + 1) % 3] + inset,
-        region.max[(z + 1) % 3] - inset,
-    );
+    let (frame, (h0, h1), across, start, reach) = match run {
+        Some((p, (z, side))) => {
+            // The side's normal, made square to the run within the tolerance `prism_run` allows.
+            let x = geom::unit(geom::sub(side, geom::scale(z, geom::dot(side, z))))?;
+            let frame = Frame {
+                origin: [0.0; 3],
+                x,
+                y: geom::cross(z, x),
+                z,
+            };
+            let (lo, hi) = points_span(p, frame.z)?;
+            let (xlo, xhi) = points_span(p, frame.x)?;
+            let (h, s) = (span(&[region], frame.z), span(&[region], frame.x));
+            let y = span(&[sb, pb], frame.y);
+            (
+                frame,
+                (h.0.max(lo) + inset, h.1.min(hi) - inset),
+                (s.0.max(xlo) + inset, s.1.min(xhi) - inset),
+                y.0 - 1.0,
+                y.1 - y.0 + 2.0,
+            )
+        }
+        None => {
+            let size = geom::sub(pb.max, pb.min);
+            let z = (0..3)
+                .max_by(|&i, &j| size[i].total_cmp(&size[j]))
+                .unwrap_or(2);
+            let unit = |i: usize| [0, 1, 2].map(|k| if k == i { 1.0 } else { 0.0 });
+            let frame = Frame {
+                origin: [0.0; 3],
+                x: unit((z + 1) % 3),
+                y: unit((z + 2) % 3),
+                z: unit(z),
+            };
+            let y = (z + 2) % 3;
+            let start = sb.min[y].min(pb.min[y]) - 1.0;
+            (
+                frame,
+                (region.min[z] + inset, region.max[z] - inset),
+                (
+                    region.min[(z + 1) % 3] + inset,
+                    region.max[(z + 1) % 3] - inset,
+                ),
+                start,
+                sb.max[y].max(pb.max[y]) + 1.0 - start,
+            )
+        }
+    };
     if h1 <= h0 || across.1 <= across.0 {
         return Some(([0.0, 0.0], false));
     }
-    let y = (z + 2) % 3;
-    let start = sb.min[y].min(pb.min[y]) - 1.0;
-    let reach = sb.max[y].max(pb.max[y]) + 1.0 - start;
     // The integrators take plain lengths: a line either shape cannot resolve is noted here, and
     // the whole answer refused.
     let unresolved = std::cell::Cell::new(false);
@@ -751,6 +785,56 @@ fn planar_slabs(rays: &RayCaster<'_>) -> Option<Vec<Slab>> {
             })
             .collect(),
     )
+}
+
+/// The run of a probe whose slabs are those of a prism (two parallel ends, every other face
+/// along the run) lying off every axis, and the normal of its narrowest side; of several such
+/// runs (a box), the longest. An axis-aligned run keeps the axis slicing.
+fn prism_run(slabs: &[Slab]) -> Option<(V3, V3)> {
+    const TOL: f64 = 1e-9;
+    let width = |s: &&Slab| s.2 - s.1;
+    let run = slabs
+        .iter()
+        .filter(|&&(n, ..)| {
+            let along = slabs.iter().map(|&(m, ..)| geom::dot(n, m).abs());
+            along.clone().filter(|&c| c >= 1.0 - TOL).count() == 2
+                && along.clone().filter(|&c| c <= TOL).count() + 2 == slabs.len()
+        })
+        .max_by(|a, b| width(a).total_cmp(&width(b)))
+        .filter(|&&(n, ..)| n.iter().all(|c| c.abs() < 1.0 - TOL))?;
+    let side = slabs
+        .iter()
+        .filter(|&&(m, ..)| geom::dot(run.0, m).abs() <= TOL)
+        .min_by(|a, b| width(a).total_cmp(&width(b)))?;
+    Some((run.0, side.0))
+}
+
+/// The range of a planar solid's edge samples along *dir*.
+fn points_span(rays: &RayCaster<'_>, dir: V3) -> Option<(f64, f64)> {
+    let part = rays.part;
+    let (lo, hi) = rays
+        .faces
+        .iter()
+        .flat_map(|&f| part.face_edges(f))
+        .flat_map(|e| part.edges[e].samples.iter())
+        .map(|p| geom::dot(*p, dir))
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), t| {
+            (lo.min(t), hi.max(t))
+        });
+    (lo <= hi).then_some((lo, hi))
+}
+
+/// The range of the boxes' corners along *dir*.
+fn span(boxes: &[Bounds], dir: V3) -> (f64, f64) {
+    boxes
+        .iter()
+        .flat_map(|b| {
+            (0..8).map(|i| [0, 1, 2].map(|k| if i >> k & 1 == 0 { b.min[k] } else { b.max[k] }))
+        })
+        .map(|p| geom::dot(p, dir))
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), t| {
+            (lo.min(t), hi.max(t))
+        })
 }
 
 /// Whether the box, projected on some slab's normal, misses that slab by more than
@@ -1306,6 +1390,34 @@ mod tests {
         assert!(!fills_at_most(&solid, &probe, measured));
         assert!(!fills_at_most(&solid, &probe, 1.0f64.next_down()));
         assert!(fills_at_most(&solid, &probe, 1.0));
+    }
+
+    #[test]
+    fn a_rotated_prism_probe_is_sliced_along_its_run() {
+        // tools/make_rotated_through_cut_fixtures.py: a 19-sided through-cut, axis-aligned and
+        // under a generic rigid motion, each with the prism the through-cut proof probes it
+        // with.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/rotated_through_cut");
+        let read = |name: &str| crate::read_step_file(&dir.join(name)).unwrap();
+        let mut runs = Vec::new();
+        for pose in ["base", "moved"] {
+            let part = read(&format!("through_cut_19_{pose}.step.gz"));
+            let tool = read(&format!("through_cut_19_{pose}_tool.step.gz"));
+            let solid = Classifier::new(&part);
+            let probe = Probe::Solid(RayCaster::for_solid(&tool, 0));
+            SHARED_LINES.set(0);
+            let at_most = fills_at_most(&solid, &probe, 1e-9);
+            let lines = SHARED_LINES.get();
+            runs.push((at_most, common_volume(&solid, &probe), lines));
+        }
+        let [(base_at_most, base_volume, base), (at_most, volume, moved)] = runs[..] else {
+            unreachable!()
+        };
+        assert!(base_at_most && at_most, "{runs:?}");
+        assert_eq!((base_volume, volume), (Some(0.0), Some(0.0)));
+        // Before, the moved part took 158 times the base part's lines.
+        assert!(moved <= 4 * base, "{runs:?}");
     }
 
     #[test]
