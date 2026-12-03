@@ -1135,6 +1135,19 @@ pub(super) fn requirements(input: &Input, conveyed: &mut Vec<Conveyed>) -> Vec<R
                 })
                 .map(|q| q.support.feature.clone()),
         );
+        // A plane the caller's own planner locates (`Input::owned_elsewhere`).
+        if p.support
+            .faces
+            .iter()
+            .any(|f| input.owned_elsewhere.contains(f))
+        {
+            conveyed.push(Conveyed {
+                id: r.id,
+                by: vec![],
+                why: "deferred: owned by the caller's planner".into(),
+            });
+            continue;
+        }
         out.push(r);
     }
     for f in &input.steps.floors {

@@ -27,6 +27,7 @@ fn input() -> Input {
         contracts: vec![],
         positioned: vec![],
         threaded: vec![],
+        owned_elsewhere: vec![],
         policy: Policy::default(),
     }
 }
@@ -1196,6 +1197,57 @@ fn from_recognition_with_reuses_the_callers_recognition() {
         let fresh = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
         assert_eq!(count() - before, 1, "{fixture}");
         assert_eq!(reused, fresh, "{fixture}");
+    }
+}
+
+#[test]
+fn owned_elsewhere_conveys_the_shoulder_levels_it_names_and_is_additive() {
+    for fixture in [
+        "tests/fixtures/ties/square_pocket.step",
+        "tests/fixtures/golden_plates_pads_levels_and_slanted_steps.step",
+    ] {
+        let part =
+            crate::read_step_file(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture))
+                .unwrap();
+        let mut i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+        let today = plan(&i);
+        // Unset: not serialised, JSON without it reads back as the same Input and plan.
+        let json = serde_json::to_value(&i).unwrap();
+        assert!(json.get("owned_elsewhere").is_none(), "{fixture}");
+        let read: Input = serde_json::from_value(json).unwrap();
+        assert_eq!(read, i, "{fixture}");
+        assert_eq!(plan(&read), today, "{fixture}");
+        // Set to every shoulder's faces: no shoulder level is required, each is conveyed.
+        assert!(!i.steps.shoulders.is_empty(), "{fixture}: has shoulders");
+        let ids: Vec<Id> = i
+            .steps
+            .shoulders
+            .iter()
+            .map(|p| {
+                let origin = super::rules::origin(&i, p.axis);
+                super::rules::location(&origin, &p.support, p.axis, None, &i).id
+            })
+            .collect();
+        assert!(
+            ids.iter().all(|id| today.0.iter().any(|r| r.id == *id)),
+            "{fixture}: today every shoulder is located"
+        );
+        i.owned_elsewhere = i
+            .steps
+            .shoulders
+            .iter()
+            .flat_map(|p| p.support.faces.iter().copied())
+            .collect();
+        let (rs, cs) = plan(&i);
+        for id in &ids {
+            assert!(!rs.iter().any(|r| r.id == *id), "{fixture}: {id} required");
+            assert!(
+                cs.iter().any(|c| c.id == *id
+                    && c.by.is_empty()
+                    && c.why == "deferred: owned by the caller's planner"),
+                "{fixture}: {id} not conveyed"
+            );
+        }
     }
 }
 

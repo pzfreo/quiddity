@@ -806,6 +806,7 @@ impl Input {
             contracts: vec![],
             positioned: vec![],
             threaded: vec![],
+            owned_elsewhere: vec![],
             policy,
         };
         super::levels::turned_envelope(&local, &mut input);
