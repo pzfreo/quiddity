@@ -1073,10 +1073,11 @@ fn chamfers_continue_round_fillets_and_trim_their_neighbours() {
     );
 }
 
-/// A turned part's alignment leaves its turn about the axis free (here a half turn): an
-/// off-axis hole resized in place has not moved and the part fits itself, a hole moved away
-/// from the axis has moved, and a hole made another kind in place is replaced by it, all compared
-/// relative to the axis rather than under the turn taken.
+/// A turned part with one off-axis hole, resized: every anchor left lies on the axis, so the
+/// anchors leave the turn about it free, but the hole makes the part no body of revolution, so
+/// (#466) the alignment is not axisymmetric and the turn nearest the identity (none) is taken.
+/// The hole resized in place has not moved and the part fits itself, a hole moved away from the
+/// axis has moved, and a hole made another kind in place is replaced by it.
 #[test]
 fn a_turned_part_is_compared_about_its_axis() {
     let part =
@@ -1128,12 +1129,14 @@ fn a_turned_part_is_compared_about_its_axis() {
         };
     let old = with_hole(1.5, 5.0, false);
     let c = correspondence::correspond(&old, &with_hole(2.0, 5.0, false)).unwrap();
-    assert!(c.alignment.axisymmetric, "{:?}", c.alignment);
+    // #466: was axisymmetric (the turn about the axis left free, here a half turn); the off-axis
+    // hole's cylinder is not revolved about the axis, so the part is not a body of revolution.
+    assert!(!c.alignment.axisymmetric, "{:?}", c.alignment);
     let hole = feature_entry(&c, "holes/0");
     assert_eq!(hole.class, Class::Adapted, "{hole:?}");
     assert_eq!(hole.moved, Some(false), "{hole:?}");
     assert_eq!(c.faces[9].moved, Some(false), "{:?}", c.faces[9]);
-    // Measured about the free line, the arbitrary half turn moves no axis.
+    // Under the turn taken, the identity, the resized hole's axis has not moved.
     assert_eq!((c.faces[9].axis_move, c.faces[9].tilt), (None, None));
     assert!(
         c.faces[8].trimmed && c.faces[8].offset.is_none(),
@@ -1411,5 +1414,45 @@ fn a_chamfer_trimmed_end_face_is_adapted() {
             c.new_features.iter().any(|f| f.starts_with("chamfers/")),
             "{turn}"
         );
+    }
+}
+
+/// #466: a 100 × 60 × 10 block whose -X end face moved 2 mm outward, so that the anchors left
+/// lie on one line through the block: a Ø10 hole on its mid-line and its two ends
+/// (`revisions/block_end_moved`), or, with that end also rounded so no side face anchors, a bore
+/// along the line, its counterbore and the +X end (`revisions/block_end_rounded`). The anchors
+/// leave the turn about the line free, but the block is no body of revolution, so the alignment
+/// is not axisymmetric, and the turn taken is the one nearest the identity (none), not the half
+/// turn a tie gives: every face but the moved end is paired with itself.
+#[test]
+fn collinear_anchors_on_a_block_take_no_turn() {
+    let identity = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ];
+    for name in ["block_end_moved", "block_end_rounded"] {
+        let (old, new, truth) = placed_revision(name, identity);
+        let c = correspondence::correspond(&old, &new).unwrap();
+        let a = &c.alignment;
+        assert!(
+            a.found && !a.axisymmetric && a.axis.is_none(),
+            "{name}: {a:?}"
+        );
+        let near = |x: f64, y: f64| (x - y).abs() < 1e-6;
+        let unmoved = (0..3).all(|i| {
+            near(a.translation[i], 0.0) && (0..3).all(|j| near(a.rotation[i][j], identity[i][j]))
+        });
+        assert!(unmoved, "{name}: {a:?}");
+        let end = old
+            .faces
+            .iter()
+            .position(|f| f.surface == "plane" && f.normal.is_some_and(|n| near(n[0], -1.0)))
+            .unwrap();
+        let wrong: Vec<String> = wrong_pairs(&old, &new, &truth, &c)
+            .into_iter()
+            .filter(|w| w.starts_with("face ") && !w.starts_with(&format!("face {end} ")))
+            .collect();
+        assert!(wrong.is_empty(), "{name}: {wrong:?}");
     }
 }

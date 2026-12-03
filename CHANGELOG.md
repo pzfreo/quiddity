@@ -86,6 +86,15 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- `correspond`: where every anchor lies on one line and nothing off it fixes the turn about it,
+  the turn giving the motion nearest the identity is taken, not whatever turn the solve's tie
+  gave (a half turn for a block), and the alignment is `axisymmetric` only when both revisions
+  are bodies of revolution about the line. Changes output: on a block whose anchors lie on one
+  line (`revisions/block_end_rounded`), `axisymmetric` false, no `axis`, the identity, and the
+  four side faces adapted one to one instead of ambiguous; on a turned part with one changed
+  off-axis hole, `axisymmetric` false; on turned parts (`revisions/shaft_chamfered`, Gramel
+  GRM-03 and GRM-05) only `alignment.rotation` and `translation`, now the turn nearest the
+  identity (the placement applied) rather than an arbitrary one (#466).
 - A semicolon-broken feature note placed without a face site: its box holds every line (#469).
 - `pmi::write` and the JSON writer hold a file kept in AP242 edition 1 to the rules edition 1
   declares, as `quiddity validate` does: the transcribed edition-4 rules run against it only
