@@ -3106,8 +3106,24 @@ impl<'a> Reader<'a> {
         let items = sdr
             .map(|sdr| self.get_refs(sdr, "representation", "items"))
             .unwrap_or_default();
+        // §5.2 names every value item. One unnamed value, beside only limits named as §5.2
+        // says, can only be the nominal; with more, which is which cannot be told.
+        let unnamed_nominal = {
+            let mut unnamed = 0;
+            let mut other_name = false;
+            for &item in &items {
+                if self.is(item, "measure_representation_item") {
+                    match self.name_of(item).as_str() {
+                        "" => unnamed += 1,
+                        "upper limit" | "lower limit" => {}
+                        _ => other_name = true,
+                    }
+                }
+            }
+            unnamed == 1 && !other_name
+        };
         for item in items {
-            let name = self.name_of(item);
+            let mut name = self.name_of(item);
             if self.is(item, "descriptive_representation_item")
                 && name.is_empty()
                 && self.text_of(item).as_deref() == Some("")
@@ -3131,6 +3147,16 @@ impl<'a> Reader<'a> {
                 let v = self.value(st, item, want, &mut c)?;
                 prov.extend(c);
                 prov.extend(self.id_attributes(item));
+                if name.is_empty() && unnamed_nominal {
+                    self.find(
+                        FindingKind::Nonconformance,
+                        part,
+                        item,
+                        &[id],
+                        "dimension value item \"\" is none of 'nominal value', 'upper limit', 'lower limit' (§5.2); the one unnamed value, read as the nominal value",
+                    );
+                    name = "nominal value".to_string();
+                }
                 if matches!(name.as_str(), "upper limit" | "lower limit") {
                     limit_items.push(item);
                 }
@@ -3581,6 +3607,25 @@ impl<'a> Reader<'a> {
         r
     }
 
+    /// A toleranced shape aspect that stands for the whole part: exactly a plain
+    /// `shape_aspect` (no datum, datum feature, composite or derived subtype, which carry
+    /// their own meaning) of this part's `product_definition_shape`, product definitional,
+    /// identifying no geometry, related to no other shape aspect and sized by no dimension. A
+    /// general (profile)
+    /// tolerance stated this way has nothing narrower to apply to (§6.3).
+    fn whole_part_aspect(&mut self, st: &PartState, t: u64) -> bool {
+        self.names(t) == ["shape_aspect"]
+            && self.get_ref(t, "shape_aspect", "of_shape") == Some(st.part.shape)
+            && enum_value(self.get(t, "shape_aspect", "product_definitional")) == Some("T")
+            && self.usages(t).is_empty()
+            && !self
+                .doc
+                .referrers(t)
+                .to_vec()
+                .into_iter()
+                .any(|r| self.is(r, "shape_aspect_relationship") || self.is(r, "dimensional_size"))
+    }
+
     fn build_tolerance(&mut self, st: &mut PartState, id: u64) -> Option<ToleranceId> {
         let part = Some(st.id);
         let names = self.names(id);
@@ -3630,6 +3675,17 @@ impl<'a> Reader<'a> {
                     return None;
                 }
             }
+        } else if self.whole_part_aspect(st, t) {
+            self.find(
+                FindingKind::Nonconformance,
+                part,
+                id,
+                &[t],
+                "the tolerance is stated on a shape aspect that identifies no geometry, not on the \
+                 product_definition_shape (§6.3); read as on the whole part",
+            );
+            prov.push(t);
+            ToleranceTarget::WholePart
         } else if self.is(t, "shape_aspect") {
             match self.feature(st, t) {
                 Some(f) => ToleranceTarget::Feature(f),
@@ -4976,8 +5032,8 @@ impl<'a> Reader<'a> {
                 || name == "semantic text"
                 || self
                     .property_representations(pdef)
-                    .iter()
-                    .any(|(_, rep)| self.name_of(*rep) == "haecceity.pmi/1 attribute")
+                    .into_iter()
+                    .any(|(_, rep)| self.attribute_marked(rep).is_some())
             {
                 self.attribute_set(st, pdef, &name, on, &gpas);
                 continue;
@@ -5166,10 +5222,13 @@ impl<'a> Reader<'a> {
                 items.push((key, v));
             }
         }
-        let marked = self
-            .property_representations(pdef)
-            .iter()
-            .any(|(_, rep)| self.name_of(*rep) == "haecceity.pmi/1 attribute");
+        let mut marked = false;
+        for (_, rep) in self.property_representations(pdef) {
+            if let Some(descriptions) = self.attribute_marked(rep) {
+                marked = true;
+                prov.extend(descriptions);
+            }
+        }
         let description = self
             .get_str(pdef, "property_definition", "description")
             .filter(|d| marked || !d.is_empty());
@@ -5188,6 +5247,28 @@ impl<'a> Reader<'a> {
             st.pmi.attributes.len() - 1,
             pdef,
         ));
+    }
+
+    /// Whether `rep` is marked as an attribute set's values ([`super::ATTRIBUTE_MARKER`]): as
+    /// its description (a `description_attribute`, returned), or, in files written before
+    /// #436, as its name (no entities returned).
+    fn attribute_marked(&mut self, rep: u64) -> Option<Vec<u64>> {
+        let descriptions: Vec<u64> = self
+            .referrers_by(
+                rep,
+                "description_attribute",
+                "description_attribute",
+                "described_item",
+            )
+            .into_iter()
+            .filter(|&d| {
+                self.get_str(d, "description_attribute", "attribute_value")
+                    .as_deref()
+                    == Some(super::ATTRIBUTE_MARKER)
+            })
+            .collect();
+        (!descriptions.is_empty() || self.name_of(rep) == super::ATTRIBUTE_MARKER)
+            .then_some(descriptions)
     }
 
     /// The `general_property` an attribute's property definition is associated with by its

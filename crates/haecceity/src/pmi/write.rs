@@ -1523,11 +1523,23 @@ fn repair_legacy_text(
                 }
             }
         }
-        if is_a(doc, id, "representation")
-            && attr_str(doc, id, "representation", "name").as_deref()
-                == Some("haecceity.pmi/1 attribute")
+        // An attribute set's representation, described by the marker (or, before #436,
+        // named by it).
+        let rep = if is_a(doc, id, "description_attribute")
+            && attr_str(doc, id, "description_attribute", "attribute_value").as_deref()
+                == Some(super::ATTRIBUTE_MARKER)
         {
-            owned.extend(attr_refs(doc, id, "representation", "items"));
+            attr_ref(doc, id, "description_attribute", "described_item")
+        } else {
+            Some(id)
+        };
+        if let Some(rep) = rep
+            && is_a(doc, rep, "representation")
+            && (rep != id
+                || attr_str(doc, rep, "representation", "name").as_deref()
+                    == Some(super::ATTRIBUTE_MARKER))
+        {
+            owned.extend(attr_refs(doc, rep, "representation", "items"));
         }
     }
     for i in marked_parts {
@@ -5600,6 +5612,7 @@ impl<'a> PartPlan<'a> {
         items: &[R],
     ) -> Result<R, WriteError> {
         self.property_optional(em, owner, name, Some(description), rep_name, items)
+            .map(|(pdef, _)| pdef)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -5611,7 +5624,7 @@ impl<'a> PartPlan<'a> {
         description: Option<&str>,
         rep_name: &str,
         items: &[R],
-    ) -> Result<R, WriteError> {
+    ) -> Result<(R, R), WriteError> {
         let pdef = em.simple(
             "property_definition",
             &[
@@ -5632,7 +5645,7 @@ impl<'a> PartPlan<'a> {
             "property_definition_representation",
             &[("definition", pdef.a()), ("used_representation", rep.a())],
         )?;
-        Ok(pdef)
+        Ok((pdef, rep))
     }
 
     fn standard(&self, em: &mut Emitter<'_>, pd: R, s_: &Standard) -> Result<(), WriteError> {
@@ -8279,13 +8292,14 @@ impl<'a> PartPlan<'a> {
         }
         #[cfg(feature = "json-import")]
         if self.identifiers.is_some() {
-            let pdef = self.property_optional(
-                em,
-                owner,
-                &a.name,
-                a.description.as_deref(),
-                "haecceity.pmi/1 attribute",
-                &items,
+            let (pdef, rep) =
+                self.property_optional(em, owner, &a.name, a.description.as_deref(), "", &items)?;
+            em.simple(
+                "description_attribute",
+                &[
+                    ("attribute_value", s(super::ATTRIBUTE_MARKER)),
+                    ("described_item", rep.a()),
+                ],
             )?;
             if let Some(g) = &a.general_property {
                 let gp = em.simple(

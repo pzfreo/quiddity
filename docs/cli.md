@@ -17,6 +17,7 @@ quiddity pmi check <file.step> <pmi.json>             validate a PMI document ag
 quiddity pmi write <file.step> <pmi.json> -o <out.step> [--mode add|replace|remove]
                    [--presentation refuse|remove]     write PMI into the file
 quiddity brep <file.step> -o <out.step> [--pmi <pmi.json>] [--inertia]   the B-rep and PMI as a new AP242 file
+quiddity validate <file.step>                         check the instances against the AP242 schema
 quiddity serve                                        JSON-lines requests on stdin
 quiddity completions <SHELL>                          a shell completion script
 quiddity --help
@@ -28,7 +29,8 @@ Recognition and inspection commands print JSON; `manifest` and `recognise --mani
 write their requested files. `completions`, help and version print text. STEP inputs may be
 `.step`, `.stp` or gzipped; manifest product reads require an uncompressed source.
 The exit code is 0 for success, 1 for an unreadable file or a refused operation,
-and 2 for wrong usage.
+and 2 for wrong usage. `validate` also exits 1 when it finds violations, with its JSON still
+on stdout; [Schema validation](validate.md) says what it checks and what it does not.
 
 `--k-factor K` sets the neutral-axis fraction of the sheet thickness for flat
 patterns. It defaults to 0.5 and accepts finite numbers greater than zero and at

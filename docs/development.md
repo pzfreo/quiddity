@@ -155,6 +155,30 @@ without a corpus may skip corpus work. The full release suite must include it. A
 NIST AP242 files can be checked by exporting `HAECCEITY_NIST_PMI` and
 `HAECCEITY_NIST_PMI_REQUIRED=1`; committed NIST fixtures always run.
 
+## Native and wasm32 parity
+
+CI's `wasm-parity` job runs `tools/wasm_parity.sh` (locally the same: export `QUIDDITY_CORPUS`,
+`rustup target add wasm32-wasip1`, and have `node`). It builds the `wasm_parity` example of
+haecceity natively and for `wasm32-wasip1`, runs both (the wasm build under node's WASI) over
+the parts in `tools/wasm_parity/parts.txt` (the committed NIST AP242 and Specify fixtures, the
+twisted ribbon, and the five pinned-corpus parts with known differences), and compares:
+
+- every face's `Part::mesh` and `Part::triangulate` topology exactly: triangles in order, point
+  count, boundary labels, convergence, folded-triangle count, or the refusal;
+- their points within 1e-9 mm;
+- `json::presentation::generated` for the part's own PMI: the text exactly, its numbers within
+  one micrometre rounding step (accepted up to 1.5e-6 mm).
+
+Any difference not listed in the platform's known list fails the job, and so does a listed face
+that no longer differs, so the list only shrinks deliberately. Native meshes themselves differ
+between platforms in the last bits that decide a few ties (the same wasm build differs from
+Linux x86_64 native on 165 faces and from macOS arm64 native on 175, not all the same ones),
+so there is one list per platform: `tools/wasm_parity/known-linux-x86_64.txt` (CI's runner) and
+`tools/wasm_parity/known-macos-arm64.txt`. Other platforms have none and the script says so. It guarantees nothing for
+parts outside the list, for UV parameters or folded-triangle areas, or for
+`wasm32-unknown-unknown`, the browsers' target, which the `wasm` job only builds. Outputs are
+left in `target/wasm-parity/`.
+
 ## Releases
 
 The maintainer tags a release and publishes it on GitHub; nobody else does, and no session

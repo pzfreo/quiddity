@@ -10379,12 +10379,14 @@ fn nist_replace_presentation_counts_match_main() {
     // callouts, their occurrences and parts removed with them). #416: each written callout
     // holds its placeholder where the file's edition has them (the last term; none in
     // edition 1, CTC-01 and CTC-05; CTC-03's and FTC-06's kept callout has NIST's own).
+    // #454: FTC-06's surface profile #348 is read (on the whole part), so its
+    // callout #2017 and its presentation go with the replacement: 2081 → 2110 removed.
     for (name, callouts, occurrences, removed) in [
         ("nist_ctc_01_asme1_ap242-e1", 21, 21, 487),
         ("nist_ctc_02_asme1_ap242-e2", 36 + 9, 36 + 9 + 9 + 45, 1492),
         ("nist_ctc_03_asme1_ap242-e2", 29, 30 + 28, 939),
         ("nist_ctc_05_asme1_ap242", 20 + 2, 40 + 2 + 2, 96),
-        ("nist_ftc_06_asme1_ap242-e2", 63 + 6, 64 + 6 + 2 + 68, 2081),
+        ("nist_ftc_06_asme1_ap242-e2", 63 + 6, 64 + 6 + 2 + 68, 2110),
         ("nist_stc_10_asme1_ap242-e2", 90, 90 + 90, 2635),
     ] {
         let input = fixture(&format!("ap242/nist/{name}.stp.gz"));

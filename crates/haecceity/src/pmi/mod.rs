@@ -33,6 +33,12 @@ pub mod write;
 // as display text from a separately stated material name, without empty text.
 pub(crate) const MATERIAL_ID_FALLBACK_REP: &str = "material identification (no separate name)";
 
+// A JSON-written attribute set's representation is named '' (UDA practice §7.1–§7.3
+// examples; PMI practice §7.4.2 for 'semantic text') and described by this text through a
+// `description_attribute` (AP242's `representation.description`). Files written before
+// #436 named the representation itself so; the reader accepts both forms.
+pub(crate) const ATTRIBUTE_MARKER: &str = "haecceity.pmi/1 attribute";
+
 pub use frames::{
     Basis, DatumFrame, DatumPlane, FRAME_ANGLE_TOLERANCE, FRAME_LINEAR_TOLERANCE, FrameDatum,
     FrameFinding, NotDetermined, Simulated, SourceGrade, datum_frames,

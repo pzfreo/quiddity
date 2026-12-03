@@ -1035,7 +1035,12 @@ pub enum Feature {
 ```
 
 There is no "whole part" feature: `product_definition_shape` is not a `shape_aspect`; a tolerance
-on the whole part is a `ToleranceTarget::WholePart` (§6.3).
+on the whole part is a `ToleranceTarget::WholePart` (§6.3). The reader also takes a tolerance
+whose toleranced aspect is exactly a plain `shape_aspect` of the part's `product_definition_shape`,
+product definitional `.T.`, with no geometry usage and no `shape_aspect_relationship` either side and
+no `dimensional_size` on it, as `WholePart`, reported as a nonconformance (NIST FTC-06 #348, STC-08 #234); a tolerance on any
+other empty aspect is not read. The writer always states `WholePart` on the
+`product_definition_shape`.
 
 **Datums, datum features and targets** (§6.5, §6.6; schema `datum` WR1–WR4, `datum_target`):
 
@@ -2006,10 +2011,22 @@ ISO string-length violation. CLI write reports expose optional `long_strings`;
 Python also exposes these entries in its warning-bearing findings list. Empty
 warning collections do not change existing report JSON.
 
+The JSON write path writes each attribute set as the UDA practice does
+(`property_definition`, `property_definition_representation`, `representation('', …)`:
+the practice's examples in §7.1–§7.3 leave the name empty, and the PMI practice §7.4.2
+requires it empty for 'semantic text', which NIST's STEP File Analyzer checks). The
+representation is described as `haecceity.pmi/1 attribute` through a
+`description_attribute` (AP242's `representation.description`), which tells the reader
+the set is an attribute set even without a `general_property`, and keeps a stated empty
+`property_definition.description`. Files written before #436 named the representation
+`haecceity.pmi/1 attribute` instead (SFA: "Invalid 'representation.name' attribute for
+'semantic_text'"); the reader and Replace accept that form as an alternative and read it
+identically.
+
 Replace repairs haecceity's own legacy descriptive metadata:
 the ordering property identifies a JSON-written part's consumed descriptive PMI
-(excluding supplemental source geometry), and `haecceity.pmi/1 attribute`
-representations identify producer-owned text directly. Oversized retained legacy
+(excluding supplemental source geometry), and representations marked
+`haecceity.pmi/1 attribute` (above) identify producer-owned text directly. Oversized retained legacy
 descriptive items become ordered chunk containers **at their original ids**,
 keeping every incoming reference and logical value. Their ids appear in `rewritten`.
 Foreign unconsumed records and presentation are not classified as producer metadata.
