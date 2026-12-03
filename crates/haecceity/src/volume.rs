@@ -758,8 +758,8 @@ fn planar_slabs(rays: &RayCaster<'_>) -> Option<Vec<Slab>> {
 fn box_misses_slabs(b: &Bounds, slabs: &[Slab]) -> bool {
     slabs.iter().any(|&(n, lo, hi)| {
         let (mut bl, mut bh) = (0.0, 0.0);
-        for k in 0..3 {
-            let (a, c) = (n[k] * b.min[k], n[k] * b.max[k]);
+        for (k, &nk) in n.iter().enumerate() {
+            let (a, c) = (nk * b.min[k], nk * b.max[k]);
             bl += a.min(c);
             bh += a.max(c);
         }
