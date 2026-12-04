@@ -250,26 +250,57 @@ impl Layout {
     pub fn text_height(&self) -> f64 {
         self.height
     }
-    /// A long one-line label (a knurl or thread callout, a note) broken after each "; ", the
-    /// semicolon ending its line, so it is not drawn as one very wide line (#430). Its text,
-    /// notation and text cell state the one line; only the drawing is broken. Long is the
-    /// paragraph cap's bound: wider at the text height than 32% of the part's extent. Any other
-    /// callout is returned as it is.
+    /// A long one-line label (a knurl or thread callout, a note) broken into lines for drawing,
+    /// so it is not drawn as one very wide line (#430, #497). Its text, notation and text cell
+    /// state the one line; only the drawing is broken. Long is the paragraph cap's bound: wider
+    /// at the text height than 32% of the part's extent. A long label is broken after each
+    /// "; ", the semicolon ending its line; then any line still wider than [`wrap_width`] is
+    /// wrapped greedily at its spaces, never inside a word (a word wider than that stands whole
+    /// on its own line). Any other callout is returned as it is.
     pub(crate) fn break_long(&self, c: Callout) -> Callout {
         let [text] = c.letters.as_slice() else {
             return c;
         };
+        let cap = width_cap(self.height, self.bounds.max_extent());
+        let scale = c.scale_to(self.height);
         if !c.strokes.is_empty()
             || !c.arcs.is_empty()
             || text.text.contains('\n')
-            || !text.text.contains("; ")
-            || c.size[0] * c.scale_to(self.height)
-                <= width_cap(self.height, self.bounds.max_extent())
+            || !text.text.contains(' ')
+            || c.size[0] * scale <= cap
         {
             return c;
         }
-        let mut broken = super::label(&text.text.replace("; ", ";\n"));
-        broken.semicolon_breaks = text.text.matches("; ").count();
+        // The widest a line's ink may be, in the label's units: the wrap width less the label's
+        // padding (its 3.6 against the 3 text height).
+        let room = wrap_width(self.height) / scale
+            - (c.size[0] - super::text_width(&text.text, text.size));
+        let mut lines: Vec<String> = vec![];
+        for part in text.text.split_inclusive("; ") {
+            let part = part.strip_suffix(' ').unwrap_or(part);
+            let mut line = String::new();
+            for word in unbroken_runs(part) {
+                let word = word.as_str();
+                let longer = if line.is_empty() {
+                    word.to_owned()
+                } else {
+                    format!("{line} {word}")
+                };
+                if !line.is_empty() && super::text_width(&longer, text.size) > room {
+                    lines.push(std::mem::replace(&mut line, word.to_owned()));
+                } else {
+                    line = longer;
+                }
+            }
+            if !line.is_empty() {
+                lines.push(line);
+            }
+        }
+        if lines.len() < 2 {
+            return c;
+        }
+        let mut broken = super::label(&lines.join("\n"));
+        broken.added_breaks = lines.len() - 1;
         // The box holds every line drawn (#469): a callout placed by its box (`place`) is
         // centred on it, so a one-line box let the other lines stand outside it. The margin is
         // the one-line label's (its 6 against the 3 text height). The letter's `at` stays: the
@@ -635,7 +666,13 @@ impl Layout {
             );
         }
         let spaces: Vec<Vec<V3>> = self.spaces.iter().map(|(s, _)| s.clone()).collect();
-        let slide = notes_slide(&cells, &self.notes_ink, &spaces, 0.1 * self.height);
+        let mut slide = notes_slide(&cells, &self.notes_ink, &spaces, 0.1 * self.height);
+        // A block that has to slide past other ink keeps the same clearance from it as from the
+        // part, so it does not stop a tenth of a text height from a note (#497). A block that
+        // fits where it stands is not moved.
+        if slide > 0. {
+            slide = notes_slide(&cells, &self.notes_ink, &spaces, gap);
+        }
         let origin = [
             self.bounds.max[0] + gap - ink.min[0],
             self.bounds.centre()[1],
@@ -1990,24 +2027,66 @@ pub(crate) fn source(
 const PARAGRAPH_LINES: usize = 3;
 
 /// The widest a paragraph note may be drawn: 32% of the part's extent. A one-line callout
-/// wider than this at the text height is long, and is broken at its semicolons
+/// wider than this at the text height is long, and is broken into lines no wider than this
 /// ([`Layout::break_long`]).
 fn width_cap(h: f64, extent: f64) -> f64 {
     0.32 * extent.max(h)
+}
+
+/// The words of *text* in the runs a line may not be broken inside (#497): a number and the
+/// unit after it ("2.5 mm", "15 °"), and a dimension "x" with the words on both sides of it
+/// ("M5 x 0.8-6g", "1.6 x 3.8 mm"). A run may be wider than the wrap width; it stands whole on
+/// its own line, as a long word does.
+fn unbroken_runs(text: &str) -> Vec<String> {
+    const UNITS: [&str; 10] = ["mm", "cm", "m", "µm", "um", "in", "°", "deg", "rad", "%"];
+    let is_times = |w: &str| matches!(w, "x" | "X" | "×");
+    let is_number = |w: &str| {
+        let w = w.trim_start_matches(['⌀', '+', '-', '±', 'R', 'M']);
+        w.starts_with(|c: char| c.is_ascii_digit())
+            && w.trim_end_matches([',', ';', ':', '.'])
+                .ends_with(|c: char| c.is_ascii_digit())
+    };
+    let is_unit = |w: &str| UNITS.contains(&w.trim_end_matches([',', ';', ':', '.', ')']));
+    let mut runs: Vec<(String, &str)> = Vec::new();
+    for word in text.split(' ').filter(|w| !w.is_empty()) {
+        let joins = runs.last().is_some_and(|(_, last)| {
+            is_times(word) || is_times(last) || (is_unit(word) && is_number(last))
+        });
+        match runs.last_mut() {
+            Some((run, last)) if joins => {
+                run.push(' ');
+                run.push_str(word);
+                *last = word;
+            }
+            _ => runs.push((word.to_owned(), word)),
+        }
+    }
+    runs.into_iter().map(|(run, _)| run).collect()
+}
+
+/// The widest a line of a long label broken by [`Layout::break_long`] is drawn: 20 text heights,
+/// about 25 capitals, whatever the part's size (#497). That is a short drafted line, about as
+/// wide as the narrowest general-notes blocks (their widest rows run 22 to 44 text heights on
+/// most test parts). It is always wider
+/// than [`width_cap`]: the text height is 0.5 mm + 1.8% of the extent, so 32% of the extent is
+/// under 17.8 text heights on any part. A label is long, and broken, past `width_cap`; the
+/// lines it is broken into may run to this width.
+fn wrap_width(h: f64) -> f64 {
+    20. * h
 }
 
 /// The scale that draws *c*'s text at the part's text height *h* (#430: one text height per
 /// part, whatever a callout's length). The one exception is a paragraph note (three or more
 /// lines, such as a long list of requirements): it still shrinks so its width stays within
 /// [`width_cap`], so a long note does not dwarf the part it describes. Lines made by breaking a
-/// long line at its semicolons do not count: the break alone does not make a paragraph.
+/// long line ([`Layout::break_long`]) do not count: the break alone does not make a paragraph.
 fn text_scale(c: &Callout, h: f64, extent: f64) -> f64 {
     let lines: usize = c
         .letters
         .iter()
         .map(|t| t.text.lines().count().max(1))
         .sum::<usize>()
-        - c.semicolon_breaks;
+        - c.added_breaks;
     let scale = c.scale_to(h);
     if lines >= PARAGRAPH_LINES {
         scale.min(width_cap(h, extent) / c.size[0].max(1.))
@@ -2202,18 +2281,65 @@ mod tests {
         assert_eq!(c.cells, short.cells, "the text stated stays one line");
         let [[_, low], [_, high]] = c.cell_boxes[0];
         assert!(high - low > 2. * 3., "the text cell holds both lines drawn");
-        // Two semicolons make three lines, but the break alone does not make a paragraph:
+        // Broken after its semicolons first, then the last part, still wider than the wrap
+        // width, at a space (#497). Four lines, but the break alone does not make a paragraph:
         // the text keeps the part's text height.
         let two = layout.break_long(super::super::label(
             "⌀10 AFTER KNURL; STRAIGHT KNURL P1; ROLLED AFTER HARDENING",
         ));
-        assert_eq!(two.letters[0].text.lines().count(), 3);
+        assert_eq!(
+            two.letters[0].text,
+            "⌀10 AFTER KNURL;\nSTRAIGHT KNURL P1;\nROLLED AFTER\nHARDENING"
+        );
         assert_eq!(text_scale(&two, h, 30.), two.scale_to(h));
-        // A short line, or a long one without a semicolon, is left as it is.
+        // A number keeps its unit, and a dimension "x" the words on both sides (#497).
+        assert_eq!(
+            unbroken_runs("M2 x 0.4-6H RH, 2.5 mm minimum; DIA 1.6 tapping drill x 3.8 mm deep"),
+            [
+                "M2 x 0.4-6H",
+                "RH,",
+                "2.5 mm",
+                "minimum;",
+                "DIA",
+                "1.6",
+                "tapping",
+                "drill x 3.8 mm",
+                "deep",
+            ]
+        );
+        let thread = layout.break_long(super::super::label(
+            "M2 x 0.4-6H RH, 2.5 mm minimum full thread; DIA 1.6 tapping drill x 3.8 mm full-diameter depth",
+        ));
+        for kept in ["M2 x 0.4-6H", "2.5 mm", "drill x 3.8 mm"] {
+            assert!(
+                thread.letters[0].text.lines().any(|l| l.contains(kept)),
+                "{kept:?} broken: {:?}",
+                thread.letters[0].text
+            );
+        }
+        // A short line is left as it is.
         let brief = super::super::label("P1; RH");
         assert!(!layout.break_long(brief).letters[0].text.contains('\n'));
-        let plain = super::super::label("STRAIGHT KNURL P1 AFTER TURNING TO ⌀10");
-        assert!(!layout.break_long(plain).letters[0].text.contains('\n'));
+        // A long line without a semicolon is wrapped at its spaces (#497): every line within
+        // the bound, no word split, the text stated still the one line, and the added lines not
+        // making it a paragraph.
+        let words = "MASK THESE FEATURES BEFORE COATING WITH PRIMER";
+        let plain = layout.break_long(super::super::label(words));
+        let drawn = &plain.letters[0].text;
+        assert!(drawn.lines().count() >= 2, "{drawn:?}");
+        assert_eq!(drawn.replace('\n', " "), words, "broken only at spaces");
+        for line in drawn.lines() {
+            assert!(
+                (super::super::text_width(line, 3.) + 3.6) * plain.scale_to(h) <= wrap_width(h),
+                "{line:?} runs past the bound"
+            );
+        }
+        assert_eq!(plain.cells, vec![words.to_owned()]);
+        assert_eq!(text_scale(&plain, h, 30.), plain.scale_to(h));
+        // A word wider than the bound stands whole on its own line.
+        let word = "SUPERCALIFRAGILISTICEXPIALIDOCIOUSLY";
+        let one = layout.break_long(super::super::label(&format!("A {word} B")));
+        assert_eq!(one.letters[0].text, format!("A\n{word}\nB"));
     }
 
     #[test]
@@ -2227,7 +2353,7 @@ mod tests {
         let c = layout.break_long(super::super::label(
             "⌀10 AFTER KNURL; STRAIGHT KNURL P1; ROLLED AFTER HARDENING",
         ));
-        assert_eq!(c.letters[0].text.lines().count(), 3, "the note is broken");
+        assert_eq!(c.letters[0].text.lines().count(), 4, "the note is broken");
         let p = layout.place([0.; 3], None, &c);
         let (leader, text) = p.lines.split_last().unwrap();
         let end = *leader.last().unwrap();
