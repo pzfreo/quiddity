@@ -52,6 +52,8 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Changed
 
+- Face evidence reuses the ordered instance faces from circular pattern discovery in the same
+  inventory, including when no pattern was found.
 - PMI JSON read back after a write now differs from the written document in the read-only
   `"instances"` fields above, since the written file states its own instance numbers. Compare
   the two with `without_instances` (Rust `haecceity::json` / `quiddity::pmi_json`, Python

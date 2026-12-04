@@ -497,12 +497,19 @@ pub fn discover(ctx: &Context<'_>) -> Vec<Occurrence<CircularFacePattern>> {
 }
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static DISCOVERY_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 internal_entry! {
-/// `discover`, each pattern with its repeated face groups in order
+/// `discover`, each pattern with its repeated face groups in order, face indices sorted per group
 /// (`Evidence.groups`; the occurrence's defining faces are their union).
 pub fn discover_with_groups(
     ctx: &Context<'_>,
 ) -> Vec<(Occurrence<CircularFacePattern>, Vec<Vec<usize>>)> {
+    #[cfg(test)]
+    DISCOVERY_CALLS.set(DISCOVERY_CALLS.get() + 1);
     let part = ctx.part;
     // Solids in order of their first face, each with its faces, when it is valid.
     let mut solids: Vec<(usize, Vec<usize>)> = Vec::new();
