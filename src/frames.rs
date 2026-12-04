@@ -317,6 +317,8 @@ pub fn infer_part_frame(part: &Part) -> Result<PartFrame, FrameRefusal> {
     let part = part.recognition_part();
     let origin = material_origin(part)?;
     let mut classes: Vec<DirectionClass> = Vec::new();
+    // Each plane's and cylinder's centroid relative to the origin, in face order.
+    let mut centres: Vec<V3> = Vec::new();
     for (index, face) in part.faces.iter().enumerate() {
         // A plane's normal sign does not matter: the canonical sign drops it.
         let raw = match &face.surface {
@@ -347,6 +349,7 @@ pub fn infer_part_frame(part: &Part) -> Result<PartFrame, FrameRefusal> {
             return Err(FrameRefusal::NonfiniteGeometry);
         }
         let relative = [0, 1, 2].map(|i| centre[i] - origin[i]);
+        centres.push(relative);
         let mut offset = py::dot(&relative, &direction);
         match classes
             .iter_mut()
@@ -488,10 +491,26 @@ pub fn infer_part_frame(part: &Part) -> Result<PartFrame, FrameRefusal> {
         .copied()
         .take_while(|&i| rank_order(first, i).is_eq())
         .collect();
-    let x = axial_line(&classes, &tied)?;
-    // Roll around this established line is an explicit gauge; a world seed represents it.
-    let seeds = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-    let seed = seeds[py::first_min(&seeds, |s| py::dot(&x, s).abs())];
+    let x = axial_line(&classes, &tied, &centres)?;
+    // Roll around this established line is an explicit gauge. Its representative follows the
+    // part, not the file's axes, so a rigid motion carries it (#503): toward the first face
+    // (in face order) of those whose centroids lie farthest off the line. Only a part with every
+    // such centroid on the line falls back to a world seed.
+    let off_line = |c: &V3| geom::sub(*c, geom::scale(x, geom::dot(*c, x)));
+    let farthest = centres
+        .iter()
+        .map(|c| geom::norm(off_line(c)))
+        .fold(0.0, f64::max);
+    let seed = match centres
+        .iter()
+        .find(|c| geom::norm(off_line(c)) >= farthest - geom::COORD_FLOOR)
+    {
+        Some(c) if farthest > geom::COORD_FLOOR => off_line(c),
+        _ => {
+            let seeds = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+            seeds[py::first_min(&seeds, |s| py::dot(&x, s).abs())]
+        }
+    };
     let along = py::dot(&x, &seed);
     let y = unit([0, 1, 2].map(|i| seed[i] - along * x[i]))?;
     let (x, y, z) = clean_basis(x, y)?;
@@ -566,13 +585,26 @@ fn tightest_roll(
 }
 
 /// The unique line established by the top direction class, or by two tied oblique lines.
-fn axial_line(classes: &[DirectionClass], tied: &[usize]) -> Result<V3, FrameRefusal> {
+/// The bisector's sign is a gauge, represented as the part's own: the first face centroid (of
+/// *centres*, in face order) off the plane through the origin square to it lies on its positive
+/// side (#503).
+fn axial_line(
+    classes: &[DirectionClass],
+    tied: &[usize],
+    centres: &[V3],
+) -> Result<V3, FrameRefusal> {
     Ok(match tied {
         [_] => classes[tied[0]].oriented().0,
         [a, b] => {
             let (a, b) = (classes[*a].direction, classes[*b].direction);
             let sign = if py::dot(&a, &b) < 0.0 { -1.0 } else { 1.0 };
-            canonical_sign(unit([0, 1, 2].map(|i| a[i] + sign * b[i]))?)
+            let line = canonical_sign(unit([0, 1, 2].map(|i| a[i] + sign * b[i]))?);
+            let side = centres
+                .iter()
+                .map(|c| geom::dot(*c, line))
+                .find(|o| o.abs() > geom::COORD_FLOOR)
+                .map_or(1.0, f64::signum);
+            line.map(|c| side * c)
         }
         _ => return Err(FrameRefusal::NoAnalyticDirection),
     })
@@ -753,7 +785,7 @@ mod axial_tie_tests {
                 })
                 .collect();
                 for order in [[0, 1], [1, 0]] {
-                    let actual = axial_line(&classes, &order).unwrap();
+                    let actual = axial_line(&classes, &order, &[]).unwrap();
                     assert!((py::dot(&actual, &expected).abs() - 1.).abs() < 1e-12);
                 }
             }
