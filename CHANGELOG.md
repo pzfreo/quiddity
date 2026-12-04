@@ -12,8 +12,9 @@ API is removed or changed incompatibly; JSON gains optional fields only.
 **PMI read output changes.** `pmi::read`, `quiddity pmi read` and `quiddity.pmi.read` give
 different output for some files than 0.7.0 did: a dimension with one unnamed value item is read
 (#453), a tolerance on an empty product-definitional shape aspect is read on the whole part
-(#454), items state the STEP instances they were read from (#455), and a file with PMI but no
-solid or shell is read without geometry (#457). The reader binding is now
+(#454), items state the STEP instances they were read from (#455), a file with PMI but no
+solid or shell is read without geometry (#457), and notes in pre-release Specify files' old
+file-order layout are no longer attached to faces (#439). The reader binding is now
 `haecceity-pmi-read/20` (was /19), so a PMI JSON document read by 0.7.0 is refused by
 `pmi check` and `pmi write` against 0.7.1 ("binding.reader"): read the file again.
 
@@ -61,7 +62,7 @@ solid or shell is read without geometry (#457). The reader binding is now
   placeholders: a graphic whose strokes equal (within 1e-6 of the file's length unit) the graphic
   this layout generates for the file's own semantic PMI takes its roles, and its text placements
   where no placeholder gives them. Matches only output of the same layout version and options;
-  plain `read` is unchanged.
+  plain `read` is unchanged (#440).
 - Read PMI states the STEP instance(s) each dimension, tolerance, datum and datum target was
   read from (the `#n` of its `dimensional_size`/`dimensional_location`, `geometric_tolerance`,
   `datum`, `placed_datum_target_feature`): `PartIdentifiers.instances` (`pmi::ItemInstances`)
@@ -98,9 +99,8 @@ solid or shell is read without geometry (#457). The reader binding is now
   blocks nearest first and stopping at a block farther than the best point so far, instead of
   measuring every grid point. The seed is the same point the full scan chose, ties included
   (#478).
-- The PMI reader binding is `haecceity-pmi-read/20` (`quiddity::pmi_json::READER`), since
-  read output changed for #453, #454, #455 and #457 (above). A document whose
-  `binding.reader` is `haecceity-pmi-read/19` is refused by `pmi_json::check_against`.
+- `quiddity::pmi_json::READER` is `haecceity-pmi-read/20` (see the note above);
+  `pmi_json::check_against` refuses a document read by /19.
 - One text height per part (#430). Generated feature control frames and datum flags are drawn
   at the part's text height, like every other callout (ISO 3098); they were 5/6 of it, and are
   now 20% larger. A long callout (a thread callout, a knurl note) is no longer shrunk to fit 32%
@@ -124,7 +124,7 @@ solid or shell is read without geometry (#457). The reader binding is now
 
 - Notes in a file are attached to faces only by links the file states; the old file-order
   layout of pre-release Specify files is no longer read, so such a note stays on the part, with
-  no faces and no callouts.
+  no faces and no callouts (#439).
 
 ### Fixed
 
@@ -155,8 +155,9 @@ solid or shell is read without geometry (#457). The reader binding is now
   now borders it, as adapted with its area and adjacency changes: a turned shaft's end plane,
   rimmed by a new end chamfer, was `orphaned` in every orientation (#434).
 - `pmi::write` and the JSON writer give each semantic item's callout an annotation placeholder
-  whose `line_spacing` is the drawn text height, datums included, so an importer that redraws PMI
-  from it (Solid Edge 2026) sizes the text to the part instead of its own default (#416). AP242
+  whose `line_spacing` is the drawn text height, datums included, so that an importer that redraws
+  PMI from it (such as Solid Edge 2026) can size the text to the part instead of using its own
+  default; not yet checked in Solid Edge (see Known issues) (#416). AP242
   edition 1 files, which have no placeholders, are written as before. A presentation read
   from a file's bare placeholder (position and line spacing only) asks for no placement.
 - The JSON writer names a user-attribute set's representation `''` (UDA practice §7.1–§7.3,
