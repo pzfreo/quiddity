@@ -59,11 +59,41 @@ pub fn material_fraction(ctx: &Context<'_>, owner: usize, probe: &Part) -> Optio
 
 internal_entry! {
 /// Whether [`material_fraction`] is at most *limit* (an unanswered fraction is not), measured
-/// only as far as the answer needs ([`fills_at_most`]).
+/// only as far as the answer needs ([`fills_at_most`]). Answered once per run for each
+/// bit-identical question (#474): the section-passage search probes a ring again through its
+/// openings, and the evidence projection repeats the search on the run's context. The answer is
+/// keyed on the probe's faces, edges and solids only, so *probe* must be a built part (as from
+/// `polygon_part`), never a part read from a file, whose other fields could differ.
 pub fn material_at_most(ctx: &Context<'_>, owner: usize, probe: &Part, limit: f64) -> bool {
-    let probe = Probe::Solid(RayCaster::for_solid(probe, 0));
-    fills_at_most(ctx.solid_classifier(owner), &probe, limit)
+    let key = material_key(owner, probe, limit);
+    let cache = || {
+        ctx.material_limits
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    if let Some(&answer) = cache().get(&key) {
+        return answer;
+    }
+    #[cfg(test)]
+    tests::EVALUATED.set(tests::EVALUATED.get() + 1);
+    let answer = {
+        let probe = Probe::Solid(RayCaster::for_solid(probe, 0));
+        fills_at_most(ctx.solid_classifier(owner), &probe, limit)
+    };
+    cache().insert(key, answer);
+    answer
 }
+}
+
+/// A [`material_at_most`] question: the owner solid, the limit's bits and the probe's faces,
+/// edges and solids as text. A probe is a built part, so those fields are all of it, and `{:?}`
+/// writes every `f64` as its shortest round-trip form, so equal text means equal bits (NaN
+/// payloads aside). The owner's part is the context's own.
+pub(super) type MaterialKey = (usize, u64, String);
+
+fn material_key(owner: usize, probe: &Part, limit: f64) -> MaterialKey {
+    let geometry = format!("{:?}", (&probe.faces, &probe.edges, &probe.solids));
+    (owner, limit.to_bits(), geometry)
 }
 
 /// The removed cell under one bevel (`_cell_supports`): outside the base wall, inside the stock
@@ -284,4 +314,29 @@ pub fn prove_entry_treatments(
     }
     Some(EntryTreatmentProof { treatments, stock })
 }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    thread_local! {
+        /// [`super::material_at_most`] questions evaluated rather than answered from the memo.
+        pub(super) static EVALUATED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[test]
+    fn each_material_question_is_evaluated_once_per_run() {
+        for (name, evaluated) in [
+            ("golden_hexagonal_passage.step", 3),
+            ("golden_straight_and_obround_slots.step", 12),
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures")
+                .join(name);
+            EVALUATED.set(0);
+            crate::file_api::recognise_with_evidence_file(path.to_str().unwrap()).unwrap();
+            assert_eq!(EVALUATED.get(), evaluated, "{name}");
+        }
+    }
 }
