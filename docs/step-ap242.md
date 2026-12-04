@@ -99,7 +99,7 @@ than 32% of the part extent at that height is broken for drawing: after each "; 
 semicolon ending its line ("⌀10 AFTER KNURL;" over "STRAIGHT KNURL P1"), then at its spaces
 wherever a line is still wider than the wrap width, never inside a word (a word wider than it
 stands whole on its own line). The wrap width is 20 text heights (about 25 capitals) on every
-part, a short drafted line narrower than a general-notes block; it is always wider than the 32%
+part, a short drafted line about as wide as the narrowest general-notes blocks; it is always wider than the 32%
 that makes a line long, since 32% of the extent is under 17.8 text heights. Lines made this way do not count towards a paragraph, and the text
 stated stays the one line. Three exceptions:
 

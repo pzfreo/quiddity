@@ -130,7 +130,7 @@ impl Layout {
         for part in text.text.split_inclusive("; ") {
             let part = part.strip_suffix(' ').unwrap_or(part);
             let mut line = String::new();
-            for word in part.split(' ') {
+            for word in part.split(' ').filter(|w| !w.is_empty()) {
                 let longer = if line.is_empty() {
                     word.to_owned()
                 } else {
@@ -142,7 +142,9 @@ impl Layout {
                     line = longer;
                 }
             }
-            lines.push(line);
+            if !line.is_empty() {
+                lines.push(line);
+            }
         }
         if lines.len() < 2 {
             return c;
@@ -1832,7 +1834,7 @@ mod tests {
         let c = layout.break_long(super::super::label(
             "⌀10 AFTER KNURL; STRAIGHT KNURL P1; ROLLED AFTER HARDENING",
         ));
-        assert!(c.letters[0].text.lines().count() >= 3, "the note is broken");
+        assert_eq!(c.letters[0].text.lines().count(), 4, "the note is broken");
         let p = layout.place([0.; 3], None, &c);
         let (leader, text) = p.lines.split_last().unwrap();
         let end = *leader.last().unwrap();
