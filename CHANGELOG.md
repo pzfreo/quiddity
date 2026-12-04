@@ -94,6 +94,11 @@ in [docs/alpha1.md](docs/alpha1.md).
 - Slot and pocket discovery no longer measure the same wall prism twice: a recognition run
   answers each bit-identical `prism_is_empty` question once and reuses the answer. Results are
   unchanged (#477).
+- The section-passage search no longer measures the same material probe more than once in a
+  run: a run answers each bit-identical `material_at_most` question once, and the evidence
+  projection searches on the run's context, so it reuses those answers. On the hexagonal-passage
+  and straight-and-obround-slot fixtures the evidenced recognition measures 3 and 12 probes
+  instead of 12 and 48. Results are unchanged (#474).
 
 ### Fixed
 

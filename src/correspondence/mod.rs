@@ -291,6 +291,7 @@ fn joint_analysis(
         // The shared boundary records returned projection errors in the inventory.
         // Keep the same incomplete evidence as the separate evidence call.
         let evidence = evidence_view::project(
+            ctx,
             geometry,
             inventory,
             projection.and_then(Result::ok).unwrap_or_default(),
