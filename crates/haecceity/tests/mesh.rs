@@ -239,6 +239,22 @@ fn a_cap_with_a_seam_to_its_pole_meshes_its_own_area() {
     );
 }
 
+/// A seamless torus band wider than half a turn (NIST FTC 11 e3 face 3, #501): its loops sit
+/// on the face's side, v ∈ [3.479, 2π], not round the complementary band.
+#[test]
+fn a_wide_torus_band_meshes_its_own_side() {
+    let part =
+        read_step_file(&common::fixtures().join("ap242/nist/nist_ftc_11_asme1_ap242-e3.stp.gz"))
+            .unwrap();
+    let area = part.face_moments(3).unwrap().area;
+    let mesh = part.mesh(deflection(&part), ANGULAR).swap_remove(3).unwrap();
+    assert!(
+        (mesh.area() / area - 1.0).abs() < 0.01,
+        "mesh {} for moments {area}",
+        mesh.area()
+    );
+}
+
 #[test]
 fn selected_trim_mesh_agrees_with_the_independent_cgb243_area() {
     let Some(dir) = common::corpus_dir() else {

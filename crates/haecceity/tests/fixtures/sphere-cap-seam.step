@@ -1,6 +1,6 @@
 ISO-10303-21;
 HEADER;
-FILE_DESCRIPTION(('Synthetic one-face spherical cap with a seam to its pole'),'2;1');
+FILE_DESCRIPTION(('One-face spherical cap with a seam to its pole, face 29 of corpus planex2d_cleanroom/control-knob.step (Apache-2.0)'),'2;1');
 FILE_NAME('sphere-cap-seam.step','2026-12-04T00:00:00',(''),(''),'analytic control','analytic control','');
 FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));
 ENDSEC;

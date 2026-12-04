@@ -52,7 +52,7 @@ in [docs/alpha1.md](docs/alpha1.md).
   seamless torus band wider than half a turn was meshed as the complementary band (NIST FTC 11
   e3 face 3: 978 mm² for 797 mm²). A sphere's trim interval must now keep its latitude within
   the poles, and a torus band's loops are placed on the face's side as its parameter bounds
-  place them (#501).
+  place them; a contractible hole in such a band is placed round the band as they are (#501).
 - A face bounded by two loops that each run round a cylinder is measured wherever the part is
   placed (#502). Where one loop starts at the parameter halfway round the other (KTH cutting
   tool face 34), the turn's rounding left a gap of a few ulps between that loop's two ends, the
