@@ -230,11 +230,12 @@ fn pmi_read_of_one_part() {
     assert!(err.contains("Usage: quiddity pmi read"), "{err}");
 }
 
-/// Reader /19 retains /18 saved-view recognition and reads material-ID fallback
-/// representations. Verify saved-view behavior and the public binding structurally.
+/// Reader /20 retains /19's saved-view recognition and material-ID fallback (and reads PMI
+/// changed in 0.7.1: #453, #454, #455, #457). Verify saved-view behavior and the public binding
+/// structurally.
 #[test]
 fn reader_version_covers_saved_view_support() {
-    assert_eq!(pmi_json::READER, "haecceity-pmi-read/19");
+    assert_eq!(pmi_json::READER, "haecceity-pmi-read/20");
     for stem in [
         "nist_ftc_08_asme1_ap242-e2",
         "nist_ftc_11_asme1_ap242-e3",

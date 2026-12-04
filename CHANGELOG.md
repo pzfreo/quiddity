@@ -4,7 +4,19 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
-## Unreleased
+## 0.7.1-rc.1 (2026-12-04)
+
+A release candidate for 0.7.1, for testing. Changes from 0.7.0 follow. No public Rust or Python
+API is removed or changed incompatibly; JSON gains optional fields only.
+
+**PMI read output changes.** `pmi::read`, `quiddity pmi read` and `quiddity.pmi.read` give
+different output for some files than 0.7.0 did: a dimension with one unnamed value item is read
+(#453), a tolerance on an empty product-definitional shape aspect is read on the whole part
+(#454), items state the STEP instances they were read from (#455), a file with PMI but no
+solid or shell is read without geometry (#457), and notes in pre-release Specify files' old
+file-order layout are no longer attached to faces (#439). The reader binding is now
+`haecceity-pmi-read/20` (was /19), so a PMI JSON document read by 0.7.0 is refused by
+`pmi check` and `pmi write` against 0.7.1 ("binding.reader"): read the file again.
 
 ### Added
 
@@ -50,7 +62,7 @@ in [docs/alpha1.md](docs/alpha1.md).
   placeholders: a graphic whose strokes equal (within 1e-6 of the file's length unit) the graphic
   this layout generates for the file's own semantic PMI takes its roles, and its text placements
   where no placeholder gives them. Matches only output of the same layout version and options;
-  plain `read` is unchanged.
+  plain `read` is unchanged (#440).
 - Read PMI states the STEP instance(s) each dimension, tolerance, datum and datum target was
   read from (the `#n` of its `dimensional_size`/`dimensional_location`, `geometric_tolerance`,
   `datum`, `placed_datum_target_feature`): `PartIdentifiers.instances` (`pmi::ItemInstances`)
@@ -87,15 +99,8 @@ in [docs/alpha1.md](docs/alpha1.md).
   blocks nearest first and stopping at a block farther than the best point so far, instead of
   measuring every grid point. The seed is the same point the full scan chose, ties included
   (#478).
-
-### Removed
-
-- Notes in a file are attached to faces only by links the file states; the old file-order
-  layout of pre-release Specify files is no longer read, so such a note stays on the part, with
-  no faces and no callouts.
-
-### Changed
-
+- `quiddity::pmi_json::READER` is `haecceity-pmi-read/20` (see the note above);
+  `pmi_json::check_against` refuses a document read by /19.
 - One text height per part (#430). Generated feature control frames and datum flags are drawn
   at the part's text height, like every other callout (ISO 3098); they were 5/6 of it, and are
   now 20% larger. A long callout (a thread callout, a knurl note) is no longer shrunk to fit 32%
@@ -114,6 +119,12 @@ in [docs/alpha1.md](docs/alpha1.md).
   projection searches on the run's context, so it reuses those answers. On the hexagonal-passage
   and straight-and-obround-slot fixtures the evidenced recognition measures 3 and 12 probes
   instead of 12 and 48. Results are unchanged (#474).
+
+### Removed
+
+- Notes in a file are attached to faces only by links the file states; the old file-order
+  layout of pre-release Specify files is no longer read, so such a note stays on the part, with
+  no faces and no callouts (#439).
 
 ### Fixed
 
@@ -144,8 +155,9 @@ in [docs/alpha1.md](docs/alpha1.md).
   now borders it, as adapted with its area and adjacency changes: a turned shaft's end plane,
   rimmed by a new end chamfer, was `orphaned` in every orientation (#434).
 - `pmi::write` and the JSON writer give each semantic item's callout an annotation placeholder
-  whose `line_spacing` is the drawn text height, datums included, so an importer that redraws PMI
-  from it (Solid Edge 2026) sizes the text to the part instead of its own default (#416). AP242
+  whose `line_spacing` is the drawn text height, datums included, so that an importer that redraws
+  PMI from it (such as Solid Edge 2026) can size the text to the part instead of using its own
+  default; not yet checked in Solid Edge (see Known issues) (#416). AP242
   edition 1 files, which have no placeholders, are written as before. A presentation read
   from a file's bare placeholder (position and line spacing only) asks for no placement.
 - The JSON writer names a user-attribute set's representation `''` (UDA practice §7.1–§7.3,
@@ -183,6 +195,8 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Known issues
 
+- The annotation placeholders written for #416 have not yet been checked in Solid Edge: whether
+  Solid Edge 2026 now draws imported PMI at the part's text size is untested (#416).
 - A callout stacked above a note broken at its semicolons is placed straight out from its point,
   so its leader can cross the note's lines: on the GRM-03 thumbwheel drive screw with its
   knurl and ⌀4 h6 specified, the ⌀4 h6 leader crosses both lines of the broken knurl
