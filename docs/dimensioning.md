@@ -175,7 +175,10 @@ for the consumer's rule on a wholly positioned measurement.
 one, and older JSON's integer `axis` reads as its direction), nominal, count, optional `PatternRole`, tolerance,
 optional reference carrying ids, and all covered feature ids. Separate bore, blind
 depth, counterbore, spotface, outer-step and countersink quantities are separate size
-requirements. A drawing may combine these into one callout; a callout count and an
+requirements. A mouth chamfer (a cone at the hole's opening below the countersink ratio, 1.5)
+is `mouth_chamfer.size` (radial, mm) and `mouth_chamfer.angle` (degrees, to the surface the
+hole opens on), or `far_mouth_chamfer.*` at a through hole's far end; like every hole detail it
+is part of the hole's specification, so holes differing only by it are not one pattern. A drawing may combine these into one callout; a callout count and an
 atomic requirement count are therefore different measurements.
 
 `Support` retains feature id, face set, body, point and whether it is a physical
