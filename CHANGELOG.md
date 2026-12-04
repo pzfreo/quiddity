@@ -4,6 +4,18 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## Unreleased
+
+### Fixed
+
+- A face whose inner loop's first point is not inside its outer loop as thinned is no longer
+  refused as "an inner loop lies outside the face's outer loop" when another of the loop's
+  points is inside: the loop is placed by that point, and a crossing is retried with the edges
+  thinned less (#506). An annulus 0.09 to 0.27 µm wide between a circle and the B-splines round
+  it, narrower than its boundary chords' sag, now meshes and is anchored; so do walls holding a
+  bore circle tangent to their outer loop (`tests/fixtures/parts/349d4f2a44971104.step.gz`
+  faces 1, 3, 5 and 7).
+
 ## 0.7.1-rc.1 (2026-12-04)
 
 A release candidate for 0.7.1, for testing. Changes from 0.7.0 follow. No public Rust or Python
