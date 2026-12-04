@@ -138,6 +138,9 @@
     "tests/fixtures/ap242/nist/nist_stc_09_asme1_ap242-e4.stp.gz": "40a4a727c7567febeb18493aad1d9f70cc2c46605d13077f50a26c65f20b69fc",
     "tests/fixtures/ap242/nist/nist_stc_10.expected.json": "18323c3de7bf629dce1ab23783d4744437311167cbd47247dfcda001d4a0c904",
     "tests/fixtures/ap242/nist/nist_stc_10_asme1_ap242-e2.stp.gz": "f32e71c739bb2e3602bf87835215230f87f0a152dc11c8a1c945df829625cccc",
+    "tests/fixtures/ap242/no-solid/README.md": "f0b471d355a520a3e3c9e91c6a1fe7e571db86cd307e63bfc2f5288617fda524",
+    "tests/fixtures/ap242/no-solid/pmi_no_solid.stp": "c2489ec99b553eade2d9e3edd194fc0e6fbea0b0afb0997250191177b95e4a1e",
+    "tests/fixtures/ap242/no-solid/pmi_no_solid_control.step.gz": "dad01349c947dc0e71a8f9d431f2501bb011e95a02cf6edfbe1f3b4141ec3fa2",
     "tests/fixtures/ap242/presentation-placement/LICENSE-gramil": "0713048f02fc1643bf89ba985f10e0658a25461bdb32515083a691b035382884",
     "tests/fixtures/ap242/presentation-placement/README.md": "44d3fbebdfd50f1b7aade1b6ea2715e45a209e7c005f7c8591da4e7c12e19580",
     "tests/fixtures/ap242/presentation-placement/corners-flatness.step.gz": "ca8cbe6e63210ac4a705f5d29c0065381472de827fb6918822803e9613c78407",
@@ -714,12 +717,16 @@
     "tests/fixtures/rejected_through_slot_mirror.step": "2291a89771e61c286afed9bdd9b2dd91e25c1a2361bdd061498c760b5b8f9a96",
     "tests/fixtures/rejected_through_slot_rot.step": "057a02c1a04201783d170fcef3f25be2f1a53663f9404ac02b698cf5df59eb8c",
     "tests/fixtures/revisions/LICENSE-gramil": "78151c507867d530ee84712f0650ddf9042dfac88340ff71239dc7fd4524b676",
-    "tests/fixtures/revisions/README.md": "c71d0de890911f7b08facf67f631ea11c1620c605a25ddf706c6a715d7a73195",
+    "tests/fixtures/revisions/README.md": "d6fd579171ac7ee0300f55fcf41c434eacb03f02ceda3a129ab831f77a314e01",
+    "tests/fixtures/revisions/block_end_moved.new.step.gz": "2147e1a46aaec7dd8954c9d5bd535c1167a98ae7143de8d4017967c014f72e77",
+    "tests/fixtures/revisions/block_end_moved.old.step.gz": "c2b27324b0b9ca6b45ef642b7de70d5a840677984a6d58e872701276cabf50eb",
+    "tests/fixtures/revisions/block_end_rounded.new.step.gz": "369cd52c95916243b30f33ce0bba343a83bc11e0ec2187c208638e1a7128d54d",
+    "tests/fixtures/revisions/block_end_rounded.old.step.gz": "4a65785ea0a117e345f9d9a347ea5a22e1db915f2b5243388b0bc7b2d92bb404",
     "tests/fixtures/revisions/boss_removed.new.step.gz": "da1081e1f567e85cfbac3b3f455dcc11ead9969f7251a65e97eadc13c0ce9018",
     "tests/fixtures/revisions/boss_removed.old.step.gz": "9538e03e9c5d001994e8b4523a839c4c59545c8b9422982445be63067ca04e14",
     "tests/fixtures/revisions/boss_resized.new.step.gz": "b294871ec3182d1de2721ac61beb5d522153b40006efa5a82322a170d9e78296",
     "tests/fixtures/revisions/boss_resized.old.step.gz": "9538e03e9c5d001994e8b4523a839c4c59545c8b9422982445be63067ca04e14",
-    "tests/fixtures/revisions/expected.json": "883c2ab78ed1e66c83e5396398b33a071290ac1db608e01c499abc7775c476c1",
+    "tests/fixtures/revisions/expected.json": "1d74b6d3a0942f411b54aae842b6b8e267e4f4c02ffaec502670d9ada0756d99",
     "tests/fixtures/revisions/fillet_resized.new.step.gz": "91cfee0682ce3306268ca3c1a2e6452b7e25bd9a6b409d1e8a982ed9d13879b9",
     "tests/fixtures/revisions/fillet_resized.old.step.gz": "51dbae28f508423eff52ada8634b733762f3369235df8223ffae93532947efe4",
     "tests/fixtures/revisions/gramil_shaft.flat_moved.step.gz": "bd0d4d9f693ab475abb46e217b7a4ca6c189bb410c7a60d77ddd50120d658508",
@@ -863,8 +870,8 @@
   "schema": 1,
   "snapshots": {
     "corpus_summary.json.gz": "88844a1718438978b0a1277ed73ec89f7e305224a926c9b03af530036cce9fe8",
-    "planner_parity.json.gz": "9b4fee156ab2f3d51578ef6589ca4e467dbdd09c22aa03f8999cb6d5cac97889",
-    "pmi.json.gz": "a9474dd1960eae161b5c65b8097fcba30c1d682b29122078743bf84dd60afd57"
+    "planner_parity.json.gz": "39af2835337a0accf94a3e99c058010a8438145730258397f9bea93c6a6dcd91",
+    "pmi.json.gz": "3e925136090216e24b82f84bdf97360521e4e37de27fc5132ffb62824cd9fdf0"
   },
-  "source_commit": "7de982835e8b198b1f83f8e27a08d97076cdb9e7"
+  "source_commit": "cc8ec6d762b5e49b6c568b863b5641eec73ca2c1"
 }

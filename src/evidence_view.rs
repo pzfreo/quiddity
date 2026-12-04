@@ -261,6 +261,7 @@ pub(crate) fn project_inventory<'p>(
     // them from the same publication the recognition document makes.
     let recognised = features::recognise_projected(ctx, inventory.clone(), projection.clone());
     project(
+        ctx,
         ctx.part,
         inventory,
         projection.and_then(Result::ok).unwrap_or_default(),
@@ -283,9 +284,14 @@ type Pairs = Vec<(Vec<usize>, Vec<usize>)>;
 /// occurrences hold it as their consulted faces, so those families are found again here on a
 /// fresh run context and each occurrence checked against the inventory's defining faces;
 /// pockets' constituent faces are the reconciliation's evidence, and section passages' come
-/// from their ring proposals (`proposal.constituent or proposal.nodes`). Every other family's
-/// constituent faces are its defining faces.
-fn faces(part: &Part, inventory: &Inventory) -> Result<Faces, EvidenceViewError> {
+/// from their ring proposals (`proposal.constituent or proposal.nodes`), searched on the *run*
+/// context where it reads *part*, so the search reuses the run's probe answers. Every other
+/// family's constituent faces are its defining faces.
+fn faces(
+    run: &Context<'_>,
+    part: &Part,
+    inventory: &Inventory,
+) -> Result<Faces, EvidenceViewError> {
     let mut defining = BTreeMap::new();
     for family in PHYSICAL_FAMILIES {
         let found: Vec<Vec<usize>> = match family {
@@ -414,8 +420,13 @@ fn faces(part: &Part, inventory: &Inventory) -> Result<Faces, EvidenceViewError>
     let proposals = if defining["passages"].is_empty() {
         Vec::new()
     } else {
-        section_passages::section_ring_proposals(&ctx)
-            .map_err(|e| EvidenceViewError(e.to_string()))?
+        // The run's own context where it reads this part, so its probe answers are reused.
+        if std::ptr::eq(run.part, part) {
+            section_passages::section_ring_proposals(run)
+        } else {
+            section_passages::section_ring_proposals(&ctx)
+        }
+        .map_err(|e| EvidenceViewError(e.to_string()))?
     };
     let passages = defining["passages"]
         .iter()
@@ -468,12 +479,13 @@ fn faces(part: &Part, inventory: &Inventory) -> Result<Faces, EvidenceViewError>
 /// completion (levels along every frame axis, flatness and the claimed-face and fin
 /// exclusions); their candidates remain the inventory's.
 pub(crate) fn project<'p>(
+    run: &Context<'_>,
     part: &'p Part,
     inventory: Inventory,
     section_recesses: SectionRecessProjection,
     recognised: &Features,
 ) -> Result<RecognitionEvidence<'p>, EvidenceViewError> {
-    let faces = faces(part, &inventory)?;
+    let faces = faces(run, part, &inventory)?;
     let family_of = |family: Family| -> &'static str {
         PHYSICAL_FAMILIES
             .into_iter()

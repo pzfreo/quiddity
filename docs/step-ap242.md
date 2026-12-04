@@ -574,8 +574,11 @@ and a factual finding. Coplanar notes with different text-along or text-up direc
 get a several-orientations finding instead. This includes opposite normals.
 Coplanar source notes with matching orientation share the notes annotation plane.
 
-The CLI reader binding is `haecceity-pmi-read/19`. It retains /18's default-view
-finding correction and recognizes material identifier fallback. When no separate
+The CLI reader binding is `haecceity-pmi-read/20`. /20 reads a dimension whose
+representation holds one unnamed value (#453), a tolerance on an empty product-definitional
+shape aspect as on the whole part (#454), each item's STEP instances (#455), and a file with
+no solid or shell (#457). /19 retained /18's default-view finding correction and recognized
+material identifier fallback. When no separate
 material name is known, the writer repeats the material ID in the descriptive
 item's description, avoiding empty semantic text. The representation is named
 `material identification (no separate name)`; the property still follows the

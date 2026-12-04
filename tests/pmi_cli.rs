@@ -230,11 +230,12 @@ fn pmi_read_of_one_part() {
     assert!(err.contains("Usage: quiddity pmi read"), "{err}");
 }
 
-/// Reader /19 retains /18 saved-view recognition and reads material-ID fallback
-/// representations. Verify saved-view behavior and the public binding structurally.
+/// Reader /20 retains /19's saved-view recognition and material-ID fallback (and reads PMI
+/// changed in 0.7.1: #453, #454, #455, #457). Verify saved-view behavior and the public binding
+/// structurally.
 #[test]
 fn reader_version_covers_saved_view_support() {
-    assert_eq!(pmi_json::READER, "haecceity-pmi-read/19");
+    assert_eq!(pmi_json::READER, "haecceity-pmi-read/20");
     for stem in [
         "nist_ftc_08_asme1_ap242-e2",
         "nist_ftc_11_asme1_ap242-e3",
@@ -1695,4 +1696,246 @@ fn r4_and_keyword_rewrite_report_one_replaced_record() {
     assert_eq!(report["instances"]["replaced"], 1);
     let (back, _) = ok(&["pmi", "read", out.to_str().unwrap()]);
     assert!(read_back_differences(&doc, &back, "replace").is_empty());
+}
+
+/// #457: a file with semantic PMI and no solid or shell has its PMI read without geometry: the
+/// values, the tolerance and the datum label, every feature naming no item, with a `fact`
+/// finding saying so; `pmi check` accepts what is read. A geometry read still refuses it, naming
+/// the PMI `pmi read` can read. Its control carries the same PMI on a block with a bore, and it
+/// is read on the block's faces.
+#[test]
+fn pmi_without_a_solid_is_read_without_geometry_and_its_control_reads() {
+    use quiddity::kernel::p21::{Attribute, RawEntity};
+    use quiddity::kernel::step::{StepError, read_pmi_part_definitions};
+
+    let dir = ap242().join("no-solid");
+    let bare = dir.join("pmi_no_solid.stp");
+    let refusal = "no solid or shell with faces; the file carries PMI (4 items), which `pmi read` \
+                   can read without geometry";
+    match read_part_definitions(&bytes(&bare)) {
+        Err(StepError::Incomplete(why)) => assert_eq!(why, refusal),
+        other => panic!("expected the Incomplete refusal, got {other:?}"),
+    }
+    let path = bare.to_str().unwrap();
+    let stderr = refused(&[path]);
+    assert!(
+        stderr.contains(&format!("incomplete STEP geometry: {refusal}")),
+        "{stderr}"
+    );
+    let bare_defs = read_pmi_part_definitions(&bytes(&bare)).unwrap();
+    assert_eq!(bare_defs.len(), 1);
+    let def = &bare_defs[0];
+    assert!(!def.has_geometry());
+    assert_eq!((def.name.as_str(), def.shape), ("block", 8));
+    assert!(def.faces.is_empty() && def.edges.is_empty());
+
+    let (doc, _) = ok(&["pmi", "read", path]);
+    assert_eq!(
+        doc["findings"],
+        json!([
+            {
+                "kind": "fact", "part": 0, "ids": [8], "entity": "product_definition_shape",
+                "detail": "the part has no solid or shell: its PMI is read without geometry, and \
+                           no item identifies a face or edge",
+            },
+            {
+                "kind": "unresolved-reference", "part": 0, "ids": [51, 50], "entity": "datum",
+                "detail": "datum A feature resolves to no faces",
+            },
+        ])
+    );
+    let parsed = pmi_json::document_from_json(&doc).unwrap();
+    let p = &parsed.parts[0].pmi;
+    assert_eq!(p.features, vec![pmi::Feature::Items(Vec::new()); 4]);
+    let json_mm = |v: &Json| -> f64 {
+        assert_eq!(v["unit"], "mm", "{v}");
+        v["value"].as_str().unwrap().parse().unwrap()
+    };
+    let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
+    let pj = &doc["parts"][0]["pmi"];
+    let dims = pj["dimensions"].as_array().unwrap();
+    assert_eq!(dims.len(), 2);
+    assert_eq!(dims[0]["kind"]["size"]["kind"], "diameter");
+    assert!(close(json_mm(&dims[0]["nominal"]), 10.0));
+    let dev = &dims[0]["tolerance"]["deviations"];
+    assert!(close(json_mm(&dev["upper"]), 0.05) && close(json_mm(&dev["lower"]), -0.1));
+    assert_eq!(dims[1]["kind"]["location"]["kind"], "linear distance");
+    assert!(close(json_mm(&dims[1]["nominal"]), 50.0));
+    assert_eq!(pj["datums"], json!([{"feature": 0, "label": "A"}]));
+    let tolerances = pj["tolerances"].as_array().unwrap();
+    assert_eq!(tolerances.len(), 1);
+    assert_eq!(tolerances[0]["kind"], "perpendicularity");
+    assert!(close(json_mm(&tolerances[0]["magnitude"]), 0.02));
+    assert_eq!(
+        tolerances[0]["datums"],
+        json!([{"references": [{"datum": 0}]}])
+    );
+    // On "bore", the diameter's feature (not on the whole part).
+    assert_eq!(
+        tolerances[0]["target"],
+        json!({"feature": dims[0]["kind"]["size"]["feature"]})
+    );
+    let read_json = scratch().join("pmi_no_solid.read.json");
+    std::fs::write(&read_json, doc.to_string()).unwrap();
+    let (checked, _) = ok(&["pmi", "check", path, read_json.to_str().unwrap()]);
+    assert_eq!(checked, doc);
+
+    let (_, defs, r) = read(&dir.join("pmi_no_solid_control.step.gz"));
+    assert!(r.findings.is_empty(), "{:?}", r.findings);
+    assert_eq!(r.parts.len(), 1);
+    let p = &r.parts[0];
+    assert_eq!(p.dimensions.len(), 2, "{:?}", p.dimensions);
+    let mm = |v: &pmi::Value| match &v.quantity {
+        pmi::Quantity::Length(l) => {
+            assert_eq!(l.unit, pmi::LengthUnit::Millimetre);
+            l.value.to_f64()
+        }
+        q => panic!("not a length: {q:?}"),
+    };
+    let one_face = |f: pmi::FeatureId| match &p.features[f.0] {
+        pmi::Feature::Items(items) => match items[..] {
+            [pmi::Anchor::Face(face)] => face,
+            _ => panic!("expected one face: {items:?}"),
+        },
+        other => panic!("expected a face feature: {other:?}"),
+    };
+
+    // Ø10 +0.05/-0.1 on the bore.
+    let size = &p.dimensions[0];
+    let pmi::DimensionKind::Size { feature, kind, .. } = &size.kind else {
+        panic!("{size:?}");
+    };
+    assert_eq!(kind, &pmi::SizeKind::Diameter);
+    let bore = one_face(*feature);
+    let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
+    assert!(close(mm(size.nominal.as_ref().unwrap()), 10.0));
+    let pmi::DimTolerance::Deviations(b) = &size.tolerance else {
+        panic!("{:?}", size.tolerance);
+    };
+    assert!(close(mm(b.upper()), 0.05) && close(mm(b.lower()), -0.1));
+
+    // Perpendicularity 0.02 of the bore to datum A, whose feature is the left end's face.
+    assert_eq!(p.datums.len(), 1);
+    assert_eq!(p.datums[0].label().to_string(), "A");
+    assert_eq!(p.tolerances.len(), 1);
+    let perp = &p.tolerances[0];
+    assert_eq!(perp.kind, pmi::ToleranceKind::Perpendicularity);
+    assert_eq!(perp.target, pmi::ToleranceTarget::Feature(*feature));
+
+    // 50 from the left end (the plane face at x = 0) to the bore's axis (x = 50, along z).
+    let loc = &p.dimensions[1];
+    let pmi::DimensionKind::Location { from, to, kind, .. } = &loc.kind else {
+        panic!("{loc:?}");
+    };
+    assert_eq!(kind, &pmi::LocationKind::LinearDistance);
+    assert!(close(mm(loc.nominal.as_ref().unwrap()), 50.0));
+    assert_eq!(loc.tolerance, pmi::DimTolerance::None);
+    let pmi::Feature::Derived {
+        from: derived_from,
+        geometry: Some(g),
+        ..
+    } = &p.features[to.0]
+    else {
+        panic!("{:?}", p.features[to.0]);
+    };
+    assert_eq!(derived_from, &vec![*feature]);
+    let axis = &p.derived_geometry[g.0];
+    assert_eq!(axis.kind, pmi::DerivedGeometryKind::Axis);
+    assert_eq!(axis.deriving_faces, vec![bore]);
+    let point: Vec<f64> = axis.point.iter().map(|l| l.value.to_f64()).collect();
+    assert!(close(point[0], 50.0) && close(point[1], 20.0), "{point:?}");
+    let dir_z: Vec<f64> = axis.direction.0.iter().map(|d| d.to_f64().abs()).collect();
+    assert!(
+        close(dir_z[0], 0.0) && close(dir_z[1], 0.0) && close(dir_z[2], 1.0),
+        "{dir_z:?}"
+    );
+    assert!(
+        axis.radius
+            .as_ref()
+            .is_some_and(|r| close(r.value.to_f64(), 5.0))
+    );
+
+    // The left end is the plane face whose placement is at x = 0 with its normal along x.
+    let doc = Document::parse(bytes(&dir.join("pmi_no_solid_control.step.gz"))).unwrap();
+    let simple = |id: u64| match doc.get(id).unwrap() {
+        RawEntity::Simple {
+            name, attributes, ..
+        } => (name.to_ascii_uppercase(), attributes.clone()),
+        e => panic!("#{id}: {e:?}"),
+    };
+    let reference = |a: &Attribute| match a {
+        Attribute::EntityRef(id) => *id,
+        a => panic!("not a reference: {a:?}"),
+    };
+    let coords = |id: u64| match &simple(id).1[1] {
+        Attribute::List(xs) => xs
+            .iter()
+            .map(|x| match x {
+                Attribute::Real(v) => *v,
+                x => panic!("{x:?}"),
+            })
+            .collect::<Vec<_>>(),
+        a => panic!("{a:?}"),
+    };
+    let (_, face) = simple(defs[0].faces[one_face(*from).0]);
+    let (surface, plane) = simple(reference(&face[2]));
+    assert_eq!(surface, "PLANE");
+    let (_, placement) = simple(reference(&plane[1]));
+    assert_eq!(coords(reference(&placement[1]))[0], 0.0);
+    let normal: Vec<f64> = coords(reference(&placement[2]))
+        .iter()
+        .map(|c| c.abs())
+        .collect();
+    assert_eq!(normal, [1.0, 0.0, 0.0]);
+    assert_eq!(one_face(p.datums[0].feature().unwrap()), one_face(*from));
+}
+
+/// #457: a feature naming no item (as a part with no geometry is read) is refused by `pmi
+/// write`: written, every such feature would be one shape aspect.
+#[test]
+fn pmi_write_refuses_a_feature_with_no_items() {
+    let control = ap242().join("no-solid/pmi_no_solid_control.step.gz");
+    let step = control.to_str().unwrap();
+    let (mut doc, _) = ok(&["pmi", "read", step]);
+    doc["parts"][0]["pmi"]["features"][1] = json!({"items": []});
+    let (out, output) = write_cli(step, &doc, "no-items", &["--mode", "replace"]);
+    let stderr = write_refused(&out, &output, "no-items");
+    assert_eq!(
+        refusals(&stderr),
+        vec![(
+            0,
+            "Feature".into(),
+            Some(1),
+            "a feature with no items identifies no face, edge or geometry of the part, and \
+             cannot be written"
+                .into()
+        )],
+        "{stderr}"
+    );
+}
+
+/// #457: a file with neither a solid nor PMI keeps the plain refusal, by a geometry read and by
+/// `pmi read`.
+#[test]
+fn a_file_with_no_solid_and_no_pmi_keeps_the_plain_refusal() {
+    use quiddity::kernel::step::{StepError, read_pmi_part_definitions};
+
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/broken/empty_data.step");
+    for result in [
+        read_part_definitions(&bytes(&path)),
+        read_pmi_part_definitions(&bytes(&path)),
+    ] {
+        match result {
+            Err(StepError::Incomplete(why)) => assert_eq!(why, "no solid or shell with faces"),
+            other => panic!("expected the Incomplete refusal, got {other:?}"),
+        }
+    }
+    let p = path.to_str().unwrap();
+    for args in [&["pmi", "read", p][..], &[p][..]] {
+        let stderr = refused(args);
+        assert!(
+            stderr.ends_with("incomplete STEP geometry: no solid or shell with faces\n"),
+            "{args:?}: {stderr}"
+        );
+    }
 }

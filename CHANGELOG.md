@@ -6,7 +6,36 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ## Unreleased
 
+### Changed
+
+- Face evidence reuses the ordered instance faces from circular pattern discovery in the same
+  inventory, including when no pattern was found.
+
+## 0.7.1-rc.1 (2026-12-04)
+
+A release candidate for 0.7.1, for testing. Changes from 0.7.0 follow. No public Rust or Python
+API is removed or changed incompatibly; JSON gains optional fields only.
+
+**PMI read output changes.** `pmi::read`, `quiddity pmi read` and `quiddity.pmi.read` give
+different output for some files than 0.7.0 did: a dimension with one unnamed value item is read
+(#453), a tolerance on an empty product-definitional shape aspect is read on the whole part
+(#454), items state the STEP instances they were read from (#455), a file with PMI but no
+solid or shell is read without geometry (#457), and notes in pre-release Specify files' old
+file-order layout are no longer attached to faces (#439). The reader binding is now
+`haecceity-pmi-read/20` (was /19), so a PMI JSON document read by 0.7.0 is refused by
+`pmi check` and `pmi write` against 0.7.1 ("binding.reader"): read the file again.
+
 ### Added
+
+- PMI from a STEP file with no solid or shell: `quiddity pmi read`, `quiddity pmi check` and the
+  Python PMI reader read the parts through `step::read_pmi_part_definitions`, which gives a
+  file with a solid exactly `read_part_definitions`'s parts, and a file with no solid or shell
+  that carries semantic PMI its parts without geometry (`PartDefinition::has_geometry` false).
+  Their PMI is read with values, tolerances and datum labels, every feature naming no item, and
+  a `fact` finding: "the part has no solid or shell: its PMI is read without geometry, and no
+  item identifies a face or edge". `PartPmi::validate` accepts a feature with no items; `pmi
+  write` refuses one ("a feature with no items identifies no face, edge or geometry of the part,
+  and cannot be written"), so such a file's PMI cannot be written back (#457).
 
 - `dimensioning::Input::owned_elsewhere`: faces whose plane the caller's own planner locates. A
   shoulder level with any of them is not located; `plan` reports it as conveyed ("deferred: owned
@@ -15,6 +44,10 @@ in [docs/alpha1.md](docs/alpha1.md).
 - `dimensioning::Input::from_recognition_with(part, &recognition, datums, policy)`: the
   dimensioning input built from the `correspondence::recognise` result the caller already holds,
   equal to `Input::from_recognition`'s, without recognising the part a second time (#462).
+- The dimensioning plan states a hole's mouth chamfer (a cone at its opening below the
+  countersink ratio): `mouth_chamfer.size` (radial, mm) and `mouth_chamfer.angle` (degrees, to
+  the surface the hole opens on) size details on the hole, `far_mouth_chamfer.*` at a through
+  hole's far end, each naming its cone faces. No new `Kind` (#464).
 - `features::levels::risers_with_faces` and `features::outer_profile::planar_outer_profile` are
   public: each riser with the faces it was read from (`RiserWithFaces`), and one planar face's
   outer profile as lines and arcs (#423).
@@ -36,7 +69,7 @@ in [docs/alpha1.md](docs/alpha1.md).
   placeholders: a graphic whose strokes equal (within 1e-6 of the file's length unit) the graphic
   this layout generates for the file's own semantic PMI takes its roles, and its text placements
   where no placeholder gives them. Matches only output of the same layout version and options;
-  plain `read` is unchanged.
+  plain `read` is unchanged (#440).
 - Read PMI states the STEP instance(s) each dimension, tolerance, datum and datum target was
   read from (the `#n` of its `dimensional_size`/`dimensional_location`, `geometric_tolerance`,
   `datum`, `placed_datum_target_feature`): `PartIdentifiers.instances` (`pmi::ItemInstances`)
@@ -52,8 +85,11 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Changed
 
-- Face evidence reuses the ordered instance faces from circular pattern discovery in the same
-  inventory, including when no pattern was found.
+- A file with no solid or shell that carries semantic PMI is refused by the geometry reads
+  (`StepFile::read`, `read_part_definitions` and the commands on them) with
+  `StepError::Incomplete`: "no solid or shell with faces; the file carries PMI (N items), which
+  \`pmi read\` can read without geometry", N counting its dimensions, geometric tolerances and
+  datums. A file with neither keeps "no solid or shell with faces" (#457).
 - PMI JSON read back after a write now differs from the written document in the read-only
   `"instances"` fields above, since the written file states its own instance numbers. Compare
   the two with `without_instances` (Rust `haecceity::json` / `quiddity::pmi_json`, Python
@@ -70,15 +106,8 @@ in [docs/alpha1.md](docs/alpha1.md).
   blocks nearest first and stopping at a block farther than the best point so far, instead of
   measuring every grid point. The seed is the same point the full scan chose, ties included
   (#478).
-
-### Removed
-
-- Notes in a file are attached to faces only by links the file states; the old file-order
-  layout of pre-release Specify files is no longer read, so such a note stays on the part, with
-  no faces and no callouts.
-
-### Changed
-
+- `quiddity::pmi_json::READER` is `haecceity-pmi-read/20` (see the note above);
+  `pmi_json::check_against` refuses a document read by /19.
 - One text height per part (#430). Generated feature control frames and datum flags are drawn
   at the part's text height, like every other callout (ISO 3098); they were 5/6 of it, and are
   now 20% larger. A long callout (a thread callout, a knurl note) is no longer shrunk to fit 32%
@@ -92,9 +121,29 @@ in [docs/alpha1.md](docs/alpha1.md).
 - Slot and pocket discovery no longer measure the same wall prism twice: a recognition run
   answers each bit-identical `prism_is_empty` question once and reuses the answer. Results are
   unchanged (#477).
+- The section-passage search no longer measures the same material probe more than once in a
+  run: a run answers each bit-identical `material_at_most` question once, and the evidence
+  projection searches on the run's context, so it reuses those answers. On the hexagonal-passage
+  and straight-and-obround-slot fixtures the evidenced recognition measures 3 and 12 probes
+  instead of 12 and 48. Results are unchanged (#474).
+
+### Removed
+
+- Notes in a file are attached to faces only by links the file states; the old file-order
+  layout of pre-release Specify files is no longer read, so such a note stays on the part, with
+  no faces and no callouts (#439).
 
 ### Fixed
 
+- `correspond`: where every anchor lies on one line and nothing off it fixes the turn about it,
+  the turn giving the motion nearest the identity is taken, not whatever turn the solve's tie
+  gave (a half turn for a block), and the alignment is `axisymmetric` only when both revisions
+  are bodies of revolution about the line. Changes output: on a block whose anchors lie on one
+  line (`revisions/block_end_rounded`), `axisymmetric` false, no `axis`, the identity, and the
+  four side faces adapted one to one instead of ambiguous; on a turned part with one changed
+  off-axis hole, `axisymmetric` false; on turned parts (`revisions/shaft_chamfered`, Gramel
+  GRM-03 and GRM-05) only `alignment.rotation` and `translation`, now the turn nearest the
+  identity (the placement applied) rather than an arbitrary one (#466).
 - A semicolon-broken feature note placed without a face site: its box holds every line (#469).
 - `pmi::write` and the JSON writer hold a file kept in AP242 edition 1 to the rules edition 1
   declares, as `quiddity validate` does: the transcribed edition-4 rules run against it only
@@ -113,8 +162,9 @@ in [docs/alpha1.md](docs/alpha1.md).
   now borders it, as adapted with its area and adjacency changes: a turned shaft's end plane,
   rimmed by a new end chamfer, was `orphaned` in every orientation (#434).
 - `pmi::write` and the JSON writer give each semantic item's callout an annotation placeholder
-  whose `line_spacing` is the drawn text height, datums included, so an importer that redraws PMI
-  from it (Solid Edge 2026) sizes the text to the part instead of its own default (#416). AP242
+  whose `line_spacing` is the drawn text height, datums included, so that an importer that redraws
+  PMI from it (such as Solid Edge 2026) can size the text to the part instead of using its own
+  default; not yet checked in Solid Edge (see Known issues) (#416). AP242
   edition 1 files, which have no placeholders, are written as before. A presentation read
   from a file's bare placeholder (position and line spacing only) asks for no placement.
 - The JSON writer names a user-attribute set's representation `''` (UDA practice §7.1–§7.3,
@@ -152,6 +202,8 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Known issues
 
+- The annotation placeholders written for #416 have not yet been checked in Solid Edge: whether
+  Solid Edge 2026 now draws imported PMI at the part's text size is untested (#416).
 - A callout stacked above a note broken at its semicolons is placed straight out from its point,
   so its leader can cross the note's lines: on the GRM-03 thumbwheel drive screw with its
   knurl and ⌀4 h6 specified, the ⌀4 h6 leader crosses both lines of the broken knurl

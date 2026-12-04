@@ -291,6 +291,7 @@ fn joint_analysis(
         // The shared boundary records returned projection errors in the inventory.
         // Keep the same incomplete evidence as the separate evidence call.
         let evidence = evidence_view::project(
+            ctx,
             geometry,
             inventory,
             projection.and_then(Result::ok).unwrap_or_default(),
@@ -498,12 +499,13 @@ pub struct Alignment {
     pub inliers: usize,
     /// Another, distinct motion fits as many anchors: the part is symmetric, and which of the
     /// symmetric copies is which was decided by preferring the motion nearest the identity. Also
-    /// set when every anchor lies on one line (an axisymmetric part), whose turn about that line
-    /// the anchors leave free (`axisymmetric`).
+    /// set when every anchor lies on one line and no off-axis repeats fix the turn about it: the
+    /// anchors leave that turn free, and the turn nearest the identity is taken.
     pub symmetric: bool,
-    /// Every anchor lies on one line and no off-axis repeats fix the turn about it (see `fold`),
-    /// so that turn is arbitrary: positions are compared by their distance along and from the
-    /// line, and directions by their angle to it.
+    /// Every anchor lies on one line, no off-axis repeats fix the turn about it (see `fold`), and
+    /// both revisions are bodies of revolution about it (every plane square to it, every
+    /// cylinder, cone, torus and sphere on it), so that turn is arbitrary: positions are compared
+    /// by their distance along and from the line, and directions by their angle to it.
     pub axisymmetric: bool,
     /// That line in the new revision: a point on it and its direction.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -518,8 +520,8 @@ pub struct Alignment {
     pub rms: f64,
     /// When `symmetric`: the other rigid motions, each distinct from the one taken and from each
     /// other, that fit as many anchors (old frame to new, like `rotation` and `translation`). On
-    /// a part with k-fold symmetry about its axis (`fold`) they are the other k − 1 turns; on an
-    /// axisymmetric part, whose turn about the axis is free and so not listed, the flip end for
+    /// a part with k-fold symmetry about its axis (`fold`) they are the other k − 1 turns; where
+    /// every anchor lies on one line whose turn they leave free (not listed), the flip end for
     /// end where the anchors fit it. Listed whether or not the part changed, so a caller can
     /// say which other motion would have done (another motion relative to the one taken is `m ∘
     /// taken⁻¹`). At most [`MAX_ALTERNATIVES`].

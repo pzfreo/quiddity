@@ -519,8 +519,8 @@ pub fn align(old: &Fingerprints, new: &Fingerprints, th: &Thresholds) -> (Motion
 
 /// [`align`], and where the alignment is symmetric, every other distinct motion that fits as
 /// well (`Alignment::symmetric`): another symmetric copy of the same anchors, another of the
-/// turns about the axis of a turned part, or, for an axisymmetric part whose turn is free, the
-/// end-for-end flip when the anchors agree with it as well.
+/// turns about the axis of a turned part, or, where the anchors leave the turn about a line free,
+/// the end-for-end flip when the anchors agree with it as well.
 pub fn align_all(
     old: &Fingerprints,
     new: &Fingerprints,
@@ -544,7 +544,7 @@ pub fn align_all(
             *count >= th.min_inliers && *count as f64 >= th.min_inlier_fraction * anchors as f64
         })
     };
-    let (m, count, axisymmetric) = match (accepted(&best[0]), accepted(&best[1])) {
+    let (m, count, on_line) = match (accepted(&best[0]), accepted(&best[1])) {
         (Some((m, c, _)), _) => (m, c, false),
         (None, Some((m, c, _))) => (m, c, true),
         (None, None) => {
@@ -564,13 +564,9 @@ pub fn align_all(
         (m, count, c.inliers(&m, tol, cos_tol).1)
     };
     // The line every anchor lies on, in the new revision: through its two furthest points.
-    let axis = if axisymmetric {
-        line_through(&to)
-    } else {
-        None
-    };
+    let line = if on_line { line_through(&to) } else { None };
     // On a turned part, fix the turn about the axis from the off-axis repeats.
-    if let Some([o, d]) = axis
+    if let Some([o, d]) = line
         && let Some((turned, support, fold, others)) = resolve_turn(old, new, th, &m, o, d, scale)
     {
         return (
@@ -595,6 +591,23 @@ pub fn align_all(
             others,
         );
     }
+    // The anchors leave the turn about the line free: take the turn nearest the identity, as
+    // for any symmetric part. The line is the part's axis only when both revisions are bodies of
+    // revolution about it; otherwise the anchors merely happen to lie on one line, and the part
+    // is compared under the turn taken.
+    let (m, rms) = match line {
+        Some([o, d]) => {
+            let m = nearest_turn(&m, o, d, scale, |t| c.inliers(t, tol, cos_tol).0 >= count);
+            (m, c.inliers(&m, tol, cos_tol).1)
+        }
+        None => (m, rms),
+    };
+    let axisymmetric = line.is_some_and(|[o, d]| {
+        let near = 10.0 * tol;
+        revolved_about(old, &m, o, d, near, th.angle_tol)
+            && revolved_about(new, &Motion::IDENTITY, o, d, near, th.angle_tol)
+    });
+    let axis = line.filter(|_| axisymmetric);
     // Symmetric: another motion, distinctly different, that as many anchors agree with.
     let mut others: Vec<Motion> = Vec::new();
     let distinct = |others: &mut Vec<Motion>, r: Motion| {
@@ -620,8 +633,29 @@ pub fn align_all(
     let mut tried = 0;
     let mut raw: Vec<Motion> = Vec::new();
     let mut alike: Vec<Motion> = Vec::new();
+    // On an axisymmetric part, a rival that is the chosen motion turned about the axis is the
+    // free turn, which changes no face map and is not listed (the solve's own turn among them).
+    let free_turn = |r: &Motion| {
+        axis.is_some_and(|[o, d]| {
+            let rel = r.r.map(|row| [0, 1, 2].map(|j| geom::dot(row, m.r[j])));
+            let rel = Motion {
+                r: rel,
+                t: geom::sub(
+                    r.t,
+                    Motion {
+                        r: rel,
+                        t: [0.0; 3],
+                    }
+                    .dir(m.t),
+                ),
+            };
+            geom::dot(rel.dir(d), d) >= cos_tol
+                && geom::dist(rel.point(o), o) <= tol + scale * th.angle_tol
+        })
+    };
     for (r, n) in rivals.iter().filter(|(_, n)| *n >= count) {
         if same_motion(r, &m, tol, th.angle_tol, scale)
+            || free_turn(r)
             || raw
                 .iter()
                 .chain(&alike)
@@ -645,11 +679,12 @@ pub fn align_all(
             .filter(|h| c.inliers(h, tol, cos_tol).0 >= *n);
         distinct(&mut others, refined.unwrap_or(*r));
     }
-    // Symmetric as before: another distinct motion fits as well, or the turn is free.
-    let symmetric = axisymmetric || !raw.is_empty();
-    if let (true, Some([o, d])) = (axisymmetric, axis) {
-        // The turn about the axis is free, and the flip end for end about its middle is another
-        // alignment when the anchors agree with it as well.
+    // Symmetric as before: another distinct motion fits as well, or the anchors leave the turn
+    // free.
+    let symmetric = line.is_some() || !raw.is_empty();
+    if let Some([o, d]) = line {
+        // The anchors leave the turn about the line free, and the flip end for end about its
+        // middle is another alignment when they agree with it as well.
         let along: Vec<f64> = to.iter().map(|p| geom::dot(geom::sub(*p, o), d)).collect();
         let (lo, hi) = along
             .iter()
@@ -865,6 +900,73 @@ fn line_through(points: &[V3]) -> Option<[V3; 2]> {
     geom::unit(geom::sub(b, far)).map(|d| [far, d])
 }
 
+/// *m* followed by the turn by *angle* about the line through *o* along unit *d*.
+fn turned_about(m: &Motion, o: V3, d: V3, angle: f64) -> Motion {
+    let rt = rotation_about(d, angle);
+    let turn = Motion { r: rt, t: [0.0; 3] };
+    let mut r = [[0.0; 3]; 3];
+    for i in 0..3 {
+        for j in 0..3 {
+            r[i][j] = (0..3).map(|k| rt[i][k] * m.r[k][j]).sum();
+        }
+    }
+    Motion {
+        r,
+        t: geom::add(o, turn.dir(geom::sub(m.t, o))),
+    }
+}
+
+/// *m* turned about the line through *o* along unit *d* (in the new frame) by the turn that
+/// leaves it nearest the identity (`distance_from_identity`), among those *keeps* accepts: no
+/// turn, the turn whose rotation is nearest the identity (largest trace) and the one whose
+/// translation is shortest, each in closed form. `trace(R(θ) M) = A cos θ + B sin θ + const`
+/// with `A = trace M − dᵀ M d` and `B = trace(K M)` (K the cross-product matrix of *d*), largest
+/// at `θ = atan2(B, A)`; likewise `|t(θ)|²` is smallest where `o · R(θ) v` is, `v = t − o`.
+fn nearest_turn(m: &Motion, o: V3, d: V3, scale: f64, keeps: impl Fn(&Motion) -> bool) -> Motion {
+    let k = [[0.0, -d[2], d[1]], [d[2], 0.0, -d[0]], [-d[1], d[0], 0.0]];
+    let trace = m.r[0][0] + m.r[1][1] + m.r[2][2];
+    let a = trace - geom::dot(d, m.dir(d));
+    let b: f64 = (0..3)
+        .flat_map(|i| (0..3).map(move |j| (i, j)))
+        .map(|(i, j)| k[i][j] * m.r[j][i])
+        .sum();
+    let v = geom::sub(m.t, o);
+    let at = geom::dot(o, v) - geom::dot(o, d) * geom::dot(v, d);
+    let bt = geom::dot(o, geom::cross(d, v));
+    [b.atan2(a), (-bt).atan2(-at)]
+        .into_iter()
+        .map(|angle| turned_about(m, o, d, angle))
+        .filter(|t| keeps(t))
+        .fold(*m, |best, t| {
+            if distance_from_identity(&t, scale) < distance_from_identity(&best, scale) - 1e-9 {
+                t
+            } else {
+                best
+            }
+        })
+}
+
+/// Whether every face of *f*, moved by *m*, is a surface of revolution about the line through
+/// *o* along unit *d* (in the new frame), so that a turn about the line changes nothing: a plane
+/// square to it, a cylinder, cone or torus whose axis lies along it, a sphere centred on it, each
+/// within *near* (mm) and *angle_tol* (radians). A face it cannot tell about (a freeform surface,
+/// or one without its axis or support) does not count against it.
+fn revolved_about(f: &Fingerprints, m: &Motion, o: V3, d: V3, near: f64, angle_tol: f64) -> bool {
+    let along = |a: V3| geom::norm(geom::cross(m.dir(a), d)) <= angle_tol;
+    let on = |p: V3| {
+        let v = geom::sub(m.point(p), o);
+        geom::norm(geom::sub(v, geom::scale(d, geom::dot(v, d)))) <= near
+    };
+    f.faces.iter().all(
+        |face| match (face.surface.as_str(), face.axis, face.support) {
+            ("plane", Some(n), _) => along(n),
+            ("cylinder" | "cone" | "torus", Some(a), Some(p)) => along(a) && on(p),
+            ("sphere", _, Some(p)) => on(p),
+            _ => true,
+        },
+    )
+}
+
 /// The rotation by *angle* about unit direction *d*.
 fn rotation_about(d: V3, angle: f64) -> [[f64; 3]; 3] {
     let (s, c) = angle.sin_cos();
@@ -961,20 +1063,7 @@ fn resolve_turn(
     }
     // Each cluster's turn (the vote furthest from the line, the most exact) and how many old
     // items agree with it, directions included.
-    let turned = |angle: f64| {
-        let rt = rotation_about(d, angle);
-        let turn = Motion { r: rt, t: [0.0; 3] };
-        let mut r = [[0.0; 3]; 3];
-        for i in 0..3 {
-            for j in 0..3 {
-                r[i][j] = (0..3).map(|k| rt[i][k] * m.r[k][j]).sum();
-            }
-        }
-        Motion {
-            r,
-            t: geom::add(o, turn.dir(geom::sub(m.t, o))),
-        }
-    };
+    let turned = |angle: f64| turned_about(m, o, d, angle);
     let mut scored: Vec<(Motion, usize)> = Vec::new();
     for c in &clusters {
         let Some(&best) = c
