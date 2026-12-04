@@ -42,6 +42,10 @@ const REFUSAL_FIXTURES: &[(&str, &str)] = &[
         "no solid or shell with faces",
     ),
     (
+        "tests/fixtures/ap242/no-solid/pmi_no_solid.stp",
+        "no solid or shell with faces",
+    ),
+    (
         "tests/fixtures/ap242/rules/invalid.stp",
         "no solid or shell with faces",
     ),
