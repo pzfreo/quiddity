@@ -4,6 +4,16 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## Unreleased
+
+### Fixed
+
+- A face bounded by two loops that each run round a cylinder is measured wherever the part is
+  placed (#502). Where one loop starts at the parameter halfway round the other (KTH cutting
+  tool face 34), the turn's rounding left a gap of a few ulps between that loop's two ends, the
+  containment ray from the other loop's midpoint passed through it, and the face's side was
+  read the wrong way round: the moved face had no area, and the part frame was refused.
+
 ## 0.7.1-rc.1 (2026-12-04)
 
 A release candidate for 0.7.1, for testing. Changes from 0.7.0 follow. No public Rust or Python
