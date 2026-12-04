@@ -22,3 +22,12 @@ are unchanged.
 new revision adds a 1.5 mm chamfer on the top end. Its recipe is the `shaft_chamfered` case of
 `tools/make_revision_fixtures.py`; like `symplate`, its two files were written alone (build123d
 0.13.0) and its `expected.json` case added by hand.
+
+`block_end_moved.*` (#466) is a 100 × 60 × 10 block with a Ø10 through hole at (50, 30); the new
+revision moves only its -X end face 2 mm outward. `block_end_rounded.*` (#466) is the same block
+bored through along X on its mid-line (Ø4, counterbored Ø6 × 3 at the +X end); the new revision
+moves the -X end face 2 mm outward and rounds its four edges (R2), so every anchor left lies on
+the bore's line. Their recipes are the `block_end_moved` and `block_end_rounded` cases of
+`tools/make_revision_fixtures.py`; like `symplate`, their files were written alone (build123d
+0.13.0) and their `expected.json` cases added from the recipe, so the other pairs' files are
+unchanged.

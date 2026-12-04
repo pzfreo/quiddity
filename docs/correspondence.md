@@ -64,8 +64,8 @@ rebind.
   surviving lines and planes leave free pairs every anchor as the chosen one does, and is no
   other alignment: the thickened plate grown up or down.) Those motions are the alternatives:
   the rival hypotheses RANSAC tried that fit as many anchors, each refined on its own inliers; on a turned part, each other turn the
-  off-axis repeats vote for equally; and on an axisymmetric part whose turn about the axis is
-  free, the end-for-end flip about the middle of the anchors when the anchors agree with it
+  off-axis repeats vote for equally; and where every anchor lies on one line and nothing fixes
+  the turn about it, the end-for-end flip about the middle of the anchors when the anchors agree with it
   too. The free turn itself changes no face map and is not enumerated. Each alternative is
   matched like the chosen motion, and a map equal to the chosen one or to another is dropped
   (at most 24).
@@ -171,12 +171,14 @@ neighbour's surface is where the old one is after the translation taking the fac
 its new centroid, which moved some of them (a flat slid along a shaft, between two end walls that
 moved with it). A face only trimmed or extended by its neighbours changes area, or keeps them in
 place, and has not moved: the floor of a pocket with a hole cut through it, the plate top a hole
-moved in. On an axisymmetric alignment the turn about the line is free (the turn taken is
-arbitrary), so, as the matching does, placements are compared relative to the line: an axis by
-its angle to it, a plane by its offset from the line's point, a cylinder's axis line by its
-distance from the line (where it crosses, if not parallel), a point by its distance along and
-from the line; only a slide along the line is told. An off-axis hole on a turned part, resized
-in place, has not moved, whichever turn was taken. A feature moved when any of its matched faces did; `moved` is absent where nothing
+moved in. On an axisymmetric alignment the turn about the line is free (the turn taken is the
+one nearest the identity, but nothing on the part fixes it), so, as the matching does,
+placements are compared relative to the line: an axis by its angle to it, a plane by its offset
+from the line's point, a cylinder's axis line by its distance from the line (where it crosses,
+if not parallel), a point by its distance along and from the line; only a slide along the line
+is told. A turned part with an off-axis hole is no body of revolution, so its alignment is not
+axisymmetric (#466): the hole, resized in place, has not moved under the turn taken, the
+identity. A feature moved when any of its matched faces did; `moved` is absent where nothing
 matched tells, a freeform face (the fingerprints place it only by its centroid, which a trim
 shifts as much as a move) or a feature with no matched face. Specify's own test also treated a
 face whose centroid moved at unchanged area as slid; a centroid alone does not tell a slide from
@@ -492,14 +494,22 @@ remain mandatory. Python-written fingerprints remain readable test inputs.
   across itself and each plane along its normal. A sample that leaves a translation free (two
   parallel lines alone) fixes no motion. An anchor agrees when its point lies within the
   tolerance of its partner's point, line or plane and their directions agree. The most inliers
-  win, then the smallest residual, then the motion nearest the identity. When every agreeing anchor lies on one line (a turned part), the alignment is
-  *axisymmetric*: positions are compared by their distance along and from that line and
-  directions by their angle to it. The turn about the line is then fixed from the off-axis
-  repeats (features and faces alike with up to 64 candidates): each pair votes for the turn
-  taking the old item onto the new one, and the turn most old items agree with wins. A part with
-  k-fold symmetry about its axis has k such turns (`fold`); the one giving the motion nearest the
-  identity is taken. Only a part with no off-axis repeats stays axisymmetric. `symmetric` records
-  that another motion fits as well.
+  win, then the smallest residual, then the motion nearest the identity. When every agreeing anchor lies on one line (a turned part), the anchors
+  leave the turn about it free. The turn is then fixed from the off-axis repeats (features and
+  faces alike with up to 64 candidates): each pair votes for the turn taking the old item onto
+  the new one, and the turn most old items agree with wins. A part with k-fold symmetry about its
+  axis has k such turns (`fold`); the one giving the motion nearest the identity is taken. With
+  no off-axis repeats, the turn giving the motion nearest the identity is taken, as for any
+  symmetric part (#466; before, whatever turn the solve's tie gave, a half turn for a block).
+  The alignment is then *axisymmetric* only when both revisions are bodies of revolution about
+  the line: every plane square to it, every cylinder, cone and torus with its axis along it, and
+  every sphere centred on it, within ten times the position tolerance and the angle tolerance
+  (the margin the line itself is found to); a freeform face does not count against it. Then
+  positions are compared by their distance along and from that line and directions by their
+  angle to it. Otherwise (a block whose anchors happen to lie on one line, a shaft with one
+  off-axis hole that changed) the faces off the line fix where everything is under the turn
+  taken, and the part is compared under it. `symmetric` records that another motion fits as
+  well, or that the anchors leave the turn free.
 - **Features** (`mod.rs`, `assign.rs`): per family, cost = semantics (trait mismatch and mean
   relative size difference) + neighbourhood (multiset distance) + placement (half axis, half
   position). Aligned, a displacement costs its logarithm in tolerances (so millimetres separate
