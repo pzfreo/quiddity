@@ -61,7 +61,9 @@ internal_entry! {
 /// Whether [`material_fraction`] is at most *limit* (an unanswered fraction is not), measured
 /// only as far as the answer needs ([`fills_at_most`]). Answered once per run for each
 /// bit-identical question (#474): the section-passage search probes a ring again through its
-/// openings, and the evidence projection repeats the search on the run's context.
+/// openings, and the evidence projection repeats the search on the run's context. The answer is
+/// keyed on the probe's faces, edges and solids only, so *probe* must be a built part (as from
+/// `polygon_part`), never a part read from a file, whose other fields could differ.
 pub fn material_at_most(ctx: &Context<'_>, owner: usize, probe: &Part, limit: f64) -> bool {
     let key = material_key(owner, probe, limit);
     let cache = || {
