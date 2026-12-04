@@ -8,6 +8,9 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Added
 
+- `dimensioning::Input::from_recognition_with(part, &recognition, datums, policy)`: the
+  dimensioning input built from the `correspondence::recognise` result the caller already holds,
+  equal to `Input::from_recognition`'s, without recognising the part a second time (#462).
 - `features::levels::risers_with_faces` and `features::outer_profile::planar_outer_profile` are
   public: each riser with the faces it was read from (`RiserWithFaces`), and one planar face's
   outer profile as lines and arcs (#423).

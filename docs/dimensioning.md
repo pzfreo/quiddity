@@ -26,6 +26,10 @@ that Draftwright's front projection uses without introducing views. A strongly
 rolled frame whose nearest signed axes would reflect it retains the recogniser's
 proper representative. Face indices remain those of the caller. Coordinates are
 in **that part frame**, in mm; `input.frame.to_world(point)` recovers file coordinates.
+
+`Input::from_recognition_with(&Part, &Recognition, Vec<Datum>, Policy)` builds the same
+`Input` from a recognition the caller already holds, so recognition does not run twice.
+Pass `correspondence::recognise` of the same part.
 Frame refusal is an error. Recognition and its normal frame API remain unchanged.
 
 Planned straight hole depths (blind bore, counterbore, spotface and outer steps) start
