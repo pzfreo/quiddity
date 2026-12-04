@@ -184,7 +184,18 @@ impl DirectionClass {
             .map(|(f, r)| py::tuple_order(f, r))
             .find(|o| o.is_ne());
         match order {
-            None => (self.direction, false),
+            // Symmetric offsets leave the sign a gauge. Its representative follows the part's
+            // own face order, not the file's axes, so a rigid motion carries it (#503): the
+            // class's first face off the origin's plane lies on the positive side.
+            None => {
+                let sign = self
+                    .face_offsets
+                    .iter()
+                    .map(|&(o, _)| o)
+                    .find(|o| o.abs() > geom::COORD_FLOOR)
+                    .map_or(1.0, f64::signum);
+                (self.direction.map(|c| sign * c), false)
+            }
             Some(o) => {
                 let sign = if o.is_gt() { 1.0 } else { -1.0 };
                 (self.direction.map(|c| sign * c), true)
