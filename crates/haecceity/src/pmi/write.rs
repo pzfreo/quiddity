@@ -136,7 +136,24 @@ pub struct LayoutOptions {
     /// (docs/step-ap242.md). Ignored without the `presentation` feature. The space is kept only while
     /// every write passes the same request: a write without it lays callouts out without the
     /// space and they may move.
+    ///
+    /// The label and its clear space together are the callout's slot. Unless the caller says it
+    /// draws in the space ([`Self::draws_in_clear_space`]), the label stands centred in its slot,
+    /// the spare width split evenly either side of it, so that a viewer which draws nothing in
+    /// the space shows the label centred, not offset from its leader. A measured dimension's
+    /// label and a surface symbol stay where they are: their space is not beside a leader's
+    /// label.
     pub clear_space_beside_text: Option<[f64; 2]>,
+    /// Whether the caller draws in each clear space (an inspection balloon, say). With it the
+    /// label stands at its slot's end against the space, which is left free for the caller's
+    /// drawing; without it (the default) the label stands centred in its slot, half the space's
+    /// width back toward the space, its leader ending at the same point of the label. The
+    /// layout, each slot's place, is the same either way, and so is the reported
+    /// `Graphic.clear_space`; its `centred` says which the label is. Read a file back with the
+    /// options it was written with: a centred file's placeholder is the centred label's
+    /// lower-left, and its space is found half the space's width along from there
+    /// (docs/step-ap242.md). Ignored without a clear space.
+    pub draws_in_clear_space: bool,
 }
 
 impl LayoutOptions {
@@ -146,6 +163,22 @@ impl LayoutOptions {
     pub fn with_clear_space_beside_text(mut self, size: [f64; 2]) -> Self {
         self.clear_space_beside_text = Some(size);
         self
+    }
+    /// These options with the caller drawing in each clear space: the label stands beside the
+    /// space instead of centred in its slot ([`Self::draws_in_clear_space`]).
+    #[must_use]
+    pub fn drawing_in_clear_space(mut self) -> Self {
+        self.draws_in_clear_space = true;
+        self
+    }
+    /// How far a label centred in its slot stands back from its slot's text start, along the
+    /// text direction, at text height `text_height`: half the clear space's width, or 0 when
+    /// the caller draws in the space or asks for none. Generation and read-back share it.
+    pub fn centring_shift(&self, text_height: f64) -> f64 {
+        match self.clear_space_beside_text {
+            Some([w, _]) if !self.draws_in_clear_space => 0.5 * w * text_height,
+            _ => 0.,
+        }
     }
     /// The clear space of a measured dimension (#431): outside the extension line at `end`, its
     /// dimension line's end on the text start side (the point a placeholder's `geometric_set`
@@ -1010,6 +1043,7 @@ fn write_attempt(
     for (p, part_pmi) in &order {
         let mut plan = PartPlan::new(doc, &parts[p.0], *p, part_pmi, &read, mode)?;
         plan.clear_space = layout.clear_space_beside_text;
+        plan.draws_in_clear_space = layout.draws_in_clear_space;
         #[cfg(feature = "json-import")]
         let plan = {
             let mut plan = PartPlan {
@@ -3108,6 +3142,9 @@ struct PartPlan<'a> {
     /// #431: the caller's clear space beside each callout's text, in text heights.
     #[cfg_attr(not(feature = "presentation"), allow(dead_code))]
     clear_space: Option<[f64; 2]>,
+    /// #431: whether the caller draws in each clear space (else labels are centred in slots).
+    #[cfg_attr(not(feature = "presentation"), allow(dead_code))]
+    draws_in_clear_space: bool,
     refusals: Vec<Refusal>,
     /// The part's shape representation and its context.
     shape_rep: u64,
@@ -3228,6 +3265,7 @@ impl<'a> PartPlan<'a> {
             pmi,
             mode,
             clear_space: None,
+            draws_in_clear_space: false,
             refusals: Vec::new(),
             shape_rep,
             context,
@@ -5087,6 +5125,7 @@ impl<'a> PartPlan<'a> {
                 kept: kept_callout_points(self.doc, em.removed),
                 obstacles: Vec::new(),
                 clear_space: self.clear_space,
+                draws_in_clear_space: self.draws_in_clear_space,
             })
             .map_err(WriteError::Internal)?;
             for (_, labels, _) in symbols {

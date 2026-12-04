@@ -22,7 +22,9 @@ pub struct Placed {
 /// corner on the text start edge (the text box's lower-left), the text direction, the plane's
 /// normal and the size, in the layout's unit. The space spans `origin − u·x_axis + v·up`,
 /// `0 ≤ u ≤ width`, `0 ≤ v ≤ height`, `up` being `normal × x_axis`. `clear` is whether the
-/// callout was placed at a spot clear of the part and the other graphics.
+/// callout was placed at a spot clear of the part and the other graphics. `centred`, that the
+/// label stands centred in its slot, half the width back from `origin` (the caller does not
+/// draw in the space).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct ClearSpace {
@@ -32,6 +34,7 @@ pub struct ClearSpace {
     pub width: f64,
     pub height: f64,
     pub clear: bool,
+    pub centred: bool,
 }
 
 /// One row of a stacked callout, in the stack's local coordinates (#431): its text box's
@@ -213,6 +216,7 @@ impl Layout {
             width,
             height,
             clear,
+            centred: false,
         })
     }
     /// Keep a clear space (its corners, in a plane of `normal`) free of later callouts.

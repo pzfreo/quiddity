@@ -2292,6 +2292,18 @@ space's `origin` (the text box's lower-left, also for a datum's frame and a datu
 which are otherwise placed at their centres), its x axis the text direction, its z axis the
 plane's normal and its line spacing the text height.
 
+The label and its space together are the callout's slot. Unless the caller says it draws in the
+space (`LayoutOptions::draws_in_clear_space`, for an inspection balloon, say), the label stands
+centred in its slot: the layout is the same, each slot in the same place, but the label, its frame
+and its leader's end move back toward the space by half the space's width, leaving that half-width
+free either side of it. A file written so shows a generic viewer its labels centred, not offset from
+their leaders. With `draws_in_clear_space` the label stands at the slot's end against the space, as
+above, and the space is free for the caller's drawing. The reported `Graphic.clear_space` is the
+same either way; its `centred` says which the label is. To draw in a centred callout's space, move
+its label and its leader's end by half the width along `x_axis`, which gives exactly the layout
+written with `draws_in_clear_space`. A measured dimension's label and a surface symbol (which
+stands on its surface) are never moved, whatever the request.
+
 A measured dimension (one drawn with extension lines) is the exception: its space stands outside
 its extension lines, a fifth of a text height beyond the extension line at the dimension line's
 text-start end, level with its text box, so that it is not inside the measured span; `origin` is
@@ -2300,10 +2312,19 @@ lower-left, and its `geometric_set` holds, beside the axis placement, one `carte
 dimension line's text-start end.
 
 Read back with the same request, a callout's clear space is computed only from its annotation
-placeholder by the same rules: origin, axes and line spacing, nothing else. A callout without a
+placeholder by the same rules: origin, axes and line spacing, nothing else. Without
+`draws_in_clear_space` (a centred file), the placeholder is the centred label's lower-left, and the
+space's `origin` stands half the space's width along `x_axis` from it, reported with `centred`;
+a placeholder whose `geometric_set` is named `surface roughness`, or holds a point (below), is
+never taken as centred. So read a file back with the options it was written with: a centred file
+read with `draws_in_clear_space` set would place each space half its width off. A caller that
+reads a centred file back and then draws balloons reads it with the centred options, draws each
+balloon in the reported space and moves the label and its leader's end by half the width, as when
+generating. A callout without a
 placeholder reports none, and the strokes are never measured for it. Every file is read the same
 way, as standard AP242, whoever wrote it; `clear` is then whether no read-back callout ink in the
-space's plane lies inside it. A placeholder whose `geometric_set` holds a `cartesian_point` beside
+space's plane lies inside it, a centred callout's own label and leader excepted (they move out
+of the space when the caller draws in it). A placeholder whose `geometric_set` holds a `cartesian_point` beside
 its axis placement has its space a fifth of a text height beyond that point, against the text
 direction, level with the text box; a set without a point has its space beside the text start. Read-back takes the first `cartesian_point` in a placeholder's `geometric_set` as that end,
 whoever wrote the file, so a file from other software that carries such a point also gets the space

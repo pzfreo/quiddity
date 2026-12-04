@@ -61,10 +61,15 @@ pub struct Graphic {
 }
 
 /// A clear space beside a callout's text start (#431), in model millimetres: `origin` is its
-/// corner on the text start edge (the text box's lower-left), and it spans
-/// `origin − u·x_axis + v·(normal × x_axis)`, `0 ≤ u ≤ width`, `0 ≤ v ≤ height`. Generated,
-/// `clear` says the callout was placed at a spot clear of the part and the other graphics; read
-/// back from a file, that no read-back callout ink in its plane lies inside it.
+/// corner on the text start edge (where the label's text box lower-left stands when the caller
+/// draws in the space), and it spans `origin − u·x_axis + v·(normal × x_axis)`,
+/// `0 ≤ u ≤ width`, `0 ≤ v ≤ height`. Generated, `clear` says the callout was placed at a spot
+/// clear of the part and the other graphics; read back from a file, that no read-back callout
+/// ink in its plane lies inside it, a centred callout's own label and leader excepted.
+/// `centred` says the label stands centred in its slot, the label and the space together
+/// (`pmi::write::LayoutOptions::draws_in_clear_space` unset): its text box lower-left at
+/// `origin − (width / 2)·x_axis`, its leader's end moved by the same. To draw in the space, move
+/// the label and its leader's end by `(width / 2)·x_axis`.
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
 #[serde(deny_unknown_fields)]
@@ -76,6 +81,7 @@ pub struct ClearSpace {
     pub width: f64,
     pub height: f64,
     pub clear: bool,
+    pub centred: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -546,17 +552,19 @@ pub fn read_with_layout(
         .iter()
         .map(|p| (p.id.clone(), p.normal))
         .collect();
-    // Every read-back callout's ink, with its plane's normal where known.
-    type Ink = (Option<[f64; 3]>, Vec<[f64; 3]>);
+    // Every read-back callout's ink, with its plane's normal where known and its graphic.
+    type Key = (Option<String>, String, Vec<u64>);
+    type Ink = (Option<[f64; 3]>, Vec<[f64; 3]>, Key);
+    let key = |g: &Graphic| (g.id.clone(), g.name.clone(), g.step_ids.clone());
     let mut ink: Vec<Ink> = Vec::new();
     let mut seen = BTreeSet::new();
     for g in out.items.values().flatten().chain(&out.unlinked) {
-        if !seen.insert((g.id.clone(), g.name.clone(), g.step_ids.clone())) {
+        if !seen.insert(key(g)) {
             continue;
         }
         let normal = g.plane_id.as_ref().and_then(|id| normals.get(id).copied());
         for line in &g.polylines {
-            ink.push((normal, line.clone()));
+            ink.push((normal, line.clone(), key(g)));
         }
     }
     let space_of = |g: &Graphic| -> Option<ClearSpace> {
@@ -565,15 +573,34 @@ pub fn read_with_layout(
         })?;
         let h = p.line_spacing.filter(|h| *h > 0.)?;
         // A measured dimension's line end beside the axis placement: its space stands beyond.
-        let corners = match placeholder_point(doc, g, p) {
+        // Else, written centred in its slot (no caller drawing in the space), the placeholder is
+        // the centred label's lower-left and the space's corner half its width along; a surface
+        // symbol, standing on its surface, is never centred.
+        let end = placeholder_point(doc, g, p);
+        let shift = if end.is_none()
+            && placeholder_set_name(doc, g).as_deref() != Some("surface roughness")
+        {
+            layout.centring_shift(h)
+        } else {
+            0.
+        };
+        let centred = shift > 0.;
+        let corners = match end {
             Some(end) => layout.clear_space_corners_beyond(p.origin, p.x_axis, p.normal, h, end)?,
-            None => layout.clear_space_corners(p.origin, p.x_axis, p.normal, h)?,
+            None => layout.clear_space_corners(
+                geom::add(p.origin, geom::scale(geom::unit(p.x_axis)?, shift)),
+                p.x_axis,
+                p.normal,
+                h,
+            )?,
         };
         let size = layout.clear_space_beside_text?.map(|v| v * h);
         let normal = geom::unit(p.normal)?;
         let near = |q: [f64; 3]| geom::dot(geom::sub(q, corners[0]), normal).abs() <= 0.5 * h;
-        let clear = ink.iter().all(|(n, line)| {
-            n.is_some_and(|n| geom::dot(n, normal).abs() < 1. - 1e-6)
+        let own = key(g);
+        let clear = ink.iter().all(|(n, line, of)| {
+            (centred && *of == own)
+                || n.is_some_and(|n| geom::dot(n, normal).abs() < 1. - 1e-6)
                 || line.windows(2).all(|s| {
                     !(near(s[0]) && near(s[1]))
                         || crate::geom::segment_clears_quad(
@@ -591,6 +618,7 @@ pub fn read_with_layout(
             width: size[0],
             height: size[1],
             clear,
+            centred,
         })
     };
     for g in out
@@ -602,6 +630,24 @@ pub fn read_with_layout(
         g.clear_space = space_of(g);
     }
     Ok(out)
+}
+
+/// The name of a callout's annotation placeholder's `geometric_set` (#431): the presented
+/// annotation type, `surface roughness` for a surface symbol.
+fn placeholder_set_name(doc: &Document, g: &Graphic) -> Option<String> {
+    g.step_ids.iter().find_map(|&axis| {
+        if !is(doc, axis, "axis2_placement_3d") {
+            return None;
+        }
+        let set = doc.referrers(axis).iter().copied().find(|&r| {
+            is(doc, r, "geometric_set")
+                && doc
+                    .referrers(r)
+                    .iter()
+                    .any(|&o| is(doc, o, "annotation_placeholder_occurrence"))
+        })?;
+        Some(text(attr(doc, set, "representation_item", "name")).to_string())
+    })
 }
 
 /// The `cartesian_point` a callout's annotation placeholder's `geometric_set` holds beside its
@@ -1182,6 +1228,7 @@ fn arrange(
         kept: Vec::new(),
         obstacles,
         clear_space: layout.clear_space_beside_text,
+        draws_in_clear_space: layout.draws_in_clear_space,
     })
     .map_err(Error)?;
     let warnings = laid.warnings.clone();
@@ -1250,6 +1297,7 @@ fn arrange(
             width: s.width,
             height: s.height,
             clear: s.clear,
+            centred: s.centred,
         });
         out.planes.push(plane);
         // A datum target drawn on its surface: that occurrence follows, as written and read.

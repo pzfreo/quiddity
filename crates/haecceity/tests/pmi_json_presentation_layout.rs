@@ -753,11 +753,12 @@ fn clear_spaces_touch_their_own_callout_and_nothing_else_enters_them() {
         vec![(semantic, part), (ctc, ctc_part)]
     };
     for (semantic, part) in &parts {
+        // Drawn in by the caller, the space stays free beside the label.
         let p = presentation::generated_with_layout(
             semantic,
             part,
             &Presentation::default(),
-            &spaced(),
+            &spaced().drawing_in_clear_space(),
         )
         .unwrap()
         .presentation;
@@ -891,6 +892,132 @@ fn clear_spaces_touch_their_own_callout_and_nothing_else_enters_them() {
         }
     }
     assert!(checked > 10, "{checked} clear spaces checked");
+}
+
+#[test]
+fn without_drawing_in_its_space_a_label_stands_centred_in_its_slot() {
+    let (_, semantic, part) = plate();
+    let laid = |o: pmi::write::LayoutOptions| {
+        presentation::generated_with_layout(&semantic, &part, &Presentation::default(), &o)
+            .unwrap()
+            .presentation
+    };
+    let centred = laid(spaced());
+    let beside = laid(spaced().drawing_in_clear_space());
+    let extent = part.bounds().max_extent();
+    let close = |a: [f64; 3], b: [f64; 3]| (0..3).all(|k| (a[k] - b[k]).abs() <= 1e-6 * extent);
+    let mut moved = 0;
+    for (c, b) in graphics(&centred).into_iter().zip(graphics(&beside)) {
+        assert_eq!(c.id, b.id);
+        let (Some(cs), Some(bs)) = (&c.clear_space, &b.clear_space) else {
+            assert_eq!(c.polylines, b.polylines, "{}", c.name);
+            continue;
+        };
+        // One layout: the same slot either way.
+        assert!(same_space(cs, bs, extent) && !bs.centred, "{}", c.name);
+        if !cs.centred {
+            assert_eq!(c.polylines, b.polylines, "{}", c.name);
+            continue;
+        }
+        moved += 1;
+        let shift = scale(cs.x_axis, -cs.width / 2.);
+        let along = |q: [f64; 3]| dot(sub(q, cs.origin), cs.x_axis);
+        let roles = c.polyline_roles.clone().unwrap();
+        let last = c.polylines.len() - 1;
+        let (mut label, mut slot) = ([f64::INFINITY, f64::NEG_INFINITY], -cs.width);
+        for (i, (cl, bl)) in c.polylines.iter().zip(&b.polylines).enumerate() {
+            if i == last && roles[i] == presentation::PolylineRole::Leader {
+                // From the same point on the feature to the same point of the moved label.
+                assert!(close(cl[0], bl[0]), "{}: leader start", c.name);
+                assert!(
+                    close(*cl.last().unwrap(), add(*bl.last().unwrap(), shift)),
+                    "{}: leader end",
+                    c.name
+                );
+                continue;
+            }
+            let translated =
+                cl.len() == bl.len() && cl.iter().zip(bl).all(|(p, q)| close(*p, add(*q, shift)));
+            assert!(
+                translated || (roles[i] == presentation::PolylineRole::Symbol && cl == bl),
+                "{}: line {i} ({:?}) not moved with its label",
+                c.name,
+                roles[i]
+            );
+            if translated {
+                for (&p, &q) in cl.iter().zip(bl) {
+                    label = [label[0].min(along(p)), label[1].max(along(p))];
+                    slot = slot.max(along(q));
+                }
+            }
+        }
+        // The slot runs from the space's far edge to the label's end beside it; the centred
+        // label's ink is centred in it, but for the text's own lead-in at its start.
+        let lead = label[0] + 0.5 * cs.width;
+        assert!(lead >= -1e-6 * extent, "{}: label before its slot", c.name);
+        let spare = [label[0] + cs.width, slot - label[1]];
+        assert!(
+            (spare[0] - lead - spare[1]).abs() <= 1e-6 * extent,
+            "{}: spare {spare:?}, lead {lead}",
+            c.name
+        );
+    }
+    assert!(moved > 3, "{moved} labels centred");
+}
+
+#[test]
+fn a_centred_file_read_back_finds_its_slot() {
+    let (doc, semantic, part) = plate();
+    let defs = read_part_definitions(doc.bytes()).unwrap();
+    let extent = part.bounds().max_extent();
+    for options in [spaced(), spaced().drawing_in_clear_space()] {
+        let generated = presentation::generated_with_layout(
+            &semantic,
+            &part,
+            &Presentation::default(),
+            &options,
+        )
+        .unwrap()
+        .presentation;
+        let (bytes, _) = json::write_with_layout(
+            &doc,
+            &defs,
+            &[(PartId(0), semantic.clone())],
+            pmi::write::PresentationPolicy::default(),
+            &[],
+            &options,
+        )
+        .unwrap();
+        let written = Document::parse(bytes).unwrap();
+        let wdefs = read_part_definitions(written.bytes()).unwrap();
+        let wread = pmi::read(&written, &wdefs).unwrap();
+        let wsemantic =
+            json::identify(wread.parts[0].clone(), Some(&wread.identifiers.parts[0])).unwrap();
+        let back =
+            presentation::read_with_layout(&written, &wread, PartId(0), &wsemantic, &options)
+                .unwrap();
+        let mut centred = 0;
+        for (id, gs) in &generated.items {
+            for g in gs {
+                let Some(s) = &g.clear_space else { continue };
+                let r = back
+                    .items
+                    .get(id)
+                    .into_iter()
+                    .flatten()
+                    .find_map(|r| r.clear_space.as_ref().filter(|r| same_space(s, r, extent)))
+                    .unwrap_or_else(|| panic!("{id} {}: slot not read back {s:?}", g.name));
+                assert_eq!(r.centred, s.centred, "{id} {}", g.name);
+                assert!(r.clear || !s.clear, "{id} {}: read back not clear", g.name);
+                centred += usize::from(r.centred);
+            }
+        }
+        assert_eq!(
+            centred > 3,
+            !options.draws_in_clear_space,
+            "{centred} centred"
+        );
+    }
 }
 
 fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {

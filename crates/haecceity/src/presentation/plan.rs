@@ -55,6 +55,9 @@ pub(crate) struct Input<'a> {
     pub obstacles: Vec<Obstacle>,
     /// The clear space asked for beside each callout's text start, in text heights (#431).
     pub clear_space: Option<[f64; 2]>,
+    /// Whether the caller draws in each clear space; else each label stands centred in its
+    /// slot (`pmi::write::LayoutOptions::draws_in_clear_space`).
+    pub draws_in_clear_space: bool,
 }
 
 /// A fixed graphic the layout keeps clear of (`json::presentation::generated_around`).
@@ -1060,7 +1063,38 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
     // #431: each callout's clear space by the one rule, from its placement.
     let mut clear_spaces = BTreeMap::new();
     let mut text_corners = BTreeMap::new();
+    let options = crate::pmi::write::LayoutOptions {
+        clear_space_beside_text: inp.clear_space,
+        draws_in_clear_space: inp.draws_in_clear_space,
+    };
     if inp.clear_space.is_some() {
+        // Unless the caller draws in the spaces, each label stands centred in its slot (its
+        // label and its space), half the space's width back toward the space: laid out as
+        // before, only the label and its leader's end move. A measured dimension's space is
+        // beyond its extension line and a surface symbol stands on its surface: neither moves.
+        let shift = options.centring_shift(local_layout.text_height());
+        let centred: BTreeSet<usize> = drawn
+            .keys()
+            .copied()
+            .filter(|&i| {
+                shift > 0.
+                    && !dimension_ends.contains_key(&i)
+                    && !matches!(graphics[i].1, "note" | "surface roughness")
+                    && !graphics[i].4.is_empty()
+            })
+            .collect();
+        for (&i, (c, p)) in drawn.iter_mut() {
+            if !centred.contains(&i) {
+                continue;
+            }
+            let delta = crate::geom::scale(p.along, -shift);
+            let text = c.polylines().len();
+            centre_in_slot(&mut graphics[i].4, text, delta, p.along);
+            centre_in_slot(&mut p.lines, text, delta, p.along);
+            p.origin = crate::geom::add(p.origin, delta);
+            p.text_origin = crate::geom::add(p.text_origin, delta);
+            graphics[i].3[0] = p.origin;
+        }
         for (&i, (c, p)) in &drawn {
             if graphics[i].1 == "note" || graphics[i].4.is_empty() {
                 continue;
@@ -1068,12 +1102,14 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
             let clear = !unclear.contains(&c.notation());
             if let Some(mut space) = local_layout.clear_space_of(c, p, clear) {
                 text_corners.insert(i, space.origin);
+                if centred.contains(&i) {
+                    space.origin =
+                        crate::geom::add(space.origin, crate::geom::scale(space.x_axis, shift));
+                    space.centred = true;
+                }
                 // A measured dimension's, beyond its line end, by the rule read-back uses.
                 if let Some(end) = dimension_ends.get(&i)
-                    && let Some(corners) = (crate::pmi::write::LayoutOptions {
-                        clear_space_beside_text: inp.clear_space,
-                    })
-                    .clear_space_corners_beyond(
+                    && let Some(corners) = options.clear_space_corners_beyond(
                         space.origin,
                         space.x_axis,
                         space.normal,
@@ -1103,6 +1139,39 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
         text_corners,
         dimension_ends,
     })
+}
+
+/// Move a callout's label, its first `text` lines, by `delta` along its text direction `along`
+/// (#431: centred in its slot), and its leader's end, the last line's last point, with it: the
+/// leader then ends at the same point of the label, its shoulder along `along` lengthened or a
+/// shoulder added.
+#[cfg(feature = "presentation")]
+fn centre_in_slot(lines: &mut [Vec<V3>], text: usize, delta: V3, along: V3) {
+    use crate::geom;
+    let round = |p: V3| p.map(|x| (x * 1e6).round() / 1e6 + 0.);
+    for line in lines.iter_mut().take(text) {
+        for q in line.iter_mut() {
+            *q = round(geom::add(*q, delta));
+        }
+    }
+    if lines.len() <= text {
+        return;
+    }
+    let Some(leader) = lines.last_mut() else {
+        return;
+    };
+    let n = leader.len();
+    if n < 2 {
+        return;
+    }
+    let end = round(geom::add(leader[n - 1], delta));
+    let last = geom::sub(leader[n - 1], leader[n - 2]);
+    let shoulder = geom::norm(geom::cross(last, along)) <= 1e-9 * geom::norm(last).max(1e-300);
+    if shoulder {
+        leader[n - 1] = end;
+    } else {
+        leader.push(end);
+    }
 }
 
 /// A target's ink on its surface, `at(u, v)` mapping the placement's XY plane (§6.6.1
