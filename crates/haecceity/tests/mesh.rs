@@ -219,6 +219,26 @@ fn square_mesh_distinguishes_a_selected_trim_from_the_spatial_fallback() {
     );
 }
 
+/// A spherical cap closed by a seam meridian to its pole (control-knob.step face 29, #501): the
+/// seam circle's start vertex lies at its parameter 2π less a rounding error, a turn along the
+/// seam's line pcurve. Its latitude there is past the pole, and the mesh covered the sphere.
+#[test]
+fn a_cap_with_a_seam_to_its_pole_meshes_its_own_area() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/sphere-cap-seam.step");
+    let part = read_step_file(&path).unwrap();
+    // 2πRh: radius 57.25, from z = 16 to the pole at z = 18.
+    let exact = std::f64::consts::TAU * 57.25 * 2.0;
+    let area = part.face_moments(0).unwrap().area;
+    assert!((area / exact - 1.0).abs() < 1e-9, "moments {area}");
+    let mesh = part.triangulate(0, deflection(&part), ANGULAR).unwrap();
+    assert!(
+        (mesh.area() / exact - 1.0).abs() < 0.01,
+        "mesh {}",
+        mesh.area()
+    );
+}
+
 #[test]
 fn selected_trim_mesh_agrees_with_the_independent_cgb243_area() {
     let Some(dir) = common::corpus_dir() else {
