@@ -76,7 +76,7 @@ use crate::features::sheet_metal::KFactor;
 use crate::kernel::p21;
 use crate::kernel::pmi::write::{Mode, PresentationPolicy};
 use crate::kernel::pmi::{self, PartId, PartPmi, Snapshot};
-use crate::kernel::step::{PartDefinition, read_part_definitions};
+use crate::kernel::step::{PartDefinition, read_part_definitions, read_pmi_part_definitions};
 use crate::part_input;
 use crate::pmi_json::{self, Binding};
 use crate::serve::{self, Failure};
@@ -622,8 +622,16 @@ fn validate(path: &str) -> u8 {
     }
 }
 
+/// A STEP file's text and its distinct parts for reading PMI: a file with no solid or shell
+/// that carries PMI gives its parts without geometry.
+fn pmi_part_definitions(path: &str) -> Result<(Input, Vec<PartDefinition>), String> {
+    let bytes = step_bytes(path)?;
+    let defs = read_pmi_part_definitions(&bytes.step).map_err(|e| format!("{path}: {e}"))?;
+    Ok((bytes, defs))
+}
+
 fn pmi_read(path: &str, part: Option<usize>) -> Result<String, String> {
-    let (bytes, defs) = part_definitions(path)?;
+    let (bytes, defs) = pmi_part_definitions(path)?;
     if let Some(n) = part
         && n >= defs.len()
     {
@@ -644,7 +652,7 @@ fn pmi_read(path: &str, part: Option<usize>) -> Result<String, String> {
 }
 
 fn pmi_check(path: &str, json: &str) -> Result<String, String> {
-    let (bytes, defs) = part_definitions(path)?;
+    let (bytes, defs) = pmi_part_definitions(path)?;
     let text = std::fs::read_to_string(json).map_err(|e| format!("{json}: {e}"))?;
     let value = pmi_json::parse(&text).map_err(|e| format!("{json}: not JSON ({e})"))?;
     let document = pmi_json::document_from_json(&value).map_err(|e| format!("{json}: {e}"))?;

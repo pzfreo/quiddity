@@ -3639,10 +3639,9 @@ impl PartPmi {
                     }
                 }
             }
+            // A feature may name no item: a part read without geometry (a file with no solid
+            // or shell) has such features. The writer refuses them.
             match f {
-                Feature::Items(items) if items.is_empty() => {
-                    bad(format!("feature {i} has no items"));
-                }
                 Feature::Group { members, .. } | Feature::Derived { from: members, .. } => {
                     for m in members {
                         if m.0 >= nf || is_datum(*m) {

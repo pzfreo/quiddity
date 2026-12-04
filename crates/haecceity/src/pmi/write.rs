@@ -3245,6 +3245,13 @@ impl<'a> PartPlan<'a> {
         }
         for (i, f) in p.features.iter().enumerate() {
             match f {
+                // Read from a part with no geometry: written, it would be one shape aspect with
+                // every other such feature (features of equal content are one, below).
+                Feature::Items(items) if items.is_empty() => self.refuse(
+                    ItemRef::Feature(i),
+                    "a feature with no items identifies no face, edge or geometry of the part, \
+                     and cannot be written",
+                ),
                 Feature::Items(items) => {
                     for a in items {
                         match *a {
