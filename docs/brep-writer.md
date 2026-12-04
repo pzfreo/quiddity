@@ -50,9 +50,10 @@ so these volumes can differ.
 `quiddity brep <file.step> -o <out.step> --pmi <pmi.json>` writes the part with the PMI in a
 `quiddity-pmi` document instead of the file's, so PMI can be edited as JSON and written with the
 B-rep to a new file: `quiddity pmi read` the file, edit the JSON, `quiddity pmi check` it, then
-`brep --pmi`. The document must be bound to the input file (its sha256 and reader version, so
-its face and edge numbers are the file's), the file must have one part, and the document must
-name it; otherwise nothing is written. What the writer cannot carry is reported as before.
+`brep --pmi`. The document must be bound to the input file (its sha256, so its face and edge
+numbers are the file's), the file must have one part, and the document must name it; otherwise
+nothing is written. A document read by another reader version is written as it states, and
+the printed JSON's `pmi.findings` lists a `conflict` for each item this reader reads differently. What the writer cannot carry is reported as before.
 
 ## What is written
 

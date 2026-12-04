@@ -6,6 +6,31 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ## Unreleased
 
+### Added
+
+- `quiddity::pmi_json::reader_differences(&Document, &PmiRead) -> Vec<Finding>`: for a document
+  read by another reader version, a `conflict` finding for each item of its parts that it and
+  this reader's reading of the file do not both state, compared as stated
+  (`differences_as_stated`); `entity` is the item's kind (`"dimension"`, `"tolerance"`, …) and
+  the detail gives the item as that side has it. Empty for a document of this reader.
+
+### Changed
+
+- A PMI document read by another reader version is no longer refused. `pmi_json::check_against`
+  (signature unchanged) still refuses another file (`binding.sha256`) but not another
+  `binding.reader`; `pmi check` re-reads the file and adds a `conflict` finding to the
+  document's findings for each item this reader reads differently, e.g. "the document
+  (haecceity-pmi-read/19) states this dimension, which haecceity-pmi-read/20 does not read
+  from the file: size Diameter of [face 55] …" and "haecceity-pmi-read/20 reads this dimension
+  from the file, which the document (haecceity-pmi-read/19) does not state: …". `pmi write`
+  and `brep --pmi` write the document as it states; the same findings come first in the
+  `findings` that `pmi write` prints, and in a new optional `pmi.findings` list in the JSON
+  `brep` prints.
+  The 0.7.1-rc.1 notes above that a 0.7.0 document (reader /19) "is refused" and that
+  `check_against` "refuses a document read by /19" no longer hold: such a document is
+  accepted, with a warning for each item this reader reads differently. The document format
+  version is unchanged.
+
 ### Fixed
 
 - A face bounded by two loops that each run round a cylinder is measured wherever the part is
