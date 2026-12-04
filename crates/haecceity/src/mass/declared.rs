@@ -1259,6 +1259,15 @@ fn resolve_interval(
                 a.min(b) >= lo - eps && a.max(b) <= hi + eps
             }
         });
+        // A sphere's latitude is not periodic, though its evaluator is: an interval a turn
+        // along a periodic edge's line pcurve still meets the vertices, from the wrong latitude.
+        let latitude = |t| {
+            !matches!(surface, Surface::Sphere { .. })
+                || curve.value(t)[1].abs() <= std::f64::consts::FRAC_PI_2 + 1e-9
+        };
+        if !(latitude(a) && latitude(b)) {
+            return false;
+        }
         // A bounded NURBS evaluator clamps outside parameters to its endpoint.
         // Such a match must not suppress inversion of the pcurve's own endpoints.
         let on_surface = |t| carrier_uv(surface, spans, curve.value(t), &spend).is_some();

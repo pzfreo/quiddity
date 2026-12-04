@@ -68,3 +68,10 @@ along its length, built by `twisted-ribbon-unconverged.py` (build123d 0.11.0, OC
 STEP export, then `gzip -9 -n`). At deflection 0.04612 mm and 0.3 rad refinement stops at
 its vertex cap, unconverged, as in 0.6.0; `an_unconverged_ribbon_is_meshed_once` in
 `tests/mesh.rs` bounds how often `Part::mesh` meshes it.
+
+## Spherical cap with a seam to its pole
+
+`sphere-cap-seam.step` is face 29 of `planex2d_cleanroom/control-knob.step` in the
+quiddity corpus (Apache-2.0), cut down to one face: a cap of radius 57.25 mm from z = 16
+to the pole at z = 18, closed by a seam meridian. Its seam circle's start vertex lies a
+rounding error short of a turn, which once meshed the whole sphere (#501).
