@@ -247,7 +247,10 @@ fn a_wide_torus_band_meshes_its_own_side() {
         read_step_file(&common::fixtures().join("ap242/nist/nist_ftc_11_asme1_ap242-e3.stp.gz"))
             .unwrap();
     let area = part.face_moments(3).unwrap().area;
-    let mesh = part.mesh(deflection(&part), ANGULAR).swap_remove(3).unwrap();
+    let mesh = part
+        .mesh(deflection(&part), ANGULAR)
+        .swap_remove(3)
+        .unwrap();
     assert!(
         (mesh.area() / area - 1.0).abs() < 0.01,
         "mesh {} for moments {area}",
