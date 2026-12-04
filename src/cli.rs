@@ -24,14 +24,18 @@
 //! the reader's findings, in the versioned JSON form of `crate::pmi_json`.
 //!
 //! `quiddity pmi check <file.step> <pmi.json>`: decodes a PMI document and checks it against
-//! the file (binding, part indices and names, face and edge numbers, the model's invariants);
-//! prints the document in its canonical form, or refuses naming the JSON path.
+//! the file (its sha256, part indices and names, face and edge numbers, the model's
+//! invariants); prints the document in its canonical form, or refuses naming the JSON path. A
+//! document read by another PMI reader version is accepted; a `conflict` finding is added for
+//! each item this reader reads differently from the file.
 //!
 //! `quiddity pmi write <file.step> <pmi.json> -o <out.step> [--mode add|replace|remove]
 //! [--presentation refuse|remove]`: writes the document's parts (all in one `pmi::write`) into
 //! the file as AP242 semantic PMI — beside each part's PMI (`add`, the default), in place of it
 //! (`replace`), or removing it (`remove`, each part's `pmi` empty) — keeping every other byte.
-//! The document must be bound to this file and reader (`pmi read`, `pmi check`). Replace and
+//! The document must be bound to this file (`pmi read`, `pmi check`); one read by another
+//! reader version is written as it states, and the printed findings start with a `conflict`
+//! for each item this reader reads differently from the input. Replace and
 //! remove take the presentation of the PMI they remove with it (`--presentation remove`, the
 //! default) or refuse naming it (`--presentation refuse`). The output is written to a temporary
 //! file beside `out.step` (gzipped when its name ends in `.gz`), read back with `pmi::read` and
@@ -655,13 +659,31 @@ fn pmi_check(path: &str, json: &str) -> Result<String, String> {
     let (bytes, defs) = pmi_part_definitions(path)?;
     let text = std::fs::read_to_string(json).map_err(|e| format!("{json}: {e}"))?;
     let value = pmi_json::parse(&text).map_err(|e| format!("{json}: not JSON ({e})"))?;
-    let document = pmi_json::document_from_json(&value).map_err(|e| format!("{json}: {e}"))?;
+    let mut document = pmi_json::document_from_json(&value).map_err(|e| format!("{json}: {e}"))?;
     pmi_json::check_against(&document, bytes.binding_bytes(), &defs)
         .map_err(|e| format!("{json}: {e}"))?;
+    let warnings = another_readers_differences(&document, &bytes, &defs, path)?;
+    document.findings.extend(warnings);
     Ok(
         serde_json::to_string_pretty(&pmi_json::document_to_json(&document))
             .expect("JSON serialises"),
     )
+}
+
+/// For a document read by another reader version, where this reader reads the file differently
+/// (`pmi_json::reader_differences`); nothing, without reading the file, for this reader's.
+fn another_readers_differences(
+    document: &pmi_json::Document,
+    bytes: &Input,
+    defs: &[PartDefinition],
+    path: &str,
+) -> Result<Vec<crate::kernel::pmi::Finding>, String> {
+    if document.binding.reader == pmi_json::READER {
+        return Ok(Vec::new());
+    }
+    let doc = p21::Document::parse(bytes.step.clone()).map_err(|e| format!("{path}: {e}"))?;
+    let read = crate::kernel::pmi::read(&doc, defs).map_err(|e| format!("{path}: {e}"))?;
+    Ok(pmi_json::reader_differences(document, &read))
 }
 
 /// `brep`'s arguments.
@@ -694,6 +716,8 @@ fn brep(args: &BrepArgs) -> Result<String, String> {
     let items = |p: &PartPmi| pmi::write::differences_as_stated(&PartPmi::default(), p).len();
     // A PMI document given with --pmi is the written part's PMI, in place of the file's: it must
     // be bound to this file (`pmi read`, `pmi check`) and name its only part.
+    // Where this reader reads the file differently from a document of another reader version.
+    let mut warnings = Vec::new();
     let given = match &args.pmi {
         None => None,
         Some(json) => {
@@ -704,6 +728,7 @@ fn brep(args: &BrepArgs) -> Result<String, String> {
                 pmi_json::document_from_json(&value).map_err(|e| format!("{json}: {e}"))?;
             pmi_json::check_against(&document, bytes.binding_bytes(), &defs)
                 .map_err(|e| format!("{json}: {e}"))?;
+            warnings = another_readers_differences(&document, &bytes, &defs, path)?;
             if defs.len() != 1 {
                 return Err(format!(
                     "{json}: {path} has {} parts; a write carries one part's PMI",
@@ -774,7 +799,7 @@ fn brep(args: &BrepArgs) -> Result<String, String> {
         written
     };
     std::fs::write(out, file_bytes).map_err(|e| format!("{out}: {e}"))?;
-    let pmi_json = serde_json::json!({
+    let mut pmi_json = serde_json::json!({
         "carried_items": report.pmi.as_ref().map_or(0, |c| items(&c.written)),
         "refused": report.pmi.as_ref().map_or_else(Vec::new, |c| c
             .refused
@@ -783,6 +808,14 @@ fn brep(args: &BrepArgs) -> Result<String, String> {
             .collect()),
         "parts_not_carried": not_carried,
     });
+    if !warnings.is_empty() {
+        pmi_json["findings"] = serde_json::json!(
+            warnings
+                .iter()
+                .map(pmi_json::finding_json)
+                .collect::<Vec<_>>()
+        );
+    }
     let mut json = serde_json::json!({
         "solids": report.solids,
         "void_shells": report.void_shells,
@@ -910,6 +943,13 @@ fn pmi_write(w: &WriteArgs, mode: Mode, policy: PresentationPolicy) -> Result<St
     let step = &w.step;
     let doc = p21::Document::parse(bytes.step).map_err(|e| format!("{step}: {e}"))?;
     let before = crate::kernel::pmi::read(&doc, &defs).map_err(|e| format!("{step}: {e}"))?;
+    // Only replace states the part's whole PMI: add and remove leave the file's items as they
+    // are, so a comparison with the document there would list every item, not reader changes.
+    let warnings = if mode == Mode::Replace {
+        pmi_json::reader_differences(&document, &before)
+    } else {
+        Vec::new()
+    };
     // A standard is a set member, not an item: adding one the part already states (or stating
     // one twice) is that standard, so it is not written again.
     let pmi: Vec<(PartId, PartPmi)> = document
@@ -1031,6 +1071,7 @@ fn pmi_write(w: &WriteArgs, mode: Mode, policy: PresentationPolicy) -> Result<St
     }
     let mut parts: Vec<PartId> = pmi.iter().map(|(p, _)| *p).collect();
     parts.sort();
+    let findings: Vec<_> = warnings.into_iter().chain(findings).collect();
     let json =
         pmi_json::write_report_json(mode, policy, &parts, &input, &output, &report, &findings);
     Ok(serde_json::to_string_pretty(&json).expect("JSON serialises"))
