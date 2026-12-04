@@ -53,7 +53,8 @@ B-rep to a new file: `quiddity pmi read` the file, edit the JSON, `quiddity pmi 
 `brep --pmi`. The document must be bound to the input file (its sha256, so its face and edge
 numbers are the file's), the file must have one part, and the document must name it; otherwise
 nothing is written. A document read by another reader version is written as it states, and
-the printed JSON's `pmi.findings` lists a `conflict` for each item this reader reads differently. What the writer cannot carry is reported as before.
+the printed JSON's `pmi.findings` lists a `conflict` for each item this reader reads
+differently. What the writer cannot carry is reported as before.
 
 ## What is written
 

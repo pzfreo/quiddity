@@ -24,7 +24,8 @@ in [docs/alpha1.md](docs/alpha1.md).
   from the file: size Diameter of [face 55] …" and "haecceity-pmi-read/20 reads this dimension
   from the file, which the document (haecceity-pmi-read/19) does not state: …". `pmi write`
   and `brep --pmi` write the document as it states; the same findings come first in the
-  `findings` that `pmi write` prints, and in a new optional `pmi.findings` list in the JSON
+  `findings` that `pmi write --mode replace` prints (add and remove keep the file's items, so
+  they are not compared), and in a new optional `pmi.findings` list in the JSON
   `brep` prints.
   The 0.7.1-rc.1 notes above that a 0.7.0 document (reader /19) "is refused" and that
   `check_against` "refuses a document read by /19" no longer hold: such a document is

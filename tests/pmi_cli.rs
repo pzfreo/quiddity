@@ -1215,10 +1215,6 @@ fn pmi_write_refusals_name_the_cause_and_create_nothing() {
     no_temporary_left(&keep, "keep");
 }
 
-/// Add of a standard the part already states (NIST FTC-07's ASME Y14.41-2003) is that standard:
-/// nothing is written, and the output is the input's text. Add of a second material (spool_fits
-/// already names one) is accepted by the writer but fails the read-back (the reader finds two
-/// material names): refused as not verifying, creating nothing.
 /// A document read by another reader version that differs from this reader's reading in one
 /// dimension: `pmi check`, `pmi write` and `brep --pmi` accept it, write it as it states, and
 /// warn with a `conflict` naming the dimension as each side has it.
@@ -1300,6 +1296,10 @@ fn another_readers_document_is_accepted_with_a_warning_per_differing_item() {
     assert!(brep_out.exists(), "brep: the output was not written");
 }
 
+/// Add of a standard the part already states (NIST FTC-07's ASME Y14.41-2003) is that standard:
+/// nothing is written, and the output is the input's text. Add of a second material (spool_fits
+/// already names one) is accepted by the writer but fails the read-back (the reader finds two
+/// material names): refused as not verifying, creating nothing.
 #[test]
 fn pmi_write_add_of_a_stated_standard_writes_nothing_and_a_second_material_does_not_verify() {
     let ftc07 = ap242().join("nist/nist_ftc_07_asme1_ap242-e2.stp.gz");

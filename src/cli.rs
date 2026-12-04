@@ -943,7 +943,13 @@ fn pmi_write(w: &WriteArgs, mode: Mode, policy: PresentationPolicy) -> Result<St
     let step = &w.step;
     let doc = p21::Document::parse(bytes.step).map_err(|e| format!("{step}: {e}"))?;
     let before = crate::kernel::pmi::read(&doc, &defs).map_err(|e| format!("{step}: {e}"))?;
-    let warnings = pmi_json::reader_differences(&document, &before);
+    // Only replace states the part's whole PMI: add and remove leave the file's items as they
+    // are, so a comparison with the document there would list every item, not reader changes.
+    let warnings = if mode == Mode::Replace {
+        pmi_json::reader_differences(&document, &before)
+    } else {
+        Vec::new()
+    };
     // A standard is a set member, not an item: adding one the part already states (or stating
     // one twice) is that standard, so it is not written again.
     let pmi: Vec<(PartId, PartPmi)> = document
