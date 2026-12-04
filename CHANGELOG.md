@@ -8,6 +8,16 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Added
 
+- PMI from a STEP file with no solid or shell: `quiddity pmi read`, `quiddity pmi check` and the
+  Python PMI reader read the parts through `step::read_pmi_part_definitions`, which gives a
+  file with a solid exactly `read_part_definitions`'s parts, and a file with no solid or shell
+  that carries semantic PMI its parts without geometry (`PartDefinition::has_geometry` false).
+  Their PMI is read with values, tolerances and datum labels, every feature naming no item, and
+  a `fact` finding: "the part has no solid or shell: its PMI is read without geometry, and no
+  item identifies a face or edge". `PartPmi::validate` accepts a feature with no items; `pmi
+  write` refuses one ("a feature with no items identifies no face, edge or geometry of the part,
+  and cannot be written"), so such a file's PMI cannot be written back (#457).
+
 - `dimensioning::Input::owned_elsewhere`: faces whose plane the caller's own planner locates. A
   shoulder level with any of them is not located; `plan` reports it as conveyed ("deferred: owned
   by the caller's planner"). Empty by default and in JSON without the field, which plans as
@@ -56,6 +66,11 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Changed
 
+- A file with no solid or shell that carries semantic PMI is refused by the geometry reads
+  (`StepFile::read`, `read_part_definitions` and the commands on them) with
+  `StepError::Incomplete`: "no solid or shell with faces; the file carries PMI (N items), which
+  \`pmi read\` can read without geometry", N counting its dimensions, geometric tolerances and
+  datums. A file with neither keeps "no solid or shell with faces" (#457).
 - PMI JSON read back after a write now differs from the written document in the read-only
   `"instances"` fields above, since the written file states its own instance numbers. Compare
   the two with `without_instances` (Rust `haecceity::json` / `quiddity::pmi_json`, Python
