@@ -12,7 +12,7 @@ in [docs/alpha1.md](docs/alpha1.md).
   placed (#502). Where one loop starts at the parameter halfway round the other (KTH cutting
   tool face 34), the turn's rounding left a gap of a few ulps between that loop's two ends, the
   containment ray from the other loop's midpoint passed through it, and the face's side was
-  read the wrong way round: no area moved, and the part frame refused.
+  read the wrong way round: the moved face had no area, and the part frame was refused.
 
 ## 0.7.1-rc.1 (2026-12-04)
 

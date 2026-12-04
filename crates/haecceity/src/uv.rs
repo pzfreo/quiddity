@@ -157,8 +157,8 @@ impl FaceDomain {
 
 /// Loop segments, as their ends' `(a, b)` coordinates, binned (about one bin per segment) by
 /// their span in the ray's fixed coordinate `a`: over the period when `a` is periodic (a segment
-/// spanning more than half a turn goes in every bin, as which turn it is wrapped to depends on
-/// the query), else over the loops' range. Bins are padded, so a segment is only ever left out
+/// spanning more than half a turn, and a loop's closing segment, goes in every bin, as which turn
+/// it is wrapped to depends on the query), else over the loops' range. Bins are padded, so a segment is only ever left out
 /// of a bin it cannot cross a ray in. A segment along the ray's direction (one `a` at both
 /// ends) crosses no ray and is in no bin; each bin lists its segments from the highest `b` down
 /// (a dense boundary along one side of a face, as cgb243's combs have, fills one bin with
