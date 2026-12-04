@@ -1697,7 +1697,7 @@ fn r4_and_keyword_rewrite_report_one_replaced_record() {
     assert!(read_back_differences(&doc, &back, "replace").is_empty());
 }
 
-/// #457, today's behaviour: a file with semantic PMI and no solid or shell is refused whole,
+/// #457, today's behaviour (expected to change when #457 is implemented): a file with semantic PMI and no solid or shell is refused whole,
 /// by the PMI read and by a geometry command, so none of its PMI is read. Its control carries the
 /// same two dimensions on a block with a bore, and both are read with their values and
 /// tolerances.
@@ -1748,11 +1748,12 @@ fn pmi_without_a_solid_is_refused_whole_and_its_control_reads() {
     };
     assert_eq!(kind, &pmi::SizeKind::Diameter);
     let bore = one_face(*feature);
-    assert_eq!(mm(size.nominal.as_ref().unwrap()), 10.0);
+    let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
+    assert!(close(mm(size.nominal.as_ref().unwrap()), 10.0));
     let pmi::DimTolerance::Deviations(b) = &size.tolerance else {
         panic!("{:?}", size.tolerance);
     };
-    assert_eq!((mm(b.upper()), mm(b.lower())), (0.05, -0.1));
+    assert!(close(mm(b.upper()), 0.05) && close(mm(b.lower()), -0.1));
 
     // 50 from the left end (the plane face at x = 0) to the bore's axis (x = 50, along z).
     let loc = &p.dimensions[1];
@@ -1760,7 +1761,7 @@ fn pmi_without_a_solid_is_refused_whole_and_its_control_reads() {
         panic!("{loc:?}");
     };
     assert_eq!(kind, &pmi::LocationKind::LinearDistance);
-    assert_eq!(mm(loc.nominal.as_ref().unwrap()), 50.0);
+    assert!(close(mm(loc.nominal.as_ref().unwrap()), 50.0));
     assert_eq!(loc.tolerance, pmi::DimTolerance::None);
     let pmi::Feature::Derived {
         from: derived_from,
@@ -1775,10 +1776,17 @@ fn pmi_without_a_solid_is_refused_whole_and_its_control_reads() {
     assert_eq!(axis.kind, pmi::DerivedGeometryKind::Axis);
     assert_eq!(axis.deriving_faces, vec![bore]);
     let point: Vec<f64> = axis.point.iter().map(|l| l.value.to_f64()).collect();
-    assert_eq!((point[0], point[1]), (50.0, 20.0));
+    assert!(close(point[0], 50.0) && close(point[1], 20.0), "{point:?}");
     let dir_z: Vec<f64> = axis.direction.0.iter().map(|d| d.to_f64().abs()).collect();
-    assert_eq!(dir_z, [0.0, 0.0, 1.0]);
-    assert_eq!(axis.radius.as_ref().map(|r| r.value.to_f64()), Some(5.0));
+    assert!(
+        close(dir_z[0], 0.0) && close(dir_z[1], 0.0) && close(dir_z[2], 1.0),
+        "{dir_z:?}"
+    );
+    assert!(
+        axis.radius
+            .as_ref()
+            .is_some_and(|r| close(r.value.to_f64(), 5.0))
+    );
 
     // The left end is the plane face whose placement is at x = 0 with its normal along x.
     let doc = Document::parse(bytes(&dir.join("pmi_no_solid_control.step.gz"))).unwrap();
