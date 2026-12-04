@@ -102,7 +102,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: pzfreo/quiddity-corpus
-          ref: 397cc66839403166a1773f20d2aea44a9bebf1e2
+          ref: ee224ef9ab925be3da8f3d0685c9d1fbfb246955
           path: quiddity-corpus
       - run: rustup toolchain install
       - run: rustup target add wasm32-wasip1

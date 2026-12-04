@@ -549,6 +549,138 @@
    "sha256": "3674e4b01ee0e983c81ed170f0574cda201ad08e0f7b46e05e4f4613400fd5f7"
   },
   {
+   "file": "planex2d_cleanroom/angle-bracket.step",
+   "sha256": "a6eddea11dcedab2916c9382387499cb3d0f43bb20a594d8dd1e9b2076108b7e"
+  },
+  {
+   "file": "planex2d_cleanroom/clevis.step",
+   "sha256": "16f402730a94e22b807061f2a2a56a90b8e9d5ff01e4b9feb731b0f3f7380a2c"
+  },
+  {
+   "file": "planex2d_cleanroom/column-base.step",
+   "sha256": "73bf5204b0ffc2ec2e93f17dbb410a713bbdc55de5af5f366f82e467de11c1b2"
+  },
+  {
+   "file": "planex2d_cleanroom/compression-spring.step",
+   "sha256": "f76f76e9537a970bd3215b11627c3d914d1bd391dc31510a226318888bc4db4a"
+  },
+  {
+   "file": "planex2d_cleanroom/connecting-rod.step",
+   "sha256": "2fbd0c451d4da85ed62774a7447b02524f04823b6df6a7b580a7732946c7ee1f"
+  },
+  {
+   "file": "planex2d_cleanroom/control-knob.step",
+   "sha256": "bd853e0a954c2de991bc292f78ca92dd25b63c0eb4aad7ed465a829d6f9fc16b"
+  },
+  {
+   "file": "planex2d_cleanroom/corner-block.step",
+   "sha256": "609cc10a40fc6935d135d35c7c4ce7df4399314d7664609099915bd10159854f"
+  },
+  {
+   "file": "planex2d_cleanroom/elbow-duct.step",
+   "sha256": "d6624122ad498645666c68c568f689c85b3cbc1fddb5d315733b876b0e2384c9"
+  },
+  {
+   "file": "planex2d_cleanroom/enclosure.step",
+   "sha256": "20ae52c83b28eee67df6efad2bf4ceb2017478027b8d54c6ac3f3e6b2fe78451"
+  },
+  {
+   "file": "planex2d_cleanroom/fork-lever.step",
+   "sha256": "18ce377b6abdf2cd5bf0eaa35d46395032f516638352fa03c60a0210c9d86d84"
+  },
+  {
+   "file": "planex2d_cleanroom/guide-block.step",
+   "sha256": "a2379527b6527541b5f2e325550d8fbe986c76d7adc6b8d7590e6f8f43a51f09"
+  },
+  {
+   "file": "planex2d_cleanroom/handwheel.step",
+   "sha256": "abbd71f863a4e2b54f85d5f495827ba4be5ba63f112e589e71d68aaf34ff4a53"
+  },
+  {
+   "file": "planex2d_cleanroom/hex-standoff.step",
+   "sha256": "a6195b9d0d7b4232a0c321cc10e403da811ad440cba5ee4a95c473663bc50244"
+  },
+  {
+   "file": "planex2d_cleanroom/impeller.step",
+   "sha256": "ccf87bd6ab3877f06781b1eb4e0fab7c775d88dff783ff028037103a5e80daa8"
+  },
+  {
+   "file": "planex2d_cleanroom/inclined-block.step",
+   "sha256": "d19770b10a6016894f4ef813fd2beeae272f8d4f34904e273edf4146e83bebb1"
+  },
+  {
+   "file": "planex2d_cleanroom/manifold-block.step",
+   "sha256": "70fa13fc0f22c87ee81709a1d32e50c01430c5a4ad7c5af57f391525a09dbf5d"
+  },
+  {
+   "file": "planex2d_cleanroom/pillow-block.step",
+   "sha256": "5c761c87d3819ec9ac2bf80a6298d6b39813a885ba8fd73811a315b02d492e87"
+  },
+  {
+   "file": "planex2d_cleanroom/pipe-flange.step",
+   "sha256": "722bc60d009b29179aa98088b3707151290f590df4ec8fa30c4579f46217b5c9"
+  },
+  {
+   "file": "planex2d_cleanroom/pump-cover.step",
+   "sha256": "0b7a85706a1d1ecdc9c00c7a79b7ea0e4d82aca6ef9a1f4d098186ba6d2203c1"
+  },
+  {
+   "file": "planex2d_cleanroom/pump-housing.step",
+   "sha256": "d493a5f739113820901e0521a72280f3af9ff42e30002a20264473511c2340ba"
+  },
+  {
+   "file": "planex2d_cleanroom/pump-rotors-drive.step",
+   "sha256": "429f1e2fff558aff37a2ecd96d0e759a2c6469007af9ec2fe68e289f5affbec0"
+  },
+  {
+   "file": "planex2d_cleanroom/pump-rotors-idler.step",
+   "sha256": "3f0ab4449fde1b94c9a51496b51974ff7a109844a57fd3e12fe775027be4a68c"
+  },
+  {
+   "file": "planex2d_cleanroom/pump-rotors.step",
+   "sha256": "710bc7e56ce0ea5e1e04092ff008ed00013d70d7686c9c19d691e85c212f6eca"
+  },
+  {
+   "file": "planex2d_cleanroom/rocker.step",
+   "sha256": "5b7c0d7a985e54f92008c3980ee00acb8837a7067112ad7dabc9883b7def6da2"
+  },
+  {
+   "file": "planex2d_cleanroom/saddle-support.step",
+   "sha256": "dd1bc78b045f588fd1b763536bd6d8ca146cfd06ddffdd49ffb7c7e63ca15bec"
+  },
+  {
+   "file": "planex2d_cleanroom/shaft-collar.step",
+   "sha256": "3c693e52a399ccf65ff9f7c8975b1f38730680ab0e50bd0bf124893a334e7d46"
+  },
+  {
+   "file": "planex2d_cleanroom/sheet-metal-bracket.step",
+   "sha256": "f6d7a7c24c4538c4fb9c8aa9b3feb9716a561c2783a4faaeb9c7483f81e0c496"
+  },
+  {
+   "file": "planex2d_cleanroom/spur-gear.step",
+   "sha256": "e34d3ec2858c936f027d3c6898f1afbf19365c3dedbf3a38c3269f9218ab900e"
+  },
+  {
+   "file": "planex2d_cleanroom/square-to-round.step",
+   "sha256": "95e3dd7a283e20dca35b01746cabe249967e29fb577b00c10a3989e7b49805b7"
+  },
+  {
+   "file": "planex2d_cleanroom/step-block.step",
+   "sha256": "41f4b4f6dffd2cbfca9268b68abcfc056eeee421df495063a790b5ad8432ad3f"
+  },
+  {
+   "file": "planex2d_cleanroom/stepped-shaft.step",
+   "sha256": "f1907408fc67997c85e14da2223d39c93a4029cdfbfd3bc7640d866dc0b9db67"
+  },
+  {
+   "file": "planex2d_cleanroom/twisted-impeller.step",
+   "sha256": "684baddd261711fbb6b5b55b18f2cc1649b72ec685a384c3e7d057abb6a2d7b7"
+  },
+  {
+   "file": "planex2d_cleanroom/v-belt-pulley.step",
+   "sha256": "767860ab77fd8650f9a593e6a21ce99a8d986eaa357190bd42612c8d29b7dae2"
+  },
+  {
    "file": "text_to_cad/angle-bracket.step",
    "sha256": "c056160beb6f2b6a2551b2449a2a066144f789a91e48661b536a1acb94ab2ba7"
   },
