@@ -418,7 +418,13 @@ impl Layout {
                     .map(|pair| pair.iter().copied().map(at).collect()),
             );
         }
-        let slide = notes_slide(&cells, &self.notes_ink, 0.1 * self.height);
+        let mut slide = notes_slide(&cells, &self.notes_ink, 0.1 * self.height);
+        // A block that has to slide past other ink keeps the same clearance from it as from the
+        // part, so it does not stop a tenth of a text height from a note (#497). A block that
+        // fits where it stands is not moved.
+        if slide > 0. {
+            slide = notes_slide(&cells, &self.notes_ink, gap);
+        }
         let origin = [
             self.bounds.max[0] + gap - ink.min[0],
             self.bounds.centre()[1],

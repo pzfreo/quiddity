@@ -17,6 +17,9 @@ in [docs/alpha1.md](docs/alpha1.md).
   as one line running past the part; it is now drawn on several. The lines made do not count towards the three-line
   paragraph rule, so the text keeps the part's text height; the graphic's text, name and text
   cell still state the one line, and its text placement's box holds every line drawn (#497).
+- The general-notes block, when it has to slide down past other annotation ink, now keeps the
+  same clearance from that ink as from the part (two text heights); it stopped a tenth of a text
+  height from it. A block that is clear where it first stands does not move (#497).
 
 ## 0.7.1-rc.1 (2026-12-04)
 
