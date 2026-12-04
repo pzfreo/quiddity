@@ -775,6 +775,44 @@ fn fixture_faces_mesh_watertight_alone_as_in_the_part() {
     assert!(part.mesh(f64::NAN, ANGULAR).iter().all(|m| m.is_err()));
 }
 
+/// A hole whose first point is not inside the outer polygon as thinned is placed by another of
+/// its points (#506): parts/349d4f2a44971104's walls 1, 3, 5 and 7 hold a bore circle tangent to
+/// their outer loop, with its first point on that side. Each meshes with no folded triangle, its area
+/// within 1% of its moments area, and the part's mesh is watertight.
+#[test]
+fn a_hole_touching_its_outer_loop_at_its_first_point_meshes() {
+    let name = "parts/349d4f2a44971104.step.gz";
+    let part = read_step_file(&common::fixtures().join(name)).unwrap();
+    let meshes = part.mesh(deflection(&part), ANGULAR);
+    for face in [1, 3, 5, 7] {
+        let mesh = meshes[face]
+            .as_ref()
+            .unwrap_or_else(|e| panic!("{name} face {face}: {e}"));
+        let exact = part.face_moments(face).unwrap().area;
+        assert!(
+            (mesh.area() - exact).abs() <= 0.01 * exact,
+            "{name} face {face}: {} against {exact}",
+            mesh.area()
+        );
+        assert_eq!(mesh.folded_dropped.0, 0, "{name} face {face}");
+    }
+    // Watertight: each mesh edge used as often each way (the bore's seam, also the wall's
+    // edge, has four uses and its chords two each way).
+    let mut directed: BTreeMap<(Vertex, Vertex), usize> = BTreeMap::new();
+    for (face, mesh) in meshes.iter().enumerate() {
+        let mesh = mesh.as_ref().unwrap();
+        for t in &mesh.triangles {
+            for i in 0..3 {
+                let ends = (vertex(face, mesh, t[i]), vertex(face, mesh, t[(i + 1) % 3]));
+                *directed.entry(ends).or_default() += 1;
+            }
+        }
+    }
+    for (&(a, b), &n) in &directed {
+        assert_eq!(directed.get(&(b, a)), Some(&n), "{name}: {a:?} to {b:?}");
+    }
+}
+
 #[test]
 fn corpus_faces_mesh_watertight_outward_and_within_deflection() {
     let Some(dir) = common::corpus_dir() else {
