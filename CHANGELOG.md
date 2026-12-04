@@ -4,6 +4,20 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## Unreleased
+
+### Changed
+
+- A long one-line knurl or thread callout or feature note (wider at the part's text height than
+  32% of the part's extent) is now also broken at its spaces, not only after its semicolons:
+  after each "; ", any line still wider than 20 text heights (about 25 capitals, on every part)
+  is wrapped greedily at its spaces, never inside a word (a word wider than that stands whole on
+  its own line). A long note with no semicolon (the
+  write-presentation fixture `source_placements_cube`'s "FLAG 1 MASK BEFORE COATING") was drawn
+  as one line running past the part; it is now drawn on several. The lines made do not count towards the three-line
+  paragraph rule, so the text keeps the part's text height; the graphic's text, name and text
+  cell still state the one line, and its text placement's box holds every line drawn (#497).
+
 ## 0.7.1-rc.1 (2026-12-04)
 
 A release candidate for 0.7.1, for testing. Changes from 0.7.0 follow. No public Rust or Python
