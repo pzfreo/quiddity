@@ -1056,6 +1056,38 @@ fn nist_expected_pmi() {
     check_pinned("nist", &diffs);
 }
 
+/// #454: NIST FTC-06 states its surface profile #348 on #2818, a plain product-definitional
+/// shape aspect of the part with no geometry and no relationship: read on the whole part,
+/// with the nonconformance reported.
+#[test]
+fn tolerance_on_empty_shape_aspect_reads_as_whole_part() {
+    let (r, doc) = read_doc(file_bytes(
+        &common::fixtures().join("ap242/nist/nist_ftc_06_asme1_ap242-e2.stp.gz"),
+    ));
+    let prov = &r.provenance.parts[0].tolerances;
+    let i = (0..prov.len())
+        .find(|&i| root(&doc, &prov[i], &["geometric_tolerance"]) == 348)
+        .expect("#348 read");
+    let t = &r.parts[0].tolerances[i];
+    assert_eq!(t.kind, ToleranceKind::SurfaceProfile);
+    assert_eq!(t.target, ToleranceTarget::WholePart);
+    let found: Vec<_> = r
+        .findings
+        .iter()
+        .filter(|f| f.ids.first() == Some(&348))
+        .map(|f| (f.kind, f.ids.clone(), f.detail.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [(
+            pmi::FindingKind::Nonconformance,
+            vec![348, 2818],
+            "the tolerance is stated on a shape aspect that identifies no geometry, not on the \
+             product_definition_shape (§6.3); read as on the whole part",
+        )]
+    );
+}
+
 fn face_cover(p: &PartPmi, f: pmi::FeatureId) -> Vec<usize> {
     let mut v: Vec<usize> = cover(p, f)
         .into_iter()
@@ -2237,6 +2269,51 @@ fn datum_features_without_faces_are_reported() {
         assert_eq!(findings[0].ids, ids);
         assert_eq!(findings[0].detail, detail);
     }
+}
+
+/// A dimension value item must be named (§5.2). One unnamed value is read as the nominal, with a
+/// finding; with two, which is which cannot be told and the dimension is not read.
+#[test]
+fn one_unnamed_dimension_value_is_read_as_the_nominal() {
+    let base = String::from_utf8(file_bytes(
+        &common::fixtures().join("ap242/specify/bolt_thread_knurl.step.gz"),
+    ))
+    .unwrap();
+    let one = base.replace(
+        "REPRESENTATION_ITEM(\n  'nominal value') );",
+        "REPRESENTATION_ITEM('') );",
+    );
+    assert_ne!(one, base);
+    let r = read_bytes(one.clone().into_bytes());
+    let dims = &r.parts[0].dimensions;
+    assert_eq!(dims.len(), 1);
+    assert!(close(dims[0].nominal.as_ref().unwrap().si(), 6.0));
+    let f: Vec<_> = r.findings.iter().filter(|f| f.ids[0] == 415).collect();
+    assert_eq!(f.len(), 1);
+    assert_eq!(f[0].kind, pmi::FindingKind::Nonconformance);
+    assert!(
+        f[0].detail.ends_with("read as the nominal value"),
+        "{}",
+        f[0].detail
+    );
+
+    let two = one.replace(
+        "SHAPE_DIMENSION_REPRESENTATION('',(#415),",
+        "SHAPE_DIMENSION_REPRESENTATION('',(#415,#1500),",
+    );
+    let at = two.rfind("ENDSEC;").unwrap();
+    let two = format!(
+        "{}#1500=(LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(POSITIVE_LENGTH_MEASURE(7.),#400) REPRESENTATION_ITEM(''));\n{}",
+        &two[..at],
+        &two[at..]
+    );
+    let r = read_bytes(two.into_bytes());
+    assert!(r.parts[0].dimensions.is_empty());
+    assert!(
+        r.findings
+            .iter()
+            .any(|f| f.ids[0] == 415 && f.detail.ends_with("; dimension not read"))
+    );
 }
 
 #[test]

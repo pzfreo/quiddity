@@ -92,9 +92,19 @@ capped at 12% of the feature extent. Tests bound frame leaders by 25% of their t
 extent on all three samples. No sheet layout engine is imported.
 
 Capital height is **0.5 mm + 1.8% of the largest part extent**, converted to the file's units:
-0.68 mm on a 10 mm part, 2.3 mm on the 100 mm plate and 5.9 mm on a 300 mm part. Very wide
-labels are capped at 32% of the part extent; a short linear span retains its fit-between-arrows
-cap. This replaces 0.8%-only text, which was unreadable in the plate's fit view. Unresolved
+0.68 mm on a 10 mm part, 2.3 mm on the 100 mm plate and 5.9 mm on a 300 mm part. Every
+callout, frames and datum flags included, is drawn at that one height, however long it is; the
+placement search finds it room. A one-line knurl or thread callout or note that would be wider
+than 32% of the part extent at that height is broken after each "; ", the semicolon ending its
+line ("⌀10 AFTER KNURL;" over "STRAIGHT KNURL P1"); lines made this way do not count towards a
+paragraph. Three exceptions:
+
+- A paragraph of three or more lines (a long requirements note, or a surface symbol with three
+  or more parameter lines) still shrinks so its width stays within 32% of the part extent, so a
+  long requirements list does not dwarf the part.
+- A datum target's label and circle stay at 5/6 of the height (the stroke font's scale): at the
+  full height the larger circles stand past the #403 proximity bound on NIST CTC-02 (B2, B4, C1).
+- A short linear span retains its fit-between-arrows cap. This replaces 0.8%-only text, which was unreadable in the plate's fit view. Unresolved
 bare-number slots are no longer reserved for dimensions subsequently drawn by the ladder;
 those discarded slots had pushed frames unnecessarily far away.
 
@@ -564,8 +574,11 @@ and a factual finding. Coplanar notes with different text-along or text-up direc
 get a several-orientations finding instead. This includes opposite normals.
 Coplanar source notes with matching orientation share the notes annotation plane.
 
-The CLI reader binding is `haecceity-pmi-read/19`. It retains /18's default-view
-finding correction and recognizes material identifier fallback. When no separate
+The CLI reader binding is `haecceity-pmi-read/20`. /20 reads a dimension whose
+representation holds one unnamed value (#453), a tolerance on an empty product-definitional
+shape aspect as on the whole part (#454), each item's STEP instances (#455), and a file with
+no solid or shell (#457). /19 retained /18's default-view finding correction and recognized
+material identifier fallback. When no separate
 material name is known, the writer repeats the material ID in the descriptive
 item's description, avoiding empty semantic text. The representation is named
 `material identification (no separate name)`; the property still follows the
@@ -672,7 +685,9 @@ implemented, with the evidence found doing it; the open points are under
      `restrict_representation_for_surface_condition` (`notes_and_surface_textures_are_standard_forms`).
      The writer's rule checks all go through `express_rules::check_all`, which evaluates these
      WHERE rules, `mechanical_design_and_draughting_relationship` WR1–WR3 and the global rule
-     on every document it checks; the tests assert its violations rather than repeating the
+     on every document it checks (the writer through `express_rules::check_edition`, which for
+     a file it keeps in edition 1 keeps only the WHERE and UNIQUE rules edition 1 declares on
+     the same entity, plus the INVERSE rule and the global rule, which edition 1 also declares); the tests assert its violations rather than repeating the
      rules by hand. The reader reads this form, and the parameter
      named as the mapping names it; a parameter without exactly one association with
      'surface_condition' (WR5) is reported and its texture not read, as is anything else of a surface condition (direction,
@@ -1028,7 +1043,12 @@ pub enum Feature {
 ```
 
 There is no "whole part" feature: `product_definition_shape` is not a `shape_aspect`; a tolerance
-on the whole part is a `ToleranceTarget::WholePart` (§6.3).
+on the whole part is a `ToleranceTarget::WholePart` (§6.3). The reader also takes a tolerance
+whose toleranced aspect is exactly a plain `shape_aspect` of the part's `product_definition_shape`,
+product definitional `.T.`, with no geometry usage and no `shape_aspect_relationship` either side and
+no `dimensional_size` on it, as `WholePart`, reported as a nonconformance (NIST FTC-06 #348, STC-08 #234); a tolerance on any
+other empty aspect is not read. The writer always states `WholePart` on the
+`product_definition_shape`.
 
 **Datums, datum features and targets** (§6.5, §6.6; schema `datum` WR1–WR4, `datum_target`):
 
@@ -1491,8 +1511,9 @@ and `ap242-cli-read`.
   -> (Edit, WriteReport)`, every part in one edit, deterministic. Every item the writer will not
   write is refused at once, by part and item (`Refusal`, `ItemRef`), before anything is made.
   Before returning, the edit is applied and every added or replaced instance validated against
-  the file's edition table, and `express_rules::check_all` of the result compared with the
-  original's by (instance, rule): a violation the edit introduces refuses it; the original's are
+  the file's edition table, and `express_rules::check_edition` of the result against that same
+  edition (edition 4's transcribed rules; for edition 1 only the WHERE and UNIQUE rules it
+  declares on the same entity) compared with the original's by (instance, rule): a violation the edit introduces refuses it; the original's are
   reported. `pmi::write::differences` compares two `PartPmi` by meaning (indices resolved,
   collections as sets, values as quantities to 1e-12), `differences_as_stated` by value text and
   unit too.
@@ -1999,10 +2020,22 @@ ISO string-length violation. CLI write reports expose optional `long_strings`;
 Python also exposes these entries in its warning-bearing findings list. Empty
 warning collections do not change existing report JSON.
 
+The JSON write path writes each attribute set as the UDA practice does
+(`property_definition`, `property_definition_representation`, `representation('', …)`:
+the practice's examples in §7.1–§7.3 leave the name empty, and the PMI practice §7.4.2
+requires it empty for 'semantic text', which NIST's STEP File Analyzer checks). The
+representation is described as `haecceity.pmi/1 attribute` through a
+`description_attribute` (AP242's `representation.description`), which tells the reader
+the set is an attribute set even without a `general_property`, and keeps a stated empty
+`property_definition.description`. Files written before #436 named the representation
+`haecceity.pmi/1 attribute` instead (SFA: "Invalid 'representation.name' attribute for
+'semantic_text'"); the reader and Replace accept that form as an alternative and read it
+identically.
+
 Replace repairs haecceity's own legacy descriptive metadata:
 the ordering property identifies a JSON-written part's consumed descriptive PMI
-(excluding supplemental source geometry), and `haecceity.pmi/1 attribute`
-representations identify producer-owned text directly. Oversized retained legacy
+(excluding supplemental source geometry), and representations marked
+`haecceity.pmi/1 attribute` (above) identify producer-owned text directly. Oversized retained legacy
 descriptive items become ordered chunk containers **at their original ids**,
 keeping every incoming reference and logical value. Their ids appear in `rewritten`.
 Foreign unconsumed records and presentation are not classified as producer metadata.

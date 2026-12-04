@@ -5,8 +5,8 @@
 //! bounds, parameter-space domains) belong to [`Part`]; recognition analysis that more than one
 //! family reads (the classifier, the cylinder inventory) belongs here.
 
-use std::collections::BTreeSet;
-use std::sync::OnceLock;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Mutex, OnceLock};
 
 use super::body::{BodyKey, body_signature, unambiguous_body_keys};
 use super::cylinders::{CylinderEvidence, analyse_cylinders};
@@ -66,6 +66,10 @@ pub struct Context<'a> {
     signatures: OnceLock<Vec<Option<BodyKey>>>,
     section_passages: OnceLock<Result<Vec<Found>, PassageError>>,
     native_section_recesses: [OnceLock<Result<Vec<SectionRecess>, SectionRecessError>>; 2],
+    /// `prism_is_empty` answers by (solid, span bits, inset bits): slots and pockets ask alike.
+    pub(super) empty_prisms: Mutex<HashMap<super::volume_probe::PrismKey, bool>>,
+    /// `material_at_most` answers by (owner, limit bits, probe): section passages ask alike.
+    pub(super) material_limits: Mutex<HashMap<super::entry_treatments::MaterialKey, bool>>,
 }
 
 impl<'a> Context<'a> {
@@ -96,6 +100,8 @@ internal_entry! {
             signatures: OnceLock::new(),
             section_passages: OnceLock::new(),
             native_section_recesses: std::array::from_fn(|_| OnceLock::new()),
+            empty_prisms: Mutex::default(),
+            material_limits: Mutex::default(),
         }
     }
 

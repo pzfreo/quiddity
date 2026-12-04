@@ -192,7 +192,10 @@ impl FeatureSize {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Size {
-    /// e.g. bore.diameter, counterbore.depth, countersink.angle.
+    /// e.g. bore.diameter, counterbore.depth, countersink.angle. A mouth chamfer below the
+    /// countersink ratio is `mouth_chamfer.size` (its radial size, mm) and
+    /// `mouth_chamfer.angle` (degrees, to the surface the hole opens on); `far_mouth_chamfer.*`
+    /// at a through hole's far end.
     pub role: String,
     pub nominal: f64,
     pub kind: SizeKind,
@@ -201,7 +204,7 @@ pub struct Size {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub start: Vec<usize>,
     /// For a depth, the cylinder faces of the stage it measures; for a step's diameter, that
-    /// step's own cylinder faces.
+    /// step's own cylinder faces; for a mouth chamfer's size and angle, its cone faces.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stage: Vec<usize>,
     /// For a depth, its two ends (from, to) with their anchors; empty when unresolved.
@@ -521,6 +524,13 @@ pub struct Input {
     /// callout in the file's PMI owns them, whether or not the thread is modelled.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub threaded: Vec<FeatureId>,
+    /// Faces whose plane another planner locates (for example the walls of a pocket, slot or
+    /// section recess a caller dimensions by its own callouts). A shoulder level
+    /// (`StepLevels::shoulders`) with any of these faces is not located: `plan` reports its
+    /// location as conveyed, with no `by` and `why` "deferred: owned by the caller's planner".
+    /// Empty (the default, and JSON without the field): every shoulder is located.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub owned_elsewhere: Vec<usize>,
     pub policy: Policy,
 }
 

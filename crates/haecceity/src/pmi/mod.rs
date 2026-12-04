@@ -33,6 +33,12 @@ pub mod write;
 // as display text from a separately stated material name, without empty text.
 pub(crate) const MATERIAL_ID_FALLBACK_REP: &str = "material identification (no separate name)";
 
+// A JSON-written attribute set's representation is named '' (UDA practice §7.1–§7.3
+// examples; PMI practice §7.4.2 for 'semantic text') and described by this text through a
+// `description_attribute` (AP242's `representation.description`). Files written before
+// #436 named the representation itself so; the reader accepts both forms.
+pub(crate) const ATTRIBUTE_MARKER: &str = "haecceity.pmi/1 attribute";
+
 pub use frames::{
     Basis, DatumFrame, DatumPlane, FRAME_ANGLE_TOLERANCE, FRAME_LINEAR_TOLERANCE, FrameDatum,
     FrameFinding, NotDetermined, Simulated, SourceGrade, datum_frames,
@@ -423,6 +429,50 @@ pub struct PartIdentifiers {
     pub notes: Vec<Option<String>>,
     pub surface_textures: Vec<Option<String>>,
     pub attributes: Vec<Option<String>>,
+    /// The STEP instance(s) each item was read from.
+    pub instances: ItemInstances,
+}
+
+/// The STEP instance(s) each read item was read from, index for index with its collection:
+/// the `#n` of a dimension's `dimensional_size` or `dimensional_location`, a tolerance's
+/// `geometric_tolerance`, a datum's `datum` (several when one datum is stated more than once)
+/// and a datum target's `placed_datum_target_feature` (or `datum_target`). Read-only
+/// provenance: not part of an item's identity, ignored on write, and empty for a model that
+/// was not read from a file.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ItemInstances {
+    pub datum_targets: Vec<Vec<u64>>,
+    pub datums: Vec<Vec<u64>>,
+    pub dimensions: Vec<Vec<u64>>,
+    pub tolerances: Vec<Vec<u64>>,
+}
+
+impl ItemInstances {
+    /// The instances of collection `name`'s items (`"datum_targets"`, `"datums"`,
+    /// `"dimensions"`, `"tolerances"`); empty for any other collection.
+    #[must_use]
+    pub fn of(&self, name: &str) -> &[Vec<u64>] {
+        match name {
+            "datum_targets" => &self.datum_targets,
+            "datums" => &self.datums,
+            "dimensions" => &self.dimensions,
+            "tolerances" => &self.tolerances,
+            _ => &[],
+        }
+    }
+
+    /// As [`ItemInstances::of`], mutable; `None` for a collection without instances.
+    #[cfg(feature = "json-import")]
+    pub(crate) fn of_mut(&mut self, name: &str) -> Option<&mut Vec<Vec<u64>>> {
+        match name {
+            "datum_targets" => Some(&mut self.datum_targets),
+            "datums" => Some(&mut self.datums),
+            "dimensions" => Some(&mut self.dimensions),
+            "tolerances" => Some(&mut self.tolerances),
+            _ => None,
+        }
+    }
 }
 
 impl PartProvenance {

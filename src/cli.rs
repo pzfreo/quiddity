@@ -57,6 +57,11 @@
 //! must be bound to this file (`pmi read`, `pmi check`), the file must have one part, and the
 //! document must name it.
 //!
+//! `quiddity validate <file.step>`: checks the file's instances against the AP242 EXPRESS schema
+//! and the rules haecceity evaluates (`crate::file_api::validate`), and prints the violations as
+//! JSON. Exit status 0 when there are none; 1 when there are, with the JSON still on stdout and
+//! their count on stderr.
+//!
 //! `quiddity serve`: recognition and correspondence as a JSON-lines service on stdin and stdout
 //! (`crate::serve` has the protocol); exits 0 at the end of the input.
 //!
@@ -71,7 +76,7 @@ use crate::features::sheet_metal::KFactor;
 use crate::kernel::p21;
 use crate::kernel::pmi::write::{Mode, PresentationPolicy};
 use crate::kernel::pmi::{self, PartId, PartPmi, Snapshot};
-use crate::kernel::step::{PartDefinition, read_part_definitions};
+use crate::kernel::step::{PartDefinition, read_part_definitions, read_pmi_part_definitions};
 use crate::part_input;
 use crate::pmi_json::{self, Binding};
 use crate::serve::{self, Failure};
@@ -87,7 +92,8 @@ versioned recognition `document`. `quiddity serve` answers JSON-lines requests o
 With `--features f3d`, part inputs also accept .f3d (geometry only).
 
 Exit status: 0 with the JSON on stdout; 1 with the error on stderr when a file cannot be read
-or an operation is refused; 2 for wrong usage. `quiddity <command> --help` gives a command's
+or an operation is refused, or when `validate` finds violations (its JSON still on stdout); 2
+for wrong usage. `quiddity <command> --help` gives a command's
 arguments.";
 
 /// The command line. Values that were always checked here (`--part`, `--mode`,
@@ -258,6 +264,12 @@ enum Command {
     },
     /// write the B-rep and its PMI to a new AP242 file
     Brep(BrepArgs),
+    /// check the file's instances against the AP242 EXPRESS schema and print the violations as
+    /// JSON; exits 1 when there are any
+    Validate {
+        #[arg(value_name = "FILE.STEP", allow_hyphen_values = true)]
+        file: String,
+    },
     /// print a shell completion script to stdout
     Completions {
         #[arg(value_enum)]
@@ -452,6 +464,7 @@ pub fn main(args: &[String]) -> u8 {
         }
         Command::Parts { file } => parts(&file),
         Command::Brep(b) => brep(&b),
+        Command::Validate { file } => return validate(&file),
         #[cfg(feature = "json-import")]
         Command::Pmi {
             command: Pmi::Json { command },
@@ -585,8 +598,40 @@ fn parts(path: &str) -> Result<String, String> {
     crate::file_api::parts(&bytes.step, bytes.binding_bytes()).map_err(|e| format!("{path}: {e}"))
 }
 
+/// `quiddity validate`: the report on stdout; 0 when it lists no violation, 1 when it does (with
+/// their count on stderr) or the file cannot be read.
+fn validate(path: &str) -> u8 {
+    let report = match step_bytes(path)
+        .and_then(|bytes| crate::file_api::validate(bytes.step).map_err(|e| format!("{path}: {e}")))
+    {
+        Ok(report) => report,
+        Err(error) => return print(Err(error)),
+    };
+    let count = report["violations"].as_array().map_or(0, Vec::len);
+    print(Ok(
+        serde_json::to_string_pretty(&report).expect("JSON serialises")
+    ));
+    if count == 0 {
+        0
+    } else {
+        eprintln!(
+            "quiddity: {path}: {count} violation{}",
+            if count == 1 { "" } else { "s" }
+        );
+        1
+    }
+}
+
+/// A STEP file's text and its distinct parts for reading PMI: a file with no solid or shell
+/// that carries PMI gives its parts without geometry.
+fn pmi_part_definitions(path: &str) -> Result<(Input, Vec<PartDefinition>), String> {
+    let bytes = step_bytes(path)?;
+    let defs = read_pmi_part_definitions(&bytes.step).map_err(|e| format!("{path}: {e}"))?;
+    Ok((bytes, defs))
+}
+
 fn pmi_read(path: &str, part: Option<usize>) -> Result<String, String> {
-    let (bytes, defs) = part_definitions(path)?;
+    let (bytes, defs) = pmi_part_definitions(path)?;
     if let Some(n) = part
         && n >= defs.len()
     {
@@ -607,7 +652,7 @@ fn pmi_read(path: &str, part: Option<usize>) -> Result<String, String> {
 }
 
 fn pmi_check(path: &str, json: &str) -> Result<String, String> {
-    let (bytes, defs) = part_definitions(path)?;
+    let (bytes, defs) = pmi_part_definitions(path)?;
     let text = std::fs::read_to_string(json).map_err(|e| format!("{json}: {e}"))?;
     let value = pmi_json::parse(&text).map_err(|e| format!("{json}: not JSON ({e})"))?;
     let document = pmi_json::document_from_json(&value).map_err(|e| format!("{json}: {e}"))?;

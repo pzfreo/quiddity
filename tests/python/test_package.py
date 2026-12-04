@@ -94,6 +94,18 @@ def test_parts_matches_cli(fixture):
     assert quiddity.parts(gzip.decompress(raw) if fixture.suffix == ".gz" else raw) == data
 
 
+@pytest.mark.parametrize("fixture,code", [("presentation-placement/plate.step.gz", 0), ("rules/invalid.stp", 1)])
+def test_validate_matches_cli(fixture, code):
+    path = FIXTURES / "ap242" / fixture
+    data = quiddity.validate(str(path))
+    run = cli("validate", path)
+    assert run.returncode == code, run.stderr
+    assert data == json.loads(run.stdout)
+    assert data["valid"] == (code == 0) == (not data["violations"])
+    raw = path.read_bytes()
+    assert quiddity.validate(gzip.decompress(raw) if path.suffix == ".gz" else raw) == data
+
+
 def test_solid_inertia_uses_the_signed_volume_and_parallel_axis():
     cube = FIXTURES / "ties/cube.step"
     centroidal = quiddity.solid_inertia(str(cube))
@@ -245,7 +257,7 @@ def test_correspond_takes_fingerprints_json_or_a_recognition_result():
 
 
 def test_capabilities_version_and_console_script():
-    assert quiddity.__version__ == "0.7.0"
+    assert quiddity.__version__ == "0.7.1-rc.1"
     assert not importlib.metadata.requires("quiddity")
     assert importlib.metadata.metadata("quiddity")["Requires-Python"] == ">=3.11"
     caps = quiddity.capabilities()

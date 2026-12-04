@@ -6,8 +6,51 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ## Unreleased
 
+### Fixed
+
+- A face bounded by two loops that each run round a cylinder is measured wherever the part is
+  placed (#502). Where one loop starts at the parameter halfway round the other (KTH cutting
+  tool face 34), the turn's rounding left a gap of a few ulps between that loop's two ends, the
+  containment ray from the other loop's midpoint passed through it, and the face's side was
+  read the wrong way round: the moved face had no area, and the part frame was refused.
+
+## 0.7.1-rc.1 (2026-12-04)
+
+A release candidate for 0.7.1, for testing. Changes from 0.7.0 follow. No public Rust or Python
+API is removed or changed incompatibly; JSON gains optional fields only.
+
+**PMI read output changes.** `pmi::read`, `quiddity pmi read` and `quiddity.pmi.read` give
+different output for some files than 0.7.0 did: a dimension with one unnamed value item is read
+(#453), a tolerance on an empty product-definitional shape aspect is read on the whole part
+(#454), items state the STEP instances they were read from (#455), a file with PMI but no
+solid or shell is read without geometry (#457), and notes in pre-release Specify files' old
+file-order layout are no longer attached to faces (#439). The reader binding is now
+`haecceity-pmi-read/20` (was /19), so a PMI JSON document read by 0.7.0 is refused by
+`pmi check` and `pmi write` against 0.7.1 ("binding.reader"): read the file again.
+
 ### Added
 
+- PMI from a STEP file with no solid or shell: `quiddity pmi read`, `quiddity pmi check` and the
+  Python PMI reader read the parts through `step::read_pmi_part_definitions`, which gives a
+  file with a solid exactly `read_part_definitions`'s parts, and a file with no solid or shell
+  that carries semantic PMI its parts without geometry (`PartDefinition::has_geometry` false).
+  Their PMI is read with values, tolerances and datum labels, every feature naming no item, and
+  a `fact` finding: "the part has no solid or shell: its PMI is read without geometry, and no
+  item identifies a face or edge". `PartPmi::validate` accepts a feature with no items; `pmi
+  write` refuses one ("a feature with no items identifies no face, edge or geometry of the part,
+  and cannot be written"), so such a file's PMI cannot be written back (#457).
+
+- `dimensioning::Input::owned_elsewhere`: faces whose plane the caller's own planner locates. A
+  shoulder level with any of them is not located; `plan` reports it as conveyed ("deferred: owned
+  by the caller's planner"). Empty by default and in JSON without the field, which plans as
+  before (#463).
+- `dimensioning::Input::from_recognition_with(part, &recognition, datums, policy)`: the
+  dimensioning input built from the `correspondence::recognise` result the caller already holds,
+  equal to `Input::from_recognition`'s, without recognising the part a second time (#462).
+- The dimensioning plan states a hole's mouth chamfer (a cone at its opening below the
+  countersink ratio): `mouth_chamfer.size` (radial, mm) and `mouth_chamfer.angle` (degrees, to
+  the surface the hole opens on) size details on the hole, `far_mouth_chamfer.*` at a through
+  hole's far end, each naming its cone faces. No new `Kind` (#464).
 - `features::levels::risers_with_faces` and `features::outer_profile::planar_outer_profile` are
   public: each riser with the faces it was read from (`RiserWithFaces`), and one planar face's
   outer profile as lines and arcs (#423).
@@ -15,6 +58,14 @@ in [docs/alpha1.md](docs/alpha1.md).
   inclined to the height axis up to that many degrees whose faces span more than the level band),
   each flagged with a `LevelDraft` giving its angle and the lowest and highest heights it spans.
   Off by default, so flat levels and the dimensioning planner are unchanged (#424).
+- `quiddity validate <file.step>`, `quiddity.validate(step)` and `quiddity::file_api::validate`: a STEP file's instances
+  checked against the AP242 EXPRESS schema (`express::Edition::validate_document`, against the
+  file's edition when haecceity has its table, else edition 4, with a `note` saying so) and the
+  rules `express_rules::check_all` evaluates (for an edition 1 file, only those edition 1
+  declares), printed as JSON with each violation's instance,
+  entity, kind, attribute, rule and detail. Exits 1 when there are violations. Not a full
+  conformance check; [docs/validate.md](docs/validate.md) lists what is and is not checked
+  (#456).
 - `haecceity::hlr::drawn_faces` is public: the faces a hidden-line view draws (#428).
 - `LayoutOptions::clear_space_beside_text`: on request the callout layout keeps a clear space
   beside each callout's text start and reports it as `Graphic.clear_space`, the same when the
@@ -26,39 +77,146 @@ in [docs/alpha1.md](docs/alpha1.md).
   placeholders: a graphic whose strokes equal (within 1e-6 of the file's length unit) the graphic
   this layout generates for the file's own semantic PMI takes its roles, and its text placements
   where no placeholder gives them. Matches only output of the same layout version and options;
-  plain `read` is unchanged.
+  plain `read` is unchanged (#440).
+- Read PMI states the STEP instance(s) each dimension, tolerance, datum and datum target was
+  read from (the `#n` of its `dimensional_size`/`dimensional_location`, `geometric_tolerance`,
+  `datum`, `placed_datum_target_feature`): `PartIdentifiers.instances` (`pmi::ItemInstances`)
+  in Rust, an optional `"instances": [n, …]` on those items in `haecceity.pmi/1` (also through
+  `quiddity.pmi.read`) and `Semantic.instances`, and an optional per-part `"instances"` table
+  beside `"pmi"` in `quiddity pmi read`'s document (`DocumentPart.instances`). Read-only
+  provenance: not part of an item's identity or content id, ignored on write (the written file
+  is the same with or without it), not compared by `DocumentPart`'s `==`, absent on items a
+  caller builds (#455).
+- `haecceity::json::without_instances`, `quiddity::pmi_json::without_instances` and
+  `quiddity.pmi.without_instances`: a document without these `"instances"` fields (and nothing
+  else), for comparing a document read back after a write with the one written (#455).
 
 ### Changed
 
+- A file with no solid or shell that carries semantic PMI is refused by the geometry reads
+  (`StepFile::read`, `read_part_definitions` and the commands on them) with
+  `StepError::Incomplete`: "no solid or shell with faces; the file carries PMI (N items), which
+  \`pmi read\` can read without geometry", N counting its dimensions, geometric tolerances and
+  datums. A file with neither keeps "no solid or shell with faces" (#457).
+- PMI JSON read back after a write now differs from the written document in the read-only
+  `"instances"` fields above, since the written file states its own instance numbers. Compare
+  the two with `without_instances` (Rust `haecceity::json` / `quiddity::pmi_json`, Python
+  `quiddity.pmi`) applied to both (#455).
 - A `description_attribute` describing only removed items is now deleted with them, whoever
   wrote it and whatever its text (`removal::plan`, Replace, Remove); one that also refers to a
   kept item still blocks. This fixes Replace and Remove refused with "description_attribute
   (other) references removed" on files whose items carry Specify's caller attribute
   (`specify-pmi:caller-attribute:v1`, e.g. editor-saved files). The `specify-core:written:v1`
   special case is gone.
+- Two-component norms and three-component dot products in `haecceity` use fixed-size arrays
+  for their partial sums, reducing heap allocations during hole pattern recognition.
+- A NURBS surface's inversion without a hint finds its seed grid point by searching the grid's
+  blocks nearest first and stopping at a block farther than the best point so far, instead of
+  measuring every grid point. The seed is the same point the full scan chose, ties included
+  (#478).
+- `quiddity::pmi_json::READER` is `haecceity-pmi-read/20` (see the note above);
+  `pmi_json::check_against` refuses a document read by /19.
+- One text height per part (#430). Generated feature control frames and datum flags are drawn
+  at the part's text height, like every other callout (ISO 3098); they were 5/6 of it, and are
+  now 20% larger. A long callout (a thread callout, a knurl note) is no longer shrunk to fit 32%
+  of the part's extent; it keeps the part's text height and the placement search finds it room.
+  If such a one-line knurl or thread callout or note would be wider than that 32%, it is broken
+  after each "; ", the semicolon ending its line; those lines do not make it a paragraph.
+  Exceptions: a paragraph of three or more lines (a long note, or a surface symbol with three
+  or more parameter lines) still shrinks that way; a datum target's label and circle stay at 5/6
+  of the height, since larger circles stand too far from their targets on NIST CTC-02; and a
+  dimension's text still shrinks to fit between its extension lines.
+- Slot and pocket discovery no longer measure the same wall prism twice: a recognition run
+  answers each bit-identical `prism_is_empty` question once and reuses the answer. Results are
+  unchanged (#477).
+- The section-passage search no longer measures the same material probe more than once in a
+  run: a run answers each bit-identical `material_at_most` question once, and the evidence
+  projection searches on the run's context, so it reuses those answers. On the hexagonal-passage
+  and straight-and-obround-slot fixtures the evidenced recognition measures 3 and 12 probes
+  instead of 12 and 48. Results are unchanged (#474).
 
 ### Removed
 
 - Notes in a file are attached to faces only by links the file states; the old file-order
   layout of pre-release Specify files is no longer read, so such a note stays on the part, with
-  no faces and no callouts.
+  no faces and no callouts (#439).
 
 ### Fixed
 
+- `correspond`: where every anchor lies on one line and nothing off it fixes the turn about it,
+  the turn giving the motion nearest the identity is taken, not whatever turn the solve's tie
+  gave (a half turn for a block), and the alignment is `axisymmetric` only when both revisions
+  are bodies of revolution about the line. Changes output: on a block whose anchors lie on one
+  line (`revisions/block_end_rounded`), `axisymmetric` false, no `axis`, the identity, and the
+  four side faces adapted one to one instead of ambiguous; on a turned part with one changed
+  off-axis hole, `axisymmetric` false; on turned parts (`revisions/shaft_chamfered`, Gramel
+  GRM-03 and GRM-05) only `alignment.rotation` and `translation`, now the turn nearest the
+  identity (the placement applied) rather than an arbitrary one (#466).
+- A semicolon-broken feature note placed without a face site: its box holds every line (#469).
+- `pmi::write` and the JSON writer hold a file kept in AP242 edition 1 to the rules edition 1
+  declares, as `quiddity validate` does: the transcribed edition-4 rules run against it only
+  when edition 1 declares that label on that entity, so `item_identified_representation_usage`
+  UR1 and UR2 (among others edition 1 lacks) neither refuse its write nor appear in
+  `preexisting_rule_violations`. The INVERSE rule (`datum_reference_compartment.owner`) and the
+  global rule, which edition 1 also declares, still apply. A file written or upgraded as edition 4 is checked as before.
+  New `express_rules::check_edition(doc, edition)` is that filter over `check_all` (#459).
 - `correspond` aligns a revision changed nearly everywhere from what survived the change: the
   axis lines of cylinders, cones and tori with unchanged radii, planes with neighbours of the
   same kinds, and a hole pattern's axis line, besides the unchanged faces and features (#427).
   A plate made thicker, saved turned top for bottom or a half turn, now pairs every face and
   feature right; before it was matched unaligned, in the identity frame, and swapped holes and
   side faces.
+- `correspond` pairs a face whose surface is unchanged but whose trim shrank where a new face
+  now borders it, as adapted with its area and adjacency changes: a turned shaft's end plane,
+  rimmed by a new end chamfer, was `orphaned` in every orientation (#434).
 - `pmi::write` and the JSON writer give each semantic item's callout an annotation placeholder
-  whose `line_spacing` is the drawn text height, datums included, so an importer that redraws PMI
-  from it (Solid Edge 2026) sizes the text to the part instead of its own default (#416). AP242
+  whose `line_spacing` is the drawn text height, datums included, so that an importer that redraws
+  PMI from it (such as Solid Edge 2026) can size the text to the part instead of using its own
+  default; not yet checked in Solid Edge (see Known issues) (#416). AP242
   edition 1 files, which have no placeholders, are written as before. A presentation read
   from a file's bare placeholder (position and line spacing only) asks for no placement.
+- The JSON writer names a user-attribute set's representation `''` (UDA practice §7.1–§7.3,
+  PMI practice §7.4.2) and carries `haecceity.pmi/1 attribute` as its description
+  (`description_attribute`) instead of its name, which NIST's STEP File Analyzer rejected for
+  'semantic text' ("Invalid 'representation.name' attribute"). Files written with the old name
+  read the same (#436).
+- `pmi::read` reads a dimension whose representation holds exactly one unnamed value item, and
+  no item named 'nominal value', with that value as its nominal; the nonconformance finding
+  stays, worded as read. Two or more unnamed values still leave the dimension unread (#453).
+- `pmi::read` reads a geometric tolerance stated on a plain, product-definitional shape aspect
+  of the part that identifies no geometry and has no shape aspect relationship or size
+  dimension as on the whole part (`ToleranceTarget::WholePart`), with a nonconformance finding: the file should state it
+  on the `product_definition_shape` (§6.3). It was not read ("the toleranced feature was not
+  read"). NIST FTC-06's surface profile #348 and STC-08's #234 are read this way; a tolerance on
+  any other empty shape aspect is still not read (#454). The file cannot show whether an aspect
+  was meant for the whole part or lost its geometry link through an export fault, so an aspect
+  that lost its link is read the same way, on the whole part; the finding marks every such read.
+- haecceity's volume probes leave out a solid's faces that lie clear of an all-planar probe,
+  though inside its axis-aligned box. Bores below an inclined pocket's floor no longer put the
+  section-recess probes of the pocket and of the slab under its floor on the adaptive rule: the
+  answers are unchanged, and those probes retire 7 to 10 times fewer instructions (#470).
+- The section-passage search refuses a line-walled ring with a wall facing out of its section
+  before probing it, since that wall's material lies inside the probe. A block's outer faces
+  formed such rings, and probing them integrated the whole block: with 16 bores through the
+  block below an inclined pocket, recognition took 162 G instructions retired and now takes
+  1.2 G, with the same output (#474).
+- haecceity's volume probes slice an all-planar prism probe whose run lies off every axis
+  across its own run instead of across a world axis. A 19-sided through-cut under a generic
+  rigid motion, proved in caller coordinates, took 158 times the base pose's integration lines
+  and now takes 3.3 times: `prismatic_through_cuts::discover` on it retires 107 M instructions
+  instead of 1,828 M. The answers are unchanged, and no floating-point output moved: CLI
+  features and evidence JSON are byte-identical on every test fixture and every corpus file
+  under 800 kB, and the snapshots are unchanged (#476).
 
 ### Known issues
 
+- The annotation placeholders written for #416 have not yet been checked in Solid Edge: whether
+  Solid Edge 2026 now draws imported PMI at the part's text size is untested (#416).
+- A callout stacked above a note broken at its semicolons is placed straight out from its point,
+  so its leader can cross the note's lines: on the GRM-03 thumbwheel drive screw with its
+  knurl and ⌀4 h6 specified, the ⌀4 h6 leader crosses both lines of the broken knurl
+  note, and in the isometric view ⌀4 h6 sits tight on "⌀10". Unbroken, the leader crossed the
+  note's one line (#430).
 - When nothing survives a revision (no three unchanged or surviving anchors agree),
   `correspond` still matches unaligned, by position in the identity frame: right only if the
   new revision was not turned, and nothing checks that (#427).

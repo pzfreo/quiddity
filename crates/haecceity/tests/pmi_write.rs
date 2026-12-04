@@ -5952,6 +5952,84 @@ fn every_semantic_callout_has_one_placeholder_at_the_text_height() {
     assert_eq!(counts[0], counts[1]);
 }
 
+/// #430: frames and datum flags are drawn at the part's one text height, as every other
+/// callout is (ISO 3098): a datum letter is the placeholder's text height tall and every frame
+/// twice that.
+#[cfg(feature = "presentation")]
+#[test]
+fn frames_and_datum_letters_are_drawn_at_the_text_height() {
+    use haecceity::geom;
+    let f = fixture("ap242/presentation-placement/spindle.step.gz");
+    let p = pmi::read(&f.doc, &f.parts).unwrap().parts[0].clone();
+    let w = written(&f, &p);
+    let doc = &w.doc;
+    let is = |id: u64, n: &str| w.names(id).iter().any(|k| k == n);
+    let (mut frames, mut letters) = (0, 0);
+    for c in doc.ids().filter(|&id| is(id, "draughting_callout")) {
+        let Some(&held) = refs_of(doc, c)
+            .iter()
+            .find(|&&r| is(r, "annotation_placeholder_occurrence"))
+        else {
+            continue;
+        };
+        let Some(Attribute::Real(h)) = test_attribute(
+            doc,
+            held,
+            "annotation_placeholder_occurrence",
+            "line_spacing",
+        ) else {
+            panic!("line spacing")
+        };
+        let (_, normal, x) = annotation_basis(doc, c);
+        let y = geom::cross(normal, x);
+        let local = |q: &[f64; 3]| [geom::dot(*q, x), geom::dot(*q, y)];
+        let lines = graphic_lines(doc, c);
+        // A frame: its first four strips are the box's four sides.
+        let sides: Vec<[[f64; 2]; 2]> = lines
+            .iter()
+            .take(4)
+            .filter(|l| l.len() == 2)
+            .map(|l| [local(&l[0]), local(&l[1])])
+            .collect();
+        let straight = |s: &[[f64; 2]; 2], k: usize| (s[0][k] - s[1][k]).abs() < 1e-9 * h;
+        if sides.len() < 4 || !sides.iter().all(|s| straight(s, 0) || straight(s, 1)) {
+            continue;
+        }
+        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for q in sides.iter().flatten() {
+            for k in 0..2 {
+                lo[k] = lo[k].min(q[k]);
+                hi[k] = hi[k].max(q[k]);
+            }
+        }
+        let name = w.text(c);
+        assert!(
+            ((hi[1] - lo[1]) - 2. * h).abs() < 1e-6 * h,
+            "{name}: frame {} tall, text height {h}",
+            hi[1] - lo[1]
+        );
+        frames += 1;
+        if name.contains("'Datum ") {
+            let ink: Vec<[f64; 2]> = lines[4..]
+                .iter()
+                .flatten()
+                .map(local)
+                .filter(|q| (0..2).all(|k| q[k] > lo[k] + 1e-9 && q[k] < hi[k] - 1e-9))
+                .collect();
+            let top = ink.iter().map(|q| q[1]).fold(f64::NEG_INFINITY, f64::max);
+            let bottom = ink.iter().map(|q| q[1]).fold(f64::INFINITY, f64::min);
+            assert!(
+                ((top - bottom) - h).abs() < 1e-6 * h,
+                "{name}: letter {} tall, text height {h}",
+                top - bottom
+            );
+            letters += 1;
+        }
+    }
+    assert_eq!(letters, 2);
+    assert!(frames > letters, "{frames} frames");
+}
+
 #[cfg(feature = "presentation")]
 fn sample_placement(doc: &Document, bounds: haecceity::geom::Bounds, expected: usize) {
     let number = |a: &Attribute| match a {
@@ -10301,12 +10379,14 @@ fn nist_replace_presentation_counts_match_main() {
     // callouts, their occurrences and parts removed with them). #416: each written callout
     // holds its placeholder where the file's edition has them (the last term; none in
     // edition 1, CTC-01 and CTC-05; CTC-03's and FTC-06's kept callout has NIST's own).
+    // #454: FTC-06's surface profile #348 is read (on the whole part), so its
+    // callout #2017 and its presentation go with the replacement: 2081 → 2110 removed.
     for (name, callouts, occurrences, removed) in [
         ("nist_ctc_01_asme1_ap242-e1", 21, 21, 487),
         ("nist_ctc_02_asme1_ap242-e2", 36 + 9, 36 + 9 + 9 + 45, 1492),
         ("nist_ctc_03_asme1_ap242-e2", 29, 30 + 28, 939),
         ("nist_ctc_05_asme1_ap242", 20 + 2, 40 + 2 + 2, 96),
-        ("nist_ftc_06_asme1_ap242-e2", 63 + 6, 64 + 6 + 2 + 68, 2081),
+        ("nist_ftc_06_asme1_ap242-e2", 63 + 6, 64 + 6 + 2 + 68, 2110),
         ("nist_stc_10_asme1_ap242-e2", 90, 90 + 90, 2635),
     ] {
         let input = fixture(&format!("ap242/nist/{name}.stp.gz"));
@@ -10902,4 +10982,64 @@ fn the_callouts_view_looks_from_the_side_the_notes_face() {
         along > 0.5,
         "callouts view {callouts:?} against notes view {notes:?}"
     );
+}
+
+/// #459: an edition-1 file is held to the rules edition 1 declares. Edition 1 declares only WR1
+/// on `item_identified_representation_usage`, so the UR1 collisions edition 4's rules find in
+/// CTC-01 are not reported as the original's.
+#[test]
+fn edition_one_write_reports_no_rule_edition_one_lacks() {
+    const UR1: &str = "item_identified_representation_usage.UR1";
+    let f = fixture("ap242/nist/nist_ctc_01_asme1_ap242-e1.stp.gz");
+    assert!(
+        haecceity::express_rules::check_all(&f.doc)
+            .iter()
+            .any(|v| v.rule == UR1),
+        "edition 4's UR1 finds collisions in the file"
+    );
+    let mut add = PartPmi::default();
+    add.material = Some(Material::new("6061-T6".into()));
+    let w = write(&f, &[(PartId(0), add)], Mode::Add).unwrap();
+    assert!(
+        !w.report
+            .preexisting_rule_violations
+            .iter()
+            .any(|v| v.rule == UR1)
+    );
+}
+
+/// #459: a write edition 1 allows is accepted though edition 4's UR1 would refuse it. A
+/// `draughting_model_item_association` (an `item_identified_representation_usage`) added to
+/// CTC-01 identifies a face in the part's shape representation; a datum on that face gets its
+/// own usage of the same face in the same representation, a UR1 duplicate edition 1 does not
+/// declare.
+#[test]
+fn edition_one_write_is_not_refused_by_rules_edition_one_lacks() {
+    const UR1: &str = "item_identified_representation_usage.UR1";
+    // #643 is the part's shape representation, #764 one of its faces no usage identifies and
+    // #4269 the part's product_definition_shape.
+    let base = fixture("ap242/nist/nist_ctc_01_asme1_ap242-e1.stp.gz");
+    let text = String::from_utf8(base.doc.bytes().to_vec()).unwrap();
+    let association = base.doc.max_id() + 1;
+    let f = open_bytes(
+        appended(
+            &text,
+            &format!("#{association}=DRAUGHTING_MODEL_ITEM_ASSOCIATION('','',#4269,#643,#764);"),
+        )
+        .into_bytes(),
+    );
+    let face = f.parts[0].faces.iter().position(|&id| id == 764).unwrap();
+    let mut add = PartPmi::default();
+    add.features = vec![faces(&[face])];
+    add.datums = vec![datum("D", 0)];
+    let w = write(&f, &[(PartId(0), add)], Mode::Add).unwrap();
+    // Edition 4's UR1 would refuse it: the association and a new usage now share its key.
+    let ur1: BTreeSet<u64> = haecceity::express_rules::check_all(&w.doc)
+        .into_iter()
+        .filter(|v| v.rule == UR1)
+        .map(|v| v.id)
+        .collect();
+    assert!(ur1.contains(&association));
+    assert!(ur1.iter().any(|&id| id > f.doc.max_id()));
+    assert!(w.report.practice_schema_conflicts.is_empty());
 }

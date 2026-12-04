@@ -2276,7 +2276,64 @@ fn unit_scales(units: &step_io::scene::Units) -> (f64, f64) {
     )
 }
 
+/// Reads `parsed` as [`build_any`] does; a file with no face is refused ([`no_faces`]).
 fn build(parsed: &Parsed<impl RecordGraph>, scope: Scope<'_>) -> Result<Read, StepError> {
+    build_any(parsed, scope)?.ok_or_else(|| no_faces(&parsed.graph))
+}
+
+/// What a read with no solid or shell is refused with: the plain refusal when the file carries
+/// no semantic PMI, else with the count of its PMI items ([`semantic_pmi_items`]) and that a
+/// PMI read reads them without geometry ([`read_pmi_part_definitions`]).
+fn no_faces(graph: &impl RecordGraph) -> StepError {
+    StepError::Incomplete(match semantic_pmi_items(graph) {
+        0 => NO_FACES.into(),
+        n => format!(
+            "{NO_FACES}; the file carries PMI ({n} item{}), which `pmi read` can read without \
+             geometry",
+            if n == 1 { "" } else { "s" }
+        ),
+    })
+}
+
+const NO_FACES: &str = "no solid or shell with faces";
+
+/// The file's semantic PMI items, counted as instances of a dimension (`dimensional_size`,
+/// `dimensional_location` and their subtypes), a geometric tolerance (`geometric_tolerance` and
+/// its subtypes) or a `datum`, simple or as a complex instance's part. One pass over the
+/// file's records, made only when a read is refused.
+fn semantic_pmi_items(graph: &impl RecordGraph) -> usize {
+    const ITEMS: [&str; 4] = [
+        "dimensional_size",
+        "dimensional_location",
+        "geometric_tolerance",
+        "datum",
+    ];
+    let item = |name: &str| {
+        let name = name.to_ascii_lowercase();
+        ITEMS.iter().any(|a| {
+            crate::express::TARGET.is_a(&name, a)
+                || (!crate::express::TARGET.is_declared(&name)
+                    && crate::express::AP242_ED1.is_a(&name, a))
+        })
+    };
+    graph
+        .ids()
+        .filter(|&id| match graph.kind(id) {
+            Some("COMPLEX") => graph.record(id).is_some_and(|r| match r.as_ref() {
+                crate::p21::RawEntity::Complex { parts, .. } => parts.iter().any(|p| item(&p.name)),
+                crate::p21::RawEntity::Simple { name, .. } => item(name),
+            }),
+            Some(name) => item(name),
+            None => false,
+        })
+        .count()
+}
+
+/// Reads `parsed`'s shapes in `scope`; `None` when no face is read (no solid or shell).
+fn build_any(
+    parsed: &Parsed<impl RecordGraph>,
+    scope: Scope<'_>,
+) -> Result<Option<Read>, StepError> {
     let Parsed {
         model,
         report,
@@ -2673,7 +2730,7 @@ fn build(parsed: &Parsed<impl RecordGraph>, scope: Scope<'_>) -> Result<Read, St
         }
     }
     if out_faces.is_empty() {
-        return Err(StepError::Incomplete("no solid or shell with faces".into()));
+        return Ok(None);
     }
     let placed: Vec<PlacedDefinition> = placed
         .into_iter()
@@ -2753,11 +2810,11 @@ fn build(parsed: &Parsed<impl RecordGraph>, scope: Scope<'_>) -> Result<Read, St
         })
         .collect();
     let part = part.repair_import_orientation();
-    Ok(Read {
+    Ok(Some(Read {
         part,
         instances: instance_of,
         placed,
-    })
+    }))
 }
 
 /// One distinct part of a file: a product definition whose shape holds faces, with the numbering
@@ -2796,6 +2853,8 @@ pub struct PartDefinition {
     pub placements: Vec<PartPlacement>,
     face_index: HashMap<u64, usize>,
     edge_index: HashMap<u64, usize>,
+    /// False for a part of a file with no solid or shell ([`read_pmi_part_definitions`]).
+    geometry: bool,
 }
 
 /// One placement of a part: rows of `[R | t]` with `t` in millimetres, and the instances of the
@@ -2809,6 +2868,13 @@ pub struct PartPlacement {
 }
 
 impl PartDefinition {
+    /// Whether the part's shape was read: false only for a part of a file with no solid or
+    /// shell, read for its PMI by [`read_pmi_part_definitions`], which has no faces or edges
+    /// and whose placements name no instance.
+    pub fn has_geometry(&self) -> bool {
+        self.geometry
+    }
+
     /// The index of the face read from `ADVANCED_FACE` *entity*, if it is one of this part's.
     pub fn face_index(&self, entity: u64) -> Option<usize> {
         self.face_index.get(&entity).copied()
@@ -3250,6 +3316,104 @@ pub fn read_part_definitions(bytes: &[u8]) -> Result<Vec<PartDefinition>, StepEr
     StepFile::read(bytes).map(|file| file.parts)
 }
 
+/// The distinct parts of a STEP file for reading its PMI. A file with a solid or shell gives
+/// exactly [`read_part_definitions`]'s parts. A file with no solid or shell that carries
+/// semantic PMI (refused by [`read_part_definitions`]) gives its parts without geometry
+/// ([`PartDefinition::has_geometry`] false): each product definition placed in the file that
+/// places no other, in the same order and named the same way, with no faces or edges. A file
+/// with neither is refused as [`read_part_definitions`] refuses it.
+pub fn read_pmi_part_definitions(bytes: &[u8]) -> Result<Vec<PartDefinition>, StepError> {
+    let parsed = Parsed::new(bytes)?;
+    let assemblies = assemblies(&parsed.graph);
+    match build_any(&parsed, Scope::Placed)? {
+        Some(read) => part_definitions(read, &assemblies, &parsed.declared_units),
+        None if semantic_pmi_items(&parsed.graph) > 0 => {
+            let parts = bare_part_definitions(&parsed, &assemblies)?;
+            if parts.is_empty() {
+                return Err(no_faces(&parsed.graph));
+            }
+            Ok(parts)
+        }
+        None => Err(no_faces(&parsed.graph)),
+    }
+}
+
+/// The parts of a file with no solid or shell (see [`read_pmi_part_definitions`]).
+fn bare_part_definitions(
+    parsed: &Parsed,
+    assemblies: &[Assembly],
+) -> Result<Vec<PartDefinition>, StepError> {
+    let Parsed {
+        model,
+        report,
+        graph,
+        declared_units,
+        ..
+    } = parsed;
+    let ids = FileIds::new(graph, model, report);
+    let scene = model.scene();
+    let (to_mm, _) = unit_scales(&scene.units());
+    let (mut solids, mut placed, mut paths) = (Vec::new(), Vec::new(), PlacementPaths::default());
+    for root in scene.root_definitions() {
+        collect_instances(
+            root,
+            IDENTITY,
+            to_mm,
+            &mut solids,
+            &mut placed,
+            0,
+            &mut paths,
+        )?;
+    }
+    let rg = model.ref_graph();
+    let mut part_of_definition: HashMap<u64, usize> = HashMap::new();
+    let mut parts: Vec<PartDefinition> = Vec::new();
+    for (def, placement) in placed {
+        if def.occurrences().next().is_some() {
+            continue;
+        }
+        let definition = ids.id(def.key())?;
+        let placement = PartPlacement {
+            placement,
+            instances: Vec::new(),
+        };
+        if let Some(&known) = part_of_definition.get(&definition) {
+            parts[known].placements.push(placement);
+            continue;
+        }
+        let name = product_name(graph, definition);
+        let shape = ids
+            .definition_shape(&def, &rg)
+            .map_err(|why| StepError::Unsupported(format!("part #{definition} ({name}): {why}")))?;
+        let name = assemblies
+            .iter()
+            .find(|a| {
+                matches!(a.components[..], [ref c] if c.definition == definition)
+                    && !a.name.is_empty()
+            })
+            .map_or(name, |a| a.name.clone());
+        part_of_definition.insert(definition, parts.len());
+        parts.push(PartDefinition {
+            product_definition: definition,
+            shape,
+            name,
+            product_id: product_id(graph, definition),
+            declared_length_unit: declared_units
+                .definitions
+                .get(&definition)
+                .cloned()
+                .flatten(),
+            faces: Vec::new(),
+            edges: Vec::new(),
+            placements: vec![placement],
+            face_index: HashMap::new(),
+            edge_index: HashMap::new(),
+            geometry: false,
+        });
+    }
+    Ok(parts)
+}
+
 /// The distinct parts of a whole file's read (see [`read_part_definitions`]), each named after
 /// an assembly of `assemblies` that holds it alone, if one does.
 fn part_definitions(
@@ -3366,6 +3530,7 @@ fn part_definitions(
             placements: vec![placement],
             face_index,
             edge_index,
+            geometry: true,
         });
     }
     Ok(parts)

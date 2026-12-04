@@ -262,6 +262,68 @@ pub fn step_entities(step: Vec<u8>) -> Result<String, String> {
     serde_json::to_string(&rows).map_err(|e| e.to_string())
 }
 
+/// `quiddity validate`: the Part 21 text *step* checked against the AP242 EXPRESS schema, as
+/// JSON. The DATA instances are checked by `express::Edition::validate_document` against the
+/// table of the file's `FILE_SCHEMA` edition (`express::edition`), or edition 4
+/// (`express::TARGET`) when the file names no edition with a table; then the rules of
+/// `express_rules::check_edition` are evaluated. Those rules are transcribed from edition 4: against
+/// another edition only the WHERE and UNIQUE rules that edition declares on the same entity are
+/// kept, with the INVERSE and global rules when the edition declares their entities. `note` says when the file names an edition with no
+/// table, and is null otherwise. `violations` lists both, ordered by instance:
+/// `id`, `entity`, `kind` (`express::Kind::as_str`, or `rule`), `attribute` (`entity.attribute`
+/// or null), `rule` (`entity.label` for a rule, else null) and `detail`. `valid` is true when
+/// the list is empty.
+pub fn validate(step: Vec<u8>) -> Result<serde_json::Value, String> {
+    use crate::kernel::{express, express_rules};
+    let doc = p21::Document::parse(step).map_err(|e| e.to_string())?;
+    let file_schema = doc.file_schema().ok().and_then(|s| s.into_iter().next());
+    let declared = file_schema.as_deref().and_then(express::edition);
+    let edition = declared.unwrap_or(express::TARGET);
+    let note = match (&file_schema, declared) {
+        (Some(s), None) => Some(format!(
+            "the file declares {s}, an edition with no table here; it is checked as {}, so a reported rule may not exist in its own edition",
+            express::TARGET.file_schema
+        )),
+        _ => None,
+    };
+    let mut rows: Vec<(u64, u8, serde_json::Value)> = edition
+        .validate_document(&doc)
+        .into_iter()
+        .map(|v| {
+            (
+                v.id,
+                0,
+                json!({"id": v.id, "entity": v.entity, "kind": v.kind.as_str(),
+                       "attribute": v.attribute, "rule": null, "detail": v.detail}),
+            )
+        })
+        .collect();
+    rows.extend(
+        express_rules::check_edition(&doc, edition)
+            .into_iter()
+            .map(|v| {
+                (
+                    v.id,
+                    1,
+                    json!({"id": v.id, "entity": v.entity, "kind": "rule",
+                   "attribute": null, "rule": v.rule, "detail": v.message}),
+                )
+            }),
+    );
+    // Stable: each source keeps its own order within an instance.
+    rows.sort_by_key(|(id, source, _)| (*id, *source));
+    let violations: Vec<_> = rows.into_iter().map(|(_, _, row)| row).collect();
+    Ok(json!({
+        "format": "quiddity-validate",
+        "version": 1,
+        "file_schema": file_schema,
+        "checked_against": edition.file_schema,
+        "note": note,
+        "valid": violations.is_empty(),
+        "violations": violations,
+    }))
+}
+
 /// Versioned capabilities, with no Python or OpenCascade dependency.
 pub fn capabilities() -> String {
     serde_json::to_string_pretty(&json!({

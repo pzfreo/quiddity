@@ -693,18 +693,6 @@ pub struct Ladder {
     ink: Vec<Ink>,
     compact: bool,
     view_local: bool,
-    /// The clear space asked for beside each dimension's text start, in text heights (#431).
-    clear_space: Option<[f64; 2]>,
-    /// Clear spaces kept so far and the extension lines drawn so far, with their plane's
-    /// normal (#431): kept apart.
-    spaces: Vec<(Vec<V3>, V3)>,
-    extensions: Vec<(Vec<V3>, V3)>,
-    /// Whether the last dimension drawn keeps its clear space clear.
-    spaced: bool,
-    /// The last dimension's clear space (millimetres), when one is asked for.
-    last_space: Option<Vec<V3>>,
-    /// The last dimension's line end on its text start side (millimetres), with a clear space.
-    last_end: Option<V3>,
 }
 impl Ladder {
     pub fn new(bounds: Bounds) -> Self {
@@ -716,40 +704,7 @@ impl Ladder {
             ink: Vec::new(),
             compact: false,
             view_local: false,
-            clear_space: None,
-            spaces: Vec::new(),
-            extensions: Vec::new(),
-            spaced: true,
-            last_space: None,
-            last_end: None,
         }
-    }
-    /// Keep a clear space of `size` (in text heights) beside each dimension's text start (#431).
-    pub(crate) fn set_clear_space(&mut self, size: Option<[f64; 2]>) {
-        self.clear_space = size;
-    }
-    /// Keep another callout's clear space (its corners, millimetres) clear of the dimensions.
-    pub(crate) fn keep_space(&mut self, space: Vec<V3>, normal: V3) {
-        let mut b = Bounds::empty();
-        for &p in &space {
-            b.add(p);
-        }
-        self.reserve_annotation(b, normal);
-        self.spaces.push((space, normal));
-    }
-    /// Whether the last dimension drawn found room for its clear space.
-    pub(crate) fn was_spaced(&self) -> bool {
-        self.spaced
-    }
-    /// The last dimension's clear space: its corners (millimetres), the one on the extension
-    /// line's side first.
-    pub(crate) fn last_space(&self) -> Option<&[V3]> {
-        self.last_space.as_deref()
-    }
-    /// The last dimension's line end on its text start side (millimetres): the point its clear
-    /// space stands beyond.
-    pub(crate) fn last_end(&self) -> Option<V3> {
-        self.last_end
     }
     /// Fit-view ladder: start 0.6 capital heights outside the part and try
     /// 0.2-height stations against actual glyph ink rather than padded label cells.
@@ -838,7 +793,7 @@ impl Ladder {
         let project = |p| geom::add(p, geom::scale(normal, plane - geom::dot(p, normal)));
         let length = m.length();
         let h = super::placement::text_height(self.bounds.max_extent());
-        let scale = (h / 3.).min(length * 0.65 / c.size[0].max(1.));
+        let scale = c.scale_to(h).min(length * 0.65 / c.size[0].max(1.));
         let arrow = (0.9 * h).min(length / 8.);
         let half = arrow / 6.;
         let gap = h / 3.;
@@ -861,11 +816,6 @@ impl Ladder {
             .iter()
             .position(|(u, w, _)| geom::dot(*u, d) > 1. - 1e-8 && geom::dot(*w, v) > 1. - 1e-8);
         let mut rung = group.map_or(0, |i| self.groups[i].2);
-        // #431: a measured dimension's clear space stands outside its extension lines, beyond
-        // the dimension line's end on the text start side, level with the text box.
-        let space = self.clear_space.map(|[w, sh]| [w * h, sh * h]);
-        let mut fits = true;
-        let first_rung = rung;
         let (centre, offset, label_bounds, ink) = loop {
             let offset = if self.compact {
                 // The first rung keeps the whole label (a basic dimension's frame too) a fifth
@@ -894,79 +844,19 @@ impl Ladder {
                 }
             }
             let padding = h / 5.;
-            let mut text_rect = rectangle(
-                centre,
-                d,
-                v,
-                ink_size[0] * scale + padding,
-                ink_size[1] * scale + padding,
-            );
-            // The clear space's corner: a fifth of a text height outside the extension line at
-            // the dimension line's text start end, level with the text box's foot.
-            let start_end = if geom::dot(a, d) <= geom::dot(b, d) {
-                a
-            } else {
-                b
-            };
-            let corner = geom::sub(
-                start_end,
-                geom::add(
-                    geom::scale(d, 0.2 * h),
-                    geom::scale(up, c.size[1] * scale / 2.),
-                ),
-            );
-            let space_poly = space.map(|[w, sh]| {
-                let back = geom::sub(corner, geom::scale(d, w));
-                vec![
-                    corner,
-                    back,
-                    geom::add(back, geom::scale(up, sh)),
-                    geom::add(corner, geom::scale(up, sh)),
-                ]
-            });
-            if let Some(poly) = &space_poly {
-                for &p in poly {
-                    bb.add(p);
-                }
-                let x = range(bb, d);
-                let y = range(bb, v);
-                text_rect = rectangle(
-                    bb.centre(),
-                    d,
-                    v,
-                    x[1] - x[0] + padding,
-                    y[1] - y[0] + padding,
-                );
-            }
             let ink = Ink {
                 normal,
-                polygons: [text_rect, rectangle(centre, d, v, length, h / 10.)],
+                polygons: [
+                    rectangle(
+                        centre,
+                        d,
+                        v,
+                        ink_size[0] * scale + padding,
+                        ink_size[1] * scale + padding,
+                    ),
+                    rectangle(centre, d, v, length, h / 10.),
+                ],
             };
-            // #431: this dimension's extension lines keep out of the clear spaces kept in its
-            // plane, and its clear space out of the extension lines drawn there; a bounded search.
-            let spaced = space_poly.as_ref().is_none_or(|poly| {
-                let level = edge + offset;
-                let mine: Vec<[V3; 2]> = m
-                    .feet
-                    .map(|foot| {
-                        [
-                            project(geom::add(foot, geom::scale(v, gap))),
-                            project(geom::add(
-                                foot,
-                                geom::scale(v, level + overshoot - geom::dot(foot, v)),
-                            )),
-                        ]
-                    })
-                    .to_vec();
-                let apart = |a: &[V3], b: &[V3]| projected_clearance(a, b, normal) >= 0.1 * h;
-                self.extensions
-                    .iter()
-                    .all(|(line, n)| geom::dot(*n, normal).abs() < 1. - 1e-6 || apart(poly, line))
-                    && self.spaces.iter().all(|(other, n)| {
-                        geom::dot(*n, normal).abs() < 1. - 1e-6
-                            || mine.iter().all(|line| apart(other, line))
-                    })
-            }) || rung > first_rung + 64;
             let overlap = !self.view_local
                 && self
                     .labels
@@ -984,24 +874,14 @@ impl Ladder {
             rung += 1;
             if !overlap
                 && !crosses_frame
-                && spaced
                 && !self
                     .ink
                     .iter()
                     .any(|other| ink.overlaps(other, self.view_local))
             {
-                if space_poly.is_some() && rung > first_rung + 65 {
-                    fits = false;
-                }
-                self.last_space = space_poly.clone();
-                self.last_end = space_poly.as_ref().map(|_| start_end);
-                if let Some(poly) = space_poly {
-                    self.spaces.push((poly, normal));
-                }
                 break (centre, offset, bb, ink);
             }
         };
-        self.spaced = fits;
         if let Some(i) = group {
             self.groups[i].2 = rung;
         } else {
@@ -1027,10 +907,6 @@ impl Ladder {
                     geom::scale(v, level + overshoot - geom::dot(foot, v)),
                 )),
             ]);
-            if space.is_some() {
-                let line = &lines[lines.len() - 1];
-                self.extensions.push((line[1..].to_vec(), normal));
-            }
         }
         // The dimension line has a text break; its arrow-to-arrow span is the measurement.
         lines.push(vec![ends[0], geom::sub(centre, geom::scale(d, half_text))]);

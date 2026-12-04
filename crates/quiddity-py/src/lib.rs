@@ -442,6 +442,15 @@ fn step_entities(py: Python<'_>, step: &Bound<'_, PyAny>) -> PyResult<String> {
     run(py, || api_step(file_api::step_entities(input.bytes()?)))
 }
 
+/// `quiddity validate`'s report: the file checked against the AP242 EXPRESS schema.
+#[pyfunction]
+fn validate(py: Python<'_>, step: &Bound<'_, PyAny>) -> PyResult<String> {
+    let input = Input::extract(step)?;
+    run(py, || {
+        api_step(file_api::validate(input.bytes()?).and_then(|r| file_api::json(&r)))
+    })
+}
+
 /// JSON conversion belongs to the small Python facade; scanning/reading stays off the GIL.
 #[pyfunction]
 #[pyo3(signature = (path, out=None))]
@@ -562,6 +571,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(correspond, m)?)?;
     m.add_function(wrap_pyfunction!(parts, m)?)?;
     m.add_function(wrap_pyfunction!(step_entities, m)?)?;
+    m.add_function(wrap_pyfunction!(validate, m)?)?;
     m.add_function(wrap_pyfunction!(solid_inertia, m)?)?;
     m.add_function(wrap_pyfunction!(capabilities, m)?)?;
     m.add_function(wrap_pyfunction!(cli, m)?)?;

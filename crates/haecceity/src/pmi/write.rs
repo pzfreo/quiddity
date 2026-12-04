@@ -30,7 +30,8 @@
 //! written in their descriptions, and Figure 3 decimal-only cells are written without
 //! invented ranges/tolerances. Only `datum_target.WR5` on targets this writer adds and
 //! `default_tolerance_table_cell.WR3/WR4` on its decimal-only cells may be exempted. Actual
-//! violations (rule and final instance id) are in [`WriteReport::practice_schema_conflicts`].
+//! violations (rule and final instance id) are in [`WriteReport::practice_schema_conflicts`]
+//! (in a file kept in edition 1, which declares no `datum_target` WR5, only the cells').
 //! `express_rules` still reports every violation; no kept instance or other rule is exempt.
 //!
 //! **What is refused** (all refusals, [`WriteError::Refused`], naming the item): targets with
@@ -71,9 +72,11 @@
 //! unit dimensions and R4 unset required label/text repairs in `upgrade.rs`, plus the keyword
 //! table above). AP242 edition upgrades for JSON owners or Notes views also allow R3
 //! integer-literal repairs, and R4. Each repair is recorded in [`WriteReport::repairs`].
-//! `express_rules::check_all` of the result (the WHERE, UNIQUE
-//! and global rules it evaluates, `restrict_representation_for_surface_condition` among them)
-//! must have no violation the original lacked except the exact registered conflicts above.
+//! `express_rules::check_edition` of the result against that same edition (the WHERE, UNIQUE
+//! and global rules it evaluates, `restrict_representation_for_surface_condition` among them;
+//! they are transcribed from the target edition, and for another edition only the WHERE and
+//! UNIQUE rules it declares on the same entity are kept) must have no violation the original
+//! lacked except the exact registered conflicts above.
 //! Violations the original already had are
 //! reported. The plan's own refusals that cite a rule (thread WR1 and WR12, turned_knurl WR2)
 //! are checks of the model before anything is emitted, naming every offending item at once
@@ -550,7 +553,8 @@ pub struct WriteReport {
     pub kept_unconsumed: Vec<Finding>,
     /// Schema violations of instances the edit did not make (the original's).
     pub preexisting_violations: Vec<Violation>,
-    /// Rule violations the original already had and still has.
+    /// Rule violations the original already had and still has, of the rules the checked edition
+    /// declares (`express_rules::check_edition`).
     pub preexisting_rule_violations: Vec<RuleViolation>,
     /// Actual violations of the named practice/schema conflicts on newly added instances
     /// (maintainer decision 2026-10-20). The rule engine itself remains unchanged.
@@ -1565,13 +1569,14 @@ fn write_attempt(
         return Err(WriteError::Schema(bad));
     }
     report.preexisting_violations = old;
-    let before: BTreeSet<(u64, &'static str)> = express_rules::check_all(doc)
+    let before: BTreeSet<(u64, &'static str)> = express_rules::check_edition(doc, edition)
         .into_iter()
         .map(|v| (v.id, v.rule))
         .collect();
-    let (new, kept): (Vec<RuleViolation>, Vec<RuleViolation>) = express_rules::check_all(&after)
-        .into_iter()
-        .partition(|v| !before.contains(&(v.id, v.rule)));
+    let (new, kept): (Vec<RuleViolation>, Vec<RuleViolation>) =
+        express_rules::check_edition(&after, edition)
+            .into_iter()
+            .partition(|v| !before.contains(&(v.id, v.rule)));
     // Resolve an allowlist registered at emission sites, never by population/type alone.
     // Only additions have NewIds: kept/replaced records cannot enter this exemption.
     let allowed: BTreeSet<_> = practice_exemptions
@@ -1644,11 +1649,23 @@ fn repair_legacy_text(
                 }
             }
         }
-        if is_a(doc, id, "representation")
-            && attr_str(doc, id, "representation", "name").as_deref()
-                == Some("haecceity.pmi/1 attribute")
+        // An attribute set's representation, described by the marker (or, before #436,
+        // named by it).
+        let rep = if is_a(doc, id, "description_attribute")
+            && attr_str(doc, id, "description_attribute", "attribute_value").as_deref()
+                == Some(super::ATTRIBUTE_MARKER)
         {
-            owned.extend(attr_refs(doc, id, "representation", "items"));
+            attr_ref(doc, id, "description_attribute", "described_item")
+        } else {
+            Some(id)
+        };
+        if let Some(rep) = rep
+            && is_a(doc, rep, "representation")
+            && (rep != id
+                || attr_str(doc, rep, "representation", "name").as_deref()
+                    == Some(super::ATTRIBUTE_MARKER))
+        {
+            owned.extend(attr_refs(doc, rep, "representation", "items"));
         }
     }
     for i in marked_parts {
@@ -3353,6 +3370,13 @@ impl<'a> PartPlan<'a> {
         }
         for (i, f) in p.features.iter().enumerate() {
             match f {
+                // Read from a part with no geometry: written, it would be one shape aspect with
+                // every other such feature (features of equal content are one, below).
+                Feature::Items(items) if items.is_empty() => self.refuse(
+                    ItemRef::Feature(i),
+                    "a feature with no items identifies no face, edge or geometry of the part, \
+                     and cannot be written",
+                ),
                 Feature::Items(items) => {
                     for a in items {
                         match *a {
@@ -5739,6 +5763,7 @@ impl<'a> PartPlan<'a> {
         items: &[R],
     ) -> Result<R, WriteError> {
         self.property_optional(em, owner, name, Some(description), rep_name, items)
+            .map(|(pdef, _)| pdef)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -5750,7 +5775,7 @@ impl<'a> PartPlan<'a> {
         description: Option<&str>,
         rep_name: &str,
         items: &[R],
-    ) -> Result<R, WriteError> {
+    ) -> Result<(R, R), WriteError> {
         let pdef = em.simple(
             "property_definition",
             &[
@@ -5771,7 +5796,7 @@ impl<'a> PartPlan<'a> {
             "property_definition_representation",
             &[("definition", pdef.a()), ("used_representation", rep.a())],
         )?;
-        Ok(pdef)
+        Ok((pdef, rep))
     }
 
     fn standard(&self, em: &mut Emitter<'_>, pd: R, s_: &Standard) -> Result<(), WriteError> {
@@ -8418,13 +8443,14 @@ impl<'a> PartPlan<'a> {
         }
         #[cfg(feature = "json-import")]
         if self.identifiers.is_some() {
-            let pdef = self.property_optional(
-                em,
-                owner,
-                &a.name,
-                a.description.as_deref(),
-                "haecceity.pmi/1 attribute",
-                &items,
+            let (pdef, rep) =
+                self.property_optional(em, owner, &a.name, a.description.as_deref(), "", &items)?;
+            em.simple(
+                "description_attribute",
+                &[
+                    ("attribute_value", s(super::ATTRIBUTE_MARKER)),
+                    ("described_item", rep.a()),
+                ],
             )?;
             if let Some(g) = &a.general_property {
                 let gp = em.simple(

@@ -1073,10 +1073,11 @@ fn chamfers_continue_round_fillets_and_trim_their_neighbours() {
     );
 }
 
-/// A turned part's alignment leaves its turn about the axis free (here a half turn): an
-/// off-axis hole resized in place has not moved and the part fits itself, a hole moved away
-/// from the axis has moved, and a hole made another kind in place is replaced by it, all compared
-/// relative to the axis rather than under the turn taken.
+/// A turned part with one off-axis hole, resized: every anchor left lies on the axis, so the
+/// anchors leave the turn about it free, but the hole makes the part no body of revolution, so
+/// (#466) the alignment is not axisymmetric and the turn nearest the identity (none) is taken.
+/// The hole resized in place has not moved and the part fits itself, a hole moved away from the
+/// axis has moved, and a hole made another kind in place is replaced by it.
 #[test]
 fn a_turned_part_is_compared_about_its_axis() {
     let part =
@@ -1128,12 +1129,14 @@ fn a_turned_part_is_compared_about_its_axis() {
         };
     let old = with_hole(1.5, 5.0, false);
     let c = correspondence::correspond(&old, &with_hole(2.0, 5.0, false)).unwrap();
-    assert!(c.alignment.axisymmetric, "{:?}", c.alignment);
+    // #466: was axisymmetric (the turn about the axis left free, here a half turn); the off-axis
+    // hole's cylinder is not revolved about the axis, so the part is not a body of revolution.
+    assert!(!c.alignment.axisymmetric, "{:?}", c.alignment);
     let hole = feature_entry(&c, "holes/0");
     assert_eq!(hole.class, Class::Adapted, "{hole:?}");
     assert_eq!(hole.moved, Some(false), "{hole:?}");
     assert_eq!(c.faces[9].moved, Some(false), "{:?}", c.faces[9]);
-    // Measured about the free line, the arbitrary half turn moves no axis.
+    // Under the turn taken, the identity, the resized hole's axis has not moved.
     assert_eq!((c.faces[9].axis_move, c.faces[9].tilt), (None, None));
     assert!(
         c.faces[8].trimmed && c.faces[8].offset.is_none(),
@@ -1176,22 +1179,38 @@ fn a_turned_part_is_compared_about_its_axis() {
 /// part (the turn keeps face indices): the face of its kind and direction (a plane's normal
 /// signed, an axis not) whose centroid is nearest, one to one.
 fn turned_revision(name: &str, r: [[f64; 3]; 3]) -> (Fingerprints, Fingerprints, Vec<usize>) {
+    placed_revision(name, turned_about(r, [50.0, 30.0, 5.0], [0.0; 3]))
+}
+
+/// The placement turning by *r* about *c*, then moving by *t*.
+fn turned_about(r: [[f64; 3]; 3], c: [f64; 3], t: [f64; 3]) -> [[f64; 4]; 3] {
+    std::array::from_fn(|i| {
+        let rc: f64 = (0..3).map(|j| r[i][j] * c[j]).sum();
+        [r[i][0], r[i][1], r[i][2], c[i] - rc + t[i]]
+    })
+}
+
+/// As [`turned_revision`], the new part read at placement *at*.
+fn placed_revision(name: &str, at: [[f64; 4]; 3]) -> (Fingerprints, Fingerprints, Vec<usize>) {
     let path = |which: &str| {
         common::fixtures()
             .join("revisions")
             .join(format!("{name}.{which}.step.gz"))
     };
-    let read = |which: &str, r: [[f64; 3]; 3]| {
-        let c = [50.0, 30.0, 5.0];
-        let at: [[f64; 4]; 3] = std::array::from_fn(|i| {
-            let rc: f64 = (0..3).map(|j| r[i][j] * c[j]).sum();
-            [r[i][0], r[i][1], r[i][2], c[i] - rc]
-        });
+    let read = |which: &str, at: [[f64; 4]; 3]| {
         let part = quiddity::kernel::step::read_step_file_placed(&path(which), &at).unwrap();
         correspondence::caller_space_recognise(&part).fingerprints
     };
-    let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-    let (old, unturned, new) = (read("old", identity), read("new", identity), read("new", r));
+    let identity = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ];
+    let (old, unturned, new) = (
+        read("old", identity),
+        read("new", identity),
+        read("new", at),
+    );
     let dot = |a: [f64; 3], b: [f64; 3]| (0..3).map(|i| a[i] * b[i]).sum::<f64>();
     let truth: Vec<usize> = old
         .faces
@@ -1326,5 +1345,114 @@ fn a_changed_symmetric_plate_takes_the_nearest_copy() {
             }
             assert_eq!(wrong.len(), 4 + 4 + 4, "{wrong:?}");
         }
+    }
+}
+
+/// #434: a turned shaft's new 1.5 mm end chamfer only trims its top end plane, whose one
+/// neighbour is now the chamfer's cone (`revisions/shaft_chamfered`): the plane is the same
+/// face, adapted, not orphaned, however the new revision was saved (turned about its axis,
+/// turned end for end, or turned square to it and moved). Every face is paired right, the
+/// chamfer's cone the only new face, and the turned body keeps its faces and gains the cone.
+#[test]
+fn a_chamfer_trimmed_end_face_is_adapted() {
+    let (c37, s37) = (37.0_f64.to_radians().cos(), 37.0_f64.to_radians().sin());
+    let about_z = |cs: f64, sn: f64| [[cs, -sn, 0.0], [sn, cs, 0.0], [0.0, 0.0, 1.0]];
+    let half_x = [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]];
+    let quarter_x = [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]];
+    let mid = [0.0, 0.0, 30.0];
+    let placements = [
+        ("0°", turned_about(about_z(1.0, 0.0), mid, [0.0; 3])),
+        ("37°", turned_about(about_z(c37, s37), mid, [0.0; 3])),
+        ("180°", turned_about(about_z(-1.0, 0.0), mid, [0.0; 3])),
+        ("Rx180", turned_about(half_x, mid, [0.0; 3])),
+        (
+            "Rx90 + move",
+            turned_about(quarter_x, mid, [40.0, -25.0, 12.0]),
+        ),
+    ];
+    for (turn, at) in placements {
+        let (old, new, truth) = placed_revision("shaft_chamfered", at);
+        let c = correspondence::correspond(&old, &new).unwrap();
+        assert!(
+            c.alignment.found && c.alignment.axisymmetric,
+            "{turn}: {:?}",
+            c.alignment
+        );
+        let end = &c.faces[2];
+        assert!(
+            (old.faces[2].centroid[2] - 60.0).abs() < 1e-6,
+            "old face 2 is the top end"
+        );
+        assert!(
+            end.class == Class::Adapted
+                && end.new == Some(truth[2])
+                && end.changes.contains_key("area"),
+            "{turn}: {end:?}"
+        );
+        // The turned body gained the cone: its partner holds its faces' truths and the cone.
+        let cone = new.faces.iter().position(|f| f.surface == "cone").unwrap();
+        let body = c
+            .features
+            .iter()
+            .find(|e| e.old == "turned_bodies/0")
+            .unwrap();
+        let mut want: Vec<usize> = faces_of(&old, &body.old)
+            .iter()
+            .map(|&f| truth[f])
+            .collect();
+        want.push(cone);
+        want.sort_unstable();
+        assert_eq!(faces_of(&new, body.new.as_deref().unwrap()), want, "{turn}");
+        // Every face right; the cone is the one new face. (Read square to its axis the shaft's
+        // shoulders are levels, not risers, in the caller's frame: features are not compared.)
+        let wrong: Vec<String> = wrong_pairs(&old, &new, &truth, &c)
+            .into_iter()
+            .filter(|w| w.starts_with("face ") || w.starts_with("new face "))
+            .collect();
+        assert_eq!(wrong, [format!("new face {cone}")], "{turn}");
+        assert!(
+            c.new_features.iter().any(|f| f.starts_with("chamfers/")),
+            "{turn}"
+        );
+    }
+}
+
+/// #466: a 100 × 60 × 10 block whose -X end face moved 2 mm outward, so that the anchors left
+/// lie on one line through the block: a Ø10 hole on its mid-line and its two ends
+/// (`revisions/block_end_moved`), or, with that end also rounded so no side face anchors, a bore
+/// along the line, its counterbore and the +X end (`revisions/block_end_rounded`). The anchors
+/// leave the turn about the line free, but the block is no body of revolution, so the alignment
+/// is not axisymmetric, and the turn taken is the one nearest the identity (none), not the half
+/// turn a tie gives: every face but the moved end is paired with itself.
+#[test]
+fn collinear_anchors_on_a_block_take_no_turn() {
+    let identity = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ];
+    for name in ["block_end_moved", "block_end_rounded"] {
+        let (old, new, truth) = placed_revision(name, identity);
+        let c = correspondence::correspond(&old, &new).unwrap();
+        let a = &c.alignment;
+        assert!(
+            a.found && !a.axisymmetric && a.axis.is_none(),
+            "{name}: {a:?}"
+        );
+        let near = |x: f64, y: f64| (x - y).abs() < 1e-6;
+        let unmoved = (0..3).all(|i| {
+            near(a.translation[i], 0.0) && (0..3).all(|j| near(a.rotation[i][j], identity[i][j]))
+        });
+        assert!(unmoved, "{name}: {a:?}");
+        let end = old
+            .faces
+            .iter()
+            .position(|f| f.surface == "plane" && f.normal.is_some_and(|n| near(n[0], -1.0)))
+            .unwrap();
+        let wrong: Vec<String> = wrong_pairs(&old, &new, &truth, &c)
+            .into_iter()
+            .filter(|w| w.starts_with("face ") && !w.starts_with(&format!("face {end} ")))
+            .collect();
+        assert!(wrong.is_empty(), "{name}: {wrong:?}");
     }
 }

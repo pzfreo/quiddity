@@ -1038,6 +1038,208 @@
           "new_at": null
         }
       ]
+    },
+    {
+      "name": "shaft_chamfered",
+      "aligned": true,
+      "face_expect": [
+        {
+          "old": 2,
+          "new": 3,
+          "class": "adapted",
+          "changes": [
+            "area",
+            "adjacency"
+          ]
+        }
+      ],
+      "expect": [
+        {
+          "label": "the end chamfer added",
+          "family": "chamfers",
+          "class": "new",
+          "old_at": null,
+          "new_at": [
+            0.0,
+            0.0,
+            59.23
+          ]
+        },
+        {
+          "label": "the turned body gained the chamfer",
+          "family": "turned_bodies",
+          "class": "adapted",
+          "old_at": [
+            0.0,
+            0.0,
+            27.0
+          ],
+          "new_at": [
+            0.0,
+            0.0,
+            26.64
+          ]
+        },
+        {
+          "label": "the shaft's top diameter shortened by the chamfer",
+          "family": "turned_steps",
+          "class": "adapted",
+          "old_at": [
+            0.0,
+            0.0,
+            40.0
+          ],
+          "new_at": [
+            0.0,
+            0.0,
+            39.25
+          ]
+        }
+      ]
+    },
+    {
+      "name": "block_end_moved",
+      "aligned": true,
+      "expect": [
+        {
+          "label": "the hole, unchanged",
+          "family": "holes",
+          "class": "carried",
+          "old_at": [
+            50.0,
+            30.0,
+            5.0
+          ],
+          "new_at": [
+            50.0,
+            30.0,
+            5.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "block_end_rounded",
+      "aligned": true,
+      "expect": [
+        {
+          "label": "the bore lengthened with the block",
+          "family": "holes",
+          "class": "adapted",
+          "old_at": [
+            50.72,
+            30.0,
+            5.0
+          ],
+          "new_at": [
+            49.72,
+            30.0,
+            5.0
+          ],
+          "changes": [
+            "sizes.depth"
+          ]
+        },
+        {
+          "label": "the end round at (0.64, 5)",
+          "family": "fillets",
+          "class": "new",
+          "old_at": null,
+          "new_at": [
+            -1.2,
+            0.64,
+            5.0
+          ]
+        },
+        {
+          "label": "the end round at (59.36, 5)",
+          "family": "fillets",
+          "class": "new",
+          "old_at": null,
+          "new_at": [
+            -1.2,
+            59.36,
+            5.0
+          ]
+        },
+        {
+          "label": "the end round at (30, 0.71)",
+          "family": "fillets",
+          "class": "new",
+          "old_at": null,
+          "new_at": [
+            -1.2,
+            30.0,
+            0.71
+          ]
+        },
+        {
+          "label": "the end round at (30, 9.29)",
+          "family": "fillets",
+          "class": "new",
+          "old_at": null,
+          "new_at": [
+            -1.2,
+            30.0,
+            9.29
+          ]
+        },
+        {
+          "label": "the end round at (0.64, 5)",
+          "family": "fillet_chains",
+          "class": "new",
+          "old_at": null,
+          "new_at": [
+            -1.2,
+            0.64,
+            5.0
+          ]
+        },
+        {
+          "label": "the end round at (59.36, 5)",
+          "family": "fillet_chains",
+          "class": "new",
+          "old_at": null,
+          "new_at": [
+            -1.2,
+            59.36,
+            5.0
+          ]
+        },
+        {
+          "label": "the end round at (30, 0.71)",
+          "family": "fillet_chains",
+          "class": "new",
+          "old_at": null,
+          "new_at": [
+            -1.2,
+            30.0,
+            0.71
+          ]
+        },
+        {
+          "label": "the end round at (30, 9.29)",
+          "family": "fillet_chains",
+          "class": "new",
+          "old_at": null,
+          "new_at": [
+            -1.2,
+            30.0,
+            9.29
+          ]
+        },
+        {
+          "label": "the end rounds' group",
+          "family": "fillet_groups",
+          "class": "new",
+          "old_at": null,
+          "new_at": [
+            -1.25,
+            30.0,
+            5.0
+          ]
+        }
+      ]
     }
   ],
   "sources": [

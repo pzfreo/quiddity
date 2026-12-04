@@ -27,6 +27,7 @@ fn input() -> Input {
         contracts: vec![],
         positioned: vec![],
         threaded: vec![],
+        owned_elsewhere: vec![],
         policy: Policy::default(),
     }
 }
@@ -1176,6 +1177,128 @@ fn an_overall_extent_does_not_claim_to_locate_interior_steps() {
 }
 
 #[test]
+fn from_recognition_with_reuses_the_callers_recognition() {
+    use crate::correspondence::RECOGNITIONS;
+    let count = || RECOGNITIONS.with(std::cell::Cell::get);
+    for fixture in [
+        "tests/fixtures/ties/square_hole_grid.step",
+        "tests/fixtures/golden_plates_pads_levels_and_slanted_steps.step",
+        "tests/fixtures/specify/pin.step.gz",
+    ] {
+        let part =
+            crate::read_step_file(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture))
+                .unwrap();
+        let before = count();
+        let recognition = crate::correspondence::recognise(&part);
+        let reused =
+            Input::from_recognition_with(&part, &recognition, vec![], Policy::default()).unwrap();
+        assert_eq!(count() - before, 1, "{fixture}: recognised once");
+        let before = count();
+        let fresh = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+        assert_eq!(count() - before, 1, "{fixture}");
+        assert_eq!(reused, fresh, "{fixture}");
+    }
+}
+
+#[test]
+fn owned_elsewhere_conveys_the_shoulder_levels_it_names_and_is_additive() {
+    for fixture in [
+        "tests/fixtures/ties/square_pocket.step",
+        "tests/fixtures/golden_plates_pads_levels_and_slanted_steps.step",
+    ] {
+        let part =
+            crate::read_step_file(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture))
+                .unwrap();
+        let mut i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+        let today = plan(&i);
+        // Unset: not serialised, JSON without it reads back as the same Input and plan.
+        let json = serde_json::to_value(&i).unwrap();
+        assert!(json.get("owned_elsewhere").is_none(), "{fixture}");
+        let read: Input = serde_json::from_value(json).unwrap();
+        assert_eq!(read, i, "{fixture}");
+        assert_eq!(plan(&read), today, "{fixture}");
+        // Set to every shoulder's faces: no shoulder level is required, each is conveyed.
+        assert!(!i.steps.shoulders.is_empty(), "{fixture}: has shoulders");
+        let ids: Vec<Id> = i
+            .steps
+            .shoulders
+            .iter()
+            .map(|p| {
+                let origin = super::rules::origin(&i, p.axis);
+                super::rules::location(&origin, &p.support, p.axis, None, &i).id
+            })
+            .collect();
+        assert!(
+            ids.iter().all(|id| today.0.iter().any(|r| r.id == *id)),
+            "{fixture}: today every shoulder is located"
+        );
+        i.owned_elsewhere = i
+            .steps
+            .shoulders
+            .iter()
+            .flat_map(|p| p.support.faces.iter().copied())
+            .collect();
+        let (rs, cs) = plan(&i);
+        // The planes each shoulder covers go with it.
+        let mut skipped = ids.clone();
+        for (p, id) in i.steps.shoulders.iter().zip(&ids) {
+            let origin = super::rules::origin(&i, p.axis);
+            let covers = &today.0.iter().find(|r| r.id == *id).unwrap().covers;
+            for q in i.planes.iter().filter(|q| {
+                q.axis == p.axis
+                    && q.support.feature != p.support.feature
+                    && covers.contains(&q.support.feature)
+            }) {
+                skipped.push(super::rules::location(&origin, &q.support, q.axis, None, &i).id);
+            }
+        }
+        let ids = skipped;
+        // Every other requirement is unchanged.
+        for r in today.0.iter().filter(|r| !ids.contains(&r.id)) {
+            assert!(rs.contains(r), "{fixture}: {} changed or lost", r.id);
+        }
+        for id in &ids {
+            assert!(!rs.iter().any(|r| r.id == *id), "{fixture}: {id} required");
+            assert!(
+                cs.iter().any(|c| c.id == *id
+                    && c.by.is_empty()
+                    && c.why == "deferred: owned by the caller's planner"),
+                "{fixture}: {id} not conveyed"
+            );
+        }
+    }
+    // A plane the shoulder covers (its faces all on the shoulder) is conveyed with it.
+    let mut i = input();
+    add_planes(&mut i, 0, &[0., 40., 100.]);
+    for (p, faces) in i.planes.iter_mut().zip([vec![10], vec![1, 2], vec![12]]) {
+        p.support.faces = faces;
+    }
+    let mut wall = i.planes[1].clone();
+    wall.support.feature = "plane:0:wall".into();
+    wall.support.faces = vec![2];
+    i.planes.push(wall.clone());
+    i.steps.shoulders = vec![i.planes[1].clone()];
+    let origin = super::rules::origin(&i, 0);
+    let ids: Vec<Id> = [&i.planes[1], &wall]
+        .iter()
+        .map(|p| super::rules::location(&origin, &p.support, 0, None, &i).id)
+        .collect();
+    let today = plan(&i).0;
+    let shoulder = today.iter().find(|r| r.id == ids[0]).unwrap();
+    assert!(shoulder.covers.contains(&wall.support.feature));
+    i.owned_elsewhere = vec![1];
+    let (rs, cs) = plan(&i);
+    for id in &ids {
+        assert!(!rs.iter().any(|r| r.id == *id), "{id} required");
+        assert!(
+            cs.iter()
+                .any(|c| c.id == *id && c.why == "deferred: owned by the caller's planner"),
+            "{id} not conveyed"
+        );
+    }
+}
+
+#[test]
 fn pocket_floor_is_deferred_and_never_acquires_a_step_height() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/ties/square_pocket.step");
@@ -1826,6 +1949,59 @@ fn a_chamfered_bores_depth_starts_at_the_face_it_is_drilled_from() {
             .iter()
             .all(|p| p.support.feature != "plane:5")
     );
+}
+#[test]
+fn a_mouth_chamfer_is_stated_by_its_size_and_angle() {
+    // #464: the spindle's 4.2 bore opens through a 0.8 x 45 deg chamfer (cone face 1), below the
+    // countersink ratio. It is stated as two size details on the hole, and nothing else moves.
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/specify/spindle-sample.step.gz");
+    let part = crate::read_step_file(&path).unwrap();
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let hole = i.holes.iter().find(|h| h.diameter == 4.2).unwrap();
+    let chamfer: Vec<_> = hole
+        .details
+        .iter()
+        .filter(|s| s.role.contains("mouth_chamfer"))
+        .map(|s| (s.role.as_str(), s.nominal, s.kind, s.stage.clone()))
+        .collect();
+    assert_eq!(
+        chamfer,
+        [
+            ("mouth_chamfer.size", 0.8, SizeKind::Length, vec![1]),
+            ("mouth_chamfer.angle", 45., SizeKind::Angle, vec![1]),
+        ]
+    );
+    let rs = plan(&i).0;
+    let id = &hole.support.feature;
+    for (role, nominal, kind) in [
+        ("mouth_chamfer.size", 0.8, SizeKind::Length),
+        ("mouth_chamfer.angle", 45., SizeKind::Angle),
+    ] {
+        let r = rs
+            .iter()
+            .find(|r| r.id == format!("dim:{id}/{role}"))
+            .unwrap();
+        assert_eq!(
+            r.kind,
+            Kind::Size {
+                feature: id.clone(),
+                role: role.into(),
+                kind
+            }
+        );
+        assert_eq!(r.nominal, nominal);
+    }
+    // Every other requirement is the plan without the chamfer details.
+    let mut without = i.clone();
+    for h in &mut without.holes {
+        h.details.retain(|s| !s.role.contains("mouth_chamfer"));
+    }
+    let others: Vec<_> = rs
+        .into_iter()
+        .filter(|r| !r.id.contains("mouth_chamfer"))
+        .collect();
+    assert_eq!(others, plan(&without).0);
 }
 #[test]
 fn curved_ends_are_measured_at_their_tangent_on_real_parts() {

@@ -87,6 +87,19 @@ def presentation(step: str | os.PathLike | bytes, *, part: int | str | None = No
     return json.loads(pmi_read(_step(step), _part(part), presentation=True)[0])
 
 
+def without_instances(document: dict) -> dict:
+    """A copy of a haecceity.pmi/1 document without its items' read-only "instances" (the STEP
+    instance numbers a read states). A file that is written and read again states its own, so
+    compare a document read back after a write as without_instances(read_back) ==
+    without_instances(written). Nothing else is removed."""
+    document = deepcopy(document)
+    for collection in ("datum_targets", "datums", "dimensions", "tolerances"):
+        for item in document.get("pmi", {}).get(collection, []):
+            if isinstance(item, dict):
+                item.pop("instances", None)
+    return document
+
+
 def validate(document: str | dict) -> None:
     """Validate schema, references and geometry-independent authoring refusals."""
     pmi_validate(_document(document))

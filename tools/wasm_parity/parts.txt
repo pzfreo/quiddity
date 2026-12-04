@@ -1,0 +1,40 @@
+# Parts for the native against wasm32 parity check (#413), one STEP file per line,
+# relative to the repository root, or to the pinned quiddity-corpus checkout for corpus/...
+# An optional second field sets the chordal deflection in mm (default: 0.001 x diagonal).
+
+# NIST AP242 test cases: meshes and the layout of their own PMI.
+tests/fixtures/ap242/nist/nist_ctc_01_asme1_ap242-e1.stp.gz
+tests/fixtures/ap242/nist/nist_ctc_02_asme1_ap242-e2.stp.gz
+tests/fixtures/ap242/nist/nist_ctc_03_asme1_ap242-e2.stp.gz
+tests/fixtures/ap242/nist/nist_ctc_04_asme1_ap242.stp.gz
+tests/fixtures/ap242/nist/nist_ctc_05_asme1_ap242.stp.gz
+tests/fixtures/ap242/nist/nist_ftc_06_asme1_ap242-e2.stp.gz
+tests/fixtures/ap242/nist/nist_ftc_07_asme1_ap242-e2.stp.gz
+tests/fixtures/ap242/nist/nist_ftc_08_asme1_ap242-e2.stp.gz
+tests/fixtures/ap242/nist/nist_ftc_10_asme1_ap242-e2.stp.gz
+tests/fixtures/ap242/nist/nist_ftc_11_asme1_ap242-e3.stp.gz
+tests/fixtures/ap242/nist/nist_stc_06_asme1_ap242-e3.stp.gz
+tests/fixtures/ap242/nist/nist_stc_09_asme1_ap242-e4.stp.gz
+tests/fixtures/ap242/nist/nist_stc_10_asme1_ap242-e2.stp.gz
+
+# Specify-written parts (GRM-03, the plate, the spindle sample also used by the editor).
+tests/fixtures/specify/assembly.step.gz
+tests/fixtures/specify/bearing-lm10uu.step.gz
+tests/fixtures/specify/general_locations_plate.step.gz
+tests/fixtures/specify/GRM-02_shaft.step.gz
+tests/fixtures/specify/GRM-03_thumbwheel_drive_screw.step.gz
+tests/fixtures/specify/GRM-05_depth_lock_bolt.step.gz
+tests/fixtures/specify/pin.step.gz
+tests/fixtures/specify/plate.step.gz
+tests/fixtures/specify/slotted_block.step.gz
+tests/fixtures/specify/spindle-sample.step.gz
+
+# An unconverged freeform face, at the deflection its fixture records.
+crates/haecceity/tests/fixtures/twisted-ribbon-unconverged.step.gz 0.04612
+
+# Corpus parts with known topology differences (2 Dec 2026 measurement on #413).
+corpus/cadgenbench_inputs/cgb242.step.gz
+corpus/cadgenbench_inputs/cgb243.step.gz
+corpus/mfcadpp_holdout/119.step
+corpus/nist/nist_ctc_04_asme1_rd.stp
+corpus/nist/nist_ftc_08_asme1_rc.stp

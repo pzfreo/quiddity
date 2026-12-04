@@ -1,4 +1,5 @@
 #![cfg(feature = "json-import")]
+use haecceity::json::without_instances;
 use haecceity::{
     json::{self, Anchors},
     p21::Document,
@@ -291,7 +292,7 @@ fn named_step_faces_use_mesh_face_order_and_keep_equivalent_native_pmi() {
         let read = pmi::read(&after, &definitions).unwrap();
         let semantic =
             json::identify(read.parts[0].clone(), Some(&read.identifiers.parts[0])).unwrap();
-        assert_eq!(json::to_value(&semantic).unwrap(), v);
+        assert_eq!(without_instances(json::to_value(&semantic).unwrap()), v);
         // Wire-form metadata differs intentionally; authoritative native PMI and
         // its actual faces are identical in all three cases.
         outputs.push(pmi::read_native(&after, &definitions).unwrap().parts);
@@ -667,7 +668,87 @@ fn all_note_kinds_owners_and_optional_attribute_fields_are_identity() {
         &json::identify(read.parts[0].clone(), Some(&read.identifiers.parts[0])).unwrap(),
     )
     .unwrap();
-    assert_eq!(actual, expected);
+    assert_eq!(without_instances(actual), expected);
+}
+
+#[test]
+fn attribute_sets_write_standard_representation_names_and_read_the_pre_436_form() {
+    use haecceity::p21::{self, Attribute as A, RawEntity};
+    let bytes = cube();
+    let doc = Document::parse(bytes.clone()).unwrap();
+    let parts = read_part_definitions(&bytes).unwrap();
+    let mut p = test_model();
+    for (name, description) in [("semantic text", None), ("custom attribute", Some(""))] {
+        p.attributes.push({
+            let mut built = AttributeSet::default();
+            built.name = name.into();
+            built.description = description.map(Into::into);
+            built.items = vec![("field".into(), AttributeValue::Text("stated".into()))];
+            built
+        });
+    }
+    let semantic = json::identify(p, None).unwrap();
+    let expected = json::to_value(&semantic).unwrap();
+    let (output, _) = json::write(
+        &doc,
+        &parts,
+        &[(PartId(0), semantic)],
+        pmi::write::PresentationPolicy::RemovePresentation,
+    )
+    .unwrap();
+    let doc = Document::parse(output).unwrap();
+    let read_back = |doc: &Document| {
+        let parts = read_part_definitions(doc.bytes()).unwrap();
+        let read = pmi::read(doc, &parts).unwrap();
+        json::to_value(
+            &json::identify(read.parts[0].clone(), Some(&read.identifiers.parts[0])).unwrap(),
+        )
+        .unwrap()
+    };
+    assert_eq!(without_instances(read_back(&doc)), expected);
+    // Standard form (UDA practice §7.1, PMI practice §7.4.2): representation('', ...),
+    // the marker as the representation's description.
+    let marker = A::String("haecceity.pmi/1 attribute".into());
+    let marks: Vec<(u64, u64)> = doc
+        .ids()
+        .filter_map(|id| match doc.get(id) {
+            Some(RawEntity::Simple {
+                name, attributes, ..
+            }) if name.eq_ignore_ascii_case("description_attribute")
+                && attributes.first() == Some(&marker) =>
+            {
+                match attributes.get(1) {
+                    Some(A::EntityRef(rep)) => Some((id, *rep)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(marks.len(), 2);
+    assert!(
+        doc.ids().all(|id| !matches!(doc.get(id),
+        Some(RawEntity::Simple { name, attributes, .. })
+            if name.eq_ignore_ascii_case("representation") && attributes.first() == Some(&marker)))
+    );
+    // Files written before #436 name the representation instead; they read the same.
+    let mut edit = p21::Edit::new();
+    for (mark, rep) in marks {
+        let mut record = doc.get(rep).unwrap().clone();
+        let RawEntity::Simple {
+            name, attributes, ..
+        } = &mut record
+        else {
+            panic!("simple representation");
+        };
+        assert!(name.eq_ignore_ascii_case("representation"));
+        assert_eq!(attributes[0], A::String(String::new()));
+        attributes[0] = marker.clone();
+        edit.replace(rep, record);
+        edit.remove(mark);
+    }
+    let old = Document::parse(doc.apply(&edit).unwrap().bytes).unwrap();
+    assert_eq!(without_instances(read_back(&old)), expected);
 }
 
 #[test]
@@ -780,7 +861,7 @@ fn reference_sequences_retain_equal_support_twins() {
         &json::identify(read.parts[0].clone(), Some(&read.identifiers.parts[0])).unwrap(),
     )
     .unwrap();
-    assert_eq!(actual, expected);
+    assert_eq!(without_instances(actual), expected);
 }
 
 #[test]
@@ -806,7 +887,7 @@ fn unit_references_are_ids_and_keep_caller_names_and_unused_units() {
             &json::identify(read.parts[0].clone(), Some(&read.identifiers.parts[0])).unwrap(),
         )
         .unwrap();
-        assert_eq!(actual, value);
+        assert_eq!(without_instances(actual), value);
         let mut duplicate = value.clone();
         duplicate["units"]["angle"] =
             json!([{"id":"a","value":"radian"},{"id":"b","value":"radian"}]);
@@ -928,7 +1009,7 @@ fn unused_supplemental_geometry_roundtrips_as_native_geometry() {
         &json::identify(read.parts[0].clone(), Some(&read.identifiers.parts[0])).unwrap(),
     )
     .unwrap();
-    assert_eq!(actual, expected);
+    assert_eq!(without_instances(actual), expected);
 }
 
 #[test]
@@ -1019,7 +1100,7 @@ fn wire_fingerprint_forms_and_multiple_support_faces_are_json_step_identity() {
         let read = pmi::read(&doc, &parts).unwrap();
         let semantic =
             json::identify(read.parts[0].clone(), Some(&read.identifiers.parts[0])).unwrap();
-        assert_eq!(json::to_value(&semantic).unwrap(), input);
+        assert_eq!(without_instances(json::to_value(&semantic).unwrap()), input);
     }
 }
 
@@ -1099,5 +1180,103 @@ fn integer_mantissas_are_identity_in_every_writer_kind_including_real_attributes
     let parts = read_part_definitions(doc.bytes()).unwrap();
     let read = pmi::read(&doc, &parts).unwrap();
     let actual = json::identify(read.parts[0].clone(), Some(&read.identifiers.parts[0])).unwrap();
-    assert_eq!(json::to_value(&actual).unwrap(), expected);
+    assert_eq!(
+        without_instances(json::to_value(&actual).unwrap()),
+        expected
+    );
+}
+
+/// Each read dimension, tolerance, datum and datum target states the STEP instance it was read
+/// from, in the model's side table and in the JSON, matching the file text.
+#[test]
+fn read_items_state_their_step_instances() {
+    use std::io::Read;
+    let raw = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/ap242/nist/nist_ctc_02_asme1_ap242-e2.stp.gz"
+    ))
+    .unwrap();
+    let mut input = vec![];
+    flate2::read::GzDecoder::new(raw.as_slice())
+        .read_to_end(&mut input)
+        .unwrap();
+    let text = String::from_utf8_lossy(&input).replace('\r', "");
+    let doc = Document::parse(input.clone()).unwrap();
+    let parts = read_part_definitions(&input).unwrap();
+    let read = pmi::read(&doc, &parts).unwrap();
+    let instances = &read.identifiers.parts[0].instances;
+    let encoded = json::to_value(
+        &json::identify(read.parts[0].clone(), Some(&read.identifiers.parts[0])).unwrap(),
+    )
+    .unwrap();
+    for (collection, line) in [
+        (
+            "datum_targets",
+            "#102=PLACED_DATUM_TARGET_FEATURE('Datum Target.1','point',#21867,.T.,'1');",
+        ),
+        ("datums", "#125=DATUM('',$,#21867,.F.,'A');"),
+        ("dimensions", "#403=DIMENSIONAL_SIZE(#479,'diameter');"),
+        (
+            "tolerances",
+            "#53=SURFACE_PROFILE_TOLERANCE('Profile tolerance of any surface.2','',#383,#499);",
+        ),
+    ] {
+        assert!(text.lines().any(|l| l == line), "{line} is in the file");
+        let n: u64 = line[1..line.find('=').unwrap()].parse().unwrap();
+        assert_eq!(instances.of(collection)[0], [n], "{collection}");
+        assert_eq!(
+            encoded["pmi"][collection][0]["instances"],
+            json!([n]),
+            "{collection}"
+        );
+    }
+    let p = &read.parts[0];
+    assert_eq!(p.datum_targets[0].number(), 1);
+    assert_eq!(p.datums[0].label().as_str(), "A");
+    assert_eq!(p.tolerances[0].kind, ToleranceKind::SurfaceProfile);
+}
+
+/// The instances are provenance only: a caller-built model has none, and writing a read model
+/// gives the same bytes with or without them.
+#[test]
+fn step_instances_are_absent_on_caller_items_and_ignored_on_write() {
+    let caller = json::identify(test_model(), None).unwrap();
+    assert!(caller.instances.is_empty());
+    assert!(
+        json::to_value(&caller).unwrap()["pmi"]["dimensions"][0]
+            .get("instances")
+            .is_none()
+    );
+    let bytes = cube();
+    let doc = Document::parse(bytes.clone()).unwrap();
+    let parts = read_part_definitions(&bytes).unwrap();
+    let policy = pmi::write::PresentationPolicy::RemovePresentation;
+    let (written, _) = json::write(&doc, &parts, &[(PartId(0), caller)], policy).unwrap();
+    let doc = Document::parse(written.clone()).unwrap();
+    let parts = read_part_definitions(&written).unwrap();
+    let read = pmi::read(&doc, &parts).unwrap();
+    let with = json::identify(read.parts[0].clone(), Some(&read.identifiers.parts[0])).unwrap();
+    assert_eq!(with.instances["datums"].len(), 1);
+    assert_eq!(with.instances["dimensions"].len(), 1);
+    // Identity: the same read without its instances gets the same item ids and model, and its
+    // JSON is the read's JSON minus exactly the `instances` fields.
+    let mut bare = read.identifiers.parts[0].clone();
+    bare.instances = pmi::ItemInstances::default();
+    let without = json::identify(read.parts[0].clone(), Some(&bare)).unwrap();
+    assert!(without.instances.is_empty());
+    assert_eq!(without.ids, with.ids);
+    assert!(json::identity_differences(&with.pmi, &without.pmi).is_empty());
+    let (with_json, without_json) = (
+        json::to_value(&with).unwrap(),
+        json::to_value(&without).unwrap(),
+    );
+    assert_ne!(with_json, without_json);
+    assert_eq!(json::without_instances(with_json), without_json);
+    assert_eq!(json::without_instances(without_json.clone()), without_json);
+    let write = |s: json::Semantic| {
+        json::write(&doc, &parts, &[(PartId(0), s)], policy)
+            .unwrap()
+            .0
+    };
+    assert_eq!(write(with), write(without));
 }

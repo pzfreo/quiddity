@@ -209,6 +209,13 @@ else
   step "wasm: target installed (rustup target add wasm32-unknown-unknown)" false
 fi
 
+# ci.yml wasm-parity job
+if rustup target list --installed 2>/dev/null | grep -qx wasm32-wasip1 && command -v node >/dev/null 2>&1; then
+  step "wasm-parity: native against wasm32-wasip1" tools/wasm_parity.sh
+else
+  step "wasm-parity: wasm32-wasip1 target and node installed" false
+fi
+
 # crates.yml package and semver jobs
 step "crates: cargo publish --dry-run" cargo publish --dry-run --locked -p haecceity -p quiddity
 step "semver: unittest test_check_semver" python3 -m unittest discover -s .github -p test_check_semver.py

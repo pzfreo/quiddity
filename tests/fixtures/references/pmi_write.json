@@ -12,7 +12,7 @@
   "DatumTarget: §N.N states the target shape in its description, but datum_target WRN forbids it; omitting the description passes the rules with UNKNOWN but loses the target shape": "Historical refusal retired by maintainer decision 2026-10-20: write the practice §6.6 form with narrowly reported addition-only WR5 exemptions. The 13 CTC-02/FTC-10 targets and their datums now pass clean-copy and full-file round trips; the raw NIST file-wrong rule pins remain unchanged.",
   "practice/schema conflicts": "Maintainer decision 2026-10-20: actual raw violations on explicitly registered target/decimal-only cell additions only. Every other rule and structural schema validation remains mandatory; target WR4 is avoided by writing empty names.",
   "tolerance relations": "Written as GEOMETRIC_TOLERANCE_RELATIONSHIP with composite, precedence or simultaneity names and resolved endpoints (pmi/write.rs tolerance_relations loop). Existing pmi_gaps round trips exercise all three. The 2026-10-31 optional full-NIST run reads/replaces/reads all six FTC-08 relations with no differences or relation refusal; its input SHA-256 remains 7b9283b4288d152fd181d76c39285d7c79fbba34fda1e14a41ac4a983f6d68b3. FTC-09 still loses two relations only because their endpoint tolerances depend on refused unstated-kind groups.",
-  "retained shared support": "FTC-06 #327 and its compartments #302/#303/#304 remain used by unread tolerance #348, and #415 by its qualification #414. Only their datum links are rebound to equal replacements. These support entities move from consumed accounting to unconsumed findings; no requirement or value is dropped.",
+  "retained shared support": "FTC-06 #327 and its compartments #302/#303/#304 remain used by unread tolerance #348, and #415 by its qualification #414. Only their datum links are rebound to equal replacements. These support entities move from consumed accounting to unconsumed findings; no requirement or value is dropped. Since #454, FTC-06 #348 is read (on the whole part) and no pinned file retains shared support; the case is kept by unread_shared_datum_support_survives_repeated_replacement, which makes #348 unread.",
   "retained dimension callouts": "CTC-01 (and its Specify copy) retain four original dimension callout associations; CTC-03 retains one. Rebinding those associations changes the removal closure and which shared presentation containers are emptied. The new totals are 487/939 presentation removals and 48/114 Refuse-policy presentation blockers respectively; all source dimensions and their retained callout links are verified."
  },
  "roundtrip": {
@@ -66,15 +66,8 @@
    "practice/schema conflicts": {
     "datum_target.WR5": 6
    },
-   "presentation removed": 2081,
-   "refuse policy": "refused: 194 presentation blockers of 194",
-   "retained shared support": [
-    302,
-    303,
-    304,
-    327,
-    415
-   ],
+   "presentation removed": 2110,
+   "refuse policy": "refused: 197 presentation blockers of 197",
    "sha256": "b87afb7f25adc0d44d12e182209d50f0b085b533c0742fb8ffd58f4c87403447"
   },
   "nist_ftc_07_asme1_ap242-e2": {
@@ -124,7 +117,9 @@
    "sha256": "2dddf9b8894bc241f7ffddf3dc4502baa3d49c374e8784039d14b86473d54832"
   },
   "nist_stc_08_asme1_ap242-e3": {
-   "error": "removal refused: {\"other id_attribute\": 21, \"semantic-pmi (geometric_tolerance geometric_tolerance_with_datum_reference surface_profile_tolerance)\": 1, \"semantic-pmi measure_qualification\": 1}",
+   "edition": "undetermined: AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 4 1 4 } has no table; validated against AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 7 1 4 }",
+   "presentation removed": 1572,
+   "refuse policy": "refused: 132 presentation blockers of 132",
    "sha256": "64f24b914910ce8e20c9e4bd59637b4fd155715c7c7b51689466534ed7db1442"
   },
   "nist_stc_09_asme1_ap242-e4": {
@@ -162,9 +157,6 @@
    "sha256": "20b43b54ce25d4ed17cff794084c406e831c687f5b62471d3371eef33669e355"
   },
   "nist_ctc_05_asme1_ap242": {
-   "practice/schema conflicts": {
-    "datum_target.WR5": 2
-   },
    "presentation removed": 96,
    "refuse policy": "refused: 46 presentation blockers of 46",
    "sha256": "59bbc09a34621c03106e4c1b2a5bc909fdb67463117c16c4965ee7a6fe5c1521"

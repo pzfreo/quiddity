@@ -29,6 +29,7 @@ with open("part.step", "rb") as stream:
 | `parts(step)` | Exactly `quiddity parts`, as a dict: each distinct part's index, name, face and edge counts and placements, and the binding |
 | `solid_inertia(step, solid=0, point=None)` | Signed `volume` (mm³), `centroid` (mm), and symmetric `tensor` (mm⁵) for the zero-based solid, or `None` if unavailable |
 | `step_entities(step)` | Every DATA instance in file order, as a list of `{id, types, refs}`: `id` is the `#N`, `types` the upper-case entity name (each leaf of a complex instance, in written order) and `refs` the referenced `#N`s in attribute order, repeats kept |
+| `validate(step)` | Exactly `quiddity validate`, as a dict: the file's instances checked against the AP242 EXPRESS schema and the rules haecceity evaluates, `violations` each with `id`, `entity`, `kind`, `attribute`, `rule`, `detail`. Violations do not raise. Not a full conformance check: see [Schema validation](validate.md) |
 | `capabilities()` | Versioned supported formats, inputs, operations and PMI import availability |
 | `__version__` | the package version, e.g. `"0.5.5"` (a Python string) |
 
@@ -212,8 +213,14 @@ drawing = pmi.presentation(ap242_step)  # haecceity.presentation/1 dict
 | `pmi.read(step, *, part=None, anchors="name")` | PMI dict with STEP face names; missing or ambiguous referenced names are refused |
 | `pmi.read(step, *, part=None, findings=True)` | `(dict, findings)`: the same dict, and the reader's findings on that part or on no part |
 | `pmi.presentation(step, *, part=None)` | File-owned/generated presentation dict |
+| `pmi.without_instances(document)` | A copy of the dict without its items' read-only `"instances"`; compare a document read back after a write with `pmi.without_instances(read_back) == pmi.without_instances(written)` |
 | `pmi.validate(document)` | None on success; schema, references and the same geometry-independent authoring checks as import |
 | `pmi.SCHEMA`, `pmi.PRESENTATION_SCHEMA` | Packaged JSON Schema dicts |
+
+Each dimension, tolerance, datum and datum target that `pmi.read` returns states the STEP
+instance(s) it was read from as `"instances": [n, …]` beside its `id` and `value`
+(read-only provenance, ignored by `pmi.write`; see `docs/pmi-json.md`). A file written and
+read again states its own instance numbers, so compare the two with `pmi.without_instances`.
 
 To keep warnings from a successful import, request the optional report:
 

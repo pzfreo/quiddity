@@ -12,6 +12,9 @@ pub const PRISM_PROBE_FLOOR: f64 = 1e-6;
 /// Per axis, the `(low, high)` span of a prism.
 pub type Spans = [(f64, f64); 3];
 
+/// A `prism_is_empty` question as bits: solid, spans, inset.
+pub(super) type PrismKey = (usize, [[u64; 2]; 3], u64);
+
 internal_entry! {
 /// The fraction of the prism, drawn in by *inset* (at most a quarter of each span) on every side,
 /// that *solid*'s material fills (`prism_material_fraction`). `None` for a span
@@ -39,7 +42,26 @@ pub fn prism_material_fraction(
 internal_entry! {
 /// Whether the inset prism holds no material of *solid* at all (`prism_is_empty`): exactly
 /// zero, not within a tolerance. A probe that cannot answer proves nothing, so is not empty.
+/// Answered once per run for each bit-identical question (#477).
 pub fn prism_is_empty(ctx: &Context<'_>, solid: usize, spans: &Spans, inset: f64) -> bool {
+    let key = (solid, spans.map(|(lo, hi)| [lo.to_bits(), hi.to_bits()]), inset.to_bits());
+    let cache = || ctx.empty_prisms.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    #[cfg(test)]
+    let bypass = tests::BYPASS.get();
+    #[cfg(not(test))]
+    let bypass = false;
+    if !bypass && let Some(&empty) = cache().get(&key) {
+        return empty;
+    }
+    let empty = measure_prism_is_empty(ctx, solid, spans, inset);
+    cache().insert(key, empty);
+    empty
+}
+}
+
+fn measure_prism_is_empty(ctx: &Context<'_>, solid: usize, spans: &Spans, inset: f64) -> bool {
+    #[cfg(test)]
+    tests::MEASURED.set(tests::MEASURED.get() + 1);
     let (size, probe) = inset_prism(spans, inset);
     if size.iter().copied().fold(f64::INFINITY, f64::min) <= PRISM_PROBE_FLOOR {
         return false;
@@ -56,7 +78,6 @@ pub fn prism_is_empty(ctx: &Context<'_>, solid: usize, spans: &Spans, inset: f64
     // it; the kernel's bounded query retains all unresolved-line semantics.
     fills_at_most(ctx.solid_classifier(solid), &probe, 0.0)
 }
-}
 
 fn inset_prism(spans: &Spans, inset: f64) -> ([f64; 3], Probe<'static>) {
     let mut size = [0.0; 3];
@@ -71,4 +92,46 @@ fn inset_prism(spans: &Spans, inset: f64) -> ([f64; 3], Probe<'static>) {
         max: [0, 1, 2].map(|i| centre[i] + size[i] / 2.0),
     });
     (size, probe)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    thread_local! {
+        /// Skip the cache lookup, so every question is measured.
+        pub(super) static BYPASS: Cell<bool> = const { Cell::new(false) };
+        /// Questions measured rather than answered from the cache.
+        pub(super) static MEASURED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// The run's features as JSON, and how many emptiness probes it measured.
+    fn run(name: &str, bypass: bool) -> (String, usize) {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name);
+        let part = crate::read_step_file(&path).unwrap();
+        BYPASS.set(bypass);
+        MEASURED.set(0);
+        let features = crate::features::recognise(&part);
+        BYPASS.set(false);
+        (serde_json::to_string(&features).unwrap(), MEASURED.get())
+    }
+
+    #[test]
+    fn repeated_prism_questions_are_measured_once_with_the_same_features() {
+        for (name, uncached, cached) in [
+            ("golden_blind_pockets_and_pocket_patterns.step", 12, 6),
+            ("golden_straight_and_obround_slots.step", 5, 5),
+        ] {
+            let (without, measured_without) = run(name, true);
+            let (with, measured_with) = run(name, false);
+            assert_eq!(with, without, "{name}");
+            assert_eq!(
+                (measured_without, measured_with),
+                (uncached, cached),
+                "{name}"
+            );
+        }
+    }
 }
