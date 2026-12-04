@@ -11,8 +11,9 @@ in [docs/alpha1.md](docs/alpha1.md).
 - A long one-line knurl or thread callout or feature note (wider at the part's text height than
   32% of the part's extent) is now also broken at its spaces, not only after its semicolons:
   after each "; ", any line still wider than 20 text heights (about 25 capitals, on every part)
-  is wrapped greedily at its spaces, never inside a word (a word wider than that stands whole on
-  its own line). A long note with no semicolon, drawn before as one line that could run past
+  is wrapped greedily at its spaces, never inside a word, nor between a number and its unit
+  ("2.5 mm") or beside a dimension "x" ("M5 x 0.8-6g", "drill x 3.8 mm"); a word or such a run
+  wider than that stands whole on its own line. A long note with no semicolon, drawn before as one line that could run past
   the part, is now drawn on several. The lines made do not count towards the three-line
   paragraph rule, so the text keeps the part's text height; the graphic's text, name and text
   cell still state the one line, and its text placement's box holds every line drawn (#497).

@@ -130,7 +130,8 @@ impl Layout {
         for part in text.text.split_inclusive("; ") {
             let part = part.strip_suffix(' ').unwrap_or(part);
             let mut line = String::new();
-            for word in part.split(' ').filter(|w| !w.is_empty()) {
+            for word in unbroken_runs(part) {
+                let word = word.as_str();
                 let longer = if line.is_empty() {
                     word.to_owned()
                 } else {
@@ -1575,6 +1576,37 @@ fn width_cap(h: f64, extent: f64) -> f64 {
     0.32 * extent.max(h)
 }
 
+/// The words of *text* in the runs a line may not be broken inside (#497): a number and the
+/// unit after it ("2.5 mm", "15 °"), and a dimension "x" with the words on both sides of it
+/// ("M5 x 0.8-6g", "1.6 x 3.8 mm"). A run may be wider than the wrap width; it stands whole on
+/// its own line, as a long word does.
+fn unbroken_runs(text: &str) -> Vec<String> {
+    const UNITS: [&str; 10] = ["mm", "cm", "m", "µm", "um", "in", "°", "deg", "rad", "%"];
+    let is_times = |w: &str| matches!(w, "x" | "X" | "×");
+    let is_number = |w: &str| {
+        let w = w.trim_start_matches(['⌀', '+', '-', '±', 'R', 'M']);
+        w.starts_with(|c: char| c.is_ascii_digit())
+            && w.trim_end_matches([',', ';', ':', '.'])
+                .ends_with(|c: char| c.is_ascii_digit())
+    };
+    let is_unit = |w: &str| UNITS.contains(&w.trim_end_matches([',', ';', ':', '.', ')']));
+    let mut runs: Vec<(String, &str)> = Vec::new();
+    for word in text.split(' ').filter(|w| !w.is_empty()) {
+        let joins = runs.last().is_some_and(|(_, last)| {
+            is_times(word) || is_times(last) || (is_unit(word) && is_number(last))
+        });
+        match runs.last_mut() {
+            Some((run, last)) if joins => {
+                run.push(' ');
+                run.push_str(word);
+                *last = word;
+            }
+            _ => runs.push((word.to_owned(), word)),
+        }
+    }
+    runs.into_iter().map(|(run, _)| run).collect()
+}
+
 /// The widest a line of a long label broken by [`Layout::break_long`] is drawn: 20 text heights,
 /// about 25 capitals, whatever the part's size (#497). That is a short drafted line, about as
 /// wide as the narrowest general-notes blocks (their widest rows run 22 to 44 text heights on
@@ -1798,6 +1830,31 @@ mod tests {
             "⌀10 AFTER KNURL;\nSTRAIGHT KNURL P1;\nROLLED AFTER\nHARDENING"
         );
         assert_eq!(text_scale(&two, h, 30.), two.scale_to(h));
+        // A number keeps its unit, and a dimension "x" the words on both sides (#497).
+        assert_eq!(
+            unbroken_runs("M2 x 0.4-6H RH, 2.5 mm minimum; DIA 1.6 tapping drill x 3.8 mm deep"),
+            [
+                "M2 x 0.4-6H",
+                "RH,",
+                "2.5 mm",
+                "minimum;",
+                "DIA",
+                "1.6",
+                "tapping",
+                "drill x 3.8 mm",
+                "deep",
+            ]
+        );
+        let thread = layout.break_long(super::super::label(
+            "M2 x 0.4-6H RH, 2.5 mm minimum full thread; DIA 1.6 tapping drill x 3.8 mm full-diameter depth",
+        ));
+        for kept in ["M2 x 0.4-6H", "2.5 mm", "drill x 3.8 mm"] {
+            assert!(
+                thread.letters[0].text.lines().any(|l| l.contains(kept)),
+                "{kept:?} broken: {:?}",
+                thread.letters[0].text
+            );
+        }
         // A short line is left as it is.
         let brief = super::super::label("P1; RH");
         assert!(!layout.break_long(brief).letters[0].text.contains('\n'));
