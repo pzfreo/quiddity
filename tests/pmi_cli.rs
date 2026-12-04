@@ -1696,3 +1696,120 @@ fn r4_and_keyword_rewrite_report_one_replaced_record() {
     let (back, _) = ok(&["pmi", "read", out.to_str().unwrap()]);
     assert!(read_back_differences(&doc, &back, "replace").is_empty());
 }
+
+/// #457, today's behaviour: a file with semantic PMI and no solid or shell is refused whole,
+/// by the PMI read and by a geometry command, so none of its PMI is read. Its control carries the
+/// same two dimensions on a block with a bore, and both are read with their values and
+/// tolerances.
+#[test]
+fn pmi_without_a_solid_is_refused_whole_and_its_control_reads() {
+    use quiddity::kernel::p21::{Attribute, RawEntity};
+    use quiddity::kernel::step::StepError;
+
+    let dir = ap242().join("no-solid");
+    let bare = dir.join("pmi_no_solid.stp");
+    match read_part_definitions(&bytes(&bare)) {
+        Err(StepError::Incomplete(why)) => assert_eq!(why, "no solid or shell with faces"),
+        other => panic!("expected the Incomplete refusal, got {other:?}"),
+    }
+    let path = bare.to_str().unwrap();
+    for args in [&["pmi", "read", path][..], &[path][..]] {
+        let stderr = refused(args);
+        assert!(
+            stderr.contains("incomplete STEP geometry: no solid or shell with faces"),
+            "{args:?}: {stderr}"
+        );
+    }
+
+    let (_, defs, r) = read(&dir.join("pmi_no_solid_control.step.gz"));
+    assert!(r.findings.is_empty(), "{:?}", r.findings);
+    assert_eq!(r.parts.len(), 1);
+    let p = &r.parts[0];
+    assert_eq!(p.dimensions.len(), 2, "{:?}", p.dimensions);
+    let mm = |v: &pmi::Value| match &v.quantity {
+        pmi::Quantity::Length(l) => {
+            assert_eq!(l.unit, pmi::LengthUnit::Millimetre);
+            l.value.to_f64()
+        }
+        q => panic!("not a length: {q:?}"),
+    };
+    let one_face = |f: pmi::FeatureId| match &p.features[f.0] {
+        pmi::Feature::Items(items) => match items[..] {
+            [pmi::Anchor::Face(face)] => face,
+            _ => panic!("expected one face: {items:?}"),
+        },
+        other => panic!("expected a face feature: {other:?}"),
+    };
+
+    // Ø10 +0.05/-0.1 on the bore.
+    let size = &p.dimensions[0];
+    let pmi::DimensionKind::Size { feature, kind, .. } = &size.kind else {
+        panic!("{size:?}");
+    };
+    assert_eq!(kind, &pmi::SizeKind::Diameter);
+    let bore = one_face(*feature);
+    assert_eq!(mm(size.nominal.as_ref().unwrap()), 10.0);
+    let pmi::DimTolerance::Deviations(b) = &size.tolerance else {
+        panic!("{:?}", size.tolerance);
+    };
+    assert_eq!((mm(b.upper()), mm(b.lower())), (0.05, -0.1));
+
+    // 50 from the left end (the plane face at x = 0) to the bore's axis (x = 50, along z).
+    let loc = &p.dimensions[1];
+    let pmi::DimensionKind::Location { from, to, kind, .. } = &loc.kind else {
+        panic!("{loc:?}");
+    };
+    assert_eq!(kind, &pmi::LocationKind::LinearDistance);
+    assert_eq!(mm(loc.nominal.as_ref().unwrap()), 50.0);
+    assert_eq!(loc.tolerance, pmi::DimTolerance::None);
+    let pmi::Feature::Derived {
+        from: derived_from,
+        geometry: Some(g),
+        ..
+    } = &p.features[to.0]
+    else {
+        panic!("{:?}", p.features[to.0]);
+    };
+    assert_eq!(derived_from, &vec![*feature]);
+    let axis = &p.derived_geometry[g.0];
+    assert_eq!(axis.kind, pmi::DerivedGeometryKind::Axis);
+    assert_eq!(axis.deriving_faces, vec![bore]);
+    let point: Vec<f64> = axis.point.iter().map(|l| l.value.to_f64()).collect();
+    assert_eq!((point[0], point[1]), (50.0, 20.0));
+    let dir_z: Vec<f64> = axis.direction.0.iter().map(|d| d.to_f64().abs()).collect();
+    assert_eq!(dir_z, [0.0, 0.0, 1.0]);
+    assert_eq!(axis.radius.as_ref().map(|r| r.value.to_f64()), Some(5.0));
+
+    // The left end is the plane face whose placement is at x = 0 with its normal along x.
+    let doc = Document::parse(bytes(&dir.join("pmi_no_solid_control.step.gz"))).unwrap();
+    let simple = |id: u64| match doc.get(id).unwrap() {
+        RawEntity::Simple {
+            name, attributes, ..
+        } => (name.to_ascii_uppercase(), attributes.clone()),
+        e => panic!("#{id}: {e:?}"),
+    };
+    let reference = |a: &Attribute| match a {
+        Attribute::EntityRef(id) => *id,
+        a => panic!("not a reference: {a:?}"),
+    };
+    let coords = |id: u64| match &simple(id).1[1] {
+        Attribute::List(xs) => xs
+            .iter()
+            .map(|x| match x {
+                Attribute::Real(v) => *v,
+                x => panic!("{x:?}"),
+            })
+            .collect::<Vec<_>>(),
+        a => panic!("{a:?}"),
+    };
+    let (_, face) = simple(defs[0].faces[one_face(*from).0]);
+    let (surface, plane) = simple(reference(&face[2]));
+    assert_eq!(surface, "PLANE");
+    let (_, placement) = simple(reference(&plane[1]));
+    assert_eq!(coords(reference(&placement[1]))[0], 0.0);
+    let normal: Vec<f64> = coords(reference(&placement[2]))
+        .iter()
+        .map(|c| c.abs())
+        .collect();
+    assert_eq!(normal, [1.0, 0.0, 0.0]);
+}
