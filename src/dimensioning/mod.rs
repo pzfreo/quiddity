@@ -524,6 +524,13 @@ pub struct Input {
     /// callout in the file's PMI owns them, whether or not the thread is modelled.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub threaded: Vec<FeatureId>,
+    /// Faces whose plane another planner locates (for example the walls of a pocket, slot or
+    /// section recess a caller dimensions by its own callouts). A shoulder level
+    /// (`StepLevels::shoulders`) with any of these faces is not located: `plan` reports its
+    /// location as conveyed, with no `by` and `why` "deferred: owned by the caller's planner".
+    /// Empty (the default, and JSON without the field): every shoulder is located.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub owned_elsewhere: Vec<usize>,
     pub policy: Policy,
 }
 

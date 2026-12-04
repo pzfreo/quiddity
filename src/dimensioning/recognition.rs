@@ -25,6 +25,30 @@ impl Input {
         datums: Vec<Datum>,
         policy: Policy,
     ) -> Result<Self, String> {
+        Self::build(part, None, datums, policy)
+    }
+
+    /// [`Input::from_recognition`] for a caller that already holds *part*'s recognition, so
+    /// the part is not recognised a second time. Pass the result of
+    /// [`crate::correspondence::recognise`] on this same *part*: the input then equals
+    /// `from_recognition`'s. Passing a recognition of a different part, or one made with other
+    /// options ([`crate::correspondence::recognise_with`]), is the caller's error; the
+    /// face accounting read from it would then not be this part's.
+    pub fn from_recognition_with(
+        part: &crate::Part,
+        recognition: &crate::correspondence::Recognition,
+        datums: Vec<Datum>,
+        policy: Policy,
+    ) -> Result<Self, String> {
+        Self::build(part, Some(recognition), datums, policy)
+    }
+
+    fn build(
+        part: &crate::Part,
+        recognition: Option<&crate::correspondence::Recognition>,
+        datums: Vec<Datum>,
+        policy: Policy,
+    ) -> Result<Self, String> {
         let inferred = crate::frames::infer_part_frame(part)
             .map_err(|r| format!("dimensioning frame: {}", r.as_str()))?;
         let frame = super::levels::planning_frame(inferred);
@@ -720,8 +744,16 @@ impl Input {
         // Face accounting's Supporting group, exactly as the published recognition reports it
         // (Specify reads the same): the planner's own frame can claim such a face as a step
         // level along its height axis where the recogniser's frame does not.
+        let owned;
+        let recognition = match recognition {
+            Some(r) => r,
+            None => {
+                owned = crate::correspondence::recognise(part);
+                &owned
+            }
+        };
         let supporting: std::collections::BTreeSet<usize> =
-            crate::recognition::document(&crate::correspondence::recognise(part), part.faces.len())
+            crate::recognition::document(recognition, part.faces.len())
                 .face_accounting
                 .into_iter()
                 .flatten()
@@ -792,6 +824,7 @@ impl Input {
             contracts: vec![],
             positioned: vec![],
             threaded: vec![],
+            owned_elsewhere: vec![],
             policy,
         };
         super::levels::turned_envelope(&local, &mut input);

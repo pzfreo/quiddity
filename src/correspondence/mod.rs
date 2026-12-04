@@ -128,7 +128,15 @@ pub fn recognise(part: &Part) -> Recognition {
     recognise_with_k_factor(part, KFactor::default())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many recognitions this thread has run: tests count what a call recognises.
+    pub(crate) static RECOGNITIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(crate) fn recognise_with_k_factor(part: &Part, k_factor: KFactor) -> Recognition {
+    #[cfg(test)]
+    RECOGNITIONS.with(|n| n.set(n.get() + 1));
     let part = part.recognition_part();
     let frame = match frames::infer_part_frame(part) {
         Ok(frame) => frame,

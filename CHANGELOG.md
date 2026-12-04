@@ -8,6 +8,13 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Added
 
+- `dimensioning::Input::owned_elsewhere`: faces whose plane the caller's own planner locates. A
+  shoulder level with any of them is not located; `plan` reports it as conveyed ("deferred: owned
+  by the caller's planner"). Empty by default and in JSON without the field, which plans as
+  before (#463).
+- `dimensioning::Input::from_recognition_with(part, &recognition, datums, policy)`: the
+  dimensioning input built from the `correspondence::recognise` result the caller already holds,
+  equal to `Input::from_recognition`'s, without recognising the part a second time (#462).
 - The dimensioning plan states a hole's mouth chamfer (a cone at its opening below the
   countersink ratio): `mouth_chamfer.size` (radial, mm) and `mouth_chamfer.angle` (degrees, to
   the surface the hole opens on) size details on the hole, `far_mouth_chamfer.*` at a through
