@@ -16,6 +16,18 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Changed
 
+- A long one-line knurl or thread callout or feature note (wider at the part's text height than
+  32% of the part's extent) is now also broken at its spaces, not only after its semicolons:
+  after each "; ", any line still wider than 20 text heights (about 25 capitals, on every part)
+  is wrapped greedily at its spaces, never inside a word, nor between a number and its unit
+  ("2.5 mm") or beside a dimension "x" ("M5 x 0.8-6g", "drill x 3.8 mm"); a word or such a run
+  wider than that stands whole on its own line. A long note with no semicolon, drawn before as
+  one line that could run past the part, is now drawn on several. The lines made do not count towards the three-line
+  paragraph rule, so the text keeps the part's text height; the graphic's text, name and text
+  cell still state the one line, and its text placement's box holds every line drawn (#497).
+- The general-notes block, when it has to slide down past other annotation ink, now keeps the
+  same clearance from that ink as from the part (two text heights); it stopped a tenth of a text
+  height from it. A block that is clear where it first stands does not move (#497).
 - A PMI document read by another reader version is no longer refused. `pmi_json::check_against`
   (signature unchanged) still refuses another file (`binding.sha256`) but not another
   `binding.reader`; `pmi check` re-reads the file and adds a `conflict` finding to the
@@ -39,6 +51,13 @@ in [docs/alpha1.md](docs/alpha1.md).
   tool face 34), the turn's rounding left a gap of a few ulps between that loop's two ends, the
   containment ray from the other loop's midpoint passed through it, and the face's side was
   read the wrong way round: the moved face had no area, and the part frame was refused.
+- A face whose inner loop's first point is not inside its outer loop as thinned is no longer
+  refused as "an inner loop lies outside the face's outer loop" when another of the loop's
+  points is inside: the loop is placed by that point, and a crossing is retried with the edges
+  thinned less, and still refused if it crosses at the finest (#506). An annulus 0.09 to 0.27 µm wide between a circle and the B-splines round
+  it, narrower than its boundary chords' sag, now meshes and is anchored; so do walls holding a
+  bore circle tangent to their outer loop (`tests/fixtures/parts/349d4f2a44971104.step.gz`
+  faces 1, 3, 5 and 7).
 
 ## 0.7.1-rc.1 (2026-12-04)
 

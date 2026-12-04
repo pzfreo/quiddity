@@ -2533,25 +2533,28 @@ fn outer_and_holes(
 }
 
 /// `hole` moved by whole periods (in the periodic directions) until its first point lies in
-/// `region`.
+/// `region`. Where none does, until any of its points does: the hole then crosses the region's
+/// side as thinned (a face narrower than its boundary chords' sag), which the triangulation
+/// refuses as a crossing, so the face is tried again with its edges thinned less.
 fn place_hole(
     region: &[BNode],
     mut hole: Vec<BNode>,
     period: [Option<f64>; 2],
 ) -> Result<Vec<BNode>, String> {
     let turns = |p: Option<f64>| if p.is_some() { -2..=2 } else { 0..=0 };
-    let start = hole[0].uv;
-    let mut found = None;
     let (pu, pv) = (period[0].unwrap_or(0.0), period[1].unwrap_or(0.0));
-    'search: for ku in turns(period[0]) {
-        for kv in turns(period[1]) {
-            let shift = (ku as f64 * pu, kv as f64 * pv);
-            if inside(region, (start.0 + shift.0, start.1 + shift.1)) {
-                found = Some(shift);
-                break 'search;
+    let place = |start: (f64, f64)| {
+        for ku in turns(period[0]) {
+            for kv in turns(period[1]) {
+                let shift = (ku as f64 * pu, kv as f64 * pv);
+                if inside(region, (start.0 + shift.0, start.1 + shift.1)) {
+                    return Some(shift);
+                }
             }
         }
-    }
+        None
+    };
+    let found = place(hole[0].uv).or_else(|| hole[1..].iter().find_map(|n| place(n.uv)));
     let (su, sv) = found.ok_or("an inner loop lies outside the face's outer loop")?;
     for p in &mut hole {
         p.uv.0 += su;
