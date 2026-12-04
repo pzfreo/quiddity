@@ -99,6 +99,14 @@ nist_ap242/nist_stc_06_asme1_ap242-e3.stp
 nist_ap242/nist_stc_08_asme1_ap242-e3.stp
 nist_ap242/nist_stc_09_asme1_ap242-e4.stp
 nist_ap242/nist_stc_10_asme1_ap242-e2.stp
+planex2d_cleanroom/clevis.step
+planex2d_cleanroom/guide-block.step
+planex2d_cleanroom/impeller.step
+planex2d_cleanroom/pump-rotors-drive.step
+planex2d_cleanroom/pump-rotors.step
+planex2d_cleanroom/square-to-round.step
+planex2d_cleanroom/twisted-impeller.step
+planex2d_cleanroom/v-belt-pulley.step
 text_to_cad/electronics-enclosure-base.step
 text_to_cad/stepped-shaft-keyway.step
 ttt_inputs/sm-hanger.step
