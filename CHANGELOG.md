@@ -60,6 +60,12 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- Recognition no longer depends on the part's placement in two ties (#504). A boss whose two
+  ends are alike takes its free end from the part's face numbering, not from the file's axis
+  sign. A circular face pattern whose sectors fit at more than one phase keeps the grouping
+  that comes first in face order. The 100 pinned corpus files are unchanged. Among files new
+  to the corpus, fork-lever and rocker report boss 0 from its other end (axis and location
+  negated), and the evidence of 8 others regroups a pattern's instances or moves a boss's end.
 - A STEP file named with an upper-case `.GZ` (`PART.STP.GZ`) is gunzipped like `.gz`, in
   `quiddity`, `quiddity serve` and Python (#524).
 - The `pmi read` finding for a derived feature's explicit geometry no longer stops
