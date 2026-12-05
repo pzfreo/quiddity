@@ -46,6 +46,20 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- A part frame's gauge representatives now move with the part (#503). Where the part leaves an
+  axis's sign, an axial roll or the sign of a tied oblique bisector unobservable, the
+  representative was taken from the file's axes, so turning the part changed its working frame
+  and with it gauge-chosen record ends, sections and pattern orders (bearing 608ZZ, SK08, elbow
+  duct, pipe flange, pump cover and 26 more of the newly pinned files). The part's own faces now
+  set them: the class's first face off the origin's plane, else the part's first face centroid
+  (then edge start) off it, and for the roll the first face centroid farthest off the axis.
+- Frame inference no longer lets the material origin's ~1e-9 round-off pick a symmetric axis's
+  sign or the rank of mirror-image axes: face offsets are compared on the coordinate floor's
+  grid, not to 9 decimals (pump rotors, guide bar, LM8UU) (#503).
+- A prismatic pocket's section starts at the same corner wherever the part sits: corners whose
+  first coordinate agrees to round-off are ordered by the second (electronics enclosure) (#503).
+- A bounded riser ramp spanning exactly a tenth of its body is structural wherever the part
+  sits; a translation's round-off had dropped the l-bracket's gussets (#503).
 - A face's mesh now covers the face, not most of its surface: a spherical cap closed by a seam
   meridian to its pole, whose seam circle starts a rounding error short of a turn, took its line
   pcurve a turn along, past the pole (control-knob face 29: 68573 mm² meshed for 719 mm²); a
