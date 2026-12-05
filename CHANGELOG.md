@@ -60,6 +60,8 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- A STEP file named with an upper-case `.GZ` (`PART.STP.GZ`) is gunzipped like `.gz`, in
+  `quiddity`, `quiddity serve` and Python (#524).
 - The `pmi read` finding for a derived feature's explicit geometry no longer stops
   mid-sentence: "…the derivation is kept without it" (#519).
 - A part frame's gauge representatives now move with the part (#503). Where the part leaves an
