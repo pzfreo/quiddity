@@ -146,7 +146,7 @@
     "tests/fixtures/ap242/presentation-placement/corners-flatness.step.gz": "ca8cbe6e63210ac4a705f5d29c0065381472de827fb6918822803e9613c78407",
     "tests/fixtures/ap242/presentation-placement/plate.step.gz": "7334abcbf5128a26768fb896d386a9b282d7d99fd221755598c142d4df5b2188",
     "tests/fixtures/ap242/presentation-placement/spindle.step.gz": "4ef62b408cb99a1addb9ab17bf43ac50d8d7a0f9b46db9121ba7677b48d47395",
-    "tests/fixtures/ap242/read/findings.json": "7ae255128f18e8c53fcef6d37b515deb8db9ad9b38d690c79ad53f4038f5c27e",
+    "tests/fixtures/ap242/read/findings.json": "a42a06c348ba8569184ccefd7a690a4e478a8c158cc2c438cc7d9888f681dc2f",
     "tests/fixtures/ap242/reexport/01-NIST-control-ctc01.stp.gz": "42276d82f4d8551a748ebc487a686de6aade2be2c326490388f90e873c105642",
     "tests/fixtures/ap242/reexport/09-NIST-reexported-by-SE.stp.gz": "ccd886dc21959632b2ee99db6f3036b239948848d63b7c131d7b3b0fb6899be9",
     "tests/fixtures/ap242/removal/handmade.stp": "c1050f2d9ef07e4ad9e0d832c5263aeb5e4426486c7c931b49eb72c4b5c5e689",

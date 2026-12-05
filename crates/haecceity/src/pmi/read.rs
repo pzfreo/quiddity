@@ -1842,7 +1842,7 @@ impl<'a> Reader<'a> {
                     part,
                     id,
                     &items,
-                    "explicit geometry of the derived feature (supplemental geometry) is not held; the derivation is",
+                    "explicit geometry of the derived feature (supplemental geometry) is not held; the derivation is kept without it",
                 );
             }
             return Built::Feature(
