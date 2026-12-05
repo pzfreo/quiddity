@@ -50,7 +50,7 @@ in [docs/alpha1.md](docs/alpha1.md).
   axis's sign, an axial roll or the sign of a tied oblique bisector unobservable, the
   representative was taken from the file's axes, so turning the part changed its working frame
   and with it gauge-chosen record ends, sections and pattern orders (bearing 608ZZ, SK08, elbow
-  duct, pipe flange, pump cover and 26 more of the newly pinned files). The part's own faces now
+  duct, pipe flange, pump cover and others among the newly pinned files). The part's own faces now
   set them: the class's first face off the origin's plane, else the part's first face centroid
   (then edge start) off it, and for the roll the first face centroid farthest off the axis.
 - Frame inference no longer lets the material origin's ~1e-9 round-off pick a symmetric axis's
