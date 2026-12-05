@@ -151,6 +151,9 @@ fn axes(facts: &[FaceFact], centre: V3, part_scale: f64) -> Vec<Axis> {
         .collect()
 }
 
+/// A reading's face groups, each sorted.
+type Groups = Vec<Vec<usize>>;
+
 /// `_basis`: two directions completing the axis to a right-handed frame.
 fn basis(direction: V3) -> Option<(V3, V3)> {
     let smallest = py::first_min(&direction, |c| c.abs());
@@ -431,7 +434,7 @@ fn recognise_solid(
             // Every sector phase that fits is a reading of the same pattern; which one a
             // first-found rule keeps depends on where the file's axes put the angular origin
             // (#504). Keep the one whose groups' faces are least in the part's own face order.
-            let mut fitted: Option<(Vec<Vec<usize>>, Vec<Vec<usize>>, f64)> = None;
+            let mut fitted: Option<(Groups, Groups, f64)> = None;
             for groups in groups(part, &facts, &axis, count, &excluded) {
                 let mut group_clouds = Vec::new();
                 for g in &groups {
@@ -453,7 +456,7 @@ fn recognise_solid(
                     fit_error = fit_error.max(d);
                 }
                 if fit_error <= tolerance {
-                    let groups: Vec<Vec<usize>> = groups
+                    let groups: Groups = groups
                         .into_iter()
                         .map(|g| g.into_iter().collect())
                         .collect();
