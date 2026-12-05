@@ -92,7 +92,7 @@ mod pmi_interchange;
 const AFTER_HELP: &str =
     "`quiddity <file.step>` prints JSON: each family's records, their `fingerprints`, and the
 versioned recognition `document`. `quiddity serve` answers JSON-lines requests on stdin
-(`recognise`, `correspond`), one response line each on stdout.
+(`recognise`, `correspond`, `pmi_read`, `validate`), one response line each on stdout.
 With `--features f3d`, part inputs also accept .f3d (geometry only).
 
 Exit status: 0 with the JSON on stdout; 1 with the error on stderr when a file cannot be read
@@ -646,13 +646,9 @@ fn pmi_read(path: &str, part: Option<usize>) -> Result<String, String> {
         ));
     }
     let binding = Binding::of(bytes.binding_bytes());
-    let doc = p21::Document::parse(bytes.step).map_err(|e| format!("{path}: {e}"))?;
-    let read = crate::kernel::pmi::read(&doc, &defs).map_err(|e| format!("{path}: {e}"))?;
-    let document = pmi_json::read_document(&read, &defs, binding, part);
-    Ok(
-        serde_json::to_string_pretty(&pmi_json::document_to_json(&document))
-            .expect("JSON serialises"),
-    )
+    let document = crate::file_api::pmi_read(bytes.step, &defs, binding, part)
+        .map_err(|e| format!("{path}: {e}"))?;
+    Ok(serde_json::to_string_pretty(&document).expect("JSON serialises"))
 }
 
 fn pmi_check(path: &str, json: &str) -> Result<String, String> {

@@ -1,4 +1,4 @@
-//! `quiddity serve`: recognition and correspondence over JSON lines, one request per line on
+//! `quiddity serve`: recognition, correspondence, PMI reading and validation over JSON lines, one request per line on
 //! the input and one response per line on the output, in order.
 //!
 //! Requests (every field required unless marked optional, no others):
@@ -15,6 +15,11 @@
 //!   the correspondence `quiddity correspond` writes. A revision is a path, to a STEP file
 //!   (recognised at K = 0.5) or to a JSON file `quiddity <file.step>` wrote, or a recognise
 //!   `result` (or bare fingerprints) inline.
+//!
+//! - `{"id": ID, "op": "pmi_read", "step": PATH, "part": N}` → `{"id": ID, "result": D}`, `D`
+//!   the PMI document `quiddity pmi read` writes (`part` optional: every part when omitted).
+//! - `{"id": ID, "op": "validate", "step": PATH}` → `{"id": ID, "result": V}`, `V` the report
+//!   `quiddity validate` writes; its violations are a result, not a failure.
 //!
 //! `recognise` and `correspond` take an optional `part`: one distinct part of an assembly,
 //! numbered as `quiddity parts` and Specify number them, an integer or `"pN"`. It is then read
@@ -57,7 +62,7 @@ use crate::frames::RecordFrame;
 use crate::kernel::brep::Part;
 use crate::kernel::step::{
     IDENTITY, Placement, StepError, decode_step_file_bytes, read_part, read_part_definitions,
-    read_step_placed_owned,
+    read_pmi_part_definitions, read_step_placed_owned,
 };
 use crate::part_input;
 use crate::recognition::{self, RecognitionDocument};
@@ -163,6 +168,50 @@ pub fn load_part_bytes(path: &str, bytes: Vec<u8>, part: Option<usize>) -> Resul
 pub fn load_part_file(path: &str, part: Option<usize>) -> Result<Part, Failure> {
     let bytes = std::fs::read(path).map_err(|e| read_failure(path, &e))?;
     load_part_bytes(path, bytes, part)
+}
+
+/// The STEP text of the file at *path* (gunzipped, or converted from Fusion) and, for `.f3d`,
+/// the Fusion archive a PMI document is bound to instead. A Fusion input's warning is added to
+/// *warnings*.
+fn step_text_file(
+    path: &str,
+    warnings: &mut Vec<String>,
+) -> Result<(Vec<u8>, Option<Vec<u8>>), Failure> {
+    let bytes = std::fs::read(path).map_err(|e| read_failure(path, &e))?;
+    if part_input::is_f3d(path) {
+        let step = part_input::fusion_step(&bytes)
+            .map_err(|e| Failure::new("broken_f3d", format!("{path}: {e}")))?;
+        warnings.push(part_input::fusion_warning(path));
+        return Ok((step, Some(bytes)));
+    }
+    let step = decode_step_file_bytes(std::path::Path::new(path), bytes)
+        .map_err(|e| read_failure(path, &e))?;
+    Ok((step, None))
+}
+
+/// `pmi_read`: the document `quiddity pmi read` writes, for every part or only *part*.
+fn pmi_read_file(
+    path: &str,
+    part: Option<usize>,
+    warnings: &mut Vec<String>,
+) -> Result<Value, Failure> {
+    let (step, fusion) = step_text_file(path, warnings)?;
+    let defs = read_pmi_part_definitions(&step).map_err(|e| read_failure(path, &e))?;
+    if let Some(n) = part
+        && n >= defs.len()
+    {
+        return Err(Failure::new(
+            "bad_request",
+            format!(
+                "{path}: the file has {} part(s) (0 to {}); there is no part {n}",
+                defs.len(),
+                defs.len().saturating_sub(1)
+            ),
+        ));
+    }
+    let binding = crate::pmi_json::Binding::of(fusion.as_deref().unwrap_or(&step));
+    crate::file_api::pmi_read(step, &defs, binding, part)
+        .map_err(|e| Failure::new("broken_step", format!("{path}: {e}")))
 }
 
 /// Diagnostics of what this run actually retained, rather than promising a family was dropped.
@@ -623,10 +672,24 @@ fn execute(request: &Map<String, Value>) -> Result<(String, Vec<String>), Failur
             let new = revision(request, "new", new_part.or(both), &mut warnings)?;
             serde_json::to_string(&correspond(&old, &new)?).expect("a correspondence serialises")
         }
+        "pmi_read" => {
+            closed(request, op, &["step", "part"])?;
+            let part = part_field(request, "part")?;
+            let document = pmi_read_file(path_field(request, "step")?, part, &mut warnings)?;
+            serde_json::to_string(&document).expect("JSON serialises")
+        }
+        "validate" => {
+            closed(request, op, &["step"])?;
+            let path = path_field(request, "step")?;
+            let (step, _) = step_text_file(path, &mut warnings)?;
+            let report = crate::file_api::validate(step)
+                .map_err(|e| Failure::new("broken_step", format!("{path}: {e}")))?;
+            serde_json::to_string(&report).expect("JSON serialises")
+        }
         _ => {
             return Err(Failure::new(
                 "unknown_op",
-                format!("unknown op `{op}` (known: recognise, correspond)"),
+                format!("unknown op `{op}` (known: recognise, correspond, pmi_read, validate)"),
             ));
         }
     };
