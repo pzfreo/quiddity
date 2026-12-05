@@ -663,11 +663,14 @@ fn riser_proposals(
                 continue;
             }
             let along = vec![fb.min[axis], fb.max[axis]];
+            // A ramp is an edge break only when short of a tenth by more than round-off, so
+            // one at exactly a tenth (an l-bracket's gussets) reads so wherever the part sits
+            // (#503).
             if full_span {
                 (along, vec![])
-            } else if fhi - flo < STRUCTURAL_RAMP_MIN_FRAC * ext(other)
-                || along[1] - along[0] < STRUCTURAL_RAMP_MIN_FRAC * ext(axis)
-                || STRUCTURAL_RAMP_MIN_FRAC * ext(h) > rise
+            } else if fhi - flo < STRUCTURAL_RAMP_MIN_FRAC * ext(other) - COORD_FLOOR
+                || along[1] - along[0] < STRUCTURAL_RAMP_MIN_FRAC * ext(axis) - COORD_FLOOR
+                || STRUCTURAL_RAMP_MIN_FRAC * ext(h) - COORD_FLOOR > rise
             {
                 continue; // an edge-break chamfer, not a structural ramp
             } else {
