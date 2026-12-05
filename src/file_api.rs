@@ -262,6 +262,22 @@ pub fn step_entities(step: Vec<u8>) -> Result<String, String> {
     serde_json::to_string(&rows).map_err(|e| e.to_string())
 }
 
+/// `quiddity pmi read`: the PMI document of the Part 21 text *step*, whose distinct parts are
+/// *defs* (`step::read_pmi_part_definitions`), bound by *binding*; only part *part* when given,
+/// which the caller has checked is one of *defs*. The CLI and `quiddity serve` share it.
+pub fn pmi_read(
+    step: Vec<u8>,
+    defs: &[step::PartDefinition],
+    binding: pmi_json::Binding,
+    part: Option<usize>,
+) -> Result<serde_json::Value, String> {
+    let doc = p21::Document::parse(step).map_err(|e| e.to_string())?;
+    let read = crate::kernel::pmi::read(&doc, defs).map_err(|e| e.to_string())?;
+    Ok(pmi_json::document_to_json(&pmi_json::read_document(
+        &read, defs, binding, part,
+    )))
+}
+
 /// `quiddity validate`: the Part 21 text *step* checked against the AP242 EXPRESS schema, as
 /// JSON. The DATA instances are checked by `express::Edition::validate_document` against the
 /// table of the file's `FILE_SCHEMA` edition (`express::edition`), or edition 4

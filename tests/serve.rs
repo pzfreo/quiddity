@@ -473,3 +473,39 @@ fn the_same_request_gives_the_same_bytes() {
         "in another process (other hash seeds)"
     );
 }
+
+#[test]
+fn pmi_read_and_validate_return_what_the_cli_writes() {
+    let path = fixture("ap242/presentation-placement/plate.step.gz");
+    let response = ask(&json!({"id": 1, "op": "pmi_read", "step": path}));
+    assert_eq!(
+        response["result"],
+        cli(&["pmi", "read", &path]),
+        "{response}"
+    );
+    let response = ask(&json!({"id": 2, "op": "pmi_read", "step": path, "part": "p0"}));
+    assert_eq!(
+        response["result"],
+        cli(&["pmi", "read", &path, "--part", "0"]),
+        "{response}"
+    );
+    let response = ask(&json!({"id": 3, "op": "validate", "step": path}));
+    assert_eq!(response["result"], cli(&["validate", &path]), "{response}");
+
+    let message = failure(
+        &ask(&json!({"id": 4, "op": "pmi_read", "step": path, "part": 99})),
+        json!(4),
+        "bad_request",
+    );
+    assert!(message.contains("there is no part 99"), "{message}");
+    failure(
+        &ask(&json!({"id": 5, "op": "validate", "step": path, "part": 0})),
+        json!(5),
+        "bad_request",
+    );
+    failure(
+        &ask(&json!({"id": 6, "op": "validate", "step": fixture("no_such_part.step")})),
+        json!(6),
+        "unreadable",
+    );
+}

@@ -8,6 +8,8 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Added
 
+- `quiddity serve` answers `pmi_read` (`step`, optional `part`) and `validate` (`step`), with
+  the JSON `quiddity pmi read` and `quiddity validate` write (#522).
 - `LayoutOptions::clear_space_beside_text`: on request the callout layout keeps a clear space
   beside each callout's text start and reports it as `Graphic.clear_space`, the same when the
   callout is read back from a written file's annotation placeholder (#431). Off by default.
@@ -58,6 +60,8 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- The `pmi read` finding for a derived feature's explicit geometry no longer stops
+  mid-sentence: "…the derivation is kept without it" (#519).
 - A part frame's gauge representatives now move with the part (#503). Where the part leaves an
   axis's sign, an axial roll or the sign of a tied oblique bisector unobservable, the
   representative was taken from the file's axes, so turning the part changed its working frame

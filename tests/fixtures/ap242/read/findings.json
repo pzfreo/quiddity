@@ -88,7 +88,7 @@
    "nonconformance|composite_group_shape_aspect|a group without members; not read": 1,
    "nonconformance|composite_shape_aspect+datum_feature+shape_aspect|a composite_shape_aspect stating 'multiple elements' or 'pattern of features' (§N: composite_group_shape_aspect); read as that group": 3,
    "nonconformance|compound_representation_item|type N dimension modifiers in a compound item named \"…\" (§N: 'modifiers'); read as the modifiers": 3,
-   "not-modelled|centre_of_symmetry|explicit geometry of the derived feature (supplemental geometry) is not held; the derivation is": 23,
+   "not-modelled|centre_of_symmetry|explicit geometry of the derived feature (supplemental geometry) is not held; the derivation is kept without it": 23,
    "not-modelled|datum_system|the datum reference frame's axis system (§N Figure N) is not held": 5
   },
   "nist_stc_08_asme1_ap242-e3": {
@@ -139,7 +139,7 @@
   "nonconformance|the datum feature identifies no face; its datum's usage does (§N puts it on the datum feature): read as the datum feature's faces": "CATIA files put the datum feature's face usage on the DATUM (e.g. NIST CTC-02 #661 on datum D #128) and none on the DATUM_FEATURE; §6.5.1 Figure 36 puts it on the datum feature. Read as the datum feature's faces, reported.",
   "nonconformance|type N dimension modifiers in a compound item named \"…\" (§N: 'modifiers'); read as the modifiers": "§5.3 names the compound item of type 2 modifiers 'modifiers'; these files name it 'dimensional note' or 'dimension modifiers type 2' (with a SET_REPRESENTATION_ITEM). Its items are Table 8 strings, read as the modifiers, reported.",
   "not-modelled|CATIA Geometric Set: CATIA-specific, to be ignored by other systems (UDA practice §N)": "UDA practice §6.3: shape aspects described 'CATIA Geometric Set' map CATIA's geometric sets and shall be ignored by other systems. Not PMI; reported, not read.",
-  "not-modelled|explicit geometry of the derived feature (supplemental geometry) is not held; the derivation is": "A derived feature (centre_of_symmetry, §5.1.4) also names its explicit geometry; the model holds the derivation (kind and base features), not this geometry.",
+  "not-modelled|explicit geometry of the derived feature (supplemental geometry) is not held; the derivation is kept without it": "A derived feature (centre_of_symmetry, §5.1.4) also names its explicit geometry; the model holds the derivation (kind and base features), not this geometry.",
   "not-modelled|property \"…\" (\"…\") is not a construct the reader knows; not read": "Property definitions on the part or its PMI that are neither PMI nor UDA constructs: specify-core's private 'pmi-assist answers' data, and CAD-system properties ('shape for solid data…', untyped '' properties). Reported, not read.",
   "not-modelled|qualifier type_qualifier \"…\" on a value (through a measure_qualification) is not held; the value is read without it": "NIST CTC-05 qualifies the deviations of two toleranced dimensions (#990-#993) with TYPE_QUALIFIER('designed') #935 and #938 through MEASURE_QUALIFICATION #927-#930. The model's value holds a quantity and decimal places, not a type qualifier; the deviations are read, the qualifier is reported.",
   "not-modelled|the datum reference frame's axis system (§N Figure N) is not held": "NIST STC-07 gives datum systems an axis placement by a usage (§6.9.7 Figure 64, for degree-of-freedom modifiers); the model's datum system holds its compartments and modifiers, not this placement.",
