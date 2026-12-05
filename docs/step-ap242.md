@@ -95,9 +95,14 @@ Capital height is **0.5 mm + 1.8% of the largest part extent**, converted to the
 0.68 mm on a 10 mm part, 2.3 mm on the 100 mm plate and 5.9 mm on a 300 mm part. Every
 callout, frames and datum flags included, is drawn at that one height, however long it is; the
 placement search finds it room. A one-line knurl or thread callout or note that would be wider
-than 32% of the part extent at that height is broken after each "; ", the semicolon ending its
-line ("⌀10 AFTER KNURL;" over "STRAIGHT KNURL P1"); lines made this way do not count towards a
-paragraph. Three exceptions:
+than 32% of the part extent at that height is broken for drawing: after each "; ", the
+semicolon ending its line ("⌀10 AFTER KNURL;" over "STRAIGHT KNURL P1"), then at its spaces
+wherever a line is still wider than the wrap width, never inside a word, nor between a number
+and its unit ("2.5 mm") or beside a dimension "x" ("M5 x 0.8-6g", "drill x 3.8 mm"); a word
+or run wider than it stands whole on its own line. The wrap width is 20 text heights (about 25 capitals) on every
+part, a short drafted line about as wide as the narrowest general-notes blocks; it is always wider than the 32%
+that makes a line long, since 32% of the extent is under 17.8 text heights. Lines made this way do not count towards a paragraph, and the text
+stated stays the one line. Three exceptions:
 
 - A paragraph of three or more lines (a long requirements note, or a surface symbol with three
   or more parameter lines) still shrinks so its width stays within 32% of the part extent, so a
@@ -1323,7 +1328,9 @@ never a silent fix):
    `quiddity parts`, `quiddity pmi read`, `quiddity pmi write --mode add|replace|remove
    [--presentation refuse|remove]`. The versioned JSON form of the model lives in the `quiddity`
    crate (`src/pmi_json.rs`), so haecceity keeps no serde dependency. In JSON, anchors are face
-   numbers with the file's sha256 and the reader version as binding (a mismatch is refused), and
+   numbers with the file's sha256 and the reader version as binding (another file is refused;
+   another reader version is accepted with a `conflict` finding per item this reader reads
+   differently), and
    every value is its stated decimal text with its unit.
 
 **Mapping** (writer form; the reader also accepts the older forms the practice says must still
@@ -1574,7 +1581,11 @@ and `ap242-cli-read`.
   `quiddity pmi read [--part N]` (the model and findings as JSON) and `quiddity pmi check`
   (a JSON document decoded through the model's constructors against the file). The JSON form is
   versioned (`quiddity-pmi` `VERSION` 1) and bound to the STEP text's sha256 and the reader
-  (`READER`), so anchors are never trusted against another file or reader. Values are stated
+  (`READER`), so anchors are never trusted against another file. A document of another reader
+  version is accepted, re-read with this reader and compared item by item as stated
+  (`pmi_json::reader_differences`): each item only one side has is a `conflict` finding, added
+  to `pmi check`'s findings, first in the `findings` `pmi write` prints, and in the `pmi.findings`
+  `brep --pmi` prints. Values are stated
   decimal text with their own unit, never JSON numbers; fits are deviation plus grade; datum
   systems live on the tolerance. Decoding refuses, naming the JSON path: unknown fields,
   unknown or misspelt terms (a name outside the practice's table is written `{"other": …}`, and
@@ -1661,7 +1672,9 @@ suites use the variable only.
 - **Command line, write side** (`src/bin/quiddity.rs`, `tests/pmi_cli.rs`): `quiddity pmi write
   file.step pmi.json -o out.step [--mode add|replace|remove] [--presentation refuse|remove]`
   (add by default; presentation removed by default, decision 7) writes every part of the
-  document in one `pmi::write`, refusing a document bound to another file or reader. The output
+  document in one `pmi::write`, refusing a document bound to another file (one of another
+  reader version is written as it states, with a warning per item this reader reads
+  differently). The output
   goes to a temporary file beside the destination, is read back with `pmi::read` and compared by
   meaning, values as stated (add: the part's PMI before plus exactly the items written, a feature
   or datum equal to one the part has being that one, and a standard it already states not

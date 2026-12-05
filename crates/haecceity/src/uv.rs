@@ -128,7 +128,17 @@ impl FaceDomain {
                 break;
             }
             let [mut a0, b0, mut a1, b1] = self.index.segments[s as usize];
-            if periodic {
+            if periodic && ((a1 - a0).abs() <= PI || s as usize >= self.index.closing) {
+                // Each end is placed on the turn nearest `a` by its own value, so an end shared
+                // with the next segment (or a loop's last point closing on its first, a turn
+                // away) lands on exactly the same parameter in both: a ray through it is counted
+                // once whatever the rounding of the turn. Ends placed half a turn apart straddle
+                // the point opposite `a`, a segment that cannot cross its ray.
+                (a0, a1) = (geom::nearest_turn(a0, a), geom::nearest_turn(a1, a));
+                if (a1 - a0).abs() > PI {
+                    continue;
+                }
+            } else if periodic {
                 let shift = geom::nearest_turn(a0, a) - a0;
                 a0 += shift;
                 a1 += shift;
@@ -147,8 +157,8 @@ impl FaceDomain {
 
 /// Loop segments, as their ends' `(a, b)` coordinates, binned (about one bin per segment) by
 /// their span in the ray's fixed coordinate `a`: over the period when `a` is periodic (a segment
-/// spanning more than half a turn goes in every bin, as which turn it is wrapped to depends on
-/// the query), else over the loops' range. Bins are padded, so a segment is only ever left out
+/// spanning more than half a turn, and a loop's closing segment, goes in every bin, as which turn
+/// it is wrapped to depends on the query), else over the loops' range. Bins are padded, so a segment is only ever left out
 /// of a bin it cannot cross a ray in. A segment along the ray's direction (one `a` at both
 /// ends) crosses no ray and is in no bin; each bin lists its segments from the highest `b` down
 /// (a dense boundary along one side of a face, as cgb243's combs have, fills one bin with
@@ -156,6 +166,9 @@ impl FaceDomain {
 #[derive(Debug)]
 struct SegmentIndex {
     periodic: bool,
+    /// Where the loops' closing segments (one per loop running round the periodic parameter)
+    /// start in `segments`.
+    closing: usize,
     lo: f64,
     width: f64,
     /// Every segment's `[a0, b0, a1, b1]`, loop by loop.
@@ -170,11 +183,27 @@ struct SegmentIndex {
 impl SegmentIndex {
     fn new(loops: &[Vec<(f64, f64)>], swap: bool, periodic: bool) -> Self {
         let a = |p: &(f64, f64)| if swap { p.1 } else { p.0 };
-        let segments: Vec<(u32, u32)> = loops
+        // Each segment as its loop and its two ends' places in that loop.
+        let mut segments: Vec<(u32, u32, u32)> = loops
             .iter()
             .enumerate()
-            .flat_map(|(l, lp)| (0..lp.len().saturating_sub(1)).map(move |k| (l as u32, k as u32)))
+            .flat_map(|(l, lp)| {
+                (0..lp.len().saturating_sub(1)).map(move |k| (l as u32, k as u32, k as u32 + 1))
+            })
             .collect();
+        // A loop that runs round the periodic parameter ends a turn from where it began, and
+        // the turn's rounding leaves its last point a few ulps off its first: the closing
+        // segment between them keeps a ray through that point from slipping between the ends.
+        let closing = segments.len();
+        if periodic {
+            for (l, lp) in loops.iter().enumerate() {
+                if let (Some(first), Some(last)) = (lp.first(), lp.last())
+                    && (a(last) - a(first)).abs() > PI
+                {
+                    segments.push((l as u32, lp.len() as u32 - 1, 0));
+                }
+            }
+        }
         let (lo, hi) = if periodic {
             (0.0, TAU)
         } else {
@@ -184,16 +213,16 @@ impl SegmentIndex {
         let width = ((hi - lo) / n as f64).max(1e-300);
         let mut bins = vec![Vec::new(); n];
         let pad = 1e-9 * (1.0 + (hi - lo).abs());
-        for (s, &(l, k)) in segments.iter().enumerate() {
+        for (s, &(l, k0, k1)) in segments.iter().enumerate() {
             let s = s as u32;
             let lp = &loops[l as usize];
-            let (a0, a1) = (a(&lp[k as usize]), a(&lp[k as usize + 1]));
+            let (a0, a1) = (a(&lp[k0 as usize]), a(&lp[k1 as usize]));
             if a0 == a1 {
                 continue;
             }
             let (mut s0, mut s1) = (a0.min(a1), a0.max(a1));
             if periodic {
-                if s1 - s0 > std::f64::consts::PI {
+                if s1 - s0 > PI || s as usize >= closing {
                     bins.iter_mut().for_each(|b| b.push(s));
                     continue;
                 }
@@ -218,9 +247,9 @@ impl SegmentIndex {
         let pick = |p: &(f64, f64)| if swap { (p.1, p.0) } else { (p.0, p.1) };
         let segments: Vec<[f64; 4]> = segments
             .into_iter()
-            .map(|(l, k)| {
+            .map(|(l, k0, k1)| {
                 let lp = &loops[l as usize];
-                let ((a0, b0), (a1, b1)) = (pick(&lp[k as usize]), pick(&lp[k as usize + 1]));
+                let ((a0, b0), (a1, b1)) = (pick(&lp[k0 as usize]), pick(&lp[k1 as usize]));
                 [a0, b0, a1, b1]
             })
             .collect();
@@ -230,6 +259,7 @@ impl SegmentIndex {
         }
         SegmentIndex {
             periodic,
+            closing,
             lo,
             width,
             segments,
@@ -2074,6 +2104,19 @@ mod tests {
         let d = domain(vec![ring(0.0), ring(5.0)], (true, false));
         assert!(d.contains(1.0, 2.0) && d.contains(6.0, 2.0) && d.contains(-1.0, 2.0));
         assert!(!d.contains(1.0, -1.0) && !d.contains(1.0, 6.0));
+    }
+
+    #[test]
+    fn ray_through_a_ring_start_a_rounded_turn_away() {
+        // A ring starting 2 ulps past π ends at the start plus 2π, which rounds to 3π; a turn
+        // back that is π itself. A ray at u = π passes between the ring's two ends.
+        let start = 3.141_592_653_589_794;
+        let ring = |u0: f64, v: f64| -> Vec<(f64, f64)> {
+            (0..=64).map(|i| (u0 + TAU * i as f64 / 64.0, v)).collect()
+        };
+        let d = domain(vec![ring(start, 5.0), ring(0.0, 0.0)], (true, false));
+        assert!(d.contains(PI, 2.5));
+        assert!(!d.contains(PI, 6.0) && !d.contains(PI, -1.0));
     }
 
     #[test]

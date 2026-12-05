@@ -1100,6 +1100,7 @@ impl<'a> PartMesher<'a> {
             0
         });
         let unwrap = sheet.period.iter().any(Option::is_some);
+        let turns = band_turns(part, face, &raw);
         for (li, lp) in raw.iter().enumerate() {
             let mut points = lp.points.clone();
             self.unclamp(face, &sheet, li, lp, &mut points);
@@ -1111,6 +1112,11 @@ impl<'a> PartMesher<'a> {
                         sheet.nearest(here.0, last.0, 0),
                         sheet.nearest(here.1, last.1, 1),
                     );
+                }
+            }
+            if turns[li] != (0.0, 0.0) {
+                for p in &mut points {
+                    *p = (p.0 + turns[li].0, p.1 + turns[li].1);
                 }
             }
             uv.insert_loop(&f.loops[li].edges, &lp.sources, &points);
@@ -1392,6 +1398,51 @@ impl<'a> PartMesher<'a> {
             .collect();
         Ok((mesh, splits))
     }
+}
+
+/// Per loop, the whole turns that put a seamless torus band's loops on the face's side of its
+/// outer loop (`Part::loop_placement`): a band can cover more than half a turn, so the nearest
+/// turn may enclose the complementary band. Zero for every other face.
+fn band_turns(part: &Part, face: usize, raw: &[UvLoop]) -> Vec<(f64, f64)> {
+    let none = vec![(0.0, 0.0); raw.len()];
+    if part.faces[face].surface.periodic() != (true, true)
+        || !raw.iter().any(|lp| lp.winds_u || lp.winds_v)
+    {
+        return none;
+    }
+    let (Some((outer, shifts)), Some(base)) = (part.loop_placement(face), part.uv_loops(face))
+    else {
+        return none;
+    };
+    if base.len() != raw.len() || outer >= raw.len() {
+        return none;
+    }
+    let centre = |points: &[(f64, f64)]| {
+        let b = points.iter().fold(
+            [
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+            ],
+            |b, &(u, v)| [b[0].min(u), b[1].max(u), b[2].min(v), b[3].max(v)],
+        );
+        (0.5 * (b[0] + b[1]), 0.5 * (b[2] + b[3]))
+    };
+    let (mesh_outer, base_outer) = (centre(&raw[outer].points), centre(&base[outer].points));
+    (0..raw.len())
+        .map(|i| {
+            let (have, placed) = (centre(&raw[i].points), centre(&base[i].points));
+            let turn = |axis: usize| {
+                let pick = |p: (f64, f64)| if axis == 0 { p.0 } else { p.1 };
+                let want = pick(placed) + pick(shifts[i]) - pick(base_outer) - pick(shifts[outer]);
+                let have = pick(have) - pick(mesh_outer);
+                let k = ((want - have) / TAU).round();
+                if k.is_finite() { k * TAU } else { 0.0 }
+            };
+            (turn(0), turn(1))
+        })
+        .collect()
 }
 
 /// The samples (edge, index) of a loop that stray past a parameter line its boundary follows,
@@ -2533,25 +2584,28 @@ fn outer_and_holes(
 }
 
 /// `hole` moved by whole periods (in the periodic directions) until its first point lies in
-/// `region`.
+/// `region`. Where none does, until any of its points does: the hole then crosses the region's
+/// side as thinned (a face narrower than its boundary chords' sag), which the triangulation
+/// refuses as a crossing, so the face is tried again with its edges thinned less.
 fn place_hole(
     region: &[BNode],
     mut hole: Vec<BNode>,
     period: [Option<f64>; 2],
 ) -> Result<Vec<BNode>, String> {
     let turns = |p: Option<f64>| if p.is_some() { -2..=2 } else { 0..=0 };
-    let start = hole[0].uv;
-    let mut found = None;
     let (pu, pv) = (period[0].unwrap_or(0.0), period[1].unwrap_or(0.0));
-    'search: for ku in turns(period[0]) {
-        for kv in turns(period[1]) {
-            let shift = (ku as f64 * pu, kv as f64 * pv);
-            if inside(region, (start.0 + shift.0, start.1 + shift.1)) {
-                found = Some(shift);
-                break 'search;
+    let place = |start: (f64, f64)| {
+        for ku in turns(period[0]) {
+            for kv in turns(period[1]) {
+                let shift = (ku as f64 * pu, kv as f64 * pv);
+                if inside(region, (start.0 + shift.0, start.1 + shift.1)) {
+                    return Some(shift);
+                }
             }
         }
-    }
+        None
+    };
+    let found = place(hole[0].uv).or_else(|| hole[1..].iter().find_map(|n| place(n.uv)));
     let (su, sv) = found.ok_or("an inner loop lies outside the face's outer loop")?;
     for p in &mut hole {
         p.uv.0 += su;
