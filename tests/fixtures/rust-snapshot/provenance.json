@@ -697,7 +697,7 @@
     "tests/fixtures/references/cylindrical_proof_motion.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
     "tests/fixtures/references/effective_surface_motion.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
     "tests/fixtures/references/frame_equivariance.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
-    "tests/fixtures/references/framed_document.json": "6f5c7ed1904f1d6337f7bd83ef936d8baabf3cced1aa315c5b512257610e4720",
+    "tests/fixtures/references/framed_document.json": "d0f957b8a7530c84fe4cce31fa7f02d731a96224c492ed583632047aa82556cc",
     "tests/fixtures/references/invariance.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
     "tests/fixtures/references/outer_profile_motion.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
     "tests/fixtures/references/pmi.json": "ab418c1d1c6410f43cecdcf750caae32e28f6094386899efb64664382c6152ae",
@@ -873,5 +873,5 @@
     "planner_parity.json.gz": "39af2835337a0accf94a3e99c058010a8438145730258397f9bea93c6a6dcd91",
     "pmi.json.gz": "3e925136090216e24b82f84bdf97360521e4e37de27fc5132ffb62824cd9fdf0"
   },
-  "source_commit": "fa06bb115d5efcf13746e96f8b907300c9b90742"
+  "source_commit": "52a5951b32800acf7f648c312b12c74d659c9690"
 }

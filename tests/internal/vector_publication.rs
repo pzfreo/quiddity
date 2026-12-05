@@ -143,7 +143,8 @@ fn golden_slots_and_levels_reconstruct_on_faces_and_move_rigidly() {
         let direction = vector(&patterns[0].parameters["direction"]);
         let expected_direction = [-placement[0][0], -placement[1][0], -placement[2][0]];
         if degrees == 0. {
-            assert_eq!(direction, [-1., 0., 0.]);
+            // #503: the orthogonal gauge's sign comes from the part's faces.
+            assert_eq!(direction, [1., 0., 0.]);
         }
         // #91: the plate's frame has an orthogonal gauge (the symmetric array's sense is not
         // observable), so a moved copy may publish the opposite sense of the same line; the

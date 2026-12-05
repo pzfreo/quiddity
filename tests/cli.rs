@@ -359,15 +359,16 @@ fn the_document_lists_each_feature_with_its_record_type_and_faces() {
         })
         .collect();
     let faces = |v: &[usize]| serde_json::json!(v);
-    // Records are in the part's frame's order (its x is the file's z, its z the file's -x),
-    // which does not depend on where the part is placed.
+    // Records are in the part's frame's order (its x is the file's z, its y the file's -y and
+    // its z the file's x; #503: the orthogonal gauge's signs come from the part's faces), which
+    // does not depend on where the part is placed.
     assert_eq!(
         records,
         [
-            ("fillets/0", "Fillet", &faces(&[7])),
-            ("fillets/1", "Fillet", &faces(&[2])),
-            ("fillets/2", "Fillet", &faces(&[8])),
-            ("fillets/3", "Fillet", &faces(&[3])),
+            ("fillets/0", "Fillet", &faces(&[3])),
+            ("fillets/1", "Fillet", &faces(&[8])),
+            ("fillets/2", "Fillet", &faces(&[2])),
+            ("fillets/3", "Fillet", &faces(&[7])),
             ("holes/0", "HoleRecord", &faces(&[10])),
             ("holes/1", "HoleRecord", &faces(&[11])),
             ("holes/2", "HoleRecord", &faces(&[12])),
