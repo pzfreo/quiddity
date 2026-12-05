@@ -946,7 +946,7 @@ impl Ladder {
             };
             // #431: this dimension's extension lines keep out of the clear spaces kept in its
             // plane, and its clear space out of the extension lines drawn there; a bounded search.
-            let spaced = space_poly.as_ref().is_none_or(|poly| {
+            let space_clear = space_poly.as_ref().is_none_or(|poly| {
                 let level = edge + offset;
                 let mine: Vec<[V3; 2]> = m
                     .feet
@@ -968,7 +968,10 @@ impl Ladder {
                         geom::dot(*n, normal).abs() < 1. - 1e-6
                             || mine.iter().all(|line| apart(other, line))
                     })
-            }) || rung > first_rung + 64;
+            });
+            // Past a bounded search the space may be given up, but only a space that is not
+            // clear is reported so: a climb forced by other collisions keeps a clear space.
+            let spaced = space_clear || rung > first_rung + 64;
             let overlap = !self.view_local
                 && self
                     .labels
@@ -992,7 +995,7 @@ impl Ladder {
                     .iter()
                     .any(|other| ink.overlaps(other, self.view_local))
             {
-                if space_poly.is_some() && rung > first_rung + 65 {
+                if !space_clear {
                     fits = false;
                 }
                 self.last_space = space_poly.clone();
