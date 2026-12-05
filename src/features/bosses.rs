@@ -73,8 +73,8 @@ fn free_end(lo: End, hi: End, relative_body_origin: Option<f64>) -> (bool, bool)
         (false, true) => (true, false),
         _ => {
             // When end states tie, the free end points away from the body's boundary-area
-            // centre. With no established direction, retain the OD using its existing
-            // undirected cylinder-axis representative. Both ends are presentation-equivalent.
+            // centre. With no established direction, retain the OD as a presentation gauge
+            // (`analyse` picks its end by face order). Both ends are presentation-equivalent.
             match relative_body_origin.filter(|offset| offset.abs() > COORD_FLOOR) {
                 Some(offset) => (offset < 0., false),
                 None => (true, true),
@@ -289,7 +289,27 @@ pub(super) fn analyse(ctx: &Context<'_>) -> Analysis {
         } else {
             None
         };
-        let (from_hi, presentation) = free_end(lo_state, hi_state, relative_origin);
+        let (mut from_hi, presentation) = free_end(lo_state, hi_state, relative_origin);
+        if presentation {
+            // Interchangeable ends leave the direction a gauge. Its representative follows the
+            // part's own face order, not the axis sign the file's axes give (#504): the end
+            // whose least-numbered face (end partner or end treatment) is lower is the free end.
+            let least = |faces: &[usize], at_hi: bool| {
+                let treated = treatments.iter().filter(|t| {
+                    if at_hi {
+                        t.lo >= seg.s_hi - COORD_FLOOR
+                    } else {
+                        t.hi <= seg.s_lo + COORD_FLOOR
+                    }
+                });
+                faces.iter().copied().chain(treated.map(|t| t.face)).min()
+            };
+            match (least(&lo_faces, false), least(&hi_faces, true)) {
+                (Some(lo), Some(hi)) if lo != hi => from_hi = hi < lo,
+                (Some(_), None) => from_hi = false,
+                _ => {}
+            }
+        }
         let gauge_faces = if presentation {
             let mut faces: Vec<_> = lo_faces.iter().chain(&hi_faces).copied().collect();
             faces.sort_unstable();
