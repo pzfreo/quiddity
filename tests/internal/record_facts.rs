@@ -357,9 +357,11 @@ fn oriented_slots_publish_their_walls_and_exact_ends() {
         assert_eq!(
             walls,
             [
-                (serde_json::json!([14, 16]), serde_json::json!([15, 17])),
-                (serde_json::json!([10, 13]), serde_json::json!([11, 12])),
-                (serde_json::json!([6, 9]), serde_json::json!([7, 8])),
+                // #503: the frame's y is the file's -y, so the slots and their ends run the
+                // other way.
+                (serde_json::json!([6, 9]), serde_json::json!([8, 7])),
+                (serde_json::json!([10, 13]), serde_json::json!([12, 11])),
+                (serde_json::json!([14, 16]), serde_json::json!([17, 15])),
             ]
         );
         for slot in slots {

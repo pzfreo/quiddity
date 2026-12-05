@@ -15,7 +15,7 @@ use super::graph::{is_planar, normal, span};
 use super::policy::AXIS_ZERO_COS;
 use super::sections::V2;
 use crate::kernel::classify::{Classifier, State};
-use crate::kernel::geom::{Bounds, Curve};
+use crate::kernel::geom::{Bounds, COORD_FLOOR, Curve};
 use crate::kernel::py;
 
 /// One closed ring (`Ring`): its walls, its cross-section corners in the two axes other than
@@ -205,8 +205,12 @@ pub(crate) fn canonical(mut corners: Vec<V2>) -> Option<Vec<V2>> {
     if twice_area < 0.0 {
         corners.reverse();
     }
+    // Least first along u, then v, with u equal within the coordinate floor: corners that share
+    // a u exactly in one placement differ there by round-off in another, and an exact order
+    // would then start the walk at the other one (#503).
     let start = (1..count).fold(0, |best, at| {
-        if py::tuple_order(&corners[at], &corners[best]).is_lt() {
+        let ([u, v], [bu, bv]) = (corners[at], corners[best]);
+        if u < bu - COORD_FLOOR || ((u - bu).abs() <= COORD_FLOOR && v < bv) {
             at
         } else {
             best

@@ -54,7 +54,8 @@ pub const PARTS_FORMAT: &str = "quiddity-parts";
 /// cannot take (a field added as optional output, such as a part's `"instances"`, keeps it).
 pub const VERSION: u64 = 2;
 /// The reader the anchors and items were produced by; bumped whenever `pmi::read`'s output for
-/// a file can change, so a document read by another reader version is refused, not trusted.
+/// a file can change. A document read by another reader version is accepted, with a warning
+/// finding for each item this reader reads differently ([`reader_differences`]).
 pub const READER: &str = "haecceity-pmi-read/20";
 
 /// Why a JSON document was refused: the JSON path and the reason.
@@ -2641,9 +2642,10 @@ pub fn document_from_json(v: &Json) -> Result<Document, JsonError> {
     })
 }
 
-/// Checks a document against the file it claims to be bound to: the binding (sha256 and reader
-/// version), every part index, a stated part name, and every face and edge anchor against the
-/// part's faces and edges.
+/// Checks a document against the file it claims to be bound to: the binding's sha256, every
+/// part index, a stated part name, and every face and edge anchor against the part's faces and
+/// edges. A document read by another reader version is not refused for that:
+/// [`reader_differences`] names what this reader reads differently.
 pub fn check_against(d: &Document, step: &[u8], parts: &[PartDefinition]) -> Result<(), JsonError> {
     let here = Binding::of(step);
     if d.binding.sha256 != here.sha256 {
@@ -2652,15 +2654,6 @@ pub fn check_against(d: &Document, step: &[u8], parts: &[PartDefinition]) -> Res
             format!(
                 "{} is not the file's sha256 {}: the anchors are numbered for another file",
                 d.binding.sha256, here.sha256
-            ),
-        );
-    }
-    if d.binding.reader != here.reader {
-        return fail(
-            "binding.reader",
-            format!(
-                "{:?} is not this reader ({:?})",
-                d.binding.reader, here.reader
             ),
         );
     }
@@ -2735,6 +2728,53 @@ pub fn check_against(d: &Document, step: &[u8], parts: &[PartDefinition]) -> Res
         }
     }
     Ok(())
+}
+
+/// Where a document read by another reader version (`binding.reader` not [`READER`]) differs
+/// from `read`, this reader's reading of the same file: one [`FindingKind::Conflict`] finding per
+/// item of a document part that only one of the two has, compared as stated
+/// ([`write::differences_as_stated`]), with the item's kind as `entity` and the item in the
+/// detail. Empty for a document of this reader (its PMI may be edited on purpose) and when
+/// nothing differs. Check the document with [`check_against`] first.
+#[must_use]
+pub fn reader_differences(d: &Document, read: &PmiRead) -> Vec<Finding> {
+    if d.binding.reader == READER {
+        return Vec::new();
+    }
+    let (theirs, ours) = (&d.binding.reader, READER);
+    let mut out = Vec::new();
+    for p in &d.parts {
+        let Some(now) = read.parts.get(p.part.0) else {
+            continue;
+        };
+        for difference in write::differences_as_stated(&p.pmi, now) {
+            let (kind, detail) = if let Some((kind, item)) =
+                difference.split_once(" only in the first: ")
+            {
+                let detail = format!(
+                    "the document ({theirs}) states this {kind}, which {ours} does not read \
+                     from the file: {item}"
+                );
+                (kind, detail)
+            } else if let Some((kind, item)) = difference.split_once(" only in the second: ") {
+                let detail = format!(
+                    "{ours} reads this {kind} from the file, which the document ({theirs}) does \
+                     not state: {item}"
+                );
+                (kind, detail)
+            } else {
+                ("pmi", difference.clone())
+            };
+            out.push(Finding::new(
+                FindingKind::Conflict,
+                Some(p.part),
+                Vec::new(),
+                kind.to_string(),
+                detail,
+            ));
+        }
+    }
+    out
 }
 
 /// The document of a file's PMI as read: every part (or only `only`), with the findings that
@@ -2827,7 +2867,8 @@ fn schema_change_json(schema: &write::SchemaChange) -> Json {
 /// type, the `FILE_SCHEMA` kept or changed, the datums of an add that resolved to the part's
 /// own, the datum feature symbols written, the edition table the written instances were checked
 /// against, the original's schema and rule violations (reported, not repaired), the reader's
-/// findings about PMI of a replaced part that stays, and the findings of reading the output.
+/// findings about PMI of a replaced part that stays, and `findings`: the findings of reading the
+/// output (the command line puts [`reader_differences`]' first).
 #[must_use]
 pub fn write_report_json(
     mode: write::Mode,

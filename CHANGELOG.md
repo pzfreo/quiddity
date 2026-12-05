@@ -18,6 +18,11 @@ in [docs/alpha1.md](docs/alpha1.md).
   shows it centred; `ClearSpace.centred` says which, and read-back with the same options finds the
   slot either way. A measured dimension's space stands beside its value text, in its dimension
   line's break, the text moved along as far as that needs; centred, only its value text moves.
+- `quiddity::pmi_json::reader_differences(&Document, &PmiRead) -> Vec<Finding>`: for a document
+  read by another reader version, a `conflict` finding for each item of its parts that it and
+  this reader's reading of the file do not both state, compared as stated
+  (`differences_as_stated`); `entity` is the item's kind (`"dimension"`, `"tolerance"`, …) and
+  the detail gives the item as that side has it. Empty for a document of this reader.
 
 ### Changed
 
@@ -26,21 +31,72 @@ in [docs/alpha1.md](docs/alpha1.md).
   after each "; ", any line still wider than 20 text heights (about 25 capitals, on every part)
   is wrapped greedily at its spaces, never inside a word, nor between a number and its unit
   ("2.5 mm") or beside a dimension "x" ("M5 x 0.8-6g", "drill x 3.8 mm"); a word or such a run
-  wider than that stands whole on its own line. A long note with no semicolon, drawn before as one line that could run past
-  the part, is now drawn on several. The lines made do not count towards the three-line
+  wider than that stands whole on its own line. A long note with no semicolon, drawn before as
+  one line that could run past the part, is now drawn on several. The lines made do not count towards the three-line
   paragraph rule, so the text keeps the part's text height; the graphic's text, name and text
   cell still state the one line, and its text placement's box holds every line drawn (#497).
 - The general-notes block, when it has to slide down past other annotation ink, now keeps the
   same clearance from that ink as from the part (two text heights); it stopped a tenth of a text
   height from it. A block that is clear where it first stands does not move (#497).
+- A PMI document read by another reader version is no longer refused. `pmi_json::check_against`
+  (signature unchanged) still refuses another file (`binding.sha256`) but not another
+  `binding.reader`; `pmi check` re-reads the file and adds a `conflict` finding to the
+  document's findings for each item this reader reads differently, e.g. "the document
+  (haecceity-pmi-read/19) states this dimension, which haecceity-pmi-read/20 does not read
+  from the file: size Diameter of [face 55] …" and "haecceity-pmi-read/20 reads this dimension
+  from the file, which the document (haecceity-pmi-read/19) does not state: …". `pmi write`
+  and `brep --pmi` write the document as it states; the same findings come first in the
+  `findings` that `pmi write --mode replace` prints (add and remove keep the file's items, so
+  they are not compared), and in a new optional `pmi.findings` list in the JSON
+  `brep` prints.
+  The 0.7.1-rc.1 notes above that a 0.7.0 document (reader /19) "is refused" and that
+  `check_against` "refuses a document read by /19" no longer hold: such a document is
+  accepted, with a warning for each item this reader reads differently. The document format
+  version is unchanged.
+- Face evidence reuses the ordered instance faces from circular pattern discovery in the same
+  inventory, including when no pattern was found.
 
 ### Fixed
 
+- A part frame's gauge representatives now move with the part (#503). Where the part leaves an
+  axis's sign, an axial roll or the sign of a tied oblique bisector unobservable, the
+  representative was taken from the file's axes, so turning the part changed its working frame
+  and with it gauge-chosen record ends, sections and pattern orders (bearing 608ZZ, SK08, elbow
+  duct, pipe flange, pump cover and others among the newly pinned files). The part's own faces now
+  set them: the class's first face off the origin's plane, else the part's first face centroid
+  (then edge start) off it, and for the roll the first face centroid farthest off the axis.
+  This changes the unmoved frame where the file's axes had chosen otherwise: cadgenbench
+  flanged_spool_132 (its chamfers' positions turn about the axis with the roll), GRM-03
+  thumbwheel (frame y and z, and riser 0's height axis, origin and position), string_post (gauge
+  full to orthogonal), and the fixtures golden_oriented_slots, filleted_plate_with_holes and
+  parts/3f89fd15d4993366 (frame y (0, 1, 0) to (0, −1, 0), and z with it; records ordered along
+  the frame follow).
+- Frame inference no longer lets the material origin's ~1e-9 round-off pick a symmetric axis's
+  sign or the rank of mirror-image axes: face offsets are compared on the coordinate floor's
+  grid, not to 9 decimals (pump rotors, guide bar, LM8UU) (#503).
+- A prismatic pocket's section starts at the same corner wherever the part sits: corners whose
+  first coordinate agrees to round-off are ordered by the second (electronics enclosure) (#503).
+- A bounded riser ramp spanning exactly a tenth of its body is structural wherever the part
+  sits; a translation's round-off had dropped the l-bracket's gussets (#503).
+- A face's mesh now covers the face, not most of its surface: a spherical cap closed by a seam
+  meridian to its pole, whose seam circle starts a rounding error short of a turn, took its line
+  pcurve a turn along, past the pole (control-knob face 29: 68573 mm² meshed for 719 mm²); a
+  seamless torus band wider than half a turn was meshed as the complementary band (NIST FTC 11
+  e3 face 3: 978 mm² for 797 mm²). A sphere's trim interval must now keep its latitude within
+  the poles, and a torus band's loops are placed on the face's side as its parameter bounds
+  place them; a contractible hole in such a band is placed round the band as they are (#501).
 - A face bounded by two loops that each run round a cylinder is measured wherever the part is
   placed (#502). Where one loop starts at the parameter halfway round the other (KTH cutting
   tool face 34), the turn's rounding left a gap of a few ulps between that loop's two ends, the
   containment ray from the other loop's midpoint passed through it, and the face's side was
   read the wrong way round: the moved face had no area, and the part frame was refused.
+- A face whose inner loop's first point is not inside its outer loop as thinned is no longer
+  refused as "an inner loop lies outside the face's outer loop" when another of the loop's
+  points is inside: the loop is placed by that point, and a crossing is retried with the edges
+  thinned less, and still refused if it crosses at the finest (#506). An annulus 0.09 to 0.27 µm wide between a circle and the B-splines round
+  it, narrower than its boundary chords' sag, now meshes and is anchored; so do walls holding a
+  bore circle tangent to their outer loop (`tests/fixtures/parts/349d4f2a44971104.step.gz`
+  faces 1, 3, 5 and 7).
 
 ## 0.7.1-rc.1 (2026-12-04)
 

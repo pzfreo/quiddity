@@ -219,6 +219,45 @@ fn square_mesh_distinguishes_a_selected_trim_from_the_spatial_fallback() {
     );
 }
 
+/// A spherical cap closed by a seam meridian to its pole (control-knob.step face 29, #501): the
+/// seam circle's start vertex lies at its parameter 2π less a rounding error, a turn along the
+/// seam's line pcurve. Its latitude there is past the pole, and the mesh covered the sphere.
+#[test]
+fn a_cap_with_a_seam_to_its_pole_meshes_its_own_area() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/sphere-cap-seam.step");
+    let part = read_step_file(&path).unwrap();
+    // 2πRh: radius 57.25, from z = 16 to the pole at z = 18.
+    let exact = std::f64::consts::TAU * 57.25 * 2.0;
+    let area = part.face_moments(0).unwrap().area;
+    assert!((area / exact - 1.0).abs() < 1e-9, "moments {area}");
+    let mesh = part.triangulate(0, deflection(&part), ANGULAR).unwrap();
+    assert!(
+        (mesh.area() / exact - 1.0).abs() < 0.01,
+        "mesh {}",
+        mesh.area()
+    );
+}
+
+/// A seamless torus band wider than half a turn (NIST FTC 11 e3 face 3, #501): its loops sit
+/// on the face's side, v ∈ [3.479, 2π], not round the complementary band.
+#[test]
+fn a_wide_torus_band_meshes_its_own_side() {
+    let part =
+        read_step_file(&common::fixtures().join("ap242/nist/nist_ftc_11_asme1_ap242-e3.stp.gz"))
+            .unwrap();
+    let area = part.face_moments(3).unwrap().area;
+    let mesh = part
+        .mesh(deflection(&part), ANGULAR)
+        .swap_remove(3)
+        .unwrap();
+    assert!(
+        (mesh.area() / area - 1.0).abs() < 0.01,
+        "mesh {} for moments {area}",
+        mesh.area()
+    );
+}
+
 #[test]
 fn selected_trim_mesh_agrees_with_the_independent_cgb243_area() {
     let Some(dir) = common::corpus_dir() else {
@@ -773,6 +812,44 @@ fn fixture_faces_mesh_watertight_alone_as_in_the_part() {
     let refusal = part.triangulate(0, 0.0, ANGULAR).unwrap_err();
     assert_eq!(refusal.reason, "deflection 0 is not a positive length");
     assert!(part.mesh(f64::NAN, ANGULAR).iter().all(|m| m.is_err()));
+}
+
+/// A hole whose first point is not inside the outer polygon as thinned is placed by another of
+/// its points (#506): parts/349d4f2a44971104's walls 1, 3, 5 and 7 hold a bore circle tangent to
+/// their outer loop, with its first point on that side. Each meshes with no folded triangle, its area
+/// within 1% of its moments area, and the part's mesh is watertight.
+#[test]
+fn a_hole_touching_its_outer_loop_at_its_first_point_meshes() {
+    let name = "parts/349d4f2a44971104.step.gz";
+    let part = read_step_file(&common::fixtures().join(name)).unwrap();
+    let meshes = part.mesh(deflection(&part), ANGULAR);
+    for face in [1, 3, 5, 7] {
+        let mesh = meshes[face]
+            .as_ref()
+            .unwrap_or_else(|e| panic!("{name} face {face}: {e}"));
+        let exact = part.face_moments(face).unwrap().area;
+        assert!(
+            (mesh.area() - exact).abs() <= 0.01 * exact,
+            "{name} face {face}: {} against {exact}",
+            mesh.area()
+        );
+        assert_eq!(mesh.folded_dropped.0, 0, "{name} face {face}");
+    }
+    // Watertight: each mesh edge used as often each way (the bore's seam, also the wall's
+    // edge, has four uses and its chords two each way).
+    let mut directed: BTreeMap<(Vertex, Vertex), usize> = BTreeMap::new();
+    for (face, mesh) in meshes.iter().enumerate() {
+        let mesh = mesh.as_ref().unwrap();
+        for t in &mesh.triangles {
+            for i in 0..3 {
+                let ends = (vertex(face, mesh, t[i]), vertex(face, mesh, t[(i + 1) % 3]));
+                *directed.entry(ends).or_default() += 1;
+            }
+        }
+    }
+    for (&(a, b), &n) in &directed {
+        assert_eq!(directed.get(&(b, a)), Some(&n), "{name}: {a:?} to {b:?}");
+    }
 }
 
 #[test]

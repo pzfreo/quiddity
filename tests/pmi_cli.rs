@@ -574,15 +574,19 @@ fn pmi_check_refusals_name_the_json_path() {
         "{err}"
     );
 
-    // The binding: another file, another reader, another format version.
+    // The binding: another file, another format version. Another reader version is accepted:
+    // where it states what this reader reads, nothing is added.
     let mut bad = json.clone();
     bad["binding"]["sha256"] = json!("0".repeat(64));
     let err = check_refused(&step, &bad, "sha256");
     assert!(err.contains("binding.sha256"), "{err}");
-    let mut bad = json.clone();
-    bad["binding"]["reader"] = json!("haecceity-pmi-read/0");
-    let err = check_refused(&step, &bad, "reader");
-    assert!(err.contains("binding.reader"), "{err}");
+    let mut other = json.clone();
+    other["binding"]["reader"] = json!("haecceity-pmi-read/0");
+    let out = check(&step, &other.to_string(), "reader");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "another reader: {stderr}");
+    let checked: Json = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(checked, other, "another reader: the document as it states");
     let mut bad = json.clone();
     bad["version"] = json!(999);
     let err = check_refused(&step, &bad, "version");
@@ -1116,7 +1120,7 @@ fn pmi_write_is_deterministic_and_keeps_inch_values_as_stated() {
 }
 
 /// Every refusal names its cause on stderr, exits 1, and creates nothing: a document bound to
-/// another file or reader version, a remove naming PMI to write, presentation in the way under
+/// another file, a remove naming PMI to write, presentation in the way under
 /// `--presentation refuse` or invalid parameters; an existing file at the destination is left as it was.
 #[test]
 fn pmi_write_refusals_name_the_cause_and_create_nothing() {
@@ -1128,11 +1132,20 @@ fn pmi_write_refusals_name_the_cause_and_create_nothing() {
     assert!(err.contains("binding.sha256"), "{err}");
     assert!(err.contains("numbered for another file"), "{err}");
 
+    // Not a refusal: a document of another reader version is written as it states.
     let mut other = doc.clone();
     other["binding"]["reader"] = json!("haecceity-pmi-read/0");
     let (out, o) = write_cli(&step, &other, "another-reader", &["--mode", "replace"]);
-    let err = write_refused(&out, &o, "another reader");
-    assert!(err.contains("binding.reader"), "{err}");
+    let (report, _) = write_ok(&o, "another reader");
+    assert!(out.exists(), "another reader: the output was not written");
+    assert!(
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|f| f["kind"] != "conflict"),
+        "another reader stating what this reader reads: {report}"
+    );
 
     let (out, o) = write_cli(&step, &doc, "remove-with-pmi", &["--mode", "remove"]);
     let err = write_refused(&out, &o, "remove with PMI");
@@ -1200,6 +1213,87 @@ fn pmi_write_refusals_name_the_cause_and_create_nothing() {
     assert_eq!(o.status.code(), Some(1));
     assert_eq!(std::fs::read(&keep).unwrap(), b"untouched");
     no_temporary_left(&keep, "keep");
+}
+
+/// A document read by another reader version that differs from this reader's reading in one
+/// dimension: `pmi check`, `pmi write` and `brep --pmi` accept it, write it as it states, and
+/// warn with a `conflict` naming the dimension as each side has it.
+#[test]
+fn another_readers_document_is_accepted_with_a_warning_per_differing_item() {
+    let (doc, step) = spool_writable();
+    let mut old = doc.clone();
+    old["binding"]["reader"] = json!("haecceity-pmi-read/19");
+    let nominal = &mut old["parts"][0]["pmi"]["dimensions"][0]["nominal"];
+    assert_eq!(nominal["value"], "62.");
+    nominal["value"] = json!("63.");
+    let warned = |findings: &Json, label: &str| {
+        let conflicts: Vec<&str> = findings
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["kind"] == "conflict")
+            .map(|f| {
+                assert_eq!(f["entity"], "dimension", "{label}: {f}");
+                assert_eq!(f["part"], 0, "{label}: {f}");
+                f["detail"].as_str().unwrap()
+            })
+            .collect();
+        assert_eq!(conflicts.len(), 2, "{label}: {conflicts:?}");
+        assert!(
+            conflicts[0].starts_with(&format!(
+                "the document (haecceity-pmi-read/19) states this dimension, which {} does \
+                 not read from the file: size Diameter",
+                pmi_json::READER
+            )) && conflicts[0].contains("nominal 63.Millimetre"),
+            "{label}: {}",
+            conflicts[0]
+        );
+        assert!(
+            conflicts[1].starts_with(&format!(
+                "{} reads this dimension from the file, which the document \
+                 (haecceity-pmi-read/19) does not state: size Diameter",
+                pmi_json::READER
+            )) && conflicts[1].contains("nominal 62.Millimetre"),
+            "{label}: {}",
+            conflicts[1]
+        );
+    };
+
+    let out = check(&step, &old.to_string(), "reader-19");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "check: {stderr}");
+    let checked: Json = serde_json::from_slice(&out.stdout).unwrap();
+    warned(&checked["findings"], "check");
+    assert_eq!(
+        checked["parts"], old["parts"],
+        "check: the parts as the document states"
+    );
+
+    let (out, o) = write_cli(&step, &old, "reader-19", &["--mode", "replace"]);
+    let (report, _) = write_ok(&o, "write");
+    warned(&report["findings"], "write");
+    let (back, _) = ok(&["pmi", "read", out.to_str().unwrap()]);
+    assert!(
+        back["parts"][0]["pmi"]["dimensions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["nominal"]["value"] == "63."),
+        "write: the document's value is written"
+    );
+
+    let json = scratch().join("reader-19.json");
+    let brep_out = scratch().join("reader-19.brep.step");
+    let (report, _) = ok(&[
+        "brep",
+        &step,
+        "-o",
+        brep_out.to_str().unwrap(),
+        "--pmi",
+        json.to_str().unwrap(),
+    ]);
+    warned(&report["pmi"]["findings"], "brep");
+    assert!(brep_out.exists(), "brep: the output was not written");
 }
 
 /// Add of a standard the part already states (NIST FTC-07's ASME Y14.41-2003) is that standard:
