@@ -54,6 +54,34 @@ pub struct Graphic {
     pub text: Vec<String>,
     pub step_ids: Vec<u64>,
     pub unsupported: Vec<String>,
+    /// The clear space kept beside the callout's text start, when the caller asked for one
+    /// (`pmi::write::LayoutOptions::clear_space_beside_text`, #431). Output only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clear_space: Option<ClearSpace>,
+}
+
+/// A clear space beside a callout's text start (#431), in model millimetres: `origin` is its
+/// corner on the text start edge (where the label's text box lower-left stands when the caller
+/// draws in the space), and it spans `origin − u·x_axis + v·(normal × x_axis)`,
+/// `0 ≤ u ≤ width`, `0 ≤ v ≤ height`. Generated, `clear` says the callout was placed at a spot
+/// clear of the part and the other graphics; read back from a file, that no read-back callout
+/// ink in its plane lies inside it, a centred callout's own label and leader excepted.
+/// `centred` says the label stands centred in its slot, the label and the space together
+/// (`pmi::write::LayoutOptions::draws_in_clear_space` unset): its text box lower-left at
+/// `origin − (width / 2)·x_axis`, its leader's end moved by the same. To draw in the space, move
+/// the label and its leader's end by `(width / 2)·x_axis`.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[cfg_attr(feature = "json-import", derive(serde::Deserialize))]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct ClearSpace {
+    pub origin: [f64; 3],
+    pub x_axis: [f64; 3],
+    pub normal: [f64; 3],
+    pub width: f64,
+    pub height: f64,
+    pub clear: bool,
+    pub centred: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -128,6 +156,7 @@ impl Graphic {
             text: vec![],
             step_ids: vec![],
             unsupported: vec![],
+            clear_space: None,
         }
     }
 }
@@ -500,6 +529,120 @@ fn draw(
     seen.remove(&id);
 }
 
+/// [`read`], reporting each callout's clear space when `layout` asks for one (#431): computed
+/// only from the callout's annotation placeholder (its axis placement: the text box's
+/// lower-left, the text direction and the plane's normal; its line spacing the text height) by
+/// the rule the layout keeps it by (`pmi::write::LayoutOptions::clear_space_corners`). A
+/// callout without a placeholder reports none. `clear` is whether no read-back callout ink in
+/// the space's plane lies inside it. Every file is read the same, as standard AP242.
+pub fn read_with_layout(
+    doc: &Document,
+    read: &PmiRead,
+    part: PartId,
+    semantic: &Semantic,
+    layout: &crate::pmi::write::LayoutOptions,
+) -> Result<Presentation> {
+    layout.check().map_err(Error)?;
+    let mut out = self::read(doc, read, part, semantic)?;
+    if layout.clear_space_beside_text.is_none() {
+        return Ok(out);
+    }
+    let normals: BTreeMap<String, [f64; 3]> = out
+        .planes
+        .iter()
+        .map(|p| (p.id.clone(), p.normal))
+        .collect();
+    // Every read-back callout's ink, with its plane's normal where known and its graphic.
+    type Key = (Option<String>, String, Vec<u64>);
+    type Ink = (Option<[f64; 3]>, Vec<[f64; 3]>, Key);
+    let key = |g: &Graphic| (g.id.clone(), g.name.clone(), g.step_ids.clone());
+    let mut ink: Vec<Ink> = Vec::new();
+    let mut seen = BTreeSet::new();
+    for g in out.items.values().flatten().chain(&out.unlinked) {
+        if !seen.insert(key(g)) {
+            continue;
+        }
+        let normal = g.plane_id.as_ref().and_then(|id| normals.get(id).copied());
+        for line in &g.polylines {
+            ink.push((normal, line.clone(), key(g)));
+        }
+    }
+    let space_of = |g: &Graphic| -> Option<ClearSpace> {
+        let p = g.text_placements.iter().find(|t| {
+            t.text_index.is_none() && t.alignment.is_none() && t.line_spacing.is_some()
+        })?;
+        let h = p.line_spacing.filter(|h| *h > 0.)?;
+        // Written centred in its slot (no caller drawing in the space), the placeholder is the
+        // centred label's lower-left and the space's corner half its width along; a surface
+        // symbol, standing on its surface, is never centred.
+        let shift = if placeholder_set_name(doc, g).as_deref() != Some("surface roughness") {
+            layout.centring_shift(h)
+        } else {
+            0.
+        };
+        let centred = shift > 0.;
+        let corners = layout.clear_space_corners(
+            geom::add(p.origin, geom::scale(geom::unit(p.x_axis)?, shift)),
+            p.x_axis,
+            p.normal,
+            h,
+        )?;
+        let size = layout.clear_space_beside_text?.map(|v| v * h);
+        let normal = geom::unit(p.normal)?;
+        let near = |q: [f64; 3]| geom::dot(geom::sub(q, corners[0]), normal).abs() <= 0.5 * h;
+        let own = key(g);
+        let clear = ink.iter().all(|(n, line, of)| {
+            (centred && *of == own)
+                || n.is_some_and(|n| geom::dot(n, normal).abs() < 1. - 1e-6)
+                || line.windows(2).all(|s| {
+                    !(near(s[0]) && near(s[1]))
+                        || crate::geom::segment_clears_quad(
+                            &corners,
+                            [s[0], s[1]],
+                            normal,
+                            1e-6 * h,
+                        )
+                })
+        });
+        Some(ClearSpace {
+            origin: corners[0],
+            x_axis: p.x_axis,
+            normal: p.normal,
+            width: size[0],
+            height: size[1],
+            clear,
+            centred,
+        })
+    };
+    for g in out
+        .items
+        .values_mut()
+        .flatten()
+        .chain(out.unlinked.iter_mut())
+    {
+        g.clear_space = space_of(g);
+    }
+    Ok(out)
+}
+
+/// The name of a callout's annotation placeholder's `geometric_set` (#431): the presented
+/// annotation type, `surface roughness` for a surface symbol.
+fn placeholder_set_name(doc: &Document, g: &Graphic) -> Option<String> {
+    g.step_ids.iter().find_map(|&axis| {
+        if !is(doc, axis, "axis2_placement_3d") {
+            return None;
+        }
+        let set = doc.referrers(axis).iter().copied().find(|&r| {
+            is(doc, r, "geometric_set")
+                && doc
+                    .referrers(r)
+                    .iter()
+                    .any(|&o| is(doc, o, "annotation_placeholder_occurrence"))
+        })?;
+        Some(text(attr(doc, set, "representation_item", "name")).to_string())
+    })
+}
+
 /// Read the file's own annotations. The semantic item map is for one part; file
 /// graphics without a link to that part are retained in `unlinked`.
 pub fn read(
@@ -740,8 +883,34 @@ pub fn read_with_form(
     semantic: &Semantic,
     shape: &crate::brep::Part,
 ) -> Result<Presentation> {
-    let mut out = self::read(doc, read, part, semantic)?;
-    let Ok(laid) = generated(semantic, shape) else {
+    read_with_form_and_layout(
+        doc,
+        read,
+        part,
+        semantic,
+        shape,
+        &crate::pmi::write::LayoutOptions::default(),
+    )
+}
+
+/// [`read_with_form`] for a file written with layout options (#431): the read is
+/// [`read_with_layout`]'s (each callout's clear space from its placeholder, when `layout` asks
+/// for one), and the by-form match compares with what [`generated_with_layout`] lays out for the
+/// same options, so a file written with a clear space still matches. Pass the options the file
+/// was written with; with the default options this is [`read_with_form`].
+#[cfg(feature = "presentation")]
+pub fn read_with_form_and_layout(
+    doc: &Document,
+    read: &PmiRead,
+    part: PartId,
+    semantic: &Semantic,
+    shape: &crate::brep::Part,
+    layout: &crate::pmi::write::LayoutOptions,
+) -> Result<Presentation> {
+    let mut out = read_with_layout(doc, read, part, semantic, layout)?;
+    let Ok(laid) = generated_with_layout(semantic, shape, &Presentation::default(), layout)
+        .map(|arranged| arranged.presentation)
+    else {
         return Ok(out);
     };
     // A file graphic linked to several items is one graphic: decide it once, from the first of
@@ -870,6 +1039,21 @@ pub fn generated(semantic: &Semantic, part: &crate::brep::Part) -> Result<Presen
     Ok(generated_around(semantic, part, &Presentation::default())?.presentation)
 }
 
+/// [`generated_around`] with the caller's layout options (#431): with a clear space asked for,
+/// each callout keeps and reports one beside its text start, as `pmi::write::write_with_layout`
+/// and `json::write_with_layout` lay it out for the same request. With the default options it is
+/// [`generated_around`].
+#[cfg(feature = "presentation")]
+pub fn generated_with_layout(
+    semantic: &Semantic,
+    part: &crate::brep::Part,
+    placed: &Presentation,
+    layout: &crate::pmi::write::LayoutOptions,
+) -> Result<Arranged> {
+    layout.check().map_err(Error)?;
+    arrange(semantic, part, placed, layout)
+}
+
 /// What [`generated_around`] gives: the new items' presentation, and a warning for each callout
 /// no spot clear of the part and the fixed graphics was found for (placed at the best spot
 /// available, reported, never silently over them).
@@ -891,6 +1075,21 @@ pub fn generated_around(
     semantic: &Semantic,
     part: &crate::brep::Part,
     placed: &Presentation,
+) -> Result<Arranged> {
+    arrange(
+        semantic,
+        part,
+        placed,
+        &crate::pmi::write::LayoutOptions::default(),
+    )
+}
+
+#[cfg(feature = "presentation")]
+fn arrange(
+    semantic: &Semantic,
+    part: &crate::brep::Part,
+    placed: &Presentation,
+    layout: &crate::pmi::write::LayoutOptions,
 ) -> Result<Arranged> {
     use crate::presentation::{
         linear, notes,
@@ -980,6 +1179,8 @@ pub fn generated_around(
         placed: Vec::new(),
         kept: Vec::new(),
         obstacles,
+        clear_space: layout.clear_space_beside_text,
+        draws_in_clear_space: layout.draws_in_clear_space,
     })
     .map_err(Error)?;
     let warnings = laid.warnings.clone();
@@ -1041,6 +1242,15 @@ pub fn generated_around(
             format!("generated:{first}")
         };
         let (mut g, plane) = generated_graphic(id, title, callout, placed);
+        g.clear_space = laid.clear_spaces.get(&index).map(|s| ClearSpace {
+            origin: s.origin,
+            x_axis: s.x_axis,
+            normal: s.normal,
+            width: s.width,
+            height: s.height,
+            clear: s.clear,
+            centred: s.centred,
+        });
         out.planes.push(plane);
         // A datum target drawn on its surface: that occurrence follows, as written and read.
         for key in &keys {
