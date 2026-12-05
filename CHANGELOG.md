@@ -53,6 +53,11 @@ in [docs/alpha1.md](docs/alpha1.md).
   duct, pipe flange, pump cover and others among the newly pinned files). The part's own faces now
   set them: the class's first face off the origin's plane, else the part's first face centroid
   (then edge start) off it, and for the roll the first face centroid farthest off the axis.
+  This changes the unmoved frame where the file's axes had chosen otherwise: cadgenbench
+  flanged_spool_132 (its chamfers' positions turn about the axis with the roll), GRM-03
+  thumbwheel (frame y and z, and riser 0's height axis, origin and position), string_post (gauge
+  full to orthogonal), and the fixtures golden_oriented_slots and parts/3f89fd15d4993366 (frame y
+  (0, 1, 0) to (0, −1, 0)).
 - Frame inference no longer lets the material origin's ~1e-9 round-off pick a symmetric axis's
   sign or the rank of mirror-image axes: face offsets are compared on the coordinate floor's
   grid, not to 9 decimals (pump rotors, guide bar, LM8UU) (#503).

@@ -647,8 +647,9 @@ fn split_channel_surfaces_do_not_outvote_file_axes() {
 fn tightest_roll_keeps_plates_and_sheets_on_their_outline() {
     let root = common::fixtures();
     let mut paths = vec![
-        (root.join("golden_oriented_slots.step"), [0., 1., 0.]),
-        (root.join("parts/3f89fd15d4993366.step.gz"), [0., 1., 0.]),
+        // #503: an orthogonal gauge's y sign comes from the part's faces, not the file's axes.
+        (root.join("golden_oriented_slots.step"), [0., -1., 0.]),
+        (root.join("parts/3f89fd15d4993366.step.gz"), [0., -1., 0.]),
     ];
     if let Some(dir) = common::corpus_dir() {
         paths.push((dir.join("cadgenbench_inputs/cgb241.step"), [-1., 0., 0.]));
