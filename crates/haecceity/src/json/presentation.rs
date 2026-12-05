@@ -572,28 +572,21 @@ pub fn read_with_layout(
             t.text_index.is_none() && t.alignment.is_none() && t.line_spacing.is_some()
         })?;
         let h = p.line_spacing.filter(|h| *h > 0.)?;
-        // A measured dimension's line end beside the axis placement: its space stands beyond.
-        // Else, written centred in its slot (no caller drawing in the space), the placeholder is
-        // the centred label's lower-left and the space's corner half its width along; a surface
+        // Written centred in its slot (no caller drawing in the space), the placeholder is the
+        // centred label's lower-left and the space's corner half its width along; a surface
         // symbol, standing on its surface, is never centred.
-        let end = placeholder_point(doc, g, p);
-        let shift = if end.is_none()
-            && placeholder_set_name(doc, g).as_deref() != Some("surface roughness")
-        {
+        let shift = if placeholder_set_name(doc, g).as_deref() != Some("surface roughness") {
             layout.centring_shift(h)
         } else {
             0.
         };
         let centred = shift > 0.;
-        let corners = match end {
-            Some(end) => layout.clear_space_corners_beyond(p.origin, p.x_axis, p.normal, h, end)?,
-            None => layout.clear_space_corners(
-                geom::add(p.origin, geom::scale(geom::unit(p.x_axis)?, shift)),
-                p.x_axis,
-                p.normal,
-                h,
-            )?,
-        };
+        let corners = layout.clear_space_corners(
+            geom::add(p.origin, geom::scale(geom::unit(p.x_axis)?, shift)),
+            p.x_axis,
+            p.normal,
+            h,
+        )?;
         let size = layout.clear_space_beside_text?.map(|v| v * h);
         let normal = geom::unit(p.normal)?;
         let near = |q: [f64; 3]| geom::dot(geom::sub(q, corners[0]), normal).abs() <= 0.5 * h;
@@ -647,47 +640,6 @@ fn placeholder_set_name(doc: &Document, g: &Graphic) -> Option<String> {
                     .any(|&o| is(doc, o, "annotation_placeholder_occurrence"))
         })?;
         Some(text(attr(doc, set, "representation_item", "name")).to_string())
-    })
-}
-
-/// The `cartesian_point` a callout's annotation placeholder's `geometric_set` holds beside its
-/// axis placement (#431), in model millimetres: placed relative to that axis placement as the
-/// placement itself was read.
-fn placeholder_point(doc: &Document, g: &Graphic, p: &TextPlacement) -> Option<[f64; 3]> {
-    let root: u64 = g.id.as_ref()?.strip_prefix("step:")?.parse().ok()?;
-    let scale = scale_for(doc, root)?;
-    g.step_ids.iter().find_map(|&axis| {
-        if !is(doc, axis, "axis2_placement_3d") {
-            return None;
-        }
-        let set = doc.referrers(axis).iter().copied().find(|&r| {
-            is(doc, r, "geometric_set")
-                && doc
-                    .referrers(r)
-                    .iter()
-                    .any(|&o| is(doc, o, "annotation_placeholder_occurrence"))
-        })?;
-        let at = refs(attr(doc, set, "geometric_set", "elements"))
-            .into_iter()
-            .find(|&e| is(doc, e, "cartesian_point"))
-            .and_then(|e| point(doc, e))?;
-        let frame = placement(doc, axis)?;
-        let d = geom::sub(at, frame.origin);
-        let [x, y, z] = frame.axes.map(|a| geom::unit(a).unwrap_or(a));
-        let up = geom::cross(p.normal, p.x_axis);
-        Some(geom::add(
-            p.origin,
-            geom::scale(
-                geom::add(
-                    geom::add(
-                        geom::scale(p.x_axis, geom::dot(d, x)),
-                        geom::scale(up, geom::dot(d, y)),
-                    ),
-                    geom::scale(p.normal, geom::dot(d, z)),
-                ),
-                scale,
-            ),
-        ))
     })
 }
 

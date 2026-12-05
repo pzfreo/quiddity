@@ -628,9 +628,8 @@ fn clear_space_written_by_pmi_write_and_read_back_by_json_write_is_the_generated
         presentation::generated_with_layout(&semantic, &part, &Presentation::default(), &spaced())
             .unwrap()
             .presentation;
-    // A measured dimension's space stands outside its extension lines, beyond the dimension
-    // line's end, which its placeholder's set carries as a point; every other callout's
-    // placeholder has no point and its space stands beside its text. Both kinds are read back.
+    // A measured dimension's space stands beside its value text, as every other callout's
+    // beside its text, and is read back from its placeholder the same way.
     let measured = |g: &Graphic| {
         g.polyline_roles
             .as_ref()
@@ -800,19 +799,7 @@ fn clear_spaces_touch_their_own_callout_and_nothing_else_enters_them() {
                 t0 < t1
             };
             let roles = g.polyline_roles.clone().unwrap_or_default();
-            // A measured dimension's space stands a fifth of a text height outside the
-            // extension line at its dimension line's start, level with its text.
             let measured = roles.contains(&presentation::PolylineRole::Extension);
-            if measured {
-                let ends: Vec<f64> = (0..2)
-                    .map(|k| flat(*g.polylines[k].last().unwrap())[0])
-                    .collect();
-                assert!(
-                    ends.iter().any(|u| (u - 0.2 * h).abs() <= 1e-6 * h.max(1.)),
-                    "{}: space not beside its extension line: {ends:?}",
-                    g.name
-                );
-            }
             // Its own text or frame stands against the space's start edge.
             let mut own = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY];
             for (i, line) in g.polylines.iter().enumerate() {
@@ -842,7 +829,7 @@ fn clear_spaces_touch_their_own_callout_and_nothing_else_enters_them() {
                 }
             }
             assert!(
-                measured || (own[0] >= -1e-6 * h && own[0] <= 0.7 * h),
+                own[0] >= -1e-6 * h && own[0] <= 0.7 * h,
                 "{}: space {} from its text",
                 g.name,
                 own[0]
@@ -938,8 +925,15 @@ fn without_drawing_in_its_space_a_label_stands_centred_in_its_slot() {
             }
             let translated =
                 cl.len() == bl.len() && cl.iter().zip(bl).all(|(p, q)| close(*p, add(*q, shift)));
+            // A measured dimension's extension and dimension lines (with its arrows) stay.
+            let stays = matches!(
+                roles[i],
+                presentation::PolylineRole::Symbol
+                    | presentation::PolylineRole::Extension
+                    | presentation::PolylineRole::Dimension
+            );
             assert!(
-                translated || (roles[i] == presentation::PolylineRole::Symbol && cl == bl),
+                translated || (stays && cl == bl),
                 "{}: line {i} ({:?}) not moved with its label",
                 c.name,
                 roles[i]
@@ -1017,6 +1011,89 @@ fn a_centred_file_read_back_finds_its_slot() {
             !options.draws_in_clear_space,
             "{centred} centred"
         );
+    }
+}
+
+#[test]
+fn a_measured_dimensions_space_touches_its_value_text_and_reads_back() {
+    let (doc, semantic, part) = plate();
+    let defs = read_part_definitions(doc.bytes()).unwrap();
+    let extent = part.bounds().max_extent();
+    for options in [spaced(), spaced().drawing_in_clear_space()] {
+        let generated = presentation::generated_with_layout(
+            &semantic,
+            &part,
+            &Presentation::default(),
+            &options,
+        )
+        .unwrap()
+        .presentation;
+        let (bytes, _) = json::write_with_layout(
+            &doc,
+            &defs,
+            &[(PartId(0), semantic.clone())],
+            pmi::write::PresentationPolicy::default(),
+            &[],
+            &options,
+        )
+        .unwrap();
+        let written = Document::parse(bytes).unwrap();
+        let wdefs = read_part_definitions(written.bytes()).unwrap();
+        let wread = pmi::read(&written, &wdefs).unwrap();
+        let wsemantic =
+            json::identify(wread.parts[0].clone(), Some(&wread.identifiers.parts[0])).unwrap();
+        let back =
+            presentation::read_with_layout(&written, &wread, PartId(0), &wsemantic, &options)
+                .unwrap();
+        let mut measured = 0;
+        for (id, gs) in &generated.items {
+            for g in gs {
+                let roles = g.polyline_roles.clone().unwrap_or_default();
+                let Some(s) = g
+                    .clear_space
+                    .as_ref()
+                    .filter(|_| roles.contains(&presentation::PolylineRole::Extension))
+                else {
+                    continue;
+                };
+                measured += 1;
+                let h = s.height / SPACE[1];
+                assert_eq!(s.centred, !options.draws_in_clear_space, "{}", g.name);
+                // The value text (in its frame, a basic dimension's) starts at the space's start
+                // edge, or half the space's width back into it when centred in its slot, and
+                // stands level with the space.
+                let up = cross(s.normal, s.x_axis);
+                let (mut u, mut v) = (f64::INFINITY, f64::INFINITY);
+                for (line, role) in g.polylines.iter().zip(&roles) {
+                    if matches!(
+                        role,
+                        presentation::PolylineRole::Text | presentation::PolylineRole::Frame
+                    ) {
+                        for &q in line {
+                            u = u.min(dot(sub(q, s.origin), s.x_axis));
+                            v = v.min(dot(sub(q, s.origin), up));
+                        }
+                    }
+                }
+                let lead = u + if s.centred { s.width / 2. } else { 0. };
+                assert!(
+                    lead >= -1e-6 * h && lead <= 0.7 * h,
+                    "{}: value text {lead} from its space",
+                    g.name
+                );
+                assert!(v > -1e-6 * h && v < s.height, "{}: not level", g.name);
+                // Read back from its placeholder alone, the same space.
+                assert!(
+                    back.items.get(id).into_iter().flatten().any(|r| r
+                        .clear_space
+                        .as_ref()
+                        .is_some_and(|r| same_space(s, r, extent) && r.centred == s.centred)),
+                    "{id} {}: space not read back",
+                    g.name
+                );
+            }
+        }
+        assert!(measured > 1, "{measured} measured dimensions");
     }
 }
 

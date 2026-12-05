@@ -703,8 +703,6 @@ pub struct Ladder {
     spaced: bool,
     /// The last dimension's clear space (millimetres), when one is asked for.
     last_space: Option<Vec<V3>>,
-    /// The last dimension's line end on its text start side (millimetres), with a clear space.
-    last_end: Option<V3>,
 }
 impl Ladder {
     pub fn new(bounds: Bounds) -> Self {
@@ -721,7 +719,6 @@ impl Ladder {
             extensions: Vec::new(),
             spaced: true,
             last_space: None,
-            last_end: None,
         }
     }
     /// Keep a clear space of `size` (in text heights) beside each dimension's text start (#431).
@@ -741,15 +738,10 @@ impl Ladder {
     pub(crate) fn was_spaced(&self) -> bool {
         self.spaced
     }
-    /// The last dimension's clear space: its corners (millimetres), the one on the extension
-    /// line's side first.
+    /// The last dimension's clear space: its corners (millimetres), the one on its text start
+    /// edge first, as [`crate::pmi::write::LayoutOptions::clear_space_corners`].
     pub(crate) fn last_space(&self) -> Option<&[V3]> {
         self.last_space.as_deref()
-    }
-    /// The last dimension's line end on its text start side (millimetres): the point its clear
-    /// space stands beyond.
-    pub(crate) fn last_end(&self) -> Option<V3> {
-        self.last_end
     }
     /// Fit-view ladder: start 0.6 capital heights outside the part and try
     /// 0.2-height stations against actual glyph ink rather than padded label cells.
@@ -861,10 +853,23 @@ impl Ladder {
             .iter()
             .position(|(u, w, _)| geom::dot(*u, d) > 1. - 1e-8 && geom::dot(*w, v) > 1. - 1e-8);
         let mut rung = group.map_or(0, |i| self.groups[i].2);
-        // #431: a measured dimension's clear space stands outside its extension lines, beyond
-        // the dimension line's end on the text start side, level with the text box.
+        // #431: the clear space beside the text start, against its text box's lower-left as
+        // every callout's, stands in the dimension line's break, between the arrows: the text
+        // moves along, towards the end, as far as that needs.
         let space = self.clear_space.map(|[w, sh]| [w * h, sh * h]);
-        let mut fits = true;
+        let lower_left = super::placement::text_box_lower_left(c);
+        let text_width = c.size[0] * scale;
+        let (shift, mut fits) = space.map_or((0., true), |[w, _]| {
+            let span = [geom::dot(m.feet[0], d), geom::dot(m.feet[1], d)];
+            let (lo, hi) = (span[0].min(span[1]) + arrow, span[0].max(span[1]) - arrow);
+            let mid = (span[0] + span[1]) / 2.;
+            let start = mid - text_width / 2. + lower_left[0].min(0.) * scale - w;
+            let shift = (lo - start).max(0.);
+            (
+                shift,
+                start + shift >= lo - 1e-9 && mid + text_width / 2. + shift <= hi + 1e-9,
+            )
+        });
         let first_rung = rung;
         let (centre, offset, label_bounds, ink) = loop {
             let offset = if self.compact {
@@ -883,7 +888,10 @@ impl Ladder {
                 m.feet[1],
                 geom::scale(v, level - geom::dot(m.feet[1], v)),
             ));
-            let centre = geom::scale(geom::add(a, b), 0.5);
+            let mut centre = geom::scale(geom::add(a, b), 0.5);
+            if space.is_some() {
+                centre = geom::add(centre, geom::scale(d, shift));
+            }
             let mut bb = Bounds::empty();
             for x in [-ink_size[0] / 2., ink_size[0] / 2.] {
                 for y in [-ink_size[1] / 2., ink_size[1] / 2.] {
@@ -901,18 +909,12 @@ impl Ladder {
                 ink_size[0] * scale + padding,
                 ink_size[1] * scale + padding,
             );
-            // The clear space's corner: a fifth of a text height outside the extension line at
-            // the dimension line's text start end, level with the text box's foot.
-            let start_end = if geom::dot(a, d) <= geom::dot(b, d) {
-                a
-            } else {
-                b
-            };
-            let corner = geom::sub(
-                start_end,
+            // The text box's lower-left, from `text_origin` below, and its clear space.
+            let corner = geom::add(
+                centre,
                 geom::add(
-                    geom::scale(d, 0.2 * h),
-                    geom::scale(up, c.size[1] * scale / 2.),
+                    geom::scale(d, (lower_left[0] - c.size[0] / 2.) * scale),
+                    geom::scale(up, (lower_left[1] - c.size[1] / 2.) * scale),
                 ),
             );
             let space_poly = space.map(|[w, sh]| {
@@ -994,7 +996,6 @@ impl Ladder {
                     fits = false;
                 }
                 self.last_space = space_poly.clone();
-                self.last_end = space_poly.as_ref().map(|_| start_end);
                 if let Some(poly) = space_poly {
                     self.spaces.push((poly, normal));
                 }
@@ -1033,7 +1034,17 @@ impl Ladder {
             }
         }
         // The dimension line has a text break; its arrow-to-arrow span is the measurement.
-        lines.push(vec![ends[0], geom::sub(centre, geom::scale(d, half_text))]);
+        // A clear space beside the text start widens the break on that side (#431).
+        let before = space.map_or(0., |[w, _]| w - lower_left[0].min(0.) * scale);
+        let break_start = geom::sub(centre, geom::scale(d, half_text + before));
+        lines.push(vec![
+            ends[0],
+            if space.is_some() && geom::dot(geom::sub(break_start, ends[0]), d) < 0. {
+                ends[0]
+            } else {
+                break_start
+            },
+        ]);
         lines.push(vec![geom::add(centre, geom::scale(d, half_text)), ends[1]]);
         for (tip, sign) in [(ends[0], 1.), (ends[1], -1.)] {
             let tail = geom::add(tip, geom::scale(d, sign * arrow));

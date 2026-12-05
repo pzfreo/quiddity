@@ -2288,8 +2288,8 @@ The space stands in the callout's annotation plane, against the start edge of it
 frame: its corner on that edge (`origin`) is the text box's lower-left, it runs back along the text
 direction (`x_axis`) by its width and up by its height. During placement it is part of the
 callout's footprint for every callout kind (dimensions, frames, datum symbols and targets, feature
-notes, surface symbols, thread and knurl callouts, measured dimensions): other callouts' text, frames, clear spaces, leaders and extension and dimension
-lines in its plane keep out of it, and a spot whose own leader crosses it loses. Each laid callout
+notes, surface symbols, thread and knurl callouts, measured dimensions): other callouts' text,
+frames, clear spaces, leaders and extension and dimension lines in its plane keep out of it, and a spot whose own leader crosses it loses. Each laid callout
 reports it as the optional `Graphic.clear_space` (`origin`, `x_axis`, `normal`, `width`, `height`
 in millimetres, and `clear`, whether the callout found a clear spot). The general-notes block is no
 callout and has none. With the request, the written annotation placeholder's axis placement is the
@@ -2306,22 +2306,21 @@ their leaders. With `draws_in_clear_space` the label stands at the slot's end ag
 above, and the space is free for the caller's drawing. The reported `Graphic.clear_space` is the
 same either way; its `centred` says which the label is. To draw in a centred callout's space, move
 its label and its leader's end by half the width along `x_axis`, which gives exactly the layout
-written with `draws_in_clear_space`. A measured dimension's label and a surface symbol (which
-stands on its surface) are never moved, whatever the request.
+written with `draws_in_clear_space`. A measured dimension's value text is centred the same way;
+only the text (and its frame, for a basic dimension) moves, its dimension and extension lines stay.
+A surface symbol, which stands on its surface, is never moved, whatever the request.
 
-A measured dimension (one drawn with extension lines) is the exception: its space stands outside
-its extension lines, a fifth of a text height beyond the extension line at the dimension line's
-text-start end, level with its text box, so that it is not inside the measured span; `origin` is
-then its corner nearest that extension line. Its placeholder still stands at its text box's
-lower-left, and its `geometric_set` holds, beside the axis placement, one `cartesian_point`: the
-dimension line's text-start end.
+A measured dimension (one drawn with extension lines) follows the same rule: its space stands
+beside its value text, against the start edge of its text box (or frame), in the dimension line's
+break between the arrows. When the text centred on the dimension line leaves too little room
+before it, the text moves along toward the far arrow as far as the space needs; the break widens
+on the text start side to take the space, so the callout's own dimension line does not cross it.
 
 Read back with the same request, a callout's clear space is computed only from its annotation
 placeholder by the same rules: origin, axes and line spacing, nothing else. Without
 `draws_in_clear_space` (a centred file), the placeholder is the centred label's lower-left, and the
 space's `origin` stands half the space's width along `x_axis` from it, reported with `centred`;
-a placeholder whose `geometric_set` is named `surface roughness`, or holds a point (below), is
-never taken as centred. So read a file back with the options it was written with: a centred file
+a placeholder whose `geometric_set` is named `surface roughness` is never taken as centred. So read a file back with the options it was written with: a centred file
 read with `draws_in_clear_space` set would place each space half its width off. A caller that
 reads a centred file back and then draws balloons reads it with the centred options, draws each
 balloon in the reported space and moves the label and its leader's end by half the width, as when
@@ -2329,12 +2328,9 @@ generating. A callout without a
 placeholder reports none, and the strokes are never measured for it. Every file is read the same
 way, as standard AP242, whoever wrote it; `clear` is then whether no read-back callout ink in the
 space's plane lies inside it, a centred callout's own label and leader excepted (they move out
-of the space when the caller draws in it). A placeholder whose `geometric_set` holds a `cartesian_point` beside
-its axis placement has its space a fifth of a text height beyond that point, against the text
-direction, level with the text box; a set without a point has its space beside the text start. Read-back takes the first `cartesian_point` in a placeholder's `geometric_set` as that end,
-whoever wrote the file, so a file from other software that carries such a point also gets the space
-outside the extension line. The space is kept only while every write passes the same request: a
-save without it lays the callouts out without the space, and they may move.
+of the space when the caller draws in it). Anything else a placeholder's `geometric_set` holds
+beside its axis placement is ignored. The space is kept only while every write passes the same
+request: a save without it lays the callouts out without the space, and they may move.
 
 Source placement requires the `presentation` drawing feature. With `json-import`
 but without `presentation`, the Rust and JSON APIs refuse a nonempty source input

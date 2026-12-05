@@ -89,9 +89,6 @@ pub(crate) struct Output {
     /// placeholder stands (a datum's frame and a datum target's circle are laid out about their
     /// centres), by its index in `graphics`.
     pub text_corners: BTreeMap<usize, V3>,
-    /// With a clear space asked for, each measured dimension's line end on its text start side,
-    /// written beside its placeholder's axis placement.
-    pub dimension_ends: BTreeMap<usize, V3>,
 }
 
 /// Lays out every graphic of the part, in a fixed order: the measured dimensions' extension
@@ -168,8 +165,8 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
     let mut note_pieces: Vec<(Key, Vec<Vec<[f64; 3]>>)> = Vec::new();
     // Each laid-out graphic's notation and placement, by its index in `graphics`.
     let mut drawn: BTreeMap<usize, (super::Callout, Placed)> = BTreeMap::new();
-    // #431: a measured dimension's clear space, outside its extension lines (file units).
-    let mut dimension_ends: BTreeMap<usize, V3> = BTreeMap::new();
+    // #431: the measured dimensions drawn on the ladder, their value text last in their lines.
+    let mut measured: BTreeSet<usize> = BTreeSet::new();
     for (si, ((labels, _feature_index), tip)) in inp.symbols.iter().zip(&inp.tips).enumerate() {
         let feature = &Key::Symbol(si);
         let label = labels.join(",");
@@ -787,9 +784,7 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
             };
             if let Some(space) = ladder.last_space().filter(|_| inp.clear_space.is_some()) {
                 let corners: Vec<V3> = space.iter().map(|q| q.map(|x| x / factor)).collect();
-                if let Some(end) = ladder.last_end() {
-                    dimension_ends.insert(inp.symbols.len() + i, end.map(|x| x / factor));
-                }
+                measured.insert(inp.symbols.len() + i);
                 local_layout.keep_space(corners, p.normal);
                 for line in &p.lines {
                     local_layout.keep_line(line.clone(), p.normal);
@@ -1070,15 +1065,15 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
     if inp.clear_space.is_some() {
         // Unless the caller draws in the spaces, each label stands centred in its slot (its
         // label and its space), half the space's width back toward the space: laid out as
-        // before, only the label and its leader's end move. A measured dimension's space is
-        // beyond its extension line and a surface symbol stands on its surface: neither moves.
+        // before, only the label and its leader's end move. A measured dimension's value text
+        // moves alone, its dimension and extension lines staying; a surface symbol stands on its
+        // surface and does not move.
         let shift = options.centring_shift(local_layout.text_height());
         let centred: BTreeSet<usize> = drawn
             .keys()
             .copied()
             .filter(|&i| {
                 shift > 0.
-                    && !dimension_ends.contains_key(&i)
                     && !matches!(graphics[i].1, "note" | "surface roughness")
                     && !graphics[i].4.is_empty()
             })
@@ -1089,8 +1084,16 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
             }
             let delta = crate::geom::scale(p.along, -shift);
             let text = c.polylines().len();
-            centre_in_slot(&mut graphics[i].4, text, delta, p.along);
-            centre_in_slot(&mut p.lines, text, delta, p.along);
+            if measured.contains(&i) {
+                // A measured dimension's value text, its last lines.
+                for lines in [&mut graphics[i].4, &mut p.lines] {
+                    let from = lines.len().saturating_sub(text);
+                    centre_in_slot(&mut lines[from..], text, delta, p.along);
+                }
+            } else {
+                centre_in_slot(&mut graphics[i].4, text, delta, p.along);
+                centre_in_slot(&mut p.lines, text, delta, p.along);
+            }
             p.origin = crate::geom::add(p.origin, delta);
             p.text_origin = crate::geom::add(p.text_origin, delta);
             graphics[i].3[0] = p.origin;
@@ -1106,18 +1109,6 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
                     space.origin =
                         crate::geom::add(space.origin, crate::geom::scale(space.x_axis, shift));
                     space.centred = true;
-                }
-                // A measured dimension's, beyond its line end, by the rule read-back uses.
-                if let Some(end) = dimension_ends.get(&i)
-                    && let Some(corners) = options.clear_space_corners_beyond(
-                        space.origin,
-                        space.x_axis,
-                        space.normal,
-                        local_layout.text_height(),
-                        *end,
-                    )
-                {
-                    space.origin = corners[0];
                 }
                 clear_spaces.insert(i, space);
             }
@@ -1137,7 +1128,6 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
         drawn,
         clear_spaces,
         text_corners,
-        dimension_ends,
     })
 }
 

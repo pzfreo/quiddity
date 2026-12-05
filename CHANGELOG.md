@@ -16,7 +16,8 @@ in [docs/alpha1.md](docs/alpha1.md).
   `LayoutOptions::draws_in_clear_space` (it draws in the space, an inspection balloon say), each
   label stands centred in its slot, the label and its space, so a viewer drawing nothing there
   shows it centred; `ClearSpace.centred` says which, and read-back with the same options finds the
-  slot either way.
+  slot either way. A measured dimension's space stands beside its value text, in its dimension
+  line's break, the text moved along as far as that needs; centred, only its value text moves.
 
 ### Changed
 
