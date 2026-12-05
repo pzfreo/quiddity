@@ -316,6 +316,7 @@ mod tests {
         );
         for (family, stage) in [
             ("pockets", "discover"),
+            ("circular_face_patterns", "discover"),
             ("section_recesses", "section_recess_projection"),
             ("slots", "claim_rectangular_end_walls"),
             ("pockets", "claim_floor_spheres"),

@@ -40,8 +40,8 @@ use crate::features::outer_profile::planar_outer_profile;
 use crate::features::reconcile::{Disposition, Family, Outcome, ReasonCode, ReconcileError};
 use crate::features::section_recess_family::{SectionRecessFamilyError, SectionRecessProjection};
 use crate::features::{
-    self, Context, Features, Inventory, angled_steps, bosses, circular_face_patterns, holes,
-    interior_voids, policy, polygonal_bosses, section_passages, thin_walls,
+    self, Context, Features, Inventory, angled_steps, bosses, holes, interior_voids, policy,
+    polygonal_bosses, section_passages, thin_walls,
 };
 use crate::kernel::brep::Part;
 use crate::kernel::geom::{self, Surface};
@@ -384,24 +384,23 @@ fn faces(
         .iter()
         .flat_map(|s| s.faces.iter().copied())
         .collect();
-    let patterns: Vec<_> = wider!(
+    let groups: Vec<Vec<Vec<usize>>> = wider!(
         "circular_face_patterns",
-        circular_face_patterns::discover_with_groups(&ctx)
-    )
-    .into_iter()
-    .filter(|(o, _)| !o.defining.iter().any(|f| spring_faces.contains(f)))
-    .collect();
-    let groups: Vec<Vec<Vec<usize>>> = patterns
-        .iter()
-        .map(|(_, groups)| groups.iter().map(|g| sorted(g)).collect())
-        .collect();
+        inventory
+            .circular_face_groups
+            .iter()
+            .filter(|groups| !groups.iter().flatten().any(|f| spring_faces.contains(f)))
+            .cloned()
+            .collect()
+    );
     wider.insert(
         "circular_face_patterns",
-        patterns
-            .into_iter()
-            .map(|(o, _)| o)
-            .map(|o| {
-                let faces = sorted(&o.defining);
+        groups
+            .iter()
+            .map(|instances| {
+                let mut faces = instances.concat();
+                faces.sort_unstable();
+                faces.dedup();
                 (faces.clone(), faces)
             })
             .collect(),

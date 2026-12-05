@@ -43,6 +43,8 @@ in [docs/alpha1.md](docs/alpha1.md).
   `check_against` "refuses a document read by /19" no longer hold: such a document is
   accepted, with a warning for each item this reader reads differently. The document format
   version is unchanged.
+- Face evidence reuses the ordered instance faces from circular pattern discovery in the same
+  inventory, including when no pattern was found.
 
 ### Fixed
 
