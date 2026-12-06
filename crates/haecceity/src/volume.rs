@@ -673,6 +673,9 @@ fn shared_with_witness(
     // A curved probe's sides bend the length across a slice where no break falls, and the
     // adaptive rule there has leaned on every plane pair's break for resolution
     // (tests/tilted_probe.rs: 6.7e-6 of the answer with them, 2.4e-4 without): it keeps them.
+    // A curved solid with a planar probe loses no break it needs: a dropped point lies off one
+    // of its two plane faces, so it is no corner of the section; the curved faces' own breaks
+    // (edges and plane-curve meets) are kept either way.
     let only_where_faces_are = !theirs.curved;
     if only_where_faces_are {
         (mine, theirs) = (mine.with_extents(), theirs.with_extents());
@@ -760,7 +763,8 @@ fn plane_cuts(curved: &Side<'_>, flat: &Side<'_>, z: V3, h: f64, region: &Bounds
 /// Where the line a plane of *mine* shares with a plane of *theirs* crosses the slice
 /// `z · p = h`. With *only_where_faces_are*, kept only where both faces can be (within each
 /// one's box and its extents in its own plane): elsewhere it is no corner of the arrangement (a
-/// many-sided pocket and its cavity probe made each slice ~4,700 breaks, #530).
+/// many-sided pocket and its cavity probe made each slice ~4,700 breaks after dedup, so
+/// ~28,000 integration lines, #530).
 fn plane_breaks<'s>(
     mine: &'s Side<'_>,
     theirs: &'s Side<'_>,
