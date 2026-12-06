@@ -116,6 +116,12 @@ pub fn glyph(c: char) -> Option<(f64, Vec<Vec<P>>)> {
             lines.push(vec![[1., 23.], [20., 23.]]);
         }
         '−' => lines.push(vec![[1., 10.5], [20., 10.5]]),
+        // ASME Y14.5 "between": a shaft with a closed arrowhead at each end.
+        '↔' => {
+            lines.push(vec![[1., 10.5], [20., 10.5]]);
+            lines.push(vec![[1., 10.5], [7., 13.5], [7., 7.5], [1., 10.5]]);
+            lines.push(vec![[20., 10.5], [14., 13.5], [14., 7.5], [20., 10.5]]);
+        }
         '×' => {
             lines.push(vec![[2., 2.], [19., 19.]]);
             lines.push(vec![[2., 19.], [19., 2.]]);

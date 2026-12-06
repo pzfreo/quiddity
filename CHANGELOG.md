@@ -60,6 +60,9 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- A feature note's written callout draws NX's "between" markup `<#h>` as the ASME Y14.5 between
+  symbol (↔): NIST FTC-08's `L1<#h>L2` now reads `L1↔L2` in a viewer. The semantic text keeps
+  the source's string (#516).
 - Recognition no longer depends on the part's placement in two ties (#504). A boss whose two
   ends are alike takes its free end from the part's face numbering, not from the file's axis
   sign. A circular face pattern whose sectors fit at more than one phase keeps the grouping
