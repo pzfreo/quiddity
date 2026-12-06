@@ -509,10 +509,13 @@ remain mandatory. Python-written fingerprints remain readable test inputs.
   win, then the smallest residual, then the motion nearest the identity (the smaller
   `3 − trace R + |t| / scale`). Two motions within the position tolerance as a fraction of the
   scale of each other there (a symmetric part's twins: a quarter turn either way, or a half turn
-  about either of two axes) tie, and the tie is broken by the motions alone, so neither the order
-  the hypotheses are tried in nor round-off (which differs between platforms) decides it: the
-  rotation's entries row by row, then the translation in scales, the first that differ by more
-  than the same margin, the smaller first. The same rule picks among a turned part's equal turns
+  about either of two axes) tie, and the tie is broken so that neither the order the hypotheses
+  are tried in nor round-off (which differs between platforms) decides it. First the motion that
+  takes more faces onto the face of the same number wins (counted over its inlier anchors that
+  are faces, or what survives of them): exporters usually keep the face order, so the twin that
+  keeps the numbers is the likelier. Then the motions alone: the rotation's entries row by row,
+  then the translation in scales, the first that differ by more than the same margin, the
+  smaller first. The same rule picks among a turned part's equal turns
   and the free turn's candidates (#503). A hypothesis whose anchors all lie on one line leaves
   the turn about it free, so it counts as near as its nearest turn (the rotation turned as near
   the identity as it goes, and the translation along the line): a part compared with itself is
@@ -523,7 +526,9 @@ remain mandatory. Python-written fingerprints remain readable test inputs.
   over a nearer motion that turns them by them alone (corner-bracket-2020 turned 90° about X).
   Rivals for `symmetric` are counted as before, every inlier. Neither this count nor the margin
   is transitive: where hypotheses would beat each other in a cycle, the first kept wins, in the
-  fixed order hypotheses are tried. When every agreeing anchor lies on one line (a turned part), the anchors
+  fixed order hypotheses are tried.
+
+  When every agreeing anchor lies on one line (a turned part), the anchors
   leave the turn about it free. The turn is then fixed from the off-axis repeats (features and
   faces alike with up to 64 candidates): each pair votes for the turn taking the old item onto
   the new one, and the turn most old items agree with wins. A part with k-fold symmetry about its

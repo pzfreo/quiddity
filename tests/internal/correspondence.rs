@@ -326,6 +326,25 @@ fn a_turned_part_compared_with_itself_is_unchanged() {
     );
 }
 
+/// Of a symmetric part's twins, equally near the identity, the one keeping the files' face
+/// numbers is taken (#503): `prismatic_rot_y90` is `prismatic` turned +90° about Y, and the
+/// −90° turn that fits as well must not be taken and renumber its faces.
+#[test]
+fn a_tie_between_twins_keeps_the_face_numbers() {
+    let prints = |name: &str| {
+        let part = quiddity::read_step_file(&common::fixtures().join(name)).unwrap();
+        correspondence::recognise(&part).fingerprints
+    };
+    let (old, new) = (prints("prismatic.step"), prints("prismatic_rot_y90.step"));
+    let c = correspondence::correspond(&old, &new).unwrap();
+    assert_eq!(
+        c.face_map(),
+        (0..old.faces.len()).map(Some).collect::<Vec<_>>(),
+        "{:?}",
+        c.alignment
+    );
+}
+
 /// quiddity 0.5.4 recognised blends where 0.5.5 and later recognise fillets: each stored blend
 /// is paired with its fillet across families, as an adapted feature with a `family` change.
 #[test]

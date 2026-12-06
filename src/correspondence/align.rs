@@ -226,6 +226,11 @@ struct Candidates {
     /// Per old anchor: a riser or step level, read in the frame's axes (`levels`). Such an
     /// anchor fits only a motion that keeps them ([`compare_counts`]).
     framed: Vec<bool>,
+    /// Per old and per new anchor: the face it is read from (a face or what survives of one),
+    /// `None` for a feature. A motion that pairs a face with the face of the same number keeps
+    /// the files' face order ([`Candidates::same_numbers`]).
+    old_face: Vec<Option<usize>>,
+    new_face: Vec<Option<usize>>,
 }
 
 impl Candidates {
@@ -236,6 +241,7 @@ impl Candidates {
         // (pair, candidates, tier: 0 unchanged, 1 a survivor; area, infinite for a feature).
         let mut pairs: Vec<(Pair, usize, u8, f64)> = Vec::new();
         let mut framed = Vec::new();
+        let (mut old_face, mut new_face) = (Vec::new(), Vec::new());
         let feature_pairs = candidates(
             &old.features,
             &new.features,
@@ -254,6 +260,7 @@ impl Candidates {
             if index_old[i] == usize::MAX {
                 index_old[i] = old_anchors.len();
                 old_anchors.push(a);
+                old_face.push(None);
                 framed.push(matches!(
                     old.features[i].family.as_str(),
                     "risers" | "step_levels"
@@ -262,6 +269,7 @@ impl Candidates {
             if index_new[j] == usize::MAX {
                 index_new[j] = new_anchors.len();
                 new_anchors.push(b);
+                new_face.push(None);
             }
             pairs.push(((index_old[i], index_new[j]), n, 0, f64::INFINITY));
         }
@@ -280,10 +288,12 @@ impl Candidates {
             if index_old[i] == usize::MAX {
                 index_old[i] = old_anchors.len();
                 old_anchors.push(face_anchor(&old.faces[i]));
+                old_face.push(Some(i));
             }
             if index_new[j] == usize::MAX {
                 index_new[j] = new_anchors.len();
                 new_anchors.push(face_anchor(&new.faces[j]));
+                new_face.push(Some(j));
             }
             pairs.push(((index_old[i], index_new[j]), n, 0, area));
         }
@@ -310,10 +320,12 @@ impl Candidates {
             if survivor_old[i] == usize::MAX {
                 survivor_old[i] = old_anchors.len();
                 old_anchors.push(old_changed[i].1);
+                old_face.push(Some(old_changed[i].0));
             }
             if survivor_new[j] == usize::MAX {
                 survivor_new[j] = new_anchors.len();
                 new_anchors.push(new_changed[j].1);
+                new_face.push(Some(new_changed[j].0));
             }
             let area = old.faces[old_changed[i].0].area.unwrap_or(0.0);
             pairs.push(((survivor_old[i], survivor_new[j]), n, 1, area));
@@ -329,7 +341,21 @@ impl Candidates {
             new: new_anchors,
             pairs: pairs.into_iter().map(|p| p.0).collect(),
             framed,
+            old_face,
+            new_face,
         }
+    }
+
+    /// How many old faces the pairs *kept* (a motion's inliers) take onto the new face of the
+    /// same number, each counted once.
+    fn same_numbers(&self, kept: &[Pair]) -> usize {
+        let mut faces: Vec<usize> = kept
+            .iter()
+            .filter_map(|&(i, j)| self.old_face[i].filter(|f| self.new_face[j] == Some(*f)))
+            .collect();
+        faces.sort_unstable();
+        faces.dedup();
+        faces.len()
     }
 
     /// How far *m* leaves old anchor *a* from new anchor *b* (a point from a point, from a line
@@ -543,6 +569,8 @@ struct Kept {
     m: Motion,
     count: usize,
     unframed: usize,
+    /// Faces taken onto the face of the same number ([`Candidates::same_numbers`]).
+    same: usize,
     rms: f64,
     axis: Option<V3>,
 }
@@ -648,7 +676,8 @@ pub fn align_all(
     let (m, rms) = match line {
         Some([o, d]) => {
             let m = nearest_turn(&m, o, d, tol, scale, |t| {
-                c.inliers(t, tol, cos_tol).0 >= count
+                let (n, _, kept) = c.inliers(t, tol, cos_tol);
+                (n >= count).then(|| c.same_numbers(&kept))
             });
             (m, c.inliers(&m, tol, cos_tol).1)
         }
@@ -831,12 +860,13 @@ fn search(
     for_each_sample(c.pairs.len(), th.hypotheses, |sample| {
         for (m, axis) in hypotheses(c, sample, scale, tol, cos_tol) {
             let best = &mut best[usize::from(axis.is_some())];
-            let (count, unframed, rms, _) = c.tally(&m, tol, cos_tol);
+            let (count, unframed, rms, pairs) = c.tally(&m, tol, cos_tol);
             rivals.push((m, count));
             let kept = Kept {
                 m,
                 count,
                 unframed,
+                same: c.same_numbers(&pairs),
                 rms,
                 axis,
             };
@@ -957,8 +987,12 @@ fn better(h: &Kept, best: &Best, tol: f64, scale: f64, cos_tol: f64) -> bool {
         || (more.is_eq()
             && (h.rms < b.rms - 0.1 * tol
                 || ((h.rms - b.rms).abs() <= 0.1 * tol
-                    && identity_order_at(&h.m, near(h), &b.m, near(b), tol, scale)
-                        == Ordering::Less)))
+                    && identity_order(
+                        (&h.m, near(h), h.same),
+                        (&b.m, near(b), b.same),
+                        tol,
+                        scale,
+                    ) == Ordering::Less)))
 }
 
 /// What of [`distance_from_identity`] no turn of *m* about a line along unit direction *d* (in
@@ -1003,20 +1037,22 @@ fn compare_counts(
 /// turn either way) is broken by a rule of the motions alone, so neither the order hypotheses
 /// are tried in nor round-off decides it: the rotation's entries row by row, then the
 /// translation in scales, the first that differ by more than the same margin, the smaller first.
-/// `Equal` for motions alike within it.
-fn identity_order(a: &Motion, b: &Motion, tol: f64, scale: f64) -> Ordering {
-    let (da, db) = (
-        distance_from_identity(a, scale),
-        distance_from_identity(b, scale),
-    );
-    identity_order_at(a, da, b, db, tol, scale)
-}
-
-/// [`identity_order`] with the two motions' distances from the identity given.
-fn identity_order_at(a: &Motion, da: f64, b: &Motion, db: f64, tol: f64, scale: f64) -> Ordering {
+/// `Equal` for motions alike within it. Before that rule, among tied motions the one taking more
+/// faces onto the face of the same number comes first: exporters usually keep the face order, so
+/// of a symmetric part's twins the one that does is the likelier. Each motion comes with its
+/// distance from the identity (or what stands for it) and that count of faces.
+fn identity_order(
+    (a, da, sa): (&Motion, f64, usize),
+    (b, db, sb): (&Motion, f64, usize),
+    tol: f64,
+    scale: f64,
+) -> Ordering {
     let margin = tol / scale;
     if (da - db).abs() > margin {
         return da.total_cmp(&db);
+    }
+    if sa != sb {
+        return sb.cmp(&sa);
     }
     let key = |m: &Motion| {
         m.r.into_iter()
@@ -1065,7 +1101,8 @@ fn turned_about(m: &Motion, o: V3, d: V3, angle: f64) -> Motion {
 }
 
 /// *m* turned about the line through *o* along unit *d* (in the new frame) by the turn that
-/// leaves it nearest the identity ([`identity_order`]), among those *keeps* accepts: no
+/// leaves it nearest the identity ([`identity_order`], with the faces of the same number
+/// *keeps* counts), among those *keeps* accepts (`Some`): no
 /// turn, the turn whose rotation is nearest the identity (largest trace) and the one whose
 /// translation is shortest, each in closed form. `trace(R(θ) M) = A cos θ + B sin θ + const`
 /// with `A = trace M − dᵀ M d` and `B = trace(K M)` (K the cross-product matrix of *d*), largest
@@ -1076,7 +1113,7 @@ fn nearest_turn(
     d: V3,
     tol: f64,
     scale: f64,
-    keeps: impl Fn(&Motion) -> bool,
+    keeps: impl Fn(&Motion) -> Option<usize>,
 ) -> Motion {
     let k = [[0.0, -d[2], d[1]], [d[2], 0.0, -d[0]], [-d[1], d[0], 0.0]];
     let trace = m.r[0][0] + m.r[1][1] + m.r[2][2];
@@ -1088,17 +1125,22 @@ fn nearest_turn(
     let v = geom::sub(m.t, o);
     let at = geom::dot(o, v) - geom::dot(o, d) * geom::dot(v, d);
     let bt = geom::dot(o, geom::cross(d, v));
+    let scored = |t: Motion, same: usize| (t, distance_from_identity(&t, scale), same);
+    let start = scored(*m, keeps(m).unwrap_or(0));
     [b.atan2(a), (-bt).atan2(-at)]
         .into_iter()
         .map(|angle| turned_about(m, o, d, angle))
-        .filter(|t| keeps(t))
-        .fold(*m, |best, t| {
-            if identity_order(&t, &best, tol, scale) == Ordering::Less {
+        .filter_map(|t| Some(scored(t, keeps(&t)?)))
+        .fold(start, |best, t| {
+            if identity_order((&t.0, t.1, t.2), (&best.0, best.1, best.2), tol, scale)
+                == Ordering::Less
+            {
                 t
             } else {
                 best
             }
         })
+        .0
 }
 
 /// Whether every face of *f*, moved by *m*, is a surface of revolution about the line through
@@ -1153,8 +1195,8 @@ fn resolve_turn(
 ) -> Option<(Motion, usize, usize, Vec<Motion>)> {
     let tol = th.position_tol * scale;
     let cos_tol = th.angle_tol.cos();
-    // (old key, old anchor, new anchor); old keys: features, then faces offset past them.
-    let mut items: Vec<(usize, Anchor, Anchor)> = Vec::new();
+    // (old key, new key, old anchor, new anchor); keys: features, then faces offset past them.
+    let mut items: Vec<(usize, usize, Anchor, Anchor)> = Vec::new();
     let feature_pairs = candidates(
         &old.features,
         &new.features,
@@ -1166,7 +1208,7 @@ fn resolve_turn(
             feature_anchor(&old.features[i], &old.faces, th.angle_tol),
             feature_anchor(&new.features[j], &new.faces, th.angle_tol),
         ) {
-            items.push((i, a, b));
+            items.push((i, j, a, b));
         }
     }
     let face_pairs = candidates(
@@ -1178,6 +1220,7 @@ fn resolve_turn(
     for (i, j, _) in face_pairs {
         items.push((
             old.features.len() + i,
+            new.features.len() + j,
             face_anchor(&old.faces[i]),
             face_anchor(&new.faces[j]),
         ));
@@ -1189,7 +1232,7 @@ fn resolve_turn(
     };
     // Votes: (turn, its tolerance, item).
     let mut votes: Vec<(f64, f64, usize)> = Vec::new();
-    for (k, (_, a, b)) in items.iter().enumerate() {
+    for (k, (_, _, a, b)) in items.iter().enumerate() {
         let (a1, ra) = split(m.point(a.point));
         let (a2, rb) = split(b.point);
         let r = geom::norm(rb);
@@ -1219,7 +1262,8 @@ fn resolve_turn(
     // Each cluster's turn (the vote furthest from the line, the most exact) and how many old
     // items agree with it, directions included.
     let turned = |angle: f64| turned_about(m, o, d, angle);
-    let mut scored: Vec<(Motion, usize)> = Vec::new();
+    // (turn, old items agreeing, of them faces taken onto the face of the same number).
+    let mut scored: Vec<(Motion, usize, usize)> = Vec::new();
     for c in &clusters {
         let Some(&best) = c
             .iter()
@@ -1228,11 +1272,11 @@ fn resolve_turn(
             continue;
         };
         let motion = turned(votes[best].0);
-        let mut keys: Vec<usize> = c
+        let agree: Vec<usize> = c
             .iter()
             .map(|&v| votes[v].2)
             .filter(|&k| {
-                let (_, a, b) = &items[k];
+                let (_, _, a, b) = &items[k];
                 geom::dist(motion.point(a.point), b.point) <= tol
                     && match (a.dir, b.dir) {
                         (Some(da), Some(db)) => {
@@ -1242,20 +1286,33 @@ fn resolve_turn(
                         _ => true,
                     }
             })
-            .map(|k| items[k].0)
             .collect();
+        let same = |k: &usize| {
+            let (i, j) = (items[*k].0, items[*k].1);
+            i >= old.features.len() && i - old.features.len() == j - new.features.len()
+        };
+        let mut same_faces: Vec<usize> = agree
+            .iter()
+            .filter(|k| same(k))
+            .map(|&k| items[k].0)
+            .collect();
+        same_faces.sort_unstable();
+        same_faces.dedup();
+        let mut keys: Vec<usize> = agree.into_iter().map(|k| items[k].0).collect();
         keys.sort_unstable();
         keys.dedup();
-        scored.push((motion, keys.len()));
+        scored.push((motion, keys.len(), same_faces.len()));
     }
     let most = scored.iter().map(|s| s.1).max()?;
     if most < 2 {
         return None;
     }
-    let tied: Vec<&(Motion, usize)> = scored.iter().filter(|s| s.1 == most).collect();
-    let chosen = tied
-        .iter()
-        .min_by(|x, y| identity_order(&x.0, &y.0, tol, scale))?;
+    let tied: Vec<&(Motion, usize, usize)> = scored.iter().filter(|s| s.1 == most).collect();
+    let near = |s: &(Motion, usize, usize)| (s.0, distance_from_identity(&s.0, scale), s.2);
+    let chosen = tied.iter().min_by(|x, y| {
+        let (x, y) = (near(x), near(y));
+        identity_order((&x.0, x.1, x.2), (&y.0, y.1, y.2), tol, scale)
+    })?;
     let others = tied
         .iter()
         .filter(|t| !std::ptr::eq(**t, *chosen))
@@ -1463,6 +1520,7 @@ mod tests {
             m: Motion { r, t },
             count,
             unframed,
+            same: 0,
             rms: 0.0,
             axis: None,
         };
@@ -1493,6 +1551,14 @@ mod tests {
         let turn = |angle: f64, noise: f64| Motion {
             r: rotation_about([0.0, 0.0, 1.0], angle + noise),
             t: [noise; 3],
+        };
+        let identity_order = |a: &Motion, b: &Motion, tol, scale| {
+            identity_order(
+                (a, distance_from_identity(a, scale), 0),
+                (b, distance_from_identity(b, scale), 0),
+                tol,
+                scale,
+            )
         };
         let quarter = std::f64::consts::FRAC_PI_2;
         for noise in [0.0, 1e-9, -1e-9] {
