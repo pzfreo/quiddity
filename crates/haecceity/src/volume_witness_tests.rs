@@ -77,3 +77,29 @@ fn equality_does_not_reject_and_equal_widths_start_at_the_first_slab() {
     );
     assert_eq!(calls.borrow()[0], (0.0, 0.25));
 }
+
+#[test]
+fn a_range_and_its_mirror_image_visit_the_same_slabs() {
+    // Air in the widest slab, material in the next widest; the narrow slab between them
+    // stands for the costly one at a curved face's turning point (#529).
+    for breaks in [vec![0.15, 0.5, 0.55], vec![0.45, 0.5, 0.85]] {
+        let calls = RefCell::new(Vec::new());
+        let slab = |lo: f64, hi: f64| {
+            calls.borrow_mut().push((lo, hi));
+            let width = hi - lo;
+            Some([
+                if (width - 0.35).abs() < 1e-12 {
+                    width
+                } else {
+                    0.0
+                },
+                0.0,
+            ])
+        };
+        let result = integrate_witness_slabs(&slab, (0.0, 1.0), breaks, &|v| v[0] > 0.0);
+        assert!(result.is_some_and(|(_, short)| short));
+        let widths: Vec<f64> = calls.borrow().iter().map(|(lo, hi)| hi - lo).collect();
+        assert_eq!(widths.len(), 2, "{widths:?}");
+        assert!((widths[0] - 0.45).abs() < 1e-12 && (widths[1] - 0.35).abs() < 1e-12);
+    }
+}

@@ -68,6 +68,13 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- Volume probes no longer split each slice where the planes of two faces meet outside either
+  face. A many-sided blind pocket's cavity check sampled ~28,000 lines per slice, nearly all at
+  such points; the 194-sided pocket's evidence run is now about 10× faster. Answers are unchanged
+  (#530).
+- `fills_at_most` tries the widest slabs first when it looks for an early answer. It tried them
+  by position, so a box and its mirror image could differ about 20-fold in cost; answers are
+  unchanged (#529).
 - A feature note's written callout draws NX's "between" markup `<#h>` as the ASME Y14.5 between
   symbol (↔): NIST FTC-08's `L1<#h>L2` now reads `L1↔L2` in a viewer. The semantic text keeps
   the source's string (#516).
