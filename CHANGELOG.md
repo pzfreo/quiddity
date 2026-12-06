@@ -60,6 +60,15 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- `correspond` no longer lets hypothesis order or round-off choose between a symmetric part's
+  twins (#503). Motions equally near the identity (within the position tolerance as a fraction
+  of the scale) are ordered by their rotation's entries, then their translation, smaller first,
+  in the RANSAC choice, among a turned part's equal turns and for the free turn. Risers and step
+  levels, read along world Z, no longer decide between a motion that keeps Z and one that turns
+  it: corner-bracket-2020 turned 90° about X is now aligned by that turn and `symmetric`, not by
+  a twin farther from the identity. Every `quiddity FILE`, `quiddity evidence FILE` and
+  `quiddity correspond` output on the pinned corpus, the in-repo fixtures and the revision pairs
+  is unchanged.
 - Recognition no longer depends on the part's placement in two ties (#504). A boss whose two
   ends are alike takes its free end from the part's face numbering, not from the file's axis
   sign. A circular face pattern whose sectors fit at more than one phase keeps the grouping

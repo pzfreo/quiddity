@@ -494,7 +494,18 @@ remain mandatory. Python-written fingerprints remain readable test inputs.
   across itself and each plane along its normal. A sample that leaves a translation free (two
   parallel lines alone) fixes no motion. An anchor agrees when its point lies within the
   tolerance of its partner's point, line or plane and their directions agree. The most inliers
-  win, then the smallest residual, then the motion nearest the identity. When every agreeing anchor lies on one line (a turned part), the anchors
+  win, then the smallest residual, then the motion nearest the identity (the smaller
+  `3 − trace R + |t| / scale`). Two motions within the position tolerance as a fraction of the
+  scale of each other there (a symmetric part's twins: a quarter turn either way, or a half turn
+  about either of two axes) tie, and the tie is broken by the motions alone, so neither the order
+  the hypotheses are tried in nor round-off (which differs between platforms) decides it: the
+  rotation's entries row by row, then the translation in scales, the first that differ by more
+  than the same margin, the smaller first. The same rule picks among a turned part's equal turns
+  and the free turn's candidates (#503). Risers and step levels are read along world Z, so they
+  fit only a motion that keeps Z (up to its sign): between two motions of which one turns Z,
+  only the other inliers are compared, here and when rivals are counted for `symmetric`, so a
+  symmetric part's twin that keeps Z does not win over the motion that turns it by them alone
+  (corner-bracket-2020 turned 90° about X). When every agreeing anchor lies on one line (a turned part), the anchors
   leave the turn about it free. The turn is then fixed from the off-axis repeats (features and
   faces alike with up to 64 candidates): each pair votes for the turn taking the old item onto
   the new one, and the turn most old items agree with wins. A part with k-fold symmetry about its
