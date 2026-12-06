@@ -89,7 +89,7 @@ in [docs/alpha1.md](docs/alpha1.md).
     9→5 (were 0→5, 1→9, 2→3, 3→7, 4→0, 7→2, 8→6, 9→4); carried fillet_chains 0→0, 1→2 (were
     0→1, 1→3) and fillets 0→3, 2→2 (were 0→1, 2→0), and the `questions` name them.
   - `prismatic.step` → `prismatic_scale3.step` (every face orphaned): translation z +20 becomes
-    −20; no map changes.
+    −20, and `fillet_groups/0`'s old position follows it (z +20 → −20); no map changes.
 - `file_api::recognise_with_evidence_file`/`_bytes` (Python `recognise_with_evidence`),
   `file_api::evidence_file*` (`quiddity evidence`) and Python `evidence` no longer hold a second
   copy of a STEP part's geometry when the file has master trims: the loaded part is converted to
