@@ -61,15 +61,17 @@ fn circular_face_groups_are_discovered_once_per_analysis() {
         ("spindle_flats.step", vec![]),
         (
             "golden_repeating_radial_profile.step",
+            // #504: two sector phases fit; the one first in face order is kept (it was the
+            // first found around a basis from the file's axes, [7, 8] … [0, 15] …).
             vec![vec![
-                vec![7, 8],
-                vec![9, 10],
-                vec![11, 12],
-                vec![13, 14],
-                vec![0, 15],
-                vec![1, 2],
-                vec![3, 4],
-                vec![5, 6],
+                vec![8, 9],
+                vec![10, 11],
+                vec![12, 13],
+                vec![14, 15],
+                vec![0, 1],
+                vec![2, 3],
+                vec![4, 5],
+                vec![6, 7],
             ]],
         ),
     ] {
