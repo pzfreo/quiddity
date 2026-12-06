@@ -1219,6 +1219,12 @@ fn write_attempt(
             seeds.retain(|id| !shared.contains(id));
             report.retained_shared = shared.into_iter().collect();
         }
+        let read_ids: BTreeSet<u64> = read
+            .provenance
+            .parts
+            .iter()
+            .flat_map(|prov| prov.all())
+            .collect();
         if !seeds.is_empty() {
             // A presentation model (draughting model, view) the removal would empty is the
             // caller's decision (removal.rs): under RemovePresentation the writer removes it
@@ -1235,6 +1241,17 @@ fn write_attempt(
                             seeds.extend(lone);
                             new
                         } => {}
+                    // #517: a source callout that presented a replaced aspect goes with it, even
+                    // when it was also linked to aspects the reader did not read.
+                    Ok(plan)
+                        if mode == Mode::Replace
+                            && policy == PresentationPolicy::RemovePresentation
+                            && {
+                                let stale = stale_callout_links(doc, &plan.removed, &read_ids);
+                                let new = stale.iter().any(|l| !seeds.contains(l));
+                                seeds.extend(stale);
+                                new
+                            } => {}
                     Ok(plan) => break plan,
                     Err(r)
                         if policy == PresentationPolicy::RemovePresentation
@@ -1993,6 +2010,56 @@ fn written_cameras_left_alone(doc: &Document, removed: &BTreeSet<u64>) -> Vec<u6
                 .then_some(camera)
         })
         .collect()
+}
+
+/// #517: the kept links of source callouts that a removal leaves only half-presented. A
+/// callout qualifies when a removed link presented a shape aspect directly (not a semantic
+/// text representation's link to a property definition: the notes block of NIST FTC-08 has
+/// only such a link removed and stays), and every link of it that stays presents a shape
+/// aspect the reader did not read and that no geometry usage identifies (nothing but the
+/// callout ever used it). Those links go with the callout; a callout no removed link
+/// presented (FTC-08's hatched region) is left alone.
+fn stale_callout_links(doc: &Document, removed: &BTreeSet<u64>, read: &BTreeSet<u64>) -> Vec<u64> {
+    const LINK: &str = "item_identified_representation_usage";
+    let presents_aspect = |link: u64| {
+        attr_ref(doc, link, LINK, "definition").filter(|&a| is_a(doc, a, "shape_aspect"))
+    };
+    let unused_aspect = |a: u64| {
+        !read.contains(&a)
+            && !removed.contains(&a)
+            && doc
+                .referrers(a)
+                .iter()
+                .all(|&r| !is_a(doc, r, LINK) || is_a(doc, r, "draughting_model_item_association"))
+    };
+    let callouts: BTreeSet<u64> = removed
+        .iter()
+        .filter(|&&l| is_a(doc, l, "draughting_model_item_association"))
+        .filter(|&&l| presents_aspect(l).is_some())
+        .filter_map(|&l| attr_ref(doc, l, LINK, "identified_item"))
+        .filter(|&c| !removed.contains(&c) && is_a(doc, c, "draughting_callout"))
+        .collect();
+    let mut out = Vec::new();
+    for c in callouts {
+        let kept: Vec<u64> = doc
+            .referrers(c)
+            .iter()
+            .copied()
+            .filter(|&l| {
+                !removed.contains(&l)
+                    && is_a(doc, l, "draughting_model_item_association")
+                    && attr_ref(doc, l, LINK, "identified_item") == Some(c)
+            })
+            .collect();
+        if !kept.is_empty()
+            && kept
+                .iter()
+                .all(|&l| presents_aspect(l).is_some_and(unused_aspect))
+        {
+            out.extend(kept);
+        }
+    }
+    out
 }
 
 /// #418: the part's written "PMI callouts" model (lowest id) that Add extends: one whose

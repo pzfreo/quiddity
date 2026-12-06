@@ -11043,3 +11043,27 @@ fn edition_one_write_is_not_refused_by_rules_edition_one_lacks() {
     assert!(ur1.iter().any(|&id| id > f.doc.max_id()));
     assert!(w.report.practice_schema_conflicts.is_empty());
 }
+
+/// #517: FTC-08's L1 and L2 labels were each linked to a read shape aspect and to one with no
+/// geometry the reader skips. Replace dropped only the first link, so the source labels stayed
+/// beside the generated L1 and L2. The source callouts left are the hatched L1–L2 region and
+/// the general notes block, which no removed link presented directly.
+#[test]
+fn replace_drops_source_labels_half_linked_to_unread_aspects() {
+    let f = fixture("ap242/nist/nist_ftc_08_asme1_ap242-e2.stp.gz");
+    let read = pmi::read(&f.doc, &f.parts).unwrap();
+    let w = write(&f, &[(PartId(0), read.parts[0].clone())], Mode::Replace)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let kept: Vec<String> = w
+        .doc
+        .ids()
+        .filter(|&id| id <= w.max && w.names(id) == ["draughting_callout"])
+        .map(
+            |id| match test_attribute(&w.doc, id, "representation_item", "name") {
+                Some(Attribute::String(s)) => s.clone(),
+                other => panic!("#{id}: {other:?}"),
+            },
+        )
+        .collect();
+    assert_eq!(kept, ["Note (55)", "Rectangular Region (61)"]);
+}

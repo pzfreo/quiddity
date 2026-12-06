@@ -60,6 +60,13 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- `pmi write --mode replace` (with presentation removed, the default) no longer keeps a source
+  callout that presented a replaced shape aspect when its other links go only to shape aspects
+  the reader skips (no geometry, nothing but the callout uses them): those links go with it
+  (#517). On NIST FTC-08 the source L1 and L2 labels no longer stand beside the generated ones
+  (69 callouts read back, now 67: the 65 written plus the hatched L1–L2 region and the general
+  notes block). The generated L2 label moves, as it no longer avoids the old one.
+  No other NIST AP242, CAx-IF or KTH file's add, replace or remove output changes.
 - Recognition no longer depends on the part's placement in two ties (#504). A boss whose two
   ends are alike takes its free end from the part's face numbering, not from the file's axis
   sign. A circular face pattern whose sectors fit at more than one phase keeps the grouping
