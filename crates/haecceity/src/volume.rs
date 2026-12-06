@@ -658,6 +658,10 @@ fn shared_with_witness(
     // each crossing it, and the curves where a plane of one meets a curved face of the other:
     // a sliver of material between such a curve and the nearest edge can be narrower than the
     // spacing of the Gauss points and be missed by both rules.
+    // A curved probe's sides bend the length across a slice where no break falls, and the
+    // adaptive rule there has leaned on every plane pair's break for resolution
+    // (tests/tilted_probe.rs: 6.7e-6 of the answer with them, 2.4e-4 without): it keeps them.
+    let only_where_faces_are = !theirs.curved;
     let area = |h: f64| {
         if unresolved.get() {
             return [0.0, 0.0];
@@ -666,7 +670,9 @@ fn shared_with_witness(
         for e in mine.edges.iter().chain(&theirs.edges) {
             ss.extend(crossings(e, frame.z, h, frame.x));
         }
-        ss.extend(plane_breaks(&mine, &theirs, frame.z, h).map(|v| at(v, frame.x)));
+        ss.extend(
+            plane_breaks(&mine, &theirs, frame.z, h, only_where_faces_are).map(|v| at(v, frame.x)),
+        );
         for (curved, flat) in [(&mine, &theirs), (&theirs, &mine)] {
             ss.extend(
                 plane_cuts(curved, flat, frame.z, h, &region)
@@ -737,23 +743,25 @@ fn plane_cuts(curved: &Side<'_>, flat: &Side<'_>, z: V3, h: f64, region: &Bounds
 }
 
 /// Where the line a plane of *mine* shares with a plane of *theirs* crosses the slice
-/// `z · p = h`, kept only where both faces can be (within each one's box and its extents in
-/// its own plane): elsewhere it is no corner of the arrangement (a many-sided pocket and its
-/// cavity probe made each slice ~4,700 breaks, #530).
+/// `z · p = h`. With *only_where_faces_are*, kept only where both faces can be (within each
+/// one's box and its extents in its own plane): elsewhere it is no corner of the arrangement (a
+/// many-sided pocket and its cavity probe made each slice ~4,700 breaks, #530).
 fn plane_breaks<'s>(
     mine: &'s Side<'_>,
     theirs: &'s Side<'_>,
     z: V3,
     h: f64,
+    only_where_faces_are: bool,
 ) -> impl Iterator<Item = V3> + 's {
-    let on = |side: &Side<'_>, i: usize, v: V3| {
-        side.planes[i].2.contains(v, COORD_FLOOR)
-            && side.extents[i].is_none_or(|axes| {
-                axes.iter().all(|&(axis, lo, hi)| {
-                    let t = geom::dot(v, axis);
-                    lo - COORD_FLOOR <= t && t <= hi + COORD_FLOOR
+    let on = move |side: &Side<'_>, i: usize, v: V3| {
+        !only_where_faces_are
+            || side.planes[i].2.contains(v, COORD_FLOOR)
+                && side.extents[i].is_none_or(|axes| {
+                    axes.iter().all(|&(axis, lo, hi)| {
+                        let t = geom::dot(v, axis);
+                        lo - COORD_FLOOR <= t && t <= hi + COORD_FLOOR
+                    })
                 })
-            })
     };
     (0..mine.planes.len()).flat_map(move |i| {
         let (n1, d1, ..) = mine.planes[i];
@@ -1273,8 +1281,8 @@ mod tests {
             max: [2.0, 0.5, 1.0],
         });
         let z = [0.0, 0.0, 1.0];
-        assert_eq!(plane_breaks(&a, &apart, z, 0.5).count(), 0);
-        assert!(plane_breaks(&a, &across, z, 0.5).any(|v| v[0] == 1.0 && v[1] == 0.5));
+        assert_eq!(plane_breaks(&a, &apart, z, 0.5, true).count(), 0);
+        assert!(plane_breaks(&a, &across, z, 0.5, true).any(|v| v[0] == 1.0 && v[1] == 0.5));
     }
 
     #[test]
