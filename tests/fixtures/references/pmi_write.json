@@ -78,7 +78,7 @@
   },
   "nist_ftc_08_asme1_ap242-e2": {
    "edition": "undetermined: AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 3 1 4 } has no table; validated against AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 7 1 4 }",
-   "presentation removed": 1267,
+   "presentation removed": 1315,
    "refuse policy": "refused: 115 presentation blockers of 115",
    "sha256": "7b9283b4288d152fd181d76c39285d7c79fbba34fda1e14a41ac4a983f6d68b3"
   },

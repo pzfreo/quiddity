@@ -75,6 +75,48 @@ in [docs/alpha1.md](docs/alpha1.md).
 - `fills_at_most` tries the widest slabs first when it looks for an early answer. It tried them
   by position, so a box and its mirror image could differ about 20-fold in cost; answers are
   unchanged (#529).
+- `pmi write --mode replace` (with presentation removed, the default) no longer keeps a source
+  callout that presented a replaced shape aspect when its other links go only to shape aspects
+  the reader skips (no geometry, nothing but the callout uses them): those links go with it
+  (#517). On NIST FTC-08 the source L1 and L2 labels no longer stand beside the generated ones
+  (69 callouts read back, now 67: the 65 written plus the hatched L1–L2 region and the general
+  notes block). The generated L2 label moves, as it no longer avoids the old one.
+  No other NIST AP242, CAx-IF or KTH file's add, replace or remove output changes.
+- `pmi write` no longer draws a part's notes a second time when the file keeps a source notes
+  block that presents them (#517). A kept source callout linked to a read semantic text holding
+  numbered notes takes the notes it states (the same item, or whole notes equal once NX markup
+  is stripped); a general note it does not state is added to its own callout as one more
+  annotation occurrence, named by its text, under the block's lowest ink along its text
+  direction, left-aligned, numbered on, at its text height (estimated from its filled-triangle
+  text). A feature note it states only in part keeps the rest as its feature note. The written
+  "PMI callouts" model holds the block's annotation plane and links the block to its notes item,
+  so a second replace of the written file finds the block again and draws nothing more. On
+  NIST FTC-08 replace and add no longer write the generated notes callout beside the NX block
+  'Note (55)'; no other generated callout moves, and no other NIST AP242, CAx-IF or KTH file's
+  add, replace or remove output changes. The preview (`json::presentation::generated`) has no
+  source file and still lays the notes out.
+- `correspond` no longer lets hypothesis order or round-off choose between a symmetric part's
+  twins (#503). Of motions equally near the identity (within the position tolerance as a
+  fraction of the scale), the one taking more faces onto the face of the same number wins, as
+  exporters usually keep the face order; then the motions alone decide, by their rotation's
+  entries, then their translation, smaller first. The rule applies in the RANSAC choice, among a
+  turned part's equal turns and for the free turn. A hypothesis that leaves the turn about a line
+  free is judged by its nearest turn. Risers and step levels, read in the frame's axes, no longer
+  decide between a motion that keeps the axes and one that turns them: corner-bracket-2020 turned
+  90° about X is now aligned by that turn and `symmetric`, not by a twin farther from the
+  identity. `quiddity FILE` and `quiddity evidence FILE` are unchanged on the pinned corpus, the
+  81 newly pinned files and the in-repo fixtures. `quiddity correspond` changes on 3 of 912 pairs
+  (the revision pairs, `prismatic.step` against each `prismatic_*` fixture, and every one of
+  those files against itself):
+  - `lm8uu.step` (corpus) against itself: `symmetric` with a half turn about Z becomes
+    `unchanged` with the identity; every feature and face carried onto itself.
+  - `prismatic.step` → `prismatic_axis_x.step` (a remodelled part, every face adapted, numbered
+    differently): the other twin, −90° about Y instead of +90°, translation z +10 instead of −10,
+    which keeps face 2's number where main's kept none. Faces 0→4, 1→0, 2→2, 3→6, 4→9, 7→3, 8→7,
+    9→5 (were 0→5, 1→9, 2→3, 3→7, 4→0, 7→2, 8→6, 9→4); carried fillet_chains 0→0, 1→2 (were
+    0→1, 1→3) and fillets 0→3, 2→2 (were 0→1, 2→0), and the `questions` name them.
+  - `prismatic.step` → `prismatic_scale3.step` (every face orphaned): translation z +20 becomes
+    −20, and `fillet_groups/0`'s old position follows it (z +20 → −20); no map changes.
 - A feature note's written callout draws NX's "between" markup `<#h>` as the ASME Y14.5 between
   symbol (↔): NIST FTC-08's `L1<#h>L2` now reads `L1↔L2` in a viewer. The semantic text keeps
   the source's string (#516).

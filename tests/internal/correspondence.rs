@@ -295,6 +295,56 @@ fn stored_earlier_fingerprints_of_an_unchanged_part_give_verdict_unchanged() {
     );
 }
 
+/// A turned part compared with itself is unchanged under the identity (#503 review): the anchors
+/// lie on its axis, so the turn about it is free until it is resolved, and a hypothesis turned
+/// half way round must not lose to the end-for-end flip as equally far from the identity.
+#[test]
+fn a_turned_part_compared_with_itself_is_unchanged() {
+    let part = quiddity::read_step_file(&common::fixtures().join("specify/bearing-lm10uu.step.gz"))
+        .unwrap();
+    let prints = correspondence::recognise(&part).fingerprints;
+    let c = correspondence::correspond(&prints, &prints).unwrap();
+    assert_eq!(
+        c.verdict,
+        correspondence::Verdict::Unchanged,
+        "{:?}",
+        c.alignment
+    );
+    for i in 0..3 {
+        for j in 0..3 {
+            let identity = if i == j { 1.0 } else { 0.0 };
+            assert!(
+                (c.alignment.rotation[i][j] - identity).abs() < 1e-9,
+                "{:?}",
+                c.alignment
+            );
+        }
+    }
+    assert_eq!(
+        c.face_map(),
+        (0..prints.faces.len()).map(Some).collect::<Vec<_>>()
+    );
+}
+
+/// Of a symmetric part's twins, equally near the identity, the one keeping the files' face
+/// numbers is taken (#503): `prismatic_rot_y90` is `prismatic` turned +90° about Y, and the
+/// −90° turn that fits as well must not be taken and renumber its faces.
+#[test]
+fn a_tie_between_twins_keeps_the_face_numbers() {
+    let prints = |name: &str| {
+        let part = quiddity::read_step_file(&common::fixtures().join(name)).unwrap();
+        correspondence::recognise(&part).fingerprints
+    };
+    let (old, new) = (prints("prismatic.step"), prints("prismatic_rot_y90.step"));
+    let c = correspondence::correspond(&old, &new).unwrap();
+    assert_eq!(
+        c.face_map(),
+        (0..old.faces.len()).map(Some).collect::<Vec<_>>(),
+        "{:?}",
+        c.alignment
+    );
+}
+
 /// quiddity 0.5.4 recognised blends where 0.5.5 and later recognise fillets: each stored blend
 /// is paired with its fillet across families, as an adapted feature with a `family` change.
 #[test]
