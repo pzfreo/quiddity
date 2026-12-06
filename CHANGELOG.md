@@ -68,6 +68,10 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- `file_api::recognise_with_evidence_file`/`_bytes` (Python `recognise_with_evidence`),
+  `file_api::evidence_file*` (`quiddity evidence`) and Python `evidence` no longer hold a second
+  copy of a STEP part's geometry when the file has master trims: the loaded part is converted to
+  its recognition form in place, as `quiddity FILE` already did. Output is unchanged (#527).
 - Recognition no longer depends on the part's placement in two ties (#504). A boss whose two
   ends are alike takes its free end from the part's face numbering, not from the file's axis
   sign. A circular face pattern whose sectors fit at more than one phase keeps the grouping
