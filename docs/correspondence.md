@@ -501,11 +501,17 @@ remain mandatory. Python-written fingerprints remain readable test inputs.
   the hypotheses are tried in nor round-off (which differs between platforms) decides it: the
   rotation's entries row by row, then the translation in scales, the first that differ by more
   than the same margin, the smaller first. The same rule picks among a turned part's equal turns
-  and the free turn's candidates (#503). Risers and step levels are read along world Z, so they
-  fit only a motion that keeps Z (up to its sign): between two motions of which one turns Z,
-  only the other inliers are compared, here and when rivals are counted for `symmetric`, so a
-  symmetric part's twin that keeps Z does not win over the motion that turns it by them alone
-  (corner-bracket-2020 turned 90° about X). When every agreeing anchor lies on one line (a turned part), the anchors
+  and the free turn's candidates (#503). A hypothesis whose anchors all lie on one line leaves
+  the turn about it free, so it counts as near as its nearest turn (the rotation turned as near
+  the identity as it goes, and the translation along the line): a part compared with itself is
+  then never taken end for end. Risers and step levels are read in the frame's axes (along a
+  height axis that may be x, y or z, with their spans across it), so they fit only a motion that
+  takes each axis onto itself up to its sign: between two motions of which one does not, only
+  the other inliers are compared, so a symmetric part's twin that keeps the axes does not win
+  over a nearer motion that turns them by them alone (corner-bracket-2020 turned 90° about X).
+  Rivals for `symmetric` are counted as before, every inlier. Neither this count nor the margin
+  is transitive: where hypotheses would beat each other in a cycle, the first kept wins, in the
+  fixed order hypotheses are tried. When every agreeing anchor lies on one line (a turned part), the anchors
   leave the turn about it free. The turn is then fixed from the off-axis repeats (features and
   faces alike with up to 64 candidates): each pair votes for the turn taking the old item onto
   the new one, and the turn most old items agree with wins. A part with k-fold symmetry about its

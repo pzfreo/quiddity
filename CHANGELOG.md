@@ -63,12 +63,23 @@ in [docs/alpha1.md](docs/alpha1.md).
 - `correspond` no longer lets hypothesis order or round-off choose between a symmetric part's
   twins (#503). Motions equally near the identity (within the position tolerance as a fraction
   of the scale) are ordered by their rotation's entries, then their translation, smaller first,
-  in the RANSAC choice, among a turned part's equal turns and for the free turn. Risers and step
-  levels, read along world Z, no longer decide between a motion that keeps Z and one that turns
-  it: corner-bracket-2020 turned 90° about X is now aligned by that turn and `symmetric`, not by
-  a twin farther from the identity. Every `quiddity FILE`, `quiddity evidence FILE` and
-  `quiddity correspond` output on the pinned corpus, the in-repo fixtures and the revision pairs
-  is unchanged.
+  in the RANSAC choice, among a turned part's equal turns and for the free turn. A hypothesis
+  that leaves the turn about a line free is judged by its nearest turn. Risers and step levels,
+  read in the frame's axes, no longer decide between a motion that keeps the axes and one that
+  turns them: corner-bracket-2020 turned 90° about X is now aligned by that turn and
+  `symmetric`, not by a twin farther from the identity. `quiddity FILE` and `quiddity evidence
+  FILE` are unchanged on the pinned corpus, the 81 newly pinned files and the in-repo fixtures.
+  `quiddity correspond` changes on 4 of 912 pairs (the revision pairs, `prismatic.step` against
+  each `prismatic_*` fixture, and every one of those files against itself):
+  - `lm8uu.step` (corpus) against itself: `symmetric` with a half turn about Z becomes
+    `unchanged` with the identity; every feature and face carried onto itself.
+  - `prismatic.step` → `prismatic_rot_y90.step`: the other twin, a −90° turn about Y instead of
+    +90°: fillet_chains 0↔2, 1↔3, fillets 0↔1, 2↔3, faces 0→9, 1→4, 2→7, 3→8, 4→1, 7→2, 8→3,
+    9→0 (were carried onto themselves).
+  - `prismatic.step` → `prismatic_axis_x.step`: the same other twin; fillet_chains 0 and 1 and
+    fillets 0 and 2 become ambiguous where fillet_chains 2 and 3 and fillets 1 and 3 were, and
+    those four are carried; adapted faces 0, 1, 2, 3, 4, 7, 8, 9 map to the twin faces.
+  - `prismatic.step` → `prismatic_scale3.step`: translation z +20 becomes −20 (maps unchanged).
 - Recognition no longer depends on the part's placement in two ties (#504). A boss whose two
   ends are alike takes its free end from the part's face numbering, not from the file's axis
   sign. A circular face pattern whose sectors fit at more than one phase keeps the grouping

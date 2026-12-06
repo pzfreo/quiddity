@@ -223,8 +223,8 @@ struct Candidates {
     old: Vec<Anchor>,
     new: Vec<Anchor>,
     pairs: Vec<Pair>,
-    /// Per old anchor: a riser or step level, read along world Z (`levels`). Such an anchor
-    /// fits only a motion that keeps Z ([`compare_counts`]).
+    /// Per old anchor: a riser or step level, read in the frame's axes (`levels`). Such an
+    /// anchor fits only a motion that keeps them ([`compare_counts`]).
     framed: Vec<bool>,
 }
 
@@ -395,8 +395,9 @@ impl Candidates {
     }
 
     /// The motion that best takes the old anchors of *pairs* onto their new ones, a line's
-    /// direction onto its partner's reversed where *flip* says so; and whether it leaves a turn
-    /// free (every direction it is fixed by is one line's). The rotation is fitted to the
+    /// direction onto its partner's reversed where *flip* says so; and, where it leaves a turn
+    /// free (every direction it is fixed by is one line's), that line's direction in the new
+    /// revision. The rotation is fitted to the
     /// directions and to the offsets between the anchors, which no motion changes (between two
     /// points, from a line to a point, between two lines); the translation then in least
     /// squares to the points, lines and planes. `None` when they do not fix a motion: no offset
@@ -407,7 +408,7 @@ impl Candidates {
         flip: impl Fn(usize) -> bool,
         scale: f64,
         tol: f64,
-    ) -> Option<(Motion, bool)> {
+    ) -> Option<(Motion, Option<V3>)> {
         let mut from: Vec<V3> = Vec::new();
         let mut to: Vec<V3> = Vec::new();
         for (k, &(i, j)) in pairs.iter().enumerate() {
@@ -431,7 +432,14 @@ impl Candidates {
         if !from.iter().any(|p| geom::norm(*p) > 10.0 * tol) {
             return None;
         }
-        let free = !spread(&[&[[0.0; 3]][..], &from].concat(), tol);
+        let free = (!spread(&[&[[0.0; 3]][..], &from].concat(), tol))
+            .then(|| {
+                to.iter()
+                    .copied()
+                    .max_by(|p, q| geom::norm(*p).total_cmp(&geom::norm(*q)))
+                    .and_then(geom::unit)
+            })
+            .flatten();
         let mut s = [[0.0; 3]; 3];
         for (p, q) in from.iter().zip(&to) {
             for x in 0..3 {
@@ -529,11 +537,17 @@ fn offset(a: &Anchor, b: &Anchor) -> Option<V3> {
 }
 
 /// A hypothesis kept as the best so far: its motion, inlier count, how many of those are not
-/// framed, and rms.
-type Best = Option<(Motion, usize, usize, f64)>;
+/// framed, rms, and the line it leaves the turn about free, if any.
+#[derive(Clone, Copy)]
+struct Kept {
+    m: Motion,
+    count: usize,
+    unframed: usize,
+    rms: f64,
+    axis: Option<V3>,
+}
 
-/// A hypothesis tried: its motion, inlier count and how many of those are not framed.
-type Tried = (Motion, (usize, usize));
+type Best = Option<Kept>;
 
 /// The alignment of *old* onto *new*.
 pub fn align(old: &Fingerprints, new: &Fingerprints, th: &Thresholds) -> (Motion, Alignment) {
@@ -564,15 +578,15 @@ pub fn align_all(
 
     let (best, rivals) = search(&c, th, scale, tol, cos_tol);
     let accepted = |b: &Best| {
-        b.filter(|(_, count, _, _)| {
-            *count >= th.min_inliers && *count as f64 >= th.min_inlier_fraction * anchors as f64
+        b.filter(|k| {
+            k.count >= th.min_inliers && k.count as f64 >= th.min_inlier_fraction * anchors as f64
         })
     };
     let (m, count, on_line) = match (accepted(&best[0]), accepted(&best[1])) {
-        (Some((m, c, _, _)), _) => (m, c, false),
-        (None, Some((m, c, _, _))) => (m, c, true),
+        (Some(k), _) => (k.m, k.count, false),
+        (None, Some(k)) => (k.m, k.count, true),
         (None, None) => {
-            let most = best.iter().flatten().map(|b| b.1).max().unwrap_or(0);
+            let most = best.iter().flatten().map(|b| b.count).max().unwrap_or(0);
             let (m, alignment) = unaligned(anchors, most);
             return (m, alignment, Vec::new());
         }
@@ -679,12 +693,7 @@ pub fn align_all(
                 && geom::dist(rel.point(o), o) <= tol + scale * th.angle_tol
         })
     };
-    // As many anchors as the chosen motion, counted as `search` compares them.
-    let (total, unframed, _, _) = c.tally(&m, tol, cos_tol);
-    for (r, n) in rivals
-        .iter()
-        .filter(|(r, n)| compare_counts(r, *n, &m, (total, unframed), cos_tol).is_ge())
-    {
+    for (r, n) in rivals.iter().filter(|(_, n)| *n >= count) {
         if same_motion(r, &m, tol, th.angle_tol, scale)
             || free_turn(r)
             || raw
@@ -705,10 +714,9 @@ pub fn align_all(
         tried += 1;
         // The rival as the best fit to its own inliers, like the chosen motion.
         let (_, _, kept) = c.inliers(r, tol, cos_tol);
-        let refined = c.refine(r, &kept, scale, tol).filter(|h| {
-            let (t, u, _, _) = c.tally(h, tol, cos_tol);
-            compare_counts(h, (t, u), r, *n, cos_tol).is_ge()
-        });
+        let refined = c
+            .refine(r, &kept, scale, tol)
+            .filter(|h| c.inliers(h, tol, cos_tol).0 >= *n);
         distinct(&mut others, refined.unwrap_or(*r));
     }
     // Symmetric as before: another distinct motion fits as well, or the anchors leave the turn
@@ -798,23 +806,30 @@ fn unaligned(anchors: usize, inliers: usize) -> (Motion, Alignment) {
 
 /// The hypotheses tried: the best motion fixed by points spanning a plane, and the best fixed
 /// only by points on a line (an axisymmetric part: its rotation about the line is not
-/// determined); and every motion tried with its inliers and how many are not framed.
+/// determined); and every motion tried with its inlier count.
 fn search(
     c: &Candidates,
     th: &Thresholds,
     scale: f64,
     tol: f64,
     cos_tol: f64,
-) -> ([Best; 2], Vec<Tried>) {
+) -> ([Best; 2], Vec<(Motion, usize)>) {
     let mut best: [Best; 2] = [None, None];
-    let mut rivals: Vec<Tried> = Vec::new();
+    let mut rivals: Vec<(Motion, usize)> = Vec::new();
     for_each_sample(c.pairs.len(), th.hypotheses, |sample| {
-        for (m, line) in hypotheses(c, sample, scale, tol, cos_tol) {
-            let best = &mut best[usize::from(line)];
+        for (m, axis) in hypotheses(c, sample, scale, tol, cos_tol) {
+            let best = &mut best[usize::from(axis.is_some())];
             let (count, unframed, rms, _) = c.tally(&m, tol, cos_tol);
-            rivals.push((m, (count, unframed)));
-            if better(&m, (count, unframed), rms, best, tol, scale, cos_tol) {
-                *best = Some((m, count, unframed, rms));
+            rivals.push((m, count));
+            let kept = Kept {
+                m,
+                count,
+                unframed,
+                rms,
+                axis,
+            };
+            if better(&kept, best, tol, scale, cos_tol) {
+                *best = Some(kept);
             }
         }
     });
@@ -867,7 +882,8 @@ fn for_each_sample(n: usize, hypotheses: usize, mut consider: impl FnMut(&[usize
     }
 }
 
-/// The motions the pairs of *sample* fix, each with whether it leaves a turn free: one for each
+/// The motions the pairs of *sample* fix, each with the line it leaves the turn about free, if
+/// any: one for each
 /// way of pairing its lines' directions (a line's direction is unsigned) that fixes a motion and
 /// leaves none of them out of place.
 fn hypotheses(
@@ -876,7 +892,7 @@ fn hypotheses(
     scale: f64,
     tol: f64,
     cos_tol: f64,
-) -> Vec<(Motion, bool)> {
+) -> Vec<(Motion, Option<V3>)> {
     let pairs: Vec<Pair> = sample.iter().map(|&k| c.pairs[k]).collect();
     let lines: Vec<usize> = (0..pairs.len())
         .filter(|&k| !c.old[pairs[k].0].signed && c.old[pairs[k].0].dir.is_some())
@@ -899,36 +915,61 @@ fn hypotheses(
     out
 }
 
-/// Whether *m*, with *counts* (its inliers, and how many of them are not framed) at *rms*,
-/// beats *best*: more inliers ([`compare_counts`]), then a clearly smaller rms, then nearer the
-/// identity ([`identity_order`]).
-fn better(
-    m: &Motion,
-    counts: (usize, usize),
-    rms: f64,
-    best: &Best,
-    tol: f64,
-    scale: f64,
-    cos_tol: f64,
-) -> bool {
-    match best {
-        None => true,
-        Some((bm, bt, bu, br)) => {
-            let more = compare_counts(m, counts, bm, (*bt, *bu), cos_tol);
-            more.is_gt()
-                || (more.is_eq()
-                    && (rms < br - 0.1 * tol
-                        || ((rms - br).abs() <= 0.1 * tol
-                            && identity_order(m, bm, tol, scale) == Ordering::Less)))
-        }
-    }
+/// Whether hypothesis *h* beats *best*: more inliers ([`compare_counts`]), then a clearly
+/// smaller rms, then nearer the identity ([`identity_order`]). A hypothesis that leaves the
+/// turn about a line free is as near as its nearest turn ([`turn_free_distance`]): the turn is
+/// fixed only afterwards, so the turn the solve happened to give must not decide (the identity
+/// turned half way round would otherwise tie with the end-for-end flip).
+///
+/// Neither [`compare_counts`] (which counts framed anchors only between motions that both keep
+/// the frame axes) nor the margin of [`identity_order`] is transitive. Where three hypotheses
+/// would each beat the next, the first kept wins: the result then follows the order hypotheses
+/// are tried in, which is fixed (`for_each_sample` over the candidate pairs in their sorted
+/// order), not the platform's round-off, except where that sort itself meets a tie in area.
+fn better(h: &Kept, best: &Best, tol: f64, scale: f64, cos_tol: f64) -> bool {
+    let Some(b) = best else {
+        return true;
+    };
+    let more = compare_counts(
+        &h.m,
+        (h.count, h.unframed),
+        &b.m,
+        (b.count, b.unframed),
+        cos_tol,
+    );
+    let near = |k: &Kept| match k.axis {
+        Some(d) => turn_free_distance(&k.m, d, scale),
+        None => distance_from_identity(&k.m, scale),
+    };
+    more.is_gt()
+        || (more.is_eq()
+            && (h.rms < b.rms - 0.1 * tol
+                || ((h.rms - b.rms).abs() <= 0.1 * tol
+                    && identity_order_at(&h.m, near(h), &b.m, near(b), tol, scale)
+                        == Ordering::Less)))
+}
+
+/// What of [`distance_from_identity`] no turn of *m* about a line along unit direction *d* (in
+/// the new frame) changes, at its least: `3 − max_θ trace(R(θ) M)`, with the maximum
+/// `dᵀ M d + √(A² + B²)` in the terms of [`nearest_turn`], and the translation along the line,
+/// `|t · d| / scale`, which a turn about it leaves as it is.
+fn turn_free_distance(m: &Motion, d: V3, scale: f64) -> f64 {
+    let k = [[0.0, -d[2], d[1]], [d[2], 0.0, -d[0]], [-d[1], d[0], 0.0]];
+    let along = geom::dot(d, m.dir(d));
+    let a = m.r[0][0] + m.r[1][1] + m.r[2][2] - along;
+    let b: f64 = (0..3)
+        .flat_map(|i| (0..3).map(move |j| (i, j)))
+        .map(|(i, j)| k[i][j] * m.r[j][i])
+        .sum();
+    3.0 - along - a.hypot(b) + geom::dot(m.t, d).abs() / scale
 }
 
 /// How motion *a*'s inliers compare with *b*'s, each counted with how many are not framed (a
-/// riser or step level, read along world Z). A framed anchor fits only a motion that keeps
-/// world Z (up to its sign), so between two that both keep it every inlier counts; otherwise
-/// only those not framed, so that a symmetric part's twin that keeps Z does not win over the
-/// motion that turns it by its risers and levels alone.
+/// riser or step level). A framed record is read in the part's frame axes: along its height
+/// axis, which may be any of x, y and z, with its spans and positions across it. It fits only a
+/// motion that takes each frame axis onto itself (up to its sign), so between two such motions
+/// every inlier counts; otherwise only those not framed, so that a symmetric part's twin that
+/// keeps the axes does not win over the motion that turns them by its risers and levels alone.
 fn compare_counts(
     a: &Motion,
     (a_all, a_unframed): (usize, usize),
@@ -936,8 +977,8 @@ fn compare_counts(
     (b_all, b_unframed): (usize, usize),
     cos_tol: f64,
 ) -> Ordering {
-    let keeps_z = |m: &Motion| m.r[2][2].abs() >= cos_tol;
-    if keeps_z(a) && keeps_z(b) {
+    let keeps_axes = |m: &Motion| (0..3).all(|k| m.r[k][k].abs() >= cos_tol);
+    if keeps_axes(a) && keeps_axes(b) {
         a_all.cmp(&b_all)
     } else {
         a_unframed.cmp(&b_unframed)
@@ -952,11 +993,16 @@ fn compare_counts(
 /// translation in scales, the first that differ by more than the same margin, the smaller first.
 /// `Equal` for motions alike within it.
 fn identity_order(a: &Motion, b: &Motion, tol: f64, scale: f64) -> Ordering {
-    let margin = tol / scale;
     let (da, db) = (
         distance_from_identity(a, scale),
         distance_from_identity(b, scale),
     );
+    identity_order_at(a, da, b, db, tol, scale)
+}
+
+/// [`identity_order`] with the two motions' distances from the identity given.
+fn identity_order_at(a: &Motion, da: f64, b: &Motion, db: f64, tol: f64, scale: f64) -> Ordering {
+    let margin = tol / scale;
     if (da - db).abs() > margin {
         return da.total_cmp(&db);
     }
@@ -1393,6 +1439,38 @@ mod tests {
     fn collinear_points_do_not_fix_a_rotation() {
         assert!(!spread(&[[0.0; 3], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]], 1e-6));
         assert!(spread(&[[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], 1e-6));
+    }
+
+    #[test]
+    fn risers_and_levels_do_not_pick_a_twin_that_keeps_the_axes() {
+        // corner-bracket-2020 turned 90 degrees about X: the turn fits 32 anchors; its twin, a
+        // half turn about Y, also fits the part's 5 risers and step levels, read in the frame's
+        // axes. The nearer turn wins; between motions that both keep the axes they still count.
+        let (scale, tol, cos_tol) = (46.0, 46.0 * 1e-5, 1e-5f64.cos());
+        let kept = |r, t, count, unframed| Kept {
+            m: Motion { r, t },
+            count,
+            unframed,
+            rms: 0.0,
+            axis: None,
+        };
+        let turn = kept(
+            [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]],
+            [0.0; 3],
+            32,
+            32,
+        );
+        let twin = kept(
+            [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]],
+            [17.0, 0.0, 0.0],
+            37,
+            32,
+        );
+        assert!(better(&turn, &Some(twin), tol, scale, cos_tol));
+        assert!(!better(&twin, &Some(turn), tol, scale, cos_tol));
+        let identity = kept(Motion::IDENTITY.r, [0.0; 3], 13, 12);
+        let shifted = kept(Motion::IDENTITY.r, [-2.0, 0.0, 0.0], 14, 10);
+        assert!(better(&shifted, &Some(identity), tol, scale, cos_tol));
     }
 
     #[test]
