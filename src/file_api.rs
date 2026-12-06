@@ -83,6 +83,17 @@ pub fn recognise_with_evidence_file_options(
     recognise_with_evidence_snapshot(path, bytes, options)
 }
 
+/// The STEP snapshot as a recognition part. Recognition and evidence read only the recognition
+/// caches, so the part is converted in place rather than holding a second copy of its geometry in
+/// the recognition view (#527).
+fn read_recognition_part(path: &str, bytes: Vec<u8>) -> Result<Part, String> {
+    let step_bytes = step::decode_step_file_bytes(std::path::Path::new(path), bytes)
+        .map_err(|e| format!("{path}: {e}"))?;
+    Ok(step::read_step_owned(step_bytes)
+        .map_err(|e| format!("{path}: {e}"))?
+        .into_recognition_part())
+}
+
 fn recognise_with_evidence_snapshot(
     path: &str,
     bytes: Vec<u8>,
@@ -92,9 +103,7 @@ fn recognise_with_evidence_snapshot(
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
-    let step_bytes = step::decode_step_file_bytes(std::path::Path::new(path), bytes)
-        .map_err(|e| format!("{path}: {e}"))?;
-    let part = step::read_step_owned(step_bytes).map_err(|e| format!("{path}: {e}"))?;
+    let part = read_recognition_part(path, bytes)?;
     let crate::correspondence::RecognitionWithEvidence {
         mut recognition,
         evidence,
@@ -150,8 +159,16 @@ pub fn evidence_file_part(
     framed: bool,
     options: &RecognitionOptions,
 ) -> Result<String, String> {
-    let part = serve::load_part_file(path, part).map_err(|e| e.to_string())?;
-    evidence_with(&part, framed, options).map(|s| s.trim_end_matches('\n').to_owned())
+    evidence_with(&load_recognition_part(path, part)?, framed, options)
+        .map(|s| s.trim_end_matches('\n').to_owned())
+}
+
+/// [`serve::load_part_file`] as a recognition part: evidence reads only the recognition caches,
+/// so no second copy of the geometry is held (#527).
+fn load_recognition_part(path: &str, part: Option<usize>) -> Result<Part, String> {
+    Ok(serve::load_part_file(path, part)
+        .map_err(|e| e.to_string())?
+        .into_recognition_part())
 }
 
 /// A proved point on a face; out-of-range indices are refused before entering the kernel.
@@ -480,4 +497,31 @@ pub fn product_ids(
         })
         .map(|p| p.id.clone())
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    /// #527: the file and byte entry points must not hold a master-trim part's geometry twice.
+    /// A part with STEP master trims keeps its recognition geometry in a separate view; the
+    /// entry points convert it in place, so the recognition part is the loaded part itself.
+    #[test]
+    fn entry_points_hold_one_copy_of_master_trim_geometry() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/crates/haecceity/tests/fixtures/master-trim-square.step"
+        );
+        let bytes = std::fs::read(path).unwrap();
+        let loaded = super::step::read_step_owned(bytes.clone()).unwrap();
+        assert_ne!(
+            loaded.recognition_part().faces.as_ptr(),
+            loaded.faces.as_ptr(),
+            "fixture must have master trims, or this test proves nothing"
+        );
+        for part in [
+            super::read_recognition_part(path, bytes).unwrap(),
+            super::load_recognition_part(path, None).unwrap(),
+        ] {
+            assert_eq!(part.recognition_part().faces.as_ptr(), part.faces.as_ptr());
+        }
+    }
 }

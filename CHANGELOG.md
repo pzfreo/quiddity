@@ -28,6 +28,14 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Changed
 
+- `correspond` keeps the files' own placement when it explains the change about as well as the
+  best other alignment: when the identity, by the same inlier test, keeps fewer anchors than the
+  best motion but at least nine-tenths of them (`Thresholds::file_placement`, 0.9) and at least
+  three. The gramil shaft shortened 2 mm at its far end is again compared as it lies in its
+  files, as 0.7.0 compared it (then unaligned, now aligned at the identity): the far end's plate,
+  slot and risers moved X −2, with no whole-part motion and the cutter end's Ø1.6 hole, channel
+  and section recess unmoved; 0.7.1-rc.1 aligned on the far end and moved the whole part X −2.
+  No other revision pair's reading changed (#514).
 - A long one-line knurl or thread callout or feature note (wider at the part's text height than
   32% of the part's extent) is now also broken at its spaces, not only after its semicolons:
   after each "; ", any line still wider than 20 text heights (about 25 capitals, on every part)
@@ -63,6 +71,10 @@ in [docs/alpha1.md](docs/alpha1.md).
 - A feature note's written callout draws NX's "between" markup `<#h>` as the ASME Y14.5 between
   symbol (↔): NIST FTC-08's `L1<#h>L2` now reads `L1↔L2` in a viewer. The semantic text keeps
   the source's string (#516).
+- `file_api::recognise_with_evidence_file`/`_bytes` (Python `recognise_with_evidence`),
+  `file_api::evidence_file*` (`quiddity evidence`) and Python `evidence` no longer hold a second
+  copy of a STEP part's geometry when the file has master trims: the loaded part is converted to
+  its recognition form in place, as `quiddity FILE` already did. Output is unchanged (#527).
 - Recognition no longer depends on the part's placement in two ties (#504). A boss whose two
   ends are alike takes its free end from the part's face numbering, not from the file's axis
   sign. A circular face pattern whose sectors fit at more than one phase keeps the grouping
