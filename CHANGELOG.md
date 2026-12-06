@@ -68,6 +68,9 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- A feature note's written callout draws NX's "between" markup `<#h>` as the ASME Y14.5 between
+  symbol (↔): NIST FTC-08's `L1<#h>L2` now reads `L1↔L2` in a viewer. The semantic text keeps
+  the source's string (#516).
 - `file_api::recognise_with_evidence_file`/`_bytes` (Python `recognise_with_evidence`),
   `file_api::evidence_file*` (`quiddity evidence`) and Python `evidence` no longer hold a second
   copy of a STEP part's geometry when the file has master trims: the loaded part is converted to
