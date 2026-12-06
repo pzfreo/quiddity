@@ -28,6 +28,14 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Changed
 
+- `correspond` keeps the files' own placement when it explains the change about as well as the
+  best other alignment: when the identity, by the same inlier test, keeps fewer anchors than the
+  best motion but at least nine-tenths of them (`Thresholds::file_placement`, 0.9) and at least
+  three. The gramil shaft shortened 2 mm at its far end is again compared as it lies in its
+  files, as 0.7.0 compared it (then unaligned, now aligned at the identity): the far end's plate,
+  slot and risers moved X −2, with no whole-part motion and the cutter end's Ø1.6 hole, channel
+  and section recess unmoved; 0.7.1-rc.1 aligned on the far end and moved the whole part X −2.
+  No other revision pair's reading changed (#514).
 - A long one-line knurl or thread callout or feature note (wider at the part's text height than
   32% of the part's extent) is now also broken at its spaces, not only after its semicolons:
   after each "; ", any line still wider than 20 text heights (about 25 capitals, on every part)

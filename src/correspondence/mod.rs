@@ -393,6 +393,16 @@ pub struct Thresholds {
     pub hypotheses: usize,
     pub min_inliers: usize,
     pub min_inlier_fraction: f64,
+    /// The file's own placement (the identity) is kept, rather than the motion most anchors
+    /// agree with, when at least this share of that motion's inlier count agrees with it too,
+    /// by the same inlier test (and at least `min_inliers`): it explains the change about as
+    /// well, and CAD exports seldom move a part (#514). Chosen from data: on every revision pair
+    /// in quiddity's and Specify's fixtures the identity keeps either all of the best motion's
+    /// inliers or none, except the shaft shortened at its far end, where the motion matching
+    /// the far end keeps 14 of 28 anchors and the identity (the near end) 13. Any value up to
+    /// 13/14 reads that pair in its file's placement; 0.9 is the round one below it.
+    #[serde(default = "file_placement_default")]
+    pub file_placement: f64,
     pub semantics_weight: f64,
     pub neighbourhood_weight: f64,
     pub placement_weight: f64,
@@ -439,6 +449,10 @@ pub struct Thresholds {
     pub cross_family_overlap: f64,
 }
 
+fn file_placement_default() -> f64 {
+    0.9
+}
+
 impl Default for Thresholds {
     fn default() -> Self {
         Thresholds {
@@ -452,6 +466,7 @@ impl Default for Thresholds {
             hypotheses: 3000,
             min_inliers: 3,
             min_inlier_fraction: 0.5,
+            file_placement: file_placement_default(),
             semantics_weight: 1.0,
             neighbourhood_weight: 1.0,
             placement_weight: 1.0,
