@@ -68,6 +68,28 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- `correspond` no longer lets hypothesis order or round-off choose between a symmetric part's
+  twins (#503). Of motions equally near the identity (within the position tolerance as a
+  fraction of the scale), the one taking more faces onto the face of the same number wins, as
+  exporters usually keep the face order; then the motions alone decide, by their rotation's
+  entries, then their translation, smaller first. The rule applies in the RANSAC choice, among a
+  turned part's equal turns and for the free turn. A hypothesis that leaves the turn about a line
+  free is judged by its nearest turn. Risers and step levels, read in the frame's axes, no longer
+  decide between a motion that keeps the axes and one that turns them: corner-bracket-2020 turned
+  90° about X is now aligned by that turn and `symmetric`, not by a twin farther from the
+  identity. `quiddity FILE` and `quiddity evidence FILE` are unchanged on the pinned corpus, the
+  81 newly pinned files and the in-repo fixtures. `quiddity correspond` changes on 3 of 912 pairs
+  (the revision pairs, `prismatic.step` against each `prismatic_*` fixture, and every one of
+  those files against itself):
+  - `lm8uu.step` (corpus) against itself: `symmetric` with a half turn about Z becomes
+    `unchanged` with the identity; every feature and face carried onto itself.
+  - `prismatic.step` → `prismatic_axis_x.step` (a remodelled part, every face adapted, numbered
+    differently): the other twin, −90° about Y instead of +90°, translation z +10 instead of −10,
+    which keeps face 2's number where main's kept none. Faces 0→4, 1→0, 2→2, 3→6, 4→9, 7→3, 8→7,
+    9→5 (were 0→5, 1→9, 2→3, 3→7, 4→0, 7→2, 8→6, 9→4); carried fillet_chains 0→0, 1→2 (were
+    0→1, 1→3) and fillets 0→3, 2→2 (were 0→1, 2→0), and the `questions` name them.
+  - `prismatic.step` → `prismatic_scale3.step` (every face orphaned): translation z +20 becomes
+    −20, and `fillet_groups/0`'s old position follows it (z +20 → −20); no map changes.
 - A feature note's written callout draws NX's "between" markup `<#h>` as the ASME Y14.5 between
   symbol (↔): NIST FTC-08's `L1<#h>L2` now reads `L1↔L2` in a viewer. The semantic text keeps
   the source's string (#516).
