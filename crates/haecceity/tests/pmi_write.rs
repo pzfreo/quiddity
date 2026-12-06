@@ -7745,6 +7745,41 @@ fn absent_settings_add_no_notes_and_append_does_not_restate_foreign_settings() {
     );
 }
 
+/// #516: NX writes its "between" symbol as `<#h>` (NIST FTC-08's `L1<#h>L2`). The feature
+/// note's callout draws the symbol; the semantic text keeps the source's string.
+#[cfg(feature = "presentation")]
+#[test]
+fn feature_note_draws_nx_between_markup_as_the_symbol() {
+    let f = gap_spool();
+    let p = {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[0])];
+        built.attributes = vec![{
+            let mut built = AttributeSet::default();
+            built.name = "semantic text".into();
+            built.on = Some(NoteOwner::Feature(FeatureId(0)));
+            built.items = vec![(String::new(), AttributeValue::Text("L1<#h>L2".into()))];
+            built
+        }];
+        built
+    };
+    let w = written(&f, &p);
+    let names: Vec<_> = w
+        .added()
+        .into_iter()
+        .filter(|&id| w.names(id) == ["draughting_callout"])
+        .filter_map(|id| test_attribute(&w.doc, id, "representation_item", "name").cloned())
+        .collect();
+    assert_eq!(names, [Attribute::String("L1\u{2194}L2".into())]);
+    let text = String::from_utf8_lossy(w.doc.bytes());
+    assert!(text.contains("DESCRIPTIVE_REPRESENTATION_ITEM('','L1<#h>L2')"));
+    assert_eq!(
+        text.matches("<#h>").count(),
+        1,
+        "only the semantic text keeps the markup"
+    );
+}
+
 // Names follow Table 18; check the complete wording in the actual drawn strokes.
 #[cfg(feature = "presentation")]
 fn assert_general_notes_names(
