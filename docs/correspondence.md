@@ -55,6 +55,18 @@ rebind.
   changes area) is still aligned by its holes' axes and its side planes, also when the new
   revision was saved turned.
 - **Accept it** when enough fingerprints agree under it.
+- **Prefer the file's placement** (#514) when it explains the change about as well. CAD exports
+  seldom move a part, so the files' coordinates are evidence. The identity is scored with the
+  same inlier test as every hypothesis (each anchor counted once, within `position_tol` and
+  `angle_tol`); it replaces the best motion when it has fewer inliers but at least
+  `Thresholds::file_placement` (0.9) of the best motion's count, and at least `min_inliers`.
+  (On a tie the identity already wins as the motion nearest it.) The gramil shaft shortened
+  2 mm at its far end is the case: the motion matching the far end keeps 14 of its 28 anchors,
+  the file's placement (the cutter end) 13, so the two are compared as they lie in their files
+  and the far end's plate and slot have moved X −2, rather than the whole part moving and the
+  cutter end's hole, channel and recess moving X +2. On every other revision pair in quiddity's
+  and Specify's fixtures the identity keeps either all of the best motion's inliers or none, so
+  no other reading changed.
 - **Otherwise** use the identity and mark the result `unaligned`, which down-weights positions in
   the costs below. This is what happens when nothing survives (no three anchors agree): the
   matching then guesses by position in the identity frame, which is right only if the new
@@ -494,7 +506,29 @@ remain mandatory. Python-written fingerprints remain readable test inputs.
   across itself and each plane along its normal. A sample that leaves a translation free (two
   parallel lines alone) fixes no motion. An anchor agrees when its point lies within the
   tolerance of its partner's point, line or plane and their directions agree. The most inliers
-  win, then the smallest residual, then the motion nearest the identity. When every agreeing anchor lies on one line (a turned part), the anchors
+  win, then the smallest residual, then the motion nearest the identity (the smaller
+  `3 − trace R + |t| / scale`). Two motions within the position tolerance as a fraction of the
+  scale of each other there (a symmetric part's twins: a quarter turn either way, or a half turn
+  about either of two axes) tie, and the tie is broken so that neither the order the hypotheses
+  are tried in nor round-off (which differs between platforms) decides it. First the motion that
+  takes more faces onto the face of the same number wins (counted over its inlier anchors that
+  are faces, or what survives of them): exporters usually keep the face order, so the twin that
+  keeps the numbers is the likelier. Then the motions alone: the rotation's entries row by row,
+  then the translation in scales, the first that differ by more than the same margin, the
+  smaller first. The same rule picks among a turned part's equal turns
+  and the free turn's candidates (#503). A hypothesis whose anchors all lie on one line leaves
+  the turn about it free, so it counts as near as its nearest turn (the rotation turned as near
+  the identity as it goes, and the translation along the line): a part compared with itself is
+  then never taken end for end. Risers and step levels are read in the frame's axes (along a
+  height axis that may be x, y or z, with their spans across it), so they fit only a motion that
+  takes each axis onto itself up to its sign: between two motions of which one does not, only
+  the other inliers are compared, so a symmetric part's twin that keeps the axes does not win
+  over a nearer motion that turns them by them alone (corner-bracket-2020 turned 90° about X).
+  Rivals for `symmetric` are counted as before, every inlier. Neither this count nor the margin
+  is transitive: where hypotheses would beat each other in a cycle, the first kept wins, in the
+  fixed order hypotheses are tried.
+
+  When every agreeing anchor lies on one line (a turned part), the anchors
   leave the turn about it free. The turn is then fixed from the off-axis repeats (features and
   faces alike with up to 64 candidates): each pair votes for the turn taking the old item onto
   the new one, and the turn most old items agree with wins. A part with k-fold symmetry about its
@@ -541,6 +575,7 @@ remain mandatory. Python-written fingerprints remain readable test inputs.
 | `anchor_candidates` | 4 | keeps two- and four-fold symmetric faces as anchors |
 | `turn_candidates` | 64 | a turned part's off-axis repeats (24 alike holes on the spool's two flanges) vote for the turn |
 | `min_inliers`, `min_inlier_fraction` | 3, 0.5 | aligned revision pairs keep ≥ 55% (with the surviving lines and planes) |
+| `file_placement` | 0.9 | the file's placement kept at ≥ 90% of the best motion's inliers: gramil_shaft shortened keeps 13 of 14; every other fixture pair has the identity at 0 or equal (#514) |
 | `placement_reach`, `unaligned_placement` | 0.25 × scale, 0.1 | a whole-reach move costs 1 |
 | `cutoff` | 1.0 | matched revision costs are 0.06–0.5 |
 | `margin` | 0.05 | unaligned swaps: 20 mm apart 0.064 (kept), 5–10 mm 0.016–0.032 (ambiguous) |

@@ -232,6 +232,13 @@ pub fn general_notes(p: &PartPmi) -> Vec<Row> {
     rows
 }
 
+/// The text a feature note's callout draws. NX exports its "between" symbol as the markup
+/// `<#h>` (NIST FTC-08 writes `L1<#h>L2` for "between L1 and L2", #516); the callout draws
+/// the ASME Y14.5 symbol. The semantic text keeps the source's string.
+fn drawn(text: &str) -> String {
+    text.replace("<#h>", "↔")
+}
+
 /// Face/feature-owned prose gets its own leadered callout rather than a block row.
 /// Typed writes migrate Notes to semantic-text attributes; JSON writes retain Notes.
 pub(crate) fn feature_notes(p: &PartPmi) -> Vec<(Row, FeatureId)> {
@@ -252,7 +259,7 @@ pub(crate) fn feature_notes(p: &PartPmi) -> Vec<(Row, FeatureId)> {
             rows.push((
                 Row {
                     source: Source::Attribute(i),
-                    text,
+                    text: drawn(&text),
                 },
                 feature,
             ));
@@ -263,7 +270,7 @@ pub(crate) fn feature_notes(p: &PartPmi) -> Vec<(Row, FeatureId)> {
             rows.push((
                 Row {
                     source: Source::Note(i),
-                    text: note.text.clone(),
+                    text: drawn(&note.text),
                 },
                 feature,
             ));

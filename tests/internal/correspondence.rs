@@ -295,6 +295,56 @@ fn stored_earlier_fingerprints_of_an_unchanged_part_give_verdict_unchanged() {
     );
 }
 
+/// A turned part compared with itself is unchanged under the identity (#503 review): the anchors
+/// lie on its axis, so the turn about it is free until it is resolved, and a hypothesis turned
+/// half way round must not lose to the end-for-end flip as equally far from the identity.
+#[test]
+fn a_turned_part_compared_with_itself_is_unchanged() {
+    let part = quiddity::read_step_file(&common::fixtures().join("specify/bearing-lm10uu.step.gz"))
+        .unwrap();
+    let prints = correspondence::recognise(&part).fingerprints;
+    let c = correspondence::correspond(&prints, &prints).unwrap();
+    assert_eq!(
+        c.verdict,
+        correspondence::Verdict::Unchanged,
+        "{:?}",
+        c.alignment
+    );
+    for i in 0..3 {
+        for j in 0..3 {
+            let identity = if i == j { 1.0 } else { 0.0 };
+            assert!(
+                (c.alignment.rotation[i][j] - identity).abs() < 1e-9,
+                "{:?}",
+                c.alignment
+            );
+        }
+    }
+    assert_eq!(
+        c.face_map(),
+        (0..prints.faces.len()).map(Some).collect::<Vec<_>>()
+    );
+}
+
+/// Of a symmetric part's twins, equally near the identity, the one keeping the files' face
+/// numbers is taken (#503): `prismatic_rot_y90` is `prismatic` turned +90° about Y, and the
+/// −90° turn that fits as well must not be taken and renumber its faces.
+#[test]
+fn a_tie_between_twins_keeps_the_face_numbers() {
+    let prints = |name: &str| {
+        let part = quiddity::read_step_file(&common::fixtures().join(name)).unwrap();
+        correspondence::recognise(&part).fingerprints
+    };
+    let (old, new) = (prints("prismatic.step"), prints("prismatic_rot_y90.step"));
+    let c = correspondence::correspond(&old, &new).unwrap();
+    assert_eq!(
+        c.face_map(),
+        (0..old.faces.len()).map(Some).collect::<Vec<_>>(),
+        "{:?}",
+        c.alignment
+    );
+}
+
 /// quiddity 0.5.4 recognised blends where 0.5.5 and later recognise fillets: each stored blend
 /// is paired with its fillet across families, as an adapted feature with a `family` change.
 #[test]
@@ -658,6 +708,41 @@ fn moved_is_told_from_exact_surfaces() {
         .unwrap()
         .faces[0];
     assert_eq!(c.faces[face].moved, Some(true));
+}
+
+/// #514: the gramil shaft shortened 2 mm at its far end. The motion matching the far end keeps
+/// 14 of 28 anchors, the file's placement (the near, cutter end) 13: about as well, so the
+/// revisions are compared as they lie in their files. No whole-part motion; the far end's plate
+/// and slot moved X −2, and the cutter end's hole, channel and section recess did not.
+#[test]
+fn a_shaft_shortened_at_its_far_end_is_read_in_its_files_placement() {
+    let (old, new) = revisions(
+        "revisions",
+        "gramil_shaft.old.step.gz",
+        "gramil_shaft.shorter.step.gz",
+    );
+    let c = correspondence::correspond(&old, &new).unwrap();
+    let a = &c.alignment;
+    assert!(a.found, "{a:?}");
+    assert!(a.translation.iter().all(|t| t.abs() < 1e-9), "{a:?}");
+    for i in 0..3 {
+        for j in 0..3 {
+            let want = if i == j { 1.0 } else { 0.0 };
+            assert!((a.rotation[i][j] - want).abs() < 1e-9, "{a:?}");
+        }
+    }
+    for id in ["plates/0", "slots/0"] {
+        let e = feature_entry(&c, id);
+        assert_eq!(e.moved, Some(true), "{e:?}");
+        let p = &e.changes["position"];
+        let dx = p.new[0].as_f64().unwrap() - p.old[0].as_f64().unwrap();
+        assert!((dx + 2.0).abs() < 1e-6, "{e:?}");
+    }
+    for id in ["holes/0", "channels/0", "section_recesses/0"] {
+        let e = feature_entry(&c, id);
+        assert_eq!(e.class, Class::Carried, "{e:?}");
+        assert_eq!(e.moved, Some(false), "{e:?}");
+    }
 }
 
 /// Specify's `small_and_unaligned_moves_are_reported` (pocket_moved), at the level of facts: a
