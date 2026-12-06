@@ -68,10 +68,10 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
-- Volume probes no longer split each slice where the planes of two faces meet outside either
-  face. A many-sided blind pocket's cavity check sampled ~28,000 lines per slice, nearly all at
-  such points; the 194-sided pocket's evidence run is now about 10× faster. Answers are unchanged
-  (#530).
+- A planar volume probe (a box, a straight-sided prism or an all-planar solid) no longer splits
+  each slice where the planes of two faces meet outside either face. A many-sided blind pocket's
+  cavity check sampled ~28,000 lines per slice, nearly all at such points; the 194-sided
+  pocket's evidence run now takes about 1/19 of the work. Answers are unchanged (#530).
 - `fills_at_most` tries the widest slabs first when it looks for an early answer. It tried them
   by position, so a box and its mirror image could differ about 20-fold in cost; answers are
   unchanged (#529).
