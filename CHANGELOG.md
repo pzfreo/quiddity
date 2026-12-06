@@ -60,6 +60,10 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- `file_api::recognise_with_evidence_file`/`_bytes` (Python `recognise_with_evidence`),
+  `file_api::evidence_file*` (`quiddity evidence`) and Python `evidence` no longer hold a second
+  copy of a STEP part's geometry when the file has master trims: the loaded part is converted to
+  its recognition form in place, as `quiddity FILE` already did. Output is unchanged (#527).
 - The `pmi read` finding for a derived feature's explicit geometry no longer stops
   mid-sentence: "…the derivation is kept without it" (#519).
 - A part frame's gauge representatives now move with the part (#503). Where the part leaves an
