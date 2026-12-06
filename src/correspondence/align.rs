@@ -591,6 +591,18 @@ pub fn align_all(
             return (m, alignment, Vec::new());
         }
     };
+    // The file's own placement explains the change about as well (#514): CAD exports seldom
+    // move a part, so its coordinates are evidence. Kept when the identity, by the same inlier
+    // test, leaves at least `Thresholds::file_placement` of the best motion's inliers in place.
+    let (m, count) = {
+        let kept = c.inliers(&Motion::IDENTITY, tol, cos_tol).0;
+        if kept < count && kept >= th.min_inliers && kept as f64 >= th.file_placement * count as f64
+        {
+            (Motion::IDENTITY, kept)
+        } else {
+            (m, count)
+        }
+    };
     // Refine on every inlier, then recount.
     let (_, _, kept) = c.inliers(&m, tol, cos_tol);
     let to = c.new_points(&kept, scale);

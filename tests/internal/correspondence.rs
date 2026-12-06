@@ -691,6 +691,41 @@ fn moved_is_told_from_exact_surfaces() {
     assert_eq!(c.faces[face].moved, Some(true));
 }
 
+/// #514: the gramil shaft shortened 2 mm at its far end. The motion matching the far end keeps
+/// 14 of 28 anchors, the file's placement (the near, cutter end) 13: about as well, so the
+/// revisions are compared as they lie in their files. No whole-part motion; the far end's plate
+/// and slot moved X −2, and the cutter end's hole, channel and section recess did not.
+#[test]
+fn a_shaft_shortened_at_its_far_end_is_read_in_its_files_placement() {
+    let (old, new) = revisions(
+        "revisions",
+        "gramil_shaft.old.step.gz",
+        "gramil_shaft.shorter.step.gz",
+    );
+    let c = correspondence::correspond(&old, &new).unwrap();
+    let a = &c.alignment;
+    assert!(a.found, "{a:?}");
+    assert!(a.translation.iter().all(|t| t.abs() < 1e-9), "{a:?}");
+    for i in 0..3 {
+        for j in 0..3 {
+            let want = if i == j { 1.0 } else { 0.0 };
+            assert!((a.rotation[i][j] - want).abs() < 1e-9, "{a:?}");
+        }
+    }
+    for id in ["plates/0", "slots/0"] {
+        let e = feature_entry(&c, id);
+        assert_eq!(e.moved, Some(true), "{e:?}");
+        let p = &e.changes["position"];
+        let dx = p.new[0].as_f64().unwrap() - p.old[0].as_f64().unwrap();
+        assert!((dx + 2.0).abs() < 1e-6, "{e:?}");
+    }
+    for id in ["holes/0", "channels/0", "section_recesses/0"] {
+        let e = feature_entry(&c, id);
+        assert_eq!(e.class, Class::Carried, "{e:?}");
+        assert_eq!(e.moved, Some(false), "{e:?}");
+    }
+}
+
 /// Specify's `small_and_unaligned_moves_are_reported` (pocket_moved), at the level of facts: a
 /// plate with only two anchor holes finds no alignment, so its pocket, moved 3 mm in X, is
 /// carried, but its faces moved in the parts' own frames, and `unaligned_position` says where it

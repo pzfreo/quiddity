@@ -55,6 +55,18 @@ rebind.
   changes area) is still aligned by its holes' axes and its side planes, also when the new
   revision was saved turned.
 - **Accept it** when enough fingerprints agree under it.
+- **Prefer the file's placement** (#514) when it explains the change about as well. CAD exports
+  seldom move a part, so the files' coordinates are evidence. The identity is scored with the
+  same inlier test as every hypothesis (each anchor counted once, within `position_tol` and
+  `angle_tol`); it replaces the best motion when it has fewer inliers but at least
+  `Thresholds::file_placement` (0.9) of the best motion's count, and at least `min_inliers`.
+  (On a tie the identity already wins as the motion nearest it.) The gramil shaft shortened
+  2 mm at its far end is the case: the motion matching the far end keeps 14 of its 28 anchors,
+  the file's placement (the cutter end) 13, so the two are compared as they lie in their files
+  and the far end's plate and slot have moved X −2, rather than the whole part moving and the
+  cutter end's hole, channel and recess moving X +2. On every other revision pair in quiddity's
+  and Specify's fixtures the identity keeps either all of the best motion's inliers or none, so
+  no other reading changed.
 - **Otherwise** use the identity and mark the result `unaligned`, which down-weights positions in
   the costs below. This is what happens when nothing survives (no three anchors agree): the
   matching then guesses by position in the identity frame, which is right only if the new
@@ -558,6 +570,7 @@ remain mandatory. Python-written fingerprints remain readable test inputs.
 | `anchor_candidates` | 4 | keeps two- and four-fold symmetric faces as anchors |
 | `turn_candidates` | 64 | a turned part's off-axis repeats (24 alike holes on the spool's two flanges) vote for the turn |
 | `min_inliers`, `min_inlier_fraction` | 3, 0.5 | aligned revision pairs keep ≥ 55% (with the surviving lines and planes) |
+| `file_placement` | 0.9 | the file's placement kept at ≥ 90% of the best motion's inliers: gramil_shaft shortened keeps 13 of 14; every other fixture pair has the identity at 0 or equal (#514) |
 | `placement_reach`, `unaligned_placement` | 0.25 × scale, 0.1 | a whole-reach move costs 1 |
 | `cutoff` | 1.0 | matched revision costs are 0.06–0.5 |
 | `margin` | 0.05 | unaligned swaps: 20 mm apart 0.064 (kept), 5–10 mm 0.016–0.032 (ambiguous) |
