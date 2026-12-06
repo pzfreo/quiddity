@@ -3754,10 +3754,13 @@ fn step_file_bytes(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
     decode_step_file_bytes(path, std::fs::read(path)?)
 }
 
-/// Decode a file's byte snapshot, gunzipping only when its path ends in `.gz`.
+/// Decode a file's byte snapshot, gunzipping only when its path ends in `.gz` (in any case).
 /// Callers can hash the original bytes before consuming them here, without rereading the file.
 pub fn decode_step_file_bytes(path: &std::path::Path, bytes: Vec<u8>) -> std::io::Result<Vec<u8>> {
-    if path.extension().is_some_and(|e| e == "gz") {
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("gz"))
+    {
         use std::io::Read;
         let mut out = Vec::new();
         flate2::read::GzDecoder::new(&bytes[..]).read_to_end(&mut out)?;
@@ -3787,6 +3790,20 @@ impl Component {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_gz_name_is_gunzipped_in_any_case() {
+        use std::io::Write;
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gz.write_all(b"ISO-10303-21;").unwrap();
+        let gz = gz.finish().unwrap();
+        for name in ["a.step.gz", "A.STP.GZ", "a.step.Gz"] {
+            let text = super::decode_step_file_bytes(std::path::Path::new(name), gz.clone());
+            assert_eq!(text.unwrap(), b"ISO-10303-21;", "{name}");
+        }
+        let plain = super::decode_step_file_bytes(std::path::Path::new("a.step"), b"x".to_vec());
+        assert_eq!(plain.unwrap(), b"x");
+    }
+
     #[cfg(feature = "presentation")]
     #[test]
     fn pmi_writer_shares_one_geometry_parse_between_parts() {
