@@ -68,6 +68,26 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- `pmi write --mode replace` (with presentation removed, the default) no longer keeps a source
+  callout that presented a replaced shape aspect when its other links go only to shape aspects
+  the reader skips (no geometry, nothing but the callout uses them): those links go with it
+  (#517). On NIST FTC-08 the source L1 and L2 labels no longer stand beside the generated ones
+  (69 callouts read back, now 67: the 65 written plus the hatched L1–L2 region and the general
+  notes block). The generated L2 label moves, as it no longer avoids the old one.
+  No other NIST AP242, CAx-IF or KTH file's add, replace or remove output changes.
+- `pmi write` no longer draws a part's notes a second time when the file keeps a source notes
+  block that presents them (#517). A kept source callout linked to a read semantic text holding
+  numbered notes takes the notes it states (the same item, or whole notes equal once NX markup
+  is stripped); a general note it does not state is added to its own callout as one more
+  annotation occurrence, named by its text, under the block's lowest ink along its text
+  direction, left-aligned, numbered on, at its text height (estimated from its filled-triangle
+  text). A feature note it states only in part keeps the rest as its feature note. The written
+  "PMI callouts" model holds the block's annotation plane and links the block to its notes item,
+  so a second replace of the written file finds the block again and draws nothing more. On
+  NIST FTC-08 replace and add no longer write the generated notes callout beside the NX block
+  'Note (55)'; no other generated callout moves, and no other NIST AP242, CAx-IF or KTH file's
+  add, replace or remove output changes. The preview (`json::presentation::generated`) has no
+  source file and still lays the notes out.
 - `correspond` no longer lets hypothesis order or round-off choose between a symmetric part's
   twins (#503). Of motions equally near the identity (within the position tolerance as a
   fraction of the scale), the one taking more faces onto the face of the same number wins, as

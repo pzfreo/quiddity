@@ -703,7 +703,7 @@
     "tests/fixtures/references/pmi.json": "ab418c1d1c6410f43cecdcf750caae32e28f6094386899efb64664382c6152ae",
     "tests/fixtures/references/pmi_geometry_exemptions.json": "f8420912db95d21780370af4095bf80d5494938d27124f9cb1df130d9d64818e",
     "tests/fixtures/references/pmi_write-presentation.json": "04f8d06ff96b70a856fd6c77a84be12415c1bb09ff1579f037f77307ac9be03b",
-    "tests/fixtures/references/pmi_write.json": "3b12a4caeb3cc357be3fb3ceeb41ad2b1a51c054db3cae85af6ff257e65be4c5",
+    "tests/fixtures/references/pmi_write.json": "ca147340dd408899639cdcdf1986808035f7f187429594807bf841e1a68fe889",
     "tests/fixtures/references/recess_document_motion.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
     "tests/fixtures/references/recess_geometry_motion.json": "88ec24e5dc554141f8ce5bbd7ebbca8a3d01ad2a38bf00739a0b8f16c42b633c",
     "tests/fixtures/references/recognition_evidence_motion.json": "fda546d635ae8236f7c824e1b238659176012e14972d702d5b93655ef31ff276",
