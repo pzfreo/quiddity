@@ -101,6 +101,9 @@ mod upgrade;
 #[path = "authoring.rs"]
 mod authoring;
 
+#[cfg(feature = "presentation")]
+#[path = "notes_merge.rs"]
+mod notes_merge;
 #[path = "notes_view.rs"]
 mod notes_view;
 pub(crate) use authoring::model_refusals;
@@ -3220,6 +3223,9 @@ struct PartPlan<'a> {
     /// Add: the part's PMI as read, whose datums' planes callouts measure from.
     #[cfg(feature = "presentation")]
     existing_pmi: Option<PartPmi>,
+    /// #517: the part's attributes as read, with their source instances.
+    #[cfg(feature = "presentation")]
+    source_attributes: Vec<(AttributeSet, Vec<u64>)>,
 }
 
 impl<'a> PartPlan<'a> {
@@ -3329,6 +3335,13 @@ impl<'a> PartPlan<'a> {
             system_names: BTreeSet::new(),
             #[cfg(feature = "presentation")]
             existing_pmi: None,
+            #[cfg(feature = "presentation")]
+            source_attributes: read.parts[id.0]
+                .attributes
+                .iter()
+                .cloned()
+                .zip(read.provenance.parts[id.0].attributes.iter().cloned())
+                .collect(),
         };
         if mode == Mode::Replace {
             let old = &read.parts[id.0];
@@ -5100,7 +5113,7 @@ impl<'a> PartPlan<'a> {
         }
         // #348: the one placement, shared with `json::presentation::generated`.
         #[cfg(feature = "presentation")]
-        let (mut graphics, mut anchors, surface_ink, note_pieces, text_height) = {
+        let (mut graphics, mut anchors, surface_ink, note_pieces, text_height, notes_merge) = {
             use crate::presentation::plan::{self, Key};
             let mut keys: BTreeMap<R, Key> = BTreeMap::new();
             for (i, (r, _, _)) in symbols.iter().enumerate() {
@@ -5153,6 +5166,27 @@ impl<'a> PartPlan<'a> {
                 Some(part) => plan::feature_axis(part, self.pmi, f),
                 None => self.feature_axis(f),
             };
+            // #517: a kept source notes block takes the notes it states and the new ones.
+            let mut warnings = Vec::new();
+            let blocks =
+                notes_merge::blocks(self.doc, em.removed, &self.source_attributes, &mut warnings);
+            let placed_notes = source
+                .iter()
+                .flat_map(|g: &plan::Graphic| g.0.iter())
+                .filter_map(|k| match *k {
+                    Key::Property(s) => Some(s),
+                    _ => None,
+                })
+                .collect();
+            let mut merge = notes_merge::merge(&blocks, self.pmi, &placed_notes);
+            report.presentation_warnings.extend(warnings);
+            report
+                .presentation_warnings
+                .extend(std::mem::take(&mut merge.warnings));
+            let mut kept = kept_callout_points(self.doc, em.removed);
+            if !merge.ink.is_empty() {
+                kept.push(merge.ink.clone());
+            }
             let out = plan::layout(plan::Input {
                 part: part_ref,
                 pmi: self.pmi,
@@ -5167,7 +5201,8 @@ impl<'a> PartPlan<'a> {
                 measurements,
                 retained: &self.retained_dimensions,
                 placed: source,
-                kept: kept_callout_points(self.doc, em.removed),
+                kept,
+                merged: merge.merged.clone(),
                 obstacles: Vec::new(),
                 clear_space: self.clear_space,
                 draws_in_clear_space: self.draws_in_clear_space,
@@ -5216,7 +5251,14 @@ impl<'a> PartPlan<'a> {
             for (k, lines) in out.note_pieces {
                 note_pieces.entry(r_of(&k)?).or_default().extend(lines);
             }
-            (graphics, anchors, surface_ink, note_pieces, out.text_height)
+            (
+                graphics,
+                anchors,
+                surface_ink,
+                note_pieces,
+                out.text_height,
+                (blocks, merge),
+            )
         };
         // A dimension with no stated text has no new ink to place. Its source
         // presentation can still be retained and linked to the written dimension.
@@ -5231,6 +5273,8 @@ impl<'a> PartPlan<'a> {
                 keep
             });
         }
+        #[cfg(feature = "presentation")]
+        self.merge_notes(em, &notes_merge.0, &notes_merge.1)?;
         if graphics.is_empty() {
             return Ok(());
         }
@@ -5758,6 +5802,128 @@ impl<'a> PartPlan<'a> {
                 };
                 em.simple(entity, &attributes)?;
             }
+        }
+        Ok(())
+    }
+
+    /// #517: the notes added to a kept source notes block, as one more annotation occurrence
+    /// of its callout. No link is added: the block's model already links the callout
+    /// (item_identified_representation_usage.UR1 allows one link per model and callout).
+    #[cfg(feature = "presentation")]
+    fn merge_notes(
+        &self,
+        em: &mut Emitter<'_>,
+        blocks: &[notes_merge::Block],
+        merge: &notes_merge::Merge,
+    ) -> Result<(), WriteError> {
+        if let Some((b, _)) = &merge.added {
+            let block = &blocks[*b];
+            let styles = block
+                .styles
+                .clone()
+                .ok_or_else(|| WriteError::Internal("notes block without styles".into()))?;
+            let set_name = presented_type("note");
+            let occurrence = if block.polyline {
+                let mut curves = Vec::new();
+                for line in &merge.ink {
+                    let mut points = Vec::new();
+                    for &q in line {
+                        points.push(em.simple(
+                            "cartesian_point",
+                            &[
+                                ("name", s("")),
+                                ("coordinates", A::List(q.map(A::Real).to_vec())),
+                            ],
+                        )?);
+                    }
+                    curves.push(em.simple(
+                        "polyline",
+                        &[("name", s(set_name)), ("points", refs(points))],
+                    )?);
+                }
+                let set = em.simple(
+                    "geometric_curve_set",
+                    &[("name", s(set_name)), ("elements", refs(curves))],
+                )?;
+                em.simple(
+                    "annotation_curve_occurrence",
+                    &[
+                        ("name", s("General notes")),
+                        ("styles", styles),
+                        ("item", set.a()),
+                    ],
+                )?
+            } else {
+                let coordinates: Vec<A> = merge
+                    .ink
+                    .iter()
+                    .flatten()
+                    .map(|p| A::List(p.map(A::Real).to_vec()))
+                    .collect();
+                let mut strips = Vec::new();
+                let mut first = 1i64;
+                for l in &merge.ink {
+                    strips.push(A::List(
+                        (0..l.len() as i64).map(|k| A::Integer(first + k)).collect(),
+                    ));
+                    first += l.len() as i64;
+                }
+                let list = em.simple(
+                    "coordinates_list",
+                    &[
+                        ("name", s("")),
+                        ("npoints", A::Integer(coordinates.len() as i64)),
+                        ("position_coords", A::List(coordinates)),
+                    ],
+                )?;
+                let curves = em.simple(
+                    "tessellated_curve_set",
+                    &[
+                        ("name", s(set_name)),
+                        ("coordinates", list.a()),
+                        ("line_strips", A::List(strips)),
+                    ],
+                )?;
+                let set = em.simple(
+                    "tessellated_geometric_set",
+                    &[("name", s(set_name)), ("children", refs([curves]))],
+                )?;
+                em.simple(
+                    "tessellated_annotation_occurrence",
+                    &[
+                        ("name", s("General notes")),
+                        ("styles", styles),
+                        ("item", set.a()),
+                    ],
+                )?
+            };
+            let record = em
+                .kept_rewrites
+                .get(&block.callout)
+                .or_else(|| self.doc.get(block.callout))
+                .cloned()
+                .ok_or_else(|| WriteError::Internal("missing notes block".into()))?;
+            let RawEntity::Simple {
+                id,
+                name,
+                mut attributes,
+            } = record
+            else {
+                return Err(WriteError::Internal("complex notes block".into()));
+            };
+            let Some(A::List(contents)) = attributes.get_mut(1) else {
+                return Err(WriteError::Internal("notes block without contents".into()));
+            };
+            contents.push(occurrence.a());
+            em.kept_rewrites.insert(
+                block.callout,
+                RawEntity::Simple {
+                    id,
+                    name,
+                    attributes,
+                },
+            );
+            em.view_edits.insert(block.callout);
         }
         Ok(())
     }
@@ -8672,189 +8838,193 @@ impl<'a> PartPlan<'a> {
 /// Read only: reserve foreign presentation without moving or restating it.
 #[cfg(feature = "presentation")]
 fn kept_callout_points(doc: &Document, removed: &BTreeSet<u64>) -> Vec<Vec<Vec<[f64; 3]>>> {
+    doc.ids()
+        .filter(|id| {
+            !removed.contains(id)
+                && (is_a(doc, *id, "draughting_callout") || is_a(doc, *id, "annotation_occurrence"))
+        })
+        .map(|root| kept_callout_ink(doc, removed, root))
+        .collect()
+}
+
+/// A kept callout's (or occurrence's) ink, file units.
+#[cfg(feature = "presentation")]
+fn kept_callout_ink(doc: &Document, removed: &BTreeSet<u64>, root: u64) -> Vec<Vec<[f64; 3]>> {
     use crate::geom;
-    let mut out = Vec::new();
-    let roots = doc.ids().filter(|id| {
-        !removed.contains(id)
-            && (is_a(doc, *id, "draughting_callout") || is_a(doc, *id, "annotation_occurrence"))
-    });
-    for root in roots {
-        let mut ink = Vec::new();
-        let identity = ([0.; 3], [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]);
-        let mut stack = vec![(root, identity, false)];
-        let mut seen = BTreeSet::new();
-        while let Some((id, mut frame, leaving)) = stack.pop() {
-            if leaving {
-                seen.remove(&id);
-                continue;
-            }
-            if removed.contains(&id) || !seen.insert(id) {
-                continue;
-            }
-            stack.push((id, frame, true));
-            let transform = |frame: ([f64; 3], [[f64; 3]; 3]), p: [f64; 3]| {
-                (0..3).fold(frame.0, |q, k| geom::add(q, geom::scale(frame.1[k], p[k])))
-            };
-            let location = attr_ref(doc, id, "repositioned_tessellated_item", "location");
-            if let Some(location) = location {
-                let origin = attr_ref(doc, location, "placement", "location")
-                    .and_then(|p| point_of(doc, p))
-                    .unwrap_or([0.; 3]);
-                let direction = |field, default| {
-                    attr_ref(doc, location, "axis2_placement_3d", field)
-                        .and_then(|d| {
-                            let A::List(v) = attr(doc, d, "direction", "direction_ratios")? else {
-                                return None;
-                            };
-                            let mut xyz = [0.; 3];
-                            for (i, a) in v.iter().take(3).enumerate() {
-                                xyz[i] = match a {
-                                    A::Real(x) => *x,
-                                    A::Integer(x) => *x as f64,
-                                    _ => return None,
-                                };
-                            }
-                            geom::unit(xyz)
-                        })
-                        .unwrap_or(default)
-                };
-                let z = direction("axis", [0., 0., 1.]);
-                let x = direction("ref_direction", [1., 0., 0.]);
-                let y = geom::unit(geom::cross(z, x)).unwrap_or([0., 1., 0.]);
-                let x = geom::cross(y, z);
-                let basis = [x, y, z].map(|v| geom::sub(transform(frame, v), frame.0));
-                frame = (transform(frame, origin), basis);
-            }
-            let number = |a: &A| match a {
-                A::Real(x) => Some(*x),
-                A::Integer(x) => Some(*x as f64),
-                _ => None,
-            };
-            let xyz = |a: &A| {
-                let A::List(v) = a else { return None };
-                Some([number(v.first()?)?, number(v.get(1)?)?, number(v.get(2)?)?])
-            };
-            if is_a(doc, id, "polyline") {
-                let points: Option<Vec<_>> = attr_refs(doc, id, "polyline", "points")
-                    .into_iter()
-                    .map(|p| point_of(doc, p).map(|p| transform(frame, p)))
-                    .collect();
-                if let Some(points) = points {
-                    ink.push(points);
-                }
-                continue;
-            }
-            if is_a(doc, id, "tessellated_curve_set") {
-                let coords = attr_ref(doc, id, "tessellated_curve_set", "coordinates")
-                    .and_then(|c| attr(doc, c, "coordinates_list", "position_coords"));
-                if let (Some(A::List(coords)), Some(A::List(strips))) = (
-                    coords,
-                    attr(doc, id, "tessellated_curve_set", "line_strips"),
-                ) {
-                    // Keep strip boundaries and original indices. A coordinate
-                    // array is not a polyline and must not join unrelated glyphs.
-                    for strip in strips {
-                        let A::List(indices) = strip else { continue };
-                        let points: Option<Vec<_>> = indices
-                            .iter()
-                            .map(|index| {
-                                let A::Integer(index) = index else {
-                                    return None;
-                                };
-                                let index = usize::try_from(*index).ok()?.checked_sub(1)?;
-                                xyz(coords.get(index)?).map(|p| transform(frame, p))
-                            })
-                            .collect();
-                        if let Some(points) = points {
-                            ink.push(points);
-                        }
-                    }
-                }
-                continue;
-            }
-            let curve = attr_ref(doc, id, "trimmed_curve", "basis_curve").unwrap_or(id);
-            if let Some(position) = attr_ref(doc, curve, "conic", "position") {
-                let origin =
-                    attr_ref(doc, position, "placement", "location").and_then(|p| point_of(doc, p));
-                let direction = |field, fallback| {
-                    attr_ref(doc, position, "axis2_placement_3d", field)
-                        .and_then(|d| attr(doc, d, "direction", "direction_ratios"))
-                        .and_then(xyz)
-                        .and_then(geom::unit)
-                        .unwrap_or(fallback)
-                };
-                let z = direction("axis", [0., 0., 1.]);
-                let x = direction("ref_direction", [1., 0., 0.]);
-                let y = geom::unit(geom::cross(z, x)).unwrap_or([0., 1., 0.]);
-                let x = geom::cross(y, z);
-                let rx = attr(doc, curve, "circle", "radius")
-                    .or_else(|| attr(doc, curve, "ellipse", "semi_axis_1"))
-                    .and_then(number);
-                let ry = attr(doc, curve, "circle", "radius")
-                    .or_else(|| attr(doc, curve, "ellipse", "semi_axis_2"))
-                    .and_then(number);
-                if let (Some(origin), Some(rx), Some(ry)) = (origin, rx, ry) {
-                    let trim = |field| {
-                        let A::List(values) = attr(doc, id, "trimmed_curve", field)? else {
+    let mut ink = Vec::new();
+    let identity = ([0.; 3], [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]);
+    let mut stack = vec![(root, identity, false)];
+    let mut seen = BTreeSet::new();
+    while let Some((id, mut frame, leaving)) = stack.pop() {
+        if leaving {
+            seen.remove(&id);
+            continue;
+        }
+        if removed.contains(&id) || !seen.insert(id) {
+            continue;
+        }
+        stack.push((id, frame, true));
+        let transform = |frame: ([f64; 3], [[f64; 3]; 3]), p: [f64; 3]| {
+            (0..3).fold(frame.0, |q, k| geom::add(q, geom::scale(frame.1[k], p[k])))
+        };
+        let location = attr_ref(doc, id, "repositioned_tessellated_item", "location");
+        if let Some(location) = location {
+            let origin = attr_ref(doc, location, "placement", "location")
+                .and_then(|p| point_of(doc, p))
+                .unwrap_or([0.; 3]);
+            let direction = |field, default| {
+                attr_ref(doc, location, "axis2_placement_3d", field)
+                    .and_then(|d| {
+                        let A::List(v) = attr(doc, d, "direction", "direction_ratios")? else {
                             return None;
                         };
-                        values.iter().find_map(|v| match v {
-                            A::Typed { value, .. } => number(value),
-                            A::EntityRef(p) => point_of(doc, *p).map(|p| {
-                                let d = geom::sub(p, origin);
-                                libm::atan2(geom::dot(d, y) / ry, geom::dot(d, x) / rx)
-                            }),
-                            _ => number(v),
-                        })
-                    };
-                    let angles = if curve == id {
-                        Some((0., std::f64::consts::TAU))
-                    } else {
-                        trim("trim_1").zip(trim("trim_2"))
-                    };
-                    if let Some((mut a, mut b)) = angles {
-                        if attr_enum(doc, id, "trimmed_curve", "sense_agreement") == Some("F") {
-                            std::mem::swap(&mut a, &mut b);
+                        let mut xyz = [0.; 3];
+                        for (i, a) in v.iter().take(3).enumerate() {
+                            xyz[i] = match a {
+                                A::Real(x) => *x,
+                                A::Integer(x) => *x as f64,
+                                _ => return None,
+                            };
                         }
-                        let span = if (b - a).abs() >= std::f64::consts::TAU - 1e-9 {
-                            std::f64::consts::TAU
-                        } else {
-                            (b - a).rem_euclid(std::f64::consts::TAU)
-                        };
-                        ink.push(
-                            (0..=64)
-                                .map(|i| {
-                                    let t = a + span * f64::from(i) / 64.;
-                                    transform(
-                                        frame,
-                                        geom::add(
-                                            origin,
-                                            geom::add(
-                                                geom::scale(x, rx * libm::cos(t)),
-                                                geom::scale(y, ry * libm::sin(t)),
-                                            ),
-                                        ),
-                                    )
-                                })
-                                .collect(),
-                        );
+                        geom::unit(xyz)
+                    })
+                    .unwrap_or(default)
+            };
+            let z = direction("axis", [0., 0., 1.]);
+            let x = direction("ref_direction", [1., 0., 0.]);
+            let y = geom::unit(geom::cross(z, x)).unwrap_or([0., 1., 0.]);
+            let x = geom::cross(y, z);
+            let basis = [x, y, z].map(|v| geom::sub(transform(frame, v), frame.0));
+            frame = (transform(frame, origin), basis);
+        }
+        let number = |a: &A| match a {
+            A::Real(x) => Some(*x),
+            A::Integer(x) => Some(*x as f64),
+            _ => None,
+        };
+        let xyz = |a: &A| {
+            let A::List(v) = a else { return None };
+            Some([number(v.first()?)?, number(v.get(1)?)?, number(v.get(2)?)?])
+        };
+        if is_a(doc, id, "polyline") {
+            let points: Option<Vec<_>> = attr_refs(doc, id, "polyline", "points")
+                .into_iter()
+                .map(|p| point_of(doc, p).map(|p| transform(frame, p)))
+                .collect();
+            if let Some(points) = points {
+                ink.push(points);
+            }
+            continue;
+        }
+        if is_a(doc, id, "tessellated_curve_set") {
+            let coords = attr_ref(doc, id, "tessellated_curve_set", "coordinates")
+                .and_then(|c| attr(doc, c, "coordinates_list", "position_coords"));
+            if let (Some(A::List(coords)), Some(A::List(strips))) = (
+                coords,
+                attr(doc, id, "tessellated_curve_set", "line_strips"),
+            ) {
+                // Keep strip boundaries and original indices. A coordinate
+                // array is not a polyline and must not join unrelated glyphs.
+                for strip in strips {
+                    let A::List(indices) = strip else { continue };
+                    let points: Option<Vec<_>> = indices
+                        .iter()
+                        .map(|index| {
+                            let A::Integer(index) = index else {
+                                return None;
+                            };
+                            let index = usize::try_from(*index).ok()?.checked_sub(1)?;
+                            xyz(coords.get(index)?).map(|p| transform(frame, p))
+                        })
+                        .collect();
+                    if let Some(points) = points {
+                        ink.push(points);
                     }
                 }
-                continue;
             }
-            if let Some(e) = doc.get(id) {
-                p21::visit_attributes(e, &mut |a| {
-                    if let A::EntityRef(next) = a
-                        && Some(*next) != location
-                    {
-                        stack.push((*next, frame, false));
-                    }
-                });
-            }
+            continue;
         }
-        out.push(ink);
+        let curve = attr_ref(doc, id, "trimmed_curve", "basis_curve").unwrap_or(id);
+        if let Some(position) = attr_ref(doc, curve, "conic", "position") {
+            let origin =
+                attr_ref(doc, position, "placement", "location").and_then(|p| point_of(doc, p));
+            let direction = |field, fallback| {
+                attr_ref(doc, position, "axis2_placement_3d", field)
+                    .and_then(|d| attr(doc, d, "direction", "direction_ratios"))
+                    .and_then(xyz)
+                    .and_then(geom::unit)
+                    .unwrap_or(fallback)
+            };
+            let z = direction("axis", [0., 0., 1.]);
+            let x = direction("ref_direction", [1., 0., 0.]);
+            let y = geom::unit(geom::cross(z, x)).unwrap_or([0., 1., 0.]);
+            let x = geom::cross(y, z);
+            let rx = attr(doc, curve, "circle", "radius")
+                .or_else(|| attr(doc, curve, "ellipse", "semi_axis_1"))
+                .and_then(number);
+            let ry = attr(doc, curve, "circle", "radius")
+                .or_else(|| attr(doc, curve, "ellipse", "semi_axis_2"))
+                .and_then(number);
+            if let (Some(origin), Some(rx), Some(ry)) = (origin, rx, ry) {
+                let trim = |field| {
+                    let A::List(values) = attr(doc, id, "trimmed_curve", field)? else {
+                        return None;
+                    };
+                    values.iter().find_map(|v| match v {
+                        A::Typed { value, .. } => number(value),
+                        A::EntityRef(p) => point_of(doc, *p).map(|p| {
+                            let d = geom::sub(p, origin);
+                            libm::atan2(geom::dot(d, y) / ry, geom::dot(d, x) / rx)
+                        }),
+                        _ => number(v),
+                    })
+                };
+                let angles = if curve == id {
+                    Some((0., std::f64::consts::TAU))
+                } else {
+                    trim("trim_1").zip(trim("trim_2"))
+                };
+                if let Some((mut a, mut b)) = angles {
+                    if attr_enum(doc, id, "trimmed_curve", "sense_agreement") == Some("F") {
+                        std::mem::swap(&mut a, &mut b);
+                    }
+                    let span = if (b - a).abs() >= std::f64::consts::TAU - 1e-9 {
+                        std::f64::consts::TAU
+                    } else {
+                        (b - a).rem_euclid(std::f64::consts::TAU)
+                    };
+                    ink.push(
+                        (0..=64)
+                            .map(|i| {
+                                let t = a + span * f64::from(i) / 64.;
+                                transform(
+                                    frame,
+                                    geom::add(
+                                        origin,
+                                        geom::add(
+                                            geom::scale(x, rx * libm::cos(t)),
+                                            geom::scale(y, ry * libm::sin(t)),
+                                        ),
+                                    ),
+                                )
+                            })
+                            .collect(),
+                    );
+                }
+            }
+            continue;
+        }
+        if let Some(e) = doc.get(id) {
+            p21::visit_attributes(e, &mut |a| {
+                if let A::EntityRef(next) = a
+                    && Some(*next) != location
+                {
+                    stack.push((*next, frame, false));
+                }
+            });
+        }
     }
-    out
+    ink
 }
 
 fn needs_callouts(p: &PartPmi) -> bool {

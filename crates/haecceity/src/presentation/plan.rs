@@ -50,6 +50,8 @@ pub(crate) struct Input<'a> {
     pub placed: Vec<Graphic>,
     /// Kept foreign callouts' ink, in file units: obstacles.
     pub kept: Vec<Vec<Vec<V3>>>,
+    /// Notes a kept source notes block takes (#517): no generated callout or notes row.
+    pub merged: BTreeSet<notes::Source>,
     /// Graphics already placed, fixed obstacles for everything laid out here (file units):
     /// their ink, plane normal and x axis, and their extension and dimension lines.
     pub obstacles: Vec<Obstacle>,
@@ -818,7 +820,7 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
         }
         for (row, feature) in notes::feature_notes(inp.pmi) {
             let property = Key::Property(row.source);
-            if is_placed(property) {
+            if is_placed(property) || inp.merged.contains(&row.source) {
                 continue;
             }
             if let Some(missing) = row
@@ -897,7 +899,7 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
         }
         let rows: Vec<_> = notes::general_notes(inp.pmi)
             .into_iter()
-            .filter(|r| !is_placed(Key::Property(r.source)))
+            .filter(|r| !is_placed(Key::Property(r.source)) && !inp.merged.contains(&r.source))
             .collect();
         if !rows.is_empty() {
             let c = notes::notes_block(&rows);

@@ -67,6 +67,14 @@ in [docs/alpha1.md](docs/alpha1.md).
   (69 callouts read back, now 67: the 65 written plus the hatched L1–L2 region and the general
   notes block). The generated L2 label moves, as it no longer avoids the old one.
   No other NIST AP242, CAx-IF or KTH file's add, replace or remove output changes.
+- `pmi write` no longer draws a part's notes a second time when the file keeps a source notes
+  block that presents them (#517): a kept source callout linked to a read semantic text holding
+  numbered notes takes the notes it states (the same item, or whole notes equal once NX markup
+  is stripped), and a note it does not state is added to its own callout as one more annotation
+  occurrence under it, numbered on, at its text height; no generated notes callout is written.
+  On NIST FTC-08 replace and add no longer write the generated notes callout beside the NX
+  block 'Note (55)' (17 instances and its link fewer). No other NIST AP242, CAx-IF or KTH
+  file's add, replace or remove output changes.
 - Recognition no longer depends on the part's placement in two ties (#504). A boss whose two
   ends are alike takes its free end from the part's face numbering, not from the file's axis
   sign. A circular face pattern whose sectors fit at more than one phase keeps the grouping
