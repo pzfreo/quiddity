@@ -1179,6 +1179,7 @@ fn arrange(
         placed: Vec::new(),
         kept: Vec::new(),
         merged: BTreeSet::new(),
+        remaining: std::collections::BTreeMap::new(),
         obstacles,
         clear_space: layout.clear_space_beside_text,
         draws_in_clear_space: layout.draws_in_clear_space,

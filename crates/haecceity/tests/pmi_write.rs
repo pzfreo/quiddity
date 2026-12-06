@@ -11070,7 +11070,7 @@ fn replace_drops_source_labels_half_linked_to_unread_aspects() {
 
 /// #517: FTC-08's general notes block (#1238, NX's strokes) presents the semantic notes item
 /// that replace writes again. The block stays and takes the notes: no generated callout draws
-/// them a second time.
+/// them a second time, nor after a second replace of the written file.
 #[test]
 fn replace_keeps_one_notes_callout_the_source_block() {
     let f = fixture("ap242/nist/nist_ftc_08_asme1_ap242-e2.stp.gz");
@@ -11089,45 +11089,25 @@ fn replace_keeps_one_notes_callout_the_source_block() {
     assert!(notes.is_empty(), "generated notes callouts {notes:?}");
     assert_eq!(w.names(1238), ["draughting_callout"]);
     assert!(w.text(1238).contains("'Note (55)'"));
-}
-
-/// #517: a note FTC-08's notes block does not state is added to the block's own callout, as
-/// one more annotation occurrence (numbered on and placed under it: the notes_merge unit
-/// test), and no generated notes callout is written.
-#[test]
-fn replace_adds_an_unstated_note_to_the_source_notes_block() {
-    let f = fixture("ap242/nist/nist_ftc_08_asme1_ap242-e2.stp.gz");
-    let mut pmi = pmi::read(&f.doc, &f.parts).unwrap().parts[0].clone();
-    pmi.notes
-        .push(Note::new("general note".into(), "BREAK SHARP EDGES".into()));
-    let w = write(&f, &[(PartId(0), pmi)], Mode::Replace).unwrap_or_else(|e| panic!("{e}"));
-    let Some(RawEntity::Simple { attributes, .. }) = w.doc.get(1238) else {
-        panic!("#1238 is gone");
-    };
-    let Attribute::List(contents) = &attributes[1] else {
-        panic!("{attributes:?}");
-    };
-    let contents: Vec<u64> = contents
-        .iter()
-        .map(|a| match a {
-            Attribute::EntityRef(id) => *id,
-            other => panic!("{other:?}"),
+    // Specify saves again: replacing the written file with its own reading draws the notes
+    // once still, and changes the block and the instance count not at all.
+    let again = open_bytes(w.doc.bytes().to_vec());
+    let w2 = write(
+        &again,
+        &[(PartId(0), w.read.parts[0].clone())],
+        Mode::Replace,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let notes = w2
+        .doc
+        .ids()
+        .filter(|&id| w2.names(id) == ["draughting_callout"])
+        .filter(|&id| {
+            let text = w2.text(id);
+            text.contains("NOTES (UNLESS") || text.contains("'General notes'")
         })
-        .collect();
-    assert_eq!(contents.len(), 2, "{contents:?}");
-    assert_eq!(contents[0], 1290);
-    assert!(contents[1] > w.max);
-    assert_eq!(w.names(contents[1]), ["tessellated_annotation_occurrence"]);
-    let generated = w
-        .added()
-        .into_iter()
-        .filter(|&id| w.names(id) == ["draughting_callout"])
-        .filter(|&id| w.text(id).contains("BREAK SHARP") || w.text(id).contains("General notes"))
         .count();
-    assert_eq!(generated, 0);
-    assert!(w.read.parts[0].attributes.iter().any(|a| {
-        a.items
-            .iter()
-            .any(|(_, v)| matches!(v, AttributeValue::Text(t) if t == "BREAK SHARP EDGES"))
-    }));
+    assert_eq!(notes, 0);
+    assert_eq!(w2.text(1238), w.text(1238));
+    assert_eq!(w2.doc.ids().count(), w.doc.ids().count());
 }

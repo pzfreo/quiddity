@@ -5203,6 +5203,7 @@ impl<'a> PartPlan<'a> {
                 placed: source,
                 kept,
                 merged: merge.merged.clone(),
+                remaining: merge.remaining.clone(),
                 obstacles: Vec::new(),
                 clear_space: self.clear_space,
                 draws_in_clear_space: self.draws_in_clear_space,
@@ -5671,6 +5672,34 @@ impl<'a> PartPlan<'a> {
             planes.push(plane);
             notes_planes.push((plane, note_elements));
         }
+        // #517: a kept notes block that takes notes is linked to the first of them from the
+        // written model, its annotation plane an item there too (UR1: one link per model and
+        // callout, and the block's own model links it already). A later write knows the block
+        // by this link, and the notes added to it by its added occurrence's name.
+        #[cfg(feature = "presentation")]
+        let block_links: Vec<(R, u64, u64)> = {
+            let (blocks, merge) = &notes_merge;
+            let mut out = Vec::new();
+            for (source, b) in &merge.links {
+                let block = &blocks[*b];
+                let Some(plane) = block.plane else {
+                    report.presentation_warnings.push(format!(
+                        "notes block #{}: in no annotation plane; not linked to its notes",
+                        block.callout
+                    ));
+                    continue;
+                };
+                let definition = *_st
+                    .properties
+                    .get(source)
+                    .ok_or_else(|| WriteError::Internal(format!("{source:?} was not written")))?;
+                // UR1: one link per model and callout, the first (structural first).
+                if !out.iter().any(|&(_, _, c)| c == block.callout) {
+                    out.push((definition, plane, block.callout));
+                }
+            }
+            out
+        };
         // #418: Add and the JSON path put their callouts in the part's existing written
         // "PMI callouts" view (the one holding its own camera, #407), never in a numbered copy.
         #[cfg(feature = "presentation")]
@@ -5686,10 +5715,28 @@ impl<'a> PartPlan<'a> {
         } {
             written_callouts_model(self.doc, em.removed, self.context, self.def.shape)
         } else {
-            None
+            // #517: Replace extends the written model that holds a notes block's plane (an
+            // earlier write linked the block from it), as the removal left it.
+            written_callouts_model(self.doc, em.removed, self.context, self.def.shape).filter(
+                |&m| {
+                    block_links.iter().any(|&(_, plane, _)| {
+                        attr_refs(self.doc, m, "representation", "items").contains(&plane)
+                    })
+                },
+            )
         };
         #[cfg(not(feature = "presentation"))]
         let reused = None;
+        #[cfg(feature = "presentation")]
+        for &(_, plane, _) in &block_links {
+            let item = em.reference(plane)?;
+            let held = reused.is_some_and(|m| {
+                attr_refs(self.doc, m, "representation", "items").contains(&plane)
+            });
+            if !held && !planes.contains(&item) {
+                planes.push(item);
+            }
+        }
         let model = if let Some(existing) = reused {
             let record = em
                 .kept_rewrites
@@ -5803,6 +5850,30 @@ impl<'a> PartPlan<'a> {
                 em.simple(entity, &attributes)?;
             }
         }
+        #[cfg(feature = "presentation")]
+        for (definition, _, callout) in block_links {
+            const LINK: &str = "item_identified_representation_usage";
+            // Add to a model that links the block already (an earlier write): UR1.
+            if let R::Old(m) = model
+                && self.doc.referrers(callout).iter().any(|&l| {
+                    !em.removed.contains(&l)
+                        && is_a(self.doc, l, LINK)
+                        && attr_ref(self.doc, l, LINK, "used_representation") == Some(m)
+                })
+            {
+                continue;
+            }
+            em.simple(
+                "draughting_model_item_association",
+                &[
+                    ("name", s("PMI representation to presentation link")),
+                    ("description", s("")),
+                    ("definition", definition.a()),
+                    ("used_representation", model.a()),
+                    ("identified_item", em.reference(callout)?.a()),
+                ],
+            )?;
+        }
         Ok(())
     }
 
@@ -5816,7 +5887,7 @@ impl<'a> PartPlan<'a> {
         blocks: &[notes_merge::Block],
         merge: &notes_merge::Merge,
     ) -> Result<(), WriteError> {
-        if let Some((b, _)) = &merge.added {
+        if let Some((b, added)) = &merge.added {
             let block = &blocks[*b];
             let styles = block
                 .styles
@@ -5848,7 +5919,7 @@ impl<'a> PartPlan<'a> {
                 em.simple(
                     "annotation_curve_occurrence",
                     &[
-                        ("name", s("General notes")),
+                        ("name", s(&added.join("\n"))),
                         ("styles", styles),
                         ("item", set.a()),
                     ],
@@ -5891,7 +5962,7 @@ impl<'a> PartPlan<'a> {
                 em.simple(
                     "tessellated_annotation_occurrence",
                     &[
-                        ("name", s("General notes")),
+                        ("name", s(&added.join("\n"))),
                         ("styles", styles),
                         ("item", set.a()),
                     ],
@@ -8938,6 +9009,78 @@ fn kept_callout_ink(doc: &Document, removed: &BTreeSet<u64>, root: u64) -> Vec<V
                         })
                         .collect();
                     if let Some(points) = points {
+                        ink.push(points);
+                    }
+                }
+            }
+            continue;
+        }
+        // #517: filled text (NX draws its notes as triangles): each strip, fan or triangle
+        // as a closed outline of its points.
+        let surface = ["tessellated_surface_set", "tessellated_face"]
+            .into_iter()
+            .find(|e| is_a(doc, id, e));
+        if let Some(entity) = surface {
+            let coords = attr_ref(doc, id, entity, "coordinates")
+                .and_then(|c| attr(doc, c, "coordinates_list", "position_coords"));
+            let (complex, simple) = if entity == "tessellated_surface_set" {
+                (
+                    "complex_triangulated_surface_set",
+                    "triangulated_surface_set",
+                )
+            } else {
+                ("complex_triangulated_face", "triangulated_face")
+            };
+            let index_entity = if is_a(doc, id, complex) {
+                complex
+            } else {
+                simple
+            };
+            let pnindex: Vec<usize> = match attr(doc, id, index_entity, "pnindex") {
+                Some(A::List(v)) => v
+                    .iter()
+                    .filter_map(|a| match a {
+                        A::Integer(i) => usize::try_from(*i).ok(),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let groups: Vec<&A> = if index_entity == complex {
+                ["triangle_strips", "triangle_fans"]
+                    .into_iter()
+                    .filter_map(|f| match attr(doc, id, complex, f) {
+                        Some(A::List(v)) => Some(v.iter()),
+                        _ => None,
+                    })
+                    .flatten()
+                    .collect()
+            } else {
+                match attr(doc, id, simple, "triangles") {
+                    Some(A::List(v)) => v.iter().collect(),
+                    _ => Vec::new(),
+                }
+            };
+            if let Some(A::List(coords)) = coords {
+                for group in groups {
+                    let A::List(indices) = group else { continue };
+                    let points: Option<Vec<_>> = indices
+                        .iter()
+                        .map(|index| {
+                            let A::Integer(index) = index else {
+                                return None;
+                            };
+                            let mut index = usize::try_from(*index).ok()?;
+                            if !pnindex.is_empty() {
+                                index = *pnindex.get(index.checked_sub(1)?)?;
+                            }
+                            xyz(coords.get(index.checked_sub(1)?)?).map(|p| transform(frame, p))
+                        })
+                        .collect();
+                    if let Some(mut points) = points
+                        && let Some(&first) = points.first()
+                    {
+                        points.push(first);
                         ink.push(points);
                     }
                 }

@@ -52,6 +52,8 @@ pub(crate) struct Input<'a> {
     pub kept: Vec<Vec<Vec<V3>>>,
     /// Notes a kept source notes block takes (#517): no generated callout or notes row.
     pub merged: BTreeSet<notes::Source>,
+    /// Feature notes a kept source notes block states in part: the text left to draw.
+    pub remaining: BTreeMap<notes::Source, String>,
     /// Graphics already placed, fixed obstacles for everything laid out here (file units):
     /// their ink, plane normal and x axis, and their extension and dimension lines.
     pub obstacles: Vec<Obstacle>,
@@ -818,7 +820,10 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
                 }
             }
         }
-        for (row, feature) in notes::feature_notes(inp.pmi) {
+        for (mut row, feature) in notes::feature_notes(inp.pmi) {
+            if let Some(text) = inp.remaining.get(&row.source) {
+                row.text.clone_from(text);
+            }
             let property = Key::Property(row.source);
             if is_placed(property) || inp.merged.contains(&row.source) {
                 continue;

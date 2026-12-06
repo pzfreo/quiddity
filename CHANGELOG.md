@@ -68,13 +68,20 @@ in [docs/alpha1.md](docs/alpha1.md).
   notes block). The generated L2 label moves, as it no longer avoids the old one.
   No other NIST AP242, CAx-IF or KTH file's add, replace or remove output changes.
 - `pmi write` no longer draws a part's notes a second time when the file keeps a source notes
-  block that presents them (#517): a kept source callout linked to a read semantic text holding
+  block that presents them (#517). A kept source callout linked to a read semantic text holding
   numbered notes takes the notes it states (the same item, or whole notes equal once NX markup
-  is stripped), and a note it does not state is added to its own callout as one more annotation
-  occurrence under it, numbered on, at its text height; no generated notes callout is written.
-  On NIST FTC-08 replace and add no longer write the generated notes callout beside the NX
-  block 'Note (55)' (17 instances and its link fewer). No other NIST AP242, CAx-IF or KTH
-  file's add, replace or remove output changes.
+  is stripped); a general note it does not state is added to its own callout as one more
+  annotation occurrence, named by its text, under the block's lowest ink along its text
+  direction, left-aligned, numbered on, at its text height (estimated from its filled-triangle
+  text). A feature note it states only in part keeps the rest as its feature note. The written
+  "PMI callouts" model holds the block's annotation plane and links the block to its notes item,
+  so a second replace of the written file finds the block again and draws nothing more. Kept
+  callouts drawn as triangles are now layout obstacles too. On NIST FTC-08 replace and add no
+  longer write the generated notes callout beside the NX block 'Note (55)', and the SIM REQT
+  feature notes (with add, also 10X, 2X and L2) move. Add on NIST FTC-11, STC-07 and STC-10
+  moves the generated callouts that stood over NX's filled text; no other NIST AP242, CAx-IF or
+  KTH file's add, replace or remove output changes. The preview
+  (`json::presentation::generated`) has no source file and still lays the notes out.
 - Recognition no longer depends on the part's placement in two ties (#504). A boss whose two
   ends are alike takes its free end from the part's face numbering, not from the file's axis
   sign. A circular face pattern whose sectors fit at more than one phase keeps the grouping
