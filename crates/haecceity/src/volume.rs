@@ -360,34 +360,46 @@ impl<'a> Side<'a> {
             .map(|e| Polyline::of(&part.edges[e]))
             .collect();
         let mut planes = Vec::new();
-        let mut extents = Vec::new();
         let mut curved_faces = Vec::new();
         for &f in &faces {
             match part.faces[f].surface {
-                Surface::Plane { frame } => {
-                    planes.push((
-                        frame.z,
-                        geom::dot(frame.z, frame.origin),
-                        rays.face_boxes[f],
-                        Some(f),
-                    ));
-                    let along = |axis: V3| {
-                        part.face_projection_bounds(f, axis)
-                            .map(|(lo, hi)| (axis, lo, hi))
-                    };
-                    extents.push(along(frame.x).zip(along(frame.y)).map(|(x, y)| [x, y]));
-                }
+                Surface::Plane { frame } => planes.push((
+                    frame.z,
+                    geom::dot(frame.z, frame.origin),
+                    rays.face_boxes[f],
+                    Some(f),
+                )),
                 _ => curved_faces.push(f),
             }
         }
         Side {
             edges,
-            extents,
+            extents: vec![None; planes.len()],
             planes,
             curved: !curved_faces.is_empty(),
             curved_faces,
             rays: Some(rays),
         }
+    }
+
+    /// Each planar face's extents in its own plane, for [`plane_breaks`]' filter.
+    fn with_extents(mut self) -> Self {
+        let Some(rays) = self.rays else {
+            return self;
+        };
+        let part = rays.part;
+        for (extent, &(.., face)) in self.extents.iter_mut().zip(&self.planes) {
+            let Some(f) = face else { continue };
+            let Surface::Plane { frame } = part.faces[f].surface else {
+                continue;
+            };
+            let along = |axis: V3| {
+                part.face_projection_bounds(f, axis)
+                    .map(|(lo, hi)| (axis, lo, hi))
+            };
+            *extent = along(frame.x).zip(along(frame.y)).map(|(x, y)| [x, y]);
+        }
+        self
     }
 
     fn of_box(b: &Bounds) -> Self {
@@ -529,8 +541,8 @@ fn shared_with_witness(
         Probe::Solid(p) => planar_slabs(p),
         _ => None,
     };
-    let mine = Side::of_solid(rays, &region, slabs.as_deref());
-    let theirs = match probe {
+    let mut mine = Side::of_solid(rays, &region, slabs.as_deref());
+    let mut theirs = match probe {
         Probe::Box(b) => Side::of_box(b),
         Probe::Solid(p) => Side::of_solid(p, &region, None),
         Probe::Prism(p) => Side::of_prism(p),
@@ -662,6 +674,9 @@ fn shared_with_witness(
     // adaptive rule there has leaned on every plane pair's break for resolution
     // (tests/tilted_probe.rs: 6.7e-6 of the answer with them, 2.4e-4 without): it keeps them.
     let only_where_faces_are = !theirs.curved;
+    if only_where_faces_are {
+        (mine, theirs) = (mine.with_extents(), theirs.with_extents());
+    }
     let area = |h: f64| {
         if unresolved.get() {
             return [0.0, 0.0];
