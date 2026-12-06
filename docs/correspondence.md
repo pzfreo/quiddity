@@ -553,6 +553,7 @@ remain mandatory. Python-written fingerprints remain readable test inputs.
 | `anchor_candidates` | 4 | keeps two- and four-fold symmetric faces as anchors |
 | `turn_candidates` | 64 | a turned part's off-axis repeats (24 alike holes on the spool's two flanges) vote for the turn |
 | `min_inliers`, `min_inlier_fraction` | 3, 0.5 | aligned revision pairs keep ≥ 55% (with the surviving lines and planes) |
+| `file_placement` | 0.9 | the file's placement kept at ≥ 90% of the best motion's inliers: gramil_shaft shortened keeps 13 of 14; every other fixture pair has the identity at 0 or equal (#514) |
 | `placement_reach`, `unaligned_placement` | 0.25 × scale, 0.1 | a whole-reach move costs 1 |
 | `cutoff` | 1.0 | matched revision costs are 0.06–0.5 |
 | `margin` | 0.05 | unaligned swaps: 20 mm apart 0.064 (kept), 5–10 mm 0.016–0.032 (ambiguous) |
