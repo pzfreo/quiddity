@@ -60,6 +60,29 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- Recognition no longer depends on the part's placement in two ties (#504). A boss whose two
+  ends are alike takes its free end from the part's face numbering, not from the file's axis
+  sign. A circular face pattern whose sectors fit at more than one phase keeps the grouping
+  that comes first in face order. The 100 pinned corpus files are unchanged. Among files new
+  to the corpus, fork-lever and rocker report boss 0 from its other end (axis and location
+  negated), and the evidence of 8 others regroups a pattern's instances or moves a boss's end.
+  Changed answers on in-repo fixtures (no count, family or defining-face change):
+  - Boss reported from its other end, axis negated and location moved, in `quiddity FILE`:
+    flats_low_tab, golden_chamfers_fillets_and_flats, grooved_bore_sawn_6_5, grooved_bore_sawn_7_4,
+    modelled_threads/left_two_start, parts/e1da410e93e1147c, parts/passages/333674e82da34d66,
+    parts/passages/acc8819c5ab11f7a, radial_fin_irregular, radial_fin_short. In evidence only (with
+    host faces following on most): ap214_product_type, bar_chamfered,
+    brep-conformance/rims_cylinder_two_chamfers, correspondence/flat_translated.old,
+    flats_finned_shaft, flats_split_boss_through_block, parts/7bac44f35e36aaa8,
+    parts/9a5f38a8c0fbe938, parts/e66bb72e930f6a46, radial_fin_notched, radial_fin_tube,
+    taper_control_chamfer, turned_body_disc.
+  - A circular face pattern's instance faces paired one face differently, in evidence only:
+    golden_repeating_radial_profile, radial_fin_octagon, radial_fin_tube, and parts/
+    0ab132122e777dd6, 2e976b10b66eb8dc, 30c17a17d0a72260, 929d80de4a488f54, 93bb4b9e34f2a7ef,
+    9bf8ce472067c7ac, a002c0adc2b690f1, aee28d61f66a2033, b4955f88525ea716, ef892d1a5bf4e67d,
+    fac899fa3b5ad260.
+- A STEP file named with an upper-case `.GZ` (`PART.STP.GZ`) is gunzipped like `.gz`, in
+  `quiddity`, `quiddity serve` and Python (#524).
 - The `pmi read` finding for a derived feature's explicit geometry no longer stops
   mid-sentence: "…the derivation is kept without it" (#519).
 - A part frame's gauge representatives now move with the part (#503). Where the part leaves an
