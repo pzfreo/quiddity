@@ -230,7 +230,7 @@ pub(super) fn blocks(
             last: units.iter().filter_map(|u| u.number).max(),
             keys: units.into_iter().map(|u| u.key).collect(),
             items,
-            ink: kept_callout_ink(doc, removed, callout),
+            ink: kept_callout_ink(doc, removed, callout, true),
             plane,
             frame,
             polyline: contents
@@ -664,8 +664,8 @@ mod tests {
             .and_then(|p| placement_frame(&w, p))
             .unwrap();
         let none = BTreeSet::new();
-        let block = text_layout(&kept_callout_ink(&w, &none, 1290), frame).unwrap();
-        let ink = kept_callout_ink(&w, &none, c[1]);
+        let block = text_layout(&kept_callout_ink(&w, &none, 1290, true), frame).unwrap();
+        let ink = kept_callout_ink(&w, &none, c[1], true);
         let added = text_layout(&ink, frame).unwrap();
         // The added line runs along the block's text direction.
         assert!((added.u[0] * block.u[0] + added.u[1] * block.u[1]) > 0.9999);

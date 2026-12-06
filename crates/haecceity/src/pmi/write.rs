@@ -8914,13 +8914,19 @@ fn kept_callout_points(doc: &Document, removed: &BTreeSet<u64>) -> Vec<Vec<Vec<[
             !removed.contains(id)
                 && (is_a(doc, *id, "draughting_callout") || is_a(doc, *id, "annotation_occurrence"))
         })
-        .map(|root| kept_callout_ink(doc, removed, root))
+        .map(|root| kept_callout_ink(doc, removed, root, false))
         .collect()
 }
 
-/// A kept callout's (or occurrence's) ink, file units.
+/// A kept callout's (or occurrence's) ink, file units. `filled`: with filled (triangulated)
+/// text, as outlines (#517 reads a notes block's text so; layout obstacles do not).
 #[cfg(feature = "presentation")]
-fn kept_callout_ink(doc: &Document, removed: &BTreeSet<u64>, root: u64) -> Vec<Vec<[f64; 3]>> {
+fn kept_callout_ink(
+    doc: &Document,
+    removed: &BTreeSet<u64>,
+    root: u64,
+    filled: bool,
+) -> Vec<Vec<[f64; 3]>> {
     use crate::geom;
     let mut ink = Vec::new();
     let identity = ([0.; 3], [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]);
@@ -9019,7 +9025,7 @@ fn kept_callout_ink(doc: &Document, removed: &BTreeSet<u64>, root: u64) -> Vec<V
         // as a closed outline of its points.
         let surface = ["tessellated_surface_set", "tessellated_face"]
             .into_iter()
-            .find(|e| is_a(doc, id, e));
+            .find(|e| filled && is_a(doc, id, e));
         if let Some(entity) = surface {
             let coords = attr_ref(doc, id, entity, "coordinates")
                 .and_then(|c| attr(doc, c, "coordinates_list", "position_coords"));
