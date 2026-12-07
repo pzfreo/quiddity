@@ -16,6 +16,13 @@ pub(super) fn face_id(role: &str, faces: &[usize]) -> String {
     )
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Move the part into the planning frame carrying every face's integrals, as before #553:
+    /// tests compare the input with the one the uncarried move gives.
+    pub(super) static CARRY_EVERY_INTEGRAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl Input {
     /// Recognise once in the inferred part frame, preserving caller face numbers.
     /// Refuses absent/invalid frames instead of silently interpreting world axes as part axes.
@@ -69,9 +76,20 @@ impl Input {
                 p.normal = [frame.x, frame.y, frame.z].map(|a| super::rules::station(p.normal, a));
             }
         }
-        let local = part
-            .transformed_carrying_integrals(&frame.normalisation())
-            .map_err(|e| format!("dimensioning frame transform: {e:?}"))?;
+        // Planning-frame integrals are not carried from the file frame: the inventory reads its
+        // recognition view's, integrated afresh there, and the planner reads only some of
+        // `local`'s face areas (#553).
+        let placement = frame.normalisation();
+        #[cfg(test)]
+        let carried = CARRY_EVERY_INTEGRAL.get();
+        #[cfg(not(test))]
+        let carried = false;
+        let local = if carried {
+            part.transformed_carrying_integrals(&placement)
+        } else {
+            part.transformed_for_recognition_view(&placement)
+        }
+        .map_err(|e| format!("dimensioning frame transform: {e:?}"))?;
         // Keep the accepted run's constituent faces: pocket floors are consulted evidence,
         // not defining walls, so the public record projection alone cannot assign ownership.
         let (found, constituents, cylinders) =

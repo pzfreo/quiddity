@@ -1222,6 +1222,38 @@ fn from_recognition_with_reuses_the_callers_recognition() {
 }
 
 #[test]
+fn the_uncarried_planning_move_gives_the_carried_moves_input() {
+    // #553: the planning frame's move no longer carries every face's master integrals. On a
+    // trimmed prismatic, turned and threaded part, the input is the one the carried move gave,
+    // byte for byte, both fresh and from the caller's recognition.
+    use super::recognition::CARRY_EVERY_INTEGRAL;
+    for fixture in [
+        "tests/fixtures/prismatic.step",
+        "tests/fixtures/golden_turned_steps_and_grooves.step",
+        "tests/fixtures/ap242/specify/thumbwheel_thread_knurl.step.gz",
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture);
+        let read = || crate::read_step_file(&path).unwrap();
+        let json = |i: Input| serde_json::to_string(&i).unwrap();
+        let part = read();
+        assert!(
+            !std::ptr::eq(part.recognition_part(), &part),
+            "{fixture}: a part with STEP master pcurves"
+        );
+        CARRY_EVERY_INTEGRAL.set(true);
+        let carried = json(Input::from_recognition(&read(), vec![], Policy::default()).unwrap());
+        CARRY_EVERY_INTEGRAL.set(false);
+        let fresh = json(Input::from_recognition(&read(), vec![], Policy::default()).unwrap());
+        let recognition = crate::correspondence::recognise(&part);
+        let reused = json(
+            Input::from_recognition_with(&part, &recognition, vec![], Policy::default()).unwrap(),
+        );
+        assert_eq!(fresh, carried, "{fixture}");
+        assert_eq!(reused, carried, "{fixture}");
+    }
+}
+
+#[test]
 fn owned_elsewhere_conveys_the_shoulder_levels_it_names_and_is_additive() {
     for fixture in [
         "tests/fixtures/ties/square_pocket.step",

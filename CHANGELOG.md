@@ -28,6 +28,12 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Changed
 
+- `Input::from_recognition` and `from_recognition_with` no longer carry every face's master
+  integrals into the planning frame on a part with STEP master pcurves; the face areas the
+  planner reads are integrated there on demand (haecceity
+  `Part::transformed_for_recognition_view`). The input is byte-identical on the corpus and the
+  in-repo STEP fixtures, and `from_recognition_with` costs about a third less on such parts
+  (GRM-03 2.38G → 1.62G instructions) (#553).
 - `correspond` keeps the files' own placement when it explains the change about as well as the
   best other alignment: when the identity, by the same inlier test, keeps fewer anchors than the
   best motion but at least nine-tenths of them (`Thresholds::file_placement`, 0.9) and at least

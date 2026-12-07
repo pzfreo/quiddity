@@ -1089,6 +1089,26 @@ impl Part {
         Ok(part)
     }
 
+    /// [`Part::transformed_carrying_integrals`] for a caller that inventories the moved part
+    /// through its [`Part::recognition_part`] and reads only some of its own integrals (face
+    /// areas) (recognition-internal; it may change without a semver bump). When this part has STEP
+    /// master pcurves, that view is a separate copy which integrates its faces afresh in the new
+    /// coordinates whatever is carried, so the moved part's master integrals are not carried
+    /// either: each one asked for is integrated in the new coordinates, and those never asked
+    /// for cost nothing. On a trimmed part, carrying every face's master integrals was most of
+    /// the move's cost (#553). Otherwise the recognition view is the moved part itself, and the
+    /// integrals are carried as `transformed_carrying_integrals` carries them.
+    #[doc(hidden)]
+    pub fn transformed_for_recognition_view(
+        &self,
+        placement: &super::step::Placement,
+    ) -> Result<Self, super::step::StepError> {
+        if std::ptr::eq(self.recognition_part(), self) {
+            return self.transformed_carrying_integrals(placement);
+        }
+        self.transformed_geometry(placement)
+    }
+
     // Keep native geometry for placed instances so later rigid motions compose their
     // placements before touching coordinates, just as STEP import does (one rounding).
     pub(super) fn with_native_geometry(
