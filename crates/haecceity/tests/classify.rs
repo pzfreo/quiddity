@@ -162,3 +162,30 @@ fn cgb203_open_shell_points_keep_their_crossings() {
         assert_eq!(classifier.explain(p), want.map(Some), "{p:?}");
     }
 }
+
+/// A surface model carried beside a solid (nist_ctc_02's AP242 `Fill.1` and `Split.1`) bounds
+/// no material: the sphere's centre is in the solid, though every ray from it crosses the
+/// surface model's smaller sphere too.
+#[test]
+fn a_surface_model_beside_the_solid_bounds_no_material() {
+    let solid =
+        std::fs::read_to_string(common::fixtures().join("parts/frames/sphere.step")).unwrap();
+    let step = solid
+        .replace("(#11,#15),#27);", "(#11,#15,#46),#27);")
+        .replace(
+            "ENDSEC;\nEND-ISO",
+            "#40 = ADVANCED_FACE('',(#41),#44,.T.);\n\
+             #41 = FACE_BOUND('',#42,.T.);\n\
+             #42 = VERTEX_LOOP('',#43);\n\
+             #43 = VERTEX_POINT('',#47);\n\
+             #44 = SPHERICAL_SURFACE('',#23,5.);\n\
+             #45 = OPEN_SHELL('',(#40));\n\
+             #46 = SHELL_BASED_SURFACE_MODEL('',(#45));\n\
+             #47 = CARTESIAN_POINT('',(0.,0.,-5.));\n\
+             ENDSEC;\nEND-ISO",
+        );
+    let part = haecceity::read_step(step.as_bytes()).unwrap();
+    assert_eq!(part.faces.len(), 2);
+    assert_eq!(part.faces.iter().filter(|f| f.solid.is_none()).count(), 1);
+    assert_eq!(Classifier::new(&part).classify([0.0, 0.0, 0.0]), State::In);
+}

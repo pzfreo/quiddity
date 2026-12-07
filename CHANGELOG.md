@@ -71,6 +71,22 @@ in [docs/alpha1.md](docs/alpha1.md).
 - Turned-body records: every profile segment at one axial station runs from low to high radius,
   whichever way the published axis points. A plane shoulder ran from rim to axis when the axis
   was reversed, and a degenerate torus sliver at one station could run either way (#545).
+- Recognition no longer depends on how a part is turned where a measurement direction came
+  from x-y-z order (#505). A box volume probe is sliced across its longest side with lines
+  along its middle one; a quarter turn changed the direction, and on NIST FTC-11 only one could
+  be resolved, so the turned part gained a pocket and a section-recess refusal. Support coverage
+  ignores a band across its lines no wider than the chordal error, as it already did along them;
+  NIST FTC-06's pockets 38/40 and 49/51 now project as rectangular channels instead of
+  refusals, in every placement.
+- `Classifier::new` classifies against the faces of the part's solids, leaving out a surface
+  model's faces (construction surfaces carried beside the solid), which bound no material: a
+  ray crossing one flipped its parity, so the probe rays disagreed and points could be
+  misclassified. Seen on the AP242 editions of nist_ctc_02 and nist_ftc_10 (#499).
+- A clear space's `clear` flag read back (`read_with_layout`, `read_with_form_and_layout`) is the
+  layout's, as it was before the save (#518): a callout that stands where the layout places it,
+  matched by form against the file's B-rep, reports whether the layout found it a spot clear of
+  the part and the other graphics. Read from its ink alone, a space over the part's edges read
+  clear. Any other callout keeps the ink rule.
 - Hidden-line projection: a stretch of a closed spline edge that starts at the curve's seam is
   drawn exactly within the curve's knot domain. Its range could start at the domain's far end
   and run on past it, where the exact curve stops, so the drawn curve fell short of the stretch
