@@ -713,9 +713,12 @@ fn riser_proposals(
             body_key: scope.key.clone(),
             height_axis: LETTERS[h],
         };
-        // Equal records, their heights within the coordinate floor: coplanar halves of one
-        // riser read the same span in the file but differ by round-off once the part is turned
-        // (a hex's split flanks, #503). The first face's record is kept.
+        // Faces whose records are equal are one riser, as before; now their heights need
+        // agree only within the coordinate floor, not bitwise. Two mirror flanks meeting at a
+        // hex corner (normals (∓0.5, 0, 0.866)) give equal ramp records, their envelope
+        // positions dropped, but their heights differ by round-off that depends on where the
+        // part sits, so they merged in one placement and not another (#503). The first face's
+        // record is kept.
         let same = |r: &RiserEvidence| {
             (r.z_lo - record.z_lo).abs() <= COORD_FLOOR
                 && (r.z_hi - record.z_hi).abs() <= COORD_FLOOR

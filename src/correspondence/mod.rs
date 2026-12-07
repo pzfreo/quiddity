@@ -1359,6 +1359,62 @@ impl Ctx<'_> {
         0.5 * axis + 0.5 * position
     }
 
+    /// Whether new features *a* and *b* are one feature in one place: a coincident copy (a
+    /// duplicate solid's), alike in everything but their faces and id (#503).
+    fn coincident_features(&self, a: usize, b: usize) -> bool {
+        let (x, y) = (&self.new.features[a], &self.new.features[b]);
+        x.family == y.family
+            && x.traits == y.traits
+            && x.neighbourhood == y.neighbourhood
+            && x.faces.len() == y.faces.len()
+            && same_sizes(&x.sizes, &y.sizes, self.th.same_rel)
+            && self.same_place((x.axis, x.position), (y.axis, y.position), false)
+    }
+
+    /// Whether new faces *a* and *b* are one face in one place ([`Ctx::coincident_features`]).
+    fn coincident_faces_new(&self, a: usize, b: usize) -> bool {
+        let (x, y) = (&self.new.faces[a], &self.new.faces[b]);
+        x.surface == y.surface
+            && x.adjacency == y.adjacency
+            && same_sizes(&x.parameters, &y.parameters, self.th.same_rel)
+            && match (x.area, y.area) {
+                (Some(p), Some(q)) => same_value(p, q, self.th.same_rel),
+                (None, None) => true,
+                _ => false,
+            }
+            && self.same_place(
+                (x.axis, Some(x.centroid)),
+                (y.axis, Some(y.centroid)),
+                false,
+            )
+            && self.same_place((x.normal, x.support), (y.normal, y.support), true)
+    }
+
+    /// Two placements in the new revision agree: directions within the angle tolerance (signed
+    /// when *signed*), points within the position tolerance; absent in both counts as agreeing.
+    fn same_place(
+        &self,
+        a: (Option<V3>, Option<V3>),
+        b: (Option<V3>, Option<V3>),
+        signed: bool,
+    ) -> bool {
+        let cos = self.th.angle_tol.cos();
+        let dirs = match (a.0, b.0) {
+            (Some(x), Some(y)) => {
+                let c = geom::dot(x, y);
+                (if signed { c } else { c.abs() }) >= cos
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        let points = match (a.1, b.1) {
+            (Some(p), Some(q)) => geom::dist(p, q) <= self.tol(),
+            (None, None) => true,
+            _ => false,
+        };
+        dirs && points
+    }
+
     fn feature_cost(&self, a: &FeatureFingerprint, b: &FeatureFingerprint) -> f64 {
         let trait_keys: BTreeSet<&String> = a.traits.keys().chain(b.traits.keys()).collect();
         let differing = trait_keys
@@ -1584,6 +1640,7 @@ impl Ctx<'_> {
                     self.feature_changes(&self.old.features[olds[r]], &self.new.features[news[c]])
                         .is_empty()
                 },
+                |a, b| self.coincident_features(news[a], news[b]),
             );
             for (r, outcome) in outcomes.into_iter().enumerate() {
                 let a = &self.old.features[olds[r]];
@@ -1668,9 +1725,9 @@ impl Ctx<'_> {
     /// best alternative is within the margin, or an unmatched row that could be matched within
     /// it, is ambiguous with every candidate that comes within it. Two exceptions (#503): a
     /// match *unchanged* says is unchanged is not ambiguous with a candidate it would change to
-    /// (two coaxial holes 0.5 mm apart in diameter), and a candidate indistinguishable from the
-    /// match (every row's cost to it the same: a coincident duplicate solid's copy) is no other
-    /// answer. Among such copies the one *same* says has the row's own number is taken, as
+    /// (two coaxial holes 0.5 mm apart in diameter), and a candidate *coincident* with the match
+    /// (the same item in the same place in the new revision: a duplicate solid's copy) is no
+    /// other answer. Among such copies the one *same* says has the row's own number is taken, as
     /// exporters keep the order.
     fn resolve(
         &self,
@@ -1678,6 +1735,7 @@ impl Ctx<'_> {
         m: usize,
         same: impl Fn(usize, usize) -> bool,
         unchanged: impl Fn(usize, usize) -> bool,
+        coincident: impl Fn(usize, usize) -> bool,
     ) -> Vec<Outcome> {
         let unmatched = 0.5 * self.th.cutoff;
         let margin = self.th.margin;
@@ -1691,8 +1749,6 @@ impl Ctx<'_> {
             })
             .collect();
         let costs = &tied[..];
-        let indistinguishable =
-            |a: usize, b: usize| raw.iter().all(|row| (row[a] - row[b]).abs() <= TIE * 1e-3);
         let solution = assign::solve(costs, m, unmatched);
         let mut budget = self.th.resolves;
         let mut spend = || {
@@ -1724,7 +1780,7 @@ impl Ctx<'_> {
             }
             let exact = current.is_some_and(|j| unchanged(i, j));
             if let Some(j) = current {
-                candidates.retain(|&c| !indistinguishable(j, c) && (!exact || unchanged(i, c)));
+                candidates.retain(|&c| !coincident(j, c) && (!exact || unchanged(i, c)));
             }
             // Staying unmatched instead of the current match.
             let mut weak = false;
@@ -1750,6 +1806,13 @@ impl Ctx<'_> {
         }
         out
     }
+}
+
+/// Whether two size maps have the same keys and values within *rel*.
+fn same_sizes(a: &BTreeMap<String, f64>, b: &BTreeMap<String, f64>, rel: f64) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .all(|(k, x)| b.get(k).is_some_and(|y| same_value(*x, *y, rel)))
 }
 
 /// What [`Ctx::resolve`] adds to a cost to prefer the row's own number among equal costs.
@@ -1791,6 +1854,46 @@ mod tests {
         for e in &c.features {
             assert_eq!(e.class, Class::Carried, "{}: {:?}", e.old, e.candidates);
             assert_eq!(e.new.as_deref(), Some(e.old.as_str()));
+        }
+    }
+
+    /// #503 review: features far from an old one all cost the capped placement, but are not
+    /// copies of each other. With two new chains' ids swapped, no old chain is matched to a
+    /// chain on the other side of the part.
+    #[test]
+    fn far_features_are_not_taken_for_coincident_copies() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let read =
+            |name: &str| recognise(&crate::read_step_file(&dir.join(name)).unwrap()).fingerprints;
+        let old = read("prismatic_axis_z.step");
+        let mut new = read("prismatic_axis_x.step");
+        for f in &mut new.features {
+            f.id = match f.id.as_str() {
+                "fillet_chains/1" => "fillet_chains/3".into(),
+                "fillet_chains/3" => "fillet_chains/1".into(),
+                _ => continue,
+            };
+        }
+        let c = correspond(&old, &new).unwrap();
+        let (r, t) = (c.alignment.rotation, c.alignment.translation);
+        let position = |f: &Fingerprints, id: &str| {
+            f.features
+                .iter()
+                .find(|x| x.id == id)
+                .unwrap()
+                .position
+                .unwrap()
+        };
+        for e in c
+            .features
+            .iter()
+            .filter(|e| e.old.starts_with("fillet_chains/"))
+        {
+            let Some(to) = &e.new else { continue };
+            let p = position(&old, &e.old);
+            let moved: V3 = std::array::from_fn(|i| geom::dot(r[i], p) + t[i]);
+            let gap = geom::dist(moved, position(&new, to));
+            assert!(gap < 1.0, "{} -> {to} is {gap} mm away", e.old);
         }
     }
 

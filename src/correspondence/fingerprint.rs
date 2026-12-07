@@ -1550,8 +1550,9 @@ fn fingerprint_with_axes(
     }
 }
 
-/// A turned step's position: its faces' centroid *c* moved along its axis *d* (both in file
-/// coordinates) to the middle of the step's own span. Two steps can share one band face (a hub
+/// A turned step's position: its faces' centroid *c* moved along its axis *d* (both in the
+/// fingerprints' coordinates: the measuring frame carried by *motion*, the part's own when
+/// there is none) to the middle of the step's own span. Two steps can share one band face (a hub
 /// standing out either side of a web, one cylinder face from end to end): the centroid alone
 /// would place both at the same point and leave them indistinguishable (#503).
 fn turned_step_position(

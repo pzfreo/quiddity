@@ -382,6 +382,7 @@ impl Ctx<'_> {
                 b_faces.len(),
                 |r, c| a_faces[r] == b_faces[c],
                 |r, c| self.face_changes(a_faces[r], b_faces[c]).is_empty(),
+                |a, b| self.coincident_faces_new(b_faces[a], b_faces[b]),
             );
             for (r, outcome) in outcomes.into_iter().enumerate() {
                 if let Outcome::Matched(c, _) = outcome {
@@ -424,6 +425,7 @@ impl Ctx<'_> {
                 news.len(),
                 |r, c| olds[r] == news[c],
                 |r, c| self.face_changes(olds[r], news[c]).is_empty(),
+                |a, b| self.coincident_faces_new(news[a], news[b]),
             );
             for (r, outcome) in outcomes.into_iter().enumerate() {
                 match outcome {
