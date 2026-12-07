@@ -931,6 +931,11 @@ fn turned_body(
             p.end = [-start[0], start[1]];
             p.arc_center = p.arc_center.map(|c| [-c[0], c[1]]);
             // Reflection reverses the arc sense, exchanging endpoints reverses it again.
+            // Segments at one axial station run from low to high radius (#545).
+            if p.start[0] == p.end[0] && p.start[1] > p.end[1] {
+                std::mem::swap(&mut p.start, &mut p.end);
+                p.arc_sweep = p.arc_sweep.map(|s| -s);
+            }
         }
         turned_bodies::sort_profile(&mut profile);
         bores.sort_by(|a, b| {

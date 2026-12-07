@@ -68,6 +68,9 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- Turned-body records: a plane shoulder runs from low to high radius again when the published
+  axis points against the part's own, as in 0.7.1-rc.1. A symmetric part placed against its axis
+  published its end planes from rim to axis (#545).
 - Hidden-line projection: a stretch of a closed spline edge that starts at the curve's seam is
   drawn exactly within the curve's knot domain. Its range could start at the domain's far end
   and run on past it, where the exact curve stops, so the drawn curve fell short of the stretch
