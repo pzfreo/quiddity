@@ -1518,6 +1518,26 @@ fn fingerprint_with_axes(
                     .map(|p| motion.map_or(p, |m| m.point(p)))
                     .or(fp.position);
             }
+            // Only a step sharing its faces with another needs telling apart: elsewhere the
+            // centroid stays, so other parts' fingerprints are unchanged.
+            let shared = || {
+                features.defining.get("turned_steps").is_some_and(|all| {
+                    let mut own = fp.faces.clone();
+                    own.sort_unstable();
+                    all.iter().enumerate().any(|(m, other)| {
+                        let mut other = other.clone();
+                        other.sort_unstable();
+                        m != n && other == own
+                    })
+                })
+            };
+            if key == "turned_steps"
+                && shared()
+                && let (Some(step), Some(c), Some(d)) =
+                    (source.turned_steps.get(n), fp.position, fp.axis)
+            {
+                fp.position = Some(turned_step_position(step, c, d, motion));
+            }
             out.push(fp);
         }
     }
@@ -1528,6 +1548,26 @@ fn fingerprint_with_axes(
         features: out,
         faces,
     }
+}
+
+/// A turned step's position: its faces' centroid *c* moved along its axis *d* (both in the
+/// fingerprints' coordinates: the measuring frame carried by *motion*, the part's own when
+/// there is none) to the middle of the step's own span. Two steps can share one band face (a hub
+/// standing out either side of a web, one cylinder face from end to end): the centroid alone
+/// would place both at the same point and leave them indistinguishable (#503).
+fn turned_step_position(
+    step: &crate::features::turned_steps::TurnedStep,
+    c: V3,
+    d: V3,
+    motion: Option<&crate::framed_records::Rigid>,
+) -> V3 {
+    let Some(axis) = "xyz".find(step.axis) else {
+        return c;
+    };
+    let mut middle = step.profile.as_ref().map_or(c, |p| *p.axis_origin);
+    middle[axis] = 0.5 * (*step.lo + *step.hi);
+    let middle = motion.map_or(middle, |m| m.point(middle));
+    geom::add(c, geom::scale(d, geom::dot(geom::sub(middle, c), d)))
 }
 
 /// Contract proved convex treatment faces when reading the supporting feature's graph.

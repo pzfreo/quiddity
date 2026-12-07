@@ -81,6 +81,20 @@ in [docs/alpha1.md](docs/alpha1.md).
   publication does: the material centroid carried last-ulp libm noise that differed between
   native and WASM builds, breaking Draftwright's WASM/native parity on parts centred on the file
   axes. Off-axis origins can still differ in the last ulp; #556 tracks the general fix.
+- Recognition and `correspond` no longer change under rigid motion for four more causes (#503).
+  `correspond` carries a coincident copy of a feature or face (a part holding the same solid
+  twice in one place: same fingerprint, same position within tolerance) to the copy of the same
+  number instead of calling it ambiguous, and a
+  match that changes nothing is no longer ambiguous with a candidate that would change (two
+  coaxial holes Ø12.5 and Ø12.0). Where every anchor of a turned part lies at one point (three
+  coincident copies), the turn is resolved about the alignment's own free axis, not a line from
+  round-off; this fixes a wrong half turn and a 0.25° misalignment. A turned step's fingerprint
+  position lies on its own span, so two steps sharing one band face (a hub either side of a web)
+  are told apart. Faces whose riser records are equal (two mirror flanks meeting at a hex
+  corner, whose ramp records drop their envelope positions) were merged only when their heights
+  were bitwise equal, so round-off decided by placement; their heights now need agree only
+  within the coordinate floor. `golden_polygonal_stock` and two passage fixtures report 2
+  risers instead of 4, and gt2-pulley's evidence 4 instead of 8.
 - Turned-body records: every profile segment at one axial station runs from low to high radius,
   whichever way the published axis points. A plane shoulder ran from rim to axis when the axis
   was reversed, and a degenerate torus sliver at one station could run either way (#545).
