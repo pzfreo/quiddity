@@ -68,6 +68,11 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- Hidden-line projection: a stretch of a closed spline edge that starts at the curve's seam is
+  drawn exactly within the curve's knot domain. Its range could start at the domain's far end
+  and run on past it, where the exact curve stops, so the drawn curve fell short of the stretch
+  by up to 6 mm (a closed edge seen in a corpus part). A stretch that crosses the seam is drawn
+  by its points (#500).
 - Corpus-walking kernel tests no longer depend on the corpus's size or order (#498, #499,
   #500). `tests/fixtures/corpus_first100.txt` lists the first corpus's 100 files: the classify
   parity sample keeps their seeds and seeds any other file by its name; the drawings
@@ -167,7 +172,10 @@ in [docs/alpha1.md](docs/alpha1.md).
   thumbwheel (frame y and z, and riser 0's height axis, origin and position), string_post (gauge
   full to orthogonal), and the fixtures golden_oriented_slots, filleted_plate_with_holes and
   parts/3f89fd15d4993366 (frame y (0, 1, 0) to (0, −1, 0), and z with it; records ordered along
-  the frame follow).
+  the frame follow). Where the roll now turns a turned part's frame off the file's axes, its
+  `body_key` and turned-profile `body_bounds` are written in the converted
+  `{origin, axes, bounds, …}` form instead of the file-axis array (spool_fits among the
+  fixtures), so a record stored from 0.7.1-rc.1 differs from a fresh one.
 - Frame inference no longer lets the material origin's ~1e-9 round-off pick a symmetric axis's
   sign or the rank of mirror-image axes: face offsets are compared on the coordinate floor's
   grid, not to 9 decimals (pump rotors, guide bar, LM8UU) (#503).

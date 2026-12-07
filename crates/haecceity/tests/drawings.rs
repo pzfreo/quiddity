@@ -37,8 +37,22 @@ const NOT_DRAWN: [&str; 14] = [
 /// Parts whose file leaves a vertex off its curve, with how far an exact curve may stray from
 /// the stretch's points there (the curve is right; the points are pinned to the vertex). CTC-05:
 /// edge 226 (a circle of radius 6.34997 between faces 78 and 79) ends on a vertex 0.018 mm off
-/// its circle's plane, 0.018 mm in the top and side views.
-const END_GAPS: [(&str, f64); 1] = [("nist/nist_ctc_05_asme1_rd.stp", 0.02)];
+/// its circle's plane, 0.018 mm in the top and side views. The others' gaps are the file's own
+/// too (the poles at a B-spline's ends against its vertices):
+/// - KTH T1: edge #5585's curve #1008 ends 1.07e-3 from vertex #4885 (105 edges, 5e-4 to
+///   1.07e-3);
+/// - FTC-11: edge #863's curve #1038 ends 3.75e-3 from vertex #967, #861's 2.5e-3 (curve
+///   #1037's poles at z 0.43, its vertices at 0.4275; 10 edges);
+/// - STC-07: edge #1120's curve #1112 ends 3.15e-5 in (8.0e-4 mm) from vertex #1119 (28
+///   edges, 6.4e-4 to 8.0e-4 mm);
+/// - STC-10: edge #4650's vertex #5202 stands 3.42e-4 off its circle #3249 (radius 0.1306).
+const END_GAPS: [(&str, f64); 5] = [
+    ("nist/nist_ctc_05_asme1_rd.stp", 0.02),
+    ("kth/T1_cutting_tool_assembly_100_AP242.stp", 0.0012),
+    ("nist_ap242/nist_ftc_11_asme1_ap242-e3.stp", 0.004),
+    ("nist_ap242/nist_stc_07_asme1_ap242-e3.stp", 0.001),
+    ("nist_ap242/nist_stc_10_asme1_ap242-e2.stp", 4e-4),
+];
 
 /// Every stretch drawn with an exact curve is that curve: its ends meet the stretch's (cut on a
 /// chord), and the curve between them lies along the stretch's points (within their chords'
