@@ -161,6 +161,41 @@ fn an_unknown_bottom_is_reported_without_inventing_a_blind_depth() {
     assert!(c.by.is_empty() && c.why.starts_with("bottom is unknown"));
 }
 #[test]
+fn a_specified_depth_states_an_unknown_bottom() {
+    // A caller's stated depth (e.g. from the file's PMI) on a hole whose bottom recognition
+    // cannot classify is carried, and the hole is no longer reported as unknown.
+    let mut i = input();
+    i.holes = vec![hole(5, 15., 15.)];
+    i.holes[0].depth = Some(5.4);
+    i.holes[0].bottom = crate::features::holes::Bottom::Unknown;
+    let unknown = |conveyed: &[Conveyed]| {
+        conveyed
+            .iter()
+            .any(|c| c.id == "dim:hole:5/bore.depth" && c.why.starts_with("bottom is unknown"))
+    };
+    assert!(unknown(&plan(&i).1));
+    let mut s = Required::new(
+        "pmi:depth".into(),
+        Kind::Size {
+            feature: "hole:5".into(),
+            role: "bore.depth".into(),
+            kind: SizeKind::Length,
+        },
+        5.4,
+        1,
+        Tolerance::General,
+    );
+    s.covers = vec!["hole:5".into()];
+    i.specified = vec![s];
+    let (required, conveyed) = plan(&i);
+    assert!(
+        required
+            .iter()
+            .any(|r| r.id == "pmi:depth" && (r.nominal - 5.4).abs() < 1e-9)
+    );
+    assert!(!unknown(&conveyed));
+}
+#[test]
 fn compound_hole_preserves_every_quantity() {
     let mut i = input();
     let mut h = hole(1, 50., 30.);

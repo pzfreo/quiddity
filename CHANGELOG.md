@@ -68,6 +68,9 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- The dimensioning plan no longer reports a hole's `bore.depth` as conveyed with "bottom is
+  unknown" when a `specified` depth of that hole (matched as specified requirements replace
+  generated ones) states it; the specified depth is carried as before.
 - Recognition and `correspond` no longer change under rigid motion for four more causes (#503).
   `correspond` carries a coincident copy of a feature or face (a part holding the same solid
   twice in one place: same fingerprint, same position within tolerance) to the copy of the same
