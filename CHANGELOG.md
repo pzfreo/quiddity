@@ -68,6 +68,10 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- `Classifier::new` classifies against the faces of the part's solids, leaving out a surface
+  model's faces (construction surfaces carried beside the solid), which bound no material: a
+  ray crossing one flipped its parity, so the probe rays disagreed and points could be
+  misclassified. Seen on the AP242 editions of nist_ctc_02 and nist_ftc_10 (#499).
 - A clear space's `clear` flag read back (`read_with_layout`, `read_with_form_and_layout`) is the
   layout's, as it was before the save (#518): a callout that stands where the layout places it,
   matched by form against the file's B-rep, reports whether the layout found it a spot clear of
