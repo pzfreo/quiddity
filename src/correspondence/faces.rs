@@ -377,7 +377,14 @@ impl Ctx<'_> {
                         .collect()
                 })
                 .collect();
-            for (r, outcome) in self.resolve(&costs, b_faces.len()).into_iter().enumerate() {
+            let outcomes = self.resolve(
+                &costs,
+                b_faces.len(),
+                |r, c| a_faces[r] == b_faces[c],
+                |r, c| self.face_changes(a_faces[r], b_faces[c]).is_empty(),
+                |a, b| self.coincident_faces_new(b_faces[a], b_faces[b]),
+            );
+            for (r, outcome) in outcomes.into_iter().enumerate() {
                 if let Outcome::Matched(c, _) = outcome {
                     link(&mut fwd, &mut back, a_faces[r], b_faces[c]);
                 }
@@ -413,7 +420,14 @@ impl Ctx<'_> {
                         .collect()
                 })
                 .collect();
-            for (r, outcome) in self.resolve(&costs, news.len()).into_iter().enumerate() {
+            let outcomes = self.resolve(
+                &costs,
+                news.len(),
+                |r, c| olds[r] == news[c],
+                |r, c| self.face_changes(olds[r], news[c]).is_empty(),
+                |a, b| self.coincident_faces_new(news[a], news[b]),
+            );
+            for (r, outcome) in outcomes.into_iter().enumerate() {
                 match outcome {
                     Outcome::Matched(c, _) => link(&mut fwd, &mut back, olds[r], news[c]),
                     Outcome::Ambiguous(cs) => {

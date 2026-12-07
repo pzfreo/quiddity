@@ -713,7 +713,22 @@ fn riser_proposals(
             body_key: scope.key.clone(),
             height_axis: LETTERS[h],
         };
-        match found.iter_mut().find(|(r, _)| *r == record) {
+        // Faces whose records are equal are one riser, as before; now their heights need
+        // agree only within the coordinate floor, not bitwise. Two mirror flanks meeting at a
+        // hex corner (normals (∓0.5, 0, 0.866)) give equal ramp records, their envelope
+        // positions dropped, but their heights differ by round-off that depends on where the
+        // part sits, so they merged in one placement and not another (#503). The first face's
+        // record is kept.
+        let same = |r: &RiserEvidence| {
+            (r.z_lo - record.z_lo).abs() <= COORD_FLOOR
+                && (r.z_hi - record.z_hi).abs() <= COORD_FLOOR
+                && RiserEvidence {
+                    z_lo: record.z_lo,
+                    z_hi: record.z_hi,
+                    ..r.clone()
+                } == record
+        };
+        match found.iter_mut().find(|(r, _)| same(r)) {
             Some((_, faces)) => faces.push(f),
             None => found.push((record, vec![f])),
         }
