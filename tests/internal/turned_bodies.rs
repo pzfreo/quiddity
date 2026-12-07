@@ -382,36 +382,48 @@ fn spanner_flats_preserve_all_three_steps_and_explain_shoulders() {
 }
 
 #[test]
-fn plane_shoulders_run_low_to_high_radius_whichever_way_the_axis_points() {
-    // For #545: a plain dowel's end planes, unmoved and under a half-turn that reverses its axis.
-    let p = part("rejected_cylinder.step");
-    let raw = features::recognise(&p);
-    for rotation in [
-        [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
-        [[1., 0., 0.], [0., -1., 0.], [0., 0., -1.]],
-    ] {
-        let mapped = quiddity::framed_records::map_features(
-            raw.clone(),
-            &quiddity::framed_records::Rigid {
-                rotation,
-                translation: [3., -4., 5.],
-            },
-        );
-        let json = serde_json::to_value(mapped.features).unwrap();
-        let shoulders: Vec<_> = json["turned_bodies"][0]["profile"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|s| s["kind"] == "plane_shoulder")
-            .collect();
-        assert_eq!(shoulders.len(), 2, "{rotation:?}");
-        for s in shoulders {
-            near(
-                s["start"][0].as_f64().unwrap(),
-                s["end"][0].as_f64().unwrap(),
+fn segments_at_one_station_run_low_to_high_radius_whichever_way_the_axis_points() {
+    // For #545: a plain dowel's end planes, and the turned shaft's degenerate torus slivers,
+    // unmoved and under a half-turn that reverses the axis.
+    for (name, shoulders) in [("rejected_cylinder.step", 2), ("turned.step", 3)] {
+        let raw = features::recognise(&part(name));
+        for rotation in [
+            [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+            [[1., 0., 0.], [0., -1., 0.], [0., 0., -1.]],
+        ] {
+            let mapped = quiddity::framed_records::map_features(
+                raw.clone(),
+                &quiddity::framed_records::Rigid {
+                    rotation,
+                    translation: [3., -4., 5.],
+                },
             );
-            near(s["start"][1].as_f64().unwrap(), 0.);
-            assert!(s["end"][1].as_f64().unwrap() > 0., "{rotation:?}: {s}");
+            let json = serde_json::to_value(mapped.features).unwrap();
+            let profile = json["turned_bodies"][0]["profile"].as_array().unwrap();
+            let at_one_station: Vec<_> = profile
+                .iter()
+                .filter(|s| s["start"][0] == s["end"][0])
+                .collect();
+            assert_eq!(
+                at_one_station
+                    .iter()
+                    .filter(|s| s["kind"] == "plane_shoulder")
+                    .count(),
+                shoulders,
+                "{name} {rotation:?}"
+            );
+            if name == "turned.step" {
+                assert!(
+                    at_one_station.iter().any(|s| s["kind"] == "torus"),
+                    "{name}"
+                );
+            }
+            for s in at_one_station {
+                assert!(
+                    s["start"][1].as_f64().unwrap() <= s["end"][1].as_f64().unwrap(),
+                    "{name} {rotation:?}: {s}"
+                );
+            }
         }
     }
 }
