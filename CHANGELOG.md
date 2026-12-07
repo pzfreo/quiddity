@@ -68,6 +68,12 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- Corpus-walking kernel tests no longer depend on the corpus's size or order (#498, #499,
+  #500). `tests/fixtures/corpus_first100.txt` lists the first corpus's 100 files: the classify
+  parity sample keeps their seeds and seeds any other file by its name; the drawings
+  exact-curve floor is measured over them, later parts held to the per-part rule; the upgrade
+  check still checks all 100 and their counts, and passes over files already AP242.
+
 - A planar volume probe (a box, a straight-sided prism or an all-planar solid) no longer splits
   each slice where the planes of two faces meet outside either face. A many-sided blind pocket's
   cavity check sampled ~28,000 lines per slice, nearly all at such points; the 194-sided
