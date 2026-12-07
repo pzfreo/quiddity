@@ -1287,19 +1287,23 @@ impl<'a> PartMesher<'a> {
             // the pole itself, so where the edge runs through a pole (to the deflection) the
             // pole is the edge's point too.
             if skip[i + 1..j].iter().any(|&s| s) {
-                let pole = views
+                // A face whose pole is the part's vertex there (see `Poles::new`) routes its
+                // boundary through that vertex, not a point of this edge's own.
+                let pole = part.edge_faces()[edge]
                     .iter()
-                    .flat_map(|v| {
-                        let window = pole_window(v.0.sheet.surface, self.deflection);
-                        singular_points(&v.0.sheet)
-                            .into_iter()
-                            .map(move |(_, p)| (window, p))
+                    .filter_map(|&f| match &self.setups[f] {
+                        Some(Ok(setup)) => Some((f, setup.sheet)),
+                        _ => None,
                     })
-                    .filter_map(|(window, p)| {
-                        // Not a pole at the chord's ends: a vertex there that the face takes
-                        // as its pole (see `Poles::new`) is the pole already, and a point of
-                        // the edge's own at it would be in one face's boundary only.
-                        let apart = |q: V3| geom::dist(q, p) > window;
+                    .flat_map(|(f, sheet)| {
+                        singular_points(&sheet).into_iter().filter(move |&(_, p)| {
+                            pole_vertex(part, f, sheet.surface, &self.alias, self.deflection, p)
+                                .is_none()
+                        })
+                    })
+                    .filter_map(|(_, p)| {
+                        // Not a pole at the chord's ends.
+                        let apart = |q: V3| geom::dist(q, p) > 1e-3 * self.deflection;
                         let (k, d) = (i + 1..j)
                             .map(|k| (k, geom::dist(samples[k], p)))
                             .min_by(|a, b| a.1.total_cmp(&b.1))?;
@@ -1758,10 +1762,11 @@ fn triangulate_face(
         .selected
         .then(|| SphereChart::new(part, face, &polygons))
         .flatten();
+    let cone = ConeChart::new(part, face, &polygons);
     let mut mesher =
-        Mesher::new(sheet, setup.scale, &polygons, deflection, sphere).or_else(|why| {
-            if sphere.is_some() {
-                Mesher::new(sheet, setup.scale, &polygons, deflection, None)
+        Mesher::new(sheet, setup.scale, &polygons, deflection, sphere, cone).or_else(|why| {
+            if sphere.is_some() || cone.is_some() {
+                Mesher::new(sheet, setup.scale, &polygons, deflection, None, None)
             } else {
                 Err(why)
             }
@@ -1856,15 +1861,35 @@ struct Poles<'a> {
     lines: Vec<(f64, Key, V3)>,
 }
 
-/// How far from a pole a vertex of the face is taken as the pole: on a sphere, anything within
-/// a degree of it, where the face's boundary routes along the pole's line (see
-/// `Surface::singular_v`).
-fn pole_window(surface: &Surface, deflection: f64) -> f64 {
-    match *surface {
+/// The part's vertex (its alias) the face takes as its pole at `pole`, and its point: of the
+/// face's edges' ends, the nearest within a degree of the pole on a sphere (where the face's
+/// boundary routes along the pole's line, see `Surface::singular_v`), or within a thousandth of
+/// the deflection, the first at the least distance.
+fn pole_vertex(
+    part: &Part,
+    face: usize,
+    surface: &Surface,
+    alias: &[usize],
+    deflection: f64,
+    pole: V3,
+) -> Option<(usize, V3)> {
+    let mut best = match *surface {
         Surface::Sphere { radius, .. } => 0.021 * radius,
         _ => 0.0,
     }
-    .max(1e-3 * deflection)
+    .max(1e-3 * deflection);
+    let mut found = None;
+    for e in part.face_edges(face) {
+        let edge = &part.edges[e];
+        for (end, vertex) in [(edge.start, edge.vertices.0), (edge.end, edge.vertices.1)] {
+            let d = geom::dist(end, pole);
+            if d <= best && !(d == best && found.is_some()) {
+                best = d;
+                found = Some((alias[vertex], end));
+            }
+        }
+    }
+    found
 }
 
 /// The surface's singular parameter lines (a sphere's poles, a cone's apex) and their points.
@@ -1898,18 +1923,11 @@ impl<'a> Poles<'a> {
             let mut key = Key::Pole(i as u8, None);
             let mut point = pole;
             let near = |p: V3| geom::dist(p, pole) <= 1e-3 * deflection;
-            // A vertex the face's boundary routes along the pole's line is the pole: the nearest.
-            let mut best = pole_window(sheet.surface, deflection);
-            for e in part.face_edges(face) {
-                let edge = &part.edges[e];
-                for (end, vertex) in [(edge.start, edge.vertices.0), (edge.end, edge.vertices.1)] {
-                    let d = geom::dist(end, pole);
-                    if d <= best && !(d == best && key != Key::Pole(i as u8, None)) {
-                        best = d;
-                        key = Key::Pole(i as u8, Some(BoundaryPoint::Vertex(alias[vertex])));
-                        point = end;
-                    }
-                }
+            if let Some((vertex, at)) =
+                pole_vertex(part, face, sheet.surface, alias, deflection, pole)
+            {
+                key = Key::Pole(i as u8, Some(BoundaryPoint::Vertex(vertex)));
+                point = at;
             }
             if key == Key::Pole(i as u8, None) {
                 'plans: for (&e, plan) in plans {
@@ -3077,6 +3095,75 @@ impl SphereChart {
     }
 }
 
+/// A cone face that reaches its apex, unrolled into the plane about the apex: a point `d` along
+/// its generator from the apex at angle `u` round the axis lies at distance `d`, angle
+/// `u sin(semi-angle)`. The unrolling is an isometry, so the triangulation is Delaunay in the
+/// cone's own lengths. Scaled parameters stretch the apex, where the parameter line `v` = apex
+/// is one point, into a line: triangles fanning from near it ran a millimetre or more up a
+/// generator and folded in space (NIST stc_06 and stc_10's drill-point cones, #510).
+/// Counter-clockwise here is counter-clockwise in (u, v).
+#[derive(Clone, Copy)]
+struct ConeChart {
+    apex: f64,
+    /// The face's side of the apex in `v`: 1 or -1.
+    side: f64,
+    sine: f64,
+    /// Whether `y` is negated to keep counter-clockwise in (u, v).
+    mirror: bool,
+}
+
+impl ConeChart {
+    fn new(part: &Part, face: usize, polygons: &[Vec<BNode>]) -> Option<Self> {
+        let Surface::Cone {
+            radius, semi_angle, ..
+        } = part.faces[face].surface
+        else {
+            return None;
+        };
+        let sine = semi_angle.sin();
+        if !(sine.abs() > 1e-6 && sine.abs() < 1.0 - 1e-6) {
+            return None;
+        }
+        let apex = -radius / sine;
+        let points = || polygons.iter().flatten();
+        // Only a face whose boundary runs to the apex.
+        if !points().any(|n| matches!(n.key, Some(Key::Pole(..)))) {
+            return None;
+        }
+        let side = points().map(|n| n.uv.1 - apex).sum::<f64>().signum();
+        // The face must lie on one side of the apex.
+        if side == 0.0 || points().any(|n| (n.uv.1 - apex) * side < -1e-9 * (1.0 + apex.abs())) {
+            return None;
+        }
+        // (d cos θ, d sin θ), d = side (v - apex), θ = sine u, turns (u, v) by the sign of
+        // -side sine: mirrored where that is negative.
+        Some(Self {
+            apex,
+            side,
+            sine,
+            mirror: side * sine > 0.0,
+        })
+    }
+
+    fn project(self, (u, v): (f64, f64)) -> Point2<f64> {
+        let d = (self.side * (v - self.apex)).max(0.0);
+        let (sin, cos) = (self.sine * u).sin_cos();
+        let y = d * sin;
+        Point2::new(d * cos, if self.mirror { -y } else { y })
+    }
+
+    /// The parameters at `p`, `u` on the turn nearest `hint`.
+    fn parameters(self, p: Point2<f64>, hint: f64) -> (f64, f64) {
+        let y = if self.mirror { -p.y } else { p.y };
+        let d = p.x.hypot(y);
+        let theta = y.atan2(p.x);
+        let turn = TAU / self.sine.abs();
+        let u = theta / self.sine;
+        let u = u + ((hint - u) / turn).round() * turn;
+        (u, self.apex + self.side * d)
+    }
+}
+
 /// Twice the signed area of (a, b, c): positive counter-clockwise.
 fn orient(a: Point2<f64>, b: Point2<f64>, c: Point2<f64>) -> f64 {
     (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
@@ -3123,6 +3210,7 @@ struct Mesher<'a> {
     surface: Sheet<'a>,
     scale: (f64, f64),
     sphere: Option<SphereChart>,
+    cone: Option<ConeChart>,
     cdt: ConstrainedDelaunayTriangulation<Node>,
     node_evaluation: Option<Box<std::cell::RefCell<crate::nurbs::SurfaceEvaluation<'a>>>>,
     /// Per triangulation face and side, the last tie test `triangles` made there: the four
@@ -3141,11 +3229,13 @@ impl<'a> Mesher<'a> {
         polygons: &[Vec<BNode>],
         deflection: f64,
         sphere: Option<SphereChart>,
+        cone: Option<ConeChart>,
     ) -> Result<Self, String> {
         let mut mesher = Mesher {
             surface,
             scale,
             sphere,
+            cone,
             cdt: ConstrainedDelaunayTriangulation::new(),
             node_evaluation: match surface.surface {
                 Surface::Freeform { surface, .. } => Some(Box::new(std::cell::RefCell::new(
@@ -3188,6 +3278,9 @@ impl<'a> Mesher<'a> {
                 };
                 if let Some(sphere) = sphere {
                     node.position = sphere.project(b.point);
+                }
+                if let Some(cone) = cone {
+                    node.position = cone.project(b.uv);
                 }
                 let position = [node.position.x, node.position.y];
                 let key = position.map(|x| if x == 0. { 0 } else { x.to_bits() });
@@ -3243,10 +3336,11 @@ impl<'a> Mesher<'a> {
                 self.surface.normal(uv.0, uv.1),
             )
         };
-        let position = self.sphere.map_or_else(
-            || Point2::new(uv.0 * self.scale.0, uv.1 * self.scale.1),
-            |s| s.project(point),
-        );
+        let position = match (self.sphere, self.cone) {
+            (Some(s), _) => s.project(point),
+            (None, Some(c)) => c.project(uv),
+            (None, None) => Point2::new(uv.0 * self.scale.0, uv.1 * self.scale.1),
+        };
         Node {
             position: Point2::new(flush(position.x), flush(position.y)),
             uv,
@@ -3270,6 +3364,12 @@ impl<'a> Mesher<'a> {
                 let p = s.frame.to_world([x, y, s.radius]);
                 let (u, v) = self.surface.surface.parameters(p, None)?;
                 Some((geom::nearest_turn(u, hint.0), v))
+            })
+            .or_else(|| {
+                let c = self.cone?;
+                let x = nodes.iter().map(|p| p.position.x).sum::<f64>() / n;
+                let y = nodes.iter().map(|p| p.position.y).sum::<f64>() / n;
+                Some(c.parameters(Point2::new(x, y), hint.0))
             })
             .unwrap_or(hint)
     }
@@ -3950,6 +4050,7 @@ mod boundary_tests {
             &[first.clone(), second.clone()],
             0.01,
             None,
+            None,
         )
         .unwrap();
         assert_eq!(mesher.cdt.num_vertices(), 6);
@@ -3962,7 +4063,7 @@ mod boundary_tests {
         let mut separated = second;
         separated[0].point[2] = 1e-6;
         assert!(
-            matches!(Mesher::new(Sheet::new(&surface), (1., 1.), &[first, separated], 0.01, None), Err(why) if why == CROSSES)
+            matches!(Mesher::new(Sheet::new(&surface), (1., 1.), &[first, separated], 0.01, None, None), Err(why) if why == CROSSES)
         );
     }
 
@@ -3977,6 +4078,7 @@ mod boundary_tests {
             &[triangle, split],
             0.01,
             None,
+            None,
         )
         .unwrap();
         assert_eq!(mesher.cdt.num_vertices(), 4);
@@ -3984,7 +4086,7 @@ mod boundary_tests {
 
         let crossing = polygon(&[(0., 0.), (2., 2.), (0., 2.), (2., 0.)], 0);
         assert!(
-            matches!(Mesher::new(Sheet::new(&surface), (1., 1.), &[crossing], 0.01, None), Err(why) if why == CROSSES)
+            matches!(Mesher::new(Sheet::new(&surface), (1., 1.), &[crossing], 0.01, None, None), Err(why) if why == CROSSES)
         );
     }
 
@@ -4014,6 +4116,7 @@ mod boundary_tests {
                 (1., 1.),
                 &[polygon(&moved, 0)],
                 0.01,
+                None,
                 None,
             )
             .unwrap();
@@ -4094,7 +4197,7 @@ mod boundary_tests {
                 nudge(6.494995360224404, -89 * shift),
                 nudge(6.666666639244177, 41 * shift),
             );
-            let mut mesher = Mesher::new(sheet, scale, &[boundary], 0.12, None).unwrap();
+            let mut mesher = Mesher::new(sheet, scale, &[boundary], 0.12, None, None).unwrap();
             assert!(mesher.refine(0.12, 0.3));
             mesher.finish(false, 0.12).0
         };
