@@ -68,6 +68,10 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- `Classifier::new` classifies against the faces of the part's solids, leaving out a surface
+  model's faces (construction surfaces carried beside the solid), which bound no material: a
+  ray crossing one flipped its parity, so the probe rays disagreed and points could be
+  misclassified. Seen on the AP242 editions of nist_ctc_02 and nist_ftc_10 (#499).
 - A planar volume probe (a box, a straight-sided prism or an all-planar solid) no longer splits
   each slice where the planes of two faces meet outside either face. A many-sided blind pocket's
   cavity check sampled ~28,000 lines per slice, nearly all at such points; the 194-sided
