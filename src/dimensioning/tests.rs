@@ -1121,6 +1121,27 @@ fn adapter_keeps_face_identity_and_part_frame_for_real_recognition() {
     }
 }
 
+// The planning frame's origin is the material centroid, a curved-face integral whose
+// transcendentals differ in the last ulp between native libm and WASM's port. On parts centred
+// on the file axes it must come out exactly zero, so the Input is identical across targets
+// (Draftwright's WASM/native parity; #556 is the general fix for off-axis origins).
+#[test]
+fn planning_origin_on_a_centred_part_is_exactly_zero() {
+    for name in ["prismatic.step", "prismatic_rot_y90.step"] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name);
+        let part = crate::read_step_file(&path).unwrap();
+        let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+        assert_eq!(
+            i.frame.origin.map(f64::to_bits),
+            [0; 3],
+            "{name}: {:?}",
+            i.frame.origin
+        );
+    }
+}
+
 #[test]
 fn principal_direction_normalizes_and_does_not_swallow_small_inclinations() {
     for (d, expected) in [

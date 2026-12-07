@@ -68,6 +68,10 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- `dimensioning::Input`'s planning frame snaps its origin's near-zero components to zero, as
+  publication does: the material centroid carried last-ulp libm noise that differed between
+  native and WASM builds, breaking Draftwright's WASM/native parity on parts centred on the file
+  axes. Off-axis origins can still differ in the last ulp; #556 tracks the general fix.
 - Recognition no longer depends on how a part is turned where a measurement direction came
   from x-y-z order (#505). A box volume probe is sliced across its longest side with lines
   along its middle one; a quarter turn changed the direction, and on NIST FTC-11 only one could
