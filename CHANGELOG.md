@@ -68,6 +68,16 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- Recognition and `correspond` no longer change under rigid motion for four more causes (#503).
+  `correspond` carries a coincident copy of a feature or face (a part holding the same solid
+  twice in one place) to the copy of the same number instead of calling it ambiguous, and a
+  match that changes nothing is no longer ambiguous with a candidate that would change (two
+  coaxial holes Ø12.5 and Ø12.0). Where every anchor of a turned part lies at one point (three
+  coincident copies), the turn is resolved about the alignment's own free axis, not a line from
+  round-off; this fixes a wrong half turn and a 0.25° misalignment. A turned step's fingerprint
+  position lies on its own span, so two steps sharing one band face (a hub either side of a web)
+  are told apart. Coplanar faces of one riser are merged when their heights agree within the
+  coordinate floor, not only exactly, so a turned part's split flanks stay one riser.
 - A planar volume probe (a box, a straight-sided prism or an all-planar solid) no longer splits
   each slice where the planes of two faces meet outside either face. A many-sided blind pocket's
   cavity check sampled ~28,000 lines per slice, nearly all at such points; the 194-sided

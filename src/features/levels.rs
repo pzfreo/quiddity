@@ -713,7 +713,19 @@ fn riser_proposals(
             body_key: scope.key.clone(),
             height_axis: LETTERS[h],
         };
-        match found.iter_mut().find(|(r, _)| *r == record) {
+        // Equal records, their heights within the coordinate floor: coplanar halves of one
+        // riser read the same span in the file but differ by round-off once the part is turned
+        // (a hex's split flanks, #503). The first face's record is kept.
+        let same = |r: &RiserEvidence| {
+            (r.z_lo - record.z_lo).abs() <= COORD_FLOOR
+                && (r.z_hi - record.z_hi).abs() <= COORD_FLOOR
+                && RiserEvidence {
+                    z_lo: record.z_lo,
+                    z_hi: record.z_hi,
+                    ..r.clone()
+                } == record
+        };
+        match found.iter_mut().find(|(r, _)| same(r)) {
             Some((_, faces)) => faces.push(f),
             None => found.push((record, vec![f])),
         }

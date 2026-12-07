@@ -1576,7 +1576,16 @@ impl Ctx<'_> {
                     .map(|&j| self.new.features[news[j]].id.clone())
                     .collect()
             };
-            for (r, outcome) in self.resolve(&costs, news.len()).into_iter().enumerate() {
+            let outcomes = self.resolve(
+                &costs,
+                news.len(),
+                |r, c| self.old.features[olds[r]].id == self.new.features[news[c]].id,
+                |r, c| {
+                    self.feature_changes(&self.old.features[olds[r]], &self.new.features[news[c]])
+                        .is_empty()
+                },
+            );
+            for (r, outcome) in outcomes.into_iter().enumerate() {
                 let a = &self.old.features[olds[r]];
                 let entry = match outcome {
                     Outcome::Matched(j, cost) => {
@@ -1657,10 +1666,33 @@ impl Ctx<'_> {
 
     /// The assignment over *costs*, each row's outcome settled against the margin: a match whose
     /// best alternative is within the margin, or an unmatched row that could be matched within
-    /// it, is ambiguous with every candidate that comes within it.
-    fn resolve(&self, costs: &[Vec<f64>], m: usize) -> Vec<Outcome> {
+    /// it, is ambiguous with every candidate that comes within it. Two exceptions (#503): a
+    /// match *unchanged* says is unchanged is not ambiguous with a candidate it would change to
+    /// (two coaxial holes 0.5 mm apart in diameter), and a candidate indistinguishable from the
+    /// match (every row's cost to it the same: a coincident duplicate solid's copy) is no other
+    /// answer. Among such copies the one *same* says has the row's own number is taken, as
+    /// exporters keep the order.
+    fn resolve(
+        &self,
+        costs: &[Vec<f64>],
+        m: usize,
+        same: impl Fn(usize, usize) -> bool,
+        unchanged: impl Fn(usize, usize) -> bool,
+    ) -> Vec<Outcome> {
         let unmatched = 0.5 * self.th.cutoff;
         let margin = self.th.margin;
+        // Ties broken toward the row's own number, far below any cost that is compared.
+        let raw = costs;
+        let tied: Vec<Vec<f64>> = (0..raw.len())
+            .map(|r| {
+                (0..m)
+                    .map(|c| raw[r][c] + if same(r, c) { 0.0 } else { TIE })
+                    .collect()
+            })
+            .collect();
+        let costs = &tied[..];
+        let indistinguishable =
+            |a: usize, b: usize| raw.iter().all(|row| (row[a] - row[b]).abs() <= TIE * 1e-3);
         let solution = assign::solve(costs, m, unmatched);
         let mut budget = self.th.resolves;
         let mut spend = || {
@@ -1671,7 +1703,7 @@ impl Ctx<'_> {
             true
         };
         let mut out = Vec::new();
-        for (i, row) in costs.iter().enumerate() {
+        for (i, raw_row) in raw.iter().enumerate() {
             let current = solution.matched[i];
             // Candidates: columns whose forcing costs less than the margin. The reduced cost is
             // a lower bound on that; only those under it are solved again.
@@ -1690,9 +1722,13 @@ impl Ctx<'_> {
                     candidates.push(j);
                 }
             }
+            let exact = current.is_some_and(|j| unchanged(i, j));
+            if let Some(j) = current {
+                candidates.retain(|&c| !indistinguishable(j, c) && (!exact || unchanged(i, c)));
+            }
             // Staying unmatched instead of the current match.
             let mut weak = false;
-            if current.is_some() && solution.reduced(i, None) < margin {
+            if current.is_some() && !exact && solution.reduced(i, None) < margin {
                 if !spend() {
                     unsettled = true;
                 } else if assign::force_unmatched(costs, m, unmatched, i) < margin {
@@ -1701,7 +1737,7 @@ impl Ctx<'_> {
             }
             out.push(match current {
                 Some(j) if candidates.is_empty() && !weak && !unsettled => {
-                    Outcome::Matched(j, row[j])
+                    Outcome::Matched(j, raw_row[j])
                 }
                 None if candidates.is_empty() && !unsettled => Outcome::Unmatched,
                 // Several candidates within the margin, or one that is barely better than none.
@@ -1716,6 +1752,9 @@ impl Ctx<'_> {
     }
 }
 
+/// What [`Ctx::resolve`] adds to a cost to prefer the row's own number among equal costs.
+const TIE: f64 = 1e-9;
+
 enum Outcome {
     Matched(usize, f64),
     Ambiguous(Vec<usize>),
@@ -1727,6 +1766,33 @@ mod faces;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #503: a part compared with itself carries every feature onto itself when it holds a
+    /// coincident copy of a feature (a duplicate solid's) and a coaxial one 4% wider: the copy
+    /// goes by number, and an unchanged match is not ambiguous with a changed one.
+    #[test]
+    fn duplicates_and_near_sizes_are_carried_onto_themselves() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/golden_simple_through_hole.step");
+        let mut f = recognise(&crate::read_step_file(&path).unwrap()).fingerprints;
+        let hole = f
+            .features
+            .iter()
+            .find(|x| x.id == "holes/0")
+            .unwrap()
+            .clone();
+        let mut copy = hole.clone();
+        copy.id = "holes/1".into();
+        let mut wider = hole;
+        wider.id = "holes/2".into();
+        *wider.sizes.get_mut("diameter").unwrap() *= 1.04;
+        f.features.extend([copy, wider]);
+        let c = correspond(&f, &f).unwrap();
+        for e in &c.features {
+            assert_eq!(e.class, Class::Carried, "{}: {:?}", e.old, e.candidates);
+            assert_eq!(e.new.as_deref(), Some(e.old.as_str()));
+        }
+    }
 
     /// Review finding L2: a fingerprints file naming a face that is not there (a feature's face
     /// 999) was indexed out of range; such files are refused, either side.
