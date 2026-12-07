@@ -311,7 +311,7 @@
         },
         "clear": {
           "type": "boolean",
-          "description": "Generated: placed at a clear spot. Read back: no read-back callout ink in its plane lies inside it (a centred callout's own label and leader excepted)."
+          "description": "No callout ink in its plane lies inside it (a centred callout's own label and leader excepted): generated, over the graphics laid out and the fixed ones; read back, over the ink read from the file. The same space reports the same flag both ways."
         },
         "centred": {
           "type": "boolean",

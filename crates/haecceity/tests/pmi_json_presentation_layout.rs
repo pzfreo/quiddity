@@ -1116,3 +1116,75 @@ fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
         a[0] * b[1] - a[1] * b[0],
     ]
 }
+
+/// #518: a space's `clear` is the same laid out before a save and read back from the file
+/// written, for the thumbwheel and the plate, with the label centred or beside its space.
+#[test]
+fn clear_flags_agree_between_layout_and_read_back() {
+    let thumbwheel = {
+        let doc = load(
+            "tests/fixtures/presentation/thread-callouts/GRM-03_thumbwheel_drive_screw.step.gz",
+        );
+        let defs = read_part_definitions(doc.bytes()).unwrap();
+        let mut text = String::new();
+        flate2::read::GzDecoder::new(
+            std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(
+                "tests/fixtures/presentation/thread-callouts/GRM-03_thumbwheel_drive_screw.step.pmi.json.gz",
+            ))
+            .unwrap()
+            .as_slice(),
+        )
+        .read_to_string(&mut text)
+        .unwrap();
+        let semantic = json::from_str(&text, &json::Anchors::read(&doc, &defs[0])).unwrap();
+        (doc, semantic)
+    };
+    let (doc, semantic, _) = plate();
+    let mut unclear = 0;
+    for (doc, semantic) in [thumbwheel, (doc, semantic)] {
+        let defs = read_part_definitions(doc.bytes()).unwrap();
+        let part = haecceity::step::read_part(doc.bytes(), &defs[0]).unwrap();
+        let scale = part.bounds().max_extent();
+        for options in [spaced(), spaced().drawing_in_clear_space()] {
+            let arranged = presentation::generated_with_layout(
+                &semantic,
+                &part,
+                &Presentation::default(),
+                &options,
+            )
+            .unwrap();
+            let (bytes, _) = json::write_with_layout(
+                &doc,
+                &defs,
+                &[(PartId(0), semantic.clone())],
+                pmi::write::PresentationPolicy::default(),
+                &[],
+                &options,
+            )
+            .unwrap();
+            let written = Document::parse(bytes).unwrap();
+            let wdefs = read_part_definitions(written.bytes()).unwrap();
+            let wread = pmi::read(&written, &wdefs).unwrap();
+            let wsemantic =
+                json::identify(wread.parts[0].clone(), Some(&wread.identifiers.parts[0])).unwrap();
+            let back =
+                presentation::read_with_layout(&written, &wread, PartId(0), &wsemantic, &options)
+                    .unwrap();
+            let read = graphics(&back);
+            let mut spaces = 0;
+            for g in graphics(&arranged.presentation) {
+                let Some(s) = &g.clear_space else { continue };
+                spaces += 1;
+                let r = read
+                    .iter()
+                    .find_map(|r| r.clear_space.as_ref().filter(|r| same_space(s, r, scale)))
+                    .unwrap_or_else(|| panic!("{}: space not read back {s:?}", g.name));
+                assert_eq!(s.clear, r.clear, "{}: clear laid out vs read back", g.name);
+            }
+            assert!(spaces > 3, "{spaces} clear spaces");
+            unclear += arranged.warnings.len();
+        }
+    }
+    // Callouts placed with no spot clear of the part are still reported, as warnings.
+    assert!(unclear > 0);
+}
