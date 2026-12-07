@@ -48,9 +48,18 @@ pub enum State {
 }
 
 impl<'a> Classifier<'a> {
-    /// Classifies against the whole part.
+    /// Classifies against the whole part: the faces of its solids. A surface model's faces
+    /// (construction surfaces carried beside the solid, as nist_ctc_02's AP242 `Fill.1` and
+    /// `Split.1`) bound no material, and a ray crossing one would flip parity; they count only
+    /// in a part with no solid.
     pub fn new(part: &'a Part) -> Self {
-        Self::from_rays(RayCaster::for_faces(part, (0..part.faces.len()).collect()))
+        let mut faces: Vec<usize> = (0..part.faces.len())
+            .filter(|&f| part.faces[f].solid.is_some())
+            .collect();
+        if faces.is_empty() {
+            faces = (0..part.faces.len()).collect();
+        }
+        Self::from_rays(RayCaster::for_faces(part, faces))
     }
 
     /// Classifies against one solid alone, for probing one solid of a compound rather than

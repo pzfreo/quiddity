@@ -1116,3 +1116,131 @@ fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
         a[0] * b[1] - a[1] * b[0],
     ]
 }
+
+/// Thread-callout fixture `name` with its PMI: (document, semantic).
+fn thread_part(name: &str) -> (Document, json::Semantic) {
+    let doc = load(&format!(
+        "tests/fixtures/presentation/thread-callouts/{name}.step.gz"
+    ));
+    let defs = read_part_definitions(doc.bytes()).unwrap();
+    let mut text = String::new();
+    flate2::read::GzDecoder::new(
+        std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "tests/fixtures/presentation/thread-callouts/{name}.step.pmi.json.gz"
+        )))
+        .unwrap()
+        .as_slice(),
+    )
+    .read_to_string(&mut text)
+    .unwrap();
+    let semantic = json::from_str(&text, &json::Anchors::read(&doc, &defs[0])).unwrap();
+    (doc, semantic)
+}
+
+/// #518: a space's `clear` is the same laid out before a save and read back from the file
+/// written (`read_with_layout`), on the GRM parts (the thumbwheel among them) and the plate,
+/// with the label centred or beside its space: placed at a spot clear of the part and the
+/// other graphics, or not. Spaces over the part's own edges read not clear both ways.
+#[test]
+fn clear_flags_agree_between_layout_and_read_back() {
+    let mut cases: Vec<(Document, json::Semantic)> = [
+        "GRM-01_shank",
+        "GRM-02_shaft",
+        "GRM-03_thumbwheel_drive_screw",
+        "GRM-04_drive_plate",
+        "GRM-05_depth_lock_bolt",
+        "GRM-06_blade_retainer",
+        "GRM-07_blade",
+    ]
+    .into_iter()
+    .map(thread_part)
+    .collect();
+    let (doc, semantic, _) = plate();
+    cases.push((doc, semantic));
+    let mut over_part = 0;
+    for (doc, semantic) in cases {
+        let defs = read_part_definitions(doc.bytes()).unwrap();
+        let part = haecceity::step::read_part(doc.bytes(), &defs[0]).unwrap();
+        let scale = part.bounds().max_extent();
+        for options in [spaced(), spaced().drawing_in_clear_space()] {
+            let laid = presentation::generated_with_layout(
+                &semantic,
+                &part,
+                &Presentation::default(),
+                &options,
+            )
+            .unwrap()
+            .presentation;
+            let (bytes, _) = json::write_with_layout(
+                &doc,
+                &defs,
+                &[(PartId(0), semantic.clone())],
+                pmi::write::PresentationPolicy::default(),
+                &[],
+                &options,
+            )
+            .unwrap();
+            let written = Document::parse(bytes).unwrap();
+            let wdefs = read_part_definitions(written.bytes()).unwrap();
+            let wread = pmi::read(&written, &wdefs).unwrap();
+            let wsemantic =
+                json::identify(wread.parts[0].clone(), Some(&wread.identifiers.parts[0])).unwrap();
+            let back =
+                presentation::read_with_layout(&written, &wread, PartId(0), &wsemantic, &options)
+                    .unwrap();
+            let read = graphics(&back);
+            let mut spaces = 0;
+            for g in graphics(&laid) {
+                let Some(s) = &g.clear_space else { continue };
+                spaces += 1;
+                let r = read
+                    .iter()
+                    .find_map(|r| r.clear_space.as_ref().filter(|r| same_space(s, r, scale)))
+                    .unwrap_or_else(|| panic!("{}: space not read back {s:?}", g.name));
+                assert_eq!(s.clear, r.clear, "{}: clear laid out vs read back", g.name);
+                // A hole's stack straddles its face site, inside the part already, and is
+                // never kept off the part's edges (#403); others over them are not clear.
+                if crosses_edges(s, &part) && !s.clear && !r.clear {
+                    over_part += 1;
+                }
+            }
+            assert!(spaces > 3, "{spaces} clear spaces");
+        }
+    }
+    assert!(over_part > 0, "no space over the part's edges");
+}
+
+/// Whether one of the part's edges, seen along the space's normal, crosses its interior.
+fn crosses_edges(s: &presentation::ClearSpace, part: &haecceity::brep::Part) -> bool {
+    let (x, n) = (s.x_axis, s.normal);
+    let up = cross(n, x);
+    let flat = |q: [f64; 3]| {
+        let d = sub(q, s.origin);
+        [dot(d, x), dot(d, up)]
+    };
+    let e = 1e-6 * s.height;
+    part.edges.iter().any(|edge| {
+        let points = if edge.samples.len() >= 2 {
+            edge.samples.clone()
+        } else {
+            vec![edge.start, edge.end]
+        };
+        points.windows(2).any(|w| {
+            let (a, b) = (flat(w[0]), flat(w[1]));
+            let (mut t0, mut t1) = (0f64, 1f64);
+            for (k, lo, hi) in [(0, -s.width + e, -e), (1, e, s.height - e)] {
+                let d = b[k] - a[k];
+                if d.abs() < 1e-15 {
+                    if a[k] <= lo || a[k] >= hi {
+                        return false;
+                    }
+                } else {
+                    let (p, q) = ((lo - a[k]) / d, (hi - a[k]) / d);
+                    t0 = t0.max(p.min(q));
+                    t1 = t1.min(p.max(q));
+                }
+            }
+            t0 < t1
+        })
+    })
+}

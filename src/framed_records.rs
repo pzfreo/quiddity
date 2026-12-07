@@ -931,6 +931,8 @@ fn turned_body(
             p.end = [-start[0], start[1]];
             p.arc_center = p.arc_center.map(|c| [-c[0], c[1]]);
             // Reflection reverses the arc sense, exchanging endpoints reverses it again.
+            // The exchange reverses a segment at one axial station: restore low-to-high radius.
+            turned_bodies::orient(p);
         }
         turned_bodies::sort_profile(&mut profile);
         bores.sort_by(|a, b| {
