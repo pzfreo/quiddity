@@ -323,6 +323,9 @@ impl Probe<'_> {
 struct Side<'a> {
     edges: Vec<Polyline<'a>>,
     planes: Vec<(V3, f64, Bounds, Option<usize>)>,
+    /// Per plane, the face's extent along its own plane's two axes, where known: tighter
+    /// than its box when the face lies off the axes.
+    extents: Vec<Option<[(V3, f64, f64); 2]>>,
     curved_faces: Vec<usize>,
     curved: bool,
     /// The solid's rays, whose faces are the ones named.
@@ -371,11 +374,32 @@ impl<'a> Side<'a> {
         }
         Side {
             edges,
+            extents: vec![None; planes.len()],
             planes,
             curved: !curved_faces.is_empty(),
             curved_faces,
             rays: Some(rays),
         }
+    }
+
+    /// Each planar face's extents in its own plane, for [`plane_breaks`]' filter.
+    fn with_extents(mut self) -> Self {
+        let Some(rays) = self.rays else {
+            return self;
+        };
+        let part = rays.part;
+        for (extent, &(.., face)) in self.extents.iter_mut().zip(&self.planes) {
+            let Some(f) = face else { continue };
+            let Surface::Plane { frame } = part.faces[f].surface else {
+                continue;
+            };
+            let along = |axis: V3| {
+                part.face_projection_bounds(f, axis)
+                    .map(|(lo, hi)| (axis, lo, hi))
+            };
+            *extent = along(frame.x).zip(along(frame.y)).map(|(x, y)| [x, y]);
+        }
+        self
     }
 
     fn of_box(b: &Bounds) -> Self {
@@ -395,11 +419,12 @@ impl<'a> Side<'a> {
             }
         }
         let unit = |k: usize| [0, 1, 2].map(|j| if j == k { 1.0 } else { 0.0 });
-        let planes = (0..3)
+        let planes: Vec<_> = (0..3)
             .flat_map(|k| [(unit(k), b.min[k], *b, None), (unit(k), b.max[k], *b, None)])
             .collect();
         Side {
             edges,
+            extents: vec![None; planes.len()],
             planes,
             curved_faces: Vec::new(),
             curved: false,
@@ -451,6 +476,7 @@ impl Side<'_> {
         }
         Side {
             edges,
+            extents: vec![None; planes.len()],
             planes,
             curved_faces: Vec::new(),
             curved,
@@ -515,8 +541,8 @@ fn shared_with_witness(
         Probe::Solid(p) => planar_slabs(p),
         _ => None,
     };
-    let mine = Side::of_solid(rays, &region, slabs.as_deref());
-    let theirs = match probe {
+    let mut mine = Side::of_solid(rays, &region, slabs.as_deref());
+    let mut theirs = match probe {
         Probe::Box(b) => Side::of_box(b),
         Probe::Solid(p) => Side::of_solid(p, &region, None),
         Probe::Prism(p) => Side::of_prism(p),
@@ -644,6 +670,16 @@ fn shared_with_witness(
     // each crossing it, and the curves where a plane of one meets a curved face of the other:
     // a sliver of material between such a curve and the nearest edge can be narrower than the
     // spacing of the Gauss points and be missed by both rules.
+    // A curved probe's sides bend the length across a slice where no break falls, and the
+    // adaptive rule there has leaned on every plane pair's break for resolution
+    // (tests/tilted_probe.rs: 6.7e-6 of the answer with them, 2.4e-4 without): it keeps them.
+    // A curved solid with a planar probe loses no break it needs: a dropped point lies off one
+    // of its two plane faces, so it is no corner of the section; the curved faces' own breaks
+    // (edges and plane-curve meets) are kept either way.
+    let only_where_faces_are = !theirs.curved;
+    if only_where_faces_are {
+        (mine, theirs) = (mine.with_extents(), theirs.with_extents());
+    }
     let area = |h: f64| {
         if unresolved.get() {
             return [0.0, 0.0];
@@ -652,11 +688,9 @@ fn shared_with_witness(
         for e in mine.edges.iter().chain(&theirs.edges) {
             ss.extend(crossings(e, frame.z, h, frame.x));
         }
-        for &(n1, d1, ..) in &mine.planes {
-            for &(n2, d2, ..) in &theirs.planes {
-                ss.extend(three_planes(n1, d1, n2, d2, frame.z, h).map(|v| at(v, frame.x)));
-            }
-        }
+        ss.extend(
+            plane_breaks(&mine, &theirs, frame.z, h, only_where_faces_are).map(|v| at(v, frame.x)),
+        );
         for (curved, flat) in [(&mine, &theirs), (&theirs, &mine)] {
             ss.extend(
                 plane_cuts(curved, flat, frame.z, h, &region)
@@ -724,6 +758,37 @@ fn plane_cuts(curved: &Side<'_>, flat: &Side<'_>, z: V3, h: f64, region: &Bounds
         }
     }
     out
+}
+
+/// Where the line a plane of *mine* shares with a plane of *theirs* crosses the slice
+/// `z · p = h`. With *only_where_faces_are*, kept only where both faces can be (within each
+/// one's box and its extents in its own plane): elsewhere it is no corner of the arrangement (a
+/// many-sided pocket and its cavity probe made each slice ~4,700 breaks after dedup, so
+/// ~28,000 integration lines, #530).
+fn plane_breaks<'s>(
+    mine: &'s Side<'_>,
+    theirs: &'s Side<'_>,
+    z: V3,
+    h: f64,
+    only_where_faces_are: bool,
+) -> impl Iterator<Item = V3> + 's {
+    let on = move |side: &Side<'_>, i: usize, v: V3| {
+        !only_where_faces_are
+            || side.planes[i].2.contains(v, COORD_FLOOR)
+                && side.extents[i].is_none_or(|axes| {
+                    axes.iter().all(|&(axis, lo, hi)| {
+                        let t = geom::dot(v, axis);
+                        lo - COORD_FLOOR <= t && t <= hi + COORD_FLOOR
+                    })
+                })
+    };
+    (0..mine.planes.len()).flat_map(move |i| {
+        let (n1, d1, ..) = mine.planes[i];
+        (0..theirs.planes.len()).filter_map(move |j| {
+            let (n2, d2, ..) = theirs.planes[j];
+            three_planes(n1, d1, n2, d2, z, h).filter(|&v| on(mine, i, v) && on(theirs, j, v))
+        })
+    })
 }
 
 /// The point three planes `n · p = d` share, if they meet in one.
@@ -1096,31 +1161,18 @@ fn integrate_witness_slabs(
     if count == 1 {
         return work(0).map(|value| (value, false));
     }
-    let Some(widest) = (0..count).max_by(|&a, &b| {
-        (breaks[a + 1] - breaks[a])
-            .total_cmp(&(breaks[b + 1] - breaks[b]))
-            .then_with(|| b.cmp(&a))
-    }) else {
-        return Some(([0.0, 0.0], false));
-    };
+    // The widest slabs first, the first of equal widths first. A narrow slab is
+    // typically squeezed between a curved face's turning point and its neighbour,
+    // where the adaptive rule refines most; a seed's place in the range says nothing
+    // about its cost, and made a box and its mirror image differ 20-fold (#529).
+    let mut seeds: Vec<usize> = (0..count).collect();
+    seeds.sort_by(|&a, &b| {
+        (breaks[b + 1] - breaks[b])
+            .total_cmp(&(breaks[a + 1] - breaks[a]))
+            .then_with(|| a.cmp(&b))
+    });
+    seeds.truncate(8);
     let mut cache = vec![None; count];
-    let mut seeds = Vec::new();
-    for index in [
-        widest,
-        count / 2,
-        0,
-        count - 1,
-        count / 4,
-        3 * count / 4,
-        count / 8,
-        3 * count / 8,
-        5 * count / 8,
-        7 * count / 8,
-    ] {
-        if index < count && !seeds.contains(&index) && seeds.len() < 8 {
-            seeds.push(index);
-        }
-    }
     for index in seeds {
         let value = work(index)?;
         if stop(value) {
@@ -1229,6 +1281,27 @@ mod tests {
             assert!(!fills_at_most(&solid, &probe, limit));
             assert_eq!(SHARED_LINES.get(), 1);
         }
+    }
+
+    #[test]
+    fn planes_of_boxes_apart_give_no_slice_breaks() {
+        // Every plane of one box meets planes of the other, but never where both faces are:
+        // their arrangement has no shared corner (#530). Overlapping boxes keep theirs.
+        let a = Side::of_box(&Bounds {
+            min: [0.0; 3],
+            max: [1.0; 3],
+        });
+        let apart = Side::of_box(&Bounds {
+            min: [5.0, 0.0, 0.0],
+            max: [6.0, 1.0, 1.0],
+        });
+        let across = Side::of_box(&Bounds {
+            min: [0.5, -1.0, 0.0],
+            max: [2.0, 0.5, 1.0],
+        });
+        let z = [0.0, 0.0, 1.0];
+        assert_eq!(plane_breaks(&a, &apart, z, 0.5, true).count(), 0);
+        assert!(plane_breaks(&a, &across, z, 0.5, true).any(|v| v[0] == 1.0 && v[1] == 0.5));
     }
 
     #[test]
