@@ -68,6 +68,11 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- Hidden-line projection: a stretch of a closed spline edge that starts at the curve's seam is
+  drawn exactly within the curve's knot domain. Its range could start at the domain's far end
+  and run on past it, where the exact curve stops, so the drawn curve fell short of the stretch
+  by up to 6 mm (a closed edge seen in a corpus part). A stretch that crosses the seam is drawn
+  by its points (#500).
 - A planar volume probe (a box, a straight-sided prism or an all-planar solid) no longer splits
   each slice where the planes of two faces meet outside either face. A many-sided blind pocket's
   cavity check sampled ~28,000 lines per slice, nearly all at such points; the 194-sided
