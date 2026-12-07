@@ -70,12 +70,11 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 - Recognition no longer depends on how a part is turned where a measurement direction came
   from x-y-z order (#505). A box volume probe is sliced across its longest side with lines
-  along its middle one, and a pass with a line it cannot resolve is asked again along its
-  shortest; before, a quarter turn changed the direction and only one could be resolved on some
-  parts. Support coverage ignores a band across its lines no wider than the chordal error, as it
-  already did along them. Changed answers: NIST FTC-11 gains pocket 26/36 and its section-recess
-  refusal; FTC-06's pockets 38/40 and 49/51 project as rectangular channels instead of refusals;
-  STC-09's `evidence` gives chamfers 113 and 116 their corner, as `quiddity FILE` already did.
+  along its middle one; a quarter turn changed the direction, and on NIST FTC-11 only one could
+  be resolved, so the turned part gained a pocket and a section-recess refusal. Support coverage
+  ignores a band across its lines no wider than the chordal error, as it already did along them;
+  NIST FTC-06's pockets 38/40 and 49/51 now project as rectangular channels instead of
+  refusals, in every placement.
 - A planar volume probe (a box, a straight-sided prism or an all-planar solid) no longer splits
   each slice where the planes of two faces meet outside either face. A many-sided blind pocket's
   cavity check sampled ~28,000 lines per slice, nearly all at such points; the 194-sided
