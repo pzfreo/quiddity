@@ -514,12 +514,30 @@ fn shared(
 
 /// As [`shared`], optionally visiting original slabs for a sufficient rejection
 /// before the ordered prefix. A partial witness is never a complete volume.
+///
+/// An axis-aligned pass whose lines cannot all be resolved is asked once more with its lines
+/// along the probe's shortest side instead of its middle one: both are chosen by side length,
+/// so the answer does not depend on how the part is turned (#505).
 fn shared_with_witness(
     solid: &Classifier<'_>,
     probe: &Probe<'_>,
     inset: f64,
     stop: &dyn Fn(Pair) -> bool,
     witness: bool,
+) -> Option<(Pair, bool)> {
+    shared_along(solid, probe, inset, stop, witness, false)
+        .or_else(|| shared_along(solid, probe, inset, stop, witness, true))
+}
+
+/// One pass of [`shared_with_witness`]; with *shortest*, an axis-aligned pass runs its lines
+/// along the probe's shortest side, and a pass sliced across a prism's run is not taken.
+fn shared_along(
+    solid: &Classifier<'_>,
+    probe: &Probe<'_>,
+    inset: f64,
+    stop: &dyn Fn(Pair) -> bool,
+    witness: bool,
+    shortest: bool,
 ) -> Option<(Pair, bool)> {
     let rays = solid.rays();
     let (sb, pb) = (rays.bounds(), probe.bounds());
@@ -555,6 +573,7 @@ fn shared_with_witness(
         _ => None,
     };
     let (frame, (h0, h1), across, start, reach) = match run {
+        Some(_) if shortest => return None,
         Some((p, (z, side))) => {
             // The side's normal, made square to the run within the tolerance `prism_run` allows.
             let x = geom::unit(geom::sub(side, geom::scale(z, geom::dot(side, z))))?;
@@ -577,7 +596,10 @@ fn shared_with_witness(
             )
         }
         None => {
-            let [z, x, y] = slice_axes(geom::sub(pb.max, pb.min));
+            let [z, mut x, mut y] = slice_axes(geom::sub(pb.max, pb.min));
+            if shortest {
+                (x, y) = (y, x);
+            }
             let unit = |i: usize| [0, 1, 2].map(|k| if k == i { 1.0 } else { 0.0 });
             let frame = Frame {
                 origin: [0.0; 3],
@@ -1266,8 +1288,9 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/fixtures/rejected_bored_box.step");
         let mut part = crate::read_step_file(&path).unwrap();
-        // The probe edges stay outside the block. Its interior integration lines,
-        // along x, reach the side whose surface will become unanswerable.
+        // The probe edges stay outside the block. Its interior integration lines, along x
+        // and then (asked again) along z, reach the side and the top whose surfaces will
+        // become unanswerable.
         let probe = Probe::Box(Bounds {
             min: [-16.0, -16.0, 2.0],
             max: [16.0, 16.0, 3.0],
@@ -1277,19 +1300,25 @@ mod tests {
             .hits([20.0, 10.0, 2.5], [-1.0, 0.0, 0.0], 10.0)
             .unwrap()[0];
         assert!((side.t - 5.0).abs() < 1e-9);
-        part.faces[side.face].surface = Surface::Other { kind: "TEST" };
+        let top = RayCaster::for_faces(&part, (0..part.faces.len()).collect())
+            .hits([10.0, 10.0, 20.0], [0.0, 0.0, -1.0], 20.0)
+            .unwrap()[0];
+        assert!((top.t - 10.0).abs() < 1e-9);
+        for face in [side.face, top.face] {
+            part.faces[face].surface = Surface::Other { kind: "TEST" };
+        }
         let solid = Classifier::new(&part);
         SHARED_LINES.set(0);
         assert_eq!(common_volume(&solid, &probe), None);
         assert_eq!(
             SHARED_LINES.get(),
-            1,
-            "the first unanswered line settles refusal"
+            2,
+            "the first unanswered line settles refusal in each direction"
         );
         for limit in [0.0, 0.5, 1.0] {
             SHARED_LINES.set(0);
             assert!(!fills_at_most(&solid, &probe, limit));
-            assert_eq!(SHARED_LINES.get(), 1);
+            assert_eq!(SHARED_LINES.get(), 2);
         }
     }
 
@@ -1444,19 +1473,22 @@ mod tests {
 
         // An unknown crossing in the later solid must still prevent acceptance,
         // even though the known material prefix can settle an earlier rejection.
-        // The face the probe's integration lines cross first: they run along its middle side.
-        let ray_axis = slice_axes(geom::sub(bounds.max, bounds.min))[2];
-        let mut origin = bounds.centre();
-        origin[axis] = last.min[axis] + 0.25 * (last.max[axis] - last.min[axis]);
-        origin[ray_axis] = last.max[ray_axis] + 1.0;
-        let direction = [0, 1, 2].map(|a| if a == ray_axis { -1.0 } else { 0.0 });
-        let face = solid
-            .rays()
-            .hits(origin, direction, last.diagonal() + 2.0)
-            .unwrap()[0]
-            .face;
+        // The faces the probe's integration lines cross first in the later solid: along its
+        // middle side, and along its shortest when asked again.
+        let [_, shortest, middle] = slice_axes(geom::sub(bounds.max, bounds.min));
         let mut unresolved_part = crate::read_step_file(&path).unwrap();
-        unresolved_part.faces[face].surface = Surface::Other { kind: "TEST" };
+        for ray_axis in [middle, shortest] {
+            let mut origin = bounds.centre();
+            origin[axis] = last.min[axis] + 0.25 * (last.max[axis] - last.min[axis]);
+            origin[ray_axis] = last.max[ray_axis] + 1.0;
+            let direction = [0, 1, 2].map(|a| if a == ray_axis { -1.0 } else { 0.0 });
+            let face = solid
+                .rays()
+                .hits(origin, direction, last.diagonal() + 2.0)
+                .unwrap()[0]
+                .face;
+            unresolved_part.faces[face].surface = Surface::Other { kind: "TEST" };
+        }
         let unresolved = Classifier::new(&unresolved_part);
         assert!(
             shared(&unresolved, &probe, COORD_FLOOR, &|[m, _]| m > 0.0)

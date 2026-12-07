@@ -121,3 +121,34 @@ pub fn ruled_prism(low: &[V3], high: &[V3]) -> Option<Part> {
     part.solid_is_valid(0).then_some(part)
 }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A support short of the patch by far less than the chordal error on one side still covers
+    /// it, whichever of the patch's directions that side runs along (#505: the band across the
+    /// coverage lines counted, the one along them did not).
+    #[test]
+    fn a_sliver_short_of_a_side_covers_whichever_way_the_patch_runs() {
+        let rect = |x: f64, y: f64| [[0.0, 0.0, 0.0], [x, 0.0, 0.0], [x, y, 0.0], [0.0, y, 0.0]];
+        let flip = |c: [V3; 4]| c.map(|p| [p[1], p[0], p[2]]);
+        let short = 6.3e-8;
+        for turned in [false, true] {
+            let (patch, support) = (rect(12.7, 31.75), rect(12.7 - short, 31.75));
+            let (patch, support) = if turned {
+                (flip(patch), flip(support))
+            } else {
+                (patch, support)
+            };
+            // Reverse the turned corners so both patches face +z.
+            let order = |c: [V3; 4]| if turned { [c[0], c[3], c[2], c[1]] } else { c };
+            let patch = polygon_face(&order(patch)).unwrap();
+            let support = polygon_face(&order(support)).unwrap();
+            assert!(
+                covered_patch((&patch, 0), &[(&support, 0)]),
+                "turned {turned}"
+            );
+        }
+    }
+}
