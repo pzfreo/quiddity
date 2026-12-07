@@ -85,6 +85,17 @@ pub fn corpus_parts(dir: &Path) -> Vec<(usize, (String, PathBuf))> {
         .collect()
 }
 
+/// The 100 files of the corpus at quiddity-corpus 3ef0659, in that manifest's order
+/// (`tests/fixtures/corpus_first100.txt`). Checks measured over that corpus (sample seeds,
+/// shares, counts) keep to these files, so adding files to the corpus cannot move them.
+pub fn first_corpus() -> Vec<String> {
+    std::fs::read_to_string(fixtures().join("corpus_first100.txt"))
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
 /// Every listed difference must carry a verdict and a reason.
 pub fn check_verdicts(list: &str, entries: &[Value]) {
     const VERDICTS: [&str; 5] = [
