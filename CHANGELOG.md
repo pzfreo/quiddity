@@ -28,6 +28,15 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Changed
 
+- `Input::from_recognition` and `from_recognition_with` no longer carry every face's master
+  integrals into the planning frame on a part with STEP master pcurves; the face masses the
+  planner reads are integrated there on demand (haecceity
+  `Part::transformed_for_recognition_view`). The input is byte-identical on the corpus and the
+  in-repo STEP fixtures, and `from_recognition_with` costs about a third less on such parts
+  (GRM-03 2.38G → 1.62G instructions) (#553). As a side effect the old path filled the
+  caller's part's master moment and mass caches; it no longer does, so a later `face_mass` on the
+  caller's part integrates afresh. On a face with no master boundary that value can differ from
+  the one the old path left, and it no longer depends on whether `from_recognition` ran first.
 - `correspond` keeps the files' own placement when it explains the change about as well as the
   best other alignment: when the identity, by the same inlier test, keeps fewer anchors than the
   best motion but at least nine-tenths of them (`Thresholds::file_placement`, 0.9) and at least
@@ -71,6 +80,10 @@ in [docs/alpha1.md](docs/alpha1.md).
 - The dimensioning plan no longer reports a hole's `bore.depth` as conveyed with "bottom is
   unknown" when a `specified` depth of that hole (matched as specified requirements replace
   generated ones) states it; the specified depth is carried as before.
+- `dimensioning::Input`'s planning frame snaps its origin's near-zero components to zero, as
+  publication does: the material centroid carried last-ulp libm noise that differed between
+  native and WASM builds, breaking Draftwright's WASM/native parity on parts centred on the file
+  axes. Off-axis origins can still differ in the last ulp; #556 tracks the general fix.
 - Recognition and `correspond` no longer change under rigid motion for four more causes (#503).
   `correspond` carries a coincident copy of a feature or face (a part holding the same solid
   twice in one place: same fingerprint, same position within tolerance) to the copy of the same

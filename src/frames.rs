@@ -239,7 +239,7 @@ fn canonical_sign(v: V3) -> V3 {
 }
 
 /// `_clean`: components within 1e-12 of 0 or ±1 snapped there.
-fn clean(v: V3) -> V3 {
+pub(crate) fn clean(v: V3) -> V3 {
     v.map(|c| {
         if c.abs() <= COMPONENT_EPS {
             0.0

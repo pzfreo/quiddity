@@ -16,7 +16,16 @@ fn station(v: f64) -> i64 {
 /// Name the inferred orthogonal directions by their nearest file axes, signed towards those
 /// axes. This is a geometric frame convention, not a drawing-view choice. For a strongly rolled
 /// frame whose nearest directions would reflect it, retain the recogniser's proper frame.
+///
+/// The origin is the material centroid, a volume integral over curved faces whose
+/// transcendentals differ in the last ulp between targets (native libm vs WASM's port). On a
+/// part centred on a file axis that leaves ~1e-16 noise in a zero component, which the planning
+/// input would otherwise carry; it is snapped to zero with publication's component rule.
 pub(super) fn planning_frame(f: crate::frames::PartFrame) -> crate::frames::PartFrame {
+    let f = crate::frames::PartFrame {
+        origin: crate::frames::clean(f.origin),
+        ..f
+    };
     let axes = [f.x, f.y, f.z];
     let permutations = [
         [0, 1, 2],

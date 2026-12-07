@@ -1156,6 +1156,27 @@ fn adapter_keeps_face_identity_and_part_frame_for_real_recognition() {
     }
 }
 
+// The planning frame's origin is the material centroid, a curved-face integral whose
+// transcendentals differ in the last ulp between native libm and WASM's port. On parts centred
+// on the file axes it must come out exactly zero, so the Input is identical across targets
+// (Draftwright's WASM/native parity; #556 is the general fix for off-axis origins).
+#[test]
+fn planning_origin_on_a_centred_part_is_exactly_zero() {
+    for name in ["prismatic.step", "prismatic_rot_y90.step"] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name);
+        let part = crate::read_step_file(&path).unwrap();
+        let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+        assert_eq!(
+            i.frame.origin.map(f64::to_bits),
+            [0; 3],
+            "{name}: {:?}",
+            i.frame.origin
+        );
+    }
+}
+
 #[test]
 fn principal_direction_normalizes_and_does_not_swallow_small_inclinations() {
     for (d, expected) in [
@@ -1232,6 +1253,40 @@ fn from_recognition_with_reuses_the_callers_recognition() {
         let fresh = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
         assert_eq!(count() - before, 1, "{fixture}");
         assert_eq!(reused, fresh, "{fixture}");
+    }
+}
+
+#[test]
+fn the_uncarried_planning_move_gives_the_carried_moves_input() {
+    // #553: the planning frame's move no longer carries every face's master integrals. On a
+    // trimmed prismatic, turned and threaded part, and one whose step levels pass or fail on
+    // their face areas (`features::levels`' area thresholds), the input is the one the carried
+    // move gave, byte for byte, both fresh and from the caller's recognition.
+    use super::recognition::CARRY_EVERY_INTEGRAL;
+    for fixture in [
+        "tests/fixtures/prismatic.step",
+        "tests/fixtures/golden_turned_steps_and_grooves.step",
+        "tests/fixtures/ap242/specify/thumbwheel_thread_knurl.step.gz",
+        "tests/fixtures/local_steps/both_ends.step.gz",
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture);
+        let read = || crate::read_step_file(&path).unwrap();
+        let json = |i: Input| serde_json::to_string(&i).unwrap();
+        let part = read();
+        assert!(
+            !std::ptr::eq(part.recognition_part(), &part),
+            "{fixture}: a part with STEP master pcurves"
+        );
+        CARRY_EVERY_INTEGRAL.set(true);
+        let carried = json(Input::from_recognition(&read(), vec![], Policy::default()).unwrap());
+        CARRY_EVERY_INTEGRAL.set(false);
+        let fresh = json(Input::from_recognition(&read(), vec![], Policy::default()).unwrap());
+        let recognition = crate::correspondence::recognise(&part);
+        let reused = json(
+            Input::from_recognition_with(&part, &recognition, vec![], Policy::default()).unwrap(),
+        );
+        assert_eq!(fresh, carried, "{fixture}");
+        assert_eq!(reused, carried, "{fixture}");
     }
 }
 
