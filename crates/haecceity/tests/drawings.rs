@@ -9,7 +9,10 @@ use haecceity::read_step_file;
 /// measured when the floor was set (30,228 of 33,272 over every part at c06efb6, 0.90851), so
 /// fewer exact curves fail. CTC-05 joined the fixture later (#75) with 1,357 of 1,685 (its
 /// circles seen edge-on are straight stretches drawn by their points): the floor is the same
-/// count for the other parts with CTC-05's added, 0.9085 × 33,268 + 1,357 of 34,953.
+/// count for the other parts with CTC-05's added, 0.9085 × 33,268 + 1,357 of 34,953. The share
+/// is of the first corpus's drawn parts (`common::first_corpus`), as measured; a part added
+/// later is held to the per-part rule alone (every stretch that is not straight is exact), so
+/// a new part's straight stretches drawn by their points cannot move the floor.
 const EXACT_SHARE: f64 = 0.903526;
 
 /// The corpus parts the drawing checks leave out: those not in the drawing set when it was
@@ -39,8 +42,8 @@ const END_GAPS: [(&str, f64); 1] = [("nist/nist_ctc_05_asme1_rd.stp", 0.02)];
 
 /// Every stretch drawn with an exact curve is that curve: its ends meet the stretch's (cut on a
 /// chord), and the curve between them lies along the stretch's points (within their chords'
-/// 0.2 µm tolerance). At least `EXACT_SHARE` of the edge stretches are drawn with exact curves,
-/// and of each part's, every one that is not straight (a circle or an ellipse seen edge-on is a
+/// 0.2 µm tolerance). At least `EXACT_SHARE` of the first corpus's edge stretches are drawn with
+/// exact curves, and of each part's, every one that is not straight (a circle or an ellipse seen edge-on is a
 /// segment, drawn by its points).
 #[test]
 fn exact_curves_follow_their_points() {
@@ -56,6 +59,7 @@ fn exact_curves_follow_their_points() {
         .map(|e| e["file"].as_str().unwrap().to_owned())
         .filter(|f| !NOT_DRAWN.contains(&f.as_str()))
         .collect();
+    let first = common::first_corpus();
     // Every part spread over every core; the counts and problems come back in corpus order.
     let found = common::parallel::map(&files, |file| {
         let (mut exact, mut edges, mut problems) = (0, 0, Vec::new());
@@ -122,15 +126,22 @@ fn exact_curves_follow_their_points() {
         if curved_exact < curved {
             problems.push(line);
         }
-        (exact, edges, problems)
+        (first.contains(file), exact, edges, problems)
     });
     let (mut exact, mut edges, mut problems) = (0, 0, Vec::new());
-    for (x, e, p) in found {
-        exact += x;
-        edges += e;
+    let (mut all_exact, mut all_edges) = (0, 0);
+    for (in_first, x, e, p) in found {
+        if in_first {
+            exact += x;
+            edges += e;
+        }
+        all_exact += x;
+        all_edges += e;
         problems.extend(p);
     }
-    println!("{exact} of {edges} edge stretches exact");
+    println!(
+        "{exact} of {edges} first-corpus edge stretches exact; {all_exact} of {all_edges} in all"
+    );
     assert!(
         exact as f64 >= EXACT_SHARE * edges as f64,
         "{exact} of {edges} edge stretches exact, below the floor of {EXACT_SHARE}"
