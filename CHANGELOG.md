@@ -68,6 +68,10 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- `dimensioning::Input`'s planning frame snaps its origin's near-zero components to zero, as
+  publication does: the material centroid carried last-ulp libm noise that differed between
+  native and WASM builds, breaking Draftwright's WASM/native parity on parts centred on the file
+  axes. Off-axis origins can still differ in the last ulp; #556 tracks the general fix.
 - Recognition and `correspond` no longer change under rigid motion for four more causes (#503).
   `correspond` carries a coincident copy of a feature or face (a part holding the same solid
   twice in one place: same fingerprint, same position within tolerance) to the copy of the same
