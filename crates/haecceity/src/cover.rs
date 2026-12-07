@@ -7,7 +7,9 @@
 //! a length uncovered, and the uncovered area is that length integrated over `v`, between the
 //! heights of the loops' vertices. Two faces sharing a curved edge sample it differently, so a
 //! support's intervals are widened by the samples' chordal error either side; a gap narrower
-//! than that is no gap.
+//! than that is no gap. The same holds across the lines: a band between two vertex heights no
+//! wider than that is left out, so which of the patch's directions the lines run along cannot
+//! decide the answer (#505).
 
 use super::brep::Part;
 use super::geom::{self, Surface, V3};
@@ -73,6 +75,7 @@ pub fn covered(patch: FaceRef<'_>, supports: &[FaceRef<'_>]) -> bool {
     };
     let gap: f64 = vs
         .windows(2)
+        .filter(|w| w[1] - w[0] > 2.0 * CHORD_TOLERANCE)
         .map(|w| {
             let (h, c) = (0.5 * (w[1] - w[0]), 0.5 * (w[0] + w[1]));
             let t = h / 3f64.sqrt();

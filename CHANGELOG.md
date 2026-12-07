@@ -68,6 +68,13 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- Recognition no longer depends on how a part is turned where a measurement direction came
+  from x-y-z order (#505). A box volume probe is sliced across its longest side with lines
+  along its middle one; a quarter turn changed the direction, and on NIST FTC-11 only one could
+  be resolved, so the turned part gained a pocket and a section-recess refusal. Support coverage
+  ignores a band across its lines no wider than the chordal error, as it already did along them;
+  NIST FTC-06's pockets 38/40 and 49/51 now project as rectangular channels instead of
+  refusals, in every placement.
 - `Classifier::new` classifies against the faces of the part's solids, leaving out a surface
   model's faces (construction surfaces carried beside the solid), which bound no material: a
   ray crossing one flipped its parity, so the probe rays disagreed and points could be
