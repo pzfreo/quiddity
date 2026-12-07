@@ -180,7 +180,20 @@ fn exact(curve: &Curve, view: &View, run: &[V3]) -> Option<Exact> {
     {
         return None;
     }
-    let (t0, t1) = (ts[0], ts[ts.len() - 1]);
+    let (mut t0, mut t1) = (ts[0], ts[ts.len() - 1]);
+    // A closed NURBS curve is drawn within its knot domain, where its poles define it: a
+    // stretch starting at the seam can take the parameter of the seam's far end and run on
+    // past it, so it is moved back a whole turn. One that crosses the seam has no single
+    // range of the curve, and is drawn by its points.
+    if let (Curve::Nurbs(n), Some(period)) = (curve, period) {
+        let (lo, hi) = n.domain();
+        let tol = 1e-6 * period;
+        let turns = ((t0.min(t1) - lo) / period).floor();
+        let fits =
+            |k: f64| t0.min(t1) - k * period >= lo - tol && t0.max(t1) - k * period <= hi + tol;
+        let k = [turns, turns + 1.0].into_iter().find(|&k| fits(k))?;
+        (t0, t1) = (t0 - k * period, t1 - k * period);
+    }
     match curve {
         Curve::Circle { frame, radius } => conic(
             view,
@@ -1717,6 +1730,42 @@ mod tests {
         // A stretch not known is returned, with where it was judged.
         let unknown = pieces(&points, &cuts, (&view, 1e-9), &|p: V3| Err(p));
         assert_eq!(unknown.unwrap_err(), [2.5, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_closed_spline_stretch_from_its_seam_stays_in_its_domain() {
+        // A closed loop, its seam at (1, 0): a stretch starting there may take the parameter
+        // of either end of the domain, and runs on from it either way round. Before, the
+        // range ran past the domain (1 to 1.25, or 0 to -0.25), where the curve does not go
+        // on, and the exact curve stopped at the seam (guide-bar's edge #596, 6 mm short).
+        let poles = vec![
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [-1.0, 1.0, 0.0],
+            [-1.0, -1.0, 0.0],
+            [1.0, -1.0, 0.0],
+            [1.0, 0.0, 0.0],
+        ];
+        let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0, 1.0, 1.0, 1.0];
+        let n = super::super::nurbs::NurbsCurve::new(3, poles, vec![1.0; 6], knots).unwrap();
+        assert!(n.is_closed());
+        let curve = Curve::Nurbs(n.clone());
+        let view = View::new([0.0, 0.0, 1.0], [0.0, 1.0, 0.0]).unwrap();
+        for ts in [[0.0, 0.25], [1.0, 0.75]] {
+            let run: Vec<V3> = (0..=16)
+                .map(|k| n.value(ts[0] + (ts[1] - ts[0]) * f64::from(k) / 16.0))
+                .collect();
+            let drawn = exact(&curve, &view, &run).unwrap();
+            let (t0, t1) = drawn.range();
+            assert!((0.0..=1.0).contains(&t0) && (0.0..=1.0).contains(&t1));
+            for (t, p) in [(t0, run[0]), (t1, run[16])] {
+                let q = drawn.at(t);
+                assert!(
+                    (q[0] - p[0]).hypot(q[1] - p[1]) < 1e-9,
+                    "{ts:?}: {q:?} for {p:?}"
+                );
+            }
+        }
     }
 }
 
