@@ -1289,10 +1289,17 @@ impl<'a> PartMesher<'a> {
             if skip[i + 1..j].iter().any(|&s| s) {
                 let pole = views
                     .iter()
-                    .flat_map(|v| singular_points(&v.0.sheet))
-                    .filter_map(|(_, p)| {
-                        // Not a pole at the chord's ends (a vertex there is the pole already).
-                        let apart = |q: V3| geom::dist(q, p) > 1e-3 * self.deflection;
+                    .flat_map(|v| {
+                        let window = pole_window(v.0.sheet.surface, self.deflection);
+                        singular_points(&v.0.sheet)
+                            .into_iter()
+                            .map(move |(_, p)| (window, p))
+                    })
+                    .filter_map(|(window, p)| {
+                        // Not a pole at the chord's ends: a vertex there that the face takes
+                        // as its pole (see `Poles::new`) is the pole already, and a point of
+                        // the edge's own at it would be in one face's boundary only.
+                        let apart = |q: V3| geom::dist(q, p) > window;
                         let (k, d) = (i + 1..j)
                             .map(|k| (k, geom::dist(samples[k], p)))
                             .min_by(|a, b| a.1.total_cmp(&b.1))?;
@@ -1849,6 +1856,17 @@ struct Poles<'a> {
     lines: Vec<(f64, Key, V3)>,
 }
 
+/// How far from a pole a vertex of the face is taken as the pole: on a sphere, anything within
+/// a degree of it, where the face's boundary routes along the pole's line (see
+/// `Surface::singular_v`).
+fn pole_window(surface: &Surface, deflection: f64) -> f64 {
+    match *surface {
+        Surface::Sphere { radius, .. } => 0.021 * radius,
+        _ => 0.0,
+    }
+    .max(1e-3 * deflection)
+}
+
 /// The surface's singular parameter lines (a sphere's poles, a cone's apex) and their points.
 fn singular_points(sheet: &Sheet<'_>) -> Vec<(f64, V3)> {
     let lines = match *sheet.surface {
@@ -1880,14 +1898,8 @@ impl<'a> Poles<'a> {
             let mut key = Key::Pole(i as u8, None);
             let mut point = pole;
             let near = |p: V3| geom::dist(p, pole) <= 1e-3 * deflection;
-            // A vertex the face's boundary routes along the pole's line (on a sphere, anything
-            // within a degree of the pole, see `Surface::singular_v`) is the pole: the nearest.
-            let window = match *sheet.surface {
-                Surface::Sphere { radius, .. } => 0.021 * radius,
-                _ => 0.0,
-            }
-            .max(1e-3 * deflection);
-            let mut best = window;
+            // A vertex the face's boundary routes along the pole's line is the pole: the nearest.
+            let mut best = pole_window(sheet.surface, deflection);
             for e in part.face_edges(face) {
                 let edge = &part.edges[e];
                 for (end, vertex) in [(edge.start, edge.vertices.0), (edge.end, edge.vertices.1)] {
@@ -3686,6 +3698,135 @@ impl<'a> Mesher<'a> {
             .is_some_and(|(_, n)| geom::dot(doubled, n) <= 0.0)
     }
 
+    /// Flips the diagonal under each ear of the boundary too low to see: a triangle on two
+    /// consecutive boundary sides (a to m, m to b) whose corner m stands from the chord a b by
+    /// no more than a thousandth of the deflection in space. Its neighbour across that chord
+    /// becomes two triangles on m. The face beyond an edge can take the same ear (a kink in its
+    /// samples, an edge's end off its curve, bulges out of both faces in parameter space): both
+    /// faces would then use the chord a b, each in both directions, and the shell would not be
+    /// watertight. Without the chord, each uses only its boundary sides. Only where the
+    /// quadrilateral is convex in parameter space, both new triangles face the neighbour's way
+    /// in space and neither is left out as folded (which would open the mesh where the ear
+    /// closed it); each new triangle's corners start from the earliest inserted.
+    fn flip_low_ears(&self, inside: &mut [Triangle], deflection: f64) {
+        let low = 1e-3 * deflection;
+        let node = |v: FixedVertexHandle| *self.cdt.vertex(v).data();
+        let mut by_side: HashMap<(usize, usize), usize, FxBuild> = HashMap::default();
+        for (t, (tri, _, _)) in inside.iter().enumerate() {
+            for k in 0..3 {
+                by_side.insert((tri[k].index(), tri[(k + 1) % 3].index()), t);
+            }
+        }
+        let earliest = |(tri, boundary, face): Triangle| -> Triangle {
+            let k = (0..3).min_by_key(|&k| tri[k].index()).unwrap_or(0);
+            (
+                std::array::from_fn(|i| tri[(k + i) % 3]),
+                std::array::from_fn(|i| boundary[(k + i) % 3]),
+                face,
+            )
+        };
+        for t in 0..inside.len() {
+            let (tri, boundary, face) = inside[t];
+            if boundary.iter().filter(|&&b| b).count() != 2 {
+                continue;
+            }
+            let Some(k) = (0..3).find(|&k| !boundary[k]) else {
+                continue;
+            };
+            let (a, b, m) = (tri[k], tri[(k + 1) % 3], tri[(k + 2) % 3]);
+            let [na, nb, nm] = [a, b, m].map(node);
+            if segment_distance(nm.out, na.out, nb.out) > low {
+                continue;
+            }
+            let Some(&u) = by_side.get(&(b.index(), a.index())) else {
+                continue;
+            };
+            let (other, other_boundary, other_face) = inside[u];
+            let Some(j) = (0..3).find(|&j| other[j] == b && other[(j + 1) % 3] == a) else {
+                continue;
+            };
+            let x = other[(j + 2) % 3];
+            let nx = node(x);
+            if orient(na.position, nx.position, nm.position) <= 0.0
+                || orient(nx.position, nb.position, nm.position) <= 0.0
+            {
+                continue;
+            }
+            let doubled = |p: V3, q: V3, r: V3| geom::cross(geom::sub(q, p), geom::sub(r, p));
+            let was = doubled(nb.out, na.out, nx.out);
+            let sound = |corners: [Node; 3]| {
+                let [p, q, r] = corners.map(|n| n.out);
+                geom::dot(doubled(p, q, r), was) > 0.0
+                    && self.left_out(corners, deflection).is_none()
+            };
+            if !(sound([na, nx, nm]) && sound([nx, nb, nm])) {
+                continue;
+            }
+            // (a, b, m) and (b, a, x) become (a, x, m) and (x, b, m).
+            let (ax, xb) = (other_boundary[(j + 1) % 3], other_boundary[(j + 2) % 3]);
+            let (bm, ma) = (boundary[(k + 1) % 3], boundary[(k + 2) % 3]);
+            let first = earliest(([a, x, m], [ax, false, ma], face));
+            let second = earliest(([x, b, m], [xb, bm, false], other_face));
+            by_side.remove(&(a.index(), b.index()));
+            by_side.remove(&(b.index(), a.index()));
+            for (index, (tri, _, _)) in [(t, first), (u, second)] {
+                for k in 0..3 {
+                    by_side.insert((tri[k].index(), tri[(k + 1) % 3].index()), index);
+                }
+            }
+            inside[t] = first;
+            inside[u] = second;
+        }
+    }
+
+    /// Whether `finish` leaves the triangle out as folded: its area, and whether it faces
+    /// against the surface at its centroid (its boundary chords are then divided).
+    ///
+    /// A sliver (a thousandth as high as it is long), or a speck (less than a millionth of a
+    /// deflection square), folded against the surface is left out: next to a degenerate side
+    /// or corner, where a parameter barely moves the point, the triangle's plane is set by
+    /// rounding and curvature, not by the surface it stands for. A triangle less than a
+    /// millionth of the deflection high, or flat in parameter space (three points on one
+    /// boundary line, or a point inserted beside it), covers nothing to see and its normal is
+    /// noise, but it is kept: its sides are its neighbours' sides, and leaving it out would open
+    /// the mesh. Any other triangle larger than a speck that faces against the surface (at the
+    /// surface's point nearest its centroid) is folded too, however thin: a face narrower than
+    /// its boundary chords' sag (a thread's run-out ribbon), or a point nearer a boundary side
+    /// than that side's points stand off the surface. It is left out, not shown inside out.
+    fn left_out(&self, [na, nb, nc]: [Node; 3], deflection: f64) -> Option<(f64, bool)> {
+        let [a, b, c] = [na.out, nb.out, nc.out];
+        let longest = geom::dist(a, b).max(geom::dist(b, c)).max(geom::dist(c, a));
+        let doubled = geom::cross(geom::sub(b, a), geom::sub(c, a));
+        let area = 0.5 * geom::norm(doubled);
+        let normals = [na.normal, nb.normal, nc.normal];
+        let folded = normals.iter().flatten().count() > 0
+            && normals
+                .iter()
+                .flatten()
+                .all(|&m| geom::dot(doubled, m) < 0.0);
+        let sliver = geom::norm(doubled) <= 1e-3 * longest * longest;
+        let speck = geom::norm(doubled) <= 2.0 * (1e-3 * deflection).powi(2);
+        let flat = parameter_sliver(&na, &nb, &nc);
+        if geom::norm(doubled) > 1e-6 * deflection * longest
+            && !flat
+            && ((sliver && folded)
+                || (speck && {
+                    // A speck at a degenerate corner can have one corner's normal anything: it
+                    // is judged by the surface's normal at its middle.
+                    let mid = (
+                        (na.uv.0 + nb.uv.0 + nc.uv.0) / 3.0,
+                        (na.uv.1 + nb.uv.1 + nc.uv.1) / 3.0,
+                    );
+                    self.surface
+                        .normal(mid.0, mid.1)
+                        .is_some_and(|m| geom::dot(doubled, m) < 0.0)
+                }))
+        {
+            return Some((area, false));
+        }
+        (!speck && self.faces_against(doubled, [na, nb, nc])).then_some((area, true))
+    }
+
     /// The inside triangles on the surface, wound outward, with degenerate ones (no area in
     /// space: two corners one point, as on a pole) left out.
     fn finish(self, reversed: bool, deflection: f64) -> (FaceMesh, Vec<[BoundaryPoint; 2]>) {
@@ -3695,73 +3836,30 @@ impl<'a> Mesher<'a> {
         let mut uv = Vec::new();
         let mut boundary = Vec::new();
         let mut triangles = Vec::new();
-        // A sliver (a thousandth as high as it is long), or a speck (less than a millionth of a
-        // deflection square), folded against the surface is left out and counted: next to a
-        // degenerate side or corner, where a parameter barely moves the point, the triangle's
-        // plane is set by rounding and curvature, not by the surface it stands for. A triangle
-        // less than a millionth of the deflection high, or flat in parameter space (three
-        // points on one boundary line, or a point inserted beside it), covers nothing to see
-        // and its normal is noise, but it is kept: its sides are its neighbours' sides, and
-        // leaving it out would open the mesh.
-        let thin = 1e-6 * deflection;
+        // A triangle folded against the surface is left out and counted (see `left_out`).
         let mut folded_dropped = (0, 0.0);
         let mut sides = Vec::new();
         let mut inside = self.triangles(&[]);
+        self.flip_low_ears(&mut inside, deflection);
         inside.sort_unstable_by_key(|(v, _, _)| v.map(|v| v.index()));
         for triangle in inside {
             let corners = triangle.0.map(|v| self.cdt.vertex(v));
-            let [a, b, c] = corners.map(|v| v.data().out);
-            let longest = geom::dist(a, b).max(geom::dist(b, c)).max(geom::dist(c, a));
-            let [na, nb, nc] = corners.map(|v| *v.data());
-            let doubled = geom::cross(geom::sub(b, a), geom::sub(c, a));
-            let normals = [na.normal, nb.normal, nc.normal];
-            let folded = normals.iter().flatten().count() > 0
-                && normals
-                    .iter()
-                    .flatten()
-                    .all(|&m| geom::dot(doubled, m) < 0.0);
-            let sliver = geom::norm(doubled) <= 1e-3 * longest * longest;
-            let speck = geom::norm(doubled) <= 2.0 * (1e-3 * deflection).powi(2);
-            // A triangle too thin to see, or flat in parameter space, is kept whatever its
-            // normal: leaving it out would open the mesh.
-            let flat = parameter_sliver(&na, &nb, &nc);
-            if geom::norm(doubled) > thin * longest
-                && !flat
-                && ((sliver && folded)
-                    || (speck && {
-                        // A speck at a degenerate corner can have one corner's normal anything: it
-                        // is judged by the surface's normal at its middle.
-                        let mid = (
-                            (na.uv.0 + nb.uv.0 + nc.uv.0) / 3.0,
-                            (na.uv.1 + nb.uv.1 + nc.uv.1) / 3.0,
-                        );
-                        self.surface
-                            .normal(mid.0, mid.1)
-                            .is_some_and(|m| geom::dot(doubled, m) < 0.0)
-                    }))
-            {
+            let nodes = corners.map(|v| *v.data());
+            if let Some((area, against)) = self.left_out(nodes, deflection) {
                 folded_dropped.0 += 1;
-                folded_dropped.1 += 0.5 * geom::norm(doubled);
-                continue;
-            }
-            // Any other triangle larger than a speck that faces against the surface (at the
-            // surface's point nearest its centroid) is folded too, however thin: a face
-            // narrower than its boundary chords' sag (a thread's run-out ribbon), or a point
-            // nearer a boundary side than that side's points stand off the surface. It is left
-            // out and counted, not shown inside out.
-            if !speck && self.faces_against(doubled, [na, nb, nc]) {
-                folded_dropped.0 += 1;
-                folded_dropped.1 += 0.5 * geom::norm(doubled);
-                // Its boundary chords on an edge are divided, if the edge has a sample inside
-                // them, and the face meshed again (see `PartMesher::force_splits`).
-                for (_, constraint, p, q, _) in Self::sides(&triangle, &[na, nb, nc]) {
-                    if constraint {
-                        let shared = |v: &Node| match v.key {
-                            Some(Key::Shared(p)) => Some(p),
-                            _ => None,
-                        };
-                        if let (Some(p), Some(q)) = (shared(p), shared(q)) {
-                            sides.push([p, q]);
+                folded_dropped.1 += area;
+                if against {
+                    // Its boundary chords on an edge are divided, if the edge has a sample
+                    // inside them, and the face meshed again (see `PartMesher::force_splits`).
+                    for (_, constraint, p, q, _) in Self::sides(&triangle, &nodes) {
+                        if constraint {
+                            let shared = |v: &Node| match v.key {
+                                Some(Key::Shared(p)) => Some(p),
+                                _ => None,
+                            };
+                            if let (Some(p), Some(q)) = (shared(p), shared(q)) {
+                                sides.push([p, q]);
+                            }
                         }
                     }
                 }

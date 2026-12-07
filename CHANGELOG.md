@@ -68,6 +68,12 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- `Part::mesh` meshes more closed shells watertight (#510). A sphere's pole that lies within
+  a degree of an edge's end vertex is no longer added to that edge as a point of its own: the
+  sphere takes the vertex as its pole, so the point was in the other face's boundary only. And
+  where a face's triangulation cuts off an ear of its boundary that stands less than a
+  thousandth of the deflection from its chord (a kink where an edge's end lies off its curve),
+  the chord is flipped away, so the face beyond the edge cannot use it too.
 - A planar volume probe (a box, a straight-sided prism or an all-planar solid) no longer splits
   each slice where the planes of two faces meet outside either face. A many-sided blind pocket's
   cavity check sampled ~28,000 lines per slice, nearly all at such points; the 194-sided
