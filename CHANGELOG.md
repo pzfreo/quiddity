@@ -68,11 +68,11 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
-- A clear space's `clear` flag is the same laid out and read back from the written file (#518):
-  both are now whether no callout ink in the space's plane lies inside it (a centred callout's own
-  label and leader excepted), the layout's over the graphics it writes and the fixed ones. The
-  layout used to report whether the callout found a spot clear of the part, which reading a file
-  cannot see; such callouts are still named in the layout's warnings.
+- A clear space's `clear` flag read back (`read_with_layout`, `read_with_form_and_layout`) is the
+  layout's, as it was before the save (#518): a callout that stands where the layout places it,
+  matched by form against the file's B-rep, reports whether the layout found it a spot clear of
+  the part and the other graphics. Read from its ink alone, a space over the part's edges read
+  clear. Any other callout keeps the ink rule.
 - A planar volume probe (a box, a straight-sided prism or an all-planar solid) no longer splits
   each slice where the planes of two faces meet outside either face. A many-sided blind pocket's
   cavity check sampled ~28,000 lines per slice, nearly all at such points; the 194-sided

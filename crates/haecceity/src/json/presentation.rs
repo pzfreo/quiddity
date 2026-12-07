@@ -63,11 +63,10 @@ pub struct Graphic {
 /// A clear space beside a callout's text start (#431), in model millimetres: `origin` is its
 /// corner on the text start edge (where the label's text box lower-left stands when the caller
 /// draws in the space), and it spans `origin − u·x_axis + v·(normal × x_axis)`,
-/// `0 ≤ u ≤ width`, `0 ≤ v ≤ height`. `clear` says that no callout ink in its plane lies inside
-/// it, a centred callout's own label and leader excepted: generated, over the graphics laid out
-/// and the fixed ones; read back from a file, over the ink read from it, so the same space
-/// reports the same flag both ways (#518). A callout placed with no spot clear of the part is
-/// named in the layout's warnings.
+/// `0 ≤ u ≤ width`, `0 ≤ v ≤ height`. Generated, `clear` says the callout was placed at a spot
+/// clear of the part and the other graphics; read back from a file, the same for a callout that
+/// stands where the layout places it (#518), else that no read-back callout ink in its plane
+/// lies inside it, a centred callout's own label and leader excepted.
 /// `centred` says the label stands centred in its slot, the label and the space together
 /// (`pmi::write::LayoutOptions::draws_in_clear_space` unset): its text box lower-left at
 /// `origin − (width / 2)·x_axis`, its leader's end moved by the same. To draw in the space, move
@@ -535,9 +534,39 @@ fn draw(
 /// only from the callout's annotation placeholder (its axis placement: the text box's
 /// lower-left, the text direction and the plane's normal; its line spacing the text height) by
 /// the rule the layout keeps it by (`pmi::write::LayoutOptions::clear_space_corners`). A
-/// callout without a placeholder reports none. `clear` is whether no read-back callout ink in
-/// the space's plane lies inside it. Every file is read the same, as standard AP242.
+/// callout without a placeholder reports none. `clear` is the layout's (#518): with the file's
+/// B-rep, a callout standing where the layout for the same options places it (by form, as
+/// [`read_with_form_and_layout`] matches it) reports whether that layout found it a spot clear
+/// of the part and the other graphics. Any other callout's `clear` is whether no read-back
+/// callout ink in the space's plane lies inside it. Every file is read the same, as standard
+/// AP242.
 pub fn read_with_layout(
+    doc: &Document,
+    read: &PmiRead,
+    part: PartId,
+    semantic: &Semantic,
+    layout: &crate::pmi::write::LayoutOptions,
+) -> Result<Presentation> {
+    #[allow(unused_mut)]
+    let mut out = read_spaced(doc, read, part, semantic, layout)?;
+    // The layout's flag (#518): with the file's B-rep, a callout standing where the layout
+    // places it takes its space's `clear` from that layout.
+    #[cfg(feature = "presentation")]
+    if layout.clear_space_beside_text.is_some()
+        && let Some(shape) = crate::step::read_part_definitions(doc.bytes())
+            .ok()
+            .and_then(|defs| crate::step::read_part(doc.bytes(), defs.get(part.0)?).ok())
+        && let Ok(laid) = generated_with_layout(semantic, &shape, &Presentation::default(), layout)
+    {
+        let found = by_form(doc, &out, &laid.presentation);
+        adopt_layout_flags(&mut out, &found);
+    }
+    Ok(out)
+}
+
+/// [`read_with_layout`] from the file's annotations alone: each space's `clear` from the ink
+/// read back.
+fn read_spaced(
     doc: &Document,
     read: &PmiRead,
     part: PartId,
@@ -548,6 +577,26 @@ pub fn read_with_layout(
     let mut out = self::read(doc, read, part, semantic)?;
     if layout.clear_space_beside_text.is_none() {
         return Ok(out);
+    }
+    let normals: BTreeMap<String, [f64; 3]> = out
+        .planes
+        .iter()
+        .map(|p| (p.id.clone(), p.normal))
+        .collect();
+    // Every read-back callout's ink, with its plane's normal where known and its graphic.
+    type Key = (Option<String>, String, Vec<u64>);
+    type Ink = (Option<[f64; 3]>, Vec<[f64; 3]>, Key);
+    let key = |g: &Graphic| (g.id.clone(), g.name.clone(), g.step_ids.clone());
+    let mut ink: Vec<Ink> = Vec::new();
+    let mut seen = BTreeSet::new();
+    for g in out.items.values().flatten().chain(&out.unlinked) {
+        if !seen.insert(key(g)) {
+            continue;
+        }
+        let normal = g.plane_id.as_ref().and_then(|id| normals.get(id).copied());
+        for line in &g.polylines {
+            ink.push((normal, line.clone(), key(g)));
+        }
     }
     let space_of = |g: &Graphic| -> Option<ClearSpace> {
         let p = g.text_placements.iter().find(|t| {
@@ -570,13 +619,29 @@ pub fn read_with_layout(
             h,
         )?;
         let size = layout.clear_space_beside_text?.map(|v| v * h);
+        let normal = geom::unit(p.normal)?;
+        let near = |q: [f64; 3]| geom::dot(geom::sub(q, corners[0]), normal).abs() <= 0.5 * h;
+        let own = key(g);
+        let clear = ink.iter().all(|(n, line, of)| {
+            (centred && *of == own)
+                || n.is_some_and(|n| geom::dot(n, normal).abs() < 1. - 1e-6)
+                || line.windows(2).all(|s| {
+                    !(near(s[0]) && near(s[1]))
+                        || crate::geom::segment_clears_quad(
+                            &corners,
+                            [s[0], s[1]],
+                            normal,
+                            1e-6 * h,
+                        )
+                })
+        });
         Some(ClearSpace {
             origin: corners[0],
             x_axis: p.x_axis,
             normal: p.normal,
             width: size[0],
             height: size[1],
-            clear: true,
+            clear,
             centred,
         })
     };
@@ -588,82 +653,7 @@ pub fn read_with_layout(
     {
         g.clear_space = space_of(g);
     }
-    mark_clear_spaces(&mut out, &Presentation::default(), layout);
     Ok(out)
-}
-
-/// Sets each clear space's `clear` (#431, #518): whether no callout ink of `out` or `fixed` in
-/// the space's plane lies inside it, a centred callout's own label and leader excepted. The one
-/// rule for a layout (over the graphics it will write) and for a file read back (over the ink
-/// read from it), so a space reports the same flag both ways.
-fn mark_clear_spaces(
-    out: &mut Presentation,
-    fixed: &Presentation,
-    layout: &crate::pmi::write::LayoutOptions,
-) {
-    let Some([_, rows]) = layout.clear_space_beside_text else {
-        return;
-    };
-    // Every callout's ink, with its plane's normal where known and its graphic (`fixed`'s
-    // graphics are never a space's own).
-    type Key = (bool, Option<String>, String, Vec<u64>);
-    let key = |fixed: bool, g: &Graphic| (fixed, g.id.clone(), g.name.clone(), g.step_ids.clone());
-    type Ink = (Option<[f64; 3]>, Vec<[f64; 3]>, Key);
-    let mut ink: Vec<Ink> = Vec::new();
-    let mut seen = BTreeSet::new();
-    for (is_fixed, p) in [(false, &*out), (true, fixed)] {
-        for g in p.items.values().flatten().chain(&p.unlinked) {
-            if !seen.insert(key(is_fixed, g)) {
-                continue;
-            }
-            let normal = g
-                .plane_id
-                .as_ref()
-                .and_then(|id| p.planes.iter().find(|q| &q.id == id))
-                .map(|q| q.normal);
-            for line in &g.polylines {
-                ink.push((normal, line.clone(), key(is_fixed, g)));
-            }
-        }
-    }
-    let clear_of = |g: &Graphic, s: &ClearSpace| -> Option<bool> {
-        let h = s.height / rows;
-        let corners = layout.clear_space_corners(s.origin, s.x_axis, s.normal, h)?;
-        let normal = geom::unit(s.normal)?;
-        let near = |q: [f64; 3]| geom::dot(geom::sub(q, corners[0]), normal).abs() <= 0.5 * h;
-        let own = key(false, g);
-        Some(ink.iter().all(|(n, line, of)| {
-            (s.centred && *of == own)
-                || n.is_some_and(|n| geom::dot(n, normal).abs() < 1. - 1e-6)
-                || line.windows(2).all(|q| {
-                    !(near(q[0]) && near(q[1]))
-                        || crate::geom::segment_clears_quad(
-                            &corners,
-                            [q[0], q[1]],
-                            normal,
-                            1e-6 * h,
-                        )
-                })
-        }))
-    };
-    let flags: Vec<Option<bool>> = out
-        .items
-        .values()
-        .flatten()
-        .chain(&out.unlinked)
-        .map(|g| g.clear_space.as_ref().and_then(|s| clear_of(g, s)))
-        .collect();
-    for (g, flag) in out
-        .items
-        .values_mut()
-        .flatten()
-        .chain(out.unlinked.iter_mut())
-        .zip(flags)
-    {
-        if let (Some(s), Some(clear)) = (g.clear_space.as_mut(), flag) {
-            s.clear = clear;
-        }
-    }
 }
 
 /// The name of a callout's annotation placeholder's `geometric_set` (#431): the presented
@@ -948,14 +938,36 @@ pub fn read_with_form_and_layout(
     shape: &crate::brep::Part,
     layout: &crate::pmi::write::LayoutOptions,
 ) -> Result<Presentation> {
-    let mut out = read_with_layout(doc, read, part, semantic, layout)?;
+    let mut out = read_spaced(doc, read, part, semantic, layout)?;
     let Ok(laid) = generated_with_layout(semantic, shape, &Presentation::default(), layout)
         .map(|arranged| arranged.presentation)
     else {
         return Ok(out);
     };
-    // A file graphic linked to several items is one graphic: decide it once, from the first of
-    // its items with a generated graphic of the same strokes, and complete every copy alike.
+    let found = by_form(doc, &out, &laid);
+    for g in out.items.values_mut().flatten() {
+        let Some(c) = g.id.as_ref().and_then(|id| found.get(id)) else {
+            continue;
+        };
+        if g.polyline_roles.is_none() {
+            g.polyline_roles = c.polyline_roles.clone();
+        }
+        if g.text_placements.is_empty() && (g.text.is_empty() || g.text == c.text) {
+            g.text_placements = c.text_placements.clone();
+            g.text = c.text.clone();
+        }
+    }
+    adopt_layout_flags(&mut out, &found);
+    #[cfg(feature = "json-import")]
+    validate(&serde_json::to_value(&out)?)?;
+    Ok(out)
+}
+
+/// Each file graphic of `out` (by id) with the graphic `laid` generates of the same strokes.
+/// A file graphic linked to several items is one graphic: decided once, from the first of its
+/// items with such a generated graphic, so every copy is completed alike.
+#[cfg(feature = "presentation")]
+fn by_form(doc: &Document, out: &Presentation, laid: &Presentation) -> BTreeMap<String, Graphic> {
     let mut found: BTreeMap<String, Graphic> = BTreeMap::new();
     for (key, graphics) in &out.items {
         let Some(candidates) = laid.items.get(key) else {
@@ -988,21 +1000,22 @@ pub fn read_with_form_and_layout(
             }
         }
     }
+    found
+}
+
+/// A callout matched by form stands where the layout placed it: its space's `clear` is the
+/// layout's, whether a spot clear of the part and the other graphics was found (#518), which
+/// the file's ink alone cannot tell.
+#[cfg(feature = "presentation")]
+fn adopt_layout_flags(out: &mut Presentation, found: &BTreeMap<String, Graphic>) {
     for g in out.items.values_mut().flatten() {
         let Some(c) = g.id.as_ref().and_then(|id| found.get(id)) else {
             continue;
         };
-        if g.polyline_roles.is_none() {
-            g.polyline_roles = c.polyline_roles.clone();
-        }
-        if g.text_placements.is_empty() && (g.text.is_empty() || g.text == c.text) {
-            g.text_placements = c.text_placements.clone();
-            g.text = c.text.clone();
+        if let (Some(s), Some(l)) = (g.clear_space.as_mut(), c.clear_space.as_ref()) {
+            s.clear = l.clear;
         }
     }
-    #[cfg(feature = "json-import")]
-    validate(&serde_json::to_value(&out)?)?;
-    Ok(out)
 }
 
 fn scale_for(doc: &Document, id: u64) -> Option<f64> {
@@ -1331,9 +1344,6 @@ fn arrange(
             }
         }
     }
-    // As the written file reads back (#518): each space's `clear` by the read-back rule, over
-    // the ink written with it, the fixed graphics included.
-    mark_clear_spaces(&mut out, placed, layout);
     // The existing view model stores orientation and membership, not a camera
     // position or scale. Clients fit the part and these graphics themselves.
     for plane in &out.planes {

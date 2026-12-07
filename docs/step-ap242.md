@@ -2299,8 +2299,9 @@ callout's footprint for every callout kind (dimensions, frames, datum symbols an
 notes, surface symbols, thread and knurl callouts, measured dimensions): other callouts' text,
 frames, clear spaces, leaders and extension and dimension lines in its plane keep out of it, and a spot whose own leader crosses it loses. Each laid callout
 reports it as the optional `Graphic.clear_space` (`origin`, `x_axis`, `normal`, `width`, `height`
-in millimetres, and `clear`, whether no callout ink in its plane lies inside it, a centred
-callout's own label and leader excepted: the same rule laid out and read back, #518). The general-notes block is no
+in millimetres, and `clear`, whether the callout found a spot clear of the part and the other
+graphics; read back, a callout standing where the layout places it reports the same flag, from
+the layout run on the file's B-rep, #518). The general-notes block is no
 callout and has none. With the request, the written annotation placeholder's axis placement is the
 space's `origin` (the text box's lower-left, also for a datum's frame and a datum target's circle,
 which are otherwise placed at their centres), its x axis the text direction, its z axis the
