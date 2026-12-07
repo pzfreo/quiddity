@@ -1003,9 +1003,10 @@ fn by_form(doc: &Document, out: &Presentation, laid: &Presentation) -> BTreeMap<
     found
 }
 
-/// A callout matched by form stands where the layout placed it: its space's `clear` is the
-/// layout's, whether a spot clear of the part and the other graphics was found (#518), which
-/// the file's ink alone cannot tell.
+/// A callout matched by form stands where the layout placed it: its space is clear only if the
+/// layout found a spot clear of the part and the other graphics (#518), which the file's ink
+/// alone cannot tell, and the file's ink read back leaves it clear too (the read-time layout
+/// does not see foreign graphics the file may carry).
 #[cfg(feature = "presentation")]
 fn adopt_layout_flags(out: &mut Presentation, found: &BTreeMap<String, Graphic>) {
     for g in out.items.values_mut().flatten() {
@@ -1013,7 +1014,7 @@ fn adopt_layout_flags(out: &mut Presentation, found: &BTreeMap<String, Graphic>)
             continue;
         };
         if let (Some(s), Some(l)) = (g.clear_space.as_mut(), c.clear_space.as_ref()) {
-            s.clear = l.clear;
+            s.clear &= l.clear;
         }
     }
 }
