@@ -77,8 +77,8 @@ impl Input {
             }
         }
         // Planning-frame integrals are not carried from the file frame: the inventory reads its
-        // recognition view's, integrated afresh there, and the planner reads only some of
-        // `local`'s face areas (#553).
+        // recognition view's, integrated afresh there, and the planner reads `local`'s face
+        // masses but not its higher moments (#553).
         let placement = frame.normalisation();
         #[cfg(test)]
         let carried = CARRY_EVERY_INTEGRAL.get();
