@@ -172,7 +172,10 @@ in [docs/alpha1.md](docs/alpha1.md).
   thumbwheel (frame y and z, and riser 0's height axis, origin and position), string_post (gauge
   full to orthogonal), and the fixtures golden_oriented_slots, filleted_plate_with_holes and
   parts/3f89fd15d4993366 (frame y (0, 1, 0) to (0, −1, 0), and z with it; records ordered along
-  the frame follow).
+  the frame follow). Where the roll now turns a turned part's frame off the file's axes, its
+  `body_key` and turned-profile `body_bounds` are written in the converted
+  `{origin, axes, bounds, …}` form instead of the file-axis array (spool_fits among the
+  fixtures), so a record stored from 0.7.1-rc.1 differs from a fresh one.
 - Frame inference no longer lets the material origin's ~1e-9 round-off pick a symmetric axis's
   sign or the rank of mirror-image axes: face offsets are compared on the coordinate floor's
   grid, not to 9 decimals (pump rotors, guide bar, LM8UU) (#503).
