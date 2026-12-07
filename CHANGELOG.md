@@ -68,6 +68,11 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- A clear space's `clear` flag read back (`read_with_layout`, `read_with_form_and_layout`) is the
+  layout's, as it was before the save (#518): a callout that stands where the layout places it,
+  matched by form against the file's B-rep, reports whether the layout found it a spot clear of
+  the part and the other graphics. Read from its ink alone, a space over the part's edges read
+  clear. Any other callout keeps the ink rule.
 - Hidden-line projection: a stretch of a closed spline edge that starts at the curve's seam is
   drawn exactly within the curve's knot domain. Its range could start at the domain's far end
   and run on past it, where the exact curve stops, so the drawn curve fell short of the stretch
