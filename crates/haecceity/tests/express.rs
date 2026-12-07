@@ -668,8 +668,10 @@ fn nist_files_violations_are_pinned() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
-/// Every corpus file (AP214 and AP203), validated against the target as if its FILE_SCHEMA
-/// were changed to it: with no repair, with the closed reported repairs, or refused.
+/// Every corpus file of an earlier protocol (AP214 and AP203), validated against the target as if
+/// its FILE_SCHEMA were changed to it: with no repair, with the closed reported repairs, or
+/// refused. A file already AP242 has nothing to upgrade and is passed over; the first corpus
+/// (`common::first_corpus`) has none, and all 100 of its files are always checked.
 /// The original violations retain their verdicts and reasons even when repaired.
 /// Replace performs repairs; Add must refuse exactly the entities needing changes.
 #[test]
@@ -690,7 +692,8 @@ fn corpus_upgrades_are_pinned() {
                 .any(|x| n.to_ascii_lowercase().ends_with(x))
         })
         .collect();
-    assert_eq!(names.len(), 100);
+    let first = common::first_corpus();
+    assert_eq!(names.iter().filter(|n| first.contains(n)).count(), 100);
     let pinned: Value = serde_json::from_str(
         &std::fs::read_to_string(fixtures().join("corpus_upgrade.json")).unwrap(),
     )
@@ -706,6 +709,11 @@ fn corpus_upgrades_are_pinned() {
             bytes = out;
         }
         let doc = Document::parse(bytes).unwrap();
+        if !first.contains(n)
+            && file_schema(&doc).starts_with("AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM")
+        {
+            return None;
+        }
         let original = groups(&TARGET.validate_document(&doc));
         // No repair is needed when the original already passes. Exercise the actual writer
         // for every original that fails; its all-instance and no-new-rule checks are the verdict.
@@ -767,11 +775,12 @@ fn corpus_upgrades_are_pinned() {
                 Err(_) => (false, Vec::new()),
             }
         };
-        (file_schema(&doc), original, upgradable, repairs)
+        Some((file_schema(&doc), original, upgradable, repairs))
     });
     let mut problems = Vec::new();
     let mut now = serde_json::Map::new();
-    for (name, (schema, up, upgradable, repairs)) in names.iter().zip(results) {
+    let checked = names.iter().zip(results).filter_map(|(n, r)| Some((n, r?)));
+    for (name, (schema, up, upgradable, repairs)) in checked {
         let p = &pinned["files"][name.as_str()];
         if p["file_schema"].as_str() != Some(schema.as_str()) {
             problems.push(format!(
@@ -804,12 +813,17 @@ fn corpus_upgrades_are_pinned() {
                    "outcome": outcome, "repairs": repairs}),
         );
     }
+    let first_pins = || {
+        now.iter()
+            .filter(|(n, _)| first.contains(n))
+            .map(|(_, p)| p)
+    };
     assert_eq!(
-        now.values().filter(|p| p["upgradable"] == true).count(),
+        first_pins().filter(|p| p["upgradable"] == true).count(),
         100
     );
     assert_eq!(
-        now.values()
+        first_pins()
             .filter(|p| p["outcome"] == "with-repairs")
             .count(),
         6
