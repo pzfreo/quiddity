@@ -547,8 +547,9 @@ fn shared_with_witness(
         Probe::Solid(p) => Side::of_solid(p, &region, None),
         Probe::Prism(p) => Side::of_prism(p),
     };
-    // Slices across the probe's longest side, lines along the next; a prism whose run lies
-    // off every axis is sliced across its run, where its vertices sit at two heights only.
+    // Slices across the probe's longest side, lines along its middle one (#505); a prism whose
+    // run lies off every axis is sliced across its run, where its vertices sit at two heights
+    // only.
     let run = match probe {
         Probe::Solid(p) => slabs.as_deref().and_then(prism_run).map(|r| (p, r)),
         _ => None,
@@ -576,26 +577,19 @@ fn shared_with_witness(
             )
         }
         None => {
-            let size = geom::sub(pb.max, pb.min);
-            let z = (0..3)
-                .max_by(|&i, &j| size[i].total_cmp(&size[j]))
-                .unwrap_or(2);
+            let [z, x, y] = slice_axes(geom::sub(pb.max, pb.min));
             let unit = |i: usize| [0, 1, 2].map(|k| if k == i { 1.0 } else { 0.0 });
             let frame = Frame {
                 origin: [0.0; 3],
-                x: unit((z + 1) % 3),
-                y: unit((z + 2) % 3),
+                x: unit(x),
+                y: unit(y),
                 z: unit(z),
             };
-            let y = (z + 2) % 3;
             let start = sb.min[y].min(pb.min[y]) - 1.0;
             (
                 frame,
                 (region.min[z] + inset, region.max[z] - inset),
-                (
-                    region.min[(z + 1) % 3] + inset,
-                    region.max[(z + 1) % 3] - inset,
-                ),
+                (region.min[x] + inset, region.max[x] - inset),
                 start,
                 sb.max[y].max(pb.max[y]) + 1.0 - start,
             )
@@ -712,6 +706,22 @@ fn shared_with_witness(
         })
     };
     (!unresolved.get()).then_some(total)
+}
+
+/// An axis-aligned probe's slicing axes from its side lengths, as `[height, across, line]`:
+/// sliced across its longest side, lines along the middle one. Chosen by length, not coordinate
+/// order, so a rotation that permutes the part's axes measures along the same sides (#505); only
+/// a tie falls back to the coordinate order.
+fn slice_axes(size: V3) -> [usize; 3] {
+    let z = (0..3)
+        .max_by(|&i, &j| size[i].total_cmp(&size[j]))
+        .unwrap_or(2);
+    let (a, b) = ((z + 1) % 3, (z + 2) % 3);
+    if size[a] > size[b] {
+        [z, b, a]
+    } else {
+        [z, a, b]
+    }
 }
 
 /// Where a plane of *flat* meets a curved face of *curved* in the slice `z · p = h`: the line
@@ -1284,6 +1294,25 @@ mod tests {
     }
 
     #[test]
+    fn slicing_follows_the_probe_sides_under_any_axis_permutation() {
+        // A quarter turn permutes a box probe's sides; height and lines must stay on the same
+        // sides (#505: the coordinate order ran lines along a recess's width one way, its
+        // depth the other, and only one direction could be resolved on that part).
+        let sides = [0.61, 1.78, 0.1025];
+        for perm in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            let axes = slice_axes(perm.map(|i| sides[i]));
+            assert_eq!(axes.map(|a| perm[a]), [1, 2, 0], "{perm:?}");
+        }
+    }
+
+    #[test]
     fn planes_of_boxes_apart_give_no_slice_breaks() {
         // Every plane of one box meets planes of the other, but never where both faces are:
         // their arrangement has no shared corner (#530). Overlapping boxes keep theirs.
@@ -1415,7 +1444,8 @@ mod tests {
 
         // An unknown crossing in the later solid must still prevent acceptance,
         // even though the known material prefix can settle an earlier rejection.
-        let ray_axis = (axis + 2) % 3;
+        // The face the probe's integration lines cross first: they run along its middle side.
+        let ray_axis = slice_axes(geom::sub(bounds.max, bounds.min))[2];
         let mut origin = bounds.centre();
         origin[axis] = last.min[axis] + 0.25 * (last.max[axis] - last.min[axis]);
         origin[ray_axis] = last.max[ray_axis] + 1.0;

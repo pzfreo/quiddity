@@ -68,6 +68,11 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- A box volume probe chooses its measuring-line direction by side length: sliced across its
+  longest side, lines along the middle one. The lines ran along whichever of the two shorter
+  sides came next in x-y-z order, so a quarter turn of the part changed their direction; on NIST
+  FTC-11 a pocket's cavity check could be answered along one direction only, and the turned part
+  gained a pocket and a section-recess refusal. Answers no longer depend on such a turn (#505).
 - A planar volume probe (a box, a straight-sided prism or an all-planar solid) no longer splits
   each slice where the planes of two faces meet outside either face. A many-sided blind pocket's
   cavity check sampled ~28,000 lines per slice, nearly all at such points; the 194-sided
