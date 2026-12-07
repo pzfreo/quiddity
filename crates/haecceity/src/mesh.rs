@@ -3811,12 +3811,8 @@ impl<'a> Mesher<'a> {
     fn flip_low_ears(&self, inside: &mut [Triangle], deflection: f64) {
         let low = 1e-3 * deflection;
         let node = |v: FixedVertexHandle| *self.cdt.vertex(v).data();
-        let mut by_side: HashMap<(usize, usize), usize, FxBuild> = HashMap::default();
-        for (t, (tri, _, _)) in inside.iter().enumerate() {
-            for k in 0..3 {
-                by_side.insert((tri[k].index(), tri[(k + 1) % 3].index()), t);
-            }
-        }
+        // Built at the first low ear: most faces have none.
+        let mut sides: Option<HashMap<(usize, usize), usize, FxBuild>> = None;
         let earliest = |(tri, boundary, face): Triangle| -> Triangle {
             let k = (0..3).min_by_key(|&k| tri[k].index()).unwrap_or(0);
             (
@@ -3838,6 +3834,15 @@ impl<'a> Mesher<'a> {
             if segment_distance(nm.out, na.out, nb.out) > low {
                 continue;
             }
+            let by_side = sides.get_or_insert_with(|| {
+                let mut by_side = HashMap::default();
+                for (t, (tri, _, _)) in inside.iter().enumerate() {
+                    for k in 0..3 {
+                        by_side.insert((tri[k].index(), tri[(k + 1) % 3].index()), t);
+                    }
+                }
+                by_side
+            });
             let Some(&u) = by_side.get(&(b.index(), a.index())) else {
                 continue;
             };
