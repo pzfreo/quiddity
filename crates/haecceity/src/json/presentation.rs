@@ -64,8 +64,9 @@ pub struct Graphic {
 /// corner on the text start edge (where the label's text box lower-left stands when the caller
 /// draws in the space), and it spans `origin − u·x_axis + v·(normal × x_axis)`,
 /// `0 ≤ u ≤ width`, `0 ≤ v ≤ height`. Generated, `clear` says the callout was placed at a spot
-/// clear of the part and the other graphics; read back from a file, that no read-back callout
-/// ink in its plane lies inside it, a centred callout's own label and leader excepted.
+/// clear of the part and the other graphics; read back from a file, the same for a callout that
+/// stands where the layout places it (#518), else that no read-back callout ink in its plane
+/// lies inside it, a centred callout's own label and leader excepted.
 /// `centred` says the label stands centred in its slot, the label and the space together
 /// (`pmi::write::LayoutOptions::draws_in_clear_space` unset): its text box lower-left at
 /// `origin − (width / 2)·x_axis`, its leader's end moved by the same. To draw in the space, move
@@ -533,9 +534,39 @@ fn draw(
 /// only from the callout's annotation placeholder (its axis placement: the text box's
 /// lower-left, the text direction and the plane's normal; its line spacing the text height) by
 /// the rule the layout keeps it by (`pmi::write::LayoutOptions::clear_space_corners`). A
-/// callout without a placeholder reports none. `clear` is whether no read-back callout ink in
-/// the space's plane lies inside it. Every file is read the same, as standard AP242.
+/// callout without a placeholder reports none. `clear` is the layout's (#518): with the file's
+/// B-rep, a callout standing where the layout for the same options places it (by form, as
+/// [`read_with_form_and_layout`] matches it) reports whether that layout found it a spot clear
+/// of the part and the other graphics. Any other callout's `clear` is whether no read-back
+/// callout ink in the space's plane lies inside it. Every file is read the same, as standard
+/// AP242.
 pub fn read_with_layout(
+    doc: &Document,
+    read: &PmiRead,
+    part: PartId,
+    semantic: &Semantic,
+    layout: &crate::pmi::write::LayoutOptions,
+) -> Result<Presentation> {
+    #[allow(unused_mut)]
+    let mut out = read_spaced(doc, read, part, semantic, layout)?;
+    // The layout's flag (#518): with the file's B-rep, a callout standing where the layout
+    // places it takes its space's `clear` from that layout.
+    #[cfg(feature = "presentation")]
+    if layout.clear_space_beside_text.is_some()
+        && let Some(shape) = crate::step::read_part_definitions(doc.bytes())
+            .ok()
+            .and_then(|defs| crate::step::read_part(doc.bytes(), defs.get(part.0)?).ok())
+        && let Ok(laid) = generated_with_layout(semantic, &shape, &Presentation::default(), layout)
+    {
+        let found = by_form(doc, &out, &laid.presentation);
+        adopt_layout_flags(&mut out, &found);
+    }
+    Ok(out)
+}
+
+/// [`read_with_layout`] from the file's annotations alone: each space's `clear` from the ink
+/// read back.
+fn read_spaced(
     doc: &Document,
     read: &PmiRead,
     part: PartId,
@@ -907,14 +938,36 @@ pub fn read_with_form_and_layout(
     shape: &crate::brep::Part,
     layout: &crate::pmi::write::LayoutOptions,
 ) -> Result<Presentation> {
-    let mut out = read_with_layout(doc, read, part, semantic, layout)?;
+    let mut out = read_spaced(doc, read, part, semantic, layout)?;
     let Ok(laid) = generated_with_layout(semantic, shape, &Presentation::default(), layout)
         .map(|arranged| arranged.presentation)
     else {
         return Ok(out);
     };
-    // A file graphic linked to several items is one graphic: decide it once, from the first of
-    // its items with a generated graphic of the same strokes, and complete every copy alike.
+    let found = by_form(doc, &out, &laid);
+    for g in out.items.values_mut().flatten() {
+        let Some(c) = g.id.as_ref().and_then(|id| found.get(id)) else {
+            continue;
+        };
+        if g.polyline_roles.is_none() {
+            g.polyline_roles = c.polyline_roles.clone();
+        }
+        if g.text_placements.is_empty() && (g.text.is_empty() || g.text == c.text) {
+            g.text_placements = c.text_placements.clone();
+            g.text = c.text.clone();
+        }
+    }
+    adopt_layout_flags(&mut out, &found);
+    #[cfg(feature = "json-import")]
+    validate(&serde_json::to_value(&out)?)?;
+    Ok(out)
+}
+
+/// Each file graphic of `out` (by id) with the graphic `laid` generates of the same strokes.
+/// A file graphic linked to several items is one graphic: decided once, from the first of its
+/// items with such a generated graphic, so every copy is completed alike.
+#[cfg(feature = "presentation")]
+fn by_form(doc: &Document, out: &Presentation, laid: &Presentation) -> BTreeMap<String, Graphic> {
     let mut found: BTreeMap<String, Graphic> = BTreeMap::new();
     for (key, graphics) in &out.items {
         let Some(candidates) = laid.items.get(key) else {
@@ -947,21 +1000,23 @@ pub fn read_with_form_and_layout(
             }
         }
     }
+    found
+}
+
+/// A callout matched by form stands where the layout placed it: its space is clear only if the
+/// layout found a spot clear of the part and the other graphics (#518), which the file's ink
+/// alone cannot tell, and the file's ink read back leaves it clear too (the read-time layout
+/// does not see foreign graphics the file may carry).
+#[cfg(feature = "presentation")]
+fn adopt_layout_flags(out: &mut Presentation, found: &BTreeMap<String, Graphic>) {
     for g in out.items.values_mut().flatten() {
         let Some(c) = g.id.as_ref().and_then(|id| found.get(id)) else {
             continue;
         };
-        if g.polyline_roles.is_none() {
-            g.polyline_roles = c.polyline_roles.clone();
-        }
-        if g.text_placements.is_empty() && (g.text.is_empty() || g.text == c.text) {
-            g.text_placements = c.text_placements.clone();
-            g.text = c.text.clone();
+        if let (Some(s), Some(l)) = (g.clear_space.as_mut(), c.clear_space.as_ref()) {
+            s.clear &= l.clear;
         }
     }
-    #[cfg(feature = "json-import")]
-    validate(&serde_json::to_value(&out)?)?;
-    Ok(out)
 }
 
 fn scale_for(doc: &Document, id: u64) -> Option<f64> {

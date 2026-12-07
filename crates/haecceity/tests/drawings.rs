@@ -9,7 +9,10 @@ use haecceity::read_step_file;
 /// measured when the floor was set (30,228 of 33,272 over every part at c06efb6, 0.90851), so
 /// fewer exact curves fail. CTC-05 joined the fixture later (#75) with 1,357 of 1,685 (its
 /// circles seen edge-on are straight stretches drawn by their points): the floor is the same
-/// count for the other parts with CTC-05's added, 0.9085 × 33,268 + 1,357 of 34,953.
+/// count for the other parts with CTC-05's added, 0.9085 × 33,268 + 1,357 of 34,953. The share
+/// is of the first corpus's drawn parts (`common::first_corpus`), as measured; a part added
+/// later is held to the per-part rule alone (every stretch that is not straight is exact), so
+/// a new part's straight stretches drawn by their points cannot move the floor.
 const EXACT_SHARE: f64 = 0.903526;
 
 /// The corpus parts the drawing checks leave out: those not in the drawing set when it was
@@ -34,13 +37,27 @@ const NOT_DRAWN: [&str; 14] = [
 /// Parts whose file leaves a vertex off its curve, with how far an exact curve may stray from
 /// the stretch's points there (the curve is right; the points are pinned to the vertex). CTC-05:
 /// edge 226 (a circle of radius 6.34997 between faces 78 and 79) ends on a vertex 0.018 mm off
-/// its circle's plane, 0.018 mm in the top and side views.
-const END_GAPS: [(&str, f64); 1] = [("nist/nist_ctc_05_asme1_rd.stp", 0.02)];
+/// its circle's plane, 0.018 mm in the top and side views. The others' gaps are the file's own
+/// too (the poles at a B-spline's ends against its vertices):
+/// - KTH T1: edge #5585's curve #1008 ends 1.07e-3 from vertex #4885 (105 edges, 5e-4 to
+///   1.07e-3);
+/// - FTC-11: edge #863's curve #1038 ends 3.75e-3 from vertex #967, #861's 2.5e-3 (curve
+///   #1037's poles at z 0.43, its vertices at 0.4275; 10 edges);
+/// - STC-07: edge #1120's curve #1112 ends 3.15e-5 in (8.0e-4 mm) from vertex #1119 (28
+///   edges, 6.4e-4 to 8.0e-4 mm);
+/// - STC-10: edge #4650's vertex #5202 stands 3.42e-4 off its circle #3249 (radius 0.1306).
+const END_GAPS: [(&str, f64); 5] = [
+    ("nist/nist_ctc_05_asme1_rd.stp", 0.02),
+    ("kth/T1_cutting_tool_assembly_100_AP242.stp", 0.0012),
+    ("nist_ap242/nist_ftc_11_asme1_ap242-e3.stp", 0.004),
+    ("nist_ap242/nist_stc_07_asme1_ap242-e3.stp", 0.001),
+    ("nist_ap242/nist_stc_10_asme1_ap242-e2.stp", 4e-4),
+];
 
 /// Every stretch drawn with an exact curve is that curve: its ends meet the stretch's (cut on a
 /// chord), and the curve between them lies along the stretch's points (within their chords'
-/// 0.2 µm tolerance). At least `EXACT_SHARE` of the edge stretches are drawn with exact curves,
-/// and of each part's, every one that is not straight (a circle or an ellipse seen edge-on is a
+/// 0.2 µm tolerance). At least `EXACT_SHARE` of the first corpus's edge stretches are drawn with
+/// exact curves, and of each part's, every one that is not straight (a circle or an ellipse seen edge-on is a
 /// segment, drawn by its points).
 #[test]
 fn exact_curves_follow_their_points() {
@@ -56,6 +73,7 @@ fn exact_curves_follow_their_points() {
         .map(|e| e["file"].as_str().unwrap().to_owned())
         .filter(|f| !NOT_DRAWN.contains(&f.as_str()))
         .collect();
+    let first = common::first_corpus();
     // Every part spread over every core; the counts and problems come back in corpus order.
     let found = common::parallel::map(&files, |file| {
         let (mut exact, mut edges, mut problems) = (0, 0, Vec::new());
@@ -122,15 +140,22 @@ fn exact_curves_follow_their_points() {
         if curved_exact < curved {
             problems.push(line);
         }
-        (exact, edges, problems)
+        (first.contains(file), exact, edges, problems)
     });
     let (mut exact, mut edges, mut problems) = (0, 0, Vec::new());
-    for (x, e, p) in found {
-        exact += x;
-        edges += e;
+    let (mut all_exact, mut all_edges) = (0, 0);
+    for (in_first, x, e, p) in found {
+        if in_first {
+            exact += x;
+            edges += e;
+        }
+        all_exact += x;
+        all_edges += e;
         problems.extend(p);
     }
-    println!("{exact} of {edges} edge stretches exact");
+    println!(
+        "{exact} of {edges} first-corpus edge stretches exact; {all_exact} of {all_edges} in all"
+    );
     assert!(
         exact as f64 >= EXACT_SHARE * edges as f64,
         "{exact} of {edges} edge stretches exact, below the floor of {EXACT_SHARE}"
