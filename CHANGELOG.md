@@ -72,6 +72,9 @@ in [docs/alpha1.md](docs/alpha1.md).
   publication does: the material centroid carried last-ulp libm noise that differed between
   native and WASM builds, breaking Draftwright's WASM/native parity on parts centred on the file
   axes. Off-axis origins can still differ in the last ulp; #556 tracks the general fix.
+- Turned-body records: every profile segment at one axial station runs from low to high radius,
+  whichever way the published axis points. A plane shoulder ran from rim to axis when the axis
+  was reversed, and a degenerate torus sliver at one station could run either way (#545).
 - Recognition no longer depends on how a part is turned where a measurement direction came
   from x-y-z order (#505). A box volume probe is sliced across its longest side with lines
   along its middle one; a quarter turn changed the direction, and on NIST FTC-11 only one could

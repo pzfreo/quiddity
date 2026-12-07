@@ -292,6 +292,17 @@ pub(super) fn flat_interrupted_faces(ctx: &Context<'_>, faces: &[usize]) -> Opti
     (covered > (hi - lo) / 2. + tol).then_some(flats)
 }
 
+/// Runs *segment* from lower to higher axial position and, at one axial station,
+/// from low to high radius (#545). Exchanging the ends reverses an arc's sweep.
+pub(crate) fn orient(segment: &mut ProfileSegment) {
+    if segment.start[0] > segment.end[0]
+        || (segment.start[0] == segment.end[0] && segment.start[1] > segment.end[1])
+    {
+        std::mem::swap(&mut segment.start, &mut segment.end);
+        segment.arc_sweep = segment.arc_sweep.map(|s| -s);
+    }
+}
+
 pub(crate) fn sort_profile(profile: &mut [ProfileSegment]) {
     // Ordering uses the existing point-publication grid only. Keep every exact
     // meridian measurement: round-off at one shared station must not permute
@@ -427,10 +438,7 @@ fn profile(part: &Part, faces: &[usize], origin: V3, d: V3) -> Option<Vec<Profil
                     } else {
                         "external"
                     };
-                    if arc.start[0] > arc.end[0] {
-                        std::mem::swap(&mut arc.start, &mut arc.end);
-                        arc.arc_sweep = arc.arc_sweep.map(|s| -s);
-                    }
+                    orient(&mut arc);
                     out.push(arc);
                 }
                 continue;
@@ -441,10 +449,7 @@ fn profile(part: &Part, faces: &[usize], origin: V3, d: V3) -> Option<Vec<Profil
             }
             _ => return None,
         }
-        if seg.start[0] > seg.end[0] {
-            std::mem::swap(&mut seg.start, &mut seg.end);
-            seg.arc_sweep = seg.arc_sweep.map(|v| -v);
-        }
+        orient(&mut seg);
         out.push(seg);
     }
     sort_profile(&mut out);
