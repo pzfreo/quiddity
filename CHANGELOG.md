@@ -69,8 +69,8 @@ in [docs/alpha1.md](docs/alpha1.md).
 ### Fixed
 
 - `Part::mesh` meshes more closed shells watertight (#510). An edge running through a
-  sphere's pole or a cone's apex takes the pole as a point of its own only where no face of the
-  edge takes a vertex of the part as that pole; it was added whenever the edge's end vertex was
+  sphere's pole or a cone's apex takes the pole as a point of its own only where a face of the
+  edge with that pole does not take a vertex of the part as it; it was added whenever the edge's end vertex was
   more than a thousandth of the deflection from the pole, so a vertex up to a degree from a
   sphere's pole had the point in one face's boundary only. A cone face that runs to its apex (a
   drill point) is triangulated unrolled about the apex, in the cone's own lengths: in scaled
