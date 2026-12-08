@@ -398,7 +398,12 @@ earlier fingerprints from their STEP geometry before matching.
   - *count*: a list of member records, by its length (a pattern's `count`, a thin wall's `pairs`,
     a void's `openings`);
   - *axis* and *placement*: the first axis field present (a vector or an axis letter) is the
-    feature's axis; positions, frame-aligned bounds, spans, directions, axis letters and signs
+    feature's axis, an axis letter of a record read in an inferred frame taken through the
+    frame's motion into the file's axes. A step level without `height_axis` is a height along
+    the frame's z, so its axis is the frame's z (#564). Fingerprints made before #564 read a
+    level's axis otherwise, so across fingerprint versions or producers a step level's axis is
+    not compared; positions, frame-aligned bounds, spans,
+    directions, axis letters and signs
     move with the part and are otherwise not compared. Placement is the axis and the area-weighted
     centroid of the defining faces; derived families (hole and gusset rib patterns, the table's
     `members`) take their members' faces;
