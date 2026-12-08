@@ -541,7 +541,7 @@ pub(super) fn recognise(
                 crate::kernel::geom::Surface::Plane { frame } => {
                     let n = frame.z;
                     let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-                    (n[2].abs() / len).min(1.).acos().to_degrees()
+                    crate::kernel::py::round_to((n[2].abs() / len).min(1.).acos().to_degrees(), 8)
                 }
                 _ => f64::NAN,
             };

@@ -3742,3 +3742,20 @@ fn without_a_datum_a_flat_maximum_end_is_the_origin_over_a_curved_minimum_cgb203
         ]
     );
 }
+
+#[test]
+fn an_inclined_planes_tilt_is_read_on_the_fingerprint_grid() {
+    // The hexagon's flanks are 30° to the axis. `acos` gives 30.000000000012566 on native
+    // macOS (aarch64) and 30.000000000012562 on wasm32, so the tilt is read on the 8-decimal
+    // grid (#577).
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/golden_polygonal_stock.step");
+    let part = crate::read_step_file(&path).unwrap();
+    let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+    let tilts: Vec<f64> = i
+        .inclined
+        .iter()
+        .filter_map(|p| p.inclination_deg)
+        .collect();
+    assert_eq!(tilts, [30.; 4]);
+}

@@ -26,6 +26,12 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- The planner's inclined-plane tilts (`Inclined.inclination_deg`, `InclinedLevel` tilts) are read
+  on the 8-decimal grid fingerprints use. `acos` can differ by an ulp between platforms' maths
+  libraries, so a native macOS (aarch64) build and a wasm32 build gave different planner inputs
+  for the same part (30.000000000012566 against 30.000000000012562 on a hexagonal stock's 30°
+  flanks). Tilts move by at most 5e-9, e.g. to exactly 30; the plan is unchanged (#577).
+
 - A turned body's profile no longer depends on where the part sits. A torus face whose range
   ends within round-off of an axial turning point was cut there, leaving a zero-sweep sliver arc
   that one placement had and another did not (or had at the other end), so a translation or
