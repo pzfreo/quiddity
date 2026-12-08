@@ -151,6 +151,9 @@ fn axes(facts: &[FaceFact], centre: V3, part_scale: f64) -> Vec<Axis> {
         .collect()
 }
 
+/// A reading's face groups, each sorted.
+type Groups = Vec<Vec<usize>>;
+
 /// `_basis`: two directions completing the axis to a right-handed frame.
 fn basis(direction: V3) -> Option<(V3, V3)> {
     let smallest = py::first_min(&direction, |c| c.abs());
@@ -428,6 +431,10 @@ fn recognise_solid(
                     excluded.insert(fact.face);
                 }
             }
+            // Every sector phase that fits is a reading of the same pattern; which one a
+            // first-found rule keeps depends on where the file's axes put the angular origin
+            // (#504). Keep the one whose groups' faces are least in the part's own face order.
+            let mut fitted: Option<(Groups, Groups, f64)> = None;
             for groups in groups(part, &facts, &axis, count, &excluded) {
                 let mut group_clouds = Vec::new();
                 for g in &groups {
@@ -449,26 +456,33 @@ fn recognise_solid(
                     fit_error = fit_error.max(d);
                 }
                 if fit_error <= tolerance {
-                    let record = CircularFacePattern {
-                        axis_origin: Placed::new(axis.origin, Grid::Decimals(6)),
-                        axis_direction: axis.direction.map(|c| py::round_to(c, 9)),
-                        count,
-                        pitch_degrees: py::round_to(pitch * (180.0 / PI), 9),
-                        seed_index: 0,
-                        fit_error: py::round_to(fit_error, 6),
-                    };
-                    let groups = groups
+                    let groups: Groups = groups
                         .into_iter()
                         .map(|g| g.into_iter().collect())
                         .collect();
-                    // Equal-ranked distinct physical axes prove no unique circular reading.
-                    if winner.is_some() {
-                        return None;
+                    let mut identity = groups.clone();
+                    identity.sort();
+                    if fitted.as_ref().is_none_or(|(kept, _, _)| identity < *kept) {
+                        fitted = Some((identity, groups, fit_error));
                     }
-                    winner_score = Some(axis.score);
-                    winner = Some((record, groups));
-                    continue 'axis;
                 }
+            }
+            if let Some((_, groups, fit_error)) = fitted {
+                let record = CircularFacePattern {
+                    axis_origin: Placed::new(axis.origin, Grid::Decimals(6)),
+                    axis_direction: axis.direction.map(|c| py::round_to(c, 9)),
+                    count,
+                    pitch_degrees: py::round_to(pitch * (180.0 / PI), 9),
+                    seed_index: 0,
+                    fit_error: py::round_to(fit_error, 6),
+                };
+                // Equal-ranked distinct physical axes prove no unique circular reading.
+                if winner.is_some() {
+                    return None;
+                }
+                winner_score = Some(axis.score);
+                winner = Some((record, groups));
+                continue 'axis;
             }
         }
     }
@@ -497,12 +511,19 @@ pub fn discover(ctx: &Context<'_>) -> Vec<Occurrence<CircularFacePattern>> {
 }
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static DISCOVERY_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 internal_entry! {
-/// `discover`, each pattern with its repeated face groups in order
+/// `discover`, each pattern with its repeated face groups in order, face indices sorted per group
 /// (`Evidence.groups`; the occurrence's defining faces are their union).
 pub fn discover_with_groups(
     ctx: &Context<'_>,
 ) -> Vec<(Occurrence<CircularFacePattern>, Vec<Vec<usize>>)> {
+    #[cfg(test)]
+    DISCOVERY_CALLS.set(DISCOVERY_CALLS.get() + 1);
     let part = ctx.part;
     // Solids in order of their first face, each with its faces, when it is valid.
     let mut solids: Vec<(usize, Vec<usize>)> = Vec::new();

@@ -707,6 +707,29 @@ pub fn write_with_presentation(
     policy: pmi::write::PresentationPolicy,
     presentation: &[(pmi::PartId, presentation::Presentation)],
 ) -> Result<(Vec<u8>, pmi::write::WriteReport)> {
+    write_with_layout(
+        doc,
+        parts,
+        requested,
+        policy,
+        presentation,
+        &pmi::write::LayoutOptions::default(),
+    )
+}
+
+/// [`write_with_presentation`] with the caller's layout options for the generated callouts
+/// (#431; `pmi::write::LayoutOptions`): the same request lays them out as
+/// `presentation::generated_with_layout` shows them. A clear space is kept only while every
+/// write passes the same request.
+#[cfg(feature = "json-import")]
+pub fn write_with_layout(
+    doc: &Document,
+    parts: &[PartDefinition],
+    requested: &[(pmi::PartId, Semantic)],
+    policy: pmi::write::PresentationPolicy,
+    presentation: &[(pmi::PartId, presentation::Presentation)],
+    layout: &pmi::write::LayoutOptions,
+) -> Result<(Vec<u8>, pmi::write::WriteReport)> {
     let mut values = Vec::new();
     let mut ids = BTreeMap::new();
     for (part, input) in requested {
@@ -742,6 +765,7 @@ pub fn write_with_presentation(
         &drawn,
         policy,
         presentation,
+        layout,
     )
     .map_err(|e| Error(e.to_string()))?;
     let bytes = base.apply(&edit).map_err(|e| Error(e.to_string()))?.bytes;

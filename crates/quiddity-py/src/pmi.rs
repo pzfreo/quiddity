@@ -6,7 +6,9 @@ use quiddity::kernel::{
     json::{self, Anchors},
     p21::Document,
     pmi::{self, PartId},
-    step::{PartDefinition, decode_step_file_bytes, read_part_definitions},
+    step::{
+        PartDefinition, decode_step_file_bytes, read_part_definitions, read_pmi_part_definitions,
+    },
 };
 use serde_json::{Value, json as value};
 
@@ -37,9 +39,12 @@ impl Failure {
     }
 }
 
+/// The document, its parts and the selected part. With *pmi_only* (reading PMI), a file with no
+/// solid or shell that carries PMI gives its parts without geometry.
 fn source(
     input: super::Input,
     selected: Option<usize>,
+    pmi_only: bool,
 ) -> Result<(Document, Vec<PartDefinition>, usize)> {
     let bytes = match input {
         super::Input::Path(path) => {
@@ -48,7 +53,12 @@ fn source(
         }
         super::Input::Bytes(bytes) => bytes,
     };
-    let parts = read_part_definitions(&bytes).map_err(Failure::new)?;
+    let parts = if pmi_only {
+        read_pmi_part_definitions(&bytes)
+    } else {
+        read_part_definitions(&bytes)
+    }
+    .map_err(Failure::new)?;
     let part = match selected {
         Some(i) if i < parts.len() => i,
         Some(i) => {
@@ -93,7 +103,7 @@ fn read(
     presentation: bool,
     with_findings: bool,
 ) -> Result<(String, Option<String>)> {
-    let (doc, parts, part) = source(input, selected)?;
+    let (doc, parts, part) = source(input, selected, true)?;
     let read = pmi::read(&doc, &parts).map_err(Failure::new)?;
     let result = (|| {
         let mut semantic = json::identify(
@@ -196,7 +206,7 @@ fn pmi_write<'py>(
     let input = super::Input::extract(geometry)?;
     let (output, details) = super::detached(py, || {
         let value = json::parse(&document).map_err(Failure::new)?;
-        let (doc, parts, selected) = source(input, part)?;
+        let (doc, parts, selected) = source(input, part, false)?;
         let read = pmi::read(&doc, &parts).map_err(Failure::new)?;
         let written = (|| {
             // Validation shares geometry-independent writer refusals with the CLI; decoding

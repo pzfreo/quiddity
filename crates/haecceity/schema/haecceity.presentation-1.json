@@ -148,6 +148,10 @@
             ]
           },
           "description": "Parallel to polylines when known. Dimension includes arrowheads; extension includes witnesses. Omitted for file graphics unless known."
+        },
+        "clear_space": {
+          "$ref": "#/$defs/ClearSpace",
+          "description": "Output only (#431): the clear space kept beside the callout's text start when the caller asked for one. It spans origin - u*x_axis + v*(normal x x_axis), 0 <= u <= width, 0 <= v <= height, in millimetres."
         }
       },
       "required": [
@@ -279,6 +283,49 @@
         "id",
         "name",
         "graphics"
+      ],
+      "additionalProperties": false
+    },
+    "ClearSpace": {
+      "type": "object",
+      "properties": {
+        "origin": {
+          "$ref": "#/$defs/Vector3",
+          "description": "Corner on the text start edge: where the label's text box lower-left stands when the caller draws in the space."
+        },
+        "x_axis": {
+          "$ref": "#/$defs/Vector3",
+          "description": "Text direction."
+        },
+        "normal": {
+          "$ref": "#/$defs/Vector3",
+          "description": "Annotation plane normal."
+        },
+        "width": {
+          "type": "number",
+          "minimum": 0
+        },
+        "height": {
+          "type": "number",
+          "minimum": 0
+        },
+        "clear": {
+          "type": "boolean",
+          "description": "Generated: placed at a clear spot (of the part and the other graphics). Read back: the same for a callout standing where the layout for the same options places it (matched by form against the file's B-rep); for any other, no read-back callout ink in its plane lies inside it (a centred callout's own label and leader excepted)."
+        },
+        "centred": {
+          "type": "boolean",
+          "description": "The label stands centred in its slot (the label and the space), its text box lower-left at origin - (width/2)*x_axis and its leader's end moved with it, because the caller does not draw in the space. False: the label stands at origin, beside the space."
+        }
+      },
+      "required": [
+        "origin",
+        "x_axis",
+        "normal",
+        "width",
+        "height",
+        "clear",
+        "centred"
       ],
       "additionalProperties": false
     }

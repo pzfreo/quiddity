@@ -840,8 +840,9 @@ in the same midpoint-based measuring system. For curved meridians, `arc_center`,
 +axial towards +radius; otherwise these fields are null. This includes internal
 and reentrant profile surfaces as well as the outside, without creating recess
 feature records. Face splits and torus axial turning points remain separate
-segments; each curved segment is monotone in axial position. Together these describe a
-half-section, including edge chamfers and plane shoulders.
+segments; each curved segment is monotone in axial position. Segments at one axial
+station run from low to high radius, whichever way the published axis points.
+Together these describe a half-section, including edge chamfers and plane shoulders.
 
 `body_key` follows existing body classifications. Optional `profile_key` reuses
 `turned::TurnedProfileKey` and `profile_key_from_bands` over external cylinder bands

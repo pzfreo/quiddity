@@ -144,8 +144,17 @@ impl AnalyticSupport {
     }
 }
 
-/// `_DirectionClass.signature`, rounded to 9 decimals: the rotation-invariant rank of a class.
+/// `_DirectionClass.signature`, areas rounded to 9 decimals and offsets to [`offset_grid`]: the
+/// rotation-invariant rank of a class.
 type Signature = (f64, Vec<f64>, Vec<[f64; 2]>);
+
+/// A face offset from the material origin, on the coordinate floor's grid. The origin is a
+/// volume integral, and moves with the part only to ~1e-9: on a finer grid a symmetric class's
+/// offsets fall either side of a step by round-off, which then picks its sign and its rank
+/// among mirror-image classes (#503).
+fn offset_grid(offset: f64) -> f64 {
+    py::round_to(offset, 6)
+}
 
 fn descending(a: &[f64; 2], b: &[f64; 2]) -> std::cmp::Ordering {
     py::tuple_order(b, a)
@@ -159,20 +168,21 @@ impl DirectionClass {
         let mut offsets: Vec<[f64; 2]> = self
             .face_offsets
             .iter()
-            .map(|&(o, a)| [r(o.abs()), r(a)])
+            .map(|&(o, a)| [offset_grid(o.abs()), r(a)])
             .collect();
         offsets.sort_by(descending);
         (r(self.area), areas, offsets)
     }
 
     /// `oriented`: the geometry-directed representative, and whether its sign is observable
-    /// (the face offsets are not symmetric about the origin).
-    fn oriented(&self) -> (V3, bool) {
+    /// (the face offsets are not symmetric about the origin). *centres* are the part's face
+    /// centroids relative to the origin, in face order, then its edges' starts.
+    fn oriented(&self, centres: &[V3]) -> (V3, bool) {
         let side = |sign: f64| {
             let mut out: Vec<[f64; 2]> = self
                 .face_offsets
                 .iter()
-                .map(|&(o, a)| [py::round_to(sign * o, 9), py::round_to(a, 9)])
+                .map(|&(o, a)| [offset_grid(sign * o), py::round_to(a, 9)])
                 .collect();
             out.sort_by(descending);
             out
@@ -184,7 +194,21 @@ impl DirectionClass {
             .map(|(f, r)| py::tuple_order(f, r))
             .find(|o| o.is_ne());
         match order {
-            None => (self.direction, false),
+            // Symmetric offsets leave the sign a gauge. Its representative follows the part's
+            // own face order, not the file's axes, so a rigid motion carries it (#503): the
+            // class's first face off the origin's plane lies on the positive side, or, with
+            // every face of the class on that plane (radial planes, a split cylinder through
+            // the origin), the part's first such face.
+            None => {
+                let sign = self
+                    .face_offsets
+                    .iter()
+                    .map(|&(o, _)| o)
+                    .chain(centres.iter().map(|c| geom::dot(*c, self.direction)))
+                    .find(|o| o.abs() > geom::COORD_FLOOR)
+                    .map_or(1.0, f64::signum);
+                (self.direction.map(|c| sign * c), false)
+            }
             Some(o) => {
                 let sign = if o.is_gt() { 1.0 } else { -1.0 };
                 (self.direction.map(|c| sign * c), true)
@@ -215,7 +239,7 @@ fn canonical_sign(v: V3) -> V3 {
 }
 
 /// `_clean`: components within 1e-12 of 0 or ±1 snapped there.
-fn clean(v: V3) -> V3 {
+pub(crate) fn clean(v: V3) -> V3 {
     v.map(|c| {
         if c.abs() <= COMPONENT_EPS {
             0.0
@@ -306,6 +330,17 @@ pub fn infer_part_frame(part: &Part) -> Result<PartFrame, FrameRefusal> {
     let part = part.recognition_part();
     let origin = material_origin(part)?;
     let mut classes: Vec<DirectionClass> = Vec::new();
+    // Every measured face's centroid relative to the origin, in face order, then every edge's
+    // start: where the analytic supports leave a gauge, the part's own faces (or, on a solid of
+    // revolution, its seams) represent it (#503).
+    let mut centres: Vec<V3> = (0..part.faces.len())
+        .filter_map(|face| part.face_moments(face))
+        .map(|m| m.centroid)
+        .filter(|c| c.iter().all(|x| x.is_finite()))
+        .map(|c| geom::sub(c, origin))
+        .collect();
+    let face_centres = centres.len();
+    centres.extend(part.edges.iter().map(|e| geom::sub(e.start, origin)));
     for (index, face) in part.faces.iter().enumerate() {
         // A plane's normal sign does not matter: the canonical sign drops it.
         let raw = match &face.surface {
@@ -411,8 +446,8 @@ pub fn infer_part_frame(part: &Part) -> Result<PartFrame, FrameRefusal> {
     let mut aligned = None;
     for (k, &a) in ranked.iter().enumerate() {
         for &b in &ranked[k + 1..] {
-            let (first, first_signed) = classes[a].oriented();
-            let (second, second_signed) = classes[b].oriented();
+            let (first, first_signed) = classes[a].oriented(&centres);
+            let (second, second_signed) = classes[b].oriented(&centres);
             let along = py::dot(&first, &second);
             if along.abs() > ORTHOGONAL_COS {
                 continue;
@@ -477,10 +512,29 @@ pub fn infer_part_frame(part: &Part) -> Result<PartFrame, FrameRefusal> {
         .copied()
         .take_while(|&i| rank_order(first, i).is_eq())
         .collect();
-    let x = axial_line(&classes, &tied)?;
-    // Roll around this established line is an explicit gauge; a world seed represents it.
-    let seeds = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-    let seed = seeds[py::first_min(&seeds, |s| py::dot(&x, s).abs())];
+    let x = axial_line(&classes, &tied, &centres)?;
+    // Roll around this established line is an explicit gauge. Its representative follows the
+    // part, not the file's axes, so a rigid motion carries it (#503): toward the first face
+    // (in face order) of those whose centroids lie farthest off the line, or, with every face
+    // centroid on it (a solid of revolution), the first edge start farthest off it. Only a part
+    // with every such point on the line falls back to a world seed.
+    let off_line = |c: &V3| geom::sub(*c, geom::scale(x, geom::dot(*c, x)));
+    let toward = |points: &[V3]| {
+        let farthest = points
+            .iter()
+            .map(|c| geom::norm(off_line(c)))
+            .fold(0.0, f64::max);
+        points
+            .iter()
+            .find(|c| geom::norm(off_line(c)) >= farthest - geom::COORD_FLOOR)
+            .filter(|_| farthest > geom::COORD_FLOOR)
+            .map(off_line)
+    };
+    let (faces, edges) = centres.split_at(face_centres);
+    let seed = toward(faces).or_else(|| toward(edges)).unwrap_or_else(|| {
+        let seeds = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        seeds[py::first_min(&seeds, |s| py::dot(&x, s).abs())]
+    });
     let along = py::dot(&x, &seed);
     let y = unit([0, 1, 2].map(|i| seed[i] - along * x[i]))?;
     let (x, y, z) = clean_basis(x, y)?;
@@ -555,13 +609,26 @@ fn tightest_roll(
 }
 
 /// The unique line established by the top direction class, or by two tied oblique lines.
-fn axial_line(classes: &[DirectionClass], tied: &[usize]) -> Result<V3, FrameRefusal> {
+/// The bisector's sign is a gauge, represented as the part's own: the first face centroid (of
+/// *centres*, in face order) off the plane through the origin square to it lies on its positive
+/// side (#503).
+fn axial_line(
+    classes: &[DirectionClass],
+    tied: &[usize],
+    centres: &[V3],
+) -> Result<V3, FrameRefusal> {
     Ok(match tied {
-        [_] => classes[tied[0]].oriented().0,
+        [_] => classes[tied[0]].oriented(centres).0,
         [a, b] => {
             let (a, b) = (classes[*a].direction, classes[*b].direction);
             let sign = if py::dot(&a, &b) < 0.0 { -1.0 } else { 1.0 };
-            canonical_sign(unit([0, 1, 2].map(|i| a[i] + sign * b[i]))?)
+            let line = canonical_sign(unit([0, 1, 2].map(|i| a[i] + sign * b[i]))?);
+            let side = centres
+                .iter()
+                .map(|c| geom::dot(*c, line))
+                .find(|o| o.abs() > geom::COORD_FLOOR)
+                .map_or(1.0, f64::signum);
+            line.map(|c| side * c)
         }
         _ => return Err(FrameRefusal::NoAnalyticDirection),
     })
@@ -742,7 +809,7 @@ mod axial_tie_tests {
                 })
                 .collect();
                 for order in [[0, 1], [1, 0]] {
-                    let actual = axial_line(&classes, &order).unwrap();
+                    let actual = axial_line(&classes, &order, &[]).unwrap();
                     assert!((py::dot(&actual, &expected).abs() - 1.).abs() < 1e-12);
                 }
             }

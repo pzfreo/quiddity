@@ -248,7 +248,9 @@ fn check_applied(label: &str, doc: &Document, plan: &RemovalPlan, problems: &mut
             problems.push(format!("{label}: kept #{id} is missing from the output"));
         }
     }
-    // The parts, their faces and edges, as read before and after (or the same refusal).
+    // The parts, their faces and edges, as read before and after (or the same refusal). A file
+    // with no solid is refused naming the PMI it carries, which the removal changes by design, so
+    // that clause is left out of the comparison.
     let key = |bytes: &[u8]| {
         read_part_definitions(bytes)
             .map(|ps| {
@@ -264,7 +266,13 @@ fn check_applied(label: &str, doc: &Document, plan: &RemovalPlan, problems: &mut
                     })
                     .collect::<Vec<_>>()
             })
-            .map_err(|e| e.to_string())
+            .map_err(|e| {
+                let e = e.to_string();
+                e.split("; the file carries PMI")
+                    .next()
+                    .unwrap()
+                    .to_string()
+            })
     };
     if key(doc.bytes()) != key(&written.bytes) {
         problems.push(format!("{label}: the parts or their faces changed"));

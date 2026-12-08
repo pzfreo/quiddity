@@ -50,9 +50,18 @@ pub(crate) struct Input<'a> {
     pub placed: Vec<Graphic>,
     /// Kept foreign callouts' ink, in file units: obstacles.
     pub kept: Vec<Vec<Vec<V3>>>,
+    /// Notes a kept source notes block takes (#517): no generated callout or notes row.
+    pub merged: BTreeSet<notes::Source>,
+    /// Feature notes a kept source notes block states in part: the text left to draw.
+    pub remaining: BTreeMap<notes::Source, String>,
     /// Graphics already placed, fixed obstacles for everything laid out here (file units):
     /// their ink, plane normal and x axis, and their extension and dimension lines.
     pub obstacles: Vec<Obstacle>,
+    /// The clear space asked for beside each callout's text start, in text heights (#431).
+    pub clear_space: Option<[f64; 2]>,
+    /// Whether the caller draws in each clear space; else each label stands centred in its
+    /// slot (`pmi::write::LayoutOptions::draws_in_clear_space`).
+    pub draws_in_clear_space: bool,
 }
 
 /// A fixed graphic the layout keeps clear of (`json::presentation::generated_around`).
@@ -76,6 +85,14 @@ pub(crate) struct Output {
     /// Each laid-out graphic's notation and placement, by its index in `graphics`.
     #[cfg_attr(not(feature = "json"), allow(dead_code))]
     pub drawn: BTreeMap<usize, (super::Callout, Placed)>,
+    /// Each laid-out callout's clear space (#431), by its index in `graphics`, when one was
+    /// asked for. The notes block has none: it is no callout.
+    #[cfg_attr(not(feature = "json"), allow(dead_code))]
+    pub clear_spaces: BTreeMap<usize, super::placement::ClearSpace>,
+    /// With a clear space asked for, each callout's text box lower-left, where its annotation
+    /// placeholder stands (a datum's frame and a datum target's circle are laid out about their
+    /// centres), by its index in `graphics`.
+    pub text_corners: BTreeMap<usize, V3>,
 }
 
 /// Lays out every graphic of the part, in a fixed order: the measured dimensions' extension
@@ -100,7 +117,9 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
                 bounds.add(p);
             }
         }
-        Layout::with_unit(bounds, factor)
+        let mut layout = Layout::with_unit(bounds, factor);
+        layout.set_clear_space(inp.clear_space);
+        layout
     };
     let planes = inp.planes.as_ref();
     let measurements = inp.measurements.as_ref();
@@ -150,6 +169,8 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
     let mut note_pieces: Vec<(Key, Vec<Vec<[f64; 3]>>)> = Vec::new();
     // Each laid-out graphic's notation and placement, by its index in `graphics`.
     let mut drawn: BTreeMap<usize, (super::Callout, Placed)> = BTreeMap::new();
+    // #431: the measured dimensions drawn on the ladder, their value text last in their lines.
+    let mut measured: BTreeSet<usize> = BTreeSet::new();
     for (si, ((labels, _feature_index), tip)) in inp.symbols.iter().zip(&inp.tips).enumerate() {
         let feature = &Key::Symbol(si);
         let label = labels.join(",");
@@ -547,6 +568,8 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
         }
         let mut packed = presentation::placement::Layout::with_unit(bounds, factor);
         packed.share_edges(&local_layout);
+        packed.set_clear_space(inp.clear_space);
+        packed.inherit_spaces(&local_layout);
         for (_, _, _, plane, lines) in &placed {
             packed.reserve_ink(lines, plane[1], plane[2]);
         }
@@ -701,6 +724,15 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
             .as_ref()
             .ok_or_else(|| "missing linear measurements".to_string())?;
         let mut ladder = linear::Ladder::compact(part.bounds());
+        // #431: the callouts' clear spaces are kept clear of the dimensions, and theirs of
+        // what follows.
+        ladder.set_clear_space(inp.clear_space);
+        for (space, normal) in local_layout.spaces() {
+            ladder.keep_space(
+                space.iter().map(|p| p.map(|x| x * factor)).collect(),
+                *normal,
+            );
+        }
         for o in &inp.obstacles {
             let mut b = crate::geom::Bounds::empty();
             for p in o.ink.iter().chain(&o.lines).flatten() {
@@ -737,6 +769,9 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
         for (i, m) in order {
             let c = presentation::dimension_in(&inp.pmi.dimensions[i], inp.pmi);
             let p = ladder.draw(m, &c).placed;
+            if inp.clear_space.is_some() && !ladder.was_spaced() {
+                unclear.push(c.notation());
+            }
             // The ladder works in millimetres; everything else here is in file units.
             let file = |q: V3| q.map(|x| x / factor);
             let p = Placed {
@@ -751,6 +786,14 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
                     .collect(),
                 ..p
             };
+            if let Some(space) = ladder.last_space().filter(|_| inp.clear_space.is_some()) {
+                let corners: Vec<V3> = space.iter().map(|q| q.map(|x| x / factor)).collect();
+                measured.insert(inp.symbols.len() + i);
+                local_layout.keep_space(corners, p.normal);
+                for line in &p.lines {
+                    local_layout.keep_line(line.clone(), p.normal);
+                }
+            }
             drawn.insert(inp.symbols.len() + i, (c, p.clone()));
             let g = &mut graphics[inp.symbols.len() + i];
             g.3 = [p.origin, p.normal, p.along];
@@ -777,9 +820,12 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
                 }
             }
         }
-        for (row, feature) in notes::feature_notes(inp.pmi) {
+        for (mut row, feature) in notes::feature_notes(inp.pmi) {
+            if let Some(text) = inp.remaining.get(&row.source) {
+                row.text.clone_from(text);
+            }
             let property = Key::Property(row.source);
-            if is_placed(property) {
+            if is_placed(property) || inp.merged.contains(&row.source) {
                 continue;
             }
             if let Some(missing) = row
@@ -858,7 +904,7 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
         }
         let rows: Vec<_> = notes::general_notes(inp.pmi)
             .into_iter()
-            .filter(|r| !is_placed(Key::Property(r.source)))
+            .filter(|r| !is_placed(Key::Property(r.source)) && !inp.merged.contains(&r.source))
             .collect();
         if !rows.is_empty() {
             let c = notes::notes_block(&rows);
@@ -1016,6 +1062,65 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
 
     unclear.extend(local_layout.unclear().iter().cloned());
     unclear.dedup();
+    // #431: each callout's clear space by the one rule, from its placement.
+    let mut clear_spaces = BTreeMap::new();
+    let mut text_corners = BTreeMap::new();
+    let options = crate::pmi::write::LayoutOptions {
+        clear_space_beside_text: inp.clear_space,
+        draws_in_clear_space: inp.draws_in_clear_space,
+    };
+    if inp.clear_space.is_some() {
+        // Unless the caller draws in the spaces, each label stands centred in its slot (its
+        // label and its space), half the space's width back toward the space: laid out as
+        // before, only the label and its leader's end move. A measured dimension's value text
+        // moves alone, its dimension and extension lines staying; a surface symbol stands on its
+        // surface and does not move.
+        let shift = options.centring_shift(local_layout.text_height());
+        let centred: BTreeSet<usize> = drawn
+            .keys()
+            .copied()
+            .filter(|&i| {
+                shift > 0.
+                    && !matches!(graphics[i].1, "note" | "surface roughness")
+                    && !graphics[i].4.is_empty()
+            })
+            .collect();
+        for (&i, (c, p)) in drawn.iter_mut() {
+            if !centred.contains(&i) {
+                continue;
+            }
+            let delta = crate::geom::scale(p.along, -shift);
+            let text = c.polylines().len();
+            if measured.contains(&i) {
+                // A measured dimension's value text, its last lines.
+                for lines in [&mut graphics[i].4, &mut p.lines] {
+                    let from = lines.len().saturating_sub(text);
+                    centre_in_slot(&mut lines[from..], text, delta, p.along);
+                }
+            } else {
+                centre_in_slot(&mut graphics[i].4, text, delta, p.along);
+                centre_in_slot(&mut p.lines, text, delta, p.along);
+            }
+            p.origin = crate::geom::add(p.origin, delta);
+            p.text_origin = crate::geom::add(p.text_origin, delta);
+            graphics[i].3[0] = p.origin;
+        }
+        for (&i, (c, p)) in &drawn {
+            if graphics[i].1 == "note" || graphics[i].4.is_empty() {
+                continue;
+            }
+            let clear = !unclear.contains(&c.notation());
+            if let Some(mut space) = local_layout.clear_space_of(c, p, clear) {
+                text_corners.insert(i, space.origin);
+                if centred.contains(&i) {
+                    space.origin =
+                        crate::geom::add(space.origin, crate::geom::scale(space.x_axis, shift));
+                    space.centred = true;
+                }
+                clear_spaces.insert(i, space);
+            }
+        }
+    }
     warnings.extend(unclear.into_iter().map(|name| {
         format!(
             "{name}: no spot clear of the part and the other graphics; placed at the best available"
@@ -1028,7 +1133,42 @@ pub(crate) fn layout(inp: Input<'_>) -> Result<Output, String> {
         warnings,
         text_height: local_layout.text_height(),
         drawn,
+        clear_spaces,
+        text_corners,
     })
+}
+
+/// Move a callout's label, its first `text` lines, by `delta` along its text direction `along`
+/// (#431: centred in its slot), and its leader's end, the last line's last point, with it: the
+/// leader then ends at the same point of the label, its shoulder along `along` lengthened or a
+/// shoulder added.
+#[cfg(feature = "presentation")]
+fn centre_in_slot(lines: &mut [Vec<V3>], text: usize, delta: V3, along: V3) {
+    use crate::geom;
+    let round = |p: V3| p.map(|x| (x * 1e6).round() / 1e6 + 0.);
+    for line in lines.iter_mut().take(text) {
+        for q in line.iter_mut() {
+            *q = round(geom::add(*q, delta));
+        }
+    }
+    if lines.len() <= text {
+        return;
+    }
+    let Some(leader) = lines.last_mut() else {
+        return;
+    };
+    let n = leader.len();
+    if n < 2 {
+        return;
+    }
+    let end = round(geom::add(leader[n - 1], delta));
+    let last = geom::sub(leader[n - 1], leader[n - 2]);
+    let shoulder = geom::norm(geom::cross(last, along)) <= 1e-9 * geom::norm(last).max(1e-300);
+    if shoulder {
+        leader[n - 1] = end;
+    } else {
+        leader.push(end);
+    }
 }
 
 /// A target's ink on its surface, `at(u, v)` mapping the placement's XY plane (§6.6.1

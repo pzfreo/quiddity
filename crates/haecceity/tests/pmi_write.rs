@@ -7745,6 +7745,41 @@ fn absent_settings_add_no_notes_and_append_does_not_restate_foreign_settings() {
     );
 }
 
+/// #516: NX writes its "between" symbol as `<#h>` (NIST FTC-08's `L1<#h>L2`). The feature
+/// note's callout draws the symbol; the semantic text keeps the source's string.
+#[cfg(feature = "presentation")]
+#[test]
+fn feature_note_draws_nx_between_markup_as_the_symbol() {
+    let f = gap_spool();
+    let p = {
+        let mut built = PartPmi::default();
+        built.features = vec![faces(&[0])];
+        built.attributes = vec![{
+            let mut built = AttributeSet::default();
+            built.name = "semantic text".into();
+            built.on = Some(NoteOwner::Feature(FeatureId(0)));
+            built.items = vec![(String::new(), AttributeValue::Text("L1<#h>L2".into()))];
+            built
+        }];
+        built
+    };
+    let w = written(&f, &p);
+    let names: Vec<_> = w
+        .added()
+        .into_iter()
+        .filter(|&id| w.names(id) == ["draughting_callout"])
+        .filter_map(|id| test_attribute(&w.doc, id, "representation_item", "name").cloned())
+        .collect();
+    assert_eq!(names, [Attribute::String("L1\u{2194}L2".into())]);
+    let text = String::from_utf8_lossy(w.doc.bytes());
+    assert!(text.contains("DESCRIPTIVE_REPRESENTATION_ITEM('','L1<#h>L2')"));
+    assert_eq!(
+        text.matches("<#h>").count(),
+        1,
+        "only the semantic text keeps the markup"
+    );
+}
+
 // Names follow Table 18; check the complete wording in the actual drawn strokes.
 #[cfg(feature = "presentation")]
 fn assert_general_notes_names(
@@ -11042,4 +11077,72 @@ fn edition_one_write_is_not_refused_by_rules_edition_one_lacks() {
     assert!(ur1.contains(&association));
     assert!(ur1.iter().any(|&id| id > f.doc.max_id()));
     assert!(w.report.practice_schema_conflicts.is_empty());
+}
+
+/// #517: FTC-08's L1 and L2 labels were each linked to a read shape aspect and to one with no
+/// geometry the reader skips. Replace dropped only the first link, so the source labels stayed
+/// beside the generated L1 and L2. The source callouts left are the hatched L1–L2 region and
+/// the general notes block, which no removed link presented directly.
+#[test]
+fn replace_drops_source_labels_half_linked_to_unread_aspects() {
+    let f = fixture("ap242/nist/nist_ftc_08_asme1_ap242-e2.stp.gz");
+    let read = pmi::read(&f.doc, &f.parts).unwrap();
+    let w = write(&f, &[(PartId(0), read.parts[0].clone())], Mode::Replace)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let kept: Vec<String> = w
+        .doc
+        .ids()
+        .filter(|&id| id <= w.max && w.names(id) == ["draughting_callout"])
+        .map(
+            |id| match test_attribute(&w.doc, id, "representation_item", "name") {
+                Some(Attribute::String(s)) => s.clone(),
+                other => panic!("#{id}: {other:?}"),
+            },
+        )
+        .collect();
+    assert_eq!(kept, ["Note (55)", "Rectangular Region (61)"]);
+}
+
+/// #517: FTC-08's general notes block (#1238, NX's strokes) presents the semantic notes item
+/// that replace writes again. The block stays and takes the notes: no generated callout draws
+/// them a second time, nor after a second replace of the written file.
+#[test]
+fn replace_keeps_one_notes_callout_the_source_block() {
+    let f = fixture("ap242/nist/nist_ftc_08_asme1_ap242-e2.stp.gz");
+    let read = pmi::read(&f.doc, &f.parts).unwrap();
+    let w = write(&f, &[(PartId(0), read.parts[0].clone())], Mode::Replace)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let notes: Vec<u64> = w
+        .doc
+        .ids()
+        .filter(|&id| w.names(id) == ["draughting_callout"])
+        .filter(|&id| {
+            let text = w.text(id);
+            text.contains("NOTES (UNLESS") || text.contains("'General notes'")
+        })
+        .collect();
+    assert!(notes.is_empty(), "generated notes callouts {notes:?}");
+    assert_eq!(w.names(1238), ["draughting_callout"]);
+    assert!(w.text(1238).contains("'Note (55)'"));
+    // Specify saves again: replacing the written file with its own reading draws the notes
+    // once still, and changes the block and the instance count not at all.
+    let again = open_bytes(w.doc.bytes().to_vec());
+    let w2 = write(
+        &again,
+        &[(PartId(0), w.read.parts[0].clone())],
+        Mode::Replace,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let notes = w2
+        .doc
+        .ids()
+        .filter(|&id| w2.names(id) == ["draughting_callout"])
+        .filter(|&id| {
+            let text = w2.text(id);
+            text.contains("NOTES (UNLESS") || text.contains("'General notes'")
+        })
+        .count();
+    assert_eq!(notes, 0);
+    assert_eq!(w2.text(1238), w.text(1238));
+    assert_eq!(w2.doc.ids().count(), w.doc.ids().count());
 }

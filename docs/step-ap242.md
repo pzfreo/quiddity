@@ -95,9 +95,14 @@ Capital height is **0.5 mm + 1.8% of the largest part extent**, converted to the
 0.68 mm on a 10 mm part, 2.3 mm on the 100 mm plate and 5.9 mm on a 300 mm part. Every
 callout, frames and datum flags included, is drawn at that one height, however long it is; the
 placement search finds it room. A one-line knurl or thread callout or note that would be wider
-than 32% of the part extent at that height is broken after each "; ", the semicolon ending its
-line ("⌀10 AFTER KNURL;" over "STRAIGHT KNURL P1"); lines made this way do not count towards a
-paragraph. Three exceptions:
+than 32% of the part extent at that height is broken for drawing: after each "; ", the
+semicolon ending its line ("⌀10 AFTER KNURL;" over "STRAIGHT KNURL P1"), then at its spaces
+wherever a line is still wider than the wrap width, never inside a word, nor between a number
+and its unit ("2.5 mm") or beside a dimension "x" ("M5 x 0.8-6g", "drill x 3.8 mm"); a word
+or run wider than it stands whole on its own line. The wrap width is 20 text heights (about 25 capitals) on every
+part, a short drafted line about as wide as the narrowest general-notes blocks; it is always wider than the 32%
+that makes a line long, since 32% of the extent is under 17.8 text heights. Lines made this way do not count towards a paragraph, and the text
+stated stays the one line. Three exceptions:
 
 - A paragraph of three or more lines (a long requirements note, or a surface symbol with three
   or more parameter lines) still shrinks so its width stays within 32% of the part extent, so a
@@ -574,8 +579,11 @@ and a factual finding. Coplanar notes with different text-along or text-up direc
 get a several-orientations finding instead. This includes opposite normals.
 Coplanar source notes with matching orientation share the notes annotation plane.
 
-The CLI reader binding is `haecceity-pmi-read/19`. It retains /18's default-view
-finding correction and recognizes material identifier fallback. When no separate
+The CLI reader binding is `haecceity-pmi-read/20`. /20 reads a dimension whose
+representation holds one unnamed value (#453), a tolerance on an empty product-definitional
+shape aspect as on the whole part (#454), each item's STEP instances (#455), and a file with
+no solid or shell (#457). /19 retained /18's default-view finding correction and recognized
+material identifier fallback. When no separate
 material name is known, the writer repeats the material ID in the descriptive
 item's description, avoiding empty semantic text. The representation is named
 `material identification (no separate name)`; the property still follows the
@@ -1320,7 +1328,9 @@ never a silent fix):
    `quiddity parts`, `quiddity pmi read`, `quiddity pmi write --mode add|replace|remove
    [--presentation refuse|remove]`. The versioned JSON form of the model lives in the `quiddity`
    crate (`src/pmi_json.rs`), so haecceity keeps no serde dependency. In JSON, anchors are face
-   numbers with the file's sha256 and the reader version as binding (a mismatch is refused), and
+   numbers with the file's sha256 and the reader version as binding (another file is refused;
+   another reader version is accepted with a `conflict` finding per item this reader reads
+   differently), and
    every value is its stated decimal text with its unit.
 
 **Mapping** (writer form; the reader also accepts the older forms the practice says must still
@@ -1571,7 +1581,11 @@ and `ap242-cli-read`.
   `quiddity pmi read [--part N]` (the model and findings as JSON) and `quiddity pmi check`
   (a JSON document decoded through the model's constructors against the file). The JSON form is
   versioned (`quiddity-pmi` `VERSION` 1) and bound to the STEP text's sha256 and the reader
-  (`READER`), so anchors are never trusted against another file or reader. Values are stated
+  (`READER`), so anchors are never trusted against another file. A document of another reader
+  version is accepted, re-read with this reader and compared item by item as stated
+  (`pmi_json::reader_differences`): each item only one side has is a `conflict` finding, added
+  to `pmi check`'s findings, first in the `findings` `pmi write` prints, and in the `pmi.findings`
+  `brep --pmi` prints. Values are stated
   decimal text with their own unit, never JSON numbers; fits are deviation plus grade; datum
   systems live on the tolerance. Decoding refuses, naming the JSON path: unknown fields,
   unknown or misspelt terms (a name outside the practice's table is written `{"other": …}`, and
@@ -1658,7 +1672,9 @@ suites use the variable only.
 - **Command line, write side** (`src/bin/quiddity.rs`, `tests/pmi_cli.rs`): `quiddity pmi write
   file.step pmi.json -o out.step [--mode add|replace|remove] [--presentation refuse|remove]`
   (add by default; presentation removed by default, decision 7) writes every part of the
-  document in one `pmi::write`, refusing a document bound to another file or reader. The output
+  document in one `pmi::write`, refusing a document bound to another file (one of another
+  reader version is written as it states, with a warning per item this reader reads
+  differently). The output
   goes to a temporary file beside the destination, is read back with `pmi::read` and compared by
   meaning, values as stated (add: the part's PMI before plus exactly the items written, a feature
   or datum equal to one the part has being that one, and a standard it already states not
@@ -2265,6 +2281,66 @@ fills roles and, where a graphic has no placeholder, text placements by form, fr
 graphic the same layout generates with identical strokes (see pmi-json.md for the rule
 and its same-layout-version caveat).
 Documents without placements keep existing output bytes and schemas.
+
+#### A clear space beside each callout's text (#431)
+
+A caller may ask the layout to keep a clear space beside every semantic callout's text with
+`pmi::write::LayoutOptions::clear_space_beside_text: Some([width, height])`, in the part's text
+height (`[3.4, 2.]` is 3.4 text heights wide and 2 high). The same options go to every layout entry
+point: `json::presentation::generated_with_layout` (the live scene), `pmi::write::write_with_layout`,
+`json::write_with_layout` and `json::presentation::read_with_layout`; one engine lays the callouts
+out, so a written file places them as the generated presentation shows them for the same request.
+The default asks for nothing: the layout and the written bytes are unchanged.
+
+The space stands in the callout's annotation plane, against the start edge of its text box or
+frame: its corner on that edge (`origin`) is the text box's lower-left, it runs back along the text
+direction (`x_axis`) by its width and up by its height. During placement it is part of the
+callout's footprint for every callout kind (dimensions, frames, datum symbols and targets, feature
+notes, surface symbols, thread and knurl callouts, measured dimensions): other callouts' text,
+frames, clear spaces, leaders and extension and dimension lines in its plane keep out of it, and a spot whose own leader crosses it loses. Each laid callout
+reports it as the optional `Graphic.clear_space` (`origin`, `x_axis`, `normal`, `width`, `height`
+in millimetres, and `clear`, whether the callout found a spot clear of the part and the other
+graphics; read back, a callout standing where the layout places it reports the same flag, from
+the layout run on the file's B-rep, #518). The general-notes block is no
+callout and has none. With the request, the written annotation placeholder's axis placement is the
+space's `origin` (the text box's lower-left, also for a datum's frame and a datum target's circle,
+which are otherwise placed at their centres), its x axis the text direction, its z axis the
+plane's normal and its line spacing the text height.
+
+The label and its space together are the callout's slot. Unless the caller says it draws in the
+space (`LayoutOptions::draws_in_clear_space`, for an inspection balloon, say), the label stands
+centred in its slot: the layout is the same, each slot in the same place, but the label, its frame
+and its leader's end move back toward the space by half the space's width, leaving that half-width
+free either side of it. A file written so shows a generic viewer its labels centred, not offset from
+their leaders. With `draws_in_clear_space` the label stands at the slot's end against the space, as
+above, and the space is free for the caller's drawing. The reported `Graphic.clear_space` is the
+same either way; its `centred` says which the label is. To draw in a centred callout's space, move
+its label and its leader's end by half the width along `x_axis`, which gives exactly the layout
+written with `draws_in_clear_space`. A measured dimension's value text is centred the same way;
+only the text (and its frame, for a basic dimension) moves, its dimension and extension lines stay.
+A surface symbol, which stands on its surface, is never moved, whatever the request.
+
+A measured dimension (one drawn with extension lines) follows the same rule: its space stands
+beside its value text, against the start edge of its text box (or frame), in the dimension line's
+break between the arrows. When the text centred on the dimension line leaves too little room
+before it, the text moves along toward the far arrow as far as the space needs; the break widens
+on the text start side to take the space, so the callout's own dimension line does not cross it.
+
+Read back with the same request, a callout's clear space is computed only from its annotation
+placeholder by the same rules: origin, axes and line spacing, nothing else. Without
+`draws_in_clear_space` (a centred file), the placeholder is the centred label's lower-left, and the
+space's `origin` stands half the space's width along `x_axis` from it, reported with `centred`;
+a placeholder whose `geometric_set` is named `surface roughness` is never taken as centred. So read a file back with the options it was written with: a centred file
+read with `draws_in_clear_space` set would place each space half its width off. A caller that
+reads a centred file back and then draws balloons reads it with the centred options, draws each
+balloon in the reported space and moves the label and its leader's end by half the width, as when
+generating. A callout without a
+placeholder reports none, and the strokes are never measured for it. Every file is read the same
+way, as standard AP242, whoever wrote it; `clear` is then whether no read-back callout ink in the
+space's plane lies inside it, a centred callout's own label and leader excepted (they move out
+of the space when the caller draws in it). Anything else a placeholder's `geometric_set` holds
+beside its axis placement is ignored. The space is kept only while every write passes the same
+request: a save without it lays the callouts out without the space, and they may move.
 
 Source placement requires the `presentation` drawing feature. With `json-import`
 but without `presentation`, the Rust and JSON APIs refuse a nonempty source input

@@ -39,7 +39,11 @@ most one. An invalid value exits with code 2. Each development reports its value
 
 `quiddity serve` keeps one process open for applications: one JSON request per line on
 stdin, one response line per request on stdout, e.g. `{"id":1,"op":"recognise","step":"part.step"}`.
-The operations are `recognise` and `correspond`. A `recognise` request can include the
+The operations are `recognise`, `correspond`, `pmi_read` and `validate`. `pmi_read`
+(`{"id":2,"op":"pmi_read","step":"part.step","part":0}`, `part` optional) and `validate`
+(`{"id":3,"op":"validate","step":"part.step"}`) return the JSON `quiddity pmi read` and
+`quiddity validate` write; violations are part of `validate`'s result, not a failure.
+A `recognise` request can include the
 numeric field `"k_factor": 0.45`. Omit it or set it to `null` to use 0.5.
 An invalid value returns a `bad_request` response for that line and the process
 continues serving.

@@ -663,11 +663,14 @@ fn riser_proposals(
                 continue;
             }
             let along = vec![fb.min[axis], fb.max[axis]];
+            // A ramp is an edge break only when short of a tenth by more than round-off, so
+            // one at exactly a tenth (an l-bracket's gussets) reads so wherever the part sits
+            // (#503).
             if full_span {
                 (along, vec![])
-            } else if fhi - flo < STRUCTURAL_RAMP_MIN_FRAC * ext(other)
-                || along[1] - along[0] < STRUCTURAL_RAMP_MIN_FRAC * ext(axis)
-                || STRUCTURAL_RAMP_MIN_FRAC * ext(h) > rise
+            } else if fhi - flo < STRUCTURAL_RAMP_MIN_FRAC * ext(other) - COORD_FLOOR
+                || along[1] - along[0] < STRUCTURAL_RAMP_MIN_FRAC * ext(axis) - COORD_FLOOR
+                || STRUCTURAL_RAMP_MIN_FRAC * ext(h) - COORD_FLOOR > rise
             {
                 continue; // an edge-break chamfer, not a structural ramp
             } else {
@@ -710,7 +713,22 @@ fn riser_proposals(
             body_key: scope.key.clone(),
             height_axis: LETTERS[h],
         };
-        match found.iter_mut().find(|(r, _)| *r == record) {
+        // Faces whose records are equal are one riser, as before; now their heights need
+        // agree only within the coordinate floor, not bitwise. Two mirror flanks meeting at a
+        // hex corner (normals (∓0.5, 0, 0.866)) give equal ramp records, their envelope
+        // positions dropped, but their heights differ by round-off that depends on where the
+        // part sits, so they merged in one placement and not another (#503). The first face's
+        // record is kept.
+        let same = |r: &RiserEvidence| {
+            (r.z_lo - record.z_lo).abs() <= COORD_FLOOR
+                && (r.z_hi - record.z_hi).abs() <= COORD_FLOOR
+                && RiserEvidence {
+                    z_lo: record.z_lo,
+                    z_hi: record.z_hi,
+                    ..r.clone()
+                } == record
+        };
+        match found.iter_mut().find(|(r, _)| same(r)) {
             Some((_, faces)) => faces.push(f),
             None => found.push((record, vec![f])),
         }

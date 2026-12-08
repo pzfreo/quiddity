@@ -230,11 +230,12 @@ fn pmi_read_of_one_part() {
     assert!(err.contains("Usage: quiddity pmi read"), "{err}");
 }
 
-/// Reader /19 retains /18 saved-view recognition and reads material-ID fallback
-/// representations. Verify saved-view behavior and the public binding structurally.
+/// Reader /20 retains /19's saved-view recognition and material-ID fallback (and reads PMI
+/// changed in 0.7.1: #453, #454, #455, #457). Verify saved-view behavior and the public binding
+/// structurally.
 #[test]
 fn reader_version_covers_saved_view_support() {
-    assert_eq!(pmi_json::READER, "haecceity-pmi-read/19");
+    assert_eq!(pmi_json::READER, "haecceity-pmi-read/20");
     for stem in [
         "nist_ftc_08_asme1_ap242-e2",
         "nist_ftc_11_asme1_ap242-e3",
@@ -573,15 +574,19 @@ fn pmi_check_refusals_name_the_json_path() {
         "{err}"
     );
 
-    // The binding: another file, another reader, another format version.
+    // The binding: another file, another format version. Another reader version is accepted:
+    // where it states what this reader reads, nothing is added.
     let mut bad = json.clone();
     bad["binding"]["sha256"] = json!("0".repeat(64));
     let err = check_refused(&step, &bad, "sha256");
     assert!(err.contains("binding.sha256"), "{err}");
-    let mut bad = json.clone();
-    bad["binding"]["reader"] = json!("haecceity-pmi-read/0");
-    let err = check_refused(&step, &bad, "reader");
-    assert!(err.contains("binding.reader"), "{err}");
+    let mut other = json.clone();
+    other["binding"]["reader"] = json!("haecceity-pmi-read/0");
+    let out = check(&step, &other.to_string(), "reader");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "another reader: {stderr}");
+    let checked: Json = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(checked, other, "another reader: the document as it states");
     let mut bad = json.clone();
     bad["version"] = json!(999);
     let err = check_refused(&step, &bad, "version");
@@ -1115,7 +1120,7 @@ fn pmi_write_is_deterministic_and_keeps_inch_values_as_stated() {
 }
 
 /// Every refusal names its cause on stderr, exits 1, and creates nothing: a document bound to
-/// another file or reader version, a remove naming PMI to write, presentation in the way under
+/// another file, a remove naming PMI to write, presentation in the way under
 /// `--presentation refuse` or invalid parameters; an existing file at the destination is left as it was.
 #[test]
 fn pmi_write_refusals_name_the_cause_and_create_nothing() {
@@ -1127,11 +1132,20 @@ fn pmi_write_refusals_name_the_cause_and_create_nothing() {
     assert!(err.contains("binding.sha256"), "{err}");
     assert!(err.contains("numbered for another file"), "{err}");
 
+    // Not a refusal: a document of another reader version is written as it states.
     let mut other = doc.clone();
     other["binding"]["reader"] = json!("haecceity-pmi-read/0");
     let (out, o) = write_cli(&step, &other, "another-reader", &["--mode", "replace"]);
-    let err = write_refused(&out, &o, "another reader");
-    assert!(err.contains("binding.reader"), "{err}");
+    let (report, _) = write_ok(&o, "another reader");
+    assert!(out.exists(), "another reader: the output was not written");
+    assert!(
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|f| f["kind"] != "conflict"),
+        "another reader stating what this reader reads: {report}"
+    );
 
     let (out, o) = write_cli(&step, &doc, "remove-with-pmi", &["--mode", "remove"]);
     let err = write_refused(&out, &o, "remove with PMI");
@@ -1199,6 +1213,87 @@ fn pmi_write_refusals_name_the_cause_and_create_nothing() {
     assert_eq!(o.status.code(), Some(1));
     assert_eq!(std::fs::read(&keep).unwrap(), b"untouched");
     no_temporary_left(&keep, "keep");
+}
+
+/// A document read by another reader version that differs from this reader's reading in one
+/// dimension: `pmi check`, `pmi write` and `brep --pmi` accept it, write it as it states, and
+/// warn with a `conflict` naming the dimension as each side has it.
+#[test]
+fn another_readers_document_is_accepted_with_a_warning_per_differing_item() {
+    let (doc, step) = spool_writable();
+    let mut old = doc.clone();
+    old["binding"]["reader"] = json!("haecceity-pmi-read/19");
+    let nominal = &mut old["parts"][0]["pmi"]["dimensions"][0]["nominal"];
+    assert_eq!(nominal["value"], "62.");
+    nominal["value"] = json!("63.");
+    let warned = |findings: &Json, label: &str| {
+        let conflicts: Vec<&str> = findings
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["kind"] == "conflict")
+            .map(|f| {
+                assert_eq!(f["entity"], "dimension", "{label}: {f}");
+                assert_eq!(f["part"], 0, "{label}: {f}");
+                f["detail"].as_str().unwrap()
+            })
+            .collect();
+        assert_eq!(conflicts.len(), 2, "{label}: {conflicts:?}");
+        assert!(
+            conflicts[0].starts_with(&format!(
+                "the document (haecceity-pmi-read/19) states this dimension, which {} does \
+                 not read from the file: size Diameter",
+                pmi_json::READER
+            )) && conflicts[0].contains("nominal 63.Millimetre"),
+            "{label}: {}",
+            conflicts[0]
+        );
+        assert!(
+            conflicts[1].starts_with(&format!(
+                "{} reads this dimension from the file, which the document \
+                 (haecceity-pmi-read/19) does not state: size Diameter",
+                pmi_json::READER
+            )) && conflicts[1].contains("nominal 62.Millimetre"),
+            "{label}: {}",
+            conflicts[1]
+        );
+    };
+
+    let out = check(&step, &old.to_string(), "reader-19");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "check: {stderr}");
+    let checked: Json = serde_json::from_slice(&out.stdout).unwrap();
+    warned(&checked["findings"], "check");
+    assert_eq!(
+        checked["parts"], old["parts"],
+        "check: the parts as the document states"
+    );
+
+    let (out, o) = write_cli(&step, &old, "reader-19", &["--mode", "replace"]);
+    let (report, _) = write_ok(&o, "write");
+    warned(&report["findings"], "write");
+    let (back, _) = ok(&["pmi", "read", out.to_str().unwrap()]);
+    assert!(
+        back["parts"][0]["pmi"]["dimensions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["nominal"]["value"] == "63."),
+        "write: the document's value is written"
+    );
+
+    let json = scratch().join("reader-19.json");
+    let brep_out = scratch().join("reader-19.brep.step");
+    let (report, _) = ok(&[
+        "brep",
+        &step,
+        "-o",
+        brep_out.to_str().unwrap(),
+        "--pmi",
+        json.to_str().unwrap(),
+    ]);
+    warned(&report["pmi"]["findings"], "brep");
+    assert!(brep_out.exists(), "brep: the output was not written");
 }
 
 /// Add of a standard the part already states (NIST FTC-07's ASME Y14.41-2003) is that standard:
@@ -1697,29 +1792,87 @@ fn r4_and_keyword_rewrite_report_one_replaced_record() {
     assert!(read_back_differences(&doc, &back, "replace").is_empty());
 }
 
-/// #457, today's behaviour (expected to change when #457 is implemented): a file with semantic PMI and no solid or shell is refused whole,
-/// by the PMI read and by a geometry command, so none of its PMI is read. Its control carries the
-/// same two dimensions on a block with a bore, and both are read with their values and
-/// tolerances.
+/// #457: a file with semantic PMI and no solid or shell has its PMI read without geometry: the
+/// values, the tolerance and the datum label, every feature naming no item, with a `fact`
+/// finding saying so; `pmi check` accepts what is read. A geometry read still refuses it, naming
+/// the PMI `pmi read` can read. Its control carries the same PMI on a block with a bore, and it
+/// is read on the block's faces.
 #[test]
-fn pmi_without_a_solid_is_refused_whole_and_its_control_reads() {
+fn pmi_without_a_solid_is_read_without_geometry_and_its_control_reads() {
     use quiddity::kernel::p21::{Attribute, RawEntity};
-    use quiddity::kernel::step::StepError;
+    use quiddity::kernel::step::{StepError, read_pmi_part_definitions};
 
     let dir = ap242().join("no-solid");
     let bare = dir.join("pmi_no_solid.stp");
+    let refusal = "no solid or shell with faces; the file carries PMI (4 items), which `pmi read` \
+                   can read without geometry";
     match read_part_definitions(&bytes(&bare)) {
-        Err(StepError::Incomplete(why)) => assert_eq!(why, "no solid or shell with faces"),
+        Err(StepError::Incomplete(why)) => assert_eq!(why, refusal),
         other => panic!("expected the Incomplete refusal, got {other:?}"),
     }
     let path = bare.to_str().unwrap();
-    for args in [&["pmi", "read", path][..], &[path][..]] {
-        let stderr = refused(args);
-        assert!(
-            stderr.contains("incomplete STEP geometry: no solid or shell with faces"),
-            "{args:?}: {stderr}"
-        );
-    }
+    let stderr = refused(&[path]);
+    assert!(
+        stderr.contains(&format!("incomplete STEP geometry: {refusal}")),
+        "{stderr}"
+    );
+    let bare_defs = read_pmi_part_definitions(&bytes(&bare)).unwrap();
+    assert_eq!(bare_defs.len(), 1);
+    let def = &bare_defs[0];
+    assert!(!def.has_geometry());
+    assert_eq!((def.name.as_str(), def.shape), ("block", 8));
+    assert!(def.faces.is_empty() && def.edges.is_empty());
+
+    let (doc, _) = ok(&["pmi", "read", path]);
+    assert_eq!(
+        doc["findings"],
+        json!([
+            {
+                "kind": "fact", "part": 0, "ids": [8], "entity": "product_definition_shape",
+                "detail": "the part has no solid or shell: its PMI is read without geometry, and \
+                           no item identifies a face or edge",
+            },
+            {
+                "kind": "unresolved-reference", "part": 0, "ids": [51, 50], "entity": "datum",
+                "detail": "datum A feature resolves to no faces",
+            },
+        ])
+    );
+    let parsed = pmi_json::document_from_json(&doc).unwrap();
+    let p = &parsed.parts[0].pmi;
+    assert_eq!(p.features, vec![pmi::Feature::Items(Vec::new()); 4]);
+    let json_mm = |v: &Json| -> f64 {
+        assert_eq!(v["unit"], "mm", "{v}");
+        v["value"].as_str().unwrap().parse().unwrap()
+    };
+    let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
+    let pj = &doc["parts"][0]["pmi"];
+    let dims = pj["dimensions"].as_array().unwrap();
+    assert_eq!(dims.len(), 2);
+    assert_eq!(dims[0]["kind"]["size"]["kind"], "diameter");
+    assert!(close(json_mm(&dims[0]["nominal"]), 10.0));
+    let dev = &dims[0]["tolerance"]["deviations"];
+    assert!(close(json_mm(&dev["upper"]), 0.05) && close(json_mm(&dev["lower"]), -0.1));
+    assert_eq!(dims[1]["kind"]["location"]["kind"], "linear distance");
+    assert!(close(json_mm(&dims[1]["nominal"]), 50.0));
+    assert_eq!(pj["datums"], json!([{"feature": 0, "label": "A"}]));
+    let tolerances = pj["tolerances"].as_array().unwrap();
+    assert_eq!(tolerances.len(), 1);
+    assert_eq!(tolerances[0]["kind"], "perpendicularity");
+    assert!(close(json_mm(&tolerances[0]["magnitude"]), 0.02));
+    assert_eq!(
+        tolerances[0]["datums"],
+        json!([{"references": [{"datum": 0}]}])
+    );
+    // On "bore", the diameter's feature (not on the whole part).
+    assert_eq!(
+        tolerances[0]["target"],
+        json!({"feature": dims[0]["kind"]["size"]["feature"]})
+    );
+    let read_json = scratch().join("pmi_no_solid.read.json");
+    std::fs::write(&read_json, doc.to_string()).unwrap();
+    let (checked, _) = ok(&["pmi", "check", path, read_json.to_str().unwrap()]);
+    assert_eq!(checked, doc);
 
     let (_, defs, r) = read(&dir.join("pmi_no_solid_control.step.gz"));
     assert!(r.findings.is_empty(), "{:?}", r.findings);
@@ -1754,6 +1907,14 @@ fn pmi_without_a_solid_is_refused_whole_and_its_control_reads() {
         panic!("{:?}", size.tolerance);
     };
     assert!(close(mm(b.upper()), 0.05) && close(mm(b.lower()), -0.1));
+
+    // Perpendicularity 0.02 of the bore to datum A, whose feature is the left end's face.
+    assert_eq!(p.datums.len(), 1);
+    assert_eq!(p.datums[0].label().to_string(), "A");
+    assert_eq!(p.tolerances.len(), 1);
+    let perp = &p.tolerances[0];
+    assert_eq!(perp.kind, pmi::ToleranceKind::Perpendicularity);
+    assert_eq!(perp.target, pmi::ToleranceTarget::Feature(*feature));
 
     // 50 from the left end (the plane face at x = 0) to the bore's axis (x = 50, along z).
     let loc = &p.dimensions[1];
@@ -1820,6 +1981,57 @@ fn pmi_without_a_solid_is_refused_whole_and_its_control_reads() {
         .map(|c| c.abs())
         .collect();
     assert_eq!(normal, [1.0, 0.0, 0.0]);
+    assert_eq!(one_face(p.datums[0].feature().unwrap()), one_face(*from));
+}
+
+/// #457: a feature naming no item (as a part with no geometry is read) is refused by `pmi
+/// write`: written, every such feature would be one shape aspect.
+#[test]
+fn pmi_write_refuses_a_feature_with_no_items() {
+    let control = ap242().join("no-solid/pmi_no_solid_control.step.gz");
+    let step = control.to_str().unwrap();
+    let (mut doc, _) = ok(&["pmi", "read", step]);
+    doc["parts"][0]["pmi"]["features"][1] = json!({"items": []});
+    let (out, output) = write_cli(step, &doc, "no-items", &["--mode", "replace"]);
+    let stderr = write_refused(&out, &output, "no-items");
+    assert_eq!(
+        refusals(&stderr),
+        vec![(
+            0,
+            "Feature".into(),
+            Some(1),
+            "a feature with no items identifies no face, edge or geometry of the part, and \
+             cannot be written"
+                .into()
+        )],
+        "{stderr}"
+    );
+}
+
+/// #457: a file with neither a solid nor PMI keeps the plain refusal, by a geometry read and by
+/// `pmi read`.
+#[test]
+fn a_file_with_no_solid_and_no_pmi_keeps_the_plain_refusal() {
+    use quiddity::kernel::step::{StepError, read_pmi_part_definitions};
+
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/broken/empty_data.step");
+    for result in [
+        read_part_definitions(&bytes(&path)),
+        read_pmi_part_definitions(&bytes(&path)),
+    ] {
+        match result {
+            Err(StepError::Incomplete(why)) => assert_eq!(why, "no solid or shell with faces"),
+            other => panic!("expected the Incomplete refusal, got {other:?}"),
+        }
+    }
+    let p = path.to_str().unwrap();
+    for args in [&["pmi", "read", p][..], &[p][..]] {
+        let stderr = refused(args);
+        assert!(
+            stderr.ends_with("incomplete STEP geometry: no solid or shell with faces\n"),
+            "{args:?}: {stderr}"
+        );
+    }
 }
 
 /// The corpus file *name*, or none (the test skips) when the corpus is absent and not required.

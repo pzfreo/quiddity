@@ -46,6 +46,20 @@ def test_nist_roundtrip_onto_stripped_geometry():
     assert pmi.validate(document) is None
 
 
+def test_pmi_without_a_solid_reads_as_the_cli_does():
+    path = FIXTURES / "ap242/no-solid/pmi_no_solid.stp"
+    document, findings = pmi.read(path, findings=True)
+    run = subprocess.run([sys.executable, "-m", "quiddity", "pmi", "read", str(path)],
+                         capture_output=True)
+    assert run.returncode == 0, run.stderr
+    assert findings == [{"part": None, **finding} for finding in json.loads(run.stdout).get("findings", [])]
+    assert document["pmi"]["dimensions"] and document["pmi"]["tolerances"]
+    assert any(finding["kind"] == "fact" and "no solid or shell" in finding["detail"]
+               for finding in findings)
+    with pytest.raises(Exception, match="no solid or shell with faces; the file carries PMI"):
+        pmi.write(path, document)
+
+
 @pytest.mark.parametrize("source, part", [
     ("ap242/nist/nist_ctc_02_asme1_ap242-e2.stp.gz", None),
     ("ap242/specify/assembly_plate_pin.step.gz", 0),

@@ -1018,6 +1018,16 @@ impl<'a> Reader<'a> {
     fn read_part(&mut self, st: &mut PartState) {
         let pds = st.part.shape;
         let pd = st.part.product_definition;
+        if !st.part.has_geometry() {
+            self.find(
+                FindingKind::Fact,
+                Some(st.id),
+                pds,
+                &[],
+                "the part has no solid or shell: its PMI is read without geometry, and no item \
+                 identifies a face or edge",
+            );
+        }
         let mut aspects: Vec<u64> = self
             .doc
             .referrers(pds)
@@ -1832,7 +1842,7 @@ impl<'a> Reader<'a> {
                     part,
                     id,
                     &items,
-                    "explicit geometry of the derived feature (supplemental geometry) is not held; the derivation is",
+                    "explicit geometry of the derived feature (supplemental geometry) is not held; the derivation is kept without it",
                 );
             }
             return Built::Feature(
@@ -1957,6 +1967,11 @@ impl<'a> Reader<'a> {
         }
 
         if members.is_empty() {
+            // A part with no geometry: the aspect is read as naming no item (the part's fact
+            // finding says so), rather than refused.
+            if anchors.is_empty() && !st.part.has_geometry() {
+                return Built::Feature(Feature::Items(Vec::new()), prov);
+            }
             if anchors.is_empty() {
                 self.find(
                     FindingKind::Nonconformance,
@@ -3620,8 +3635,10 @@ impl<'a> Reader<'a> {
     /// identifying no geometry, related to no other shape aspect and sized by no dimension. A
     /// general (profile)
     /// tolerance stated this way has nothing narrower to apply to (§6.3).
+    /// A part with no geometry has none: each of its shape aspects identifies no geometry.
     fn whole_part_aspect(&mut self, st: &PartState, t: u64) -> bool {
-        self.names(t) == ["shape_aspect"]
+        st.part.has_geometry()
+            && self.names(t) == ["shape_aspect"]
             && self.get_ref(t, "shape_aspect", "of_shape") == Some(st.part.shape)
             && enum_value(self.get(t, "shape_aspect", "product_definitional")) == Some("T")
             && self.usages(t).is_empty()

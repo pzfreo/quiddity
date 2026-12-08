@@ -819,6 +819,8 @@ pub struct Inventory {
     /// proof consulted, sorted. The section-recess projection reads them
     /// ([`section_recess_family`]).
     pub constituent: Defining,
+    /// Ordered instance faces from circular pattern discovery, before whole-spring filtering.
+    pub(crate) circular_face_groups: Vec<Vec<Vec<usize>>>,
 }
 
 impl Inventory {
@@ -1275,6 +1277,7 @@ fn inventory_in_with(
     if !floor_refusals.is_empty() {
         discovery_refusals.insert("pocket_refusals", floor_refusals);
     }
+    let circular_face_groups;
     let mut physical = Features {
         helical_springs,
         discovery_refusals,
@@ -1318,14 +1321,16 @@ fn inventory_in_with(
                 ctx.reported_oriented_chamfers().to_vec()
             ),
         ),
-        circular_face_patterns: kept(
-            &mut defining,
-            "circular_face_patterns",
-            discover!(
+        circular_face_patterns: {
+            let (found, groups) = discover!(
                 "circular_face_patterns",
-                circular_face_patterns::discover(ctx)
-            ),
-        ),
+                circular_face_patterns::discover_with_groups(ctx)
+            )
+            .into_iter()
+            .unzip();
+            circular_face_groups = groups;
+            kept(&mut defining, "circular_face_patterns", found)
+        },
         oblique_through_steps: kept(
             &mut defining,
             "oblique_through_steps",
@@ -1601,6 +1606,7 @@ fn inventory_in_with(
         evidence,
         dispositions,
         constituent: defining.constituent,
+        circular_face_groups,
     };
     // For #127, new inside rounds also respect the complete defining claims of the
     // section-recess projection. Those claims include cavity treatments that the seed

@@ -261,7 +261,8 @@ fn evidence(
     let options = options(py, integration_budget, k_factor)?;
     run(py, || {
         api(file_api::evidence_with(
-            &input.load(part)?,
+            // Evidence reads only the recognition caches: no second copy of the geometry (#527).
+            &input.load(part)?.into_recognition_part(),
             framed,
             &options,
         ))

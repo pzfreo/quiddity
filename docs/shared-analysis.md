@@ -52,8 +52,9 @@ Each document retains its own categories, members, face ownership, candidates, r
 and proof status; they are not collapsed into one feature list. Recognition publication
 post-passes can add face claims or withdraw feature families, so the shared implementation
 retains the pre-publication inventory before producing recognition and evidence separately.
-Evidence constituent-face discovery, recognition fingerprints and serialization of both
-documents still run.
+Face evidence reads circular patterns' ordered instance faces from that inventory. It still
+discovers constituent faces for other families that need them. Recognition fingerprints and
+serialization of both documents still run.
 
 An evidence failure preserves recognition and is explicitly returned as `evidence: null`
 with `evidence_error`. Callers must check this error and continue to respect each document's

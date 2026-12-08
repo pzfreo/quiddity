@@ -18,6 +18,78 @@ pub struct Placed {
     pub text_scale: f64,
 }
 
+/// A clear space kept beside a callout's text start (#431; `pmi::write::LayoutOptions`): the
+/// corner on the text start edge (the text box's lower-left), the text direction, the plane's
+/// normal and the size, in the layout's unit. The space spans `origin − u·x_axis + v·up`,
+/// `0 ≤ u ≤ width`, `0 ≤ v ≤ height`, `up` being `normal × x_axis`. `clear` is whether the
+/// callout was placed at a spot clear of the part and the other graphics. `centred`, that the
+/// label stands centred in its slot, half the width back from `origin` (the caller does not
+/// draw in the space).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct ClearSpace {
+    pub origin: V3,
+    pub x_axis: V3,
+    pub normal: V3,
+    pub width: f64,
+    pub height: f64,
+    pub clear: bool,
+    pub centred: bool,
+}
+
+/// One row of a stacked callout, in the stack's local coordinates (#431): its text box's
+/// lower-left, its ink rectangle (where its leader attaches) and its scale and scope rings.
+#[derive(Clone, Copy)]
+pub(crate) struct Row {
+    anchor: [f64; 2],
+    rect: [[f64; 2]; 2],
+    scale: f64,
+    rings: u8,
+}
+
+/// The lower-left of a callout's text box (or frame) in its local coordinates: its cells' boxes'
+/// lower-left (a datum's frame or a datum target's circle is laid out about its centre), else
+/// the local origin (a label's padded box, a frame, a surface symbol).
+pub(crate) fn text_box_lower_left(c: &Callout) -> [f64; 2] {
+    if c.cell_boxes.is_empty() {
+        return [0., 0.];
+    }
+    c.cell_boxes.iter().fold([f64::INFINITY; 2], |m, b| {
+        [
+            m[0].min(b[0][0]).min(b[1][0]),
+            m[1].min(b[0][1]).min(b[1][1]),
+        ]
+    })
+}
+
+/// The clear space's corners beside text whose box's lower-left is `origin`.
+fn space_corners(origin: V3, along: V3, normal: V3, [w, h]: [f64; 2]) -> Vec<V3> {
+    let up = geom::cross(normal, along);
+    let back = geom::add(origin, geom::scale(along, -w));
+    vec![
+        origin,
+        back,
+        geom::add(back, geom::scale(up, h)),
+        geom::add(origin, geom::scale(up, h)),
+    ]
+}
+
+/// Whether a point lies within half a text height of the plane through `at` of normal `normal`,
+/// that plane being parallel to `n`.
+fn coplanar(n: V3, normal: V3, p: V3, at: V3, h: f64) -> bool {
+    geom::dot(n, normal).abs() > 1. - 1e-6 && geom::dot(geom::sub(p, at), normal).abs() <= 0.5 * h
+}
+
+/// Whether polyline `line` keeps `clearance` from convex polygon `space`, seen along `normal`,
+/// counting only its segments within half a text height of the polygon's plane.
+fn line_clears(line: &[V3], space: &[V3], normal: V3, h: f64, clearance: f64) -> bool {
+    line.windows(2).all(|s| {
+        !(coplanar(normal, normal, s[0], space[0], h)
+            && coplanar(normal, normal, s[1], space[0], h))
+            || super::linear::projected_clearance(space, s, normal) >= clearance
+    })
+}
+
 #[derive(Clone, Copy, Default)]
 struct Packing<'a> {
     columns: Option<&'a [f64]>,
@@ -26,6 +98,8 @@ struct Packing<'a> {
     /// Rows straddle the anchor (a hole's stack) instead of standing a gap outside it.
     feature_origin: bool,
     scale: Option<f64>,
+    /// A stack's rows (#431): each keeps its own clear space and has its own leader.
+    rows: Option<&'a [Row]>,
 }
 
 #[derive(Clone)]
@@ -56,6 +130,13 @@ pub struct Layout {
     /// The callouts placed at the best spot available because no spot was clear.
     unclear: Vec<String>,
     notes_bottom: Option<f64>,
+    /// The clear space asked for beside each callout's text, in text heights (#431).
+    clear_space: Option<[f64; 2]>,
+    /// Clear spaces kept so far, with their plane's normal (#431).
+    spaces: Vec<(Vec<V3>, V3)>,
+    /// Leaders, extension and dimension lines drawn so far, with their plane's normal: kept out
+    /// of clear spaces in that plane (#431).
+    leaders: Vec<(Vec<V3>, V3)>,
 }
 impl Layout {
     pub fn new(bounds: Bounds) -> Self {
@@ -96,31 +177,130 @@ impl Layout {
             facing: None,
             unclear: Vec::new(),
             notes_bottom: None,
+            clear_space: None,
+            spaces: Vec::new(),
+            leaders: Vec::new(),
         }
+    }
+    /// Keep a clear space of `size` (width × height, in text heights) beside each callout's
+    /// text start (#431).
+    pub(crate) fn set_clear_space(&mut self, size: Option<[f64; 2]>) {
+        self.clear_space = size;
+    }
+    /// The clear space's size in the layout's unit, when one is asked for.
+    fn space_size(&self) -> Option<[f64; 2]> {
+        self.clear_space
+            .map(|[w, h]| [w * self.height, h * self.height])
+    }
+    /// The clear space beside a placed callout's text start, by the one rule (#431).
+    pub(crate) fn clear_space_of(
+        &self,
+        c: &Callout,
+        p: &Placed,
+        clear: bool,
+    ) -> Option<ClearSpace> {
+        let [width, height] = self.space_size()?;
+        let ll = text_box_lower_left(c);
+        let up = geom::cross(p.normal, p.along);
+        let origin = geom::add(
+            p.text_origin,
+            geom::add(
+                geom::scale(p.along, ll[0] * p.text_scale),
+                geom::scale(up, ll[1] * p.text_scale),
+            ),
+        );
+        origin.iter().all(|x| x.is_finite()).then_some(ClearSpace {
+            origin,
+            x_axis: p.along,
+            normal: p.normal,
+            width,
+            height,
+            clear,
+            centred: false,
+        })
+    }
+    /// Keep a clear space (its corners, in a plane of `normal`) free of later callouts.
+    pub(crate) fn keep_space(&mut self, space: Vec<V3>, normal: V3) {
+        let mut b = Bounds::empty();
+        for &p in &space {
+            b.add(p);
+        }
+        self.occupied.push(b);
+        self.occupied_normals.push(Some(normal));
+        self.callouts.push(space.clone());
+        self.spaces.push((space, normal));
+    }
+    /// Keep later clear spaces off a drawn leader, extension or dimension line.
+    pub(crate) fn keep_line(&mut self, line: Vec<V3>, normal: V3) {
+        if line.len() >= 2 {
+            self.leaders.push((line, normal));
+        }
+    }
+    /// The clear spaces kept so far, with their planes' normals.
+    pub(crate) fn spaces(&self) -> &[(Vec<V3>, V3)] {
+        &self.spaces
+    }
+    /// Another layout's clear spaces and lines, kept here too.
+    pub(crate) fn inherit_spaces(&mut self, other: &Layout) {
+        for (space, normal) in &other.spaces {
+            self.keep_space(space.clone(), *normal);
+        }
+        self.leaders.extend(other.leaders.iter().cloned());
     }
     pub fn text_height(&self) -> f64 {
         self.height
     }
-    /// A long one-line label (a knurl or thread callout, a note) broken after each "; ", the
-    /// semicolon ending its line, so it is not drawn as one very wide line (#430). Its text,
-    /// notation and text cell state the one line; only the drawing is broken. Long is the
-    /// paragraph cap's bound: wider at the text height than 32% of the part's extent. Any other
-    /// callout is returned as it is.
+    /// A long one-line label (a knurl or thread callout, a note) broken into lines for drawing,
+    /// so it is not drawn as one very wide line (#430, #497). Its text, notation and text cell
+    /// state the one line; only the drawing is broken. Long is the paragraph cap's bound: wider
+    /// at the text height than 32% of the part's extent. A long label is broken after each
+    /// "; ", the semicolon ending its line; then any line still wider than [`wrap_width`] is
+    /// wrapped greedily at its spaces, never inside a word (a word wider than that stands whole
+    /// on its own line). Any other callout is returned as it is.
     pub(crate) fn break_long(&self, c: Callout) -> Callout {
         let [text] = c.letters.as_slice() else {
             return c;
         };
+        let cap = width_cap(self.height, self.bounds.max_extent());
+        let scale = c.scale_to(self.height);
         if !c.strokes.is_empty()
             || !c.arcs.is_empty()
             || text.text.contains('\n')
-            || !text.text.contains("; ")
-            || c.size[0] * c.scale_to(self.height)
-                <= width_cap(self.height, self.bounds.max_extent())
+            || !text.text.contains(' ')
+            || c.size[0] * scale <= cap
         {
             return c;
         }
-        let mut broken = super::label(&text.text.replace("; ", ";\n"));
-        broken.semicolon_breaks = text.text.matches("; ").count();
+        // The widest a line's ink may be, in the label's units: the wrap width less the label's
+        // padding (its 3.6 against the 3 text height).
+        let room = wrap_width(self.height) / scale
+            - (c.size[0] - super::text_width(&text.text, text.size));
+        let mut lines: Vec<String> = vec![];
+        for part in text.text.split_inclusive("; ") {
+            let part = part.strip_suffix(' ').unwrap_or(part);
+            let mut line = String::new();
+            for word in unbroken_runs(part) {
+                let word = word.as_str();
+                let longer = if line.is_empty() {
+                    word.to_owned()
+                } else {
+                    format!("{line} {word}")
+                };
+                if !line.is_empty() && super::text_width(&longer, text.size) > room {
+                    lines.push(std::mem::replace(&mut line, word.to_owned()));
+                } else {
+                    line = longer;
+                }
+            }
+            if !line.is_empty() {
+                lines.push(line);
+            }
+        }
+        if lines.len() < 2 {
+            return c;
+        }
+        let mut broken = super::label(&lines.join("\n"));
+        broken.added_breaks = lines.len() - 1;
         // The box holds every line drawn (#469): a callout placed by its box (`place`) is
         // centred on it, so a one-line box let the other lines stand outside it. The margin is
         // the one-line label's (its 6 against the 3 text height). The letter's `at` stays: the
@@ -310,9 +490,94 @@ impl Layout {
                         && boxes_overlap(bounds, **b, 0.2 * self.height)
                 })
                 .count();
+            // #431: the symbol's clear space, beside its left, counts as the symbol does.
+            let space = self
+                .space_size()
+                .map(|size| space_corners(at(text_box_lower_left(c)), along, normal, size));
+            let collisions = collisions
+                + space.as_ref().map_or(0, |space| {
+                    let mut b = Bounds::empty();
+                    for &p in space {
+                        b.add(p);
+                    }
+                    self.occupied
+                        .iter()
+                        .zip(&self.occupied_normals)
+                        .filter(|(r, n)| {
+                            (!self.view_local
+                                || n.is_none_or(|n| geom::dot(n, normal).abs() > 1. - 1e-8))
+                                && boxes_overlap(b, **r, 0.2 * self.height)
+                        })
+                        .count()
+                        + self
+                            .leaders
+                            .iter()
+                            .filter(|(line, n)| {
+                                geom::dot(*n, normal).abs() > 1. - 1e-6
+                                    && !line_clears(
+                                        line,
+                                        space,
+                                        normal,
+                                        self.height,
+                                        0.1 * self.height,
+                                    )
+                            })
+                            .count()
+                        // As a callout's space (`draw_columns`): its own ink (the symbol and its
+                        // tip) stays out, as do the extension lines to come and, in the projected
+                        // views, the other callouts; and its ink out of the other spaces.
+                        + lines
+                            .iter()
+                            .filter(|line| !line_clears(line, space, normal, self.height, 0.))
+                            .count()
+                        + self
+                            .corridors
+                            .iter()
+                            .filter(|(line, n)| {
+                                geom::dot(*n, normal).abs() >= 1. - 1e-6
+                                    && geom::dot(geom::sub(line[0], space[0]), normal).abs()
+                                        <= 0.5 * self.height
+                                    && line.windows(2).any(|seg| {
+                                        super::linear::projected_clearance(space, seg, normal)
+                                            < 0.2 * self.height
+                                    })
+                            })
+                            .count()
+                        + self
+                            .callouts
+                            .iter()
+                            .filter(|other| {
+                                let other_normal = geom::cross(
+                                    geom::sub(other[1], other[0]),
+                                    geom::sub(other[3], other[0]),
+                                );
+                                !super::linear::VIEWS.into_iter().all(|view| {
+                                    (geom::dot(normal, view).abs() < 1e-8
+                                        && geom::dot(other_normal, view).abs() < 1e-8)
+                                        || polygon_clearance(space, other, view)
+                                            >= 0.2 * self.height
+                                })
+                            })
+                            .count()
+                        + lines
+                            .iter()
+                            .filter(|line| {
+                                self.spaces.iter().any(|(other, n)| {
+                                    geom::dot(*n, normal).abs() > 1. - 1e-6
+                                        && !line_clears(
+                                            line,
+                                            other,
+                                            normal,
+                                            self.height,
+                                            0.1 * self.height,
+                                        )
+                                })
+                            })
+                            .count()
+                });
             if best
                 .as_ref()
-                .is_none_or(|(score, _, _)| collisions < *score)
+                .is_none_or(|(score, _, _, _)| collisions < *score)
             {
                 best = Some((
                     collisions,
@@ -326,16 +591,26 @@ impl Layout {
                         text_scale: scale,
                     },
                     bounds,
+                    space,
                 ));
             }
             if collisions == 0 {
                 break;
             }
         }
-        let (_, placed, bounds) = best?;
+        let (collisions, placed, bounds, space) = best?;
         self.reserve_notes_ink(&placed.lines);
         self.occupied.push(bounds);
         self.occupied_normals.push(Some(placed.normal));
+        if let Some(space) = space {
+            self.keep_space(space, placed.normal);
+            for line in &placed.lines {
+                self.keep_line(line.clone(), placed.normal);
+            }
+            if collisions > 0 && !c.notation().is_empty() {
+                self.unclear.push(c.notation());
+            }
+        }
         Some(placed)
     }
     /// Front-plane notes column beside the part's lower-right X/Z corner.
@@ -390,7 +665,14 @@ impl Layout {
                     .map(|pair| pair.iter().copied().map(at).collect()),
             );
         }
-        let slide = notes_slide(&cells, &self.notes_ink, 0.1 * self.height);
+        let spaces: Vec<Vec<V3>> = self.spaces.iter().map(|(s, _)| s.clone()).collect();
+        let mut slide = notes_slide(&cells, &self.notes_ink, &spaces, 0.1 * self.height);
+        // A block that has to slide past other ink keeps the same clearance from it as from the
+        // part, so it does not stop a tenth of a text height from a note (#497). A block that
+        // fits where it stands is not moved.
+        if slide > 0. {
+            slide = notes_slide(&cells, &self.notes_ink, &spaces, gap);
+        }
         let origin = [
             self.bounds.max[0] + gap - ink.min[0],
             self.bounds.centre()[1],
@@ -508,6 +790,23 @@ impl Layout {
         let gap = 0.2 * self.height;
         let step = 0.5 * self.height;
         let n = callouts.len();
+        // #431: each row's ink with its clear space beside its text start (local, scaled):
+        // rows stack by both, and off a hole stand before the feature, ending a gap short of
+        // it, so that every leader comes up past the nearer rows' ends, clear of their spaces.
+        let space = self.space_size();
+        let footprint = |c: &Callout, ink: Bounds, scale: f64| -> Bounds {
+            let mut b = Bounds::empty();
+            if ink.max_extent().is_finite() {
+                b.add([ink.min[0] * scale, ink.min[1] * scale, 0.]);
+                b.add([ink.max[0] * scale, ink.max[1] * scale, 0.]);
+            }
+            if let Some([w, h]) = space {
+                let ll = text_box_lower_left(c);
+                b.add([ll[0] * scale - w, ll[1] * scale, 0.]);
+                b.add([ll[0] * scale, ll[1] * scale + h, 0.]);
+            }
+            b
+        };
         // Rows in local coordinates; `reversed` when the placed plane's up runs toward the
         // feature, so that the nearest row is still the one starting farthest along.
         let build = |reversed: bool| {
@@ -518,12 +817,20 @@ impl Layout {
             // frames, as a drawing stacks them.
             let mut rows_y = vec![0.; n];
             let mut above = 0.;
+            let mut rows = Vec::new();
             for i in (0..n).rev() {
                 let mut ink = Bounds::empty();
                 for p in callouts[i].polylines().iter().flatten() {
                     ink.add([p[0], p[1], 0.]);
                 }
                 let scale = text_scale(callouts[i], self.height, self.bounds.max_extent());
+                if space.is_some() {
+                    let e = footprint(callouts[i], ink, scale);
+                    let y = if i == n - 1 { gap / 2. } else { above + gap } - e.min[1];
+                    above = y + e.max[1];
+                    rows_y[i] = y;
+                    continue;
+                }
                 let y = if i == n - 1 { gap / 2. } else { above + gap } - ink.min[1] * scale;
                 above = y + ink.max[1] * scale;
                 rows_y[i] = y;
@@ -534,7 +841,18 @@ impl Layout {
                     ink.add([p[0], p[1], 0.]);
                 }
                 let scale = text_scale(c, self.height, self.bounds.max_extent());
-                let offset = if hole {
+                let offset = if hole && space.is_some() {
+                    let e = footprint(c, ink, scale);
+                    let y = if i == 0 {
+                        gap / 2. - e.min[1]
+                    } else {
+                        top - e.max[1]
+                    };
+                    if i > 0 {
+                        top = y + e.min[1] - gap;
+                    }
+                    [-c.runs[0].at[0] * scale, y]
+                } else if hole {
                     let y = if i == 0 {
                         gap / 2. - ink.min[1] * scale
                     } else {
@@ -544,6 +862,8 @@ impl Layout {
                         top = y + ink.min[1] * scale - gap;
                     }
                     [-c.runs[0].at[0] * scale, y]
+                } else if space.is_some() {
+                    [-gap - ink.max[0] * scale, rows_y[i]]
                 } else {
                     let y = rows_y[i];
                     // Row k of n from the feature starts (n - 1 - k) steps along: the bottom
@@ -553,6 +873,22 @@ impl Layout {
                     [start - ink.min[0] * scale, y]
                 };
                 transforms.push((offset, scale, ink));
+                let ll = text_box_lower_left(c);
+                rows.push(Row {
+                    anchor: [ll[0] * scale + offset[0], ll[1] * scale + offset[1]],
+                    rect: [
+                        [
+                            ink.min[0] * scale + offset[0],
+                            ink.min[1] * scale + offset[1],
+                        ],
+                        [
+                            ink.max[0] * scale + offset[0],
+                            ink.max[1] * scale + offset[1],
+                        ],
+                    ],
+                    scale,
+                    rings: c.leader_rings,
+                });
                 for line in c.polylines() {
                     combined
                         .strokes
@@ -569,7 +905,7 @@ impl Layout {
                 size: 3.,
             });
             combined.cells.push(String::new());
-            (combined, transforms)
+            (combined, transforms, rows)
         };
         let packing = Packing {
             ink_bounds: true,
@@ -585,15 +921,24 @@ impl Layout {
             }),
             feature_origin: hole,
             scale: Some(1.),
+            rows: None,
         };
-        let (mut combined, mut transforms) = build(false);
+        let (mut combined, mut transforms, mut rows) = build(false);
         if !hole && n > 1 {
             let mut trial = self.clone();
+            let packing = Packing {
+                rows: space.is_some().then_some(&rows[..]),
+                ..packing
+            };
             let p = trial.feature_callout(anchor, outward, end_on, &combined, extent, packing);
             if geom::dot(geom::cross(p.normal, p.along), outward) < 0. {
-                (combined, transforms) = build(true);
+                (combined, transforms, rows) = build(true);
             }
         }
+        let packing = Packing {
+            rows: space.is_some().then_some(&rows[..]),
+            ..packing
+        };
         let p = self.feature_callout(anchor, outward, end_on, &combined, extent, packing);
         if !self.clear {
             self.unclear.extend(callouts.iter().map(|c| c.notation()));
@@ -891,6 +1236,138 @@ impl Layout {
             8..24
         };
         let mark = self.target && face;
+        // #431: the clear spaces beside the text (each stacked row's), and the leaders, of the
+        // callout centred at a candidate spot.
+        let space = self.space_size();
+        let mid = if ink.max_extent().is_finite() {
+            ink.centre()
+        } else {
+            [0.; 3]
+        };
+        let to_model = |centre: V3, p: [f64; 2]| {
+            geom::add(
+                centre,
+                geom::add(
+                    geom::scale(along, (p[0] - mid[0]) * scale),
+                    geom::scale(up, (p[1] - mid[1]) * scale),
+                ),
+            )
+        };
+        let space_anchors: Vec<[f64; 2]> = match packing.rows {
+            Some(rows) => rows.iter().map(|r| r.anchor).collect(),
+            None => vec![text_box_lower_left(c)],
+        };
+        let spaces_at = |centre: V3| -> Vec<Vec<V3>> {
+            space.map_or_else(Vec::new, |size| {
+                space_anchors
+                    .iter()
+                    .map(|&a| space_corners(to_model(centre, a), along, normal, size))
+                    .collect()
+            })
+        };
+        let leaders_at = |centre: V3| -> Vec<Vec<V3>> {
+            match packing.rows {
+                None => {
+                    let end = leader_end(
+                        anchor,
+                        centre,
+                        [along, outward],
+                        [width, height],
+                        feature_extent.is_some(),
+                    );
+                    leader_lines(
+                        anchor,
+                        end,
+                        [along, outward, up],
+                        c.leader_rings,
+                        (scale, h),
+                        |p| p,
+                    )
+                }
+                Some(rows) => rows
+                    .iter()
+                    .flat_map(|r| {
+                        let centre = to_model(
+                            centre,
+                            [
+                                (r.rect[0][0] + r.rect[1][0]) / 2.,
+                                (r.rect[0][1] + r.rect[1][1]) / 2.,
+                            ],
+                        );
+                        let size = [
+                            (r.rect[1][0] - r.rect[0][0]) * scale,
+                            (r.rect[1][1] - r.rect[0][1]) * scale,
+                        ];
+                        let side = geom::scale(
+                            up,
+                            if geom::dot(geom::sub(centre, anchor), up) < 0. {
+                                -1.
+                            } else {
+                                1.
+                            },
+                        );
+                        let end = leader_end(anchor, centre, [along, side], size, true);
+                        leader_lines(anchor, end, [along, side, up], r.rings, (r.scale, h), |p| p)
+                    })
+                    .collect(),
+            }
+        };
+        // Whether the candidate's clear spaces keep clear of everything else, as its text does,
+        // and of the leaders drawn so far; and its own leaders of every clear space in its plane.
+        let spaced = |centre: V3| -> bool {
+            if space.is_none() {
+                return true;
+            }
+            let spaces = spaces_at(centre);
+            let leaders = leaders_at(centre);
+            spaces.iter().all(|space| {
+                let mut b = Bounds::empty();
+                for &p in space {
+                    b.add(p);
+                }
+                !self
+                    .occupied
+                    .iter()
+                    .zip(&self.occupied_normals)
+                    .any(|(r, n)| {
+                        (!self.view_local
+                            || n.is_none_or(|n| geom::dot(n, normal).abs() > 1. - 1e-8))
+                            && boxes_overlap(b, *r, 0.2 * h)
+                    })
+                    && self.corridors.iter().all(|(line, n)| {
+                        geom::dot(*n, normal).abs() < 1. - 1e-6
+                            || geom::dot(geom::sub(line[0], centre), normal).abs() > 0.5 * h
+                            || line.windows(2).all(|seg| {
+                                super::linear::projected_clearance(space, seg, normal) >= 0.2 * h
+                            })
+                    })
+                    && (!projected
+                        || self.callouts.iter().all(|other| {
+                            let other_normal = geom::cross(
+                                geom::sub(other[1], other[0]),
+                                geom::sub(other[3], other[0]),
+                            );
+                            super::linear::VIEWS.into_iter().all(|view| {
+                                (geom::dot(normal, view).abs() < 1e-8
+                                    && geom::dot(other_normal, view).abs() < 1e-8)
+                                    || polygon_clearance(space, other, view) >= 0.2 * h
+                            })
+                        }))
+                    && self.leaders.iter().chain(&self.spaces).all(|(line, n)| {
+                        geom::dot(*n, normal).abs() < 1. - 1e-6
+                            || line_clears(line, space, normal, h, 0.1 * h)
+                    })
+                    && leaders
+                        .iter()
+                        .all(|line| line_clears(line, space, normal, h, 0.))
+                    && (packing.feature_origin || self.clears_edges(space, normal, 0.2 * h))
+            }) && leaders.iter().all(|line| {
+                self.spaces.iter().all(|(space, n)| {
+                    geom::dot(*n, normal).abs() < 1. - 1e-6
+                        || line_clears(line, space, normal, h, 0.1 * h)
+                })
+            })
+        };
         let mut found = false;
         // A datum target's symbol stands beside its point: past this reach, the
         // nearest spot clear of the other graphics is taken, over the part's outline if need be,
@@ -1001,6 +1478,7 @@ impl Layout {
             // already: it cannot clear its edges (#403).
             let edges = packing.feature_origin
                 || (others && self.clears_edges(&rectangle(centre), normal, 0.2 * h));
+            let others = others && (space.is_none() || (edges || mark) && spaced(centre));
             if others && edges {
                 found = true;
                 break;
@@ -1020,6 +1498,17 @@ impl Layout {
         }
         if mark {
             self.marks.push(rectangle(chosen));
+        }
+        if let Some(size) = space {
+            for &a in &space_anchors {
+                self.keep_space(
+                    space_corners(to_model(chosen, a), along, normal, size),
+                    normal,
+                );
+            }
+            for line in leaders_at(chosen) {
+                self.keep_line(line, normal);
+            }
         }
         let placed = stroke(
             anchor,
@@ -1357,14 +1846,19 @@ fn slide_interval(cell: &[V3], segment: &[V3], view: V3, clearance: f64) -> Opti
     (interval[1] >= 0. && interval[1].is_finite()).then_some(interval)
 }
 
-fn notes_slide(cells: &[Vec<V3>], ink: &[Vec<V3>], clearance: f64) -> f64 {
+/// `solids` are convex areas kept clear whole (#431's clear spaces).
+fn notes_slide(cells: &[Vec<V3>], ink: &[Vec<V3>], solids: &[Vec<V3>], clearance: f64) -> f64 {
     let mut intervals = Vec::new();
     for view in super::linear::VIEWS
         .into_iter()
         .filter(|v| v[1].abs() > 1e-8)
     {
         for cell in cells {
-            for segment in ink.iter().flat_map(|line| line.windows(2)) {
+            for segment in ink
+                .iter()
+                .flat_map(|line| line.windows(2))
+                .chain(solids.iter().map(Vec::as_slice))
+            {
                 if let Some(interval) = slide_interval(cell, segment, view, clearance) {
                     intervals.push(interval);
                 }
@@ -1533,24 +2027,66 @@ pub(crate) fn source(
 const PARAGRAPH_LINES: usize = 3;
 
 /// The widest a paragraph note may be drawn: 32% of the part's extent. A one-line callout
-/// wider than this at the text height is long, and is broken at its semicolons
+/// wider than this at the text height is long, and is broken into lines no wider than this
 /// ([`Layout::break_long`]).
 fn width_cap(h: f64, extent: f64) -> f64 {
     0.32 * extent.max(h)
+}
+
+/// The words of *text* in the runs a line may not be broken inside (#497): a number and the
+/// unit after it ("2.5 mm", "15 °"), and a dimension "x" with the words on both sides of it
+/// ("M5 x 0.8-6g", "1.6 x 3.8 mm"). A run may be wider than the wrap width; it stands whole on
+/// its own line, as a long word does.
+fn unbroken_runs(text: &str) -> Vec<String> {
+    const UNITS: [&str; 10] = ["mm", "cm", "m", "µm", "um", "in", "°", "deg", "rad", "%"];
+    let is_times = |w: &str| matches!(w, "x" | "X" | "×");
+    let is_number = |w: &str| {
+        let w = w.trim_start_matches(['⌀', '+', '-', '±', 'R', 'M']);
+        w.starts_with(|c: char| c.is_ascii_digit())
+            && w.trim_end_matches([',', ';', ':', '.'])
+                .ends_with(|c: char| c.is_ascii_digit())
+    };
+    let is_unit = |w: &str| UNITS.contains(&w.trim_end_matches([',', ';', ':', '.', ')']));
+    let mut runs: Vec<(String, &str)> = Vec::new();
+    for word in text.split(' ').filter(|w| !w.is_empty()) {
+        let joins = runs.last().is_some_and(|(_, last)| {
+            is_times(word) || is_times(last) || (is_unit(word) && is_number(last))
+        });
+        match runs.last_mut() {
+            Some((run, last)) if joins => {
+                run.push(' ');
+                run.push_str(word);
+                *last = word;
+            }
+            _ => runs.push((word.to_owned(), word)),
+        }
+    }
+    runs.into_iter().map(|(run, _)| run).collect()
+}
+
+/// The widest a line of a long label broken by [`Layout::break_long`] is drawn: 20 text heights,
+/// about 25 capitals, whatever the part's size (#497). That is a short drafted line, about as
+/// wide as the narrowest general-notes blocks (their widest rows run 22 to 44 text heights on
+/// most test parts). It is always wider
+/// than [`width_cap`]: the text height is 0.5 mm + 1.8% of the extent, so 32% of the extent is
+/// under 17.8 text heights on any part. A label is long, and broken, past `width_cap`; the
+/// lines it is broken into may run to this width.
+fn wrap_width(h: f64) -> f64 {
+    20. * h
 }
 
 /// The scale that draws *c*'s text at the part's text height *h* (#430: one text height per
 /// part, whatever a callout's length). The one exception is a paragraph note (three or more
 /// lines, such as a long list of requirements): it still shrinks so its width stays within
 /// [`width_cap`], so a long note does not dwarf the part it describes. Lines made by breaking a
-/// long line at its semicolons do not count: the break alone does not make a paragraph.
+/// long line ([`Layout::break_long`]) do not count: the break alone does not make a paragraph.
 fn text_scale(c: &Callout, h: f64, extent: f64) -> f64 {
     let lines: usize = c
         .letters
         .iter()
         .map(|t| t.text.lines().count().max(1))
         .sum::<usize>()
-        - c.semicolon_breaks;
+        - c.added_breaks;
     let scale = c.scale_to(h);
     if lines >= PARAGRAPH_LINES {
         scale.min(width_cap(h, extent) / c.size[0].max(1.))
@@ -1709,11 +2245,16 @@ mod tests {
     fn notes_ignore_empty_space_inside_occupied_boxes_and_between_cells() {
         let cell = vec![[0., 0., 0.], [10., 0., 0.], [10., 0., 1.], [0., 0., 1.]];
         let outline = vec![vec![[-1., 0., -1.], [-1., 0., 2.], [11., 0., 2.]]];
-        assert_eq!(notes_slide(&[cell], &outline, 0.05), 0.);
+        assert_eq!(notes_slide(&[cell], &outline, &[], 0.05), 0.);
         let short = vec![[0., 0., 0.], [2., 0., 0.], [2., 0., 1.], [0., 0., 1.]];
         let long = vec![[0., 0., -3.], [10., 0., -3.], [10., 0., -2.], [0., 0., -2.]];
         assert_eq!(
-            notes_slide(&[short, long], &[vec![[8., 0., 0.2], [8., 0., 0.8]]], 0.05),
+            notes_slide(
+                &[short, long],
+                &[vec![[8., 0., 0.2], [8., 0., 0.8]]],
+                &[],
+                0.05
+            ),
             0.
         );
     }
@@ -1740,18 +2281,65 @@ mod tests {
         assert_eq!(c.cells, short.cells, "the text stated stays one line");
         let [[_, low], [_, high]] = c.cell_boxes[0];
         assert!(high - low > 2. * 3., "the text cell holds both lines drawn");
-        // Two semicolons make three lines, but the break alone does not make a paragraph:
+        // Broken after its semicolons first, then the last part, still wider than the wrap
+        // width, at a space (#497). Four lines, but the break alone does not make a paragraph:
         // the text keeps the part's text height.
         let two = layout.break_long(super::super::label(
             "⌀10 AFTER KNURL; STRAIGHT KNURL P1; ROLLED AFTER HARDENING",
         ));
-        assert_eq!(two.letters[0].text.lines().count(), 3);
+        assert_eq!(
+            two.letters[0].text,
+            "⌀10 AFTER KNURL;\nSTRAIGHT KNURL P1;\nROLLED AFTER\nHARDENING"
+        );
         assert_eq!(text_scale(&two, h, 30.), two.scale_to(h));
-        // A short line, or a long one without a semicolon, is left as it is.
+        // A number keeps its unit, and a dimension "x" the words on both sides (#497).
+        assert_eq!(
+            unbroken_runs("M2 x 0.4-6H RH, 2.5 mm minimum; DIA 1.6 tapping drill x 3.8 mm deep"),
+            [
+                "M2 x 0.4-6H",
+                "RH,",
+                "2.5 mm",
+                "minimum;",
+                "DIA",
+                "1.6",
+                "tapping",
+                "drill x 3.8 mm",
+                "deep",
+            ]
+        );
+        let thread = layout.break_long(super::super::label(
+            "M2 x 0.4-6H RH, 2.5 mm minimum full thread; DIA 1.6 tapping drill x 3.8 mm full-diameter depth",
+        ));
+        for kept in ["M2 x 0.4-6H", "2.5 mm", "drill x 3.8 mm"] {
+            assert!(
+                thread.letters[0].text.lines().any(|l| l.contains(kept)),
+                "{kept:?} broken: {:?}",
+                thread.letters[0].text
+            );
+        }
+        // A short line is left as it is.
         let brief = super::super::label("P1; RH");
         assert!(!layout.break_long(brief).letters[0].text.contains('\n'));
-        let plain = super::super::label("STRAIGHT KNURL P1 AFTER TURNING TO ⌀10");
-        assert!(!layout.break_long(plain).letters[0].text.contains('\n'));
+        // A long line without a semicolon is wrapped at its spaces (#497): every line within
+        // the bound, no word split, the text stated still the one line, and the added lines not
+        // making it a paragraph.
+        let words = "MASK THESE FEATURES BEFORE COATING WITH PRIMER";
+        let plain = layout.break_long(super::super::label(words));
+        let drawn = &plain.letters[0].text;
+        assert!(drawn.lines().count() >= 2, "{drawn:?}");
+        assert_eq!(drawn.replace('\n', " "), words, "broken only at spaces");
+        for line in drawn.lines() {
+            assert!(
+                (super::super::text_width(line, 3.) + 3.6) * plain.scale_to(h) <= wrap_width(h),
+                "{line:?} runs past the bound"
+            );
+        }
+        assert_eq!(plain.cells, vec![words.to_owned()]);
+        assert_eq!(text_scale(&plain, h, 30.), plain.scale_to(h));
+        // A word wider than the bound stands whole on its own line.
+        let word = "SUPERCALIFRAGILISTICEXPIALIDOCIOUSLY";
+        let one = layout.break_long(super::super::label(&format!("A {word} B")));
+        assert_eq!(one.letters[0].text, format!("A\n{word}\nB"));
     }
 
     #[test]
@@ -1765,7 +2353,7 @@ mod tests {
         let c = layout.break_long(super::super::label(
             "⌀10 AFTER KNURL; STRAIGHT KNURL P1; ROLLED AFTER HARDENING",
         ));
-        assert_eq!(c.letters[0].text.lines().count(), 3, "the note is broken");
+        assert_eq!(c.letters[0].text.lines().count(), 4, "the note is broken");
         let p = layout.place([0.; 3], None, &c);
         let (leader, text) = p.lines.split_last().unwrap();
         let end = *leader.last().unwrap();
@@ -1819,7 +2407,7 @@ mod tests {
         let interval = slide_interval(&cell, &crossing, [0., 1., 0.], 0.05).unwrap();
         assert!((interval[0] + 0.55).abs() < 1e-12 && (interval[1] - 0.55).abs() < 1e-12);
         let ink = vec![crossing, vec![[0., 0., -2.], [10., 0., -2.]]];
-        let slide = notes_slide(&[cell], &ink, 0.);
+        let slide = notes_slide(&[cell], &ink, &[], 0.);
         assert!(
             (slide - 0.5).abs() < 1e-8,
             "smallest gap, not a whole-block step: {slide}"

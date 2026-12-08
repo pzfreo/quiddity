@@ -5,6 +5,13 @@
     "grouped by entity, kind and attribute, with their verdict and deciding schema text."
   ],
   "files": {
+    "build123d/nema-17-bracket.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
     "cadgenbench/flanged_spool_132.step": {
       "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
       "upgradable": true,
@@ -75,6 +82,186 @@
       "repairs": [],
       "outcome": "without-repairs"
     },
+    "freecad/bearing-608zz.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN_CC2 { 1 2 10303 214 -1 1 5 4 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": [
+        {
+          "attribute": "",
+          "count": 1,
+          "entity": "product_type",
+          "kind": "undeclared",
+          "reason": "PRODUCT_TYPE is the AP214 subtype of product_related_product_category with no attributes of its own; edition 4 does not declare it, and the upgrade rewrites it as PRODUCT_RELATED_PRODUCT_CATEGORY with the same id and attributes (pmi/upgrade.rs AP214_SUBTYPES)",
+          "verdict": "edition-difference"
+        }
+      ]
+    },
+    "freecad/bearing-lm10uu.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN_CC2 { 1 2 10303 214 -1 1 5 4 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": [
+        {
+          "attribute": "",
+          "count": 1,
+          "entity": "product_type",
+          "kind": "undeclared",
+          "reason": "PRODUCT_TYPE is the AP214 subtype of product_related_product_category with no attributes of its own; edition 4 does not declare it, and the upgrade rewrites it as PRODUCT_RELATED_PRODUCT_CATEGORY with the same id and attributes (pmi/upgrade.rs AP214_SUBTYPES)",
+          "verdict": "edition-difference"
+        }
+      ]
+    },
+    "freecad/corner-bracket-2020.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "freecad/gantry-plate.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "freecad/gt2-pulley.stp": {
+      "file_schema": "AUTOMOTIVE_DESIGN_CC2 { 1 2 10303 214 -1 1 5 4 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": [
+        {
+          "attribute": "",
+          "count": 3,
+          "entity": "product_type",
+          "kind": "undeclared",
+          "reason": "PRODUCT_TYPE is the AP214 subtype of product_related_product_category with no attributes of its own; edition 4 does not declare it, and the upgrade rewrites it as PRODUCT_RELATED_PRODUCT_CATEGORY with the same id and attributes (pmi/upgrade.rs AP214_SUBTYPES)",
+          "verdict": "edition-difference"
+        }
+      ]
+    },
+    "freecad/hex-standoff-m3.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN_CC2 { 1 2 10303 214 -1 1 5 4 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": [
+        {
+          "attribute": "",
+          "count": 1,
+          "entity": "product_type",
+          "kind": "undeclared",
+          "reason": "PRODUCT_TYPE is the AP214 subtype of product_related_product_category with no attributes of its own; edition 4 does not declare it, and the upgrade rewrites it as PRODUCT_RELATED_PRODUCT_CATEGORY with the same id and attributes (pmi/upgrade.rs AP214_SUBTYPES)",
+          "verdict": "edition-difference"
+        }
+      ]
+    },
+    "freecad/hirth-joint.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "freecad/l-plate-5-holes.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "freecad/lm8uu.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "freecad/nema17-mount-bracket.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN_CC2 { 1 2 10303 214 -1 1 5 4 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": [
+        {
+          "attribute": "",
+          "count": 2,
+          "entity": "product_type",
+          "kind": "undeclared",
+          "reason": "PRODUCT_TYPE is the AP214 subtype of product_related_product_category with no attributes of its own; edition 4 does not declare it, and the upgrade rewrites it as PRODUCT_RELATED_PRODUCT_CATEGORY with the same id and attributes (pmi/upgrade.rs AP214_SUBTYPES)",
+          "verdict": "edition-difference"
+        }
+      ]
+    },
+    "freecad/retaining-ring-din471-m10.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN_CC2 { 1 2 10303 214 -1 1 5 4 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": [
+        {
+          "attribute": "",
+          "count": 1,
+          "entity": "product_type",
+          "kind": "undeclared",
+          "reason": "PRODUCT_TYPE is the AP214 subtype of product_related_product_category with no attributes of its own; edition 4 does not declare it, and the upgrade rewrites it as PRODUCT_RELATED_PRODUCT_CATEGORY with the same id and attributes (pmi/upgrade.rs AP214_SUBTYPES)",
+          "verdict": "edition-difference"
+        }
+      ]
+    },
+    "freecad/shf08.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "freecad/sk08.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "freecad/sprocket-iso606-z08.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "freecad/t8-flange-nut.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "freecad/t8-housing-bracket.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "freecad/vslot-2020x50.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "freecad/vslot-20x20-100.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
     "gramel/GRM-03_thumbwheel_drive_screw.step": {
       "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
       "upgradable": true,
@@ -95,6 +282,13 @@
       "violations": [],
       "repairs": [],
       "outcome": "without-repairs"
+    },
+    "gramil_assembly/gramil-assembly.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
     },
     "inventory_refusal/13975.step.gz": {
       "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
@@ -853,6 +1047,314 @@
       "violations": [],
       "repairs": [],
       "outcome": "without-repairs"
+    },
+    "occt/linkrods.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN_CC1 { 1 2 10303 214 -1 1 3  2}",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/angle-bracket.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/clevis.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/column-base.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/compression-spring.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/connecting-rod.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/control-knob.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/corner-block.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/elbow-duct.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/enclosure.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/fork-lever.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/guide-block.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/handwheel.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/hex-standoff.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/impeller.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/inclined-block.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/manifold-block.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/pillow-block.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/pipe-flange.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/pump-cover.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/pump-housing.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/pump-rotors-drive.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/pump-rotors-idler.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/pump-rotors.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/rocker.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/saddle-support.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/shaft-collar.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/sheet-metal-bracket.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/spur-gear.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/square-to-round.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/step-block.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/stepped-shaft.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/twisted-impeller.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "planex2d_cleanroom/v-belt-pulley.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "text_to_cad/angle-bracket.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "text_to_cad/circular-flange.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "text_to_cad/electronics-enclosure-base.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "text_to_cad/guide-bar.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "text_to_cad/l-bracket.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "text_to_cad/motorcycle-shock-absorber.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "text_to_cad/mounting-plate.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "text_to_cad/perforated-plate.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "text_to_cad/pivot-mount-plate.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
+    },
+    "text_to_cad/stepped-shaft-keyway.step": {
+      "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+      "outcome": "without-repairs",
+      "repairs": [],
+      "upgradable": true,
+      "violations": []
     },
     "ttt_inputs/sm-hanger.step": {
       "file_schema": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",

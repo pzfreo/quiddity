@@ -54,6 +54,49 @@ fn shared_analysis_matches_complete_documents() {
 }
 
 #[test]
+fn circular_face_groups_are_discovered_once_per_analysis() {
+    use quiddity::features::circular_face_patterns::DISCOVERY_CALLS;
+
+    for (file, expected) in [
+        ("spindle_flats.step", vec![]),
+        (
+            "golden_repeating_radial_profile.step",
+            // #504: two sector phases fit; the one first in face order is kept (it was the
+            // first found around a basis from the file's axes, [7, 8] … [0, 15] …).
+            vec![vec![
+                vec![8, 9],
+                vec![10, 11],
+                vec![12, 13],
+                vec![14, 15],
+                vec![0, 1],
+                vec![2, 3],
+                vec![4, 5],
+                vec![6, 7],
+            ]],
+        ),
+    ] {
+        let part = step::read_step_file(&common::fixtures().join(file)).unwrap();
+        DISCOVERY_CALLS.set(0);
+        let joint = correspondence::recognise_with_evidence(&part);
+        assert_eq!(DISCOVERY_CALLS.get(), 1, "{file}");
+        let instances = |document: evidence_view::EvidenceDocument| {
+            document
+                .features
+                .into_iter()
+                .filter(|f| f.family == "circular_face_patterns")
+                .map(|f| f.instance_faces)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(instances(joint.evidence.unwrap()), expected, "{file}");
+        let framed = matches!(joint.recognition.frame, RecordFrame::Inferred(_));
+        DISCOVERY_CALLS.set(0);
+        let separate = evidence_view::document(&part, framed).unwrap();
+        assert_eq!(DISCOVERY_CALLS.get(), 1, "{file}");
+        assert_eq!(instances(separate), expected, "{file}");
+    }
+}
+
+#[test]
 fn shared_analysis_preserves_moved_geometry_and_face_sources() {
     let part = step::read_step_file_placed(
         &common::fixtures().join("golden_simple_through_hole.step"),

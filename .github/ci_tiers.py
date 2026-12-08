@@ -48,6 +48,7 @@ SOURCE_ALIASES = {
     "crates/haecceity/src/express_table.rs": "express::table",
     "crates/haecceity/src/json/presentation_layout.rs": "json::presentation::layout",
     "crates/haecceity/src/pmi/authoring.rs": "pmi::write::authoring",
+    "crates/haecceity/src/pmi/notes_merge.rs": "pmi::write::notes_merge",
     "crates/haecceity/src/pmi/notes_view.rs": "pmi::write::notes_view",
     "crates/haecceity/src/pmi/source_presentation.rs": "pmi::write::source_presentation",
     "crates/haecceity/src/pmi/upgrade.rs": "pmi::write::upgrade",
