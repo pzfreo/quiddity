@@ -6,6 +6,24 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ## Unreleased
 
+## 0.7.1-rc.2 (2026-12-08)
+
+The second release candidate for 0.7.1, for testing. Changes from 0.7.1-rc.1 follow. No public
+Rust or Python API is removed or changed incompatibly; JSON gains optional fields only.
+
+**Output changes since rc.1.** Recognition output (`quiddity FILE`, `evidence`) changes on some
+files; each change was reviewed before it merged. Every turned-body profile segment at one axial
+station now runs from low to high radius, whichever way the frame's axis points (#545).
+Mirror-flank risers meeting at a hex corner merge into one riser (#503). The dimensioning plan no
+longer reports a hole's depth as "bottom is unknown" when a specified depth states it (#560).
+Recognition, `correspond` and the planning frame no longer change with the part's placement for
+several more causes (#503, #504, #505). `Part::mesh` meshes more closed shells watertight (#510).
+Analyses stored from rc.1 can therefore differ: analyse the files again.
+
+**PMI reader binding** is now `haecceity-pmi-read/21` (was /20), since `pmi read`'s finding for
+a derived feature's explicit geometry is worded in full (#519). A PMI document read by rc.1 is
+accepted, with a finding for any item this reader reads differently.
+
 ### Added
 
 - `quiddity serve` answers `pmi_read` (`step`, optional `part`) and `validate` (`step`), with
