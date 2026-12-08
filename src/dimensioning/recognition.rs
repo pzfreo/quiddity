@@ -1052,12 +1052,15 @@ fn inclined_planes(
         }
         let sign = n.iter().find(|x| x.abs() > 1e-9).map_or(1., |x| x.signum());
         let n = n.map(|x| sign * x / len);
-        let tilt = n
-            .iter()
-            .fold(0f64, |m, x| m.max(x.abs()))
-            .min(1.)
-            .acos()
-            .to_degrees();
+        // Read on the fingerprint grid: `acos` can differ by an ulp between platforms' libms.
+        let tilt = crate::kernel::py::round_to(
+            n.iter()
+                .fold(0f64, |m, x| m.max(x.abs()))
+                .min(1.)
+                .acos()
+                .to_degrees(),
+            8,
+        );
         let direction = match lines.iter().find(|d| (dot(**d, n).abs() - 1.).abs() < 1e-9) {
             Some(d) => *d,
             None => {
