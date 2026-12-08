@@ -573,6 +573,50 @@
   },
   {
     "test": "invariance",
+    "file": "text_to_cad/pivot-mount-plate.step",
+    "motion": "rot_y180",
+    "verdict": "rust-correct",
+    "reason": "The part is symmetric under a 180\u00b0 turn about [0, 1, 0] through [50, 0, 5]: every face of the old part lands on a congruent face (centroid, area, surface, neighbours, and every vertex of its mesh within the mesh deflection). The anchors fit the motion and its symmetric copy equally (symmetric set). Which copy is which is undetermined by the geometry, so, as for any symmetric part, the motion nearest the identity is taken, here the symmetric copy rather than the motion's own, and every feature and face is carried, consistently, onto its image under the symmetry: so 16 faces and 12 features (those listed) are not carried to themselves.",
+    "features": [
+      "fillet_chains/0",
+      "fillet_chains/1",
+      "fillet_chains/2",
+      "fillet_chains/3",
+      "fillets/0",
+      "fillets/1",
+      "fillets/2",
+      "fillets/3",
+      "holes/0",
+      "holes/1",
+      "holes/2",
+      "holes/4"
+    ],
+    "faces": 16
+  },
+  {
+    "test": "invariance",
+    "file": "text_to_cad/pivot-mount-plate.step",
+    "motion": "rot_zx_moved",
+    "verdict": "rust-correct",
+    "reason": "The part is symmetric under a 180\u00b0 turn about [0, 1, 0] through [50, 0, 5]: every face of the old part lands on a congruent face (centroid, area, surface, neighbours, and every vertex of its mesh within the mesh deflection). The anchors fit the motion and its symmetric copy equally (symmetric set). Which copy is which is undetermined by the geometry, so, as for any symmetric part, the motion nearest the identity is taken, here the symmetric copy rather than the motion's own, and every feature and face is carried, consistently, onto its image under the symmetry: so 16 faces and 12 features (those listed) are not carried to themselves.",
+    "features": [
+      "fillet_chains/0",
+      "fillet_chains/1",
+      "fillet_chains/2",
+      "fillet_chains/3",
+      "fillets/0",
+      "fillets/1",
+      "fillets/2",
+      "fillets/3",
+      "holes/0",
+      "holes/1",
+      "holes/2",
+      "holes/4"
+    ],
+    "faces": 16
+  },
+  {
+    "test": "invariance",
     "file": "text_to_cad/stepped-shaft-keyway.step",
     "motion": "rot_zx_moved",
     "verdict": "rust-correct",
