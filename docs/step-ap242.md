@@ -579,7 +579,8 @@ and a factual finding. Coplanar notes with different text-along or text-up direc
 get a several-orientations finding instead. This includes opposite normals.
 Coplanar source notes with matching orientation share the notes annotation plane.
 
-The CLI reader binding is `haecceity-pmi-read/20`. /20 reads a dimension whose
+The CLI reader binding is `haecceity-pmi-read/21`. /21 finishes the derived-feature
+explicit-geometry finding's sentence (#519). /20 reads a dimension whose
 representation holds one unnamed value (#453), a tolerance on an empty product-definitional
 shape aspect as on the whole part (#454), each item's STEP instances (#455), and a file with
 no solid or shell (#457). /19 retained /18's default-view finding correction and recognized

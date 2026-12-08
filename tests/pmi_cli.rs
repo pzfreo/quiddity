@@ -230,8 +230,8 @@ fn pmi_read_of_one_part() {
     assert!(err.contains("Usage: quiddity pmi read"), "{err}");
 }
 
-/// Reader /20 retains /19's saved-view recognition and material-ID fallback (and reads PMI
-/// changed in 0.7.1: #453, #454, #455, #457). Verify saved-view behavior and the public binding
+/// Reader /21 retains /19's saved-view recognition and material-ID fallback (and reads PMI
+/// changed in 0.7.1: #453, #454, #455, #457, and the derived-feature finding's wording, #519). Verify saved-view behavior and the public binding
 /// structurally.
 #[test]
 fn reader_version_covers_saved_view_support() {

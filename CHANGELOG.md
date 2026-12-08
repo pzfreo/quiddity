@@ -20,6 +20,10 @@ Recognition, `correspond` and the planning frame no longer change with the part'
 several more causes (#503, #504, #505). `Part::mesh` meshes more closed shells watertight (#510).
 Analyses stored from rc.1 can therefore differ: analyse the files again.
 
+**PMI reader binding** is now `haecceity-pmi-read/21` (was /20), since `pmi read`'s finding for
+a derived feature's explicit geometry is worded in full (#519). A PMI document read by rc.1 is
+accepted, with a finding for any item this reader reads differently.
+
 ### Added
 
 - `quiddity serve` answers `pmi_read` (`step`, optional `part`) and `validate` (`step`), with
