@@ -223,5 +223,366 @@
       "section_recesses/0"
     ],
     "faces": 0
+  },
+  {
+    "test": "invariance",
+    "file": "freecad/bearing-608zz.step",
+    "motion": "rot_y180",
+    "verdict": "rust-correct",
+    "reason": "The part is symmetric under a 180\u00b0 turn about [0, 1, 0] through [0, 0, 0]: every face of the old part lands on a congruent face (centroid, area, surface, neighbours, and every vertex of its mesh within the mesh deflection). The anchors fit the motion and its symmetric copy equally (symmetric set). Which copy is which is undetermined by the geometry, so, as for any symmetric part, the motion nearest the identity is taken, here the symmetric copy rather than the motion's own, and every feature and face is carried, consistently, onto its image under the symmetry: so 12 faces and 4 features (those listed) are not carried to themselves.",
+    "features": [
+      "chamfers/0",
+      "chamfers/1",
+      "face_grooves/0",
+      "face_grooves/1"
+    ],
+    "faces": 12
+  },
+  {
+    "test": "invariance",
+    "file": "freecad/corner-bracket-2020.step",
+    "motion": "rot_y180",
+    "verdict": "rust-correct",
+    "reason": "The part is symmetric under a 180\u00b0 turn about [0, 0.707, -0.707] through [8.5, 0, 0]: every face of the old part lands on a congruent face (centroid, area, surface, neighbours, and every vertex of its mesh within the mesh deflection). The anchors fit the motion and its symmetric copy equally (symmetric set). Which copy is which is undetermined by the geometry, so, as for any symmetric part, the motion nearest the identity is taken, here the symmetric copy rather than the motion's own, and every feature and face is carried, consistently, onto its image under the symmetry: so 40 faces and 21 features (those listed) are not carried to themselves. The risers and step levels are read in the frame's axes, which the copy reverses (the motion does not), so they do not carry onto themselves: risers/0 adapted, risers/1 adapted, risers/2 ambiguous, step_levels/0 adapted, step_levels/1 adapted.",
+    "features": [
+      "angled_steps/0",
+      "angled_steps/1",
+      "blends/0",
+      "blends/1",
+      "blends/2",
+      "blends/3",
+      "blends/4",
+      "blends/5",
+      "blends/6",
+      "blends/7",
+      "plates/0",
+      "plates/1",
+      "risers/0",
+      "risers/1",
+      "risers/2",
+      "slots/0",
+      "slots/1",
+      "step_levels/0",
+      "step_levels/1",
+      "step_levels/2",
+      "step_levels/3"
+    ],
+    "faces": 40
+  },
+  {
+    "test": "invariance",
+    "file": "freecad/hex-standoff-m3.step",
+    "motion": "rot_z90",
+    "verdict": "rust-correct",
+    "reason": "The part is symmetric under a 60\u00b0 turn about [0, 0, -1] through [0, 0, 0] and turned, 6-fold about its axis (alignment.fold 6): every face of the old part lands on a congruent face (centroid, area, surface, neighbours, and every vertex of its mesh within the mesh deflection). The anchors fit the motion and its symmetric copy equally (symmetric set). Which copy is which is undetermined by the geometry, so, as for any symmetric part, the motion nearest the identity is taken, here the symmetric copy rather than the motion's own, and every feature and face is carried, consistently, onto its image under the symmetry: so 6 faces and 0 features (those listed) are not carried to themselves.",
+    "features": [],
+    "faces": 6
+  },
+  {
+    "test": "invariance",
+    "file": "freecad/hex-standoff-m3.step",
+    "motion": "rot_zx_moved",
+    "verdict": "rust-correct",
+    "reason": "The part is symmetric under a 120\u00b0 turn about [0, 0, -1] through [0, 0, 0] and turned, 6-fold about its axis (alignment.fold 6): every face of the old part lands on a congruent face (centroid, area, surface, neighbours, and every vertex of its mesh within the mesh deflection). The anchors fit the motion and its symmetric copy equally (symmetric set). Which copy is which is undetermined by the geometry, so, as for any symmetric part, the motion nearest the identity is taken, here the symmetric copy rather than the motion's own, and every feature and face is carried, consistently, onto its image under the symmetry: so 6 faces and 0 features (those listed) are not carried to themselves. The step levels, read in the frame's axes, which this motion turns, are not compared under it.",
+    "features": [],
+    "faces": 6
+  },
+  {
+    "test": "invariance",
+    "file": "freecad/hirth-joint.step",
+    "motion": "rot_z90",
+    "verdict": "rust-correct",
+    "reason": "The part is symmetric under a 90\u00b0 turn about [0, 0, -1] through [0, 0, 0] and turned, 16-fold about its axis (alignment.fold 16): every face of the old part lands on a congruent face (centroid, area, surface, neighbours, and every vertex of its mesh within the mesh deflection). The anchors fit the motion and its symmetric copy equally (symmetric set). Which copy is which is undetermined by the geometry, so, as for any symmetric part, the motion nearest the identity is taken, here the symmetric copy rather than the motion's own, and every feature and face is carried, consistently, onto its image under the symmetry: so 64 faces and 16 features (those listed) are not carried to themselves.",
+    "features": [
+      "freeform_surfaces/0",
+      "freeform_surfaces/1",
+      "freeform_surfaces/10",
+      "freeform_surfaces/11",
+      "freeform_surfaces/12",
+      "freeform_surfaces/13",
+      "freeform_surfaces/14",
+      "freeform_surfaces/15",
+      "freeform_surfaces/2",
+      "freeform_surfaces/3",
+      "freeform_surfaces/4",
+      "freeform_surfaces/5",
+      "freeform_surfaces/6",
+      "freeform_surfaces/7",
+      "freeform_surfaces/8",
+      "freeform_surfaces/9"
+    ],
+    "faces": 64
+  },
+  {
+    "test": "invariance",
+    "file": "freecad/hirth-joint.step",
+    "motion": "rot_zx_moved",
+    "verdict": "rust-correct",
+    "reason": "The part is symmetric under a 90\u00b0 turn about [0, 0, -1] through [0, 0, 0] and turned, 16-fold about its axis (alignment.fold 16): every face of the old part lands on a congruent face (centroid, area, surface, neighbours, and every vertex of its mesh within the mesh deflection). The anchors fit the motion and its symmetric copy equally (symmetric set). Which copy is which is undetermined by the geometry, so, as for any symmetric part, the motion nearest the identity is taken, here the symmetric copy rather than the motion's own, and every feature and face is carried, consistently, onto its image under the symmetry: so 64 faces and 16 features (those listed) are not carried to themselves.",
+    "features": [
+      "freeform_surfaces/0",
+      "freeform_surfaces/1",
+      "freeform_surfaces/10",
+      "freeform_surfaces/11",
+      "freeform_surfaces/12",
+      "freeform_surfaces/13",
+      "freeform_surfaces/14",
+      "freeform_surfaces/15",
+      "freeform_surfaces/2",
+      "freeform_surfaces/3",
+      "freeform_surfaces/4",
+      "freeform_surfaces/5",
+      "freeform_surfaces/6",
+      "freeform_surfaces/7",
+      "freeform_surfaces/8",
+      "freeform_surfaces/9"
+    ],
+    "faces": 64
+  },
+  {
+    "test": "invariance",
+    "file": "freecad/vslot-2020x50.step",
+    "motion": "rot_y180",
+    "verdict": "rust-correct",
+    "reason": "The part is symmetric under a 180\u00b0 turn about [0, 1, 0] through [0, 0, 0]: every face of the old part lands on a congruent face (centroid, area, surface, neighbours, and every vertex of its mesh within the mesh deflection). The anchors fit the motion and its symmetric copy equally (symmetric set). Which copy is which is undetermined by the geometry, so, as for any symmetric part, the motion nearest the identity is taken, here the symmetric copy rather than the motion's own, and every feature and face is carried, consistently, onto its image under the symmetry: so 60 faces and 30 features (those listed) are not carried to themselves.",
+    "features": [
+      "blends/0",
+      "blends/1",
+      "blends/2",
+      "blends/3",
+      "chamfers/0",
+      "chamfers/1",
+      "chamfers/2",
+      "chamfers/3",
+      "chamfers/4",
+      "chamfers/5",
+      "chamfers/6",
+      "chamfers/7",
+      "risers/0",
+      "risers/1",
+      "risers/2",
+      "risers/3",
+      "risers/4",
+      "risers/5",
+      "risers/6",
+      "risers/7",
+      "step_levels/0",
+      "step_levels/1",
+      "step_levels/2",
+      "step_levels/3",
+      "step_levels/4",
+      "step_levels/5",
+      "v_channels/0",
+      "v_channels/1",
+      "v_channels/2",
+      "v_channels/3"
+    ],
+    "faces": 60
+  },
+  {
+    "test": "invariance",
+    "file": "freecad/vslot-2020x50.step",
+    "motion": "rot_zx_moved",
+    "verdict": "rust-correct",
+    "reason": "The part is symmetric under a 180\u00b0 turn about [0.707, 0, 0.707] through [0, -25, 0]: every face of the old part lands on a congruent face (centroid, area, surface, neighbours, and every vertex of its mesh within the mesh deflection). The anchors fit the motion and its symmetric copy equally (symmetric set). Which copy is which is undetermined by the geometry, so, as for any symmetric part, the motion nearest the identity is taken, here the symmetric copy rather than the motion's own, and every feature and face is carried, consistently, onto its image under the symmetry: so 60 faces and 14 features (those listed) are not carried to themselves. The risers and step levels, read in the frame's axes, which this motion turns, are not compared under it.",
+    "features": [
+      "blends/1",
+      "blends/2",
+      "chamfers/0",
+      "chamfers/1",
+      "chamfers/2",
+      "chamfers/3",
+      "chamfers/4",
+      "chamfers/5",
+      "chamfers/6",
+      "chamfers/7",
+      "v_channels/0",
+      "v_channels/1",
+      "v_channels/2",
+      "v_channels/3"
+    ],
+    "faces": 60
+  },
+  {
+    "test": "invariance",
+    "file": "planex2d_cleanroom/handwheel.step",
+    "motion": "rot_z90",
+    "verdict": "rust-correct",
+    "reason": "The part is symmetric under a 72\u00b0 turn about [0, 0, -1] through [0, 0, 0] and turned, 5-fold about its axis (alignment.fold 5): every face of the old part lands on a congruent face (centroid, area, surface, neighbours, and every vertex of its mesh within the mesh deflection). The anchors fit the motion and its symmetric copy equally (symmetric set). Which copy is which is undetermined by the geometry, so, as for any symmetric part, the motion nearest the identity is taken, here the symmetric copy rather than the motion's own, and every feature and face is carried, consistently, onto its image under the symmetry: so 20 faces and 0 features (those listed) are not carried to themselves.",
+    "features": [],
+    "faces": 20
+  },
+  {
+    "test": "invariance",
+    "file": "planex2d_cleanroom/handwheel.step",
+    "motion": "rot_zx_moved",
+    "verdict": "rust-correct",
+    "reason": "The part is symmetric under a 72\u00b0 turn about [0, 0, -1] through [0, 0, 0] and turned, 5-fold about its axis (alignment.fold 5): every face of the old part lands on a congruent face (centroid, area, surface, neighbours, and every vertex of its mesh within the mesh deflection). The anchors fit the motion and its symmetric copy equally (symmetric set). Which copy is which is undetermined by the geometry, so, as for any symmetric part, the motion nearest the identity is taken, here the symmetric copy rather than the motion's own, and every feature and face is carried, consistently, onto its image under the symmetry: so 20 faces and 0 features (those listed) are not carried to themselves. The step levels, read in the frame's axes, which this motion turns, are not compared under it.",
+    "features": [],
+    "faces": 20
+  },
+  {
+    "test": "invariance",
+    "file": "planex2d_cleanroom/hex-standoff.step",
+    "motion": "rot_z90",
+    "verdict": "rust-correct",
+    "reason": "The part is symmetric under a 60\u00b0 turn about [0, 0, -1] through [0, 0, 0] and turned, 6-fold about its axis (alignment.fold 6): every face of the old part lands on a congruent face (centroid, area, surface, neighbours, and every vertex of its mesh within the mesh deflection). The anchors fit the motion and its symmetric copy equally (symmetric set). Which copy is which is undetermined by the geometry, so, as for any symmetric part, the motion nearest the identity is taken, here the symmetric copy rather than the motion's own, and every feature and face is carried, consistently, onto its image under the symmetry: so 6 faces and 0 features (those listed) are not carried to themselves.",
+    "features": [],
+    "faces": 6
+  },
+  {
+    "test": "invariance",
+    "file": "planex2d_cleanroom/hex-standoff.step",
+    "motion": "rot_zx_moved",
+    "verdict": "rust-correct",
+    "reason": "The part is symmetric under a 120\u00b0 turn about [0, 0, -1] through [0, 0, 0] and turned, 6-fold about its axis (alignment.fold 6): every face of the old part lands on a congruent face (centroid, area, surface, neighbours, and every vertex of its mesh within the mesh deflection). The anchors fit the motion and its symmetric copy equally (symmetric set). Which copy is which is undetermined by the geometry, so, as for any symmetric part, the motion nearest the identity is taken, here the symmetric copy rather than the motion's own, and every feature and face is carried, consistently, onto its image under the symmetry: so 6 faces and 0 features (those listed) are not carried to themselves. The step levels, read in the frame's axes, which this motion turns, are not compared under it.",
+    "features": [],
+    "faces": 6
+  },
+  {
+    "test": "invariance",
+    "file": "planex2d_cleanroom/pipe-flange.step",
+    "motion": "rot_z90",
+    "verdict": "rust-correct",
+    "reason": "The part is symmetric under a 90\u00b0 turn about [0, 0, -1] through [0, 0, 0]: every face of the old part lands on a congruent face (centroid, area, surface, neighbours, and every vertex of its mesh within the mesh deflection). The anchors fit the motion and its symmetric copy equally (symmetric set). Which copy is which is undetermined by the geometry, so, as for any symmetric part, the motion nearest the identity is taken, here the symmetric copy rather than the motion's own, and every feature and face is carried, consistently, onto its image under the symmetry: so 4 faces and 4 features (those listed) are not carried to themselves.",
+    "features": [
+      "holes/0",
+      "holes/1",
+      "holes/2",
+      "holes/3"
+    ],
+    "faces": 4
+  },
+  {
+    "test": "invariance",
+    "file": "planex2d_cleanroom/pipe-flange.step",
+    "motion": "rot_zx_moved",
+    "verdict": "rust-correct",
+    "reason": "The part is symmetric under a 90\u00b0 turn about [0, 0, -1] through [0, 0, 0]: every face of the old part lands on a congruent face (centroid, area, surface, neighbours, and every vertex of its mesh within the mesh deflection). The anchors fit the motion and its symmetric copy equally (symmetric set). Which copy is which is undetermined by the geometry, so, as for any symmetric part, the motion nearest the identity is taken, here the symmetric copy rather than the motion's own, and every feature and face is carried, consistently, onto its image under the symmetry: so 4 faces and 4 features (those listed) are not carried to themselves. The step levels, read in the frame's axes, which this motion turns, are not compared under it.",
+    "features": [
+      "holes/0",
+      "holes/1",
+      "holes/2",
+      "holes/3"
+    ],
+    "faces": 4
+  },
+  {
+    "test": "invariance",
+    "file": "planex2d_cleanroom/square-to-round.step",
+    "motion": "rot_z90",
+    "verdict": "rust-correct",
+    "reason": "The part is symmetric under a 90\u00b0 turn about [0, 0, -1] through [0, 0, 0]: every face of the old part lands on a congruent face (centroid, area, surface, neighbours, and every vertex of its mesh within the mesh deflection). The anchors fit the motion and its symmetric copy equally (symmetric set). Which copy is which is undetermined by the geometry, so, as for any symmetric part, the motion nearest the identity is taken, here the symmetric copy rather than the motion's own, and every feature and face is carried, consistently, onto its image under the symmetry: so 24 faces and 16 features (those listed) are not carried to themselves.",
+    "features": [
+      "freeform_surfaces/0",
+      "freeform_surfaces/1",
+      "freeform_surfaces/2",
+      "freeform_surfaces/3",
+      "freeform_surfaces/4",
+      "freeform_surfaces/5",
+      "freeform_surfaces/6",
+      "freeform_surfaces/7",
+      "holes/0",
+      "holes/1",
+      "holes/2",
+      "holes/4",
+      "holes/5",
+      "holes/6",
+      "holes/7",
+      "holes/8"
+    ],
+    "faces": 24
+  },
+  {
+    "test": "invariance",
+    "file": "planex2d_cleanroom/square-to-round.step",
+    "motion": "rot_zx_moved",
+    "verdict": "rust-correct",
+    "reason": "The part is symmetric under a 90\u00b0 turn about [0, 0, -1] through [0, 0, 0]: every face of the old part lands on a congruent face (centroid, area, surface, neighbours, and every vertex of its mesh within the mesh deflection). The anchors fit the motion and its symmetric copy equally (symmetric set). Which copy is which is undetermined by the geometry, so, as for any symmetric part, the motion nearest the identity is taken, here the symmetric copy rather than the motion's own, and every feature and face is carried, consistently, onto its image under the symmetry: so 24 faces and 16 features (those listed) are not carried to themselves. The step levels, read in the frame's axes, which this motion turns, are not compared under it.",
+    "features": [
+      "freeform_surfaces/0",
+      "freeform_surfaces/1",
+      "freeform_surfaces/2",
+      "freeform_surfaces/3",
+      "freeform_surfaces/4",
+      "freeform_surfaces/5",
+      "freeform_surfaces/6",
+      "freeform_surfaces/7",
+      "holes/0",
+      "holes/1",
+      "holes/2",
+      "holes/4",
+      "holes/5",
+      "holes/6",
+      "holes/7",
+      "holes/8"
+    ],
+    "faces": 24
+  },
+  {
+    "test": "invariance",
+    "file": "text_to_cad/circular-flange.step",
+    "motion": "rot_y180",
+    "verdict": "rust-correct",
+    "reason": "The part is symmetric under a 180\u00b0 turn about [0, 1, 0] through [0, 0, 5] and turned, 6-fold about its axis (alignment.fold 6): every face of the old part lands on a congruent face (centroid, area, surface, neighbours, and every vertex of its mesh within the mesh deflection). The anchors fit the motion and its symmetric copy equally (symmetric set). Which copy is which is undetermined by the geometry, so, as for any symmetric part, the motion nearest the identity is taken, here the symmetric copy rather than the motion's own, and every feature and face is carried, consistently, onto its image under the symmetry: so 10 faces and 10 features (those listed) are not carried to themselves.",
+    "features": [
+      "fillet_chains/0",
+      "fillet_chains/1",
+      "fillets/0",
+      "fillets/1",
+      "holes/0",
+      "holes/1",
+      "holes/3",
+      "holes/4",
+      "holes/5",
+      "holes/6"
+    ],
+    "faces": 10
+  },
+  {
+    "test": "invariance",
+    "file": "text_to_cad/circular-flange.step",
+    "motion": "rot_z90",
+    "verdict": "rust-correct",
+    "reason": "The part is symmetric under a 60\u00b0 turn about [0, 0, -1] through [0, 0, 0] and turned, 6-fold about its axis (alignment.fold 6): every face of the old part lands on a congruent face (centroid, area, surface, neighbours, and every vertex of its mesh within the mesh deflection). The anchors fit the motion and its symmetric copy equally (symmetric set). Which copy is which is undetermined by the geometry, so, as for any symmetric part, the motion nearest the identity is taken, here the symmetric copy rather than the motion's own, and every feature and face is carried, consistently, onto its image under the symmetry: so 6 faces and 6 features (those listed) are not carried to themselves.",
+    "features": [
+      "holes/0",
+      "holes/1",
+      "holes/3",
+      "holes/4",
+      "holes/5",
+      "holes/6"
+    ],
+    "faces": 6
+  },
+  {
+    "test": "invariance",
+    "file": "text_to_cad/circular-flange.step",
+    "motion": "rot_zx_moved",
+    "verdict": "rust-correct",
+    "reason": "The part is symmetric under a 120\u00b0 turn about [0, 0, -1] through [0, 0, 0] and turned, 6-fold about its axis (alignment.fold 6): every face of the old part lands on a congruent face (centroid, area, surface, neighbours, and every vertex of its mesh within the mesh deflection). The anchors fit the motion and its symmetric copy equally (symmetric set). Which copy is which is undetermined by the geometry, so, as for any symmetric part, the motion nearest the identity is taken, here the symmetric copy rather than the motion's own, and every feature and face is carried, consistently, onto its image under the symmetry: so 6 faces and 6 features (those listed) are not carried to themselves.",
+    "features": [
+      "holes/0",
+      "holes/1",
+      "holes/3",
+      "holes/4",
+      "holes/5",
+      "holes/6"
+    ],
+    "faces": 6
+  },
+  {
+    "test": "invariance",
+    "file": "text_to_cad/stepped-shaft-keyway.step",
+    "motion": "rot_zx_moved",
+    "verdict": "rust-correct",
+    "reason": "The part is symmetric under a 180\u00b0 turn about [0, 0, 1] through [60, 0, 0]: every face of the old part lands on a congruent face (centroid, area, surface, neighbours, and every vertex of its mesh within the mesh deflection). The anchors fit the motion and its symmetric copy equally (symmetric set). Which copy is which is undetermined by the geometry, so, as for any symmetric part, the motion nearest the identity is taken, here the symmetric copy rather than the motion's own, and every feature and face is carried, consistently, onto its image under the symmetry: so 12 faces and 4 features (those listed) are not carried to themselves.",
+    "features": [
+      "chamfers/0",
+      "chamfers/1",
+      "turned_steps/0",
+      "turned_steps/2"
+    ],
+    "faces": 12
   }
 ]

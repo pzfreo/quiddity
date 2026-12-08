@@ -30,5 +30,21 @@
     "verdict": "equivalent",
     "reason": "Equivalent: only the flat pattern's triangulation of three flat faces differs (vertices by up to 0.04 mm, and the triangles over them): the kernel's plane triangulation keeps different boundary samples under this rotation; the development itself is the same. The translate, rot_zx_moved and caller_space differences were thinning choosing between equally far samples by round-off (crates/haecceity/src/cloud.rs now breaks that tie), and are gone; what still differs here under the generic rotation is undetermined. The fingerprint ignores flat_pattern for this reason.",
     "max_differing": 1
+  },
+  {
+    "file": "planex2d_cleanroom/handwheel.step",
+    "check": "generic_framed",
+    "family": "risers",
+    "verdict": "rust-wrong",
+    "reason": "The part frame's axes are chosen by a vote that ties on this part; the tie prefers the file's own axes, so the frame (and the risers read in it) is not carried by the motion. Known defect, deferred to 0.8 as #550.",
+    "max_differing": 8
+  },
+  {
+    "file": "planex2d_cleanroom/hex-standoff.step",
+    "check": "generic_framed",
+    "family": "risers",
+    "verdict": "rust-wrong",
+    "reason": "The part frame's axes are chosen by a vote that ties on this part; the tie prefers the file's own axes, so the frame (and the risers read in it) is not carried by the motion. Known defect, deferred to 0.8 as #550.",
+    "max_differing": 5
   }
 ]

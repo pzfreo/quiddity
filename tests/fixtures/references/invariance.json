@@ -1,1 +1,20 @@
-[]
+[
+  {
+    "test": "invariance",
+    "file": "planex2d_cleanroom/handwheel.step",
+    "motion": "generic_framed",
+    "family": "risers",
+    "max_differing": 4,
+    "verdict": "rust-wrong",
+    "reason": "The part frame's axes are chosen by a vote that ties on this part; the tie prefers the file's own axes, so the frame (and the risers read in it) is not carried by the motion. Known defect, deferred to 0.8 as #550."
+  },
+  {
+    "test": "invariance",
+    "file": "planex2d_cleanroom/hex-standoff.step",
+    "motion": "generic_framed",
+    "family": "risers",
+    "max_differing": 4,
+    "verdict": "rust-wrong",
+    "reason": "The part frame's axes are chosen by a vote that ties on this part; the tie prefers the file's own axes, so the frame (and the risers read in it) is not carried by the motion. Known defect, deferred to 0.8 as #550."
+  }
+]
