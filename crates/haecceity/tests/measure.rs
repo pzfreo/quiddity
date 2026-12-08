@@ -10,7 +10,7 @@ mod common;
 use haecceity::Part;
 use haecceity::geom::Surface;
 use haecceity::measure::{
-    Axis, MeasureRefusal, Plane, Target, axis, between, between_values, plane,
+    Axis, MeasureRefusal, Plane, Target, axis, between, between_axis_values, between_values, plane,
 };
 
 fn plate() -> Part {
@@ -156,4 +156,152 @@ fn between_values_measures_and_refuses_as_between() {
         }
     }
     assert!((between(&part, &[bottom], &[top]).unwrap().distance - 10.0).abs() < 1e-9);
+}
+
+/// The cylindrical faces of the plate's hole whose axis passes through (x, y): the plate's holes
+/// all run along z.
+fn hole(part: &Part, x: f64, y: f64) -> Vec<usize> {
+    let faces: Vec<usize> = (0..part.faces.len())
+        .filter(|&f| {
+            axis(part, f).is_some_and(|a| {
+                let foot = a.foot();
+                (foot[0] - x).abs() < 1e-9 && (foot[1] - y).abs() < 1e-9
+            })
+        })
+        .collect();
+    assert!(!faces.is_empty(), "no hole at ({x}, {y})");
+    faces
+}
+
+/// A centre distance on the plate (#572): its Ø6.6 holes sit at x = -30, 0, 30 and
+/// y = -15, 15 (the plate's STEP), its Ø8 bore at the origin.
+#[test]
+fn centre_distance_between_two_holes() {
+    let part = plate();
+    let (top, _, side, bore) = roles(&part);
+    let a = hole(&part, -30.0, -15.0);
+    let b = hole(&part, 0.0, -15.0);
+    let c = hole(&part, 30.0, 15.0);
+
+    let ab = between(&part, &a, &b).unwrap();
+    assert_eq!(ab.target, Target::Axis);
+    assert!((ab.distance - 30.0).abs() < 1e-9, "{ab:?}");
+    // From a's line toward b's: +x.
+    assert!((ab.direction[0] - 1.0).abs() < 1e-12, "{ab:?}");
+    assert!((ab.from_level - -30.0).abs() < 1e-9 && ab.to_level.abs() < 1e-9);
+    assert!(((ab.to_level - ab.from_level) - ab.distance).abs() < 1e-12);
+
+    let ac = between(&part, &a, &c).unwrap();
+    assert!((ac.distance - 4500f64.sqrt()).abs() < 1e-9, "{ac:?}");
+    let to_bore = between(&part, &c, &[bore]).unwrap();
+    assert!((to_bore.distance - 1125f64.sqrt()).abs() < 1e-9);
+
+    // Refusals for an axis reference.
+    assert_eq!(
+        between(&part, &a, &a),
+        Err(MeasureRefusal::MeasuredFromItself { face: a[0] })
+    );
+    assert_eq!(
+        between(&part, &[a[0], b[0]], &c),
+        Err(MeasureRefusal::ReferenceNotOneAxis { face: b[0] })
+    );
+    assert_eq!(
+        between(&part, &a, &[b[0], c[0]]),
+        Err(MeasureRefusal::TargetNotOneAxis { face: c[0] })
+    );
+    // A flat target from an axis is refused as before: distances to flat faces run from flat
+    // faces.
+    assert_eq!(
+        between(&part, &a, &[top]),
+        Err(MeasureRefusal::ReferenceNotFlat { face: a[0] })
+    );
+    assert_eq!(
+        between(&part, &a, &[top, b[0]]),
+        Err(MeasureRefusal::ReferenceNotFlat { face: a[0] })
+    );
+    // A reference mixing flat and cylindrical faces is still not flat.
+    assert_eq!(
+        between(&part, &[side, a[0]], &b),
+        Err(MeasureRefusal::ReferenceNotFlat { face: a[0] })
+    );
+
+    // between_axis_values on the faces' stored values agrees with between.
+    let stored = |from: &[usize], to: &[usize]| {
+        let f: Vec<(usize, Option<Axis>)> = from.iter().map(|&f| (f, axis(&part, f))).collect();
+        let (_, t) = values(&part, &[], to);
+        between_axis_values(&f, &t)
+    };
+    let cases: [(&[usize], &[usize]); 6] = [
+        (&a, &b),
+        (&a, &c),
+        (&c, &[bore]),
+        (&a, &a),
+        (&a, &[b[0], c[0]]),
+        (&a, &[top]),
+    ];
+    for (from, to) in cases {
+        assert_eq!(
+            stored(from, to),
+            between(&part, from, to),
+            "{from:?} -> {to:?}"
+        );
+    }
+    assert_eq!(stored(&[a[0], b[0]], &c), between(&part, &[a[0], b[0]], &c));
+}
+
+#[test]
+fn axis_refusals_on_values() {
+    let z = [0.0, 0.0, 1.0];
+    let at = |x: f64, y: f64, direction: [f64; 3]| Some(Axis::new([x, y, 0.0], direction, 3.0));
+    // Parallel, the other way along the line, and from a point further up the axis.
+    let m = between_axis_values(
+        &[(0, at(0.0, 0.0, z))],
+        &[(
+            1,
+            None,
+            Some(Axis::new([3.0, 4.0, 7.0], [0.0, 0.0, -1.0], 5.0)),
+        )],
+    )
+    .unwrap();
+    assert_eq!(m.target, Target::Axis);
+    assert!((m.distance - 5.0).abs() < 1e-12, "{m:?}");
+    assert!((m.direction[0] - 0.6).abs() < 1e-12 && (m.direction[1] - 0.8).abs() < 1e-12);
+    assert!(m.direction[2].abs() < 1e-12);
+    // Not parallel.
+    let tilted = [0.6, 0.0, 0.8];
+    assert_eq!(
+        between_axis_values(&[(0, at(0.0, 0.0, z))], &[(1, None, at(10.0, 0.0, tilted))]),
+        Err(MeasureRefusal::AxisNotParallel)
+    );
+    // The same line, a point further along it.
+    assert_eq!(
+        between_axis_values(
+            &[(0, at(0.0, 0.0, z))],
+            &[(1, None, Some(Axis::new([0.0, 0.0, 12.0], z, 1.0)))]
+        ),
+        Err(MeasureRefusal::SameAxis)
+    );
+    // Reference cylinders on two lines; a reference face with no axis.
+    assert_eq!(
+        between_axis_values(
+            &[(0, at(0.0, 0.0, z)), (2, at(1.0, 0.0, z))],
+            &[(1, None, at(10.0, 0.0, z))]
+        ),
+        Err(MeasureRefusal::ReferenceNotOneAxis { face: 2 })
+    );
+    assert_eq!(
+        between_axis_values(
+            &[(0, at(0.0, 0.0, z)), (2, None)],
+            &[(1, None, at(10.0, 0.0, z))]
+        ),
+        Err(MeasureRefusal::ReferenceNotOneAxis { face: 2 })
+    );
+    assert_eq!(
+        between_axis_values(&[], &[(1, None, at(10.0, 0.0, z))]),
+        Err(MeasureRefusal::NoReference)
+    );
+    assert_eq!(
+        between_axis_values(&[(0, at(0.0, 0.0, z))], &[]),
+        Err(MeasureRefusal::NoTarget)
+    );
 }

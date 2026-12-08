@@ -33,6 +33,18 @@ order included; `NoSuchFace` is the one refusal only `between` gives. `Plane { n
 and `Axis { point, direction, radius }` (`Plane::new`, `Axis::new`) serialize and deserialize
 under haecceity's `json` feature, so they can be stored in an analysis and read back.
 
+From an axis: when the `from` faces are not all flat but are all cylindrical, `between` measures
+from their one axis to the parallel axis of the cylinders `to` (`Target::Axis`, a centre distance
+between two holes, bosses or bores) through `between_axis_values(from, to)`, where `from` is
+`&[(usize, Option<Axis>)]` and `to` is as above. `distance` is the perpendicular distance between
+the two lines, `direction` the unit vector square to the reference axis from its line toward the
+target's, and `from_level`/`to_level` the lines' positions along it. Its checks, in order:
+`NoReference`, `NoTarget`, `ReferenceNotOneAxis` (a reference face with no axis), `ReferenceNotFlat`
+on the first reference face (a target face with no axis: distances to flat faces run from flat
+faces, as before), `MeasuredFromItself`, `ReferenceNotOneAxis` (reference cylinders not on one
+line), `TargetNotOneAxis`, `AxisNotParallel`, `SameAxis`. A reference mixing flat and cylindrical
+faces is refused `ReferenceNotFlat`, as before; `between_values` is unchanged (#572).
+
 ## `quiddity::datums`
 
 `candidates(part, &recognition) -> DatumCandidates { turned, axes, planes }` reports every
