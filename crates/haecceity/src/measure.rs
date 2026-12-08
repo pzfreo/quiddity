@@ -1,7 +1,8 @@
 //! Direct measurements between picked faces: the distance from coplanar flat faces to a
 //! parallel level, or to one hole's (or boss's) axis, and from one axis to a parallel axis (a
-//! centre distance), from the faces' exact planes and axes, never their centroids. Ported from specify-core 9963b6df `src/extras.rs` (`distance`,
-//! `foot`, `parallel`), where it measures a distance a person picked.
+//! centre distance), from the faces' exact planes and axes, never their centroids. Ported from
+//! specify-core 9963b6df `src/extras.rs` (`distance`, `foot`, `parallel`), where it measures a
+//! distance a person picked.
 //!
 //! The same plane and axis tests ([`plane`], [`axis`], [`coplanar`], [`coaxial`]) are what
 //! quiddity's datum candidates group faces with, so a picked distance, a datum group and a
@@ -257,7 +258,7 @@ impl std::fmt::Display for MeasureRefusal {
             Self::ReferenceNotOneAxis { face } => {
                 write!(
                     f,
-                    "face {face} is not on the axis of the other faces measured from"
+                    "face {face} is not on one axis with the other faces measured from"
                 )
             }
             Self::AxisNotParallel => {
@@ -309,8 +310,9 @@ pub fn between(part: &Part, from: &[usize], to: &[usize]) -> Result<Measurement,
 
 /// [`between`] on faces' values rather than a part: each face is its index with its
 /// [`plane`] (`from`), or its [`plane`] and [`axis`] (`to`), `None` where the face has none, so
-/// a caller holding only stored values measures exactly as [`between`] does, with the same
-/// checks in the same order and the same tolerances. [`MeasureRefusal::NoSuchFace`] is the one
+/// a caller holding only stored values measures from flat faces exactly as [`between`] does,
+/// with the same checks in the same order and the same tolerances. From an axis, [`between`]
+/// uses [`between_axis_values`]. [`MeasureRefusal::NoSuchFace`] is the one
 /// refusal it never gives: indexes are only names here.
 pub fn between_values(
     from: &[(usize, Option<Plane>)],
