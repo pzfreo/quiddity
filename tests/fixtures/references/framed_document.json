@@ -32,6 +32,14 @@
     "max_differing": 1
   },
   {
+    "file": "nist_ap242/nist_ctc_03_asme1_ap242.stp",
+    "check": "generic_framed",
+    "family": "sheet_metal_bodies",
+    "verdict": "equivalent",
+    "reason": "Equivalent: only the flat pattern's triangulation of two flat faces (2 and 4) differs (vertices by up to 0.07 mm, and the triangles over them); the development itself is the same. Edge sampling takes ceil(span / (\u03c4/4) \u00b7 16) segments (crates/haecceity/src/sampling.rs), exactly 32 on a half-turn arc, and round-off in the arc's end parameters makes it 33 under this rotation, so the plane triangulation thins a different set of boundary samples. The fingerprint ignores flat_pattern for this reason. A sampling fix is deferred to 0.8 (#567).",
+    "max_differing": 1
+  },
+  {
     "file": "planex2d_cleanroom/handwheel.step",
     "check": "generic_framed",
     "family": "risers",
