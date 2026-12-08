@@ -8,12 +8,13 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Added
 
-- `dimensioning::Input::location_direction` gives a stated location between two holes' parallel
-  axes a direction when their offset spans two principal axes: the offset itself, from `from`
-  toward `to`, square to both axes (the direction `haecceity::measure::between` measures a centre
-  distance along). It was `None`, so a caller could not state the centre distance between two
-  diagonally placed holes. Offsets along one principal axis, plane and datum directions, and
-  points without a hole axis are unchanged; nothing is snapped to the larger offset (#574).
+- `dimensioning::Input::location_direction` gives a stated location between the parallel axes
+  of two holes or pattern centres a direction when their offset spans two principal axes: the
+  offset itself, from `from` toward `to`, square to both axes (the direction
+  `haecceity::measure::between` measures a centre distance along). It was `None`, so a caller
+  could not state the centre distance between two diagonally placed holes. Offsets along one
+  principal axis, plane and datum directions, and points without a hole axis are unchanged;
+  nothing is snapped to the larger offset (#574).
 
 - `haecceity::measure::between` measures from an axis: when the reference faces are all
   cylindrical it gives the perpendicular distance from their axis to the parallel axis of the
