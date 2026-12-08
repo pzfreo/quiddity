@@ -68,14 +68,17 @@ pub fn coincident(input: &Input, required: &[Required]) -> BTreeMap<Id, Vec<Feat
 }
 
 impl Input {
-    /// The unit direction a stated location from `from` to `to` measures along, by the rule
-    /// `plan` locates by: the normal of a principal plane (`planes`, `ends`, step heights) or
-    /// inclined plane or stated datum plane (`datum:<label>`) it measures from, else of the one
-    /// it measures to; between two axes or
+    /// The unit direction a stated location from `from` to `to` measures along: the normal of a
+    /// principal plane (`planes`, `ends`, step heights) or inclined plane or stated datum plane
+    /// (`datum:<label>`) it measures from, else of the one it measures to; between two axes or
     /// points (holes, pattern centres), the one principal axis their offset lies along once each
-    /// hole's own axis component is removed (as a pitch is). `None` when that offset is zero or
-    /// spans more than one principal axis, or a hole's axis is on no principal axis or not
-    /// parallel to the other's: no snapping to the larger offset. Supports match by feature id.
+    /// hole's own axis component is removed (as a pitch is), as `plan` locates. Between two
+    /// parallel axes of holes or pattern centres whose offset spans two principal axes, that
+    /// offset itself, from `from` toward `to`: square to both axes, the centre distance's own
+    /// direction (`haecceity::measure::between`'s); `plan` itself never states such a location.
+    /// `None` when that offset is zero, or spans more than one principal axis and is not between
+    /// two such axes, or an axis is on no principal axis or not parallel to the other's: no
+    /// snapping to the larger offset. Supports match by feature id.
     #[must_use]
     pub fn location_direction(&self, from: &Support, to: &Support) -> Option<Point> {
         let principal_plane = |s: &Support| {
@@ -142,6 +145,11 @@ impl Input {
         let spans: Vec<usize> = (0..3).filter(|&k| offset[k].abs() >= NEAR).collect();
         match spans.as_slice() {
             [k] => Some(axis_direction(*k)),
+            // Two holes' parallel axes apart diagonally: along their offset, square to both.
+            [_, _] if axes.len() == 2 => {
+                let len = offset.iter().map(|x| x * x).sum::<f64>().sqrt();
+                Some(offset.map(|x| x / len))
+            }
             _ => None,
         }
     }
