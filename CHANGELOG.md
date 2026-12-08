@@ -9,8 +9,11 @@ in [docs/alpha1.md](docs/alpha1.md).
 **Output changes.** The fingerprint `axis` of step levels changes in `quiddity FILE` and
 `quiddity fingerprints` on 370 of 843 inputs (138 of the 181 corpus files, 232 of the 662 in-repo
 STEP fixtures), e.g. [1, 0, 0] → [0, 0, −1]: it is now the level's true direction. Evidence is
-unchanged. `correspond` keeps every feature and face map, class and verdict; only alignment
-fields and match costs move. Fingerprints stored by 0.7.1 or earlier read these levels' axes
+unchanged. `correspond` keeps every feature and face map, class and verdict on the 843 inputs
+against themselves and the 27 revision pairs both ways; alignment fields and match costs move,
+and on 30 parts compared with themselves `alternatives` gains face maps (every map main gave is
+kept), with `alignment.symmetric` now true on 5 of them (e.g. retaining-ring-din471-m10,
+radial_fin_housing) and flanged spools taken as 6-fold. Fingerprints stored by 0.7.1 or earlier read these levels' axes
 differently, so `correspond` does not compare a step level's axis across fingerprint versions or
 producers (a stored 0.5.5 fingerprint of an unchanged part stays unchanged); fingerprint the
 stored part again to have its levels' axes compared.
