@@ -31,6 +31,12 @@ in [docs/alpha1.md](docs/alpha1.md).
   Fingerprints stored by 0.7.1-rc.2 or earlier can therefore read an unchanged turned body as
   adapted (`sizes.profile.*`); fingerprint the stored part again (#562).
 
+- A boss whose height lies exactly half-way between two published values (stc_06's 12.065 mm
+  bosses) now rounds the same wherever the part sits. Placement round-off put the length either
+  side of the half-way point, so the part unmoved read 12.07 and moved and rotated read 12.06,
+  and the boss correspondence called the bosses adapted. The length is read on the fingerprint
+  grid before it is rounded, which publishes 12.06 everywhere (#563).
+
 ## 0.7.1-rc.2 (2026-12-08)
 
 The second release candidate for 0.7.1, for testing. Changes from 0.7.1-rc.1 follow. No public
