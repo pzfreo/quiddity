@@ -383,8 +383,9 @@ fn spanner_flats_preserve_all_three_steps_and_explain_shoulders() {
 
 #[test]
 fn segments_at_one_station_run_low_to_high_radius_whichever_way_the_axis_points() {
-    // For #545: a plain dowel's end planes, and the turned shaft's degenerate torus slivers,
-    // unmoved and under a half-turn that reverses the axis.
+    // For #545: a plain dowel's end planes and the turned shaft's shoulders, unmoved and under
+    // a half-turn that reverses the axis. The shaft's fillets end at their axial turning points;
+    // no zero-sweep torus sliver is cut there, so no torus lies at one station.
     for (name, shoulders) in [("rejected_cylinder.step", 2), ("turned.step", 3)] {
         let raw = features::recognise(&part(name));
         for rotation in [
@@ -412,12 +413,10 @@ fn segments_at_one_station_run_low_to_high_radius_whichever_way_the_axis_points(
                 shoulders,
                 "{name} {rotation:?}"
             );
-            if name == "turned.step" {
-                assert!(
-                    at_one_station.iter().any(|s| s["kind"] == "torus"),
-                    "{name}"
-                );
-            }
+            assert!(
+                !at_one_station.iter().any(|s| s["kind"] == "torus"),
+                "{name} {rotation:?}"
+            );
             for s in at_one_station {
                 assert!(
                     s["start"][1].as_f64().unwrap() <= s["end"][1].as_f64().unwrap(),
