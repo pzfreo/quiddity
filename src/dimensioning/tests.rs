@@ -3218,8 +3218,36 @@ fn stated_location_direction_never_snaps_to_the_larger_offset() {
     let mut deeper = s(1);
     deeper.at[2] = 3.;
     assert_eq!(i.location_direction(&s(0), &deeper), Some([1., 0., 0.]));
-    // Diagonal holes: no direction.
-    assert_eq!(i.location_direction(&s(0), &s(2)), None);
+    // Diagonal holes: along their offset, square to their axes; never the larger offset's
+    // principal axis (#574).
+    let d = i.location_direction(&s(0), &s(2)).unwrap();
+    let len = (25f64 * 25. + 35. * 35.).sqrt();
+    assert!(
+        (d[0] - 25. / len).abs() < 1e-12 && (d[1] - 35. / len).abs() < 1e-12 && d[2] == 0.,
+        "{d:?}"
+    );
+}
+
+#[test]
+fn stated_location_between_diagonal_holes_runs_along_their_offset() {
+    // Specify's #421 pair: parallel z axes through (25, -15) and (-30, 10), 60.415 apart.
+    let mut i = input();
+    box_planes(&mut i);
+    i.holes = vec![hole(1, 25., -15.), hole(2, -30., 10.)];
+    let (a, b) = (i.holes[0].support.clone(), i.holes[1].support.clone());
+    let len = (55f64 * 55. + 25. * 25.).sqrt();
+    let d = i.location_direction(&a, &b).unwrap();
+    assert!(
+        (d[0] + 55. / len).abs() < 1e-12 && (d[1] - 25. / len).abs() < 1e-12 && d[2] == 0.,
+        "{d:?}"
+    );
+    // From the other end: the same line, the other way.
+    let back = i.location_direction(&b, &a).unwrap();
+    assert!((0..3).all(|k| (back[k] + d[k]).abs() < 1e-12), "{back:?}");
+    // A hole to a point with no axis (here a pattern-less support at a diagonal): still none.
+    let mut point = b.clone();
+    point.feature = "point:0".into();
+    assert_eq!(i.location_direction(&a, &point), None);
 }
 
 #[test]
