@@ -777,12 +777,34 @@ fn generate(input: &Input, holes_only: bool) -> (Vec<Required>, Vec<Conveyed>) {
                 start: vec![],
             }),
     );
-    // Report rather than invent: the planner states no depth for an unknown bottom.
+    // Report rather than invent: the planner states no depth for an unknown bottom, unless a
+    // specified depth (matched as it replaces a generated one) states it.
     conveyed.extend(
         input
             .holes
             .iter()
-            .filter(|h| h.bottom == crate::features::holes::Bottom::Unknown && h.depth.is_some())
+            .filter(|h| h.bottom == crate::features::holes::Bottom::Unknown)
+            .filter(|h| {
+                h.depth.is_some_and(|depth| {
+                    let feature = &h.support.feature;
+                    let mut g = Required::new(
+                        size_id(feature, "bore.depth"),
+                        Kind::Size {
+                            feature: feature.clone(),
+                            role: "bore.depth".into(),
+                            kind: SizeKind::Length,
+                        },
+                        depth,
+                        1,
+                        tolerance(input),
+                    );
+                    g.covers = vec![feature.clone()];
+                    !input
+                        .specified
+                        .iter()
+                        .any(|s| is_depth(s) && specified_equivalent(s, &g))
+                })
+            })
             .map(|h| Conveyed {
                 id: size_id(&h.support.feature, "bore.depth"),
                 by: vec![],

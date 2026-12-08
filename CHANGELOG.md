@@ -28,6 +28,15 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Changed
 
+- `Input::from_recognition` and `from_recognition_with` no longer carry every face's master
+  integrals into the planning frame on a part with STEP master pcurves; the face masses the
+  planner reads are integrated there on demand (haecceity
+  `Part::transformed_for_recognition_view`). The input is byte-identical on the corpus and the
+  in-repo STEP fixtures, and `from_recognition_with` costs about a third less on such parts
+  (GRM-03 2.38G → 1.62G instructions) (#553). As a side effect the old path filled the
+  caller's part's master moment and mass caches; it no longer does, so a later `face_mass` on the
+  caller's part integrates afresh. On a face with no master boundary that value can differ from
+  the one the old path left, and it no longer depends on whether `from_recognition` ran first.
 - `correspond` keeps the files' own placement when it explains the change about as well as the
   best other alignment: when the identity, by the same inlier test, keeps fewer anchors than the
   best motion but at least nine-tenths of them (`Thresholds::file_placement`, 0.9) and at least
@@ -78,6 +87,57 @@ in [docs/alpha1.md](docs/alpha1.md).
   folded in space. And where a face's triangulation cuts off an ear of its boundary that stands
   less than a thousandth of the deflection from its chord (a kink where an edge's end lies off
   its curve), the chord is flipped away, so the face beyond the edge cannot use it too.
+- The dimensioning plan no longer reports a hole's `bore.depth` as conveyed with "bottom is
+  unknown" when a `specified` depth of that hole (matched as specified requirements replace
+  generated ones) states it; the specified depth is carried as before.
+- `dimensioning::Input`'s planning frame snaps its origin's near-zero components to zero, as
+  publication does: the material centroid carried last-ulp libm noise that differed between
+  native and WASM builds, breaking Draftwright's WASM/native parity on parts centred on the file
+  axes. Off-axis origins can still differ in the last ulp; #556 tracks the general fix.
+- Recognition and `correspond` no longer change under rigid motion for four more causes (#503).
+  `correspond` carries a coincident copy of a feature or face (a part holding the same solid
+  twice in one place: same fingerprint, same position within tolerance) to the copy of the same
+  number instead of calling it ambiguous, and a
+  match that changes nothing is no longer ambiguous with a candidate that would change (two
+  coaxial holes Ø12.5 and Ø12.0). Where every anchor of a turned part lies at one point (three
+  coincident copies), the turn is resolved about the alignment's own free axis, not a line from
+  round-off; this fixes a wrong half turn and a 0.25° misalignment. A turned step's fingerprint
+  position lies on its own span, so two steps sharing one band face (a hub either side of a web)
+  are told apart. Faces whose riser records are equal (two mirror flanks meeting at a hex
+  corner, whose ramp records drop their envelope positions) were merged only when their heights
+  were bitwise equal, so round-off decided by placement; their heights now need agree only
+  within the coordinate floor. `golden_polygonal_stock` and two passage fixtures report 2
+  risers instead of 4, and gt2-pulley's evidence 4 instead of 8.
+- Turned-body records: every profile segment at one axial station runs from low to high radius,
+  whichever way the published axis points. A plane shoulder ran from rim to axis when the axis
+  was reversed, and a degenerate torus sliver at one station could run either way (#545).
+- Recognition no longer depends on how a part is turned where a measurement direction came
+  from x-y-z order (#505). A box volume probe is sliced across its longest side with lines
+  along its middle one; a quarter turn changed the direction, and on NIST FTC-11 only one could
+  be resolved, so the turned part gained a pocket and a section-recess refusal. Support coverage
+  ignores a band across its lines no wider than the chordal error, as it already did along them;
+  NIST FTC-06's pockets 38/40 and 49/51 now project as rectangular channels instead of
+  refusals, in every placement.
+- `Classifier::new` classifies against the faces of the part's solids, leaving out a surface
+  model's faces (construction surfaces carried beside the solid), which bound no material: a
+  ray crossing one flipped its parity, so the probe rays disagreed and points could be
+  misclassified. Seen on the AP242 editions of nist_ctc_02 and nist_ftc_10 (#499).
+- A clear space's `clear` flag read back (`read_with_layout`, `read_with_form_and_layout`) is the
+  layout's, as it was before the save (#518): a callout that stands where the layout places it,
+  matched by form against the file's B-rep, reports whether the layout found it a spot clear of
+  the part and the other graphics. Read from its ink alone, a space over the part's edges read
+  clear. Any other callout keeps the ink rule.
+- Hidden-line projection: a stretch of a closed spline edge that starts at the curve's seam is
+  drawn exactly within the curve's knot domain. Its range could start at the domain's far end
+  and run on past it, where the exact curve stops, so the drawn curve fell short of the stretch
+  by up to 6 mm (a closed edge seen in a corpus part). A stretch that crosses the seam is drawn
+  by its points (#500).
+- Corpus-walking kernel tests no longer depend on the corpus's size or order (#498, #499,
+  #500). `tests/fixtures/corpus_first100.txt` lists the first corpus's 100 files: the classify
+  parity sample keeps their seeds and seeds any other file by its name; the drawings
+  exact-curve floor is measured over them, later parts held to the per-part rule; the upgrade
+  check still checks all 100 and their counts, and passes over files already AP242.
+
 - A planar volume probe (a box, a straight-sided prism or an all-planar solid) no longer splits
   each slice where the planes of two faces meet outside either face. A many-sided blind pocket's
   cavity check sampled ~28,000 lines per slice, nearly all at such points; the 194-sided
@@ -171,7 +231,10 @@ in [docs/alpha1.md](docs/alpha1.md).
   thumbwheel (frame y and z, and riser 0's height axis, origin and position), string_post (gauge
   full to orthogonal), and the fixtures golden_oriented_slots, filleted_plate_with_holes and
   parts/3f89fd15d4993366 (frame y (0, 1, 0) to (0, −1, 0), and z with it; records ordered along
-  the frame follow).
+  the frame follow). Where the roll now turns a turned part's frame off the file's axes, its
+  `body_key` and turned-profile `body_bounds` are written in the converted
+  `{origin, axes, bounds, …}` form instead of the file-axis array (spool_fits among the
+  fixtures), so a record stored from 0.7.1-rc.1 differs from a fresh one.
 - Frame inference no longer lets the material origin's ~1e-9 round-off pick a symmetric axis's
   sign or the rank of mirror-image axes: face offsets are compared on the coordinate floor's
   grid, not to 9 decimals (pump rotors, guide bar, LM8UU) (#503).

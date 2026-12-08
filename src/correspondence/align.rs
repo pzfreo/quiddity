@@ -610,9 +610,10 @@ pub fn align_all(
             k.count >= th.min_inliers && k.count as f64 >= th.min_inlier_fraction * anchors as f64
         })
     };
-    let (m, count, on_line) = match (accepted(&best[0]), accepted(&best[1])) {
-        (Some(k), _) => (k.m, k.count, false),
-        (None, Some(k)) => (k.m, k.count, true),
+    // `free`: the line a hypothesis fixed only by points on a line leaves the turn about.
+    let (m, count, free) = match (accepted(&best[0]), accepted(&best[1])) {
+        (Some(k), _) => (k.m, k.count, None),
+        (None, Some(k)) => (k.m, k.count, k.axis),
         (None, None) => {
             let most = best.iter().flatten().map(|b| b.count).max().unwrap_or(0);
             let (m, alignment) = unaligned(anchors, most);
@@ -642,7 +643,9 @@ pub fn align_all(
         (m, count, c.inliers(&m, tol, cos_tol).1)
     };
     // The line every anchor lies on, in the new revision: through its two furthest points.
-    let line = if on_line { line_through(&to) } else { None };
+    // Where every point is one (coincident duplicate solids, each anchored at the same centre),
+    // they give no line: the solve's own free direction does (#503), not round-off.
+    let line = free.and_then(|d| line_through(&to, tol).or(Some([to[0], d])));
     // On a turned part, fix the turn about the axis from the off-axis repeats.
     if let Some([o, d]) = line
         && let Some((turned, support, fold, others)) = resolve_turn(old, new, th, &m, o, d, scale)
@@ -1068,8 +1071,9 @@ fn identity_order(
 }
 
 /// The line through the two furthest apart of *points* (the first is a point on it, the second
-/// its direction), from the first point's furthest.
-fn line_through(points: &[V3]) -> Option<[V3; 2]> {
+/// its direction), from the first point's furthest. `None` when they lie within *tol* of one
+/// point, whose round-off would give the direction.
+fn line_through(points: &[V3], tol: f64) -> Option<[V3; 2]> {
     let a = points[0];
     let far = points
         .iter()
@@ -1081,6 +1085,9 @@ fn line_through(points: &[V3]) -> Option<[V3; 2]> {
         .copied()
         .max_by(|p, q| geom::dist(*p, far).total_cmp(&geom::dist(*q, far)))
         .unwrap_or(a);
+    if geom::dist(b, far) <= tol {
+        return None;
+    }
     geom::unit(geom::sub(b, far)).map(|d| [far, d])
 }
 
@@ -1502,6 +1509,17 @@ mod tests {
             }
             assert!((got.t[i] - m.t[i]).abs() < 1e-12);
         }
+    }
+
+    #[test]
+    fn coincident_points_give_no_line() {
+        // #503: three coincident copies of a part anchor at one centre; round-off between them
+        // must not set the line the turn is resolved about.
+        let p = [10.0, -5.0, 50.0];
+        let points = [p, [p[0] + 1e-14, p[1], p[2] - 1e-14], p];
+        assert!(line_through(&points, 1e-6).is_none());
+        let [_, d] = line_through(&[p, [p[0], p[1], p[2] + 3.0]], 1e-6).unwrap();
+        assert!((d[2].abs() - 1.0).abs() < 1e-12);
     }
 
     #[test]

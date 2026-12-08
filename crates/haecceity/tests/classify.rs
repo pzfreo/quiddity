@@ -39,9 +39,19 @@ fn thread_flank_point_is_out_in_every_placement() {
     }
 }
 
-/// The sample points of the corpus part at *index* in `corpus.json`: 300 over its bounds.
-fn sample(part: &haecceity::Part, index: usize) -> Vec<[f64; 3]> {
-    common::sample_points(&part.bounds(), 300, index as u64 + 1)
+/// The sample points of the corpus part *file*: 300 over its bounds, seeded by the file alone so
+/// that adding files to the corpus moves no other file's points. A file of the first corpus keeps
+/// its seed there (its position plus one); any other is seeded by its name's FNV-1a hash.
+fn sample(part: &haecceity::Part, file: &str, first: &[String]) -> Vec<[f64; 3]> {
+    let seed = first.iter().position(|f| f == file).map_or_else(
+        || {
+            file.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+                (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+            })
+        },
+        |i| i as u64 + 1,
+    );
+    common::sample_points(&part.bounds(), 300, seed)
 }
 
 /// The sample points whose clean rays disagree on parity, with the crossings each ray counts:
@@ -62,12 +72,13 @@ fn clean_rays_agree_on_parity() {
         return;
     };
     let parts = common::corpus_parts(&dir);
-    let results = common::parallel::map(&parts, |(index, (file, path))| {
+    let first = common::first_corpus();
+    let results = common::parallel::map(&parts, |(_, (file, path))| {
         let part = read_step_file(path).unwrap();
         let classifier = Classifier::new(&part);
         let mut found = Vec::new();
         let mut problems = Vec::new();
-        let points = sample(&part, *index);
+        let points = sample(&part, file, &first);
         for (i, &p) in points.iter().enumerate() {
             let rays = classifier.explain(p);
             let parities: Vec<usize> = rays.iter().flatten().map(|n| n % 2).collect();
@@ -104,8 +115,10 @@ fn clean_rays_agree_on_parity() {
         found.len()
     );
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+    // An exception is expected only while its file is in the corpus.
     let mut listed: Vec<(String, u64, String)> = PARITY_EXCEPTIONS
         .iter()
+        .filter(|&&(f, _, _)| parts.iter().any(|(_, (file, _))| file == f))
         .map(|&(f, i, o)| (f.to_string(), i, o.to_string()))
         .collect();
     found.sort();
@@ -148,4 +161,31 @@ fn cgb203_open_shell_points_keep_their_crossings() {
     ] {
         assert_eq!(classifier.explain(p), want.map(Some), "{p:?}");
     }
+}
+
+/// A surface model carried beside a solid (nist_ctc_02's AP242 `Fill.1` and `Split.1`) bounds
+/// no material: the sphere's centre is in the solid, though every ray from it crosses the
+/// surface model's smaller sphere too.
+#[test]
+fn a_surface_model_beside_the_solid_bounds_no_material() {
+    let solid =
+        std::fs::read_to_string(common::fixtures().join("parts/frames/sphere.step")).unwrap();
+    let step = solid
+        .replace("(#11,#15),#27);", "(#11,#15,#46),#27);")
+        .replace(
+            "ENDSEC;\nEND-ISO",
+            "#40 = ADVANCED_FACE('',(#41),#44,.T.);\n\
+             #41 = FACE_BOUND('',#42,.T.);\n\
+             #42 = VERTEX_LOOP('',#43);\n\
+             #43 = VERTEX_POINT('',#47);\n\
+             #44 = SPHERICAL_SURFACE('',#23,5.);\n\
+             #45 = OPEN_SHELL('',(#40));\n\
+             #46 = SHELL_BASED_SURFACE_MODEL('',(#45));\n\
+             #47 = CARTESIAN_POINT('',(0.,0.,-5.));\n\
+             ENDSEC;\nEND-ISO",
+        );
+    let part = haecceity::read_step(step.as_bytes()).unwrap();
+    assert_eq!(part.faces.len(), 2);
+    assert_eq!(part.faces.iter().filter(|f| f.solid.is_none()).count(), 1);
+    assert_eq!(Classifier::new(&part).classify([0.0, 0.0, 0.0]), State::In);
 }

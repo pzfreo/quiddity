@@ -23,3 +23,23 @@ fn risers_with_faces_and_planar_outer_profile_are_public() {
         .count();
     assert!(profiles > 0, "a planar face reads as an outer profile");
 }
+
+/// #503: two mirror flanks meeting at a corner give equal ramp records whose heights differ by
+/// round-off (7e-12 mm here); they are one riser each side, not two.
+#[test]
+fn mirror_flanks_whose_heights_differ_by_round_off_are_one_riser() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/golden_polygonal_stock.step");
+    let part = step::read_step_file(&path).unwrap();
+    let doc = quiddity::recognition::document(
+        &quiddity::recognise_with(&part, &quiddity::RecognitionOptions::default()),
+        part.faces.len(),
+    );
+    let faces: Vec<usize> = doc
+        .records
+        .iter()
+        .filter(|r| r.family == "risers")
+        .map(|r| r.faces.len())
+        .collect();
+    assert_eq!(faces, [2, 2]);
+}
