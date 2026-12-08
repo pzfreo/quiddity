@@ -774,12 +774,12 @@
     "tests/fixtures/radial_fins.README.md": "d8f249e4f06ecd46db6ab0d81a487d8a5fe6133c1221ad3051d31f9bb21f7d0b",
     "tests/fixtures/recognition011_oriented.json.gz": "8e35a9e6375b3e718ede46a79aa6e8a414833ea2533561f6a2c05472c0f9d576",
     "tests/fixtures/reconcile_scenarios.json": "09b0a84ab20b84491e0073b6ad4bab53a973692b5fa3da26d217ad3f2f619993",
-    "tests/fixtures/references/correspondence.json": "e4601c3493929465923d561f17fe7fb7d6d68dc467a659f4bb8a9dd2e42d1cc0",
+    "tests/fixtures/references/correspondence.json": "2566bcbe708fefa8f1ec628dfa204f83ea8c68221df502d3d94630f962dcabb9",
     "tests/fixtures/references/ctc01-main-fingerprints.json.gz": "7c38164f7461478fff58124040f72534bd2bfd9b5694e44fb9fbf8a91c73a278",
     "tests/fixtures/references/cylindrical_proof_motion.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
     "tests/fixtures/references/effective_surface_motion.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
     "tests/fixtures/references/frame_equivariance.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
-    "tests/fixtures/references/framed_document.json": "238dcdd02d96e24f0cec7f55def903d0e92a55b60f1db2d375324fbd5b2950d9",
+    "tests/fixtures/references/framed_document.json": "a518ba567802f476e10b0bf3da634367b053889cb6b0e30dc951aaf517ed11d9",
     "tests/fixtures/references/invariance.json": "ecd8bd032498e2abdc3eb03b7188b099a337d7553e73e01ca23cd4c8a04ab31e",
     "tests/fixtures/references/outer_profile_motion.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
     "tests/fixtures/references/pmi.json": "ab418c1d1c6410f43cecdcf750caae32e28f6094386899efb64664382c6152ae",
@@ -955,5 +955,5 @@
     "planner_parity.json.gz": "3541ce86d1a5c8a565bce4f18027386c8b194d6aeaeaf76dba1dc95daf19178b",
     "pmi.json.gz": "ca2db5a080cf3dede9162cd0d948578b28e5fa1757f739aa853536727a10132b"
   },
-  "source_commit": "fa4dca49e323ed918a3e7e95fddcfeaaac3e64df"
+  "source_commit": "ded712a26932886228db1a1cb02e7ba24a2e3624"
 }
