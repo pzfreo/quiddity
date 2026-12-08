@@ -6,6 +6,21 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ## Unreleased
 
+### Fixed
+
+- A turned body's profile no longer depends on where the part sits. A torus face whose range
+  ends within round-off of an axial turning point was cut there, leaving a zero-sweep sliver arc
+  that one placement had and another did not (or had at the other end), so a translation or
+  rotation changed the profile's segments and its fingerprint sizes. A turning point within model
+  precision of an end is now that end (#562).
+
+- A turned body's fingerprint sizes no longer depend on which way its axis points. Choosing the
+  sense to list its profile in, a reversed zero (`-0.`) compared below `0.`, so whenever the
+  first profile row was symmetric the reversed listing was taken, whichever it was: the same
+  body read with its axis the other way round listed its profile the other way round.
+  Fingerprints stored by 0.7.1-rc.2 or earlier can therefore read an unchanged turned body as
+  adapted (`sizes.profile.*`); fingerprint the stored part again (#562).
+
 ## 0.7.1-rc.2 (2026-12-08)
 
 The second release candidate for 0.7.1, for testing. Changes from 0.7.1-rc.1 follow. No public
