@@ -59,7 +59,7 @@ const SCOPES: &[(&str, u64, &str)] = &[
     ("nist_ctc_05_asme1_rd.stp", 6664, "solids and sheets"),
 ];
 
-fn check(path: &Path, failures: &mut Vec<String>, checks: &mut [usize; 4]) {
+fn check(path: &Path, failures: &mut Vec<String>, checks: &mut [usize; 4], assembly: &mut usize) {
     let raw = support::bytes(path).unwrap();
     if !String::from_utf8_lossy(&raw)
         .to_ascii_lowercase()
@@ -139,6 +139,7 @@ fn check(path: &Path, failures: &mut Vec<String>, checks: &mut [usize; 4]) {
             }
         }
     }
+    *assembly += row["assembly_gvp"].as_array().unwrap().len();
     for p in row["unattached_gvp"].as_array().unwrap() {
         if QUANTITIES.iter().any(|q| p["reference"][q] != Value::Null) {
             failures.push(format!("{} unattached material GVP {p}", path.display()));
@@ -150,7 +151,7 @@ fn committed_geometric_validation_properties() {
     let mut failures = Vec::new();
     for (name, expected) in COMMITTED {
         let mut checks = [0; 4];
-        check(&fixtures().join(name), &mut failures, &mut checks);
+        check(&fixtures().join(name), &mut failures, &mut checks, &mut 0);
         if checks != expected {
             failures.push(format!("{name}: checks {checks:?}, expected {expected:?}"));
         }
@@ -158,6 +159,8 @@ fn committed_geometric_validation_properties() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 const CORPUS_CHECKS: [usize; 4] = [6, 8, 0, 6];
+/// Validation properties on an assembly's own product definition, pinned like the checks.
+const CORPUS_ASSEMBLY_GVP: usize = 0;
 
 #[test]
 fn corpus_geometric_validation_properties() {
@@ -171,9 +174,14 @@ fn corpus_geometric_validation_properties() {
     let mut paths = Vec::new();
     support::walk(&dir, &mut paths).unwrap();
     paths.sort();
-    let (mut failures, mut checks) = (Vec::new(), [0; 4]);
+    let (mut failures, mut checks, mut assembly) = (Vec::new(), [0; 4], 0);
     for path in paths {
-        check(&path, &mut failures, &mut checks);
+        check(&path, &mut failures, &mut checks, &mut assembly);
+    }
+    if assembly != CORPUS_ASSEMBLY_GVP {
+        failures.push(format!(
+            "corpus assembly-level GVPs {assembly}, expected {CORPUS_ASSEMBLY_GVP}"
+        ));
     }
     // The corpus is pinned (tests/corpus_files.rs), so its checks are too.
     if checks != CORPUS_CHECKS {
