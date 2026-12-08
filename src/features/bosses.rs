@@ -375,7 +375,9 @@ pub(super) fn analyse(ctx: &Context<'_>) -> Analysis {
                 axis: if from_hi { d } else { geom::scale(d, -1.0) }.map(py::without_negative_zero),
                 location: axis_point_at(seg, if from_hi { hi } else { lo }),
                 diameter: seg.diameter,
-                height: py::round_to(hi - lo, 2),
+                // Round-off from the placement must not decide a half-way height: the length is
+                // read on the fingerprint grid first, then published (#563).
+                height: py::round_to(py::round_to(hi - lo, 8), 2),
             },
             defining: seg.faces.clone(),
             context: treatment_faces,
@@ -385,5 +387,36 @@ pub(super) fn analyse(ctx: &Context<'_>) -> Analysis {
         found: out,
         midpoints,
         caps,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_half_way_height_rounds_the_same_wherever_the_part_sits() {
+        // stc_06's 31.75 bosses are exactly 12.065 long: placement round-off put the axial
+        // extent's difference either side of the half-way point, 12.07 unmoved and 12.06 under
+        // `rot_zx_moved` (#563).
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/ap242/nist/nist_stc_06_asme1_ap242-e3.stp.gz");
+        let heights = |at: crate::kernel::step::Placement| {
+            let part = crate::kernel::step::read_step_file_placed(&path, &at).unwrap();
+            let found = crate::features::recognise(&part);
+            let mut out: Vec<_> = found.defining["bosses"]
+                .iter()
+                .zip(&found.bosses)
+                .map(|(faces, boss)| (faces.clone(), boss.height))
+                .collect();
+            out.sort_by(|a, b| a.0.cmp(&b.0));
+            out
+        };
+        let unmoved = heights(crate::kernel::step::IDENTITY);
+        assert!(unmoved.iter().any(|(_, h)| (h - 12.065).abs() < 0.01));
+        let moved = heights([
+            [0., 0., 1., 123.456],
+            [1., 0., 0., -78.9],
+            [0., 1., 0., 41.3],
+        ]);
+        assert_eq!(unmoved, moved);
     }
 }
