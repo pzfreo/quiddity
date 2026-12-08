@@ -15,7 +15,7 @@ Rust or Python API is removed or changed incompatibly; JSON gains optional field
 files; each change was reviewed before it merged. Every turned-body profile segment at one axial
 station now runs from low to high radius, whichever way the frame's axis points (#545).
 Mirror-flank risers meeting at a hex corner merge into one riser (#503). The dimensioning plan no
-longer reports a hole's depth as "bottom is unknown" when a specified depth states it.
+longer reports a hole's depth as "bottom is unknown" when a specified depth states it (#560).
 Recognition, `correspond` and the planning frame no longer change with the part's placement for
 several more causes (#503, #504, #505). `Part::mesh` meshes more closed shells watertight (#510).
 Analyses stored from rc.1 can therefore differ: analyse the files again.
