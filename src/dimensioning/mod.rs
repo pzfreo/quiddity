@@ -87,7 +87,7 @@ pub struct Hole {
     /// chamfer, countersink or recess), to the bottom. None for through holes: their material
     /// traversal length is not a size requirement.
     /// For an unknown bottom it is the bore's measured extent, which `plan` reports as conveyed
-    /// rather than stating as a blind depth.
+    /// rather than stating as a blind depth, unless a `specified` depth of this hole states it.
     /// Sloping planar entries are measured from the axis/entry-plane intersection.
     pub depth: Option<f64>,
     /// Through material segment length, used only to count drilling across narrow slits.

@@ -77,6 +77,9 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- The dimensioning plan no longer reports a hole's `bore.depth` as conveyed with "bottom is
+  unknown" when a `specified` depth of that hole (matched as specified requirements replace
+  generated ones) states it; the specified depth is carried as before.
 - `dimensioning::Input`'s planning frame snaps its origin's near-zero components to zero, as
   publication does: the material centroid carried last-ulp libm noise that differed between
   native and WASM builds, breaking Draftwright's WASM/native parity on parts centred on the file
