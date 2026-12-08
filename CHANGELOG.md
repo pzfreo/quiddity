@@ -99,12 +99,14 @@ accepted, with a finding for any item this reader reads differently.
   ends within round-off of an axial turning point was cut there, leaving a zero-sweep sliver arc
   that one placement had and another did not (or had at the other end), so a translation or
   rotation changed the profile's segments and its fingerprint sizes. A turning point within model
-  precision of an end is now that end.
+  precision of an end is now that end (#562).
 
 - A turned body's fingerprint sizes no longer depend on which way its axis points. Choosing the
   sense to list its profile in, a reversed zero (`-0.`) compared below `0.`, so whenever the
   first profile row was symmetric the reversed listing was taken, whichever it was: the same
   body read with its axis the other way round listed its profile the other way round.
+  Fingerprints stored by 0.7.1-rc.2 or earlier can therefore read an unchanged turned body as
+  adapted (`sizes.profile.*`); fingerprint the stored part again (#562).
 
 - `Part::mesh` meshes more closed shells watertight (#510). An edge running through a
   sphere's pole or a cone's apex takes the pole as a point of its own only where a face of the
