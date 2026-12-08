@@ -4,7 +4,19 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
-## Unreleased
+## 0.7.1-rc.3 (2026-12-08)
+
+The third release candidate for 0.7.1, for testing. Changes from 0.7.1-rc.2 follow. No public
+Rust or Python API is removed or changed incompatibly: haecceity gains
+`measure::between_axis_values` and three `MeasureRefusal` variants (the enum is
+`non_exhaustive`), and `between` now measures from a cylindrical reference it used to refuse.
+
+**Output changes since rc.2.** Boss heights that lie exactly half-way between two published
+values read 12.06, not 12.07, on three NIST files (#563). Turned-body fingerprint sizes no longer
+depend on placement or axis sense (#562), so fingerprints stored by rc.2 or earlier can read an
+unchanged turned body as adapted: fingerprint the stored part again. Planner inclined-plane tilts
+move by at most 5e-9 (#577); the plan is unchanged. The PMI reader binding stays
+`haecceity-pmi-read/21`.
 
 ### Added
 
