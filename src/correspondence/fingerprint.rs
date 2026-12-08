@@ -1821,6 +1821,8 @@ fn derived_sizes(family: &str, r: &Value, sizes: &mut BTreeMap<String, f64>) {
             // together, preserving diameter/station associations; face indices and splits'
             // traversal order are not dimensions. The comparison grid chooses a sense only;
             // published measurements and the existing numeric comparison bands stay exact.
+            // The grid has one zero: a reversed zero (`-1. * 0.`) must not decide the sense.
+            let grid = |v: f64| py::without_negative_zero(py::round_to(v, 8));
             let signature = |sign: f64| {
                 let mut rows = Vec::new();
                 for p in r["profile"].as_array().into_iter().flatten() {
@@ -1875,7 +1877,7 @@ fn derived_sizes(family: &str, r: &Value, sizes: &mut BTreeMap<String, f64>) {
                 rows.sort_by(|a, b| {
                     a.iter()
                         .zip(b)
-                        .map(|(a, b)| py::round_to(*a, 8).total_cmp(&py::round_to(*b, 8)))
+                        .map(|(a, b)| grid(*a).total_cmp(&grid(*b)))
                         .find(|o| !o.is_eq())
                         .unwrap_or(std::cmp::Ordering::Equal)
                 });
@@ -1887,7 +1889,7 @@ fn derived_sizes(family: &str, r: &Value, sizes: &mut BTreeMap<String, f64>) {
                 .iter()
                 .flatten()
                 .zip(reverse.iter().flatten())
-                .map(|(a, b)| py::round_to(*a, 8).total_cmp(&py::round_to(*b, 8)))
+                .map(|(a, b)| grid(*a).total_cmp(&grid(*b)))
                 .find(|o| !o.is_eq())
                 .unwrap_or(std::cmp::Ordering::Equal);
             let rows = if order.is_gt() { reverse } else { forward };
@@ -2404,5 +2406,33 @@ mod shape_tests {
             super::shape(record.into_iter()),
             "angle,center,height,holes,width"
         );
+    }
+
+    /// A turned body and its axial mirror (the same body read with its axis reversed) have the
+    /// same sizes: when the first profile row is symmetric, the reversed reading's `-0.` arc
+    /// centre must not choose the sense.
+    #[test]
+    fn a_turned_body_and_its_mirror_have_the_same_sizes() {
+        let body = |sign: f64| {
+            let segment = |kind: &str, side: &str, start: [f64; 2], end: [f64; 2]| {
+                let (start, end) = if sign < 0. {
+                    ([-end[0], end[1]], [-start[0], start[1]])
+                } else {
+                    (start, end)
+                };
+                serde_json::json!({"kind": kind, "side": side, "start": start, "end": end,
+                    "arc_center": null, "arc_radius": null, "arc_sweep": null})
+            };
+            serde_json::json!({"profile": [
+                segment("cylinder", "internal", [-3., 6.5], [3., 6.5]),
+                segment("cone", "external", [-3., 29.], [3., 36.5]),
+            ], "bores": []})
+        };
+        let sizes = |r: &serde_json::Value| {
+            let mut sizes = std::collections::BTreeMap::new();
+            super::derived_sizes("turned_bodies", r, &mut sizes);
+            sizes
+        };
+        assert_eq!(sizes(&body(1.)), sizes(&body(-1.)));
     }
 }

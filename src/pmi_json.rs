@@ -56,7 +56,7 @@ pub const VERSION: u64 = 2;
 /// The reader the anchors and items were produced by; bumped whenever `pmi::read`'s output for
 /// a file can change. A document read by another reader version is accepted, with a warning
 /// finding for each item this reader reads differently ([`reader_differences`]).
-pub const READER: &str = "haecceity-pmi-read/20";
+pub const READER: &str = "haecceity-pmi-read/21";
 
 /// Why a JSON document was refused: the JSON path and the reason.
 #[derive(Clone, Debug, PartialEq, Eq)]

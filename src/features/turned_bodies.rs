@@ -410,14 +410,18 @@ fn profile(part: &Part, faces: &[usize], origin: V3, d: V3) -> Option<Vec<Profil
             } => {
                 // Split at axial turning points. Each arc is then a single-valued
                 // radius-versus-station branch, including both sides of a full torus.
+                // A turning point within model precision of an end is that end: cutting
+                // there leaves a zero-sweep sliver whose existence and orientation follow
+                // the placement's round-off.
                 let mut cuts = vec![v0];
                 let pi = std::f64::consts::PI;
                 let half_pi = std::f64::consts::FRAC_PI_2;
+                let margin = tolerance(part) / minor;
                 let first = ((v0 - half_pi) / pi).ceil() as i64;
                 let last = ((v1 - half_pi) / pi).floor() as i64;
                 for k in first..=last {
                     let v = half_pi + k as f64 * pi;
-                    if v > v0 && v < v1 {
+                    if v > v0 + margin && v < v1 - margin {
                         cuts.push(v);
                     }
                 }
@@ -625,5 +629,49 @@ mod tests {
         frame.z = [0., 1., 0.];
         let q = Part::new(faces, p.edges.clone(), p.solids.clone());
         assert!(common_axis(&q, &q.solids[0].faces).is_none());
+    }
+
+    #[test]
+    fn a_translation_leaves_the_torus_meridian_split_unchanged() {
+        // A torus face whose v-range ends within round-off of an axial turning point: the
+        // translated reading put that end on the other side of the turning point and cut a
+        // zero-sweep sliver arc the unmoved reading did not have.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/round_groove_controls.step.gz");
+        let profiles = |t: [f64; 3]| {
+            let at = [0, 1, 2].map(|i| {
+                let mut row = [0.; 4];
+                row[i] = 1.;
+                row[3] = t[i];
+                row
+            });
+            let part = crate::kernel::step::read_step_file_placed(&path, &at).unwrap();
+            crate::features::recognise(&part)
+                .turned_bodies
+                .into_iter()
+                .map(|b| b.profile)
+                .collect::<Vec<_>>()
+        };
+        let unmoved = profiles([0.; 3]);
+        let moved = profiles([123.456, -78.9, 41.3]);
+        assert!(!unmoved.is_empty());
+        assert_eq!(unmoved.len(), moved.len());
+        for (a, b) in unmoved.iter().zip(&moved) {
+            let row = |p: &ProfileSegment| (p.kind, p.side, p.face);
+            assert_eq!(
+                a.iter().map(row).collect::<Vec<_>>(),
+                b.iter().map(row).collect::<Vec<_>>()
+            );
+            for (a, b) in a.iter().zip(b) {
+                for (x, y) in a
+                    .start
+                    .iter()
+                    .chain(&a.end)
+                    .zip(b.start.iter().chain(&b.end))
+                {
+                    assert!((x - y).abs() <= 1e-9, "{a:?} {b:?}");
+                }
+            }
+        }
     }
 }
