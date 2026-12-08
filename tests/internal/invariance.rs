@@ -17,7 +17,7 @@ use motion_sweep::{SWEEP_FAMILIES, compose, occurrences as sweep_occurrences, ro
 use std::collections::BTreeMap;
 
 use quiddity::Part;
-use quiddity::correspondence::{self, Class, Correspondence, Fingerprints};
+use quiddity::correspondence::{self, Change, Class, Correspondence, Fingerprints};
 use quiddity::features::{self, levels};
 use quiddity::frames;
 use quiddity::kernel::step::{IDENTITY, Placement, read_step_file_placed};
@@ -570,7 +570,8 @@ fn invariance_problems(
         if skipped(&e.old) {
             continue;
         }
-        let ok = e.class == Class::Carried
+        let ok = (e.class == Class::Carried
+            || (e.class == Class::Adapted && turned_step_length_round_off(&e.old, &e.changes)))
             && e.new
                 .as_deref()
                 .is_some_and(|n| faces_of(new, n) == faces_of(old, &e.old));
@@ -603,6 +604,55 @@ fn invariance_problems(
         ));
     }
     out
+}
+
+/// One step of the 3-decimal grid turned-step stations are published on, plus the round-off
+/// slack of the document check's `GRID` (`tests/internal/recognition.rs`).
+const TURNED_STEP_GRID: f64 = 0.001 + 1e-9;
+
+/// For #570: a turned step's `length` is `hi - lo`, two stations published in world coordinates
+/// on the 3-decimal grid, so moving the part can move it by one grid step (KTH T1: 6.038 unmoved,
+/// 6.037 translated). As the document check does (`recognition::agree`: a number within one step
+/// of its published grid is round-off), the length is compared within one step. Only this size of
+/// this family: every other change, and every other family, stays exact. Rounding policy is #252.
+fn turned_step_length_round_off(id: &str, changes: &BTreeMap<String, Change>) -> bool {
+    id.split('/').next() == Some("turned_steps")
+        && !changes.is_empty()
+        && changes.iter().all(|(field, c)| {
+            field == "sizes.length"
+                && matches!((c.old.as_f64(), c.new.as_f64()),
+                    (Some(a), Some(b)) if (a - b).abs() <= TURNED_STEP_GRID)
+        })
+}
+
+#[test]
+fn only_a_turned_step_length_is_compared_within_one_grid_step() {
+    let change = |field: &str, old: f64, new: f64| {
+        BTreeMap::from([(
+            field.to_string(),
+            Change {
+                old: serde_json::json!(old),
+                new: serde_json::json!(new),
+            },
+        )])
+    };
+    // T1's reading: one step, with the subtraction's float residue.
+    assert!(turned_step_length_round_off(
+        "turned_steps/5",
+        &change("sizes.length", 6.038, 6.036999999999999)
+    ));
+    assert!(!turned_step_length_round_off(
+        "turned_steps/5",
+        &change("sizes.length", 6.038, 6.036)
+    ));
+    assert!(!turned_step_length_round_off(
+        "turned_steps/5",
+        &change("sizes.diameter", 20.0, 20.001)
+    ));
+    assert!(!turned_step_length_round_off(
+        "plates/0",
+        &change("sizes.length", 6.038, 6.037)
+    ));
 }
 
 /// A listed invariance case: (file, motion), and the features and faces that differ.
