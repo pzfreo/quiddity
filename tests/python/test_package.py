@@ -257,7 +257,7 @@ def test_correspond_takes_fingerprints_json_or_a_recognition_result():
 
 
 def test_capabilities_version_and_console_script():
-    assert quiddity.__version__ == "0.7.1-rc.2"
+    assert quiddity.__version__ == "0.7.1-rc.3"
     assert not importlib.metadata.requires("quiddity")
     assert importlib.metadata.metadata("quiddity")["Requires-Python"] == ">=3.11"
     caps = quiddity.capabilities()
