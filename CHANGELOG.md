@@ -4,9 +4,45 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
-## Unreleased
+## 0.7.1-rc.3 (2026-12-08)
+
+The third release candidate for 0.7.1, for testing. Changes from 0.7.1-rc.2 follow. No public
+Rust or Python API is removed or changed incompatibly: haecceity gains
+`measure::between_axis_values` and three `MeasureRefusal` variants (the enum is
+`non_exhaustive`), and `between` now measures from a cylindrical reference it used to refuse.
+
+**Output changes since rc.2.** Boss heights that lie exactly half-way between two published
+values read 12.06, not 12.07, on three NIST files (#563). Turned-body fingerprint sizes no longer
+depend on placement or axis sense (#562), so fingerprints stored by rc.2 or earlier can read an
+unchanged turned body as adapted: fingerprint the stored part again. Planner inclined-plane tilts
+move by at most 5e-9 (#577); the plan is unchanged. The PMI reader binding stays
+`haecceity-pmi-read/21`.
+
+### Added
+
+- `dimensioning::Input::location_direction` gives a stated location between the parallel axes
+  of two holes or pattern centres a direction when their offset spans two principal axes: the
+  offset itself, from `from` toward `to`, square to both axes (the direction
+  `haecceity::measure::between` measures a centre distance along). It was `None`, so a caller
+  could not state the centre distance between two diagonally placed holes. Offsets along one
+  principal axis, plane and datum directions, and points without a hole axis are unchanged;
+  nothing is snapped to the larger offset (#574).
+
+- `haecceity::measure::between` measures from an axis: when the reference faces are all
+  cylindrical it gives the perpendicular distance from their axis to the parallel axis of the
+  target cylinders, a centre distance between two holes, bosses or bores (`Target::Axis`). The
+  same measurement on stored values is the new `between_axis_values(from, to)`; `between_values`
+  is unchanged. New refusals `ReferenceNotOneAxis`, `AxisNotParallel` and `SameAxis`. Results
+  from flat references are unchanged; a cylindrical reference that was refused
+  `ReferenceNotFlat` now measures when its targets are cylinders (#572).
 
 ### Fixed
+
+- The planner's inclined-plane tilts (`Inclined.inclination_deg`, `InclinedLevel` tilts) are read
+  on the 8-decimal grid fingerprints use. `acos` can differ by an ulp between platforms' maths
+  libraries, so a native macOS (aarch64) build and a wasm32 build gave different planner inputs
+  for the same part (30.000000000012566 against 30.000000000012562 on a hexagonal stock's 30°
+  flanks). Tilts move by at most 5e-9, e.g. to exactly 30; the plan is unchanged (#577).
 
 - A turned body's profile no longer depends on where the part sits. A torus face whose range
   ends within round-off of an axial turning point was cut there, leaving a zero-sweep sliver arc
@@ -20,6 +56,13 @@ in [docs/alpha1.md](docs/alpha1.md).
   body read with its axis the other way round listed its profile the other way round.
   Fingerprints stored by 0.7.1-rc.2 or earlier can therefore read an unchanged turned body as
   adapted (`sizes.profile.*`); fingerprint the stored part again (#562).
+
+- A boss whose height lies exactly half-way between two published values now rounds the same
+  wherever the part sits. Placement round-off put the length either side of the half-way point,
+  so one placement read 12.07 and another 12.06, and correspondence called the bosses adapted.
+  The length is read on the fingerprint grid before it is rounded, which publishes 12.06
+  everywhere. Boss heights change from 12.07 to 12.06 on NIST ftc_06_asme1_rd and
+  ftc_06_asme1_ap242-e2 (recognition and evidence) and stc_06_asme1_ap242-e3 (evidence) (#563).
 
 ## 0.7.1-rc.2 (2026-12-08)
 

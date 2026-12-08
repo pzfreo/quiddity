@@ -214,8 +214,12 @@ their ends are among the supports. `Input::location_direction(&from, &to)` gives
 stated location measures along by the rule `plan` uses: the normal of the principal (`planes`,
 `ends`, step heights) or inclined plane it measures from, else to; between holes or pattern
 centres, the single principal axis their offset spans once the (common, principal) hole axis is
-removed. It returns `None` when the offset is zero or spans two axes, or the axes differ: it never
-snaps to the larger offset, so the caller reports such a location rather than guessing.
+removed. Between two such parallel axes whose offset spans two principal axes, it gives that
+offset itself, from `from` toward `to`, square to both axes: the direction a centre distance is
+measured along (`haecceity::measure::between`); `plan` never states such a location itself. It
+returns `None` when the offset is zero, or spans two axes without an axis at each end, or the
+axes differ: it never snaps to the larger offset, so the caller reports such a location rather
+than guessing.
 
 `Required::dimension_kind(resolve)` returns haecceity's `pmi::DimensionKind` using a
 consumer-supplied feature-arena resolver. Planner string ids never pretend to be

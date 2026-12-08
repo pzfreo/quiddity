@@ -287,6 +287,8 @@ fn audited_boss_ends_exclude_root_fillets_long_tapers_and_concave_shoulders() {
             f.hosts.is_empty(),
             "#134: a concave root round does not create a host"
         );
-        near(view.result.bosses[index].height, 12.07);
+        // 12.065 mm (0.475 in) exactly: read on the fingerprint grid, it rounds to 12.06 at
+        // every placement (#563).
+        near(view.result.bosses[index].height, 12.06);
     }
 }
