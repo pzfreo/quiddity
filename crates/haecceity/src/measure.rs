@@ -1,7 +1,8 @@
 //! Direct measurements between picked faces: the distance from coplanar flat faces to a
-//! parallel level, or to one hole's (or boss's) axis, from the faces' exact planes and axes,
-//! never their centroids. Ported from specify-core 9963b6df `src/extras.rs` (`distance`,
-//! `foot`, `parallel`), where it measures a distance a person picked.
+//! parallel level, or to one hole's (or boss's) axis, and from one axis to a parallel axis (a
+//! centre distance), from the faces' exact planes and axes, never their centroids. Ported from
+//! specify-core 9963b6df `src/extras.rs` (`distance`, `foot`, `parallel`), where it measures a
+//! distance a person picked.
 //!
 //! The same plane and axis tests ([`plane`], [`axis`], [`coplanar`], [`coaxial`]) are what
 //! quiddity's datum candidates group faces with, so a picked distance, a datum group and a
@@ -138,12 +139,16 @@ pub fn coaxial(a: &Axis, b: &Axis) -> bool {
 pub enum Target {
     /// Parallel flat faces at one level.
     Plane,
-    /// The axis of one hole or boss: coaxial cylinders, running along the reference.
+    /// The axis of one hole or boss: cylinders on one axis, running along a flat reference or
+    /// parallel to an axis reference.
     Axis,
 }
 
 /// A distance [`between`] measured: from the reference level to the target's level, both
-/// along the reference's normal.
+/// along the reference's normal. From an axis ([`between_axis_values`]) the direction is
+/// instead square to the reference axis, from its line toward the target's, and the levels are
+/// the two lines' positions along it, so the distance is the perpendicular distance between
+/// the two parallel lines.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
@@ -151,7 +156,8 @@ pub struct Measurement {
     pub target: Target,
     /// The distance, mm: `|to_level - from_level|`.
     pub distance: f64,
-    /// The first reference face's outward normal, along which both levels are read.
+    /// The first reference face's outward normal, along which both levels are read; from an
+    /// axis, the unit vector square to the reference axis from its line toward the target's.
     pub direction: V3,
     /// The reference's level along `direction`.
     pub from_level: f64,
@@ -193,6 +199,13 @@ pub enum MeasureRefusal {
     TargetMixed,
     /// The target lies at the reference's level: there is no distance.
     SameLevel,
+    /// The cylindrical reference faces are not all on one axis (as [`same_axis`] tests), or a
+    /// reference face is not cylindrical.
+    ReferenceNotOneAxis { face: usize },
+    /// The target's axis is not parallel to the reference axis.
+    AxisNotParallel,
+    /// The target's axis is the reference's line: there is no distance.
+    SameAxis,
 }
 
 impl std::fmt::Display for MeasureRefusal {
@@ -242,6 +255,16 @@ impl std::fmt::Display for MeasureRefusal {
             }
             Self::TargetMixed => write!(f, "a distance runs to flat faces or to one axis"),
             Self::SameLevel => write!(f, "those faces are at the same level"),
+            Self::ReferenceNotOneAxis { face } => {
+                write!(
+                    f,
+                    "face {face} is not on one axis with the other faces measured from"
+                )
+            }
+            Self::AxisNotParallel => {
+                write!(f, "the axis is not parallel to the axis measured from")
+            }
+            Self::SameAxis => write!(f, "those faces are on the same axis"),
         }
     }
 }
@@ -254,6 +277,11 @@ impl std::error::Error for MeasureRefusal {}
 /// face's normal; faces are one level within [`LEVEL`] and parallel within [`PARALLEL`].
 /// Refused with the first check that fails ([`MeasureRefusal`]). The faces' [`plane`]s and
 /// [`axis`]es are measured by [`between_values`].
+///
+/// When the `from` faces are not all flat but are all cylindrical, they are one reference axis
+/// and the distance runs to the parallel axis of the cylinders `to` (a centre distance), as
+/// [`between_axis_values`] measures it; a reference mixing flat and cylindrical faces is
+/// refused [`MeasureRefusal::ReferenceNotFlat`], as before.
 pub fn between(part: &Part, from: &[usize], to: &[usize]) -> Result<Measurement, MeasureRefusal> {
     use MeasureRefusal as R;
     if from.is_empty() {
@@ -265,18 +293,26 @@ pub fn between(part: &Part, from: &[usize], to: &[usize]) -> Result<Measurement,
     if let Some(&face) = from.iter().chain(to).find(|&&f| f >= part.faces.len()) {
         return Err(R::NoSuchFace { face });
     }
-    let from: Vec<(usize, Option<Plane>)> = from.iter().map(|&f| (f, plane(part, f))).collect();
     let to: Vec<(usize, Option<Plane>, Option<Axis>)> = to
         .iter()
         .map(|&f| (f, plane(part, f), axis(part, f)))
         .collect();
-    between_values(&from, &to)
+    let planes: Vec<(usize, Option<Plane>)> = from.iter().map(|&f| (f, plane(part, f))).collect();
+    if planes.iter().all(|(_, p)| p.is_some()) {
+        return between_values(&planes, &to);
+    }
+    let axes: Vec<(usize, Option<Axis>)> = from.iter().map(|&f| (f, axis(part, f))).collect();
+    if axes.iter().all(|(_, a)| a.is_some()) {
+        return between_axis_values(&axes, &to);
+    }
+    between_values(&planes, &to)
 }
 
 /// [`between`] on faces' values rather than a part: each face is its index with its
 /// [`plane`] (`from`), or its [`plane`] and [`axis`] (`to`), `None` where the face has none, so
-/// a caller holding only stored values measures exactly as [`between`] does, with the same
-/// checks in the same order and the same tolerances. [`MeasureRefusal::NoSuchFace`] is the one
+/// a caller holding only stored values measures from flat faces exactly as [`between`] does,
+/// with the same checks in the same order and the same tolerances. From an axis, [`between`]
+/// uses [`between_axis_values`]. [`MeasureRefusal::NoSuchFace`] is the one
 /// refusal it never gives: indexes are only names here.
 pub fn between_values(
     from: &[(usize, Option<Plane>)],
@@ -354,5 +390,80 @@ pub fn between_values(
         direction: n,
         from_level: base,
         to_level: level,
+    })
+}
+
+/// The distance from one axis, the cylindrical faces `from` (a hole's, boss's or bore's), to a
+/// parallel axis, the cylindrical faces `to`: the perpendicular distance between the two lines,
+/// a centre distance. Faces are given by stored values as in [`between_values`]: each face's
+/// index with its [`axis`] (`from`), or its [`plane`] and [`axis`] (`to`). [`between`] measures
+/// an all-cylindrical reference with it. The [`Measurement`]'s `direction` is the unit vector
+/// square to the reference axis from its line toward the target's; `from_level` and `to_level`
+/// are the lines' positions along it.
+///
+/// Checks, in order, each refused with the first that fails: [`MeasureRefusal::NoReference`],
+/// [`MeasureRefusal::NoTarget`], a reference face without an axis
+/// ([`MeasureRefusal::ReferenceNotOneAxis`]), a target face without an axis (flat or other: a
+/// distance to flat faces is measured from flat faces, so
+/// [`MeasureRefusal::ReferenceNotFlat`] on the first reference face, as [`between_values`]
+/// refuses it), [`MeasureRefusal::MeasuredFromItself`], reference faces on one axis
+/// ([`same_axis`], [`MeasureRefusal::ReferenceNotOneAxis`]), target faces on one axis
+/// ([`MeasureRefusal::TargetNotOneAxis`]), the target axis parallel to the reference within
+/// [`PARALLEL`] ([`MeasureRefusal::AxisNotParallel`]), and the two lines apart by at least
+/// [`LEVEL`] ([`MeasureRefusal::SameAxis`]).
+pub fn between_axis_values(
+    from: &[(usize, Option<Axis>)],
+    to: &[(usize, Option<Plane>, Option<Axis>)],
+) -> Result<Measurement, MeasureRefusal> {
+    use MeasureRefusal as R;
+    if from.is_empty() {
+        return Err(R::NoReference);
+    }
+    if to.is_empty() {
+        return Err(R::NoTarget);
+    }
+    let reference: Vec<(usize, Axis)> = from
+        .iter()
+        .map(|&(face, a)| a.map(|a| (face, a)).ok_or(R::ReferenceNotOneAxis { face }))
+        .collect::<Result<_, _>>()?;
+    let targets: Vec<(usize, Axis)> = to
+        .iter()
+        .map(|&(face, _, a)| a.map(|a| (face, a)))
+        .collect::<Option<_>>()
+        .ok_or(R::ReferenceNotFlat {
+            face: reference[0].0,
+        })?;
+    if let Some(&(face, _)) = from.iter().find(|(f, _)| to.iter().any(|(t, _, _)| t == f)) {
+        return Err(R::MeasuredFromItself { face });
+    }
+    let (_, first) = reference[0];
+    for (face, a) in &reference {
+        if !same_axis(a, &first) {
+            return Err(R::ReferenceNotOneAxis { face: *face });
+        }
+    }
+    let (_, target) = targets[0];
+    for (face, a) in &targets {
+        if !same_axis(a, &target) {
+            return Err(R::TargetNotOneAxis { face: *face });
+        }
+    }
+    let u = first.direction;
+    if !parallel(target.direction, u) {
+        return Err(R::AxisNotParallel);
+    }
+    let apart = geom::sub(target.point, first.point);
+    let across = geom::sub(apart, geom::scale(u, geom::dot(apart, u)));
+    let distance = geom::norm(across);
+    if distance < LEVEL {
+        return Err(R::SameAxis);
+    }
+    let direction = geom::scale(across, 1.0 / distance);
+    Ok(Measurement {
+        target: Target::Axis,
+        distance,
+        direction,
+        from_level: geom::dot(first.point, direction),
+        to_level: geom::dot(target.point, direction),
     })
 }

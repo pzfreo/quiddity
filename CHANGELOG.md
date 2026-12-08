@@ -6,6 +6,16 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ## Unreleased
 
+### Added
+
+- `haecceity::measure::between` measures from an axis: when the reference faces are all
+  cylindrical it gives the perpendicular distance from their axis to the parallel axis of the
+  target cylinders, a centre distance between two holes, bosses or bores (`Target::Axis`). The
+  same measurement on stored values is the new `between_axis_values(from, to)`; `between_values`
+  is unchanged. New refusals `ReferenceNotOneAxis`, `AxisNotParallel` and `SameAxis`. Results
+  from flat references are unchanged; a cylindrical reference that was refused
+  `ReferenceNotFlat` now measures when its targets are cylinders (#572).
+
 ### Fixed
 
 - A turned body's profile no longer depends on where the part sits. A torus face whose range
