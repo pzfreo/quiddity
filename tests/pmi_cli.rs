@@ -235,7 +235,7 @@ fn pmi_read_of_one_part() {
 /// structurally.
 #[test]
 fn reader_version_covers_saved_view_support() {
-    assert_eq!(pmi_json::READER, "haecceity-pmi-read/20");
+    assert_eq!(pmi_json::READER, "haecceity-pmi-read/21");
     for stem in [
         "nist_ftc_08_asme1_ap242-e2",
         "nist_ftc_11_asme1_ap242-e3",
