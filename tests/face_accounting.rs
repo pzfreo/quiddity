@@ -573,6 +573,16 @@ fn ctc01_e1_accounting_records_and_main_correspondence() {
     assert_eq!(count(b, "plane>out:plane:convex"), 60);
     let mut expected_differing = changed.clone();
     expected_differing.push("plates/0");
+    // #564: a step level's fingerprint axis is now its height direction in the file's
+    // axes; the recorded output read it from the frame letter alone. Only the axis differs.
+    for a in old.features.iter().filter(|f| f.family == "step_levels") {
+        let b = by_id(&a.id).unwrap();
+        assert_ne!(a.axis, b.axis, "{}", a.id);
+        let mut restored = a.clone();
+        restored.axis = b.axis;
+        assert!(same(&restored, b), "#564: {}", a.id);
+        expected_differing.push(a.id.as_str());
+    }
     expected_differing.sort_unstable();
     let mut differing = differing;
     differing.sort_unstable();
