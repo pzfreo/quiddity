@@ -160,7 +160,7 @@ fn committed_geometric_validation_properties() {
 }
 const CORPUS_CHECKS: [usize; 4] = [6, 8, 0, 6];
 /// Validation properties on an assembly's own product definition, pinned like the checks.
-const CORPUS_ASSEMBLY_GVP: usize = 0;
+const CORPUS_ASSEMBLY_GVP: usize = 6;
 
 #[test]
 fn corpus_geometric_validation_properties() {
