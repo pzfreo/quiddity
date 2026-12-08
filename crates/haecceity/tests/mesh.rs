@@ -47,7 +47,9 @@ const ANGULAR: f64 = 0.3;
 /// Parts whose mesh leaves out triangles folded against the surface ([`FaceMesh::folded_dropped`]),
 /// the most area (mm²) they may leave out in all, and why it cannot be meshed. Any other part
 /// leaves out none. Each closed shell of these parts is open only where triangles were left out
-/// (at most three mesh edges for each).
+/// (at most three mesh edges for each). NIST ftc_07_rd and ftc_10_rb left out specks at their
+/// drill-point cones' apexes until those were meshed unrolled about the apex (#510): they leave
+/// out none.
 const KNOWN_FOLDED: &[(&str, f64, &str)] = &[
     (
         "cadgenbench/threaded_connector_109.step",
@@ -85,16 +87,6 @@ const KNOWN_FOLDED: &[(&str, f64, &str)] = &[
         "inventory_refusal/13975.step.gz",
         0.003,
         "a B-spline face folded on itself in the file",
-    ),
-    (
-        "nist/nist_ftc_07_asme1_rd.stp",
-        6e-4,
-        "specks at degenerate corners",
-    ),
-    (
-        "nist/nist_ftc_10_asme1_rb.stp",
-        2e-4,
-        "specks at degenerate corners",
     ),
 ];
 

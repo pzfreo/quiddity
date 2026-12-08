@@ -77,6 +77,16 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- `Part::mesh` meshes more closed shells watertight (#510). An edge running through a
+  sphere's pole or a cone's apex takes the pole as a point of its own only where a face of the
+  edge with that pole does not take a vertex of the part as it; it was added whenever the edge's end vertex was
+  more than a thousandth of the deflection from the pole, so a vertex up to a degree from a
+  sphere's pole had the point in one face's boundary only. A cone face that runs to its apex (a
+  drill point) is triangulated unrolled about the apex, in the cone's own lengths: in scaled
+  parameters the apex is a line, and triangles fanning from near it ran up a generator and
+  folded in space. And where a face's triangulation cuts off an ear of its boundary that stands
+  less than a thousandth of the deflection from its chord (a kink where an edge's end lies off
+  its curve), the chord is flipped away, so the face beyond the edge cannot use it too.
 - The dimensioning plan no longer reports a hole's `bore.depth` as conveyed with "bottom is
   unknown" when a `specified` depth of that hole (matched as specified requirements replace
   generated ones) states it; the specified depth is carried as before.
