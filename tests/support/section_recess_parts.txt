@@ -100,6 +100,7 @@ nist_ap242/nist_stc_08_asme1_ap242-e3.stp
 nist_ap242/nist_stc_09_asme1_ap242-e4.stp
 nist_ap242/nist_stc_10_asme1_ap242-e2.stp
 planex2d_cleanroom/clevis.step
+planex2d_cleanroom/connecting-rod.step
 planex2d_cleanroom/guide-block.step
 planex2d_cleanroom/impeller.step
 planex2d_cleanroom/pump-rotors-drive.step
