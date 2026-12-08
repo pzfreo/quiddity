@@ -95,6 +95,12 @@ accepted, with a finding for any item this reader reads differently.
 
 ### Fixed
 
+- A turned body's profile no longer depends on where the part sits. A torus face whose range
+  ends within round-off of an axial turning point was cut there, leaving a zero-sweep sliver arc
+  that one placement had and another did not (or had at the other end), so a translation or
+  rotation changed the profile's segments and its fingerprint sizes. A turning point within model
+  precision of an end is now that end.
+
 - `Part::mesh` meshes more closed shells watertight (#510). An edge running through a
   sphere's pole or a cone's apex takes the pole as a point of its own only where a face of the
   edge with that pole does not take a vertex of the part as it; it was added whenever the edge's end vertex was
