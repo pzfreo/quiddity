@@ -88,6 +88,17 @@ const KNOWN_FOLDED: &[(&str, f64, &str)] = &[
         0.003,
         "a B-spline face folded on itself in the file",
     ),
+    (
+        "nist_ap242/nist_ftc_07_asme1_ap242-e2.stp",
+        2e-5,
+        "a vertex 53 µm off a sphere's pole, inside the file's tolerance: the sphere chart puts it \
+         on the pole line, so a speck beside it folds (#510)",
+    ),
+    (
+        "nist_ap242/nist_stc_07_asme1_ap242-e3.stp",
+        2e-5,
+        "as nist_ftc_07 e2: a vertex 53 µm off a sphere's pole (#510)",
+    ),
 ];
 
 /// Closed shells whose mesh is open other than where folded triangles were left out, with the

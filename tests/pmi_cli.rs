@@ -2033,3 +2033,345 @@ fn a_file_with_no_solid_and_no_pmi_keeps_the_plain_refusal() {
         );
     }
 }
+
+/// The corpus file *name*, or none (the test skips) when the corpus is absent and not required.
+fn corpus_file(name: &str) -> Option<PathBuf> {
+    let Some(corpus) = common::corpus_dir() else {
+        assert!(
+            std::env::var_os("QUIDDITY_CORPUS_REQUIRED").is_none(),
+            "QUIDDITY_CORPUS_REQUIRED is set but the corpus was not found"
+        );
+        eprintln!("corpus not found; set QUIDDITY_CORPUS");
+        return None;
+    };
+    Some(corpus.join(name))
+}
+
+/// A JSON decimal string as a number, compared within 1e-9.
+fn close(value: &Json, expected: f64, label: &str) {
+    let v: f64 = value.as_str().unwrap().parse().unwrap();
+    assert!((v - expected).abs() <= 1e-9, "{label}: {v} != {expected}");
+}
+
+/// What a PMI feature's items stand for in the file: `#N` of each face's `ADVANCED_FACE` or
+/// edge's `EDGE_CURVE`, or the entity name and first real attributes of a geometry item.
+fn anchors(pmi: &Json, def: &PartDefinition, feature: usize) -> Vec<String> {
+    pmi["features"][feature]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            if let Some(f) = item["face"].as_u64() {
+                format!("face #{}", def.faces[f as usize])
+            } else if let Some(e) = item["edge"].as_u64() {
+                format!("edge #{}", def.edges[e as usize])
+            } else {
+                let g = &pmi["geometry"][item["geometry"].as_u64().unwrap() as usize];
+                let leaf = &g["item"]["leaves"][0];
+                format!(
+                    "{} '{}'",
+                    leaf["entity"].as_str().unwrap(),
+                    leaf["attributes"][0]["text"].as_str().unwrap()
+                )
+            }
+        })
+        .collect()
+}
+
+/// The last real of a geometry item's top entity (a circle's radius) or its point's coordinates.
+fn geometry_reals(pmi: &Json, index: usize) -> Vec<f64> {
+    let leaf = &pmi["geometry"][index]["item"]["leaves"][0];
+    let attributes = leaf["attributes"].as_array().unwrap();
+    let last = attributes.last().unwrap();
+    let reals: Vec<&Json> = match last["list"].as_array() {
+        Some(list) => list.iter().map(|r| &r["real"]).collect(),
+        None => vec![&last["real"]],
+    };
+    reals
+        .iter()
+        .map(|r| r.as_str().unwrap().parse().unwrap())
+        .collect()
+}
+
+/// Part, dimension `#N`, kind, sub-kind, nominal (mm), and each feature's anchors.
+type KthDimension = (
+    usize,
+    u64,
+    &'static str,
+    &'static str,
+    f64,
+    &'static [&'static [&'static str]],
+);
+
+/// A public KTH model (an assembly of three parts with semantic PMI): the 15 dimensions stated
+/// on its parts read with their nominal values and the faces, edges or geometry their shape
+/// aspects identify in the file (none has a tolerance in the file); each value's unnamed
+/// measure item is a finding. The three dimensions stated on the assembly are not read.
+#[test]
+fn kth_assembly_part_dimensions_read() {
+    let Some(path) = corpus_file("kth/T1_cutting_tool_assembly_100_AP242.stp") else {
+        return;
+    };
+    let p = path.to_str().unwrap();
+    let (doc, _) = ok(&["pmi", "read", p]);
+    let defs = read_part_definitions(&bytes(&path)).unwrap();
+    // (part, dimension #N, kind, sub-kind, nominal mm, anchors of each feature)
+    let expected: &[KthDimension] = &[
+        (
+            0,
+            21625,
+            "location",
+            "linear distance",
+            80.9,
+            &[&["face #2029"], &["face #2059"]],
+        ),
+        (
+            0,
+            21643,
+            "location",
+            "linear distance",
+            100.0,
+            &[&["PLANE ''"], &["face #2059"]],
+        ),
+        (0, 21656, "size", "diameter", 69.85, &[&["CIRCLE 'Arc2'"]]),
+        (0, 21663, "size", "diameter", 22.0, &[&["face #2058"]]),
+        (0, 21670, "size", "diameter", 48.0, &[&["face #2008"]]),
+        (2, 21487, "size", "diameter", 22.0, &[&["face #2172"]]),
+        (2, 21499, "size", "diameter", 50.0, &[&["CIRCLE 'Arc2_0'"]]),
+        (
+            2,
+            21516,
+            "location",
+            "linear distance",
+            40.0,
+            &[&["PLANE 'INTERFACE CS3'"], &["CIRCLE 'Arc2_0'"]],
+        ),
+        (
+            2,
+            21539,
+            "location",
+            "linear distance",
+            12.5,
+            &[&["PLANE ''"], &["PLANE ''"]],
+        ),
+        (2, 21557, "size", "radius", 0.8, &[&["CIRCLE 'Arc1'"]]),
+        (
+            3,
+            21572,
+            "location",
+            "linear distance",
+            13.05,
+            &[&["CARTESIAN_POINT ''"], &["CARTESIAN_POINT ''"]],
+        ),
+        (
+            3,
+            21588,
+            "location",
+            "linear distance",
+            12.5,
+            &[&["CARTESIAN_POINT ''"], &["CARTESIAN_POINT ''"]],
+        ),
+        (
+            3,
+            21598,
+            "location",
+            "linear distance",
+            6.65,
+            &[&["edge #6014"], &["edge #6044"]],
+        ),
+        (3, 21608, "size", "radius", 0.8, &[&["edge #5934"]]),
+        (
+            3,
+            21615,
+            "location",
+            "linear distance",
+            13.8,
+            &[&["edge #5971"], &["edge #5999"]],
+        ),
+    ];
+    let mut read = Vec::new();
+    for part in doc["parts"].as_array().unwrap() {
+        let index = part["part"].as_u64().unwrap() as usize;
+        let pmi = &part["pmi"];
+        let Some(dims) = pmi["dimensions"].as_array() else {
+            continue;
+        };
+        for (i, dim) in dims.iter().enumerate() {
+            let id = part["instances"]["dimensions"][i][0].as_u64().unwrap();
+            let (kind, body) = dim["kind"].as_object().unwrap().iter().next().unwrap();
+            let features: Vec<Vec<String>> = ["from", "to", "feature"]
+                .iter()
+                .filter_map(|k| body[*k].as_u64())
+                .map(|f| anchors(pmi, &defs[index], f as usize))
+                .collect();
+            read.push((
+                index,
+                id,
+                kind.clone(),
+                body["kind"].clone(),
+                dim.clone(),
+                features,
+            ));
+        }
+    }
+    assert_eq!(read.len(), expected.len());
+    for ((part, id, kind, sub, dim, features), want) in read.iter().zip(expected) {
+        let label = format!("part {part} #{id}");
+        assert_eq!(
+            (*part, *id, kind.as_str()),
+            (want.0, want.1, want.2),
+            "{label}"
+        );
+        assert_eq!(sub, want.3, "{label}");
+        assert_eq!(dim["nominal"]["unit"], "mm", "{label}");
+        close(&dim["nominal"]["value"], want.4, &label);
+        assert_eq!(dim["tolerance"], "none", "{label}");
+        assert_eq!(features, want.5, "{label}");
+    }
+    // The geometry anchors' own values, as the file states them.
+    let pmi = |part: usize| &doc["parts"][part]["pmi"];
+    let reals: &[(usize, usize, &[f64])] = &[
+        (0, 1, &[34.925]),
+        (2, 0, &[25.0]),
+        (2, 4, &[0.8]),
+        (3, 0, &[-6.90722608566284, 0.0, -6.52646827697754]),
+        (3, 1, &[-6.90722605938, 0.0, 6.5264683053689]),
+        (3, 2, &[5.59277394062, 0.0, -6.52646830523913]),
+    ];
+    for (part, index, want) in reals {
+        let got = geometry_reals(pmi(*part), *index);
+        assert_eq!(got.len(), want.len(), "part {part} geometry {index}");
+        for (g, w) in got.iter().zip(*want) {
+            assert!(
+                (g - w).abs() <= 1e-9,
+                "part {part} geometry {index}: {g} != {w}"
+            );
+        }
+    }
+    // The remaining findings by kind; the unnamed value items name the read dimensions.
+    let findings = doc["findings"].as_array().unwrap();
+    let mut by_kind: BTreeMap<&str, usize> = BTreeMap::new();
+    for f in findings {
+        *by_kind.entry(f["kind"].as_str().unwrap()).or_default() += 1;
+    }
+    assert_eq!(
+        by_kind,
+        BTreeMap::from([
+            ("assembly-pmi", 23),
+            ("nonconformance", 48),
+            ("not-modelled", 39),
+            ("unconsumed", 2),
+        ])
+    );
+    let unnamed: BTreeSet<u64> = findings
+        .iter()
+        .filter(|f| {
+            f["detail"]
+                .as_str()
+                .unwrap()
+                .starts_with("dimension value item \"\" is none of")
+        })
+        .map(|f| f["ids"][1].as_u64().unwrap())
+        .collect();
+    assert_eq!(unnamed, expected.iter().map(|e| e.1).collect());
+    let on_assembly: BTreeSet<u64> = findings
+        .iter()
+        .filter(|f| {
+            f["kind"] == "assembly-pmi"
+                && f["entity"] == "dimensional_characteristic_representation"
+        })
+        .map(|f| f["ids"][0].as_u64().unwrap())
+        .collect();
+    assert_eq!(on_assembly, BTreeSet::from([21441, 21458, 21476]));
+}
+
+/// The CAx-IF PDI test model: a ⌀10 ±0.05 hole, a ⌀0.01 position to A|B|C, the three datums on
+/// the faces their datum features identify, and the reader's three findings.
+#[test]
+fn caxif_pdi_plate_with_hole_reads() {
+    let Some(path) = corpus_file("caxif/pdi_0_e5-242.stp") else {
+        return;
+    };
+    let p = path.to_str().unwrap();
+    let (doc, _) = ok(&["pmi", "read", p]);
+    let defs = read_part_definitions(&bytes(&path)).unwrap();
+    let parts = doc["parts"].as_array().unwrap();
+    assert_eq!(parts.len(), 1);
+    let pmi = &parts[0]["pmi"];
+    let def = &defs[0];
+
+    let datums: Vec<(&str, Vec<String>)> = pmi["datums"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| {
+            let feature = d["feature"].as_u64().unwrap() as usize;
+            (d["label"].as_str().unwrap(), anchors(pmi, def, feature))
+        })
+        .collect();
+    assert_eq!(
+        datums,
+        [
+            ("A", vec!["face #298".to_string()]),
+            ("B", vec!["face #303".to_string()]),
+            ("C", vec!["face #302".to_string()]),
+        ]
+    );
+
+    let dims = pmi["dimensions"].as_array().unwrap();
+    assert_eq!(dims.len(), 1);
+    let size = &dims[0]["kind"]["size"];
+    assert_eq!(size["kind"], "diameter");
+    let hole = size["feature"].as_u64().unwrap() as usize;
+    let faces: BTreeSet<String> = anchors(pmi, def, hole).into_iter().collect();
+    assert_eq!(
+        faces,
+        BTreeSet::from(["face #297".to_string(), "face #299".to_string()])
+    );
+    close(&dims[0]["nominal"]["value"], 10.0, "nominal");
+    let deviations = &dims[0]["tolerance"]["deviations"];
+    close(&deviations["upper"]["value"], 0.05, "upper");
+    close(&deviations["lower"]["value"], -0.05, "lower");
+
+    let tolerances = pmi["tolerances"].as_array().unwrap();
+    assert_eq!(tolerances.len(), 1);
+    let position = &tolerances[0];
+    assert_eq!(position["kind"], "position");
+    assert_eq!(position["zone"]["form"], "cylindrical or circular");
+    close(&position["magnitude"]["value"], 0.01, "position");
+    assert_eq!(position["target"]["feature"].as_u64(), Some(hole as u64));
+    let references: Vec<&str> = position["datums"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            let r = c["references"].as_array().unwrap();
+            assert_eq!(r.len(), 1);
+            let datum = r[0]["datum"].as_u64().unwrap() as usize;
+            pmi["datums"][datum]["label"].as_str().unwrap()
+        })
+        .collect();
+    assert_eq!(references, ["A", "B", "C"]);
+
+    let findings: Vec<(&str, &str, Vec<u64>)> = doc["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            let ids = f["ids"].as_array().unwrap();
+            (
+                f["kind"].as_str().unwrap(),
+                f["entity"].as_str().unwrap(),
+                ids.iter().map(|i| i.as_u64().unwrap()).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        findings,
+        [
+            ("nonconformance", "shape_aspect", vec![255]),
+            ("nonconformance", "property_definition", vec![729, 255]),
+            ("not-modelled", "property_definition", vec![729, 255]),
+        ]
+    );
+}

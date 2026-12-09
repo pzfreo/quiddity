@@ -221,9 +221,36 @@ pub fn file(path: &Path) -> Result<Value, Box<dyn std::error::Error>> {
                 .filter_map(|p| p["property"].as_u64())
         })
         .collect();
-    let unattached:Vec<_>=properties.iter().filter(|p|!attached.contains(&p.property)).map(|p|json!({"area_kind":match p.area_kind {Some(gvp::AreaKind::Wetted)=>Some("wetted"),Some(gvp::AreaKind::Surface)=>Some("surface"),_=>None},"property":p.property,"target":p.target,"product_definition":p.product_definition,"occurrence":p.occurrence,"reference":{"volume":p.volume,"area":p.area,"independent_area":p.independent_area,"centroid":p.centroid}})).collect();
+    // Properties on an assembly's own product definition (the relating side of a
+    // next_assembly_usage_occurrence) are assembly-level, not unattached: their owner is
+    // explicit, but no single part carries the assembly's geometry.
+    let assemblies: HashSet<_> = doc
+        .iter()
+        .filter_map(|(_, e)| match e {
+            p21::RawEntity::Simple {
+                name, attributes, ..
+            } if name.eq_ignore_ascii_case("NEXT_ASSEMBLY_USAGE_OCCURRENCE") => {
+                match attributes.get(3) {
+                    Some(p21::Attribute::EntityRef(r)) => Some(*r),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .collect();
+    let assembly_level = |p: &gvp::ValidationProperty| {
+        p.occurrence.is_none()
+            && p.product_definition
+                .is_some_and(|d| assemblies.contains(&d))
+    };
+    let assembly: Vec<_> = properties
+        .iter()
+        .filter(|p| !attached.contains(&p.property) && assembly_level(p))
+        .map(|p| json!({"property":p.property,"target":p.target,"product_definition":p.product_definition}))
+        .collect();
+    let unattached:Vec<_>=properties.iter().filter(|p|!attached.contains(&p.property) && !assembly_level(p)).map(|p|json!({"area_kind":match p.area_kind {Some(gvp::AreaKind::Wetted)=>Some("wetted"),Some(gvp::AreaKind::Surface)=>Some("surface"),_=>None},"property":p.property,"target":p.target,"product_definition":p.product_definition,"occurrence":p.occurrence,"reference":{"volume":p.volume,"area":p.area,"independent_area":p.independent_area,"centroid":p.centroid}})).collect();
     Ok(
-        json!({"file":path,"parts":parts,"unattached_gvp":unattached,"geometric_properties":properties.len()}),
+        json!({"file":path,"parts":parts,"assembly_gvp":assembly,"unattached_gvp":unattached,"geometric_properties":properties.len()}),
     )
 }
 pub fn relative(ours: f64, reference: f64) -> f64 {

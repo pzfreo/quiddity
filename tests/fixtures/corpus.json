@@ -1,6 +1,10 @@
 {
  "files": [
   {
+   "file": "build123d/nema-17-bracket.step",
+   "sha256": "bc7b546d7062b56d93ad3a82fc90f25aa44e3930a9e98bdc93c5d409e4a84c2d"
+  },
+  {
    "file": "cadgenbench/flanged_spool_132.step",
    "sha256": "58dfe8a594a5afe64652ea127807ad6141812e2e1d2556d429f6a42e4ec46747"
   },
@@ -41,6 +45,82 @@
    "sha256": "034d4dec7b699002d09eb45de66bd5e6971a91304589e67b105df0cbb7e40084"
   },
   {
+   "file": "caxif/pdi_0_e5-242.stp",
+   "sha256": "1364eff92f36506a85555a300623d583b3648746d71cf66e342278b666f73642"
+  },
+  {
+   "file": "freecad/bearing-608zz.step",
+   "sha256": "45246a4cf1bc63c8186ad8de22a74f44a63aecb450294356592c321bf281e3d3"
+  },
+  {
+   "file": "freecad/bearing-lm10uu.step",
+   "sha256": "e37e54ea1d82012caf60b181a140e8ae30be707473f438b937729d9edd2f536d"
+  },
+  {
+   "file": "freecad/corner-bracket-2020.step",
+   "sha256": "25e3fbc171f13e1a96258ab084b2d8134a737ebd34098a312e297344481af348"
+  },
+  {
+   "file": "freecad/gantry-plate.step",
+   "sha256": "d936ffdb6d4454e20d12dbfced4d1e6919f55af160b0aac447860457bc623960"
+  },
+  {
+   "file": "freecad/gt2-pulley.stp",
+   "sha256": "58e39331601d2f09509d7587974950303871e52e3a0a7969554fee187da84f3a"
+  },
+  {
+   "file": "freecad/hex-standoff-m3.step",
+   "sha256": "2cab3c2ecf765ccbebd64363e76dd80420043d9887483e8db494c10ad1f731bd"
+  },
+  {
+   "file": "freecad/hirth-joint.step",
+   "sha256": "0ee093e5e3078235835555131b34c78a7a0e7112125cebbd97ed681c0e1ec656"
+  },
+  {
+   "file": "freecad/l-plate-5-holes.step",
+   "sha256": "c38dd6fc5132cee0d660daad78eda3a7928cc4ea2c5b04bbd97443312de6a90b"
+  },
+  {
+   "file": "freecad/lm8uu.step",
+   "sha256": "1e2fb3226e6df8be982b76e1101e0a8bd2bf2db09a29ea3842beca4c3d29a1a0"
+  },
+  {
+   "file": "freecad/nema17-mount-bracket.step",
+   "sha256": "ee28ab7d424d166a28d2e92eabe38c1a5dab59d0ca169cd2e3516e0e8015af41"
+  },
+  {
+   "file": "freecad/retaining-ring-din471-m10.step",
+   "sha256": "33cbdfc2e7884233c66b9d792b4e9a9dc4985966d7551c71d86f45d522ff3e8d"
+  },
+  {
+   "file": "freecad/shf08.step",
+   "sha256": "1f23fb4d766f0d7424bd1200c30c0d92117da96d4ada4fc320bfe8913e67d7dd"
+  },
+  {
+   "file": "freecad/sk08.step",
+   "sha256": "bb89218f5cd90ce713b08359d4d719f4297483039ef55d2abb33eb5af65d9cd5"
+  },
+  {
+   "file": "freecad/sprocket-iso606-z08.step",
+   "sha256": "c5f02d13043d47bcb447f3b80a7aa00f864263e268418db42d0de95b0b5d32fa"
+  },
+  {
+   "file": "freecad/t8-flange-nut.step",
+   "sha256": "e62fa7316f034ff98adf3ba701b6bbbabf05786d037af2279e46abb422c8d427"
+  },
+  {
+   "file": "freecad/t8-housing-bracket.step",
+   "sha256": "a40963b851c4d64dae6d251461883a02c3650b4467e4087b9250a65bb99f1b74"
+  },
+  {
+   "file": "freecad/vslot-2020x50.step",
+   "sha256": "ade2faa9698f0be1c6499bedc8c77caa862c86622fdb7a1d05d304a328c21153"
+  },
+  {
+   "file": "freecad/vslot-20x20-100.step",
+   "sha256": "9c98f6a68872f4ed5f1cc2b514cf3e70ded179b4c1c90a4761adcef3903e874f"
+  },
+  {
    "file": "gramel/GRM-03_thumbwheel_drive_screw.step",
    "sha256": "b4d455810969ee6644e73f3ee0576b43dc0937eeb2589a4383c931d126b6d285"
   },
@@ -53,12 +133,20 @@
    "sha256": "7b7f1a4bf407ef7599d58e126e43e95f50d165212ed21bf6b2fc716d14bfdf85"
   },
   {
+   "file": "gramil_assembly/gramil-assembly.step",
+   "sha256": "49a5b403a4b2b87d258efa9384fa18b5ef8290be818e2fa09e5922599d26ed4d"
+  },
+  {
    "file": "inventory_refusal/13975.step.gz",
    "sha256": "c3936be1348c5b4b3a0f10eade3b2ec443d65673eee474fc81ef62b021de8ce2"
   },
   {
    "file": "inventory_refusal/14052.step.gz",
    "sha256": "f90ce552752607579c55866a2015d42c371c3984e39d2cc6faf3034505bf08e5"
+  },
+  {
+   "file": "kth/T1_cutting_tool_assembly_100_AP242.stp",
+   "sha256": "97794346ade7dbf003bbdbd8817aab89361a39d0a2fa50f350504a3e5fa95627"
   },
   {
    "file": "mfcadpp/1000.step",
@@ -395,6 +483,242 @@
   {
    "file": "nist/nist_ftc_10_asme1_rb.stp",
    "sha256": "2bd726f9fe86aeb96ab517ce876e5696e7951310df5c4fbca36276d65879067b"
+  },
+  {
+   "file": "nist_ap242/nist_ctc_01_asme1_ap242.stp",
+   "sha256": "85a5752da05f53c456ca3a9e038c90358e1d5a3141d1f0d6e5f0970f2356e821"
+  },
+  {
+   "file": "nist_ap242/nist_ctc_02_asme1_ap242.stp",
+   "sha256": "99a0a2079ddeb64d05c2432cbe931fa17c89da60d8b0bcb0b11bd0ed94fa2e68"
+  },
+  {
+   "file": "nist_ap242/nist_ctc_03_asme1_ap242.stp",
+   "sha256": "196b665776e759282f80fc8fb27d7bceb995df77cf78b7ce48347535a4d6cb5f"
+  },
+  {
+   "file": "nist_ap242/nist_ctc_04_asme1_ap242.stp",
+   "sha256": "20b43b54ce25d4ed17cff794084c406e831c687f5b62471d3371eef33669e355"
+  },
+  {
+   "file": "nist_ap242/nist_ctc_05_asme1_ap242.stp",
+   "sha256": "59bbc09a34621c03106e4c1b2a5bc909fdb67463117c16c4965ee7a6fe5c1521"
+  },
+  {
+   "file": "nist_ap242/nist_ftc_06_asme1_ap242-e2.stp",
+   "sha256": "b87afb7f25adc0d44d12e182209d50f0b085b533c0742fb8ffd58f4c87403447"
+  },
+  {
+   "file": "nist_ap242/nist_ftc_07_asme1_ap242-e2.stp",
+   "sha256": "aa8115c12e12a99cc439477cbfd222916f9ec629fbb3c9002b18e0c264c9a892"
+  },
+  {
+   "file": "nist_ap242/nist_ftc_08_asme1_ap242-e2.stp",
+   "sha256": "7b9283b4288d152fd181d76c39285d7c79fbba34fda1e14a41ac4a983f6d68b3"
+  },
+  {
+   "file": "nist_ap242/nist_ftc_10_asme1_ap242-e2.stp",
+   "sha256": "9d7711f48e81831c5d1838fdac5c11c0de1aa9b61f3c1d67930a7638b3b25e69"
+  },
+  {
+   "file": "nist_ap242/nist_ftc_11_asme1_ap242-e3.stp",
+   "sha256": "2d05bd399463a9ced7b84a479872a759f170fe92f7a62f8194e83df77f86f117"
+  },
+  {
+   "file": "nist_ap242/nist_stc_06_asme1_ap242-e3.stp",
+   "sha256": "71777c28da76da0e8a667e4cbe792d5f72c09b5c56440c9744d3d50ca96ecc8d"
+  },
+  {
+   "file": "nist_ap242/nist_stc_07_asme1_ap242-e3.stp",
+   "sha256": "2dddf9b8894bc241f7ffddf3dc4502baa3d49c374e8784039d14b86473d54832"
+  },
+  {
+   "file": "nist_ap242/nist_stc_08_asme1_ap242-e3.stp",
+   "sha256": "64f24b914910ce8e20c9e4bd59637b4fd155715c7c7b51689466534ed7db1442"
+  },
+  {
+   "file": "nist_ap242/nist_stc_09_asme1_ap242-e4.stp",
+   "sha256": "41026b1f0d81830c6092b5147e0e084d2fa163169161c31af4ce06493d3c7d33"
+  },
+  {
+   "file": "nist_ap242/nist_stc_10_asme1_ap242-e2.stp",
+   "sha256": "fba4f46cab1ce1402362038036884631b4a41afe1c9efc5681d358c39db7ed5f"
+  },
+  {
+   "file": "occt/linkrods.step",
+   "sha256": "3674e4b01ee0e983c81ed170f0574cda201ad08e0f7b46e05e4f4613400fd5f7"
+  },
+  {
+   "file": "planex2d_cleanroom/angle-bracket.step",
+   "sha256": "a6eddea11dcedab2916c9382387499cb3d0f43bb20a594d8dd1e9b2076108b7e"
+  },
+  {
+   "file": "planex2d_cleanroom/clevis.step",
+   "sha256": "16f402730a94e22b807061f2a2a56a90b8e9d5ff01e4b9feb731b0f3f7380a2c"
+  },
+  {
+   "file": "planex2d_cleanroom/column-base.step",
+   "sha256": "73bf5204b0ffc2ec2e93f17dbb410a713bbdc55de5af5f366f82e467de11c1b2"
+  },
+  {
+   "file": "planex2d_cleanroom/compression-spring.step",
+   "sha256": "f76f76e9537a970bd3215b11627c3d914d1bd391dc31510a226318888bc4db4a"
+  },
+  {
+   "file": "planex2d_cleanroom/connecting-rod.step",
+   "sha256": "2fbd0c451d4da85ed62774a7447b02524f04823b6df6a7b580a7732946c7ee1f"
+  },
+  {
+   "file": "planex2d_cleanroom/control-knob.step",
+   "sha256": "bd853e0a954c2de991bc292f78ca92dd25b63c0eb4aad7ed465a829d6f9fc16b"
+  },
+  {
+   "file": "planex2d_cleanroom/corner-block.step",
+   "sha256": "609cc10a40fc6935d135d35c7c4ce7df4399314d7664609099915bd10159854f"
+  },
+  {
+   "file": "planex2d_cleanroom/elbow-duct.step",
+   "sha256": "d6624122ad498645666c68c568f689c85b3cbc1fddb5d315733b876b0e2384c9"
+  },
+  {
+   "file": "planex2d_cleanroom/enclosure.step",
+   "sha256": "20ae52c83b28eee67df6efad2bf4ceb2017478027b8d54c6ac3f3e6b2fe78451"
+  },
+  {
+   "file": "planex2d_cleanroom/fork-lever.step",
+   "sha256": "18ce377b6abdf2cd5bf0eaa35d46395032f516638352fa03c60a0210c9d86d84"
+  },
+  {
+   "file": "planex2d_cleanroom/guide-block.step",
+   "sha256": "a2379527b6527541b5f2e325550d8fbe986c76d7adc6b8d7590e6f8f43a51f09"
+  },
+  {
+   "file": "planex2d_cleanroom/handwheel.step",
+   "sha256": "abbd71f863a4e2b54f85d5f495827ba4be5ba63f112e589e71d68aaf34ff4a53"
+  },
+  {
+   "file": "planex2d_cleanroom/hex-standoff.step",
+   "sha256": "a6195b9d0d7b4232a0c321cc10e403da811ad440cba5ee4a95c473663bc50244"
+  },
+  {
+   "file": "planex2d_cleanroom/impeller.step",
+   "sha256": "ccf87bd6ab3877f06781b1eb4e0fab7c775d88dff783ff028037103a5e80daa8"
+  },
+  {
+   "file": "planex2d_cleanroom/inclined-block.step",
+   "sha256": "d19770b10a6016894f4ef813fd2beeae272f8d4f34904e273edf4146e83bebb1"
+  },
+  {
+   "file": "planex2d_cleanroom/manifold-block.step",
+   "sha256": "70fa13fc0f22c87ee81709a1d32e50c01430c5a4ad7c5af57f391525a09dbf5d"
+  },
+  {
+   "file": "planex2d_cleanroom/pillow-block.step",
+   "sha256": "5c761c87d3819ec9ac2bf80a6298d6b39813a885ba8fd73811a315b02d492e87"
+  },
+  {
+   "file": "planex2d_cleanroom/pipe-flange.step",
+   "sha256": "722bc60d009b29179aa98088b3707151290f590df4ec8fa30c4579f46217b5c9"
+  },
+  {
+   "file": "planex2d_cleanroom/pump-cover.step",
+   "sha256": "0b7a85706a1d1ecdc9c00c7a79b7ea0e4d82aca6ef9a1f4d098186ba6d2203c1"
+  },
+  {
+   "file": "planex2d_cleanroom/pump-housing.step",
+   "sha256": "d493a5f739113820901e0521a72280f3af9ff42e30002a20264473511c2340ba"
+  },
+  {
+   "file": "planex2d_cleanroom/pump-rotors-drive.step",
+   "sha256": "429f1e2fff558aff37a2ecd96d0e759a2c6469007af9ec2fe68e289f5affbec0"
+  },
+  {
+   "file": "planex2d_cleanroom/pump-rotors-idler.step",
+   "sha256": "3f0ab4449fde1b94c9a51496b51974ff7a109844a57fd3e12fe775027be4a68c"
+  },
+  {
+   "file": "planex2d_cleanroom/pump-rotors.step",
+   "sha256": "710bc7e56ce0ea5e1e04092ff008ed00013d70d7686c9c19d691e85c212f6eca"
+  },
+  {
+   "file": "planex2d_cleanroom/rocker.step",
+   "sha256": "5b7c0d7a985e54f92008c3980ee00acb8837a7067112ad7dabc9883b7def6da2"
+  },
+  {
+   "file": "planex2d_cleanroom/saddle-support.step",
+   "sha256": "dd1bc78b045f588fd1b763536bd6d8ca146cfd06ddffdd49ffb7c7e63ca15bec"
+  },
+  {
+   "file": "planex2d_cleanroom/shaft-collar.step",
+   "sha256": "3c693e52a399ccf65ff9f7c8975b1f38730680ab0e50bd0bf124893a334e7d46"
+  },
+  {
+   "file": "planex2d_cleanroom/sheet-metal-bracket.step",
+   "sha256": "f6d7a7c24c4538c4fb9c8aa9b3feb9716a561c2783a4faaeb9c7483f81e0c496"
+  },
+  {
+   "file": "planex2d_cleanroom/spur-gear.step",
+   "sha256": "e34d3ec2858c936f027d3c6898f1afbf19365c3dedbf3a38c3269f9218ab900e"
+  },
+  {
+   "file": "planex2d_cleanroom/square-to-round.step",
+   "sha256": "95e3dd7a283e20dca35b01746cabe249967e29fb577b00c10a3989e7b49805b7"
+  },
+  {
+   "file": "planex2d_cleanroom/step-block.step",
+   "sha256": "41f4b4f6dffd2cbfca9268b68abcfc056eeee421df495063a790b5ad8432ad3f"
+  },
+  {
+   "file": "planex2d_cleanroom/stepped-shaft.step",
+   "sha256": "f1907408fc67997c85e14da2223d39c93a4029cdfbfd3bc7640d866dc0b9db67"
+  },
+  {
+   "file": "planex2d_cleanroom/twisted-impeller.step",
+   "sha256": "684baddd261711fbb6b5b55b18f2cc1649b72ec685a384c3e7d057abb6a2d7b7"
+  },
+  {
+   "file": "planex2d_cleanroom/v-belt-pulley.step",
+   "sha256": "767860ab77fd8650f9a593e6a21ce99a8d986eaa357190bd42612c8d29b7dae2"
+  },
+  {
+   "file": "text_to_cad/angle-bracket.step",
+   "sha256": "c056160beb6f2b6a2551b2449a2a066144f789a91e48661b536a1acb94ab2ba7"
+  },
+  {
+   "file": "text_to_cad/circular-flange.step",
+   "sha256": "3d8898362219921afa7cf0a18b4afe9a5239070aa5c14b4387ad7767737cf392"
+  },
+  {
+   "file": "text_to_cad/electronics-enclosure-base.step",
+   "sha256": "8448a2ae72a69f49076cc50ff38807874b90dd2febc9968d763a6a5816670c3e"
+  },
+  {
+   "file": "text_to_cad/guide-bar.step",
+   "sha256": "aa1e28d6c399932dbe64682f06b77e524500e8397237d2899f3b4ac74dbed26c"
+  },
+  {
+   "file": "text_to_cad/l-bracket.step",
+   "sha256": "8312c5a3a77427f1dc83016b529f0e929ce0776716e411b85ce58ee0918203e2"
+  },
+  {
+   "file": "text_to_cad/motorcycle-shock-absorber.step",
+   "sha256": "ac944e901b6b9cf0173ece846f1caa27a565de683105e948189b74a6a3ef09c3"
+  },
+  {
+   "file": "text_to_cad/mounting-plate.step",
+   "sha256": "1e71caba689593eb357ca6ac0108130c2655adfda280909db88f49a8baf3c750"
+  },
+  {
+   "file": "text_to_cad/perforated-plate.step",
+   "sha256": "796b67866ae0eed937f322432d8d32d6996cab9f359b77f9deaf30fb7e1e5cba"
+  },
+  {
+   "file": "text_to_cad/pivot-mount-plate.step",
+   "sha256": "181c4eb7d886b9b301a29ef4542445f91ed862057d0fc2ec97def86def21ec26"
+  },
+  {
+   "file": "text_to_cad/stepped-shaft-keyway.step",
+   "sha256": "587c4f4eaf5f9c28a74521aac5619b6ea51c0554735cb0bdd3f583d8b7cb9f95"
   },
   {
    "file": "ttt_inputs/sm-hanger.step",

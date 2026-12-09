@@ -15,7 +15,7 @@ fn corpus_dir() -> Option<std::path::PathBuf> {
 const QUANTITIES: [&str; 4] = ["volume", "area", "independent_area", "centroid"];
 
 /// A stored validation property that is wrong, exempted from the band: its file (under the
-/// fixtures), property, target and face count.
+/// fixtures, or under the corpus), property, target and face count.
 struct WrongReference {
     file: &'static str,
     property: u64,
@@ -24,13 +24,21 @@ struct WrongReference {
 }
 
 /// STC-06: the solid Body is explicitly selected by GISU #5080, but all three stored material
-/// properties (volume, area, centroid) are zero.
-const WRONG_REFERENCES: [WrongReference; 1] = [WrongReference {
-    file: "ap242/nist/nist_stc_06_asme1_ap242-e3.stp.gz",
-    property: 4097,
-    target: 4088,
-    faces: 144,
-}];
+/// properties (volume, area, centroid) are zero. The corpus holds a byte-identical copy.
+const WRONG_REFERENCES: [WrongReference; 2] = [
+    WrongReference {
+        file: "ap242/nist/nist_stc_06_asme1_ap242-e3.stp.gz",
+        property: 4097,
+        target: 4088,
+        faces: 144,
+    },
+    WrongReference {
+        file: "nist_ap242/nist_stc_06_asme1_ap242-e3.stp",
+        property: 4097,
+        target: 4088,
+        faces: 144,
+    },
+];
 
 /// Every committed file with distinct material validation properties, and its number of
 /// checks per quantity (volume, area, independent area, centroid). Copies that only
@@ -49,17 +57,22 @@ const COMMITTED: [(&str, [usize; 4]); 9] = [
 
 /// The surface-area scope of every product-level area on a part with independent sheets
 /// (file, property, scope). Both scopes are within the band for CTC-04 and FTC-07, so a
-/// changed scope rule would otherwise pass unnoticed.
+/// changed scope rule would otherwise pass unnoticed. The `nist_ap242/` corpus files are
+/// byte-identical copies of the committed AP242 fixtures, under the corpus names.
 const SCOPES: &[(&str, u64, &str)] = &[
     ("nist_ctc_02_asme1_ap242-e2.stp.gz", 22139, "solids"),
     ("nist_ctc_04_asme1_ap242.stp.gz", 18287, "solids"),
     ("nist_ftc_07_asme1_ap242-e2.stp.gz", 13668, "solids"),
     ("nist_stc_08_asme1_ap242-e3.stp.gz", 2609, "solids"),
+    ("nist_ctc_02_asme1_ap242.stp", 22139, "solids"),
+    ("nist_ctc_04_asme1_ap242.stp", 18287, "solids"),
+    ("nist_ftc_07_asme1_ap242-e2.stp", 13668, "solids"),
+    ("nist_stc_08_asme1_ap242-e3.stp", 2609, "solids"),
     ("nist_ctc_02_asme1_rc.stp", 20807, "solids and sheets"),
     ("nist_ctc_05_asme1_rd.stp", 6664, "solids and sheets"),
 ];
 
-fn check(path: &Path, failures: &mut Vec<String>, checks: &mut [usize; 4]) {
+fn check(path: &Path, failures: &mut Vec<String>, checks: &mut [usize; 4], assembly: &mut usize) {
     let raw = support::bytes(path).unwrap();
     if !String::from_utf8_lossy(&raw)
         .to_ascii_lowercase()
@@ -70,6 +83,7 @@ fn check(path: &Path, failures: &mut Vec<String>, checks: &mut [usize; 4]) {
     let key = path
         .strip_prefix(fixtures())
         .ok()
+        .or_else(|| path.strip_prefix(corpus_dir()?).ok())
         .map(|p| p.to_string_lossy().replace('\\', "/"));
     let known = WRONG_REFERENCES
         .iter()
@@ -139,6 +153,7 @@ fn check(path: &Path, failures: &mut Vec<String>, checks: &mut [usize; 4]) {
             }
         }
     }
+    *assembly += row["assembly_gvp"].as_array().unwrap().len();
     for p in row["unattached_gvp"].as_array().unwrap() {
         if QUANTITIES.iter().any(|q| p["reference"][q] != Value::Null) {
             failures.push(format!("{} unattached material GVP {p}", path.display()));
@@ -150,14 +165,17 @@ fn committed_geometric_validation_properties() {
     let mut failures = Vec::new();
     for (name, expected) in COMMITTED {
         let mut checks = [0; 4];
-        check(&fixtures().join(name), &mut failures, &mut checks);
+        check(&fixtures().join(name), &mut failures, &mut checks, &mut 0);
         if checks != expected {
             failures.push(format!("{name}: checks {checks:?}, expected {expected:?}"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
-const CORPUS_CHECKS: [usize; 4] = [6, 8, 0, 6];
+/// Checks per quantity (volume, area, independent area, centroid) over the pinned corpus.
+const CORPUS_CHECKS: [usize; 4] = [32, 34, 5, 32];
+/// Validation properties on an assembly's own product definition, pinned like the checks.
+const CORPUS_ASSEMBLY_GVP: usize = 6;
 
 #[test]
 fn corpus_geometric_validation_properties() {
@@ -171,9 +189,14 @@ fn corpus_geometric_validation_properties() {
     let mut paths = Vec::new();
     support::walk(&dir, &mut paths).unwrap();
     paths.sort();
-    let (mut failures, mut checks) = (Vec::new(), [0; 4]);
+    let (mut failures, mut checks, mut assembly) = (Vec::new(), [0; 4], 0);
     for path in paths {
-        check(&path, &mut failures, &mut checks);
+        check(&path, &mut failures, &mut checks, &mut assembly);
+    }
+    if assembly != CORPUS_ASSEMBLY_GVP {
+        failures.push(format!(
+            "corpus assembly-level GVPs {assembly}, expected {CORPUS_ASSEMBLY_GVP}"
+        ));
     }
     // The corpus is pinned (tests/corpus_files.rs), so its checks are too.
     if checks != CORPUS_CHECKS {

@@ -255,7 +255,7 @@ fn every_file_round_trips_with_step_io_records_and_extents() {
     let corpus = match common::corpus_dir() {
         Some(dir) => {
             let c = files(&dir, &[".step", ".stp", ".step.gz", ".stp.gz"]);
-            assert_eq!(c.len(), 100, "the corpus has 100 STEP files");
+            assert_eq!(c.len(), 181, "the corpus has 181 STEP files");
             c
         }
         None => {
