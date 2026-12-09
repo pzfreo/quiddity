@@ -1,6 +1,6 @@
 [package]
 name = "haecceity"
-version = "0.7.1-rc.3"
+version = "0.7.1"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/pzfreo/quiddity"
