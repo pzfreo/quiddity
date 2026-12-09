@@ -31,9 +31,10 @@ stored part again to have its levels' axes compared.
   Its two end faces still read as risers once the gear axis is horizontal (world-Z reading, as
   before), so it is not yet unchanged under that motion (#564).
 
-## 0.7.1-rc.3 (2026-12-08)
+## 0.7.1 (2026-12-09)
 
-The third release candidate for 0.7.1, for testing. Changes from 0.7.1-rc.2 follow. No public
+The code of 0.7.1-rc.3, unchanged. Changes from 0.7.1-rc.2 follow; the rc.2 and rc.1 entries
+below cover the rest since 0.7.0. No public
 Rust or Python API is removed or changed incompatibly: haecceity gains
 `measure::between_axis_values` and three `MeasureRefusal` variants (the enum is
 `non_exhaustive`), and `between` now measures from a cylindrical reference it used to refuse.
