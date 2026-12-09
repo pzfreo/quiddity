@@ -28,8 +28,11 @@ stored part again to have its levels' axes compared.
   about its gear axis that swapped two mirrored levels: all 17 cylindrical profiles came out
   adapted, positions moved about 2 mm, and 102 faces were not carried to themselves. It is now
   aligned by the motion itself (12 of 12 anchors), every profile and face carried to itself.
-  Its two end faces still read as risers once the gear axis is horizontal (world-Z reading, as
-  before), so it is not yet unchanged under that motion (#564).
+  Default correspondence, which recognises in the part's inferred frame, reads it unchanged
+  under that motion and under `rot_x90`. Read in the caller's axes, its levels and risers still
+  differ once the gear axis is horizontal, as for any part turned so its Z is no longer vertical:
+  those families are read along world Z by specification (docs/correspondence.md, "Limits")
+  (#564).
 
 ## 0.7.1 (2026-12-09)
 
