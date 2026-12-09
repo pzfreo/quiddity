@@ -131,11 +131,10 @@ impl PublishedFeatures {
     /// Read an exact intrinsic axis at fingerprint extraction, without constructing the
     /// serialized publication view. Already mapped vectors keep their established contract.
     pub(crate) fn fingerprint_axis(&self, id: &str, path: &str, value: &Value) -> Option<V3> {
-        self.pending
-            .get(id)?
-            .iter()
-            .any(|p| p == path)
-            .then_some(())?;
+        // A level's or riser's height axis is published with its height (`convert`).
+        let published =
+            |p: &String| p == path || (path == "height_axis" && (p == "z" || p == "z_lo"));
+        self.pending.get(id)?.iter().any(published).then_some(())?;
         Some(column(&self.motion, axis_index(value)?))
     }
 }

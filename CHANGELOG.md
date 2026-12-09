@@ -4,6 +4,33 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## Unreleased
+
+**Output changes.** The fingerprint `axis` of step levels changes in `quiddity FILE` and
+`quiddity fingerprints` on 370 of 843 inputs (138 of the 181 corpus files, 232 of the 662 in-repo
+STEP fixtures), e.g. [1, 0, 0] → [0, 0, −1]: it is now the level's true direction. Evidence is
+unchanged. `correspond` keeps every feature and face map, class and verdict on the 843 inputs
+against themselves and the 27 revision pairs both ways; alignment fields and match costs move,
+and on 30 parts compared with themselves `alternatives` gains face maps (every map main gave is
+kept), with `alignment.symmetric` now true on 5 of them (e.g. retaining-ring-din471-m10,
+radial_fin_housing) and flanged spools taken as 6-fold. Fingerprints stored by 0.7.1 or earlier read these levels' axes
+differently, so `correspond` does not compare a step level's axis across fingerprint versions or
+producers (a stored 0.5.5 fingerprint of an unchanged part stays unchanged); fingerprint the
+stored part again to have its levels' axes compared.
+
+### Fixed
+
+- A step level's fingerprint axis is its height direction in the file's axes. A level along the
+  frame's z publishes no `height_axis`, and its fingerprint had no axis; a level along the
+  frame's x or y kept the frame's letter, not taken through the frame's motion (flanged_spool's
+  horizontal level at z = 130 read [1, 0, 0]). An axis-less level paired by its position alone,
+  so pump-rotors-idler moved by `rot_zx_moved` was aligned by a turn 1.5° short of a half turn
+  about its gear axis that swapped two mirrored levels: all 17 cylindrical profiles came out
+  adapted, positions moved about 2 mm, and 102 faces were not carried to themselves. It is now
+  aligned by the motion itself (12 of 12 anchors), every profile and face carried to itself.
+  Its two end faces still read as risers once the gear axis is horizontal (world-Z reading, as
+  before), so it is not yet unchanged under that motion (#564).
+
 ## 0.7.1 (2026-12-09)
 
 The code of 0.7.1-rc.3, unchanged. Changes from 0.7.1-rc.2 follow; the rc.2 and rc.1 entries

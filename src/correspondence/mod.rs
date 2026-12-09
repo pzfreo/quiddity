@@ -935,11 +935,26 @@ pub fn correspond_with(
     for (which, f) in [(Revision::Old, old), (Revision::New, new)] {
         validate(which, f)?;
     }
-    let (motion, alignment, rivals) = align::align_all(old, new, th);
     // Measured values may differ when the formats do, or when different quiddities measured
     // them (a missing producer differs from a present one; two missing ones are the same).
     let cross_version =
         old.fingerprint_version != new.fingerprint_version || old.producer != new.producer;
+    // Before #564 a step level's axis was read in its frame's letters (or not at all along the
+    // frame's z), not in the file's axes: across versions or producers it is not compared.
+    let levelless = |f: &Fingerprints| {
+        (cross_version && f.features.iter().any(|x| x.family == "step_levels")).then(|| {
+            let mut f = f.clone();
+            for x in f.features.iter_mut().filter(|x| x.family == "step_levels") {
+                x.axis = None;
+            }
+            f
+        })
+    };
+    let old_levelless = levelless(old);
+    let new_levelless = levelless(new);
+    let old = old_levelless.as_ref().unwrap_or(old);
+    let new = new_levelless.as_ref().unwrap_or(new);
+    let (motion, alignment, rivals) = align::align_all(old, new, th);
     let ctx = |motion: Motion| Ctx {
         old,
         new,
