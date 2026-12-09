@@ -1541,3 +1541,34 @@ fn collinear_anchors_on_a_block_take_no_turn() {
         assert!(wrong.is_empty(), "{name}: {wrong:?}");
     }
 }
+
+/// A step level's fingerprint axis is its height direction in the caller's axes: a level with no
+/// `height_axis` (the frame's z) gets the frame's z, and every level's axis is mapped through the
+/// frame's motion, so it lies along the normals of its faces however the part is placed (#564).
+#[test]
+fn level_axes_are_their_faces_normals() {
+    let path = common::fixtures().join("revisions/block_end_rounded.new.step.gz");
+    let turned = [
+        [1.0, 0.0, 0.0, 123.456],
+        [0.0, 0.0, -1.0, -78.9],
+        [0.0, 1.0, 0.0, 41.3],
+    ];
+    for at in [quiddity::kernel::step::IDENTITY, turned] {
+        let part = quiddity::kernel::step::read_step_file_placed(&path, &at).unwrap();
+        let f = correspondence::recognise(&part).fingerprints;
+        let levels: Vec<_> = f
+            .features
+            .iter()
+            .filter(|x| x.family == "step_levels")
+            .collect();
+        assert!(!levels.is_empty());
+        for level in levels {
+            let axis = level.axis.unwrap_or_else(|| panic!("{level:?}"));
+            for &i in &level.faces {
+                let n = f.faces[i].normal.unwrap();
+                let along: f64 = (0..3).map(|k| axis[k] * n[k]).sum();
+                assert!((along.abs() - 1.0).abs() < 1e-9, "{level:?} face {i} {n:?}");
+            }
+        }
+    }
+}

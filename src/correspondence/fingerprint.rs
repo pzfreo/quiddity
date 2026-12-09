@@ -2096,8 +2096,13 @@ fn feature(
     {
         traits.insert("shape".into(), shape(fields.keys().map(String::as_str)));
     }
+    // A level's or riser's `height_axis` is left out when it is the frame's z (#564).
+    let frame_z = Value::from("z");
     for &(path, role) in table.fields {
-        let values = at(record, path);
+        let mut values = at(record, path);
+        if values.is_empty() && path == "height_axis" {
+            values.push(&frame_z);
+        }
         if values.is_empty() {
             continue;
         }
