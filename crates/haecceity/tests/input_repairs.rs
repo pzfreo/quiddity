@@ -41,16 +41,26 @@ fn corpus_and_named_parts_have_no_inverted_shell_repairs() {
         let found = common::parallel::map(&paths, |path| {
             let part = haecceity::read_step_file(path)
                 .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            // A solid with a face the side net refuses (#591) has no volume to audit.
+            let refused = |s: usize| {
+                part.solids[s]
+                    .faces
+                    .iter()
+                    .any(|&f| part.net_refusal(f).is_some())
+            };
             let nonpositive: Vec<_> = (0..part.solids.len())
                 .filter_map(|s| {
                     let volume = part.solid_mass(s).map(|m| m.0);
-                    (!volume.is_some_and(|v| v.is_finite() && v > 0.0)).then_some((s, volume))
+                    (!refused(s) && !volume.is_some_and(|v| v.is_finite() && v > 0.0))
+                        .then_some((s, volume))
                 })
                 .collect();
+            let net: Vec<_> = (0..part.solids.len()).filter(|&s| refused(s)).collect();
             (
                 part.solids.len(),
                 part.input_repairs().to_vec(),
                 nonpositive,
+                net,
             )
         });
         let solids: usize = found.iter().map(|r| r.0).sum();
@@ -71,6 +81,20 @@ fn corpus_and_named_parts_have_no_inverted_shell_repairs() {
             paths.len(),
             repairs.len()
         );
+        let net: Vec<_> = paths
+            .iter()
+            .zip(&found)
+            .filter(|(_, r)| !r.3.is_empty())
+            .map(|(p, _)| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        // Only the inventory file kept for its broken boundary: its loops on one plane are
+        // integrated with contradicting sides.
+        let expected: &[&str] = if name == "corpus" {
+            &["13975.step.gz"]
+        } else {
+            &[]
+        };
+        assert_eq!(net, expected, "{name}: solids the side net refuses");
         assert!(repairs.is_empty(), "{name}: {repairs:?}");
         assert!(nonpositive.is_empty(), "{name}: {nonpositive:?}");
     }

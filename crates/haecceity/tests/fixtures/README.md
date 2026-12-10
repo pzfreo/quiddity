@@ -75,3 +75,12 @@ its vertex cap, unconverged, as in 0.6.0; `an_unconverged_ribbon_is_meshed_once`
 quiddity corpus (Apache-2.0), cut down to one face: a cap of radius 57.25 mm from z = 16
 to the pole at z = 18, closed by a seam meridian. Its seam circle's start vertex lies a
 rounding error short of a turn, which once meshed the whole sphere (#501).
+
+## Side net (#591)
+
+`side_net/*.step` are synthetic analytic solids written by small Python generators in the
+PR #605 review, no third-party geometry. `bead_backAB.step` is a bead (two sphere caps,
+two seamed torus bands, both bands written backwards as OpenCascade writes them),
+volume 207.9147839…; `vd_b3_back.step` is a 10 mm box with that bead (three bands) as a
+void, volume 1000 − 207.9147839…; `box_flip1.step` is a 1 × 2 × 3 box whose top face sense
+alone is flipped (read naively, volume 4 instead of 6).

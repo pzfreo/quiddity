@@ -41,7 +41,7 @@ impl Part {
                 continue;
             }
             if !self
-                .solid_mass(solid)
+                .raw_solid_mass(solid)
                 .is_some_and(|(v, _)| v.is_finite() && v < 0.0)
             {
                 continue;
@@ -77,7 +77,7 @@ impl Part {
                     if !candidate.solid_is_valid(solid)
                         || inward_wires(candidate, solid) != Some(true)
                         || !candidate
-                            .solid_mass(solid)
+                            .raw_solid_mass(solid)
                             .is_some_and(|(v, _)| v.is_finite() && v > 0.0)
                     {
                         return false;

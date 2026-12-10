@@ -396,6 +396,10 @@ pub(super) struct FaceCache {
     pub(super) domain: OnceLock<Option<FaceDomain>>,
     pub(super) bounds: OnceLock<Bounds>,
     pub(super) mass: OnceLock<super::mass::FaceMass>,
+    /// The loop directions the integration publishing `mass` applied (#591).
+    pub(super) sides: OnceLock<super::mass::Recorded>,
+    /// The side net's verdict on the published mass ([`Part::net_refusal`]).
+    pub(super) net: OnceLock<Option<&'static str>>,
     pub(super) sphere_patch: OnceLock<Option<Box<super::mass::SpherePatch>>>,
     pub(super) moments: OnceLock<Option<super::mass::FaceMoments>>,
     pub(super) raw_moments: OnceLock<super::mass::RawMoments>,
@@ -579,6 +583,8 @@ pub struct Part {
     pub(super) integral_origin: Option<super::mass::IntegralOrigin>,
     pub(super) integral_reference: OnceLock<Option<(V3, f64)>>,
     pub(super) solid_inertias: super::mass::SolidInertiaCache,
+    /// The side net's loop readings and solid polarities.
+    pub(super) net: super::mass::NetCache,
 }
 
 impl Part {
@@ -648,6 +654,7 @@ impl Part {
             integral_origin: None,
             integral_reference: OnceLock::new(),
             solid_inertias: OnceLock::new(),
+            net: Default::default(),
         }
     }
 
@@ -733,6 +740,7 @@ impl Part {
             return self;
         }
         self.cache = self.faces.iter().map(|_| FaceCache::default()).collect();
+        self.net = Default::default();
         self.boundary_policy = super::mass::BoundaryPolicy::Recognition;
         self.integral_origin = self
             .integral_origin
@@ -1461,6 +1469,7 @@ impl Part {
             }
             self.cache[f] = FaceCache::default();
         }
+        self.net = Default::default();
         self.bad_faces = OnceLock::new();
         self.ray_face_boxes = OnceLock::new();
         self.ray_edges = OnceLock::new();
@@ -1482,6 +1491,7 @@ impl Part {
                 part.cache[f] = FaceCache::default();
             }
             part.solid_inertias = OnceLock::new();
+            part.net = Default::default();
             part.bad_faces = OnceLock::new();
             part.ray_face_boxes = OnceLock::new();
             part.ray_edges = OnceLock::new();

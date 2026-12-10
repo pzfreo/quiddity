@@ -252,7 +252,7 @@ impl Part {
         let b_face = &self.faces[b];
         match b_face.surface {
             Surface::Plane { frame } => {
-                self.face_terms(b)?;
+                self.raw_face_terms(b)?;
                 if self.measured_boundary(b).is_some() {
                     return None;
                 }

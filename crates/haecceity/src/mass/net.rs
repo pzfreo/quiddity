@@ -1,0 +1,769 @@
+//! The side net (#591): a face whose integrated region is not the region its file describes
+//! is refused, never answered.
+//!
+//! Each loop's integral is signed by a direction the integrator chooses from the loop's own
+//! parameter-space image (`direction_on`). On a closed surface the complement of a face has
+//! the same boundary, so a wrong image yields the complement with no other symptom. The net
+//! compares, per loop, the direction the published integration actually used with the side
+//! the file gives: the face's sense, times the loop's reading in the shell (an edge shared by
+//! two loops runs opposite ways in them). See [`Part::net_refusal`] for the decision.
+use super::{Part, Surface, V3, edge_interval, geom};
+use crate::sampling::CHORD_TOLERANCE;
+use std::cell::RefCell;
+use std::sync::OnceLock;
+
+/// What one publication of a face's mass integrated, loop by loop.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Recorded {
+    /// (loop, direction) for every direction the published integration applied.
+    directions: Vec<(usize, f64)>,
+    /// The integration chose its side from the face's geometry, not from a loop sign (a
+    /// spindle-torus cap, a closed spline without a boundary).
+    geometric: bool,
+}
+
+thread_local! {
+    /// Faces whose mass is being published on this thread, innermost last. A face's
+    /// integration can publish another face's (a spherical patch reads a neighbour's).
+    static RECORDING: RefCell<Vec<(usize, Recorded)>> = const { RefCell::new(Vec::new()) };
+}
+
+fn with_top(face: usize, f: impl FnOnce(&mut Recorded)) {
+    RECORDING.with(|stack| {
+        if let Some((top, recorded)) = stack.borrow_mut().last_mut()
+            && *top == face
+        {
+            f(recorded);
+        }
+    });
+}
+
+/// A loop direction the integration of `face` applied.
+pub(super) fn record_direction(face: usize, i: usize, direction: f64) {
+    with_top(face, |r| r.directions.push((i, direction)));
+}
+
+/// A new attempt at integrating `face` starts: an abandoned attempt's directions are not
+/// the published one's.
+pub(super) fn restart_directions(face: usize) {
+    with_top(face, |r| *r = Recorded::default());
+}
+
+/// The attempt in progress takes its side from the face's geometry.
+pub(super) fn record_geometric(face: usize) {
+    with_top(face, |r| {
+        *r = Recorded {
+            directions: Vec::new(),
+            geometric: true,
+        }
+    });
+}
+
+/// Run a publication of `face`'s mass, returning what its integration recorded.
+pub(super) fn recording<T>(face: usize, f: impl FnOnce() -> T) -> (T, Recorded) {
+    RECORDING.with(|stack| stack.borrow_mut().push((face, Recorded::default())));
+    struct Pop;
+    impl Drop for Pop {
+        fn drop(&mut self) {
+            RECORDING.with(|stack| stack.borrow_mut().pop());
+        }
+    }
+    let pop = Pop;
+    let out = f();
+    let recorded = RECORDING
+        .with(|stack| stack.borrow_mut().last_mut().map(std::mem::take))
+        .map_or_else(Recorded::default, |(_, r)| r);
+    drop(pop);
+    (out, recorded)
+}
+
+/// How a face's loops took their sides, against the file's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum FaceSide {
+    /// Every decided loop took the side the file gives.
+    Agree,
+    /// Every decided loop took the other side.
+    Oppose,
+    /// Some loops agree and some oppose.
+    Mixed,
+    /// A loop was integrated with both directions.
+    BothWays,
+    /// No loop decided: no non-seam loop, ambiguous readings or nothing recorded.
+    #[default]
+    Undecided,
+}
+
+/// How the shell reads a loop's direction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LoopReading {
+    AsWritten,
+    Reversed,
+    Ambiguous,
+}
+
+/// How a solid's file writes its face senses, read from its open faces' sides.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Polarity {
+    Normal,
+    Inverted,
+    /// Open faces sharing edges take opposite sides: some sense contradicts the shell. The
+    /// side most of them take, if any.
+    Mixed(Option<FaceSide>),
+    Unknown,
+}
+
+/// Part-level caches of the net, reset with the face caches by an orientation repair.
+#[derive(Debug, Default)]
+pub(crate) struct NetCache {
+    readings: OnceLock<Vec<Vec<LoopReading>>>,
+    polarity: OnceLock<Vec<OnceLock<Polarity>>>,
+}
+
+impl Part {
+    /// The loops' readings in the shell. An edge used by exactly two different loops must run
+    /// opposite ways in them; one whose two uses run the same way puts exactly one of the two
+    /// in reverse. Each connected set of loops is solved by propagation, and one of its two
+    /// solutions (one reverses the whole set against the other) is taken:
+    /// - the one the set's anchored loops give: a seamed face on a closed surface has its
+    ///   region fixed by the seam, so the direction its integration applies is the file's, and
+    ///   with its sense it gives the loop's reading. Anchors giving both solutions contradict
+    ///   each other: the set is ambiguous. OpenCascade writes the loops of seamed torus bands
+    ///   backwards (each uses its rim edges as its neighbours do): read through the shell, and
+    ///   by their own seams, they are reversed;
+    /// - without an anchor, the one reversing fewer loops, on a tie the one reversing fewer
+    ///   loops on open surfaces (whose loops fix their regions alone, so they are written as
+    ///   the face is); a set still tied is ambiguous.
+    ///
+    /// A set whose constraints contradict (an odd cycle) is ambiguous.
+    pub(super) fn loop_readings(&self) -> &[Vec<LoopReading>] {
+        self.net.readings.get_or_init(|| {
+            let mut index = Vec::new();
+            let mut node_of = Vec::with_capacity(self.faces.len());
+            for (f, fc) in self.faces.iter().enumerate() {
+                node_of.push((index.len()..index.len() + fc.loops.len()).collect::<Vec<_>>());
+                index.extend((0..fc.loops.len()).map(|_| f));
+            }
+            let mut uses: Vec<Vec<(usize, bool)>> = vec![Vec::new(); self.edges.len()];
+            for (f, fc) in self.faces.iter().enumerate() {
+                for (i, lp) in fc.loops.iter().enumerate() {
+                    for &(e, forward) in &lp.edges {
+                        uses[e].push((node_of[f][i], forward));
+                    }
+                }
+            }
+            let mut adjacent: Vec<Vec<(usize, bool)>> = vec![Vec::new(); index.len()];
+            for u in &uses {
+                if let &[(a, fa), (b, fb)] = u.as_slice()
+                    && a != b
+                {
+                    adjacent[a].push((b, fa == fb));
+                    adjacent[b].push((a, fa == fb));
+                }
+            }
+            let mut anchor_readings = std::collections::HashMap::<usize, Vec<LoopReading>>::new();
+            for f in (0..self.faces.len()).filter(|&f| self.anchored(f)) {
+                for (i, rho) in self.anchor_readings(f) {
+                    anchor_readings.entry(node_of[f][i]).or_default().push(rho);
+                }
+            }
+            let mut flip: Vec<Option<bool>> = vec![None; index.len()];
+            let mut state = vec![LoopReading::AsWritten; index.len()];
+            for start in 0..index.len() {
+                if flip[start].is_some() {
+                    continue;
+                }
+                flip[start] = Some(false);
+                let (mut set, mut stack, mut contradiction) = (vec![start], vec![start], false);
+                while let Some(n) = stack.pop() {
+                    let x = flip[n] == Some(true);
+                    for &(m, conflict) in &adjacent[n] {
+                        match flip[m] {
+                            None => {
+                                flip[m] = Some(x ^ conflict);
+                                set.push(m);
+                                stack.push(m);
+                            }
+                            Some(y) => contradiction |= y != x ^ conflict,
+                        }
+                    }
+                }
+                let count = |open_only: bool| {
+                    let flipped = set
+                        .iter()
+                        .filter(|&&n| !open_only || !self.surface_closed(index[n]))
+                        .map(|&n| flip[n] == Some(true));
+                    let (mut yes, mut no) = (0usize, 0usize);
+                    for f in flipped {
+                        if f { yes += 1 } else { no += 1 }
+                    }
+                    (yes, no)
+                };
+                // The solutions the anchored loops give: reading `rho` for a loop solved as
+                // `flipped` gives the solution reversing the flipped loops iff they agree.
+                let (mut votes_flipped, mut votes_rest) = (false, false);
+                for &n in &set {
+                    for rho in anchor_readings.get(&n).into_iter().flatten() {
+                        if (flip[n] == Some(true)) == (*rho == LoopReading::Reversed) {
+                            votes_flipped = true;
+                        } else {
+                            votes_rest = true;
+                        }
+                    }
+                }
+                // Which solution: reverse the loops solved as flipped (`Some(true)`), or the rest.
+                let choice = match count(false) {
+                    _ if contradiction || votes_flipped && votes_rest => None,
+                    _ if votes_flipped || votes_rest => Some(votes_flipped),
+                    (yes, no) if yes != no => Some(yes < no),
+                    _ => match count(true) {
+                        (yes, no) if yes != no => Some(yes < no),
+                        _ => None,
+                    },
+                };
+                for &n in &set {
+                    state[n] = match choice {
+                        None => LoopReading::Ambiguous,
+                        Some(flipped_reversed) if (flip[n] == Some(true)) == flipped_reversed => {
+                            LoopReading::Reversed
+                        }
+                        Some(_) => LoopReading::AsWritten,
+                    };
+                }
+            }
+            node_of
+                .iter()
+                .map(|row| row.iter().map(|&n| state[n]).collect())
+                .collect()
+        })
+    }
+
+    /// Whether the face's surface is closed: every side of its parameter rectangle is glued to
+    /// the opposite side (a period, a closed spline) or collapses to a point (a pole). Only
+    /// there does a face's complement have the same boundary.
+    pub(super) fn surface_closed(&self, face: usize) -> bool {
+        match &self.faces[face].surface {
+            Surface::Sphere { .. } | Surface::Torus { .. } => true,
+            Surface::Freeform { surface, .. } => {
+                let spans = self.face_closed_spans(face);
+                let (u0, u1, v0, v1) = surface.domain();
+                let (lo, hi) = surface.control_bounds();
+                let tiny = 1e-9 * geom::dist(lo, hi).max(f64::MIN_POSITIVE);
+                let point = |f: &dyn Fn(f64) -> V3| {
+                    let first = f(0.0);
+                    (1..=8).all(|k| geom::dist(f(f64::from(k) / 8.0), first) <= tiny)
+                };
+                let side_u = |u: f64| point(&|s| surface.value(u, v0 + (v1 - v0) * s));
+                let side_v = |v: f64| point(&|s| surface.value(u0 + (u1 - u0) * s, v));
+                (spans.0.is_finite() || side_u(u0) && side_u(u1))
+                    && (spans.1.is_finite() || side_v(v0) && side_v(v1))
+            }
+            _ => false,
+        }
+    }
+
+    /// Edges the face uses once (seams, used twice, bound nothing: the face is on both sides).
+    fn boundary_uses(&self, face: usize) -> impl Fn(usize) -> bool + '_ {
+        move |e| {
+            self.faces[face]
+                .loops
+                .iter()
+                .flat_map(|lp| &lp.edges)
+                .filter(|x| x.0 == e)
+                .count()
+                == 1
+        }
+    }
+
+    /// Whether the face is anchored: on a closed surface, bounded, with a seam (an edge it uses
+    /// twice), so its seam fixes its region whatever direction its loops are read in.
+    fn anchored(&self, face: usize) -> bool {
+        let fc = &self.faces[face];
+        let mut uses = std::collections::HashMap::<usize, usize>::new();
+        for &(e, _) in fc.loops.iter().flat_map(|lp| &lp.edges) {
+            *uses.entry(e).or_default() += 1;
+        }
+        uses.values().any(|&n| n == 2)
+            && uses.values().any(|&n| n == 1)
+            && self.surface_closed(face)
+    }
+
+    /// The readings an anchored face's integration gives its bounding loops: a direction `d`
+    /// applied under sense `s` reads the loop as written when `d == s`.
+    fn anchor_readings(&self, face: usize) -> Vec<(usize, LoopReading)> {
+        let Some(recorded) = self.recorded(face) else {
+            return Vec::new();
+        };
+        if recorded.geometric {
+            return Vec::new();
+        }
+        let sense = if self.faces[face].reversed { -1.0 } else { 1.0 };
+        let once = self.boundary_uses(face);
+        recorded
+            .directions
+            .iter()
+            .filter(|&&(i, _)| {
+                self.faces[face].loops[i]
+                    .edges
+                    .iter()
+                    .any(|&(e, _)| once(e))
+            })
+            .map(|&(i, d)| {
+                let rho = if d == sense {
+                    LoopReading::AsWritten
+                } else {
+                    LoopReading::Reversed
+                };
+                (i, rho)
+            })
+            .collect()
+    }
+
+    /// The directions the integration publishing the face's mass applied, publishing it first;
+    /// `None` when the face has no mass.
+    fn recorded(&self, face: usize) -> Option<&Recorded> {
+        static NONE: Recorded = Recorded {
+            directions: Vec::new(),
+            geometric: false,
+        };
+        self.raw_face_terms(face)?;
+        Some(self.cache[face].sides.get().unwrap_or(&NONE))
+    }
+
+    /// The face's side as the integration that published its mass took it.
+    fn face_side(&self, face: usize, recorded: &Recorded) -> FaceSide {
+        let fc = &self.faces[face];
+        if recorded.geometric {
+            return FaceSide::Agree;
+        }
+        let sense = if fc.reversed { -1.0 } else { 1.0 };
+        // A sphere's spatial patch takes the side as the file writes it.
+        let sphere = recorded.directions.is_empty() && matches!(fc.surface, Surface::Sphere { .. });
+        let readings = &self.loop_readings()[face];
+        let once = self.boundary_uses(face);
+        let (mut agree, mut oppose, mut both) = (0, 0, 0);
+        for (i, lp) in fc.loops.iter().enumerate() {
+            if !lp.edges.iter().any(|&(e, _)| once(e)) {
+                continue;
+            }
+            let rho = match readings[i] {
+                LoopReading::AsWritten => 1.0,
+                LoopReading::Reversed => -1.0,
+                LoopReading::Ambiguous => continue,
+            };
+            let want = sense * rho;
+            let (mut same, mut other) = (sphere && sense == want, sphere && sense != want);
+            for &(_, d) in recorded.directions.iter().filter(|x| x.0 == i) {
+                same |= d == want;
+                other |= d != want;
+            }
+            match (same, other) {
+                (true, false) => agree += 1,
+                (false, true) => oppose += 1,
+                (true, true) => both += 1,
+                (false, false) => {}
+            }
+        }
+        match (agree, oppose) {
+            _ if both > 0 => FaceSide::BothWays,
+            (0, 0) => FaceSide::Undecided,
+            (_, 0) => FaceSide::Agree,
+            (0, _) => FaceSide::Oppose,
+            _ => FaceSide::Mixed,
+        }
+    }
+
+    fn published_side(&self, face: usize) -> Option<FaceSide> {
+        Some(self.face_side(face, self.recorded(face)?))
+    }
+
+    /// How the solid's file writes its senses, from its faces on open surfaces: their loops
+    /// fix their regions alone, so only a sense can turn them. A closed face's side is what is
+    /// in question, so it never decides.
+    fn solid_polarity(&self, solid: usize) -> Polarity {
+        let cache = self
+            .net
+            .polarity
+            .get_or_init(|| self.solids.iter().map(|_| OnceLock::new()).collect());
+        *cache[solid].get_or_init(|| {
+            let (mut agree, mut oppose) = (0usize, 0usize);
+            for &f in &self.solids[solid].faces {
+                if self.surface_closed(f) {
+                    continue;
+                }
+                match self.published_side(f) {
+                    Some(FaceSide::Agree) => agree += 1,
+                    Some(FaceSide::Oppose) => oppose += 1,
+                    _ => {}
+                }
+            }
+            match (agree, oppose) {
+                (0, 0) => Polarity::Unknown,
+                (_, 0) => Polarity::Normal,
+                (0, _) => Polarity::Inverted,
+                _ => Polarity::Mixed(match agree.cmp(&oppose) {
+                    std::cmp::Ordering::Greater => Some(FaceSide::Agree),
+                    std::cmp::Ordering::Less => Some(FaceSide::Oppose),
+                    std::cmp::Ordering::Equal => None,
+                }),
+            }
+        })
+    }
+
+    /// Why the side net refuses the face's integrals, or `None` when it accepts them (and
+    /// when the face has no integral to refuse). The verdict depends only on the file: the
+    /// senses, the loops' readings in the shell ([`Part::loop_readings`]) and the side they give
+    /// each face, against the side its integration took. In order:
+    /// - `contract`: a boundary edge on a periodic surface winds a different number of turns
+    ///   than the polyline the integration unwrapped (`turns_differ`);
+    /// - `both-ways`: a loop was integrated with both directions;
+    /// - `closed-undecided`: a face on a closed surface with a boundary edge, none of whose
+    ///   loops decides its side (there the complement is a valid region too);
+    /// - `closed-mixed`, `open-mixed`: some loops take the file's side and some the other;
+    /// - `complement`: a face on a closed surface, not anchored by a seam, is accepted only
+    ///   when it takes the file's side in a solid whose open faces do too (or decide nothing).
+    ///   Where the open faces oppose, the senses contradict a closed face's: turning its sense
+    ///   alone turns its region to the complement, so no reading of the file makes it whole;
+    /// - `sense`: open faces sharing edges take opposite sides, so some senses contradict the
+    ///   shell; those on the side fewer of them take (all of them on a tie) are refused;
+    /// - `anchor`: a face anchored by a seam gives its loops their readings, so it takes their
+    ///   side; it is accepted when its solid's open faces do too (or decide nothing, or most
+    ///   of them do), as they must in a sound shell whatever its senses;
+    /// - any other face on an open surface fixes its own region, and is accepted unless its
+    ///   region reaches a free side of the surface while its side differs from its solid's
+    ///   polarity (`open-free-side`).
+    #[doc(hidden)]
+    pub fn net_refusal(&self, face: usize) -> Option<&'static str> {
+        *self.cache[face]
+            .net
+            .get_or_init(|| self.compute_net_refusal(face))
+    }
+
+    fn compute_net_refusal(&self, face: usize) -> Option<&'static str> {
+        let side = self.published_side(face)?;
+        if self.boundary_breaks_contract(face) {
+            return Some("contract");
+        }
+        let closed = self.surface_closed(face);
+        let polarity = || {
+            self.faces[face]
+                .solid
+                .filter(|&s| s < self.solids.len())
+                .map_or(Polarity::Unknown, |s| self.solid_polarity(s))
+        };
+        match side {
+            FaceSide::BothWays => Some("both-ways"),
+            FaceSide::Undecided => {
+                let once = self.boundary_uses(face);
+                let bounded = self.faces[face]
+                    .loops
+                    .iter()
+                    .flat_map(|lp| &lp.edges)
+                    .any(|&(e, _)| once(e));
+                (closed && bounded).then_some("closed-undecided")
+            }
+            FaceSide::Mixed => Some(if closed { "closed-mixed" } else { "open-mixed" }),
+            FaceSide::Agree | FaceSide::Oppose if closed && !self.anchored(face) => {
+                let whole = self.takes_its_written_side(face)
+                    && matches!(
+                        (side, polarity()),
+                        (FaceSide::Agree, Polarity::Normal | Polarity::Unknown)
+                            | (FaceSide::Oppose, Polarity::Inverted)
+                    );
+                (!whole).then_some("complement")
+            }
+            // An anchor gave its loops their readings, so it agrees with them; a sound shell's
+            // open faces then agree too (turning every sense turns both), and open faces
+            // opposing it show its integration or its sense against the shell.
+            FaceSide::Agree | FaceSide::Oppose if closed => {
+                let whole = side == FaceSide::Agree
+                    && matches!(
+                        polarity(),
+                        Polarity::Normal
+                            | Polarity::Unknown
+                            | Polarity::Mixed(Some(FaceSide::Agree))
+                    );
+                (!whole).then_some("anchor")
+            }
+            FaceSide::Agree | FaceSide::Oppose => match polarity() {
+                Polarity::Mixed(majority) if majority != Some(side) => Some("sense"),
+                polarity => {
+                    let matches = matches!(
+                        (side, polarity),
+                        (FaceSide::Agree, Polarity::Normal | Polarity::Unknown)
+                            | (FaceSide::Oppose, Polarity::Inverted)
+                    );
+                    // Ask the polarity only of a region reaching a free side: an open face
+                    // that does not is its own loops' region whatever its sense says.
+                    (!matches && self.domain_reaches_free_side(face)).then_some("open-free-side")
+                }
+            },
+        }
+    }
+
+    /// Whether every bounding loop of the face was integrated over the side its own sense
+    /// gives it as written: the region the face's own record describes.
+    fn takes_its_written_side(&self, face: usize) -> bool {
+        let Some(recorded) = self.recorded(face) else {
+            return false;
+        };
+        let sense = if self.faces[face].reversed { -1.0 } else { 1.0 };
+        let once = self.boundary_uses(face);
+        recorded.geometric
+            || recorded.directions.iter().all(|&(i, d)| {
+                d == sense
+                    || !self.faces[face].loops[i]
+                        .edges
+                        .iter()
+                        .any(|&(e, _)| once(e))
+            })
+    }
+
+    /// Whether any boundary edge of the face, on a surface periodic in u or v, winds a
+    /// different number of turns than the polyline the integration unwrapped into parameter
+    /// space (`turns_differ`).
+    fn boundary_breaks_contract(&self, face: usize) -> bool {
+        let fc = &self.faces[face];
+        let periods = self.periods(face);
+        if periods.iter().all(Option::is_none) {
+            return false;
+        }
+        let boundary = self.measured_boundary(face);
+        let once = self.boundary_uses(face);
+        fc.loops.iter().flat_map(|lp| &lp.edges).any(|&(e, _)| {
+            if !once(e) {
+                return false;
+            }
+            let ed = &self.edges[e];
+            let line = boundary
+                .and_then(|b| b.edges.get(&e))
+                .and_then(|trim| trim.samples(&fc.surface, ed))
+                .map_or(ed.samples.as_slice(), |s| s.points.as_slice());
+            self.turns_differ(face, periods, e, line)
+        })
+    }
+
+    fn periods(&self, face: usize) -> [Option<f64>; 2] {
+        use std::f64::consts::TAU;
+        match &self.faces[face].surface {
+            Surface::Cylinder { .. } | Surface::Cone { .. } => [Some(TAU), None],
+            Surface::Torus { .. } => [Some(TAU), Some(TAU)],
+            Surface::Freeform { .. } => {
+                let (u, v) = self.face_closed_spans(face);
+                [u.is_finite().then_some(u), v.is_finite().then_some(v)]
+            }
+            _ => [None, None],
+        }
+    }
+
+    /// Whether `line`, the polyline standing for edge `e` on the face's surface, and the
+    /// exact edge curve turn a different number of times round a periodic parameter. The
+    /// integration unwraps the polyline by the nearest turn between consecutive points, which
+    /// is right only while the curve moves less than half a period between them (a helix
+    /// sampled at whole turns loses them all, #594). The exact curve is walked densely enough
+    /// that no step can: 8(p + 1) steps per polynomial span of a degree-p spline (its angle
+    /// about an axis turns at most p/2 times in a span), 64 per turn of a conic, 16 along a
+    /// line. Increments at a singular point (an apex, a pole), where the parameter is
+    /// arbitrary, are read in neither walk.
+    fn turns_differ(&self, face: usize, periods: [Option<f64>; 2], e: usize, line: &[V3]) -> bool {
+        use geom::Curve;
+        let surface = &self.faces[face].surface;
+        let ed = &self.edges[e];
+        if line.len() < 2 {
+            return false;
+        }
+        let (a, b) = edge_interval(&ed.curve, ed.start, ed.end, ed.same_sense, ed.is_closed());
+        let steps: Vec<f64> = match &ed.curve {
+            Curve::Nurbs(c) => {
+                let per = 8 * (c.degree() + 1);
+                let (lo, hi) = (a.min(b), a.max(b));
+                let mut knots: Vec<f64> = std::iter::once(lo)
+                    .chain(c.breaks().into_iter().filter(|&k| k > lo && k < hi))
+                    .chain(std::iter::once(hi))
+                    .collect();
+                if b < a {
+                    knots.reverse();
+                }
+                let mut out = vec![knots[0]];
+                for w in knots.windows(2) {
+                    out.extend((1..=per).map(|k| w[0] + (w[1] - w[0]) * k as f64 / per as f64));
+                }
+                out
+            }
+            Curve::Line { .. } => (0..=16)
+                .map(|k| a + (b - a) * f64::from(k) / 16.0)
+                .collect(),
+            _ => {
+                let n = ((b - a).abs() / std::f64::consts::TAU * 64.0)
+                    .ceil()
+                    .max(16.0) as usize;
+                (0..=n).map(|k| a + (b - a) * k as f64 / n as f64).collect()
+            }
+        };
+        let exact: Vec<V3> = steps.iter().map(|&t| ed.curve.value(t)).collect();
+        let walk = |points: &[V3], k: usize, period: f64| -> Option<f64> {
+            let (mut previous, mut total) = (None::<f64>, 0.0);
+            for &p in points {
+                let (u, v) = surface.parameters(p, None)?;
+                let (su, sv) = surface.partials(u, v);
+                let scale = 1.0 + geom::norm(p);
+                if geom::norm(su) <= 1e-7 * scale || geom::norm(sv) <= 1e-7 * scale {
+                    previous = None;
+                    continue;
+                }
+                let x = if k == 0 { u } else { v };
+                if let Some(q) = previous {
+                    let d = x - q;
+                    total += d - period * (d / period).round();
+                }
+                previous = Some(x);
+            }
+            Some(total)
+        };
+        periods.iter().enumerate().any(|(k, period)| {
+            period.is_some_and(|period| {
+                matches!(
+                    (walk(&exact, k, period), walk(line, k, period)),
+                    (Some(e), Some(p)) if (e - p).abs() > 0.5 * period
+                )
+            })
+        })
+    }
+
+    /// Whether the face's measured region reaches a free side of its surface (a side of the
+    /// parameter rectangle neither glued nor collapsed, or infinity along a cylinder or cone)
+    /// away from its edges. A face's region is bounded by its edges, so such a region is not
+    /// the face. A plane's parity regions are bounded by the loops; a surface it cannot probe
+    /// is taken to reach one.
+    fn domain_reaches_free_side(&self, face: usize) -> bool {
+        const PROBES: usize = 32;
+        let fc = &self.faces[face];
+        let surface = &fc.surface;
+        if matches!(surface, Surface::Plane { .. }) {
+            return false;
+        }
+        let Some(domain) = self.domain_on(face, self.measured_boundary(face)) else {
+            return true;
+        };
+        let probe = |k: usize| (k as f64 + 0.5) / PROBES as f64;
+        match *surface {
+            Surface::Cylinder { .. } | Surface::Cone { .. } => {
+                let (v0, v1) = domain.v_range();
+                let span = (v1 - v0).max(1.0);
+                // Never across a cone's apex, onto its other nappe.
+                let apex = match *surface {
+                    Surface::Cone {
+                        radius, semi_angle, ..
+                    } => Some(-radius / semi_angle.sin()),
+                    _ => None,
+                };
+                (0..PROBES).any(|k| {
+                    let u = std::f64::consts::TAU * probe(k);
+                    [v1 + 4.0 * span, v0 - 4.0 * span].into_iter().any(|v| {
+                        !apex.is_some_and(|a| (v - a) * (v0 - a) < 0.0) && domain.contains(u, v)
+                    })
+                })
+            }
+            Surface::Freeform { surface: ref s, .. } => {
+                let spans = self.face_closed_spans(face);
+                let (u0, u1, v0, v1) = s.domain();
+                let (lo, hi) = s.control_bounds();
+                let tiny = 1e-9 * geom::dist(lo, hi).max(f64::MIN_POSITIVE);
+                let collapsed = |f: &dyn Fn(f64) -> V3| {
+                    let first = f(0.0);
+                    (1..=8).all(|k| geom::dist(f(f64::from(k) / 8.0), first) <= tiny)
+                };
+                let near_edge = |p: V3| {
+                    fc.loops.iter().flat_map(|lp| &lp.edges).any(|&(e, _)| {
+                        self.edges[e]
+                            .samples
+                            .windows(2)
+                            .any(|w| segment_distance(p, w[0], w[1]) <= 4.0 * CHORD_TOLERANCE)
+                    })
+                };
+                let (du, dv) = (1e-7 * (u1 - u0), 1e-7 * (v1 - v0));
+                let side = |fixed_u: bool, at: f64| {
+                    (0..PROBES).any(|k| {
+                        let (u, v) = if fixed_u {
+                            (at, v0 + (v1 - v0) * probe(k))
+                        } else {
+                            (u0 + (u1 - u0) * probe(k), at)
+                        };
+                        domain.contains(u, v) && !near_edge(s.value(u, v))
+                    })
+                };
+                (spans.0.is_infinite()
+                    && (!collapsed(&|t| s.value(u0, v0 + (v1 - v0) * t)) && side(true, u0 + du)
+                        || !collapsed(&|t| s.value(u1, v0 + (v1 - v0) * t)) && side(true, u1 - du)))
+                    || (spans.1.is_infinite()
+                        && (!collapsed(&|t| s.value(u0 + (u1 - u0) * t, v0))
+                            && side(false, v0 + dv)
+                            || !collapsed(&|t| s.value(u0 + (u1 - u0) * t, v1))
+                                && side(false, v1 - dv)))
+            }
+            _ => true,
+        }
+    }
+
+    /// Whether the net refuses the face ([`Part::net_refusal`]).
+    pub(super) fn net_refused(&self, face: usize) -> bool {
+        self.net_refusal(face).is_some()
+    }
+}
+
+fn segment_distance(p: V3, a: V3, b: V3) -> f64 {
+    let ab = geom::sub(b, a);
+    let length = geom::dot(ab, ab);
+    let t = if length > 0.0 {
+        (geom::dot(geom::sub(p, a), ab) / length).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    geom::dist(p, geom::add(a, geom::scale(ab, t)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Turn contract: the torus rims of a ring elbow, sampled densely, turn as their circles do;
+    /// stepped by 4π/3 (more than half a turn between points, as a helix seeded at whole turns
+    /// is, #594) the polyline unwraps to a turn the other way, and is refused.
+    #[test]
+    fn a_polyline_stepping_over_half_a_turn_breaks_the_contract() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/torus_elbow_seamless_reversed_bound.step");
+        let part = crate::step::read_step_file(&path).unwrap();
+        let face = part
+            .faces
+            .iter()
+            .position(|f| matches!(f.surface, Surface::Torus { .. }))
+            .unwrap();
+        let periods = part.periods(face);
+        let rims: Vec<usize> = part.faces[face]
+            .loops
+            .iter()
+            .map(|lp| lp.edges[0].0)
+            .collect();
+        assert_eq!(rims.len(), 2);
+        for e in rims {
+            let edge = &part.edges[e];
+            assert!(
+                !part.turns_differ(face, periods, e, &edge.samples),
+                "edge {e}"
+            );
+            let geom::Curve::Circle { frame, radius } = edge.curve else {
+                panic!("the rims are circles");
+            };
+            let aliased: Vec<V3> = (0..=3)
+                .map(|k| {
+                    let (s, c) = (4.0 * std::f64::consts::PI / 3.0 * f64::from(k)).sin_cos();
+                    std::array::from_fn(|i| {
+                        frame.origin[i] + radius * (c * frame.x[i] + s * frame.y[i])
+                    })
+                })
+                .collect();
+            assert!(part.turns_differ(face, periods, e, &aliased), "edge {e}");
+        }
+        assert!(!part.boundary_breaks_contract(face));
+    }
+}

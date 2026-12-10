@@ -359,8 +359,13 @@ fn independent_inversion_repairs_but_first_outward_mixed_face_skips_repair() {
                     face.reversed = !face.reversed;
                 }
             }
-            let before = raw.solid_mass(0).unwrap();
-            assert!(before.0 < 0.0);
+            // A mixed shell's senses contradict its shell: the side net refuses it (#591).
+            let before = raw.solid_mass(0);
+            if mixed {
+                assert_eq!(before, None);
+            } else {
+                assert!(before.unwrap().0 < 0.0);
+            }
             let repaired = raw.repair_inverted_shells();
             assert_eq!(imported.input_repairs(), repaired.input_repairs());
             assert_eq!(imported.solid_mass(0), repaired.solid_mass(0));
@@ -370,7 +375,7 @@ fn independent_inversion_repairs_but_first_outward_mixed_face_skips_repair() {
             // face-order-independent mixed repair.
             if mixed {
                 assert!(repaired.input_repairs().is_empty());
-                assert_eq!(repaired.solid_mass(0).unwrap(), before);
+                assert_eq!(repaired.solid_mass(0), None);
                 for (i, face) in repaired.faces.iter().enumerate() {
                     assert_eq!(
                         face.reversed,
@@ -708,13 +713,13 @@ fn mixed_shaft_repair_documents_the_first_outward_witness_limit() {
         }
         solids[0].faces.rotate_left(rotation);
         let raw = haecceity::Part::new(faces, original.edges.clone(), solids);
-        let before = raw.solid_mass(0).unwrap();
-        assert!(before.0 < 0.0, "rotation {rotation}");
+        // The mixed shell's senses contradict its shell: the side net refuses it (#591).
+        assert_eq!(raw.solid_mass(0), None, "rotation {rotation}");
         let part = raw.repair_inverted_shells();
         let retained = [15, 16, 21, 22].contains(&rotation);
         if retained {
             assert!(part.input_repairs().is_empty(), "rotation {rotation}");
-            assert_eq!(part.solid_mass(0).unwrap(), before);
+            assert_eq!(part.solid_mass(0), None, "rotation {rotation}");
         } else {
             assert_eq!(
                 part.input_repairs(),
