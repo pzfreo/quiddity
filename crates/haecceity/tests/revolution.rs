@@ -651,13 +651,18 @@ fn mixed_shaft_repair_documents_the_first_outward_witness_limit() {
 }
 
 /// Issue #593: a circle tangent to the axis, revolved part of a turn, is bounded by a horn torus
-/// (major = minor) whose two boundary circles meet at its apex, where u is arbitrary. The face
-/// must span the revolved angle, not its complement: Pappus's volume θRπr², area θR·2πr plus the
-/// two end disks, and the centroid on the bisector at the disk's centroid radius.
+/// (major = minor) whose two boundary circles meet at its apex, where u is arbitrary. The vertex
+/// there is off the apex by round-off, as written files have it, in a few directions: its foot
+/// point's u is then whatever that direction gives. The face must span the revolved angle, not
+/// its complement: Pappus's volume θRπr², area θR·2πr plus the two end disks, and the centroid
+/// on the bisector at the disk's centroid radius.
 #[test]
 fn horn_torus_through_its_apex_spans_the_revolved_angle() {
     let r = 1.5;
-    for theta in [PI / 2.0, PI] {
+    for (theta, foot) in [PI / 2.0, PI]
+        .into_iter()
+        .flat_map(|theta| [1.0, 3.2, 4.1, 5.0].map(|foot: f64| (theta, foot)))
+    {
         let (s, c) = theta.sin_cos();
         let p = |v: [f64; 3]| format!("({:?},{:?},{:?})", v[0], v[1], v[2]);
         let n_end = [-s, c, 0.0];
@@ -671,7 +676,7 @@ FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n\
 #10=(NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT());\n\
 #11=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-7),#8,'distance_accuracy_value','');\n\
 #12=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#11)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#8,#9,#10)) REPRESENTATION_CONTEXT('','3D'));\n\
-#20=CARTESIAN_POINT('',(0.,0.,0.));\n#21=VERTEX_POINT('',#20);\n\
+#19=CARTESIAN_POINT('',{vertex});\n#20=CARTESIAN_POINT('',(0.,0.,0.));\n#21=VERTEX_POINT('',#19);\n\
 #22=DIRECTION('',(0.,0.,1.));\n#23=DIRECTION('',(1.,0.,0.));\n\
 #24=AXIS2_PLACEMENT_3D('',#20,#22,#23);\n#25=TOROIDAL_SURFACE('',#24,{r:?},{r:?});\n\
 #30=DIRECTION('',(0.,-1.,0.));\n#31=AXIS2_PLACEMENT_3D('',#20,#30,#23);\n#32=PLANE('',#31);\n\
@@ -693,13 +698,18 @@ ENDSEC;\nEND-ISO-10303-21;\n",
             er = p([c, s, 0.0]),
             ner = p([-c, -s, 0.0]),
             centre = p([r * c, r * s, 0.0]),
+            vertex = p([1e-15 * foot.cos(), 1e-15 * foot.sin(), 0.0]),
         );
         let part = haecceity::read_step(text.as_bytes()).unwrap();
         let disk = PI * r * r;
         let (volume, area) = part.solid_mass(0).expect("the solid has a mass");
-        close(&format!("θ = {theta} volume"), volume, theta * r * disk);
         close(
-            &format!("θ = {theta} area"),
+            &format!("θ = {theta}, foot {foot}: volume"),
+            volume,
+            theta * r * disk,
+        );
+        close(
+            &format!("θ = {theta}, foot {foot}: area"),
             area,
             theta * r * 2.0 * PI * r + 2.0 * disk,
         );
@@ -709,7 +719,7 @@ ENDSEC;\nEND-ISO-10303-21;\n",
         let want = [rho * (theta / 2.0).cos(), rho * (theta / 2.0).sin(), 0.0];
         assert!(
             geom::dist(centroid, want) <= 1e-9 * r,
-            "θ = {theta} centroid {centroid:?} vs {want:?}"
+            "θ = {theta}, foot {foot}: centroid {centroid:?} vs {want:?}"
         );
     }
 }
