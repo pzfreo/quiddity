@@ -449,8 +449,9 @@ impl Surface {
         }
     }
 
-    /// The v of the singular line near (·, v) — a sphere's pole or a cone's apex, where u is
-    /// undefined and a boundary through the point runs along the whole u line — if any.
+    /// The v of the singular line near (·, v) — a sphere's pole, or the apex of a cone or of a
+    /// horn or spindle torus, where u is undefined and a boundary through the point runs along
+    /// the whole u line — if any.
     pub fn singular_v(&self, v: f64) -> Option<f64> {
         match *self {
             // Within a degree of the pole the angle swings too fast for boundary samples to
@@ -462,6 +463,16 @@ impl Surface {
                 radius, semi_angle, ..
             } if (radius + v * semi_angle.sin()).abs() < 1e-7 * (1.0 + radius) => {
                 Some(-radius / semi_angle.sin())
+            }
+            // A horn or spindle torus (major ≤ minor) meets its axis where major + minor·cos v
+            // = 0, at v = ±acos(−major/minor) (π for a horn torus): an apex like a cone's.
+            Surface::Torus { major, minor, .. }
+                if (major + minor * v.cos()).abs() < 1e-7 * (1.0 + minor) =>
+            {
+                let apex = (-major / minor).clamp(-1.0, 1.0).acos();
+                let near = |a: f64| nearest_turn(a, v);
+                let (a, b) = (near(apex), near(-apex));
+                Some(if (a - v).abs() <= (b - v).abs() { a } else { b })
             }
             _ => None,
         }

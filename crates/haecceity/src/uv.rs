@@ -963,15 +963,17 @@ impl Part {
             if let Some(points) = &points {
                 route_collapsed_sides(&f.surface, collapsed, points, &mut raw);
             }
-            let (raw, placed) =
-                if matches!(f.surface, Surface::Sphere { .. } | Surface::Cone { .. }) {
-                    let (raw, placed) = route_singular_points(&f.surface, raw, f.reversed);
-                    (raw, Some(placed))
-                } else {
-                    // These carriers have no singular-v routing. Their existing
-                    // sample origins already are the identity placement map.
-                    (raw, None)
-                };
+            let (raw, placed) = if matches!(
+                f.surface,
+                Surface::Sphere { .. } | Surface::Cone { .. } | Surface::Torus { .. }
+            ) {
+                let (raw, placed) = route_singular_points(&f.surface, raw, f.reversed);
+                (raw, Some(placed))
+            } else {
+                // These carriers have no singular-v routing. Their existing
+                // sample origins already are the identity placement map.
+                (raw, None)
+            };
             let mut pts = raw;
             let mut previous = None;
             for point in &mut pts {
