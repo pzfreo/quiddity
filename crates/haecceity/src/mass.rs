@@ -1223,18 +1223,31 @@ impl Part {
     /// through such a shell depends on the point it is measured from; one that moves with the
     /// part keeps the volume unchanged by a placement, as OpenCascade's is.
     ///
-    /// `None` when a void shell the file declares would add volume (a `wrongly_oriented_void`
-    /// the import could not prove and repair).
+    /// `None` when the solid is refused ([`Part::solid_volume_refused`]).
     pub fn solid_mass(&self, solid: usize) -> Option<(f64, f64)> {
-        if self.declared_void_adds_volume(solid) {
-            return None;
-        }
+        let mass = self.shell_mass(&self.solids[solid].faces)?;
+        (!self.volume_refused(solid, mass.0)).then_some(mass)
+    }
+
+    /// Whether solid *solid*'s volume is refused, by [`Part::solid_mass`], [`Part::solid_inertia`]
+    /// and [`Part::volume_centroid`]: a void shell the file declares would add volume (a
+    /// `wrongly_oriented_void` the import could not prove and repair), or the solid declares
+    /// voids and its signed volume is negative after the import's repairs (#607). Neither is
+    /// ever a correct answer. A solid without declared voids keeps its signed volume, negative
+    /// for an inside-out shell.
+    pub fn solid_volume_refused(&self, solid: usize) -> bool {
         self.shell_mass(&self.solids[solid].faces)
+            .is_some_and(|(v, _)| self.volume_refused(solid, v))
+    }
+
+    fn volume_refused(&self, solid: usize, volume: f64) -> bool {
+        (volume < 0.0 && self.declared_void_shells(solid) > 0)
+            || self.declared_void_adds_volume(solid)
     }
 
     /// Whether a void shell solid *solid* declares has a positive signed volume, so would add
     /// to the solid's volume rather than subtract.
-    pub(crate) fn declared_void_adds_volume(&self, solid: usize) -> bool {
+    fn declared_void_adds_volume(&self, solid: usize) -> bool {
         self.declared_void_faces(solid).into_iter().any(|faces| {
             self.shell_mass(faces)
                 .is_some_and(|(v, _)| !v.is_finite() || v > 0.0)
@@ -2982,7 +2995,8 @@ impl Part {
     }
 
     /// The volume and centre of mass of all the part's solids together (`BRepGProp::
-    /// VolumeProperties` of the solids), or `None` where a face cannot be integrated; a void's
+    /// VolumeProperties` of the solids), or `None` where a face cannot be integrated or a solid
+    /// is refused ([`Part::solid_volume_refused`]); a void's
     /// faces subtract, as in [`Part::solid_mass`]. Shallow spherical patches use the
     /// same local chart as [`Part::solid_inertia`] when accepted. If the chart declines,
     /// the volume and centroid fall back to the legacy integration.
@@ -3005,7 +3019,8 @@ impl Part {
             .solids
             .iter()
             .flat_map(|solid| &solid.faces)
-            .any(|&face| self.net_refused(face)))
+            .any(|&face| self.net_refused(face))
+            && !(0..self.solids.len()).any(|solid| self.solid_volume_refused(solid)))
         .then_some(centroid)
     }
 

@@ -85,4 +85,8 @@ volume 207.9147839…; `vd_b3_back.step` is a 10 mm box with that bead (three ba
 void, volume 1000 − 207.9147839…; `box_flip1.step` is a 1 × 2 × 3 box whose top face sense
 alone is flipped (read naively, volume 4 instead of 6). `void_b3_back.step` (#607) is
 `vd_b3_back.step` with the void's faces and wires reversed under the same
-`ORIENTED_CLOSED_SHELL .F.`, from the same review's generator (read naively, 1000 + bead).
+`ORIENTED_CLOSED_SHELL .F.`, from the same review's generator (read naively, 1000 + bead). `ball_wrong.step`
+and `inv_c.step` come from the #607 review's generator (`gen.py`, synthetic): a 40 mm box
+with a spherical void (r = 7) facing into the material, and the box with its outer shell
+inward and two cube voids (10 mm facing inward, 6 mm outward); read naively 65436.76 and
+−65216 for 62563.24 and 62784.

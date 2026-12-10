@@ -1367,6 +1367,13 @@ impl Part {
         self.declared_voids.get(solid).map_or(0, Vec::len)
     }
 
+    /// The faces of solid *solid* outside its declared void shells: its outer shell.
+    pub(super) fn declared_outer_faces(&self, solid: usize) -> &[usize] {
+        let faces = &self.solids[solid].faces;
+        let voids: usize = self.declared_voids.get(solid).map_or(0, |v| v.iter().sum());
+        &faces[..faces.len().saturating_sub(voids)]
+    }
+
     /// The faces of each void shell solid *solid* declares, in file order.
     pub(super) fn declared_void_faces(&self, solid: usize) -> Vec<&[usize]> {
         let Some(counts) = self.declared_voids.get(solid) else {
@@ -1471,18 +1478,18 @@ impl Part {
 
     pub(super) fn record_inverted_shell_repair(&mut self, solid: usize, reverse_wires: bool) {
         let faces = self.solids[solid].faces.clone();
-        self.reverse_faces(
-            &faces,
-            reverse_wires,
-            format!("solid {solid}: inverted closed shell repaired"),
-        );
+        self.reverse_faces(&faces, reverse_wires);
+        self.record_input_repair(format!("solid {solid}: inverted closed shell repaired"));
     }
 
-    /// Reverse *faces* (and their wires with them if *reverse_wires*), recording *repair*.
-    pub(super) fn reverse_faces(&mut self, faces: &[usize], reverse_wires: bool, repair: String) {
+    pub(super) fn record_input_repair(&mut self, repair: String) {
+        self.input_repairs.push(repair);
+    }
+
+    /// Reverse *faces*, and their wires with them if *reverse_wires*.
+    pub(super) fn reverse_faces(&mut self, faces: &[usize], reverse_wires: bool) {
         self.integral_origin = None;
         self.solid_inertias = OnceLock::new();
-        self.input_repairs.push(repair);
         // Domains can use the face sense to choose a periodic band; no derived answer from
         // the input orientation may survive the repair.
         for &f in faces {

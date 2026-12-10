@@ -97,10 +97,11 @@ impl Part {
     /// add volume. One whose signed volume is positive (ISO 10303-59 `wrongly_oriented_void`: its
     /// faces, after the `ORIENTED_CLOSED_SHELL` sense, point into the material) is read as if
     /// that sense were the other way, its faces and wires reversed together as the reader's own
-    /// flip does, when every face of it is proved inward by ray parity against the whole solid.
-    /// The repair is recorded. An unproved one is left as read, and [`Part::solid_mass`]
-    /// refuses the solid. Runs after the outer-shell repair, which reverses a void with the rest
-    /// of a globally inverted solid.
+    /// flip does, when every face of it is proved inward by ray parity against the whole solid,
+    /// the solid's outer shell has a positive signed volume, and the reversed void then measures
+    /// negative. Only a repair that takes effect is recorded. Anything else is left as read, and
+    /// [`Part::solid_mass`] refuses the solid. Runs after the outer-shell repair, which reverses
+    /// a void with the rest of a globally inverted solid.
     fn repair_wrongly_oriented_voids(mut self) -> Self {
         for solid in 0..self.solids.len() {
             let candidates: Vec<Vec<usize>> = self
@@ -112,7 +113,12 @@ impl Part {
                 })
                 .map(<[usize]>::to_vec)
                 .collect();
-            if candidates.is_empty() || !self.solid_is_valid(solid) {
+            if candidates.is_empty()
+                || !self.solid_is_valid(solid)
+                || !self
+                    .shell_mass_by_raw(self.declared_outer_faces(solid))
+                    .is_some_and(|(v, _)| v.is_finite() && v > 0.0)
+            {
                 continue;
             }
             let repairs: Vec<_> = {
@@ -127,11 +133,20 @@ impl Part {
                     .collect()
             };
             for faces in repairs {
-                self.reverse_faces(
-                    &faces,
-                    true,
-                    format!("solid {solid}: wrongly oriented void shell reversed"),
-                );
+                let origin = self.integral_origin.take();
+                self.reverse_faces(&faces, true);
+                if self
+                    .shell_mass(&faces)
+                    .is_some_and(|(v, _)| v.is_finite() && v < 0.0)
+                {
+                    self.record_input_repair(format!(
+                        "solid {solid}: wrongly oriented void shell reversed"
+                    ));
+                } else {
+                    // Not taking effect (the side net still refuses it): restore it as read.
+                    self.reverse_faces(&faces, true);
+                    self.integral_origin = origin;
+                }
             }
         }
         self

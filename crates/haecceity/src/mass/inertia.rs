@@ -100,7 +100,7 @@ impl Part {
     }
 
     fn compute_solid_inertia(&self, solid: usize) -> Option<SolidInertia> {
-        if self.declared_void_adds_volume(solid) {
+        if self.solid_volume_refused(solid) {
             return None;
         }
         let faces = self.solids[solid].faces.as_slice();
