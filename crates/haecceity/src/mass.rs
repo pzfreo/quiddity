@@ -1226,32 +1226,44 @@ impl Part {
     /// `None` when the solid is refused ([`Part::solid_volume_refused`]).
     pub fn solid_mass(&self, solid: usize) -> Option<(f64, f64)> {
         let mass = self.shell_mass(&self.solids[solid].faces)?;
-        (!self.volume_refused(solid, mass.0)).then_some(mass)
+        (!self.volume_refused(solid, mass.0, mass.1)).then_some(mass)
     }
 
     /// Whether solid *solid*'s volume is refused, by [`Part::solid_mass`], [`Part::solid_inertia`]
-    /// and [`Part::volume_centroid`]: a void shell the file declares would add volume (a
-    /// `wrongly_oriented_void` the import could not prove and repair), or the solid declares
-    /// voids and its signed volume is negative after the import's repairs (#607). Neither is
-    /// ever a correct answer. A solid without declared voids keeps its signed volume, negative
-    /// for an inside-out shell.
+    /// and [`Part::volume_centroid`] (#607). Only a solid that declares voids (`BREP_WITH_VOIDS`)
+    /// is refused, when its volume cannot be honoured:
+    /// - a declared void shell does not measure negative by more than 1e-6·A^{3/2}, A its area
+    ///   (about 1e-5 of the volume of a sphere of that area): a `wrongly_oriented_void` the
+    ///   import could not prove and repair, or a void of mixed face senses, whose signed volume
+    ///   means nothing;
+    /// - the outer shell's and the voids' signed volumes do not add up to the solid's, within
+    ///   1e-6·A^{3/2} of the solid's whole area;
+    /// - or its signed volume is negative after the import's repairs.
+    ///
+    /// None of these is ever a correct answer. A solid without declared voids keeps its signed
+    /// volume, negative for an inside-out shell.
     pub fn solid_volume_refused(&self, solid: usize) -> bool {
         self.shell_mass(&self.solids[solid].faces)
-            .is_some_and(|(v, _)| self.volume_refused(solid, v))
+            .is_some_and(|(v, a)| self.volume_refused(solid, v, a))
     }
 
-    fn volume_refused(&self, solid: usize, volume: f64) -> bool {
-        (volume < 0.0 && self.declared_void_shells(solid) > 0)
-            || self.declared_void_adds_volume(solid)
-    }
-
-    /// Whether a void shell solid *solid* declares has a positive signed volume, so would add
-    /// to the solid's volume rather than subtract.
-    fn declared_void_adds_volume(&self, solid: usize) -> bool {
-        self.declared_void_faces(solid).into_iter().any(|faces| {
-            self.shell_mass(faces)
-                .is_some_and(|(v, _)| !v.is_finite() || v > 0.0)
-        })
+    fn volume_refused(&self, solid: usize, volume: f64, area: f64) -> bool {
+        let voids = self.declared_void_faces(solid);
+        if voids.is_empty() {
+            return false;
+        }
+        let tolerance = |area: f64| 1e-6 * area.powf(1.5);
+        let mut sum = match self.shell_mass(self.declared_outer_faces(solid)) {
+            Some((v, _)) => v,
+            None => return true,
+        };
+        for faces in voids {
+            match self.shell_mass(faces) {
+                Some((v, a)) if v < -tolerance(a) => sum += v,
+                _ => return true,
+            }
+        }
+        !(volume >= 0.0 && (volume - sum).abs() <= tolerance(area))
     }
 
     /// Signed volume and area of closed, oriented shells. An outer shell has positive

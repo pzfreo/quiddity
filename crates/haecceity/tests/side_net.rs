@@ -219,10 +219,12 @@ fn a_wrongly_oriented_void_is_reversed() {
 /// whose spherical void (r = 7, one seam-and-pole face) faces into the material and cannot be
 /// proved inward, so the void would add volume. `inv_c.step`: the box's outer shell faces
 /// inward, with one void facing inward and one outward; no repair applies (the void repair
-/// needs an outward outer shell) and the signed volume stays negative.
+/// needs an outward outer shell) and the signed volume stays negative. `m3_135.step`: a cube
+/// void with three of its six faces flipped, each with its wires, whose signed volume is about
+/// zero, so it would subtract nothing.
 #[test]
 fn an_unrepaired_void_or_negative_volume_is_refused() {
-    for name in ["ball_wrong.step", "inv_c.step"] {
+    for name in ["ball_wrong.step", "inv_c.step", "m3_135.step"] {
         let part = fixture(name);
         assert!(part.input_repairs().is_empty(), "{name}");
         assert!(part.solid_volume_refused(0), "{name}");
