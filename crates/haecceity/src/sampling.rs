@@ -48,11 +48,13 @@ pub fn sample_edge(curve: &Curve, start: V3, end: V3, same_sense: bool, closed: 
             .ceil()
             .max(4.0) as usize,
     };
+    let breaks = interior_breaks(curve, (a, b));
     let params: Vec<f64> = (0..=n).map(|i| a + (b - a) * i as f64 / n as f64).collect();
     let mut out = vec![curve.value(a)];
     for w in params.windows(2) {
         refine(
             curve,
+            &breaks,
             (w[0], out[out.len() - 1]),
             (w[1], curve.value(w[1])),
             0,
@@ -67,18 +69,69 @@ pub fn sample_edge(curve: &Curve, start: V3, end: V3, same_sense: bool, closed: 
     out
 }
 
+/// A B-spline's knots strictly inside `interval`, ascending, repeated a period on for a closed
+/// curve an edge runs across; empty for other curves.
+fn interior_breaks(curve: &Curve, (a, b): (f64, f64)) -> Vec<f64> {
+    let Curve::Nurbs(n) = curve else {
+        return vec![];
+    };
+    let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+    let (d0, d1) = n.domain();
+    let period = d1 - d0;
+    let breaks = n.breaks();
+    let turns = if n.is_closed() {
+        ((lo - d0) / period).floor() as i64..=((hi - d0) / period).ceil() as i64
+    } else {
+        0..=0
+    };
+    let mut out: Vec<f64> = turns
+        .flat_map(|k| breaks.iter().map(move |t| t + k as f64 * period))
+        .filter(|t| *t > lo && *t < hi)
+        .collect();
+    out.sort_by(f64::total_cmp);
+    out.dedup();
+    out
+}
+
 /// Append the samples after *lo* up to and including *hi*, splitting while the chord's midpoint
-/// strays from the curve by more than the tolerance.
-fn refine(curve: &Curve, lo: (f64, V3), hi: (f64, V3), depth: usize, out: &mut Vec<V3>) {
+/// strays from the curve by more than the tolerance. The midpoint alone can alias: a helix seeded
+/// at whole turns has every seed and midpoint on one line. So a chord is also split while the
+/// curve at a B-spline knot inside it (`breaks`, ascending) strays from the chord; between knots
+/// the curve is a single low-degree piece, which cannot wind round unseen.
+fn refine(
+    curve: &Curve,
+    breaks: &[f64],
+    lo: (f64, V3),
+    hi: (f64, V3),
+    depth: usize,
+    out: &mut Vec<V3>,
+) {
     let tm = 0.5 * (lo.0 + hi.0);
     let pm = curve.value(tm);
     let chord_mid = geom::scale(geom::add(lo.1, hi.1), 0.5);
-    if depth < MAX_REFINE_DEPTH && geom::dist(pm, chord_mid) > CHORD_TOLERANCE {
-        refine(curve, lo, (tm, pm), depth + 1, out);
-        refine(curve, (tm, pm), hi, depth + 1, out);
+    if depth < MAX_REFINE_DEPTH
+        && (geom::dist(pm, chord_mid) > CHORD_TOLERANCE || knot_strays(curve, breaks, lo, hi))
+    {
+        refine(curve, breaks, lo, (tm, pm), depth + 1, out);
+        refine(curve, breaks, (tm, pm), hi, depth + 1, out);
     } else {
         out.push(hi.1);
     }
+}
+
+/// Whether the curve at a knot strictly between the chord's ends lies farther than the tolerance
+/// from the chord.
+fn knot_strays(curve: &Curve, breaks: &[f64], lo: (f64, V3), hi: (f64, V3)) -> bool {
+    let (t0, t1) = if lo.0 <= hi.0 {
+        (lo.0, hi.0)
+    } else {
+        (hi.0, lo.0)
+    };
+    let first = breaks.partition_point(|t| *t <= t0);
+    breaks[first..]
+        .iter()
+        .take_while(|t| **t < t1)
+        .any(|&t| crate::mesh::segment_distance(curve.value(t), lo.1, hi.1) > CHORD_TOLERANCE)
 }
 
 /// Exact extremes of a circle arc along each of *dirs* — the samples alone would undercut a
@@ -211,6 +264,7 @@ pub fn sampled_extremes(curve: &Curve, (a, b): (f64, f64), samples: &[V3], dirs:
 mod tests {
     use super::*;
     use crate::geom::Frame;
+    use crate::nurbs::NurbsCurve;
 
     fn unit_circle() -> Curve {
         Curve::Circle {
@@ -247,6 +301,49 @@ mod tests {
         for w in samples.windows(2) {
             let mid = geom::scale(geom::add(w[0], w[1]), 0.5);
             assert!(1.0 - geom::norm(mid) <= CHORD_TOLERANCE * 1.0001);
+        }
+    }
+
+    #[test]
+    fn a_coil_seeded_at_whole_turns_is_still_sampled_round() {
+        // 32 turns of radius 3 rising 1.2 per turn, as rational quadratic quarter arcs: the 16
+        // uniform seeds and their midpoints all fall at whole turns, on one line (#594).
+        let (r, rise) = (3.0, 1.2 / 4.0);
+        let quarters = 128;
+        let corner = std::f64::consts::FRAC_1_SQRT_2;
+        let mut points = vec![];
+        let mut weights = vec![];
+        let mut knots = vec![0.0; 3];
+        for k in 0..quarters {
+            let (a, b) = (k as f64 * PI / 2.0, (k + 1) as f64 * PI / 2.0);
+            let z = k as f64 * rise;
+            points.push([r * a.cos(), r * a.sin(), z]);
+            points.push([
+                r * (a.cos() + b.cos()),
+                r * (a.sin() + b.sin()),
+                z + 0.5 * rise,
+            ]);
+            weights.extend([1.0, corner]);
+            if k > 0 {
+                knots.extend([k as f64; 2]);
+            }
+        }
+        points.push([r, 0.0, quarters as f64 * rise]);
+        weights.push(1.0);
+        knots.extend([quarters as f64; 3]);
+        let curve = Curve::Nurbs(NurbsCurve::new(2, points, weights, knots).unwrap());
+        let (start, end) = (curve.value(0.0), curve.value(quarters as f64));
+        let samples = sample_edge(&curve, start, end, true, false);
+        for k in 0..=quarters {
+            let p = curve.value(k as f64);
+            let off = samples
+                .windows(2)
+                .map(|w| crate::mesh::segment_distance(p, w[0], w[1]))
+                .fold(f64::INFINITY, f64::min);
+            assert!(
+                off <= CHORD_TOLERANCE,
+                "quarter {k} is {off} off the samples"
+            );
         }
     }
 }
