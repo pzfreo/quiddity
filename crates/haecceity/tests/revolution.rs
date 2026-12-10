@@ -48,6 +48,93 @@ fn close(context: &str, got: f64, want: f64) {
     );
 }
 
+/// Issue #592: a rational semicircle from pole to pole, swept by SURFACE_OF_REVOLUTION, is a
+/// sphere whose B-spline sides collapse at both ends of v. A plane cuts a cap from it at either
+/// pole; the cap's one loop runs round the axis and, along its seam, through the pole the cap
+/// reaches. The north cap (v = 1) read from the south pole measured the rest of the sphere.
+/// Each cap must have its own area 2πR(R − h), volume πH²(3R − H)/3 and centroid on the axis
+/// at 3(2R − H)²/(4(3R − H)) from the centre (H = R − h, the cap's height).
+#[test]
+fn pole_to_pole_revolution_caps_reach_their_own_pole() {
+    let (big, h) = (2.0_f64, 1.0_f64);
+    let a = (big * big - h * h).sqrt();
+    let w = std::f64::consts::FRAC_1_SQRT_2;
+    for north in [true, false] {
+        let z = if north { h } else { -h };
+        let p = |v: [f64; 3]| format!("({:?},{:?},{:?})", v[0], v[1], v[2]);
+        // The seam runs pole → rim; the cap's loop is seam, rim circle, seam back, the rim
+        // circle anticlockwise from above for the north cap (the face lies left of it seen
+        // from outside) and clockwise for the south.
+        let (circle_in_cap, plane_sense, plane_edge) = if north {
+            (".T.", ".F.", ".F.")
+        } else {
+            (".F.", ".T.", ".T.")
+        };
+        let pole = [0.0, 0.0, if north { big } else { -big }];
+        // The seam's circle in the xz plane: (R cos t, 0, R sin t), t from the pole to the rim.
+        let (seam_axis, seam_x) = if north {
+            ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0])
+        } else {
+            ([0.0, -1.0, 0.0], [0.0, 0.0, -1.0])
+        };
+        let text = format!(
+            "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\n\
+FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n\
+#1=APPLICATION_CONTEXT('');\n#2=PRODUCT_CONTEXT('',#1,'mechanical');\n#3=PRODUCT('p','p','',(#2));\n\
+#4=PRODUCT_DEFINITION_FORMATION('','',#3);\n#5=PRODUCT_DEFINITION_CONTEXT('part definition',#1,'design');\n\
+#6=PRODUCT_DEFINITION('design','',#4,#5);\n#7=PRODUCT_DEFINITION_SHAPE('','',#6);\n\
+#8=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n#9=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));\n\
+#10=(NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT());\n\
+#11=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-7),#8,'distance_accuracy_value','');\n\
+#12=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#11)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#8,#9,#10)) REPRESENTATION_CONTEXT('','3D'));\n\
+#20=CARTESIAN_POINT('',(0.,0.,0.));\n#21=DIRECTION('',(0.,0.,1.));\n#22=DIRECTION('',(1.,0.,0.));\n\
+#23=AXIS2_PLACEMENT_3D('',#20,#21,#22);\n#24=AXIS1_PLACEMENT('',#20,#21);\n\
+#30=CARTESIAN_POINT('',(0.,0.,{nb:?}));\n#31=CARTESIAN_POINT('',({b:?},0.,{nb:?}));\n\
+#32=CARTESIAN_POINT('',({b:?},0.,0.));\n#33=CARTESIAN_POINT('',({b:?},0.,{b:?}));\n#34=CARTESIAN_POINT('',(0.,0.,{b:?}));\n\
+#35=(BOUNDED_CURVE() B_SPLINE_CURVE(2,(#30,#31,#32,#33,#34),.UNSPECIFIED.,.F.,.F.) B_SPLINE_CURVE_WITH_KNOTS((3,2,3),(0.,0.5,1.),.UNSPECIFIED.) CURVE() GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_CURVE((1.,{w:?},1.,{w:?},1.)) REPRESENTATION_ITEM(''));\n\
+#36=SURFACE_OF_REVOLUTION('',#35,#24);\n\
+#40=CARTESIAN_POINT('',{rim});\n#41=VERTEX_POINT('',#40);\n#42=CARTESIAN_POINT('',{pole});\n#43=VERTEX_POINT('',#42);\n\
+#44=CARTESIAN_POINT('',(0.,0.,{z:?}));\n#45=AXIS2_PLACEMENT_3D('',#44,#21,#22);\n#46=CIRCLE('',#45,{a:?});\n\
+#47=EDGE_CURVE('',#41,#41,#46,.T.);\n\
+#48=DIRECTION('',{seam_axis});\n#49=DIRECTION('',{seam_x});\n#50=AXIS2_PLACEMENT_3D('',#20,#48,#49);\n\
+#51=CIRCLE('',#50,{b:?});\n#52=EDGE_CURVE('',#43,#41,#51,.T.);\n\
+#53=ORIENTED_EDGE('',*,*,#52,.T.);\n#54=ORIENTED_EDGE('',*,*,#47,{circle_in_cap});\n#55=ORIENTED_EDGE('',*,*,#52,.F.);\n\
+#56=EDGE_LOOP('',(#53,#54,#55));\n#57=FACE_OUTER_BOUND('',#56,.T.);\n#58=ADVANCED_FACE('cap',(#57),#36,.T.);\n\
+#60=PLANE('',#45);\n#61=ORIENTED_EDGE('',*,*,#47,{plane_edge});\n#62=EDGE_LOOP('',(#61));\n\
+#63=FACE_OUTER_BOUND('',#62,.T.);\n#64=ADVANCED_FACE('cut',(#63),#60,{plane_sense});\n\
+#70=CLOSED_SHELL('',(#58,#64));\n#71=MANIFOLD_SOLID_BREP('',#70);\n\
+#72=ADVANCED_BREP_SHAPE_REPRESENTATION('',(#23,#71),#12);\n#73=SHAPE_DEFINITION_REPRESENTATION(#7,#72);\n\
+ENDSEC;\nEND-ISO-10303-21;\n",
+            b = big,
+            nb = -big,
+            rim = p([a, 0.0, z]),
+            pole = p(pole),
+            seam_axis = p(seam_axis),
+            seam_x = p(seam_x),
+        );
+        let part = haecceity::read_step(text.as_bytes()).unwrap();
+        let which = if north { "north" } else { "south" };
+        let height = big - h;
+        let cap = 2.0 * PI * big * height;
+        let [area, _] = part.face_mass(0).expect("the cap has an area");
+        close(&format!("{which} cap: face area"), area, cap);
+        let (volume, total) = part.solid_mass(0).expect("the solid has a mass");
+        close(
+            &format!("{which} cap: volume"),
+            volume,
+            PI * height * height * (3.0 * big - height) / 3.0,
+        );
+        close(&format!("{which} cap: area"), total, cap + PI * a * a);
+        let (_, centroid) = part.volume_centroid().expect("the solid has a centroid");
+        let along = 3.0 * (2.0 * big - height).powi(2) / (4.0 * (3.0 * big - height));
+        let want = [0.0, 0.0, if north { along } else { -along }];
+        assert!(
+            geom::dist(centroid, want) <= 1e-9 * big,
+            "{which} cap: centroid {centroid:?} vs {want:?}"
+        );
+    }
+}
+
 #[test]
 fn revolution_shafts_and_cone_have_analytic_mass_and_moments() {
     for (name, volume, area, centroid) in [
