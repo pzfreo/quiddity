@@ -27,7 +27,7 @@ Two sets use a different measure, so they are separate:
 | Check | Count | Measure | Within | % | Misses | % | What the misses are |
 |---|---:|---|---:|---:|---:|---:|---|
 | NIST [7] values stored by CAD makers [8] | 73 checks (12 files) | relative error ≤ 10⁻³ | 70 | 95.89% | 3 | 4.11% | all one file whose stored values are zero |
-| Moments of inertia against springrep [2] | 4,333 single-solid | relative error ≤ 10⁻⁷ | 4,310 | 99.47% | 23 | 0.53% | 23 hair-thin overlapping-shape slivers (volumes 10⁻¹¹ to 10⁻⁶ mm³) whose volume, area and centre of gravity match; OpenCascade agrees with quiddity on all 23 to 2·10⁻⁶. The 57 multi-solid files also return tensors; the 79 refused solids in the table above have none |
+| Moments of inertia against springrep [2] | 4,333 single-solid | relative error ≤ 10⁻⁷ | 4,310 | 99.47% | 23 | 0.53% | 23 hair-thin overlapping-shape slivers (volumes about 10⁻¹¹ to 10⁻⁶ mm³) whose volume, area and centre of gravity match; OpenCascade agrees with quiddity on all 23 to 2·10⁻⁶. The 57 multi-solid files also return tensors; the 81 with no answer in the table above have none |
 
 The 0.5.1 benchmark ([docs/benchmarks/v0.5.1-measurements.md](benchmarks/v0.5.1-measurements.md)) ran 18 NIST files and 106 checks, 103 within 0.1%. This run covers the 12 files that store values among those we ran; the same file, STC-06, accounts for the misses in both.
 
