@@ -60,7 +60,7 @@ impl Part {
                 })
                 .collect();
             if sides.iter().all(|&s| s == Side::Inward) {
-                if let Some(reverse_wires) = inward_wires(&self, solid) {
+                if let Some(reverse_wires) = inward_wires(&self, &self.solids[solid].faces) {
                     self.record_inverted_shell_repair(solid, reverse_wires);
                 }
             } else if !sides.contains(&Side::Unproved) {
@@ -75,7 +75,7 @@ impl Part {
                     .collect();
                 self.try_mixed_normal_repair(solid, &flips, |candidate| {
                     if !candidate.solid_is_valid(solid)
-                        || inward_wires(candidate, solid) != Some(true)
+                        || inward_wires(candidate, &candidate.solids[solid].faces) != Some(true)
                         || !candidate
                             .raw_solid_mass(solid)
                             .is_some_and(|(v, _)| v.is_finite() && v > 0.0)
@@ -88,6 +88,50 @@ impl Part {
                         face_side_with_normal(candidate, &classifier, f, true) == Side::Inward
                     })
                 });
+            }
+        }
+        self.repair_wrongly_oriented_voids()
+    }
+
+    /// A shell the file declares a void (`BREP_WITH_VOIDS`) bounds no material, so it may never
+    /// add volume. One whose signed volume is positive (ISO 10303-59 `wrongly_oriented_void`: its
+    /// faces, after the `ORIENTED_CLOSED_SHELL` sense, point into the material) is read as if
+    /// that sense were the other way, its faces and wires reversed together as the reader's own
+    /// flip does, when every face of it is proved inward by ray parity against the whole solid.
+    /// The repair is recorded. An unproved one is left as read, and [`Part::solid_mass`]
+    /// refuses the solid. Runs after the outer-shell repair, which reverses a void with the rest
+    /// of a globally inverted solid.
+    fn repair_wrongly_oriented_voids(mut self) -> Self {
+        for solid in 0..self.solids.len() {
+            let candidates: Vec<Vec<usize>> = self
+                .declared_void_faces(solid)
+                .into_iter()
+                .filter(|faces| {
+                    self.shell_mass_by_raw(faces)
+                        .is_some_and(|(v, _)| v.is_finite() && v > 0.0)
+                })
+                .map(<[usize]>::to_vec)
+                .collect();
+            if candidates.is_empty() || !self.solid_is_valid(solid) {
+                continue;
+            }
+            let repairs: Vec<_> = {
+                let classifier = Classifier::for_solid(&self, solid);
+                candidates
+                    .into_iter()
+                    .filter(|faces| {
+                        faces
+                            .iter()
+                            .all(|&f| face_side(&self, &classifier, f) == Side::Inward)
+                    })
+                    .collect()
+            };
+            for faces in repairs {
+                self.reverse_faces(
+                    &faces,
+                    true,
+                    format!("solid {solid}: wrongly oriented void shell reversed"),
+                );
             }
         }
         self
@@ -213,9 +257,9 @@ fn certain_box(part: &Part, f: usize) -> Option<crate::geom::Bounds> {
 /// A normals-only inversion leaves the wires outward and needs no wire change. Reuse the
 /// integrator's local boundary-side test: a parameter polygon's winding is not evidence
 /// around a pole or a periodic seam. Mixed or unproved wire senses refuse the repair.
-fn inward_wires(part: &Part, solid: usize) -> Option<bool> {
+fn inward_wires(part: &Part, faces: &[usize]) -> Option<bool> {
     let mut sense = None;
-    for &face in &part.solids[solid].faces {
+    for &face in faces {
         let f = &part.faces[face];
         for (i, lp) in f.loops.iter().enumerate() {
             // A vertex or a seam bounds no neighbourhood on the face by itself.

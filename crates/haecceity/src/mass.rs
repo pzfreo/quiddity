@@ -1222,8 +1222,23 @@ impl Part {
     /// outward area vectors leave a residue: −0.0225 mm² along z on nist_ctc_01), and the flux
     /// through such a shell depends on the point it is measured from; one that moves with the
     /// part keeps the volume unchanged by a placement, as OpenCascade's is.
+    ///
+    /// `None` when a void shell the file declares would add volume (a `wrongly_oriented_void`
+    /// the import could not prove and repair).
     pub fn solid_mass(&self, solid: usize) -> Option<(f64, f64)> {
+        if self.declared_void_adds_volume(solid) {
+            return None;
+        }
         self.shell_mass(&self.solids[solid].faces)
+    }
+
+    /// Whether a void shell solid *solid* declares has a positive signed volume, so would add
+    /// to the solid's volume rather than subtract.
+    pub(crate) fn declared_void_adds_volume(&self, solid: usize) -> bool {
+        self.declared_void_faces(solid).into_iter().any(|faces| {
+            self.shell_mass(faces)
+                .is_some_and(|(v, _)| !v.is_finite() || v > 0.0)
+        })
     }
 
     /// Signed volume and area of closed, oriented shells. An outer shell has positive
@@ -1237,6 +1252,11 @@ impl Part {
     /// volume of the senses they are testing, which the net would refuse.
     pub(crate) fn raw_solid_mass(&self, solid: usize) -> Option<(f64, f64)> {
         self.shell_mass_by(&self.solids[solid].faces, |face| self.raw_face_terms(face))
+    }
+
+    /// [`Part::shell_mass`] before the side net, like [`Part::raw_solid_mass`].
+    pub(crate) fn shell_mass_by_raw(&self, faces: &[usize]) -> Option<(f64, f64)> {
+        self.shell_mass_by(faces, |face| self.raw_face_terms(face))
     }
 
     fn shell_mass_by(

@@ -2368,8 +2368,9 @@ fn build_any(
     // with the placed definition it belongs to.
     let mut shells = Vec::new();
     let mut instance_of: Vec<Option<usize>> = Vec::new();
-    // Void shells each instance declares (`BREP_WITH_VOIDS`), indexed like `instance_of`.
-    let mut declared_voids: Vec<usize> = Vec::new();
+    // Face counts of the void shells each instance declares (`BREP_WITH_VOIDS`), in order after
+    // its outer shell's faces, indexed like `instance_of`.
+    let mut declared_voids: Vec<Vec<usize>> = Vec::new();
     let (mut instances, mut placed) = (Vec::new(), Vec::new());
     let mut placement_paths = PlacementPaths::default();
     for root in scene.root_definitions() {
@@ -2389,13 +2390,16 @@ fn build_any(
     for (solid, placement, def) in instances {
         // The outer shell, then each void shell (whose faces face inward, hence the flip).
         let mut faces: Vec<(StepFace<'_>, bool)> = solid.faces().map(|f| (f, false)).collect();
+        let mut voids = Vec::new();
         for (shell, orientation) in solid.voids() {
             let flip = orientation == step_io::Orientation::Reversed;
+            let before = faces.len();
             faces.extend(shell.faces().map(|f| (f, flip)));
+            voids.push(faces.len() - before);
         }
         shells.push((true, placement, faces, instance_of.len()));
         instance_of.push(def);
-        declared_voids.push(solid.voids().count());
+        declared_voids.push(voids);
     }
     let rg = model.ref_graph();
     for index in reachable_surface_models(model, &rg) {
@@ -2414,7 +2418,7 @@ fn build_any(
         for (placement, def) in placements {
             let instance = instance_of.len();
             instance_of.push(def);
-            declared_voids.push(0);
+            declared_voids.push(Vec::new());
             for shell in &sbsm.sbsm_boundary {
                 let faces = match shell {
                     m::ShellRef::OpenShell(i) => {
@@ -2491,7 +2495,7 @@ fn build_any(
     let (mut out_faces, mut edges_out, mut solids) = (Vec::new(), Vec::new(), Vec::new());
     let (mut unresolved_faces, mut unresolved_edges) = (Vec::new(), Vec::new());
     let (mut face_sources, mut edge_sources) = (Vec::new(), Vec::new());
-    let mut solid_voids: Vec<usize> = Vec::new();
+    let mut solid_voids: Vec<Vec<usize>> = Vec::new();
     let mut line_directions = std::collections::BTreeMap::new();
     let mut conics = std::collections::BTreeMap::new();
     let mut pcurve_splines = Vec::new();
@@ -2726,7 +2730,7 @@ fn build_any(
         vertex_count += vertex_index.len();
         if is_solid {
             solids.push(Solid { faces: members });
-            solid_voids.push(declared_voids[instance]);
+            solid_voids.push(declared_voids[instance].clone());
         }
     }
     if out_faces.is_empty() {

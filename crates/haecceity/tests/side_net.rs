@@ -194,6 +194,27 @@ fn seamed_faces_fix_their_loop_readings() {
     }
 }
 
+/// A declared void never adds volume (#607). `void_b3_back.step` is `vd_b3_back.step` with the
+/// void's faces already reversed under the same `ORIENTED_CLOSED_SHELL .F.` (ISO 10303-59
+/// `wrongly_oriented_void`): read naively, box plus bead. Its faces proved inward, the void is
+/// read as if the sense were `.T.`, a recorded repair giving the standard file's B-rep exactly.
+#[test]
+fn a_wrongly_oriented_void_is_reversed() {
+    let standard = fixture("vd_b3_back.step");
+    let inward = fixture("void_b3_back.step");
+    assert!(standard.input_repairs().is_empty());
+    assert_eq!(
+        inward.input_repairs(),
+        ["solid 0: wrongly oriented void shell reversed"]
+    );
+    assert!(inward.same_brep(&standard));
+    let volume = 1000.0 - 207.914_783_918_743_1;
+    for part in [&standard, &inward] {
+        let (v, _) = part.solid_mass(0).unwrap();
+        assert!((v - volume).abs() <= 1e-6 * volume, "{v} vs {volume}");
+    }
+}
+
 /// Mixed senses: open faces sharing edges with opposite sides contradict each other. A box
 /// with one face's sense flipped (volume 4 for 6, read naively) refuses the odd face.
 #[test]
