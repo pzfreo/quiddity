@@ -187,7 +187,13 @@ fn evidence_step_levels_and_risers_match_the_documents() {
                 quiddity::correspondence::caller_space_recognise(&p)
             };
             let document = quiddity::recognition::document(&recognition, p.faces.len());
-            let evidence = quiddity::evidence_view::document(&p, framed).unwrap();
+            let evidence = match quiddity::evidence_view::document(&p, framed) {
+                Ok(evidence) => evidence,
+                // A part whose frame is refused (a face the side net refuses, #591) has no
+                // framed evidence to compare.
+                Err(_) if framed && quiddity::frames::infer_part_frame(&p).is_err() => continue,
+                Err(e) => panic!("{file}: {e:?}"),
+            };
             for family in ["step_levels", "risers"] {
                 let published = sorted(
                     document

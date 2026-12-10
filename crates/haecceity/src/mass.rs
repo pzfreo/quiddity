@@ -20,6 +20,7 @@
 mod closed;
 mod declared;
 mod inertia;
+mod net;
 mod preferred;
 mod sphere;
 pub(crate) use declared::{BoundaryPolicy, EdgeDeviations};
@@ -40,6 +41,7 @@ use super::geom::{self, Curve, Surface, V3};
 use super::nurbs::breaks;
 use super::sampling::{edge_interval, extreme_parameters};
 use super::uv::UvLoop;
+pub(crate) use net::NetCache;
 
 fn bisect_cut(mut lo: f64, mut hi: f64, before_cut: impl Fn(f64) -> bool) -> f64 {
     for _ in 0..60 {
@@ -1106,6 +1108,8 @@ fn valid_mass(m: [f64; 5]) -> Option<[f64; 5]> {
 pub(super) struct FaceMass {
     terms: Option<[f64; 5]>,
     method: BoundaryMethod,
+    /// How the published integration's loops took their sides (#591, [`Part::net_refusal`]).
+    side: net::FaceSide,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1120,6 +1124,7 @@ impl FaceMass {
         Self {
             terms,
             method: BoundaryMethod::Projected,
+            side: net::FaceSide::Undecided,
         }
     }
 }
@@ -1155,12 +1160,12 @@ impl Part {
         for face in 0..part.faces.len() {
             METER.with(|meter| meter.set(Some((0, limit))));
             // Each step returns at once (`None`) when the work passes the limit.
-            part.face_moments(face);
+            part.ungated_face_moments(face);
             if !work_exhausted() {
                 part.face_raw_moments(face);
             }
             if !work_exhausted() {
-                part.face_terms(face);
+                part.raw_face_terms(face);
             }
             let exhausted = work_exhausted();
             let (spent, _) = METER.with(|meter| meter.take()).unwrap_or((0, limit));
@@ -1228,6 +1233,20 @@ impl Part {
     /// volume; a solid's inward-facing void shell has negative volume. The reference point
     /// follows these faces so the integral remains stable under rigid motion.
     pub fn shell_mass(&self, faces: &[usize]) -> Option<(f64, f64)> {
+        self.shell_mass_by(faces, |face| self.face_terms(face))
+    }
+
+    /// [`Part::solid_mass`] before the side net: the orientation repairs read the signed
+    /// volume of the senses they are testing, which the net would refuse.
+    pub(crate) fn raw_solid_mass(&self, solid: usize) -> Option<(f64, f64)> {
+        self.shell_mass_by(&self.solids[solid].faces, |face| self.raw_face_terms(face))
+    }
+
+    fn shell_mass_by(
+        &self,
+        faces: &[usize],
+        terms: impl Fn(usize) -> Option<[f64; 5]>,
+    ) -> Option<(f64, f64)> {
         let mut centre = [0.0; 3];
         let mut uses = 0usize;
         for &face in faces {
@@ -1248,7 +1267,7 @@ impl Part {
         let centre = geom::scale(centre, 1.0 / uses.max(1) as f64);
         let (mut flux, mut area) = (0.0, 0.0);
         for &face in faces {
-            let [a, f, nx, ny, nz] = self.face_terms(face)?;
+            let [a, f, nx, ny, nz] = terms(face)?;
             let f = f - geom::dot(centre, [nx, ny, nz]);
             area += a;
             flux += if self.faces[face].reversed { -f } else { f };
@@ -1263,8 +1282,16 @@ impl Part {
     }
 
     /// The face's area, the flux of the position vector through it and its area vector ∬ n dA,
-    /// along the surface's natural normal.
+    /// along the surface's natural normal; `None` where the side net refuses the face
+    /// ([`Part::net_refusal`]).
     fn face_terms(&self, face: usize) -> Option<[f64; 5]> {
+        let terms = self.raw_face_terms(face)?;
+        (!self.net_refused(face)).then_some(terms)
+    }
+
+    /// [`Part::face_terms`] as integrated, before the side net: for the integrations and the
+    /// net itself.
+    fn raw_face_terms(&self, face: usize) -> Option<[f64; 5]> {
         if self.integration_refused(face) {
             return None;
         }
@@ -1272,13 +1299,24 @@ impl Part {
         self.cache[face]
             .mass
             .get_or_init(|| {
-                if matches!(self.faces[face].surface, Surface::Sphere { .. }) {
-                    return self.spherical_mass(face);
-                }
-                self.preferred_face_mass(face)
-                    .unwrap_or_else(|| self.projected_face_mass(face))
+                self.publish_face_mass(face, || {
+                    if matches!(self.faces[face].surface, Surface::Sphere { .. }) {
+                        return self.spherical_mass(face);
+                    }
+                    self.preferred_face_mass(face)
+                        .unwrap_or_else(|| self.projected_face_mass(face))
+                })
             })
             .terms
+    }
+
+    /// The face's mass as `integrate` publishes it, with the sides its loops took.
+    fn publish_face_mass(&self, face: usize, integrate: impl FnOnce() -> FaceMass) -> FaceMass {
+        let (mut mass, recorded) = net::recording(face, integrate);
+        if mass.terms.is_some() {
+            mass.side = self.face_side(face, &recorded);
+        }
+        mass
     }
 
     fn face_mass_origin(&self, face: usize) -> Option<V3> {
@@ -1299,6 +1337,7 @@ impl Part {
             return Some(FaceMass {
                 terms: Some(terms),
                 method: BoundaryMethod::CertifiedPatch,
+                side: net::FaceSide::Undecided,
             });
         }
         // Translating the part adds a constant multiple of its area vector to
@@ -1322,12 +1361,13 @@ impl Part {
         Some(FaceMass {
             terms: Some(terms),
             method: BoundaryMethod::Declared,
+            side: net::FaceSide::Undecided,
         })
     }
 
     /// Use the accepted mass boundary for higher moments, regardless of query order.
     pub(super) fn measured_boundary(&self, face: usize) -> Option<&DeclaredBoundary> {
-        self.face_terms(face)?;
+        self.raw_face_terms(face)?;
         (self.cache[face].mass.get()?.method != BoundaryMethod::Projected)
             .then(|| self.declared_boundary(face))
             .flatten()
@@ -1389,23 +1429,25 @@ impl Part {
         let mut shared = None;
         let mut attempted = false;
         let choice = self.cache[face].mass.get_or_init(|| {
-            if let Some(master) = self.preferred_face_mass(face) {
-                return master;
-            }
-            attempted = true;
-            let mut observed = None;
-            shared = self.integrate_face_legacy(
-                face,
-                &f,
-                IntegralRule {
-                    components: Components::Prefix(M),
-                    observe_mass: Some(mass),
-                },
-                &mut observed,
-                remember,
-            );
-            // Extra fields can fail before the projected canonical mass is known.
-            observed.unwrap_or_else(|| self.projected_face_mass(face))
+            self.publish_face_mass(face, || {
+                if let Some(master) = self.preferred_face_mass(face) {
+                    return master;
+                }
+                attempted = true;
+                let mut observed = None;
+                shared = self.integrate_face_legacy(
+                    face,
+                    &f,
+                    IntegralRule {
+                        components: Components::Prefix(M),
+                        observe_mass: Some(mass),
+                    },
+                    &mut observed,
+                    remember,
+                );
+                // Extra fields can fail before the projected canonical mass is known.
+                observed.unwrap_or_else(|| self.projected_face_mass(face))
+            })
         });
         choice.terms?;
         if choice.method == BoundaryMethod::CertifiedPatch
@@ -1485,6 +1527,7 @@ impl Part {
         remember: bool,
     ) -> Option<[f64; N]> {
         if let Some(surface) = self.closed_spline(face) {
+            net::record_geometric(face);
             let surface = match local_surface {
                 Some(Surface::Freeform { surface, .. }) => surface,
                 _ => surface,
@@ -1492,6 +1535,7 @@ impl Part {
             return closed::integrate_spline(surface, f, rule.components);
         }
         if let Some(range) = self.spindle_sweep(face, boundary) {
+            net::record_geometric(face);
             return closed::integrate_spindle(
                 local_surface.unwrap_or(&self.faces[face].surface),
                 range,
@@ -1594,6 +1638,7 @@ impl Part {
         observed: &mut Option<FaceMass>,
         cheaper: Option<(&std::cell::Cell<bool>, usize)>,
     ) -> Option<[f64; N]> {
+        net::restart_directions(face);
         if work_exhausted() {
             return None;
         }
@@ -1926,6 +1971,7 @@ impl Part {
                 };
                 let winding = along_v || winds_v(&uv[i]);
                 let direction = direction(i, winding, swept)?;
+                net::record_direction(face, i, direction);
                 for k in 0..5 {
                     mass[k] += direction * sum[indices[k]];
                 }
@@ -1983,6 +2029,7 @@ impl Part {
             // A loop that winds round either parameter has no signed area to read.
             let winding = along_v || winds_v(&uv[i]);
             let direction = direction(i, winding, swept)?;
+            net::record_direction(face, i, direction);
             for k in 0..N {
                 total[k] += direction * sum[k];
             }
@@ -2622,6 +2669,11 @@ impl Part {
     /// This integrates `n·direction` rather than surface area. Overlapping sheets of a
     /// folded projection cancel. Used to measure a skin's adjoining edge-treatment strips.
     pub fn face_projected_moments(&self, face: usize, direction: V3) -> Option<(f64, V3)> {
+        let projected = self.ungated_projected_moments(face, direction)?;
+        (!self.net_refused(face)).then_some(projected)
+    }
+
+    fn ungated_projected_moments(&self, face: usize, direction: V3) -> Option<(f64, V3)> {
         let fc = &self.faces[face];
         if matches!(fc.surface, Surface::Sphere { .. }) {
             return self
@@ -2660,6 +2712,12 @@ impl Part {
     /// [`Part::face_mass`]; `None` where that cannot integrate the face.
     /// Cached, including `None`, for this immutable part's geometry and placement.
     pub fn face_moments(&self, face: usize) -> Option<FaceMoments> {
+        // Integrated first: the moments publish the face's mass, whose sides the net reads.
+        let moments = self.ungated_face_moments(face)?;
+        (!self.net_refused(face)).then_some(moments)
+    }
+
+    fn ungated_face_moments(&self, face: usize) -> Option<FaceMoments> {
         if self.integration_refused(face) {
             return None;
         }
@@ -2752,7 +2810,7 @@ impl Part {
                             // cancellation between large spherical moments.
                             // Its area must agree with the spatial patch so it
                             // cannot silently choose the complementary region.
-                            self.face_terms(face)?;
+                            self.raw_face_terms(face)?;
                             return self
                                 .raw_group_integral(face, false, true)
                                 .filter(|values| p.matches_area(values[0]));
@@ -2926,8 +2984,15 @@ impl Part {
     /// fixed point it moved by up to 0.08 mm on parts with such cracks.
     pub fn volume_centroid(&self) -> Option<(f64, V3)> {
         // On refusal, recompute the whole result with the cached legacy moments.
-        self.chart_volume_centroid()
-            .or_else(|| self.part_volume_centroid(false))
+        let centroid = self
+            .chart_volume_centroid()
+            .or_else(|| self.part_volume_centroid(false))?;
+        (!self
+            .solids
+            .iter()
+            .flat_map(|solid| &solid.faces)
+            .any(|&face| self.net_refused(face)))
+        .then_some(centroid)
     }
 
     fn chart_volume_centroid(&self) -> Option<(f64, V3)> {
@@ -2991,7 +3056,7 @@ impl Part {
         }
         let local = self.transformed_geometry(&placement).ok()?;
         for &face in faces {
-            self.face_terms(face)?;
+            self.raw_face_terms(face)?;
             let projected = self.cache[face].mass.get()?.method == BoundaryMethod::Projected;
             if projected {
                 let _ = local.cache[face].declared.set(None);
@@ -2999,7 +3064,7 @@ impl Part {
             // Re-resolve the same declarations in the local placement. Copying an
             // already resolved transfer would still evaluate its foreign carrier at
             // the original large coordinates before applying the translation.
-            local.face_terms(face)?;
+            local.raw_face_terms(face)?;
             match (self.measured_boundary(face), local.measured_boundary(face)) {
                 (None, None) => {}
                 (Some(a), Some(b)) if a.edges.keys().eq(b.edges.keys()) => {}
@@ -3081,7 +3146,7 @@ impl Part {
         face: usize,
         (origin, length): (V3, f64),
     ) -> Option<[f64; 26]> {
-        self.face_terms(face)?;
+        self.raw_face_terms(face)?;
         self.spherical_local_flux(face, (origin, [0.0; 3]), |p, n| {
             centroid_density(p, n, length)
         })
@@ -3090,7 +3155,7 @@ impl Part {
     fn check_placed_centroid_faces(&self, faces: &[usize]) -> Option<()> {
         for &face in faces {
             if self.shallow_sphere(face, faces) {
-                self.face_terms(face)?;
+                self.raw_face_terms(face)?;
             } else {
                 self.face_raw_moments(face).centre?;
             }
@@ -3430,6 +3495,7 @@ impl Part {
                 let _ = to.mass.set(FaceMass {
                     terms,
                     method: mass.method,
+                    side: mass.side,
                 });
             }
         }
@@ -4192,6 +4258,7 @@ mod tests {
                 let _ = cache.mass.set(FaceMass {
                     terms: mass.terms,
                     method: mass.method,
+                    side: mass.side,
                 });
             }
             if let Some(raw) = full.cache[f].raw_moments.get() {
@@ -4944,17 +5011,18 @@ mod tests {
             e.polyline(&points)
         };
         let bounds = if whole {
-            // Each ring in two edges, as a writer splits a closed curve.
-            let ring = |e: &mut Entities, z: f64, kind: &str| {
+            // Each ring in two edges, as a writer splits a closed curve; the band lies on the
+            // left of both, so the upper ring's bound runs it backwards.
+            let ring = |e: &mut Entities, z: f64, kind: &str, sense: &str| {
                 let (a, b) = (e.vertex(at(0, z)), e.vertex(at(n / 2, z)));
                 let (first, second) = (row(e, 0, n / 2, &|_| z), row(e, n / 2, n, &|_| z));
                 let edges = [e.edge(a, b, first, true), e.edge(b, a, second, true)];
                 let lp = e.add(format!("EDGE_LOOP('',(#{},#{}))", edges[0], edges[1]));
-                e.add(format!("{kind}('',#{lp},.T.)"))
+                e.add(format!("{kind}('',#{lp},{sense})"))
             };
             vec![
-                ring(&mut e, 0.0, "FACE_OUTER_BOUND"),
-                ring(&mut e, h, "FACE_BOUND"),
+                ring(&mut e, 0.0, "FACE_OUTER_BOUND", ".T."),
+                ring(&mut e, h, "FACE_BOUND", ".F."),
             ]
         } else {
             let band = 1.0;

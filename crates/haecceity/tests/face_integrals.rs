@@ -183,6 +183,13 @@ fn every_corpus_face_moves_its_moments_rigidly() {
         for m in [shift, motion(false)] {
             let moved = read_step_file_placed(&dir.join(file), &m).unwrap();
             for (f, first) in original.iter().enumerate() {
+                // A face the side net refuses (#591) is refused wherever the part is placed.
+                if let Some(why) = part.net_refusal(f) {
+                    if moved.net_refusal(f) != Some(why) || moved.face_moments(f).is_some() {
+                        errors.push(format!("{file} face {f}: refused ({why}) only unmoved"));
+                    }
+                    continue;
+                }
                 let (Some(a), Some(b)) = (first, moved.face_moments(f)) else {
                     errors.push(format!("{file} face {f}: missing moments"));
                     continue;

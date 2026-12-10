@@ -421,6 +421,7 @@ impl Part {
         check_strip: bool,
         local_surface: Option<&Surface>,
     ) -> Option<[f64; N]> {
+        super::net::restart_directions(face);
         if super::work_exhausted() {
             return None;
         }
@@ -563,6 +564,9 @@ impl Part {
             return None;
         }
         let total = total.map(|y| y * swept.signum());
+        // The patch is the region on the left of its one loop's parameter path when that path
+        // runs anticlockwise.
+        super::net::record_direction(face, 0, swept.signum());
         if check_strip && trim.maximum_deviation > 0. {
             let length = master_boundary_length(&fc.surface, local, paths)?;
             let strip_ratio = trim.maximum_deviation * length / total[0];
