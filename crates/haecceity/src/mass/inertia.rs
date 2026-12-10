@@ -100,6 +100,9 @@ impl Part {
     }
 
     fn compute_solid_inertia(&self, solid: usize) -> Option<SolidInertia> {
+        if self.solid_volume_refused(solid) {
+            return None;
+        }
         let faces = self.solids[solid].faces.as_slice();
         // Geometry rebasing and source placements must respect the original
         // part's mass verdict and the boundary authority it selected.

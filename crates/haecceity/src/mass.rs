@@ -1222,8 +1222,48 @@ impl Part {
     /// outward area vectors leave a residue: −0.0225 mm² along z on nist_ctc_01), and the flux
     /// through such a shell depends on the point it is measured from; one that moves with the
     /// part keeps the volume unchanged by a placement, as OpenCascade's is.
+    ///
+    /// `None` when the solid is refused ([`Part::solid_volume_refused`]).
     pub fn solid_mass(&self, solid: usize) -> Option<(f64, f64)> {
+        let mass = self.shell_mass(&self.solids[solid].faces)?;
+        (!self.volume_refused(solid, mass.0, mass.1)).then_some(mass)
+    }
+
+    /// Whether solid *solid*'s volume is refused, by [`Part::solid_mass`], [`Part::solid_inertia`]
+    /// and [`Part::volume_centroid`] (#607). Only a solid that declares voids (`BREP_WITH_VOIDS`)
+    /// is refused, when its volume cannot be honoured:
+    /// - a declared void shell does not measure negative by more than 1e-6·A^{3/2}, A its area
+    ///   (about 1e-5 of the volume of a sphere of that area): a `wrongly_oriented_void` the
+    ///   import could not prove and repair, or a void of mixed face senses, whose signed volume
+    ///   means nothing;
+    /// - the outer shell's and the voids' signed volumes do not add up to the solid's, within
+    ///   1e-6·A^{3/2} of the solid's whole area;
+    /// - or its signed volume is negative after the import's repairs.
+    ///
+    /// None of these is ever a correct answer. A solid without declared voids keeps its signed
+    /// volume, negative for an inside-out shell.
+    pub fn solid_volume_refused(&self, solid: usize) -> bool {
         self.shell_mass(&self.solids[solid].faces)
+            .is_some_and(|(v, a)| self.volume_refused(solid, v, a))
+    }
+
+    fn volume_refused(&self, solid: usize, volume: f64, area: f64) -> bool {
+        let voids = self.declared_void_faces(solid);
+        if voids.is_empty() {
+            return false;
+        }
+        let tolerance = |area: f64| 1e-6 * area.powf(1.5);
+        let mut sum = match self.shell_mass(self.declared_outer_faces(solid)) {
+            Some((v, _)) => v,
+            None => return true,
+        };
+        for faces in voids {
+            match self.shell_mass(faces) {
+                Some((v, a)) if v < -tolerance(a) => sum += v,
+                _ => return true,
+            }
+        }
+        !(volume >= 0.0 && (volume - sum).abs() <= tolerance(area))
     }
 
     /// Signed volume and area of closed, oriented shells. An outer shell has positive
@@ -1237,6 +1277,11 @@ impl Part {
     /// volume of the senses they are testing, which the net would refuse.
     pub(crate) fn raw_solid_mass(&self, solid: usize) -> Option<(f64, f64)> {
         self.shell_mass_by(&self.solids[solid].faces, |face| self.raw_face_terms(face))
+    }
+
+    /// [`Part::shell_mass`] before the side net, like [`Part::raw_solid_mass`].
+    pub(crate) fn shell_mass_by_raw(&self, faces: &[usize]) -> Option<(f64, f64)> {
+        self.shell_mass_by(faces, |face| self.raw_face_terms(face))
     }
 
     fn shell_mass_by(
@@ -2962,7 +3007,8 @@ impl Part {
     }
 
     /// The volume and centre of mass of all the part's solids together (`BRepGProp::
-    /// VolumeProperties` of the solids), or `None` where a face cannot be integrated; a void's
+    /// VolumeProperties` of the solids), or `None` where a face cannot be integrated or a solid
+    /// is refused ([`Part::solid_volume_refused`]); a void's
     /// faces subtract, as in [`Part::solid_mass`]. Shallow spherical patches use the
     /// same local chart as [`Part::solid_inertia`] when accepted. If the chart declines,
     /// the volume and centroid fall back to the legacy integration.
@@ -2985,7 +3031,8 @@ impl Part {
             .solids
             .iter()
             .flat_map(|solid| &solid.faces)
-            .any(|&face| self.net_refused(face)))
+            .any(|&face| self.net_refused(face))
+            && !(0..self.solids.len()).any(|solid| self.solid_volume_refused(solid)))
         .then_some(centroid)
     }
 

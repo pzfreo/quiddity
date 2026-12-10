@@ -66,6 +66,9 @@ pub enum FrameRefusal {
     /// The frame needs a face the caller's integration budget refused
     /// ([`crate::RecognitionOptions::integration_budget`]).
     IntegrationBudget,
+    /// A solid's volume is refused as one that cannot be honoured
+    /// ([`Part::solid_volume_refused`]: a declared void that does not subtract).
+    VolumeRefused,
 }
 
 impl FrameRefusal {
@@ -78,6 +81,7 @@ impl FrameRefusal {
             FrameRefusal::UnmeasuredFace => "unmeasured-face",
             FrameRefusal::NonrigidFrame => "nonrigid-frame",
             FrameRefusal::IntegrationBudget => "integration-budget",
+            FrameRefusal::VolumeRefused => "volume-refused",
         }
     }
 }
@@ -297,6 +301,8 @@ fn material_origin(part: &Part) -> Result<V3, FrameRefusal> {
             .any(|&face| part.integration_refused(face));
         if refused {
             FrameRefusal::IntegrationBudget
+        } else if (0..part.solids.len()).any(|solid| part.solid_volume_refused(solid)) {
+            FrameRefusal::VolumeRefused
         } else {
             FrameRefusal::UnmeasuredFace
         }

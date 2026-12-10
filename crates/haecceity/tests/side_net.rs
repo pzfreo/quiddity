@@ -194,6 +194,46 @@ fn seamed_faces_fix_their_loop_readings() {
     }
 }
 
+/// A declared void never adds volume (#607). `void_b3_back.step` is `vd_b3_back.step` with the
+/// void's faces already reversed under the same `ORIENTED_CLOSED_SHELL .F.` (ISO 10303-59
+/// `wrongly_oriented_void`): read naively, box plus bead. Its faces proved inward, the void is
+/// read as if the sense were `.T.`, a recorded repair giving the standard file's B-rep exactly.
+#[test]
+fn a_wrongly_oriented_void_is_reversed() {
+    let standard = fixture("vd_b3_back.step");
+    let inward = fixture("void_b3_back.step");
+    assert!(standard.input_repairs().is_empty());
+    assert_eq!(
+        inward.input_repairs(),
+        ["solid 0: wrongly oriented void shell reversed"]
+    );
+    assert!(inward.same_brep(&standard));
+    let volume = 1000.0 - 207.914_783_918_743_1;
+    for part in [&standard, &inward] {
+        let (v, _) = part.solid_mass(0).unwrap();
+        assert!((v - volume).abs() <= 1e-6 * volume, "{v} vs {volume}");
+    }
+}
+
+/// A volume that cannot be honoured is refused everywhere (#607). `ball_wrong.step`: a 40 mm box
+/// whose spherical void (r = 7, one seam-and-pole face) faces into the material and cannot be
+/// proved inward, so the void would add volume. `inv_c.step`: the box's outer shell faces
+/// inward, with one void facing inward and one outward; no repair applies (the void repair
+/// needs an outward outer shell) and the signed volume stays negative. `m3_135.step`: a cube
+/// void with three of its six faces flipped, each with its wires, whose signed volume is about
+/// zero, so it would subtract nothing.
+#[test]
+fn an_unrepaired_void_or_negative_volume_is_refused() {
+    for name in ["ball_wrong.step", "inv_c.step", "m3_135.step"] {
+        let part = fixture(name);
+        assert!(part.input_repairs().is_empty(), "{name}");
+        assert!(part.solid_volume_refused(0), "{name}");
+        assert_eq!(part.solid_mass(0), None, "{name}");
+        assert!(part.solid_inertia(0).is_none(), "{name}");
+        assert_eq!(part.volume_centroid(), None, "{name}");
+    }
+}
+
 /// Mixed senses: open faces sharing edges with opposite sides contradict each other. A box
 /// with one face's sense flipped (volume 4 for 6, read naively) refuses the odd face.
 #[test]

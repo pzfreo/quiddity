@@ -546,8 +546,9 @@ pub struct Part {
     face_sources: Vec<Source>,
     edge_sources: Vec<Source>,
     input_repairs: Vec<String>,
-    // Void shells each solid declares in the file (`BREP_WITH_VOIDS`); empty for built parts.
-    declared_voids: Vec<usize>,
+    // Face counts of the void shells each solid declares in the file (`BREP_WITH_VOIDS`), whose
+    // faces end the solid's face list in that order; empty for built parts.
+    declared_voids: Vec<Vec<usize>>,
     // STEP LINE direction ratios before normalisation, for reader-equivalent rotations.
     line_directions: std::collections::BTreeMap<usize, V3>,
     conics: std::collections::BTreeMap<usize, geom::Conic>,
@@ -1353,7 +1354,7 @@ impl Part {
         self
     }
 
-    pub(super) fn with_declared_voids(mut self, voids: Vec<usize>) -> Self {
+    pub(super) fn with_declared_voids(mut self, voids: Vec<Vec<usize>>) -> Self {
         assert_eq!(voids.len(), self.solids.len());
         self.declared_voids = voids;
         self
@@ -1363,7 +1364,32 @@ impl Part {
     /// of one outer shell and for a part not read from a file. Unlike [`Part::shell_count`] this
     /// is what the file states, not a count of edge-connected face groups.
     pub fn declared_void_shells(&self, solid: usize) -> usize {
-        self.declared_voids.get(solid).copied().unwrap_or(0)
+        self.declared_voids.get(solid).map_or(0, Vec::len)
+    }
+
+    /// The faces of solid *solid* outside its declared void shells: its outer shell.
+    pub(super) fn declared_outer_faces(&self, solid: usize) -> &[usize] {
+        let faces = &self.solids[solid].faces;
+        let voids: usize = self.declared_voids.get(solid).map_or(0, |v| v.iter().sum());
+        &faces[..faces.len().saturating_sub(voids)]
+    }
+
+    /// The faces of each void shell solid *solid* declares, in file order.
+    pub(super) fn declared_void_faces(&self, solid: usize) -> Vec<&[usize]> {
+        let Some(counts) = self.declared_voids.get(solid) else {
+            return Vec::new();
+        };
+        let faces = &self.solids[solid].faces;
+        let Some(mut at) = faces.len().checked_sub(counts.iter().sum()) else {
+            return Vec::new();
+        };
+        counts
+            .iter()
+            .map(|&n| {
+                at += n;
+                &faces[at - n..at]
+            })
+            .collect()
     }
 
     /// The file instance face *face* was read from; `None` for a part not read from a file.
@@ -1451,13 +1477,22 @@ impl Part {
     }
 
     pub(super) fn record_inverted_shell_repair(&mut self, solid: usize, reverse_wires: bool) {
+        let faces = self.solids[solid].faces.clone();
+        self.reverse_faces(&faces, reverse_wires);
+        self.record_input_repair(format!("solid {solid}: inverted closed shell repaired"));
+    }
+
+    pub(super) fn record_input_repair(&mut self, repair: String) {
+        self.input_repairs.push(repair);
+    }
+
+    /// Reverse *faces*, and their wires with them if *reverse_wires*.
+    pub(super) fn reverse_faces(&mut self, faces: &[usize], reverse_wires: bool) {
         self.integral_origin = None;
         self.solid_inertias = OnceLock::new();
-        self.input_repairs
-            .push(format!("solid {solid}: inverted closed shell repaired"));
         // Domains can use the face sense to choose a periodic band; no derived answer from
         // the input orientation may survive the repair.
-        for &f in &self.solids[solid].faces {
+        for &f in faces {
             self.faces[f].reversed = !self.faces[f].reversed;
             if reverse_wires {
                 for lp in &mut self.faces[f].loops {
