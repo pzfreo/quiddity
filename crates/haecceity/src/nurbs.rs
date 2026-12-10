@@ -161,6 +161,39 @@ fn basis_and_derivative(knots: &[f64], degree: usize, span: usize, t: f64) -> (B
     (n, d)
 }
 
+/// Up to `MAX_DEGREE + 1` homogeneous Bézier control points, read as a slice.
+#[derive(Clone, Copy)]
+pub(crate) struct Bezier {
+    points: [[f64; 4]; MAX_DEGREE + 1],
+    len: usize,
+}
+
+impl std::ops::Deref for Bezier {
+    type Target = [[f64; 4]];
+    fn deref(&self) -> &[[f64; 4]] {
+        &self.points[..self.len]
+    }
+}
+
+impl Bezier {
+    /// The two halves of the piece, by de Casteljau at its parameter midpoint.
+    pub(crate) fn halves(&self) -> (Bezier, Bezier) {
+        let n = self.len;
+        let mut level = self.points;
+        let (mut left, mut right) = (*self, *self);
+        left.points[0] = level[0];
+        right.points[n - 1] = level[n - 1];
+        for r in 1..n {
+            for k in 0..n - r {
+                level[k] = std::array::from_fn(|c| 0.5 * (level[k][c] + level[k + 1][c]));
+            }
+            left.points[r] = level[0];
+            right.points[n - 1 - r] = level[n - 1 - r];
+        }
+        (left, right)
+    }
+}
+
 /// A rational B-spline curve in world coordinates.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NurbsCurve {
@@ -296,6 +329,38 @@ pub fn breaks(knots: &[f64], degree: usize) -> Vec<f64> {
 }
 
 impl NurbsCurve {
+    /// The homogeneous (`[w·x, w·y, w·z, w]`) Bézier control points of the curve over `[a, b]`,
+    /// which must lie within one knot span of the domain: the blossom at `a` repeated `degree - j`
+    /// times and `b` repeated `j` times, for each `j`.
+    pub(crate) fn bezier_on(&self, a: f64, b: f64) -> Bezier {
+        let p = self.degree;
+        let span = find_span(&self.knots, p, self.control_points.len(), 0.5 * (a + b));
+        let mut out = Bezier {
+            points: [[0.0; 4]; MAX_DEGREE + 1],
+            len: p + 1,
+        };
+        for j in 0..=p {
+            let mut d = [[0.0; 4]; MAX_DEGREE + 1];
+            for (k, dk) in d.iter_mut().enumerate().take(p + 1) {
+                let (c, w) = (
+                    self.control_points[span - p + k],
+                    self.weights[span - p + k],
+                );
+                *dk = [c[0] * w, c[1] * w, c[2] * w, w];
+            }
+            for r in 1..=p {
+                let u = if r <= p - j { a } else { b };
+                for k in (r..=p).rev() {
+                    let i = span - p + k;
+                    let alpha = (u - self.knots[i]) / (self.knots[i + p + 1 - r] - self.knots[i]);
+                    d[k] = std::array::from_fn(|c| (1.0 - alpha) * d[k - 1][c] + alpha * d[k][c]);
+                }
+            }
+            out.points[j] = d[p];
+        }
+        out
+    }
+
     pub fn breaks(&self) -> Vec<f64> {
         breaks(&self.knots, self.degree)
     }

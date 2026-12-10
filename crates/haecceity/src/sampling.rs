@@ -4,6 +4,7 @@
 use std::f64::consts::{PI, TAU};
 
 use super::geom::{self, Curve, V3, dot};
+use super::nurbs::{Bezier, NurbsCurve};
 
 /// Edge samples stand in for the exact curve wherever a polyline is needed (parameter-space
 /// loops, boundary distances); the chord may stray from the curve by at most this much (mm).
@@ -48,11 +49,13 @@ pub fn sample_edge(curve: &Curve, start: V3, end: V3, same_sense: bool, closed: 
             .ceil()
             .max(4.0) as usize,
     };
+    let breaks = interior_breaks(curve, (a, b));
     let params: Vec<f64> = (0..=n).map(|i| a + (b - a) * i as f64 / n as f64).collect();
     let mut out = vec![curve.value(a)];
     for w in params.windows(2) {
         refine(
             curve,
+            &breaks,
             (w[0], out[out.len() - 1]),
             (w[1], curve.value(w[1])),
             0,
@@ -67,18 +70,111 @@ pub fn sample_edge(curve: &Curve, start: V3, end: V3, same_sense: bool, closed: 
     out
 }
 
-/// Append the samples after *lo* up to and including *hi*, splitting while the chord's midpoint
-/// strays from the curve by more than the tolerance.
-fn refine(curve: &Curve, lo: (f64, V3), hi: (f64, V3), depth: usize, out: &mut Vec<V3>) {
+/// A B-spline's knots strictly inside `interval`, ascending, repeated a period on for a closed
+/// curve an edge runs across; empty for other curves.
+fn interior_breaks(curve: &Curve, (a, b): (f64, f64)) -> Vec<f64> {
+    let Curve::Nurbs(n) = curve else {
+        return vec![];
+    };
+    let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+    let (d0, d1) = n.domain();
+    let period = d1 - d0;
+    let breaks = n.breaks();
+    let turns = if n.is_closed() {
+        ((lo - d0) / period).floor() as i64..=((hi - d0) / period).ceil() as i64
+    } else {
+        0..=0
+    };
+    let mut out: Vec<f64> = turns
+        .flat_map(|k| breaks.iter().map(move |t| t + k as f64 * period))
+        .filter(|t| *t > lo && *t < hi)
+        .collect();
+    out.sort_by(f64::total_cmp);
+    out.dedup();
+    out
+}
+
+/// Append the samples after *lo* up to and including *hi*, splitting while the chord strays from
+/// the curve by more than the tolerance. A conic's chord strays most at its parameter midpoint,
+/// so that one point decides. A B-spline's need not: a helix seeded at whole turns has every
+/// seed and midpoint on one line, and a cubic S-curve crosses its chord at its midpoint. So a
+/// B-spline chord is also split unless `spline_within` proves the whole curve between its ends
+/// lies within the tolerance of it.
+fn refine(
+    curve: &Curve,
+    breaks: &[f64],
+    lo: (f64, V3),
+    hi: (f64, V3),
+    depth: usize,
+    out: &mut Vec<V3>,
+) {
     let tm = 0.5 * (lo.0 + hi.0);
     let pm = curve.value(tm);
     let chord_mid = geom::scale(geom::add(lo.1, hi.1), 0.5);
-    if depth < MAX_REFINE_DEPTH && geom::dist(pm, chord_mid) > CHORD_TOLERANCE {
-        refine(curve, lo, (tm, pm), depth + 1, out);
-        refine(curve, (tm, pm), hi, depth + 1, out);
+    let strays = || match curve {
+        Curve::Nurbs(n) => !spline_within(n, breaks, lo, hi),
+        _ => false,
+    };
+    if depth < MAX_REFINE_DEPTH && (geom::dist(pm, chord_mid) > CHORD_TOLERANCE || strays()) {
+        refine(curve, breaks, lo, (tm, pm), depth + 1, out);
+        refine(curve, breaks, (tm, pm), hi, depth + 1, out);
     } else {
         out.push(hi.1);
     }
+}
+
+/// How many halvings of a Bézier piece `hull_within` tries before it gives up and lets the chord
+/// split.
+const MAX_HULL_DEPTH: usize = 20;
+
+/// Whether the B-spline between the chord's ends lies within the tolerance of the chord, proved
+/// piece by piece: between knots (`breaks`, ascending, a period on for a closed curve) the curve
+/// is a rational Bézier piece inside the hull of its control points.
+fn spline_within(n: &NurbsCurve, breaks: &[f64], lo: (f64, V3), hi: (f64, V3)) -> bool {
+    let (t0, t1) = if lo.0 <= hi.0 {
+        (lo.0, hi.0)
+    } else {
+        (hi.0, lo.0)
+    };
+    let first = breaks.partition_point(|t| *t <= t0);
+    let inner = breaks[first..].iter().take_while(|t| **t < t1).copied();
+    let cuts: Vec<f64> = std::iter::once(t0)
+        .chain(inner)
+        .chain(std::iter::once(t1))
+        .collect();
+    let (d0, d1) = n.domain();
+    let period = d1 - d0;
+    cuts.windows(2).all(|w| {
+        // A closed curve's edge may run past the domain; read each piece on its own turn.
+        let shift = if n.is_closed() {
+            ((0.5 * (w[0] + w[1]) - d0) / period).floor() * period
+        } else {
+            0.0
+        };
+        let (a, b) = ((w[0] - shift).clamp(d0, d1), (w[1] - shift).clamp(d0, d1));
+        hull_within(&n.bezier_on(a, b), lo.1, hi.1, 0)
+    })
+}
+
+/// Whether a rational Bézier piece (homogeneous control points) lies within the tolerance of the
+/// chord `a`–`b`. With positive weights the piece lies in its control points' hull, and the
+/// distance from a segment is convex, so control points within the tolerance prove it. A piece
+/// end beyond the tolerance disproves it; otherwise the piece is halved, which tightens the hull.
+fn hull_within(ctrl: &Bezier, a: V3, b: V3, depth: usize) -> bool {
+    let off =
+        |h: &[f64; 4]| crate::mesh::segment_distance([h[0] / h[3], h[1] / h[3], h[2] / h[3]], a, b);
+    let ends = [&ctrl[0], &ctrl[ctrl.len() - 1]];
+    if ends.iter().any(|h| h[3] <= 0.0 || off(h) > CHORD_TOLERANCE) {
+        return false;
+    }
+    if ctrl.iter().all(|h| h[3] > 0.0 && off(h) <= CHORD_TOLERANCE) {
+        return true;
+    }
+    if depth >= MAX_HULL_DEPTH {
+        return false;
+    }
+    let (left, right) = ctrl.halves();
+    hull_within(&left, a, b, depth + 1) && hull_within(&right, a, b, depth + 1)
 }
 
 /// Exact extremes of a circle arc along each of *dirs* — the samples alone would undercut a
@@ -247,6 +343,76 @@ mod tests {
         for w in samples.windows(2) {
             let mid = geom::scale(geom::add(w[0], w[1]), 0.5);
             assert!(1.0 - geom::norm(mid) <= CHORD_TOLERANCE * 1.0001);
+        }
+    }
+
+    /// The largest distance from the curve's points at `params` to the polyline.
+    fn off_samples(curve: &Curve, samples: &[V3], params: impl Iterator<Item = f64>) -> f64 {
+        params
+            .map(|t| {
+                let p = curve.value(t);
+                samples
+                    .windows(2)
+                    .map(|w| crate::mesh::segment_distance(p, w[0], w[1]))
+                    .fold(f64::INFINITY, f64::min)
+            })
+            .fold(0.0, f64::max)
+    }
+
+    #[test]
+    fn b_spline_edges_cannot_hide_from_their_seeds() {
+        // 32 turns of radius 3 rising 1.2 per turn, as rational quadratic quarter arcs: the 16
+        // uniform seeds and their midpoints all fall at whole turns, on one line (#594).
+        let (r, rise) = (3.0, 1.2 / 4.0);
+        let quarters = 128;
+        let corner = std::f64::consts::FRAC_1_SQRT_2;
+        let mut points = vec![];
+        let mut weights = vec![];
+        let mut knots = vec![0.0; 3];
+        for k in 0..quarters {
+            let (a, b) = (k as f64 * PI / 2.0, (k + 1) as f64 * PI / 2.0);
+            let z = k as f64 * rise;
+            points.push([r * a.cos(), r * a.sin(), z]);
+            points.push([
+                r * (a.cos() + b.cos()),
+                r * (a.sin() + b.sin()),
+                z + 0.5 * rise,
+            ]);
+            weights.extend([1.0, corner]);
+            if k > 0 {
+                knots.extend([k as f64; 2]);
+            }
+        }
+        points.push([r, 0.0, quarters as f64 * rise]);
+        weights.push(1.0);
+        knots.extend([quarters as f64; 3]);
+        // 16 cubic S-curves joined at the seeds, each crossing its chord at its midpoint, 2.89
+        // off it between.
+        let mut s_points = vec![[0.0; 3]];
+        let mut s_knots = vec![0.0; 4];
+        for k in 0..16 {
+            let x = 3.0 * k as f64;
+            s_points.extend([
+                [x + 1.0, 10.0, 0.0],
+                [x + 2.0, -10.0, 0.0],
+                [x + 3.0, 0.0, 0.0],
+            ]);
+            s_knots.extend([k as f64 + 1.0; 3]);
+        }
+        s_knots.push(16.0);
+        let s_weights = vec![1.0; s_points.len()];
+        for (curve, end) in [
+            (NurbsCurve::new(2, points, weights, knots), quarters as f64),
+            (NurbsCurve::new(3, s_points, s_weights, s_knots), 16.0),
+        ] {
+            let curve = Curve::Nurbs(curve.unwrap());
+            let samples = sample_edge(&curve, curve.value(0.0), curve.value(end), true, false);
+            let off = off_samples(
+                &curve,
+                &samples,
+                (0..=4096).map(|i| end * i as f64 / 4096.0),
+            );
+            assert!(off <= CHORD_TOLERANCE, "{off} off the samples");
         }
     }
 }
