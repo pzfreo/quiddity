@@ -425,9 +425,12 @@ impl Part {
     ///   alone turns its region to the complement, so no reading of the file makes it whole;
     /// - `sense`: open faces sharing edges take opposite sides, so some senses contradict the
     ///   shell; those on the side fewer of them take (all of them on a tie) are refused;
-    /// - any other face on an open surface, or anchored by a seam, fixes its own region, and is
-    ///   accepted unless its region reaches a free side of the surface while its side differs
-    ///   from its solid's polarity (`open-free-side`).
+    /// - `anchor`: a face anchored by a seam gives its loops their readings, so it takes their
+    ///   side; it is accepted when its solid's open faces do too (or decide nothing, or most
+    ///   of them do), as they must in a sound shell whatever its senses;
+    /// - any other face on an open surface fixes its own region, and is accepted unless its
+    ///   region reaches a free side of the surface while its side differs from its solid's
+    ///   polarity (`open-free-side`).
     #[doc(hidden)]
     pub fn net_refusal(&self, face: usize) -> Option<&'static str> {
         *self.cache[face]
@@ -468,8 +471,21 @@ impl Part {
                     );
                 (!whole).then_some("complement")
             }
+            // An anchor gave its loops their readings, so it agrees with them; a sound shell's
+            // open faces then agree too (turning every sense turns both), and open faces
+            // opposing it show its integration or its sense against the shell.
+            FaceSide::Agree | FaceSide::Oppose if closed => {
+                let whole = side == FaceSide::Agree
+                    && matches!(
+                        polarity(),
+                        Polarity::Normal
+                            | Polarity::Unknown
+                            | Polarity::Mixed(Some(FaceSide::Agree))
+                    );
+                (!whole).then_some("anchor")
+            }
             FaceSide::Agree | FaceSide::Oppose => match polarity() {
-                Polarity::Mixed(majority) if !closed && majority != Some(side) => Some("sense"),
+                Polarity::Mixed(majority) if majority != Some(side) => Some("sense"),
                 polarity => {
                     let matches = matches!(
                         (side, polarity),
