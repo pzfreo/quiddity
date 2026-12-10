@@ -1683,9 +1683,10 @@ impl Part {
         // there). The face lies left of its loops seen from its outward normal (su × sv,
         // turned over with a reversed face), so the loop's direction round the other parameter
         // names the same pole, and the face's sense is then every loop's direction. A loop
-        // through neither pole or both, or one whose direction names the other pole, is
-        // refused. Two such loops bound a band, which any reference serves; another odd count
-        // is refused.
+        // through both poles, or one whose direction names the other pole, is refused; one
+        // through neither (no seam) must agree with its neighbours
+        // ([`Self::loop_corroborated`]). Two such loops bound a band, which any reference
+        // serves; another odd count is refused.
         let sense = if fc.reversed { -1.0 } else { 1.0 };
         let ends = collapsed_ends(surface);
         let poles = if along_v { ends.1 } else { ends.0 };
@@ -1734,10 +1735,14 @@ impl Part {
                     // low u.
                     let ahead = (t > 0.0) != fc.reversed;
                     let named = usize::from(ahead == along_v);
-                    if through != [named == 0, named == 1] {
+                    // A loop through neither pole (a rim circle with no seam) is held to its
+                    // neighbours instead: the face's sense is then theirs.
+                    let corroborated = through == [named == 0, named == 1]
+                        || (through == [false, false] && self.loop_corroborated(face, i));
+                    if !corroborated {
                         return None;
                     }
-                    poles[named]
+                    poles[named].map(|c| (c, i))
                 }
                 [_] => return None,
                 round if round.len() % 2 == 1 => return None,
@@ -1746,6 +1751,7 @@ impl Part {
         } else {
             None
         };
+        let (pole, round_loop) = (pole.map(|p| p.0), pole.map(|p| p.1));
         let reference = if along_v {
             let (lo, hi) = domain.v_range();
             [lo, hi]
@@ -1759,11 +1765,16 @@ impl Part {
         } else {
             pole.or(collapsed.0).unwrap_or(start.0)
         };
-        let direction = |i: usize, swept: Option<f64>| {
-            if pole.is_some() {
+        // Every other loop of such a face bounds a hole in it: in parameter space the face lies
+        // outside it, so the loop runs clockwise (negative swept area) for a forward face. A
+        // hole running the other way contradicts the face's sense, and is refused.
+        let direction = |i: usize, winding: bool, swept: f64| {
+            if round_loop == Some(i) {
                 Some(sense)
+            } else if round_loop.is_some() {
+                (swept != 0.0 && -swept.signum() == sense).then_some(sense)
             } else {
-                self.direction_on(face, boundary, i, swept)
+                self.direction_on(face, boundary, i, (!winding).then_some(swept))
             }
         };
         // (The swept area, read only where the loops do not run round u, is measured from the
@@ -1914,7 +1925,7 @@ impl Part {
                     (panel.0, panel.3)
                 };
                 let winding = along_v || winds_v(&uv[i]);
-                let direction = direction(i, (!winding).then_some(swept))?;
+                let direction = direction(i, winding, swept)?;
                 for k in 0..5 {
                     mass[k] += direction * sum[indices[k]];
                 }
@@ -1971,7 +1982,7 @@ impl Part {
             }
             // A loop that winds round either parameter has no signed area to read.
             let winding = along_v || winds_v(&uv[i]);
-            let direction = direction(i, (!winding).then_some(swept))?;
+            let direction = direction(i, winding, swept)?;
             for k in 0..N {
                 total[k] += direction * sum[k];
             }
@@ -2446,6 +2457,45 @@ impl Part {
     /// of its longest edge used once by the face.
     pub(crate) fn loop_direction(&self, face: usize, i: usize, swept: Option<f64>) -> Option<f64> {
         self.direction_on(face, None, i, swept)
+    }
+
+    /// Whether loop *i* of *face* runs as its neighbours say: each of its edges is used, the
+    /// other way round, by one loop of exactly one other face, and that face, not itself closed
+    /// at both ends of a parameter, reads its own loop (by parity) running with its own sense.
+    fn loop_corroborated(&self, face: usize, i: usize) -> bool {
+        let edge_faces = self.edge_faces();
+        self.faces[face].loops[i].edges.iter().all(|&(e, forward)| {
+            let others: Vec<usize> = edge_faces[e]
+                .iter()
+                .copied()
+                .filter(|&f| f != face)
+                .collect();
+            let [other] = others[..] else {
+                return false;
+            };
+            let uses: Vec<(usize, bool)> = self.faces[other]
+                .loops
+                .iter()
+                .enumerate()
+                .flat_map(|(k, lp)| lp.edges.iter().filter(|x| x.0 == e).map(move |x| (k, x.1)))
+                .collect();
+            let [(k, other_forward)] = uses[..] else {
+                return false;
+            };
+            let (u, v) = collapsed_ends(&self.faces[other].surface);
+            if other_forward == forward
+                || u.iter().all(Option::is_some)
+                || v.iter().all(Option::is_some)
+            {
+                return false;
+            }
+            let sense = if self.faces[other].reversed {
+                -1.0
+            } else {
+                1.0
+            };
+            self.direction_on(other, None, k, None) == Some(sense)
+        })
     }
 
     fn direction_on(
