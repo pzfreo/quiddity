@@ -4,22 +4,40 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
-## Unreleased
+## 0.7.2 (2026-12-10)
 
-**Output changes.** The fingerprint `axis` of step levels changes in `quiddity FILE` and
-`quiddity fingerprints` on 370 of 843 inputs (138 of the 181 corpus files, 232 of the 662 in-repo
-STEP fixtures), e.g. [1, 0, 0] → [0, 0, −1]: it is now the level's true direction. Evidence is
-unchanged. `correspond` keeps every feature and face map, class and verdict on the 843 inputs
-against themselves and the 27 revision pairs both ways; alignment fields and match costs move,
-and on 30 parts compared with themselves `alternatives` gains face maps (every map main gave is
-kept), with `alignment.symmetric` now true on 5 of them (e.g. retaining-ring-din471-m10,
-radial_fin_housing) and flanged spools taken as 6-fold. Fingerprints stored by 0.7.1 or earlier read these levels' axes
-differently, so `correspond` does not compare a step level's axis across fingerprint versions or
-producers (a stored 0.5.5 fingerprint of an unchanged part stays unchanged); fingerprint the
-stored part again to have its levels' axes compared.
+0.7.2 fixes silent wrong mass properties. A measurement haecceity cannot make correctly is now refused (`None`), never answered. No public Rust or Python API is removed or changed incompatibly. haecceity gains `Part::net_refusal` and `Part::solid_volume_refused`. quiddity gains `FrameRefusal::VolumeRefused` (`"volume-refused"`).
+
+**Output changes.**
+- NIST `nist_ctc_04_asme1_ap242`: fillets 101, 103 and 104 move by 0.001 mm (`at` y 307.588 → 307.589), in both `quiddity` and `evidence`. This comes from B-spline edge sampling that now reaches the exact curve (#594).
+- NIST `nist_ftc_10_asme1_ap242-e2`: a fingerprint centroid z moves by 7e-15.
+- Corpus `inventory_refusal/13975` (kept for its broken boundary): face 3 is now unmeasured, so its frame scale changes (#591).
+- Otherwise, apart from #564's fingerprint axes below, `quiddity FILE` and `evidence` are unchanged on the 878 pinned corpus and fixture inputs.
+- **Step-level fingerprint axes (#564).** The fingerprint `axis` of step levels changes in `quiddity FILE` and
+  `quiddity fingerprints` on 370 of 843 inputs (138 of the 181 corpus files, 232 of the 662 in-repo
+  STEP fixtures), e.g. [1, 0, 0] → [0, 0, −1]: it is now the level's true direction. Evidence is
+  unchanged. `correspond` keeps every feature and face map, class and verdict on the 843 inputs
+  against themselves and the 27 revision pairs both ways; alignment fields and match costs move,
+  and on 30 parts compared with themselves `alternatives` gains face maps (every map main gave is
+  kept), with `alignment.symmetric` now true on 5 of them (e.g. retaining-ring-din471-m10,
+  radial_fin_housing) and flanged spools taken as 6-fold. Fingerprints stored by 0.7.1 or earlier read these levels' axes
+  differently, so `correspond` does not compare a step level's axis across fingerprint versions or
+  producers (a stored 0.5.5 fingerprint of an unchanged part stays unchanged); fingerprint the
+  stored part again to have its levels' axes compared.
+- On brep-conformance 3.0.0, `chamfered-threaded-rod` goes from 30340.6 to the correct 2208.39, and no solid gets worse. 2.0.1 is unchanged.
 
 ### Fixed
 
+- **Wrong-side face integrals are refused (#591).**
+  - Each face's integral is checked against the side its STEP file gives. The file is read alone: loop directions from shell parity, anchored by seamed faces, and polarity from the open faces. A face integrated over the other side, or whose senses contradict its shell, is refused: its face mass, moments, solid mass, centroid and inertia are `None`.
+  - Before, such faces silently gave the complement. A 270° torus wedge gave 6.43 where it is 44.41, and a box with one face's sense flipped gave volume 4 where it is 6.
+  - A shell inverted consistently still answers. Computing the refused complement cases correctly is #606.
+- **A horn torus through its apex is routed like a sphere pole (#593).** Faces through the apex spanned the wrong angle.
+- **A pole-to-pole revolution cap is integrated from the pole its loop reaches (#592).** Caps whose loop ran the wrong way, or that ended at the other pole, came out as the complement or the wrong region.
+- **B-spline edges are sampled within tolerance (#594).** Sixteen uniform seeds with midpoint checks could miss whole windings: a 32-turn helix came out as 38 mm of a 657 mm edge, and the threaded rod's volume was 14 times too large. Each accepted chord is now proved within 2e-4 mm by the Bézier convex hull. 115 edges change over 9,135 files, all of them previously out of tolerance. Cost is at most +3.4% on the read path.
+- **A declared void never adds volume (#607).**
+  - A void shell written inward and also wrapped in `ORIENTED_CLOSED_SHELL .F.` was read as extra material: 1207.9 where the volume is 792.1. Once the outer shell is outward, such a void is reversed if ray parity proves it, and recorded as the input repair `solid N: wrongly oriented void shell reversed`.
+  - Otherwise the solid is refused: mass, inertia, centroid and frame origin. That includes voids with mixed face senses, and solids whose outer and void volumes don't add up.
 - A step level's fingerprint axis is its height direction in the file's axes. A level along the
   frame's z publishes no `height_axis`, and its fingerprint had no axis; a level along the
   frame's x or y kept the frame's letter, not taken through the frame's motion (flanged_spool's
@@ -33,6 +51,11 @@ stored part again to have its levels' axes compared.
   differ once the gear axis is horizontal, as for any part turned so its Z is no longer vertical:
   those families are read along world Z by specification (docs/correspondence.md, "Limits")
   (#564).
+
+### Known
+
+- A void crossing its outer shell is answered rather than refused (#609).
+- Flipped B-spline caps in solids without voids can answer a negative volume (#610).
 
 ## 0.7.1 (2026-12-09)
 
