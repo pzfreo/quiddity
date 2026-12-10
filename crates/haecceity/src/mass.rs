@@ -486,8 +486,16 @@ fn curve_cuts(surface: &Surface, curve: &Curve, t0: f64, t1: f64) -> Option<Vec<
 /// A B-spline surface's side of constant u, and of constant v, that collapses to a single
 /// point (as at the tip of a surface closing like a cone), if any.
 pub(crate) fn collapsed_sides(surface: &Surface) -> (Option<f64>, Option<f64>) {
+    let (u, v) = collapsed_ends(surface);
+    (u[0].or(u[1]), v[0].or(v[1]))
+}
+
+/// Every side of constant u, and of constant v, of a B-spline surface that collapses to a single
+/// point, at the low and the high end of each range: a meridian running from pole to pole
+/// collapses at both ends.
+pub(crate) fn collapsed_ends(surface: &Surface) -> ([Option<f64>; 2], [Option<f64>; 2]) {
     let Surface::Freeform { surface, .. } = surface else {
-        return (None, None);
+        return ([None; 2], [None; 2]);
     };
     let (u0, u1, v0, v1) = surface.domain();
     let (lo, hi) = surface.control_bounds();
@@ -499,8 +507,8 @@ pub(crate) fn collapsed_sides(surface: &Surface) -> (Option<f64>, Option<f64>) {
     let side_u = |u: f64| point(&|s| surface.value(u, v0 + (v1 - v0) * s));
     let side_v = |v: f64| point(&|s| surface.value(u0 + (u1 - u0) * s, v));
     (
-        [u0, u1].into_iter().find(|&u| side_u(u)),
-        [v0, v1].into_iter().find(|&v| side_v(v)),
+        [u0, u1].map(|u| side_u(u).then_some(u)),
+        [v0, v1].map(|v| side_v(v).then_some(v)),
     )
 }
 
@@ -1667,17 +1675,96 @@ impl Part {
         // integrates along v from the loop's first point; the swept area is still measured
         // along u from it, and the loops' direction still reads it.
         let cheaper = cheaper.filter(|_| !along_v);
+        // A surface that collapses at both ends of the inner integral's parameter (a meridian
+        // running from pole to pole) bounds a face by one loop round the other parameter, and
+        // that face reaches one pole or the other: parity cannot tell which, and the inner
+        // integral must start from the pole the face reaches (from the other, it measures the
+        // rest of the surface, #592). The loop runs through that pole (its seam meets it
+        // there). The face lies left of its loops seen from its outward normal (su × sv,
+        // turned over with a reversed face), so the loop's direction round the other parameter
+        // names the same pole, and the face's sense is then every loop's direction. A loop
+        // through neither pole or both, or one whose direction names the other pole, is
+        // refused. Two such loops bound a band, which any reference serves; another odd count
+        // is refused.
+        let sense = if fc.reversed { -1.0 } else { 1.0 };
+        let ends = collapsed_ends(surface);
+        let poles = if along_v { ends.1 } else { ends.0 };
+        let pole = if cheaper.is_none() && poles.iter().all(Option::is_some) {
+            let travel = |lp: &UvLoop, pick: fn(&(f64, f64)) -> f64, span: f64| -> f64 {
+                if span.is_finite() {
+                    lp.points
+                        .windows(2)
+                        .map(|pair| {
+                            let step = pick(&pair[1]) - pick(&pair[0]);
+                            step - span * (step / span).round()
+                        })
+                        .sum()
+                } else {
+                    lp.points
+                        .first()
+                        .zip(lp.points.last())
+                        .map_or(0.0, |(a, b)| pick(b) - pick(a))
+                }
+            };
+            let round: Vec<(usize, f64)> = (0..fc.loops.len())
+                .filter(|&i| fc.loops[i].vertex.is_none())
+                .filter_map(|i| {
+                    let lp = &uv[i];
+                    if along_v {
+                        let wound = if pu {
+                            lp.winds_u
+                        } else {
+                            winding(lp, |p| p.0, spans.0, half(domain.u_range()))
+                        };
+                        wound.then(|| (i, travel(lp, |p| p.0, spans.0)))
+                    } else {
+                        winds_v(lp).then(|| (i, travel(lp, |p| p.1, spans.1)))
+                    }
+                })
+                .collect();
+            match round.as_slice() {
+                &[(i, t)] if t.is_finite() && t != 0.0 => {
+                    let across = |q: &(f64, f64)| if along_v { q.1 } else { q.0 };
+                    let through = poles.map(|c| {
+                        c.is_some_and(|c| {
+                            uv[i].points.iter().any(|q| (across(q) - c).abs() <= 1e-9)
+                        })
+                    });
+                    // Round u, the face of a forward loop lies toward high v; round v, toward
+                    // low u.
+                    let ahead = (t > 0.0) != fc.reversed;
+                    let named = usize::from(ahead == along_v);
+                    if through != [named == 0, named == 1] {
+                        return None;
+                    }
+                    poles[named]
+                }
+                [_] => return None,
+                round if round.len() % 2 == 1 => return None,
+                _ => None,
+            }
+        } else {
+            None
+        };
         let reference = if along_v {
             let (lo, hi) = domain.v_range();
             [lo, hi]
                 .into_iter()
                 .find_map(|v| surface.singular_v(v).filter(|s| (s - v).abs() < 1e-6))
+                .or(pole)
                 .or(collapsed.1)
                 .unwrap_or(start.1)
         } else if cheaper.is_some() {
             start.1
         } else {
-            collapsed.0.unwrap_or(start.0)
+            pole.or(collapsed.0).unwrap_or(start.0)
+        };
+        let direction = |i: usize, swept: Option<f64>| {
+            if pole.is_some() {
+                Some(sense)
+            } else {
+                self.direction_on(face, boundary, i, swept)
+            }
         };
         // (The swept area, read only where the loops do not run round u, is measured from the
         // same reference.)
@@ -1827,8 +1914,7 @@ impl Part {
                     (panel.0, panel.3)
                 };
                 let winding = along_v || winds_v(&uv[i]);
-                let direction =
-                    self.direction_on(face, boundary, i, (!winding).then_some(swept))?;
+                let direction = direction(i, (!winding).then_some(swept))?;
                 for k in 0..5 {
                     mass[k] += direction * sum[indices[k]];
                 }
@@ -1885,7 +1971,7 @@ impl Part {
             }
             // A loop that winds round either parameter has no signed area to read.
             let winding = along_v || winds_v(&uv[i]);
-            let direction = self.direction_on(face, boundary, i, (!winding).then_some(swept))?;
+            let direction = direction(i, (!winding).then_some(swept))?;
             for k in 0..N {
                 total[k] += direction * sum[k];
             }
