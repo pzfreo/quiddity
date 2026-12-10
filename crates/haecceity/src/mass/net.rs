@@ -13,8 +13,8 @@ use std::cell::RefCell;
 use std::sync::OnceLock;
 
 /// What one publication of a face's mass integrated, loop by loop.
-#[derive(Default)]
-pub(super) struct Recorded {
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Recorded {
     /// (loop, direction) for every direction the published integration applied.
     directions: Vec<(usize, f64)>,
     /// The integration chose its side from the face's geometry, not from a loop sign (a
@@ -77,7 +77,7 @@ pub(super) fn recording<T>(face: usize, f: impl FnOnce() -> T) -> (T, Recorded) 
     (out, recorded)
 }
 
-/// How a face's loops took their sides, against the file's (published with its mass).
+/// How a face's loops took their sides, against the file's.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum FaceSide {
     /// Every decided loop took the side the file gives.
@@ -101,12 +101,14 @@ pub(super) enum LoopReading {
     Ambiguous,
 }
 
-/// How a solid's file writes its face senses, read from its faces' sides.
+/// How a solid's file writes its face senses, read from its open faces' sides.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Polarity {
     Normal,
     Inverted,
-    Mixed,
+    /// Open faces sharing edges take opposite sides: some sense contradicts the shell. The
+    /// side most of them take, if any.
+    Mixed(Option<FaceSide>),
     Unknown,
 }
 
@@ -120,13 +122,19 @@ pub(crate) struct NetCache {
 impl Part {
     /// The loops' readings in the shell. An edge used by exactly two different loops must run
     /// opposite ways in them; one whose two uses run the same way puts exactly one of the two
-    /// in reverse. Each connected set of loops is solved by propagation; of its two solutions
-    /// (one reverses the whole set against the other) the one reversing fewer loops is taken,
-    /// on a tie the one reversing fewer loops on open surfaces (where a file's loops fix the
-    /// region alone, so they are written as the face is), and a set still tied, or whose
-    /// constraints contradict (an odd cycle), is ambiguous. OpenCascade writes the loops of
-    /// seamed torus bands backwards (each uses its rim edges as its neighbours do): read
-    /// through the shell they are reversed.
+    /// in reverse. Each connected set of loops is solved by propagation, and one of its two
+    /// solutions (one reverses the whole set against the other) is taken:
+    /// - the one the set's anchored loops give: a seamed face on a closed surface has its
+    ///   region fixed by the seam, so the direction its integration applies is the file's, and
+    ///   with its sense it gives the loop's reading. Anchors giving both solutions contradict
+    ///   each other: the set is ambiguous. OpenCascade writes the loops of seamed torus bands
+    ///   backwards (each uses its rim edges as its neighbours do): read through the shell, and
+    ///   by their own seams, they are reversed;
+    /// - without an anchor, the one reversing fewer loops, on a tie the one reversing fewer
+    ///   loops on open surfaces (whose loops fix their regions alone, so they are written as
+    ///   the face is); a set still tied is ambiguous.
+    ///
+    /// A set whose constraints contradict (an odd cycle) is ambiguous.
     pub(super) fn loop_readings(&self) -> &[Vec<LoopReading>] {
         self.net.readings.get_or_init(|| {
             let mut index = Vec::new();
@@ -150,6 +158,12 @@ impl Part {
                 {
                     adjacent[a].push((b, fa == fb));
                     adjacent[b].push((a, fa == fb));
+                }
+            }
+            let mut anchor_readings = std::collections::HashMap::<usize, Vec<LoopReading>>::new();
+            for f in (0..self.faces.len()).filter(|&f| self.anchored(f)) {
+                for (i, rho) in self.anchor_readings(f) {
+                    anchor_readings.entry(node_of[f][i]).or_default().push(rho);
                 }
             }
             let mut flip: Vec<Option<bool>> = vec![None; index.len()];
@@ -184,9 +198,22 @@ impl Part {
                     }
                     (yes, no)
                 };
+                // The solutions the anchored loops give: reading `rho` for a loop solved as
+                // `flipped` gives the solution reversing the flipped loops iff they agree.
+                let (mut votes_flipped, mut votes_rest) = (false, false);
+                for &n in &set {
+                    for rho in anchor_readings.get(&n).into_iter().flatten() {
+                        if (flip[n] == Some(true)) == (*rho == LoopReading::Reversed) {
+                            votes_flipped = true;
+                        } else {
+                            votes_rest = true;
+                        }
+                    }
+                }
                 // Which solution: reverse the loops solved as flipped (`Some(true)`), or the rest.
                 let choice = match count(false) {
-                    _ if contradiction => None,
+                    _ if contradiction || votes_flipped && votes_rest => None,
+                    _ if votes_flipped || votes_rest => Some(votes_flipped),
                     (yes, no) if yes != no => Some(yes < no),
                     _ => match count(true) {
                         (yes, no) if yes != no => Some(yes < no),
@@ -247,8 +274,63 @@ impl Part {
         }
     }
 
+    /// Whether the face is anchored: on a closed surface, bounded, with a seam (an edge it uses
+    /// twice), so its seam fixes its region whatever direction its loops are read in.
+    fn anchored(&self, face: usize) -> bool {
+        let fc = &self.faces[face];
+        let mut uses = std::collections::HashMap::<usize, usize>::new();
+        for &(e, _) in fc.loops.iter().flat_map(|lp| &lp.edges) {
+            *uses.entry(e).or_default() += 1;
+        }
+        uses.values().any(|&n| n == 2)
+            && uses.values().any(|&n| n == 1)
+            && self.surface_closed(face)
+    }
+
+    /// The readings an anchored face's integration gives its bounding loops: a direction `d`
+    /// applied under sense `s` reads the loop as written when `d == s`.
+    fn anchor_readings(&self, face: usize) -> Vec<(usize, LoopReading)> {
+        let Some(recorded) = self.recorded(face) else {
+            return Vec::new();
+        };
+        if recorded.geometric {
+            return Vec::new();
+        }
+        let sense = if self.faces[face].reversed { -1.0 } else { 1.0 };
+        let once = self.boundary_uses(face);
+        recorded
+            .directions
+            .iter()
+            .filter(|&&(i, _)| {
+                self.faces[face].loops[i]
+                    .edges
+                    .iter()
+                    .any(|&(e, _)| once(e))
+            })
+            .map(|&(i, d)| {
+                let rho = if d == sense {
+                    LoopReading::AsWritten
+                } else {
+                    LoopReading::Reversed
+                };
+                (i, rho)
+            })
+            .collect()
+    }
+
+    /// The directions the integration publishing the face's mass applied, publishing it first;
+    /// `None` when the face has no mass.
+    fn recorded(&self, face: usize) -> Option<&Recorded> {
+        static NONE: Recorded = Recorded {
+            directions: Vec::new(),
+            geometric: false,
+        };
+        self.raw_face_terms(face)?;
+        Some(self.cache[face].sides.get().unwrap_or(&NONE))
+    }
+
     /// The face's side as the integration that published its mass took it.
-    pub(super) fn face_side(&self, face: usize, recorded: &Recorded) -> FaceSide {
+    fn face_side(&self, face: usize, recorded: &Recorded) -> FaceSide {
         let fc = &self.faces[face];
         if recorded.geometric {
             return FaceSide::Agree;
@@ -291,61 +373,61 @@ impl Part {
     }
 
     fn published_side(&self, face: usize) -> Option<FaceSide> {
-        self.raw_face_terms(face)?;
-        Some(self.cache[face].mass.get()?.side)
+        Some(self.face_side(face, self.recorded(face)?))
     }
 
-    /// How the solid's file writes its senses: from its faces on open surfaces, whose loops
-    /// fix their regions alone, so only a sense can turn them; from its closed faces when no
-    /// open face decides.
+    /// How the solid's file writes its senses, from its faces on open surfaces: their loops
+    /// fix their regions alone, so only a sense can turn them. A closed face's side is what is
+    /// in question, so it never decides.
     fn solid_polarity(&self, solid: usize) -> Polarity {
         let cache = self
             .net
             .polarity
             .get_or_init(|| self.solids.iter().map(|_| OnceLock::new()).collect());
         *cache[solid].get_or_init(|| {
-            let read = |closed: bool| {
-                let (mut agree, mut oppose) = (false, false);
-                for &f in &self.solids[solid].faces {
-                    if self.surface_closed(f) != closed {
-                        continue;
-                    }
-                    match self.published_side(f) {
-                        Some(FaceSide::Agree) => agree = true,
-                        Some(FaceSide::Oppose) => oppose = true,
-                        Some(FaceSide::Mixed | FaceSide::BothWays) => {
-                            (agree, oppose) = (true, true)
-                        }
-                        _ => {}
-                    }
+            let (mut agree, mut oppose) = (0usize, 0usize);
+            for &f in &self.solids[solid].faces {
+                if self.surface_closed(f) {
+                    continue;
                 }
-                match (agree, oppose) {
-                    (true, false) => Polarity::Normal,
-                    (false, true) => Polarity::Inverted,
-                    (true, true) => Polarity::Mixed,
-                    (false, false) => Polarity::Unknown,
+                match self.published_side(f) {
+                    Some(FaceSide::Agree) => agree += 1,
+                    Some(FaceSide::Oppose) => oppose += 1,
+                    _ => {}
                 }
-            };
-            match read(false) {
-                Polarity::Unknown => read(true),
-                polarity => polarity,
+            }
+            match (agree, oppose) {
+                (0, 0) => Polarity::Unknown,
+                (_, 0) => Polarity::Normal,
+                (0, _) => Polarity::Inverted,
+                _ => Polarity::Mixed(match agree.cmp(&oppose) {
+                    std::cmp::Ordering::Greater => Some(FaceSide::Agree),
+                    std::cmp::Ordering::Less => Some(FaceSide::Oppose),
+                    std::cmp::Ordering::Equal => None,
+                }),
             }
         })
     }
 
     /// Why the side net refuses the face's integrals, or `None` when it accepts them (and
-    /// when the face has no integral to refuse). In order:
+    /// when the face has no integral to refuse). The verdict depends only on the file: the
+    /// senses, the loops' readings in the shell ([`Part::loop_readings`]) and the side they give
+    /// each face, against the side its integration took. In order:
     /// - `contract`: a boundary edge on a periodic surface winds a different number of turns
     ///   than the polyline the integration unwrapped (`turns_differ`);
     /// - `both-ways`: a loop was integrated with both directions;
-    /// - a face whose side matches its solid's polarity (agrees in a normal or unknown shell,
-    ///   opposes in an inverted one) is accepted;
     /// - `closed-undecided`: a face on a closed surface with a boundary edge, none of whose
     ///   loops decides its side (there the complement is a valid region too);
-    /// - `complement`, `closed-mixed`: any other face on a closed surface;
-    /// - a face on an open surface whose loops take one side together is accepted unless its
-    ///   region reaches a free side of the surface (`open-free-side`): its loops fix the region,
-    ///   so a sense against them is the file's; one whose loops disagree is `open-mixed`.
+    /// - `closed-mixed`, `open-mixed`: some loops take the file's side and some the other;
+    /// - `complement`: a face on a closed surface, not anchored by a seam, is accepted only
+    ///   when it takes the file's side in a solid whose open faces do too (or decide nothing).
+    ///   Where the open faces oppose, the senses contradict a closed face's: turning its sense
+    ///   alone turns its region to the complement, so no reading of the file makes it whole;
+    /// - `sense`: open faces sharing edges take opposite sides, so some senses contradict the
+    ///   shell; those on the side fewer of them take (all of them on a tie) are refused;
+    /// - any other face on an open surface, or anchored by a seam, fixes its own region, and is
+    ///   accepted unless its region reaches a free side of the surface while its side differs
+    ///   from its solid's polarity (`open-free-side`).
     #[doc(hidden)]
     pub fn net_refusal(&self, face: usize) -> Option<&'static str> {
         *self.cache[face]
@@ -365,13 +447,6 @@ impl Part {
                 .filter(|&s| s < self.solids.len())
                 .map_or(Polarity::Unknown, |s| self.solid_polarity(s))
         };
-        let matches = |polarity| {
-            matches!(
-                (side, polarity),
-                (FaceSide::Agree, Polarity::Normal | Polarity::Unknown)
-                    | (FaceSide::Oppose, Polarity::Inverted)
-            )
-        };
         match side {
             FaceSide::BothWays => Some("both-ways"),
             FaceSide::Undecided => {
@@ -384,16 +459,47 @@ impl Part {
                 (closed && bounded).then_some("closed-undecided")
             }
             FaceSide::Mixed => Some(if closed { "closed-mixed" } else { "open-mixed" }),
-            FaceSide::Agree | FaceSide::Oppose if closed => {
-                (!matches(polarity())).then_some("complement")
+            FaceSide::Agree | FaceSide::Oppose if closed && !self.anchored(face) => {
+                let whole = self.takes_its_written_side(face)
+                    && matches!(
+                        (side, polarity()),
+                        (FaceSide::Agree, Polarity::Normal | Polarity::Unknown)
+                            | (FaceSide::Oppose, Polarity::Inverted)
+                    );
+                (!whole).then_some("complement")
             }
-            FaceSide::Agree | FaceSide::Oppose => {
-                // Ask the polarity only of a region reaching a free side: an open face that
-                // does not is its own loops' region whatever its sense says.
-                (self.domain_reaches_free_side(face) && !matches(polarity()))
-                    .then_some("open-free-side")
-            }
+            FaceSide::Agree | FaceSide::Oppose => match polarity() {
+                Polarity::Mixed(majority) if !closed && majority != Some(side) => Some("sense"),
+                polarity => {
+                    let matches = matches!(
+                        (side, polarity),
+                        (FaceSide::Agree, Polarity::Normal | Polarity::Unknown)
+                            | (FaceSide::Oppose, Polarity::Inverted)
+                    );
+                    // Ask the polarity only of a region reaching a free side: an open face
+                    // that does not is its own loops' region whatever its sense says.
+                    (!matches && self.domain_reaches_free_side(face)).then_some("open-free-side")
+                }
+            },
         }
+    }
+
+    /// Whether every bounding loop of the face was integrated over the side its own sense
+    /// gives it as written: the region the face's own record describes.
+    fn takes_its_written_side(&self, face: usize) -> bool {
+        let Some(recorded) = self.recorded(face) else {
+            return false;
+        };
+        let sense = if self.faces[face].reversed { -1.0 } else { 1.0 };
+        let once = self.boundary_uses(face);
+        recorded.geometric
+            || recorded.directions.iter().all(|&(i, d)| {
+                d == sense
+                    || !self.faces[face].loops[i]
+                        .edges
+                        .iter()
+                        .any(|&(e, _)| once(e))
+            })
     }
 
     /// Whether any boundary edge of the face, on a surface periodic in u or v, winds a

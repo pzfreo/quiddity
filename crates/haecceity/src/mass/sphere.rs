@@ -2,7 +2,7 @@
 //! quadrature, and the answer has no dependence on the carrier's parameter poles.
 use super::{
     BoundaryMethod, Curve, DeclaredBoundary, FaceMass, Part, Surface, V3, adaptive, curve_cuts,
-    edge_interval, geom, kronrod, net, spend_work, valid_mass,
+    edge_interval, geom, kronrod, spend_work, valid_mass,
 };
 use std::{
     collections::BTreeMap,
@@ -295,7 +295,6 @@ impl Part {
             |patch| FaceMass {
                 terms: patch.mass(),
                 method: patch.method,
-                side: net::FaceSide::Undecided,
             },
         )
     }

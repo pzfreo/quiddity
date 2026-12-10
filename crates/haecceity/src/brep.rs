@@ -396,6 +396,8 @@ pub(super) struct FaceCache {
     pub(super) domain: OnceLock<Option<FaceDomain>>,
     pub(super) bounds: OnceLock<Bounds>,
     pub(super) mass: OnceLock<super::mass::FaceMass>,
+    /// The loop directions the integration publishing `mass` applied (#591).
+    pub(super) sides: OnceLock<super::mass::Recorded>,
     /// The side net's verdict on the published mass ([`Part::net_refusal`]).
     pub(super) net: OnceLock<Option<&'static str>>,
     pub(super) sphere_patch: OnceLock<Option<Box<super::mass::SpherePatch>>>,
@@ -738,6 +740,7 @@ impl Part {
             return self;
         }
         self.cache = self.faces.iter().map(|_| FaceCache::default()).collect();
+        self.net = Default::default();
         self.boundary_policy = super::mass::BoundaryPolicy::Recognition;
         self.integral_origin = self
             .integral_origin

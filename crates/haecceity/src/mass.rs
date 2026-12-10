@@ -41,7 +41,7 @@ use super::geom::{self, Curve, Surface, V3};
 use super::nurbs::breaks;
 use super::sampling::{edge_interval, extreme_parameters};
 use super::uv::UvLoop;
-pub(crate) use net::NetCache;
+pub(crate) use net::{NetCache, Recorded};
 
 fn bisect_cut(mut lo: f64, mut hi: f64, before_cut: impl Fn(f64) -> bool) -> f64 {
     for _ in 0..60 {
@@ -1108,8 +1108,6 @@ fn valid_mass(m: [f64; 5]) -> Option<[f64; 5]> {
 pub(super) struct FaceMass {
     terms: Option<[f64; 5]>,
     method: BoundaryMethod,
-    /// How the published integration's loops took their sides (#591, [`Part::net_refusal`]).
-    side: net::FaceSide,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1124,7 +1122,6 @@ impl FaceMass {
         Self {
             terms,
             method: BoundaryMethod::Projected,
-            side: net::FaceSide::Undecided,
         }
     }
 }
@@ -1310,12 +1307,11 @@ impl Part {
             .terms
     }
 
-    /// The face's mass as `integrate` publishes it, with the sides its loops took.
+    /// The face's mass as `integrate` publishes it, keeping the directions its loops took
+    /// for the side net ([`Part::net_refusal`]).
     fn publish_face_mass(&self, face: usize, integrate: impl FnOnce() -> FaceMass) -> FaceMass {
-        let (mut mass, recorded) = net::recording(face, integrate);
-        if mass.terms.is_some() {
-            mass.side = self.face_side(face, &recorded);
-        }
+        let (mass, recorded) = net::recording(face, integrate);
+        let _ = self.cache[face].sides.set(recorded);
         mass
     }
 
@@ -1337,7 +1333,6 @@ impl Part {
             return Some(FaceMass {
                 terms: Some(terms),
                 method: BoundaryMethod::CertifiedPatch,
-                side: net::FaceSide::Undecided,
             });
         }
         // Translating the part adds a constant multiple of its area vector to
@@ -1361,7 +1356,6 @@ impl Part {
         Some(FaceMass {
             terms: Some(terms),
             method: BoundaryMethod::Declared,
-            side: net::FaceSide::Undecided,
         })
     }
 
@@ -3306,6 +3300,9 @@ impl Part {
             if let Some(mass) = from.mass.get() {
                 let _ = to.mass.set(*mass);
             }
+            if let Some(sides) = from.sides.get() {
+                let _ = to.sides.set(sides.clone());
+            }
             if let Some(patch) = from.sphere_patch.get() {
                 let _ = to.sphere_patch.set(patch.clone());
             }
@@ -3495,8 +3492,10 @@ impl Part {
                 let _ = to.mass.set(FaceMass {
                     terms,
                     method: mass.method,
-                    side: mass.side,
                 });
+            }
+            if let Some(sides) = from.sides.get() {
+                let _ = to.sides.set(sides.clone());
             }
         }
         if complete {
@@ -4258,8 +4257,10 @@ mod tests {
                 let _ = cache.mass.set(FaceMass {
                     terms: mass.terms,
                     method: mass.method,
-                    side: mass.side,
                 });
+            }
+            if let Some(sides) = full.cache[f].sides.get() {
+                let _ = cache.sides.set(sides.clone());
             }
             if let Some(raw) = full.cache[f].raw_moments.get() {
                 let _ = cache.raw_moments.set(*raw);

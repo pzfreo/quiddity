@@ -104,26 +104,11 @@ fn assert_refused(context: &str, part: &Part, face: usize, why: &str) {
     assert!(part.solid_inertia(0).is_none(), "{context}: inertia");
 }
 
-/// Loop reading: a torus loop written backwards (as OpenCascade writes seamed torus bands:
-/// it uses its rim edges the same way as the disks do) is read reversed through the shell,
-/// so the face it bounds is the same and still answers.
-#[test]
-fn a_loop_written_backwards_is_read_through_the_shell() {
-    for theta in [0.4 * PI, PI / 2.0] {
-        let (part, _) = edited(theta, |part, torus| {
-            let lp = &mut part.faces[torus].loops[0].edges;
-            lp.reverse();
-            for (_, forward) in lp.iter_mut() {
-                *forward = !*forward;
-            }
-        });
-        assert_answers(&format!("θ = {theta}"), &part, exact(theta));
-    }
-}
-
-/// Sign test: a closed face whose sense alone is flipped is integrated over the region its
-/// loops give, against the side its sense gives: the complement is a valid region on a torus,
-/// so the face is refused rather than answered either way.
+/// Sign test: a closed face, not anchored by a seam, must be integrated over the side its own
+/// sense and loops give, and that side must be the shell's. A torus whose sense alone is
+/// flipped, or whose loop alone is written backwards (its rim edges used as the disks use
+/// them), contradicts the shell: the complement is a valid region on a torus, so the face is
+/// refused rather than answered either way.
 #[test]
 fn a_closed_face_against_its_loops_is_refused() {
     for theta in [0.4 * PI, PI / 2.0] {
@@ -133,6 +118,19 @@ fn a_closed_face_against_its_loops_is_refused() {
             part.faces[torus].reversed = !part.faces[torus].reversed;
         });
         assert_refused(&format!("θ = {theta}"), &part, torus, "complement");
+        let (part, torus) = edited(theta, |part, torus| {
+            let lp = &mut part.faces[torus].loops[0].edges;
+            lp.reverse();
+            for (_, forward) in lp.iter_mut() {
+                *forward = !*forward;
+            }
+        });
+        assert_refused(
+            &format!("θ = {theta}, loop backwards"),
+            &part,
+            torus,
+            "complement",
+        );
     }
     // From a half turn up, the torus face of this file (its seam on the start disk) is
     // integrated over the other part of the ring: 6.43 for the 270° wedge's 44.41. The face
@@ -148,23 +146,63 @@ fn a_closed_face_against_its_loops_is_refused() {
     }
 }
 
-/// Shell polarity: a shell whose every sense is flipped still answers (its negative volume),
-/// as its open faces show how the file writes its senses. A closed face that agrees with its
-/// loops in such a shell is the odd one out and is refused.
+/// Shell polarity: where the open faces oppose their loops, turning a closed face's sense alone
+/// turns its region to the complement, so no reading of the file makes the shell whole. With
+/// the disks' senses flipped, or every sense, the torus face is refused, whichever side its
+/// integration took (the 90° wedge's own side, the 270° wedge's complement).
 #[test]
-fn an_inverted_shell_answers_and_holds_its_closed_faces_to_it() {
-    let theta = PI / 2.0;
-    let (volume, area) = exact(theta);
-    let (part, _) = edited(theta, |part, _| {
-        for face in &mut part.faces {
-            face.reversed = !face.reversed;
+fn a_closed_face_in_an_inverted_shell_is_refused() {
+    for theta in [PI / 2.0, 1.5 * PI] {
+        for all in [false, true] {
+            let (part, torus) = edited(theta, |part, torus| {
+                for (f, face) in part.faces.iter_mut().enumerate() {
+                    face.reversed ^= all || f != torus;
+                }
+            });
+            let context = format!("θ = {theta}, every sense flipped: {all}");
+            assert_refused(&context, &part, torus, "complement");
         }
-    });
-    assert_answers("all senses flipped", &part, (-volume, area));
-    let (part, torus) = edited(theta, |part, torus| {
-        for (f, face) in part.faces.iter_mut().enumerate() {
-            face.reversed ^= f != torus;
+    }
+}
+
+fn fixture(name: &str) -> Part {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/side_net")
+        .join(name);
+    haecceity::read_step_file(&path).unwrap()
+}
+
+/// Seam anchors: a seamed torus band's region is fixed by its seam, so its loop reading is
+/// its own, not outvoted by the shell's parity. Bands written backwards keep the sphere caps
+/// they meet read as written: three bands against two caps in a void, two against two alone.
+#[test]
+fn seamed_faces_fix_their_loop_readings() {
+    let bead = 207.914_783_918_743_1;
+    for (name, volume) in [
+        ("vd_b3_back.step", 1000.0 - bead),
+        ("bead_backAB.step", bead),
+    ] {
+        let part = fixture(name);
+        for face in 0..part.faces.len() {
+            assert_eq!(part.net_refusal(face), None, "{name}: face {face}");
         }
-    });
-    assert_refused("the disks' senses flipped", &part, torus, "complement");
+        let (v, _) = part.solid_mass(0).expect(name);
+        assert!(
+            (v - volume).abs() <= 1e-6 * volume,
+            "{name}: {v} vs {volume}"
+        );
+    }
+}
+
+/// Mixed senses: open faces sharing edges with opposite sides contradict each other. A box
+/// with one face's sense flipped (volume 4 for 6, read naively) refuses the odd face.
+#[test]
+fn an_open_face_against_its_shell_is_refused() {
+    let part = fixture("box_flip1.step");
+    let odd: Vec<_> = (0..part.faces.len())
+        .filter(|&f| part.net_refusal(f).is_some())
+        .collect();
+    assert_eq!(odd.len(), 1);
+    assert_eq!(part.net_refusal(odd[0]), Some("sense"));
+    assert_eq!(part.solid_mass(0), None);
 }
