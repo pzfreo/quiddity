@@ -1032,6 +1032,13 @@ fn foot_by(
     Some((u, v))
 }
 
+/// How far (mm) an inversion may land from its point for [`across_crease`] to let it stand.
+/// The knots of a rational circle count as creases too, and beside a side that collapses to a
+/// point every parameter along it lands within round-off: a retry there "twice as close" in
+/// round-off took another branch (brep-conformance's revolve tangent to its axis, 008da756,
+/// read 83.78 for its 62.83 mm³).
+const CREASE_RESIDUAL: f64 = 1e-9;
+
 /// The inversion `(u, v)` of `p`, or the one seeded across a crease of the surface beside it
 /// where that lands at least twice as close. A crease is an interior knot of full multiplicity
 /// (the surface is only C0 there): seeded from one side, Newton stops at a stationary point of
@@ -1040,6 +1047,7 @@ fn foot_by(
 /// boundary node 5e-4 past a ridge inverted 1e-3 away to the ridge's near side, with its
 /// velocity reversed, and the face's area was 2.8e-6 low). Only the creases bounding the knot
 /// span the inversion lands in are tried: the point is seeded at its mirror image across each.
+/// An inversion within [`CREASE_RESIDUAL`] stands.
 fn across_crease(
     s: &crate::nurbs::NurbsSurface,
     p: V3,
@@ -1047,7 +1055,7 @@ fn across_crease(
     parameters: &impl Fn(V3, Option<(f64, f64)>) -> Option<(f64, f64)>,
 ) -> (f64, f64) {
     let mut best = ((u, v), geom::dist(s.value(u, v), p));
-    if best.1 <= 0.0 || best.1.is_nan() {
+    if best.1 <= CREASE_RESIDUAL || best.1.is_nan() {
         return best.0;
     }
     for (knots, degree, x, along_u) in [
