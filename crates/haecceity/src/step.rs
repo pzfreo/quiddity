@@ -788,6 +788,8 @@ impl Reader<'_> {
                     radius: s.radius * mm,
                 }))
             }
+            // Measured on its outer sheet; an inner-sheet (spindle) face is left unresolved
+            // (`off_selected_sheet`, #613).
             SurfaceKind::Toroidal(t) => {
                 Ok(self.placement(&t.position)?.map(|frame| Surface::Torus {
                     frame,
@@ -3806,18 +3808,22 @@ impl Component {
     }
 }
 
-/// Whether a `DEGENERATE_TOROIDAL_SURFACE` face cannot be read as its torus: `select_outer` is
-/// false (the inner sheet, which the torus integrator does not measure), or some edge sample is
-/// on the inner sheet and off the outer one. The outer sheet (major + minor·cos v ≥ 0) is
-/// (ρ − major)² + z² = minor², the inner (ρ + major)² + z² = minor²; they meet only on the axis.
+/// Whether a torus face cannot be read as its torus: a `DEGENERATE_TOROIDAL_SURFACE` with
+/// `select_outer` false (the inner sheet, which the torus integrator does not measure), or a
+/// `TOROIDAL_SURFACE` or `DEGENERATE_TOROIDAL_SURFACE` with some edge sample on the inner sheet
+/// and off the outer one (#598, #613). The outer sheet (major + minor·cos v ≥ 0) is
+/// (ρ − major)² + z² = minor², the inner (ρ + major)² + z² = minor²; the inner exists only when
+/// minor ≥ major, and the two meet only on the axis.
 fn off_selected_sheet(
     face: &StepFace<'_>,
     surface: &Option<Surface>,
     loops: &[Loop],
     edges: &[Edge],
 ) -> bool {
-    let SurfaceKind::DegenerateToroidal(t) = face.surface().kind() else {
-        return false;
+    let select_outer = match face.surface().kind() {
+        SurfaceKind::DegenerateToroidal(t) => t.select_outer,
+        SurfaceKind::Toroidal(_) => true,
+        _ => return false,
     };
     let Some(Surface::Torus {
         frame,
@@ -3827,8 +3833,11 @@ fn off_selected_sheet(
     else {
         return false;
     };
-    if !t.select_outer {
+    if !select_outer {
         return true;
+    }
+    if minor < major {
+        return false;
     }
     let tol = 1e-6 * minor.max(1.0);
     let sheet = |p: V3, sign: f64| {

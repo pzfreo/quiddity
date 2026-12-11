@@ -1259,3 +1259,32 @@ fn an_inner_sheet_degenerate_torus_face_is_refused() {
         assert_eq!(part.solid_inertia(0), None, "{select_outer}");
     }
 }
+
+#[test]
+fn an_inner_sheet_spindle_torus_face_is_refused() {
+    // #613: the same band on a plain `TOROIDAL_SURFACE`, in both face senses and both boundary
+    // forms (two circles, or one loop closed by the seam edge #72).
+    let torus = INNER_BAND.replace(
+        "DEGENERATE_TOROIDAL_SURFACE('',#18,1.0,2.0,.F.)",
+        "TOROIDAL_SURFACE('',#18,1.0,2.0)",
+    );
+    let seam = torus.replace(
+        "#86=ADVANCED_FACE('band',(#85,#88),#19,.F.);",
+        "#81=ORIENTED_EDGE('',*,*,#72,.T.);\n#83=ORIENTED_EDGE('',*,*,#72,.F.);\n\
+         #89=EDGE_LOOP('',(#80,#81,#82,#83));\n#79=FACE_OUTER_BOUND('',#89,.T.);\n\
+         #86=ADVANCED_FACE('band',(#79),#19,.F.);",
+    );
+    assert_ne!(torus, INNER_BAND);
+    assert_ne!(seam, torus);
+    for (form, text) in [("circles", &torus), ("seam", &seam)] {
+        for sense in [".F.", ".T."] {
+            let text = text.replace("#19,.F.);", &format!("#19,{sense});"));
+            let part = haecceity::read_step(text.as_bytes()).unwrap();
+            let case = format!("{form} {sense}");
+            assert_eq!(part.unresolved_faces().len(), 1, "{case}");
+            assert_eq!(part.solid_mass(0), None, "{case}");
+            assert_eq!(part.volume_centroid(), None, "{case}");
+            assert_eq!(part.solid_inertia(0), None, "{case}");
+        }
+    }
+}
