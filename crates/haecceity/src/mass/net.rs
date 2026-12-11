@@ -293,13 +293,9 @@ impl Part {
         let Some(recorded) = self.recorded(face) else {
             return Vec::new();
         };
-        if recorded.geometric {
-            return Vec::new();
-        }
         let sense = if self.faces[face].reversed { -1.0 } else { 1.0 };
         let once = self.boundary_uses(face);
-        recorded
-            .directions
+        self.applied_directions(face, recorded)
             .iter()
             .filter(|&&(i, _)| {
                 self.faces[face].loops[i]
@@ -332,12 +328,13 @@ impl Part {
     /// The face's side as the integration that published its mass took it.
     fn face_side(&self, face: usize, recorded: &Recorded) -> FaceSide {
         let fc = &self.faces[face];
-        if recorded.geometric {
+        let directions = self.applied_directions(face, recorded);
+        if recorded.geometric && directions.is_empty() {
             return FaceSide::Agree;
         }
         let sense = if fc.reversed { -1.0 } else { 1.0 };
         // A sphere's spatial patch takes the side as the file writes it.
-        let sphere = recorded.directions.is_empty() && matches!(fc.surface, Surface::Sphere { .. });
+        let sphere = directions.is_empty() && matches!(fc.surface, Surface::Sphere { .. });
         let readings = &self.loop_readings()[face];
         let once = self.boundary_uses(face);
         let (mut agree, mut oppose, mut both) = (0, 0, 0);
@@ -352,7 +349,7 @@ impl Part {
             };
             let want = sense * rho;
             let (mut same, mut other) = (sphere && sense == want, sphere && sense != want);
-            for &(_, d) in recorded.directions.iter().filter(|x| x.0 == i) {
+            for &(_, d) in directions.iter().filter(|x| x.0 == i) {
                 same |= d == want;
                 other |= d != want;
             }
@@ -370,6 +367,29 @@ impl Part {
             (0, _) => FaceSide::Oppose,
             _ => FaceSide::Mixed,
         }
+    }
+
+    /// The loop directions the face's integration applied. An anchored face integrated from its
+    /// geometry (a spindle-torus cap) covers the region its seam fixes whatever its sense says
+    /// (#610), so its bounding loops' directions are read off that region: the anchor then
+    /// checks its sense against the shell like any other. (A sphere's spatial patch takes its
+    /// side from its sense, so its region is the file's as written.)
+    fn applied_directions<'a>(
+        &self,
+        face: usize,
+        recorded: &'a Recorded,
+    ) -> std::borrow::Cow<'a, [(usize, f64)]> {
+        let fc = &self.faces[face];
+        if !recorded.directions.is_empty() || !recorded.geometric || !self.anchored(face) {
+            return std::borrow::Cow::Borrowed(&recorded.directions);
+        }
+        let once = self.boundary_uses(face);
+        std::borrow::Cow::Owned(
+            (0..fc.loops.len())
+                .filter(|&i| fc.loops[i].edges.iter().any(|&(e, _)| once(e)))
+                .filter_map(|i| Some((i, self.loop_direction(face, i, None)?)))
+                .collect(),
+        )
     }
 
     fn published_side(&self, face: usize) -> Option<FaceSide> {
