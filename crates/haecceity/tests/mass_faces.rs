@@ -1342,4 +1342,10 @@ fn far_from_origin_thin_wall_is_refused() {
     assert_eq!(part.solid_mass(0), None);
     assert_eq!(part.volume_centroid(), None);
     assert!(part.solid_inertia(0).is_none());
+    // A moved copy carrying the measured integrals stays refused.
+    let mut at = haecceity::step::IDENTITY;
+    at[0][3] = 1.0;
+    let moved = part.transformed_carrying_integrals(&at).unwrap();
+    assert!(moved.solid_mass(0).is_none() && moved.volume_centroid().is_none());
+    assert!(moved.solid_inertia(0).is_none());
 }

@@ -3492,6 +3492,10 @@ impl Part {
             if let Some(mass) = from.mass.get() {
                 let _ = to.mass.set(*mass);
             }
+            // A carried mass keeps the round-off it was measured with (#616).
+            if let Some(&round_off) = from.recentred.get() {
+                let _ = to.recentred.set(round_off);
+            }
             if let Some(sides) = from.sides.get() {
                 let _ = to.sides.set(sides.clone());
             }
@@ -3685,6 +3689,9 @@ impl Part {
                     terms,
                     method: mass.method,
                 });
+            }
+            if let Some(&round_off) = from.recentred.get() {
+                let _ = to.recentred.set(round_off);
             }
             if let Some(sides) = from.sides.get() {
                 let _ = to.sides.set(sides.clone());
