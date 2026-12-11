@@ -104,6 +104,17 @@ impl<'a> Classifier<'a> {
         if self.on_boundary(p) {
             return State::On;
         }
+        self.vote(p)
+    }
+
+    /// Whether [`Classifier::classify`] finds *p* `Out`, testing the boundary only once the rays
+    /// say so (a point inside costs no boundary test).
+    pub(crate) fn outside(&self, p: V3) -> bool {
+        self.vote(p) == State::Out && !self.on_boundary(p)
+    }
+
+    /// The rays' verdict on *p*, a point off the boundary.
+    fn vote(&self, p: V3) -> State {
         let mut votes = (0usize, 0usize);
         for dir in DIRECTIONS {
             let Some(dir) = geom::unit(dir) else { continue };

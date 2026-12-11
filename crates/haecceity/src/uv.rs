@@ -27,6 +27,9 @@ pub struct FaceDomain {
     /// Per parameter, how it is read: x ↦ (x − start)·factor. A B-spline surface that closes in
     /// a parameter is read as turning once round its span, so the periodic rules serve it.
     scale: [(f64, f64); 2],
+    /// The whole surface (a whole sphere's band between its poles): every parameter pair on it
+    /// is contained, without a ray.
+    whole: bool,
 }
 
 fn range<'a>(
@@ -60,6 +63,7 @@ impl FaceDomain {
             v_range,
             index,
             scale,
+            whole: false,
         }
     }
 
@@ -85,6 +89,9 @@ impl FaceDomain {
     /// periodic u wraps every segment next to the point. A face closed in v but open in u
     /// casts in +u instead, and a face closed in both is the whole surface.
     pub fn contains(&self, u: f64, v: f64) -> bool {
+        if self.whole {
+            return true;
+        }
         let read = |x: f64, (start, factor): (f64, f64)| (x - start) * factor;
         let (u, v) = (read(u, self.scale[0]), read(v, self.scale[1]));
         let (pu, pv) = self.periodic;
@@ -566,10 +573,10 @@ impl Part {
                         winds_v: false,
                         sources: Vec::new(),
                     };
-                    return Some(FaceDomain::new(
-                        &[pole(-PI / 2.0), pole(PI / 2.0)],
-                        f.surface.periodic(),
-                    ));
+                    let mut band =
+                        FaceDomain::new(&[pole(-PI / 2.0), pole(PI / 2.0)], f.surface.periodic());
+                    band.whole = true;
+                    return Some(band);
                 }
                 let loops = self.loops_on(face, boundary)?;
                 let spans = self.face_closed_spans(face);

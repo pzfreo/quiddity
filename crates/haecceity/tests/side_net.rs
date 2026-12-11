@@ -234,19 +234,26 @@ fn an_unrepaired_void_or_negative_volume_is_refused() {
 }
 
 /// A solid read from a file that still measures negative after the import's repairs is refused
-/// (#610), with or without voids: `bs1_flip.step`, a B-spline cap whose sense alone is flipped,
-/// bounds the other side of its circle facing inward, and the import cannot prove it inverted.
-/// `bs-1_flip.step` is the same flip of the larger cap: what it bounds, the small cap below
-/// z = −1 facing inward, is proved inverted and repaired, so it answers that cap's volume.
+/// (#610), with or without voids: `ho_TOR_T_F.step`, a spindle-torus half whose sense alone is
+/// flipped (signed −34.481), which the import cannot prove inverted (its anchor refuses it). `bs1_flip.step`, a B-spline
+/// cap whose sense alone is flipped, bounds the other side of its circle, the cap below z = 1,
+/// facing inward; since #609 places a single-loop B-spline cap's domain on that side, the
+/// import proves it inverted and repairs it, as it does `bs-1_flip.step`, the same flip of the
+/// larger cap, which bounds the small cap below z = −1. Each answers the cap it bounds.
 /// A copy whose senses and wires are turned after import keeps its signed volume.
 #[test]
 fn a_negative_solid_as_read_is_refused() {
-    let part = fixture("bs1_flip.step");
-    assert!(part.input_repairs().is_empty());
-    assert!(part.solid_volume_refused(0));
+    let part = fixture("ho_TOR_T_F.step");
     assert_eq!(part.solid_mass(0), None);
     assert!(part.solid_inertia(0).is_none());
     assert_eq!(part.volume_centroid(), None);
+    let part = fixture("bs1_flip.step");
+    assert_eq!(
+        part.input_repairs(),
+        ["solid 0: inverted closed shell repaired"]
+    );
+    let large = PI * 3.0 * 3.0 * (3.0 * 2.0 - 3.0) / 3.0;
+    assert!((part.solid_mass(0).unwrap().0 - large).abs() < 1e-9 * large);
     let part = fixture("bs-1_flip.step");
     assert_eq!(
         part.input_repairs(),

@@ -1287,7 +1287,7 @@ impl Part {
     /// one the rays cannot settle decides nothing, so a void touching its solid's wall, or
     /// within 1e-6 of it, keeps its volume.
     fn void_misplaced(&self, solid: usize) -> bool {
-        use crate::classify::{Classifier, State};
+        use crate::classify::Classifier;
         let around = std::cell::OnceCell::new();
         self.declared_void_faces(solid)
             .into_iter()
@@ -1297,7 +1297,7 @@ impl Part {
                     let around = around.get_or_init(|| {
                         Classifier::for_faces(self, self.declared_outer_faces(solid).to_vec())
                     });
-                    let outside = |p: V3| around.classify(p) == State::Out;
+                    let outside = |p: V3| around.outside(p);
                     let f = &self.faces[face];
                     let mut edges = self.face_edges(face);
                     edges.sort_unstable();
