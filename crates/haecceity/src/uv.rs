@@ -1082,7 +1082,11 @@ impl Part {
                     pts.push(first);
                 }
             }
-            close_through_pole(&f.surface, &mut pts, f.reversed);
+            // A zone's two circles each run once round, the band between them (as its domain
+            // reads it): closed through a pole, each would bound a cap instead (#623).
+            if self.sphere_zone(face).is_none() {
+                close_through_pole(&f.surface, &mut pts, f.reversed);
+            }
             let (anchors, sources) = if let Some(placed) = placed {
                 let ends: Vec<usize> = firsts
                     .iter()
@@ -1763,11 +1767,32 @@ fn route_singular_points(
                 .into_iter()
                 .min_by(|a, b| gap(*a).total_cmp(&gap(*b)))
                 .unwrap();
-        } else if (ub - ua).abs() > 1e-6 {
+        } else {
             // Rising to the top line (v above the boundary's) runs -u for a forward face.
             let rising = v > raw[before].1;
             let toward = if rising != reversed { -1.0 } else { 1.0 };
-            if (ub - ua) * toward < 0.0 {
+            let off = |k: usize| {
+                let w = raw[k].1;
+                if surface.periodic().1 {
+                    geom::nearest_turn(w, v) - v
+                } else {
+                    w - v
+                }
+            };
+            let back = off(before) * off(after) > 0.0;
+            let alone = (0..n)
+                .filter(|&k| singular[k] && !singular[(k + n - 1) % n])
+                .filter(|&k| surface.singular_v(raw[k].1) == Some(v))
+                .count()
+                == 1;
+            if back && alone && (ub - ua).abs() <= 1e-6 {
+                // Arriving and leaving on one side along one meridian (a seam's two uses, as a
+                // ball's seam-only face has from pole to pole), the loop's only visit to the
+                // point: the face covers the pole, so the line runs the whole turn round it
+                // (#623). A meridian passing on through the point (a horn torus's) is not
+                // routed, nor a seam reaching a pole the loop also runs along elsewhere.
+                ub = ua + toward * TAU;
+            } else if (ub - ua).abs() > 1e-6 && (ub - ua) * toward < 0.0 {
                 ub += toward * TAU;
             }
         }

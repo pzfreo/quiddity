@@ -39,11 +39,15 @@
 //!    reversed face points against. Points that are one point in space (a pole's parameter
 //!    line, the two sides of a cut) are one vertex. A sliver, or any triangle larger than a
 //!    speck, folded against the surface is left out and counted ([`FaceMesh::folded_dropped`]);
-//!    a triangle too thin to see that is not folded is kept.
+//!    a triangle too thin to see that is not folded is kept. A face whose triangles still fold over its own boundary chords (a ribbon narrower than
+//!    their sag across it) has its edges unthinned, down to their samples, and every face on
+//!    them meshed again.
 //!
 //! Honest failure: a face whose surface did not resolve, whose loops do not close or collapse,
 //! whose boundary crosses itself in parameter space even unthinned, whose boundary jumps across
-//! the surface, or whose periodic loops cannot be cut is refused with the reason
+//! the surface, whose triangles fold over its boundary chords even unthinned (a sliver narrower
+//! than its edges' samples' chords sag across it), or whose periodic loops cannot be cut is
+//! refused with the reason
 //! ([`MeshRefusal`]). No patch is guessed, and no face is dropped silently.
 //!
 //! The method is specify-core-rust's stand-in (its `triangulate.rs`, upstream need U4), with
@@ -70,7 +74,17 @@ const MAX_ROUNDS: usize = 40;
 const MAX_VERTICES: usize = 60_000;
 /// A face's mesh, with the edge samples (edge, sample) it asks its edges to keep (see
 /// `PartMesher::force_splits`), or why it was refused.
-type Meshed = Result<(FaceMesh, Vec<(usize, usize)>), String>;
+type Meshed = Result<(FaceMesh, Vec<(usize, usize)>, Chords), String>;
+
+/// How a face's triangles stand to its boundary chords (see `Mesher::finish`).
+#[derive(Clone, Copy, Debug, Default)]
+struct Chords {
+    /// Some triangle on three edge points folded over the face's own boundary chords.
+    folded: bool,
+    /// The area of all its triangles, those left out too, at their corners' surface points (a
+    /// boundary point at its parameters rather than its edge position).
+    on_surface: f64,
+}
 /// Rounds of meshing again after keeping an edge sample inside each boundary chord a folded
 /// triangle stood on (see `PartMesher::force_splits`).
 const SPLIT_ROUNDS: usize = 6;
@@ -485,10 +499,55 @@ pub fn tie_work() -> usize {
     TIE_WORK.with(std::cell::Cell::get)
 }
 
+/// Whether a face's edges are thinned less (see [`BOUNDARY_LEVELS`]) and it is meshed again:
+/// `Some(false)` where its boundary crosses itself in parameter space (one level less),
+/// `Some(true)` where a triangle folded over its own boundary chords (down to the samples
+/// themselves: the face is narrower than its chords' sag across it, a thread's run-out ribbon
+/// a few micrometres wide beside chords that sag a hundredth of a millimetre, #639, and only
+/// the samples' own spacing comes near its width).
+fn thin_less(result: &Meshed) -> Option<bool> {
+    match result {
+        Err(why) => (why == CROSSES).then_some(false),
+        Ok((_, _, chords)) => chords.folded.then_some(true),
+    }
+}
+
+/// Why a face whose edges were unthinned for its folds (see [`thin_less`]) is refused: its
+/// triangles still fold over its boundary chords, and those left out cover a tenth of what is
+/// kept or more; or its triangles' area, at their edge points' positions, differs by more than
+/// half from their area at those points' surface parameters (points on its chords stand off
+/// the surface by more than the face is wide). The face is narrower than even its edges'
+/// samples' chords sag across it (a thread's run-out sliver a hundredth of a micrometre wide
+/// beside samples a tenth of a millimetre apart, #639): no triangulation of those points stands
+/// for it.
+fn narrower_than_chords(result: &Meshed) -> Option<String> {
+    let Ok((mesh, _, chords)) = result else {
+        return None;
+    };
+    let (kept, folded) = (mesh.area(), mesh.folded_dropped.1);
+    let why = if chords.folded && folded >= 0.1 * kept {
+        format!("triangles folded over them cover {folded:.3e}, beside {kept:.3e} kept")
+    } else if (kept + folded - chords.on_surface).abs() > 0.5 * chords.on_surface {
+        format!(
+            "its triangles cover {:.3e}, {:.3e} at their corners' surface points",
+            kept + folded,
+            chords.on_surface
+        )
+    } else {
+        return None;
+    };
+    Some(format!(
+        "it is narrower than its boundary chords' sag across it ({why})"
+    ))
+}
+
 impl PartMesher<'_> {
     fn triangulate(&mut self, face: usize) -> Result<FaceMesh, String> {
         let mut result = Err(CROSSES.to_owned());
-        for level in 0..BOUNDARY_LEVELS.len() {
+        let mut level = 0;
+        // The face's mesh before its edges were unthinned for its folds (see `thin_less`).
+        let mut thinned = None;
+        while level < BOUNDARY_LEVELS.len() {
             result = self.face(face, &|_| level);
             for _ in 0..SPLIT_ROUNDS {
                 let added = self.force_splits(&result);
@@ -504,18 +563,32 @@ impl PartMesher<'_> {
                 }
                 result = split;
             }
-            if !matches!(&result, Err(why) if why == CROSSES) {
-                break;
+            match thin_less(&result) {
+                None => break,
+                Some(false) => level += 1,
+                Some(true) if thinned.is_none() && level + 1 < BOUNDARY_LEVELS.len() => {
+                    level = BOUNDARY_LEVELS.len() - 1;
+                    thinned = Some(result.clone());
+                }
+                Some(true) => break,
             }
         }
-        result.map(|(mesh, _)| mesh)
+        if let Some(thinned) = thinned {
+            // Unthinned, as in `mesh`, unless that leaves the face unmeshed.
+            if result.is_err() {
+                result = thinned;
+            } else if let Some(why) = narrower_than_chords(&result) {
+                return Err(why);
+            }
+        }
+        result.map(|(mesh, _, _)| mesh)
     }
 
     /// Keeps, in each edge's plan, the samples the meshed faces asked for: one inside each
     /// boundary chord a triangle facing against the surface stood on (see `finish`). Returns
     /// the samples newly kept; the plans of those edges are made again.
     fn force_splits(&mut self, result: &Meshed) -> Vec<(usize, usize)> {
-        let Ok((_, splits)) = result else {
+        let Ok((_, splits, _)) = result else {
             return Vec::new();
         };
         let mut added = Vec::new();
@@ -668,10 +741,53 @@ impl PartMesher<'_> {
                 }
             }
         }
+        // A face still folded over its own boundary chords is narrower than their sag across it:
+        // its edges are unthinned (see `thin_less`) and every face on them meshed again, unless
+        // that leaves a meshed face unmeshed.
+        let finest = BOUNDARY_LEVELS.len() - 1;
+        let folded: Vec<usize> = (0..n)
+            .filter(|&f| out[f].as_ref().and_then(thin_less) == Some(true))
+            .filter(|&f| part.face_edges(f).iter().any(|&e| level[e] < finest))
+            .collect();
+        let narrow: std::collections::BTreeSet<usize> = folded
+            .iter()
+            .flat_map(|&f| part.face_edges(f))
+            .filter(|&e| level[e] < finest)
+            .collect();
+        if !narrow.is_empty() {
+            for &e in &narrow {
+                level[e] = finest;
+            }
+            let faces: std::collections::BTreeSet<usize> = narrow
+                .iter()
+                .flat_map(|&e| edge_faces[e].iter().copied())
+                .collect();
+            let before: Vec<(usize, Option<Meshed>)> = faces
+                .iter()
+                .map(|&g| (g, std::mem::take(&mut out[g])))
+                .collect();
+            for &g in &faces {
+                out[g] = Some(self.face(g, &|e| level[e]));
+            }
+            if before
+                .iter()
+                .any(|(g, r)| matches!(r, Some(Ok(_))) && !matches!(out[*g], Some(Ok(_))))
+            {
+                for (g, r) in before {
+                    out[g] = r;
+                }
+            } else {
+                for f in folded {
+                    if let Some(why) = out[f].as_ref().and_then(narrower_than_chords) {
+                        out[f] = Some(Err(why));
+                    }
+                }
+            }
+        }
         out.into_iter()
             .map(|r| {
                 r.unwrap_or_else(|| Err("the face was not meshed".into()))
-                    .map(|(mesh, _)| mesh)
+                    .map(|(mesh, _, _)| mesh)
                     .map_err(|reason| MeshRefusal { reason })
             })
             .collect()
@@ -1104,12 +1220,14 @@ impl<'a> PartMesher<'a> {
         for (li, lp) in raw.iter().enumerate() {
             let mut points = lp.points.clone();
             self.unclamp(face, &sheet, li, lp, &mut points);
+            route_collapsed(&sheet, &mut points);
             // Both nearest calls return their input when neither axis is periodic.
             if unwrap {
+                let turns = collapsed_turns(&sheet, &points, f.reversed);
                 for k in 1..points.len() {
                     let (last, here) = (points[k - 1], points[k]);
                     points[k] = (
-                        sheet.nearest(here.0, last.0, 0),
+                        sheet.nearest(here.0, last.0, 0) + turns[k],
                         sheet.nearest(here.1, last.1, 1),
                     );
                 }
@@ -1140,6 +1258,14 @@ impl<'a> PartMesher<'a> {
             } = f.surface
         {
             box_points.push((0.0, -radius / semi_angle.sin()));
+        }
+        // A B-spline cap's one loop running round u closes along a collapsed side
+        // (`triangulate_face`), which the face reaches.
+        if winding_u == 1
+            && let [points] = loops.as_slice()
+            && let Some(v) = collapsed_closing(&sheet, points, f.reversed)
+        {
+            box_points.push((points[0].0, v));
         }
         let scale = parameter_scale(&sheet, &box_points, self.deflection, self.angular)?;
         Ok(Setup {
@@ -1394,7 +1520,7 @@ impl<'a> PartMesher<'a> {
             .iter()
             .map(|&e| (e, &self.plans[&(e, level(e))]))
             .collect();
-        let (mesh, sides) = triangulate_face(
+        let (mesh, sides, chords) = triangulate_face(
             part,
             face,
             setup,
@@ -1407,7 +1533,7 @@ impl<'a> PartMesher<'a> {
             .into_iter()
             .filter_map(|side| split_sample(part, &self.alias, &plans, &edges, side))
             .collect();
-        Ok((mesh, splits))
+        Ok((mesh, splits, chords))
     }
 }
 
@@ -1583,13 +1709,24 @@ fn triangulate_face(
     alias: &[usize],
     deflection: f64,
     angular: f64,
-) -> Result<(FaceMesh, Vec<[BoundaryPoint; 2]>), String> {
+) -> Result<(FaceMesh, Vec<[BoundaryPoint; 2]>, Chords), String> {
     let f = &part.faces[face];
     let sheet = setup.sheet;
     let surface = sheet.surface;
     let period = sheet.period;
     let raw = &setup.raw;
     let poles = Poles::new(part, face, &sheet, plans, alias, deflection);
+    let collapsed = crate::mass::collapsed_ends(surface);
+    // Whether the straight side from *a* to *c* in parameter space would jump across the
+    // surface, as the polygon's sides are judged below.
+    let strays = |a: &BNode, c: &BNode| {
+        let mid = sheet.value(0.5 * (a.uv.0 + c.uv.0), 0.5 * (a.uv.1 + c.uv.1));
+        let gap = [a, c]
+            .map(|n| geom::dist(n.point, sheet.value(n.uv.0, n.uv.1)))
+            .into_iter()
+            .fold(0.0, f64::max);
+        segment_distance(mid, a.point, c.point) > 4.0 * deflection + gap
+    };
 
     // Each loop as polygon points, sorted into closed loops and loops that run once round.
     let mut closed: Vec<Vec<BNode>> = Vec::new();
@@ -1618,6 +1755,17 @@ fn triangulate_face(
         // Runs once round a periodic direction: ends about a period from where it began.
         let round = |d: f64, axis: usize| period[axis].is_some_and(|p| d.abs() > 0.5 * p);
         if round(du, 0) && !round(dv, 1) {
+            if raw.len() == 1
+                && let Some(v) = collapsed_closing(&sheet, points, f.reversed)
+            {
+                // A B-spline cap's one loop running once round u is closed along the side
+                // collapsed to its point, as a sphere's is through its pole (#633).
+                let mut nodes = nodes;
+                let (a, b) = (last.uv.0, first.uv.0);
+                nodes.extend((0..=64).map(|i| poles.node((a + (b - a) * i as f64 / 64.0, v))));
+                closed.push(nodes);
+                continue;
+            }
             winding_u.push(nodes);
         } else if round(dv, 1) && !round(du, 0) {
             winding_v.push(nodes);
@@ -1634,7 +1782,16 @@ fn triangulate_face(
                     ));
                 }
             }
-            nodes.pop();
+            // The last point is the first again, unless the loop starts and ends at a vertex on
+            // a collapsed side, reached and left at two places along it, and the side from the
+            // point before to the first would jump across the face.
+            let n = nodes.len();
+            if !(n > 2
+                && along_collapsed(&collapsed, &first, &last)
+                && strays(&nodes[n - 2], &first))
+            {
+                nodes.pop();
+            }
             if nodes.len() < 3 {
                 return Err("a boundary loop has fewer than three points".into());
             }
@@ -1657,7 +1814,22 @@ fn triangulate_face(
     }
 
     let mut polygons = match (winding_u.len(), winding_v.len()) {
-        (0, 0) => outer_and_holes(closed, period)?,
+        (0, 0) => {
+            let polygons = outer_and_holes(closed, period)?;
+            // A hole running along a pole line its outer loop also runs along shares that side
+            // with it (a post's foot through a seam-only ball's pole, #623): no polygon with
+            // holes is that face.
+            let pole = |n: &BNode| surface.singular_v(n.uv.1);
+            if polygons[1..]
+                .iter()
+                .flatten()
+                .filter_map(pole)
+                .any(|v| polygons[0].iter().filter_map(pole).any(|w| w == v))
+            {
+                return Err("an inner loop runs along a pole line of its outer loop".into());
+            }
+            polygons
+        }
         (2, 0) => strip(
             &sheet,
             setup.scale,
@@ -1684,8 +1856,37 @@ fn triangulate_face(
     };
     // Points sampled on sides along parameter lines, each one vertex wherever it recurs.
     let mut side_points: Vec<V3> = Vec::new();
+    // A B-spline surface's parameter spans, each its period where it closes.
+    let spans = match surface {
+        Surface::Freeform { surface: nurbs, .. } => {
+            let (u0, u1, v0, v1) = nurbs.domain();
+            Some((
+                [period[0].unwrap_or(u1 - u0), period[1].unwrap_or(v1 - v0)],
+                (u0, u1, v0, v1),
+            ))
+        }
+        _ => None,
+    };
     for polygon in &mut polygons {
-        dedup_consecutive(polygon);
+        // A vertex's two uses along a collapsed side are one point but where the side left
+        // would jump across the face (#634), or they are a whole turn apart round it (#632):
+        // elsewhere, as before, the second is dropped.
+        let n = polygon.len();
+        let turn =
+            |a: &BNode, b: &BNode| period[0].is_some_and(|p| (b.uv.0 - a.uv.0).abs() > 0.5 * p);
+        for i in 0..n {
+            let (a, b, c) = (polygon[i], polygon[(i + 1) % n], polygon[(i + 2) % n]);
+            if n > 3
+                && matches!(a.key, Some(Key::Shared(_)))
+                && a.key == b.key
+                && along_collapsed(&collapsed, &a, &b)
+                && !turn(&a, &b)
+                && !strays(&a, &c)
+            {
+                polygon[(i + 1) % n].uv = a.uv;
+            }
+        }
+        dedup_consecutive(polygon, &collapsed);
         if polygon.len() < 3 {
             return Err("a boundary polygon collapses to fewer than three points".into());
         }
@@ -1699,6 +1900,56 @@ fn triangulate_face(
         for i in 0..polygon.len() {
             let (a, b) = (polygon[i], polygon[(i + 1) % polygon.len()]);
             sampled.push(a);
+            if let Some((spans, domain)) = spans
+                && a.key.is_some()
+                && a.key == b.key
+                && let Some(Key::Shared(point)) = a.key
+                && along_collapsed(&collapsed, &a, &b)
+                && let axis = usize::from(a.uv.0 == b.uv.0)
+                && let length = if axis == 0 {
+                    (b.uv.0 - a.uv.0).abs()
+                } else {
+                    (b.uv.1 - a.uv.1).abs()
+                }
+                && (length < 0.99 * spans[axis] || {
+                    // A whole turn round the point: only an apex, where the normal's limit
+                    // turns along the side (a smooth pole meshes best from its one point).
+                    let normal = |t: f64| {
+                        let at = (
+                            a.uv.0 + t * (b.uv.0 - a.uv.0),
+                            a.uv.1 + t * (b.uv.1 - a.uv.1),
+                        );
+                        let at = sheet.wrapped(at.0, at.1);
+                        let at = inside_collapsed(&collapsed, domain, at).unwrap_or(at);
+                        surface.normal(at.0, at.1)
+                    };
+                    [0.25, 0.5, 0.75]
+                        .iter()
+                        .any(|&t| match (normal(0.0), normal(t)) {
+                            (Some(x), Some(y)) => geom::dot(x, y) < angular.cos(),
+                            _ => true,
+                        })
+                })
+            {
+                // A side along a side collapsed to a point, between two uses of the vertex
+                // there (#632, #634), short of a whole turn or round an apex: divided as a
+                // pole's line is (64 points a turn, see `periodic_line`), so the triangles
+                // fanning from the point each meet it near their own place along it, every
+                // division that one vertex.
+                let m = (64.0 * length / spans[axis]).ceil().min(1024.0) as usize;
+                for k in 1..m {
+                    let t = k as f64 / m as f64;
+                    sampled.push(BNode {
+                        uv: (
+                            a.uv.0 + t * (b.uv.0 - a.uv.0),
+                            a.uv.1 + t * (b.uv.1 - a.uv.1),
+                        ),
+                        point: a.point,
+                        key: Some(Key::Pole(u8::MAX, Some(point))),
+                    });
+                }
+                continue;
+            }
             let mid = sheet.value(0.5 * (a.uv.0 + b.uv.0), 0.5 * (a.uv.1 + b.uv.1));
             let off = segment_distance(mid, a.point, b.point);
             if off <= deflection {
@@ -1776,14 +2027,15 @@ fn triangulate_face(
     } else {
         true
     };
-    let (mut mesh, mut sides) = mesher.finish(f.reversed, deflection);
+    let (mut mesh, mut sides, mut chords) = mesher.finish(f.reversed, deflection);
     mesh.converged = converged;
     // A face refinement stopped short of the deflections folds where it stopped, not on its
     // boundary chords: dividing them does not help, and each try meshes the face again.
     if !converged {
         sides.clear();
     }
-    Ok((mesh, sides))
+    chords.folded &= converged;
+    Ok((mesh, sides, chords))
 }
 
 /// The edge sample to keep inside the chord `side` of a face's boundary (two consecutive
@@ -1892,6 +2144,137 @@ fn pole_vertex(
     found
 }
 
+/// The sides of constant v of a B-spline surface closed in u alone (a spline sphere or cone)
+/// that collapse to a point, and their points: a face's loop is closed along one as a sphere's
+/// is along its pole's line (#633), and the points along it are the one point.
+fn collapsed_lines(sheet: &Sheet<'_>) -> Vec<(f64, V3)> {
+    let Surface::Freeform { surface, .. } = sheet.surface else {
+        return Vec::new();
+    };
+    if sheet.period[0].is_none() || sheet.period[1].is_some() {
+        return Vec::new();
+    }
+    let (u0, ..) = surface.domain();
+    crate::mass::collapsed_ends(sheet.surface)
+        .1
+        .into_iter()
+        .flatten()
+        .map(|v| (v, sheet.value(u0, v)))
+        .collect()
+}
+
+/// Route a loop's points on a side of a B-spline surface closed in u that collapses to a point
+/// (`collapsed_lines`) as `route_collapsed_sides` does, the first of each run at the arriving
+/// point's u and the rest at the leaving one's: that routing also asks a sample to match the
+/// side's point within 1e-6 mm, which a small face's can miss, leaving its u wherever inversion
+/// stopped (a lemon's pole at u = 1.4 between seam uses at 0 and 4, #632).
+fn route_collapsed(sheet: &Sheet<'_>, points: &mut [(f64, f64)]) {
+    let n = points.len();
+    for (v, _) in collapsed_lines(sheet) {
+        let on: Vec<bool> = points.iter().map(|p| (p.1 - v).abs() <= 1e-9).collect();
+        if on.iter().all(|&o| o) {
+            continue;
+        }
+        for start in (0..n).filter(|&k| on[k] && !on[(k + n - 1) % n]) {
+            let run = (start..start + n).take_while(|&k| on[k % n]).count();
+            let (before, after) = (points[(start + n - 1) % n], points[(start + run) % n]);
+            for m in 0..run {
+                points[(start + m) % n].0 = if m == 0 { before.0 } else { after.0 };
+            }
+        }
+    }
+}
+
+/// Per point of a loop on a B-spline surface closed in u, the whole turn its u takes on top of
+/// following on from the point before: the freeform twin of `route_singular_points`' seam-only
+/// visit to a pole (#632). A loop that reaches a side collapsed to a point and leaves it along
+/// the same seam line (a spline sphere's seam used both ways, from pole to pole), its only visit
+/// to that side, has its two uses of the point at one u (`route_collapsed`): the face covers the
+/// point, so the side runs the whole turn between them, -u rising to the top side on a forward
+/// face. A visit half a turn along the side (a half-turn sector's apex) is a tie for the
+/// unwrapping, settled the same way round. A visit spanning the loop's ends is closed by
+/// `triangulate_face` instead.
+fn collapsed_turns(sheet: &Sheet<'_>, points: &[(f64, f64)], reversed: bool) -> Vec<f64> {
+    let n = points.len();
+    let mut turns = vec![0.0; n];
+    let Some(period) = sheet.period[0] else {
+        return turns;
+    };
+    for (v, _) in collapsed_lines(sheet) {
+        let on: Vec<bool> = points.iter().map(|p| (p.1 - v).abs() <= 1e-9).collect();
+        let starts: Vec<usize> = (0..n).filter(|&k| on[k] && !on[(k + n - 1) % n]).collect();
+        let &[start] = starts.as_slice() else {
+            continue;
+        };
+        let run = (start..start + n).take_while(|&k| on[k % n]).count();
+        if start == 0 || start + run >= n {
+            continue;
+        }
+        let (before, after) = (points[start - 1], points[start + run]);
+        // The way the face's side of the line runs: the left of a forward face's loop.
+        let rising = v > before.1;
+        let sign = if rising != reversed { -1.0 } else { 1.0 };
+        if run >= 2 && (sheet.nearest(after.0, before.0, 0) - before.0).abs() <= 1e-6 * period {
+            turns[start + 1] = sign * period;
+            continue;
+        }
+        // Half a turn along the line (tangent-to-axis-17d1 f2, a half-turn sector): the
+        // nearest unwrapping is a tie, so it takes the face's side's way round, as above.
+        let half = |d: f64| (d.abs() - 0.5 * period).abs() <= 1e-6 * period;
+        let mut u = before.0;
+        let mut tie = None;
+        for (k, p) in points.iter().enumerate().skip(start).take(run + 1) {
+            let next = sheet.nearest(p.0, u, 0);
+            if half(next - u) {
+                tie = Some(k);
+            }
+            u = next;
+        }
+        let d = u - before.0;
+        if let Some(k) = tie
+            && half(d)
+            && d * sign < 0.0
+        {
+            turns[k] = sign * period;
+        }
+    }
+    turns
+}
+
+/// The collapsed side (`collapsed_lines`) along which a loop running once round u closes: the
+/// one it starts and ends on, or else the one it reaches, or else the one on the face's side
+/// of it (the left of a loop running +u on a forward face is +v), as `close_through_pole` and
+/// `close_through_collapsed_side` choose.
+fn collapsed_closing(sheet: &Sheet<'_>, nodes: &[(f64, f64)], reversed: bool) -> Option<f64> {
+    let Surface::Freeform { surface, .. } = sheet.surface else {
+        return None;
+    };
+    let (first, last) = (nodes.first()?, nodes.last()?);
+    let lines = collapsed_lines(sheet);
+    let on = |n: &(f64, f64), v: f64| (n.1 - v).abs() <= 1e-9;
+    if let Some(&(v, _)) = lines.iter().find(|&&(v, _)| on(first, v) && on(last, v)) {
+        return Some(v);
+    }
+    let touched: Vec<f64> = lines
+        .iter()
+        .map(|&(v, _)| v)
+        .filter(|&v| nodes.iter().any(|n| on(n, v)))
+        .collect();
+    match touched.as_slice() {
+        &[v] => Some(v),
+        [] => {
+            let (_, _, v0, v1) = surface.domain();
+            let v = if (last.0 > first.0) != reversed {
+                v1
+            } else {
+                v0
+            };
+            lines.iter().any(|&(w, _)| w == v).then_some(v)
+        }
+        _ => None,
+    }
+}
+
 /// The surface's singular parameter lines (a sphere's poles, a cone's apex) and their points.
 fn singular_points(sheet: &Sheet<'_>) -> Vec<(f64, V3)> {
     let lines = match *sheet.surface {
@@ -1919,7 +2302,11 @@ impl<'a> Poles<'a> {
         deflection: f64,
     ) -> Self {
         let mut lines = Vec::new();
-        for (i, (v, pole)) in singular_points(sheet).into_iter().enumerate() {
+        for (i, (v, pole)) in singular_points(sheet)
+            .into_iter()
+            .chain(collapsed_lines(sheet))
+            .enumerate()
+        {
             let mut key = Key::Pole(i as u8, None);
             let mut point = pole;
             let near = |p: V3| geom::dist(p, pole) <= 1e-3 * deflection;
@@ -2550,11 +2937,56 @@ fn triangle_distance(p: V3, a: V3, b: V3, c: V3) -> f64 {
     if inside { height.abs() } else { sides() }
 }
 
+/// Whether *a* and *b* are two places along one B-spline side *collapsed* to a point
+/// (`collapsed_ends`): a vertex there is reached at one place along the side and left at
+/// another (`route_collapsed_sides`), and merged, its two uses would make the ruling into the
+/// point a diagonal across the face (#634).
+fn along_collapsed(collapsed: &Collapsed, a: &BNode, b: &BNode) -> bool {
+    let on = |c: &[Option<f64>; 2], x: f64, y: f64| {
+        c.iter()
+            .flatten()
+            .any(|c| (x - c).abs() <= 1e-9 && (y - c).abs() <= 1e-9)
+    };
+    (on(&collapsed.0, a.uv.0, b.uv.0) && a.uv.1 != b.uv.1)
+        || (on(&collapsed.1, a.uv.1, b.uv.1) && a.uv.0 != b.uv.0)
+}
+
+/// A surface's sides collapsed to a point, at each end of u and of v (`collapsed_ends`).
+type Collapsed = ([Option<f64>; 2], [Option<f64>; 2]);
+
+/// *uv* moved a millionth of the parameter range inside the surface off each side collapsed to
+/// a point that it lies on, if any: where the normal there is taken, the limit along the
+/// parameter line arriving (on the side one partial vanishes but for round-off, and their cross
+/// product points anywhere, #632).
+fn inside_collapsed(
+    collapsed: &Collapsed,
+    (u0, u1, v0, v1): (f64, f64, f64, f64),
+    (u, v): (f64, f64),
+) -> Option<(f64, f64)> {
+    let step = |c: &[Option<f64>; 2], x: f64, lo: f64, hi: f64| {
+        c.iter()
+            .flatten()
+            .find(|&&c| (x - c).abs() <= 1e-9)
+            .map(|&c| {
+                let h = 1e-6 * (hi - lo);
+                if c <= lo { x + h } else { x - h }
+            })
+    };
+    match (step(&collapsed.0, u, u0, u1), step(&collapsed.1, v, v0, v1)) {
+        (None, None) => None,
+        (a, b) => Some((a.unwrap_or(u), b.unwrap_or(v))),
+    }
+}
+
 /// Consecutive points that are one (the same edge point, or the same parameters) are kept once,
-/// round the closed polygon too.
-fn dedup_consecutive(polygon: &mut Vec<BNode>) {
+/// round the closed polygon too; a vertex's two uses at two places along a collapsed side are
+/// both kept (`along_collapsed`).
+fn dedup_consecutive(polygon: &mut Vec<BNode>, collapsed: &Collapsed) {
     let same = |a: &BNode, b: &BNode| {
-        a.uv == b.uv || (matches!(a.key, Some(Key::Shared(_))) && a.key == b.key)
+        a.uv == b.uv
+            || (matches!(a.key, Some(Key::Shared(_)))
+                && a.key == b.key
+                && !along_collapsed(collapsed, a, b))
     };
     polygon.dedup_by(|b, a| same(a, b));
     while polygon.len() > 1 && same(&polygon[0], &polygon[polygon.len() - 1]) {
@@ -2681,7 +3113,7 @@ fn strip(
             return Err("a loop running round the surface does not return to its start".into());
         }
         lp.pop();
-        dedup_consecutive(&mut lp);
+        dedup_consecutive(&mut lp, &([None; 2], [None; 2]));
         if lp.len() < 2 {
             return Err("a loop running round the surface collapses".into());
         }
@@ -3213,6 +3645,9 @@ struct Mesher<'a> {
     cone: Option<ConeChart>,
     cdt: ConstrainedDelaunayTriangulation<Node>,
     node_evaluation: Option<Box<std::cell::RefCell<crate::nurbs::SurfaceEvaluation<'a>>>>,
+    /// The sides of constant v of a B-spline surface closed in u that collapse to a point
+    /// (`collapsed_lines`), with its parameter ranges: the normal there is taken just inside.
+    collapsed: Option<(Collapsed, (f64, f64, f64, f64))>,
     /// Per triangulation face and side, the last tie test `triangles` made there: the four
     /// vertices it tested and whether they tied. Refinement asks for the triangles every round
     /// and most sides keep their four vertices from one round to the next (#409).
@@ -3241,6 +3676,18 @@ impl<'a> Mesher<'a> {
                 Surface::Freeform { surface, .. } => Some(Box::new(std::cell::RefCell::new(
                     crate::nurbs::SurfaceEvaluation::new(surface),
                 ))),
+                _ => None,
+            },
+            collapsed: match surface.surface {
+                Surface::Freeform { surface: nurbs, .. } => {
+                    let lines = collapsed_lines(&surface);
+                    let mut ends = [None; 2];
+                    let (_, _, v0, _) = nurbs.domain();
+                    for (v, _) in lines {
+                        ends[usize::from(v != v0)] = Some(v);
+                    }
+                    (ends != [None; 2]).then(|| (([None; 2], ends), nurbs.domain()))
+                }
                 _ => None,
             },
             ties: Default::default(),
@@ -3329,6 +3776,16 @@ impl<'a> Mesher<'a> {
         let (point, normal) = if let Some(evaluator) = &self.node_evaluation {
             let (u, v) = self.surface.wrapped(uv.0, uv.1);
             let (point, du, dv) = evaluator.borrow_mut().mesh_point_and_partials(u, v);
+            let inside = self
+                .collapsed
+                .and_then(|(collapsed, domain)| inside_collapsed(&collapsed, domain, (u, v)));
+            let (du, dv) = match inside {
+                Some((a, b)) => {
+                    let (_, du, dv) = evaluator.borrow_mut().mesh_point_and_partials(a, b);
+                    (du, dv)
+                }
+                None => (du, dv),
+            };
             (point, geom::unit(geom::cross(du, dv)))
         } else {
             (
@@ -3934,7 +4391,11 @@ impl<'a> Mesher<'a> {
 
     /// The inside triangles on the surface, wound outward, with degenerate ones (no area in
     /// space: two corners one point, as on a pole) left out.
-    fn finish(self, reversed: bool, deflection: f64) -> (FaceMesh, Vec<[BoundaryPoint; 2]>) {
+    fn finish(
+        self,
+        reversed: bool,
+        deflection: f64,
+    ) -> (FaceMesh, Vec<[BoundaryPoint; 2]>, Chords) {
         let mut index = vec![usize::MAX; self.cdt.num_vertices()];
         let mut by_key: BTreeMap<Key, usize> = BTreeMap::new();
         let mut points = Vec::new();
@@ -3943,6 +4404,10 @@ impl<'a> Mesher<'a> {
         let mut triangles = Vec::new();
         // A triangle folded against the surface is left out and counted (see `left_out`).
         let mut folded_dropped = (0, 0.0);
+        // Whether a triangle on three edge points was left out as folded, not facing against
+        // the surface (a sliver over the face's own boundary chords, see `thin_less`), and the
+        // triangles' area at their corners' surface points.
+        let mut chords = Chords::default();
         let mut sides = Vec::new();
         let mut inside = self.triangles(&[]);
         self.flip_low_ears(&mut inside, deflection);
@@ -3950,9 +4415,13 @@ impl<'a> Mesher<'a> {
         for triangle in inside {
             let corners = triangle.0.map(|v| self.cdt.vertex(v));
             let nodes = corners.map(|v| *v.data());
+            let [a, b, c] = nodes.map(|n| n.point);
+            chords.on_surface += 0.5 * geom::norm(geom::cross(geom::sub(b, a), geom::sub(c, a)));
             if let Some((area, against)) = self.left_out(nodes, deflection) {
                 folded_dropped.0 += 1;
                 folded_dropped.1 += area;
+                chords.folded |=
+                    !against && nodes.iter().all(|n| matches!(n.key, Some(Key::Shared(_))));
                 if against {
                     // Its boundary chords on an edge are divided, if the edge has a sample
                     // inside them, and the face meshed again (see `PartMesher::force_splits`).
@@ -4013,6 +4482,7 @@ impl<'a> Mesher<'a> {
                 folded_dropped,
             },
             sides,
+            chords,
         )
     }
 }
