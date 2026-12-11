@@ -171,14 +171,22 @@ const GAUSS_TAIL: f64 = 1e-6;
 /// How often [`integrate_resolved`] may halve a panel.
 const MAX_TAIL_DEPTH: usize = 10;
 
+/// How much halving a panel must shrink its relative Legendre tail for [`integrate_resolved`]
+/// to keep halving it. Halving moves an analytic density's nearest singularity relatively
+/// farther off, and its tail falls by one to three orders of magnitude (#601's slabs); a tail
+/// that is round-off (a density near zero beside a degenerate point, where |S_u × S_v| is the
+/// small difference of large products) or an endpoint singularity does not fall, and halving
+/// to the deepest level would multiply the face's cost for nothing (cadgenbench cgb207: +89%).
+const TAIL_GAIN: f64 = 2.0;
+
 /// [`integrate`] over a spline's knot spans, halving a panel (up to [`MAX_TAIL_DEPTH`] times)
 /// while component `index`, the area density, is not resolved by its rule: its Legendre tail
-/// ([`gauss_tail`]) exceeds [`GAUSS_TAIL`] of its mean magnitude. The flux and moment densities
-/// of a polynomial patch are polynomials the rule integrates exactly, the area density
-/// |S_u × S_v| is not: where its nearest complex singularity is close to the span (a steep
-/// patch, a parabolic cylinder), one rule per span leaves 1e-6 of the area (#601). A panel the
-/// test passes is integrated exactly as by [`integrate`], same nodes and order; a panel still
-/// unresolved at the deepest halving keeps that rule's sum.
+/// ([`gauss_tail`]) exceeds [`GAUSS_TAIL`] of its mean magnitude, and the last halving shrank it
+/// by [`TAIL_GAIN`] at least. The flux and moment densities of a polynomial patch are
+/// polynomials the rule integrates exactly, the area density |S_u × S_v| is not: where its
+/// nearest complex singularity is close to the span (a steep patch, a parabolic cylinder), one
+/// rule per span leaves 1e-6 of the area (#601). A panel the test passes is integrated exactly
+/// as by [`integrate`], same nodes and order; one whose halving stops keeps its halves' sums.
 fn integrate_resolved<const N: usize>(
     cuts: &[f64],
     f: impl Fn(f64) -> Option<[f64; N]>,
@@ -186,8 +194,8 @@ fn integrate_resolved<const N: usize>(
 ) -> Option<[f64; N]> {
     let mut total = [0.0; N];
     for w in cuts.windows(2) {
-        let mut stack = vec![(w[0], w[1], 0)];
-        while let Some((a, b, depth)) = stack.pop() {
+        let mut stack = vec![(w[0], w[1], 0, f64::INFINITY)];
+        while let Some((a, b, depth, parent)) = stack.pop() {
             let (half, centre) = (0.5 * (b - a), 0.5 * (b + a));
             let mut sum = [0.0; N];
             let (mut tail, mut size) = ([0.0; 2], 0.0);
@@ -202,15 +210,16 @@ fn integrate_resolved<const N: usize>(
                 size += weight * area.abs();
             }
             // `size` is twice the mean magnitude; the coefficients are on the same scale.
-            let resolved = tail[0].abs() + tail[1].abs() <= GAUSS_TAIL * 0.5 * size;
+            let ratio = (tail[0].abs() + tail[1].abs()) / (0.5 * size);
+            let resolved = !(ratio > GAUSS_TAIL) || ratio * TAIL_GAIN > parent;
             let m = 0.5 * (a + b);
             if resolved || depth >= MAX_TAIL_DEPTH || m == a || m == b {
                 for k in 0..N {
                     total[k] += sum[k];
                 }
             } else {
-                stack.push((m, b, depth + 1));
-                stack.push((a, m, depth + 1));
+                stack.push((m, b, depth + 1, ratio));
+                stack.push((a, m, depth + 1, ratio));
             }
         }
     }
