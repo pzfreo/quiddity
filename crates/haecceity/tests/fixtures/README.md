@@ -111,3 +111,8 @@ by that half apple, seamed, volume 90π + 42.643…; in `_F` the cap's sense alo
 (adapter `54d8ab2e`), unchanged: a cylinder of radius 0.5 and length 2 about 1.85e5 mm from
 the origin. springrep reads it back as volume π/2, area 2.5π.
 
+`far_thin_tube.step` comes from the #616 review's synthetic generator (`tube.py`, no
+third-party geometry): a tube of outer radius 0.5, wall 1e-5 and length 2 along the same axis,
+its base centre at about 1.85e5 mm from the origin. Its volume (6.28e-5) is far below what the
+coordinates' round-off times its area allows, so the solid is refused.
+

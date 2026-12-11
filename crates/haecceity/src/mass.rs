@@ -1271,6 +1271,10 @@ impl Part {
     ///   1e-6·A^{3/2} of the solid's whole area;
     /// - or its signed volume is negative after the import's repairs.
     ///
+    /// Any solid is refused when a face measured re-centred on one of its vertices (far from
+    /// the origin, #616) leaves its coordinates' round-off times the solid's area above 1e-9
+    /// of its volume.
+    ///
     /// None of these is ever a correct answer. A built solid without declared voids, or one
     /// whose senses were changed after import, keeps its signed volume, negative for an
     /// inside-out shell.
@@ -1281,6 +1285,16 @@ impl Part {
 
     fn volume_refused(&self, solid: usize, volume: f64, area: f64) -> bool {
         if volume < 0.0 && self.solid_as_read(solid) {
+            return true;
+        }
+        // A face measured re-centred (#616) carries its coordinates' round-off δ: the volume
+        // is then good to about δ·area, refused past 1e-9 of it (a thin wall far out).
+        let round_off = self.solids[solid]
+            .faces
+            .iter()
+            .filter_map(|&face| self.cache[face].recentred.get().copied())
+            .fold(0.0, f64::max);
+        if round_off > 0.0 && round_off * area > 1e-9 * volume.abs() {
             return true;
         }
         let voids = self.declared_void_faces(solid);
@@ -1656,35 +1670,72 @@ impl Part {
         // ~3e-11 in u, and the Kronrod-Gauss difference of that noise exceeds the face's 1e-11
         // floor. A refused face is tried once more with its carrier and edges translated to one
         // of its vertices before their points are inverted: the same parameters, without the
-        // offset's round-off. The integrand and the floor are unchanged. Only where that
-        // round-off is below 1e-9 of the face's extent: farther out the stored geometry itself
-        // is perturbed past the answer's tolerance (1e12 mm out, a through hole's face read
-        // 31104.12 for 31105.84), and the face stays refused.
-        let origin = self.face_mass_origin(face)?;
-        let round_off = geom::norm(origin) * f64::EPSILON;
-        let extent = self.edge_extent(face);
-        if !extent.is_finite() || round_off > 1e-9 * extent {
+        // offset's round-off. The integrand and the floor are unchanged.
+        //
+        // The stored geometry itself is still perturbed by that round-off δ, so the face is
+        // retried only while δ times its perimeter stays below 1e-9 of its area (a narrow face
+        // far out stays refused), and a solid with such a face is refused unless δ times its
+        // area stays below 1e-9 of its volume ([`Part::solid_volume_refused`]: a thin wall).
+        // A mass the stock pass established is never retried, and moments are retried only on
+        // a face whose mass was, so no query order sees a different verdict.
+        if matches!(observed, Some(FaceMass { terms: Some(_), .. })) {
             return None;
         }
-        self.integrate_boundary_from((face, None, None), Some(origin), f, rule, observed, None)
+        let computing_mass = self.cache[face].mass.get().is_none();
+        if !computing_mass && self.cache[face].recentred.get().is_none() {
+            return None;
+        }
+        let origin = self.face_mass_origin(face)?;
+        let round_off = geom::norm(origin) * f64::EPSILON;
+        if computing_mass {
+            let mass = self
+                .integrate_boundary_from(
+                    (face, None, None),
+                    Some(origin),
+                    mass_density,
+                    IntegralRule {
+                        components: Components::Prefix(5),
+                        observe_mass: None,
+                    },
+                    &mut None,
+                    None,
+                )
+                .and_then(valid_mass)?;
+            let perimeter = self.edge_perimeter(face);
+            if !perimeter.is_finite() || round_off * perimeter > 1e-9 * mass[0] {
+                return None;
+            }
+        }
+        let mut retried = None;
+        let result = self.integrate_boundary_from(
+            (face, None, None),
+            Some(origin),
+            f,
+            rule,
+            &mut retried,
+            None,
+        );
+        let rescued = matches!(retried, Some(FaceMass { terms: Some(_), .. }));
+        if retried.is_some() {
+            *observed = retried;
+        }
+        if computing_mass && (rescued || (result.is_some() && rule.observe_mass.is_none())) {
+            let _ = self.cache[face].recentred.set(round_off);
+        }
+        result
     }
 
-    /// The diagonal of the box round the face's edges, each sampled at its ends and quarters.
-    fn edge_extent(&self, face: usize) -> f64 {
-        let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    /// The length of the face's edges (a seam counted at each use), each as eight chords.
+    fn edge_perimeter(&self, face: usize) -> f64 {
+        let mut length = 0.0;
         for &(e, _) in self.faces[face].loops.iter().flat_map(|lp| &lp.edges) {
             let ed = &self.edges[e];
             let (t0, t1) =
                 edge_interval(&ed.curve, ed.start, ed.end, ed.same_sense, ed.is_closed());
-            for k in 0..=4 {
-                let p = ed.curve.value(t0 + (t1 - t0) * k as f64 / 4.0);
-                for i in 0..3 {
-                    lo[i] = lo[i].min(p[i]);
-                    hi[i] = hi[i].max(p[i]);
-                }
-            }
+            let at = |k: usize| ed.curve.value(t0 + (t1 - t0) * k as f64 / 8.0);
+            length += (0..8).map(|k| geom::dist(at(k), at(k + 1))).sum::<f64>();
         }
-        geom::dist(lo, hi)
+        length
     }
 
     /// Whether the face's inner integral should try running along v. An open, unpinched spline

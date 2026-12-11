@@ -407,6 +407,9 @@ pub(super) struct FaceCache {
     pub(super) edge_deviation: OnceLock<Vec<(usize, f64)>>,
     pub(super) uv_bounds: OnceLock<Option<(f64, f64, f64, f64)>>,
     pub(super) recovered: OnceLock<Option<Surface>>,
+    /// The coordinate round-off of a face whose mass was measured re-centred on one of its
+    /// vertices (#616).
+    pub(super) recentred: OnceLock<f64>,
     /// (integrand width, whether mass was observed, whether the loops are the file's selected
     /// trim rather than the projected 3D edges) of the integrations whose cheaper along-v
     /// trials were both refused: only integrands the face and the triple identify.
