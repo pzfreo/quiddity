@@ -288,6 +288,60 @@ fn a_seam_only_ball_meshes_watertight_with_its_area_and_volume() {
     }
 }
 
+/// Meshes the part at `path` and checks that every face meshes, folds nothing, is watertight,
+/// and has its mesh area within 1% of its exact area (the corpus check's bound).
+fn assert_whole_part_meshes_clean(path: &std::path::Path) {
+    let part = read_step_file(path).unwrap();
+    let meshes = part.mesh(deflection(&part), ANGULAR);
+    let faces: Vec<usize> = (0..meshes.len()).collect();
+    for (f, mesh) in meshes.iter().enumerate() {
+        let mesh = mesh
+            .as_ref()
+            .unwrap_or_else(|e| panic!("{path:?} f{f}: {}", e.reason));
+        assert_eq!(mesh.folded_dropped.0, 0, "{path:?} f{f}");
+        let exact = part.face_moments(f).unwrap().area;
+        assert!(
+            (mesh.area() / exact - 1.0).abs() < 0.01,
+            "{path:?} f{f}: mesh {} exact {exact}",
+            mesh.area()
+        );
+    }
+    assert_eq!(unpaired_edges(&faces, &meshes), 0, "{path:?}");
+}
+
+/// A closed B-spline sphere face bounded by its seam alone, used once each way from pole to
+/// pole (#632, the freeform twin of #623): its seam's two uses were met at one u, so the face
+/// was refused as crossing itself (brep-conformance's `stretched_sphere`, a sheared ball). Each
+/// visit to a collapsed side now runs the whole turn between them, and the normal on that side
+/// is its limit from inside, not the cross product of a vanishing partial.
+#[test]
+fn a_seam_only_spline_sphere_meshes_watertight() {
+    assert_whole_part_meshes_clean(
+        &common::fixtures().join("brep-conformance/stretched_sphere.step.gz"),
+    );
+}
+
+/// A single-loop B-spline cap whose loop runs once round u (#633): `bs-1_flip`'s cap below its
+/// rim, and `spline_cap_cross`'s face 6. The mesher refused each ("1 loop(s) run round u");
+/// the loop is now closed along the collapsed side on the face's side, as a sphere cap's is
+/// through its pole.
+#[test]
+fn a_single_loop_spline_cap_meshes_watertight() {
+    let side_net = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/side_net");
+    for file in ["bs-1_flip.step", "spline_cap_cross.step"] {
+        assert_whole_part_meshes_clean(&side_net.join(file));
+    }
+}
+
+/// A B-spline cone in quarters whose rulings meet at the apex, a side collapsed to a point
+/// (#634): the apex vertex is reached at one end of that side and left at the other, but its
+/// two uses were merged, so the ruling into it became a diagonal and each face was refused as
+/// a jump across the surface.
+#[test]
+fn a_spline_cone_to_its_apex_meshes_watertight() {
+    assert_whole_part_meshes_clean(&common::fixtures().join("revolution_cone.step.gz"));
+}
+
 /// A seamless torus band wider than half a turn (NIST FTC 11 e3 face 3, #501): its loops sit
 /// on the face's side, v ∈ [3.479, 2π], not round the complementary band.
 #[test]
