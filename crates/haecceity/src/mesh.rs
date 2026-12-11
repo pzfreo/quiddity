@@ -2074,7 +2074,9 @@ fn route_collapsed(sheet: &Sheet<'_>, points: &mut [(f64, f64)]) {
 /// the same seam line (a spline sphere's seam used both ways, from pole to pole), its only visit
 /// to that side, has its two uses of the point at one u (`route_collapsed`): the face covers the
 /// point, so the side runs the whole turn between them, -u rising to the top side on a forward
-/// face. A visit spanning the loop's ends is closed by `triangulate_face` instead.
+/// face. A visit half a turn along the side (a half-turn sector's apex) is a tie for the
+/// unwrapping, settled the same way round. A visit spanning the loop's ends is closed by
+/// `triangulate_face` instead.
 fn collapsed_turns(sheet: &Sheet<'_>, points: &[(f64, f64)], reversed: bool) -> Vec<f64> {
     let n = points.len();
     let mut turns = vec![0.0; n];
@@ -2088,13 +2090,35 @@ fn collapsed_turns(sheet: &Sheet<'_>, points: &[(f64, f64)], reversed: bool) -> 
             continue;
         };
         let run = (start..start + n).take_while(|&k| on[k % n]).count();
-        if start == 0 || start + run >= n || run < 2 {
+        if start == 0 || start + run >= n {
             continue;
         }
         let (before, after) = (points[start - 1], points[start + run]);
-        if (sheet.nearest(after.0, before.0, 0) - before.0).abs() <= 1e-6 * period {
-            let rising = v > before.1;
-            turns[start + 1] = if rising != reversed { -period } else { period };
+        // The way the face's side of the line runs: the left of a forward face's loop.
+        let rising = v > before.1;
+        let sign = if rising != reversed { -1.0 } else { 1.0 };
+        if run >= 2 && (sheet.nearest(after.0, before.0, 0) - before.0).abs() <= 1e-6 * period {
+            turns[start + 1] = sign * period;
+            continue;
+        }
+        // Half a turn along the line (tangent-to-axis-17d1 f2, a half-turn sector): the
+        // nearest unwrapping is a tie, so it takes the face's side's way round, as above.
+        let half = |d: f64| (d.abs() - 0.5 * period).abs() <= 1e-6 * period;
+        let mut u = before.0;
+        let mut tie = None;
+        for (k, p) in points.iter().enumerate().skip(start).take(run + 1) {
+            let next = sheet.nearest(p.0, u, 0);
+            if half(next - u) {
+                tie = Some(k);
+            }
+            u = next;
+        }
+        let d = u - before.0;
+        if let Some(k) = tie
+            && half(d)
+            && d * sign < 0.0
+        {
+            turns[k] = sign * period;
         }
     }
     turns
