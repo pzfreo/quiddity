@@ -407,6 +407,10 @@ pub(super) struct FaceCache {
     pub(super) edge_deviation: OnceLock<Vec<(usize, f64)>>,
     pub(super) uv_bounds: OnceLock<Option<(f64, f64, f64, f64)>>,
     pub(super) recovered: OnceLock<Option<Surface>>,
+    /// Whether this declared void face has a point outside its solid's outer shell (#609,
+    /// `Part::void_misplaced`). Ray parity ignores face senses, so a repair that only reverses
+    /// faces leaves it standing.
+    pub(super) outside_outer: OnceLock<bool>,
     /// (integrand width, whether mass was observed, whether the loops are the file's selected
     /// trim rather than the projected 3D edges) of the integrations whose cheaper along-v
     /// trials were both refused: only integrands the face and the triple identify.
