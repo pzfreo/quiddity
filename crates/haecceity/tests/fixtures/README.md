@@ -176,3 +176,10 @@ the apex (9.9999999999943962e-5 from the written numbers), with a seam to the ap
 3 from the axis, its arc between the poles (4 either side) revolved as a rational B-spline, halved
 by a plane through the axis. Its one loop is the two meridians, pole to pole, with no seam.
 Volume 28.649833738686298, area 60.632951706188067 (closed forms in the test).
+
+`horn_181_noisy.step` comes from the #599 review's synthetic generator
+(`~/quiddity-refs/horn-revolve-winding/gen.py`, saved as `repro_horn181_branch_wrong.step`, no
+third-party geometry): the disc of radius 1.5 tangent to the axis (centre 1.5 from it), as one
+rational B-spline circle from the axis point, swept by SURFACE_OF_REVOLUTION and revolved 181°,
+closed by two planes. Its edges' control points and vertices are offset by up to 1e-9 (inside the
+file's 1e-7 tolerance). Volume 181°·1.5·π·1.5² = 33.49496993619701, area 58.797126856083416.

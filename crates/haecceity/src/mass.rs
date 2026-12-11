@@ -2091,20 +2091,13 @@ impl Part {
         // parameter at both ends of a loop that goes all the way around.
         // Add increments on the nearest branch, as the face domain does. A
         // local trim that crosses the seam and comes back has zero net turns.
-        // Without a seam, a step to or from a side that collapses to a point (a pole) is no
-        // travel: the parameter there is undetermined. A half-lemon's two meridians, pole to
-        // pole, jumped half a turn at each pole, which read as travel tipped either way on
-        // round-off (#599); a lune of more than half a turn through one pole still winds by its
-        // rim. A cap's seam carries its loop from the rim to the pole and back: all its steps
-        // count, as before.
+        // A loop's points on a side that collapses to a point (a pole) carry no parameter
+        // along it: the loop jumps along the side between its points beside the pole, the
+        // short way as elsewhere. Two such jumps of half a turn to round-off (a half-lemon's
+        // two meridians, pole to pole, #599) are as short either way, and tipped the count
+        // either way on round-off; along a loop's two pole lines they run opposite ways, so they
+        // cancel, and the loop is counted without them. Any other loop is counted as it was.
         let ends = collapsed_ends(surface);
-        let seamed = {
-            let mut uses = std::collections::HashMap::<usize, usize>::new();
-            for &(e, _) in fc.loops.iter().flat_map(|lp| &lp.edges) {
-                *uses.entry(e).or_default() += 1;
-            }
-            uses.values().any(|&n| n > 1)
-        };
         let winding = |lp: &UvLoop, along_u: bool, span: f64, threshold: f64| {
             let pick = |p: &(f64, f64)| if along_u { p.0 } else { p.1 };
             if span.is_finite() {
@@ -2113,15 +2106,35 @@ impl Part {
                     let across = if along_u { p.1 } else { p.0 };
                     poles.iter().flatten().any(|&c| (across - c).abs() <= 1e-9)
                 };
-                let travel: f64 = lp
-                    .points
-                    .windows(2)
-                    .filter(|pair| seamed || !(on_pole(&pair[0]) || on_pole(&pair[1])))
-                    .map(|pair| {
-                        let step = pick(&pair[1]) - pick(&pair[0]);
-                        step - span * (step / span).round()
+                let wrap = |step: f64| step - span * (step / span).round();
+                let off: Vec<usize> = (0..lp.points.len())
+                    .filter(|&i| !on_pole(&lp.points[i]))
+                    .collect();
+                // Round the loop from one point off the poles to the next, flagging a jump
+                // across pole points of half a turn.
+                let steps: Vec<(f64, bool)> = (0..off.len())
+                    .map(|k| {
+                        let (i, j) = (off[k], off[(k + 1) % off.len()]);
+                        let step = wrap(pick(&lp.points[j]) - pick(&lp.points[i]));
+                        let across = if j > i {
+                            j - i > 1
+                        } else {
+                            i + 1 < lp.points.len() || j > 0
+                        };
+                        (
+                            step,
+                            across && (step.abs() - span / 2.).abs() <= 1e-9 * span,
+                        )
                     })
-                    .sum();
+                    .collect();
+                let travel: f64 = if steps.iter().filter(|s| s.1).count() == 2 {
+                    steps.iter().filter(|s| !s.1).map(|s| s.0).sum()
+                } else {
+                    lp.points
+                        .windows(2)
+                        .map(|pair| wrap(pick(&pair[1]) - pick(&pair[0])))
+                        .sum()
+                };
                 return travel.abs() > span / 2.;
             }
             lp.points

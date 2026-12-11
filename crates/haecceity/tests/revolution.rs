@@ -822,7 +822,8 @@ ENDSEC;\nEND-ISO-10303-21;\n",
 /// cap's side could not be read. `half_lemon.step` is a lemon (a circle of radius 5 whose centre
 /// lies 3 from the axis, revolved) halved through its axis: its loop's two meridians jump half a
 /// turn at each pole, read as a loop winding round the axis through both poles, which is
-/// refused. Both must have their exact volume and area.
+/// refused. Both must have their exact volume and area. A noisy 181° horn revolve must not be
+/// read as the whole horn torus more.
 #[test]
 fn a_paraboloid_tip_and_a_half_lemon_have_their_exact_mass() {
     let at = |name: &str| {
@@ -856,4 +857,17 @@ fn a_paraboloid_tip_and_a_half_lemon_have_their_exact_mass() {
     let (volume, area) = part.solid_mass(0).expect("the half lemon has a mass");
     close("half lemon: volume", volume, whole / 2.0);
     close("half lemon: area", area, skin / 2.0 + lens);
+    // `horn_181_noisy.step` (README): a disc of radius 1.5 tangent to the axis, revolved 181°,
+    // its edges and vertices off by up to 1e-9. Leaving out every step at a pole read it as
+    // the whole horn torus more (100.1148): it must have its own mass, or none.
+    let rho = 1.5_f64;
+    let turn = 181f64.to_radians();
+    if let Some((volume, area)) = at("horn_181_noisy.step").solid_mass(0) {
+        close("horn 181°: volume", volume, turn * rho * PI * rho * rho);
+        close(
+            "horn 181°: area",
+            area,
+            turn * 2.0 * PI * rho * rho + 2.0 * PI * rho * rho,
+        );
+    }
 }
