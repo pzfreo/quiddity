@@ -59,6 +59,10 @@ fn bisect_cut(mut lo: f64, mut hi: f64, before_cut: impl Fn(f64) -> bool) -> f64
 
 const MAX_CACHED_CUTS: usize = 2048;
 
+/// Points per parameter direction of the grid [`Part::void_misplaced`] samples each void face
+/// with.
+const PLACEMENT_GRID: usize = 8;
+
 /// Cut searches within one legacy integral of a face. The surface, its parameter
 /// domain, and its edges are fixed across the coarse and refined passes. The edge
 /// index, ordered bracket and original UV seed then determine the entire search,
@@ -1271,7 +1275,8 @@ impl Part {
     ///   means nothing;
     /// - the outer shell's and the voids' signed volumes do not add up to the solid's, within
     ///   1e-6·A^{3/2} of the solid's whole area;
-    /// - or its signed volume is negative after the import's repairs.
+    /// - its signed volume is negative after the import's repairs;
+    /// - or a point of a void lies outside its outer shell (#609, `Part::void_misplaced`).
     ///
     /// Any solid is refused when a face measured re-centred on one of its vertices (far from
     /// the origin, #616) leaves its coordinates' round-off times the solid's area above 1e-9
@@ -1320,7 +1325,132 @@ impl Part {
                 _ => return true,
             }
         }
-        !(volume >= 0.0 && (volume - sum).abs() <= tolerance(area))
+        !(volume >= 0.0 && (volume - sum).abs() <= tolerance(area)) || self.void_misplaced(solid)
+    }
+
+    /// Whether a declared void of solid *solid* is not inside its outer shell (ISO 10303-42
+    /// `wrongly_placed_void` or `intersecting_shells_in_solid`, #609): ray parity against the
+    /// outer shell's faces finds a point of a void face outside it. The points are the void's
+    /// vertices, edge samples and a [`PLACEMENT_GRID`]² grid over each face's parameter domain
+    /// (points on the face only), so a crossing narrower than that sampling is not seen. Only a
+    /// clean `Out` counts: a point on the outer shell, within the classifier's on-tolerance, or
+    /// one the rays cannot settle decides nothing, so a void touching its solid's wall, or
+    /// within 1e-6 of it, keeps its volume.
+    fn void_misplaced(&self, solid: usize) -> bool {
+        use crate::classify::{Classifier, State};
+        let around = std::cell::OnceCell::new();
+        self.declared_void_faces(solid)
+            .into_iter()
+            .flatten()
+            .any(|&face| {
+                *self.cache[face].outside_outer.get_or_init(|| {
+                    let (around, directions) = around.get_or_init(|| {
+                        let outer = self.declared_outer_faces(solid);
+                        // The axes and each outer plane's normal: a void face's extremes along
+                        // them are where it would first pass a wall.
+                        let mut directions: Vec<V3> =
+                            vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+                        for &o in outer {
+                            if let Surface::Plane { frame } = &self.faces[o].surface
+                                && !directions
+                                    .iter()
+                                    .any(|&d| geom::norm(geom::cross(d, frame.z)) <= 1e-9)
+                            {
+                                directions.push(frame.z);
+                            }
+                        }
+                        (Classifier::for_faces(self, outer.to_vec()), directions)
+                    });
+                    // And each curved outer face's outward direction towards this face: from
+                    // a cylinder's or cone's axis, a sphere's centre, a torus's core circle.
+                    let centre = self.face_bounds(face).centre();
+                    let mut directions = directions.clone();
+                    for &o in self.declared_outer_faces(solid) {
+                        let d = match &self.faces[o].surface {
+                            Surface::Cylinder { frame, .. } | Surface::Cone { frame, .. } => {
+                                let d = geom::sub(centre, frame.origin);
+                                geom::sub(d, geom::scale(frame.z, geom::dot(d, frame.z)))
+                            }
+                            Surface::Sphere { frame, .. } => geom::sub(centre, frame.origin),
+                            Surface::Torus { frame, major, .. } => {
+                                let d = geom::sub(centre, frame.origin);
+                                let radial =
+                                    geom::sub(d, geom::scale(frame.z, geom::dot(d, frame.z)));
+                                let Some(radial) = geom::unit(radial) else {
+                                    continue;
+                                };
+                                geom::sub(d, geom::scale(radial, *major))
+                            }
+                            _ => continue,
+                        };
+                        if let Some(d) = geom::unit(d)
+                            && !directions
+                                .iter()
+                                .any(|&e| geom::norm(geom::cross(d, e)) <= 1e-9)
+                        {
+                            directions.push(d);
+                        }
+                    }
+                    let directions = directions.as_slice();
+                    // The boxes the classifier prunes by (none known: no room).
+                    let boxes = self.ray_face_boxes.get();
+                    let clearance = |p: V3| {
+                        self.declared_outer_faces(solid)
+                            .iter()
+                            .map(|&o| {
+                                boxes.map_or(0.0, |b| clearance(&self.faces[o].surface, &b[o], p))
+                            })
+                            .fold(f64::INFINITY, f64::min)
+                    };
+                    let f = &self.faces[face];
+                    let mut edges = self.face_edges(face);
+                    edges.sort_unstable();
+                    edges.dedup();
+                    let grid = self.domain(face).map(|domain| {
+                        let ((u0, u1), (v0, v1)) = (domain.u_range(), domain.v_range());
+                        let at = |i: usize| (i as f64 + 0.5) / PLACEMENT_GRID as f64;
+                        (0..PLACEMENT_GRID * PLACEMENT_GRID).filter_map(move |k| {
+                            let (u, v) = (
+                                u0 + at(k / PLACEMENT_GRID) * (u1 - u0),
+                                v0 + at(k % PLACEMENT_GRID) * (v1 - v0),
+                            );
+                            domain.contains(u, v).then(|| f.surface.value(u, v))
+                        })
+                    });
+                    let points = f
+                        .loops
+                        .iter()
+                        .filter_map(|lp| lp.vertex)
+                        .chain(
+                            edges
+                                .iter()
+                                .flat_map(|&e| self.edges[e].samples.iter().copied()),
+                        )
+                        .chain(grid.into_iter().flatten())
+                        .chain(self.face_extreme_points(face, directions));
+                    // A point nearer a point inside than any outer face's surface (or box) is
+                    // inside, as is one joined to it by a segment that cleanly crosses no outer
+                    // face; only the others are classified.
+                    let mut inside: Option<(V3, f64)> = None;
+                    for p in points {
+                        if let Some((q, room)) = inside {
+                            if geom::dist(q, p) < room {
+                                continue;
+                            }
+                            if around.joined(q, p) {
+                                inside = Some((p, clearance(p)));
+                                continue;
+                            }
+                        }
+                        match around.classify(p) {
+                            State::Out => return true,
+                            State::In => inside = Some((p, clearance(p))),
+                            _ => {}
+                        }
+                    }
+                    false
+                })
+            })
     }
 
     /// Signed volume and area of closed, oriented shells. An outer shell has positive
@@ -3708,6 +3838,45 @@ impl Part {
         if complete {
             from.carry_refusals(to);
         }
+    }
+}
+
+/// A lower bound on the distance from *p* to a face on *surface* within *bounds*: the distance
+/// to the whole analytic surface, or else to the box (`Part::void_misplaced`, #609).
+fn clearance(surface: &Surface, bounds: &geom::Bounds, p: V3) -> f64 {
+    use geom::{dot, norm, sub};
+    let local = |frame: &geom::Frame| {
+        let d = sub(p, frame.origin);
+        let z = dot(d, frame.z);
+        (norm(sub(d, geom::scale(frame.z, z))), z, norm(d))
+    };
+    let to_box = || {
+        let d = [0, 1, 2].map(|k| (bounds.min[k] - p[k]).max(p[k] - bounds.max[k]).max(0.0));
+        norm(d)
+    };
+    match surface {
+        Surface::Plane { frame } => dot(sub(p, frame.origin), frame.z).abs(),
+        Surface::Cylinder { frame, radius } => (local(frame).0 - radius).abs(),
+        Surface::Sphere { frame, radius } => (local(frame).2 - radius).abs(),
+        Surface::Cone {
+            frame,
+            radius,
+            semi_angle,
+        } => {
+            let (rho, z, _) = local(frame);
+            let (s, c) = semi_angle.sin_cos();
+            // The two lines of the double cone in the half-plane through p.
+            ((rho * c - z * s - radius * c).abs()).min((rho * c + z * s + radius * c).abs())
+        }
+        Surface::Torus {
+            frame,
+            major,
+            minor,
+        } => {
+            let (rho, z, _) = local(frame);
+            ((rho - major).hypot(z) - minor).abs()
+        }
+        _ => to_box(),
     }
 }
 

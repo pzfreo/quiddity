@@ -27,6 +27,9 @@ pub struct FaceDomain {
     /// Per parameter, how it is read: x ↦ (x − start)·factor. A B-spline surface that closes in
     /// a parameter is read as turning once round its span, so the periodic rules serve it.
     scale: [(f64, f64); 2],
+    /// The whole surface (a whole sphere's band between its poles): every parameter pair on it
+    /// is contained, without a ray.
+    whole: bool,
 }
 
 fn range<'a>(
@@ -60,6 +63,7 @@ impl FaceDomain {
             v_range,
             index,
             scale,
+            whole: false,
         }
     }
 
@@ -85,6 +89,9 @@ impl FaceDomain {
     /// periodic u wraps every segment next to the point. A face closed in v but open in u
     /// casts in +u instead, and a face closed in both is the whole surface.
     pub fn contains(&self, u: f64, v: f64) -> bool {
+        if self.whole {
+            return true;
+        }
         let read = |x: f64, (start, factor): (f64, f64)| (x - start) * factor;
         let (u, v) = (read(u, self.scale[0]), read(v, self.scale[1]));
         let (pu, pv) = self.periodic;
@@ -557,7 +564,7 @@ impl Part {
         cache
             .get_or_init(|| {
                 let f = &self.faces[face];
-                if self.whole_sphere(face) {
+                if self.whole_sphere(face) || self.seam_sphere(face) {
                     // The band between the two pole lines, as a sphere zone between circles is.
                     let pole = |v: f64| UvLoop {
                         points: periodic_line(0.0, TAU, v),
@@ -566,10 +573,22 @@ impl Part {
                         winds_v: false,
                         sources: Vec::new(),
                     };
-                    return Some(FaceDomain::new(
-                        &[pole(-PI / 2.0), pole(PI / 2.0)],
-                        f.surface.periodic(),
-                    ));
+                    let mut band =
+                        FaceDomain::new(&[pole(-PI / 2.0), pole(PI / 2.0)], f.surface.periodic());
+                    band.whole = true;
+                    return Some(band);
+                }
+                if let Some((a, b)) = self.sphere_zone(face) {
+                    // Two latitude circles bound the zone between them: the two caps beyond
+                    // them are not one connected face.
+                    let line = |v: f64| UvLoop {
+                        points: periodic_line(0.0, TAU, v),
+                        anchors: Vec::new(),
+                        winds_u: false,
+                        winds_v: false,
+                        sources: Vec::new(),
+                    };
+                    return Some(FaceDomain::new(&[line(a), line(b)], f.surface.periodic()));
                 }
                 let loops = self.loops_on(face, boundary)?;
                 let spans = self.face_closed_spans(face);
@@ -646,9 +665,53 @@ impl Part {
                         }
                     })
                     .collect();
+                let mut turned = turned;
+                close_through_collapsed_side(&f.surface, closed, f.reversed, &mut turned);
                 Some(FaceDomain::scaled(&turned, closed, scale))
             })
             .as_ref()
+    }
+
+    /// The latitudes of a sphere face bounded by two whole circles about its axis and nothing
+    /// else, a zone (#609 review: its loops' parameter-space reading put the two caps on the
+    /// face instead).
+    fn sphere_zone(&self, face: usize) -> Option<(f64, f64)> {
+        let f = &self.faces[face];
+        let Surface::Sphere { frame, .. } = &f.surface else {
+            return None;
+        };
+        let [first, second] = f.loops.as_slice() else {
+            return None;
+        };
+        let latitude = |lp: &Loop| {
+            let &[(e, _)] = lp.edges.as_slice() else {
+                return None;
+            };
+            let edge = &self.edges[e];
+            let geom::Curve::Circle { frame: c, .. } = &edge.curve else {
+                return None;
+            };
+            let off = geom::sub(c.origin, frame.origin);
+            let on_axis = geom::norm(geom::cross(off, frame.z)) <= 1e-9 * (1.0 + geom::norm(off));
+            (lp.vertex.is_none()
+                && edge.is_closed()
+                && geom::norm(geom::cross(c.z, frame.z)) <= 1e-9
+                && on_axis)
+                .then(|| f.surface.parameters(edge.start, None).map(|(_, v)| v))
+                .flatten()
+        };
+        let (a, b) = (latitude(first)?, latitude(second)?);
+        ((a - b).abs() > 1e-9).then(|| (a.min(b), a.max(b)))
+    }
+
+    /// A sphere bounded by one seam edge alone, used once each way (a meridian from pole to
+    /// pole, as a ball's face is written), is the whole sphere too: the seam's two uses lie on
+    /// the same turn of u, so as a parameter-space loop they bound nothing (#609).
+    fn seam_sphere(&self, face: usize) -> bool {
+        let f = &self.faces[face];
+        matches!(f.surface, Surface::Sphere { .. })
+            && f.loops.len() == 1
+            && matches!(f.loops[0].edges.as_slice(), &[(a, fa), (b, fb)] if a == b && fa != fb)
     }
 
     /// A sphere bounded only by vertex loops at its poles is the whole sphere (OpenCascade adds
@@ -1852,6 +1915,44 @@ fn close_through_pole(surface: &Surface, pts: &mut Vec<(f64, f64)>, reversed: bo
     };
     pts.extend(periodic_line(last.0, first.0, pole));
     pts.push(first);
+}
+
+/// A B-spline face closed in u but not in v (a spline sphere), bounded by a single loop running
+/// once round u and nothing else, is the region on one side of that loop: close it along the
+/// side of constant v on the face's side of it, as [`close_through_pole`] does on a sphere (the
+/// left of a loop running +u on a forward face is +v), when that side collapses to a point.
+/// Otherwise the ray in +v would read the face as the region below the loop whichever side it
+/// lies on (#609: a spline cap above its rim was read as the rest of the sphere). *loops* are in
+/// the domain's scaled parameters, u turning once round 2π.
+fn close_through_collapsed_side(
+    surface: &Surface,
+    closed: (bool, bool),
+    reversed: bool,
+    loops: &mut [UvLoop],
+) {
+    let Surface::Freeform { surface: nurbs, .. } = surface else {
+        return;
+    };
+    if !closed.0 || closed.1 {
+        return;
+    }
+    let [lp] = loops else { return };
+    let (Some(&first), Some(&last)) = (lp.points.first(), lp.points.last()) else {
+        return;
+    };
+    if (last.0 - first.0).abs() < PI {
+        return;
+    }
+    let (_, _, v0, v1) = nurbs.domain();
+    let top = (last.0 > first.0) != reversed;
+    let (_, ends) = crate::mass::collapsed_ends(surface);
+    let side = if top { ends[1] } else { ends[0] };
+    if side.is_none() {
+        return;
+    }
+    let v = if top { v1 } else { v0 };
+    lp.points.extend(periodic_line(last.0, first.0, v));
+    lp.points.push(first);
 }
 
 /// Points along a constant-v line from u `a` to `b`, short enough that no segment spans half a
