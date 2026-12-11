@@ -835,7 +835,7 @@ fn a_paraboloid_tip_and_a_half_lemon_have_their_exact_mass() {
     };
     // The written plane lies 9.9999999999943962e-5 below the apex (40-digit arithmetic on the
     // file's numbers), so the tip is the paraboloid's cap of height h and rim radius² 8h.
-    let (h, k) = (9.9999999999943962e-5_f64, 8.0_f64);
+    let (h, k) = (9.999_999_999_994_397e-5_f64, 8.0_f64);
     let r2 = k * h;
     let curved = PI * r2.sqrt() / (6.0 * h * h) * ((r2 + 4.0 * h * h).powf(1.5) - r2 * r2.sqrt());
     let part = at("paraboloid_tip.step");
