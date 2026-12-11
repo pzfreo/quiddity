@@ -1,6 +1,6 @@
 # How accurate are quiddity's volume, surface area and centre of gravity?
 
-**Summary.** On 87,671 test parts with an independent reference, quiddity's result is within 10⁻⁷ mm of the reference on 99.62% and within 10⁻³ mm on 99.83%. Where it detects that a number can't be trusted it says "unavailable"; the misses in the table include cases it did not detect.
+**Summary.** On 87,525 test parts with an independent reference, quiddity's result is within 10⁻⁷ mm of the reference on 99.70% and within 10⁻³ mm on 99.90%. Where it detects that a number can't be trusted it says "unavailable"; the misses in the table include cases it did not detect.
 
 ## What the STEP kernel is, and is not
 
@@ -17,17 +17,17 @@ For each solid, ε is the largest of three lengths in mm: the volume difference 
 | Source | Parts | Reference | ε ≤ 10⁻⁷ mm | % | 10⁻⁷ < ε ≤ 10⁻³ mm | % | ε > 10⁻³ mm or no answer | % | The misses |
 |---|---:|---|---:|---:|---:|---:|---:|---:|---|
 | Exact formulas (plain shapes and closed-form intersections) | 705 | mathematics | 694 | 98.44% | 11 | 1.56% | 0 | 0.00% | 11 nearly touching boxes, ε ≤ 2·10⁻⁶ mm; springrep's value is identical to ours |
-| brep-conformance [3] test solids | 4,471 | springrep [2], reading its own STEP files back | 4,380 | 97.96% | 10 | 0.22% | 81 | 1.81% | 9 spline slabs and lofts, ε ≤ 5·10⁻⁶ mm, and 1 sewn lens, ε = 5·10⁻⁷ mm, where it is not settled which tool is right (#601). No answer on 81, none of them a wrong number: 71 use `DEGENERATE_TOROIDAL_SURFACE`, which quiddity does not read yet (#598); 8 have revolved or spline faces it does not integrate yet (#599); 2 very large twisted sweeps do not finish in 300 s (#600) |
+| brep-conformance [3] test solids | 4,325 | springrep [2], reading its own STEP files back | 4,300 | 99.42% | 11 | 0.25% | 14 | 0.32% | 9 spline slabs and lofts, ε ≤ 5·10⁻⁶ mm, and 1 sewn lens, ε = 5·10⁻⁷ mm, where it is not settled which tool is right (#601); 1 shaft a hair off its bore axis, centres of gravity 1.1·10⁻⁷ mm apart. No answer on 14, none of them a wrong number: 9 have revolved or spline faces quiddity does not integrate yet (#599); 4 very large twisted sweeps do not finish in 300 s (#600); 1 cylinder about 2·10⁵ mm from the origin whose face integral is refused |
 | BenDFM [5] bent sheet metal | 20,000 | volumes recorded by the dataset's authors | 20,000 | 100.00% | 0 | 0.00% | 0 | 0.00% | none |
 | MFInstSeg [6] machined parts | 62,495 | OpenCascade [4], accurate method | 62,265 | 99.63% | 159 | 0.25% | 71 | 0.11% | 52 with ε > 10⁻³ mm and 19 with no answer: zero-volume, reversed or degenerate shells |
-| **Total** | **87,671** | | **87,339** | **99.62%** | **180** | **0.21%** | **152** | **0.17%** | |
+| **Total** | **87,525** | | **87,259** | **99.70%** | **181** | **0.21%** | **85** | **0.10%** | |
 
 Two sets use a different measure, so they are separate:
 
 | Check | Count | Measure | Within | % | Misses | % | What the misses are |
 |---|---:|---|---:|---:|---:|---:|---|
 | NIST [7] values stored by CAD makers [8] | 73 checks (12 files) | relative error ≤ 10⁻³ | 70 | 95.89% | 3 | 4.11% | all one file whose stored values are zero |
-| Moments of inertia against springrep [2] | 4,333 single-solid | relative error ≤ 10⁻⁷ | 4,310 | 99.47% | 23 | 0.53% | 23 hair-thin overlapping-shape slivers (volumes about 10⁻¹¹ to 10⁻⁶ mm³) whose volume, area and centre of gravity match; OpenCascade agrees with quiddity on all 23 to 2·10⁻⁶. The 57 multi-solid files also return tensors; the 81 with no answer in the table above have none |
+| Moments of inertia against springrep [2] | 4,253 single-solid | relative error ≤ 10⁻⁷ | 4,232 | 99.51% | 21 | 0.49% | 21 hair-thin overlapping-shape slivers (volumes about 10⁻¹¹ to 10⁻⁶ mm³) whose volume, area and centre of gravity match; OpenCascade agrees with quiddity on all 21 to 2·10⁻⁶. The 58 multi-solid files also return tensors; the 14 with no answer in the table above have none |
 
 The 0.5.1 benchmark ([docs/benchmarks/v0.5.1-measurements.md](benchmarks/v0.5.1-measurements.md)) ran 18 NIST files and 106 checks, 103 within 0.1%. This run covers the 12 files that store values among those we ran; the same file, STC-06, accounts for the misses in both.
 
@@ -35,7 +35,7 @@ The 0.5.1 benchmark ([docs/benchmarks/v0.5.1-measurements.md](benchmarks/v0.5.1-
 
 No tool was always right, quiddity included.
 
-- **quiddity:** four faults found and fixed. Spherical faces were refused or wrong (#351). A recent change broke 74 machined parts (#355). Smooth spline fillets were off by up to 3·10⁻⁷ mm (#357). Inertia was wrong on shallow domes (#359). brep-conformance 3.0.0 found 15 solids with wrong numbers, all fixed in 0.7.2 (#591–#594): spheroid caps with turned rims, revolves tangent to their axis, and a threaded rod whose spline edges were sampled too coarsely. 0.7.2 also refuses a face integrated over the side its file does not give, rather than answering.
+- **quiddity:** four faults found and fixed. Spherical faces were refused or wrong (#351). A recent change broke 74 machined parts (#355). Smooth spline fillets were off by up to 3·10⁻⁷ mm (#357). Inertia was wrong on shallow domes (#359). brep-conformance 3.0.0 found 15 solids with wrong numbers, all fixed in 0.7.2 (#591–#594): spheroid caps with turned rims, revolves tangent to their axis, and a threaded rod whose spline edges were sampled too coarsely. 0.7.2 also refuses a face integrated over the side its file does not give, rather than answering. Spindle tori written as `DEGENERATE_TOROIDAL_SURFACE`, refused by 0.7.2, are now measured (#598); a face on a spindle torus's inner sheet is still measured wrongly when written as `TOROIDAL_SURFACE` (#613).
 - **springrep:** versions 2.1.x reloaded two smooth lofts wrongly (springrep issue #99), where a direct integration of the exact surface agreed with quiddity. springrep 2.2.0 fixed it, and on brep-conformance 3.0.0 springrep and quiddity agree on both to 6 decimals.
 - **OpenCascade:** its default volume method is wrong on spline shapes, and even its accurate method (`BRepGProp::VolumePropertiesGK`) misreads 97 test solids, giving them zero area.
 
@@ -52,9 +52,9 @@ If you find a wrong number, please open an issue.
 
 ## References
 
-1. haecceity, the STEP kernel in the quiddity repository (`crates/haecceity`): https://github.com/pzfreo/quiddity, https://crates.io/crates/haecceity. Measured in November 2026 on the code of main `08f6175e`; the brep-conformance and inertia rows in December 2026 on 0.7.2 (`90e6de84`).
-2. springrep, an exact B-rep modelling kernel in Rust (MIT OR Apache-2.0), versions 2.1.0 and 2.1.1 (exact formulas) and 2.2.1 (brep-conformance 3.0.0): https://github.com/springcraft-ai/springrep, https://crates.io/crates/springrep.
-3. brep-conformance 3.0.0 (springrep adapter `54d8ab2e`, run with `--skip-nist`), a conformance suite for exact B-rep kernels (MIT), Springcraft: https://springcraft-ai.github.io/brep-conformance/, https://github.com/springcraft-ai/brep-conformance.
+1. haecceity, the STEP kernel in the quiddity repository (`crates/haecceity`): https://github.com/pzfreo/quiddity, https://crates.io/crates/haecceity. Measured in November 2026 on the code of main `08f6175e`; the brep-conformance and inertia rows in December 2026 on main `36aad10a` (0.7.2 and #598).
+2. springrep, an exact B-rep modelling kernel in Rust (MIT OR Apache-2.0), versions 2.1.0 and 2.1.1 (exact formulas) and 2.2.1 (brep-conformance 3.0.1): https://github.com/springcraft-ai/springrep, https://crates.io/crates/springrep.
+3. brep-conformance 3.0.1 (springrep adapter `54d8ab2e`, run with `--skip-nist`), a conformance suite for exact B-rep kernels (MIT), Springcraft: https://springcraft-ai.github.io/brep-conformance/, https://github.com/springcraft-ai/brep-conformance.
 4. Open CASCADE Technology (OCCT), versions 7.8.1 and 8.0.1 through the CadQuery OCP bindings, using `BRepGProp::VolumePropertiesGK` and `BRepGProp::SurfaceProperties`: https://dev.opencascade.org, https://github.com/CadQuery/OCP (LGPL-2.1 with exception).
 5. BenDFM: Ballegeer and Benoit, arXiv:2603.13102; code (MIT) https://github.com/UGent-CVAMO/bendfm; data (GPL-3.0) https://zenodo.org/records/18622958.
 6. MFInstSeg, from AAGNet: Wu et al., Robotics and Computer-Integrated Manufacturing, https://doi.org/10.1016/j.rcim.2023.102661; dataset links at https://github.com/whjdark/AAGNet. The dataset's own licence is not stated there.
