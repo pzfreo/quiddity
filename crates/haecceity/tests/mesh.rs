@@ -242,6 +242,52 @@ fn a_cap_with_a_seam_to_its_pole_meshes_its_own_area() {
     );
 }
 
+/// A ball whose one face is bounded by its seam alone, used once each way from pole to pole
+/// (#623): the seam's two uses lie on one meridian, and each pole's line runs the whole turn
+/// between them. `whole_sphere` was refused (its loop spanned no area) and `seam_ball` (README:
+/// brep-conformance 3.0.1) met at 2π less a rounding error and meshed a sliver, area 2.98
+/// against 242.6. Each meshes watertight, folding nothing, its area and volume within 1% of
+/// 4πr² and 4/3·πr³.
+#[test]
+fn a_seam_only_ball_meshes_watertight_with_its_area_and_volume() {
+    let crate_fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    for (path, r) in [
+        (
+            common::fixtures().join("brep-conformance/whole_sphere.step.gz"),
+            1.4716928082270857,
+        ),
+        (crate_fixtures.join("seam_ball.step"), 4.394143392056794),
+    ] {
+        let part = read_step_file(&path).unwrap();
+        let meshes = part.mesh(deflection(&part), ANGULAR);
+        let mesh = meshes[0].as_ref().unwrap();
+        assert_eq!(meshes.len(), 1);
+        assert_eq!(mesh.folded_dropped.0, 0, "{path:?}");
+        assert_eq!(unpaired_edges(&[0], &meshes), 0, "{path:?}");
+        let volume: f64 = mesh
+            .triangles
+            .iter()
+            .map(|t| {
+                let [a, b, c] = t.map(|k| mesh.points[k]);
+                geom::dot(a, geom::cross(b, c)) / 6.0
+            })
+            .sum();
+        let pi = std::f64::consts::PI;
+        let (area, exact_volume) = (4.0 * pi * r * r, 4.0 / 3.0 * pi * r * r * r);
+        // Chord deflection leaves the ball −0.18% in area and −0.39% in volume, as for the same
+        // sphere split into two lunes on main (−0.14%, −0.33%).
+        assert!(
+            (mesh.area() / area - 1.0).abs() < 0.003,
+            "{path:?} area {}",
+            mesh.area()
+        );
+        assert!(
+            (volume / exact_volume - 1.0).abs() < 0.005,
+            "{path:?} volume {volume}"
+        );
+    }
+}
+
 /// A seamless torus band wider than half a turn (NIST FTC 11 e3 face 3, #501): its loops sit
 /// on the face's side, v ∈ [3.479, 2π], not round the complementary band.
 #[test]

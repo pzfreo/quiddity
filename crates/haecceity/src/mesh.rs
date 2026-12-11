@@ -1657,7 +1657,22 @@ fn triangulate_face(
     }
 
     let mut polygons = match (winding_u.len(), winding_v.len()) {
-        (0, 0) => outer_and_holes(closed, period)?,
+        (0, 0) => {
+            let polygons = outer_and_holes(closed, period)?;
+            // A hole running along a pole line its outer loop also runs along shares that side
+            // with it (a post's foot through a seam-only ball's pole, #623): no polygon with
+            // holes is that face.
+            let pole = |n: &BNode| surface.singular_v(n.uv.1);
+            if polygons[1..]
+                .iter()
+                .flatten()
+                .filter_map(pole)
+                .any(|v| polygons[0].iter().filter_map(pole).any(|w| w == v))
+            {
+                return Err("an inner loop runs along a pole line of its outer loop".into());
+            }
+            polygons
+        }
         (2, 0) => strip(
             &sheet,
             setup.scale,
