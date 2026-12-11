@@ -1261,6 +1261,8 @@ impl Part {
     /// and [`Part::volume_centroid`]. A solid read from a file, its senses as the import left
     /// them, is refused when its signed volume is negative (#610): the import's repair could not
     /// prove its shell inverted, or its senses are mixed: the file does not describe a solid.
+    /// So is one with a sphere or spindle-torus face whose sense contradicts its own edges
+    /// (#619, `sense_contradicts_edges`), whatever its volume.
     /// A solid that declares voids (`BREP_WITH_VOIDS`) is refused when its volume cannot be
     /// honoured (#607):
     /// - a declared void shell does not measure negative by more than 1e-6·A^{3/2}, A its area
@@ -1284,7 +1286,13 @@ impl Part {
     }
 
     fn volume_refused(&self, solid: usize, volume: f64, area: f64) -> bool {
-        if volume < 0.0 && self.solid_as_read(solid) {
+        if self.solid_as_read(solid)
+            && (volume < 0.0
+                || self.solids[solid]
+                    .faces
+                    .iter()
+                    .any(|&f| self.sense_contradicts_edges(f)))
+        {
             return true;
         }
         // A face measured re-centred (#616) carries its coordinates' round-off δ: the volume
