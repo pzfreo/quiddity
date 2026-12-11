@@ -1098,6 +1098,34 @@ fn mass_density(p: V3, su: V3, sv: V3) -> [f64; 5] {
     [geom::norm(n), geom::dot(p, n), n[0], n[1], n[2]]
 }
 
+/// `surface` with its points less `origin`: the same parameters, evaluated without the offset.
+fn translated_surface(surface: &Surface, origin: V3) -> Option<Surface> {
+    let mut local = surface.clone();
+    match &mut local {
+        Surface::Plane { frame }
+        | Surface::Cylinder { frame, .. }
+        | Surface::Cone { frame, .. }
+        | Surface::Sphere { frame, .. }
+        | Surface::Torus { frame, .. } => frame.origin = geom::sub(frame.origin, origin),
+        Surface::Freeform { surface, .. } => **surface = surface.relative_to(origin)?,
+        Surface::Other { .. } => return None,
+    }
+    Some(local)
+}
+
+/// `curve` with its points less `origin`, parameters unchanged.
+fn translated_curve(curve: &Curve, origin: V3) -> Curve {
+    let mut local = curve.clone();
+    match &mut local {
+        Curve::Line { origin: at, .. } => *at = geom::sub(*at, origin),
+        Curve::Circle { frame, .. } | Curve::Ellipse { frame, .. } => {
+            frame.origin = geom::sub(frame.origin, origin)
+        }
+        Curve::Nurbs(c) => c.transform_points(|p| geom::sub(p, origin)),
+    }
+    local
+}
+
 fn valid_mass(m: [f64; 5]) -> Option<[f64; 5]> {
     (m[0] > 0. && m.iter().all(|x| x.is_finite())).then_some(m)
 }
@@ -1618,7 +1646,19 @@ impl Part {
                 self.cache[face].refuse_trial(key);
             }
         }
-        self.integrate_boundary_in((face, boundary, local_surface), f, rule, observed, None)
+        let stock =
+            self.integrate_boundary_in((face, boundary, local_surface), &f, rule, observed, None);
+        if stock.is_some() || boundary.is_some() || local_surface.is_some() {
+            return stock;
+        }
+        // Projected edges far from the origin (#616): a world point on an edge carries round-off
+        // of its coordinates' size, so foot points of a small face 1.85e5 mm out scatter by
+        // ~3e-11 in u, and the Kronrod-Gauss difference of that noise exceeds the face's 1e-11
+        // floor. A refused face is tried once more with its carrier and edges translated to one
+        // of its vertices before their points are inverted: the same parameters, without the
+        // offset's round-off. The integrand and the floor are unchanged.
+        let origin = self.face_mass_origin(face)?;
+        self.integrate_boundary_from((face, None, None), Some(origin), f, rule, observed, None)
     }
 
     /// Whether the face's inner integral should try running along v. An open, unpinched spline
@@ -1678,7 +1718,21 @@ impl Part {
 
     fn integrate_boundary_in<const N: usize>(
         &self,
+        spec: (usize, Option<&DeclaredBoundary>, Option<&Surface>),
+        f: impl Fn(V3, V3, V3) -> [f64; N],
+        rule: IntegralRule,
+        observed: &mut Option<FaceMass>,
+        cheaper: Option<(&std::cell::Cell<bool>, usize)>,
+    ) -> Option<[f64; N]> {
+        self.integrate_boundary_from(spec, None, f, rule, observed, cheaper)
+    }
+
+    /// [`Self::integrate_boundary_in`], inverting the projected edges' points against the
+    /// carrier and edges translated to `recentre` where given ([`Self::integrate_boundary`]).
+    fn integrate_boundary_from<const N: usize>(
+        &self,
         (face, boundary, local_surface): (usize, Option<&DeclaredBoundary>, Option<&Surface>),
+        recentre: Option<V3>,
         f: impl Fn(V3, V3, V3) -> [f64; N],
         rule: IntegralRule,
         observed: &mut Option<FaceMass>,
@@ -1977,7 +2031,7 @@ impl Part {
         let mut passes = Vec::with_capacity(loops.len());
         for &i in &loops {
             passes.push(self.boundary_integral(
-                (face, boundary),
+                (face, boundary, recentre),
                 i,
                 shifts[i],
                 &term,
@@ -1993,7 +2047,7 @@ impl Part {
             for (&i, (panel, estimate)) in loops.iter().zip(&passes) {
                 let (sum, swept) = if estimate.0 > mass_floor {
                     let (refined, _) = self.boundary_integral(
-                        (face, boundary),
+                        (face, boundary, recentre),
                         i,
                         shifts[i],
                         &term,
@@ -2050,7 +2104,7 @@ impl Part {
         for (&i, ((mut sum, excess, _, mut swept), _)) in loops.iter().zip(passes) {
             if boundary.is_some() || excess > floor {
                 let (refined, _) = self.boundary_integral(
-                    (face, boundary),
+                    (face, boundary, recentre),
                     i,
                     shifts[i],
                     &term,
@@ -2091,7 +2145,7 @@ impl Part {
     /// undetermined there), neither counts the jump.
     fn boundary_integral<const N: usize>(
         &self,
-        (face, boundary): (usize, Option<&DeclaredBoundary>),
+        (face, boundary, recentre): (usize, Option<&DeclaredBoundary>, Option<V3>),
         i: usize,
         shift: (f64, f64),
         term: &dyn Fn(f64, f64, f64, f64) -> Option<[f64; N]>,
@@ -2101,7 +2155,13 @@ impl Part {
         debug_assert!(rule.observe_mass.is_none() || floor.is_none());
         let mut mass_estimate: Estimate = (0.0, 0.0);
         let fc = &self.faces[face];
-        let surface = &fc.surface;
+        // Translated to `recentre`, the carrier keeps its parameters, so every parameter-space
+        // reading below is unchanged; only the points inverted lose the offset's round-off.
+        let recentred = match recentre {
+            Some(origin) => Some(translated_surface(&fc.surface, origin)?),
+            None => None,
+        };
+        let surface = recentred.as_ref().unwrap_or(&fc.surface);
         let (pu, pv) = surface.periodic();
         let lp = &self.loops_on(face, boundary)?[i];
         let spans = closed_spans(surface);
@@ -2165,6 +2225,11 @@ impl Part {
                 last = placed(p);
             }
             let ed = &self.edges[e];
+            let local_curve = match recentre {
+                Some(origin) => Some(translated_curve(&ed.curve, origin)),
+                None => None,
+            };
+            let curve = local_curve.as_ref().unwrap_or(&ed.curve);
             let trim = boundary.and_then(|b| b.edges.get(&e));
             let (mut t0, mut t1) = trim.map_or_else(
                 || edge_interval(&ed.curve, ed.start, ed.end, ed.same_sense, ed.is_closed()),
@@ -2191,7 +2256,7 @@ impl Part {
                     walk.latest = Some((t, q, velocity));
                     return Some((q, velocity));
                 }
-                let point = ed.curve.value(t);
+                let point = curve.value(t);
                 // On a collapsed B-spline side, where the other parameter is undetermined,
                 // Newton cannot leave the seed; it starts a little inside instead.
                 let seed = match surface {
@@ -2275,7 +2340,7 @@ impl Part {
                     }
                     (walk.regular_seen, walk.in_band, walk.crossed) = (true, false, false);
                 }
-                let velocity = uv_velocity(surface, spans, u, v, point, ed.curve.derivative(t));
+                let velocity = uv_velocity(surface, spans, u, v, point, curve.derivative(t));
                 let (u, v) = unwrap((u, v), walk.last);
                 walk.last = (u, v);
                 walk.first.get_or_insert((t, (u, v), velocity));
@@ -2325,8 +2390,7 @@ impl Part {
                     let p = trim.curve.value(t);
                     Some(unwrap((p[0], p[1]), near))
                 } else {
-                    foot(surface, spans, ed.curve.value(t), Some(wrap(near)))
-                        .map(|q| unwrap(q, near))
+                    foot(surface, spans, curve.value(t), Some(wrap(near))).map(|q| unwrap(q, near))
                 }
             };
             let corner = |(ta, pa): (f64, (f64, f64)), tb: f64| {
@@ -2411,7 +2475,7 @@ impl Part {
                 }
                 nodes
             } else {
-                curve_cuts(surface, &ed.curve, t0, t1)?
+                curve_cuts(surface, curve, t0, t1)?
             };
             // A foot point that turns a corner between a cut and the node beside it (the rule's
             // nodes stop short of a panel's ends) leaves the turn inside that panel, unseen by
