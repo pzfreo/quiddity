@@ -1230,8 +1230,11 @@ impl Part {
     }
 
     /// Whether solid *solid*'s volume is refused, by [`Part::solid_mass`], [`Part::solid_inertia`]
-    /// and [`Part::volume_centroid`] (#607). Only a solid that declares voids (`BREP_WITH_VOIDS`)
-    /// is refused, when its volume cannot be honoured:
+    /// and [`Part::volume_centroid`]. A solid read from a file, its senses as the import left
+    /// them, is refused when its signed volume is negative (#610): the import's repair could not
+    /// prove its shell inverted, or its senses are mixed: the file does not describe a solid.
+    /// A solid that declares voids (`BREP_WITH_VOIDS`) is refused when its volume cannot be
+    /// honoured (#607):
     /// - a declared void shell does not measure negative by more than 1e-6·A^{3/2}, A its area
     ///   (about 1e-5 of the volume of a sphere of that area): a `wrongly_oriented_void` the
     ///   import could not prove and repair, or a void of mixed face senses, whose signed volume
@@ -1240,14 +1243,18 @@ impl Part {
     ///   1e-6·A^{3/2} of the solid's whole area;
     /// - or its signed volume is negative after the import's repairs.
     ///
-    /// None of these is ever a correct answer. A solid without declared voids keeps its signed
-    /// volume, negative for an inside-out shell.
+    /// None of these is ever a correct answer. A built solid without declared voids, or one
+    /// whose senses were changed after import, keeps its signed volume, negative for an
+    /// inside-out shell.
     pub fn solid_volume_refused(&self, solid: usize) -> bool {
         self.shell_mass(&self.solids[solid].faces)
             .is_some_and(|(v, a)| self.volume_refused(solid, v, a))
     }
 
     fn volume_refused(&self, solid: usize, volume: f64, area: f64) -> bool {
+        if volume < 0.0 && self.solid_as_read(solid) {
+            return true;
+        }
         let voids = self.declared_void_faces(solid);
         if voids.is_empty() {
             return false;

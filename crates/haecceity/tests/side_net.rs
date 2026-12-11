@@ -234,6 +234,43 @@ fn an_unrepaired_void_or_negative_volume_is_refused() {
     }
 }
 
+/// A solid read from a file that still measures negative after the import's repairs is refused
+/// (#610), with or without voids: `bs1_flip.step`, a B-spline cap whose sense alone is flipped,
+/// bounds the other side of its circle facing inward, and the import cannot prove it inverted;
+/// `ho_TOR_T_F.step`, a seamed torus face whose sense alone is flipped, contradicts its disk.
+/// `bs-1_flip.step` is the same flip of the larger cap: what it bounds, the small cap below
+/// z = −1 facing inward, is proved inverted and repaired, so it answers that cap's volume.
+/// A copy whose senses and wires are turned after import keeps its signed volume.
+#[test]
+fn a_negative_solid_as_read_is_refused() {
+    for name in ["bs1_flip.step", "ho_TOR_T_F.step"] {
+        let part = fixture(name);
+        assert!(part.input_repairs().is_empty(), "{name}");
+        assert!(part.solid_volume_refused(0), "{name}");
+        assert_eq!(part.solid_mass(0), None, "{name}");
+        assert!(part.solid_inertia(0).is_none(), "{name}");
+        assert_eq!(part.volume_centroid(), None, "{name}");
+    }
+    let part = fixture("bs-1_flip.step");
+    assert_eq!(
+        part.input_repairs(),
+        ["solid 0: inverted closed shell repaired"]
+    );
+    let cap = PI * 1.0 * 1.0 * (3.0 * 2.0 - 1.0) / 3.0;
+    assert!((part.solid_mass(0).unwrap().0 - cap).abs() < 1e-9 * cap);
+    let mut flipped = part.transformed(&haecceity::step::IDENTITY).unwrap();
+    for face in &mut flipped.faces {
+        face.reversed = !face.reversed;
+        for lp in &mut face.loops {
+            lp.edges.reverse();
+            for (_, forward) in &mut lp.edges {
+                *forward = !*forward;
+            }
+        }
+    }
+    assert!((flipped.solid_mass(0).unwrap().0 + cap).abs() < 1e-9 * cap);
+}
+
 /// Mixed senses: open faces sharing edges with opposite sides contradict each other. A box
 /// with one face's sense flipped (volume 4 for 6, read naively) refuses the odd face.
 #[test]

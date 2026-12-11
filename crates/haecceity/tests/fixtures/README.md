@@ -91,4 +91,11 @@ with a spherical void (r = 7) facing into the material, and the box with its out
 inward and two cube voids (10 mm facing inward, 6 mm outward); read naively 65436.76 and
 −63216 for 62563.24 and 62784. `m3_135.step`, from the same review's `gen3.py`, is the box
 with a 10 mm cube void (centre (1, 2, 3)) three of whose faces are flipped with their wires;
-read naively 64200 for 63000.
+read naively 64200 for 63000. `bs1_flip.step` and `bs-1_flip.step` (#610) come from the #605
+review's `bsph.py` (synthetic): a rational B-spline sphere (r = 2) cut by the plane z = 1
+or z = −1, whose cap's sense alone is flipped, so it bounds the other side of its circle.
+`bs1_flip` is then the cap below z = 1 facing inward (signed −28.274), which the import cannot
+prove inverted; `bs-1_flip` is the small cap below z = −1 facing inward, which it repairs
+(5.236). `ho_TOR_T_F.step` (#610), from the #598 review's `gen.py`, is the upper half of the
+outer sheet of a spindle torus (R = 1, r = 2), seamed and closed by a disk, whose torus sense alone is flipped
+(signed −34.481, where as written it is 42.643).

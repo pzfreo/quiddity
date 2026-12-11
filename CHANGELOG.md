@@ -10,6 +10,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 - **`DEGENERATE_TOROIDAL_SURFACE` is read as its torus (#598).** It was left unresolved, so every solid with such a face refused mass, centroid and inertia. springrep 2.2 writes spindle tori this way. Only the outer sheet is measured: a face on the inner sheet, or any face whose surface has `select_outer` false, stays unresolved and its solid refuses. On brep-conformance 3.0.0, 71 solids that refused now match springrep within ε ≤ 1e-7, and 3 that springrep cannot read back match the suite's own volume and area.
 - **An inner-sheet face of a spindle `TOROIDAL_SURFACE` is refused (#613).** A face on the inner (lemon) sheet of a torus with minor > major was integrated as if on the outer sheet, giving a wrong volume, centroid and inertia (e.g. −77.5 instead of 2.0155). Such a face is now unresolved and its solid refuses, as for `DEGENERATE_TOROIDAL_SURFACE` since #598.
+- **A solid read from a file with a negative volume is refused (#610).** A face whose sense alone is flipped against its shell (a B-spline sphere cap, a seamed or two-circle torus face) left a solid inside out or with mixed senses that the import's repair could not prove, and its negative signed volume was answered (e.g. −28.27 for 28.27). `solid_mass`, `solid_inertia` and `volume_centroid` now refuse such a solid, as they did since #607 only for solids that declare voids. A part built in memory, or a read part whose senses were changed after import, keeps its signed volume.
 
 ## 0.7.2 (2026-12-10)
 

@@ -549,6 +549,9 @@ pub struct Part {
     // Face counts of the void shells each solid declares in the file (`BREP_WITH_VOIDS`), whose
     // faces end the solid's face list in that order; empty for built parts.
     declared_voids: Vec<Vec<usize>>,
+    // Each face's sense as STEP import left it, after its orientation repairs; empty for built
+    // parts. A solid whose faces still carry these senses is the file's, as read (#610).
+    file_senses: Vec<bool>,
     // STEP LINE direction ratios before normalisation, for reader-equivalent rotations.
     line_directions: std::collections::BTreeMap<usize, V3>,
     conics: std::collections::BTreeMap<usize, geom::Conic>,
@@ -631,6 +634,7 @@ impl Part {
             edge_sources: Vec::new(),
             input_repairs: Vec::new(),
             declared_voids: Vec::new(),
+            file_senses: Vec::new(),
             line_directions: Default::default(),
             conics: Default::default(),
             pcurve_splines: Vec::new(),
@@ -672,6 +676,7 @@ impl Part {
         part.edge_sources = self.edge_sources.clone();
         part.input_repairs = self.input_repairs.clone();
         part.declared_voids = self.declared_voids.clone();
+        part.file_senses = self.file_senses.clone();
         part.line_directions = self.line_directions.clone();
         part.conics = self.conics.clone();
         part.pcurve_splines = self.pcurve_splines.clone();
@@ -794,6 +799,9 @@ impl Part {
             }
         }
         part.face_sources = reorder(&self.face_sources, order);
+        if !self.file_senses.is_empty() {
+            part.file_senses = reorder(&self.file_senses, order);
+        }
         part.native_faces = reorder(&self.native_faces, order);
         part.pcurve_splines = reorder(&self.pcurve_splines, order);
         if let Some(origin) = &self.integral_origin {
@@ -827,7 +835,13 @@ impl Part {
         Some(part)
     }
 
-    pub(super) fn repair_import_orientation(mut self) -> Self {
+    pub(super) fn repair_import_orientation(self) -> Self {
+        let mut part = self.repair_import_senses();
+        part.file_senses = part.faces.iter().map(|f| f.reversed).collect();
+        part
+    }
+
+    fn repair_import_senses(mut self) -> Self {
         if self.measure_trims.is_empty() {
             return self.repair_inverted_shells();
         }
@@ -1053,6 +1067,7 @@ impl Part {
         part.edge_sources = self.edge_sources.clone();
         part.input_repairs = self.input_repairs.clone();
         part.declared_voids = self.declared_voids.clone();
+        part.file_senses = self.file_senses.clone();
         part.line_directions = self.line_directions.clone();
         part.conics = self.conics.clone();
         part.pcurve_splines = self.pcurve_splines.clone();
@@ -1358,6 +1373,16 @@ impl Part {
         assert_eq!(voids.len(), self.solids.len());
         self.declared_voids = voids;
         self
+    }
+
+    /// Whether solid *solid* is as STEP import left it: read from a file, its faces' senses
+    /// unchanged since the import's orientation repairs (#610). False for built parts.
+    pub(super) fn solid_as_read(&self, solid: usize) -> bool {
+        !self.file_senses.is_empty()
+            && self.solids[solid]
+                .faces
+                .iter()
+                .all(|&f| self.file_senses.get(f) == Some(&self.faces[f].reversed))
     }
 
     /// The void shells solid *solid* declares in the file (`BREP_WITH_VOIDS`); 0 for a solid
