@@ -1311,6 +1311,36 @@ impl Part {
                         }
                         (Classifier::for_faces(self, outer.to_vec()), directions)
                     });
+                    // And each curved outer face's outward direction towards this face: from
+                    // a cylinder's or cone's axis, a sphere's centre, a torus's core circle.
+                    let centre = self.face_bounds(face).centre();
+                    let mut directions = directions.clone();
+                    for &o in self.declared_outer_faces(solid) {
+                        let d = match &self.faces[o].surface {
+                            Surface::Cylinder { frame, .. } | Surface::Cone { frame, .. } => {
+                                let d = geom::sub(centre, frame.origin);
+                                geom::sub(d, geom::scale(frame.z, geom::dot(d, frame.z)))
+                            }
+                            Surface::Sphere { frame, .. } => geom::sub(centre, frame.origin),
+                            Surface::Torus { frame, major, .. } => {
+                                let d = geom::sub(centre, frame.origin);
+                                let radial =
+                                    geom::sub(d, geom::scale(frame.z, geom::dot(d, frame.z)));
+                                let Some(radial) = geom::unit(radial) else {
+                                    continue;
+                                };
+                                geom::sub(d, geom::scale(radial, *major))
+                            }
+                            _ => continue,
+                        };
+                        if let Some(d) = geom::unit(d)
+                            && !directions
+                                .iter()
+                                .any(|&e| geom::norm(geom::cross(d, e)) <= 1e-9)
+                        {
+                            directions.push(d);
+                        }
+                    }
                     let directions = directions.as_slice();
                     // The boxes the classifier prunes by (none known: no room).
                     let boxes = self.ray_face_boxes.get();
