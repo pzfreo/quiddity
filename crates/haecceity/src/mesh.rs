@@ -1833,12 +1833,17 @@ fn triangulate_face(
         );
     }
 
+    // Each hole stretch along a pole line opened into the outer polygon: the hole's points
+    // before and after it, and the pole.
+    let mut pole_runs: Vec<[BNode; 3]> = Vec::new();
     let mut polygons = match (winding_u.len(), winding_v.len()) {
         (0, 0) => {
             let polygons = outer_and_holes(closed, period)?;
-            // A hole running along a pole line its outer loop also runs along shares that side
-            // with it (a post's foot through a seam-only ball's pole, #623): no polygon with
-            // holes is that face.
+            // A hole running along a pole line its outer loop also runs along shares that
+            // stretch with it (a post's foot passing within a degree of a seam-only ball's
+            // pole, its boundary routed through the pole, #623, #637): the hole opens into the
+            // outer polygon there. Any other hole on such a line is no polygon with holes.
+            let polygons = merge_pole_holes(surface, polygons, &mut pole_runs);
             let pole = |n: &BNode| surface.singular_v(n.uv.1);
             if polygons[1..]
                 .iter()
@@ -2048,6 +2053,9 @@ fn triangulate_face(
         true
     };
     let (mut mesh, mut sides, mut chords) = mesher.finish(f.reversed, deflection);
+    for run in &pole_runs {
+        close_pole_run(part, face, plans, alias, run, &mut mesh);
+    }
     mesh.converged = converged;
     // A face refinement stopped short of the deflections folds where it stopped, not on its
     // boundary chords: dividing them does not help, and each try meshes the face again.
@@ -2056,6 +2064,222 @@ fn triangulate_face(
     }
     chords.folded &= converged;
     Ok((mesh, sides, chords))
+}
+
+/// The holes of `polygons` (outer first) that run along a pole line in one stretch where the
+/// outer polygon runs the other way along it, each opened into the outer polygon: the outer
+/// polygon to where the stretch begins, round the hole's other sides, and on from where the
+/// stretch ends (the stretch both ran along, one point in space, dropped). Each such stretch's
+/// points before and after it and its pole are added to `runs`. Other holes are left.
+fn merge_pole_holes(
+    surface: &Surface,
+    mut polygons: Vec<Vec<BNode>>,
+    runs: &mut Vec<[BNode; 3]>,
+) -> Vec<Vec<BNode>> {
+    let mut h = 1;
+    while h < polygons.len() {
+        match merged_pole_hole(surface, &polygons[0], &polygons[h]) {
+            Some((outer, run)) => {
+                polygons[0] = outer;
+                polygons.remove(h);
+                runs.push(run);
+            }
+            None => h += 1,
+        }
+    }
+    polygons
+}
+
+/// `outer` with `hole` opened into it along their shared pole-line stretch, if they have one
+/// (see `merge_pole_holes`), and the hole's points before and after the stretch and its pole.
+fn merged_pole_hole(
+    surface: &Surface,
+    outer: &[BNode],
+    hole: &[BNode],
+) -> Option<(Vec<BNode>, [BNode; 3])> {
+    let (n, m) = (hole.len(), outer.len());
+    let line = hole
+        .iter()
+        .find(|p| matches!(p.key, Some(Key::Pole(..))))
+        .and_then(|p| surface.singular_v(p.uv.1))?;
+    let on = |p: &BNode| {
+        matches!(p.key, Some(Key::Pole(..))) && (p.uv.1 - line).abs() <= 1e-6 * (1.0 + line.abs())
+    };
+    // The hole's one stretch along the line, from `start` to `end` (cyclically), and its
+    // points before and after it.
+    let starts: Vec<usize> = (0..n)
+        .filter(|&i| on(&hole[i]) && !on(&hole[(i + n - 1) % n]))
+        .collect();
+    let [start] = starts[..] else {
+        return None;
+    };
+    let mut end = start;
+    while on(&hole[(end + 1) % n]) {
+        end = (end + 1) % n;
+    }
+    let (before, after) = (hole[(start + n - 1) % n], hole[(end + 1) % n]);
+    let (ua, ub) = (hole[start].uv.0, hole[end].uv.0);
+    let sense = (ub - ua).signum();
+    if sense == 0.0 {
+        return None;
+    }
+    // Along the outer polygon, against the hole's sense: the last point on the line at or
+    // beyond `ub` before it passes `ub`, then on along the line, the first point past `ua`.
+    let past = |i: usize, u: f64| (outer[i].uv.0 - u) * sense;
+    let j = (0..m).find(|&i| {
+        let k = (i + 1) % m;
+        on(&outer[i]) && on(&outer[k]) && past(i, ub) >= 0.0 && past(k, ub) < 0.0
+    })?;
+    let mut k = (j + 1) % m;
+    while past(k, ua) > 0.0 {
+        let next = (k + 1) % m;
+        if !on(&outer[next]) || past(next, ub) >= past(k, ub) || next == j {
+            return None;
+        }
+        k = next;
+    }
+    let mut merged = Vec::with_capacity(m + n);
+    merged.extend((0..m).map(|i| outer[(k + i) % m]).take((j + m - k) % m + 1));
+    let first = merged.len();
+    merged.extend(
+        (0..n)
+            .map(|i| hole[(end + i) % n])
+            .take((start + n - end) % n + 1),
+    );
+    // The stretch is reached and left along the meridians of the hole's points before and after
+    // it, where that keeps the line's order: any u on the line is the pole, and a side slanting
+    // into it in (u, v) spirals in space, folding where the face beside it is narrow.
+    let last = merged.len() - 1;
+    let within = |u: f64, from: f64, to: f64| (u - from) * sense >= 0.0 && (to - u) * sense > 0.0;
+    if within(before.uv.0, outer[k].uv.0, hole[(start + 1) % n].uv.0) {
+        merged[last].uv.0 = before.uv.0;
+    }
+    if within(-after.uv.0, -outer[j].uv.0, -hole[(end + n - 1) % n].uv.0) {
+        merged[first].uv.0 = after.uv.0;
+    }
+    Some((merged, [before, hole[start], after]))
+}
+
+/// Closes the gap a hole's stretch along a pole line leaves (see `merge_pole_holes`): the
+/// face's boundary there runs from the point before the stretch to the pole and on to the point
+/// after it, where the faces beside it keep the loop's own chords between those points (an
+/// edge passing within a degree of the pole is routed through it, see `Surface::singular_v`).
+/// A fan from the pole over those chords joins them, if each of its triangles faces as the
+/// surface does there.
+fn close_pole_run(
+    part: &Part,
+    face: usize,
+    plans: &BTreeMap<usize, &Plan>,
+    alias: &[usize],
+    [before, pole, after]: &[BNode; 3],
+    mesh: &mut FaceMesh,
+) {
+    let (Some(Key::Shared(a)), Some(Key::Pole(_, Some(p))), Some(Key::Shared(b))) =
+        (before.key, pole.key, after.key)
+    else {
+        return;
+    };
+    if a == b {
+        return;
+    }
+    let find = |q: BoundaryPoint| mesh.boundary.iter().position(|&x| x == Some(q));
+    let (Some(ia), Some(ip), Some(ib)) = (find(a), find(p), find(b)) else {
+        return;
+    };
+    // The loop's chords from `a` to `b`: its edges' plan points in loop order, the shorter way.
+    let Some(chain) = part.faces[face].loops.iter().find_map(|lp| {
+        let mut points: Vec<(BoundaryPoint, V3)> = Vec::new();
+        for &(e, forward) in &lp.edges {
+            let plan = plans.get(&e)?;
+            let mut edge: Vec<(BoundaryPoint, V3)> = (0..plan.points.len())
+                .map(|i| (boundary_point(part, alias, e, i, plan), plan.points[i]))
+                .collect();
+            if !forward {
+                edge.reverse();
+            }
+            for q in edge {
+                if points.last().is_none_or(|l| l.0 != q.0) {
+                    points.push(q);
+                }
+            }
+        }
+        if points.len() > 1 && points[0].0 == points[points.len() - 1].0 {
+            points.pop();
+        }
+        let n = points.len();
+        let i = points.iter().position(|q| q.0 == a)?;
+        let j = points.iter().position(|q| q.0 == b)?;
+        let ahead = (j + n - i) % n;
+        Some(if ahead <= n - ahead {
+            (0..=ahead).map(|s| points[(i + s) % n]).collect::<Vec<_>>()
+        } else {
+            (0..=n - ahead).map(|s| points[(i + n - s) % n]).collect()
+        })
+    }) else {
+        return;
+    };
+    // The points between `a` and `b` are the ones the stretch left out: one the face has is not.
+    let inner = &chain[1..chain.len() - 1];
+    if inner.iter().any(|q| find(q.0).is_some()) {
+        return;
+    }
+    // The side between `a` and the pole's direction in the face's triangle on it; the fan
+    // faces as the surface does there (outward, as the triangles are wound).
+    let Some(a_to_pole) = mesh.triangles.iter().find_map(|&t| {
+        (0..3).find_map(|k| {
+            let (x, y) = (t[k], t[(k + 1) % 3]);
+            ((x, y) == (ia, ip) || (x, y) == (ip, ia)).then_some(x == ia)
+        })
+    }) else {
+        return;
+    };
+    let f = &part.faces[face];
+    let facing = [before, pole, after]
+        .iter()
+        .filter_map(|n| f.surface.normal(n.uv.0, n.uv.1))
+        .fold([0.0; 3], geom::add);
+    let facing = if f.reversed {
+        geom::scale(facing, -1.0)
+    } else {
+        facing
+    };
+    // The left-out points are numbered on from the face's.
+    let count = mesh.points.len();
+    let at = |i: usize| {
+        if i < count {
+            mesh.points[i]
+        } else {
+            inner[i - count].1
+        }
+    };
+    let ids: Vec<usize> = std::iter::once(ia)
+        .chain(count..count + inner.len())
+        .chain([ib])
+        .collect();
+    let fan: Vec<[usize; 3]> = ids
+        .windows(2)
+        .map(|w| {
+            if a_to_pole {
+                [ip, w[0], w[1]]
+            } else {
+                [ip, w[1], w[0]]
+            }
+        })
+        .collect();
+    let faces = |t: &[usize; 3]| {
+        let [x, y, z] = t.map(at);
+        geom::dot(geom::cross(geom::sub(y, x), geom::sub(z, x)), facing) > 0.0
+    };
+    if !fan.iter().all(faces) {
+        return;
+    }
+    for &(q, point) in inner {
+        mesh.points.push(point);
+        mesh.uv
+            .push(f.surface.parameters(point, None).unwrap_or(mesh.uv[ip]));
+        mesh.boundary.push(Some(q));
+    }
+    mesh.triangles.extend(fan);
 }
 
 /// The other pole of a sphere face bounded by a single vertex loop at one pole (the whole
