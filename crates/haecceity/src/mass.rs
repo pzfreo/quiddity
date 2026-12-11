@@ -2091,11 +2091,23 @@ impl Part {
         // parameter at both ends of a loop that goes all the way around.
         // Add increments on the nearest branch, as the face domain does. A
         // local trim that crosses the seam and comes back has zero net turns.
-        let winding = |lp: &UvLoop, pick: fn(&(f64, f64)) -> f64, span: f64, threshold: f64| {
+        // A step to or from a side that collapses to a point (a pole) is no travel: the
+        // parameter is undetermined there. A loop through both poles of a meridian surface (a
+        // half-lemon's two meridians) jumps half a turn through each, which read as travel
+        // tips either way on round-off (#599).
+        let ends = collapsed_ends(surface);
+        let winding = |lp: &UvLoop, along_u: bool, span: f64, threshold: f64| {
+            let pick = |p: &(f64, f64)| if along_u { p.0 } else { p.1 };
             if span.is_finite() {
+                let poles = if along_u { ends.1 } else { ends.0 };
+                let on_pole = |p: &(f64, f64)| {
+                    let across = if along_u { p.1 } else { p.0 };
+                    poles.iter().flatten().any(|&c| (across - c).abs() <= 1e-9)
+                };
                 let travel: f64 = lp
                     .points
                     .windows(2)
+                    .filter(|pair| !(on_pole(&pair[0]) || on_pole(&pair[1])))
                     .map(|pair| {
                         let step = pick(&pair[1]) - pick(&pair[0]);
                         step - span * (step / span).round()
@@ -2113,14 +2125,14 @@ impl Part {
             if pu {
                 lp.winds_u
             } else {
-                winding(lp, |p| p.0, spans.0, half(domain.u_range()))
+                winding(lp, true, spans.0, half(domain.u_range()))
             }
         });
         let winds_v = |lp: &UvLoop| {
-            lp.winds_v || (spans.1.is_finite() && winding(lp, |p| p.1, spans.1, f64::INFINITY))
+            lp.winds_v || (spans.1.is_finite() && winding(lp, false, spans.1, f64::INFINITY))
         };
         let far_v = if pv { 1.0 } else { half(domain.v_range()) };
-        if along_v && uv.iter().any(|lp| winding(lp, |p| p.1, spans.1, far_v)) {
+        if along_v && uv.iter().any(|lp| winding(lp, false, spans.1, far_v)) {
             return None;
         }
         // The cheaper form reads no loop that winds round a surface closed in u (its parameters
@@ -2171,7 +2183,6 @@ impl Part {
         // ([`Self::loop_corroborated`]). Two such loops bound a band, which any reference
         // serves; another odd count is refused.
         let sense = if fc.reversed { -1.0 } else { 1.0 };
-        let ends = collapsed_ends(surface);
         let poles = if along_v { ends.1 } else { ends.0 };
         let pole = if cheaper.is_none() && poles.iter().all(Option::is_some) {
             let travel = |lp: &UvLoop, pick: fn(&(f64, f64)) -> f64, span: f64| -> f64 {
@@ -2198,7 +2209,7 @@ impl Part {
                         let wound = if pu {
                             lp.winds_u
                         } else {
-                            winding(lp, |p| p.0, spans.0, half(domain.u_range()))
+                            winding(lp, true, spans.0, half(domain.u_range()))
                         };
                         wound.then(|| (i, travel(lp, |p| p.0, spans.0)))
                     } else {
