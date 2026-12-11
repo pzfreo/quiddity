@@ -1574,6 +1574,11 @@ impl Part {
     /// clean `Out` counts: a point on the outer shell, within the classifier's on-tolerance, or
     /// one the rays cannot settle decides nothing, so a void touching its solid's wall, or
     /// within 1e-6 of it, keeps its volume.
+    pub fn solid_void_misplaced(&self, solid: usize) -> bool {
+        self.void_misplaced(solid)
+    }
+
+    /// The check behind [`Self::solid_void_misplaced`] (cached per void face).
     fn void_misplaced(&self, solid: usize) -> bool {
         use crate::classify::{Classifier, State};
         let around = std::cell::OnceCell::new();
