@@ -960,12 +960,14 @@ pub(super) fn foot(
     spans: (f64, f64),
     p: V3,
     hint: Option<(f64, f64)>,
+    tangent: Option<V3>,
 ) -> Option<(f64, f64)> {
     foot_by(
         surface,
         spans,
         p,
         hint,
+        tangent,
         &|p, hint| surface.parameters(p, hint),
         &|u, v| point_and_partials(surface, u, v),
     )
@@ -976,6 +978,7 @@ fn foot_by(
     spans: (f64, f64),
     p: V3,
     hint: Option<(f64, f64)>,
+    tangent: Option<V3>,
     parameters: &impl Fn(V3, Option<(f64, f64)>) -> Option<(f64, f64)>,
     partials: &impl Fn(f64, f64) -> (V3, V3, V3),
 ) -> Option<(f64, f64)> {
@@ -983,7 +986,9 @@ fn foot_by(
     let Surface::Freeform { surface: s, .. } = surface else {
         return Some((u, v));
     };
-    (u, v) = across_crease(s, p, (u, v), parameters);
+    if let Some(tangent) = tangent {
+        (u, v) = across_crease(s, p, tangent, (u, v), parameters, partials);
+    }
     let (u0, u1, v0, v1) = s.domain();
     let across = |x: f64, lo: f64, hi: f64, span: f64| {
         (span.is_finite() && (x == lo || x == hi)).then_some(if x == lo { hi } else { lo })
@@ -1032,59 +1037,112 @@ fn foot_by(
     Some((u, v))
 }
 
-/// How far (mm) an inversion may land from its point for [`across_crease`] to let it stand.
-/// The knots of a rational circle count as creases too, and beside a side that collapses to a
-/// point every parameter along it lands within round-off: a retry there "twice as close" in
-/// round-off took another branch (brep-conformance's revolve tangent to its axis, 008da756,
-/// read 83.78 for its 62.83 mm³).
-const CREASE_RESIDUAL: f64 = 1e-9;
-
-/// The inversion `(u, v)` of `p`, or the one seeded across a crease of the surface beside it
-/// where that lands at least twice as close. A crease is an interior knot of full multiplicity
-/// (the surface is only C0 there): seeded from one side, Newton stops at a stationary point of
-/// the distance on that side, which a point just past the crease has (the crease's other face
-/// leans back over it), a residual proportional to its distance from the crease away (#629: a
-/// boundary node 5e-4 past a ridge inverted 1e-3 away to the ridge's near side, with its
-/// velocity reversed, and the face's area was 2.8e-6 low). Only the creases bounding the knot
-/// span the inversion lands in are tried: the point is seeded at its mirror image across each.
-/// An inversion within [`CREASE_RESIDUAL`] stands.
+/// The inversion `(u, v)` of a boundary point `p` whose edge runs along `tangent`, or the one
+/// seeded across a kink of the surface beside it where the edge lies flatter in that one. A kink
+/// is an interior knot of full multiplicity (the surface is only C0 there) across which the
+/// surface turns ([`kinked`]): seeded from one side, Newton stops at a stationary point of the
+/// distance on that side, which a point just past the kink has (the kink's other face leans back
+/// over it), a residual proportional to its distance from the kink away (#629: a boundary node
+/// 5e-4 past a ridge inverted 1e-3 away to the ridge's near side, with its velocity reversed,
+/// and the face's area was 2.8e-6 low). Which side the point is on is read from the edge, not
+/// from how close each inversion lands: the edge lies in the surface it bounds, so its tangent
+/// lies in the tangent plane on its own side, and crosses the other side's, tilted by the kink,
+/// at any distance from it. How close each lands does not tell (a surface folded back on itself
+/// has both sides within an edge's tolerance of the point, and beside a pole every parameter
+/// lands within round-off of it). Only the kinks bounding the knot span the inversion lands in
+/// are tried: the point is seeded at its mirror image across each.
 fn across_crease(
     s: &crate::nurbs::NurbsSurface,
     p: V3,
+    tangent: V3,
     (u, v): (f64, f64),
     parameters: &impl Fn(V3, Option<(f64, f64)>) -> Option<(f64, f64)>,
+    partials: &impl Fn(f64, f64) -> (V3, V3, V3),
 ) -> (f64, f64) {
-    let mut best = ((u, v), geom::dist(s.value(u, v), p));
-    if best.1 <= CREASE_RESIDUAL || best.1.is_nan() {
-        return best.0;
-    }
+    // How far the edge leans out of the tangent plane at (u, v): the sine of the angle.
+    let tilt = |(u, v): (f64, f64)| {
+        let (_, su, sv) = partials(u, v);
+        let n = geom::cross(su, sv);
+        let scale = geom::norm(n) * geom::norm(tangent);
+        (scale > 0.0).then(|| geom::dot(n, tangent).abs() / scale)
+    };
+    let mut best: Option<((f64, f64), Option<f64>)> = None;
     for (knots, degree, x, along_u) in [
         (&s.knots_u, s.degree_u, u, true),
         (&s.knots_v, s.degree_v, v, false),
     ] {
         let lines = breaks(knots, degree);
         let i = lines.partition_point(|&k| k <= x);
-        // The span's ends, where they are interior knots of full multiplicity.
-        let creases = [i.checked_sub(1), Some(i)]
+        let kinks = [i.checked_sub(1), Some(i)]
             .into_iter()
             .flatten()
-            .filter(|&j| {
-                j > 0
-                    && j + 1 < lines.len()
-                    && knots.iter().filter(|&&k| k == lines[j]).count() >= degree
-            });
-        for j in creases {
+            .filter(|&j| j > 0 && j + 1 < lines.len() && kinked(s, along_u, lines[j]));
+        for j in kinks {
+            let (_, before) = *best.get_or_insert_with(|| ((u, v), tilt((u, v))));
+            let Some(before) = before else {
+                return (u, v);
+            };
             let mirror = (2.0 * lines[j] - x).clamp(lines[0], lines[lines.len() - 1]);
             let seed = if along_u { (mirror, v) } else { (u, mirror) };
-            if let Some(q) = parameters(p, Some(seed)) {
-                let r = geom::dist(s.value(q.0, q.1), p);
-                if r < 0.5 * best.1 {
-                    best = (q, r);
-                }
+            if let Some(q) = parameters(p, Some(seed))
+                && let Some(after) = tilt(q)
+                && after < 0.5 * before
+            {
+                best = Some((q, Some(after)));
             }
         }
     }
-    best.0
+    best.map_or((u, v), |b| b.0)
+}
+
+/// Whether the surface turns across its knot line at `knot` (along u if `along_u`): an interior
+/// knot of full multiplicity, where the surface passes through a row of control points, and the
+/// control polygon bends at a point of that row. Where it runs straight through every point
+/// (the knots of a rational circle, a smooth surface split into Bézier patches) the surface is
+/// tangent-continuous across it and an inversion crosses it freely.
+fn kinked(s: &crate::nurbs::NurbsSurface, along_u: bool, knot: f64) -> bool {
+    let (knots, degree) = if along_u {
+        (&s.knots_u, s.degree_u)
+    } else {
+        (&s.knots_v, s.degree_v)
+    };
+    let first = knots.partition_point(|&k| k < knot);
+    let last = knots.partition_point(|&k| k <= knot);
+    if last - first < degree || first == 0 {
+        return false;
+    }
+    let row = first - 1;
+    let point = |a: usize, b: usize| {
+        if along_u {
+            s.control_points.get(a).and_then(|r| r.get(b)).copied()
+        } else {
+            s.control_points.get(b).and_then(|r| r.get(a)).copied()
+        }
+    };
+    let across = if along_u {
+        s.control_points.first().map_or(0, Vec::len)
+    } else {
+        s.control_points.len()
+    };
+    let (lo, hi) = s.control_bounds();
+    let tiny = 1e-12 * geom::dist(lo, hi);
+    (0..across).any(|b| {
+        let (Some(before), Some(at), Some(after)) = (
+            point(row.wrapping_sub(1), b),
+            point(row, b),
+            point(row + 1, b),
+        ) else {
+            return false;
+        };
+        let (d0, d1) = (geom::sub(at, before), geom::sub(after, at));
+        let (n0, n1) = (geom::norm(d0), geom::norm(d1));
+        // Straight within round-off; a leg within round-off of the net's size says nothing (a
+        // row collapsed onto an axis: brep-conformance's revolve tangent to its axis 947041,
+        // whose legs there are 1e-15 long and point anywhere, was refused).
+        n0 > tiny
+            && n1 > tiny
+            && (geom::dot(d0, d1) <= 0.0 || geom::norm(geom::cross(d0, d1)) > 1e-9 * n0 * n1)
+    })
 }
 
 pub(crate) struct SurfaceInversion<'a> {
@@ -1141,13 +1199,14 @@ impl<'a> SurfaceInversion<'a> {
         hint: Option<(f64, f64)>,
     ) -> Option<(f64, f64)> {
         let Some(evaluator) = self.evaluator.as_ref() else {
-            return foot(self.surface, spans, p, hint);
+            return foot(self.surface, spans, p, hint, None);
         };
         foot_by(
             self.surface,
             spans,
             p,
             hint,
+            None,
             &|p, hint| self.parameters(p, hint),
             &|u, v| evaluator.borrow_mut().value_and_partials(u, v),
         )
@@ -2574,6 +2633,21 @@ impl Part {
         let spans = closed_spans(surface);
         let collapsed = collapsed_sides(surface);
         let has_pole = collapsed.0.is_some() || collapsed.1.is_some();
+        // Foot points beside a kink are read with the edge's tangent ([`across_crease`]).
+        let has_kink = match surface {
+            Surface::Freeform { surface: s, .. } => [true, false].into_iter().any(|along_u| {
+                let lines = if along_u {
+                    breaks(&s.knots_u, s.degree_u)
+                } else {
+                    breaks(&s.knots_v, s.degree_v)
+                };
+                let inner = lines.len().saturating_sub(1);
+                lines[1.min(inner)..inner]
+                    .iter()
+                    .any(|&k| kinked(s, along_u, k))
+            }),
+            _ => false,
+        };
         let poles = match surface {
             Surface::Freeform { surface: s, .. } => {
                 let (u0, _, v0, _) = s.domain();
@@ -2682,7 +2756,13 @@ impl Part {
                     }
                     _ => walk.last,
                 };
-                let (mut u, mut v) = foot(surface, spans, point, Some(seed))?;
+                let (mut u, mut v) = foot(
+                    surface,
+                    spans,
+                    point,
+                    Some(seed),
+                    has_kink.then(|| curve.derivative(t)),
+                )?;
                 // Round a closed B-spline surface the point takes the parameters a whole span
                 // round that lie beside the walk (on the surface's seam it has both, and a
                 // boundary may cross that seam anywhere: a face's own seam need not lie on it).
@@ -2794,7 +2874,14 @@ impl Part {
                     let p = trim.curve.value(t);
                     Some(unwrap((p[0], p[1]), near))
                 } else {
-                    foot(surface, spans, curve.value(t), Some(wrap(near))).map(|q| unwrap(q, near))
+                    foot(
+                        surface,
+                        spans,
+                        curve.value(t),
+                        Some(wrap(near)),
+                        has_kink.then(|| curve.derivative(t)),
+                    )
+                    .map(|q| unwrap(q, near))
                 }
             };
             let corner = |(ta, pa): (f64, (f64, f64)), tb: f64| {
@@ -2889,11 +2976,13 @@ impl Part {
                 let x = 0.5 * (1.0 + kronrod_nodes()[0].0);
                 let at = |t: f64, near: (f64, f64)| edge_uv(t, near).map(|q| (t, q));
                 let mut more = Vec::new();
+                let mut feet = std::collections::HashMap::new();
                 let mut near = last;
                 for k in 0..cuts.len() {
                     let Some(here) = at(cuts[k], near) else {
                         continue;
                     };
+                    feet.insert(cuts[k].to_bits(), here);
                     near = here.1;
                     let sides = [k.checked_sub(1), (k + 1 < cuts.len()).then_some(k + 1)];
                     for j in sides.into_iter().flatten() {
@@ -2935,6 +3024,18 @@ impl Part {
                     Surface::Freeform { surface: s, .. } => s.degree_v as u64 + 1,
                     _ => u64::MAX,
                 };
+                // (A surface with no more spans than that along the parameter has nothing to
+                // halve; the cuts' own foot points are those just found.)
+                let (lines, closed) = if inner_v {
+                    (knots.0.len(), spans.0.is_finite())
+                } else {
+                    (knots.1.len(), spans.1.is_finite())
+                };
+                let reach = if !closed && lines as u64 <= reach + 1 {
+                    u64::MAX
+                } else {
+                    reach
+                };
                 let piece = |q: (f64, f64)| {
                     let h = held(q);
                     if inner_v { h.2 } else { h.3 }
@@ -2942,8 +3043,9 @@ impl Part {
                 let mut halves = Vec::new();
                 let mut near = last;
                 let mut prev: Option<(f64, (f64, f64))> = None;
-                for &t in &cuts {
-                    let Some(here) = at(t, prev.map_or(near, |p| p.1)) else {
+                for &t in cuts.iter().filter(|_| reach < u64::MAX) {
+                    let found = feet.get(&t.to_bits()).copied();
+                    let Some(here) = found.or_else(|| at(t, prev.map_or(near, |p| p.1))) else {
                         prev = None;
                         continue;
                     };

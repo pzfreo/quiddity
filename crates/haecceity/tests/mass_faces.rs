@@ -345,6 +345,9 @@ fn a_c0_knot_across_the_outer_parameter_keeps_the_exact_area() {
     for (name, want) in [
         ("bspline_kink_v.step.gz", 23.250386198258425),
         ("bspline_kink_v_flat.step.gz", 2.4213967365234996),
+        // Folded back on itself at the crease, its other sheet within 3e-4 of the boundary:
+        // how close each side's inversion lands does not tell which side a point is on.
+        ("bspline_fold_rational.step.gz", 2.03964895830801),
     ] {
         let part = read_step_file(&common::fixtures().join(name)).unwrap();
         relative(part.face_mass(0).unwrap()[0], want, 1e-12);

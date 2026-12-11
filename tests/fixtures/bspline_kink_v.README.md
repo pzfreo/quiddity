@@ -16,3 +16,12 @@ x = j/5, y = i/6, and
 Reference areas, from an independent tensor Gauss–Legendre quadrature of |S_u × S_v| (24
 points per panel, each knot span cut into 8 panels in both directions; 4 panels agree to
 7e-14): 23.250386198258425 and 2.4213967365234996 mm².
+
+`bspline_fold_rational.step.gz` (from the #629 review's `gen622.py`, case `fold_c_rat`) has
+the same knots, but the surface folds back on itself at the crease: x = j/5, y = i/6 up to
+i = 3 and 1 − i/6 beyond it (the rows past the crease run back over the first half),
+z = sin(3j/5) + 1e-4 (i − 3) past the crease and sin(3j/5) before it, so the two sheets lie
+within 3e-4 of each other; it is rational, with weights drawn uniformly from [0.3, 3] by
+numpy's `default_rng(7)` (in the order the generator's `rng.uniform(0.3, 3.0, (7, 6))`
+fills its untransposed net). Reference area, by the same quadrature: 2.03964895830801 mm²
+(4.4e-16 apart from the coarser one).

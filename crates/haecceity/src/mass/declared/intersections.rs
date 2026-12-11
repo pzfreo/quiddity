@@ -592,7 +592,7 @@ impl<'a> FiniteCurve<'a> {
         }
         let p = self.edge.curve.value(t);
         let d = self.edge.curve.derivative(t);
-        let (u, v) = foot(surface, closed, p, Some((seed[0], seed[1])))?;
+        let (u, v) = foot(surface, closed, p, Some((seed[0], seed[1])), None)?;
         let (du, dv) = uv_velocity(surface, closed, u, v, p, d);
         Some(([u, v, 0.], [du, dv, 0.]))
     }
