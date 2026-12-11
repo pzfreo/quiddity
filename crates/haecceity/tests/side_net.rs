@@ -236,21 +236,18 @@ fn an_unrepaired_void_or_negative_volume_is_refused() {
 
 /// A solid read from a file that still measures negative after the import's repairs is refused
 /// (#610), with or without voids: `bs1_flip.step`, a B-spline cap whose sense alone is flipped,
-/// bounds the other side of its circle facing inward, and the import cannot prove it inverted;
-/// `ho_TOR_T_F.step`, a seamed torus face whose sense alone is flipped, contradicts its disk.
+/// bounds the other side of its circle facing inward, and the import cannot prove it inverted.
 /// `bs-1_flip.step` is the same flip of the larger cap: what it bounds, the small cap below
 /// z = −1 facing inward, is proved inverted and repaired, so it answers that cap's volume.
 /// A copy whose senses and wires are turned after import keeps its signed volume.
 #[test]
 fn a_negative_solid_as_read_is_refused() {
-    for name in ["bs1_flip.step", "ho_TOR_T_F.step"] {
-        let part = fixture(name);
-        assert!(part.input_repairs().is_empty(), "{name}");
-        assert!(part.solid_volume_refused(0), "{name}");
-        assert_eq!(part.solid_mass(0), None, "{name}");
-        assert!(part.solid_inertia(0).is_none(), "{name}");
-        assert_eq!(part.volume_centroid(), None, "{name}");
-    }
+    let part = fixture("bs1_flip.step");
+    assert!(part.input_repairs().is_empty());
+    assert!(part.solid_volume_refused(0));
+    assert_eq!(part.solid_mass(0), None);
+    assert!(part.solid_inertia(0).is_none());
+    assert_eq!(part.volume_centroid(), None);
     let part = fixture("bs-1_flip.step");
     assert_eq!(
         part.input_repairs(),
@@ -269,6 +266,13 @@ fn a_negative_solid_as_read_is_refused() {
         }
     }
     assert!((flipped.solid_mass(0).unwrap().0 + cap).abs() < 1e-9 * cap);
+    // A seam-fixed spindle-torus face whose sense alone is flipped: the anchor checks its sense
+    // against the shell, also where the volume stays positive (`cyl_apple_F`).
+    for name in ["ho_TOR_T_F.step", "cyl_apple_F.step"] {
+        assert_eq!(fixture(name).solid_mass(0), None, "{name}");
+    }
+    let whole = 90.0 * PI + 42.643_139_347_679_615;
+    assert!((fixture("cyl_apple_T.step").solid_mass(0).unwrap().0 - whole).abs() < 1e-9 * whole);
 }
 
 /// Mixed senses: open faces sharing edges with opposite sides contradict each other. A box

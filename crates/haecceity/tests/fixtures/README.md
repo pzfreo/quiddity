@@ -98,4 +98,7 @@ or z = −1, whose cap's sense alone is flipped, so it bounds the other side of 
 prove inverted; `bs-1_flip` is the small cap below z = −1 facing inward, which it repairs
 (5.236). `ho_TOR_T_F.step` (#610), from the #598 review's `gen.py`, is the upper half of the
 outer sheet of a spindle torus (R = 1, r = 2), seamed and closed by a disk, whose torus sense alone is flipped
-(signed −34.481, where as written it is 42.643).
+(signed −34.481, where as written it is 42.643). `cyl_apple_T.step` and `cyl_apple_F.step`
+(#610, from a small synthetic Python generator) are a cylinder (r = 3, height 10) capped
+by that half apple, seamed, volume 90π + 42.643…; in `_F` the cap's sense alone is flipped
+(read naively 173.495).
