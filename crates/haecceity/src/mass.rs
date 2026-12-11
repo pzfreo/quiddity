@@ -1656,9 +1656,35 @@ impl Part {
         // ~3e-11 in u, and the Kronrod-Gauss difference of that noise exceeds the face's 1e-11
         // floor. A refused face is tried once more with its carrier and edges translated to one
         // of its vertices before their points are inverted: the same parameters, without the
-        // offset's round-off. The integrand and the floor are unchanged.
+        // offset's round-off. The integrand and the floor are unchanged. Only where that
+        // round-off is below 1e-9 of the face's extent: farther out the stored geometry itself
+        // is perturbed past the answer's tolerance (1e12 mm out, a through hole's face read
+        // 31104.12 for 31105.84), and the face stays refused.
         let origin = self.face_mass_origin(face)?;
+        let round_off = geom::norm(origin) * f64::EPSILON;
+        let extent = self.edge_extent(face);
+        if !extent.is_finite() || round_off > 1e-9 * extent {
+            return None;
+        }
         self.integrate_boundary_from((face, None, None), Some(origin), f, rule, observed, None)
+    }
+
+    /// The diagonal of the box round the face's edges, each sampled at its ends and quarters.
+    fn edge_extent(&self, face: usize) -> f64 {
+        let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        for &(e, _) in self.faces[face].loops.iter().flat_map(|lp| &lp.edges) {
+            let ed = &self.edges[e];
+            let (t0, t1) =
+                edge_interval(&ed.curve, ed.start, ed.end, ed.same_sense, ed.is_closed());
+            for k in 0..=4 {
+                let p = ed.curve.value(t0 + (t1 - t0) * k as f64 / 4.0);
+                for i in 0..3 {
+                    lo[i] = lo[i].min(p[i]);
+                    hi[i] = hi[i].max(p[i]);
+                }
+            }
+        }
+        geom::dist(lo, hi)
     }
 
     /// Whether the face's inner integral should try running along v. An open, unpinched spline
