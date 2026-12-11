@@ -4922,6 +4922,56 @@ mod tests {
         assert!((stock - exact).abs() < 1e-9 * exact, "{stock} vs {exact}");
     }
 
+    /// A parabolic cylinder S(u, v) = (u, v, 1.5u²), one Bézier span each way, as the halves of
+    /// brep-conformance's sewn lens (#601). Its area density √(1 + 9u²) has singularities at
+    /// u = ±i/3, near enough to [0, 1] that one 16-point rule along u left 1.4e-7 of the area;
+    /// the stock form's inner panel is halved until the density's Legendre tail is resolved.
+    /// The area is ½√10 + asinh(3)/6.
+    #[test]
+    fn a_parabolic_cylinder_face_has_its_exact_area() {
+        let mut e = Entities::new();
+        let at = |i: usize, j: usize| [i as f64 / 2.0, j as f64, [0.0, 0.0, 1.5][i]];
+        let rows: Vec<String> = (0..3)
+            .map(|i| format!("(#{},#{})", e.point(at(i, 0)), e.point(at(i, 1))))
+            .collect();
+        let surface = e.add(format!(
+            "B_SPLINE_SURFACE_WITH_KNOTS('',2,1,({}),.UNSPECIFIED.,.F.,.F.,.F.,(3,3),(2,2),(0.,1.),(0.,1.),.UNSPECIFIED.)",
+            rows.join(",")
+        ));
+        let parabola = |e: &mut Entities, j: usize| {
+            let points: Vec<String> = (0..3).map(|i| format!("#{}", e.point(at(i, j)))).collect();
+            e.add(format!(
+                "B_SPLINE_CURVE_WITH_KNOTS('',2,({}),.UNSPECIFIED.,.F.,.F.,(3,3),(0.,1.),.UNSPECIFIED.)",
+                points.join(",")
+            ))
+        };
+        let (c_low, c_high) = (parabola(&mut e, 0), parabola(&mut e, 1));
+        let left = [e.point(at(0, 0)), e.point(at(0, 1))];
+        let right = [e.point(at(2, 0)), e.point(at(2, 1))];
+        let (c_left, c_right) = (e.polyline(&left), e.polyline(&right));
+        let v = [
+            e.vertex(at(0, 0)),
+            e.vertex(at(2, 0)),
+            e.vertex(at(2, 1)),
+            e.vertex(at(0, 1)),
+        ];
+        let sides = [
+            e.edge(v[0], v[1], c_low, true),
+            e.edge(v[1], v[2], c_right, true),
+            e.edge(v[3], v[2], c_high, false),
+            e.edge(v[0], v[3], c_left, false),
+        ];
+        let sides = sides.map(|s| format!("#{s}")).join(",");
+        let lp = e.add(format!("EDGE_LOOP('',({sides}))"));
+        let bound = e.add(format!("FACE_OUTER_BOUND('',#{lp},.T.)"));
+        let face = e.add(format!("ADVANCED_FACE('',(#{bound}),#{surface},.T.)"));
+        let part = crate::step::read_step(e.finish(face).as_bytes()).unwrap();
+        assert!(!part.cheaper_inner_form(0));
+        let exact = 0.5 * 10f64.sqrt() + 3f64.asinh() / 6.0;
+        let area = part.face_mass(0).unwrap()[0];
+        assert!((area - exact).abs() < 1e-13 * exact, "{area} vs {exact}");
+    }
+
     /// The strip's area is right where the cheaper form's inner rule would be 0.263% high on
     /// its shape check alone (#302): ∫₀¹ ½(√(1+k) + k·asinh(1/√k)) du with k = 1e-4 + 4e-4u²,
     /// the v integral done in closed form and the u integral by Simpson at 2 000, 4 000 and
