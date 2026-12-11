@@ -1297,6 +1297,16 @@ impl Part {
                     let around = around.get_or_init(|| {
                         Classifier::for_faces(self, self.declared_outer_faces(solid).to_vec())
                     });
+                    // The boxes the classifier prunes by (none known: no room).
+                    let boxes = self.ray_face_boxes.get();
+                    let clearance = |p: V3| {
+                        self.declared_outer_faces(solid)
+                            .iter()
+                            .map(|&o| {
+                                boxes.map_or(0.0, |b| clearance(&self.faces[o].surface, &b[o], p))
+                            })
+                            .fold(f64::INFINITY, f64::min)
+                    };
                     let f = &self.faces[face];
                     let mut edges = self.face_edges(face);
                     edges.sort_unstable();
@@ -1322,17 +1332,23 @@ impl Part {
                                 .flat_map(|&e| self.edges[e].samples.iter().copied()),
                         )
                         .chain(grid.into_iter().flatten());
-                    // A point joined to a point inside by a segment that cleanly crosses no
-                    // outer face is inside too, so only the others are classified.
-                    let mut inside: Option<V3> = None;
+                    // A point nearer a point inside than any outer face's surface (or box) is
+                    // inside, as is one joined to it by a segment that cleanly crosses no outer
+                    // face; only the others are classified.
+                    let mut inside: Option<(V3, f64)> = None;
                     for p in points {
-                        if inside.is_some_and(|q| around.joined(q, p)) {
-                            inside = Some(p);
-                            continue;
+                        if let Some((q, room)) = inside {
+                            if geom::dist(q, p) < room {
+                                continue;
+                            }
+                            if around.joined(q, p) {
+                                inside = Some((p, clearance(p)));
+                                continue;
+                            }
                         }
                         match around.classify(p) {
                             State::Out => return true,
-                            State::In => inside = Some(p),
+                            State::In => inside = Some((p, clearance(p))),
                             _ => {}
                         }
                     }
@@ -3623,6 +3639,45 @@ impl Part {
         if complete {
             from.carry_refusals(to);
         }
+    }
+}
+
+/// A lower bound on the distance from *p* to a face on *surface* within *bounds*: the distance
+/// to the whole analytic surface, or else to the box (`Part::void_misplaced`, #609).
+fn clearance(surface: &Surface, bounds: &geom::Bounds, p: V3) -> f64 {
+    use geom::{dot, norm, sub};
+    let local = |frame: &geom::Frame| {
+        let d = sub(p, frame.origin);
+        let z = dot(d, frame.z);
+        (norm(sub(d, geom::scale(frame.z, z))), z, norm(d))
+    };
+    let to_box = || {
+        let d = [0, 1, 2].map(|k| (bounds.min[k] - p[k]).max(p[k] - bounds.max[k]).max(0.0));
+        norm(d)
+    };
+    match surface {
+        Surface::Plane { frame } => dot(sub(p, frame.origin), frame.z).abs(),
+        Surface::Cylinder { frame, radius } => (local(frame).0 - radius).abs(),
+        Surface::Sphere { frame, radius } => (local(frame).2 - radius).abs(),
+        Surface::Cone {
+            frame,
+            radius,
+            semi_angle,
+        } => {
+            let (rho, z, _) = local(frame);
+            let (s, c) = semi_angle.sin_cos();
+            // The two lines of the double cone in the half-plane through p.
+            ((rho * c - z * s - radius * c).abs()).min((rho * c + z * s + radius * c).abs())
+        }
+        Surface::Torus {
+            frame,
+            major,
+            minor,
+        } => {
+            let (rho, z, _) = local(frame);
+            ((rho - major).hypot(z) - minor).abs()
+        }
+        _ => to_box(),
     }
 }
 
