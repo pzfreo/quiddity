@@ -144,3 +144,10 @@ third-party geometry): a tube of outer radius 0.5, wall 1e-5 and length 2 along 
 its base centre at about 1.85e5 mm from the origin. Its volume (6.28e-5) is far below what the
 coordinates' round-off times its area allows, so the solid is refused.
 
+
+## Seam-only ball (#623)
+
+`seam_ball.step` is brep-conformance 3.0.1 (MIT/Apache-2.0, synthetic) case
+`queries/curvature-on-spheres`, file `curvatures-587ac19254253518.3ab04099d5927852.step`, written
+by springrep, unchanged: a ball of radius 4.394143392056794 whose one face is bounded by a seam
+meridian alone, used once each way from pole to pole (area 4πr² = 242.64, volume 355.40).
