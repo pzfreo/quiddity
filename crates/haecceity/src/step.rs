@@ -807,9 +807,9 @@ impl Reader<'_> {
             SurfaceKind::Bezier(_) => self.freeform(face, "BEZIER"),
             SurfaceKind::LinearExtrusion(_) => self.freeform(face, "EXTRUSION"),
             SurfaceKind::Revolution(_) => self.freeform(face, "REVOLUTION"),
-            // The same torus; `select_outer` names the sheet the face lies on (outer: major +
-            // minor·cos v ≥ 0). A face found on the other sheet is left unresolved
-            // (checked by `off_selected_sheet` once the face's edges are read).
+            // The same torus, on its outer sheet (major + minor·cos v ≥ 0). An inner-sheet face,
+            // or `select_outer` false, is left unresolved (`off_selected_sheet`, once the face's
+            // edges are read).
             SurfaceKind::DegenerateToroidal(t) => {
                 Ok(self.placement(&t.position)?.map(|frame| Surface::Torus {
                     frame,
@@ -3806,10 +3806,10 @@ impl Component {
     }
 }
 
-/// Whether a `DEGENERATE_TOROIDAL_SURFACE` face lies on the sheet its `select_outer` does not
-/// select: some edge sample is on that other sheet and off the selected one. The outer sheet
-/// (major + minor·cos v ≥ 0) is (ρ − major)² + z² = minor², the inner (ρ + major)² + z² = minor²;
-/// they meet only on the axis.
+/// Whether a `DEGENERATE_TOROIDAL_SURFACE` face cannot be read as its torus: `select_outer` is
+/// false (the inner sheet, which the torus integrator does not measure), or some edge sample is
+/// on the inner sheet and off the outer one. The outer sheet (major + minor·cos v ≥ 0) is
+/// (ρ − major)² + z² = minor², the inner (ρ + major)² + z² = minor²; they meet only on the axis.
 fn off_selected_sheet(
     face: &StepFace<'_>,
     surface: &Option<Surface>,
@@ -3827,6 +3827,9 @@ fn off_selected_sheet(
     else {
         return false;
     };
+    if !t.select_outer {
+        return true;
+    }
     let tol = 1e-6 * minor.max(1.0);
     let sheet = |p: V3, sign: f64| {
         let q = geom::sub(p, frame.origin);
@@ -3834,16 +3837,11 @@ fn off_selected_sheet(
         let rho = geom::norm(geom::sub(q, geom::scale(frame.z, z)));
         ((rho - sign * major).hypot(z) - minor).abs()
     };
-    let (selected, other) = if t.select_outer {
-        (1.0, -1.0)
-    } else {
-        (-1.0, 1.0)
-    };
     loops
         .iter()
         .flat_map(|lp| &lp.edges)
         .flat_map(|&(i, _)| &edges[i].samples)
-        .any(|&p| sheet(p, other) <= tol && sheet(p, selected) > tol)
+        .any(|&p| sheet(p, -1.0) <= tol && sheet(p, 1.0) > tol)
 }
 
 #[cfg(test)]

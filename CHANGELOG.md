@@ -8,7 +8,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
-- **`DEGENERATE_TOROIDAL_SURFACE` is read as its torus (#598).** It was left unresolved, so every solid with such a face refused mass, centroid and inertia. springrep 2.2 writes spindle tori this way. `select_outer` must name the sheet the face lies on; a face found on the other sheet stays unresolved and its solid refuses. On brep-conformance 3.0.0, 71 solids that refused now match springrep within ε ≤ 1e-7, and 3 that springrep cannot read back match the suite's own volume and area.
+- **`DEGENERATE_TOROIDAL_SURFACE` is read as its torus (#598).** It was left unresolved, so every solid with such a face refused mass, centroid and inertia. springrep 2.2 writes spindle tori this way. Only the outer sheet is measured: a face on the inner sheet, or any face whose surface has `select_outer` false, stays unresolved and its solid refuses. On brep-conformance 3.0.0, 71 solids that refused now match springrep within ε ≤ 1e-7, and 3 that springrep cannot read back match the suite's own volume and area.
 
 ## 0.7.2 (2026-12-10)
 

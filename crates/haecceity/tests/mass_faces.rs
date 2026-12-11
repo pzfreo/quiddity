@@ -1168,3 +1168,94 @@ fn a_degenerate_torus_is_read_on_its_selected_sheet() {
     assert_eq!(inner.volume_centroid(), None);
     assert_eq!(inner.solid_inertia(0), None);
 }
+
+/// A band of a spindle torus's inner sheet (major 1, minor 2, z from 0.2 to 1), closed by two
+/// disks: volume 2.015495. The torus integrator measures the outer sheet, so the face is
+/// unresolved whichever sheet `select_outer` names (#598).
+const INNER_BAND: &str = r#"ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('springrep solid'),'2;1');
+FILE_NAME('conformance','',(''),(''),'','springrep','');
+FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));
+ENDSEC;
+DATA;
+#1=APPLICATION_CONTEXT('core data for automotive mechanical design processes');
+#2=APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#1);
+#3=PRODUCT_CONTEXT('',#1,'mechanical');
+#4=PRODUCT('conformance','conformance','',(#3));
+#5=PRODUCT_RELATED_PRODUCT_CATEGORY('part',$,(#4));
+#6=PRODUCT_DEFINITION_FORMATION('','',#4);
+#7=PRODUCT_DEFINITION_CONTEXT('part definition',#1,'design');
+#8=PRODUCT_DEFINITION('design','',#6,#7);
+#9=PRODUCT_DEFINITION_SHAPE('','',#8);
+#10=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
+#11=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));
+#12=(NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT());
+#13=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-7),#10,'distance_accuracy_value','the kernel linear tolerance');
+#14=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#13)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#10,#11,#12)) REPRESENTATION_CONTEXT('','3D'));
+#15=CARTESIAN_POINT('',(0.0,0.0,0.0));
+#16=DIRECTION('',(0.0,0.0,1.0));
+#17=DIRECTION('',(1.0,0.0,0.0));
+#18=AXIS2_PLACEMENT_3D('',#15,#16,#17);
+#19=DEGENERATE_TOROIDAL_SURFACE('',#18,1.0,2.0,.F.);
+#50=CARTESIAN_POINT('',(0.0,0.0,0.2));
+#51=DIRECTION('',(0.0,0.0,-1.0));
+#52=AXIS2_PLACEMENT_3D('',#50,#51,#17);
+#53=PLANE('',#52);
+#54=CARTESIAN_POINT('',(0.0,0.0,1.0));
+#55=AXIS2_PLACEMENT_3D('',#54,#16,#17);
+#56=PLANE('',#55);
+#57=AXIS2_PLACEMENT_3D('',#50,#16,#17);
+#58=AXIS2_PLACEMENT_3D('',#54,#16,#17);
+#60=CARTESIAN_POINT('',(0.9899748742132399,0.0,0.2));
+#61=VERTEX_POINT('',#60);
+#62=CARTESIAN_POINT('',(0.7320508075688772,0.0,1.0));
+#63=VERTEX_POINT('',#62);
+#64=CIRCLE('',#57,0.9899748742132399);
+#65=EDGE_CURVE('',#61,#61,#64,.T.);
+#66=CIRCLE('',#58,0.7320508075688772);
+#67=EDGE_CURVE('',#63,#63,#66,.T.);
+#68=CARTESIAN_POINT('',(-1.0,0.0,0.0));
+#69=DIRECTION('',(0.0,-1.0,0.0));
+#70=AXIS2_PLACEMENT_3D('',#68,#69,#17);
+#71=CIRCLE('',#70,2.0);
+#72=EDGE_CURVE('',#61,#63,#71,.T.);
+#80=ORIENTED_EDGE('',*,*,#65,.T.);
+#84=EDGE_LOOP('',(#80));
+#85=FACE_OUTER_BOUND('',#84,.T.);
+#82=ORIENTED_EDGE('',*,*,#67,.F.);
+#87=EDGE_LOOP('',(#82));
+#88=FACE_BOUND('',#87,.T.);
+#86=ADVANCED_FACE('band',(#85,#88),#19,.F.);
+#90=ORIENTED_EDGE('',*,*,#65,.F.);
+#91=EDGE_LOOP('',(#90));
+#92=FACE_OUTER_BOUND('',#91,.T.);
+#93=ADVANCED_FACE('bot',(#92),#53,.T.);
+#94=ORIENTED_EDGE('',*,*,#67,.T.);
+#95=EDGE_LOOP('',(#94));
+#96=FACE_OUTER_BOUND('',#95,.T.);
+#97=ADVANCED_FACE('top',(#96),#56,.T.);
+#98=CLOSED_SHELL('',(#86,#93,#97));
+#99=MANIFOLD_SOLID_BREP('',#98);
+#100=ADVANCED_BREP_SHAPE_REPRESENTATION('conformance',(#18,#99),#14);
+#101=SHAPE_DEFINITION_REPRESENTATION(#9,#100);
+ENDSEC;
+END-ISO-10303-21;
+"#;
+
+#[test]
+fn an_inner_sheet_degenerate_torus_face_is_refused() {
+    for select_outer in [".F.", ".T."] {
+        let from = "DEGENERATE_TOROIDAL_SURFACE('',#18,1.0,2.0,.F.)";
+        assert_eq!(INNER_BAND.matches(from).count(), 1);
+        let text = INNER_BAND.replace(
+            from,
+            &format!("DEGENERATE_TOROIDAL_SURFACE('',#18,1.0,2.0,{select_outer})"),
+        );
+        let part = haecceity::read_step(text.as_bytes()).unwrap();
+        assert_eq!(part.unresolved_faces().len(), 1, "{select_outer}");
+        assert_eq!(part.solid_mass(0), None, "{select_outer}");
+        assert_eq!(part.volume_centroid(), None, "{select_outer}");
+        assert_eq!(part.solid_inertia(0), None, "{select_outer}");
+    }
+}
