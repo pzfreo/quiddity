@@ -1287,4 +1287,12 @@ fn an_inner_sheet_spindle_torus_face_is_refused() {
             assert_eq!(part.solid_inertia(0), None, "{case}");
         }
     }
+    // Edge circles 1e-5 off the inner sheet (as intersection edges can be) are still on it.
+    let off = torus
+        .replace("0.9899748742132399", "0.9899848742132399")
+        .replace("0.7320508075688772", "0.7320608075688772");
+    assert_eq!(off.matches("0.9899848742132399").count(), 2);
+    let part = haecceity::read_step(off.as_bytes()).unwrap();
+    assert_eq!(part.unresolved_faces().len(), 1);
+    assert_eq!(part.solid_mass(0), None);
 }
