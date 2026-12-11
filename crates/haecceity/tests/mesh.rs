@@ -289,6 +289,18 @@ fn a_seam_only_ball_meshes_watertight_with_its_area_and_volume() {
     }
 }
 
+/// A post's foot on a seam-only ball passing within a degree of its pole (#637,
+/// `post_feet_ball_pole`, README): the foot's loop is routed through the pole, so it ran along
+/// the pole line the ball's own loop runs along, and the ball face was refused. The hole now
+/// opens into the outer polygon there and a fan from the pole closes it onto the loop's chords.
+#[test]
+fn a_post_foot_along_a_balls_pole_line_meshes_watertight() {
+    assert_whole_part_meshes_clean(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/post_feet_ball_pole.step"),
+    );
+}
+
 /// Meshes the part at `path` and checks that every face meshes, folds nothing, is watertight,
 /// and has its mesh area within 1% of its exact area (the corpus check's bound).
 fn assert_whole_part_meshes_clean(path: &std::path::Path) {

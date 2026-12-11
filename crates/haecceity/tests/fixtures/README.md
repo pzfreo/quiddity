@@ -159,3 +159,12 @@ coordinates' round-off times its area allows, so the solid is refused.
 `queries/curvature-on-spheres`, file `curvatures-587ac19254253518.3ab04099d5927852.step`, written
 by springrep, unchanged: a ball of radius 4.394143392056794 whose one face is bounded by a seam
 meridian alone, used once each way from pole to pole (area 4πr² = 242.64, volume 355.40).
+
+## Post feet on a ball, one along its pole line (#637)
+
+`post_feet_ball_pole.step` is brep-conformance 3.0.1 (MIT/Apache-2.0, synthetic) case
+`fillets/posts-on-a-ball`, file `fillet-post-feet-on-a-ball-c5ac99ffad1f48c8.e86b8a27fdd42506.step`,
+written by springrep, unchanged (SHA-256
+`be5891c2b806e96b9ac6e2537787c37d513d3566836d2730e0abbf1dd4a10415`): a seam-only ball of radius
+8.30 with a filleted square post on it, whose foot passes 0.014 mm beside the seam and within a
+degree of the north pole, so its loop is routed through the pole (ball face area 858.71).
