@@ -4,7 +4,8 @@ Original synthetic Apache-2.0 fixtures for quiddity#629, written as STEP text by
 review's generator (`cases3.py` with `gen.py`). No customer geometry is used.
 
 Each file holds a single bicubic B-spline face over its whole domain [0, 1]², bounded by its
-four boundary curves (written as a one-face shell, which bounds no volume). In u there are 6 control points on knots
+four boundary curves (written as a one-face shell, which bounds no volume, under a product
+definition). In u there are 6 control points on knots
 (0, 0.3, 0.7, 1) with multiplicities (4, 1, 1, 4); in v, 7 control points on knots (0, 0.5, 1)
 with multiplicities (4, 3, 4), so v = 0.5 is a C0 crease. Control point (j, i) lies at
 x = j/5, y = i/6, and
@@ -25,3 +26,8 @@ within 3e-4 of each other; it is rational, with weights drawn uniformly from [0.
 numpy's `default_rng(7)` (in the order the generator's `rng.uniform(0.3, 3.0, (7, 6))`
 fills its untransposed net). Reference area, by the same quadrature: 2.03964895830801 mm²
 (4.4e-16 apart from the coarser one).
+
+All three files were rewritten for quiddity#650 by `regen_fixtures.py` beside the generator
+(`gen.py`'s writer now adds the APPLICATION_CONTEXT, PRODUCT, PRODUCT_DEFINITION and
+SHAPE_DEFINITION_REPRESENTATION a reader needs to own the shape). The geometry entities are
+byte-identical to the earlier files, so the reference areas stand.
