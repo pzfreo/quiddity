@@ -2225,10 +2225,7 @@ impl Part {
                 last = placed(p);
             }
             let ed = &self.edges[e];
-            let local_curve = match recentre {
-                Some(origin) => Some(translated_curve(&ed.curve, origin)),
-                None => None,
-            };
+            let local_curve = recentre.map(|origin| translated_curve(&ed.curve, origin));
             let curve = local_curve.as_ref().unwrap_or(&ed.curve);
             let trim = boundary.and_then(|b| b.edges.get(&e));
             let (mut t0, mut t1) = trim.map_or_else(
