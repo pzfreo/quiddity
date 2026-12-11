@@ -4922,15 +4922,15 @@ mod tests {
         assert!((stock - exact).abs() < 1e-9 * exact, "{stock} vs {exact}");
     }
 
-    /// A parabolic cylinder S(u, v) = (u, v, 1.5u²), one Bézier span each way, as the halves of
-    /// brep-conformance's sewn lens (#601). Its area density √(1 + 9u²) has singularities at
-    /// u = ±i/3, near enough to [0, 1] that one 16-point rule along u left 1.4e-7 of the area;
-    /// the stock form's inner panel is halved until the density's Legendre tail is resolved.
-    /// The area is ½√10 + asinh(3)/6.
+    /// A parabolic cylinder z = 1.5x², x in [−1, 1] and y in [0, 1], one Bézier span each way:
+    /// a half of brep-conformance's sewn lens (#601). Its area density √(1 + 9x²) has
+    /// singularities at x = ±i/3, near enough to the span that one 16-point rule along it left
+    /// 2.8e-7 of the area; the stock form's inner panel is halved until the density's Legendre
+    /// tail is resolved. The area is √10 + asinh(3)/3.
     #[test]
     fn a_parabolic_cylinder_face_has_its_exact_area() {
         let mut e = Entities::new();
-        let at = |i: usize, j: usize| [i as f64 / 2.0, j as f64, [0.0, 0.0, 1.5][i]];
+        let at = |i: usize, j: usize| [i as f64 - 1.0, j as f64, [1.5, -1.5, 1.5][i]];
         let rows: Vec<String> = (0..3)
             .map(|i| format!("(#{},#{})", e.point(at(i, 0)), e.point(at(i, 1))))
             .collect();
@@ -4967,7 +4967,7 @@ mod tests {
         let face = e.add(format!("ADVANCED_FACE('',(#{bound}),#{surface},.T.)"));
         let part = crate::step::read_step(e.finish(face).as_bytes()).unwrap();
         assert!(!part.cheaper_inner_form(0));
-        let exact = 0.5 * 10f64.sqrt() + 3f64.asinh() / 6.0;
+        let exact = 10f64.sqrt() + 3f64.asinh() / 3.0;
         let area = part.face_mass(0).unwrap()[0];
         assert!((area - exact).abs() < 1e-13 * exact, "{area} vs {exact}");
     }
