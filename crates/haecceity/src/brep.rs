@@ -407,6 +407,13 @@ pub(super) struct FaceCache {
     pub(super) edge_deviation: OnceLock<Vec<(usize, f64)>>,
     pub(super) uv_bounds: OnceLock<Option<(f64, f64, f64, f64)>>,
     pub(super) recovered: OnceLock<Option<Surface>>,
+    /// Whether this declared void face has a point outside its solid's outer shell (#609,
+    /// `Part::void_misplaced`). Ray parity ignores face senses, so a repair that only reverses
+    /// faces leaves it standing.
+    pub(super) outside_outer: OnceLock<bool>,
+    /// The coordinate round-off of a face whose mass was measured re-centred on one of its
+    /// vertices (#616).
+    pub(super) recentred: OnceLock<f64>,
     /// (integrand width, whether mass was observed, whether the loops are the file's selected
     /// trim rather than the projected 3D edges) of the integrations whose cheaper along-v
     /// trials were both refused: only integrands the face and the triple identify.
@@ -1605,7 +1612,7 @@ impl Part {
     /// unit directions *dirs* (both senses): circle arcs' exact extremes and the interior
     /// extremes of doubly-curved faces (exact for spheres and tori, sampled for freeform
     /// surfaces) that lie on the face. Their extent along each direction is the face's.
-    fn face_extreme_points(&self, face: usize, dirs: &[V3]) -> Vec<V3> {
+    pub(crate) fn face_extreme_points(&self, face: usize, dirs: &[V3]) -> Vec<V3> {
         let f = &self.faces[face];
         let mut out = Vec::new();
         // Where each edge's points start in `out`, to snap them knowing the edge's faces.

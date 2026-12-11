@@ -120,3 +120,35 @@ that review's `gen2.py`) is a cylinder (r = 2 + √(1 − 0.01²), from z = −9
 the band 0.01 ≤ z ≤ 0.7 of the same ring torus, a cylinder (r = 2 + √0.51, height 3) and a disk,
 volume 370.529, with the band's sense alone flipped: the rest of the tube pokes through the
 lower cylinder by 5·10⁻⁵, and it reads naively 331.050.
+For #609, from the #607 and #609 reviews' generators (`rv607g/gen.py`, `rv609/gen.py`, synthetic):
+`cross_ok.step` is the box with a correctly oriented void from (−10, −5, −5) to (25, 5, 5),
+crossing the wall at x = 20 (read naively 60500); `cross_ok_rz30.step` is it turned 30° about z.
+`ball_cross.step` is the box with an inward ball void (r = 8, centre (0, 15, 0), one
+seam-and-pole face, `ORIENTED_CLOSED_SHELL .T.`) crossing the wall at y = 20 (read naively
+61855.34). `spline_cap_cross.step` (`mid_scap`) is the box with a rational B-spline sphere cap
+void (r = 19.9, centre (0.3, 0.7, 0.1), z ≥ −16.9, bounded by one circle), crossing the walls at
+x = 20 and y = 20 (read naively 31490.06). `near_wall_void.step` is the box with a correctly
+oriented void from (−10, −10, −10) to (20 − 1e-6, 10, 10) (volume 52000.0004).
+`hemi_wall_rx45.step` (`hemi_wall0` turned 45° about x) is the box with a hemisphere void
+(r = 5) whose flat face lies 1e-3 mm from the wall (volume 64000 − 250π/3). `ball18_cross_y.step` (the
+#609 review's `rv609b/gen3.py`, `b18_y1.5`) is the box with a ball void (r = 18, centre (0, 3.5, 0))
+crossing the wall at y = 20 by 1.5 mm; `ball18_wall_rx45.step` (`f609b/gen7.py`, `b18_py_ok1e-3_rx45`)
+is that ball 1e-3 mm short of the wall (centre (0, 1.999, 0)), turned 45° about x (volume
+64000 − 4/3·π·18³). `sphere_zone_void.step` (`f609b/gen619.py`, `cylsphband_two_inband`, after
+the #610 review's `rv610/g/gen3.py`) is a cylinder (r = 3, z from −10 to 0) capped by the zone of
+the sphere r = 3 between z = 0 and 1.5, bounded by its two circles alone and closed by a disk,
+with a ball void (r = 0.5, centre (0, 0, 0.75)); volume 90π + 12.375π − π/6 = 321.0969….
+
+## Far-from-origin cylinder (#616)
+
+`far_cylinder.step` is brep-conformance 3.0.1 (MIT/Apache-2.0, synthetic) case
+`booleans/scale/far-from-origin-cone-and-cylinder`, file
+`far-from-origin-15c5c23c752467eb.3e9bbee43a680323.step`, written by springrep 2.2.1
+(adapter `54d8ab2e`), unchanged: a cylinder of radius 0.5 and length 2 about 1.85e5 mm from
+the origin. springrep reads it back as volume π/2, area 2.5π.
+
+`far_thin_tube.step` comes from the #616 review's synthetic generator (`tube.py`, no
+third-party geometry): a tube of outer radius 0.5, wall 1e-5 and length 2 along the same axis,
+its base centre at about 1.85e5 mm from the origin. Its volume (6.28e-5) is far below what the
+coordinates' round-off times its area allows, so the solid is refused.
+

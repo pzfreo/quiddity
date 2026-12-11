@@ -59,6 +59,10 @@ fn bisect_cut(mut lo: f64, mut hi: f64, before_cut: impl Fn(f64) -> bool) -> f64
 
 const MAX_CACHED_CUTS: usize = 2048;
 
+/// Points per parameter direction of the grid [`Part::void_misplaced`] samples each void face
+/// with.
+const PLACEMENT_GRID: usize = 8;
+
 /// Cut searches within one legacy integral of a face. The surface, its parameter
 /// domain, and its edges are fixed across the coarse and refined passes. The edge
 /// index, ordered bracket and original UV seed then determine the entire search,
@@ -1098,6 +1102,34 @@ fn mass_density(p: V3, su: V3, sv: V3) -> [f64; 5] {
     [geom::norm(n), geom::dot(p, n), n[0], n[1], n[2]]
 }
 
+/// `surface` with its points less `origin`: the same parameters, evaluated without the offset.
+fn translated_surface(surface: &Surface, origin: V3) -> Option<Surface> {
+    let mut local = surface.clone();
+    match &mut local {
+        Surface::Plane { frame }
+        | Surface::Cylinder { frame, .. }
+        | Surface::Cone { frame, .. }
+        | Surface::Sphere { frame, .. }
+        | Surface::Torus { frame, .. } => frame.origin = geom::sub(frame.origin, origin),
+        Surface::Freeform { surface, .. } => **surface = surface.relative_to(origin)?,
+        Surface::Other { .. } => return None,
+    }
+    Some(local)
+}
+
+/// `curve` with its points less `origin`, parameters unchanged.
+fn translated_curve(curve: &Curve, origin: V3) -> Curve {
+    let mut local = curve.clone();
+    match &mut local {
+        Curve::Line { origin: at, .. } => *at = geom::sub(*at, origin),
+        Curve::Circle { frame, .. } | Curve::Ellipse { frame, .. } => {
+            frame.origin = geom::sub(frame.origin, origin)
+        }
+        Curve::Nurbs(c) => c.transform_points(|p| geom::sub(p, origin)),
+    }
+    local
+}
+
 fn valid_mass(m: [f64; 5]) -> Option<[f64; 5]> {
     (m[0] > 0. && m.iter().all(|x| x.is_finite())).then_some(m)
 }
@@ -1243,7 +1275,12 @@ impl Part {
     ///   means nothing;
     /// - the outer shell's and the voids' signed volumes do not add up to the solid's, within
     ///   1e-6·A^{3/2} of the solid's whole area;
-    /// - or its signed volume is negative after the import's repairs.
+    /// - its signed volume is negative after the import's repairs;
+    /// - or a point of a void lies outside its outer shell (#609, `Part::void_misplaced`).
+    ///
+    /// Any solid is refused when a face measured re-centred on one of its vertices (far from
+    /// the origin, #616) leaves its coordinates' round-off times the solid's area above 1e-9
+    /// of its volume.
     ///
     /// None of these is ever a correct answer. A built solid without declared voids, or one
     /// whose senses were changed after import, keeps its signed volume, negative for an
@@ -1263,6 +1300,16 @@ impl Part {
         {
             return true;
         }
+        // A face measured re-centred (#616) carries its coordinates' round-off δ: the volume
+        // is then good to about δ·area, refused past 1e-9 of it (a thin wall far out).
+        let round_off = self.solids[solid]
+            .faces
+            .iter()
+            .filter_map(|&face| self.cache[face].recentred.get().copied())
+            .fold(0.0, f64::max);
+        if round_off > 0.0 && round_off * area > 1e-9 * volume.abs() {
+            return true;
+        }
         let voids = self.declared_void_faces(solid);
         if voids.is_empty() {
             return false;
@@ -1278,7 +1325,132 @@ impl Part {
                 _ => return true,
             }
         }
-        !(volume >= 0.0 && (volume - sum).abs() <= tolerance(area))
+        !(volume >= 0.0 && (volume - sum).abs() <= tolerance(area)) || self.void_misplaced(solid)
+    }
+
+    /// Whether a declared void of solid *solid* is not inside its outer shell (ISO 10303-42
+    /// `wrongly_placed_void` or `intersecting_shells_in_solid`, #609): ray parity against the
+    /// outer shell's faces finds a point of a void face outside it. The points are the void's
+    /// vertices, edge samples and a [`PLACEMENT_GRID`]² grid over each face's parameter domain
+    /// (points on the face only), so a crossing narrower than that sampling is not seen. Only a
+    /// clean `Out` counts: a point on the outer shell, within the classifier's on-tolerance, or
+    /// one the rays cannot settle decides nothing, so a void touching its solid's wall, or
+    /// within 1e-6 of it, keeps its volume.
+    fn void_misplaced(&self, solid: usize) -> bool {
+        use crate::classify::{Classifier, State};
+        let around = std::cell::OnceCell::new();
+        self.declared_void_faces(solid)
+            .into_iter()
+            .flatten()
+            .any(|&face| {
+                *self.cache[face].outside_outer.get_or_init(|| {
+                    let (around, directions) = around.get_or_init(|| {
+                        let outer = self.declared_outer_faces(solid);
+                        // The axes and each outer plane's normal: a void face's extremes along
+                        // them are where it would first pass a wall.
+                        let mut directions: Vec<V3> =
+                            vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+                        for &o in outer {
+                            if let Surface::Plane { frame } = &self.faces[o].surface
+                                && !directions
+                                    .iter()
+                                    .any(|&d| geom::norm(geom::cross(d, frame.z)) <= 1e-9)
+                            {
+                                directions.push(frame.z);
+                            }
+                        }
+                        (Classifier::for_faces(self, outer.to_vec()), directions)
+                    });
+                    // And each curved outer face's outward direction towards this face: from
+                    // a cylinder's or cone's axis, a sphere's centre, a torus's core circle.
+                    let centre = self.face_bounds(face).centre();
+                    let mut directions = directions.clone();
+                    for &o in self.declared_outer_faces(solid) {
+                        let d = match &self.faces[o].surface {
+                            Surface::Cylinder { frame, .. } | Surface::Cone { frame, .. } => {
+                                let d = geom::sub(centre, frame.origin);
+                                geom::sub(d, geom::scale(frame.z, geom::dot(d, frame.z)))
+                            }
+                            Surface::Sphere { frame, .. } => geom::sub(centre, frame.origin),
+                            Surface::Torus { frame, major, .. } => {
+                                let d = geom::sub(centre, frame.origin);
+                                let radial =
+                                    geom::sub(d, geom::scale(frame.z, geom::dot(d, frame.z)));
+                                let Some(radial) = geom::unit(radial) else {
+                                    continue;
+                                };
+                                geom::sub(d, geom::scale(radial, *major))
+                            }
+                            _ => continue,
+                        };
+                        if let Some(d) = geom::unit(d)
+                            && !directions
+                                .iter()
+                                .any(|&e| geom::norm(geom::cross(d, e)) <= 1e-9)
+                        {
+                            directions.push(d);
+                        }
+                    }
+                    let directions = directions.as_slice();
+                    // The boxes the classifier prunes by (none known: no room).
+                    let boxes = self.ray_face_boxes.get();
+                    let clearance = |p: V3| {
+                        self.declared_outer_faces(solid)
+                            .iter()
+                            .map(|&o| {
+                                boxes.map_or(0.0, |b| clearance(&self.faces[o].surface, &b[o], p))
+                            })
+                            .fold(f64::INFINITY, f64::min)
+                    };
+                    let f = &self.faces[face];
+                    let mut edges = self.face_edges(face);
+                    edges.sort_unstable();
+                    edges.dedup();
+                    let grid = self.domain(face).map(|domain| {
+                        let ((u0, u1), (v0, v1)) = (domain.u_range(), domain.v_range());
+                        let at = |i: usize| (i as f64 + 0.5) / PLACEMENT_GRID as f64;
+                        (0..PLACEMENT_GRID * PLACEMENT_GRID).filter_map(move |k| {
+                            let (u, v) = (
+                                u0 + at(k / PLACEMENT_GRID) * (u1 - u0),
+                                v0 + at(k % PLACEMENT_GRID) * (v1 - v0),
+                            );
+                            domain.contains(u, v).then(|| f.surface.value(u, v))
+                        })
+                    });
+                    let points = f
+                        .loops
+                        .iter()
+                        .filter_map(|lp| lp.vertex)
+                        .chain(
+                            edges
+                                .iter()
+                                .flat_map(|&e| self.edges[e].samples.iter().copied()),
+                        )
+                        .chain(grid.into_iter().flatten())
+                        .chain(self.face_extreme_points(face, directions));
+                    // A point nearer a point inside than any outer face's surface (or box) is
+                    // inside, as is one joined to it by a segment that cleanly crosses no outer
+                    // face; only the others are classified.
+                    let mut inside: Option<(V3, f64)> = None;
+                    for p in points {
+                        if let Some((q, room)) = inside {
+                            if geom::dist(q, p) < room {
+                                continue;
+                            }
+                            if around.joined(q, p) {
+                                inside = Some((p, clearance(p)));
+                                continue;
+                            }
+                        }
+                        match around.classify(p) {
+                            State::Out => return true,
+                            State::In => inside = Some((p, clearance(p))),
+                            _ => {}
+                        }
+                    }
+                    false
+                })
+            })
     }
 
     /// Signed volume and area of closed, oriented shells. An outer shell has positive
@@ -1626,7 +1798,82 @@ impl Part {
                 self.cache[face].refuse_trial(key);
             }
         }
-        self.integrate_boundary_in((face, boundary, local_surface), f, rule, observed, None)
+        let stock =
+            self.integrate_boundary_in((face, boundary, local_surface), &f, rule, observed, None);
+        if stock.is_some() || boundary.is_some() || local_surface.is_some() {
+            return stock;
+        }
+        // Projected edges far from the origin (#616): a world point on an edge carries round-off
+        // of its coordinates' size, so foot points of a small face 1.85e5 mm out scatter by
+        // ~3e-11 in u, and the Kronrod-Gauss difference of that noise exceeds the face's 1e-11
+        // floor. A refused face is tried once more with its carrier and edges translated to one
+        // of its vertices before their points are inverted: the same parameters, without the
+        // offset's round-off. The integrand and the floor are unchanged.
+        //
+        // The stored geometry itself is still perturbed by that round-off δ, so the face is
+        // retried only while δ times its perimeter stays below 1e-9 of its area (a narrow face
+        // far out stays refused), and a solid with such a face is refused unless δ times its
+        // area stays below 1e-9 of its volume ([`Part::solid_volume_refused`]: a thin wall).
+        // A mass the stock pass established is never retried, and moments are retried only on
+        // a face whose mass was, so no query order sees a different verdict.
+        if matches!(observed, Some(FaceMass { terms: Some(_), .. })) {
+            return None;
+        }
+        let computing_mass = self.cache[face].mass.get().is_none();
+        if !computing_mass && self.cache[face].recentred.get().is_none() {
+            return None;
+        }
+        let origin = self.face_mass_origin(face)?;
+        let round_off = geom::norm(origin) * f64::EPSILON;
+        if computing_mass {
+            let mass = self
+                .integrate_boundary_from(
+                    (face, None, None),
+                    Some(origin),
+                    mass_density,
+                    IntegralRule {
+                        components: Components::Prefix(5),
+                        observe_mass: None,
+                    },
+                    &mut None,
+                    None,
+                )
+                .and_then(valid_mass)?;
+            let perimeter = self.edge_perimeter(face);
+            if !perimeter.is_finite() || round_off * perimeter > 1e-9 * mass[0] {
+                return None;
+            }
+        }
+        let mut retried = None;
+        let result = self.integrate_boundary_from(
+            (face, None, None),
+            Some(origin),
+            f,
+            rule,
+            &mut retried,
+            None,
+        );
+        let rescued = matches!(retried, Some(FaceMass { terms: Some(_), .. }));
+        if retried.is_some() {
+            *observed = retried;
+        }
+        if computing_mass && (rescued || (result.is_some() && rule.observe_mass.is_none())) {
+            let _ = self.cache[face].recentred.set(round_off);
+        }
+        result
+    }
+
+    /// The length of the face's edges (a seam counted at each use), each as eight chords.
+    fn edge_perimeter(&self, face: usize) -> f64 {
+        let mut length = 0.0;
+        for &(e, _) in self.faces[face].loops.iter().flat_map(|lp| &lp.edges) {
+            let ed = &self.edges[e];
+            let (t0, t1) =
+                edge_interval(&ed.curve, ed.start, ed.end, ed.same_sense, ed.is_closed());
+            let at = |k: usize| ed.curve.value(t0 + (t1 - t0) * k as f64 / 8.0);
+            length += (0..8).map(|k| geom::dist(at(k), at(k + 1))).sum::<f64>();
+        }
+        length
     }
 
     /// Whether the face's inner integral should try running along v. An open, unpinched spline
@@ -1686,7 +1933,21 @@ impl Part {
 
     fn integrate_boundary_in<const N: usize>(
         &self,
+        spec: (usize, Option<&DeclaredBoundary>, Option<&Surface>),
+        f: impl Fn(V3, V3, V3) -> [f64; N],
+        rule: IntegralRule,
+        observed: &mut Option<FaceMass>,
+        cheaper: Option<(&std::cell::Cell<bool>, usize)>,
+    ) -> Option<[f64; N]> {
+        self.integrate_boundary_from(spec, None, f, rule, observed, cheaper)
+    }
+
+    /// [`Self::integrate_boundary_in`], inverting the projected edges' points against the
+    /// carrier and edges translated to `recentre` where given ([`Self::integrate_boundary`]).
+    fn integrate_boundary_from<const N: usize>(
+        &self,
         (face, boundary, local_surface): (usize, Option<&DeclaredBoundary>, Option<&Surface>),
+        recentre: Option<V3>,
         f: impl Fn(V3, V3, V3) -> [f64; N],
         rule: IntegralRule,
         observed: &mut Option<FaceMass>,
@@ -1985,7 +2246,7 @@ impl Part {
         let mut passes = Vec::with_capacity(loops.len());
         for &i in &loops {
             passes.push(self.boundary_integral(
-                (face, boundary),
+                (face, boundary, recentre),
                 i,
                 shifts[i],
                 &term,
@@ -2001,7 +2262,7 @@ impl Part {
             for (&i, (panel, estimate)) in loops.iter().zip(&passes) {
                 let (sum, swept) = if estimate.0 > mass_floor {
                     let (refined, _) = self.boundary_integral(
-                        (face, boundary),
+                        (face, boundary, recentre),
                         i,
                         shifts[i],
                         &term,
@@ -2058,7 +2319,7 @@ impl Part {
         for (&i, ((mut sum, excess, _, mut swept), _)) in loops.iter().zip(passes) {
             if boundary.is_some() || excess > floor {
                 let (refined, _) = self.boundary_integral(
-                    (face, boundary),
+                    (face, boundary, recentre),
                     i,
                     shifts[i],
                     &term,
@@ -2099,7 +2360,7 @@ impl Part {
     /// undetermined there), neither counts the jump.
     fn boundary_integral<const N: usize>(
         &self,
-        (face, boundary): (usize, Option<&DeclaredBoundary>),
+        (face, boundary, recentre): (usize, Option<&DeclaredBoundary>, Option<V3>),
         i: usize,
         shift: (f64, f64),
         term: &dyn Fn(f64, f64, f64, f64) -> Option<[f64; N]>,
@@ -2109,7 +2370,13 @@ impl Part {
         debug_assert!(rule.observe_mass.is_none() || floor.is_none());
         let mut mass_estimate: Estimate = (0.0, 0.0);
         let fc = &self.faces[face];
-        let surface = &fc.surface;
+        // Translated to `recentre`, the carrier keeps its parameters, so every parameter-space
+        // reading below is unchanged; only the points inverted lose the offset's round-off.
+        let recentred = match recentre {
+            Some(origin) => Some(translated_surface(&fc.surface, origin)?),
+            None => None,
+        };
+        let surface = recentred.as_ref().unwrap_or(&fc.surface);
         let (pu, pv) = surface.periodic();
         let lp = &self.loops_on(face, boundary)?[i];
         let spans = closed_spans(surface);
@@ -2173,6 +2440,8 @@ impl Part {
                 last = placed(p);
             }
             let ed = &self.edges[e];
+            let local_curve = recentre.map(|origin| translated_curve(&ed.curve, origin));
+            let curve = local_curve.as_ref().unwrap_or(&ed.curve);
             let trim = boundary.and_then(|b| b.edges.get(&e));
             let (mut t0, mut t1) = trim.map_or_else(
                 || edge_interval(&ed.curve, ed.start, ed.end, ed.same_sense, ed.is_closed()),
@@ -2199,7 +2468,7 @@ impl Part {
                     walk.latest = Some((t, q, velocity));
                     return Some((q, velocity));
                 }
-                let point = ed.curve.value(t);
+                let point = curve.value(t);
                 // On a collapsed B-spline side, where the other parameter is undetermined,
                 // Newton cannot leave the seed; it starts a little inside instead.
                 let seed = match surface {
@@ -2283,7 +2552,7 @@ impl Part {
                     }
                     (walk.regular_seen, walk.in_band, walk.crossed) = (true, false, false);
                 }
-                let velocity = uv_velocity(surface, spans, u, v, point, ed.curve.derivative(t));
+                let velocity = uv_velocity(surface, spans, u, v, point, curve.derivative(t));
                 let (u, v) = unwrap((u, v), walk.last);
                 walk.last = (u, v);
                 walk.first.get_or_insert((t, (u, v), velocity));
@@ -2333,8 +2602,7 @@ impl Part {
                     let p = trim.curve.value(t);
                     Some(unwrap((p[0], p[1]), near))
                 } else {
-                    foot(surface, spans, ed.curve.value(t), Some(wrap(near)))
-                        .map(|q| unwrap(q, near))
+                    foot(surface, spans, curve.value(t), Some(wrap(near))).map(|q| unwrap(q, near))
                 }
             };
             let corner = |(ta, pa): (f64, (f64, f64)), tb: f64| {
@@ -2419,7 +2687,7 @@ impl Part {
                 }
                 nodes
             } else {
-                curve_cuts(surface, &ed.curve, t0, t1)?
+                curve_cuts(surface, curve, t0, t1)?
             };
             // A foot point that turns a corner between a cut and the node beside it (the rule's
             // nodes stop short of a panel's ends) leaves the turn inside that panel, unseen by
@@ -3362,6 +3630,10 @@ impl Part {
             if let Some(mass) = from.mass.get() {
                 let _ = to.mass.set(*mass);
             }
+            // A carried mass keeps the round-off it was measured with (#616).
+            if let Some(&round_off) = from.recentred.get() {
+                let _ = to.recentred.set(round_off);
+            }
             if let Some(sides) = from.sides.get() {
                 let _ = to.sides.set(sides.clone());
             }
@@ -3556,6 +3828,9 @@ impl Part {
                     method: mass.method,
                 });
             }
+            if let Some(&round_off) = from.recentred.get() {
+                let _ = to.recentred.set(round_off);
+            }
             if let Some(sides) = from.sides.get() {
                 let _ = to.sides.set(sides.clone());
             }
@@ -3563,6 +3838,45 @@ impl Part {
         if complete {
             from.carry_refusals(to);
         }
+    }
+}
+
+/// A lower bound on the distance from *p* to a face on *surface* within *bounds*: the distance
+/// to the whole analytic surface, or else to the box (`Part::void_misplaced`, #609).
+fn clearance(surface: &Surface, bounds: &geom::Bounds, p: V3) -> f64 {
+    use geom::{dot, norm, sub};
+    let local = |frame: &geom::Frame| {
+        let d = sub(p, frame.origin);
+        let z = dot(d, frame.z);
+        (norm(sub(d, geom::scale(frame.z, z))), z, norm(d))
+    };
+    let to_box = || {
+        let d = [0, 1, 2].map(|k| (bounds.min[k] - p[k]).max(p[k] - bounds.max[k]).max(0.0));
+        norm(d)
+    };
+    match surface {
+        Surface::Plane { frame } => dot(sub(p, frame.origin), frame.z).abs(),
+        Surface::Cylinder { frame, radius } => (local(frame).0 - radius).abs(),
+        Surface::Sphere { frame, radius } => (local(frame).2 - radius).abs(),
+        Surface::Cone {
+            frame,
+            radius,
+            semi_angle,
+        } => {
+            let (rho, z, _) = local(frame);
+            let (s, c) = semi_angle.sin_cos();
+            // The two lines of the double cone in the half-plane through p.
+            ((rho * c - z * s - radius * c).abs()).min((rho * c + z * s + radius * c).abs())
+        }
+        Surface::Torus {
+            frame,
+            major,
+            minor,
+        } => {
+            let (rho, z, _) = local(frame);
+            ((rho - major).hypot(z) - minor).abs()
+        }
+        _ => to_box(),
     }
 }
 
