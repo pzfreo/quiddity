@@ -3504,8 +3504,8 @@ struct Mesher<'a> {
     cone: Option<ConeChart>,
     cdt: ConstrainedDelaunayTriangulation<Node>,
     node_evaluation: Option<Box<std::cell::RefCell<crate::nurbs::SurfaceEvaluation<'a>>>>,
-    /// A B-spline surface's sides collapsed to a point, with its parameter ranges: the normal
-    /// there is taken just inside the side.
+    /// The sides of constant v of a B-spline surface closed in u that collapse to a point
+    /// (`collapsed_lines`), with its parameter ranges: the normal there is taken just inside.
     collapsed: Option<(Collapsed, (f64, f64, f64, f64))>,
     /// Per triangulation face and side, the last tie test `triangles` made there: the four
     /// vertices it tested and whether they tied. Refinement asks for the triangles every round
@@ -3539,8 +3539,13 @@ impl<'a> Mesher<'a> {
             },
             collapsed: match surface.surface {
                 Surface::Freeform { surface: nurbs, .. } => {
-                    let ends = crate::mass::collapsed_ends(surface.surface);
-                    (ends != ([None; 2], [None; 2])).then(|| (ends, nurbs.domain()))
+                    let lines = collapsed_lines(&surface);
+                    let mut ends = [None; 2];
+                    let (_, _, v0, _) = nurbs.domain();
+                    for (v, _) in lines {
+                        ends[usize::from(v != v0)] = Some(v);
+                    }
+                    (ends != [None; 2]).then(|| (([None; 2], ends), nurbs.domain()))
                 }
                 _ => None,
             },
