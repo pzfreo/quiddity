@@ -1098,6 +1098,34 @@ fn mass_density(p: V3, su: V3, sv: V3) -> [f64; 5] {
     [geom::norm(n), geom::dot(p, n), n[0], n[1], n[2]]
 }
 
+/// `surface` with its points less `origin`: the same parameters, evaluated without the offset.
+fn translated_surface(surface: &Surface, origin: V3) -> Option<Surface> {
+    let mut local = surface.clone();
+    match &mut local {
+        Surface::Plane { frame }
+        | Surface::Cylinder { frame, .. }
+        | Surface::Cone { frame, .. }
+        | Surface::Sphere { frame, .. }
+        | Surface::Torus { frame, .. } => frame.origin = geom::sub(frame.origin, origin),
+        Surface::Freeform { surface, .. } => **surface = surface.relative_to(origin)?,
+        Surface::Other { .. } => return None,
+    }
+    Some(local)
+}
+
+/// `curve` with its points less `origin`, parameters unchanged.
+fn translated_curve(curve: &Curve, origin: V3) -> Curve {
+    let mut local = curve.clone();
+    match &mut local {
+        Curve::Line { origin: at, .. } => *at = geom::sub(*at, origin),
+        Curve::Circle { frame, .. } | Curve::Ellipse { frame, .. } => {
+            frame.origin = geom::sub(frame.origin, origin)
+        }
+        Curve::Nurbs(c) => c.transform_points(|p| geom::sub(p, origin)),
+    }
+    local
+}
+
 fn valid_mass(m: [f64; 5]) -> Option<[f64; 5]> {
     (m[0] > 0. && m.iter().all(|x| x.is_finite())).then_some(m)
 }
@@ -1245,6 +1273,10 @@ impl Part {
     ///   1e-6·A^{3/2} of the solid's whole area;
     /// - or its signed volume is negative after the import's repairs.
     ///
+    /// Any solid is refused when a face measured re-centred on one of its vertices (far from
+    /// the origin, #616) leaves its coordinates' round-off times the solid's area above 1e-9
+    /// of its volume.
+    ///
     /// None of these is ever a correct answer. A built solid without declared voids, or one
     /// whose senses were changed after import, keeps its signed volume, negative for an
     /// inside-out shell.
@@ -1261,6 +1293,16 @@ impl Part {
                     .iter()
                     .any(|&f| self.sense_contradicts_edges(f)))
         {
+            return true;
+        }
+        // A face measured re-centred (#616) carries its coordinates' round-off δ: the volume
+        // is then good to about δ·area, refused past 1e-9 of it (a thin wall far out).
+        let round_off = self.solids[solid]
+            .faces
+            .iter()
+            .filter_map(|&face| self.cache[face].recentred.get().copied())
+            .fold(0.0, f64::max);
+        if round_off > 0.0 && round_off * area > 1e-9 * volume.abs() {
             return true;
         }
         let voids = self.declared_void_faces(solid);
@@ -1626,7 +1668,82 @@ impl Part {
                 self.cache[face].refuse_trial(key);
             }
         }
-        self.integrate_boundary_in((face, boundary, local_surface), f, rule, observed, None)
+        let stock =
+            self.integrate_boundary_in((face, boundary, local_surface), &f, rule, observed, None);
+        if stock.is_some() || boundary.is_some() || local_surface.is_some() {
+            return stock;
+        }
+        // Projected edges far from the origin (#616): a world point on an edge carries round-off
+        // of its coordinates' size, so foot points of a small face 1.85e5 mm out scatter by
+        // ~3e-11 in u, and the Kronrod-Gauss difference of that noise exceeds the face's 1e-11
+        // floor. A refused face is tried once more with its carrier and edges translated to one
+        // of its vertices before their points are inverted: the same parameters, without the
+        // offset's round-off. The integrand and the floor are unchanged.
+        //
+        // The stored geometry itself is still perturbed by that round-off δ, so the face is
+        // retried only while δ times its perimeter stays below 1e-9 of its area (a narrow face
+        // far out stays refused), and a solid with such a face is refused unless δ times its
+        // area stays below 1e-9 of its volume ([`Part::solid_volume_refused`]: a thin wall).
+        // A mass the stock pass established is never retried, and moments are retried only on
+        // a face whose mass was, so no query order sees a different verdict.
+        if matches!(observed, Some(FaceMass { terms: Some(_), .. })) {
+            return None;
+        }
+        let computing_mass = self.cache[face].mass.get().is_none();
+        if !computing_mass && self.cache[face].recentred.get().is_none() {
+            return None;
+        }
+        let origin = self.face_mass_origin(face)?;
+        let round_off = geom::norm(origin) * f64::EPSILON;
+        if computing_mass {
+            let mass = self
+                .integrate_boundary_from(
+                    (face, None, None),
+                    Some(origin),
+                    mass_density,
+                    IntegralRule {
+                        components: Components::Prefix(5),
+                        observe_mass: None,
+                    },
+                    &mut None,
+                    None,
+                )
+                .and_then(valid_mass)?;
+            let perimeter = self.edge_perimeter(face);
+            if !perimeter.is_finite() || round_off * perimeter > 1e-9 * mass[0] {
+                return None;
+            }
+        }
+        let mut retried = None;
+        let result = self.integrate_boundary_from(
+            (face, None, None),
+            Some(origin),
+            f,
+            rule,
+            &mut retried,
+            None,
+        );
+        let rescued = matches!(retried, Some(FaceMass { terms: Some(_), .. }));
+        if retried.is_some() {
+            *observed = retried;
+        }
+        if computing_mass && (rescued || (result.is_some() && rule.observe_mass.is_none())) {
+            let _ = self.cache[face].recentred.set(round_off);
+        }
+        result
+    }
+
+    /// The length of the face's edges (a seam counted at each use), each as eight chords.
+    fn edge_perimeter(&self, face: usize) -> f64 {
+        let mut length = 0.0;
+        for &(e, _) in self.faces[face].loops.iter().flat_map(|lp| &lp.edges) {
+            let ed = &self.edges[e];
+            let (t0, t1) =
+                edge_interval(&ed.curve, ed.start, ed.end, ed.same_sense, ed.is_closed());
+            let at = |k: usize| ed.curve.value(t0 + (t1 - t0) * k as f64 / 8.0);
+            length += (0..8).map(|k| geom::dist(at(k), at(k + 1))).sum::<f64>();
+        }
+        length
     }
 
     /// Whether the face's inner integral should try running along v. An open, unpinched spline
@@ -1686,7 +1803,21 @@ impl Part {
 
     fn integrate_boundary_in<const N: usize>(
         &self,
+        spec: (usize, Option<&DeclaredBoundary>, Option<&Surface>),
+        f: impl Fn(V3, V3, V3) -> [f64; N],
+        rule: IntegralRule,
+        observed: &mut Option<FaceMass>,
+        cheaper: Option<(&std::cell::Cell<bool>, usize)>,
+    ) -> Option<[f64; N]> {
+        self.integrate_boundary_from(spec, None, f, rule, observed, cheaper)
+    }
+
+    /// [`Self::integrate_boundary_in`], inverting the projected edges' points against the
+    /// carrier and edges translated to `recentre` where given ([`Self::integrate_boundary`]).
+    fn integrate_boundary_from<const N: usize>(
+        &self,
         (face, boundary, local_surface): (usize, Option<&DeclaredBoundary>, Option<&Surface>),
+        recentre: Option<V3>,
         f: impl Fn(V3, V3, V3) -> [f64; N],
         rule: IntegralRule,
         observed: &mut Option<FaceMass>,
@@ -1985,7 +2116,7 @@ impl Part {
         let mut passes = Vec::with_capacity(loops.len());
         for &i in &loops {
             passes.push(self.boundary_integral(
-                (face, boundary),
+                (face, boundary, recentre),
                 i,
                 shifts[i],
                 &term,
@@ -2001,7 +2132,7 @@ impl Part {
             for (&i, (panel, estimate)) in loops.iter().zip(&passes) {
                 let (sum, swept) = if estimate.0 > mass_floor {
                     let (refined, _) = self.boundary_integral(
-                        (face, boundary),
+                        (face, boundary, recentre),
                         i,
                         shifts[i],
                         &term,
@@ -2058,7 +2189,7 @@ impl Part {
         for (&i, ((mut sum, excess, _, mut swept), _)) in loops.iter().zip(passes) {
             if boundary.is_some() || excess > floor {
                 let (refined, _) = self.boundary_integral(
-                    (face, boundary),
+                    (face, boundary, recentre),
                     i,
                     shifts[i],
                     &term,
@@ -2099,7 +2230,7 @@ impl Part {
     /// undetermined there), neither counts the jump.
     fn boundary_integral<const N: usize>(
         &self,
-        (face, boundary): (usize, Option<&DeclaredBoundary>),
+        (face, boundary, recentre): (usize, Option<&DeclaredBoundary>, Option<V3>),
         i: usize,
         shift: (f64, f64),
         term: &dyn Fn(f64, f64, f64, f64) -> Option<[f64; N]>,
@@ -2109,7 +2240,13 @@ impl Part {
         debug_assert!(rule.observe_mass.is_none() || floor.is_none());
         let mut mass_estimate: Estimate = (0.0, 0.0);
         let fc = &self.faces[face];
-        let surface = &fc.surface;
+        // Translated to `recentre`, the carrier keeps its parameters, so every parameter-space
+        // reading below is unchanged; only the points inverted lose the offset's round-off.
+        let recentred = match recentre {
+            Some(origin) => Some(translated_surface(&fc.surface, origin)?),
+            None => None,
+        };
+        let surface = recentred.as_ref().unwrap_or(&fc.surface);
         let (pu, pv) = surface.periodic();
         let lp = &self.loops_on(face, boundary)?[i];
         let spans = closed_spans(surface);
@@ -2173,6 +2310,8 @@ impl Part {
                 last = placed(p);
             }
             let ed = &self.edges[e];
+            let local_curve = recentre.map(|origin| translated_curve(&ed.curve, origin));
+            let curve = local_curve.as_ref().unwrap_or(&ed.curve);
             let trim = boundary.and_then(|b| b.edges.get(&e));
             let (mut t0, mut t1) = trim.map_or_else(
                 || edge_interval(&ed.curve, ed.start, ed.end, ed.same_sense, ed.is_closed()),
@@ -2199,7 +2338,7 @@ impl Part {
                     walk.latest = Some((t, q, velocity));
                     return Some((q, velocity));
                 }
-                let point = ed.curve.value(t);
+                let point = curve.value(t);
                 // On a collapsed B-spline side, where the other parameter is undetermined,
                 // Newton cannot leave the seed; it starts a little inside instead.
                 let seed = match surface {
@@ -2283,7 +2422,7 @@ impl Part {
                     }
                     (walk.regular_seen, walk.in_band, walk.crossed) = (true, false, false);
                 }
-                let velocity = uv_velocity(surface, spans, u, v, point, ed.curve.derivative(t));
+                let velocity = uv_velocity(surface, spans, u, v, point, curve.derivative(t));
                 let (u, v) = unwrap((u, v), walk.last);
                 walk.last = (u, v);
                 walk.first.get_or_insert((t, (u, v), velocity));
@@ -2333,8 +2472,7 @@ impl Part {
                     let p = trim.curve.value(t);
                     Some(unwrap((p[0], p[1]), near))
                 } else {
-                    foot(surface, spans, ed.curve.value(t), Some(wrap(near)))
-                        .map(|q| unwrap(q, near))
+                    foot(surface, spans, curve.value(t), Some(wrap(near))).map(|q| unwrap(q, near))
                 }
             };
             let corner = |(ta, pa): (f64, (f64, f64)), tb: f64| {
@@ -2419,7 +2557,7 @@ impl Part {
                 }
                 nodes
             } else {
-                curve_cuts(surface, &ed.curve, t0, t1)?
+                curve_cuts(surface, curve, t0, t1)?
             };
             // A foot point that turns a corner between a cut and the node beside it (the rule's
             // nodes stop short of a panel's ends) leaves the turn inside that panel, unseen by
@@ -3362,6 +3500,10 @@ impl Part {
             if let Some(mass) = from.mass.get() {
                 let _ = to.mass.set(*mass);
             }
+            // A carried mass keeps the round-off it was measured with (#616).
+            if let Some(&round_off) = from.recentred.get() {
+                let _ = to.recentred.set(round_off);
+            }
             if let Some(sides) = from.sides.get() {
                 let _ = to.sides.set(sides.clone());
             }
@@ -3555,6 +3697,9 @@ impl Part {
                     terms,
                     method: mass.method,
                 });
+            }
+            if let Some(&round_off) = from.recentred.get() {
+                let _ = to.recentred.set(round_off);
             }
             if let Some(sides) = from.sides.get() {
                 let _ = to.sides.set(sides.clone());

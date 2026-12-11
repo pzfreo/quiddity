@@ -112,3 +112,17 @@ the zone's sense alone is flipped (read naively 208.52, as the two caps outside 
 the band 0 ≤ z ≤ 1.5 of the spindle torus (R = 1, r = 2) between two circles and a disk, volume
 90π + π∫₀^1.5 (1 + √(4 − z²))² dz = 319.662; in `_F` the band's sense alone is flipped (read
 naively 240.705).
+
+## Far-from-origin cylinder (#616)
+
+`far_cylinder.step` is brep-conformance 3.0.1 (MIT/Apache-2.0, synthetic) case
+`booleans/scale/far-from-origin-cone-and-cylinder`, file
+`far-from-origin-15c5c23c752467eb.3e9bbee43a680323.step`, written by springrep 2.2.1
+(adapter `54d8ab2e`), unchanged: a cylinder of radius 0.5 and length 2 about 1.85e5 mm from
+the origin. springrep reads it back as volume π/2, area 2.5π.
+
+`far_thin_tube.step` comes from the #616 review's synthetic generator (`tube.py`, no
+third-party geometry): a tube of outer radius 0.5, wall 1e-5 and length 2 along the same axis,
+its base centre at about 1.85e5 mm from the origin. Its volume (6.28e-5) is far below what the
+coordinates' round-off times its area allows, so the solid is refused.
+
