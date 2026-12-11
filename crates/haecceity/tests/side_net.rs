@@ -286,6 +286,7 @@ fn a_face_against_its_own_edges_is_refused() {
         "cylsphband_1.5_two_F.step",
         "cylsphband_1.5_seam_F.step",
         "cyltorband_1.5_two_F.step",
+        "cring_-0.5_0.6_two_F.step",
     ] {
         let part = fixture(name);
         assert_eq!(part.solid_mass(0), None, "{name}");
@@ -299,6 +300,15 @@ fn a_face_against_its_own_edges_is_refused() {
             "cyltorband_1.5_two_T.step",
             90.0 * PI + PI * (1.5 + 6.0 - 1.125 + 1.5 * 1.75_f64.sqrt() + 4.0 * 0.75_f64.asin()),
         ),
+        // A ring torus (R = 2, r = 1) band -0.5 <= z <= 0.6 on a cylinder of its lower rim's
+        // radius and height 10 (#626): pi * integral of (2 + sqrt(1 - z^2))^2 dz.
+        ("cring_-0.5_0.6_two_T.step", {
+            let primitive = |z: f64| {
+                5.0 * z - z.powi(3) / 3.0 + 2.0 * z * (1.0 - z * z).sqrt() + 2.0 * z.asin()
+            };
+            let rim = 2.0 + 0.75_f64.sqrt();
+            PI * rim * rim * 10.0 + PI * (primitive(0.6) - primitive(-0.5))
+        }),
     ] {
         let v = fixture(name).solid_mass(0).unwrap().0;
         assert!((v - volume).abs() < 1e-9 * volume, "{name}: {v}");

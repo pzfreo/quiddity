@@ -111,4 +111,8 @@ the zone's sense alone is flipped (read naively 208.52, as the two caps outside 
 `cyltorband_1.5_two_T.step` and `cyltorband_1.5_two_F.step` (#619, same `gen3.py`) cap it with
 the band 0 ≤ z ≤ 1.5 of the spindle torus (R = 1, r = 2) between two circles and a disk, volume
 90π + π∫₀^1.5 (1 + √(4 − z²))² dz = 319.662; in `_F` the band's sense alone is flipped (read
-naively 240.705).
+naively 240.705). `cring_-0.5_0.6_two_T.step` and `cring_-0.5_0.6_two_F.step` (#626, from the #619
+review's `gen619c.py`, kept in `~/quiddity-refs/ring-torus-band/`) are a cylinder (r = 2 + √0.75,
+height 10) capped by the band −0.5 ≤ z ≤ 0.6 of a ring torus (R = 2, r = 1) between two
+parallels and a disk, volume 288.045; in `_F` the band's sense alone is flipped (read naively
+248.567, the rest of the torus, whose inner side crosses the disk).
