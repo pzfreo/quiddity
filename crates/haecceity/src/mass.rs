@@ -1294,9 +1294,24 @@ impl Part {
             .flatten()
             .any(|&face| {
                 *self.cache[face].outside_outer.get_or_init(|| {
-                    let around = around.get_or_init(|| {
-                        Classifier::for_faces(self, self.declared_outer_faces(solid).to_vec())
+                    let (around, directions) = around.get_or_init(|| {
+                        let outer = self.declared_outer_faces(solid);
+                        // The axes and each outer plane's normal: a void face's extremes along
+                        // them are where it would first pass a wall.
+                        let mut directions: Vec<V3> =
+                            vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+                        for &o in outer {
+                            if let Surface::Plane { frame } = &self.faces[o].surface
+                                && !directions
+                                    .iter()
+                                    .any(|&d| geom::norm(geom::cross(d, frame.z)) <= 1e-9)
+                            {
+                                directions.push(frame.z);
+                            }
+                        }
+                        (Classifier::for_faces(self, outer.to_vec()), directions)
                     });
+                    let directions = directions.as_slice();
                     // The boxes the classifier prunes by (none known: no room).
                     let boxes = self.ray_face_boxes.get();
                     let clearance = |p: V3| {
@@ -1331,7 +1346,8 @@ impl Part {
                                 .iter()
                                 .flat_map(|&e| self.edges[e].samples.iter().copied()),
                         )
-                        .chain(grid.into_iter().flatten());
+                        .chain(grid.into_iter().flatten())
+                        .chain(self.face_extreme_points(face, directions));
                     // A point nearer a point inside than any outer face's surface (or box) is
                     // inside, as is one joined to it by a segment that cleanly crosses no outer
                     // face; only the others are classified.

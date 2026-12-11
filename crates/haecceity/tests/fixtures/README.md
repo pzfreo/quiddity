@@ -112,4 +112,11 @@ void (r = 19.9, centre (0.3, 0.7, 0.1), z ≥ −16.9, bounded by one circle), c
 x = 20 and y = 20 (read naively 31490.06). `near_wall_void.step` is the box with a correctly
 oriented void from (−10, −10, −10) to (20 − 1e-6, 10, 10) (volume 52000.0004).
 `hemi_wall_rx45.step` (`hemi_wall0` turned 45° about x) is the box with a hemisphere void
-(r = 5) whose flat face lies 1e-3 mm from the wall (volume 64000 − 250π/3).
+(r = 5) whose flat face lies 1e-3 mm from the wall (volume 64000 − 250π/3). `ball18_cross_y.step` (the
+#609 review's `rv609b/gen3.py`, `b18_y1.5`) is the box with a ball void (r = 18, centre (0, 3.5, 0))
+crossing the wall at y = 20 by 1.5 mm; `ball18_wall_rx45.step` (`f609b/gen7.py`, `b18_py_ok1e-3_rx45`)
+is that ball 1e-3 mm short of the wall (centre (0, 1.999, 0)), turned 45° about x (volume
+64000 − 4/3·π·18³). `sphere_zone_void.step` (`f609b/gen619.py`, `cylsphband_two_inband`, after
+the #610 review's `rv610/g/gen3.py`) is a cylinder (r = 3, z from −10 to 0) capped by the zone of
+the sphere r = 3 between z = 0 and 1.5, bounded by its two circles alone and closed by a disk,
+with a ball void (r = 0.5, centre (0, 0, 0.75)); volume 90π + 12.375π − π/6 = 321.0969….

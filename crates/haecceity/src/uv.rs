@@ -578,6 +578,18 @@ impl Part {
                     band.whole = true;
                     return Some(band);
                 }
+                if let Some((a, b)) = self.sphere_zone(face) {
+                    // Two latitude circles bound the zone between them: the two caps beyond
+                    // them are not one connected face.
+                    let line = |v: f64| UvLoop {
+                        points: periodic_line(0.0, TAU, v),
+                        anchors: Vec::new(),
+                        winds_u: false,
+                        winds_v: false,
+                        sources: Vec::new(),
+                    };
+                    return Some(FaceDomain::new(&[line(a), line(b)], f.surface.periodic()));
+                }
                 let loops = self.loops_on(face, boundary)?;
                 let spans = self.face_closed_spans(face);
                 let Surface::Freeform { surface, .. } = &f.surface else {
@@ -658,6 +670,38 @@ impl Part {
                 Some(FaceDomain::scaled(&turned, closed, scale))
             })
             .as_ref()
+    }
+
+    /// The latitudes of a sphere face bounded by two whole circles about its axis and nothing
+    /// else, a zone (#609 review: its loops' parameter-space reading put the two caps on the
+    /// face instead).
+    fn sphere_zone(&self, face: usize) -> Option<(f64, f64)> {
+        let f = &self.faces[face];
+        let Surface::Sphere { frame, .. } = &f.surface else {
+            return None;
+        };
+        let [first, second] = f.loops.as_slice() else {
+            return None;
+        };
+        let latitude = |lp: &Loop| {
+            let &[(e, _)] = lp.edges.as_slice() else {
+                return None;
+            };
+            let edge = &self.edges[e];
+            let geom::Curve::Circle { frame: c, .. } = &edge.curve else {
+                return None;
+            };
+            let off = geom::sub(c.origin, frame.origin);
+            let on_axis = geom::norm(geom::cross(off, frame.z)) <= 1e-9 * (1.0 + geom::norm(off));
+            (lp.vertex.is_none()
+                && edge.is_closed()
+                && geom::norm(geom::cross(c.z, frame.z)) <= 1e-9
+                && on_axis)
+                .then(|| f.surface.parameters(edge.start, None).map(|(_, v)| v))
+                .flatten()
+        };
+        let (a, b) = (latitude(first)?, latitude(second)?);
+        ((a - b).abs() > 1e-9).then(|| (a.min(b), a.max(b)))
     }
 
     /// A sphere bounded by one seam edge alone, used once each way (a meridian from pole to

@@ -286,10 +286,15 @@ fn a_negative_solid_as_read_is_refused() {
 /// wall at x = 20 by 5 mm (read naively 60500), and `cross_ok_rz30.step`, the same turned 30°
 /// about z; `ball_cross.step`, a ball void (r = 8, one seam face) crossing the wall at y = 20
 /// between its edges; `spline_cap_cross.step`, a B-spline sphere cap void (r = 19.9, bounded by
-/// one circle) crossing two walls. Kept: `near_wall_void.step`, a void 1e-6 mm short of the
-/// wall; `hemi_wall_rx45.step`, a hemisphere void (r = 5) 1e-3 mm from the wall, turned 45°
-/// about x. `ball_wrong.step` (#607), whose seam-bounded void faces into the material, is now
-/// proved inward and reversed, as its face's domain is now the whole sphere.
+/// one circle) crossing two walls; `ball18_cross_y.step`, a ball void (r = 18) crossing the wall
+/// at y = 20 by 1.5 mm between the face's grid points, found at its extreme along y. Kept:
+/// `near_wall_void.step`, a void 1e-6 mm short of the wall; `hemi_wall_rx45.step`, a hemisphere
+/// void (r = 5) 1e-3 mm from the wall, turned 45° about x; `ball18_wall_rx45.step`, that r = 18
+/// ball 1e-3 mm short of the wall, turned 45° about x; `sphere_zone_void.step`, a cylinder capped
+/// by a sphere zone bounded by two circles, with a ball void (r = 0.5) inside the zone.
+/// `ball_wrong.step` (#607), whose
+/// seam-bounded void faces into the material, is now proved inward and reversed, as its face's
+/// domain is now the whole sphere.
 #[test]
 fn a_void_crossing_its_outer_shell_is_refused() {
     for name in [
@@ -297,6 +302,7 @@ fn a_void_crossing_its_outer_shell_is_refused() {
         "cross_ok_rz30.step",
         "ball_cross.step",
         "spline_cap_cross.step",
+        "ball18_cross_y.step",
     ] {
         let part = fixture(name);
         assert!(part.solid_volume_refused(0), "{name}");
@@ -306,10 +312,13 @@ fn a_void_crossing_its_outer_shell_is_refused() {
     }
     let hemisphere = 64000.0 - 2.0 / 3.0 * std::f64::consts::PI * 125.0;
     let ball = 64000.0 - 4.0 / 3.0 * std::f64::consts::PI * 343.0;
+    let ball18 = 64000.0 - 4.0 / 3.0 * std::f64::consts::PI * 5832.0;
     for (name, volume) in [
         ("near_wall_void.step", 64000.0 - 12000.0 + 400e-6),
         ("hemi_wall_rx45.step", hemisphere),
         ("ball_wrong.step", ball),
+        ("ball18_wall_rx45.step", ball18),
+        ("sphere_zone_void.step", 321.096_949_135_656_8),
     ] {
         let (v, _) = fixture(name).solid_mass(0).unwrap();
         assert!(

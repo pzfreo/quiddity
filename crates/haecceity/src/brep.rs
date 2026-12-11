@@ -1609,7 +1609,7 @@ impl Part {
     /// unit directions *dirs* (both senses): circle arcs' exact extremes and the interior
     /// extremes of doubly-curved faces (exact for spheres and tori, sampled for freeform
     /// surfaces) that lie on the face. Their extent along each direction is the face's.
-    fn face_extreme_points(&self, face: usize, dirs: &[V3]) -> Vec<V3> {
+    pub(crate) fn face_extreme_points(&self, face: usize, dirs: &[V3]) -> Vec<V3> {
         let f = &self.faces[face];
         let mut out = Vec::new();
         // Where each edge's points start in `out`, to snap them knowing the edge's faces.
