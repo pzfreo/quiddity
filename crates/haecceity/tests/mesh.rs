@@ -343,6 +343,30 @@ fn a_spline_cone_to_its_apex_meshes_watertight() {
     assert_whole_part_meshes_clean(&common::fixtures().join("revolution_cone.step.gz"));
 }
 
+/// A whole sphere bounded by a single vertex loop at its pole (#636): `parts/frames/sphere` and
+/// both spheres of `brep_with_voids` were refused, their loop spanning no area. The face is the
+/// strip between that pole's line and the other's, as a sphere with a vertex loop at each pole.
+#[test]
+fn a_whole_sphere_with_one_vertex_loop_meshes_watertight() {
+    for name in [
+        "parts/frames/sphere.step",
+        "multi_solid/brep_with_voids.step.gz",
+    ] {
+        assert_whole_part_meshes_clean(&common::fixtures().join(name));
+    }
+}
+
+/// A box with spindle-torus caps (#635, #603): each cap's apex is now one of the mesh's
+/// singular points, so its points there are one vertex, and the fins refinement left standing
+/// on edge beside the apex are kept, not dropped as folded (8 and 6 before, 90 and 84 open
+/// mesh edges).
+#[test]
+fn spindle_torus_caps_mesh_watertight_at_their_apexes() {
+    assert_whole_part_meshes_clean(
+        &common::fixtures().join("brep-conformance/spherical_box_with_spindle_caps.step.gz"),
+    );
+}
+
 /// A seamless torus band wider than half a turn (NIST FTC 11 e3 face 3, #501): its loops sit
 /// on the face's side, v ∈ [3.479, 2π], not round the complementary band.
 #[test]
