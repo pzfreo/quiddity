@@ -719,6 +719,7 @@ impl Reader<'_> {
             SurfaceKind::Conical(c) => &c.position,
             SurfaceKind::Spherical(s) => &s.position,
             SurfaceKind::Toroidal(t) => &t.position,
+            SurfaceKind::DegenerateToroidal(t) => &t.position,
             _ => return Ok(None),
         };
         let m::Axis2Placement3dRef::Axis2Placement3d(id) = position else {
@@ -806,9 +807,19 @@ impl Reader<'_> {
             SurfaceKind::Bezier(_) => self.freeform(face, "BEZIER"),
             SurfaceKind::LinearExtrusion(_) => self.freeform(face, "EXTRUSION"),
             SurfaceKind::Revolution(_) => self.freeform(face, "REVOLUTION"),
-            // step-io 0.3 adds these conversions independently of conic support.
-            // Preserve haecceity's existing unresolved-surface behaviour for them.
-            SurfaceKind::Offset(_) | SurfaceKind::DegenerateToroidal(_) => Ok(None),
+            // The same torus; `select_outer` names the sheet the face lies on (outer: major +
+            // minor·cos v ≥ 0). A face found on the other sheet is left unresolved
+            // (checked by `off_selected_sheet` once the face's edges are read).
+            SurfaceKind::DegenerateToroidal(t) => {
+                Ok(self.placement(&t.position)?.map(|frame| Surface::Torus {
+                    frame,
+                    major: t.major_radius * mm,
+                    minor: t.minor_radius * mm,
+                }))
+            }
+            // step-io 0.3 adds this conversion independently of conic support.
+            // Preserve haecceity's existing unresolved-surface behaviour for it.
+            SurfaceKind::Offset(_) => Ok(None),
             _ => self.freeform(face, "OTHER"),
         }
     }
@@ -2658,7 +2669,9 @@ fn build_any(
             }
             members.push(out_faces.len());
             // A surface no form resolves stays in the part, unevaluable, and is recorded.
-            let surface = reader.surface(&face)?.unwrap_or_else(|| {
+            let read = reader.surface(&face)?;
+            let off_sheet = off_selected_sheet(&face, &read, &loops, &edges_out);
+            let surface = read.filter(|_| !off_sheet).unwrap_or_else(|| {
                 unresolved_faces.push(out_faces.len());
                 Surface::Other { kind: "UNRESOLVED" }
             });
@@ -2699,6 +2712,7 @@ fn build_any(
                 let mut native = placed_face.clone();
                 native.surface = native_reader
                     .surface(&face)?
+                    .filter(|_| !off_sheet)
                     .unwrap_or(Surface::Other { kind: "UNRESOLVED" });
                 let bounds: Vec<_> = face.bounds().collect();
                 for (i, lp) in native.loops.iter_mut().enumerate() {
@@ -3790,6 +3804,46 @@ impl Component {
             definition,
         }
     }
+}
+
+/// Whether a `DEGENERATE_TOROIDAL_SURFACE` face lies on the sheet its `select_outer` does not
+/// select: some edge sample is on that other sheet and off the selected one. The outer sheet
+/// (major + minor·cos v ≥ 0) is (ρ − major)² + z² = minor², the inner (ρ + major)² + z² = minor²;
+/// they meet only on the axis.
+fn off_selected_sheet(
+    face: &StepFace<'_>,
+    surface: &Option<Surface>,
+    loops: &[Loop],
+    edges: &[Edge],
+) -> bool {
+    let SurfaceKind::DegenerateToroidal(t) = face.surface().kind() else {
+        return false;
+    };
+    let Some(Surface::Torus {
+        frame,
+        major,
+        minor,
+    }) = surface
+    else {
+        return false;
+    };
+    let tol = 1e-6 * minor.max(1.0);
+    let sheet = |p: V3, sign: f64| {
+        let q = geom::sub(p, frame.origin);
+        let z = geom::dot(q, frame.z);
+        let rho = geom::norm(geom::sub(q, geom::scale(frame.z, z)));
+        ((rho - sign * major).hypot(z) - minor).abs()
+    };
+    let (selected, other) = if t.select_outer {
+        (1.0, -1.0)
+    } else {
+        (-1.0, 1.0)
+    };
+    loops
+        .iter()
+        .flat_map(|lp| &lp.edges)
+        .flat_map(|&(i, _)| &edges[i].samples)
+        .any(|&p| sheet(p, other) <= tol && sheet(p, selected) > tol)
 }
 
 #[cfg(test)]

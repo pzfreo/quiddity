@@ -1120,3 +1120,51 @@ fn recognition_boundary_change_discards_queried_inertia() {
         Some(recognition)
     );
 }
+
+/// `DEGENERATE_TOROIDAL_SURFACE` is read as its torus when `select_outer` names the sheet the
+/// face lies on, and left unresolved, refusing the solid, when it names the other (#598).
+#[test]
+fn a_degenerate_torus_is_read_on_its_selected_sheet() {
+    let path = common::fixtures().join("brep-conformance/spherical_box_with_spindle_caps.step.gz");
+    let bytes =
+        haecceity::step::decode_step_file_bytes(&path, std::fs::read(&path).unwrap()).unwrap();
+    let step = std::str::from_utf8(&bytes).unwrap();
+    // Both spindle caps lie on the outer sheet (major + minor·cos v ≥ 0).
+    let degenerate = |select_outer: &str| {
+        let mut text = step.to_owned();
+        for (from, major) in [
+            (
+                "#116=TOROIDAL_SURFACE('',#115,1.334873136121979,1.4912248522153984)",
+                "1.334873136121979",
+            ),
+            (
+                "#120=TOROIDAL_SURFACE('',#119,1.3348731361219794,1.4912248522153984)",
+                "1.3348731361219794",
+            ),
+        ] {
+            assert_eq!(text.matches(from).count(), 1);
+            let id = &from[..4];
+            text = text.replace(
+                from,
+                &format!(
+                    "{id}=DEGENERATE_TOROIDAL_SURFACE('',#{},{major},1.4912248522153984,{select_outer})",
+                    &from[from.find(",#").unwrap() + 2..from.find(",1.").unwrap()]
+                ),
+            );
+        }
+        haecceity::read_step(text.as_bytes()).unwrap()
+    };
+    let torus = read_step_file(&path).unwrap();
+    let outer = degenerate(".T.");
+    assert!(outer.unresolved_faces().is_empty());
+    assert_eq!(outer.solid_mass(0), torus.solid_mass(0));
+    assert!(outer.solid_mass(0).is_some());
+    assert_eq!(outer.volume_centroid(), torus.volume_centroid());
+    assert_eq!(outer.solid_inertia(0), torus.solid_inertia(0));
+
+    let inner = degenerate(".F.");
+    assert_eq!(inner.unresolved_faces().len(), 2);
+    assert_eq!(inner.solid_mass(0), None);
+    assert_eq!(inner.volume_centroid(), None);
+    assert_eq!(inner.solid_inertia(0), None);
+}
