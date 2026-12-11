@@ -215,16 +215,15 @@ fn a_wrongly_oriented_void_is_reversed() {
     }
 }
 
-/// A volume that cannot be honoured is refused everywhere (#607). `ball_wrong.step`: a 40 mm box
-/// whose spherical void (r = 7, one seam-and-pole face) faces into the material and cannot be
-/// proved inward, so the void would add volume. `inv_c.step`: the box's outer shell faces
+/// A volume that cannot be honoured is refused everywhere (#607). `inv_c.step`: the box's outer
+/// shell faces
 /// inward, with one void facing inward and one outward; no repair applies (the void repair
 /// needs an outward outer shell) and the signed volume stays negative. `m3_135.step`: a cube
 /// void with three of its six faces flipped, each with its wires, whose signed volume is about
 /// zero, so it would subtract nothing.
 #[test]
 fn an_unrepaired_void_or_negative_volume_is_refused() {
-    for name in ["ball_wrong.step", "inv_c.step", "m3_135.step"] {
+    for name in ["inv_c.step", "m3_135.step"] {
         let part = fixture(name);
         assert!(part.input_repairs().is_empty(), "{name}");
         assert!(part.solid_volume_refused(0), "{name}");
@@ -273,6 +272,44 @@ fn a_negative_solid_as_read_is_refused() {
     }
     let whole = 90.0 * PI + 42.643_139_347_679_615;
     assert!((fixture("cyl_apple_T.step").solid_mass(0).unwrap().0 - whole).abs() < 1e-9 * whole);
+}
+
+/// A void must lie inside its solid (#609), checked by ray parity against the outer shell.
+/// Refused: `cross_ok.step`, a 40 mm box whose correctly oriented 35 × 10 × 10 void crosses the
+/// wall at x = 20 by 5 mm (read naively 60500), and `cross_ok_rz30.step`, the same turned 30°
+/// about z; `ball_cross.step`, a ball void (r = 8, one seam face) crossing the wall at y = 20
+/// between its edges; `spline_cap_cross.step`, a B-spline sphere cap void (r = 19.9, bounded by
+/// one circle) crossing two walls. Kept: `near_wall_void.step`, a void 1e-6 mm short of the
+/// wall; `hemi_wall_rx45.step`, a hemisphere void (r = 5) 1e-3 mm from the wall, turned 45°
+/// about x. `ball_wrong.step` (#607), whose seam-bounded void faces into the material, is now
+/// proved inward and reversed, as its face's domain is now the whole sphere.
+#[test]
+fn a_void_crossing_its_outer_shell_is_refused() {
+    for name in [
+        "cross_ok.step",
+        "cross_ok_rz30.step",
+        "ball_cross.step",
+        "spline_cap_cross.step",
+    ] {
+        let part = fixture(name);
+        assert!(part.solid_volume_refused(0), "{name}");
+        assert_eq!(part.solid_mass(0), None, "{name}");
+        assert!(part.solid_inertia(0).is_none(), "{name}");
+        assert_eq!(part.volume_centroid(), None, "{name}");
+    }
+    let hemisphere = 64000.0 - 2.0 / 3.0 * std::f64::consts::PI * 125.0;
+    let ball = 64000.0 - 4.0 / 3.0 * std::f64::consts::PI * 343.0;
+    for (name, volume) in [
+        ("near_wall_void.step", 64000.0 - 12000.0 + 400e-6),
+        ("hemi_wall_rx45.step", hemisphere),
+        ("ball_wrong.step", ball),
+    ] {
+        let (v, _) = fixture(name).solid_mass(0).unwrap();
+        assert!(
+            (v - volume).abs() <= 1e-9 * volume,
+            "{name}: {v} vs {volume}"
+        );
+    }
 }
 
 /// Mixed senses: open faces sharing edges with opposite sides contradict each other. A box

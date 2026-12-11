@@ -59,6 +59,10 @@ fn bisect_cut(mut lo: f64, mut hi: f64, before_cut: impl Fn(f64) -> bool) -> f64
 
 const MAX_CACHED_CUTS: usize = 2048;
 
+/// Points per parameter direction of the grid [`Part::void_misplaced`] samples each void face
+/// with.
+const PLACEMENT_GRID: usize = 8;
+
 /// Cut searches within one legacy integral of a face. The surface, its parameter
 /// domain, and its edges are fixed across the coarse and refined passes. The edge
 /// index, ordered bracket and original UV seed then determine the entire search,
@@ -1241,7 +1245,8 @@ impl Part {
     ///   means nothing;
     /// - the outer shell's and the voids' signed volumes do not add up to the solid's, within
     ///   1e-6·A^{3/2} of the solid's whole area;
-    /// - or its signed volume is negative after the import's repairs.
+    /// - its signed volume is negative after the import's repairs;
+    /// - or a point of a void lies outside its outer shell (#609, `Part::void_misplaced`).
     ///
     /// None of these is ever a correct answer. A built solid without declared voids, or one
     /// whose senses were changed after import, keeps its signed volume, negative for an
@@ -1270,7 +1275,47 @@ impl Part {
                 _ => return true,
             }
         }
-        !(volume >= 0.0 && (volume - sum).abs() <= tolerance(area))
+        !(volume >= 0.0 && (volume - sum).abs() <= tolerance(area)) || self.void_misplaced(solid)
+    }
+
+    /// Whether a declared void of solid *solid* is not inside its outer shell (ISO 10303-42
+    /// `wrongly_placed_void` or `intersecting_shells_in_solid`, #609): ray parity against the
+    /// outer shell's faces finds a point of a void face outside it. The points are the void's
+    /// vertices, edge samples and a [`PLACEMENT_GRID`]² grid over each face's parameter domain
+    /// (points on the face only), so a crossing narrower than that sampling is not seen. Only a
+    /// clean `Out` counts: a point on the outer shell, within the classifier's on-tolerance, or
+    /// one the rays cannot settle decides nothing, so a void touching its solid's wall, or
+    /// within 1e-6 of it, keeps its volume.
+    fn void_misplaced(&self, solid: usize) -> bool {
+        use crate::classify::{Classifier, State};
+        let voids = self.declared_void_faces(solid);
+        if voids.is_empty() {
+            return false;
+        }
+        let around = Classifier::for_faces(self, self.declared_outer_faces(solid).to_vec());
+        let outside = |p: V3| around.classify(p) == State::Out;
+        voids.into_iter().flatten().any(|&face| {
+            let f = &self.faces[face];
+            let boundary = f.loops.iter().any(|lp| {
+                lp.vertex.is_some_and(outside)
+                    || lp
+                        .edges
+                        .iter()
+                        .any(|&(e, _)| self.edges[e].samples.iter().any(|&p| outside(p)))
+            });
+            boundary
+                || self.domain(face).is_some_and(|domain| {
+                    let ((u0, u1), (v0, v1)) = (domain.u_range(), domain.v_range());
+                    let at = |i: usize| (i as f64 + 0.5) / PLACEMENT_GRID as f64;
+                    (0..PLACEMENT_GRID * PLACEMENT_GRID).any(|k| {
+                        let (u, v) = (
+                            u0 + at(k / PLACEMENT_GRID) * (u1 - u0),
+                            v0 + at(k % PLACEMENT_GRID) * (v1 - v0),
+                        );
+                        domain.contains(u, v) && outside(f.surface.value(u, v))
+                    })
+                })
+        })
     }
 
     /// Signed volume and area of closed, oriented shells. An outer shell has positive

@@ -557,7 +557,7 @@ impl Part {
         cache
             .get_or_init(|| {
                 let f = &self.faces[face];
-                if self.whole_sphere(face) {
+                if self.whole_sphere(face) || self.seam_sphere(face) {
                     // The band between the two pole lines, as a sphere zone between circles is.
                     let pole = |v: f64| UvLoop {
                         points: periodic_line(0.0, TAU, v),
@@ -646,9 +646,21 @@ impl Part {
                         }
                     })
                     .collect();
+                let mut turned = turned;
+                close_through_collapsed_side(&f.surface, closed, f.reversed, &mut turned);
                 Some(FaceDomain::scaled(&turned, closed, scale))
             })
             .as_ref()
+    }
+
+    /// A sphere bounded by one seam edge alone, used once each way (a meridian from pole to
+    /// pole, as a ball's face is written), is the whole sphere too: the seam's two uses lie on
+    /// the same turn of u, so as a parameter-space loop they bound nothing (#609).
+    fn seam_sphere(&self, face: usize) -> bool {
+        let f = &self.faces[face];
+        matches!(f.surface, Surface::Sphere { .. })
+            && f.loops.len() == 1
+            && matches!(f.loops[0].edges.as_slice(), &[(a, fa), (b, fb)] if a == b && fa != fb)
     }
 
     /// A sphere bounded only by vertex loops at its poles is the whole sphere (OpenCascade adds
@@ -1852,6 +1864,44 @@ fn close_through_pole(surface: &Surface, pts: &mut Vec<(f64, f64)>, reversed: bo
     };
     pts.extend(periodic_line(last.0, first.0, pole));
     pts.push(first);
+}
+
+/// A B-spline face closed in u but not in v (a spline sphere), bounded by a single loop running
+/// once round u and nothing else, is the region on one side of that loop: close it along the
+/// side of constant v on the face's side of it, as [`close_through_pole`] does on a sphere (the
+/// left of a loop running +u on a forward face is +v), when that side collapses to a point.
+/// Otherwise the ray in +v would read the face as the region below the loop whichever side it
+/// lies on (#609: a spline cap above its rim was read as the rest of the sphere). *loops* are in
+/// the domain's scaled parameters, u turning once round 2π.
+fn close_through_collapsed_side(
+    surface: &Surface,
+    closed: (bool, bool),
+    reversed: bool,
+    loops: &mut [UvLoop],
+) {
+    let Surface::Freeform { surface: nurbs, .. } = surface else {
+        return;
+    };
+    if !closed.0 || closed.1 {
+        return;
+    }
+    let [lp] = loops else { return };
+    let (Some(&first), Some(&last)) = (lp.points.first(), lp.points.last()) else {
+        return;
+    };
+    if (last.0 - first.0).abs() < PI {
+        return;
+    }
+    let (_, _, v0, v1) = nurbs.domain();
+    let top = (last.0 > first.0) != reversed;
+    let (_, ends) = crate::mass::collapsed_ends(surface);
+    let side = if top { ends[1] } else { ends[0] };
+    if side.is_none() {
+        return;
+    }
+    let v = if top { v1 } else { v0 };
+    lp.points.extend(periodic_line(last.0, first.0, v));
+    lp.points.push(first);
 }
 
 /// Points along a constant-v line from u `a` to `b`, short enough that no segment spans half a

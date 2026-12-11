@@ -102,3 +102,14 @@ outer sheet of a spindle torus (R = 1, r = 2), seamed and closed by a disk, whos
 (#610, from a small synthetic Python generator) are a cylinder (r = 3, height 10) capped
 by that half apple, seamed, volume 90π + 42.643…; in `_F` the cap's sense alone is flipped
 (read naively 173.495).
+For #609, from the #607 and #609 reviews' generators (`rv607g/gen.py`, `rv609/gen.py`, synthetic):
+`cross_ok.step` is the box with a correctly oriented void from (−10, −5, −5) to (25, 5, 5),
+crossing the wall at x = 20 (read naively 60500); `cross_ok_rz30.step` is it turned 30° about z.
+`ball_cross.step` is the box with an inward ball void (r = 8, centre (0, 15, 0), one
+seam-and-pole face, `ORIENTED_CLOSED_SHELL .T.`) crossing the wall at y = 20 (read naively
+61855.34). `spline_cap_cross.step` (`mid_scap`) is the box with a rational B-spline sphere cap
+void (r = 19.9, centre (0.3, 0.7, 0.1), z ≥ −16.9, bounded by one circle), crossing the walls at
+x = 20 and y = 20 (read naively 31490.06). `near_wall_void.step` is the box with a correctly
+oriented void from (−10, −10, −10) to (20 − 1e-6, 10, 10) (volume 52000.0004).
+`hemi_wall_rx45.step` (`hemi_wall0` turned 45° about x) is the box with a hemisphere void
+(r = 5) whose flat face lies 1e-3 mm from the wall (volume 64000 − 250π/3).
