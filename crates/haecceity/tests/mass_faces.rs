@@ -1296,3 +1296,56 @@ fn an_inner_sheet_spindle_torus_face_is_refused() {
     assert_eq!(part.unresolved_faces().len(), 1);
     assert_eq!(part.solid_mass(0), None);
 }
+
+/// A cylinder (r = 0.5, length 2) 1.85e5 mm from the origin (brep-conformance 3.0.1, #616):
+/// its side face's foot points once scattered by the coordinates' round-off past the face's
+/// error floor, and the face had no mass. springrep 2.2.1 reads it back as below.
+#[test]
+fn far_from_origin_cylinder_answers() {
+    let read = || {
+        read_step_file(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/far_cylinder.step"),
+        )
+        .unwrap()
+    };
+    // Inertia queried first publishes the same mass.
+    let first = read();
+    let inertia = first.solid_inertia(0).expect("inertia");
+    let part = read();
+    let side = part.face_mass(2).expect("side face mass");
+    assert_eq!(part.solid_inertia(0), Some(inertia));
+    assert_eq!(first.face_mass(2), Some(side));
+    assert_eq!(first.solid_mass(0), part.solid_mass(0));
+    assert!(
+        (side[0] - 2.0 * std::f64::consts::PI).abs() < 1e-9,
+        "{side:?}"
+    );
+    let (volume, area) = part.solid_mass(0).expect("solid mass");
+    assert!((volume - 1.5707963268004335).abs() < 1e-8, "{volume}");
+    assert!((area - 7.853981633999302).abs() < 1e-8, "{area}");
+    let (_, centroid) = part.volume_centroid().expect("centroid");
+    let want = [-120748.80445187997, 139251.6384743291, 20018.935142232436];
+    assert!(geom::dist(centroid, want) < 1e-7, "{centroid:?}");
+}
+
+/// A tube (r = 0.5, wall 1e-5, length 2) 1.85e5 mm out (#616 review): its cylinders measure
+/// re-centred, but the coordinates' round-off times its area is far above 1e-9 of its tiny
+/// volume, so the solid is refused rather than answered ~1e-5 off.
+#[test]
+fn far_from_origin_thin_wall_is_refused() {
+    let part = read_step_file(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/far_thin_tube.step"),
+    )
+    .unwrap();
+    assert!(part.solid_volume_refused(0));
+    assert_eq!(part.solid_mass(0), None);
+    assert_eq!(part.volume_centroid(), None);
+    assert!(part.solid_inertia(0).is_none());
+    // A moved copy carrying the measured integrals stays refused.
+    let mut at = haecceity::step::IDENTITY;
+    at[0][3] = 1.0;
+    let moved = part.transformed_carrying_integrals(&at).unwrap();
+    assert!(moved.solid_mass(0).is_none() && moved.volume_centroid().is_none());
+    assert!(moved.solid_inertia(0).is_none());
+}

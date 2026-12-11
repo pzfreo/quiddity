@@ -215,16 +215,15 @@ fn a_wrongly_oriented_void_is_reversed() {
     }
 }
 
-/// A volume that cannot be honoured is refused everywhere (#607). `ball_wrong.step`: a 40 mm box
-/// whose spherical void (r = 7, one seam-and-pole face) faces into the material and cannot be
-/// proved inward, so the void would add volume. `inv_c.step`: the box's outer shell faces
+/// A volume that cannot be honoured is refused everywhere (#607). `inv_c.step`: the box's outer
+/// shell faces
 /// inward, with one void facing inward and one outward; no repair applies (the void repair
 /// needs an outward outer shell) and the signed volume stays negative. `m3_135.step`: a cube
 /// void with three of its six faces flipped, each with its wires, whose signed volume is about
 /// zero, so it would subtract nothing.
 #[test]
 fn an_unrepaired_void_or_negative_volume_is_refused() {
-    for name in ["ball_wrong.step", "inv_c.step", "m3_135.step"] {
+    for name in ["inv_c.step", "m3_135.step"] {
         let part = fixture(name);
         assert!(part.input_repairs().is_empty(), "{name}");
         assert!(part.solid_volume_refused(0), "{name}");
@@ -235,19 +234,26 @@ fn an_unrepaired_void_or_negative_volume_is_refused() {
 }
 
 /// A solid read from a file that still measures negative after the import's repairs is refused
-/// (#610), with or without voids: `bs1_flip.step`, a B-spline cap whose sense alone is flipped,
-/// bounds the other side of its circle facing inward, and the import cannot prove it inverted.
-/// `bs-1_flip.step` is the same flip of the larger cap: what it bounds, the small cap below
-/// z = −1 facing inward, is proved inverted and repaired, so it answers that cap's volume.
+/// (#610), with or without voids: `ho_TOR_T_F.step`, a spindle-torus half whose sense alone is
+/// flipped (signed −34.481), which the import cannot prove inverted (its anchor refuses it). `bs1_flip.step`, a B-spline
+/// cap whose sense alone is flipped, bounds the other side of its circle, the cap below z = 1,
+/// facing inward; since #609 places a single-loop B-spline cap's domain on that side, the
+/// import proves it inverted and repairs it, as it does `bs-1_flip.step`, the same flip of the
+/// larger cap, which bounds the small cap below z = −1. Each answers the cap it bounds.
 /// A copy whose senses and wires are turned after import keeps its signed volume.
 #[test]
 fn a_negative_solid_as_read_is_refused() {
-    let part = fixture("bs1_flip.step");
-    assert!(part.input_repairs().is_empty());
-    assert!(part.solid_volume_refused(0));
+    let part = fixture("ho_TOR_T_F.step");
     assert_eq!(part.solid_mass(0), None);
     assert!(part.solid_inertia(0).is_none());
     assert_eq!(part.volume_centroid(), None);
+    let part = fixture("bs1_flip.step");
+    assert_eq!(
+        part.input_repairs(),
+        ["solid 0: inverted closed shell repaired"]
+    );
+    let large = PI * 3.0 * 3.0 * (3.0 * 2.0 - 3.0) / 3.0;
+    assert!((part.solid_mass(0).unwrap().0 - large).abs() < 1e-9 * large);
     let part = fixture("bs-1_flip.step");
     assert_eq!(
         part.input_repairs(),
@@ -273,6 +279,83 @@ fn a_negative_solid_as_read_is_refused() {
     }
     let whole = 90.0 * PI + 42.643_139_347_679_615;
     assert!((fixture("cyl_apple_T.step").solid_mass(0).unwrap().0 - whole).abs() < 1e-9 * whole);
+}
+
+/// A void must lie inside its solid (#609), checked by ray parity against the outer shell.
+/// Refused: `cross_ok.step`, a 40 mm box whose correctly oriented 35 × 10 × 10 void crosses the
+/// wall at x = 20 by 5 mm (read naively 60500), and `cross_ok_rz30.step`, the same turned 30°
+/// about z; `ball_cross.step`, a ball void (r = 8, one seam face) crossing the wall at y = 20
+/// between its edges; `spline_cap_cross.step`, a B-spline sphere cap void (r = 19.9, bounded by
+/// one circle) crossing two walls; `ball18_cross_y.step`, a ball void (r = 18) crossing the wall
+/// at y = 20 by 1.5 mm between the face's grid points, found at its extreme along y. Kept:
+/// `near_wall_void.step`, a void 1e-6 mm short of the wall; `hemi_wall_rx45.step`, a hemisphere
+/// void (r = 5) 1e-3 mm from the wall, turned 45° about x; `ball18_wall_rx45.step`, that r = 18
+/// ball 1e-3 mm short of the wall, turned 45° about x; `sphere_zone_void.step`, a cylinder capped
+/// by a sphere zone bounded by two circles, with a ball void (r = 0.5) inside the zone.
+/// `ball_wrong.step` (#607), whose
+/// seam-bounded void faces into the material, is now proved inward and reversed, as its face's
+/// domain is now the whole sphere.
+#[test]
+fn a_void_crossing_its_outer_shell_is_refused() {
+    for name in [
+        "cross_ok.step",
+        "cross_ok_rz30.step",
+        "ball_cross.step",
+        "spline_cap_cross.step",
+        "ball18_cross_y.step",
+    ] {
+        let part = fixture(name);
+        assert!(part.solid_volume_refused(0), "{name}");
+        assert_eq!(part.solid_mass(0), None, "{name}");
+        assert!(part.solid_inertia(0).is_none(), "{name}");
+        assert_eq!(part.volume_centroid(), None, "{name}");
+    }
+    let hemisphere = 64000.0 - 2.0 / 3.0 * std::f64::consts::PI * 125.0;
+    let ball = 64000.0 - 4.0 / 3.0 * std::f64::consts::PI * 343.0;
+    let ball18 = 64000.0 - 4.0 / 3.0 * std::f64::consts::PI * 5832.0;
+    for (name, volume) in [
+        ("near_wall_void.step", 64000.0 - 12000.0 + 400e-6),
+        ("hemi_wall_rx45.step", hemisphere),
+        ("ball_wrong.step", ball),
+        ("ball18_wall_rx45.step", ball18),
+        ("sphere_zone_void.step", 321.096_949_135_656_8),
+    ] {
+        let (v, _) = fixture(name).solid_mass(0).unwrap();
+        assert!(
+            (v - volume).abs() <= 1e-9 * volume,
+            "{name}: {v} vs {volume}"
+        );
+    }
+}
+
+/// A sphere or spindle-torus face whose sense alone is flipped, in a solid whose volume stays
+/// positive (#619): a seamed hemisphere cap (read naively as the lower hemisphere, without its
+/// seam), and a sphere zone or spindle-torus band between two circles (read naively as the two
+/// caps outside it). Each is refused; the same solids as written keep their volumes.
+#[test]
+fn a_face_against_its_own_edges_is_refused() {
+    for name in [
+        "cyl_sph_seam_F.step",
+        "cylsphband_1.5_two_F.step",
+        "cylsphband_1.5_seam_F.step",
+        "cyltorband_1.5_two_F.step",
+    ] {
+        let part = fixture(name);
+        assert_eq!(part.solid_mass(0), None, "{name}");
+        assert_eq!(part.volume_centroid(), None, "{name}");
+    }
+    for (name, volume) in [
+        ("cyl_sph_seam_T.step", 108.0 * PI),
+        ("cylsphband_1.5_two_T.step", 102.375 * PI),
+        // π∫₀^1.5 (1 + √(4 − z²))² dz above the cylinder.
+        (
+            "cyltorband_1.5_two_T.step",
+            90.0 * PI + PI * (1.5 + 6.0 - 1.125 + 1.5 * 1.75_f64.sqrt() + 4.0 * 0.75_f64.asin()),
+        ),
+    ] {
+        let v = fixture(name).solid_mass(0).unwrap().0;
+        assert!((v - volume).abs() < 1e-9 * volume, "{name}: {v}");
+    }
 }
 
 /// Mixed senses: open faces sharing edges with opposite sides contradict each other. A box

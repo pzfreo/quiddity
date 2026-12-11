@@ -104,6 +104,23 @@ impl<'a> Classifier<'a> {
         if self.on_boundary(p) {
             return State::On;
         }
+        self.vote(p)
+    }
+
+    /// Whether the segment from *a* to *b* cleanly crosses no face, so that *b* lies on the
+    /// same side as *a* (a one-ray test, where [`Classifier::classify`] casts two or more).
+    pub(crate) fn joined(&self, a: V3, b: V3) -> bool {
+        let d = geom::sub(b, a);
+        let length = geom::norm(d);
+        length == 0.0
+            || self
+                .rays
+                .crossing_count(a, geom::scale(d, 1.0 / length), length)
+                == Some(0)
+    }
+
+    /// The rays' verdict on *p*, a point off the boundary.
+    fn vote(&self, p: V3) -> State {
         let mut votes = (0usize, 0usize);
         for dir in DIRECTIONS {
             let Some(dir) = geom::unit(dir) else { continue };
