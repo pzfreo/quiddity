@@ -1287,7 +1287,7 @@ impl Part {
     /// one the rays cannot settle decides nothing, so a void touching its solid's wall, or
     /// within 1e-6 of it, keeps its volume.
     fn void_misplaced(&self, solid: usize) -> bool {
-        use crate::classify::Classifier;
+        use crate::classify::{Classifier, State};
         let around = std::cell::OnceCell::new();
         self.declared_void_faces(solid)
             .into_iter()
@@ -1297,27 +1297,46 @@ impl Part {
                     let around = around.get_or_init(|| {
                         Classifier::for_faces(self, self.declared_outer_faces(solid).to_vec())
                     });
-                    let outside = |p: V3| around.outside(p);
                     let f = &self.faces[face];
                     let mut edges = self.face_edges(face);
                     edges.sort_unstable();
                     edges.dedup();
-                    let boundary = f.loops.iter().filter_map(|lp| lp.vertex).any(outside)
-                        || edges
-                            .iter()
-                            .any(|&e| self.edges[e].samples.iter().any(|&p| outside(p)));
-                    boundary
-                        || self.domain(face).is_some_and(|domain| {
-                            let ((u0, u1), (v0, v1)) = (domain.u_range(), domain.v_range());
-                            let at = |i: usize| (i as f64 + 0.5) / PLACEMENT_GRID as f64;
-                            (0..PLACEMENT_GRID * PLACEMENT_GRID).any(|k| {
-                                let (u, v) = (
-                                    u0 + at(k / PLACEMENT_GRID) * (u1 - u0),
-                                    v0 + at(k % PLACEMENT_GRID) * (v1 - v0),
-                                );
-                                domain.contains(u, v) && outside(f.surface.value(u, v))
-                            })
+                    let grid = self.domain(face).map(|domain| {
+                        let ((u0, u1), (v0, v1)) = (domain.u_range(), domain.v_range());
+                        let at = |i: usize| (i as f64 + 0.5) / PLACEMENT_GRID as f64;
+                        (0..PLACEMENT_GRID * PLACEMENT_GRID).filter_map(move |k| {
+                            let (u, v) = (
+                                u0 + at(k / PLACEMENT_GRID) * (u1 - u0),
+                                v0 + at(k % PLACEMENT_GRID) * (v1 - v0),
+                            );
+                            domain.contains(u, v).then(|| f.surface.value(u, v))
                         })
+                    });
+                    let points = f
+                        .loops
+                        .iter()
+                        .filter_map(|lp| lp.vertex)
+                        .chain(
+                            edges
+                                .iter()
+                                .flat_map(|&e| self.edges[e].samples.iter().copied()),
+                        )
+                        .chain(grid.into_iter().flatten());
+                    // A point joined to a point inside by a segment that cleanly crosses no
+                    // outer face is inside too, so only the others are classified.
+                    let mut inside: Option<V3> = None;
+                    for p in points {
+                        if inside.is_some_and(|q| around.joined(q, p)) {
+                            inside = Some(p);
+                            continue;
+                        }
+                        match around.classify(p) {
+                            State::Out => return true,
+                            State::In => inside = Some(p),
+                            _ => {}
+                        }
+                    }
+                    false
                 })
             })
     }

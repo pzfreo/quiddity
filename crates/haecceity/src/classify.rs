@@ -107,10 +107,16 @@ impl<'a> Classifier<'a> {
         self.vote(p)
     }
 
-    /// Whether [`Classifier::classify`] finds *p* `Out`, testing the boundary only once the rays
-    /// say so (a point inside costs no boundary test).
-    pub(crate) fn outside(&self, p: V3) -> bool {
-        self.vote(p) == State::Out && !self.on_boundary(p)
+    /// Whether the segment from *a* to *b* cleanly crosses no face, so that *b* lies on the
+    /// same side as *a* (a one-ray test, where [`Classifier::classify`] casts two or more).
+    pub(crate) fn joined(&self, a: V3, b: V3) -> bool {
+        let d = geom::sub(b, a);
+        let length = geom::norm(d);
+        length == 0.0
+            || self
+                .rays
+                .crossing_count(a, geom::scale(d, 1.0 / length), length)
+                == Some(0)
     }
 
     /// The rays' verdict on *p*, a point off the boundary.
