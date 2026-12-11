@@ -139,16 +139,34 @@ impl<'a> RayCaster<'a> {
         let face_boxes = part.ray_face_boxes.get_or_init(|| {
             (0..part.faces.len())
                 .map(|i| match &part.faces[i].surface {
-                    // A freeform face's box is sampled, so padded to be sure of it: its control
-                    // net's box is certain but can be far larger (a helix's spans its cylinder).
+                    // A freeform face's box is its control net's over the knot spans its
+                    // parameter domain (padded by 1% each way) reaches, which certainly contains
+                    // it. A box of samples, even padded, can miss a feature narrower than their
+                    // spacing (#622: a pit 15 mm deep below a box 2.3 mm tall, whose rays then
+                    // missed the pit's walls and kept a void crossing it). The whole net is
+                    // taken where the domain is unknown.
                     Surface::Freeform { surface, .. } => {
-                        let b = part.face_bounds(i);
-                        let pad = 0.02 * b.diagonal() + 1e-3;
-                        let (min, max) = surface.control_bounds();
-                        Bounds {
-                            min: [0, 1, 2].map(|k| (b.min[k] - pad).max(min[k])),
-                            max: [0, 1, 2].map(|k| (b.max[k] + pad).min(max[k])),
-                        }
+                        // (Kept within the knots where the domain is: a range past them is a
+                        // lift round a closed surface, which takes the whole net along it.)
+                        let (u0, u1, v0, v1) = surface.domain();
+                        let pad = |(a, b): (f64, f64), lo: f64, hi: f64| {
+                            let (c, d) = (a - 0.01 * (b - a), b + 0.01 * (b - a));
+                            if lo <= a && b <= hi {
+                                (c.max(lo), d.min(hi))
+                            } else {
+                                (c, d)
+                            }
+                        };
+                        let (min, max) = part.domain(i).map_or_else(
+                            || surface.control_bounds(),
+                            |d| {
+                                surface.control_bounds_over(
+                                    pad(d.u_range(), u0, u1),
+                                    pad(d.v_range(), v0, v1),
+                                )
+                            },
+                        );
+                        Bounds { min, max }
                     }
                     _ => part.face_bounds(i),
                 })

@@ -983,6 +983,7 @@ fn foot_by(
     let Surface::Freeform { surface: s, .. } = surface else {
         return Some((u, v));
     };
+    (u, v) = across_crease(s, p, (u, v), parameters);
     let (u0, u1, v0, v1) = s.domain();
     let across = |x: f64, lo: f64, hi: f64, span: f64| {
         (span.is_finite() && (x == lo || x == hi)).then_some(if x == lo { hi } else { lo })
@@ -1029,6 +1030,53 @@ fn foot_by(
         }
     }
     Some((u, v))
+}
+
+/// The inversion `(u, v)` of `p`, or the one seeded across a crease of the surface beside it
+/// where that lands at least twice as close. A crease is an interior knot of full multiplicity
+/// (the surface is only C0 there): seeded from one side, Newton stops at a stationary point of
+/// the distance on that side, which a point just past the crease has (the crease's other face
+/// leans back over it), a residual proportional to its distance from the crease away (#629: a
+/// boundary node 5e-4 past a ridge inverted 1e-3 away to the ridge's near side, with its
+/// velocity reversed, and the face's area was 2.8e-6 low). Only the creases bounding the knot
+/// span the inversion lands in are tried: the point is seeded at its mirror image across each.
+fn across_crease(
+    s: &crate::nurbs::NurbsSurface,
+    p: V3,
+    (u, v): (f64, f64),
+    parameters: &impl Fn(V3, Option<(f64, f64)>) -> Option<(f64, f64)>,
+) -> (f64, f64) {
+    let mut best = ((u, v), geom::dist(s.value(u, v), p));
+    if best.1 <= 0.0 || best.1.is_nan() {
+        return best.0;
+    }
+    for (knots, degree, x, along_u) in [
+        (&s.knots_u, s.degree_u, u, true),
+        (&s.knots_v, s.degree_v, v, false),
+    ] {
+        let lines = breaks(knots, degree);
+        let i = lines.partition_point(|&k| k <= x);
+        // The span's ends, where they are interior knots of full multiplicity.
+        let creases = [i.checked_sub(1), Some(i)]
+            .into_iter()
+            .flatten()
+            .filter(|&j| {
+                j > 0
+                    && j + 1 < lines.len()
+                    && knots.iter().filter(|&&k| k == lines[j]).count() >= degree
+            });
+        for j in creases {
+            let mirror = (2.0 * lines[j] - x).clamp(lines[0], lines[lines.len() - 1]);
+            let seed = if along_u { (mirror, v) } else { (u, mirror) };
+            if let Some(q) = parameters(p, Some(seed)) {
+                let r = geom::dist(s.value(q.0, q.1), p);
+                if r < 0.5 * best.1 {
+                    best = (q, r);
+                }
+            }
+        }
+    }
+    best.0
 }
 
 pub(crate) struct SurfaceInversion<'a> {
@@ -2269,6 +2317,8 @@ impl Part {
         } else {
             reference
         };
+        // Whether the inner integral runs along v, so the boundary integral runs over u.
+        let inner_v = along_v || cheaper.is_some();
         let inner_budget = std::cell::Cell::<Option<f64>>::new(None);
         // The area density, whose Legendre tail decides whether a spline's inner panel is
         // resolved ([`integrate_resolved`]): the observed mass's first component where mass is
@@ -2384,7 +2434,7 @@ impl Part {
                 shifts[i],
                 &term,
                 (None, rule, cut_cache),
-                u_ref,
+                (u_ref, inner_v),
             )?);
         }
         // Canonical mass validity uses its own errors, floor, refinement and loop sense,
@@ -2407,7 +2457,7 @@ impl Part {
                             },
                             cut_cache,
                         ),
-                        u_ref,
+                        (u_ref, inner_v),
                     )?;
                     if refined.1 > mass_floor {
                         *observed = Some(FaceMass::legacy(None));
@@ -2464,7 +2514,7 @@ impl Part {
                         },
                         cut_cache,
                     ),
-                    u_ref,
+                    (u_ref, inner_v),
                 )?;
                 // A panel still unresolved at the floor after the deepest halving leaves the
                 // area unknown to that scale: refused rather than reported as if exact.
@@ -2491,6 +2541,7 @@ impl Part {
     /// swept parameter area is ∮ (u − `u_ref`) dv, measured from the inner integral's reference
     /// as the terms are: where the foot point jumps along a collapsed side u = `u_ref` (its v
     /// undetermined there), neither counts the jump.
+    /// `inner_v` says the inner integral runs along v, so that the terms vary piecewise with u.
     fn boundary_integral<const N: usize>(
         &self,
         (face, boundary, recentre): (usize, Option<&DeclaredBoundary>, Option<V3>),
@@ -2498,7 +2549,7 @@ impl Part {
         shift: (f64, f64),
         term: &dyn Fn(f64, f64, f64, f64) -> Option<[f64; N]>,
         (floor, rule, cut_cache): (Option<f64>, IntegralRule, Option<&RefCell<CutCache>>),
-        u_ref: f64,
+        (u_ref, inner_v): (f64, bool),
     ) -> Option<(Panel<f64, N>, Estimate)> {
         debug_assert!(rule.observe_mass.is_none() || floor.is_none());
         let mut mass_estimate: Estimate = (0.0, 0.0);
@@ -2859,6 +2910,65 @@ impl Part {
                     }
                 });
                 cuts.dedup();
+                // A panel whose ends lie more than degree + 1 knot spans apart in the parameter
+                // the boundary integral runs over (v, with the inner integral along u) is halved
+                // until none does (#622). One control point moves degree + 1 spans of the
+                // surface, so a panel across many can sample none of a narrow feature of the
+                // net: a pit one control point deep, four spans of a 57-span face wide, lay
+                // between the 21 nodes of the panel left over once the refinement had split off
+                // one span at a kink, and the solid was measured as if flat (64000 for 63983.38
+                // mm³). Within degree + 1 spans the feature is wider than the panel's widest gap
+                // between nodes (a sixth of it), and its error estimate sees it. (Cutting at
+                // every knot line instead cost a gear's extruded flanks +50% of the part's
+                // integration, along edges whose own knots fall between the surface's.) A knot
+                // line of the other parameter only moves the inner integral's end.
+                let reach = match surface {
+                    Surface::Freeform { surface: s, .. } if inner_v => s.degree_u as u64 + 1,
+                    Surface::Freeform { surface: s, .. } => s.degree_v as u64 + 1,
+                    _ => u64::MAX,
+                };
+                let piece = |q: (f64, f64)| {
+                    let h = held(q);
+                    if inner_v { h.2 } else { h.3 }
+                };
+                let mut halves = Vec::new();
+                let mut near = last;
+                let mut prev: Option<(f64, (f64, f64))> = None;
+                for &t in &cuts {
+                    let Some(here) = at(t, prev.map_or(near, |p| p.1)) else {
+                        prev = None;
+                        continue;
+                    };
+                    near = here.1;
+                    if let Some(start) = prev {
+                        let mut stack = vec![(start, here, 0)];
+                        while let Some((a, b, depth)) = stack.pop() {
+                            if piece(a.1).abs_diff(piece(b.1)) > reach
+                                && depth < 20
+                                && halves.len() < MAX_PANELS
+                            {
+                                let mid = 0.5 * (a.0 + b.0);
+                                if let Some(m) = at(mid, a.1) {
+                                    halves.push(mid);
+                                    stack.push((m, b, depth + 1));
+                                    stack.push((a, m, depth + 1));
+                                }
+                            }
+                        }
+                    }
+                    prev = Some(here);
+                }
+                if !halves.is_empty() {
+                    cuts.extend(halves);
+                    cuts.sort_by(|a, b| {
+                        if t1 < t0 {
+                            b.total_cmp(a)
+                        } else {
+                            a.total_cmp(b)
+                        }
+                    });
+                    cuts.dedup();
+                }
             }
             let (sum, excess, size, walk) = adaptive(&cuts, walk, floor, true, &mut eval)?;
             mass_estimate.0 = mass_estimate.0.max(edge_mass.0);

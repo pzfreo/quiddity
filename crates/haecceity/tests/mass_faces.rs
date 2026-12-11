@@ -324,6 +324,33 @@ fn narrow_parameter_sheet_has_analytic_area() {
     relative(part.face_mass(0).unwrap()[1], 1e9, 1e-6);
 }
 
+/// #622: a pit one control point deep in a dense B-spline top face, narrower than the spacing
+/// of the face's samples, is measured, and a void poking into it is refused. The pit's volume
+/// is the control point's depth times the integral of its basis product, (40/57 mm)².
+#[test]
+fn a_narrow_pit_in_a_spline_face_is_measured_and_a_void_crossing_it_refused() {
+    let part = read_step_file(&common::fixtures().join("bspline_pit.step.gz")).unwrap();
+    let (volume, _) = part.solid_mass(0).unwrap();
+    relative(volume, 64000.0 - 33.75 * (40.0f64 / 57.0).powi(2), 1e-12);
+    let crossed =
+        read_step_file(&common::fixtures().join("bspline_pit_void_cross.step.gz")).unwrap();
+    assert_eq!(crossed.solid_mass(0), None);
+}
+
+/// #629: a bicubic face with a C0 knot (multiplicity 3) across v, the outer parameter of its
+/// boundary integral, has the area of an independent tensor Gauss–Legendre quadrature per knot
+/// span (24 points, 8 sub-panels; 4 sub-panels agree to 7e-14).
+#[test]
+fn a_c0_knot_across_the_outer_parameter_keeps_the_exact_area() {
+    for (name, want) in [
+        ("bspline_kink_v.step.gz", 23.250386198258425),
+        ("bspline_kink_v_flat.step.gz", 2.4213967365234996),
+    ] {
+        let part = read_step_file(&common::fixtures().join(name)).unwrap();
+        relative(part.face_mass(0).unwrap()[0], want, 1e-12);
+    }
+}
+
 #[test]
 fn rational_parameter_stretch_preserves_rectangle_integrals() {
     use haecceity::brep::{Edge, Face, Loop};
