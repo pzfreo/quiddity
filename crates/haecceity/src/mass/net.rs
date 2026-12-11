@@ -10,6 +10,7 @@
 use super::{Part, Surface, V3, edge_interval, geom};
 use crate::sampling::CHORD_TOLERANCE;
 use std::cell::RefCell;
+use std::f64::consts::{PI, TAU};
 use std::sync::OnceLock;
 
 /// What one publication of a face's mass integrated, loop by loop.
@@ -76,6 +77,11 @@ pub(super) fn recording<T>(face: usize, f: impl FnOnce() -> T) -> (T, Recorded) 
     drop(pop);
     (out, recorded)
 }
+
+/// A run of a torus face's bounding edges that is a whole parallel: its coedges, its profile
+/// angle v, whether the face's integration took the side of increasing v, and the angle about
+/// the axis it starts at.
+type Parallel<'a> = (&'a [(usize, bool)], f64, bool, f64);
 
 /// How a face's loops took their sides, against the file's.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -731,7 +737,8 @@ impl Part {
     /// gives the face the side (v above or below it) its integration took, and every other edge
     /// of the face must lie on that side. A two-circle band whose sense alone is flipped is
     /// measured as the two caps outside it, which are not one face. A ring torus's parallel
-    /// splits nothing, so it is not tested.
+    /// splits nothing; a face bounded only by whole parallels there is tested against the
+    /// winding number of its shell instead (`ring_band_against_its_shell`, #626).
     pub(super) fn sense_contradicts_edges(&self, face: usize) -> bool {
         if self.sphere_loops_contradict(face) {
             return true;
@@ -744,14 +751,14 @@ impl Part {
         else {
             return false;
         };
-        if !(minor >= major && major > 0.0 && minor.is_finite()) {
+        if !(major > 0.0 && minor > 0.0 && minor.is_finite()) {
             return false;
         }
         let Some(recorded) = self.recorded(face) else {
             return false;
         };
         // The outer sheet's (u, v): the angle about the axis, and the profile angle from the
-        // equator, which stays within (−π, π) on the outer sheet.
+        // equator, which stays within (−π, π) on a spindle's outer sheet.
         let uv = |p: V3| {
             let q = geom::sub(p, frame.origin);
             let (x, y, z) = (
@@ -764,47 +771,65 @@ impl Part {
         let tolerance =
             (1e-6 * minor + self.file_uncertainty().unwrap_or(geom::COORD_FLOOR)) / minor;
         let fc = &self.faces[face];
-        self.bounding_runs(face).iter().any(|(i, run)| {
-            let mut ds = recorded
-                .directions
-                .iter()
-                .filter(|x| x.0 == *i)
-                .map(|x| x.1);
-            let Some(d) = ds.next() else {
-                return false;
-            };
-            if ds.any(|other| other != d) {
-                return false;
-            }
-            // The run's turn about the axis and its profile angle, from its samples in order.
-            let (mut turn, mut previous) = (0.0, None::<f64>);
-            let mut v_range = (f64::INFINITY, f64::NEG_INFINITY);
-            for &(e, forward) in run {
-                let samples = &self.edges[e].samples;
-                let ordered: Box<dyn Iterator<Item = &V3>> = if forward {
-                    Box::new(samples.iter())
-                } else {
-                    Box::new(samples.iter().rev())
-                };
-                for &p in ordered {
-                    let (u, v) = uv(p);
-                    if let Some(q) = previous {
-                        let du = u - q;
-                        turn += du - std::f64::consts::TAU * (du / std::f64::consts::TAU).round();
-                    }
-                    previous = Some(u);
-                    v_range = (v_range.0.min(v), v_range.1.max(v));
+        let runs = self.bounding_runs(face);
+        // Each run that is a whole parallel: its edges, its profile angle, the side its
+        // integration took (above: towards increasing v), and the angle about the axis it
+        // starts at.
+        let parallels: Vec<Parallel<'_>> = runs
+            .iter()
+            .filter_map(|(i, run)| {
+                let mut ds = recorded
+                    .directions
+                    .iter()
+                    .filter(|x| x.0 == *i)
+                    .map(|x| x.1);
+                let d = ds.next()?;
+                if ds.any(|other| other != d) {
+                    return None;
                 }
-            }
-            // Only a whole parallel: one full turn at one profile angle.
-            if (turn.abs() - std::f64::consts::TAU).abs() > 1e-6
-                || v_range.1 - v_range.0 > tolerance
-            {
-                return false;
-            }
-            let level = 0.5 * (v_range.0 + v_range.1);
-            // The region lies to the left of a run turning in +u, in (u, v): above it.
-            let above = turn.signum() * d > 0.0;
+                // The run's turn about the axis and its profile angle, from its samples in
+                // order.
+                let (mut turn, mut previous, mut start) = (0.0, None::<f64>, None::<f64>);
+                let mut v_range = (f64::INFINITY, f64::NEG_INFINITY);
+                for &(e, forward) in run {
+                    let samples = &self.edges[e].samples;
+                    let ordered: Box<dyn Iterator<Item = &V3>> = if forward {
+                        Box::new(samples.iter())
+                    } else {
+                        Box::new(samples.iter().rev())
+                    };
+                    for &p in ordered {
+                        let (u, v) = uv(p);
+                        if let Some(q) = previous {
+                            let du = u - q;
+                            turn += du - TAU * (du / TAU).round();
+                        }
+                        previous = Some(u);
+                        start.get_or_insert(u);
+                        v_range = (v_range.0.min(v), v_range.1.max(v));
+                    }
+                }
+                // Only a whole parallel: one full turn at one profile angle.
+                ((turn.abs() - TAU).abs() <= 1e-6 && v_range.1 - v_range.0 <= tolerance).then(
+                    || {
+                        let level = 0.5 * (v_range.0 + v_range.1);
+                        // The region lies to the left of a run turning in +u, in (u, v):
+                        // above it.
+                        (
+                            run.as_slice(),
+                            level,
+                            turn.signum() * d > 0.0,
+                            start.unwrap_or(0.0),
+                        )
+                    },
+                )
+            })
+            .collect();
+        if minor < major {
+            return parallels.len() == runs.len()
+                && self.ring_band_against_its_shell(face, &parallels, tolerance);
+        }
+        parallels.iter().any(|&(run, level, above, _)| {
             fc.loops
                 .iter()
                 .flat_map(|other| &other.edges)
@@ -818,6 +843,221 @@ impl Part {
                         v > level + tolerance
                     }
                 })
+        })
+    }
+
+    /// Whether a ring-torus face bounded only by whole parallels lies against its shell
+    /// (#626). A ring torus's parallel splits nothing, so a band whose sense alone is flipped is
+    /// the rest of the torus, one face again, and nothing in the face itself shows it. Two
+    /// checks:
+    /// - the region its parallels' sides give is one interval of v, and the face's measured
+    ///   area is that interval's (else the integration measured some other region);
+    /// - the shell around it bounds a solid: a point just outside the face, along its normal,
+    ///   has winding number 0. The winding number is counted by signed ray crossings against
+    ///   the faces as measured: the torus face's within that interval, the others' within their
+    ///   trims (only where the others are on open surfaces, whose trims are their regions).
+    ///   Points are taken across the interval, at its parallels, and at its extremes along
+    ///   and radially from the axis (where a tube poking only slightly through a neighbouring
+    ///   cylinder, cone or plane first shows; the offset is kept inside such a poke); a decided
+    ///   winding number other than 0 refuses.
+    ///
+    /// A flipped band whose complement still bounds a solid (the solid as written less the
+    /// whole tube, where the tube lies inside it) is that solid, and keeps its literal value.
+    fn ring_band_against_its_shell(
+        &self,
+        face: usize,
+        parallels: &[Parallel<'_>],
+        tolerance: f64,
+    ) -> bool {
+        const DIRECTIONS: [V3; 5] = [
+            [0.5773, 0.6123, 0.5401],
+            [-0.4364, 0.8018, 0.4082],
+            [0.7061, -0.3015, 0.6396],
+            [-0.6247, -0.5217, -0.5812],
+            [0.2673, 0.5345, -0.8018],
+        ];
+        let Surface::Torus {
+            frame,
+            major,
+            minor,
+        } = self.faces[face].surface
+        else {
+            return false;
+        };
+        let Some(solid) = self.faces[face].solid.filter(|&s| s < self.solids.len()) else {
+            return false;
+        };
+        let others: Vec<usize> = self.solids[solid]
+            .faces
+            .iter()
+            .copied()
+            .filter(|&f| f != face)
+            .collect();
+        if parallels.len() < 2 || others.iter().any(|&f| self.surface_closed(f)) {
+            return false;
+        }
+        // The measured region in v: from each parallel, on its side, to the next parallel.
+        let ahead = |from: f64, to: f64, above: bool| {
+            let d = if above { to - from } else { from - to };
+            d.rem_euclid(TAU)
+        };
+        let reach = |level: f64, above: bool| {
+            parallels
+                .iter()
+                .map(|&(_, other, _, _)| ahead(level, other, above))
+                .filter(|&d| d > tolerance)
+                .fold(TAU, f64::min)
+        };
+        // Some(inside) for a profile angle, None within the tolerance of a parallel.
+        let inside = |v: f64| {
+            if parallels.iter().any(|&(_, level, _, _)| {
+                let d = (v - level).rem_euclid(TAU);
+                d.min(TAU - d) <= 4.0 * tolerance
+            }) {
+                return None;
+            }
+            Some(
+                parallels
+                    .iter()
+                    .any(|&(_, level, above, _)| ahead(level, v, above) < reach(level, above)),
+            )
+        };
+        let at = |u: f64, v: f64| {
+            let (su, cu) = u.sin_cos();
+            let radial = geom::add(geom::scale(frame.x, cu), geom::scale(frame.y, su));
+            geom::add(
+                frame.origin,
+                geom::add(
+                    geom::scale(radial, major + minor * v.cos()),
+                    geom::scale(frame.z, minor * v.sin()),
+                ),
+            )
+        };
+        let profile = |q: V3| {
+            let q = geom::sub(q, frame.origin);
+            let z = geom::dot(q, frame.z);
+            let rho = geom::norm(geom::sub(q, geom::scale(frame.z, z)));
+            z.atan2(rho - major)
+        };
+        let normal = |f: usize, q: V3| {
+            let (u, v) = self.faces[f].surface.parameters(q, None)?;
+            self.face_normal(f, u, v)
+        };
+        let caster = crate::rays::RayCaster::for_faces(self, others.clone());
+        let extent = caster.bounds().diagonal() + 2.0 * (major + minor);
+        // The shell's winding number about `p` along `dir`; None where the ray is not clean.
+        let winding = |p: V3, dir: V3| -> Option<i64> {
+            let t_max = 2.0 * (extent + geom::dist(p, frame.origin));
+            let mut w = 0i64;
+            let mut count = |n: V3| {
+                let c = geom::dot(n, dir);
+                (c.abs() > 1e-3).then(|| w += if c > 0.0 { 1 } else { -1 })
+            };
+            for hit in caster.clean_hits(p, dir, t_max)? {
+                let q = geom::add(p, geom::scale(dir, hit.t));
+                count(normal(hit.face, q)?)?;
+            }
+            let (ts, tangent) = self.faces[face].surface.ray_hits(p, dir, t_max)?;
+            if tangent {
+                return None;
+            }
+            for t in ts {
+                let q = geom::add(p, geom::scale(dir, t));
+                if inside(profile(q))? {
+                    count(normal(face, q)?)?;
+                }
+            }
+            Some(w)
+        };
+        let (_, level, above, _) = parallels[0];
+        let length = reach(level, above);
+        // The measured region is the interval of v the parallels' sides give: one interval,
+        // reached from every parallel, whose area (2πr ∫ (R + r cos v) dv) the face's measured
+        // area must be. Otherwise the integration measured some other region.
+        let (low, high) = if above {
+            (level, level + length)
+        } else {
+            (level - length, level)
+        };
+        let one_interval = parallels.iter().all(|&(_, other, side, _)| {
+            let back = reach(other, side);
+            let end = if side { other + back } else { other - back };
+            let ends = |a: f64, b: f64| {
+                let d = (a - b).rem_euclid(TAU);
+                d.min(TAU - d) <= 4.0 * tolerance
+            };
+            // Each parallel is an end of the interval, and its side runs into it.
+            (ends(other, low) && ends(end, high) && side)
+                || (ends(other, high) && ends(end, low) && !side)
+        });
+        let area = TAU * minor * (major * (high - low) + minor * (high.sin() - low.sin()));
+        let measured = self.raw_face_terms(face).map(|t| t[0]);
+        if !one_interval || !measured.is_some_and(|m| (m - area).abs() <= 1e-6 * area.max(m.abs()))
+        {
+            return true;
+        }
+        let h = 1e-3 * minor;
+        // Where to look: a grid across the interval; the region's extremes along the axis and
+        // radially (v = 0, ±π/2, π: where a coaxial cylinder or cone, or a plane square to the
+        // axis, is first poked through), each moved to the interval's nearer end when outside
+        // it; and the parallels themselves, on the measured side.
+        let step = 64.0 * tolerance;
+        let (start, end) = if above {
+            (low + step, high - step)
+        } else {
+            (high - step, low + step)
+        };
+        let mut vs: Vec<f64> = (1..12)
+            .map(|k| level + if above { 1.0 } else { -1.0 } * length * f64::from(k) / 12.0)
+            .collect();
+        vs.extend([start, end]);
+        for target in [0.0, 0.5 * PI, PI, -0.5 * PI] {
+            vs.push(match inside(target) {
+                Some(true) => target,
+                _ => {
+                    let gap = |v: f64| {
+                        let d = (target - v).rem_euclid(TAU);
+                        d.min(TAU - d)
+                    };
+                    if gap(start) <= gap(end) { start } else { end }
+                }
+            });
+        }
+        vs.iter().any(|&v| {
+            [0.37, 3.3].iter().any(|&u: &f64| {
+                let x = at(u, v);
+                let Some(n) = normal(face, x) else {
+                    return false;
+                };
+                // Just outside the face, but not past another face's surface where the torus
+                // pokes through it by less than h: halfway into the poke.
+                let offset = others
+                    .iter()
+                    .filter_map(|&f| {
+                        let (pu, pv) = self.faces[f].surface.parameters(x, None)?;
+                        let q = self.faces[f].surface.value(pu, pv);
+                        let depth = geom::dot(geom::sub(x, q), self.face_normal(f, pu, pv)?);
+                        (depth > 1e-9 * minor).then_some(0.5 * depth)
+                    })
+                    .fold(h, f64::min);
+                let p = geom::add(x, geom::scale(n, offset));
+                // Two clean rays agreeing, and none disagreeing, decide.
+                let mut seen: Option<i64> = None;
+                let mut agreed = 0;
+                for dir in DIRECTIONS {
+                    let Some(dir) = geom::unit(dir) else { continue };
+                    match (winding(p, dir), seen) {
+                        (None, _) => {}
+                        (Some(w), None) => {
+                            seen = Some(w);
+                            agreed = 1;
+                        }
+                        (Some(w), Some(s)) if w == s => agreed += 1,
+                        (Some(_), Some(_)) => return false,
+                    }
+                }
+                agreed >= 2 && seen != Some(0)
+            })
         })
     }
 
