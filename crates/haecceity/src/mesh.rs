@@ -2186,7 +2186,8 @@ fn close_pole_run(
     let (Some(ia), Some(ip), Some(ib)) = (find(a), find(p), find(b)) else {
         return;
     };
-    // The loop's chords from `a` to `b`: its edges' plan points in loop order, the shorter way.
+    // The loop's chords from `a` to `b`: its edges' plan points in loop order, the way round
+    // whose points between them the stretch left out (none of them in the face's mesh).
     let Some(chain) = part.faces[face].loops.iter().find_map(|lp| {
         let mut points: Vec<(BoundaryPoint, V3)> = Vec::new();
         for &(e, forward) in &lp.edges {
@@ -2210,19 +2211,20 @@ fn close_pole_run(
         let i = points.iter().position(|q| q.0 == a)?;
         let j = points.iter().position(|q| q.0 == b)?;
         let ahead = (j + n - i) % n;
-        Some(if ahead <= n - ahead {
-            (0..=ahead).map(|s| points[(i + s) % n]).collect::<Vec<_>>()
-        } else {
-            (0..=n - ahead).map(|s| points[(i + n - s) % n]).collect()
-        })
+        let forward: Vec<_> = (0..=ahead).map(|s| points[(i + s) % n]).collect();
+        let backward: Vec<_> = (0..=n - ahead).map(|s| points[(i + n - s) % n]).collect();
+        let left_out =
+            |c: &Vec<(BoundaryPoint, V3)>| c[1..c.len() - 1].iter().all(|q| find(q.0).is_none());
+        match (left_out(&forward), left_out(&backward)) {
+            (true, true) if backward.len() < forward.len() => Some(backward),
+            (true, _) => Some(forward),
+            (false, true) => Some(backward),
+            (false, false) => None,
+        }
     }) else {
         return;
     };
-    // The points between `a` and `b` are the ones the stretch left out: one the face has is not.
     let inner = &chain[1..chain.len() - 1];
-    if inner.iter().any(|q| find(q.0).is_some()) {
-        return;
-    }
     // The side between `a` and the pole's direction in the face's triangle on it; the fan
     // faces as the surface does there (outward, as the triangles are wound).
     let Some(a_to_pole) = mesh.triangles.iter().find_map(|&t| {
