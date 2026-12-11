@@ -10,7 +10,7 @@
 use super::{Part, Surface, V3, edge_interval, geom};
 use crate::sampling::CHORD_TOLERANCE;
 use std::cell::RefCell;
-use std::f64::consts::TAU;
+use std::f64::consts::{PI, TAU};
 use std::sync::OnceLock;
 
 /// What one publication of a face's mass integrated, loop by loop.
@@ -856,7 +856,10 @@ impl Part {
     ///   has winding number 0. The winding number is counted by signed ray crossings against
     ///   the faces as measured: the torus face's within that interval, the others' within their
     ///   trims (only where the others are on open surfaces, whose trims are their regions).
-    ///   Points are taken across the interval; a decided winding number other than 0 refuses.
+    ///   Points are taken across the interval, at its parallels, and at its extremes along
+    ///   and radially from the axis (where a tube poking only slightly through a neighbouring
+    ///   cylinder, cone or plane first shows; the offset is kept inside such a poke); a decided
+    ///   winding number other than 0 refuses.
     ///
     /// A flipped band whose complement still bounds a solid (the solid as written less the
     /// whole tube, where the tube lies inside it) is that solid, and keeps its literal value.
@@ -940,7 +943,7 @@ impl Part {
             let (u, v) = self.faces[f].surface.parameters(q, None)?;
             self.face_normal(f, u, v)
         };
-        let caster = crate::rays::RayCaster::for_faces(self, others);
+        let caster = crate::rays::RayCaster::for_faces(self, others.clone());
         let extent = caster.bounds().diagonal() + 2.0 * (major + minor);
         // The shell's winding number about `p` along `dir`; None where the ray is not clean.
         let winding = |p: V3, dir: V3| -> Option<i64> {
@@ -994,15 +997,50 @@ impl Part {
             return true;
         }
         let h = 1e-3 * minor;
-        (1..12).any(|k| {
-            let f = f64::from(k) / 12.0;
-            let v = level + if above { f } else { -f } * length;
+        // Where to look: a grid across the interval; the region's extremes along the axis and
+        // radially (v = 0, ±π/2, π: where a coaxial cylinder or cone, or a plane square to the
+        // axis, is first poked through), each moved to the interval's nearer end when outside
+        // it; and the parallels themselves, on the measured side.
+        let step = 64.0 * tolerance;
+        let (start, end) = if above {
+            (low + step, high - step)
+        } else {
+            (high - step, low + step)
+        };
+        let mut vs: Vec<f64> = (1..12)
+            .map(|k| level + if above { 1.0 } else { -1.0 } * length * f64::from(k) / 12.0)
+            .collect();
+        vs.extend([start, end]);
+        for target in [0.0, 0.5 * PI, PI, -0.5 * PI] {
+            vs.push(match inside(target) {
+                Some(true) => target,
+                _ => {
+                    let gap = |v: f64| {
+                        let d = (target - v).rem_euclid(TAU);
+                        d.min(TAU - d)
+                    };
+                    if gap(start) <= gap(end) { start } else { end }
+                }
+            });
+        }
+        vs.iter().any(|&v| {
             [0.37, 3.3].iter().any(|&u: &f64| {
                 let x = at(u, v);
                 let Some(n) = normal(face, x) else {
                     return false;
                 };
-                let p = geom::add(x, geom::scale(n, h));
+                // Just outside the face, but not past another face's surface where the torus
+                // pokes through it by less than h: halfway into the poke.
+                let offset = others
+                    .iter()
+                    .filter_map(|&f| {
+                        let (pu, pv) = self.faces[f].surface.parameters(x, None)?;
+                        let q = self.faces[f].surface.value(pu, pv);
+                        let depth = geom::dot(geom::sub(x, q), self.face_normal(f, pu, pv)?);
+                        (depth > 1e-9 * minor).then_some(0.5 * depth)
+                    })
+                    .fold(h, f64::min);
+                let p = geom::add(x, geom::scale(n, offset));
                 // Two clean rays agreeing, and none disagreeing, decide.
                 let mut seen: Option<i64> = None;
                 let mut agreed = 0;

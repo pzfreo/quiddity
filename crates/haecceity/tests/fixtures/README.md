@@ -115,4 +115,8 @@ naively 240.705). `cring_-0.5_0.6_two_T.step` and `cring_-0.5_0.6_two_F.step` (#
 review's `gen619c.py`, kept in `~/quiddity-refs/ring-torus-band/`) are a cylinder (r = 2 + √0.75,
 height 10) capped by the band −0.5 ≤ z ≤ 0.6 of a ring torus (R = 2, r = 1) between two
 parallels and a disk, volume 288.045; in `_F` the band's sense alone is flipped (read naively
-248.567, the rest of the torus, whose inner side crosses the disk).
+248.567, the rest of the torus, whose inner side crosses the disk). `p_cyl_0.01_F.step` (#626, from
+that review's `gen2.py`) is a cylinder (r = 2 + √(1 − 0.01²), from z = −9.99 to 0.01) capped by
+the band 0.01 ≤ z ≤ 0.7 of the same ring torus, a cylinder (r = 2 + √0.51, height 3) and a disk,
+volume 370.529, with the band's sense alone flipped: the rest of the tube pokes through the
+lower cylinder by 5·10⁻⁵, and it reads naively 331.050.

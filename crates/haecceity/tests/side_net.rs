@@ -287,6 +287,7 @@ fn a_face_against_its_own_edges_is_refused() {
         "cylsphband_1.5_seam_F.step",
         "cyltorband_1.5_two_F.step",
         "cring_-0.5_0.6_two_F.step",
+        "p_cyl_0.01_F.step",
     ] {
         let part = fixture(name);
         assert_eq!(part.solid_mass(0), None, "{name}");
