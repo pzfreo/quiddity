@@ -39,11 +39,15 @@
 //!    reversed face points against. Points that are one point in space (a pole's parameter
 //!    line, the two sides of a cut) are one vertex. A sliver, or any triangle larger than a
 //!    speck, folded against the surface is left out and counted ([`FaceMesh::folded_dropped`]);
-//!    a triangle too thin to see that is not folded is kept.
+//!    a triangle too thin to see that is not folded is kept. A face whose triangles still fold over its own boundary chords (a ribbon narrower than
+//!    their sag across it) has its edges unthinned, down to their samples, and every face on
+//!    them meshed again.
 //!
 //! Honest failure: a face whose surface did not resolve, whose loops do not close or collapse,
 //! whose boundary crosses itself in parameter space even unthinned, whose boundary jumps across
-//! the surface, or whose periodic loops cannot be cut is refused with the reason
+//! the surface, whose triangles fold over its boundary chords even unthinned (a sliver narrower
+//! than its edges' samples' chords sag across it), or whose periodic loops cannot be cut is
+//! refused with the reason
 //! ([`MeshRefusal`]). No patch is guessed, and no face is dropped silently.
 //!
 //! The method is specify-core-rust's stand-in (its `triangulate.rs`, upstream need U4), with
@@ -70,7 +74,9 @@ const MAX_ROUNDS: usize = 40;
 const MAX_VERTICES: usize = 60_000;
 /// A face's mesh, with the edge samples (edge, sample) it asks its edges to keep (see
 /// `PartMesher::force_splits`), or why it was refused.
-type Meshed = Result<(FaceMesh, Vec<(usize, usize)>), String>;
+/// The flag: some triangle on three edge points folded over the face's own boundary chords (see
+/// `Mesher::finish`).
+type Meshed = Result<(FaceMesh, Vec<(usize, usize)>, bool), String>;
 /// Rounds of meshing again after keeping an edge sample inside each boundary chord a folded
 /// triangle stood on (see `PartMesher::force_splits`).
 const SPLIT_ROUNDS: usize = 6;
@@ -485,10 +491,44 @@ pub fn tie_work() -> usize {
     TIE_WORK.with(std::cell::Cell::get)
 }
 
+/// Whether a face's edges are thinned less (see [`BOUNDARY_LEVELS`]) and it is meshed again:
+/// `Some(false)` where its boundary crosses itself in parameter space (one level less),
+/// `Some(true)` where a triangle folded over its own boundary chords (down to the samples
+/// themselves: the face is narrower than its chords' sag across it, a thread's run-out ribbon
+/// a few micrometres wide beside chords that sag a hundredth of a millimetre, #639, and only
+/// the samples' own spacing comes near its width).
+fn thin_less(result: &Meshed) -> Option<bool> {
+    match result {
+        Err(why) => (why == CROSSES).then_some(false),
+        Ok((_, _, folded)) => folded.then_some(true),
+    }
+}
+
+/// Why a face whose edges were unthinned for its folds (see [`thin_less`]) is refused: its
+/// triangles still fold over its boundary chords, and those left out cover a tenth of what is
+/// kept or more. The face is narrower than even its edges' samples' chords sag across it (a
+/// thread's run-out sliver a few micrometres wide beside samples a tenth of a millimetre
+/// apart, #639): no triangulation of those points stands for it.
+fn narrower_than_chords(result: &Meshed) -> Option<String> {
+    let Ok((mesh, _, true)) = result else {
+        return None;
+    };
+    let (kept, folded) = (mesh.area(), mesh.folded_dropped.1);
+    (folded >= 0.1 * kept).then(|| {
+        format!(
+            "it is narrower than its boundary chords' sag across it (triangles folded over them \
+             cover {folded:.3e}, beside {kept:.3e} kept)"
+        )
+    })
+}
+
 impl PartMesher<'_> {
     fn triangulate(&mut self, face: usize) -> Result<FaceMesh, String> {
         let mut result = Err(CROSSES.to_owned());
-        for level in 0..BOUNDARY_LEVELS.len() {
+        let mut level = 0;
+        // The face's mesh before its edges were unthinned for its folds (see `thin_less`).
+        let mut thinned = None;
+        while level < BOUNDARY_LEVELS.len() {
             result = self.face(face, &|_| level);
             for _ in 0..SPLIT_ROUNDS {
                 let added = self.force_splits(&result);
@@ -504,18 +544,32 @@ impl PartMesher<'_> {
                 }
                 result = split;
             }
-            if !matches!(&result, Err(why) if why == CROSSES) {
-                break;
+            match thin_less(&result) {
+                None => break,
+                Some(false) => level += 1,
+                Some(true) if thinned.is_none() && level + 1 < BOUNDARY_LEVELS.len() => {
+                    level = BOUNDARY_LEVELS.len() - 1;
+                    thinned = Some(result.clone());
+                }
+                Some(true) => break,
             }
         }
-        result.map(|(mesh, _)| mesh)
+        if let Some(thinned) = thinned {
+            // Unthinned, as in `mesh`, unless that leaves the face unmeshed.
+            if result.is_err() {
+                result = thinned;
+            } else if let Some(why) = narrower_than_chords(&result) {
+                return Err(why);
+            }
+        }
+        result.map(|(mesh, _, _)| mesh)
     }
 
     /// Keeps, in each edge's plan, the samples the meshed faces asked for: one inside each
     /// boundary chord a triangle facing against the surface stood on (see `finish`). Returns
     /// the samples newly kept; the plans of those edges are made again.
     fn force_splits(&mut self, result: &Meshed) -> Vec<(usize, usize)> {
-        let Ok((_, splits)) = result else {
+        let Ok((_, splits, _)) = result else {
             return Vec::new();
         };
         let mut added = Vec::new();
@@ -668,10 +722,53 @@ impl PartMesher<'_> {
                 }
             }
         }
+        // A face still folded over its own boundary chords is narrower than their sag across it:
+        // its edges are unthinned (see `thin_less`) and every face on them meshed again, unless
+        // that leaves a meshed face unmeshed.
+        let finest = BOUNDARY_LEVELS.len() - 1;
+        let folded: Vec<usize> = (0..n)
+            .filter(|&f| out[f].as_ref().and_then(thin_less) == Some(true))
+            .filter(|&f| part.face_edges(f).iter().any(|&e| level[e] < finest))
+            .collect();
+        let narrow: std::collections::BTreeSet<usize> = folded
+            .iter()
+            .flat_map(|&f| part.face_edges(f))
+            .filter(|&e| level[e] < finest)
+            .collect();
+        if !narrow.is_empty() {
+            for &e in &narrow {
+                level[e] = finest;
+            }
+            let faces: std::collections::BTreeSet<usize> = narrow
+                .iter()
+                .flat_map(|&e| edge_faces[e].iter().copied())
+                .collect();
+            let before: Vec<(usize, Option<Meshed>)> = faces
+                .iter()
+                .map(|&g| (g, std::mem::take(&mut out[g])))
+                .collect();
+            for &g in &faces {
+                out[g] = Some(self.face(g, &|e| level[e]));
+            }
+            if before
+                .iter()
+                .any(|(g, r)| matches!(r, Some(Ok(_))) && !matches!(out[*g], Some(Ok(_))))
+            {
+                for (g, r) in before {
+                    out[g] = r;
+                }
+            } else {
+                for f in folded {
+                    if let Some(why) = out[f].as_ref().and_then(narrower_than_chords) {
+                        out[f] = Some(Err(why));
+                    }
+                }
+            }
+        }
         out.into_iter()
             .map(|r| {
                 r.unwrap_or_else(|| Err("the face was not meshed".into()))
-                    .map(|(mesh, _)| mesh)
+                    .map(|(mesh, _, _)| mesh)
                     .map_err(|reason| MeshRefusal { reason })
             })
             .collect()
@@ -1394,7 +1491,7 @@ impl<'a> PartMesher<'a> {
             .iter()
             .map(|&e| (e, &self.plans[&(e, level(e))]))
             .collect();
-        let (mesh, sides) = triangulate_face(
+        let (mesh, sides, folded) = triangulate_face(
             part,
             face,
             setup,
@@ -1407,7 +1504,7 @@ impl<'a> PartMesher<'a> {
             .into_iter()
             .filter_map(|side| split_sample(part, &self.alias, &plans, &edges, side))
             .collect();
-        Ok((mesh, splits))
+        Ok((mesh, splits, folded))
     }
 }
 
@@ -1583,7 +1680,7 @@ fn triangulate_face(
     alias: &[usize],
     deflection: f64,
     angular: f64,
-) -> Result<(FaceMesh, Vec<[BoundaryPoint; 2]>), String> {
+) -> Result<(FaceMesh, Vec<[BoundaryPoint; 2]>, bool), String> {
     let f = &part.faces[face];
     let sheet = setup.sheet;
     let surface = sheet.surface;
@@ -1791,14 +1888,14 @@ fn triangulate_face(
     } else {
         true
     };
-    let (mut mesh, mut sides) = mesher.finish(f.reversed, deflection);
+    let (mut mesh, mut sides, folded) = mesher.finish(f.reversed, deflection);
     mesh.converged = converged;
     // A face refinement stopped short of the deflections folds where it stopped, not on its
     // boundary chords: dividing them does not help, and each try meshes the face again.
     if !converged {
         sides.clear();
     }
-    Ok((mesh, sides))
+    Ok((mesh, sides, folded && converged))
 }
 
 /// The edge sample to keep inside the chord `side` of a face's boundary (two consecutive
@@ -3949,7 +4046,7 @@ impl<'a> Mesher<'a> {
 
     /// The inside triangles on the surface, wound outward, with degenerate ones (no area in
     /// space: two corners one point, as on a pole) left out.
-    fn finish(self, reversed: bool, deflection: f64) -> (FaceMesh, Vec<[BoundaryPoint; 2]>) {
+    fn finish(self, reversed: bool, deflection: f64) -> (FaceMesh, Vec<[BoundaryPoint; 2]>, bool) {
         let mut index = vec![usize::MAX; self.cdt.num_vertices()];
         let mut by_key: BTreeMap<Key, usize> = BTreeMap::new();
         let mut points = Vec::new();
@@ -3958,6 +4055,9 @@ impl<'a> Mesher<'a> {
         let mut triangles = Vec::new();
         // A triangle folded against the surface is left out and counted (see `left_out`).
         let mut folded_dropped = (0, 0.0);
+        // A triangle on three edge points left out as folded, not facing against the surface: a
+        // sliver over the face's own boundary chords (see `thin_less`).
+        let mut over_chords = false;
         let mut sides = Vec::new();
         let mut inside = self.triangles(&[]);
         self.flip_low_ears(&mut inside, deflection);
@@ -3968,6 +4068,8 @@ impl<'a> Mesher<'a> {
             if let Some((area, against)) = self.left_out(nodes, deflection) {
                 folded_dropped.0 += 1;
                 folded_dropped.1 += area;
+                over_chords |=
+                    !against && nodes.iter().all(|n| matches!(n.key, Some(Key::Shared(_))));
                 if against {
                     // Its boundary chords on an edge are divided, if the edge has a sample
                     // inside them, and the face meshed again (see `PartMesher::force_splits`).
@@ -4028,6 +4130,7 @@ impl<'a> Mesher<'a> {
                 folded_dropped,
             },
             sides,
+            over_chords,
         )
     }
 }
