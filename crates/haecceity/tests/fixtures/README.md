@@ -111,7 +111,15 @@ the zone's sense alone is flipped (read naively 208.52, as the two caps outside 
 `cyltorband_1.5_two_T.step` and `cyltorband_1.5_two_F.step` (#619, same `gen3.py`) cap it with
 the band 0 ≤ z ≤ 1.5 of the spindle torus (R = 1, r = 2) between two circles and a disk, volume
 90π + π∫₀^1.5 (1 + √(4 − z²))² dz = 319.662; in `_F` the band's sense alone is flipped (read
-naively 240.705).
+naively 240.705). `cring_-0.5_0.6_two_T.step` and `cring_-0.5_0.6_two_F.step` (#626, from the #619
+review's `gen619c.py`, kept in `~/quiddity-refs/ring-torus-band/`) are a cylinder (r = 2 + √0.75,
+height 10) capped by the band −0.5 ≤ z ≤ 0.6 of a ring torus (R = 2, r = 1) between two
+parallels and a disk, volume 288.045; in `_F` the band's sense alone is flipped (read naively
+248.567, the rest of the torus, whose inner side crosses the disk). `p_cyl_0.01_F.step` (#626, from
+that review's `gen2.py`) is a cylinder (r = 2 + √(1 − 0.01²), from z = −9.99 to 0.01) capped by
+the band 0.01 ≤ z ≤ 0.7 of the same ring torus, a cylinder (r = 2 + √0.51, height 3) and a disk,
+volume 370.529, with the band's sense alone flipped: the rest of the tube pokes through the
+lower cylinder by 5·10⁻⁵, and it reads naively 331.050.
 For #609, from the #607 and #609 reviews' generators (`rv607g/gen.py`, `rv609/gen.py`, synthetic):
 `cross_ok.step` is the box with a correctly oriented void from (−10, −5, −5) to (25, 5, 5),
 crossing the wall at x = 20 (read naively 60500); `cross_ok_rz30.step` is it turned 30° about z.

@@ -412,6 +412,12 @@ impl<'a> RayCaster<'a> {
     /// edge (where its neighbours may both claim, or both miss, the crossing), or crosses two
     /// faces at one point (faces lying on each other, as where two solids touch).
     pub fn crossing_count(&self, origin: V3, dir: V3, t_max: f64) -> Option<usize> {
+        self.clean_hits(origin, dir, t_max).map(|hits| hits.len())
+    }
+
+    /// The ray's crossings, nearest first, where [`Self::crossing_count`] trusts them; `None`
+    /// where it does not.
+    pub fn clean_hits(&self, origin: V3, dir: V3, t_max: f64) -> Option<Vec<Hit>> {
         let (crossings, in_surface) = self.crossings(origin, dir, t_max)?;
         let clean = !in_surface
             && crossings
@@ -420,7 +426,7 @@ impl<'a> RayCaster<'a> {
             && crossings
                 .windows(2)
                 .all(|w| w[1].hit.t - w[0].hit.t > self.edge_tol);
-        clean.then_some(crossings.len())
+        clean.then(|| crossings.into_iter().map(|c| c.hit).collect())
     }
 
     /// The crossings along a ray, nearest first, with whether the ray lies in a surface. A
