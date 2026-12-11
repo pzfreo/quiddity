@@ -57,9 +57,14 @@ fn check(part: &Part, file: &str) -> Outcome {
 }
 
 /// The faces of the corpus the anchor refuses, with their reasons (a change must be made here, so
-/// the count is seen to move): one whose centre is outside and whose mesh is refused
-/// (tests/mesh.rs `KNOWN_REFUSALS`).
+/// the count is seen to move): faces whose centre is outside and whose mesh is refused
+/// (tests/mesh.rs `KNOWN_REFUSALS`). threaded_connector_109 face 3 is a thread run-out sliver
+/// about 4e-9 mm wide whose mesh is refused since #639; main anchored it from triangles folded
+/// over the gap between its two sides' chords, not on the face.
 const REFUSED: &[&str] = &[
+    "cadgenbench/threaded_connector_109.step face 3: its centre is outside it and it is narrower \
+     than its boundary chords' sag across it (triangles folded over them cover 1.085e-3, beside \
+     1.707e-3 kept)",
     "cadgenbench_inputs/cgb202.step.gz face 399: its centre is outside it and its boundary \
      crosses itself in parameter space",
 ];

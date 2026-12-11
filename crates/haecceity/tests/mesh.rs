@@ -52,11 +52,6 @@ const ANGULAR: f64 = 0.3;
 /// out none.
 const KNOWN_FOLDED: &[(&str, f64, &str)] = &[
     (
-        "cadgenbench/threaded_connector_109.step",
-        0.15,
-        "thread run-out ribbons a few microns wide, narrower than their boundary chords' sag",
-    ),
-    (
         "cadgenbench_inputs/cgb202.step.gz",
         0.025,
         "B-splines with a collapsed side: edges along it stand off the surface by more than the \
@@ -112,6 +107,12 @@ const KNOWN_LEAKY: &[(&str, usize, usize, &str)] = &[(
 )];
 
 const KNOWN_REFUSALS: &[(&str, &[usize])] = &[
+    // Thread run-out slivers at most 0.02 µm wide beside edge samples 0.16 mm apart, whose
+    // chords sag 0.06 µm across them: folded over their chords even unthinned (#639).
+    (
+        "cadgenbench/threaded_connector_109.step",
+        &[3, 16, 138, 140],
+    ),
     ("cadgenbench_inputs/cgb202.step.gz", &[399]),
     ("inventory_refusal/14052.step.gz", &[1]),
 ];
@@ -488,7 +489,9 @@ fn assert_outward_mesh(part: &Part, face: usize, mesh: &FaceMesh, d: f64) {
 }
 
 /// Integral knot panels must not stagger the opposite sides of a narrow ribbon
-/// when the part's incident faces share an edge sampling plan.
+/// when the part's incident faces share an edge sampling plan. A run-out ribbon a few µm wide
+/// whose thinned chords sagged across it (faces 8, 10, 143: three times their area, folded) has
+/// its edges unthinned; one narrower than even its samples' chords sag is refused (#639).
 #[test]
 fn whole_part_mesh_preserves_narrow_selected_ribbons() {
     let Some(dir) = common::corpus_dir() else {
@@ -505,6 +508,9 @@ fn whole_part_mesh_preserves_narrow_selected_ribbons() {
         (136, 20024),
         (142, 20284),
         (141, 20250),
+        (8, 3924),
+        (10, 3934),
+        (143, 20317),
     ] {
         assert_eq!(part.face_source(face).unwrap().entity, entity);
         let mesh = meshes[face].as_ref().unwrap();
@@ -517,11 +523,13 @@ fn whole_part_mesh_preserves_narrow_selected_ribbons() {
         );
         assert_eq!(mesh.folded_dropped.0, 0, "face {face} folded");
     }
-    // These two distinct, already inaccurate faces gained inward triangles
-    // with 192 starting segments. Check orientation independently of area.
-    for (face, entity) in [(16, 4301), (138, 20128)] {
+    for (face, entity) in [(3, 1782), (16, 4301), (138, 20128), (140, 20198)] {
         assert_eq!(part.face_source(face).unwrap().entity, entity);
-        assert_outward_mesh(&part, face, meshes[face].as_ref().unwrap(), d);
+        let why = meshes[face].as_ref().unwrap_err().reason.clone();
+        assert!(
+            why.starts_with("it is narrower than its boundary chords' sag"),
+            "face {face}: {why}"
+        );
     }
 }
 
