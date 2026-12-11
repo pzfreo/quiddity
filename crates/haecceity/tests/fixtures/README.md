@@ -159,3 +159,20 @@ coordinates' round-off times its area allows, so the solid is refused.
 `queries/curvature-on-spheres`, file `curvatures-587ac19254253518.3ab04099d5927852.step`, written
 by springrep, unchanged: a ball of radius 4.394143392056794 whose one face is bounded by a seam
 meridian alone, used once each way from pole to pole (area 4πr² = 242.64, volume 355.40).
+
+## Paraboloid tip and half lemon (#599)
+
+Both are brep-conformance 3.0.1 (MIT/Apache-2.0, synthetic) cases written by springrep 2.2.1
+(adapter `54d8ab2e`), unchanged.
+
+`paraboloid_tip.step` is case `booleans/degenerate/conic-meridian-cut-near-its-pole`, file
+`paraboloid-tips-44786d56e997a44c.0d5d145bf97ad721.step`: the paraboloid ρ² = 8z (a degree-2
+B-spline meridian swept by SURFACE_OF_REVOLUTION) cut by a plane normal to its axis 1e-4 from
+the apex (9.9999999999943962e-5 from the written numbers), with a seam to the apex. Volume
+π·8h²/2 = 1.2566370614345e-7, area 0.0050265796613987.
+
+`half_lemon.step` is case `booleans/lemon-and-apple`, file
+`lemons-and-apples-dccd907bf4b71bc5.4da3b71c4e7b8701.step`: a circle of radius 5 whose centre lies
+3 from the axis, its arc between the poles (4 either side) revolved as a rational B-spline, halved
+by a plane through the axis. Its one loop is the two meridians, pole to pole, with no seam.
+Volume 28.649833738686298, area 60.632951706188067 (closed forms in the test).

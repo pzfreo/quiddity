@@ -815,3 +815,45 @@ ENDSEC;\nEND-ISO-10303-21;\n",
         );
     }
 }
+
+/// Issue #599: two brep-conformance 3.0.1 revolved solids (README) that refused mass.
+/// `paraboloid_tip.step` is a paraboloid ρ² = 8z cut by a plane 1e-4 below its apex: its rim,
+/// 0.03 mm from the apex, inverted to the apex itself (Newton stops on a collapsed side), so the
+/// cap's side could not be read. `half_lemon.step` is a lemon (a circle of radius 5 whose centre
+/// lies 3 from the axis, revolved) halved through its axis: its loop's two meridians jump half a
+/// turn at each pole, read as a loop winding round the axis through both poles, which is
+/// refused. Both must have their exact volume and area.
+#[test]
+fn a_paraboloid_tip_and_a_half_lemon_have_their_exact_mass() {
+    let at = |name: &str| {
+        haecceity::read_step_file(
+            &Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures")
+                .join(name),
+        )
+        .unwrap()
+    };
+    // The written plane lies 9.9999999999943962e-5 below the apex (40-digit arithmetic on the
+    // file's numbers), so the tip is the paraboloid's cap of height h and rim radius² 8h.
+    let (h, k) = (9.9999999999943962e-5_f64, 8.0_f64);
+    let r2 = k * h;
+    let curved = PI * r2.sqrt() / (6.0 * h * h) * ((r2 + 4.0 * h * h).powf(1.5) - r2 * r2.sqrt());
+    let part = at("paraboloid_tip.step");
+    let (volume, area) = part.solid_mass(0).expect("the paraboloid tip has a mass");
+    close("paraboloid tip: volume", volume, PI * r2 * h / 2.0);
+    close("paraboloid tip: area", area, curved + PI * r2);
+    // The half lemon: the arc of radius ρ = 5 from pole to pole, its centre a = 3 from the axis,
+    // the poles h = 4 either side of it; θ = asin(h/ρ).
+    let (rho, a, h) = (5.0_f64, 3.0_f64, 4.0_f64);
+    let theta = (h / rho).asin();
+    let whole = PI
+        * ((rho * rho + a * a) * 2.0 * h
+            - 2.0 * h.powi(3) / 3.0
+            - 2.0 * a * (h * a + rho * rho * theta));
+    let skin = 2.0 * PI * rho * (2.0 * h - 2.0 * a * theta);
+    let lens = 2.0 * (rho * rho * theta - h * a);
+    let part = at("half_lemon.step");
+    let (volume, area) = part.solid_mass(0).expect("the half lemon has a mass");
+    close("half lemon: volume", volume, whole / 2.0);
+    close("half lemon: area", area, skin / 2.0 + lens);
+}
