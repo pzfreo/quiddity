@@ -275,6 +275,36 @@ fn a_negative_solid_as_read_is_refused() {
     assert!((fixture("cyl_apple_T.step").solid_mass(0).unwrap().0 - whole).abs() < 1e-9 * whole);
 }
 
+/// A sphere or spindle-torus face whose sense alone is flipped, in a solid whose volume stays
+/// positive (#619): a seamed hemisphere cap (read naively as the lower hemisphere, without its
+/// seam), and a sphere zone or spindle-torus band between two circles (read naively as the two
+/// caps outside it). Each is refused; the same solids as written keep their volumes.
+#[test]
+fn a_face_against_its_own_edges_is_refused() {
+    for name in [
+        "cyl_sph_seam_F.step",
+        "cylsphband_1.5_two_F.step",
+        "cylsphband_1.5_seam_F.step",
+        "cyltorband_1.5_two_F.step",
+    ] {
+        let part = fixture(name);
+        assert_eq!(part.solid_mass(0), None, "{name}");
+        assert_eq!(part.volume_centroid(), None, "{name}");
+    }
+    for (name, volume) in [
+        ("cyl_sph_seam_T.step", 108.0 * PI),
+        ("cylsphband_1.5_two_T.step", 102.375 * PI),
+        // π∫₀^1.5 (1 + √(4 − z²))² dz above the cylinder.
+        (
+            "cyltorband_1.5_two_T.step",
+            90.0 * PI + PI * (1.5 + 6.0 - 1.125 + 1.5 * 1.75_f64.sqrt() + 4.0 * 0.75_f64.asin()),
+        ),
+    ] {
+        let v = fixture(name).solid_mass(0).unwrap().0;
+        assert!((v - volume).abs() < 1e-9 * volume, "{name}: {v}");
+    }
+}
+
 /// Mixed senses: open faces sharing edges with opposite sides contradict each other. A box
 /// with one face's sense flipped (volume 4 for 6, read naively) refuses the odd face.
 #[test]

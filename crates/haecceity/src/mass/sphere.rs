@@ -475,6 +475,69 @@ impl Part {
         ))
     }
 
+    /// Whether a sphere face's sense contradicts its own edges (#619). A connected face lies on
+    /// one side of each of its bounding loops, and the spatial patch takes the side its sense
+    /// gives each loop. Where a run of bounding edges is a full circle, that side is a cap, and
+    /// every other edge of the face (a seam, another loop) must lie in it. One outside shows the
+    /// sense turned alone: a seamed cap measured as the region without its own seam, or a
+    /// two-circle band measured as two caps that are not one face. Runs that are not a full
+    /// circle are not tested.
+    pub(super) fn sphere_loops_contradict(&self, face: usize) -> bool {
+        let fc = &self.faces[face];
+        let Surface::Sphere { frame, radius } = fc.surface else {
+            return false;
+        };
+        if !(radius.is_finite() && radius > 0.0) {
+            return false;
+        }
+        let sense = if frame.direct() { 1.0 } else { -1.0 };
+        let orientation = if fc.reversed { -sense } else { sense };
+        let tolerance = 1e-6 * radius + self.file_uncertainty().unwrap_or(geom::COORD_FLOOR);
+        self.bounding_runs(face).iter().any(|(_, edges)| {
+            let Some((cap, _)) = self.circular_cap(frame.origin, radius, edges, orientation) else {
+                return false;
+            };
+            let level = geom::dot(geom::sub(cap.rim_centre, frame.origin), cap.axis);
+            fc.loops
+                .iter()
+                .flat_map(|other| &other.edges)
+                .filter(|&&(e, _)| !edges.iter().any(|x| x.0 == e))
+                .flat_map(|&(e, _)| &self.edges[e].samples)
+                .any(|&p| geom::dot(geom::sub(p, frame.origin), cap.axis) < level - tolerance)
+        })
+    }
+
+    /// Each run of consecutive bounding edges (used once by the face) of each of its loops,
+    /// between its seam uses, with its loop: a seamed band's one loop holds both its circles.
+    pub(super) fn bounding_runs(&self, face: usize) -> Vec<(usize, Vec<(usize, bool)>)> {
+        let fc = &self.faces[face];
+        let uses = |e: usize| {
+            fc.loops
+                .iter()
+                .flat_map(|lp| &lp.edges)
+                .filter(|x| x.0 == e)
+                .count()
+        };
+        let mut runs = Vec::new();
+        for (i, lp) in fc.loops.iter().enumerate() {
+            let n = lp.edges.len();
+            let start = (0..n).find(|&k| uses(lp.edges[k].0) != 1).unwrap_or(0);
+            let mut run = Vec::new();
+            for k in 0..n {
+                let coedge = lp.edges[(start + k) % n];
+                if uses(coedge.0) == 1 {
+                    run.push(coedge);
+                } else if !run.is_empty() {
+                    runs.push((i, std::mem::take(&mut run)));
+                }
+            }
+            if !run.is_empty() {
+                runs.push((i, run));
+            }
+        }
+        runs
+    }
+
     /// The boundary as oriented coedges, with opposite uses of a seam removed.
     /// Duplicate uses in the same sense, or more than two uses, cannot define a patch.
     pub(super) fn material_boundary(&self, face: usize) -> Option<Vec<(usize, bool)>> {
