@@ -274,13 +274,15 @@ fn a_seam_only_ball_meshes_watertight_with_its_area_and_volume() {
             .sum();
         let pi = std::f64::consts::PI;
         let (area, exact_volume) = (4.0 * pi * r * r, 4.0 / 3.0 * pi * r * r * r);
+        // Chord deflection leaves the ball −0.18% in area and −0.39% in volume, as for the same
+        // sphere split into two lunes on main (−0.14%, −0.33%).
         assert!(
-            (mesh.area() / area - 1.0).abs() < 0.01,
+            (mesh.area() / area - 1.0).abs() < 0.003,
             "{path:?} area {}",
             mesh.area()
         );
         assert!(
-            (volume / exact_volume - 1.0).abs() < 0.01,
+            (volume / exact_volume - 1.0).abs() < 0.005,
             "{path:?} volume {volume}"
         );
     }
