@@ -107,8 +107,8 @@ const KNOWN_LEAKY: &[(&str, usize, usize, &str)] = &[(
 )];
 
 const KNOWN_REFUSALS: &[(&str, &[usize])] = &[
-    // Thread run-out slivers 2 to 20 µm wide beside edge samples 0.16 mm apart, whose chords
-    // sag 60 µm across them: folded over their chords even unthinned (#639).
+    // Thread run-out slivers at most 0.02 µm wide beside edge samples 0.16 mm apart, whose
+    // chords sag 0.06 µm across them: folded over their chords even unthinned (#639).
     (
         "cadgenbench/threaded_connector_109.step",
         &[3, 16, 138, 140],

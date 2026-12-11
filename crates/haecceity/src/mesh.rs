@@ -517,9 +517,9 @@ fn thin_less(result: &Meshed) -> Option<bool> {
 /// kept or more; or its triangles' area, at their edge points' positions, differs by more than
 /// half from their area at those points' surface parameters (points on its chords stand off
 /// the surface by more than the face is wide). The face is narrower than even its edges'
-/// samples' chords sag across it (a thread's run-out sliver a few micrometres wide beside
-/// samples a tenth of a millimetre apart, #639): no triangulation of those points stands for
-/// it.
+/// samples' chords sag across it (a thread's run-out sliver a hundredth of a micrometre wide
+/// beside samples a tenth of a millimetre apart, #639): no triangulation of those points stands
+/// for it.
 fn narrower_than_chords(result: &Meshed) -> Option<String> {
     let Ok((mesh, _, chords)) = result else {
         return None;
