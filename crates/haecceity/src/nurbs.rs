@@ -961,14 +961,18 @@ impl NurbsSurface {
     ) -> (f64, f64) {
         let (u0, u1, v0, v1) = self.domain();
         let settle = 1e-12 * (u1 - u0).abs().max((v1 - v0).abs()).max(1e-300);
+        // Newton's method from a seed: the parameters, the residual where it stopped, and
+        // whether it met a point where a partial vanishes beside the other (a collapsed line).
         let newton = |evaluate: &mut dyn FnMut(f64, f64) -> (V3, V3, V3),
                       (mut u, mut v): (f64, f64)| {
             let mut residual = f64::INFINITY;
+            let mut collapsed = false;
             for _ in 0..50 {
                 let (s, su, sv) = evaluate(u, v);
                 let r = geom::sub(p, s);
                 residual = geom::norm(r);
                 let (a, b, c) = (geom::dot(su, su), geom::dot(su, sv), geom::dot(sv, sv));
+                collapsed |= a <= 1e-20 * c || c <= 1e-20 * a;
                 let (g0, g1) = (geom::dot(su, r), geom::dot(sv, r));
                 let det = a * c - b * b;
                 if det.abs() < 1e-300 {
@@ -984,23 +988,21 @@ impl NurbsSurface {
                     break;
                 }
             }
-            (u, v, residual)
+            (u, v, residual, collapsed)
         };
-        let (u, v, residual) = newton(evaluate, hint.unwrap_or_else(|| self.nearest_grid(p)));
-        // A seed on a line that collapses to a point (a pole) has no partial along that line, so
-        // Newton stops at once: a point beside the pole inverts to the pole, with whatever other
-        // parameter the seed had (#599: a paraboloid's rim 0.03 mm from its apex). Such a result
-        // is tried again from the nearest grid point off every collapsed line, and that is kept
-        // only where it lands nearer.
-        if hint.is_none() && residual.is_finite() {
-            let (_, su, sv) = evaluate(u, v);
-            let (a, c) = (geom::dot(su, su), geom::dot(sv, sv));
+        let (u, v, residual, collapsed) =
+            newton(evaluate, hint.unwrap_or_else(|| self.nearest_grid(p)));
+        // On a line that collapses to a point (a pole) one partial vanishes, so Newton cannot
+        // move along that line: a point beside the pole, seeded on it, inverts to the pole with
+        // whatever other parameter the seed had (#599: a paraboloid's rim 0.03 mm from its apex).
+        // Such an unhinted search, ending clearly off its point, is tried again from the nearest
+        // grid point off every collapsed line, and that is kept only where it lands nearer.
+        if hint.is_none() && collapsed && residual.is_finite() {
             let (lo, hi) = self.control_bounds();
-            if (a <= 1e-20 * c || c <= 1e-20 * a)
-                && residual > 1e-9 * geom::dist(lo, hi)
+            if residual > 1e-9 * geom::dist(lo, hi)
                 && let Some(seed) = self.nearest_uncollapsed_grid(p)
             {
-                let (ru, rv, _) = newton(evaluate, seed);
+                let (ru, rv, _, _) = newton(evaluate, seed);
                 if geom::dist(evaluate(ru, rv).0, p) < residual {
                     return (ru, rv);
                 }

@@ -2091,11 +2091,20 @@ impl Part {
         // parameter at both ends of a loop that goes all the way around.
         // Add increments on the nearest branch, as the face domain does. A
         // local trim that crosses the seam and comes back has zero net turns.
-        // A step to or from a side that collapses to a point (a pole) is no travel: the
-        // parameter is undetermined there. A loop through both poles of a meridian surface (a
-        // half-lemon's two meridians) jumps half a turn through each, which read as travel
-        // tips either way on round-off (#599).
+        // A loop through a side that collapses to a point (a pole) without a seam closes along
+        // that side: it cannot run round the parameter the side spans, however its other edges
+        // travel, as its parameter at the pole is undetermined. A half-lemon's two meridians,
+        // pole to pole, jumped half a turn at each pole, which read as travel tipped either way
+        // on round-off (#599). A cap's seam carries its loop from the rim to the pole and back:
+        // that loop may wind.
         let ends = collapsed_ends(surface);
+        let seamed = {
+            let mut uses = std::collections::HashMap::<usize, usize>::new();
+            for &(e, _) in fc.loops.iter().flat_map(|lp| &lp.edges) {
+                *uses.entry(e).or_default() += 1;
+            }
+            uses.values().any(|&n| n > 1)
+        };
         let winding = |lp: &UvLoop, along_u: bool, span: f64, threshold: f64| {
             let pick = |p: &(f64, f64)| if along_u { p.0 } else { p.1 };
             if span.is_finite() {
@@ -2104,10 +2113,12 @@ impl Part {
                     let across = if along_u { p.1 } else { p.0 };
                     poles.iter().flatten().any(|&c| (across - c).abs() <= 1e-9)
                 };
+                if !seamed && lp.points.iter().any(on_pole) {
+                    return false;
+                }
                 let travel: f64 = lp
                     .points
                     .windows(2)
-                    .filter(|pair| !(on_pole(&pair[0]) || on_pole(&pair[1])))
                     .map(|pair| {
                         let step = pick(&pair[1]) - pick(&pair[0]);
                         step - span * (step / span).round()
