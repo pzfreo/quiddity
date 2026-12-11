@@ -162,8 +162,8 @@ fn gauss_tail() -> &'static [[f64; 2]] {
     })
 }
 
-/// How small the area density's last two Legendre coefficients on a panel must be, relative to
-/// its mean magnitude, for one 16-point Gauss rule to resolve it. They decay as ρ^-k for a
+/// How large the area density's last two Legendre coefficients on a panel may be for one
+/// 16-point Gauss rule to resolve it, relative to its mean magnitude. They decay as ρ^-k for a
 /// density analytic in a Bernstein ellipse of parameter ρ, and the rule's error as ρ^-32: a
 /// tail of 1e-6 leaves an error near 1e-13 of the panel's integral.
 const GAUSS_TAIL: f64 = 1e-6;
@@ -171,55 +171,91 @@ const GAUSS_TAIL: f64 = 1e-6;
 /// How often [`integrate_resolved`] may halve a panel.
 const MAX_TAIL_DEPTH: usize = 10;
 
-/// How much halving a panel must shrink its relative Legendre tail for [`integrate_resolved`]
-/// to keep halving it. Halving moves an analytic density's nearest singularity relatively
-/// farther off, and its tail falls by one to three orders of magnitude (#601's slabs); a tail
-/// that is round-off (a density near zero beside a degenerate point, where |S_u × S_v| is the
-/// small difference of large products) or an endpoint singularity does not fall, and halving
-/// to the deepest level would multiply the face's cost for nothing (cadgenbench cgb207: +89%).
+/// How often [`integrate_resolved`] halves an unresolved panel before it asks each halving to
+/// pay its way by [`TAIL_GAIN`]. A density whose singularity is near but off the span (#601's
+/// slabs, a twisted ribbon) can take a few halvings before its tail starts to fall.
+const FREE_TAIL_DEPTH: usize = 4;
+
+/// How much a halving past [`FREE_TAIL_DEPTH`] must shrink a panel's relative Legendre tail
+/// for [`integrate_resolved`] to keep halving it. An analytic density's tail falls by orders
+/// of magnitude once halving moves its singularity relatively farther off; one that does not
+/// fall (round-off in a density near zero beside a degenerate point, where |S_u × S_v| is the
+/// small difference of large products, or a singularity at the panel's end) would be halved
+/// to the deepest level for nothing (cadgenbench cgb207: +89% integration cost).
 const TAIL_GAIN: f64 = 2.0;
 
 /// [`integrate`] over a spline's knot spans, halving a panel (up to [`MAX_TAIL_DEPTH`] times)
 /// while component `index`, the area density, is not resolved by its rule: its Legendre tail
-/// ([`gauss_tail`]) exceeds [`GAUSS_TAIL`] of its mean magnitude, and the last halving shrank it
-/// by [`TAIL_GAIN`] at least. The flux and moment densities of a polynomial patch are
-/// polynomials the rule integrates exactly, the area density |S_u × S_v| is not: where its
-/// nearest complex singularity is close to the span (a steep patch, a parabolic cylinder), one
-/// rule per span leaves 1e-6 of the area (#601). A panel the test passes is integrated exactly
-/// as by [`integrate`], same nodes and order; one whose halving stops keeps its halves' sums.
+/// ([`gauss_tail`]) exceeds [`GAUSS_TAIL`] of its mean magnitude, and past
+/// [`FREE_TAIL_DEPTH`] the last halving shrank that by [`TAIL_GAIN`]. The flux and moment
+/// densities of a polynomial patch are polynomials the rule integrates exactly, the area
+/// density |S_u × S_v| is not: where its nearest complex singularity is close to the span (a
+/// steep patch, a parabolic cylinder), one rule per span leaves 1e-6 of the area (#601). An
+/// integral no panel of which is halved is summed exactly as by [`integrate`], same nodes and
+/// order; a halved panel's rule is taken back out of the sum and its halves' added.
 fn integrate_resolved<const N: usize>(
     cuts: &[f64],
     f: impl Fn(f64) -> Option<[f64; N]>,
     index: usize,
 ) -> Option<[f64; N]> {
+    let index = index.min(N - 1);
+    // One rule over (a, b), each node's term added to `into` as [`integrate`] adds it: the
+    // panel's sum and its tail relative to its mean |density|.
+    let rule = |a: f64, b: f64, into: &mut [f64; N]| -> Option<([f64; N], f64)> {
+        let (half, centre) = (0.5 * (b - a), 0.5 * (b + a));
+        let mut sum = [0.0; N];
+        let (mut tail, mut size) = ([0.0; 2], 0.0);
+        for (&(x, weight), t) in gauss_nodes().iter().zip(gauss_tail()) {
+            let y = f(centre + half * x)?;
+            for k in 0..N {
+                into[k] += weight * half * y[k];
+                sum[k] += weight * half * y[k];
+            }
+            tail[0] += t[0] * y[index];
+            tail[1] += t[1] * y[index];
+            size += weight * y[index].abs();
+        }
+        // `size` is twice the mean magnitude; the coefficients are on the same scale.
+        Some((sum, (tail[0].abs() + tail[1].abs()) / (0.5 * size)))
+    };
+    // Whether a panel at `depth` with relative tail `ratio`, its parent's `parent`, is halved.
+    let halve = |(a, b): (f64, f64), ratio: f64, depth: usize, parent: f64| {
+        let m = 0.5 * (a + b);
+        ratio > GAUSS_TAIL
+            && (depth < FREE_TAIL_DEPTH || ratio * TAIL_GAIN <= parent)
+            && m != a
+            && m != b
+    };
+    // (a, b) by its halves, each halved in turn while it asks for it.
+    fn halves<const N: usize>(
+        rule: &impl Fn(f64, f64, &mut [f64; N]) -> Option<([f64; N], f64)>,
+        halve: &impl Fn((f64, f64), f64, usize, f64) -> bool,
+        (a, b): (f64, f64),
+        depth: usize,
+        parent: f64,
+    ) -> Option<[f64; N]> {
+        let m = 0.5 * (a + b);
+        let mut out = [0.0; N];
+        for (a, b) in [(a, m), (m, b)] {
+            let (sum, ratio) = rule(a, b, &mut [0.0; N])?;
+            let part = if depth < MAX_TAIL_DEPTH && halve((a, b), ratio, depth, parent) {
+                halves(rule, halve, (a, b), depth + 1, ratio)?
+            } else {
+                sum
+            };
+            for k in 0..N {
+                out[k] += part[k];
+            }
+        }
+        Some(out)
+    }
     let mut total = [0.0; N];
     for w in cuts.windows(2) {
-        let mut stack = vec![(w[0], w[1], 0, f64::INFINITY)];
-        while let Some((a, b, depth, parent)) = stack.pop() {
-            let (half, centre) = (0.5 * (b - a), 0.5 * (b + a));
-            let mut sum = [0.0; N];
-            let (mut tail, mut size) = ([0.0; 2], 0.0);
-            for (&(x, weight), t) in gauss_nodes().iter().zip(gauss_tail()) {
-                let y = f(centre + half * x)?;
-                for k in 0..N {
-                    sum[k] += weight * half * y[k];
-                }
-                let area = y[index.min(N - 1)];
-                tail[0] += t[0] * area;
-                tail[1] += t[1] * area;
-                size += weight * area.abs();
-            }
-            // `size` is twice the mean magnitude; the coefficients are on the same scale.
-            let ratio = (tail[0].abs() + tail[1].abs()) / (0.5 * size);
-            let resolved = !(ratio > GAUSS_TAIL) || ratio * TAIL_GAIN > parent;
-            let m = 0.5 * (a + b);
-            if resolved || depth >= MAX_TAIL_DEPTH || m == a || m == b {
-                for k in 0..N {
-                    total[k] += sum[k];
-                }
-            } else {
-                stack.push((m, b, depth + 1, ratio));
-                stack.push((a, m, depth + 1, ratio));
+        let (sum, ratio) = rule(w[0], w[1], &mut total)?;
+        if halve((w[0], w[1]), ratio, 0, f64::INFINITY) {
+            let refined = halves(&rule, &halve, (w[0], w[1]), 1, ratio)?;
+            for k in 0..N {
+                total[k] += refined[k] - sum[k];
             }
         }
     }
@@ -1966,10 +2002,12 @@ impl Part {
         };
         let inner_budget = std::cell::Cell::<Option<f64>>::new(None);
         // The area density, whose Legendre tail decides whether a spline's inner panel is
-        // resolved ([`integrate_resolved`]).
-        let area_index = match rule.components {
-            Components::Prefix(_) => 0,
-            Components::Mass(indices) => indices[0],
+        // resolved ([`integrate_resolved`]): the observed mass's first component where mass is
+        // observed (a projected moment's density leads with its projected area), else the
+        // rule's.
+        let area_index = match (rule.observe_mass, rule.components) {
+            (Some(indices), _) | (None, Components::Mass(indices)) => indices[0],
+            (None, Components::Prefix(_)) => 0,
         };
         // A node moving along its inner integral's own parameter line (an edge that is a side
         // of the surface: dv = 0 to round-off for the stock form) weighs nothing; where that
