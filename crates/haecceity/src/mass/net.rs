@@ -724,6 +724,103 @@ impl Part {
         }
     }
 
+    /// Whether the face's sense contradicts its own edges (#619): its integrated region, taken
+    /// loop by loop, cannot hold its other edges. On a sphere see `sphere_loops_contradict`. A
+    /// spindle torus (minor ≥ major) is measured on its outer sheet, which, like a sphere, a
+    /// parallel circle splits in two: a run of a loop's bounding edges that is a whole parallel
+    /// gives the face the side (v above or below it) its integration took, and every other edge
+    /// of the face must lie on that side. A two-circle band whose sense alone is flipped is
+    /// measured as the two caps outside it, which are not one face. A ring torus's parallel
+    /// splits nothing, so it is not tested.
+    pub(super) fn sense_contradicts_edges(&self, face: usize) -> bool {
+        if self.sphere_loops_contradict(face) {
+            return true;
+        }
+        let Surface::Torus {
+            frame,
+            major,
+            minor,
+        } = self.faces[face].surface
+        else {
+            return false;
+        };
+        if !(minor >= major && major > 0.0 && minor.is_finite()) {
+            return false;
+        }
+        let Some(recorded) = self.recorded(face) else {
+            return false;
+        };
+        // The outer sheet's (u, v): the angle about the axis, and the profile angle from the
+        // equator, which stays within (−π, π) on the outer sheet.
+        let uv = |p: V3| {
+            let q = geom::sub(p, frame.origin);
+            let (x, y, z) = (
+                geom::dot(q, frame.x),
+                geom::dot(q, frame.y),
+                geom::dot(q, frame.z),
+            );
+            (y.atan2(x), z.atan2(x.hypot(y) - major))
+        };
+        let tolerance =
+            (1e-6 * minor + self.file_uncertainty().unwrap_or(geom::COORD_FLOOR)) / minor;
+        let fc = &self.faces[face];
+        self.bounding_runs(face).iter().any(|(i, run)| {
+            let mut ds = recorded
+                .directions
+                .iter()
+                .filter(|x| x.0 == *i)
+                .map(|x| x.1);
+            let Some(d) = ds.next() else {
+                return false;
+            };
+            if ds.any(|other| other != d) {
+                return false;
+            }
+            // The run's turn about the axis and its profile angle, from its samples in order.
+            let (mut turn, mut previous) = (0.0, None::<f64>);
+            let mut v_range = (f64::INFINITY, f64::NEG_INFINITY);
+            for &(e, forward) in run {
+                let samples = &self.edges[e].samples;
+                let ordered: Box<dyn Iterator<Item = &V3>> = if forward {
+                    Box::new(samples.iter())
+                } else {
+                    Box::new(samples.iter().rev())
+                };
+                for &p in ordered {
+                    let (u, v) = uv(p);
+                    if let Some(q) = previous {
+                        let du = u - q;
+                        turn += du - std::f64::consts::TAU * (du / std::f64::consts::TAU).round();
+                    }
+                    previous = Some(u);
+                    v_range = (v_range.0.min(v), v_range.1.max(v));
+                }
+            }
+            // Only a whole parallel: one full turn at one profile angle.
+            if (turn.abs() - std::f64::consts::TAU).abs() > 1e-6
+                || v_range.1 - v_range.0 > tolerance
+            {
+                return false;
+            }
+            let level = 0.5 * (v_range.0 + v_range.1);
+            // The region lies to the left of a run turning in +u, in (u, v): above it.
+            let above = turn.signum() * d > 0.0;
+            fc.loops
+                .iter()
+                .flat_map(|other| &other.edges)
+                .filter(|&&(e, _)| !run.iter().any(|x| x.0 == e))
+                .flat_map(|&(e, _)| &self.edges[e].samples)
+                .any(|&p| {
+                    let v = uv(p).1;
+                    if above {
+                        v < level - tolerance
+                    } else {
+                        v > level + tolerance
+                    }
+                })
+        })
+    }
+
     /// Whether the net refuses the face ([`Part::net_refusal`]).
     pub(super) fn net_refused(&self, face: usize) -> bool {
         self.net_refusal(face).is_some()
