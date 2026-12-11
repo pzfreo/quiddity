@@ -139,6 +139,84 @@ fn integrate<const N: usize>(
     Some(total)
 }
 
+/// The Legendre coefficients 14 and 15 of a function from its values at the [`gauss_nodes`]:
+/// each node's weight times (2k + 1)/2 · P_k at the node, k = 14, 15.
+fn gauss_tail() -> &'static [[f64; 2]] {
+    static TAIL: OnceLock<Vec<[f64; 2]>> = OnceLock::new();
+    TAIL.get_or_init(|| {
+        gauss_nodes()
+            .iter()
+            .map(|&(x, w)| {
+                let (mut p0, mut p1) = (1.0, x);
+                let mut p = [0.0; 16];
+                p[0] = p0;
+                p[1] = p1;
+                for (k, slot) in p.iter_mut().enumerate().skip(2) {
+                    let kf = k as f64;
+                    (p0, p1) = (p1, ((2.0 * kf - 1.0) * x * p1 - (kf - 1.0) * p0) / kf);
+                    *slot = p1;
+                }
+                [w * 14.5 * p[14], w * 15.5 * p[15]]
+            })
+            .collect()
+    })
+}
+
+/// How small the area density's last two Legendre coefficients on a panel must be, relative to
+/// its mean magnitude, for one 16-point Gauss rule to resolve it. They decay as ρ^-k for a
+/// density analytic in a Bernstein ellipse of parameter ρ, and the rule's error as ρ^-32: a
+/// tail of 1e-6 leaves an error near 1e-13 of the panel's integral.
+const GAUSS_TAIL: f64 = 1e-6;
+
+/// How often [`integrate_resolved`] may halve a panel.
+const MAX_TAIL_DEPTH: usize = 10;
+
+/// [`integrate`] over a spline's knot spans, halving a panel (up to [`MAX_TAIL_DEPTH`] times)
+/// while component `index`, the area density, is not resolved by its rule: its Legendre tail
+/// ([`gauss_tail`]) exceeds [`GAUSS_TAIL`] of its mean magnitude. The flux and moment densities
+/// of a polynomial patch are polynomials the rule integrates exactly, the area density
+/// |S_u × S_v| is not: where its nearest complex singularity is close to the span (a steep
+/// patch, a parabolic cylinder), one rule per span leaves 1e-6 of the area (#601). A panel the
+/// test passes is integrated exactly as by [`integrate`], same nodes and order; a panel still
+/// unresolved at the deepest halving keeps that rule's sum.
+fn integrate_resolved<const N: usize>(
+    cuts: &[f64],
+    f: impl Fn(f64) -> Option<[f64; N]>,
+    index: usize,
+) -> Option<[f64; N]> {
+    let mut total = [0.0; N];
+    for w in cuts.windows(2) {
+        let mut stack = vec![(w[0], w[1], 0)];
+        while let Some((a, b, depth)) = stack.pop() {
+            let (half, centre) = (0.5 * (b - a), 0.5 * (b + a));
+            let mut sum = [0.0; N];
+            let (mut tail, mut size) = ([0.0; 2], 0.0);
+            for (&(x, weight), t) in gauss_nodes().iter().zip(gauss_tail()) {
+                let y = f(centre + half * x)?;
+                for k in 0..N {
+                    sum[k] += weight * half * y[k];
+                }
+                let area = y[index.min(N - 1)];
+                tail[0] += t[0] * area;
+                tail[1] += t[1] * area;
+                size += weight * area.abs();
+            }
+            // `size` is twice the mean magnitude; the coefficients are on the same scale.
+            let resolved = tail[0].abs() + tail[1].abs() <= GAUSS_TAIL * 0.5 * size;
+            let m = 0.5 * (a + b);
+            if resolved || depth >= MAX_TAIL_DEPTH || m == a || m == b {
+                for k in 0..N {
+                    total[k] += sum[k];
+                }
+            } else {
+                stack.push((m, b, depth + 1));
+                stack.push((a, m, depth + 1));
+            }
+        }
+    }
+    Some(total)
+}
+
 /// The face's shared moment integration, one result per consumer (`Part::face_raw_moments`).
 #[derive(Clone, Copy, Debug)]
 pub(super) struct RawMoments {
@@ -1878,6 +1956,12 @@ impl Part {
             reference
         };
         let inner_budget = std::cell::Cell::<Option<f64>>::new(None);
+        // The area density, whose Legendre tail decides whether a spline's inner panel is
+        // resolved ([`integrate_resolved`]).
+        let area_index = match rule.components {
+            Components::Prefix(_) => 0,
+            Components::Mass(indices) => indices[0],
+        };
         // A node moving along its inner integral's own parameter line (an edge that is a side
         // of the surface: dv = 0 to round-off for the stock form) weighs nothing; where that
         // integral crosses many knot spans, its terms are not evaluated.
@@ -1954,6 +2038,8 @@ impl Part {
                     return Some([0.; N]);
                 }
                 preferred::integrate_inner(&cuts, budget / weight.abs(), primitive, rule)?.0
+            } else if matches!(surface, Surface::Freeform { .. }) {
+                integrate_resolved(&cuts, primitive, area_index)?
             } else {
                 integrate(&cuts, primitive)?
             };
