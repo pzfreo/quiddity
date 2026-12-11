@@ -1296,3 +1296,25 @@ fn an_inner_sheet_spindle_torus_face_is_refused() {
     assert_eq!(part.unresolved_faces().len(), 1);
     assert_eq!(part.solid_mass(0), None);
 }
+
+/// A cylinder (r = 0.5, length 2) 1.85e5 mm from the origin (brep-conformance 3.0.1, #616):
+/// its side face's foot points once scattered by the coordinates' round-off past the face's
+/// error floor, and the face had no mass. springrep 2.2.1 reads it back as below.
+#[test]
+fn far_from_origin_cylinder_answers() {
+    let part = read_step_file(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/far_cylinder.step"),
+    )
+    .unwrap();
+    let side = part.face_mass(2).expect("side face mass");
+    assert!(
+        (side[0] - 2.0 * std::f64::consts::PI).abs() < 1e-9,
+        "{side:?}"
+    );
+    let (volume, area) = part.solid_mass(0).expect("solid mass");
+    assert!((volume - 1.5707963268004335).abs() < 1e-8, "{volume}");
+    assert!((area - 7.853981633999302).abs() < 1e-8, "{area}");
+    let (_, centroid) = part.volume_centroid().expect("centroid");
+    let want = [-120748.80445187997, 139251.6384743291, 20018.935142232436];
+    assert!(geom::dist(centroid, want) < 1e-7, "{centroid:?}");
+}

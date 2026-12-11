@@ -102,3 +102,12 @@ outer sheet of a spindle torus (R = 1, r = 2), seamed and closed by a disk, whos
 (#610, from a small synthetic Python generator) are a cylinder (r = 3, height 10) capped
 by that half apple, seamed, volume 90π + 42.643…; in `_F` the cap's sense alone is flipped
 (read naively 173.495).
+
+## Far-from-origin cylinder (#616)
+
+`far_cylinder.step` is brep-conformance 3.0.1 (MIT/Apache-2.0, synthetic) case
+`booleans/scale/far-from-origin-cone-and-cylinder`, file
+`far-from-origin-15c5c23c752467eb.3e9bbee43a680323.step`, written by springrep 2.2.1
+(adapter `54d8ab2e`), unchanged: a cylinder of radius 0.5 and length 2 about 1.85e5 mm from
+the origin. springrep reads it back as volume π/2, area 2.5π.
+
