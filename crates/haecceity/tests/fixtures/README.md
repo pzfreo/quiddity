@@ -180,3 +180,27 @@ post_foot_ball_pole_r60.step 60 -1 1 0.01 2` (radius 60: the foot's near corners
 degree of the pole, so the routed stretch cuts across the hole, and the ball face is refused).
 SHA-256: `f7c3db6899c472e82708d12fe748afedbe41419c1c3a5d3a92043db712a6d6bd` and
 `38f77c42008d77e235933466a63340f999c52224ea96e41169df5fd106f494d4`.
+
+## Paraboloid tip and half lemon (#599)
+
+Both are brep-conformance 3.0.1 (MIT/Apache-2.0, synthetic) cases written by springrep 2.2.1
+(adapter `54d8ab2e`), unchanged.
+
+`paraboloid_tip.step` is case `booleans/degenerate/conic-meridian-cut-near-its-pole`, file
+`paraboloid-tips-44786d56e997a44c.0d5d145bf97ad721.step`: the paraboloid ρ² = 8z (a degree-2
+B-spline meridian swept by SURFACE_OF_REVOLUTION) cut by a plane normal to its axis 1e-4 from
+the apex (9.9999999999943962e-5 from the written numbers), with a seam to the apex. Volume
+π·8h²/2 = 1.2566370614345e-7, area 0.0050265796613987.
+
+`half_lemon.step` is case `booleans/lemon-and-apple`, file
+`lemons-and-apples-dccd907bf4b71bc5.4da3b71c4e7b8701.step`: a circle of radius 5 whose centre lies
+3 from the axis, its arc between the poles (4 either side) revolved as a rational B-spline, halved
+by a plane through the axis. Its one loop is the two meridians, pole to pole, with no seam.
+Volume 28.649833738686298, area 60.632951706188067 (closed forms in the test).
+
+`horn_181_noisy.step` comes from the #599 review's synthetic generator
+(`~/quiddity-refs/horn-revolve-winding/gen.py`, saved as `repro_horn181_branch_wrong.step`, no
+third-party geometry): the disc of radius 1.5 tangent to the axis (centre 1.5 from it), as one
+rational B-spline circle from the axis point, swept by SURFACE_OF_REVOLUTION and revolved 181°,
+closed by two planes. Its edges' control points and vertices are offset by up to 1e-9 (inside the
+file's 1e-7 tolerance). Volume 181°·1.5·π·1.5² = 33.49496993619701, area 58.797126856083416.

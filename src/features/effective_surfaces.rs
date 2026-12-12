@@ -280,6 +280,12 @@ impl<'c, 'a> EffectiveFaces<'c, 'a> {
         }
         let part = self.ctx.part;
         let solid = common_valid_solid(part, &[face]).ok_or(R::OwnerUnproven)?;
+        // Probes read the solid by ray parity, which inverts across a declared void that is not
+        // inside its outer shell (#622: a void reaching into a pit put "material" in the pit's
+        // air above it).
+        if part.solid_void_misplaced(solid) {
+            return Err(R::OwnerUnproven);
+        }
         let nominal = recovery_nominal(part, face).ok_or(R::SampleUnavailable)?;
         let probe_distance =
             MATERIAL_PROBE_CAP.min((MATERIAL_PROBE_REL * nominal).max(10.0 * COORD_FLOOR));
