@@ -778,6 +778,36 @@ impl NurbsSurface {
         (lo, hi)
     }
 
+    /// [`Self::control_bounds`] of the control points that weigh anywhere on `u` × `v`: by the
+    /// convex hull property the box contains the surface over that region. A range not within
+    /// the knots' domain (a lifted parameter round a closed surface) takes every control point
+    /// along it.
+    pub fn control_bounds_over(&self, u: (f64, f64), v: (f64, f64)) -> (V3, V3) {
+        let rows = |knots: &[f64], degree: usize, n: usize, (a, b): (f64, f64)| {
+            if n <= degree || knots.len() < n + degree + 1 {
+                return 0..n;
+            }
+            let (lo, hi) = (knots[degree], knots[n]);
+            if !(lo <= a && a <= b && b <= hi) {
+                return 0..n;
+            }
+            find_span(knots, degree, n, a) - degree..find_span(knots, degree, n, b) + 1
+        };
+        let nu = self.control_points.len();
+        let nv = self.control_points.first().map_or(0, Vec::len);
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for row in &self.control_points[rows(&self.knots_u, self.degree_u, nu, u)] {
+            for p in &row[rows(&self.knots_v, self.degree_v, nv, v)] {
+                for k in 0..3 {
+                    lo[k] = lo[k].min(p[k]);
+                    hi[k] = hi[k].max(p[k]);
+                }
+            }
+        }
+        (lo, hi)
+    }
+
     fn grid(&self) -> &Grid {
         self.grid.get_or_init(|| {
             // Halve the cells in each direction whose triangles stray further than

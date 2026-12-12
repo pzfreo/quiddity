@@ -80,7 +80,7 @@ impl Transfer {
     ) -> Option<(f64, f64)> {
         let uv = match inverse {
             Some(inverse) => inverse.foot(self.face_spans, point, hint),
-            None => foot(&self.face, self.face_spans, point, hint),
+            None => foot(&self.face, self.face_spans, point, hint, None),
         }?;
         if self.face_collapsed.0 == Some(uv.0) || self.face_collapsed.1 == Some(uv.1) {
             // The inverse can land on a side whose tangent vanishes even for
@@ -196,7 +196,7 @@ impl ParamCurve {
         let q = if let Some(tr) = &self.transfer {
             let (u, v) = wrap_closed(&tr.face, tr.face_spans, (q[0], q[1]));
             let p = tr.face.value(u, v);
-            let Some((u, v)) = foot(&tr.carrier, tr.carrier_spans, p, None) else {
+            let Some((u, v)) = foot(&tr.carrier, tr.carrier_spans, p, None, None) else {
                 return f64::NAN;
             };
             [u, v, 0.]
