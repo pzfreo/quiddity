@@ -1839,11 +1839,11 @@ impl Part {
             return Some((volume, area));
         };
         let centre = self.vertex_use_mean(faces);
-        let flux = crate::py::fsum(closure.iter().flat_map(|&(sign, strip)| {
-            strip
-                .nodes(centre)
-                .map(move |(p, n)| sign * geom::dot(p, n))
-        }));
+        let flux = crate::py::fsum(
+            closure
+                .iter()
+                .map(|&(sign, strip)| sign * strip.flux(centre)),
+        );
         Some((volume + flux / 3.0, area))
     }
 
@@ -4762,16 +4762,15 @@ impl Part {
                 }
             }
             // The strips closing the shell (#670), already signed outward.
+            // Their moments are in mm, as the faces' are once restored.
             for (sign, strip) in self.shell_closure(faces).into_iter().flatten() {
-                for (p, n) in strip.nodes(c0) {
-                    let f = centroid_density(p, n, length);
-                    s += sign * f[13] * length;
-                    for i in 0..3 {
-                        m[i] += sign * f[1 + i];
-                        b[i] += sign * f[23 + i] * length * length;
-                        for j in 0..3 {
-                            a[i][j] += sign * f[14 + 3 * i + j] * length;
-                        }
+                let (flux, first, moment) = strip.centroid_moments(c0);
+                s += sign * flux;
+                for i in 0..3 {
+                    m[i] += sign * strip.area()[i];
+                    b[i] += sign * moment[i];
+                    for j in 0..3 {
+                        a[i][j] += sign * first[i][j];
                     }
                 }
             }

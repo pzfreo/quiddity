@@ -182,10 +182,10 @@ impl Part {
         }
         // The strips closing the shell (#670), already signed outward.
         for (sign, strip) in self.shell_closure(faces).into_iter().flatten() {
-            for (p, n) in strip.nodes(centroid) {
-                let [_, xx, yy, zz, xy, xz, yz] = moments(p, n);
-                flux.push([yy + zz, xx + zz, xx + yy, -xy, -xz, -yz].map(|v| v * sign));
-            }
+            let t = strip.second_flux(centroid);
+            let [xx, yy, zz, xy, xz, yz] =
+                [t[0][0], t[1][1], t[2][2], t[0][1], t[0][2], t[1][2]].map(|v| v / length.powi(3));
+            flux.push([yy + zz, xx + zz, xx + yy, -xy, -xz, -yz].map(|v| v * sign));
         }
         let scale = length.powi(3) / 5.0;
         let tensor = symmetric_tensor(|k, _, _| crate::py::fsum(flux.iter().map(|f| f[k])) * scale);

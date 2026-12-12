@@ -23,22 +23,24 @@ const ACROSS: [(f64, f64); 3] = [
 /// the two copies of the edge are one curve, as written.
 const ROUND_OFF: f64 = 8.0 * f64::EPSILON;
 
-/// The strip closing one edge use: quadrature nodes (point, area element dA·n), the area
-/// element oriented as the strip closes the face's copy of the edge walked the way its loop
-/// lists it.
+/// The strip closing one edge use, its area element dA·n oriented as the strip closes the
+/// face's copy of the edge walked the way its loop lists it, kept as its moments: every flux
+/// the shell sums is a polynomial of degree at most three in the point, so these give it about
+/// any point exactly.
 #[derive(Debug)]
 pub(crate) struct Strip {
-    /// The point the nodes are measured from (the edge's start): the strip is the difference
+    /// The point the moments are taken about (the edge's start): the strip is the difference
     /// of two curves a tolerance apart, which world coordinates far out would round away.
     origin: V3,
-    /// Its rulings: the copy's point B, the ruling D from it to the edge, and their motions
-    /// times the quadrature weight along the edge. Empty for a negligible strip.
-    rulings: Vec<[V3; 4]>,
-    /// ½∫ B × dB along the face's copy B of the edge, about the world origin, the way the loop
-    /// lists it: the copy's share of the face's area vector (Stokes).
+    /// ½∫ B × dB along the face's copy B of the edge, about `origin`, the way the loop lists
+    /// it, and ∫ dB: the copy's share of the face's area vector (Stokes) about any point.
     rim: V3,
-    /// The strip's own area vector ∫ dA·n.
+    chord: V3,
+    /// ∫ n, ∫ pᵢ nⱼ, ∫ pᵢ pⱼ nₖ and ∫ pᵢ pⱼ (p·n) over the strip, p about `origin`.
     area: V3,
+    first: [[f64; 3]; 3],
+    second: [[[f64; 3]; 3]; 3],
+    third: [[f64; 3]; 3],
     /// Whether the copy's greatest distance from the edge's 3D curve is within the round-off of
     /// the strip's world coordinates: the copy is the edge, and its strip is noise.
     negligible: bool,
@@ -53,19 +55,56 @@ pub(crate) struct FaceStrips(pub(crate) Vec<Vec<Option<Strip>>>);
 pub(super) type Closure<'a> = Vec<(f64, &'a Strip)>;
 
 impl Strip {
-    /// The quadrature nodes (point less `reference`, area element), three across each ruling.
-    pub(super) fn nodes(&self, reference: V3) -> impl Iterator<Item = (V3, V3)> + '_ {
-        let shift = geom::sub(self.origin, reference);
-        self.rulings.iter().flat_map(move |&[b, d, db, dd]| {
-            let b = geom::add(b, shift);
-            ACROSS.iter().map(move |&(s, ws)| {
-                let along = geom::add(db, geom::scale(dd, s));
-                (
-                    geom::add(b, geom::scale(d, s)),
-                    geom::scale(geom::cross(d, along), ws),
-                )
+    /// ∫ q·n, q the point less `reference`.
+    pub(super) fn flux(&self, reference: V3) -> f64 {
+        let s = geom::sub(self.origin, reference);
+        trace(&self.first) + geom::dot(s, self.area)
+    }
+
+    /// ∫ q·n, ∫ qᵢ nⱼ and ∫ qᵢ (q·n), q the point less `reference`.
+    pub(super) fn centroid_moments(&self, reference: V3) -> (f64, [[f64; 3]; 3], V3) {
+        let s = geom::sub(self.origin, reference);
+        let (a, b) = (self.area, &self.first);
+        let (tr, sa) = (trace(b), geom::dot(s, a));
+        let bs = [0, 1, 2].map(|i| geom::dot(b[i], s));
+        let e = self.contracted();
+        let first = [0, 1, 2].map(|i| [0, 1, 2].map(|j| b[i][j] + s[i] * a[j]));
+        let q = [0, 1, 2].map(|i| e[i] + bs[i] + s[i] * (tr + sa));
+        (tr + sa, first, q)
+    }
+
+    /// ∫ qᵢ qⱼ (q·n), q the point less `reference`.
+    pub(super) fn second_flux(&self, reference: V3) -> [[f64; 3]; 3] {
+        let s = geom::sub(self.origin, reference);
+        let (a, b, c, d) = (self.area, &self.first, &self.second, &self.third);
+        let (tr, sa) = (trace(b), geom::dot(s, a));
+        let bs = [0, 1, 2].map(|i| geom::dot(b[i], s));
+        let e = self.contracted();
+        [0, 1, 2].map(|i| {
+            [0, 1, 2].map(|j| {
+                d[i][j]
+                    + geom::dot(c[i][j], s)
+                    + s[j] * (e[i] + bs[i])
+                    + s[i] * (e[j] + bs[j])
+                    + s[i] * s[j] * (tr + sa)
             })
         })
+    }
+
+    /// ∫ pᵢ (p·n).
+    fn contracted(&self) -> V3 {
+        [0, 1, 2].map(|i| (0..3).map(|k| self.second[i][k][k]).sum())
+    }
+
+    /// ∫ n.
+    pub(super) fn area(&self) -> V3 {
+        self.area
+    }
+
+    /// ½∫ B × dB about `reference`.
+    fn rim_about(&self, reference: V3) -> V3 {
+        let s = geom::sub(self.origin, reference);
+        geom::add(self.rim, geom::scale(geom::cross(s, self.chord), 0.5))
     }
 
     /// The strip ruled from the copy B to the edge C, over the parameter cuts `ts` in the order
@@ -75,8 +114,9 @@ impl Strip {
         ts: &[f64],
         mut at: impl FnMut(f64) -> Option<(V3, V3, V3, V3)>,
     ) -> Option<Strip> {
-        let (mut rulings, mut rim, mut chord, mut width) = (Vec::new(), [0.0; 3], [0.0; 3], 0.0f64);
-        let mut area = [0.0; 3];
+        let (mut rim, mut chord, mut width) = ([0.0; 3], [0.0; 3], 0.0f64);
+        let (mut area, mut first) = ([0.0; 3], [[0.0; 3]; 3]);
+        let (mut second, mut third) = ([[[0.0; 3]; 3]; 3], [[0.0; 3]; 3]);
         let mut reach = origin.iter().map(|x| x.abs()).fold(0.0, f64::max);
         for w in ts.windows(2) {
             let (half, centre) = (0.5 * (w[1] - w[0]), 0.5 * (w[1] + w[0]));
@@ -89,25 +129,48 @@ impl Strip {
                 reach = reach.max(geom::norm(geom::add(origin, b)));
                 rim = geom::add(rim, geom::scale(geom::cross(b, db), 0.5 * weight));
                 chord = geom::add(chord, geom::scale(db, weight));
-                let (db, dd) = (geom::scale(db, weight), geom::scale(dd, weight));
-                area = geom::add(area, geom::cross(d, geom::add(db, geom::scale(dd, 0.5))));
-                rulings.push([b, d, db, dd]);
+                for &(s, ws) in &ACROSS {
+                    let p = geom::add(b, geom::scale(d, s));
+                    let along = geom::add(db, geom::scale(dd, s));
+                    let n = geom::scale(geom::cross(d, along), weight * ws);
+                    let pn = geom::dot(p, n);
+                    area = geom::add(area, n);
+                    for i in 0..3 {
+                        for j in 0..3 {
+                            first[i][j] += p[i] * n[j];
+                            third[i][j] += p[i] * p[j] * pn;
+                            for k in 0..3 {
+                                second[i][j][k] += p[i] * p[j] * n[k];
+                            }
+                        }
+                    }
+                }
             }
         }
-        let rim = geom::add(rim, geom::scale(geom::cross(origin, chord), 0.5));
-        let finite = rulings.iter().flatten().flatten().all(|x| x.is_finite());
-        let negligible = width <= ROUND_OFF * reach;
-        if negligible {
-            rulings = Vec::new();
-        }
-        (finite && width.is_finite() && rim.iter().all(|x| x.is_finite())).then_some(Strip {
+        let finite = third
+            .iter()
+            .chain(&first)
+            .flatten()
+            .chain(second.iter().flatten().flatten())
+            .chain(&area)
+            .chain(&rim)
+            .chain(&chord)
+            .all(|x| x.is_finite());
+        (finite && width.is_finite()).then_some(Strip {
             origin,
-            rulings,
             rim,
+            chord,
             area,
-            negligible,
+            first,
+            second,
+            third,
+            negligible: width <= ROUND_OFF * reach,
         })
     }
+}
+
+fn trace(m: &[[f64; 3]; 3]) -> f64 {
+    m[0][0] + m[1][1] + m[2][2]
 }
 
 /// The point of `curve` nearest `b`, from parameter `tau`, with its motion as `b` moves at `db`
@@ -254,16 +317,40 @@ impl Part {
         })
     }
 
+    /// The middle of the shell's vertex uses' box.
+    fn shell_middle(&self, faces: &[usize]) -> V3 {
+        let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        for &f in faces {
+            for lp in &self.faces[f].loops {
+                for &(e, _) in &lp.edges {
+                    for p in [self.edges[e].start, self.edges[e].end] {
+                        for i in 0..3 {
+                            lo[i] = lo[i].min(p[i]);
+                            hi[i] = hi[i].max(p[i]);
+                        }
+                    }
+                }
+            }
+        }
+        if lo[0] > hi[0] {
+            return [0.0; 3];
+        }
+        [0, 1, 2].map(|i| 0.5 * (lo[i] + hi[i]))
+    }
+
     /// The strips closing the shell `faces`, each signed outward; `None` where the shell cannot
     /// be closed, and its faces' flux stands alone as before #670:
     /// - an edge not used exactly twice by its faces (an open or non-manifold shell; a seam,
     ///   used twice by one face, needs no strip: its two copies are one curve);
     /// - a loop whose reading in the shell is ambiguous, or an edge whose two uses do not run
     ///   opposite ways as read;
-    /// - a copy that cannot be rebuilt;
     /// - no face whose area vector shows which way its integration took its loops, or two
     ///   that disagree;
-    /// - every strip is round-off: the shell is closed as written.
+    /// - every strip is round-off: the shell is closed as written;
+    /// - the strips do not close it.
+    ///
+    /// An edge whose two copies cannot both be rebuilt keeps its ribbon open, and the others
+    /// close.
     pub(super) fn shell_closure(&self, faces: &[usize]) -> Option<Closure<'_>> {
         let readings = self.loop_readings();
         // Ordered by edge, so the closure sums in the same order every time.
@@ -300,20 +387,29 @@ impl Part {
                 _ => return None,
             }
         }
+        // An edge whose copies cannot both be rebuilt keeps its ribbon open; the rest close.
         let mut strips = Vec::new();
-        for &(f, i, k, _) in pairs.into_iter().flatten() {
-            let strip = self.face_strips(f).0.get(i)?.get(k)?.as_ref()?;
-            strips.push((f, reading(f, i)?, strip));
+        for pair in pairs {
+            let built = pair.map(|&(f, i, k, _)| {
+                let strip = self.face_strips(f).0.get(i)?.get(k)?.as_ref()?;
+                Some((f, reading(f, i)?, strip))
+            });
+            if let [Some(a), Some(b)] = built {
+                strips.extend([a, b]);
+            }
         }
         if strips.is_empty() {
             return None;
         }
         // Which way the integrations took the loops the shell reads: the faces' area vectors
         // against their copies' rims (Stokes), from each face whose area vector decides it.
+        // The rims are taken about the shell's middle: a loop whose copies do not quite meet
+        // at its vertices has a rim that depends on the point, by the gaps times its distance.
+        let middle = self.shell_middle(faces);
         let mut rims: std::collections::BTreeMap<usize, V3> = Default::default();
         for &(f, sign, strip) in &strips {
             let rim = rims.entry(f).or_insert([0.0; 3]);
-            *rim = geom::add(*rim, geom::scale(strip.rim, sign));
+            *rim = geom::add(*rim, geom::scale(strip.rim_about(middle), sign));
         }
         let mut way = None;
         for (&f, &rim) in &rims {
@@ -341,11 +437,11 @@ impl Part {
             .map(|(_, sign, strip)| (way * sign, strip))
             .collect();
         // The strips must close the shell: its area vector, which a closed surface has zero,
-        // falls at least tenfold, or, where the faces' own round-off is as large as the strips,
-        // stays within a billionth of its area and no more than tenfold what it was. Where the
-        // strips leave it open, the shell is open elsewhere too (a face's own wire open between
-        // its edges); where they open it, a copy was not rebuilt as its face integrated it (a
-        // revolve's walk beside its poles): either way they are not its closure.
+        // at least halves, or ends within 1e-11 of the shell's area (where the faces' own
+        // round-off is as large as the strips). Where the strips leave it open, the shell is open
+        // elsewhere too (a face's own wire open between its edges); where they open it, a copy
+        // was not rebuilt as its face integrated it (a revolve's walk beside its poles): either
+        // way they are not its closure. The area vector does not depend on where the shell lies.
         let (mut open, mut total) = ([0.0; 3], 0.0);
         for &f in faces {
             let [area, _, nx, ny, nz] = self.face_terms(f)?;
@@ -357,7 +453,7 @@ impl Part {
             geom::add(sum, geom::scale(strip.area, sign))
         });
         let (open, closed) = (geom::norm(open), geom::norm(closed));
-        let closes = closed <= 0.1 * open || (closed <= 1e-9 * total && closed <= 10.0 * open);
+        let closes = closed <= 0.5 * open || closed <= 1e-11 * total;
         (!closure.is_empty() && closes).then_some(closure)
     }
 }
