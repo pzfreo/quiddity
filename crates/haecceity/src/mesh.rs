@@ -91,6 +91,9 @@ const SPLIT_ROUNDS: usize = 6;
 /// A triangle on a boundary side is thin beside it, in parameter space, when its height above
 /// the side is less than this share of the side's length.
 const THIN_BESIDE: f64 = 0.0625;
+/// A triangle flat in parameter space stands on edge when the cosine between its normal and
+/// the surface's at each corner is at most this (within about half a degree of upright).
+const ON_EDGE: f64 = 0.01;
 /// Samples along a parameter line added to a face's boundary (a cut, a pole's line), before
 /// thinning.
 const CUT_SAMPLES: usize = 128;
@@ -1267,6 +1270,10 @@ impl<'a> PartMesher<'a> {
         {
             box_points.push((points[0].0, v));
         }
+        // A whole sphere bounded by one vertex loop at a pole reaches the other pole too.
+        if let Some(v) = other_pole(f, &loops) {
+            box_points.push((0.0, v));
+        }
         let scale = parameter_scale(&sheet, &box_points, self.deflection, self.angular)?;
         Ok(Setup {
             sheet,
@@ -1812,6 +1819,19 @@ fn triangulate_face(
                 .collect(),
         );
     }
+    // A whole sphere bounded by one vertex loop at a pole: the strip between that pole's line
+    // and the other's (#636), as a sphere with a vertex loop at each pole is.
+    if winding_u.len() == 1
+        && winding_v.is_empty()
+        && closed.is_empty()
+        && let Some(v) = other_pole(f, &setup.loops)
+    {
+        winding_u.push(
+            (0..=64)
+                .map(|i| poles.node((TAU * i as f64 / 64.0, v)))
+                .collect(),
+        );
+    }
 
     let mut polygons = match (winding_u.len(), winding_v.len()) {
         (0, 0) => {
@@ -2036,6 +2056,21 @@ fn triangulate_face(
     }
     chords.folded &= converged;
     Ok((mesh, sides, chords))
+}
+
+/// The other pole of a sphere face bounded by a single vertex loop at one pole (the whole
+/// sphere, see `Part::whole_sphere`): the loop's parameters are only that pole's line, so the
+/// face's other side is the other pole's (#636).
+fn other_pole(f: &crate::brep::Face, loops: &[Vec<(f64, f64)>]) -> Option<f64> {
+    let (Surface::Sphere { .. }, [lp], [points]) = (&f.surface, f.loops.as_slice(), loops) else {
+        return None;
+    };
+    lp.vertex?;
+    let pole = f.surface.singular_v(points.first()?.1)?;
+    points
+        .iter()
+        .all(|p| f.surface.singular_v(p.1) == Some(pole))
+        .then_some(-pole)
 }
 
 /// The edge sample to keep inside the chord `side` of a face's boundary (two consecutive
@@ -2282,6 +2317,15 @@ fn singular_points(sheet: &Sheet<'_>) -> Vec<(f64, V3)> {
         Surface::Cone {
             radius, semi_angle, ..
         } => vec![-radius / semi_angle.sin()],
+        // A horn or spindle torus meets its axis where major + minor·cos v = 0 (#603).
+        Surface::Torus { major, minor, .. } if minor > 0.0 && major.abs() <= minor => {
+            let v = (-major / minor).acos();
+            if (TAU - v - v).abs() > 1e-12 {
+                vec![v, TAU - v]
+            } else {
+                vec![v]
+            }
+        }
         _ => Vec::new(),
     };
     lines
@@ -4341,6 +4385,20 @@ impl<'a> Mesher<'a> {
         }
     }
 
+    /// Whether a triangle's corners lie along one line of constant u in space: one corner a
+    /// pole or apex (one point at every u of its line) and the other two on one u line, flat
+    /// in parameter space but for the pole's u.
+    fn along_meridian(&self, nodes: [Node; 3]) -> bool {
+        if self.sphere.is_some() || self.cone.is_some() {
+            return false;
+        }
+        (0..3).any(|k| {
+            let (p, q) = (nodes[(k + 1) % 3].position, nodes[(k + 2) % 3].position);
+            matches!(nodes[k].key, Some(Key::Pole(..)))
+                && (p.x - q.x).abs() <= 1e-6 * (p.y - q.y).abs()
+        })
+    }
+
     /// Whether `finish` leaves the triangle out as folded: its area, and whether it faces
     /// against the surface at its centroid (its boundary chords are then divided).
     ///
@@ -4369,8 +4427,24 @@ impl<'a> Mesher<'a> {
         let sliver = geom::norm(doubled) <= 1e-3 * longest * longest;
         let speck = geom::norm(doubled) <= 2.0 * (1e-3 * deflection).powi(2);
         let flat = parameter_sliver(&na, &nb, &nc);
+        // Flat in parameter space (or along one meridian from a pole), its three points lie
+        // along one curve of the surface: one standing on edge, refinement's points crowded
+        // against a side beside a pole or apex (#635), faces neither way, whatever the sign its
+        // normal's rounding gives it, and is kept. One on an edge's points is still folded: a
+        // fin over that edge's chord, which dividing the chord mends (`PartMesher::force_splits`).
+        let on_edge = (flat || self.along_meridian([na, nb, nc]))
+            && [na, nb, nc]
+                .iter()
+                .all(|n| !matches!(n.key, Some(Key::Shared(_))))
+            && geom::unit(doubled).is_some_and(|n| {
+                normals
+                    .iter()
+                    .flatten()
+                    .all(|&m| geom::dot(n, m).abs() <= ON_EDGE)
+            });
         if geom::norm(doubled) > 1e-6 * deflection * longest
             && !flat
+            && !on_edge
             && ((sliver && folded)
                 || (speck && {
                     // A speck at a degenerate corner can have one corner's normal anything: it
@@ -4386,7 +4460,7 @@ impl<'a> Mesher<'a> {
         {
             return Some((area, false));
         }
-        (!speck && self.faces_against(doubled, [na, nb, nc])).then_some((area, true))
+        (!speck && !on_edge && self.faces_against(doubled, [na, nb, nc])).then_some((area, true))
     }
 
     /// The inside triangles on the surface, wound outward, with degenerate ones (no area in

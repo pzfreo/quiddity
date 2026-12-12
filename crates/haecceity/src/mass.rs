@@ -2211,16 +2211,50 @@ impl Part {
         // parameter at both ends of a loop that goes all the way around.
         // Add increments on the nearest branch, as the face domain does. A
         // local trim that crosses the seam and comes back has zero net turns.
-        let winding = |lp: &UvLoop, pick: fn(&(f64, f64)) -> f64, span: f64, threshold: f64| {
+        // A loop's points on a side that collapses to a point (a pole) carry no parameter
+        // along it: the loop jumps along the side between its points beside the pole, the
+        // short way as elsewhere. Two such jumps of half a turn to round-off (a half-lemon's
+        // two meridians, pole to pole, #599) are as short either way, and tipped the count
+        // either way on round-off; along a loop's two pole lines they run opposite ways, so they
+        // cancel, and the loop is counted without them. Any other loop is counted as it was.
+        let ends = collapsed_ends(surface);
+        let winding = |lp: &UvLoop, along_u: bool, span: f64, threshold: f64| {
+            let pick = |p: &(f64, f64)| if along_u { p.0 } else { p.1 };
             if span.is_finite() {
-                let travel: f64 = lp
-                    .points
-                    .windows(2)
-                    .map(|pair| {
-                        let step = pick(&pair[1]) - pick(&pair[0]);
-                        step - span * (step / span).round()
+                let poles = if along_u { ends.1 } else { ends.0 };
+                let on_pole = |p: &(f64, f64)| {
+                    let across = if along_u { p.1 } else { p.0 };
+                    poles.iter().flatten().any(|&c| (across - c).abs() <= 1e-9)
+                };
+                let wrap = |step: f64| step - span * (step / span).round();
+                let off: Vec<usize> = (0..lp.points.len())
+                    .filter(|&i| !on_pole(&lp.points[i]))
+                    .collect();
+                // Round the loop from one point off the poles to the next, flagging a jump
+                // across pole points of half a turn.
+                let steps: Vec<(f64, bool)> = (0..off.len())
+                    .map(|k| {
+                        let (i, j) = (off[k], off[(k + 1) % off.len()]);
+                        let step = wrap(pick(&lp.points[j]) - pick(&lp.points[i]));
+                        let across = if j > i {
+                            j - i > 1
+                        } else {
+                            i + 1 < lp.points.len() || j > 0
+                        };
+                        (
+                            step,
+                            across && (step.abs() - span / 2.).abs() <= 1e-9 * span,
+                        )
                     })
-                    .sum();
+                    .collect();
+                let travel: f64 = if steps.iter().filter(|s| s.1).count() == 2 {
+                    steps.iter().filter(|s| !s.1).map(|s| s.0).sum()
+                } else {
+                    lp.points
+                        .windows(2)
+                        .map(|pair| wrap(pick(&pair[1]) - pick(&pair[0])))
+                        .sum()
+                };
                 return travel.abs() > span / 2.;
             }
             lp.points
@@ -2233,14 +2267,14 @@ impl Part {
             if pu {
                 lp.winds_u
             } else {
-                winding(lp, |p| p.0, spans.0, half(domain.u_range()))
+                winding(lp, true, spans.0, half(domain.u_range()))
             }
         });
         let winds_v = |lp: &UvLoop| {
-            lp.winds_v || (spans.1.is_finite() && winding(lp, |p| p.1, spans.1, f64::INFINITY))
+            lp.winds_v || (spans.1.is_finite() && winding(lp, false, spans.1, f64::INFINITY))
         };
         let far_v = if pv { 1.0 } else { half(domain.v_range()) };
-        if along_v && uv.iter().any(|lp| winding(lp, |p| p.1, spans.1, far_v)) {
+        if along_v && uv.iter().any(|lp| winding(lp, false, spans.1, far_v)) {
             return None;
         }
         // The cheaper form reads no loop that winds round a surface closed in u (its parameters
@@ -2291,7 +2325,6 @@ impl Part {
         // ([`Self::loop_corroborated`]). Two such loops bound a band, which any reference
         // serves; another odd count is refused.
         let sense = if fc.reversed { -1.0 } else { 1.0 };
-        let ends = collapsed_ends(surface);
         let poles = if along_v { ends.1 } else { ends.0 };
         let pole = if cheaper.is_none() && poles.iter().all(Option::is_some) {
             let travel = |lp: &UvLoop, pick: fn(&(f64, f64)) -> f64, span: f64| -> f64 {
@@ -2318,7 +2351,7 @@ impl Part {
                         let wound = if pu {
                             lp.winds_u
                         } else {
-                            winding(lp, |p| p.0, spans.0, half(domain.u_range()))
+                            winding(lp, true, spans.0, half(domain.u_range()))
                         };
                         wound.then(|| (i, travel(lp, |p| p.0, spans.0)))
                     } else {
