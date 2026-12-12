@@ -1508,3 +1508,54 @@ fn a_spline_edge_across_its_seam_meshes_to_a_fine_deviation() {
         }
     }
 }
+
+/// NIST STC 06 face 33, a hemisphere whose one loop is the equator, closed through its pole
+/// along the seam meridian (#679). At 0.01 of the diagonal (4.05 mm) the meridian's quarter arc
+/// sags 3.7 mm, inside the deflection: left one chord, refinement crowded points against it and
+/// each triangle there stood in the meridian's plane over the arc's segment, on both sides of
+/// the seam, 8.6% over its exact area (refused); at 0.05, 7% over and kept. The meridian is now
+/// sampled to the angular deflection, as an edge is: the face meshes, converged, with no fold,
+/// within 1% over its exact area and short of it only by its chords.
+#[test]
+fn a_hemisphere_closed_through_its_pole_meshes_its_area_at_coarse_deflections() {
+    let part =
+        read_step_file(&common::fixtures().join("ap242/nist/nist_stc_06_asme1_ap242-e3.stp.gz"))
+            .unwrap();
+    let face = 33;
+    let exact = part.face_mass(face).unwrap()[0];
+    let diagonal = part.bounds().diagonal();
+    for share in [0.01, 0.05] {
+        let mesh = part
+            .mesh(share * diagonal, ANGULAR)
+            .swap_remove(face)
+            .unwrap_or_else(|e| panic!("{share}: {e}"));
+        let ratio = mesh.area() / exact;
+        assert!(mesh.converged && mesh.folded_dropped.0 == 0, "{share}");
+        assert!((0.97..=1.01).contains(&ratio), "{share}: {ratio}");
+    }
+}
+
+/// NIST FTC 07's ball ends (spheres of radius 1.524) at 0.01 of the diagonal (4.27 mm, more
+/// than their diameter, #684). An edge chord across the window by a sphere's pole, where the
+/// sphere has no parameters, took the face's first pole within the deflection of the skipped
+/// samples, and the far pole was too: the edge's point there was put across the ball, a fin
+/// 3 mm long through both its faces (the cylinder beside it 124% over, with a fold of 176 mm²
+/// left out). The pole the samples lie by is taken: no face there folds or covers
+/// more than 1% beyond its exact area.
+#[test]
+fn an_edge_by_a_small_spheres_pole_keeps_its_points_on_the_edge() {
+    let part =
+        read_step_file(&common::fixtures().join("ap242/nist/nist_ftc_07_asme1_ap242-e2.stp.gz"))
+            .unwrap();
+    let meshes = part.mesh(0.01 * part.bounds().diagonal(), ANGULAR);
+    for face in [26, 70, 171, 172, 173, 273] {
+        let mesh = meshes[face].as_ref().unwrap();
+        let exact = part.face_mass(face).unwrap()[0];
+        assert!(
+            mesh.area() <= 1.01 * exact && mesh.folded_dropped.0 == 0,
+            "face {face}: {} for {exact}, {:?} folded",
+            mesh.area(),
+            mesh.folded_dropped
+        );
+    }
+}
