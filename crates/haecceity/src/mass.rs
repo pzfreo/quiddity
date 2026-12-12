@@ -1101,8 +1101,9 @@ fn foot_by(
 
 /// The inversion `(u, v)` of a boundary point `p` whose edge runs along `tangent`, or the one
 /// seeded across a kink of the surface beside it where the edge lies flatter in that one. A kink
-/// is an interior knot of full multiplicity (the surface is only C0 there) across which the
-/// surface turns ([`kinked`]): seeded from one side, Newton stops at a stationary point of the
+/// is a knot line across which the surface turns within no more than a sliver of parameter (an
+/// interior knot of full multiplicity, or coincident or nearly coincident control rows:
+/// [`kinked`]): seeded from one side, Newton stops at a stationary point of the
 /// distance on that side, which a point just past the kink has (the kink's other face leans back
 /// over it), a residual proportional to its distance from the kink away (#629: a boundary node
 /// 5e-4 past a ridge inverted 1e-3 away to the ridge's near side, with its velocity reversed,
@@ -1160,12 +1161,16 @@ fn across_crease(
 /// Whether the surface turns across its knot line at `knot` (along u if `along_u`): the surface
 /// passes through a row of control points there, and the control polygon bends at a point of
 /// that row. It passes through one at an interior knot of full multiplicity, and at a knot of
-/// lower multiplicity whose rows of control points living there all coincide (#649: a crease
-/// made from coincident control rows, where the cross-derivative vanishes along the whole line
-/// and the surface turns as its polygon does, through the legs either side of the coincident
-/// rows). Where the polygon runs straight through every point (the knots of a rational circle,
-/// a smooth surface split into Bézier patches) the surface is tangent-continuous across it and
-/// an inversion crosses it freely.
+/// lower multiplicity where the control points living there coincide (#649: a crease made from
+/// coincident control rows, where the cross-derivative vanishes and the surface turns as its
+/// polygon does, through the legs either side of the coincident points). Where they nearly
+/// coincide it turns within a sliver of parameter next to the knot, which is a crease to an
+/// inversion too (#657). One such column is enough: with every column coincident but one (#657:
+/// 1e-4 apart, read 72% low) the line is creased wherever that column's basis function
+/// vanishes, and where a line is not creased after all, [`across_crease`] keeps the inversion it
+/// had. Where the polygon runs straight through every point (the knots of a rational
+/// circle, a smooth surface split into Bézier patches) the surface is tangent-continuous across
+/// it and an inversion crosses it freely.
 fn kinked(s: &crate::nurbs::NurbsSurface, along_u: bool, knot: f64) -> bool {
     let (knots, degree) = if along_u {
         (&s.knots_u, s.degree_u)
@@ -1195,35 +1200,42 @@ fn kinked(s: &crate::nurbs::NurbsSurface, along_u: bool, knot: f64) -> bool {
     };
     let (lo, hi) = s.control_bounds();
     let tiny = 1e-12 * geom::dist(lo, hi);
-    // Below full multiplicity the surface passes through a row only where those rows coincide,
-    // in every column: anywhere else along the line its cross-derivative is not zero.
-    let coincide = (0..across).all(|b| {
-        (row..through).all(|a| match (point(a, b), point(a + 1, b)) {
-            (Some(p), Some(q)) => geom::dist(p, q) <= tiny,
-            _ => false,
-        })
-    });
-    if !coincide {
-        return false;
-    }
     (0..across).any(|b| {
-        let (Some(before), Some(at), Some(after)) = (
+        let (Some(before), Some(at), Some(last), Some(after)) = (
             point(row.wrapping_sub(1), b),
             point(row, b),
+            point(through, b),
             point(through + 1, b),
         ) else {
             return false;
         };
-        let (d0, d1) = (geom::sub(at, before), geom::sub(after, at));
+        let (d0, d1) = (geom::sub(at, before), geom::sub(after, last));
         let (n0, n1) = (geom::norm(d0), geom::norm(d1));
+        // Below full multiplicity the column passes through its rows at the knot only where
+        // they coincide; where they nearly do, it turns within a parameter interval of about
+        // their spread over the legs either side (#657: rows 1e-11 apart turned 30° within
+        // 1e-11 of the knot, and inversions stopped on the near side as at a true crease). The
+        // test is that ratio, free of scale; a column that turns more gently is crossed freely,
+        // and #629's side choice keeps an inversion only where the edge lies much flatter in it.
+        let apart = tiny.max(NEAR_CREASE * n0.min(n1));
         // Straight within round-off; a leg within round-off of the net's size says nothing (a
         // row collapsed onto an axis: brep-conformance's revolve tangent to its axis 947041,
         // whose legs there are 1e-15 long and point anywhere, was refused).
         n0 > tiny
             && n1 > tiny
+            && (row..through).all(|a| match (point(a, b), point(a + 1, b)) {
+                (Some(p), Some(q)) => geom::dist(p, q) <= apart,
+                _ => false,
+            })
             && (geom::dot(d0, d1) <= 0.0 || geom::norm(geom::cross(d0, d1)) > 1e-9 * n0 * n1)
     })
 }
+
+/// How far apart, against the polygon's legs either side, a column's control points at a knot
+/// may be for the column to count as creased there ([`kinked`]). Inversions went wrong below
+/// 4e-7 of it, and the side choice changed nothing beyond 1e-12 at any ratio up to 0.5, so the
+/// bound sits between, clear of both.
+const NEAR_CREASE: f64 = 1e-3;
 
 pub(crate) struct SurfaceInversion<'a> {
     surface: &'a Surface,
