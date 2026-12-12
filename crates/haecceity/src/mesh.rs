@@ -265,9 +265,9 @@ impl Part {
     /// surface ([`FaceMesh::folded_dropped`]), or two faces whose meshes do not meet point for
     /// point along an edge leaves a gap, and the last shows in no other count. [`open_edges`]
     /// counts each face's sides that are not paired: the part's mesh is closed when every face
-    /// is meshed and their open edges sum to zero. A chord of an edge that a
-    /// folded triangle stood on is first divided at an edge sample inside it, in both its faces,
-    /// and the faces meshed again (unless that makes either face's boundary cross itself).
+    /// is meshed and their open edges sum to zero. A chord of an edge that a folded triangle
+    /// stood on is first divided at an edge sample inside it, in both its faces, and the faces
+    /// meshed again (unless that makes either face's boundary cross itself).
     pub fn mesh(&self, deflection: f64, angular: f64) -> Vec<Result<FaceMesh, MeshRefusal>> {
         let mut mesher = match PartMesher::new(self, deflection, angular) {
             Ok(m) => m,
