@@ -3142,6 +3142,7 @@ impl Part {
                 // to the nearest turn, a whole turn round). Where the parallel through the foot is
                 // too short to place it to a twentieth of a radian the parameter stays where the
                 // walk is, as at a sphere's pole below.
+                let mut held = (false, false);
                 if !pole_ends.is_empty() {
                     for &(along_u, pole) in &pole_ends {
                         // Only where the loop steps along such a line (its step there lifted the
@@ -3158,8 +3159,10 @@ impl Part {
                         if geom::dist(point, pole) <= pole_reach && speed * extent <= pole_blur {
                             if along_u {
                                 u = walk.last.0;
+                                held.0 = true;
                             } else {
                                 v = walk.last.1;
+                                held.1 = true;
                             }
                         }
                     }
@@ -3190,7 +3193,14 @@ impl Part {
                     }
                     (walk.regular_seen, walk.in_band, walk.crossed) = (true, false, false);
                 }
-                let velocity = uv_velocity(surface, spans, u, v, point, curve.derivative(t));
+                let mut velocity = uv_velocity(surface, spans, u, v, point, curve.derivative(t));
+                // (Held, the parameter does not move either.)
+                if held.0 {
+                    velocity.0 = 0.0;
+                }
+                if held.1 {
+                    velocity.1 = 0.0;
+                }
                 let (u, v) = unwrap((u, v), walk.last);
                 walk.last = (u, v);
                 walk.first.get_or_insert((t, (u, v), velocity));

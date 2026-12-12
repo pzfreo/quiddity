@@ -889,6 +889,10 @@ fn a_paraboloid_tip_and_a_half_lemon_have_their_exact_mass() {
     let (volume, area) = at("tangent_to_axis_270.step")
         .solid_mass(0)
         .expect("the 270° revolve touching its axis has a mass");
-    close("tangent to axis 270°: volume", volume, 2131.834_550_635_302);
-    close("tangent to axis 270°: area", area, 1024.767_389_840_935_2);
+    close(
+        "tangent to axis 270°: volume",
+        volume,
+        2_131.834_550_635_302,
+    );
+    close("tangent to axis 270°: area", area, 1_024.767_389_840_935_2);
 }
