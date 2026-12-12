@@ -284,7 +284,8 @@ impl Part {
             LoopReading::Reversed => Some(-1.0),
             LoopReading::Ambiguous => None,
         };
-        let mut strips = Vec::new();
+        // The shell's structure first, so a shell that cannot be closed builds no strips.
+        let mut pairs = Vec::new();
         for list in uses.values() {
             match list.as_slice() {
                 [a, b] if a.0 == b.0 => {}
@@ -294,13 +295,15 @@ impl Part {
                     if ra == rb {
                         return None;
                     }
-                    for &(f, i, k, _) in [a, b] {
-                        let strip = self.face_strips(f).0.get(i)?.get(k)?.as_ref()?;
-                        strips.push((f, reading(f, i)?, strip));
-                    }
+                    pairs.push([a, b]);
                 }
                 _ => return None,
             }
+        }
+        let mut strips = Vec::new();
+        for &(f, i, k, _) in pairs.into_iter().flatten() {
+            let strip = self.face_strips(f).0.get(i)?.get(k)?.as_ref()?;
+            strips.push((f, reading(f, i)?, strip));
         }
         if strips.is_empty() {
             return None;
