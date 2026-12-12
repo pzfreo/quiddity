@@ -44,6 +44,9 @@ pub(crate) struct Strip {
     /// Whether the copy's greatest distance from the edge's 3D curve is within the round-off of
     /// the strip's world coordinates: the copy is the edge, and its strip is noise.
     negligible: bool,
+    /// The round-off its world coordinates leave in its area vector: their round-off times the
+    /// copy's length.
+    slack: f64,
 }
 
 /// One face's strips, per loop, per edge use in the loop's order; `None` where the copy the
@@ -114,7 +117,7 @@ impl Strip {
         ts: &[f64],
         mut at: impl FnMut(f64) -> Option<(V3, V3, V3, V3)>,
     ) -> Option<Strip> {
-        let (mut rim, mut chord, mut width) = ([0.0; 3], [0.0; 3], 0.0f64);
+        let (mut rim, mut chord, mut width, mut length) = ([0.0; 3], [0.0; 3], 0.0f64, 0.0);
         let (mut area, mut first) = ([0.0; 3], [[0.0; 3]; 3]);
         let (mut second, mut third) = ([[[0.0; 3]; 3]; 3], [[0.0; 3]; 3]);
         let mut reach = origin.iter().map(|x| x.abs()).fold(0.0, f64::max);
@@ -129,6 +132,7 @@ impl Strip {
                 reach = reach.max(geom::norm(geom::add(origin, b)));
                 rim = geom::add(rim, geom::scale(geom::cross(b, db), 0.5 * weight));
                 chord = geom::add(chord, geom::scale(db, weight));
+                length += geom::norm(db) * weight.abs();
                 for &(s, ws) in &ACROSS {
                     let p = geom::add(b, geom::scale(d, s));
                     let along = geom::add(db, geom::scale(dd, s));
@@ -165,6 +169,7 @@ impl Strip {
             second,
             third,
             negligible: width <= ROUND_OFF * reach,
+            slack: ROUND_OFF * reach * length,
         })
     }
 }
@@ -431,6 +436,7 @@ impl Part {
             }
         }
         let way = way?;
+        let slack: f64 = strips.iter().map(|(_, _, strip)| strip.slack).sum();
         let closure: Closure<'_> = strips
             .into_iter()
             .filter(|(_, _, strip)| !strip.negligible)
@@ -438,10 +444,11 @@ impl Part {
             .collect();
         // The strips must close the shell: its area vector, which a closed surface has zero,
         // at least halves, or ends within 1e-11 of the shell's area (where the faces' own
-        // round-off is as large as the strips). Where the strips leave it open, the shell is open
+        // round-off is as large as the strips) or within the round-off the strips' world
+        // coordinates leave in it (a sliver far from the origin). Where the strips leave it open, the shell is open
         // elsewhere too (a face's own wire open between its edges); where they open it, a copy
         // was not rebuilt as its face integrated it (a revolve's walk beside its poles): either
-        // way they are not its closure. The area vector does not depend on where the shell lies.
+        // way they are not its closure.
         let (mut open, mut total) = ([0.0; 3], 0.0);
         for &f in faces {
             let [area, _, nx, ny, nz] = self.face_terms(f)?;
@@ -453,7 +460,7 @@ impl Part {
             geom::add(sum, geom::scale(strip.area, sign))
         });
         let (open, closed) = (geom::norm(open), geom::norm(closed));
-        let closes = closed <= 0.5 * open || closed <= 1e-11 * total;
+        let closes = closed <= 0.5 * open || closed <= 1e-11 * total || closed <= slack;
         (!closure.is_empty() && closes).then_some(closure)
     }
 }
