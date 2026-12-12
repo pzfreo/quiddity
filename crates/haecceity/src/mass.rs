@@ -641,6 +641,35 @@ pub(crate) fn collapsed_ends(surface: &Surface) -> ([Option<f64>; 2], [Option<f6
     )
 }
 
+/// Every line of constant u or of constant v along which a B-spline surface collapses to a
+/// single point: its sides ([`collapsed_ends`]), and its interior knot lines (a revolved profile
+/// touching its axis at a knot), each as whether the parameter left undetermined along it is u
+/// (a line of constant v), and its other parameter.
+pub(crate) fn collapsed_lines(surface: &Surface) -> Vec<(bool, f64)> {
+    let Surface::Freeform { surface: s, .. } = surface else {
+        return Vec::new();
+    };
+    let (u0, u1, v0, v1) = s.domain();
+    let (lo, hi) = s.control_bounds();
+    let tiny = 1e-9 * geom::dist(lo, hi).max(1e-300);
+    let point = |f: &dyn Fn(f64) -> V3| {
+        let first = f(0.0);
+        (1..=8).all(|k| geom::dist(f(k as f64 / 8.0), first) <= tiny)
+    };
+    let mut lines = Vec::new();
+    for v in breaks(&s.knots_v, s.degree_v) {
+        if point(&|t| s.value(u0 + (u1 - u0) * t, v)) {
+            lines.push((true, v));
+        }
+    }
+    for u in breaks(&s.knots_u, s.degree_u) {
+        if point(&|t| s.value(u, v0 + (v1 - v0) * t)) {
+            lines.push((false, u));
+        }
+    }
+    lines
+}
+
 /// The parameter spans across which a B-spline surface closes on itself (its sides of
 /// constant u, or of constant v, coincide), infinite where it does not.
 pub(crate) fn closed_spans(surface: &Surface) -> (f64, f64) {
@@ -709,6 +738,39 @@ fn winds_round(lp: &UvLoop, span: f64) -> bool {
 /// A boundary node met on the walk: its curve parameter, its surface parameters and their
 /// velocity.
 type Met = (f64, (f64, f64), (f64, f64));
+
+/// The length of a parallel (a line of constant v, or u) beside a pole that places a point along
+/// it to no better than a twentieth of a radian, for points placed to `precision`.
+fn pole_blur(precision: f64) -> f64 {
+    2.0 * std::f64::consts::PI * 20.0 * precision
+}
+
+/// A loop's step along a line of its B-spline surface that collapses to a point (a pole), from
+/// one edge's end to the next edge's start ([`Part::pole_steps`]).
+#[derive(Clone, Copy, Debug)]
+struct PoleStep {
+    /// Whether the parameter left undetermined along the line is u (a line of constant v).
+    along_u: bool,
+    /// The way the loop runs along the line (+1 toward higher values): with the face on its left
+    /// seen from its outward normal.
+    sense: f64,
+    /// That parameter on the edge before the step, a sixteenth of it from its end, and on the edge
+    /// after it, a sixteenth from its start (well clear of the line, where it is determined).
+    before: f64,
+    after: f64,
+    /// The span across which the surface closes in that parameter.
+    span: f64,
+}
+
+impl PoleStep {
+    /// The parameter after the step, lifted from `from` (the loop's lift of `before`): the step
+    /// runs the loop's way along the line, a whole turn where it ends where it began (a seam).
+    fn lift(&self, from: f64) -> f64 {
+        let r = (self.sense * (self.after - from)).rem_euclid(self.span);
+        let r = if r <= 1e-7 * self.span { self.span } else { r };
+        from + self.sense * r
+    }
+}
 
 /// Where the walk round an edge stands: the parameters the next node unwraps against, how far
 /// it has got through the edge's anchors and past any singular point, and the first and latest
@@ -2406,6 +2468,20 @@ impl Part {
             None
         };
         let (pole, round_loop) = (pole.map(|p| p.0), pole.map(|p| p.1));
+        // A line inside the domain that collapses to a point where the face's domain ends there
+        // (a revolved profile touching its axis at a knot) serves as a side collapsed to a
+        // point does: the inner integral starting from it vanishes along it, so the loop's step
+        // along it adds nothing (from elsewhere, that step carried the whole face, and left its
+        // panels unresolved at round-off, 561f's face 5).
+        let lines = collapsed_lines(surface);
+        let inner_line = |along_u: bool, (lo, hi): (f64, f64)| {
+            lines
+                .iter()
+                .copied()
+                .filter(|line| line.0 == along_u)
+                .map(|line| line.1)
+                .find(|&c| (lo - c).abs() < 1e-6 || (hi - c).abs() < 1e-6)
+        };
         let reference = if along_v {
             let (lo, hi) = domain.v_range();
             [lo, hi]
@@ -2413,24 +2489,24 @@ impl Part {
                 .find_map(|v| surface.singular_v(v).filter(|s| (s - v).abs() < 1e-6))
                 .or(pole)
                 .or(collapsed.1)
+                .or_else(|| inner_line(true, (lo, hi)))
                 .unwrap_or(start.1)
         } else if cheaper.is_some() {
             start.1
         } else {
-            pole.or(collapsed.0).unwrap_or(start.0)
+            pole.or(collapsed.0)
+                .or_else(|| inner_line(false, domain.u_range()))
+                .unwrap_or(start.0)
         };
         // Every other loop of such a face bounds a hole in it: in parameter space the face lies
         // outside it, so the loop runs clockwise (negative swept area) for a forward face. A
         // hole running the other way contradicts the face's sense, and is refused.
-        let direction = |i: usize, winding: bool, swept: f64| {
-            if round_loop == Some(i) {
-                Some(sense)
-            } else if round_loop.is_some() {
-                (swept != 0.0 && -swept.signum() == sense).then_some(sense)
-            } else {
-                self.direction_on(face, boundary, i, (!winding).then_some(swept))
-            }
-        };
+        // A loop that steps along a pole is lifted there with the face on its left
+        // ([`Self::pole_steps`]): its direction is the face's sense, which its swept area, where
+        // it has one, must agree with.
+        let steps: Vec<Vec<Option<PoleStep>>> = (0..fc.loops.len())
+            .map(|i| self.pole_steps(face, boundary, i, &lines))
+            .collect();
         // (The swept area, read only where the loops do not run round u, is measured from the
         // same reference.)
         let u_ref = if along_v {
@@ -2553,13 +2629,31 @@ impl Part {
         for &i in &loops {
             passes.push(self.boundary_integral(
                 (face, boundary, recentre),
-                i,
-                shifts[i],
+                (i, shifts[i]),
+                (&lines, &steps[i]),
                 &term,
                 (None, rule, cut_cache),
                 (u_ref, inner_v),
             )?);
         }
+        let stepped: Vec<bool> = steps
+            .iter()
+            .map(|steps| steps.iter().any(Option::is_some))
+            .collect();
+        let direction = |i: usize, winding: bool, swept: f64| {
+            if round_loop == Some(i) {
+                Some(sense)
+            } else if round_loop.is_some() {
+                (swept != 0.0 && -swept.signum() == sense).then_some(sense)
+            } else if stepped[i] && winding {
+                Some(sense)
+            } else if stepped[i] {
+                self.direction_on(face, boundary, i, Some(swept))
+                    .filter(|&d| d == sense)
+            } else {
+                self.direction_on(face, boundary, i, (!winding).then_some(swept))
+            }
+        };
         // Canonical mass validity uses its own errors, floor, refinement and loop sense,
         // irrespective of which additional components this caller needs.
         if let Some(indices) = rule.observe_mass {
@@ -2569,8 +2663,8 @@ impl Part {
                 let (sum, swept) = if estimate.0 > mass_floor {
                     let (refined, _) = self.boundary_integral(
                         (face, boundary, recentre),
-                        i,
-                        shifts[i],
+                        (i, shifts[i]),
+                        (&lines, &steps[i]),
                         &term,
                         (
                             Some(mass_floor),
@@ -2626,8 +2720,8 @@ impl Part {
             if boundary.is_some() || excess > floor {
                 let (refined, _) = self.boundary_integral(
                     (face, boundary, recentre),
-                    i,
-                    shifts[i],
+                    (i, shifts[i]),
+                    (&lines, &steps[i]),
                     &term,
                     (
                         Some(floor),
@@ -2658,6 +2752,176 @@ impl Part {
         Some(total)
     }
 
+    /// How precisely a point beside a pole is placed: the file's uncertainty, kept within
+    /// [1e-9, 1e-7] (1e-7 where the file states none).
+    fn pole_precision(&self) -> f64 {
+        self.file_uncertainty()
+            .map_or(1e-7, |t| t.clamp(1e-9, 1e-7))
+    }
+
+    /// For each edge of loop *i* of the face, the step along a line of its closed B-spline surface
+    /// that collapses to a point (a pole: a side, or an interior knot line where a revolved profile
+    /// touches its axis) by which the loop comes to it from the previous edge, if it does. The
+    /// parameter along such a line is undetermined, so the step's length is known only to whole
+    /// turns, and the short way (#651, #599: a 270° revolve read as its 90° complement) is not the
+    /// face's: the face lies left of its loops seen from its outward normal (su × sv, turned over
+    /// with a reversed face), so a loop runs along a line with the face below it (a top side)
+    /// toward lower u, and along one with the face above toward higher u, and likewise in v. The
+    /// side is read from the two edges, a sixteenth of each from the line; where they lie on
+    /// opposite sides, or so near the line that the parameter is not read there, or the
+    /// parameter does not close, there is no step.
+    fn pole_steps(
+        &self,
+        face: usize,
+        boundary: Option<&DeclaredBoundary>,
+        i: usize,
+        lines: &[(bool, f64)],
+    ) -> Vec<Option<PoleStep>> {
+        let fc = &self.faces[face];
+        let surface = &fc.surface;
+        let Surface::Freeform { surface: s, .. } = surface else {
+            return Vec::new();
+        };
+        if lines.is_empty() {
+            return Vec::new();
+        }
+        let spans = closed_spans(surface);
+        let (u0, u1, v0, v1) = s.domain();
+        let points: Vec<V3> = lines
+            .iter()
+            .map(|&(along_u, c)| {
+                if along_u {
+                    surface.value(u0, c)
+                } else {
+                    surface.value(c, v0)
+                }
+            })
+            .collect();
+        let precision = self.pole_precision();
+        let touch = 10.0 * precision;
+        let blur = pole_blur(precision);
+        let edges = &fc.loops[i].edges;
+        // A loop of one edge leaves and returns to the pole on itself: its step there is not a
+        // junction of two sides of a sector, and is left to the walk (which refuses it). The
+        // face lies left of the loop only where the writer's loops say so: its neighbours run
+        // theirs with their own senses (truck writes its shaft ends' loops the other way).
+        if edges.len() < 2 || !self.loop_corroborated(face, i) {
+            return Vec::new();
+        }
+        // Per edge: the line its start and its end touch, and its parameters a sixteenth from
+        // each end.
+        type Near = Option<(f64, f64)>;
+        type On = Option<Vec<usize>>;
+        let ends: Vec<(On, On, Near, Near)> = edges
+            .iter()
+            .map(|&(e, forward)| {
+                let ed = &self.edges[e];
+                let trim = boundary.and_then(|b| b.edges.get(&e));
+                let (mut t0, mut t1) = trim.map_or_else(
+                    || edge_interval(&ed.curve, ed.start, ed.end, ed.same_sense, ed.is_closed()),
+                    |c| c.interval,
+                );
+                if !forward {
+                    std::mem::swap(&mut t0, &mut t1);
+                }
+                let uv = |t: f64| match trim {
+                    Some(trim) => Some(trim.surface_uv(surface, t)),
+                    None => foot(surface, spans, ed.curve.value(t), None, None)
+                        .map(|q| wrap_closed(surface, spans, q)),
+                };
+                let point = |t: f64| match trim {
+                    Some(trim) => {
+                        let (u, v) = trim.surface_uv(surface, t);
+                        surface.value(u, v)
+                    }
+                    None => ed.curve.value(t),
+                };
+                // (Two lines may meet at one point: a horn torus's meridian leaves its pole and
+                // comes back to it.)
+                let at = |t: f64| {
+                    let p = point(t);
+                    let on: Vec<usize> = (0..points.len())
+                        .filter(|&j| geom::dist(p, points[j]) <= touch)
+                        .collect();
+                    (!on.is_empty()).then_some(on)
+                };
+                let (start, end) = (at(t0), at(t1));
+                let near = |a: f64, b: f64| uv(a + (b - a) / 16.0);
+                let (after, before) = (
+                    start.as_ref().and_then(|_| near(t0, t1)),
+                    end.as_ref().and_then(|_| near(t1, t0)),
+                );
+                (start, end, after, before)
+            })
+            .collect();
+        let sense = if fc.reversed { -1.0 } else { 1.0 };
+        let n = edges.len();
+        let steps: Vec<Option<(usize, PoleStep)>> = (0..n)
+            .map(|k| {
+                let prev = (k + n - 1) % n;
+                let (before, after) = (ends[prev].3?, ends[k].2?);
+                // The line both touch, nearest in parameters to where they come to it.
+                let (arrive, leave) = (ends[prev].1.as_ref()?, ends[k].0.as_ref()?);
+                let gap = |j: usize| {
+                    let (along_u, c) = lines[j];
+                    let y = |q: (f64, f64)| if along_u { q.1 } else { q.0 };
+                    (y(before) - c).abs() + (y(after) - c).abs()
+                };
+                let line = arrive
+                    .iter()
+                    .copied()
+                    .filter(|j| leave.contains(j))
+                    .min_by(|&a, &b| gap(a).total_cmp(&gap(b)))?;
+                let (along_u, c) = lines[line];
+                let span = if along_u { spans.0 } else { spans.1 };
+                if !span.is_finite() {
+                    return None;
+                }
+                let pick = |q: (f64, f64)| if along_u { (q.0, q.1) } else { (q.1, q.0) };
+                let ((x0, y0), (x1, y1)) = (pick(before), pick(after));
+                let side = (y0 - c).signum();
+                if y0 == c || y1 == c || (y1 - c).signum() != side {
+                    return None;
+                }
+                // Both read clear of the line: the parallel through each is longer than the
+                // points' precision blurs.
+                let extent = if along_u { u1 - u0 } else { v1 - v0 };
+                let clear = |q: (f64, f64)| {
+                    let (su, sv) = surface.partials(q.0, q.1);
+                    let speed = geom::norm(if along_u { su } else { sv });
+                    speed * extent > 1e3 * blur
+                };
+                if !clear(before) || !clear(after) {
+                    return None;
+                }
+                // Round a region anticlockwise, the loop runs toward lower u along its top and
+                // toward higher v along its left side.
+                let way = if along_u { side } else { -side };
+                Some((
+                    line,
+                    PoleStep {
+                        along_u,
+                        sense: way * sense,
+                        before: x0,
+                        after: x1,
+                        span,
+                    },
+                ))
+            })
+            .collect();
+        // A loop that comes to the same line twice touches the pole in separate sectors (a
+        // bow: two lunes of one face), and a step between them does not border the face: the
+        // rule above does not hold there, and the loop is left to the walk.
+        let lines_stepped: Vec<usize> = steps.iter().flatten().map(|&(line, _)| line).collect();
+        if (1..lines_stepped.len()).any(|j| lines_stepped[..j].contains(&lines_stepped[j])) {
+            return Vec::new();
+        }
+        steps
+            .into_iter()
+            .map(|step| step.map(|(_, step)| step))
+            .collect()
+    }
+
     /// ∮ `term`(u, v, du/dt, dv/dt) dt round loop *i* of the face in parameter space (placed by
     /// `shift`): along each edge's exact curve, and straight across any gap between one edge's
     /// end and the next one's start (a collapsed B-spline side, a pole), less whole turns. The
@@ -2668,8 +2932,8 @@ impl Part {
     fn boundary_integral<const N: usize>(
         &self,
         (face, boundary, recentre): (usize, Option<&DeclaredBoundary>, Option<V3>),
-        i: usize,
-        shift: (f64, f64),
+        (i, shift): (usize, (f64, f64)),
+        (lines, steps): (&[(bool, f64)], &[Option<PoleStep>]),
         term: &dyn Fn(f64, f64, f64, f64) -> Option<[f64; N]>,
         (floor, rule, cut_cache): (Option<f64>, IntegralRule, Option<&RefCell<CutCache>>),
         (u_ref, inner_v): (f64, bool),
@@ -2713,6 +2977,40 @@ impl Part {
                 ]
             }
             _ => [None, None],
+        };
+        // Every collapsed side's point, with whether the parameter left undetermined there is u
+        // (a side of constant v) or v; and how near one a foot point is read as beside it.
+        let (pole_ends, pole_reach) = match surface {
+            Surface::Freeform { surface: s, .. } => {
+                let (u0, _, v0, _) = s.domain();
+                let at: Vec<(bool, V3)> = lines
+                    .iter()
+                    .map(|&(along_u, c)| {
+                        let point = if along_u {
+                            surface.value(u0, c)
+                        } else {
+                            surface.value(c, v0)
+                        };
+                        (along_u, point)
+                    })
+                    .collect();
+                let (lo, hi) = s.control_bounds();
+                (at, 1e-4 * geom::dist(lo, hi))
+            }
+            _ => (Vec::new(), 0.0),
+        };
+        // The loop's steps along such lines, lifted the face's way (`anchored` holds the first
+        // edge's lift of the parameter along its line).
+        let mut anchored: Option<f64> = None;
+        // A parallel this long or shorter (a twentieth of a radian of it within the points'
+        // precision, at most 1e-7) places a point along it to no better than that.
+        let pole_blur = pole_blur(self.pole_precision());
+        let (u_extent, v_extent) = match surface {
+            Surface::Freeform { surface: s, .. } => {
+                let (u0, u1, v0, v1) = s.domain();
+                (u1 - u0, v1 - v0)
+            }
+            _ => (0.0, 0.0),
         };
         // The turn (or, round a closed B-spline surface, the whole span) nearest `near`.
         let unwrap = |(u, v): (f64, f64), near: (f64, f64)| {
@@ -2854,6 +3152,39 @@ impl Part {
                         }
                     }
                 }
+                // Beside a side that collapses to a point (a pole) the parameter along that side
+                // is read only to the point's precision over its distance from the axis there,
+                // and a point within that precision of the axis takes any value (#651: a horn
+                // revolve's meridian runs tangent to its axis, its nodes 1e-6 from the pole lay
+                // 1e-13 off the axis, and their angles, noise, carried the walk, following them
+                // to the nearest turn, a whole turn round). Where the parallel through the foot is
+                // too short to place it to a twentieth of a radian the parameter stays where the
+                // walk is, as at a sphere's pole below.
+                let mut held = (false, false);
+                if !pole_ends.is_empty() {
+                    for &(along_u, pole) in &pole_ends {
+                        // Only where the loop steps along such a line (its step there lifted the
+                        // face's way): elsewhere the parameter's jump there is the walk's to
+                        // read, or refuse (a loop of one edge through both poles, #651's lune).
+                        if !steps.iter().flatten().any(|step| step.along_u == along_u) {
+                            continue;
+                        }
+                        let (speed, extent) = if along_u {
+                            (geom::norm(su), u_extent)
+                        } else {
+                            (geom::norm(sv), v_extent)
+                        };
+                        if geom::dist(point, pole) <= pole_reach && speed * extent <= pole_blur {
+                            if along_u {
+                                u = walk.last.0;
+                                held.0 = true;
+                            } else {
+                                v = walk.last.1;
+                                held.1 = true;
+                            }
+                        }
+                    }
+                }
                 if surface.singular_v(v).is_some() && geom::norm(su) <= 1e-6 * geom::norm(sv) {
                     // At the singular point itself u is round-off: it stays where the walk is,
                     // rather than setting the turn the rest of the edge unwraps against.
@@ -2880,7 +3211,14 @@ impl Part {
                     }
                     (walk.regular_seen, walk.in_band, walk.crossed) = (true, false, false);
                 }
-                let velocity = uv_velocity(surface, spans, u, v, point, curve.derivative(t));
+                let mut velocity = uv_velocity(surface, spans, u, v, point, curve.derivative(t));
+                // (Held, the parameter does not move either.)
+                if held.0 {
+                    velocity.0 = 0.0;
+                }
+                if held.1 {
+                    velocity.1 = 0.0;
+                }
                 let (u, v) = unwrap((u, v), walk.last);
                 walk.last = (u, v);
                 walk.first.get_or_insert((t, (u, v), velocity));
@@ -3005,6 +3343,24 @@ impl Part {
                 };
                 Some((panel, kink))
             };
+            // Coming to the edge along a pole, the walk takes up the parameter along it on the
+            // face's turn (the first edge, on the loop's), not the nearest.
+            if let Some(step) = steps.get(k).copied().flatten() {
+                let x = if step.along_u { last.0 } else { last.1 };
+                let near = |y: f64| y - step.span * ((y - x) / step.span).round();
+                let lifted = if k == 0 {
+                    let lifted = near(step.after);
+                    anchored = Some(lifted);
+                    lifted
+                } else {
+                    step.lift(near(step.before))
+                };
+                if step.along_u {
+                    last.0 = lifted;
+                } else {
+                    last.1 = lifted;
+                }
+            }
             let walk = Walk {
                 last,
                 next_anchor: 1,
@@ -3168,6 +3524,28 @@ impl Part {
                 end(t1, t_last, p_last, v_last),
             ));
         }
+        // The loop's last step, back to its first edge: lifted the face's way, it may end whole
+        // turns from where that edge was taken up. That is a loop winding round the surface,
+        // which only a boundary integral running over the parameter (not one taking it as the
+        // inner integral's end) can read.
+        let mut turns = 0.0;
+        if let (Some(step), Some(first)) = (steps.first().copied().flatten(), anchored) {
+            let x = if step.along_u { last.0 } else { last.1 };
+            let from = step.before - step.span * ((step.before - x) / step.span).round();
+            turns = ((step.lift(from) - first) / step.span).round();
+            if turns != 0.0 && step.along_u != inner_v {
+                return None;
+            }
+        } else if let Some(step) = steps.iter().flatten().next() {
+            // Stepping elsewhere, the loop closes the nearest way back to its first edge, and
+            // must not wind round the pole with the steps so lifted either.
+            let x = |q: (f64, f64)| if step.along_u { q.0 } else { q.1 };
+            let (first, last) = (x(ends.first()?.0), x(ends.last()?.1));
+            let back = first - step.span * ((first - last) / step.span).round();
+            if ((back - first) / step.span).round() != 0.0 && step.along_u != inner_v {
+                return None;
+            }
+        }
         for k in 0..ends.len() {
             let from = ends[k].1;
             let to = unwrap(ends[(k + 1) % ends.len()].0, from);
@@ -3179,7 +3557,19 @@ impl Part {
                     x
                 }
             };
-            let to = (across(to.0, from.0, spans.0), across(to.1, from.1, spans.1));
+            let mut to = (across(to.0, from.0, spans.0), across(to.1, from.1, spans.1));
+            // A step along a pole ends where the walk took the next edge up (whole turns on, back
+            // to the first edge, for a winding loop).
+            let next = (k + 1) % ends.len();
+            if let Some(step) = steps.get(next).copied().flatten() {
+                let at = ends[next].0;
+                let turn = if next == 0 { turns * step.span } else { 0.0 };
+                if step.along_u {
+                    to.0 = at.0 + turn;
+                } else {
+                    to.1 = at.1 + turn;
+                }
+            }
             let (gu, gv) = (to.0 - from.0, to.1 - from.1);
             if gu.hypot(gv) < 1e-12 {
                 continue;
