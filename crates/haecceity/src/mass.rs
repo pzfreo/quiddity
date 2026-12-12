@@ -764,6 +764,12 @@ struct PoleStep {
     after: f64,
     /// The span across which the surface closes in that parameter.
     span: f64,
+    /// Whether the step is taken the face's way (`sense` holds). On a loop coming to the same
+    /// line twice (a bow) it is not: the step only takes the next edge up on its own parameter,
+    /// on the turn nearest the walk, so that its first node's inversion is seeded there and a
+    /// point beside the pole is held there (#659: seeded on the previous edge's parameter, a
+    /// bow's first node beside the pole was inverted to a wrong point, 6e-6 of its volume).
+    sided: bool,
 }
 
 impl PoleStep {
@@ -2654,7 +2660,7 @@ impl Part {
         }
         let stepped: Vec<bool> = steps
             .iter()
-            .map(|steps| steps.iter().any(Option::is_some))
+            .map(|steps| steps.iter().flatten().any(|step| step.sided))
             .collect();
         let direction = |i: usize, winding: bool, swept: f64| {
             if round_loop == Some(i) {
@@ -2921,20 +2927,25 @@ impl Part {
                         before: x0,
                         after: x1,
                         span,
+                        sided: true,
                     },
                 ))
             })
             .collect();
         // A loop that comes to the same line twice touches the pole in separate sectors (a
         // bow: two lunes of one face), and a step between them does not border the face: the
-        // rule above does not hold there, and the loop is left to the walk.
+        // rule above does not hold there, and the loop's turns are left to the walk.
         let lines_stepped: Vec<usize> = steps.iter().flatten().map(|&(line, _)| line).collect();
-        if (1..lines_stepped.len()).any(|j| lines_stepped[..j].contains(&lines_stepped[j])) {
-            return Vec::new();
-        }
+        let twice =
+            (1..lines_stepped.len()).any(|j| lines_stepped[..j].contains(&lines_stepped[j]));
         steps
             .into_iter()
-            .map(|step| step.map(|(_, step)| step))
+            .map(|step| {
+                step.map(|(_, step)| PoleStep {
+                    sided: step.sided && !twice,
+                    ..step
+                })
+            })
             .collect()
     }
 
@@ -3228,8 +3239,9 @@ impl Part {
                 if !pole_ends.is_empty() {
                     for &(along_u, pole) in &pole_ends {
                         // Only where the loop steps along such a line (its step there lifted the
-                        // face's way): elsewhere the parameter's jump there is the walk's to
-                        // read, or refuse (a loop of one edge through both poles, #651's lune).
+                        // face's way, or on a bow taken up on the next edge's own turn):
+                        // elsewhere the parameter's jump there is the walk's to read, or refuse
+                        // (a loop of one edge through both poles, #651's lune).
                         if !steps.iter().flatten().any(|step| step.along_u == along_u) {
                             continue;
                         }
@@ -3412,7 +3424,9 @@ impl Part {
             if let Some(step) = steps.get(k).copied().flatten() {
                 let x = if step.along_u { last.0 } else { last.1 };
                 let near = |y: f64| y - step.span * ((y - x) / step.span).round();
-                let lifted = if k == 0 {
+                let lifted = if !step.sided {
+                    near(step.after)
+                } else if k == 0 {
                     let lifted = near(step.after);
                     anchored = Some(lifted);
                     lifted
@@ -3593,14 +3607,17 @@ impl Part {
         // which only a boundary integral running over the parameter (not one taking it as the
         // inner integral's end) can read.
         let mut turns = 0.0;
-        if let (Some(step), Some(first)) = (steps.first().copied().flatten(), anchored) {
+        let sided = |step: &PoleStep| step.sided;
+        if let (Some(step), Some(first)) =
+            (steps.first().copied().flatten().filter(sided), anchored)
+        {
             let x = if step.along_u { last.0 } else { last.1 };
             let from = step.before - step.span * ((step.before - x) / step.span).round();
             turns = ((step.lift(from) - first) / step.span).round();
             if turns != 0.0 && step.along_u != inner_v {
                 return None;
             }
-        } else if let Some(step) = steps.iter().flatten().next() {
+        } else if let Some(step) = steps.iter().flatten().find(|step| step.sided) {
             // Stepping elsewhere, the loop closes the nearest way back to its first edge, and
             // must not wind round the pole with the steps so lifted either.
             let x = |q: (f64, f64)| if step.along_u { q.0 } else { q.1 };
@@ -3625,7 +3642,7 @@ impl Part {
             // A step along a pole ends where the walk took the next edge up (whole turns on, back
             // to the first edge, for a winding loop).
             let next = (k + 1) % ends.len();
-            if let Some(step) = steps.get(next).copied().flatten() {
+            if let Some(step) = steps.get(next).copied().flatten().filter(sided) {
                 let at = ends[next].0;
                 let turn = if next == 0 { turns * step.span } else { 0.0 };
                 if step.along_u {
@@ -3726,7 +3743,10 @@ impl Part {
             } else {
                 1.0
             };
-            self.direction_on(other, None, k, None) == Some(sense)
+            // Read along each edge, not only at its middle: a domain pinched where its edges'
+            // middles meet (two lemons stacked on their axis, the side's two edges both halved
+            // where the profile touches it) lies on both sides of an edge there (#660).
+            self.direction_read(other, None, k, None, &[0.25, 0.5, 0.75]) == Some(sense)
         })
     }
 
@@ -3736,6 +3756,19 @@ impl Part {
         boundary: Option<&DeclaredBoundary>,
         i: usize,
         swept: Option<f64>,
+    ) -> Option<f64> {
+        self.direction_read(face, boundary, i, swept, &[0.5])
+    }
+
+    /// [`Self::direction_on`], reading each edge (without `swept`) at each of the fractions `at`
+    /// along it: an edge tells only where every reading it gives agrees.
+    fn direction_read(
+        &self,
+        face: usize,
+        boundary: Option<&DeclaredBoundary>,
+        i: usize,
+        swept: Option<f64>,
+        at: &[f64],
     ) -> Option<f64> {
         if let Some(swept) = swept {
             let (outer, _) = self.place_loops(face, boundary)?;
@@ -3779,39 +3812,47 @@ impl Part {
         let scale = (du_range.1 - du_range.0)
             .max(dv_range.1 - dv_range.0)
             .max(1e-9);
-        for (e, forward) in edges {
+        for &(e, forward) in &edges {
             let ed = &self.edges[e];
-            let (u, v, mut du, mut dv, rising) =
-                if let Some(trim) = boundary.and_then(|b| b.edges.get(&e)) {
+            let read = |at: f64| {
+                let (u, v, mut du, mut dv, rising) = if let Some(trim) =
+                    boundary.and_then(|b| b.edges.get(&e))
+                {
                     let (a, b) = trim.interval;
-                    let t = 0.5 * (a + b);
+                    let t = a + at * (b - a);
                     let (q, d) = trim.curve.value_and_derivative(t);
                     (q[0], q[1], d[0], d[1], b >= a)
                 } else {
                     let (a, b) =
                         edge_interval(&ed.curve, ed.start, ed.end, ed.same_sense, ed.is_closed());
-                    let t = 0.5 * (a + b);
+                    let t = a + at * (b - a);
                     let p = ed.curve.value(t);
-                    let Some((u, v)) = surface.parameters(p, None) else {
-                        continue;
-                    };
+                    let (u, v) = surface.parameters(p, None)?;
                     let (du, dv) = uv_velocity(surface, spans, u, v, p, ed.curve.derivative(t));
                     (u, v, du, dv, b >= a)
                 };
-            if rising != forward {
-                (du, dv) = (-du, -dv);
-            }
-            let norm = du.hypot(dv);
-            if norm == 0.0 {
-                continue;
-            }
-            for step in [1e-6, 1e-4] {
-                let (nu, nv) = (-dv / norm * step * scale, du / norm * step * scale);
-                let left = domain.contains(u + nu, v + nv);
-                let right = domain.contains(u - nu, v - nv);
-                if left != right {
-                    return Some(if left { 1.0 } else { -1.0 });
+                if rising != forward {
+                    (du, dv) = (-du, -dv);
                 }
+                let norm = du.hypot(dv);
+                if norm == 0.0 {
+                    return None;
+                }
+                for step in [1e-6, 1e-4] {
+                    let (nu, nv) = (-dv / norm * step * scale, du / norm * step * scale);
+                    let left = domain.contains(u + nu, v + nv);
+                    let right = domain.contains(u - nu, v - nv);
+                    if left != right {
+                        return Some(if left { 1.0 } else { -1.0 });
+                    }
+                }
+                None
+            };
+            let read: Vec<f64> = at.iter().filter_map(|&at| read(at)).collect();
+            if let Some(&first) = read.first()
+                && read.iter().all(|&d| d == first)
+            {
+                return Some(first);
             }
         }
         None
