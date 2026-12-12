@@ -326,3 +326,11 @@ rim and back up the seam (face 0 area 11.804 by `Part::face_moments`).
 (SHA-256 `49e4c5e0058ce6b8ba317841bec816f74ef37e0e56f0e48bf5e47b8426f84241`): a profile
 touching the axis, revolved as B-spline surfaces; faces 2 and 3 (area 22.4253 each by
 `Part::face_moments`) each run along a seam to a side collapsed to a point.
+
+## Small quarter ball (#686)
+
+`quarter_sphere_small.step` is an original synthetic fixture under Apache-2.0, built by
+`quarter_sphere_small.py` (build123d 0.11.0, OCCT 7.9 STEP export): a ball of radius 0.5 less
+the half-spaces x < 0 and y < 0. Its sphere face (area π/4 = 0.7853981634) is bounded by two
+half-meridian edges running from pole to pole, each shared with a plane face (half-discs of
+area π/8 = 0.3926990817).

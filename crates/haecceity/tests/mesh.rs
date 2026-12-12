@@ -1559,3 +1559,35 @@ fn an_edge_by_a_small_spheres_pole_keeps_its_points_on_the_edge() {
         );
     }
 }
+
+/// A quarter ball of radius 0.5 (`quarter_sphere_small`, README): its sphere face is bounded by
+/// two half-meridian edges from pole to pole, each shared with a plane. At 0.001 of the
+/// diagonal an edge's chord from the pole vertex to its next point sags past the deflection at
+/// its middle, so the sphere divided that side alone while the plane kept the chord: four open
+/// sides on the sphere and one on each plane (#686). The side is that edge's chord, kept by
+/// both faces: at 0.001, 0.01 and 0.1 of the diagonal the part meshes watertight, folding
+/// nothing, each face within 1% of its exact area.
+#[test]
+fn a_spheres_edge_chord_from_its_pole_vertex_is_kept_by_both_faces() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/quarter_sphere_small.step");
+    let part = read_step_file(&path).unwrap();
+    for share in [0.001, 0.01, 0.1] {
+        let meshes = part.mesh(share * part.bounds().diagonal(), ANGULAR);
+        assert_eq!(
+            haecceity::mesh::open_edges(&meshes),
+            vec![0; meshes.len()],
+            "{share}"
+        );
+        for (face, mesh) in meshes.iter().enumerate() {
+            let mesh = mesh.as_ref().unwrap();
+            let exact = part.face_moments(face).unwrap().area;
+            assert_eq!(mesh.folded_dropped.0, 0, "{share} face {face}");
+            assert!(
+                (mesh.area() - exact).abs() <= 0.01 * exact,
+                "{share} face {face}: {} against {exact}",
+                mesh.area()
+            );
+        }
+    }
+}
