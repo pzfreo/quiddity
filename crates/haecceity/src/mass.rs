@@ -3116,26 +3116,21 @@ impl Part {
                     let off = |x: f64, lo: f64, hi: f64| {
                         (x - lo).abs().min((hi - x).abs()) > SEAM_ROUND_OFF * (hi - lo)
                     };
-                    let mut still = (spans.0.is_finite(), spans.1.is_finite());
-                    let mut near = last;
-                    for k in 0..=8 {
-                        let t = t0 + (t1 - t0) * k as f64 / 8.0;
-                        let Some(q) = foot(
-                            surface,
-                            spans,
-                            curve.value(t),
-                            Some(wrap(near)),
-                            has_kink.then(|| curve.derivative(t)),
-                        ) else {
-                            still = (false, false);
-                            break;
-                        };
-                        near = unwrap(q, near);
-                        let (u, v) = wrap(near);
-                        still.0 &= !off(u, u0, u1);
-                        still.1 &= !off(v, v0, v1);
-                    }
-                    still
+                    // The edge's own samples in the loop, already inverted.
+                    let samples: Vec<(f64, f64)> = lp
+                        .points
+                        .iter()
+                        .zip(&lp.sources)
+                        .filter(|(_, source)| source.is_some_and(|(place, _)| place == k))
+                        .map(|(&p, _)| wrap(p))
+                        .collect();
+                    let along = |pick: fn(&(f64, f64)) -> f64, lo: f64, hi: f64| {
+                        samples.len() >= 2 && samples.iter().all(|p| !off(pick(p), lo, hi))
+                    };
+                    (
+                        spans.0.is_finite() && along(|p| p.0, u0, u1),
+                        spans.1.is_finite() && along(|p| p.1, v0, v1),
+                    )
                 }
                 _ => (false, false),
             };
