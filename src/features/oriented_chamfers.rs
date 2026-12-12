@@ -9,11 +9,11 @@ use super::body::BodyKey;
 use super::evidence::{self, EvidenceError, Occurrence};
 use super::placed::{Grid, Placed};
 use super::planes::{coordinates, linear_quad, normalized, unit_plane_normal};
-use super::policy::{AXIS_ALIGNED_COS, INTERIOR_PROBE_FRAC};
+use super::policy::INTERIOR_PROBE_FRAC;
 use crate::kernel::brep::{Arc, Part};
 use crate::kernel::classify::{Classifier, material_at};
 use crate::kernel::geom::{
-    Bounds, COORD_FLOOR, Curve, SMOOTH_ARC_GAP, Surface, V3, add, dot, norm, scale, sub,
+    Bounds, COORD_FLOOR, Curve, SMOOTH_ARC_GAP, Surface, V3, add, cross, dot, norm, scale, sub,
 };
 use crate::kernel::py;
 
@@ -103,6 +103,16 @@ fn edge_info(part: &Part, bevel: usize, neighbour: usize) -> Option<(usize, V3)>
     Some((edge, unit_plane_normal(part, neighbour)?))
 }
 
+/// Whether a unit run is parallel to a principal axis, to the 1e-6 (sine) `chamfers` uses for a
+/// parallel run.
+fn principal_run(run: V3) -> bool {
+    (0..3).any(|i| {
+        let mut axis = [0.0; 3];
+        axis[i] = 1.0;
+        norm(cross(run, axis)) <= 1e-6
+    })
+}
+
 /// The run the probes and limits of one solid share.
 struct Body<'c, 'a> {
     classifier: &'c Classifier<'a>,
@@ -144,7 +154,10 @@ fn pair(
     if parallel.abs() < 1.0 - SMOOTH_ARC_GAP {
         return None;
     }
-    if run.iter().map(|c| c.abs()).fold(0.0, f64::max) >= AXIS_ALIGNED_COS {
+    // Only a principal run is left to the axis-letter `chamfers` records: their box legs are
+    // right for no other, and their bevel test gives out near 4 degrees, so the former
+    // 8-degree gate here left tilts between unfound (#664).
+    if principal_run(run) {
         return None;
     }
     if dot(normal1, run).abs() > SMOOTH_ARC_GAP || dot(normal2, run).abs() > SMOOTH_ARC_GAP {
