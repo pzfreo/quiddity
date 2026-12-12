@@ -1665,6 +1665,7 @@ fn mfcadpp_bevel_corners_are_reconstructible_or_absent() {
             "angled_steps/0",
             [12.57, 18.004, 6.257],
         ),
+        ("mfcadpp/10127.step", "chamfers/0", [8.031, 11.513, 21.202]),
         ("mfcadpp/1013.step", "chamfers/0", [37.616, 19.842, 0.0]),
         ("mfcadpp/10131.step", "chamfers/0", [0.0, 10.091, 23.226]),
         ("mfcadpp/10138.step", "angled_steps/0", [27.505, 1.401, 0.0]),
@@ -1819,11 +1820,11 @@ fn mfcadpp_bevel_corners_are_reconstructible_or_absent() {
         }
     }
     assert_eq!(
-        count, 41,
+        count, 42,
         "keep every feature even when its optional corner cannot be proved"
     );
     assert_eq!(
-        retained, 32,
+        retained, 33,
         "retain every originally correct corner unchanged"
     );
 }

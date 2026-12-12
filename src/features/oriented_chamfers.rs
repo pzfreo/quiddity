@@ -126,6 +126,7 @@ fn pair(
     part: &Part,
     body: &Body<'_, '_>,
     bevel: usize,
+    quad: bool,
     left: usize,
     right: usize,
 ) -> Option<OrientedChamfer> {
@@ -185,6 +186,26 @@ fn pair(
     let run_length = common_end - common_start;
     if run_length <= COORD_FLOOR {
         return None;
+    }
+    // A bevel that is no plain quadrilateral (its ends meet fillets, say) is a strip between
+    // its supports only if every other edge lies beyond their common span (#673).
+    if !quad {
+        let tol = COORD_FLOOR.max(body.stock_size * 1e-6);
+        let within = |p: &V3| {
+            let t = dot(sub(*p, origin), run);
+            t > common_start + tol && t < common_end - tol
+        };
+        if part
+            .face_edges(bevel)
+            .into_iter()
+            .filter(|&e| e != edge1 && e != edge2)
+            .any(|e| {
+                let edge = &part.edges[e];
+                within(&edge.start) || within(&edge.end) || edge.samples.iter().any(within)
+            })
+        {
+            return None;
+        }
     }
     let station = (common_start + common_end) * 0.5;
     let surface_normal = unit_plane_normal(part, bevel)?;
@@ -303,7 +324,13 @@ pub fn discover(
         let mut faces = solid.faces.clone();
         faces.sort_unstable();
         for bevel in faces {
-            if !linear_quad(part, bevel) {
+            // A plain quadrilateral strip, or a planar strip whose ends meet fillets or other
+            // faces (`pair` proves those ends lie beyond the supports' common span, #673).
+            let quad = linear_quad(part, bevel);
+            if !quad
+                && !(matches!(part.faces[bevel].surface, Surface::Plane { .. })
+                    && part.faces[bevel].loops.len() == 1)
+            {
                 continue;
             }
             let neighbours: Vec<usize> = part
@@ -311,7 +338,11 @@ pub fn discover(
                 .into_iter()
                 .filter(|n| solid.faces.contains(n))
                 .collect();
-            if neighbours.len() != 4 {
+            if if quad {
+                neighbours.len() != 4
+            } else {
+                neighbours.len() < 4
+            } {
                 continue;
             }
             // A triangular blind terminal makes the slant an angled step.
@@ -321,15 +352,31 @@ pub fn discover(
             }) {
                 continue;
             }
-            let records: Vec<OrientedChamfer> = (0..4)
-                .flat_map(|i| (i + 1..4).map(move |j| (i, j)))
-                .filter_map(|(i, j)| pair(part, &body, bevel, neighbours[i], neighbours[j]))
+            let n = neighbours.len();
+            let records: Vec<_> = (0..n)
+                .flat_map(|i| (i + 1..n).map(move |j| (i, j)))
+                .filter_map(|(i, j)| {
+                    let supports = [neighbours[i], neighbours[j]];
+                    pair(part, &body, bevel, quad, supports[0], supports[1])
+                        .map(|record| (record, supports))
+                })
                 .collect();
-            if let [record] = &records[..] {
-                found.push((s, record.clone(), bevel));
+            if let [(record, supports)] = &records[..] {
+                found.push((s, record.clone(), bevel, quad, *supports));
             }
         }
     }
+    // A face between two chamfer strips (a narrow land bevelled on both sides) reads as a bevel
+    // of the strips; inside the part its virtual edge is no longer outside the box. A smaller
+    // strip is no support, so such a reading is dropped (#673; plain quadrilaterals are
+    // unchanged).
+    let bevels: Vec<usize> = found.iter().map(|f| f.2).collect();
+    let area = |f: usize| part.face_mass(f).map_or(f64::NAN, |m| m[0]);
+    found.retain(|&(_, _, bevel, quad, supports)| {
+        quad || !supports
+            .iter()
+            .any(|&f| bevels.contains(&f) && area(f) < area(bevel))
+    });
     // Body keys need every solid's exact mass, so they are only computed for parts with records.
     let keys = if found.is_empty() {
         vec![]
@@ -338,7 +385,7 @@ pub fn discover(
     };
     let mut out: Vec<_> = found
         .into_iter()
-        .map(|(s, record, bevel)| Occurrence {
+        .map(|(s, record, bevel, _, _)| Occurrence {
             record: OrientedChamfer {
                 body_key: keys[s].clone(),
                 ..record
