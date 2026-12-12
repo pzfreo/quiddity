@@ -341,9 +341,11 @@ impl Part {
             .map(|(_, sign, strip)| (way * sign, strip))
             .collect();
         // The strips must close the shell: its area vector, which a closed surface has zero,
-        // falls at least tenfold, or to within a billionth of its area (where the faces' own
-        // round-off is as large as the strips). Where it does not, the shell is open elsewhere
-        // too (a face's own wire open between its edges), and the strips are not its closure.
+        // falls at least tenfold, or, where the faces' own round-off is as large as the strips,
+        // stays within a billionth of its area and no more than tenfold what it was. Where the
+        // strips leave it open, the shell is open elsewhere too (a face's own wire open between
+        // its edges); where they open it, a copy was not rebuilt as its face integrated it (a
+        // revolve's walk beside its poles): either way they are not its closure.
         let (mut open, mut total) = ([0.0; 3], 0.0);
         for &f in faces {
             let [area, _, nx, ny, nz] = self.face_terms(f)?;
@@ -354,7 +356,8 @@ impl Part {
         let closed = closure.iter().fold(open, |sum, &(sign, strip)| {
             geom::add(sum, geom::scale(strip.area, sign))
         });
-        let closes = geom::norm(closed) <= (0.1 * geom::norm(open)).max(1e-9 * total);
+        let (open, closed) = (geom::norm(open), geom::norm(closed));
+        let closes = closed <= 0.1 * open || (closed <= 1e-9 * total && closed <= 10.0 * open);
         (!closure.is_empty() && closes).then_some(closure)
     }
 }
