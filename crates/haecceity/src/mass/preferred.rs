@@ -240,6 +240,20 @@ fn master_boundary_length(
 }
 
 impl Part {
+    /// The certified patch's paths, one per edge of its loop in order (then its closing
+    /// segments), once its mass has prepared them.
+    pub(super) fn certified_paths(&self, face: usize) -> Option<&[(Curve, f64, f64)]> {
+        let paths = self.cache[face].preferred_paths.get()?.as_deref()?;
+        Some(
+            &paths.edges[..self.faces[face]
+                .loops
+                .first()?
+                .edges
+                .len()
+                .min(paths.edges.len())],
+        )
+    }
+
     /// Use only complete, explicitly selected trims on supported open spline patches.
     fn integration_pcurves(&self, face: usize) -> Option<MasterTrim> {
         self.primary_pcurves(face).next()?;

@@ -22,6 +22,7 @@ mod declared;
 mod inertia;
 mod net;
 mod preferred;
+mod ribbon;
 mod sphere;
 pub(crate) use declared::{BoundaryPolicy, EdgeDeviations};
 pub(super) use declared::{
@@ -30,6 +31,7 @@ pub(super) use declared::{
 pub use inertia::SolidInertia;
 pub(super) use inertia::SolidInertiaCache;
 pub(super) use preferred::PreferredPaths;
+pub(super) use ribbon::FaceStrips;
 pub(super) use sphere::SpherePatch;
 
 use std::cell::RefCell;
@@ -1827,8 +1829,22 @@ impl Part {
     /// Signed volume and area of closed, oriented shells. An outer shell has positive
     /// volume; a solid's inward-facing void shell has negative volume. The reference point
     /// follows these faces so the integral remains stable under rigid motion.
+    ///
+    /// The faces' fluxes are closed by the strips between each face's copy of an edge and the
+    /// edge's 3D curve where the shell can be closed ([`Part::shell_closure`], #670), so that
+    /// the volume does not depend on that point.
     pub fn shell_mass(&self, faces: &[usize]) -> Option<(f64, f64)> {
-        self.shell_mass_by(faces, |face| self.face_terms(face))
+        let (volume, area) = self.shell_mass_by(faces, |face| self.face_terms(face))?;
+        let Some(closure) = self.shell_closure(faces) else {
+            return Some((volume, area));
+        };
+        let centre = self.vertex_use_mean(faces);
+        let flux = crate::py::fsum(closure.iter().flat_map(|&(sign, strip)| {
+            strip
+                .nodes(centre)
+                .map(move |(p, n)| sign * geom::dot(p, n))
+        }));
+        Some((volume + flux / 3.0, area))
     }
 
     /// [`Part::solid_mass`] before the side net: the orientation repairs read the signed
@@ -1847,6 +1863,19 @@ impl Part {
         faces: &[usize],
         terms: impl Fn(usize) -> Option<[f64; 5]>,
     ) -> Option<(f64, f64)> {
+        let centre = self.vertex_use_mean(faces);
+        let (mut flux, mut area) = (0.0, 0.0);
+        for &face in faces {
+            let [a, f, nx, ny, nz] = terms(face)?;
+            let f = f - geom::dot(centre, [nx, ny, nz]);
+            area += a;
+            flux += if self.faces[face].reversed { -f } else { f };
+        }
+        Some((flux / 3.0, area))
+    }
+
+    /// The mean of the shell's vertex uses (OpenCascade's `roughBaryCenter`).
+    fn vertex_use_mean(&self, faces: &[usize]) -> V3 {
         let mut centre = [0.0; 3];
         let mut uses = 0usize;
         for &face in faces {
@@ -1864,15 +1893,7 @@ impl Part {
                 }
             }
         }
-        let centre = geom::scale(centre, 1.0 / uses.max(1) as f64);
-        let (mut flux, mut area) = (0.0, 0.0);
-        for &face in faces {
-            let [a, f, nx, ny, nz] = terms(face)?;
-            let f = f - geom::dot(centre, [nx, ny, nz]);
-            area += a;
-            flux += if self.faces[face].reversed { -f } else { f };
-        }
-        Some((flux / 3.0, area))
+        geom::scale(centre, 1.0 / uses.max(1) as f64)
     }
 
     /// The face's area and the flux of the position vector through it along the surface's
@@ -4737,6 +4758,20 @@ impl Part {
                     b[i] += sense * f[23 + i] * length * length;
                     for j in 0..3 {
                         a[i][j] += sense * f[14 + 3 * i + j] * length;
+                    }
+                }
+            }
+            // The strips closing the shell (#670), already signed outward.
+            for (sign, strip) in self.shell_closure(faces).into_iter().flatten() {
+                for (p, n) in strip.nodes(c0) {
+                    let f = centroid_density(p, n, length);
+                    s += sign * f[13] * length;
+                    for i in 0..3 {
+                        m[i] += sign * f[1 + i];
+                        b[i] += sign * f[23 + i] * length * length;
+                        for j in 0..3 {
+                            a[i][j] += sign * f[14 + 3 * i + j] * length;
+                        }
                     }
                 }
             }
