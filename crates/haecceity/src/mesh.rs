@@ -4487,6 +4487,7 @@ impl<'a> Mesher<'a> {
             // Both copies of a shared edge carry the same uv to the bit (`mean_uv` of two nodes
             // is symmetric), so which one the unstable sort keeps does not change the mesh.
             wanted.dedup_by_key(|w| w.0);
+            let mut inserted = 0;
             for (_, uv) in wanted {
                 if self.cdt.num_vertices() >= MAX_VERTICES {
                     return false;
@@ -4496,7 +4497,15 @@ impl<'a> Mesher<'a> {
                 let node = self.node(uv);
                 if self.cdt.locate_vertex(node.position).is_none() {
                     let _ = self.cdt.insert(node);
+                    inserted += 1;
                 }
+            }
+            // A round that inserted nothing leaves the triangulation as it was: every later
+            // round would judge the same triangles and want the same points (each already a
+            // vertex: an edge beside a pole or a collapsed line whose midpoint is one of its
+            // neighbours' vertices, #638). It is a fixed point, not converged.
+            if inserted == 0 {
+                return false;
             }
         }
         false
