@@ -172,6 +172,28 @@ fn unpaired_edges(faces: &[usize], meshes: &[Result<FaceMesh, MeshRefusal>]) -> 
         .count()
 }
 
+/// Two boxes sewn along one edge: every face meshes, converged, leaving nothing out, yet the
+/// shared edge's mesh edges are each used by four triangles, so the mesh is not closed and only
+/// [`FaceMesh::open_edges`] says so: one side on each of the four faces along it (#655). A face
+/// meshed alone pairs with nothing and reports `None`.
+#[test]
+fn open_edges_count_sides_not_shared_by_two_triangles() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/edge_sewn_boxes.step");
+    let part = read_step_file(&path).unwrap();
+    let meshes = part.mesh(deflection(&part), ANGULAR);
+    assert_eq!(meshes.len(), 12);
+    let mut open = Vec::new();
+    for (face, mesh) in meshes.iter().enumerate() {
+        let mesh = mesh.as_ref().unwrap();
+        assert!(mesh.converged && mesh.folded_dropped.0 == 0, "face {face}");
+        open.push(mesh.open_edges.unwrap());
+    }
+    assert_eq!(open, [1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0]);
+    let alone = part.triangulate(0, deflection(&part), ANGULAR).unwrap();
+    assert_eq!(alone.open_edges, None);
+}
+
 /// A twisted B-spline ribbon (one face in an open shell; see the fixtures' README) that
 /// refinement cannot bring within the deflections. Its mesh folds where refinement stopped, not
 /// on its boundary chords, so it asks for no chord splits and is meshed once: rc.4 to rc.7 asked
