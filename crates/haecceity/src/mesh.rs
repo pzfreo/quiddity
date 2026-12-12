@@ -1299,6 +1299,8 @@ impl<'a> PartMesher<'a> {
         let (u0, u1, v0, v1) = nurbs.domain();
         let ends = [(u0, u1), (v0, v1)];
         let edges = &self.part.faces[face].loops[li].edges;
+        // Per point, its edge sample and distance from it where it is still off the surface.
+        let mut off_at: Vec<Option<(V3, f64)>> = vec![None; points.len()];
         for (k, point) in points.iter_mut().enumerate() {
             let Some((place, sample)) = lp.sources.get(k).copied().flatten() else {
                 continue;
@@ -1334,10 +1336,44 @@ impl<'a> PartMesher<'a> {
                 }
             };
             let hint = (across(0, u), across(1, v));
+            let mut here = here;
             if let Some(again) = sheet.surface.parameters(p, Some(hint))
                 && off(again) < here
             {
                 *point = again;
+                here = off(again);
+            }
+            if here > 1e-6 * self.deflection {
+                off_at[k] = Some((p, here));
+            }
+        }
+        // A sample beside a side collapsed to a point can stay off the surface from both ends
+        // of the domain (the inversion crawls along the seam towards the point, a tiny cap's
+        // rim landing at u = 0 or on the point's line, #643, #644). Each is inverted again from
+        // its neighbour's parameters along the loop, forwards and then backwards, so a run of
+        // them follows on from the samples either side that landed.
+        let n = points.len();
+        for forward in [true, false] {
+            for step in 0..n {
+                let k = if forward { step } else { n - 1 - step };
+                let Some((p, here)) = off_at[k] else {
+                    continue;
+                };
+                let j = if forward {
+                    k.checked_sub(1)
+                } else {
+                    (k + 1 < n).then_some(k + 1)
+                };
+                let Some(j) = j.filter(|&j| off_at[j].is_none()) else {
+                    continue;
+                };
+                if let Some(again) = sheet.surface.parameters(p, Some(points[j])) {
+                    let d = geom::dist(p, sheet.surface.value(again.0, again.1));
+                    if d < here {
+                        points[k] = again;
+                        off_at[k] = (d > 1e-6 * self.deflection).then_some((p, d));
+                    }
+                }
             }
         }
     }
@@ -1581,18 +1617,25 @@ impl<'a> PartMesher<'a> {
                         Some(Ok(setup)) => Some((f, setup.sheet)),
                         _ => None,
                     })
-                    .flat_map(|(f, sheet)| {
-                        singular_points(&sheet).into_iter().filter(move |&(_, p)| {
-                            pole_vertex(part, f, sheet.surface, &self.alias, self.deflection, p)
-                                .is_none()
-                        })
+                    .filter_map(|(f, sheet)| {
+                        // The face's pole the skipped samples lie by: at a deflection as large
+                        // as a small sphere, its other pole is within the deflection of them
+                        // too, and taking it put the edge's point across the sphere (#684).
+                        let (k, d, p) = singular_points(&sheet)
+                            .into_iter()
+                            .filter_map(|(_, p)| {
+                                (i + 1..j)
+                                    .map(|k| (k, geom::dist(samples[k], p), p))
+                                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                            })
+                            .min_by(|a, b| a.1.total_cmp(&b.1))?;
+                        pole_vertex(part, f, sheet.surface, &self.alias, self.deflection, p)
+                            .is_none()
+                            .then_some((k, d, p))
                     })
-                    .filter_map(|(_, p)| {
+                    .filter_map(|(k, d, p)| {
                         // Not a pole at the chord's ends.
                         let apart = |q: V3| geom::dist(q, p) > 1e-3 * self.deflection;
-                        let (k, d) = (i + 1..j)
-                            .map(|k| (k, geom::dist(samples[k], p)))
-                            .min_by(|a, b| a.1.total_cmp(&b.1))?;
                         (d <= boundary && apart(samples[i]) && apart(samples[j])).then_some((k, p))
                     })
                     .next();
@@ -1919,10 +1962,20 @@ fn triangulate_face(
                 && let Some(v) = collapsed_closing(&sheet, points, f.reversed)
             {
                 // A B-spline cap's one loop running once round u is closed along the side
-                // collapsed to its point, as a sphere's is through its pole (#633).
+                // collapsed to its point, as a sphere's is through its pole (#633). The run ends
+                // at the first point's u exactly: `a + (b - a)` can round off a u of 1e-31 there,
+                // leaving a spike from that u to 0 that turns the polygon inside out at the
+                // corner, and the cap a hole there (#647).
                 let mut nodes = nodes;
                 let (a, b) = (last.uv.0, first.uv.0);
-                nodes.extend((0..=64).map(|i| poles.node((a + (b - a) * i as f64 / 64.0, v))));
+                nodes.extend((0..=64).map(|i| {
+                    let u = if i == 64 {
+                        b
+                    } else {
+                        a + (b - a) * i as f64 / 64.0
+                    };
+                    poles.node((u, v))
+                }));
                 closed.push(nodes);
                 continue;
             }
@@ -2128,15 +2181,35 @@ fn triangulate_face(
                 }
                 continue;
             }
-            let mid = sheet.value(0.5 * (a.uv.0 + b.uv.0), 0.5 * (a.uv.1 + b.uv.1));
+            let middle = (0.5 * (a.uv.0 + b.uv.0), 0.5 * (a.uv.1 + b.uv.1));
+            let mid = sheet.value(middle.0, middle.1);
             let off = segment_distance(mid, a.point, b.point);
-            if off <= deflection {
-                continue;
-            }
             // A side between two points of one edge is that edge's chord, thinned to the
             // deflection at its samples (the exact curve may stray a hair further between them):
             // both faces of the edge keep it.
             let on_edge = matches!((a.key, b.key), (Some(Key::Shared(_)), Some(Key::Shared(_))));
+            let scale = 1.0 + a.uv.0.abs().max(a.uv.1.abs());
+            let iso =
+                (a.uv.0 - b.uv.0).abs() <= 1e-9 * scale || (a.uv.1 - b.uv.1).abs() <= 1e-9 * scale;
+            // A sphere's side along a parameter line is sampled to the angular deflection too,
+            // as an edge is. A meridian closing a hemisphere through its pole sags less than a
+            // coarse deflection: left one chord, refinement crowded points against it, each
+            // triangle there a fin in the meridian's plane over the arc's segment, on both sides
+            // of the seam (NIST stc_06's hemisphere 8.6% over at 0.01 of the diagonal, #679).
+            let turns = matches!(surface, Surface::Sphere { .. })
+                && iso
+                && !on_edge
+                && off <= deflection
+                && [a.uv, middle, b.uv]
+                    .map(|(u, v)| sheet.normal(u, v))
+                    .windows(2)
+                    .any(|w| match (w[0], w[1]) {
+                        (Some(x), Some(y)) => geom::dot(x, y) < angular.cos(),
+                        _ => false,
+                    });
+            if off <= deflection && !turns {
+                continue;
+            }
             // How far the side's ends stand off the surface at their parameters (an edge's gap
             // to the face): the side's image strays from its chord by that much more.
             let gap = [a, b]
@@ -2144,8 +2217,6 @@ fn triangulate_face(
                 .into_iter()
                 .fold(0.0, f64::max);
             let (a, b) = (a.uv, b.uv);
-            let scale = 1.0 + a.0.abs().max(a.1.abs());
-            let iso = (a.0 - b.0).abs() <= 1e-9 * scale || (a.1 - b.1).abs() <= 1e-9 * scale;
             if iso && !on_edge {
                 // Sampled from its lower end, so a meridian the polygon runs up on one side and
                 // down on the other (a loop closed round a sphere through its pole) is sampled
@@ -4853,10 +4924,22 @@ impl<'a> Mesher<'a> {
         // against a side beside a pole or apex (#635), faces neither way, whatever the sign its
         // normal's rounding gives it, and is kept. One on an edge's points is still folded: a
         // fin over that edge's chord, which dividing the chord mends (`PartMesher::force_splits`).
-        let on_edge = (flat || self.along_meridian([na, nb, nc]))
-            && [na, nb, nc]
+        // One with a single boundary point (an edge's point, and no pole at a vertex) has no
+        // side on a chord: refinement's points crowded against a seam beside a collapsed side,
+        // each a hair off the seam line, fan from a seam point along it, and leaving that sliver
+        // out cracked the mesh along the seam (#645).
+        let on_boundary = |pole: bool| {
+            [na, nb, nc]
                 .iter()
-                .all(|n| !matches!(n.key, Some(Key::Shared(_))))
+                .filter(|n| match n.key {
+                    Some(Key::Shared(_)) => true,
+                    Some(Key::Pole(_, Some(_))) => pole,
+                    _ => false,
+                })
+                .count()
+        };
+        let on_edge = (flat || self.along_meridian([na, nb, nc]))
+            && (on_boundary(false) == 0 || on_boundary(true) == 1)
             && geom::unit(doubled).is_some_and(|n| {
                 normals
                     .iter()

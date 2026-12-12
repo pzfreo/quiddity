@@ -1267,6 +1267,71 @@ fn samples_beside_a_collapsed_side_invert_onto_their_edge() {
     }
 }
 
+/// Tiny B-spline caps beside a side collapsed to a point (`lemon_tip`, `paraboloid_tip`,
+/// README), bounded by their seam used both ways and a rim circle (#643, #644). The rim's
+/// samples next to the seam were inverted to the domain's end, crawling along the seam towards
+/// the point, up to a rim radius (0.013 and 0.028 mm) off it, so the loop crossed itself and
+/// the cap was refused. Each part now meshes watertight, folding nothing, the cap within 1% of
+/// its exact area.
+#[test]
+fn a_tiny_cap_beside_a_collapsed_side_meshes_watertight() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    for name in ["lemon_tip.step", "paraboloid_tip.step"] {
+        let part = read_step_file(&dir.join(name)).unwrap();
+        let meshes = part.mesh(deflection(&part), ANGULAR);
+        assert_eq!(
+            haecceity::mesh::open_edges(&meshes),
+            vec![0; meshes.len()],
+            "{name}"
+        );
+        for mesh in &meshes {
+            assert_eq!(mesh.as_ref().unwrap().folded_dropped.0, 0, "{name}");
+        }
+        meshed(&part, 0, name);
+    }
+}
+
+/// A spheroid cap whose one loop starts and ends at its pole (`spheroid_cap_rim`, README) is
+/// closed along its collapsed side (#633), from the loop's last u back to its first. Its first
+/// u there was 3.3e-31, and the closing run ended at 0 (`4 + (3.3e-31 - 4)` rounds), so the
+/// polygon stepped back east at the corner, inside out, and the cap meshed with a hole there
+/// (6 open sides, #647). The part now meshes watertight, folding nothing, the cap within 1% of
+/// its exact area.
+#[test]
+fn a_cap_closed_along_its_collapsed_side_meshes_without_a_corner_hole() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/spheroid_cap_rim.step");
+    let part = read_step_file(&path).unwrap();
+    let meshes = part.mesh(deflection(&part), ANGULAR);
+    assert_eq!(haecceity::mesh::open_edges(&meshes), vec![0; meshes.len()]);
+    for mesh in &meshes {
+        assert_eq!(mesh.as_ref().unwrap().folded_dropped.0, 0);
+    }
+    meshed(&part, 0, "spheroid_cap_rim");
+}
+
+/// Faces 2 and 3 of `tangent_to_axis_seam_crack` (README) run along a seam to a side collapsed
+/// to a point. Beside it refinement crowds points against the seam, each a hair (1e-8) off its
+/// line, in a fan from a seam point; the last triangle along the seam, flat in parameter space
+/// and standing on edge, was left out as folded because one corner is an edge point, and the
+/// mesh cracked there (one fold and 3 open sides on each face, #645). It is kept as such a
+/// triangle off the edges is: the part meshes watertight, folding nothing, each face within 1%
+/// of its exact area.
+#[test]
+fn a_sliver_fanned_along_a_seam_is_kept() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/tangent_to_axis_seam_crack.step");
+    let part = read_step_file(&path).unwrap();
+    let meshes = part.mesh(deflection(&part), ANGULAR);
+    assert_eq!(haecceity::mesh::open_edges(&meshes), vec![0; meshes.len()]);
+    for mesh in &meshes {
+        assert_eq!(mesh.as_ref().unwrap().folded_dropped.0, 0);
+    }
+    for face in [2, 3] {
+        meshed(&part, face, "tangent_to_axis_seam_crack");
+    }
+}
+
 #[test]
 fn selected_affine_strip_keeps_its_interior_offset() {
     let part = haecceity::read_step(include_bytes!("fixtures/selected-affine-strip.step")).unwrap();
@@ -1441,5 +1506,56 @@ fn a_spline_edge_across_its_seam_meshes_to_a_fine_deviation() {
             let off = geom::dist(surface.value(u.rem_euclid(period), v), mesh.points[k]);
             assert!(off <= 0.02, "{deflection}: vertex {k} {off}");
         }
+    }
+}
+
+/// NIST STC 06 face 33, a hemisphere whose one loop is the equator, closed through its pole
+/// along the seam meridian (#679). At 0.01 of the diagonal (4.05 mm) the meridian's quarter arc
+/// sags 3.7 mm, inside the deflection: left one chord, refinement crowded points against it and
+/// each triangle there stood in the meridian's plane over the arc's segment, on both sides of
+/// the seam, 8.6% over its exact area (refused); at 0.05, 7% over and kept. The meridian is now
+/// sampled to the angular deflection, as an edge is: the face meshes, converged, with no fold,
+/// within 1% over its exact area and short of it only by its chords.
+#[test]
+fn a_hemisphere_closed_through_its_pole_meshes_its_area_at_coarse_deflections() {
+    let part =
+        read_step_file(&common::fixtures().join("ap242/nist/nist_stc_06_asme1_ap242-e3.stp.gz"))
+            .unwrap();
+    let face = 33;
+    let exact = part.face_mass(face).unwrap()[0];
+    let diagonal = part.bounds().diagonal();
+    for share in [0.01, 0.05] {
+        let mesh = part
+            .mesh(share * diagonal, ANGULAR)
+            .swap_remove(face)
+            .unwrap_or_else(|e| panic!("{share}: {e}"));
+        let ratio = mesh.area() / exact;
+        assert!(mesh.converged && mesh.folded_dropped.0 == 0, "{share}");
+        assert!((0.97..=1.01).contains(&ratio), "{share}: {ratio}");
+    }
+}
+
+/// NIST FTC 07's ball ends (spheres of radius 1.524) at 0.01 of the diagonal (4.27 mm, more
+/// than their diameter, #684). An edge chord across the window by a sphere's pole, where the
+/// sphere has no parameters, took the face's first pole within the deflection of the skipped
+/// samples, and the far pole was too: the edge's point there was put across the ball, a fin
+/// 3 mm long through both its faces (the cylinder beside it 124% over, with a fold of 176 mm²
+/// left out). The pole the samples lie by is taken: no face there folds or covers
+/// more than 1% beyond its exact area.
+#[test]
+fn an_edge_by_a_small_spheres_pole_keeps_its_points_on_the_edge() {
+    let part =
+        read_step_file(&common::fixtures().join("ap242/nist/nist_ftc_07_asme1_ap242-e2.stp.gz"))
+            .unwrap();
+    let meshes = part.mesh(0.01 * part.bounds().diagonal(), ANGULAR);
+    for face in [26, 70, 171, 172, 173, 273] {
+        let mesh = meshes[face].as_ref().unwrap();
+        let exact = part.face_mass(face).unwrap()[0];
+        assert!(
+            mesh.area() <= 1.01 * exact && mesh.folded_dropped.0 == 0,
+            "face {face}: {} for {exact}, {:?} folded",
+            mesh.area(),
+            mesh.folded_dropped
+        );
     }
 }
