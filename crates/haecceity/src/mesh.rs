@@ -12,8 +12,8 @@
 //!    meeting a torus's top circle tangentially, see `straying`), are kept by neither face, and
 //!    an edge running through a pole takes the pole as a point.
 //!    Both faces of an edge take the same points ([`BoundaryPoint`]), at the edge's own
-//!    positions in space, so a closed shell's mesh is meant to be watertight; each face's
-//!    [`FaceMesh::open_edges`] counts its sides that are not paired.
+//!    positions in space, so a closed shell's mesh is meant to be watertight; [`open_edges`]
+//!    counts each face's sides that are not paired.
 //! 2. Polygons. A face's boundary loops ([`Part::uv_loops`]: unwrapped across periodic
 //!    parameters, with poles and apexes routed along their parameter lines) carry the edges'
 //!    points into its parameter space, unwrapped again across the seam of a closed freeform
@@ -199,17 +199,6 @@ pub struct FaceMesh {
     /// of a freeform parameterisation; see `finish`), and their total area: kept count of so
     /// the gap they leave is reported, not hidden.
     pub folded_dropped: (usize, f64),
-    /// From [`Part::mesh`], how many of this face's triangle sides lie on a mesh edge that is
-    /// not shared by exactly two triangles of the part's mesh, with the edge's ends matched
-    /// across faces by [`FaceMesh::boundary`]: a side used once (a gap) or by three or more
-    /// triangles each counts. The sum over the part's faces is zero exactly when every mesh edge
-    /// is shared by two triangles. A refused face has no triangles, so each side a neighbour
-    /// shares with it is open and counted on the neighbour; a triangle left out folded
-    /// ([`FaceMesh::folded_dropped`]) opens the sides around it the same way, and an open
-    /// shell's free edges are open too. `None` from [`Part::triangulate`] and
-    /// [`Part::triangulate_for_deviation`], where a face is meshed alone and has no neighbours
-    /// to pair with.
-    pub open_edges: Option<usize>,
 }
 
 impl FaceMesh {
@@ -274,9 +263,9 @@ impl Part {
     /// faces share their edges' points, so the mesh of a closed shell is meant to be
     /// watertight. It is not always: a refused face, a triangle left out folded against the
     /// surface ([`FaceMesh::folded_dropped`]), or two faces whose meshes do not meet point for
-    /// point along an edge leaves a gap, and the last shows in no other count. Each face's
-    /// [`FaceMesh::open_edges`] counts its sides that are not paired: the part's mesh is closed
-    /// when every face is meshed and their open edges sum to zero. A chord of an edge that a
+    /// point along an edge leaves a gap, and the last shows in no other count. [`open_edges`]
+    /// counts each face's sides that are not paired: the part's mesh is closed when every face
+    /// is meshed and their open edges sum to zero. A chord of an edge that a
     /// folded triangle stood on is first divided at an edge sample inside it, in both its faces,
     /// and the faces meshed again (unless that makes either face's boundary cross itself).
     pub fn mesh(&self, deflection: f64, angular: f64) -> Vec<Result<FaceMesh, MeshRefusal>> {
@@ -293,21 +282,30 @@ impl Part {
             // Switching a shared edge can make a previously successful neighbour fail.
             // Each retry permanently switches at least one more edge for this mesh.
             if !mesher.use_spatial_edges(refused) {
-                return count_open_edges(meshes);
+                return meshes;
             }
         }
     }
 }
 
-/// `meshes` with each face's [`FaceMesh::open_edges`] set: its triangle sides whose mesh edge
-/// the part's triangles use other than exactly twice, a mesh vertex on the part's edges being
-/// its [`BoundaryPoint`] in every face and any other vertex its face's own. Each vertex is
-/// numbered densely (the part's vertices, then each edge's points, then each face's inner
-/// vertices) and each side filed under its lower-numbered end, so pairing is linear in the
-/// sides: a bucket holds only the few sides at one vertex.
-fn count_open_edges(
-    mut meshes: Vec<Result<FaceMesh, MeshRefusal>>,
-) -> Vec<Result<FaceMesh, MeshRefusal>> {
+/// For each face of a part's mesh ([`Part::mesh`], by face index), how many of its triangle
+/// sides lie on a mesh edge that the part's triangles do not use exactly twice: a side used
+/// once (a gap) or by three or more triangles each counts. A side's ends are matched across
+/// faces by [`FaceMesh::boundary`] (a vertex on the part's edges is its [`BoundaryPoint`] in
+/// every face; any other is its face's own). The counts sum to zero exactly when every mesh
+/// edge is shared by two triangles; with every face meshed, the mesh is then closed.
+///
+/// A refused face has no triangles and counts 0, so each side a neighbour shares with it is
+/// open and counted on the neighbour. A triangle left out folded ([`FaceMesh::folded_dropped`])
+/// opens the sides around it the same way, an open shell's free edges are open, and so are
+/// two faces' sides along an edge whose points do not match. Pass the whole part's mesh: the
+/// meshes of [`Part::triangulate`] and [`Part::triangulate_for_deviation`] are each of one
+/// face alone, and its sides along its edges would all count.
+///
+/// The work is linear in the sides: every vertex is numbered densely (the part's vertices,
+/// then each edge's points, then each face's inner vertices) and each side filed under its
+/// lower-numbered end, so a bucket holds only the few sides at one vertex.
+pub fn open_edges(meshes: &[Result<FaceMesh, MeshRefusal>]) -> Vec<usize> {
     let points = || {
         meshes
             .iter()
@@ -353,29 +351,36 @@ fn count_open_edges(
                 .collect()
         })
         .collect();
-    let sides = || {
-        (meshes.iter().zip(&numbers).enumerate()).flat_map(|(face, (mesh, number))| {
-            (mesh.iter().flat_map(|m| &m.triangles)).flat_map(move |t| {
-                (0..3).map(move |j| {
-                    let (a, b) = (number[t[j]], number[t[(j + 1) % 3]]);
-                    (a.min(b), a.max(b), face)
-                })
-            })
-        })
-    };
+    // Numbers fit in 32 bits: no mesh held in memory has 2³² vertices or faces.
+    assert!(
+        count.max(meshes.len()) <= u32::MAX as usize,
+        "mesh too large to pair"
+    );
+    // Each side as (lower end, upper end, face).
+    let mut sides = Vec::new();
+    for (face, (mesh, number)) in meshes.iter().zip(&numbers).enumerate() {
+        let Ok(mesh) = mesh else { continue };
+        for t in &mesh.triangles {
+            let [a, b, c] = t.map(|k| number[k] as u32);
+            let face = face as u32;
+            for (p, q) in [(a, b), (b, c), (c, a)] {
+                sides.push((p.min(q), p.max(q), face));
+            }
+        }
+    }
     // `at[v]..at[v + 1]` are the sides whose lower end is `v`, as (upper end, face).
     let mut at = vec![0; count + 1];
-    for (a, _, _) in sides() {
-        at[a + 1] += 1;
+    for &(a, _, _) in &sides {
+        at[a as usize + 1] += 1;
     }
     for v in 0..count {
         at[v + 1] += at[v];
     }
-    let mut filed = vec![(0, 0); at[count]];
+    let mut filed = vec![(0, 0); sides.len()];
     let mut next = at.clone();
-    for (a, b, face) in sides() {
-        filed[next[a]] = (b, face);
-        next[a] += 1;
+    for &(a, b, face) in &sides {
+        filed[next[a as usize]] = (b, face);
+        next[a as usize] += 1;
     }
     let mut open = vec![0; meshes.len()];
     for v in 0..count {
@@ -384,17 +389,12 @@ fn count_open_edges(
         for run in bucket.chunk_by(|x, y| x.0 == y.0) {
             if run.len() != 2 {
                 for &(_, face) in run {
-                    open[face] += 1;
+                    open[face as usize] += 1;
                 }
             }
         }
     }
-    for (mesh, open) in meshes.iter_mut().zip(open) {
-        if let Ok(mesh) = mesh {
-            mesh.open_edges = Some(open);
-        }
-    }
-    meshes
+    open
 }
 
 impl Part {
@@ -476,7 +476,6 @@ fn grid_mesh(
         triangles,
         converged: true,
         folded_dropped: (0, 0.0),
-        open_edges: None,
     }
 }
 
@@ -4943,7 +4942,6 @@ impl<'a> Mesher<'a> {
                 boundary,
                 converged: true,
                 folded_dropped,
-                open_edges: None,
             },
             sides,
             chords,
