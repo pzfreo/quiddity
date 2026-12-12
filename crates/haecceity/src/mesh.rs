@@ -88,7 +88,9 @@ const FAR_OFF: f64 = 10.0;
 /// folded cover more than [`FOLDED_SHARE`] of the face's meshed area, or those kept cover more
 /// than [`OVER_COVER`] beyond the face's exact area (folds left in: a mesh through the
 /// surface's points covers no more than the surface unless its triangles stand askew or fold
-/// back over it). Neither depends on the deflection: a twisted sweep stops below the vertex
+/// back over it). A face whose exact area cannot be integrated is held to the first test alone.
+/// A mesh short of the exact area is kept: chords cut inside the surface, and folds left out
+/// are counted by the first test. Neither depends on the deflection: a twisted sweep stops below the vertex
 /// cap, or near the surface in deflections when they are coarse, and was kept 29–90% off its
 /// area (#671).
 const FOLDS_OVER: &str = "its refinement stalls with its mesh folded over a material share of it";
