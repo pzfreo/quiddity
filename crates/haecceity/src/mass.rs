@@ -2884,10 +2884,52 @@ impl Part {
                 if !forward {
                     std::mem::swap(&mut t0, &mut t1);
                 }
+                // A foot off its point is tried again from seeds across the domain (#677: on a
+                // two-sheet crescent, the profile running out to one pole and back on a second
+                // arc, a point half a millimetre from the pole on one sheet inverted unseeded to
+                // the other, 0.02 mm off it, and read the step's side the wrong way): from its
+                // mirror image across each line inside the domain that collapses to a point, and
+                // from the middle of each knot span across the lines, and the nearest kept.
                 let uv = |t: f64| match trim {
                     Some(trim) => Some(trim.surface_uv(surface, t)),
-                    None => foot(surface, spans, ed.curve.value(t), None, None)
-                        .map(|q| wrap_closed(surface, spans, q)),
+                    None => {
+                        let p = ed.curve.value(t);
+                        let q = foot(surface, spans, p, None, None)?;
+                        let off = |q: (f64, f64)| geom::dist(surface.value(q.0, q.1), p);
+                        let mut best = (q, off(q));
+                        if best.1 > touch {
+                            let mut seeds: Vec<(f64, f64)> = Vec::new();
+                            for along_u in [true, false] {
+                                if !lines.iter().any(|line| line.0 == along_u) {
+                                    continue;
+                                }
+                                let (x, lo, hi, knots) = if along_u {
+                                    (q.1, v0, v1, breaks(&s.knots_v, s.degree_v))
+                                } else {
+                                    (q.0, u0, u1, breaks(&s.knots_u, s.degree_u))
+                                };
+                                let mirrors = lines
+                                    .iter()
+                                    .filter(|&&(a, c)| a == along_u && c > lo && c < hi)
+                                    .map(|&(_, c)| (2.0 * c - x).clamp(lo, hi));
+                                let middles = knots.windows(2).map(|w| 0.5 * (w[0] + w[1]));
+                                seeds.extend(
+                                    mirrors
+                                        .chain(middles)
+                                        .map(|y| if along_u { (q.0, y) } else { (y, q.1) }),
+                                );
+                            }
+                            for seed in seeds {
+                                if let Some(r) = foot(surface, spans, p, Some(seed), None) {
+                                    let d = off(r);
+                                    if d < 0.5 * best.1 {
+                                        best = (r, d);
+                                    }
+                                }
+                            }
+                        }
+                        Some(wrap_closed(surface, spans, best.0))
+                    }
                 };
                 let point = |t: f64| match trim {
                     Some(trim) => {
