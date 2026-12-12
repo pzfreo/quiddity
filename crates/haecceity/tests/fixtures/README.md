@@ -287,3 +287,14 @@ u, bounded by its two rim circles and a seam edge walked out along v = 0 and bac
 The seam edge is the surface's v = 0 row with its inner control points nudged ±1e-11 mm round
 the tube, alternately, as a sweep's separately fitted seam curve strays from the iso-line.
 Volume 10π = 31.41592653589793, area 22π = 69.11503837897544.
+
+## Tiny caps beside a collapsed side (#643, #644)
+
+`lemon_tip.step` is brep-conformance 3.0.1 (MIT/Apache-2.0, synthetic) case
+`booleans/lemon-and-apple`, file `lemons-and-apples-da3ba929a2cc7544.b653a296929b0df1.step`,
+written by springrep, unchanged (SHA-256
+`169e60c2f89d7667fb7db0661eddeef95919aa0b2700e348a67c6ca681c88229`): a lemon's arc (a circle of
+radius 5) revolved as a B-spline surface and cut by a plane beside its pole, leaving a cap whose
+rim has radius 0.0133, bounded by its seam used both ways and the rim circle (cap area
+6.9447e-4 by `Part::face_moments`). `paraboloid_tip.step` (#599, above) is the same shape on a
+paraboloid.

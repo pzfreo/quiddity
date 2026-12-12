@@ -1267,6 +1267,30 @@ fn samples_beside_a_collapsed_side_invert_onto_their_edge() {
     }
 }
 
+/// Tiny B-spline caps beside a side collapsed to a point (`lemon_tip`, `paraboloid_tip`,
+/// README), bounded by their seam used both ways and a rim circle (#643, #644). The rim's
+/// samples next to the seam were inverted to the domain's end, crawling along the seam towards
+/// the point, up to a rim radius (0.013 and 0.028 mm) off it, so the loop crossed itself and
+/// the cap was refused. Each part now meshes watertight, folding nothing, the cap within 1% of
+/// its exact area.
+#[test]
+fn a_tiny_cap_beside_a_collapsed_side_meshes_watertight() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    for name in ["lemon_tip.step", "paraboloid_tip.step"] {
+        let part = read_step_file(&dir.join(name)).unwrap();
+        let meshes = part.mesh(deflection(&part), ANGULAR);
+        assert_eq!(
+            haecceity::mesh::open_edges(&meshes),
+            vec![0; meshes.len()],
+            "{name}"
+        );
+        for mesh in &meshes {
+            assert_eq!(mesh.as_ref().unwrap().folded_dropped.0, 0, "{name}");
+        }
+        meshed(&part, 0, name);
+    }
+}
+
 #[test]
 fn selected_affine_strip_keeps_its_interior_offset() {
     let part = haecceity::read_step(include_bytes!("fixtures/selected-affine-strip.step")).unwrap();

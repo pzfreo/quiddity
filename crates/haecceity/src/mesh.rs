@@ -1299,6 +1299,8 @@ impl<'a> PartMesher<'a> {
         let (u0, u1, v0, v1) = nurbs.domain();
         let ends = [(u0, u1), (v0, v1)];
         let edges = &self.part.faces[face].loops[li].edges;
+        // Per point, its edge sample and distance from it where it is still off the surface.
+        let mut off_at: Vec<Option<(V3, f64)>> = vec![None; points.len()];
         for (k, point) in points.iter_mut().enumerate() {
             let Some((place, sample)) = lp.sources.get(k).copied().flatten() else {
                 continue;
@@ -1334,10 +1336,44 @@ impl<'a> PartMesher<'a> {
                 }
             };
             let hint = (across(0, u), across(1, v));
+            let mut here = here;
             if let Some(again) = sheet.surface.parameters(p, Some(hint))
                 && off(again) < here
             {
                 *point = again;
+                here = off(again);
+            }
+            if here > 1e-6 * self.deflection {
+                off_at[k] = Some((p, here));
+            }
+        }
+        // A sample beside a side collapsed to a point can stay off the surface from both ends
+        // of the domain (the inversion crawls along the seam towards the point, a tiny cap's
+        // rim landing at u = 0 or on the point's line, #643, #644). Each is inverted again from
+        // its neighbour's parameters along the loop, forwards and then backwards, so a run of
+        // them follows on from the samples either side that landed.
+        let n = points.len();
+        for forward in [true, false] {
+            for step in 0..n {
+                let k = if forward { step } else { n - 1 - step };
+                let Some((p, here)) = off_at[k] else {
+                    continue;
+                };
+                let j = if forward {
+                    k.checked_sub(1)
+                } else {
+                    (k + 1 < n).then_some(k + 1)
+                };
+                let Some(j) = j.filter(|&j| off_at[j].is_none()) else {
+                    continue;
+                };
+                if let Some(again) = sheet.surface.parameters(p, Some(points[j])) {
+                    let d = geom::dist(p, sheet.surface.value(again.0, again.1));
+                    if d < here {
+                        points[k] = again;
+                        off_at[k] = (d > 1e-6 * self.deflection).then_some((p, d));
+                    }
+                }
             }
         }
     }
