@@ -124,6 +124,10 @@ impl Part {
 
     fn compute_face_strips(&self, face: usize) -> FaceStrips {
         let fc = &self.faces[face];
+        // The copies are the ones the published mass integrated.
+        if self.raw_face_terms(face).is_none() {
+            return FaceStrips::default();
+        }
         let method = self.cache[face].mass.get().map(|m| m.method);
         let boundary = match method {
             Some(BoundaryMethod::Declared) => self.declared_boundary(face),

@@ -1386,6 +1386,82 @@ fn far_from_origin_thin_wall_is_refused() {
     assert!(moved.solid_inertia(0).is_none());
 }
 
+/// Two cylinders crossing by a hair (brep-conformance 3.0.1, #670): a lens of 1.7e-8 mm³ whose two
+/// faces each integrate their own copy of its one closed edge, lifted from their own pcurves. The
+/// copies stray about 1e-11 mm apart, and that open ribbon left the volume 2.8e-7 and the inertia
+/// 5e-7 off, wherever it was measured from. Closed, the solid is its exact lens (README), at the
+/// file's placement and translated by (−40, 25, 7).
+#[test]
+fn a_cylinder_sliver_is_its_exact_lens() {
+    let text = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/cylinder_sliver.step"),
+    )
+    .unwrap();
+    // Every CARTESIAN_POINT moved by `by`, written back as the shortest round-trip decimal.
+    let moved = |by: [f64; 3]| {
+        let mut out = String::new();
+        for line in text.lines() {
+            match line.split_once("CARTESIAN_POINT('',(") {
+                Some((head, rest)) => {
+                    let (xyz, tail) = rest.split_once("))").unwrap();
+                    let xyz: Vec<String> = xyz
+                        .split(',')
+                        .zip(by)
+                        .map(|(x, d)| format!("{:?}", x.parse::<f64>().unwrap() + d))
+                        .collect();
+                    out += &format!("{head}CARTESIAN_POINT('',({})){tail}\n", xyz.join(","));
+                }
+                None => out += &format!("{line}\n"),
+            }
+        }
+        out
+    };
+    // The exact lens of each file as written (README): volume, centroid z, and the inertia
+    // tensor's diagonal (its products vanish).
+    let cases = [
+        (
+            [0.0, 0.0, 0.0],
+            1.7003197999544108136e-8,
+            5.3434494178425120833,
+            [
+                9.7313050213497181668e-13,
+                9.3655155263624076369e-13,
+                1.9096798603564770953e-12,
+            ],
+        ),
+        (
+            [-40.0, 25.0, 7.0],
+            1.7003198001660768745e-8,
+            12.343449417842511083,
+            [
+                9.7313050231668354677e-13,
+                9.3655155281112213888e-13,
+                1.9096798607130696542e-12,
+            ],
+        ),
+    ];
+    for (by, volume, z, diagonal) in cases {
+        let part = haecceity::read_step(moved(by).as_bytes()).unwrap();
+        let (mass, _) = part.solid_mass(0).expect("solid mass");
+        relative(mass, volume, 1e-9);
+        let inertia = part.solid_inertia(0).expect("inertia");
+        relative(inertia.volume, volume, 1e-9);
+        let want = [by[0], by[1], z];
+        assert!(
+            geom::dist(inertia.centroid, want) < 1e-12,
+            "{:?}",
+            inertia.centroid
+        );
+        for i in 0..3 {
+            relative(inertia.tensor[i][i], diagonal[i], 1e-9);
+            for j in (0..3).filter(|&j| j != i) {
+                assert!(inertia.tensor[i][j].abs() < 1e-9 * diagonal[0], "{i}{j}");
+            }
+        }
+    }
+}
+
 /// #600: a tube whose side is a rational B-spline closed round its circle (v), with 40 cubic
 /// spans along its axis (u), bounded by its rims and a seam walked out along v = 0 and back
 /// along v = 1. The seam edge strays from the iso-line by 1e-11 mm (README), as a sweep's fitted
