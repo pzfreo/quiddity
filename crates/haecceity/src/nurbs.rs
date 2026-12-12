@@ -959,28 +959,53 @@ impl NurbsSurface {
         hint: Option<(f64, f64)>,
         evaluate: &mut impl FnMut(f64, f64) -> (V3, V3, V3),
     ) -> (f64, f64) {
-        let (mut u, mut v) = hint.unwrap_or_else(|| self.nearest_grid(p));
         let (u0, u1, v0, v1) = self.domain();
         let settle = 1e-12 * (u1 - u0).abs().max((v1 - v0).abs()).max(1e-300);
-        let mut residual = f64::INFINITY;
-        for _ in 0..50 {
-            let (s, su, sv) = evaluate(u, v);
-            let r = geom::sub(p, s);
-            residual = geom::norm(r);
-            let (a, b, c) = (geom::dot(su, su), geom::dot(su, sv), geom::dot(sv, sv));
-            let (g0, g1) = (geom::dot(su, r), geom::dot(sv, r));
-            let det = a * c - b * b;
-            if det.abs() < 1e-300 {
-                break;
+        // Newton's method from a seed: the parameters, the residual where it stopped, and
+        // whether it met a point where a partial vanishes beside the other (a collapsed line).
+        let newton = |evaluate: &mut dyn FnMut(f64, f64) -> (V3, V3, V3),
+                      (mut u, mut v): (f64, f64)| {
+            let mut residual = f64::INFINITY;
+            let mut collapsed = false;
+            for _ in 0..50 {
+                let (s, su, sv) = evaluate(u, v);
+                let r = geom::sub(p, s);
+                residual = geom::norm(r);
+                let (a, b, c) = (geom::dot(su, su), geom::dot(su, sv), geom::dot(sv, sv));
+                collapsed |= a <= 1e-20 * c || c <= 1e-20 * a;
+                let (g0, g1) = (geom::dot(su, r), geom::dot(sv, r));
+                let det = a * c - b * b;
+                if det.abs() < 1e-300 {
+                    break;
+                }
+                let du = (c * g0 - b * g1) / det;
+                let dv = (a * g1 - b * g0) / det;
+                let (nu, nv) = ((u + du).clamp(u0, u1), (v + dv).clamp(v0, v1));
+                let moved = (nu - u).abs() + (nv - v).abs();
+                u = nu;
+                v = nv;
+                if moved < settle {
+                    break;
+                }
             }
-            let du = (c * g0 - b * g1) / det;
-            let dv = (a * g1 - b * g0) / det;
-            let (nu, nv) = ((u + du).clamp(u0, u1), (v + dv).clamp(v0, v1));
-            let moved = (nu - u).abs() + (nv - v).abs();
-            u = nu;
-            v = nv;
-            if moved < settle {
-                break;
+            (u, v, residual, collapsed)
+        };
+        let (u, v, residual, collapsed) =
+            newton(evaluate, hint.unwrap_or_else(|| self.nearest_grid(p)));
+        // On a line that collapses to a point (a pole) one partial vanishes, so Newton cannot
+        // move along that line: a point beside the pole, seeded on it, inverts to the pole with
+        // whatever other parameter the seed had (#599: a paraboloid's rim 0.03 mm from its apex).
+        // Such an unhinted search, ending clearly off its point, is tried again from the nearest
+        // grid point off every collapsed line, and that is kept only where it lands nearer.
+        if hint.is_none() && collapsed && residual.is_finite() {
+            let (lo, hi) = self.control_bounds();
+            if residual > 1e-9 * geom::dist(lo, hi)
+                && let Some(seed) = self.nearest_uncollapsed_grid(p)
+            {
+                let (ru, rv, _, _) = newton(evaluate, seed);
+                if geom::dist(evaluate(ru, rv).0, p) < residual {
+                    return (ru, rv);
+                }
             }
         }
         // Boundary samples sit off their surface by up to the edge tolerance; only a hinted
@@ -1043,6 +1068,42 @@ impl NurbsSurface {
             }
         }
         ((g.us[best.1], g.vs[best.2]), measured)
+    }
+
+    /// The parameters of the grid point nearest *p* that lies on no collapsed line: one whose
+    /// neighbours along u, and along v, are not all the very same point (a pole's row).
+    fn nearest_uncollapsed_grid(&self, p: V3) -> Option<(f64, f64)> {
+        let g = self.grid();
+        let (lo, hi) = self.control_bounds();
+        let tiny = 1e-12 * geom::dist(lo, hi);
+        let (nu, nv) = (g.us.len(), g.vs.len());
+        let flat = |i: usize, j: usize, along_u: bool| {
+            let q = g.points[i][j];
+            if along_u {
+                [i.checked_sub(1), (i + 1 < nu).then_some(i + 1)]
+                    .into_iter()
+                    .flatten()
+                    .all(|k| geom::dist(g.points[k][j], q) <= tiny)
+            } else {
+                [j.checked_sub(1), (j + 1 < nv).then_some(j + 1)]
+                    .into_iter()
+                    .flatten()
+                    .all(|k| geom::dist(g.points[i][k], q) <= tiny)
+            }
+        };
+        let mut best: Option<(f64, usize, usize)> = None;
+        for i in 0..nu {
+            for j in 0..nv {
+                if flat(i, j, true) || flat(i, j, false) {
+                    continue;
+                }
+                let d = geom::dist(g.points[i][j], p);
+                if best.is_none_or(|b| d < b.0) {
+                    best = Some((d, i, j));
+                }
+            }
+        }
+        best.map(|(_, i, j)| (g.us[i], g.vs[j]))
     }
 
     /// The full scan [`Self::nearest_grid`] must agree with.
