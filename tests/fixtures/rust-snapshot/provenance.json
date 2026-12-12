@@ -355,6 +355,8 @@
     "tests/fixtures/broken/unresolved_closed_curve.step": "ccf1b415933167144069bc8ccfee518fce9c4d1facb7edecb40765c3aebd8f33",
     "tests/fixtures/broken/unresolved_open_curve.step": "5245a42151e7787f023c225edf60e820517b7ea8d0e4765e7a0be6ccbf0f17ff",
     "tests/fixtures/broken/unresolved_surface.step": "90f4a3f65dd534e59f00724f4d76d0abb0453c6e42fa752e4bc9053fc9fbc50e",
+    "tests/fixtures/bspline_crease_coincident.README.md": "ced7fc14db298066ba48dd5756563502f7090fcd9111f745211a020633b3f4e5",
+    "tests/fixtures/bspline_crease_coincident.step.gz": "dca12ae76b5735f1986bc40e67e61b6fe9efbd5c90192627529a6bd9d04571ea",
     "tests/fixtures/bspline_fold_rational.step.gz": "a94f9c3d53dc2cebdd0d86f7d7cb2ee1dba1f4d928abb80cde37e7fa0146fbe2",
     "tests/fixtures/bspline_kink_v.README.md": "5fd616ba9becaacade223dc8b0fa6920709c37c0ed7fc4269a4db4c60b600e54",
     "tests/fixtures/bspline_kink_v.step.gz": "52bb06a2e96bdb2a578950aed17be2f52f5ca6ebf000dabab157e7a2b3d58b4c",
@@ -962,5 +964,5 @@
     "planner_parity.json.gz": "8584cb38160ebf4cdcf621d8d96efb734c3d89297a4c87e0437649b681bbf11e",
     "pmi.json.gz": "ca2db5a080cf3dede9162cd0d948578b28e5fa1757f739aa853536727a10132b"
   },
-  "source_commit": "abd5e1c70e650e270bed1f040417a8db3ef4a1d3"
+  "source_commit": "14ce0ed3513582557e279c3b1ea28fa6a3bfcb44"
 }
