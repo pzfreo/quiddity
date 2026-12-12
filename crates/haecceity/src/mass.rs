@@ -739,6 +739,12 @@ fn winds_round(lp: &UvLoop, span: f64) -> bool {
 /// velocity.
 type Met = (f64, (f64, f64), (f64, f64));
 
+/// The length of a parallel (a line of constant v, or u) beside a pole that places a point along
+/// it to no better than a twentieth of a radian, for points placed to `precision`.
+fn pole_blur(precision: f64) -> f64 {
+    2.0 * std::f64::consts::PI * 20.0 * precision
+}
+
 /// A loop's step along a line of its B-spline surface that collapses to a point (a pole), from
 /// one edge's end to the next edge's start ([`Part::pole_steps`]).
 #[derive(Clone, Copy, Debug)]
@@ -2449,9 +2455,11 @@ impl Part {
         // point does: the inner integral starting from it vanishes along it, so the loop's step
         // along it adds nothing (from elsewhere, that step carried the whole face, and left its
         // panels unresolved at round-off, 561f's face 5).
+        let lines = collapsed_lines(surface);
         let inner_line = |along_u: bool, (lo, hi): (f64, f64)| {
-            collapsed_lines(surface)
-                .into_iter()
+            lines
+                .iter()
+                .copied()
                 .filter(|line| line.0 == along_u)
                 .map(|line| line.1)
                 .find(|&c| (lo - c).abs() < 1e-6 || (hi - c).abs() < 1e-6)
@@ -2478,12 +2486,12 @@ impl Part {
         // A loop that steps along a pole is lifted there with the face on its left
         // ([`Self::pole_steps`]): its direction is the face's sense, which its swept area, where
         // it has one, must agree with.
-        let stepped: Vec<bool> = (0..fc.loops.len())
-            .map(|i| {
-                self.pole_steps(face, boundary, i)
-                    .iter()
-                    .any(Option::is_some)
-            })
+        let steps: Vec<Vec<Option<PoleStep>>> = (0..fc.loops.len())
+            .map(|i| self.pole_steps(face, boundary, i, &lines))
+            .collect();
+        let stepped: Vec<bool> = steps
+            .iter()
+            .map(|steps| steps.iter().any(Option::is_some))
             .collect();
         let direction = |i: usize, winding: bool, swept: f64| {
             if round_loop == Some(i) {
@@ -2621,8 +2629,8 @@ impl Part {
         for &i in &loops {
             passes.push(self.boundary_integral(
                 (face, boundary, recentre),
-                i,
-                shifts[i],
+                (i, shifts[i]),
+                (&lines, &steps[i]),
                 &term,
                 (None, rule, cut_cache),
                 (u_ref, inner_v),
@@ -2637,8 +2645,8 @@ impl Part {
                 let (sum, swept) = if estimate.0 > mass_floor {
                     let (refined, _) = self.boundary_integral(
                         (face, boundary, recentre),
-                        i,
-                        shifts[i],
+                        (i, shifts[i]),
+                        (&lines, &steps[i]),
                         &term,
                         (
                             Some(mass_floor),
@@ -2694,8 +2702,8 @@ impl Part {
             if boundary.is_some() || excess > floor {
                 let (refined, _) = self.boundary_integral(
                     (face, boundary, recentre),
-                    i,
-                    shifts[i],
+                    (i, shifts[i]),
+                    (&lines, &steps[i]),
                     &term,
                     (
                         Some(floor),
@@ -2726,6 +2734,13 @@ impl Part {
         Some(total)
     }
 
+    /// How precisely a point beside a pole is placed: the file's uncertainty, kept within
+    /// [1e-9, 1e-7] (1e-7 where the file states none).
+    fn pole_precision(&self) -> f64 {
+        self.file_uncertainty()
+            .map_or(1e-7, |t| t.clamp(1e-9, 1e-7))
+    }
+
     /// For each edge of loop *i* of the face, the step along a line of its closed B-spline surface
     /// that collapses to a point (a pole: a side, or an interior knot line where a revolved profile
     /// touches its axis) by which the loop comes to it from the previous edge, if it does. The
@@ -2742,13 +2757,13 @@ impl Part {
         face: usize,
         boundary: Option<&DeclaredBoundary>,
         i: usize,
+        lines: &[(bool, f64)],
     ) -> Vec<Option<PoleStep>> {
         let fc = &self.faces[face];
         let surface = &fc.surface;
         let Surface::Freeform { surface: s, .. } = surface else {
             return Vec::new();
         };
-        let lines = collapsed_lines(surface);
         if lines.is_empty() {
             return Vec::new();
         }
@@ -2764,12 +2779,15 @@ impl Part {
                 }
             })
             .collect();
-        let precision = self
-            .file_uncertainty()
-            .map_or(1e-7, |t| t.clamp(1e-9, 1e-7));
+        let precision = self.pole_precision();
         let touch = 10.0 * precision;
-        let blur = 2.0 * std::f64::consts::PI * 20.0 * precision;
+        let blur = pole_blur(precision);
         let edges = &fc.loops[i].edges;
+        // A loop of one edge leaves and returns to the pole on itself: its step there is not a
+        // junction of two sides of a sector, and is left to the walk (which refuses it).
+        if edges.len() < 2 {
+            return Vec::new();
+        }
         // Per edge: the line its start and its end touch, and its parameters a sixteenth from
         // each end.
         type Near = Option<(f64, f64)>;
@@ -2818,7 +2836,7 @@ impl Part {
             .collect();
         let sense = if fc.reversed { -1.0 } else { 1.0 };
         let n = edges.len();
-        (0..n)
+        let steps: Vec<Option<(usize, PoleStep)>> = (0..n)
             .map(|k| {
                 let prev = (k + n - 1) % n;
                 let (before, after) = (ends[prev].3?, ends[k].2?);
@@ -2859,14 +2877,28 @@ impl Part {
                 // Round a region anticlockwise, the loop runs toward lower u along its top and
                 // toward higher v along its left side.
                 let way = if along_u { side } else { -side };
-                Some(PoleStep {
-                    along_u,
-                    sense: way * sense,
-                    before: x0,
-                    after: x1,
-                    span,
-                })
+                Some((
+                    line,
+                    PoleStep {
+                        along_u,
+                        sense: way * sense,
+                        before: x0,
+                        after: x1,
+                        span,
+                    },
+                ))
             })
+            .collect();
+        // A loop that comes to the same line twice touches the pole in separate sectors (a
+        // bow: two lunes of one face), and a step between them does not border the face: the
+        // rule above does not hold there, and the loop is left to the walk.
+        let lines_stepped: Vec<usize> = steps.iter().flatten().map(|&(line, _)| line).collect();
+        if (1..lines_stepped.len()).any(|j| lines_stepped[..j].contains(&lines_stepped[j])) {
+            return Vec::new();
+        }
+        steps
+            .into_iter()
+            .map(|step| step.map(|(_, step)| step))
             .collect()
     }
 
@@ -2880,8 +2912,8 @@ impl Part {
     fn boundary_integral<const N: usize>(
         &self,
         (face, boundary, recentre): (usize, Option<&DeclaredBoundary>, Option<V3>),
-        i: usize,
-        shift: (f64, f64),
+        (i, shift): (usize, (f64, f64)),
+        (lines, steps): (&[(bool, f64)], &[Option<PoleStep>]),
         term: &dyn Fn(f64, f64, f64, f64) -> Option<[f64; N]>,
         (floor, rule, cut_cache): (Option<f64>, IntegralRule, Option<&RefCell<CutCache>>),
         (u_ref, inner_v): (f64, bool),
@@ -2931,9 +2963,9 @@ impl Part {
         let (pole_ends, pole_reach) = match surface {
             Surface::Freeform { surface: s, .. } => {
                 let (u0, _, v0, _) = s.domain();
-                let at: Vec<(bool, V3)> = collapsed_lines(surface)
-                    .into_iter()
-                    .map(|(along_u, c)| {
+                let at: Vec<(bool, V3)> = lines
+                    .iter()
+                    .map(|&(along_u, c)| {
                         let point = if along_u {
                             surface.value(u0, c)
                         } else {
@@ -2949,14 +2981,10 @@ impl Part {
         };
         // The loop's steps along such lines, lifted the face's way (`anchored` holds the first
         // edge's lift of the parameter along its line).
-        let steps = self.pole_steps(face, boundary, i);
         let mut anchored: Option<f64> = None;
         // A parallel this long or shorter (a twentieth of a radian of it within the points'
         // precision, at most 1e-7) places a point along it to no better than that.
-        let pole_blur = {
-            let precision = self.file_uncertainty().map_or(1e-7, |t| t.clamp(0.0, 1e-7));
-            2.0 * std::f64::consts::PI * 20.0 * precision
-        };
+        let pole_blur = pole_blur(self.pole_precision());
         let (u_extent, v_extent) = match surface {
             Surface::Freeform { surface: s, .. } => {
                 let (u0, u1, v0, v1) = s.domain();
@@ -3114,6 +3142,12 @@ impl Part {
                 // walk is, as at a sphere's pole below.
                 if !pole_ends.is_empty() {
                     for &(along_u, pole) in &pole_ends {
+                        // Only where the loop steps along such a line (its step there lifted the
+                        // face's way): elsewhere the parameter's jump there is the walk's to
+                        // read, or refuse (a loop of one edge through both poles, #651's lune).
+                        if !steps.iter().flatten().any(|step| step.along_u == along_u) {
+                            continue;
+                        }
                         let (speed, extent) = if along_u {
                             (geom::norm(su), u_extent)
                         } else {
