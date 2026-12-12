@@ -183,3 +183,15 @@ third-party geometry): the disc of radius 1.5 tangent to the axis (centre 1.5 fr
 rational B-spline circle from the axis point, swept by SURFACE_OF_REVOLUTION and revolved 181°,
 closed by two planes. Its edges' control points and vertices are offset by up to 1e-9 (inside the
 file's 1e-7 tolerance). Volume 181°·1.5·π·1.5² = 33.49496993619701, area 58.797126856083416.
+
+`horn_1_noisy.step` (#651) comes from the same generator, unchanged (`NOISE=1e-12 SEED=1
+ONLY=horn`, file `horn_a1_b37_z-1.step`, no third-party geometry): the same disc revolved 1°
+from 37° about −z, its edges' control points and vertices offset by up to 1e-12. Volume
+1°·1.5·π·1.5² = 0.18505508252042546, area 14.383907051181303.
+
+`tangent_to_axis_270.step` (#599) is brep-conformance 3.0.1 (MIT/Apache-2.0, synthetic) case
+`constructions/revolve-tangent-to-axis`, file
+`tangent-to-axis-561faa1207cd6a22.4839bda87344c39c.step`, written by springrep, unchanged: a
+profile that touches the axis at an interior knot, revolved 270°. Volume 2131.8345506353020,
+area 1024.7673898409352 by an independent 40-digit (mpmath) integration of the file's profile;
+the suite's reference agrees (2131.834550635302, 1024.7673898409355).

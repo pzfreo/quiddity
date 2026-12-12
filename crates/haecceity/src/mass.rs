@@ -2489,24 +2489,6 @@ impl Part {
         let steps: Vec<Vec<Option<PoleStep>>> = (0..fc.loops.len())
             .map(|i| self.pole_steps(face, boundary, i, &lines))
             .collect();
-        let stepped: Vec<bool> = steps
-            .iter()
-            .map(|steps| steps.iter().any(Option::is_some))
-            .collect();
-        let direction = |i: usize, winding: bool, swept: f64| {
-            if round_loop == Some(i) {
-                Some(sense)
-            } else if round_loop.is_some() {
-                (swept != 0.0 && -swept.signum() == sense).then_some(sense)
-            } else if stepped[i] && winding {
-                Some(sense)
-            } else if stepped[i] {
-                self.direction_on(face, boundary, i, Some(swept))
-                    .filter(|&d| d == sense)
-            } else {
-                self.direction_on(face, boundary, i, (!winding).then_some(swept))
-            }
-        };
         // (The swept area, read only where the loops do not run round u, is measured from the
         // same reference.)
         let u_ref = if along_v {
@@ -2636,6 +2618,24 @@ impl Part {
                 (u_ref, inner_v),
             )?);
         }
+        let stepped: Vec<bool> = steps
+            .iter()
+            .map(|steps| steps.iter().any(Option::is_some))
+            .collect();
+        let direction = |i: usize, winding: bool, swept: f64| {
+            if round_loop == Some(i) {
+                Some(sense)
+            } else if round_loop.is_some() {
+                (swept != 0.0 && -swept.signum() == sense).then_some(sense)
+            } else if stepped[i] && winding {
+                Some(sense)
+            } else if stepped[i] {
+                self.direction_on(face, boundary, i, Some(swept))
+                    .filter(|&d| d == sense)
+            } else {
+                self.direction_on(face, boundary, i, (!winding).then_some(swept))
+            }
+        };
         // Canonical mass validity uses its own errors, floor, refinement and loop sense,
         // irrespective of which additional components this caller needs.
         if let Some(indices) = rule.observe_mass {
@@ -2784,8 +2784,10 @@ impl Part {
         let blur = pole_blur(precision);
         let edges = &fc.loops[i].edges;
         // A loop of one edge leaves and returns to the pole on itself: its step there is not a
-        // junction of two sides of a sector, and is left to the walk (which refuses it).
-        if edges.len() < 2 {
+        // junction of two sides of a sector, and is left to the walk (which refuses it). The
+        // face lies left of the loop only where the writer's loops say so: its neighbours run
+        // theirs with their own senses (truck writes its shaft ends' loops the other way).
+        if edges.len() < 2 || !self.loop_corroborated(face, i) {
             return Vec::new();
         }
         // Per edge: the line its start and its end touch, and its parameters a sixteenth from
@@ -3504,6 +3506,15 @@ impl Part {
             let from = step.before - step.span * ((step.before - x) / step.span).round();
             turns = ((step.lift(from) - first) / step.span).round();
             if turns != 0.0 && step.along_u != inner_v {
+                return None;
+            }
+        } else if let Some(step) = steps.iter().flatten().next() {
+            // Stepping elsewhere, the loop closes the nearest way back to its first edge, and
+            // must not wind round the pole with the steps so lifted either.
+            let x = |q: (f64, f64)| if step.along_u { q.0 } else { q.1 };
+            let (first, last) = (x(ends.first()?.0), x(ends.last()?.1));
+            let back = first - step.span * ((first - last) / step.span).round();
+            if ((back - first) / step.span).round() != 0.0 && step.along_u != inner_v {
                 return None;
             }
         }

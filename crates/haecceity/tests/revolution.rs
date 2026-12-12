@@ -870,4 +870,25 @@ fn a_paraboloid_tip_and_a_half_lemon_have_their_exact_mass() {
             turn * 2.0 * PI * rho * rho + 2.0 * PI * rho * rho,
         );
     }
+    // `horn_1_noisy.step` (README): the same disc revolved 1°, its points off by up to 1e-12.
+    // Its nodes beside the pole lay 1e-13 off the axis, and following their angles read two
+    // whole horn tori more (133.42, #651).
+    let turn = 1f64.to_radians();
+    let (volume, area) = at("horn_1_noisy.step")
+        .solid_mass(0)
+        .expect("the 1° horn has a mass");
+    close("horn 1°: volume", volume, turn * rho * PI * rho * rho);
+    close(
+        "horn 1°: area",
+        area,
+        turn * 2.0 * PI * rho * rho + 2.0 * PI * rho * rho,
+    );
+    // `tangent_to_axis_270.step` (README): a profile touching the axis at an interior knot,
+    // revolved 270°. Its step along that point was taken the short way, the 90° complement
+    // (#599). Volume and area from an independent 40-digit integration of the file's profile.
+    let (volume, area) = at("tangent_to_axis_270.step")
+        .solid_mass(0)
+        .expect("the 270° revolve touching its axis has a mass");
+    close("tangent to axis 270°: volume", volume, 2131.834_550_635_302);
+    close("tangent to axis 270°: area", area, 1024.767_389_840_935_2);
 }
