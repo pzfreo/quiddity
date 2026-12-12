@@ -112,6 +112,14 @@ pub fn discover(ctx: &Context<'_>, opts: &ChamferOptions) -> Vec<Occurrence<Cham
         }));
     }
     prune_polygon_sides(part, &mut out);
+    // A bevel whose run is tilted off its axis letter is measured by `oriented_chamfers` on its
+    // actual supports; the box legs here would be wrong, and it would be reported twice (#664).
+    let oriented: Vec<usize> = ctx
+        .reported_oriented_chamfers()
+        .iter()
+        .flat_map(|o| o.defining.iter().copied())
+        .collect();
+    out.retain(|o| !oriented.contains(&o.defining[0]));
     let external = turned::external_cylinders(ctx);
     out.extend((0..part.faces.len()).filter_map(|f| turned(part, f, tol, max_leg, &external)));
     for o in &mut out {
