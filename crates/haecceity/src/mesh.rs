@@ -301,58 +301,98 @@ impl Part {
 
 /// `meshes` with each face's [`FaceMesh::open_edges`] set: its triangle sides whose mesh edge
 /// the part's triangles use other than exactly twice, a mesh vertex on the part's edges being
-/// its [`BoundaryPoint`] in every face. A side with an end inside the face is used by that
-/// face's triangles alone, so it is paired within the face; only sides between two boundary
-/// points are paired across the part.
+/// its [`BoundaryPoint`] in every face and any other vertex its face's own. Each vertex is
+/// numbered densely (the part's vertices, then each edge's points, then each face's inner
+/// vertices) and each side filed under its lower-numbered end, so pairing is linear in the
+/// sides: a bucket holds only the few sides at one vertex.
 fn count_open_edges(
     mut meshes: Vec<Result<FaceMesh, MeshRefusal>>,
 ) -> Vec<Result<FaceMesh, MeshRefusal>> {
-    // A vertex as a pair of numbers: an edge point's edge and index, a part vertex's number
-    // beside a marker no index reaches, a face's inner vertex's index beside another.
-    type Key = (usize, usize);
-    let key = |mesh: &FaceMesh, k: usize| match mesh.boundary[k] {
-        Some(BoundaryPoint::Edge { edge, index }) => (edge, index),
-        Some(BoundaryPoint::Vertex(v)) => (v, usize::MAX),
-        None => (k, usize::MAX - 1),
+    let points = || {
+        meshes
+            .iter()
+            .flatten()
+            .flat_map(|m| m.boundary.iter().flatten())
     };
-    let inside = |(_, marker): Key| marker == usize::MAX - 1;
-    let side = |mesh: &FaceMesh, t: &[usize; 3], j: usize| {
-        let (a, b) = (key(mesh, t[j]), key(mesh, t[(j + 1) % 3]));
-        (a.min(b), a.max(b))
+    let vertices = (points().filter_map(|b| match *b {
+        BoundaryPoint::Vertex(v) => Some(v + 1),
+        BoundaryPoint::Edge { .. } => None,
+    }))
+    .max()
+    .unwrap_or(0);
+    // `start[e]` numbers edge `e`'s first point, `start[e + 1]` one past its last.
+    let mut start = Vec::new();
+    for b in points() {
+        if let BoundaryPoint::Edge { edge, index } = *b {
+            if start.len() < edge + 2 {
+                start.resize(edge + 2, 0);
+            }
+            start[edge + 1] = start[edge + 1].max(index + 1);
+        }
+    }
+    if start.is_empty() {
+        start.push(0);
+    }
+    start[0] = vertices;
+    for e in 1..start.len() {
+        start[e] += start[e - 1];
+    }
+    let mut count = start[start.len() - 1];
+    let numbers: Vec<Vec<usize>> = (meshes.iter())
+        .map(|mesh| {
+            let Ok(mesh) = mesh else { return Vec::new() };
+            (mesh.boundary.iter())
+                .map(|b| match *b {
+                    Some(BoundaryPoint::Vertex(v)) => v,
+                    Some(BoundaryPoint::Edge { edge, index }) => start[edge] + index,
+                    None => {
+                        count += 1;
+                        count - 1
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let sides = || {
+        (meshes.iter().zip(&numbers).enumerate()).flat_map(|(face, (mesh, number))| {
+            (mesh.iter().flat_map(|m| &m.triangles)).flat_map(move |t| {
+                (0..3).map(move |j| {
+                    let (a, b) = (number[t[j]], number[t[(j + 1) % 3]]);
+                    (a.min(b), a.max(b), face)
+                })
+            })
+        })
     };
-    let across = |(a, b): (Key, Key)| !inside(a) && !inside(b);
-    let sides: usize = meshes.iter().flatten().map(|m| 3 * m.triangles.len()).sum();
-    let mut shared: HashMap<(Key, Key), u32, FxBuild> =
-        HashMap::with_capacity_and_hasher(sides / 2, FxBuild::default());
+    // `at[v]..at[v + 1]` are the sides whose lower end is `v`, as (upper end, face).
+    let mut at = vec![0; count + 1];
+    for (a, _, _) in sides() {
+        at[a + 1] += 1;
+    }
+    for v in 0..count {
+        at[v + 1] += at[v];
+    }
+    let mut filed = vec![(0, 0); at[count]];
+    let mut next = at.clone();
+    for (a, b, face) in sides() {
+        filed[next[a]] = (b, face);
+        next[a] += 1;
+    }
     let mut open = vec![0; meshes.len()];
-    let mut inner = Vec::new();
-    for (face, mesh) in meshes.iter().enumerate() {
-        let Ok(mesh) = mesh else { continue };
-        inner.clear();
-        for t in &mesh.triangles {
-            for j in 0..3 {
-                let s = side(mesh, t, j);
-                if across(s) {
-                    *shared.entry(s).or_default() += 1;
-                } else {
-                    inner.push(s);
+    for v in 0..count {
+        let bucket = &mut filed[at[v]..at[v + 1]];
+        bucket.sort_unstable();
+        for run in bucket.chunk_by(|x, y| x.0 == y.0) {
+            if run.len() != 2 {
+                for &(_, face) in run {
+                    open[face] += 1;
                 }
             }
         }
-        inner.sort_unstable();
-        open[face] = (inner.chunk_by(|x, y| x == y))
-            .filter(|run| run.len() != 2)
-            .map(<[_]>::len)
-            .sum::<usize>();
     }
-    for (face, mesh) in meshes.iter_mut().enumerate() {
-        let Ok(mesh) = mesh else { continue };
-        let unpaired = (mesh.triangles.iter())
-            .flat_map(|t| (0..3).map(move |j| (t, j)))
-            .map(|(t, j)| side(mesh, t, j))
-            .filter(|&s| across(s) && shared[&s] != 2)
-            .count();
-        mesh.open_edges = Some(open[face] + unpaired);
+    for (mesh, open) in meshes.iter_mut().zip(open) {
+        if let Ok(mesh) = mesh {
+            mesh.open_edges = Some(open);
+        }
     }
     meshes
 }
