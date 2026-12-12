@@ -1971,7 +1971,7 @@ fn triangulate_face(
         // each point on both sides of a pole line, half a turn apart) has two sheets of opposite
         // normals, so the face's side round a pole, the left of its loop seen from su × sv, is
         // the face on one sheet and its complement on the other. The file's parameter curves name
-        // the sheet; inverted from its edges' points alone the loop lands on either, and a 90°
+        // the sheet; with none of them accepted, inverted from its edges' points alone the loop lands on either, and a 90°
         // spheroid meshed its 270° complement (#689). Without them the side is not decided.
         if !setup.selected
             && nodes
@@ -1980,8 +1980,8 @@ fn triangulate_face(
             && doubly_covered(&sheet, &pole_lines)
         {
             return Err(
-                "its surface covers itself twice and its boundary has no parameter \
-                 curves, so the side of its pole it lies on is not decided"
+                "its surface covers itself twice and its boundary has no usable \
+                 parameter curves, so the side of its pole it lies on is not decided"
                     .into(),
             );
         }
