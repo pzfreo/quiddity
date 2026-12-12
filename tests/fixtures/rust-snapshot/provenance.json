@@ -924,6 +924,8 @@
     "tests/fixtures/ties/square_pocket.step": "6b7f58bfb988eb08665d5dfd61f18301cf3564c15f1683a06d05724ea631a885",
     "tests/fixtures/ties/symmetric_cylinder.step": "e9bd7db7c6edc4fae20254b70734406fa51914f91cda444ecf594bc9c43fef9d",
     "tests/fixtures/ties/symmetric_double_mouth.step": "304e65c1b95eb907422fbdd5a4410201b9811015abfd43111c664c6f6ed6611b",
+    "tests/fixtures/tilted_side_chamfer.README.md": "6490774e6a1430b711a36fcbc89320cefa09a6925783bcabcd6e8268af8d334f",
+    "tests/fixtures/tilted_side_chamfer.step.gz": "bd08db65b0c1b189e5b78974f3db129efebfdf549d7d9ed5b43c655653c2fa85",
     "tests/fixtures/top_round_boss.README.md": "775e615563c76a3b9e7eef9323c8f3fddcadd34dbd8b0d9592f3299b56571863",
     "tests/fixtures/top_round_boss13.step.gz": "dea6d562d0d4b4d6fc5e28389b74f59eb673e18b4dadfaf0250fa157492a4d7f",
     "tests/fixtures/top_round_boss4.step.gz": "9470aab806cf46e958009e4bd65e2eb64bf8132ebfe8f932efd141172a6d26d9",
@@ -966,5 +968,5 @@
     "planner_parity.json.gz": "8584cb38160ebf4cdcf621d8d96efb734c3d89297a4c87e0437649b681bbf11e",
     "pmi.json.gz": "ca2db5a080cf3dede9162cd0d948578b28e5fa1757f739aa853536727a10132b"
   },
-  "source_commit": "b304610822034837ed25e82714fcc5740d4f1c66"
+  "source_commit": "67b66448d2db163c800d098fdc8c629c0e640cf5"
 }
