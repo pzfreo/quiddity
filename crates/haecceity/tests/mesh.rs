@@ -223,21 +223,34 @@ fn an_unconverged_ribbon_is_meshed_once() {
 /// The same ribbon at a tenth of that deflection: the vertex cap stops its refinement while
 /// the surface still lies more than ten deflections from the mesh, so the face is refused
 /// rather than meshed with folds over much of it, and it is not meshed again with its edges'
-/// spatial samples, which would not change that (#638).
+/// spatial samples, which would not change that (#638). At a hundred times that deflection and
+/// an angular deflection of 0.1 the cap stops it within ten deflections of the surface, but its
+/// triangles left out folded cover 3.3% of it and those kept cover 5.6% more than its exact
+/// area: it is refused too, and not meshed again either (#671).
 #[test]
 fn a_face_far_off_at_the_vertex_cap_is_refused() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/twisted-ribbon-unconverged.step.gz");
     let part = read_step_file(&path).unwrap();
-    let before = haecceity::mesh::face_meshings();
-    let meshes = part.mesh(0.004612, ANGULAR);
-    let meshings = haecceity::mesh::face_meshings() - before;
-    let refusal = meshes[0].as_ref().unwrap_err();
-    assert_eq!(
-        refusal.reason,
-        "its refinement stalls far off the surface at this deflection"
-    );
-    assert_eq!(meshings, 1, "the refused face was meshed {meshings} times");
+    for (deflection, angular, reason) in [
+        (
+            0.004612,
+            ANGULAR,
+            "its refinement stalls far off the surface at this deflection",
+        ),
+        (
+            4.612,
+            0.1,
+            "its refinement stalls with its mesh folded over a material share of it",
+        ),
+    ] {
+        let before = haecceity::mesh::face_meshings();
+        let meshes = part.mesh(deflection, angular);
+        let meshings = haecceity::mesh::face_meshings() - before;
+        let refusal = meshes[0].as_ref().unwrap_err();
+        assert_eq!(refusal.reason, reason, "at {deflection}");
+        assert_eq!(meshings, 1, "the refused face was meshed {meshings} times");
+    }
 }
 
 #[test]
