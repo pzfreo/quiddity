@@ -21,7 +21,7 @@ const ACROSS: [(f64, f64); 3] = [
 
 /// A strip no wider than this share of its points' distance from the world origin is round-off:
 /// the two copies of the edge are one curve, as written.
-const ROUND_OFF: f64 = 64.0 * f64::EPSILON;
+const ROUND_OFF: f64 = 8.0 * f64::EPSILON;
 
 /// The strip closing one edge use: quadrature nodes (point, area element dA·n), the area
 /// element oriented as the strip closes the face's copy of the edge walked the way its loop
@@ -37,6 +37,8 @@ pub(crate) struct Strip {
     /// ½∫ B × dB along the face's copy B of the edge, about the world origin, the way the loop
     /// lists it: the copy's share of the face's area vector (Stokes).
     rim: V3,
+    /// The strip's own area vector ∫ dA·n.
+    area: V3,
     /// Whether the copy's greatest distance from the edge's 3D curve is within the round-off of
     /// the strip's world coordinates: the copy is the edge, and its strip is noise.
     negligible: bool,
@@ -74,6 +76,7 @@ impl Strip {
         mut at: impl FnMut(f64) -> Option<(V3, V3, V3, V3)>,
     ) -> Option<Strip> {
         let (mut rulings, mut rim, mut chord, mut width) = (Vec::new(), [0.0; 3], [0.0; 3], 0.0f64);
+        let mut area = [0.0; 3];
         let mut reach = origin.iter().map(|x| x.abs()).fold(0.0, f64::max);
         for w in ts.windows(2) {
             let (half, centre) = (0.5 * (w[1] - w[0]), 0.5 * (w[1] + w[0]));
@@ -86,7 +89,9 @@ impl Strip {
                 reach = reach.max(geom::norm(geom::add(origin, b)));
                 rim = geom::add(rim, geom::scale(geom::cross(b, db), 0.5 * weight));
                 chord = geom::add(chord, geom::scale(db, weight));
-                rulings.push([b, d, geom::scale(db, weight), geom::scale(dd, weight)]);
+                let (db, dd) = (geom::scale(db, weight), geom::scale(dd, weight));
+                area = geom::add(area, geom::cross(d, geom::add(db, geom::scale(dd, 0.5))));
+                rulings.push([b, d, db, dd]);
             }
         }
         let rim = geom::add(rim, geom::scale(geom::cross(origin, chord), 0.5));
@@ -99,6 +104,7 @@ impl Strip {
             origin,
             rulings,
             rim,
+            area,
             negligible,
         })
     }
@@ -260,7 +266,9 @@ impl Part {
     /// - every strip is round-off: the shell is closed as written.
     pub(super) fn shell_closure(&self, faces: &[usize]) -> Option<Closure<'_>> {
         let readings = self.loop_readings();
-        let mut uses: HashMap<usize, Vec<(usize, usize, usize, bool)>> = HashMap::new();
+        // Ordered by edge, so the closure sums in the same order every time.
+        let mut uses: std::collections::BTreeMap<usize, Vec<(usize, usize, usize, bool)>> =
+            std::collections::BTreeMap::new();
         for &f in faces {
             for (i, lp) in self.faces[f].loops.iter().enumerate() {
                 if lp.vertex.is_some() {
@@ -299,7 +307,7 @@ impl Part {
         }
         // Which way the integrations took the loops the shell reads: the faces' area vectors
         // against their copies' rims (Stokes), from each face whose area vector decides it.
-        let mut rims: HashMap<usize, V3> = HashMap::new();
+        let mut rims: std::collections::BTreeMap<usize, V3> = Default::default();
         for &(f, sign, strip) in &strips {
             let rim = rims.entry(f).or_insert([0.0; 3]);
             *rim = geom::add(*rim, geom::scale(strip.rim, sign));
@@ -329,6 +337,21 @@ impl Part {
             .filter(|(_, _, strip)| !strip.negligible)
             .map(|(_, sign, strip)| (way * sign, strip))
             .collect();
-        (!closure.is_empty()).then_some(closure)
+        // The strips must close the shell: its area vector, which a closed surface has zero,
+        // falls at least tenfold, or to within a billionth of its area (where the faces' own
+        // round-off is as large as the strips). Where it does not, the shell is open elsewhere
+        // too (a face's own wire open between its edges), and the strips are not its closure.
+        let (mut open, mut total) = ([0.0; 3], 0.0);
+        for &f in faces {
+            let [area, _, nx, ny, nz] = self.face_terms(f)?;
+            let sense = if self.faces[f].reversed { -1.0 } else { 1.0 };
+            open = geom::add(open, geom::scale([nx, ny, nz], sense));
+            total += area.abs();
+        }
+        let closed = closure.iter().fold(open, |sum, &(sign, strip)| {
+            geom::add(sum, geom::scale(strip.area, sign))
+        });
+        let closes = geom::norm(closed) <= (0.1 * geom::norm(open)).max(1e-9 * total);
+        (!closure.is_empty() && closes).then_some(closure)
     }
 }

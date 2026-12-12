@@ -4154,9 +4154,12 @@ mod tests {
     /// A(r)=r²(π/2+asin(c/r))+c*sqrt(r²-c²), V=2∫[5,10] A(r)dr.
     /// Area sums the two caps, the remaining cone and the planar section.
     /// The exported master pcurves approximate the exact spatial parabola.
-    /// OCCT gives V=1178.246345909645. Direct Green integrals along both selected
-    /// degree-seven cone pcurves, including their projection onto the cut plane,
-    /// give A=723.863727303646. OCCT uses its own pcurve on the plane.
+    /// OCCT gives V=1178.246345909645 from them, an open shell: the cone's and the plane's
+    /// copies of the parabola are 2e-7 apart. Closed between those copies and the exact
+    /// curve, the volume is the integral's 1178.246346046747 (#670). Direct Green
+    /// integrals along both selected degree-seven cone pcurves, including their
+    /// projection onto the cut plane, give A=723.863727303646. OCCT uses its own
+    /// pcurve on the plane.
     /// Keep both independent references and change only the master declaration.
     #[test]
     fn a_parabola_boundary_resolves_and_moves_exactly() {
@@ -4196,7 +4199,7 @@ mod tests {
             assert!((a - area).abs() < 1e-8, "{a} (expected {area})");
         };
         for p in [&part, &moved, &reread] {
-            check_mass(p, 1178.246345909645, 723.863727303646);
+            check_mass(p, 1178.246346046747, 723.863727303646);
         }
         let file = std::fs::read_to_string(&path).unwrap();
         assert_eq!(file.matches(".PCURVE_S1.").count(), 6);
