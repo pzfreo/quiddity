@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use super::policy::{self, AXIS_ALIGNED_COS};
 use crate::kernel::brep::Part;
-use crate::kernel::geom::{Curve, Surface, V3, dominant_axis, norm};
+use crate::kernel::geom::{Curve, Surface, V3, cross, dominant_axis, norm, sub};
 use crate::kernel::py;
 
 internal_entry! {
@@ -170,4 +170,27 @@ internal_entry! {
 pub fn unit_plane_normal(part: &Part, face: usize) -> Option<V3> {
     part.face_normal(face, 0.0, 0.0).and_then(normalized)
 }
+}
+
+/// The faces sharing a straight edge parallel to `run` with `face`.
+pub(crate) fn run_parallel_neighbours(part: &Part, face: usize, run: V3) -> Vec<usize> {
+    part.neighbours(face)
+        .into_iter()
+        .filter(|&n| {
+            part.shared_edges(face, n).into_iter().any(|e| {
+                let edge = &part.edges[e];
+                let span = sub(edge.end, edge.start);
+                matches!(edge.curve, Curve::Line { .. })
+                    && norm(cross(span, run)) <= 1e-6 * norm(span)
+            })
+        })
+        .collect()
+}
+
+/// The planar faces sharing a straight edge parallel to `run` with `face`.
+pub(crate) fn lateral_planes(part: &Part, face: usize, run: V3) -> Vec<usize> {
+    run_parallel_neighbours(part, face, run)
+        .into_iter()
+        .filter(|&n| matches!(part.faces[n].surface, Surface::Plane { .. }))
+        .collect()
 }

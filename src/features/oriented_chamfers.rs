@@ -6,9 +6,12 @@ use serde::{Deserialize, Serialize};
 
 use super::Context;
 use super::body::BodyKey;
+use super::chamfers::POLYGON_SIDE_SHARE;
 use super::evidence::{self, EvidenceError, Occurrence};
 use super::placed::{Grid, Placed};
-use super::planes::{coordinates, linear_quad, normalized, unit_plane_normal};
+use super::planes::{
+    coordinates, linear_quad, normalized, run_parallel_neighbours, unit_plane_normal,
+};
 use super::policy::INTERIOR_PROBE_FRAC;
 use crate::kernel::brep::{Arc, Part};
 use crate::kernel::classify::{Classifier, material_at};
@@ -113,6 +116,15 @@ fn principal_run(run: V3) -> bool {
     })
 }
 
+/// The largest cosine between the two supports' normals: a chamfer may join faces up to 30
+/// degrees off square, as when one of them is rolled about the run (#672). The bound only limits
+/// the search; the square anchor in `discover` tells such a chamfer from a polygon's flat.
+const MAX_SUPPORT_SKEW: f64 = 0.5;
+
+/// The cosine below which two plane normals are square, as the #301 perpendicular-wall test
+/// in `chamfers` takes it.
+const SQUARE_COS: f64 = 1e-6;
+
 /// The run the probes and limits of one solid share.
 struct Body<'c, 'a> {
     classifier: &'c Classifier<'a>,
@@ -121,7 +133,15 @@ struct Body<'c, 'a> {
     max_leg_frac: f64,
 }
 
-/// The record for a bevel between two support faces, or `None` (`_pair`).
+/// What `pair` makes of a bevel between two support faces.
+enum Pair {
+    /// The record, and whether the supports are off square.
+    Measured(Box<OrientedChamfer>, bool),
+    /// A principal run between square supports, left to the axis-letter `chamfers`.
+    Letters,
+}
+
+/// The reading of a bevel between two support faces, or `None` (`_pair`).
 fn pair(
     part: &Part,
     body: &Body<'_, '_>,
@@ -129,12 +149,14 @@ fn pair(
     quad: bool,
     left: usize,
     right: usize,
-) -> Option<OrientedChamfer> {
+) -> Option<Pair> {
     let (edge1, normal1) = edge_info(part, bevel, left)?;
     let (edge2, normal2) = edge_info(part, bevel, right)?;
-    if dot(normal1, normal2).abs() > SMOOTH_ARC_GAP {
+    let skew = dot(normal1, normal2).abs();
+    if skew > MAX_SUPPORT_SKEW + SMOOTH_ARC_GAP {
         return None;
     }
+    let skewed = skew > SMOOTH_ARC_GAP;
     let ends = |e: usize| {
         let mut p = part.edges[e].vertex_points();
         p.sort_by(|a, b| py::tuple_order(a, b));
@@ -155,11 +177,13 @@ fn pair(
     if parallel.abs() < 1.0 - SMOOTH_ARC_GAP {
         return None;
     }
-    // Only a principal run is left to the axis-letter `chamfers` records: their box legs are
-    // right for no other, and their bevel test gives out near 4 degrees, so the former
-    // 8-degree gate here left tilts between unfound (#664).
-    if principal_run(run) {
-        return None;
+    // Only a principal run between square supports is left to the axis-letter `chamfers`
+    // records: their box legs are right for no other, and their bevel test gives out near 4
+    // degrees, so the former 8-degree gate here left tilts between unfound (#664). A principal
+    // run between supports off square is measured here, and `chamfers` drops its record of the
+    // same bevel (#676).
+    if principal_run(run) && !skewed {
+        return Some(Pair::Letters);
     }
     if dot(normal1, run).abs() > SMOOTH_ARC_GAP || dot(normal2, run).abs() > SMOOTH_ARC_GAP {
         return None;
@@ -235,15 +259,18 @@ fn pair(
         return None;
     }
     // A broad terminal face between two real bevel strips can imitate a bevel; its virtual
-    // edge lies outside the solid's box, where a real edge break cannot.
-    let envelope_tol = COORD_FLOOR.max(body.stock_size * 1e-6);
+    // edge lies outside the solid's box, where a real edge break between square supports
+    // cannot. Off square, a real virtual edge stands out by up to its longer leg times the
+    // skew (the top edge of a side that leans in, #672).
+    let envelope_tol =
+        COORD_FLOOR.max(body.stock_size * 1e-6) + if skewed { leg1.max(leg2) * skew } else { 0.0 };
     if (0..3).any(|i| {
         corner[i] < body.bounds.min[i] - envelope_tol
             || corner[i] > body.bounds.max[i] + envelope_tol
     }) {
         return None;
     }
-    if dot(normalized(leg_vec1)?, normalized(leg_vec2)?).abs() > SMOOTH_ARC_GAP {
+    if dot(normalized(leg_vec1)?, normalized(leg_vec2)?).abs() > MAX_SUPPORT_SKEW + SMOOTH_ARC_GAP {
         return None;
     }
     // The corner-to-face side is removed material, and so must the far side of the virtual
@@ -266,7 +293,7 @@ fn pair(
     ];
     legs.sort_by(leg_order);
     let span = |s: [f64; 2]| [py::round_to3(s[0] - station), py::round_to3(s[1] - station)];
-    Some(OrientedChamfer {
+    let record = OrientedChamfer {
         run: coordinates(run, 6),
         length: py::round_to3(run_length),
         at: Placed::new(at, Grid::CleanDecimals(3)),
@@ -278,7 +305,8 @@ fn pair(
         support_spans: [span(legs[0].2), span(legs[1].2)],
         angle: py::round_to(legs[1].0.atan2(legs[0].0).to_degrees(), 2),
         body_key: None, // filled in by `discover`
-    })
+    };
+    Some(Pair::Measured(Box::new(record), skewed))
 }
 
 /// Coordinate order is only a presentation tie when every published measurement is equal.
@@ -353,27 +381,44 @@ pub fn discover(
                 continue;
             }
             let n = neighbours.len();
-            let records: Vec<_> = (0..n)
-                .flat_map(|i| (i + 1..n).map(move |j| (i, j)))
-                .filter_map(|(i, j)| {
-                    let supports = [neighbours[i], neighbours[j]];
-                    pair(part, &body, bevel, quad, supports[0], supports[1])
-                        .map(|record| (record, supports))
-                })
-                .collect();
-            if let [(record, supports)] = &records[..] {
-                found.push((s, record.clone(), bevel, quad, *supports));
+            let mut letters = false;
+            let mut records = Vec::new();
+            for (i, j) in (0..n).flat_map(|i| (i + 1..n).map(move |j| (i, j))) {
+                let supports = [neighbours[i], neighbours[j]];
+                match pair(part, &body, bevel, quad, supports[0], supports[1]) {
+                    Some(Pair::Measured(record, skewed)) => records.push((record, skewed, supports)),
+                    Some(Pair::Letters) => letters = true,
+                    None => {}
+                }
+            }
+            // A bevel that also bridges two square supports on a principal run is the
+            // axis-letter chamfer of that corner; a support off square beside it (a step cut
+            // into one wall) does not take it over.
+            if let [(record, skewed, supports)] = &records[..]
+                && !(letters && *skewed)
+            {
+                found.push((s, (**record).clone(), bevel, *skewed, *supports));
             }
         }
     }
-    // A face between two chamfer strips (a narrow land bevelled on both sides) reads as a bevel
-    // of the strips; inside the part its virtual edge is no longer outside the box. A smaller
-    // strip is no support, so such a reading is dropped (#673; plain quadrilaterals are
-    // unchanged).
+    // Off square, a bevel whose run ends in a concave wall is a blind step, not an edge break.
+    found.retain(|&(_, _, bevel, skewed, supports)| {
+        !skewed
+            || part
+                .neighbours(bevel)
+                .into_iter()
+                .filter(|n| !supports.contains(n))
+                .all(|n| part.arc(bevel, n) == Some(Arc::Convex))
+    });
+    keep_square_anchored(part, &mut found);
+    // A face between two chamfer strips (a narrow land bevelled on both sides, or the broad
+    // side of a box whose edges are all chamfered) reads as a bevel of the strips; inside the
+    // part its virtual edge is no longer outside the box. A smaller strip is no support, so
+    // such a reading is dropped (#673, #676).
     let bevels: Vec<usize> = found.iter().map(|f| f.2).collect();
     let area = |f: usize| part.face_mass(f).map_or(f64::NAN, |m| m[0]);
-    found.retain(|&(_, _, bevel, quad, supports)| {
-        quad || !supports
+    found.retain(|&(_, _, bevel, _, supports)| {
+        !supports
             .iter()
             .any(|&f| bevels.contains(&f) && area(f) < area(bevel))
     });
@@ -397,6 +442,73 @@ pub fn discover(
     out.sort_by(|a, b| py::tuple_order(&a.record.sort_key(), &b.record.sort_key()));
     out
 }
+}
+
+/// One reading: its solid, record, bevel, whether its supports are off square, and the supports.
+type Reading = (usize, OrientedChamfer, usize, bool, [usize; 2]);
+
+/// A bevel between supports off square is a chamfer only of otherwise rectilinear stock: at
+/// least one support's far corner must be square, as #301 asks of large chamfers in `chamfers`.
+/// Every corner of a polygonal section is like the one its flat sits at, so a flat fails. The
+/// far corner may be a square plane, a blend, an accepted chamfer, or a narrow strip breaking a
+/// square corner (#672). Square readings are the seeds; repeat until nothing changes, so a chain
+/// of readings off square never anchors itself.
+fn keep_square_anchored(part: &Part, found: &mut Vec<Reading>) {
+    let square = |a: usize, b: usize| match (unit_plane_normal(part, a), unit_plane_normal(part, b))
+    {
+        (Some(a), Some(b)) => dot(a, b).abs() <= SQUARE_COS,
+        _ => false,
+    };
+    let plane = |f: usize| matches!(part.faces[f].surface, Surface::Plane { .. });
+    let convex = |a: usize, b: usize| part.arc(a, b) == Some(Arc::Convex);
+    let far = |face: usize, near: usize, run: V3| {
+        let mut out = run_parallel_neighbours(part, face, run);
+        out.retain(|&f| f != near);
+        out
+    };
+    let width = |f: usize, run: V3| {
+        unit_plane_normal(part, f).map(|n| {
+            let (lo, hi) = part.extent_along(&[f], cross(run, n));
+            hi - lo
+        })
+    };
+    let mut anchored: Vec<bool> = found.iter().map(|f| !f.3).collect();
+    loop {
+        let accepted: Vec<usize> = found
+            .iter()
+            .zip(&anchored)
+            .filter(|(_, a)| **a)
+            .map(|(f, _)| f.2)
+            .collect();
+        let mut changed = false;
+        for (i, (_, record, bevel, _, supports)) in found.iter().enumerate() {
+            if anchored[i] {
+                continue;
+            }
+            let run = record.run;
+            anchored[i] = supports.iter().any(|&w| {
+                far(w, *bevel, run).into_iter().any(|f| {
+                    (plane(f) && convex(w, f) && square(w, f))
+                        || (!plane(f) && part.arc(w, f) == Some(Arc::Smooth))
+                        || accepted.contains(&f)
+                        // A narrow strip breaking a square corner beyond the support.
+                        || (plane(f)
+                            && convex(w, f)
+                            && matches!((width(f, run), width(w, run)),
+                                (Some(a), Some(b)) if a <= POLYGON_SIDE_SHARE * b)
+                            && far(f, w, run)
+                                .into_iter()
+                                .any(|g| plane(g) && convex(f, g) && square(w, g)))
+                })
+            });
+            changed |= anchored[i];
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut keep = anchored.into_iter();
+    found.retain(|_| keep.next().unwrap_or(false));
 }
 
 #[cfg(test)]

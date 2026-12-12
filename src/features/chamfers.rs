@@ -12,6 +12,7 @@ use super::bevel::{classify_bevel, proved_bevel_planes, transverse_corner};
 use super::cylinders::CylinderEvidence;
 use super::evidence::{self, EvidenceError, Occurrence};
 use super::placed::{Grid, Placed};
+use super::planes::lateral_planes;
 use super::policy::AXIS_ALIGNED_COS;
 use super::turned::{self, cone_rims};
 use crate::kernel::brep::Part;
@@ -147,22 +148,6 @@ pub fn discover(ctx: &Context<'_>, opts: &ChamferOptions) -> Vec<Occurrence<Cham
 }
 }
 
-/// The planar faces sharing a straight edge parallel to `run` with `face`.
-fn lateral_planes(part: &Part, face: usize, run: V3) -> Vec<usize> {
-    part.neighbours(face)
-        .into_iter()
-        .filter(|&n| matches!(part.faces[n].surface, Surface::Plane { .. }))
-        .filter(|&n| {
-            part.shared_edges(face, n).into_iter().any(|e| {
-                let edge = &part.edges[e];
-                let span = geom::sub(edge.end, edge.start);
-                matches!(edge.curve, geom::Curve::Line { .. })
-                    && geom::norm(geom::cross(span, run)) <= 1e-6 * geom::norm(span)
-            })
-        })
-        .collect()
-}
-
 /// Whether the chain of convexly joined run-parallel planes from `via` (beyond `from`) comes
 /// back round to `start`: a closed, wholly convex section, as of a polygonal prism.
 fn closes_convexly(part: &Part, run: V3, start: usize, from: usize, via: usize) -> bool {
@@ -187,7 +172,7 @@ fn closes_convexly(part: &Part, run: V3, start: usize, from: usize, via: usize) 
 
 /// The share of a wall's width that a bevel's leg along it must take before the wall's far end
 /// is asked to meet a perpendicular wall or another bevel.
-const POLYGON_SIDE_SHARE: f64 = 1. / 3.;
+pub(super) const POLYGON_SIDE_SHARE: f64 = 1. / 3.;
 
 /// A flat of a polygonal section is not a chamfer of its neighbours. Two walls and the bevel
 /// between them are read as a chamfered corner only when each wall's far end also meets a

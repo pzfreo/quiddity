@@ -1016,6 +1016,20 @@ non-perpendicular vertices are not recognised either. The oblique far plane coun
 face is not affected. Known ambiguity: a hexagon with two opposite chamfers is also an
 octagon with four equal bevels, and is read as the latter.
 
+The same principle admits chamfers between supports up to 30° off square (#672): an
+`oriented_chamfers` bevel whose supports are not perpendicular is kept only if at least one
+support's far run-parallel corner is square. That corner may be a perpendicular plane meeting
+it convexly, a blend, another accepted chamfer (readings between square supports seed this,
+repeated until nothing changes), or a narrow strip (at most a third of the support's width)
+breaking a perpendicular corner. Every other face the bevel meets must meet it convexly, so a
+slant running into a concave wall is a blind step. A principal run between supports off square
+is measured by `oriented_chamfers`, not given axis-letter box legs, and any reading resting on
+a smaller accepted chamfer as a support (a land, or a side whose edges are all chamfered, #676)
+is dropped. **Remaining limit:** a chamfer with no square corner nearby is still not
+recognised: parallelogram and dovetail sections, a trapezoid with both top edges chamfered,
+and the vertex chamfers of a hexagon or other polygon. A few degrees off square (5° in the
+tests) the axis-letter path still reports these with box legs, as before.
+
 Planar chamfer and angled-step `corner` is optional/null when unproved. Retention
 requires consistency of the measured legs and angle with the corner/anchor points
 at their published precision (0.001 mm for points and legs, 0.01 degrees for angles).

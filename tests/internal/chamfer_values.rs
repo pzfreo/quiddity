@@ -247,3 +247,55 @@ fn a_tilted_chamfer_ending_in_fillets_is_one_oriented_chamfer_with_its_own_legs(
         .collect();
     assert_eq!(found, [(3., 3., 45.)]);
 }
+
+/// Every chamfer `chamfers` and `oriented_chamfers` report on a top-level fixture, as legs and
+/// angle.
+fn all_chamfers(name: &str) -> Vec<(f64, f64, f64)> {
+    use quiddity::features::oriented_chamfers;
+    let part = quiddity::read_step_file(&common::fixtures().join(name)).unwrap();
+    let ctx = Context::new(&part);
+    let letters = chamfers::discover_verified(&ctx, &Default::default()).unwrap();
+    let oriented = oriented_chamfers::discover_verified(&ctx, &Default::default()).unwrap();
+    let letters = letters
+        .iter()
+        .map(|o| (o.record.leg1, o.record.leg2, o.record.angle));
+    let oriented = oriented
+        .iter()
+        .map(|o| (o.record.leg1, o.record.leg2, o.record.angle));
+    letters.chain(oriented).collect()
+}
+
+/// A chamfer between faces off square is found once, with its own legs: a side leaning in 25°
+/// under a flat top, and a top rising 30° above a vertical side (#672).
+#[test]
+fn a_chamfer_between_faces_off_square_is_found_with_its_own_legs() {
+    for (name, legs) in [
+        ("skewed_chamfer_lean_in.step.gz", 10.),
+        ("skewed_chamfer_tilt_up.step.gz", 0.5),
+    ] {
+        assert_eq!(all_chamfers(name), [(legs, legs, 45.)], "{name}");
+    }
+}
+
+/// When every edge of a side turned 30° in plan is chamfered, each chamfer is found once with
+/// its 2 mm legs: no box legs from the axis-letter records, and no reading of the side itself
+/// as a bevel resting on its chamfer strips (#676).
+#[test]
+fn every_chamfer_of_a_side_turned_in_plan_is_found_once() {
+    assert_eq!(
+        all_chamfers("skewed_side_all_chamfered.step.gz"),
+        [(2., 2., 45.); 4]
+    );
+}
+
+/// The square far corner a chamfer off square needs may itself be broken, by another chamfer
+/// or by a fillet (#672).
+#[test]
+fn a_chamfer_off_square_is_anchored_by_a_broken_square_corner() {
+    for (name, count) in [
+        ("skewed_chamfer_broken_corner.step.gz", 2),
+        ("skewed_chamfer_fillet_corner.step.gz", 1),
+    ] {
+        assert_eq!(all_chamfers(name), vec![(3., 3., 45.); count], "{name}");
+    }
+}
