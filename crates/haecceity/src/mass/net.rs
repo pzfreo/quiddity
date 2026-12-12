@@ -123,6 +123,8 @@ pub(super) enum Polarity {
 pub(crate) struct NetCache {
     readings: OnceLock<Vec<Vec<LoopReading>>>,
     polarity: OnceLock<Vec<OnceLock<Polarity>>>,
+    /// Each face's [`Part::published_side`], for the counts [`Part::outvoted`] repeats.
+    sides: OnceLock<Vec<OnceLock<Option<FaceSide>>>>,
 }
 
 impl Part {
@@ -399,7 +401,11 @@ impl Part {
     }
 
     fn published_side(&self, face: usize) -> Option<FaceSide> {
-        Some(self.face_side(face, self.recorded(face)?))
+        let cache = self
+            .net
+            .sides
+            .get_or_init(|| self.faces.iter().map(|_| OnceLock::new()).collect());
+        *cache[face].get_or_init(|| Some(self.face_side(face, self.recorded(face)?)))
     }
 
     /// How the solid's file writes its senses, from its faces on open surfaces: their loops
@@ -510,6 +516,13 @@ impl Part {
                     );
                 (!whole).then_some("anchor")
             }
+            // A plane never reaches a free side, so it asks the polarity only whether it is
+            // outvoted, which needs only as many of the solid's open faces as decide it (#668).
+            FaceSide::Agree | FaceSide::Oppose
+                if matches!(self.faces[face].surface, Surface::Plane { .. }) =>
+            {
+                self.outvoted(face, side).then_some("sense")
+            }
             FaceSide::Agree | FaceSide::Oppose => match polarity() {
                 Polarity::Mixed(majority) if majority != Some(side) => Some("sense"),
                 polarity => {
@@ -524,6 +537,50 @@ impl Part {
                 }
             },
         }
+    }
+
+    /// Whether the open face, taking `side`, is outvoted in its solid: its polarity is
+    /// [`Polarity::Mixed`] with a majority other than `side` ([`Part::solid_polarity`]). That
+    /// depends only on how many open faces take each side, so the count stops once the rest
+    /// cannot change the answer. Faces already integrated are counted first, then planes, so
+    /// a face's verdict rarely integrates the whole solid (#668); the order changes only the
+    /// work, never the answer.
+    fn outvoted(&self, face: usize, side: FaceSide) -> bool {
+        let Some(solid) = self.faces[face].solid.filter(|&s| s < self.solids.len()) else {
+            return false;
+        };
+        if let Some(polarity) = self.net.polarity.get().and_then(|p| p[solid].get()) {
+            return matches!(*polarity, Polarity::Mixed(majority) if majority != Some(side));
+        }
+        let mut open: Vec<usize> = self.solids[solid]
+            .faces
+            .iter()
+            .copied()
+            .filter(|&f| !self.surface_closed(f))
+            .collect();
+        open.sort_by_key(|&f| {
+            (
+                self.cache[f].mass.get().is_none(),
+                !matches!(self.faces[f].surface, Surface::Plane { .. }),
+            )
+        });
+        let (mut same, mut other, mut left) = (0usize, 0usize, open.len());
+        for f in open {
+            left -= 1;
+            match self.published_side(f) {
+                Some(s) if s == side => same += 1,
+                Some(FaceSide::Agree | FaceSide::Oppose) => other += 1,
+                _ => {}
+            }
+            // Mixed needs both sides, with the other at least as many as `side`.
+            if same > other + left {
+                return false;
+            }
+            if same > 0 && other >= same + left {
+                return true;
+            }
+        }
+        same > 0 && other > 0 && other >= same
     }
 
     /// Whether every bounding loop of the face was integrated over the side its own sense
