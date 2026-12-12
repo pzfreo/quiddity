@@ -202,3 +202,48 @@ fn a_large_45_degree_cone_rim_chamfer_is_kept() {
     .collect();
     assert_eq!(found, [(4.2, 4.2, 45., true)]);
 }
+
+/// A chamfer whose run is a few degrees off an axis is one chamfer, measured on its actual
+/// supports: the axis-letter records' box legs (5.097 / 3.0 here) are not its legs, and
+/// between about 4° and 8° neither detector used to find it at all (#664).
+#[test]
+fn a_slightly_tilted_run_is_one_oriented_chamfer_with_its_own_legs() {
+    use quiddity::features::oriented_chamfers;
+    let part =
+        quiddity::read_step_file(&common::fixtures().join("tilted_side_chamfer.step.gz")).unwrap();
+    let ctx = Context::new(&part);
+    let letters = chamfers::discover_verified(&ctx, &Default::default()).unwrap();
+    assert!(
+        letters.is_empty(),
+        "{:?}",
+        letters.iter().map(|o| &o.record).collect::<Vec<_>>()
+    );
+    let found: Vec<_> = oriented_chamfers::discover_verified(&ctx, &Default::default())
+        .unwrap()
+        .into_iter()
+        .map(|o| (o.record.leg1, o.record.leg2, o.record.angle))
+        .collect();
+    assert_eq!(found, [(3., 3., 45.)]);
+}
+
+/// A tilted chamfer whose ends meet fillets is one chamfer with its own legs. Its bevel is no
+/// plain quadrilateral, so it used to get box legs below about 4° and be missed above (#673).
+#[test]
+fn a_tilted_chamfer_ending_in_fillets_is_one_oriented_chamfer_with_its_own_legs() {
+    use quiddity::features::oriented_chamfers;
+    let part =
+        quiddity::read_step_file(&common::fixtures().join("fillet_ended_chamfer.step.gz")).unwrap();
+    let ctx = Context::new(&part);
+    let letters = chamfers::discover_verified(&ctx, &Default::default()).unwrap();
+    assert!(
+        letters.is_empty(),
+        "{:?}",
+        letters.iter().map(|o| &o.record).collect::<Vec<_>>()
+    );
+    let found: Vec<_> = oriented_chamfers::discover_verified(&ctx, &Default::default())
+        .unwrap()
+        .into_iter()
+        .map(|o| (o.record.leg1, o.record.leg2, o.record.angle))
+        .collect();
+    assert_eq!(found, [(3., 3., 45.)]);
+}

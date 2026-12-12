@@ -405,6 +405,8 @@
     "tests/fixtures/fillet_chain_disjoint.step.gz": "9cbf644391ab30972e5315858dd5a9c99802ec975848e051cd9855847559af54",
     "tests/fixtures/fillet_chain_fixtures.README.md": "772ed1020e69763415b884da6a319fa6fd5b903e1b00a304efca0c51fcd33f19",
     "tests/fixtures/fillet_chain_mixed.step.gz": "296a7f64b37b892d0ac3de9b6192f157d4d63dc9f16427caed423b3878c608d1",
+    "tests/fixtures/fillet_ended_chamfer.README.md": "6922e02eb62ae8195b5370ee70d06d2bb422df837f72c5f14fc3a0c7c6f00d22",
+    "tests/fixtures/fillet_ended_chamfer.step.gz": "ac51a713633119fce545e982f231df9114f518349363277d3fe91818673c2cd8",
     "tests/fixtures/filleted_box_one_edge.step": "aa5813e8bb2d6966eb137b9afc636625069179a5d8baa8468a5034dadc7be8f1",
     "tests/fixtures/filleted_plate_with_holes.step": "d5ad2cc3c627a8ccd5171c2ab4fa1f7f948858f6f866080d268897e2bbf89a08",
     "tests/fixtures/filleted_stepped_shaft.step": "f076385408f7f77a51d84764896b79879e3447709666f6d8825d8a0c810e58fc",
@@ -924,6 +926,8 @@
     "tests/fixtures/ties/square_pocket.step": "6b7f58bfb988eb08665d5dfd61f18301cf3564c15f1683a06d05724ea631a885",
     "tests/fixtures/ties/symmetric_cylinder.step": "e9bd7db7c6edc4fae20254b70734406fa51914f91cda444ecf594bc9c43fef9d",
     "tests/fixtures/ties/symmetric_double_mouth.step": "304e65c1b95eb907422fbdd5a4410201b9811015abfd43111c664c6f6ed6611b",
+    "tests/fixtures/tilted_side_chamfer.README.md": "6490774e6a1430b711a36fcbc89320cefa09a6925783bcabcd6e8268af8d334f",
+    "tests/fixtures/tilted_side_chamfer.step.gz": "bd08db65b0c1b189e5b78974f3db129efebfdf549d7d9ed5b43c655653c2fa85",
     "tests/fixtures/top_round_boss.README.md": "775e615563c76a3b9e7eef9323c8f3fddcadd34dbd8b0d9592f3299b56571863",
     "tests/fixtures/top_round_boss13.step.gz": "dea6d562d0d4b4d6fc5e28389b74f59eb673e18b4dadfaf0250fa157492a4d7f",
     "tests/fixtures/top_round_boss4.step.gz": "9470aab806cf46e958009e4bd65e2eb64bf8132ebfe8f932efd141172a6d26d9",
@@ -962,9 +966,9 @@
   },
   "schema": 1,
   "snapshots": {
-    "corpus_summary.json.gz": "c74545ac76189958c8f2ac4d436be0d967032d59edfff7dfb4d360819cfa96bd",
-    "planner_parity.json.gz": "8584cb38160ebf4cdcf621d8d96efb734c3d89297a4c87e0437649b681bbf11e",
+    "corpus_summary.json.gz": "62d86988d99174debffc532f829f1b4f7186746ad5a832d898705551083cd6b3",
+    "planner_parity.json.gz": "77dd7055bc401692435d0562a614ace1899a3237b76e8b298cb81f340130c276",
     "pmi.json.gz": "ca2db5a080cf3dede9162cd0d948578b28e5fa1757f739aa853536727a10132b"
   },
-  "source_commit": "b304610822034837ed25e82714fcc5740d4f1c66"
+  "source_commit": "b95c7ab41256f8d41b9cc8f44fed4e02c7bd37b2"
 }

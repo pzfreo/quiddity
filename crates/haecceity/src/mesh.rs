@@ -12,7 +12,8 @@
 //!    meeting a torus's top circle tangentially, see `straying`), are kept by neither face, and
 //!    an edge running through a pole takes the pole as a point.
 //!    Both faces of an edge take the same points ([`BoundaryPoint`]), at the edge's own
-//!    positions in space, so a closed shell's mesh is watertight.
+//!    positions in space, so a closed shell's mesh is meant to be watertight; [`open_edges`]
+//!    counts each face's sides that are not paired.
 //! 2. Polygons. A face's boundary loops ([`Part::uv_loops`]: unwrapped across periodic
 //!    parameters, with poles and apexes routed along their parameter lines) carry the edges'
 //!    points into its parameter space, unwrapped again across the seam of a closed freeform
@@ -47,7 +48,9 @@
 //! whose boundary crosses itself in parameter space even unthinned, whose boundary jumps across
 //! the surface, whose triangles fold over its boundary chords even unthinned (a sliver narrower
 //! than its edges' samples' chords sag across it), whose refinement the vertex cap stops while
-//! the surface is still more than ten deflections off, or whose periodic loops cannot be cut is
+//! the surface is still more than ten deflections off, whose refinement stops short with its
+//! mesh folded over a material share of it (triangles left out folded over 2% of it, or those
+//! kept covering 1% beyond its exact area), or whose periodic loops cannot be cut is
 //! refused with the reason
 //! ([`MeshRefusal`]). No patch is guessed, and no face is dropped silently.
 //!
@@ -80,6 +83,28 @@ const TOO_FINE: &str = "its refinement stalls far off the surface at this deflec
 /// How many deflections from its mesh the surface may still lie, as last measured, when
 /// [`MAX_VERTICES`] stops a face's refinement, for its mesh to be kept rather than refused.
 const FAR_OFF: f64 = 10.0;
+/// Why a face is refused when its refinement stops short of the deflections (a cap, or a round
+/// inserting nothing) with its mesh folded over a material share of it: the triangles left out
+/// folded cover more than [`FOLDED_SHARE`] of the face's meshed area, or those kept cover more
+/// than [`OVER_COVER`] beyond the face's exact area (folds left in: a mesh through the
+/// surface's points covers no more than the surface unless its triangles stand askew or fold
+/// back over it). A face whose exact area cannot be integrated is held to the first test alone.
+/// A mesh short of the exact area is kept: chords cut inside the surface, and folds left out
+/// are counted by the first test. Neither depends on the deflection: a twisted sweep stops below the vertex
+/// cap, or near the surface in deflections when they are coarse, and was kept 29–90% off its
+/// area (#671).
+const FOLDS_OVER: &str = "its refinement stalls with its mesh folded over a material share of it";
+/// The share of an unconverged face's meshed area (kept and left out) its triangles left out
+/// folded may cover for its mesh to be kept: an unconverged rim fillet's two folds cover 1.04%.
+const FOLDED_SHARE: f64 = 0.02;
+/// How far an unconverged face's kept triangles may cover beyond its exact area, as a share of
+/// it, for its mesh to be kept.
+const OVER_COVER: f64 = 0.01;
+/// Whether a face's refinement stopped it in a way its edges' spatial samples would not change
+/// (`Part::mesh` does not mesh it again with them).
+fn stalled(why: &str) -> bool {
+    why == TOO_FINE || why == FOLDS_OVER
+}
 /// A face's mesh, with the edge samples (edge, sample) it asks its edges to keep (see
 /// `PartMesher::force_splits`), or why it was refused.
 type Meshed = Result<(FaceMesh, Vec<(usize, usize)>, Chords), String>;
@@ -88,7 +113,8 @@ type Meshed = Result<(FaceMesh, Vec<(usize, usize)>, Chords), String>;
 enum Refined {
     /// Every inside triangle meets the deflections.
     Converged,
-    /// A cap or a round inserting nothing stopped it; the mesh is kept, coarser than asked.
+    /// A cap or a round inserting nothing stopped it; the mesh is kept, coarser than asked,
+    /// unless it folds over a material share of the face ([`FOLDS_OVER`]).
     Short,
     /// The vertex cap stopped it far from the surface: the face is refused.
     Far,
@@ -250,8 +276,8 @@ impl Part {
     ) -> Result<FaceMesh, MeshRefusal> {
         let mut mesher = PartMesher::new(self, deflection, angular)?;
         let mut result = mesher.triangulate(face);
-        // A face refused as too fine for the vertex cap is refused whatever its edges.
-        if result.as_ref().is_err_and(|why| why != TOO_FINE) && mesher.use_spatial_edges([face]) {
+        // A face whose refinement stalled (see `stalled`) is refused whatever its edges.
+        if result.as_ref().is_err_and(|why| !stalled(why)) && mesher.use_spatial_edges([face]) {
             result = mesher.triangulate(face);
         }
         result.map_err(|reason| MeshRefusal { reason })
@@ -259,12 +285,14 @@ impl Part {
 
     /// Every face triangulated to the chordal `deflection` (mm) and `angular` deflection
     /// (radians), by face index; a face that cannot be is refused with the reason. Neighbouring
-    /// faces share their edges' points, so the mesh of a closed shell whose faces all
-    /// triangulate is watertight but where a face left out triangles folded against the surface
-    /// ([`FaceMesh::folded_dropped`], each opening at most its three sides): sum those counts
-    /// over the shell's faces to know whether it is closed. A chord of an edge that a folded
-    /// triangle stood on is first divided at an edge sample inside it, in both its faces, and
-    /// the faces meshed again (unless that makes either face's boundary cross itself).
+    /// faces share their edges' points, so the mesh of a closed shell is meant to be
+    /// watertight. It is not always: a refused face, a triangle left out folded against the
+    /// surface ([`FaceMesh::folded_dropped`]), or two faces whose meshes do not meet point for
+    /// point along an edge leaves a gap, and the last shows in no other count. [`open_edges`]
+    /// counts each face's sides that are not paired: the part's mesh is closed when every face
+    /// is meshed and their open edges sum to zero. A chord of an edge that a folded triangle
+    /// stood on is first divided at an edge sample inside it, in both its faces, and the faces
+    /// meshed again (unless that makes either face's boundary cross itself).
     pub fn mesh(&self, deflection: f64, angular: f64) -> Vec<Result<FaceMesh, MeshRefusal>> {
         let mut mesher = match PartMesher::new(self, deflection, angular) {
             Ok(m) => m,
@@ -272,9 +300,9 @@ impl Part {
         };
         loop {
             let meshes = mesher.mesh();
-            // A face refused as too fine for the vertex cap is refused whatever its edges.
+            // A face whose refinement stalled (see `stalled`) is refused whatever its edges.
             let refused = meshes.iter().enumerate().filter_map(|(face, mesh)| {
-                matches!(mesh, Err(why) if why.reason != TOO_FINE).then_some(face)
+                matches!(mesh, Err(why) if !stalled(&why.reason)).then_some(face)
             });
             // Switching a shared edge can make a previously successful neighbour fail.
             // Each retry permanently switches at least one more edge for this mesh.
@@ -283,6 +311,112 @@ impl Part {
             }
         }
     }
+}
+
+/// For each face of a part's mesh ([`Part::mesh`], by face index), how many of its triangle
+/// sides lie on a mesh edge that the part's triangles do not use exactly twice: a side used
+/// once (a gap) or by three or more triangles each counts. A side's ends are matched across
+/// faces by [`FaceMesh::boundary`] (a vertex on the part's edges is its [`BoundaryPoint`] in
+/// every face; any other is its face's own). The counts sum to zero exactly when every mesh
+/// edge is shared by two triangles; with every face meshed, the mesh is then closed.
+/// Zero promises only that pairing: not that the triangles are consistently oriented, that
+/// every vertex is manifold (two solids touching at a vertex count 0), that the mesh does not
+/// cross itself, or that coincident points (a pole's fan) share one vertex.
+///
+/// A refused face has no triangles and counts 0, so each side a neighbour shares with it is
+/// open and counted on the neighbour. A triangle left out folded ([`FaceMesh::folded_dropped`])
+/// opens the sides around it the same way, an open shell's free edges are open, and so are
+/// two faces' sides along an edge whose points do not match. Pass the whole part's mesh: the
+/// meshes of [`Part::triangulate`] and [`Part::triangulate_for_deviation`] are each of one
+/// face alone, and its sides along its edges would all count.
+///
+/// The work is linear in the sides: every vertex is numbered densely (the part's vertices,
+/// then each edge's points, then each face's inner vertices) and each side filed under its
+/// lower-numbered end, so a bucket holds only the few sides at one vertex.
+pub fn open_edges(meshes: &[Result<FaceMesh, MeshRefusal>]) -> Vec<usize> {
+    let points = || {
+        meshes
+            .iter()
+            .flatten()
+            .flat_map(|m| m.boundary.iter().flatten())
+    };
+    let vertices = (points().filter_map(|b| match *b {
+        BoundaryPoint::Vertex(v) => Some(v + 1),
+        BoundaryPoint::Edge { .. } => None,
+    }))
+    .max()
+    .unwrap_or(0);
+    // `start[e]` numbers edge `e`'s first point, `start[e + 1]` one past its last.
+    let mut start = Vec::new();
+    for b in points() {
+        if let BoundaryPoint::Edge { edge, index } = *b {
+            if start.len() < edge + 2 {
+                start.resize(edge + 2, 0);
+            }
+            start[edge + 1] = start[edge + 1].max(index + 1);
+        }
+    }
+    if start.is_empty() {
+        start.push(0);
+    }
+    start[0] = vertices;
+    for e in 1..start.len() {
+        start[e] += start[e - 1];
+    }
+    let mut count = start[start.len() - 1];
+    let numbers: Vec<Vec<usize>> = (meshes.iter())
+        .map(|mesh| {
+            let Ok(mesh) = mesh else { return Vec::new() };
+            (mesh.boundary.iter())
+                .map(|b| match *b {
+                    Some(BoundaryPoint::Vertex(v)) => v,
+                    Some(BoundaryPoint::Edge { edge, index }) => start[edge] + index,
+                    None => {
+                        count += 1;
+                        count - 1
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    // Each side as (lower end, upper end, face).
+    let mut sides = Vec::new();
+    for (face, (mesh, number)) in meshes.iter().zip(&numbers).enumerate() {
+        let Ok(mesh) = mesh else { continue };
+        for t in &mesh.triangles {
+            let [a, b, c] = t.map(|k| number[k]);
+            for (p, q) in [(a, b), (b, c), (c, a)] {
+                sides.push((p.min(q), p.max(q), face));
+            }
+        }
+    }
+    // `at[v]..at[v + 1]` are the sides whose lower end is `v`, as (upper end, face).
+    let mut at = vec![0; count + 1];
+    for &(a, _, _) in &sides {
+        at[a + 1] += 1;
+    }
+    for v in 0..count {
+        at[v + 1] += at[v];
+    }
+    let mut filed = vec![(0, 0); sides.len()];
+    let mut next = at.clone();
+    for &(a, b, face) in &sides {
+        filed[next[a]] = (b, face);
+        next[a] += 1;
+    }
+    let mut open = vec![0; meshes.len()];
+    for v in 0..count {
+        let bucket = &mut filed[at[v]..at[v + 1]];
+        bucket.sort_unstable();
+        for run in bucket.chunk_by(|x, y| x.0 == y.0) {
+            if run.len() != 2 {
+                for &(_, face) in run {
+                    open[face] += 1;
+                }
+            }
+        }
+    }
+    open
 }
 
 impl Part {
@@ -2081,6 +2215,17 @@ fn triangulate_face(
             .map_err(|why| format!("a hole's stretch along a pole line cannot be closed: {why}"))?;
     }
     mesh.converged = converged;
+    if !converged {
+        let (kept, folded) = (mesh.area(), mesh.folded_dropped.1);
+        // The exact area is integrated only for a face that did not converge (few do).
+        if folded > FOLDED_SHARE * (kept + folded)
+            || part
+                .face_mass(face)
+                .is_some_and(|[exact, _]| exact > 0.0 && kept > (1.0 + OVER_COVER) * exact)
+        {
+            return Err(FOLDS_OVER.into());
+        }
+    }
     // A face refinement stopped short of the deflections folds where it stopped, not on its
     // boundary chords: dividing them does not help, and each try meshes the face again.
     if !converged {
