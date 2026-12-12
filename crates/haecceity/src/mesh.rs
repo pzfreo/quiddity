@@ -1955,10 +1955,20 @@ fn triangulate_face(
                 && let Some(v) = collapsed_closing(&sheet, points, f.reversed)
             {
                 // A B-spline cap's one loop running once round u is closed along the side
-                // collapsed to its point, as a sphere's is through its pole (#633).
+                // collapsed to its point, as a sphere's is through its pole (#633). The run ends
+                // at the first point's u exactly: `a + (b - a)` can round off a u of 1e-31 there,
+                // leaving a spike from that u to 0 that turns the polygon inside out at the
+                // corner, and the cap a hole there (#647).
                 let mut nodes = nodes;
                 let (a, b) = (last.uv.0, first.uv.0);
-                nodes.extend((0..=64).map(|i| poles.node((a + (b - a) * i as f64 / 64.0, v))));
+                nodes.extend((0..=64).map(|i| {
+                    let u = if i == 64 {
+                        b
+                    } else {
+                        a + (b - a) * i as f64 / 64.0
+                    };
+                    poles.node((u, v))
+                }));
                 closed.push(nodes);
                 continue;
             }

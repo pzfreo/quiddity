@@ -1291,6 +1291,25 @@ fn a_tiny_cap_beside_a_collapsed_side_meshes_watertight() {
     }
 }
 
+/// A spheroid cap whose one loop starts and ends at its pole (`spheroid_cap_rim`, README) is
+/// closed along its collapsed side (#633), from the loop's last u back to its first. Its first
+/// u there was 3.3e-31, and the closing run ended at 0 (`4 + (3.3e-31 - 4)` rounds), so the
+/// polygon stepped back east at the corner, inside out, and the cap meshed with a hole there
+/// (6 open sides, #647). The part now meshes watertight, folding nothing, the cap within 1% of
+/// its exact area.
+#[test]
+fn a_cap_closed_along_its_collapsed_side_meshes_without_a_corner_hole() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/spheroid_cap_rim.step");
+    let part = read_step_file(&path).unwrap();
+    let meshes = part.mesh(deflection(&part), ANGULAR);
+    assert_eq!(haecceity::mesh::open_edges(&meshes), vec![0; meshes.len()]);
+    for mesh in &meshes {
+        assert_eq!(mesh.as_ref().unwrap().folded_dropped.0, 0);
+    }
+    meshed(&part, 0, "spheroid_cap_rim");
+}
+
 #[test]
 fn selected_affine_strip_keeps_its_interior_offset() {
     let part = haecceity::read_step(include_bytes!("fixtures/selected-affine-strip.step")).unwrap();

@@ -298,3 +298,13 @@ radius 5) revolved as a B-spline surface and cut by a plane beside its pole, lea
 rim has radius 0.0133, bounded by its seam used both ways and the rim circle (cap area
 6.9447e-4 by `Part::face_moments`). `paraboloid_tip.step` (#599, above) is the same shape on a
 paraboloid.
+
+## Spheroid cap with a filleted rim (#647)
+
+`spheroid_cap_rim.step` is brep-conformance 3.0.1 (MIT/Apache-2.0, synthetic) case
+`fillets/turned-rim-on-a-sphere-spheroid-or-torus`, file
+`fillet-spheroid-cap-rim-93d82ce2bac75c52.5ec5136dd98b0c7e.step`, written by springrep, unchanged
+(SHA-256 `bf21c939193a134f3cabafdd2671bc8148d34934166b04814c479af941cdaa75`): a spheroid (an
+ellipse of semi-axes 3 and 2 revolved as a B-spline surface) cut by a plane, its rim filleted
+with a torus. The spheroid face's one loop runs from its pole down its seam, round the fillet's
+rim and back up the seam (face 0 area 11.804 by `Part::face_moments`).
