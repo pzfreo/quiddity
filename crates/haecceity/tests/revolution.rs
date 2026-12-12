@@ -825,7 +825,8 @@ ENDSEC;\nEND-ISO-10303-21;\n",
 /// refused. Both must have their exact volume and area. A noisy 181° horn revolve must not be
 /// read as the whole horn torus more, nor two or four stacked lemons as their complement, nor an
 /// open shell of them as anything but its own area (#660), nor two stacked lemons' area as 3e-8
-/// off (#666), nor a bow apple as a value 6e-6 off (#659).
+/// off (#666), nor a bow apple as a value 6e-6 off (#659), and a two-sheet crescent must have its
+/// exact mass (#677).
 #[test]
 fn a_paraboloid_tip_and_a_half_lemon_have_their_exact_mass() {
     let at = |name: &str| {
@@ -993,4 +994,32 @@ fn a_paraboloid_tip_and_a_half_lemon_have_their_exact_mass() {
         close("bow apple: volume", volume, 768.870_163_820_388_1);
         close("bow apple: area", area, 603.786_066_397_606_3);
     }
+    // `crescent_225.step` (README): the lemon's arc out from pole to pole and back on a second
+    // arc, of radius ρ' = √(3.3² + 16) about a centre 3.3 from the axis, one face, revolved 225°
+    // with no noise. A point half a millimetre from a pole on one sheet was inverted onto the
+    // other, its pole step read the wrong way round, and the solid refused (#677).
+    let segment = |rho: f64, a: f64| {
+        let theta = (h / rho).asin();
+        (
+            PI * ((rho * rho + a * a) * 2.0 * h
+                - 2.0 * h.powi(3) / 3.0
+                - 2.0 * a * (h * a + rho * rho * theta)),
+            2.0 * PI * rho * (2.0 * h - 2.0 * a * theta),
+            rho * rho * theta - h * a,
+        )
+    };
+    let (outer, inner) = (
+        segment(5.0, 3.0),
+        segment((3.3f64 * 3.3 + 16.0).sqrt(), 3.3),
+    );
+    let turn = 225.0 / 360.0;
+    let (volume, area) = at("crescent_225.step")
+        .solid_mass(0)
+        .expect("the crescent has a mass");
+    exact("crescent 225°: volume", volume, turn * (outer.0 - inner.0));
+    exact(
+        "crescent 225°: area",
+        area,
+        turn * (outer.1 + inner.1) + 2.0 * (outer.2 - inner.2),
+    );
 }
