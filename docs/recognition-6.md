@@ -1029,7 +1029,10 @@ is dropped; off square, so is one resting on a reading no larger than itself (tw
 of a faceted round read each other as supports, and neither is a chamfer). **Remaining limit:** a chamfer with no square corner nearby is still not
 recognised: parallelogram and dovetail sections, a trapezoid with both top edges chamfered,
 and the vertex chamfers of a hexagon or other polygon. A few degrees off square (5° in the
-tests) the axis-letter path still reports these with box legs, as before.
+tests) the axis-letter path still reports these with box legs, as before. **Known false
+positive:** a planar face between a short wall stub and a slope up to 30° off square, where the
+stub's far corner is square, is read as a chamfer off square (MFCAD++ 17562, a triangular
+through slot cutting a 75° corner; about 1 in 2,500 MFCAD++ files).
 
 Planar chamfer and angled-step `corner` is optional/null when unproved. Retention
 requires consistency of the measured legs and angle with the corner/anchor points
