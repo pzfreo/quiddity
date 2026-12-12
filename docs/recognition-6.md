@@ -1025,7 +1025,8 @@ breaking a perpendicular corner. Every other face the bevel meets must meet it c
 slant running into a concave wall is a blind step. A principal run between supports off square
 is measured by `oriented_chamfers`, not given axis-letter box legs, and any reading resting on
 a smaller accepted chamfer as a support (a land, or a side whose edges are all chamfered, #676)
-is dropped. **Remaining limit:** a chamfer with no square corner nearby is still not
+is dropped; off square, so is one resting on a reading no larger than itself (two equal facets
+of a faceted round read each other as supports, and neither is a chamfer). **Remaining limit:** a chamfer with no square corner nearby is still not
 recognised: parallelogram and dovetail sections, a trapezoid with both top edges chamfered,
 and the vertex chamfers of a hexagon or other polygon. A few degrees off square (5° in the
 tests) the axis-letter path still reports these with box legs, as before.
