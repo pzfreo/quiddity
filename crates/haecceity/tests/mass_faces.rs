@@ -337,8 +337,8 @@ fn a_narrow_pit_in_a_spline_face_is_measured_and_a_void_crossing_it_refused() {
     assert_eq!(crossed.solid_mass(0), None);
 }
 
-/// #629: a bicubic face with a C0 knot (multiplicity 3) across v, the outer parameter of its
-/// boundary integral, has the area of an independent tensor Gauss–Legendre quadrature per knot
+/// #629: a bicubic face with a C0 knot (multiplicity 3, or #649 a double one whose two control
+/// rows coincide) across v, the outer parameter of its boundary integral, has the area of an independent tensor Gauss–Legendre quadrature per knot
 /// span (24 points, 8 sub-panels; 4 sub-panels agree to 7e-14).
 #[test]
 fn a_c0_knot_across_the_outer_parameter_keeps_the_exact_area() {
@@ -348,6 +348,9 @@ fn a_c0_knot_across_the_outer_parameter_keeps_the_exact_area() {
         // Folded back on itself at the crease, its other sheet within 3e-4 of the boundary:
         // how close each side's inversion lands does not tell which side a point is on.
         ("bspline_fold_rational.step.gz", 2.03964895830801),
+        // #649: a 5° crease made from two coincident control rows at a double knot, not a
+        // knot of full multiplicity (72% too little before).
+        ("bspline_crease_coincident.step.gz", 2.2941991863922766),
     ] {
         let part = read_step_file(&common::fixtures().join(name)).unwrap();
         relative(part.face_mass(0).unwrap()[0], want, 1e-12);
