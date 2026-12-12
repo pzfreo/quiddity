@@ -289,12 +289,14 @@ fn every_chamfer_of_a_side_turned_in_plan_is_found_once() {
 }
 
 /// The square far corner a chamfer off square needs may itself be broken, by another chamfer
-/// or by a fillet (#672).
+/// or by a fillet (#672). Two equal facets cutting one corner (a faceted round) anchor each
+/// other only in a ring, and neither is a chamfer resting on the other.
 #[test]
 fn a_chamfer_off_square_is_anchored_by_a_broken_square_corner() {
     for (name, count) in [
         ("skewed_chamfer_broken_corner.step.gz", 2),
         ("skewed_chamfer_fillet_corner.step.gz", 1),
+        ("skewed_faceted_corner.step.gz", 0),
     ] {
         assert_eq!(all_chamfers(name), vec![(3., 3., 45.); count], "{name}");
     }

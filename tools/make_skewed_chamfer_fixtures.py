@@ -62,6 +62,13 @@ def make_parts():
     )
     yield "skewed_side_all_chamfered", bd.chamfer(side.edges(), 2.0)
 
+    # A 60 x 40 x 20 block whose (+X, +Y) vertical corner is cut by two equal facets, at 45
+    # degrees to each other, approximating an R8 round: not chamfers of each other.
+    r = 8.0
+    c = (60 - r + r * math.cos(math.radians(45)), 40 - r + r * math.sin(math.radians(45)))
+    pts = [(0, 0), (60, 0), (60, 40 - r), c, (60 - r, 40), (0, 40)]
+    yield "skewed_faceted_corner", bd.extrude(bd.Polygon(*pts, align=None), amount=20.0)
+
 
 if __name__ == "__main__":
     fixtures = Path(__file__).resolve().parents[1] / "tests" / "fixtures"

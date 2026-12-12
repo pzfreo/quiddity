@@ -414,13 +414,16 @@ pub fn discover(
     // A face between two chamfer strips (a narrow land bevelled on both sides, or the broad
     // side of a box whose edges are all chamfered) reads as a bevel of the strips; inside the
     // part its virtual edge is no longer outside the box. A smaller strip is no support, so
-    // such a reading is dropped (#673, #676).
+    // such a reading is dropped (#673, #676). Off square, a support no larger is no proof
+    // either: two equal facets cutting one corner (a faceted round) each read as a chamfer
+    // resting on the other, and neither is.
     let bevels: Vec<usize> = found.iter().map(|f| f.2).collect();
     let area = |f: usize| part.face_mass(f).map_or(f64::NAN, |m| m[0]);
-    found.retain(|&(_, _, bevel, _, supports)| {
-        !supports
-            .iter()
-            .any(|&f| bevels.contains(&f) && area(f) < area(bevel))
+    found.retain(|&(_, _, bevel, skewed, supports)| {
+        !supports.iter().any(|&f| {
+            bevels.contains(&f)
+                && (area(f) < area(bevel) || (skewed && area(f) <= area(bevel) * (1.0 + 1e-9)))
+        })
     });
     // Body keys need every solid's exact mass, so they are only computed for parts with records.
     let keys = if found.is_empty() {

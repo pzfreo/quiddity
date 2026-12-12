@@ -20,3 +20,6 @@ extruded 60 mm along X; chamfers are equal-distance.
 - `skewed_side_all_chamfered.step.gz`: a 60 × 60 × 20 mm block (Z up) whose +Y side is turned
   30° in plan, from (0, 60) to (60, 60 − 60 tan 30°); all four edges of that side have 2 mm
   chamfers. Expected: four chamfers, 2.0 / 2.0 mm at 45°, and no reading of the side itself.
+- `skewed_faceted_corner.step.gz`: a 60 × 40 × 20 mm block (Z up) whose (+X, +Y) vertical
+  corner is cut by two equal facets, 45° apart, through the points of an R8 round at 0°, 45°
+  and 90°. Expected: no chamfer; neither facet is a chamfer resting on the other.
