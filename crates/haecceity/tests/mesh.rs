@@ -217,7 +217,7 @@ fn a_face_far_off_at_the_vertex_cap_is_refused() {
     let refusal = meshes[0].as_ref().unwrap_err();
     assert_eq!(
         refusal.reason,
-        "it needs more than 60,000 points at this deflection"
+        "its refinement stalls far off the surface at this deflection"
     );
     assert_eq!(meshings, 1, "the refused face was meshed {meshings} times");
 }

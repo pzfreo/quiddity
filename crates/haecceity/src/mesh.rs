@@ -76,7 +76,7 @@ const MAX_VERTICES: usize = 60_000;
 /// Why a face is refused when [`MAX_VERTICES`] stops its refinement while the surface still
 /// lies more than [`FAR_OFF`] deflections from its mesh: no mesh of it is kept (see
 /// `Mesher::refine`).
-const TOO_FINE: &str = "it needs more than 60,000 points at this deflection";
+const TOO_FINE: &str = "its refinement stalls far off the surface at this deflection";
 /// How many deflections from its mesh the surface may still lie, as last measured, when
 /// [`MAX_VERTICES`] stops a face's refinement, for its mesh to be kept rather than refused.
 const FAR_OFF: f64 = 10.0;
