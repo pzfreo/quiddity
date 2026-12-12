@@ -31,14 +31,14 @@ pub(crate) struct Strip {
     /// The point the nodes are measured from (the edge's start): the strip is the difference
     /// of two curves a tolerance apart, which world coordinates far out would round away.
     origin: V3,
-    nodes: Vec<(V3, V3)>,
+    /// Its rulings: the copy's point B, the ruling D from it to the edge, and their motions
+    /// times the quadrature weight along the edge. Empty for a negligible strip.
+    rulings: Vec<[V3; 4]>,
     /// ½∫ B × dB along the face's copy B of the edge, about the world origin, the way the loop
     /// lists it: the copy's share of the face's area vector (Stokes).
     rim: V3,
-    /// The greatest distance from the face's copy of the edge to its 3D curve.
-    pub(crate) width: f64,
-    /// Whether that distance is within the round-off of the strip's world coordinates: the
-    /// copy is the edge, and its strip is noise.
+    /// Whether the copy's greatest distance from the edge's 3D curve is within the round-off of
+    /// the strip's world coordinates: the copy is the edge, and its strip is noise.
     negligible: bool,
 }
 
@@ -51,12 +51,19 @@ pub(crate) struct FaceStrips(pub(crate) Vec<Vec<Option<Strip>>>);
 pub(super) type Closure<'a> = Vec<(f64, &'a Strip)>;
 
 impl Strip {
-    /// The nodes, each point less `reference`.
+    /// The quadrature nodes (point less `reference`, area element), three across each ruling.
     pub(super) fn nodes(&self, reference: V3) -> impl Iterator<Item = (V3, V3)> + '_ {
         let shift = geom::sub(self.origin, reference);
-        self.nodes
-            .iter()
-            .map(move |&(p, n)| (geom::add(p, shift), n))
+        self.rulings.iter().flat_map(move |&[b, d, db, dd]| {
+            let b = geom::add(b, shift);
+            ACROSS.iter().map(move |&(s, ws)| {
+                let along = geom::add(db, geom::scale(dd, s));
+                (
+                    geom::add(b, geom::scale(d, s)),
+                    geom::scale(geom::cross(d, along), ws),
+                )
+            })
+        })
     }
 
     /// The strip ruled from the copy B to the edge C, over the parameter cuts `ts` in the order
@@ -66,35 +73,33 @@ impl Strip {
         ts: &[f64],
         mut at: impl FnMut(f64) -> Option<(V3, V3, V3, V3)>,
     ) -> Option<Strip> {
-        let (mut nodes, mut rim, mut chord, mut width) = (Vec::new(), [0.0; 3], [0.0; 3], 0.0f64);
+        let (mut rulings, mut rim, mut chord, mut width) = (Vec::new(), [0.0; 3], [0.0; 3], 0.0f64);
         let mut reach = origin.iter().map(|x| x.abs()).fold(0.0, f64::max);
         for w in ts.windows(2) {
             let (half, centre) = (0.5 * (w[1] - w[0]), 0.5 * (w[1] + w[0]));
-            for &(x, wk, _) in kronrod_nodes() {
+            // The embedded 10-point Gauss rule: the strip's flux is wanted to a few digits.
+            for &(x, _, wg) in kronrod_nodes().iter().filter(|n| n.2 != 0.0) {
                 let (b, db, c, dc) = at(centre + half * x)?;
-                let weight = wk * half;
+                let weight = wg * half;
                 let (d, dd) = (geom::sub(c, b), geom::sub(dc, db));
                 width = width.max(geom::norm(d));
                 reach = reach.max(geom::norm(geom::add(origin, b)));
                 rim = geom::add(rim, geom::scale(geom::cross(b, db), 0.5 * weight));
                 chord = geom::add(chord, geom::scale(db, weight));
-                for &(s, ws) in &ACROSS {
-                    let p = geom::add(b, geom::scale(d, s));
-                    let along = geom::add(db, geom::scale(dd, s));
-                    nodes.push((p, geom::scale(geom::cross(d, along), weight * ws)));
-                }
+                rulings.push([b, d, geom::scale(db, weight), geom::scale(dd, weight)]);
             }
         }
         let rim = geom::add(rim, geom::scale(geom::cross(origin, chord), 0.5));
-        let finite = nodes
-            .iter()
-            .all(|(p, n)| p.iter().chain(n).all(|x| x.is_finite()));
+        let finite = rulings.iter().flatten().flatten().all(|x| x.is_finite());
+        let negligible = width <= ROUND_OFF * reach;
+        if negligible {
+            rulings = Vec::new();
+        }
         (finite && width.is_finite() && rim.iter().all(|x| x.is_finite())).then_some(Strip {
             origin,
-            nodes,
+            rulings,
             rim,
-            width,
-            negligible: width <= ROUND_OFF * reach,
+            negligible,
         })
     }
 }
@@ -103,9 +108,9 @@ impl Strip {
 /// (to first order in their distance): (B, B', C, C').
 fn nearest_on(curve: &Curve, mut tau: f64, b: V3, db: V3) -> Option<(V3, V3, V3, V3)> {
     let (mut c, mut dc) = (curve.value(tau), curve.derivative(tau));
-    for _ in 0..3 {
+    for _ in 0..2 {
         let speed = geom::dot(dc, dc);
-        if !(speed > 0.0) {
+        if speed.is_nan() || speed <= 0.0 {
             return None;
         }
         tau += geom::dot(geom::sub(b, c), dc) / speed;
@@ -210,7 +215,7 @@ impl Part {
             let (b, su, sv) = point_and_partials(&surface, u, v);
             let normal = geom::cross(su, sv);
             let nn = geom::dot(normal, normal);
-            if !(nn > 0.0) {
+            if nn.is_nan() || nn <= 0.0 {
                 return None;
             }
             // The foot's motion is the edge's, less its part along the normal (to first order in
