@@ -227,6 +227,45 @@ SURFACE_OF_REVOLUTION and revolved 225°, closed by two planes. Its edges' contr
 vertices are offset by up to 1e-9. Volume 71.62458434671565, area 140.39999881542974 (40-digit
 mpmath on the exact profile; closed forms in the test).
 
+`lemon_stack_180.step` (#666), `lemon_stack4_270_noisy.step`, `lemon_stack_open_225_noisy.step`
+and `lemon_stack4_open_90_noisy.step` (#660) come from
+`~/quiddity-refs/horn-revolve-winding/gen660.py` (`gen651.py` with three more profiles: `lem3`,
+`lem4` and `sph4`, stacks of three and four lemons and of four spheres; no third-party geometry),
+unchanged, each run in its own output directory:
+
+- `lemon_stack_180.step`: `NOISE=0 ONLY=lem2 ANGLES=180 python3 gen660.py M_0`, file
+  `lem2_a180_b300_z1.step`. The two stacked lemons above revolved 180° from 300°, no noise.
+  Volume 57.299667477372516, area 121.26590341237603.
+- `lemon_stack4_270_noisy.step`: `NOISE=1e-9 SEED=2 ONLY=lem4 ANGLES=90,200,270 python3
+  gen660.py P_1e-9_2`, file `lem4_a270_b0_z1.step`. Four lemons stacked on the axis (poles at
+  z = −4, 4, 12, 20 and 28) as one rational B-spline profile touching the axis at its three
+  interior knots, revolved 270°, closed by two planes, edges off by up to 1e-9. Volume
+  171.89900243211756, area 319.06818843696686.
+- `lemon_stack_open_225_noisy.step`: `OPEN=1 NOISE=1e-9 SEED=3 ONLY=lem2,lem4 ANGLES=90,225
+  python3 gen660.py O_1e-9_3`, file `lem2_a225_b0_z1.step`. The two stacked lemons' revolved
+  face alone over 225°, an open shell (SHELL_BASED_SURFACE_MODEL), edges off by up to 1e-9.
+  Area 95.67047701526852.
+- `lemon_stack4_open_90_noisy.step`: `OPEN=1 NOISE=1e-9 SEED=2 ONLY=lem2,lem4 ANGLES=90,225
+  python3 gen660.py O_1e-9_2`, file `lem4_a90_b300_z1.step`. The four stacked lemons' revolved
+  face alone over 90° from 300°, an open shell, edges off by up to 1e-9. Area
+  76.53638161221481.
+
+Volumes and areas by 40-digit mpmath on the exact profile; closed forms in the test.
+
+`lemon_stack_knots_90.step`, `lemon_stack_knots_90_300.step` and `lemon_stack_knots_open_90.step`
+(#660) come from `~/quiddity-refs/horn-revolve-winding/rv666/gen666.py` (the #660 review's
+generator; profile `lem2k`: the two stacked lemons above as one rational B-spline whose knot
+spans beside each pole cover 1e-4 and 1e-6 radians), unchanged, each run in its own output
+directory:
+
+- `lemon_stack_knots_90.step`: `NOISE=0 ONLY=lem2k python3 gen666.py K_0`, file
+  `lem2k_a90_b0_z1.step`. Revolved 90°, closed by two planes, no noise. Volume
+  28.649833738686258, area 82.99771260626864.
+- `lemon_stack_knots_90_300.step`: the same run, file `lem2k_a90_b300_z1.step`: revolved 90°
+  from 300°. Volume and area as above.
+- `lemon_stack_knots_open_90.step`: `OPEN=1 NOISE=0 ONLY=lem2k python3 gen666.py O_K_0`, file
+  `lem2k_a90_b0_z1.step`: the revolved face alone, an open shell. Area 38.268190806107405.
+
 `bow_apple_noisy.step` (#659) comes from the same review's bow generator
 (`~/quiddity-refs/horn-revolve-winding/bow.py`, beside `gen.py` and `head.txt`, run as
 `NOISE=1e-10 SEED=1 python3 bow.py B_1e-10`, file `bow_apple_a90_c200_b37.step`, unchanged, no
