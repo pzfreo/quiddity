@@ -275,6 +275,15 @@ whose one loop reaches each pole twice, closed by four planes. Its edges' contro
 vertices are offset by up to 1e-10. Volume 768.8701638203881, area 603.7860663976063 (40-digit
 mpmath on the exact profile).
 
+`crescent_225.step` (#677) comes from the #660 review's crescent generator
+(`~/quiddity-refs/horn-revolve-winding/rv666/gen666-moons.py`, run as
+`NOISE=0 ONLY=moon33 python3 gen666-moons.py M_0`, file `moon33_a225_b0_z1.step`, unchanged, no
+third-party geometry): one face whose profile runs out from the pole at z = −4 to the pole at
+z = 4 on the lemon's arc (radius 5, centre 3 from the axis) and back on a second arc (radius
+√(3.3² + 16), centre 3.3 from the axis), one rational B-spline touching the axis at its middle
+knot, revolved 225° and closed by two planes. No noise. Volume 4.201195822009214, area
+93.72320520767818 (40-digit mpmath on the exact profile).
+
 ## Noisy seam on a closed B-spline tube (#600)
 
 `seam_tube_noisy.step` is an original synthetic Apache-2.0 fixture written by
