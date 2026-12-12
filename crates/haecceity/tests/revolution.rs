@@ -823,7 +823,8 @@ ENDSEC;\nEND-ISO-10303-21;\n",
 /// lies 3 from the axis, revolved) halved through its axis: its loop's two meridians jump half a
 /// turn at each pole, read as a loop winding round the axis through both poles, which is
 /// refused. Both must have their exact volume and area. A noisy 181° horn revolve must not be
-/// read as the whole horn torus more.
+/// read as the whole horn torus more, nor two stacked lemons as their complement (#660), nor a
+/// bow apple as a value 6e-6 off (#659).
 #[test]
 fn a_paraboloid_tip_and_a_half_lemon_have_their_exact_mass() {
     let at = |name: &str| {
@@ -895,4 +896,36 @@ fn a_paraboloid_tip_and_a_half_lemon_have_their_exact_mass() {
         2_131.834_550_635_302,
     );
     close("tangent to axis 270°: area", area, 1_024.767_389_840_935_2);
+    // `lemon_stack_225_noisy.step` (README): two of the lemons above stacked on the axis, one
+    // profile touching it at an angle at its interior knot, revolved 225°, off by up to 1e-9.
+    // The side planes' edges both have their middles at that touch, where each plane's domain
+    // is pinched, so the loop was not corroborated and its pole steps were taken the short way:
+    // the 45° complement (#660).
+    let (rho, a, h) = (5.0_f64, 3.0_f64, 4.0_f64);
+    let theta = (h / rho).asin();
+    let whole = PI
+        * ((rho * rho + a * a) * 2.0 * h
+            - 2.0 * h.powi(3) / 3.0
+            - 2.0 * a * (h * a + rho * rho * theta));
+    let skin = 2.0 * PI * rho * (2.0 * h - 2.0 * a * theta);
+    let lens = 2.0 * (rho * rho * theta - h * a);
+    let turn = 225f64.to_radians() / (2.0 * PI);
+    let (volume, area) = at("lemon_stack_225_noisy.step")
+        .solid_mass(0)
+        .expect("the stacked lemons have a mass");
+    close("stacked lemons 225°: volume", volume, 2.0 * turn * whole);
+    close(
+        "stacked lemons 225°: area",
+        area,
+        2.0 * turn * skin + 2.0 * lens,
+    );
+    // `bow_apple_noisy.step` (README): one apple face over two 90° sectors, its loop reaching
+    // each pole twice, off by up to 1e-10. Its edge leaving a pole was inverted from the
+    // previous edge's angle there, a quarter turn and more away, and its first node fell on a
+    // wrong point (6e-6 of the volume, #659): it must have its own mass, or none. (40-digit
+    // closed forms, README.)
+    if let Some((volume, area)) = at("bow_apple_noisy.step").solid_mass(0) {
+        close("bow apple: volume", volume, 768.870_163_820_388_1);
+        close("bow apple: area", area, 603.786_066_397_606_3);
+    }
 }
