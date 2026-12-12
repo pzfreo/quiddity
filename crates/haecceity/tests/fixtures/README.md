@@ -204,3 +204,34 @@ third-party geometry): the disc of radius 1.5 tangent to the axis (centre 1.5 fr
 rational B-spline circle from the axis point, swept by SURFACE_OF_REVOLUTION and revolved 181°,
 closed by two planes. Its edges' control points and vertices are offset by up to 1e-9 (inside the
 file's 1e-7 tolerance). Volume 181°·1.5·π·1.5² = 33.49496993619701, area 58.797126856083416.
+
+`horn_1_noisy.step` (#651) comes from the same generator, unchanged (`NOISE=1e-12 SEED=1
+ONLY=horn`, file `horn_a1_b37_z-1.step`, no third-party geometry): the same disc revolved 1°
+from 37° about −z, its edges' control points and vertices offset by up to 1e-12. Volume
+1°·1.5·π·1.5² = 0.18505508252042546, area 14.383907051181303.
+
+`tangent_to_axis_270.step` (#599) is brep-conformance 3.0.1 (MIT/Apache-2.0, synthetic) case
+`constructions/revolve-tangent-to-axis`, file
+`tangent-to-axis-561faa1207cd6a22.4839bda87344c39c.step`, written by springrep, unchanged: a
+profile that touches the axis at an interior knot, revolved 270°. Volume 2131.8345506353020,
+area 1024.7673898409352 by an independent 40-digit (mpmath) integration of the file's profile;
+the suite's reference agrees (2131.834550635302, 1024.7673898409355).
+
+`lemon_stack_225_noisy.step` (#660) comes from the #599 review's variant of that generator
+(`~/quiddity-refs/horn-revolve-winding/gen651.py`, run as `NOISE=1e-9 SEED=3
+ONLY=sph2,sph3,lem2,ring ANGLES=1,45,90,135,179,180,181,200,225,270,300,315,359 python3 gen651.py
+S/M_1e-9`, file `lem2_a225_b0_z1.step`, unchanged, no third-party geometry): two lemons stacked
+on the axis (arcs of radius 5 whose centres lie 3 from it, poles at z = −4, 4 and 12) as one
+rational B-spline profile touching the axis at an angle at its interior knot, swept by
+SURFACE_OF_REVOLUTION and revolved 225°, closed by two planes. Its edges' control points and
+vertices are offset by up to 1e-9. Volume 71.62458434671565, area 140.39999881542974 (40-digit
+mpmath on the exact profile; closed forms in the test).
+
+`bow_apple_noisy.step` (#659) comes from the same review's bow generator
+(`~/quiddity-refs/horn-revolve-winding/bow.py`, beside `gen.py` and `head.txt`, run as
+`NOISE=1e-10 SEED=1 python3 bow.py B_1e-10`, file `bow_apple_a90_c200_b37.step`, unchanged, no
+third-party geometry): one face of the apple (an arc of radius 5 whose centre lies 3 from the
+axis, the long way round between poles at z = ±4) over two 90° sectors, from 37° and from 237°,
+whose one loop reaches each pole twice, closed by four planes. Its edges' control points and
+vertices are offset by up to 1e-10. Volume 768.8701638203881, area 603.7860663976063 (40-digit
+mpmath on the exact profile).
