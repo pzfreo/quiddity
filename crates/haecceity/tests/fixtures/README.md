@@ -296,3 +296,33 @@ u, bounded by its two rim circles and a seam edge walked out along v = 0 and bac
 The seam edge is the surface's v = 0 row with its inner control points nudged ±1e-11 mm round
 the tube, alternately, as a sweep's separately fitted seam curve strays from the iso-line.
 Volume 10π = 31.41592653589793, area 22π = 69.11503837897544.
+
+## Tiny caps beside a collapsed side (#643, #644)
+
+`lemon_tip.step` is brep-conformance 3.0.1 (MIT/Apache-2.0, synthetic) case
+`booleans/lemon-and-apple`, file `lemons-and-apples-da3ba929a2cc7544.b653a296929b0df1.step`,
+written by springrep, unchanged (SHA-256
+`169e60c2f89d7667fb7db0661eddeef95919aa0b2700e348a67c6ca681c88229`): a lemon's arc (a circle of
+radius 5) revolved as a B-spline surface and cut by a plane beside its pole, leaving a cap whose
+rim has radius 0.0133, bounded by its seam used both ways and the rim circle (cap area
+6.9447e-4 by `Part::face_moments`). `paraboloid_tip.step` (#599, above) is the same shape on a
+paraboloid.
+
+## Spheroid cap with a filleted rim (#647)
+
+`spheroid_cap_rim.step` is brep-conformance 3.0.1 (MIT/Apache-2.0, synthetic) case
+`fillets/turned-rim-on-a-sphere-spheroid-or-torus`, file
+`fillet-spheroid-cap-rim-93d82ce2bac75c52.5ec5136dd98b0c7e.step`, written by springrep, unchanged
+(SHA-256 `bf21c939193a134f3cabafdd2671bc8148d34934166b04814c479af941cdaa75`): a spheroid (an
+ellipse of semi-axes 3 and 2 revolved as a B-spline surface) cut by a plane, its rim filleted
+with a torus. The spheroid face's one loop runs from its pole down its seam, round the fillet's
+rim and back up the seam (face 0 area 11.804 by `Part::face_moments`).
+
+## Seam beside a collapsed side (#645)
+
+`tangent_to_axis_seam_crack.step` is brep-conformance 3.0.1 (MIT/Apache-2.0, synthetic) case
+`constructions/revolve-tangent-to-axis`, file
+`tangent-to-axis-7bca68f69e2ebafe.cb61bebd20ce6106.step`, written by springrep, unchanged
+(SHA-256 `49e4c5e0058ce6b8ba317841bec816f74ef37e0e56f0e48bf5e47b8426f84241`): a profile
+touching the axis, revolved as B-spline surfaces; faces 2 and 3 (area 22.4253 each by
+`Part::face_moments`) each run along a seam to a side collapsed to a point.
