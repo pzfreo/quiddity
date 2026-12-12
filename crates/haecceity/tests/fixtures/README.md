@@ -308,3 +308,12 @@ paraboloid.
 ellipse of semi-axes 3 and 2 revolved as a B-spline surface) cut by a plane, its rim filleted
 with a torus. The spheroid face's one loop runs from its pole down its seam, round the fillet's
 rim and back up the seam (face 0 area 11.804 by `Part::face_moments`).
+
+## Seam beside a collapsed side (#645)
+
+`tangent_to_axis_seam_crack.step` is brep-conformance 3.0.1 (MIT/Apache-2.0, synthetic) case
+`constructions/revolve-tangent-to-axis`, file
+`tangent-to-axis-7bca68f69e2ebafe.cb61bebd20ce6106.step`, written by springrep, unchanged
+(SHA-256 `49e4c5e0058ce6b8ba317841bec816f74ef37e0e56f0e48bf5e47b8426f84241`): a profile
+touching the axis, revolved as B-spline surfaces; faces 2 and 3 (area 22.4253 each by
+`Part::face_moments`) each run along a seam to a side collapsed to a point.

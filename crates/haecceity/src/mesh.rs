@@ -4899,10 +4899,22 @@ impl<'a> Mesher<'a> {
         // against a side beside a pole or apex (#635), faces neither way, whatever the sign its
         // normal's rounding gives it, and is kept. One on an edge's points is still folded: a
         // fin over that edge's chord, which dividing the chord mends (`PartMesher::force_splits`).
-        let on_edge = (flat || self.along_meridian([na, nb, nc]))
-            && [na, nb, nc]
+        // One with a single boundary point (an edge's point, and no pole at a vertex) has no
+        // side on a chord: refinement's points crowded against a seam beside a collapsed side,
+        // each a hair off the seam line, fan from a seam point along it, and leaving that sliver
+        // out cracked the mesh along the seam (#645).
+        let on_boundary = |pole: bool| {
+            [na, nb, nc]
                 .iter()
-                .all(|n| !matches!(n.key, Some(Key::Shared(_))))
+                .filter(|n| match n.key {
+                    Some(Key::Shared(_)) => true,
+                    Some(Key::Pole(_, Some(_))) => pole,
+                    _ => false,
+                })
+                .count()
+        };
+        let on_edge = (flat || self.along_meridian([na, nb, nc]))
+            && (on_boundary(false) == 0 || on_boundary(true) == 1)
             && geom::unit(doubled).is_some_and(|n| {
                 normals
                     .iter()

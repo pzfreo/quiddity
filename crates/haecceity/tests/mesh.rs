@@ -1310,6 +1310,28 @@ fn a_cap_closed_along_its_collapsed_side_meshes_without_a_corner_hole() {
     meshed(&part, 0, "spheroid_cap_rim");
 }
 
+/// Faces 2 and 3 of `tangent_to_axis_seam_crack` (README) run along a seam to a side collapsed
+/// to a point. Beside it refinement crowds points against the seam, each a hair (1e-8) off its
+/// line, in a fan from a seam point; the last triangle along the seam, flat in parameter space
+/// and standing on edge, was left out as folded because one corner is an edge point, and the
+/// mesh cracked there (one fold and 3 open sides on each face, #645). It is kept as such a
+/// triangle off the edges is: the part meshes watertight, folding nothing, each face within 1%
+/// of its exact area.
+#[test]
+fn a_sliver_fanned_along_a_seam_is_kept() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/tangent_to_axis_seam_crack.step");
+    let part = read_step_file(&path).unwrap();
+    let meshes = part.mesh(deflection(&part), ANGULAR);
+    assert_eq!(haecceity::mesh::open_edges(&meshes), vec![0; meshes.len()]);
+    for mesh in &meshes {
+        assert_eq!(mesh.as_ref().unwrap().folded_dropped.0, 0);
+    }
+    for face in [2, 3] {
+        meshed(&part, face, "tangent_to_axis_seam_crack");
+    }
+}
+
 #[test]
 fn selected_affine_strip_keeps_its_interior_offset() {
     let part = haecceity::read_step(include_bytes!("fixtures/selected-affine-strip.step")).unwrap();
