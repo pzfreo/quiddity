@@ -749,6 +749,32 @@ fn pole_blur(precision: f64) -> f64 {
     2.0 * std::f64::consts::PI * 20.0 * precision
 }
 
+/// The parameter of a curve between `a` and `b` where, leaving `a`, it first lies a sixteenth of
+/// its greatest distance from `point(a)` away from it: read so by geometry, not by parameter, as
+/// a profile may spend a whole knot span within a millionth of a radian of a pole (#660: an
+/// edge a sixteenth along by parameter read 3e-6 mm from the pole, too close to place it).
+fn clear_of_end(point: &impl Fn(f64) -> V3, a: f64, b: f64) -> f64 {
+    const SAMPLES: usize = 64;
+    let end = point(a);
+    let at = |k: usize| a + (b - a) * k as f64 / SAMPLES as f64;
+    let away = |t: f64| geom::dist(point(t), end);
+    let far = (1..=SAMPLES).map(|k| away(at(k))).fold(0.0, f64::max);
+    let target = far / 16.0;
+    let Some(k) = (1..=SAMPLES).find(|&k| away(at(k)) >= target) else {
+        return a + (b - a) / 16.0;
+    };
+    let (mut lo, mut hi) = (at(k - 1), at(k));
+    for _ in 0..60 {
+        let mid = 0.5 * (lo + hi);
+        if away(mid) >= target {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    hi
+}
+
 /// A loop's step along a line of its B-spline surface that collapses to a point (a pole), from
 /// one edge's end to the next edge's start ([`Part::pole_steps`]).
 #[derive(Clone, Copy, Debug)]
@@ -2880,7 +2906,7 @@ impl Part {
                     (!on.is_empty()).then_some(on)
                 };
                 let (start, end) = (at(t0), at(t1));
-                let near = |a: f64, b: f64| uv(a + (b - a) / 16.0);
+                let near = |a: f64, b: f64| uv(clear_of_end(&point, a, b));
                 let (after, before) = (
                     start.as_ref().and_then(|_| near(t0, t1)),
                     end.as_ref().and_then(|_| near(t1, t0)),
@@ -3294,6 +3320,51 @@ impl Part {
                                     let off = geom::dist(surface.value(q.0, q.1), point);
                                     if off < 0.5 * best.1 {
                                         best = (q, off);
+                                    }
+                                }
+                            }
+                        }
+                        // Where a profile spends a whole knot span within microns of the pole (a
+                        // millionth of a radian of arc), Newton diverges from every seed there:
+                        // the point is then sought along the walk's own meridian, by its distance
+                        // alone, and kept only if it lies on the surface (#660).
+                        if best.1 > 10.0 * precision {
+                            for &(along_u, _, _) in &interior {
+                                let Surface::Freeform { surface: s, .. } = surface else {
+                                    continue;
+                                };
+                                let (u0, u1, v0, v1) = s.domain();
+                                let (lo, hi) = if along_u { (v0, v1) } else { (u0, u1) };
+                                let at = |y: f64| if along_u { (lu, y) } else { (y, lv) };
+                                let off = |y: f64| {
+                                    let q = at(y);
+                                    geom::dist(surface.value(q.0, q.1), point)
+                                };
+                                const SAMPLES: usize = 512;
+                                let step = (hi - lo) / SAMPLES as f64;
+                                let sampled: Vec<f64> =
+                                    (0..=SAMPLES).map(|k| off(lo + k as f64 * step)).collect();
+                                // Refined about each local least of the samples: a stack's
+                                // lemons all come near a point beside a pinch.
+                                for k in (0..=SAMPLES).filter(|&k| {
+                                    (k == 0 || sampled[k] <= sampled[k - 1])
+                                        && (k == SAMPLES || sampled[k] <= sampled[k + 1])
+                                }) {
+                                    let (mut a, mut b) = (
+                                        (lo + (k as f64 - 1.0) * step).max(lo),
+                                        (lo + (k as f64 + 1.0) * step).min(hi),
+                                    );
+                                    for _ in 0..100 {
+                                        let (x, y) = (a + (b - a) / 3.0, b - (b - a) / 3.0);
+                                        if off(x) < off(y) {
+                                            b = y;
+                                        } else {
+                                            a = x;
+                                        }
+                                    }
+                                    let y = 0.5 * (a + b);
+                                    if off(y) <= 10.0 * precision && off(y) < best.1 {
+                                        best = (at(y), off(y));
                                     }
                                 }
                             }
@@ -3790,6 +3861,24 @@ impl Part {
     /// at both ends of a parameter, reads its own loop (by parity) running with its own sense.
     fn loop_corroborated(&self, face: usize, i: usize) -> bool {
         let edge_faces = self.edge_faces();
+        // The face's poles: where its neighbours' domains may be pinched.
+        let surface = &self.faces[face].surface;
+        let poles: Vec<V3> = match surface {
+            Surface::Freeform { surface: s, .. } => {
+                let (u0, _, v0, _) = s.domain();
+                collapsed_lines(surface)
+                    .into_iter()
+                    .map(|(along_u, c)| {
+                        if along_u {
+                            surface.value(u0, c)
+                        } else {
+                            surface.value(c, v0)
+                        }
+                    })
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
         self.faces[face].loops[i].edges.iter().all(|&(e, forward)| {
             let others: Vec<usize> = edge_faces[e]
                 .iter()
@@ -3823,11 +3912,11 @@ impl Part {
             // Read along each edge, not only at its middle: a domain pinched where its edges'
             // middles meet (two lemons stacked on their axis, the side's two edges both halved
             // where the profile touches it) lies on both sides of an edge there (#660). The
-            // pinches lie at a B-spline edge's knots (where the profile touches the axis), so
-            // such an edge is read within each of its knot spans, clear of them: read at a
+            // pinches lie at the face's poles, so each edge is read far from them (read at a
             // quarter, half and three quarters of the whole edge, a stack of four lemons put
-            // every reading on a pinch.
-            self.direction_read(other, None, k, None, &[0.25, 0.5, 0.75], true) == Some(sense)
+            // every reading on a pinch).
+            self.direction_read(other, None, k, None, &[0.25, 0.5, 0.75], Some(&poles))
+                == Some(sense)
         })
     }
 
@@ -3838,12 +3927,12 @@ impl Part {
         i: usize,
         swept: Option<f64>,
     ) -> Option<f64> {
-        self.direction_read(face, boundary, i, swept, &[0.5], false)
+        self.direction_read(face, boundary, i, swept, &[0.5], None)
     }
 
     /// [`Self::direction_on`], reading each edge (without `swept`) at each of the fractions `at`
-    /// along it, or, `by_span`, along each knot span of a B-spline edge's curve: an edge tells
-    /// only where every reading it gives agrees.
+    /// along it, or, given `avoid` (points where the domain may be pinched), at points chosen
+    /// far from them: an edge tells only where every reading it gives agrees.
     fn direction_read(
         &self,
         face: usize,
@@ -3851,7 +3940,7 @@ impl Part {
         i: usize,
         swept: Option<f64>,
         at: &[f64],
-        by_span: bool,
+        avoid: Option<&[V3]>,
     ) -> Option<f64> {
         if let Some(swept) = swept {
             let (outer, _) = self.place_loops(face, boundary)?;
@@ -3931,25 +4020,49 @@ impl Part {
                 }
                 None
             };
-            // The fractions along the edge: of each knot span of its curve inside its interval.
-            let fractions: Vec<f64> = match &ed.curve {
-                Curve::Nurbs(n) if by_span && boundary.is_none() => {
+            // Away from `avoid` (a surface's poles, where the domain may be pinched), the edge is
+            // read where it lies far from them, chosen by geometry: at each 32nd of it and at a
+            // quarter, half and three quarters of each knot span of a B-spline edge, kept where
+            // the point lies at least a quarter as far from every pole as the farthest such point
+            // does. (By parameter alone, a profile whose knot span near a pinch covers a
+            // millionth of a radian put every reading of that span at the pinch, #660.)
+            let fractions: Vec<f64> = match avoid {
+                Some(poles) if boundary.is_none() && !poles.is_empty() => {
                     let (a, b) =
                         edge_interval(&ed.curve, ed.start, ed.end, ed.same_sense, ed.is_closed());
                     let (lo, hi) = (a.min(b), a.max(b));
-                    let mut points: Vec<f64> =
-                        knots_on_interval(n.breaks(), ed.curve.period(), a, b)
-                            .unwrap_or_default()
-                            .into_iter()
-                            .filter(|&k| k > lo && k < hi)
-                            .collect();
-                    points.extend([lo, hi]);
-                    points.sort_by(f64::total_cmp);
-                    points.dedup();
-                    points
-                        .windows(2)
-                        .flat_map(|w| at.iter().map(move |&f| w[0] + f * (w[1] - w[0])))
-                        .map(|t| (t - a) / (b - a))
+                    let mut candidates: Vec<f64> = (1..32).map(|k| k as f64 / 32.0).collect();
+                    if let Curve::Nurbs(n) = &ed.curve {
+                        let mut points: Vec<f64> =
+                            knots_on_interval(n.breaks(), ed.curve.period(), a, b)
+                                .unwrap_or_default()
+                                .into_iter()
+                                .filter(|&k| k > lo && k < hi)
+                                .collect();
+                        points.extend([lo, hi]);
+                        points.sort_by(f64::total_cmp);
+                        points.dedup();
+                        candidates.extend(
+                            points
+                                .windows(2)
+                                .flat_map(|w| at.iter().map(move |&f| w[0] + f * (w[1] - w[0])))
+                                .map(|t| (t - a) / (b - a)),
+                        );
+                    }
+                    let clearance = |f: f64| {
+                        let p = ed.curve.value(a + f * (b - a));
+                        poles
+                            .iter()
+                            .map(|&q| geom::dist(p, q))
+                            .fold(f64::INFINITY, f64::min)
+                    };
+                    let cleared: Vec<(f64, f64)> =
+                        candidates.into_iter().map(|f| (f, clearance(f))).collect();
+                    let far = cleared.iter().map(|c| c.1).fold(0.0, f64::max);
+                    cleared
+                        .into_iter()
+                        .filter(|&(_, d)| d > 0.0 && d >= 0.25 * far)
+                        .map(|c| c.0)
                         .collect()
                 }
                 _ => at.to_vec(),

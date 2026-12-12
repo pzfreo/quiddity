@@ -966,6 +966,24 @@ fn a_paraboloid_tip_and_a_half_lemon_have_their_exact_mass() {
         .face_mass(0)
         .expect("the open four lemons have an area");
     close("open four lemons 90°: area", area, 4.0 * 0.25 * skin);
+    // The two lemons again, their profile with knot spans of 1e-4 and 1e-6 radians beside each
+    // pole, revolved 90° with no noise (README). `lemon_stack_knots_90.step` read five times
+    // its volume: reading its sides' edges at each knot span's quarters put every reading of
+    // the shortest spans at the pinch. `lemon_stack_knots_90_300.step`, from 300°, was 1.6e-3
+    // off: a node 2e-4 past the pinch was inverted onto another pole, and the walk followed it.
+    // `lemon_stack_knots_open_90.step`, the face alone, was 5.7e-4 off (#660).
+    let turn = 0.25;
+    for name in ["lemon_stack_knots_90.step", "lemon_stack_knots_90_300.step"] {
+        let (volume, area) = at(name)
+            .solid_mass(0)
+            .expect("the stacked lemons have a mass");
+        exact(name, volume, 2.0 * turn * whole);
+        exact(name, area, 2.0 * turn * skin + 2.0 * lens);
+    }
+    let [area, _] = at("lemon_stack_knots_open_90.step")
+        .face_mass(0)
+        .expect("the open stacked lemons have an area");
+    exact("open knotted lemons 90°: area", area, 2.0 * turn * skin);
     // `bow_apple_noisy.step` (README): one apple face over two 90° sectors, its loop reaching
     // each pole twice, off by up to 1e-10. Its edge leaving a pole was inverted from the
     // previous edge's angle there, a quarter turn and more away, and its first node fell on a
