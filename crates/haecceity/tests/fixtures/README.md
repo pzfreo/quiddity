@@ -168,3 +168,15 @@ written by springrep, unchanged (SHA-256
 `be5891c2b806e96b9ac6e2537787c37d513d3566836d2730e0abbf1dd4a10415`): a seam-only ball of radius
 8.30 with a filleted square post on it, whose foot passes 0.014 mm beside the seam and within a
 degree of the north pole, so its loop is routed through the pole (ball face area 858.71).
+
+`post_foot_ball_south_pole.step` and `post_foot_ball_pole_r60.step` are original synthetic
+fixtures under Apache-2.0, written by `post_foot_ball_pole.py` here (Python 3, no dependencies;
+the header entities, product and units are `post_feet_ball_pole.step`'s), from the #637
+review's generator. Each is a seam-only ball with a 2 x 2 mm square post standing 3 mm proud,
+its foot x in [-1, 1], y in [0.01, 2], so its near side passes 0.01 mm beside the pole:
+`python3 post_foot_ball_pole.py post_foot_ball_south_pole.step 8 -1 1 0.01 2 south` (radius 8,
+foot at the south pole; meshes clean) and `python3 post_foot_ball_pole.py
+post_foot_ball_pole_r60.step 60 -1 1 0.01 2` (radius 60: the foot's near corners lie within a
+degree of the pole, so the routed stretch cuts across the hole, and the ball face is refused).
+SHA-256: `f7c3db6899c472e82708d12fe748afedbe41419c1c3a5d3a92043db712a6d6bd` and
+`38f77c42008d77e235933466a63340f999c52224ea96e41169df5fd106f494d4`.

@@ -2054,7 +2054,8 @@ fn triangulate_face(
     };
     let (mut mesh, mut sides, mut chords) = mesher.finish(f.reversed, deflection);
     for run in &pole_runs {
-        close_pole_run(part, face, plans, alias, run, &mut mesh);
+        close_pole_run(part, face, plans, alias, run, &mut mesh)
+            .map_err(|why| format!("a hole's stretch along a pole line cannot be closed: {why}"))?;
     }
     mesh.converged = converged;
     // A face refinement stopped short of the deflections folds where it stopped, not on its
@@ -2164,8 +2165,9 @@ fn merged_pole_hole(
 /// face's boundary there runs from the point before the stretch to the pole and on to the point
 /// after it, where the faces beside it keep the loop's own chords between those points (an
 /// edge passing within a degree of the pole is routed through it, see `Surface::singular_v`).
-/// A fan from the pole over those chords joins them, if each of its triangles faces as the
-/// surface does there.
+/// A fan from the pole over those chords joins them. Where it cannot (each of its triangles
+/// must face as the surface does there), the reason is returned and the face is refused: its
+/// mesh would be open, or cover part of the hole.
 fn close_pole_run(
     part: &Part,
     face: usize,
@@ -2173,18 +2175,20 @@ fn close_pole_run(
     alias: &[usize],
     [before, pole, after]: &[BNode; 3],
     mesh: &mut FaceMesh,
-) {
+) -> Result<(), &'static str> {
     let (Some(Key::Shared(a)), Some(Key::Pole(_, Some(p))), Some(Key::Shared(b))) =
         (before.key, pole.key, after.key)
     else {
-        return;
+        return Err("no edge points or vertex beside the pole");
     };
     if a == b {
-        return;
+        // The routing left only one point of the loop off the pole: the stretch runs from it
+        // round to it, and the face's polygon covers the hole.
+        return Err("all of the hole but one point lies within a degree of the pole");
     }
     let find = |q: BoundaryPoint| mesh.boundary.iter().position(|&x| x == Some(q));
     let (Some(ia), Some(ip), Some(ib)) = (find(a), find(p), find(b)) else {
-        return;
+        return Err("its points beside the pole are not in its mesh");
     };
     // The loop's chords from `a` to `b`: its edges' plan points in loop order, the way round
     // whose points between them the stretch left out (none of them in the face's mesh).
@@ -2222,7 +2226,7 @@ fn close_pole_run(
             (false, false) => None,
         }
     }) else {
-        return;
+        return Err("no way round its loop between its points beside the pole was left out");
     };
     let inner = &chain[1..chain.len() - 1];
     // The side between `a` and the pole's direction in the face's triangle on it; the fan
@@ -2233,7 +2237,7 @@ fn close_pole_run(
             ((x, y) == (ia, ip) || (x, y) == (ip, ia)).then_some(x == ia)
         })
     }) else {
-        return;
+        return Err("no triangle meets the pole beside it");
     };
     let f = &part.faces[face];
     let facing = [before, pole, after]
@@ -2273,7 +2277,9 @@ fn close_pole_run(
         geom::dot(geom::cross(geom::sub(y, x), geom::sub(z, x)), facing) > 0.0
     };
     if !fan.iter().all(faces) {
-        return;
+        // The loop's chords there are not all seen from the pole across the face: the stretch
+        // cuts across the hole, which no fan from the pole mends.
+        return Err("the hole's chords beside the pole do not all face the pole");
     }
     for &(q, point) in inner {
         mesh.points.push(point);
@@ -2282,6 +2288,7 @@ fn close_pole_run(
         mesh.boundary.push(Some(q));
     }
     mesh.triangles.extend(fan);
+    Ok(())
 }
 
 /// The other pole of a sphere face bounded by a single vertex loop at one pole (the whole
