@@ -235,3 +235,16 @@ axis, the long way round between poles at z = ±4) over two 90° sectors, from 3
 whose one loop reaches each pole twice, closed by four planes. Its edges' control points and
 vertices are offset by up to 1e-10. Volume 768.8701638203881, area 603.7860663976063 (40-digit
 mpmath on the exact profile).
+
+## Noisy seam on a closed B-spline tube (#600)
+
+`seam_tube_noisy.step` is an original synthetic Apache-2.0 fixture written by
+`seam_tube_noisy.py` (`python3 seam_tube_noisy.py seam_tube_noisy.step`, no third-party
+geometry), after the twisted sweeps of brep-conformance 3.0.1
+`constructions/sweep-heavily-twisted`: a straight tube of radius 1 and length 10 along +z, capped
+by two planes. Its side is one rational B-spline face, an exact circle round v (closed,
+clockwise seen from +z, so S_u × S_v points out) and a clamped uniform cubic with 40 spans along
+u, bounded by its two rim circles and a seam edge walked out along v = 0 and back along v = 1.
+The seam edge is the surface's v = 0 row with its inner control points nudged ±1e-11 mm round
+the tube, alternately, as a sweep's separately fitted seam curve strays from the iso-line.
+Volume 10π = 31.41592653589793, area 22π = 69.11503837897544.

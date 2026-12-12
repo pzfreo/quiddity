@@ -1385,3 +1385,26 @@ fn far_from_origin_thin_wall_is_refused() {
     assert!(moved.solid_mass(0).is_none() && moved.volume_centroid().is_none());
     assert!(moved.solid_inertia(0).is_none());
 }
+
+/// #600: a tube whose side is a rational B-spline closed round its circle (v), with 40 cubic
+/// spans along its axis (u), bounded by its rims and a seam walked out along v = 0 and back
+/// along v = 1. The seam edge strays from the iso-line by 1e-11 mm (README), as a sweep's fitted
+/// seam does: each of its nodes read that as motion across the inner integral's line, and ran
+/// an inner integral across the spans (582,496 work units; brep-conformance's twisted sweeps,
+/// with 1,388 spans, took 2.4e9 and 700 s). Along the seam v does not move, so it costs no inner
+/// integrals: the tube answers well inside a budget it overran, at its exact volume and area.
+#[test]
+fn a_seam_walked_out_and_back_costs_no_inner_integrals() {
+    let part = read_step_file(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/seam_tube_noisy.step"),
+    )
+    .unwrap()
+    .with_integration_budget(150_000);
+    let budget = part.integration_budget().unwrap();
+    assert!(budget.refused.is_empty(), "{:?}", budget.work);
+    let (volume, area) = part.solid_mass(0).expect("solid mass");
+    let pi = std::f64::consts::PI;
+    relative(volume, pi * 10.0, 1e-13);
+    relative(area, 2.0 * pi * 10.0 + 2.0 * pi, 1e-13);
+}
