@@ -299,42 +299,55 @@ impl Part {
     }
 }
 
-/// A mesh vertex as the part's mesh pairs edges: its point on the part's edges, or a vertex
-/// inside one face.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-enum PairKey {
-    Boundary(BoundaryPoint),
-    Inner(usize, usize),
-}
-
 /// `meshes` with each face's [`FaceMesh::open_edges`] set: its triangle sides whose mesh edge
-/// the part's triangles use other than exactly twice.
+/// the part's triangles use other than exactly twice, a mesh vertex on the part's edges being
+/// its [`BoundaryPoint`] in every face. A side with an end inside the face is used by that
+/// face's triangles alone, so it is paired within the face; only sides between two boundary
+/// points are paired across the part.
 fn count_open_edges(
     mut meshes: Vec<Result<FaceMesh, MeshRefusal>>,
 ) -> Vec<Result<FaceMesh, MeshRefusal>> {
-    let key = |face: usize, mesh: &FaceMesh, k: usize| {
-        mesh.boundary[k].map_or(PairKey::Inner(face, k), PairKey::Boundary)
-    };
-    let sides = |face: usize, mesh: &FaceMesh, t: &[usize; 3], j: usize| {
-        let (a, b) = (key(face, mesh, t[j]), key(face, mesh, t[(j + 1) % 3]));
-        (a.min(b), a.max(b))
-    };
-    let mut uses: HashMap<(PairKey, PairKey), u32, FxBuild> = HashMap::default();
+    type Shared = (BoundaryPoint, BoundaryPoint);
+    let ordered = |a: BoundaryPoint, b: BoundaryPoint| (a.min(b), a.max(b));
+    let mut shared: HashMap<Shared, u32, FxBuild> = HashMap::default();
+    let mut open = vec![0; meshes.len()];
+    let mut first: HashMap<BoundaryPoint, usize, FxBuild> = HashMap::default();
+    let mut inner = Vec::new();
     for (face, mesh) in meshes.iter().enumerate() {
         let Ok(mesh) = mesh else { continue };
+        // Each vertex as its face's first vertex at the same boundary point.
+        first.clear();
+        let canonical: Vec<usize> = (mesh.boundary.iter().enumerate())
+            .map(|(k, b)| b.map_or(k, |b| *first.entry(b).or_insert(k)))
+            .collect();
+        inner.clear();
         for t in &mesh.triangles {
             for j in 0..3 {
-                *uses.entry(sides(face, mesh, t, j)).or_default() += 1;
+                let (a, b) = (t[j], t[(j + 1) % 3]);
+                match (mesh.boundary[a], mesh.boundary[b]) {
+                    (Some(x), Some(y)) => *shared.entry(ordered(x, y)).or_default() += 1,
+                    _ => {
+                        let (a, b) = (canonical[a], canonical[b]);
+                        inner.push((a.min(b), a.max(b)));
+                    }
+                }
             }
         }
+        inner.sort_unstable();
+        open[face] = (inner.chunk_by(|x, y| x == y))
+            .filter(|run| run.len() != 2)
+            .map(<[_]>::len)
+            .sum::<usize>();
     }
     for (face, mesh) in meshes.iter_mut().enumerate() {
         let Ok(mesh) = mesh else { continue };
-        let open = (mesh.triangles.iter())
-            .flat_map(|t| (0..3).map(move |j| (t, j)))
-            .filter(|&(t, j)| uses[&sides(face, mesh, t, j)] != 2)
+        let boundary = &mesh.boundary;
+        let across = (mesh.triangles.iter())
+            .flat_map(|t| (0..3).map(move |j| (t[j], t[(j + 1) % 3])))
+            .filter_map(|(a, b)| Some(ordered(boundary[a]?, boundary[b]?)))
+            .filter(|side| shared[side] != 2)
             .count();
-        mesh.open_edges = Some(open);
+        mesh.open_edges = Some(open[face] + across);
     }
     meshes
 }
