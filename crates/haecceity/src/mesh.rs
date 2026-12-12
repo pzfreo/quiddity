@@ -48,7 +48,9 @@
 //! whose boundary crosses itself in parameter space even unthinned, whose boundary jumps across
 //! the surface, whose triangles fold over its boundary chords even unthinned (a sliver narrower
 //! than its edges' samples' chords sag across it), whose refinement the vertex cap stops while
-//! the surface is still more than ten deflections off, or whose periodic loops cannot be cut is
+//! the surface is still more than ten deflections off, whose refinement stops short with its
+//! mesh folded over a material share of it (triangles left out folded over 2% of it, or those
+//! kept covering 1% beyond its exact area), or whose periodic loops cannot be cut is
 //! refused with the reason
 //! ([`MeshRefusal`]). No patch is guessed, and no face is dropped silently.
 //!
@@ -81,6 +83,28 @@ const TOO_FINE: &str = "its refinement stalls far off the surface at this deflec
 /// How many deflections from its mesh the surface may still lie, as last measured, when
 /// [`MAX_VERTICES`] stops a face's refinement, for its mesh to be kept rather than refused.
 const FAR_OFF: f64 = 10.0;
+/// Why a face is refused when its refinement stops short of the deflections (a cap, or a round
+/// inserting nothing) with its mesh folded over a material share of it: the triangles left out
+/// folded cover more than [`FOLDED_SHARE`] of the face's meshed area, or those kept cover more
+/// than [`OVER_COVER`] beyond the face's exact area (folds left in: a mesh through the
+/// surface's points covers no more than the surface unless its triangles stand askew or fold
+/// back over it). A face whose exact area cannot be integrated is held to the first test alone.
+/// A mesh short of the exact area is kept: chords cut inside the surface, and folds left out
+/// are counted by the first test. Neither depends on the deflection: a twisted sweep stops below the vertex
+/// cap, or near the surface in deflections when they are coarse, and was kept 29–90% off its
+/// area (#671).
+const FOLDS_OVER: &str = "its refinement stalls with its mesh folded over a material share of it";
+/// The share of an unconverged face's meshed area (kept and left out) its triangles left out
+/// folded may cover for its mesh to be kept: an unconverged rim fillet's two folds cover 1.04%.
+const FOLDED_SHARE: f64 = 0.02;
+/// How far an unconverged face's kept triangles may cover beyond its exact area, as a share of
+/// it, for its mesh to be kept.
+const OVER_COVER: f64 = 0.01;
+/// Whether a face's refinement stopped it in a way its edges' spatial samples would not change
+/// (`Part::mesh` does not mesh it again with them).
+fn stalled(why: &str) -> bool {
+    why == TOO_FINE || why == FOLDS_OVER
+}
 /// A face's mesh, with the edge samples (edge, sample) it asks its edges to keep (see
 /// `PartMesher::force_splits`), or why it was refused.
 type Meshed = Result<(FaceMesh, Vec<(usize, usize)>, Chords), String>;
@@ -89,7 +113,8 @@ type Meshed = Result<(FaceMesh, Vec<(usize, usize)>, Chords), String>;
 enum Refined {
     /// Every inside triangle meets the deflections.
     Converged,
-    /// A cap or a round inserting nothing stopped it; the mesh is kept, coarser than asked.
+    /// A cap or a round inserting nothing stopped it; the mesh is kept, coarser than asked,
+    /// unless it folds over a material share of the face ([`FOLDS_OVER`]).
     Short,
     /// The vertex cap stopped it far from the surface: the face is refused.
     Far,
@@ -251,8 +276,8 @@ impl Part {
     ) -> Result<FaceMesh, MeshRefusal> {
         let mut mesher = PartMesher::new(self, deflection, angular)?;
         let mut result = mesher.triangulate(face);
-        // A face refused as too fine for the vertex cap is refused whatever its edges.
-        if result.as_ref().is_err_and(|why| why != TOO_FINE) && mesher.use_spatial_edges([face]) {
+        // A face whose refinement stalled (see `stalled`) is refused whatever its edges.
+        if result.as_ref().is_err_and(|why| !stalled(why)) && mesher.use_spatial_edges([face]) {
             result = mesher.triangulate(face);
         }
         result.map_err(|reason| MeshRefusal { reason })
@@ -275,9 +300,9 @@ impl Part {
         };
         loop {
             let meshes = mesher.mesh();
-            // A face refused as too fine for the vertex cap is refused whatever its edges.
+            // A face whose refinement stalled (see `stalled`) is refused whatever its edges.
             let refused = meshes.iter().enumerate().filter_map(|(face, mesh)| {
-                matches!(mesh, Err(why) if why.reason != TOO_FINE).then_some(face)
+                matches!(mesh, Err(why) if !stalled(&why.reason)).then_some(face)
             });
             // Switching a shared edge can make a previously successful neighbour fail.
             // Each retry permanently switches at least one more edge for this mesh.
@@ -2190,6 +2215,17 @@ fn triangulate_face(
             .map_err(|why| format!("a hole's stretch along a pole line cannot be closed: {why}"))?;
     }
     mesh.converged = converged;
+    if !converged {
+        let (kept, folded) = (mesh.area(), mesh.folded_dropped.1);
+        // The exact area is integrated only for a face that did not converge (few do).
+        if folded > FOLDED_SHARE * (kept + folded)
+            || part
+                .face_mass(face)
+                .is_some_and(|[exact, _]| exact > 0.0 && kept > (1.0 + OVER_COVER) * exact)
+        {
+            return Err(FOLDS_OVER.into());
+        }
+    }
     // A face refinement stopped short of the deflections folds where it stopped, not on its
     // boundary chords: dividing them does not help, and each try meshes the face again.
     if !converged {
