@@ -2186,8 +2186,18 @@ fn triangulate_face(
             let off = segment_distance(mid, a.point, b.point);
             // A side between two points of one edge is that edge's chord, thinned to the
             // deflection at its samples (the exact curve may stray a hair further between them):
-            // both faces of the edge keep it.
-            let on_edge = matches!((a.key, b.key), (Some(Key::Shared(_)), Some(Key::Shared(_))));
+            // both faces of the edge keep it. So is a side from a pole at the part's vertex to
+            // the next point of an edge ending there (a quarter sphere's meridian edge from its
+            // pole): divided here alone, the face beside it kept the chord and the mesh was open
+            // there (#686).
+            let on_edge = match (a.key, b.key) {
+                (Some(Key::Shared(_)), Some(Key::Shared(_))) => true,
+                (Some(Key::Pole(_, Some(p))), Some(Key::Shared(q)))
+                | (Some(Key::Shared(q)), Some(Key::Pole(_, Some(p)))) => {
+                    edge_chord(part, alias, plans, p, q)
+                }
+                _ => false,
+            };
             let scale = 1.0 + a.uv.0.abs().max(a.uv.1.abs());
             let iso =
                 (a.uv.0 - b.uv.0).abs() <= 1e-9 * scale || (a.uv.1 - b.uv.1).abs() <= 1e-9 * scale;
@@ -2543,6 +2553,27 @@ fn other_pole(f: &crate::brep::Face, loops: &[Vec<(f64, f64)>]) -> Option<f64> {
         .iter()
         .all(|p| f.surface.singular_v(p.1) == Some(pole))
         .then_some(-pole)
+}
+
+/// Whether `p` and `q` are consecutive points of one of the face's edges' plans: a chord of
+/// that edge, which every face on it keeps.
+fn edge_chord(
+    part: &Part,
+    alias: &[usize],
+    plans: &BTreeMap<usize, &Plan>,
+    p: BoundaryPoint,
+    q: BoundaryPoint,
+) -> bool {
+    plans.iter().any(|(&e, plan)| {
+        let n = plan.points.len();
+        (1..n).any(|i| {
+            let (x, y) = (
+                boundary_point(part, alias, e, i - 1, plan),
+                boundary_point(part, alias, e, i, plan),
+            );
+            (x, y) == (p, q) || (x, y) == (q, p)
+        })
+    })
 }
 
 /// The edge sample to keep inside the chord `side` of a face's boundary (two consecutive
