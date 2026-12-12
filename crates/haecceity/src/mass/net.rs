@@ -1180,4 +1180,27 @@ mod tests {
         }
         assert!(!part.boundary_breaks_contract(face));
     }
+
+    /// A plane's verdict counts only the open faces that decide it (#668): on a block with a
+    /// through hole, seven planes outvote the two cylinders, so asking every plane's mass
+    /// integrates neither cylinder.
+    #[test]
+    fn a_planes_verdict_integrates_only_the_faces_deciding_it() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/golden_simple_through_hole.step");
+        let part = crate::step::read_step_file(&path).unwrap();
+        let (planes, others): (Vec<usize>, Vec<usize>) = (0..part.faces.len())
+            .partition(|&f| matches!(part.faces[f].surface, Surface::Plane { .. }));
+        assert_eq!((planes.len(), others.len()), (7, 2));
+        for &f in &planes {
+            assert!(part.face_mass(f).is_some(), "plane {f}");
+        }
+        for &f in &others {
+            assert!(
+                part.cache[f].mass.get().is_none(),
+                "face {f} was integrated"
+            );
+        }
+        assert!(part.solid_mass(0).is_some());
+    }
 }
