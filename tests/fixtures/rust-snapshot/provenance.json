@@ -405,6 +405,8 @@
     "tests/fixtures/fillet_chain_disjoint.step.gz": "9cbf644391ab30972e5315858dd5a9c99802ec975848e051cd9855847559af54",
     "tests/fixtures/fillet_chain_fixtures.README.md": "772ed1020e69763415b884da6a319fa6fd5b903e1b00a304efca0c51fcd33f19",
     "tests/fixtures/fillet_chain_mixed.step.gz": "296a7f64b37b892d0ac3de9b6192f157d4d63dc9f16427caed423b3878c608d1",
+    "tests/fixtures/fillet_ended_chamfer.README.md": "6922e02eb62ae8195b5370ee70d06d2bb422df837f72c5f14fc3a0c7c6f00d22",
+    "tests/fixtures/fillet_ended_chamfer.step.gz": "ac51a713633119fce545e982f231df9114f518349363277d3fe91818673c2cd8",
     "tests/fixtures/filleted_box_one_edge.step": "aa5813e8bb2d6966eb137b9afc636625069179a5d8baa8468a5034dadc7be8f1",
     "tests/fixtures/filleted_plate_with_holes.step": "d5ad2cc3c627a8ccd5171c2ab4fa1f7f948858f6f866080d268897e2bbf89a08",
     "tests/fixtures/filleted_stepped_shaft.step": "f076385408f7f77a51d84764896b79879e3447709666f6d8825d8a0c810e58fc",
@@ -964,9 +966,9 @@
   },
   "schema": 1,
   "snapshots": {
-    "corpus_summary.json.gz": "c74545ac76189958c8f2ac4d436be0d967032d59edfff7dfb4d360819cfa96bd",
-    "planner_parity.json.gz": "8584cb38160ebf4cdcf621d8d96efb734c3d89297a4c87e0437649b681bbf11e",
+    "corpus_summary.json.gz": "62d86988d99174debffc532f829f1b4f7186746ad5a832d898705551083cd6b3",
+    "planner_parity.json.gz": "77dd7055bc401692435d0562a614ace1899a3237b76e8b298cb81f340130c276",
     "pmi.json.gz": "ca2db5a080cf3dede9162cd0d948578b28e5fa1757f739aa853536727a10132b"
   },
-  "source_commit": "67b66448d2db163c800d098fdc8c629c0e640cf5"
+  "source_commit": "b95c7ab41256f8d41b9cc8f44fed4e02c7bd37b2"
 }
