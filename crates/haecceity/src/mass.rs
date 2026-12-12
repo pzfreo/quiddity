@@ -447,6 +447,10 @@ const REFINED_PANELS: usize = 4;
 /// the other, is not counted (round-off in an edge along a parameter line of the surface).
 const NEGLIGIBLE_MOTION: f64 = 1e-12;
 
+/// How far, as a share of the parameter's span, a seam edge's foot points may lie from the line
+/// where a closed B-spline surface meets itself and the edge still be read as lying on it.
+const SEAM_ROUND_OFF: f64 = 1e-9;
+
 /// [`integrate`], also reporting whether every panel's rule agrees with the same rule on its
 /// two halves to 1e-9 of the terms' magnitudes in each component (and 1e-12 of the largest component's): a density with a narrow
 /// dip (a strip whose normal nearly reverses) fails it, and its caller then uses the other
@@ -3057,6 +3061,22 @@ impl Part {
             total.2 += size;
             total.3 += swept;
         };
+        // The face's seams, on a closed B-spline surface: edges its loops walk both ways.
+        let seams: std::collections::HashSet<usize> = if matches!(surface, Surface::Freeform { .. })
+            && (spans.0.is_finite() || spans.1.is_finite())
+        {
+            let uses: std::collections::HashSet<(usize, bool)> = fc
+                .loops
+                .iter()
+                .flat_map(|lp| lp.edges.iter().copied())
+                .collect();
+            uses.iter()
+                .filter(|&&(e, forward)| forward && uses.contains(&(e, false)))
+                .map(|&(e, _)| e)
+                .collect()
+        } else {
+            std::collections::HashSet::new()
+        };
         let mut ends: Vec<((f64, f64), (f64, f64))> = Vec::new();
         let mut last = placed(lp.points.first()?);
         for (k, &(e, forward)) in fc.loops[i].edges.iter().enumerate() {
@@ -3082,6 +3102,43 @@ impl Part {
             if !forward {
                 std::mem::swap(&mut t0, &mut t1);
             }
+            // A seam of a surface closed in a parameter, walked out along one side of the face
+            // and back along the other, lies on that parameter's line (u = u0 or v = v0), so the
+            // parameter does not move along it. Inverted, its foot points stray from the line by
+            // round-off (1e-13 of the span along brep-conformance 3.0's twisted sweeps), and the
+            // stock form read that as motion across the inner integral's line: every node then
+            // ran an inner integral across all of the surface's knot spans (1,388 there, #600),
+            // which a line of the parameter adds nothing to. Along such an edge the parameter's
+            // motion is zero.
+            let still = match surface {
+                Surface::Freeform { surface: s, .. } if trim.is_none() && seams.contains(&e) => {
+                    let (u0, u1, v0, v1) = s.domain();
+                    let off = |x: f64, lo: f64, hi: f64| {
+                        (x - lo).abs().min((hi - x).abs()) > SEAM_ROUND_OFF * (hi - lo)
+                    };
+                    let mut still = (spans.0.is_finite(), spans.1.is_finite());
+                    let mut near = last;
+                    for k in 0..=8 {
+                        let t = t0 + (t1 - t0) * k as f64 / 8.0;
+                        let Some(q) = foot(
+                            surface,
+                            spans,
+                            curve.value(t),
+                            Some(wrap(near)),
+                            has_kink.then(|| curve.derivative(t)),
+                        ) else {
+                            still = (false, false);
+                            break;
+                        };
+                        near = unwrap(q, near);
+                        let (u, v) = wrap(near);
+                        still.0 &= !off(u, u0, u1);
+                        still.1 &= !off(v, v0, v1);
+                    }
+                    still
+                }
+                _ => (false, false),
+            };
             // One node: its parameters, unwrapped against the walk's, and their velocity.
             let node = |walk: &mut Walk, t: f64| -> Option<((f64, f64), (f64, f64))> {
                 if let Some(trim) = trim {
@@ -3224,11 +3281,11 @@ impl Part {
                     (walk.regular_seen, walk.in_band, walk.crossed) = (true, false, false);
                 }
                 let mut velocity = uv_velocity(surface, spans, u, v, point, curve.derivative(t));
-                // (Held, the parameter does not move either.)
-                if held.0 {
+                // (Held, or along a seam, the parameter does not move either.)
+                if held.0 || still.0 {
                     velocity.0 = 0.0;
                 }
-                if held.1 {
+                if held.1 || still.1 {
                     velocity.1 = 0.0;
                 }
                 let (u, v) = unwrap((u, v), walk.last);
