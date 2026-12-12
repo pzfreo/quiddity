@@ -294,6 +294,9 @@ impl Part {
 /// faces by [`FaceMesh::boundary`] (a vertex on the part's edges is its [`BoundaryPoint`] in
 /// every face; any other is its face's own). The counts sum to zero exactly when every mesh
 /// edge is shared by two triangles; with every face meshed, the mesh is then closed.
+/// Zero promises only that pairing: not that the triangles are consistently oriented, that
+/// every vertex is manifold (two solids touching at a vertex count 0), that the mesh does not
+/// cross itself, or that coincident points (a pole's fan) share one vertex.
 ///
 /// A refused face has no triangles and counts 0, so each side a neighbour shares with it is
 /// open and counted on the neighbour. A triangle left out folded ([`FaceMesh::folded_dropped`])
@@ -351,18 +354,12 @@ pub fn open_edges(meshes: &[Result<FaceMesh, MeshRefusal>]) -> Vec<usize> {
                 .collect()
         })
         .collect();
-    // Numbers fit in 32 bits: no mesh held in memory has 2³² vertices or faces.
-    assert!(
-        count.max(meshes.len()) <= u32::MAX as usize,
-        "mesh too large to pair"
-    );
     // Each side as (lower end, upper end, face).
     let mut sides = Vec::new();
     for (face, (mesh, number)) in meshes.iter().zip(&numbers).enumerate() {
         let Ok(mesh) = mesh else { continue };
         for t in &mesh.triangles {
-            let [a, b, c] = t.map(|k| number[k] as u32);
-            let face = face as u32;
+            let [a, b, c] = t.map(|k| number[k]);
             for (p, q) in [(a, b), (b, c), (c, a)] {
                 sides.push((p.min(q), p.max(q), face));
             }
@@ -371,7 +368,7 @@ pub fn open_edges(meshes: &[Result<FaceMesh, MeshRefusal>]) -> Vec<usize> {
     // `at[v]..at[v + 1]` are the sides whose lower end is `v`, as (upper end, face).
     let mut at = vec![0; count + 1];
     for &(a, _, _) in &sides {
-        at[a as usize + 1] += 1;
+        at[a + 1] += 1;
     }
     for v in 0..count {
         at[v + 1] += at[v];
@@ -379,8 +376,8 @@ pub fn open_edges(meshes: &[Result<FaceMesh, MeshRefusal>]) -> Vec<usize> {
     let mut filed = vec![(0, 0); sides.len()];
     let mut next = at.clone();
     for &(a, b, face) in &sides {
-        filed[next[a as usize]] = (b, face);
-        next[a as usize] += 1;
+        filed[next[a]] = (b, face);
+        next[a] += 1;
     }
     let mut open = vec![0; meshes.len()];
     for v in 0..count {
@@ -389,7 +386,7 @@ pub fn open_edges(meshes: &[Result<FaceMesh, MeshRefusal>]) -> Vec<usize> {
         for run in bucket.chunk_by(|x, y| x.0 == y.0) {
             if run.len() != 2 {
                 for &(_, face) in run {
-                    open[face as usize] += 1;
+                    open[face] += 1;
                 }
             }
         }
