@@ -12,7 +12,8 @@
 //!    meeting a torus's top circle tangentially, see `straying`), are kept by neither face, and
 //!    an edge running through a pole takes the pole as a point.
 //!    Both faces of an edge take the same points ([`BoundaryPoint`]), at the edge's own
-//!    positions in space, so a closed shell's mesh is watertight.
+//!    positions in space, so a closed shell's mesh is meant to be watertight; [`open_edges`]
+//!    counts each face's sides that are not paired.
 //! 2. Polygons. A face's boundary loops ([`Part::uv_loops`]: unwrapped across periodic
 //!    parameters, with poles and apexes routed along their parameter lines) carry the edges'
 //!    points into its parameter space, unwrapped again across the seam of a closed freeform
@@ -259,12 +260,14 @@ impl Part {
 
     /// Every face triangulated to the chordal `deflection` (mm) and `angular` deflection
     /// (radians), by face index; a face that cannot be is refused with the reason. Neighbouring
-    /// faces share their edges' points, so the mesh of a closed shell whose faces all
-    /// triangulate is watertight but where a face left out triangles folded against the surface
-    /// ([`FaceMesh::folded_dropped`], each opening at most its three sides): sum those counts
-    /// over the shell's faces to know whether it is closed. A chord of an edge that a folded
-    /// triangle stood on is first divided at an edge sample inside it, in both its faces, and
-    /// the faces meshed again (unless that makes either face's boundary cross itself).
+    /// faces share their edges' points, so the mesh of a closed shell is meant to be
+    /// watertight. It is not always: a refused face, a triangle left out folded against the
+    /// surface ([`FaceMesh::folded_dropped`]), or two faces whose meshes do not meet point for
+    /// point along an edge leaves a gap, and the last shows in no other count. [`open_edges`]
+    /// counts each face's sides that are not paired: the part's mesh is closed when every face
+    /// is meshed and their open edges sum to zero. A chord of an edge that a folded triangle
+    /// stood on is first divided at an edge sample inside it, in both its faces, and the faces
+    /// meshed again (unless that makes either face's boundary cross itself).
     pub fn mesh(&self, deflection: f64, angular: f64) -> Vec<Result<FaceMesh, MeshRefusal>> {
         let mut mesher = match PartMesher::new(self, deflection, angular) {
             Ok(m) => m,
@@ -283,6 +286,112 @@ impl Part {
             }
         }
     }
+}
+
+/// For each face of a part's mesh ([`Part::mesh`], by face index), how many of its triangle
+/// sides lie on a mesh edge that the part's triangles do not use exactly twice: a side used
+/// once (a gap) or by three or more triangles each counts. A side's ends are matched across
+/// faces by [`FaceMesh::boundary`] (a vertex on the part's edges is its [`BoundaryPoint`] in
+/// every face; any other is its face's own). The counts sum to zero exactly when every mesh
+/// edge is shared by two triangles; with every face meshed, the mesh is then closed.
+/// Zero promises only that pairing: not that the triangles are consistently oriented, that
+/// every vertex is manifold (two solids touching at a vertex count 0), that the mesh does not
+/// cross itself, or that coincident points (a pole's fan) share one vertex.
+///
+/// A refused face has no triangles and counts 0, so each side a neighbour shares with it is
+/// open and counted on the neighbour. A triangle left out folded ([`FaceMesh::folded_dropped`])
+/// opens the sides around it the same way, an open shell's free edges are open, and so are
+/// two faces' sides along an edge whose points do not match. Pass the whole part's mesh: the
+/// meshes of [`Part::triangulate`] and [`Part::triangulate_for_deviation`] are each of one
+/// face alone, and its sides along its edges would all count.
+///
+/// The work is linear in the sides: every vertex is numbered densely (the part's vertices,
+/// then each edge's points, then each face's inner vertices) and each side filed under its
+/// lower-numbered end, so a bucket holds only the few sides at one vertex.
+pub fn open_edges(meshes: &[Result<FaceMesh, MeshRefusal>]) -> Vec<usize> {
+    let points = || {
+        meshes
+            .iter()
+            .flatten()
+            .flat_map(|m| m.boundary.iter().flatten())
+    };
+    let vertices = (points().filter_map(|b| match *b {
+        BoundaryPoint::Vertex(v) => Some(v + 1),
+        BoundaryPoint::Edge { .. } => None,
+    }))
+    .max()
+    .unwrap_or(0);
+    // `start[e]` numbers edge `e`'s first point, `start[e + 1]` one past its last.
+    let mut start = Vec::new();
+    for b in points() {
+        if let BoundaryPoint::Edge { edge, index } = *b {
+            if start.len() < edge + 2 {
+                start.resize(edge + 2, 0);
+            }
+            start[edge + 1] = start[edge + 1].max(index + 1);
+        }
+    }
+    if start.is_empty() {
+        start.push(0);
+    }
+    start[0] = vertices;
+    for e in 1..start.len() {
+        start[e] += start[e - 1];
+    }
+    let mut count = start[start.len() - 1];
+    let numbers: Vec<Vec<usize>> = (meshes.iter())
+        .map(|mesh| {
+            let Ok(mesh) = mesh else { return Vec::new() };
+            (mesh.boundary.iter())
+                .map(|b| match *b {
+                    Some(BoundaryPoint::Vertex(v)) => v,
+                    Some(BoundaryPoint::Edge { edge, index }) => start[edge] + index,
+                    None => {
+                        count += 1;
+                        count - 1
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    // Each side as (lower end, upper end, face).
+    let mut sides = Vec::new();
+    for (face, (mesh, number)) in meshes.iter().zip(&numbers).enumerate() {
+        let Ok(mesh) = mesh else { continue };
+        for t in &mesh.triangles {
+            let [a, b, c] = t.map(|k| number[k]);
+            for (p, q) in [(a, b), (b, c), (c, a)] {
+                sides.push((p.min(q), p.max(q), face));
+            }
+        }
+    }
+    // `at[v]..at[v + 1]` are the sides whose lower end is `v`, as (upper end, face).
+    let mut at = vec![0; count + 1];
+    for &(a, _, _) in &sides {
+        at[a + 1] += 1;
+    }
+    for v in 0..count {
+        at[v + 1] += at[v];
+    }
+    let mut filed = vec![(0, 0); sides.len()];
+    let mut next = at.clone();
+    for &(a, b, face) in &sides {
+        filed[next[a]] = (b, face);
+        next[a] += 1;
+    }
+    let mut open = vec![0; meshes.len()];
+    for v in 0..count {
+        let bucket = &mut filed[at[v]..at[v + 1]];
+        bucket.sort_unstable();
+        for run in bucket.chunk_by(|x, y| x.0 == y.0) {
+            if run.len() != 2 {
+                for &(_, face) in run {
+                    open[face] += 1;
+                }
+            }
+        }
+    }
+    open
 }
 
 impl Part {
