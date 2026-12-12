@@ -823,8 +823,9 @@ ENDSEC;\nEND-ISO-10303-21;\n",
 /// lies 3 from the axis, revolved) halved through its axis: its loop's two meridians jump half a
 /// turn at each pole, read as a loop winding round the axis through both poles, which is
 /// refused. Both must have their exact volume and area. A noisy 181° horn revolve must not be
-/// read as the whole horn torus more, nor two stacked lemons as their complement (#660), nor a
-/// bow apple as a value 6e-6 off (#659).
+/// read as the whole horn torus more, nor two or four stacked lemons as their complement, nor an
+/// open shell of them as anything but its own area (#660), nor two stacked lemons' area as 3e-8
+/// off (#666), nor a bow apple as a value 6e-6 off (#659).
 #[test]
 fn a_paraboloid_tip_and_a_half_lemon_have_their_exact_mass() {
     let at = |name: &str| {
@@ -919,6 +920,70 @@ fn a_paraboloid_tip_and_a_half_lemon_have_their_exact_mass() {
         area,
         2.0 * turn * skin + 2.0 * lens,
     );
+    // `lemon_stack_180.step` (README): the same two lemons revolved 180°, no noise. Past the
+    // interior pole a node was inverted onto another meridian beside the axis, and the nodes
+    // after it slid along the axis: its area 3e-8 off, its volume exact (#666).
+    let turn = 0.5;
+    let (volume, area) = at("lemon_stack_180.step")
+        .solid_mass(0)
+        .expect("the stacked lemons have a mass");
+    let exact = |context: &str, got: f64, want: f64| {
+        assert!(
+            (got - want).abs() <= 1e-12 * want,
+            "{context}: {got} vs {want}"
+        );
+    };
+    exact("stacked lemons 180°: volume", volume, 2.0 * turn * whole);
+    exact(
+        "stacked lemons 180°: area",
+        area,
+        2.0 * turn * skin + 2.0 * lens,
+    );
+    // `lemon_stack4_270_noisy.step` (README): four lemons stacked, revolved 270°, off by up to
+    // 1e-9. Every quarter, half and three quarters of the side planes' edges lies where the
+    // profile touches the axis, so the loop was not corroborated, and it read its 90°
+    // complement (#660).
+    let turn = 0.75;
+    let (volume, area) = at("lemon_stack4_270_noisy.step")
+        .solid_mass(0)
+        .expect("the four stacked lemons have a mass");
+    close("four lemons 270°: volume", volume, 4.0 * turn * whole);
+    close(
+        "four lemons 270°: area",
+        area,
+        4.0 * turn * skin + 4.0 * lens,
+    );
+    // Open shells of the stacked revolves alone, off by up to 1e-9 (README): no neighbours
+    // corroborate their loops. `lemon_stack_open_225_noisy.step`, two lemons over 225°, read
+    // 0.2 of its area (#660): taken the face's way, its steps at the poles are not the short way,
+    // and nothing checks its sense, so it must have its own area or none.
+    // `lemon_stack4_open_90_noisy.step`, four lemons over 90°, read three times its area, its
+    // walk following noise beside the poles: its steps are the short way, and it answers.
+    if let Some([area, _]) = at("lemon_stack_open_225_noisy.step").face_mass(0) {
+        close("open two lemons 225°: area", area, 2.0 * 0.625 * skin);
+    }
+    let [area, _] = at("lemon_stack4_open_90_noisy.step")
+        .face_mass(0)
+        .expect("the open four lemons have an area");
+    close("open four lemons 90°: area", area, 4.0 * 0.25 * skin);
+    // The two lemons again, their profile with knot spans of 1e-4 and 1e-6 radians beside each
+    // pole, revolved 90° with no noise (README). `lemon_stack_knots_90.step` read five times
+    // its volume: reading its sides' edges at each knot span's quarters put every reading of
+    // the shortest spans at the pinch. `lemon_stack_knots_90_300.step`, from 300°, was 1.6e-3
+    // off: a node 2e-4 past the pinch was inverted onto another pole, and the walk followed it.
+    // `lemon_stack_knots_open_90.step`, the face alone, was 5.7e-4 off (#660).
+    let turn = 0.25;
+    for name in ["lemon_stack_knots_90.step", "lemon_stack_knots_90_300.step"] {
+        let (volume, area) = at(name)
+            .solid_mass(0)
+            .expect("the stacked lemons have a mass");
+        exact(name, volume, 2.0 * turn * whole);
+        exact(name, area, 2.0 * turn * skin + 2.0 * lens);
+    }
+    let [area, _] = at("lemon_stack_knots_open_90.step")
+        .face_mass(0)
+        .expect("the open stacked lemons have an area");
+    exact("open knotted lemons 90°: area", area, 2.0 * turn * skin);
     // `bow_apple_noisy.step` (README): one apple face over two 90° sectors, its loop reaching
     // each pole twice, off by up to 1e-10. Its edge leaving a pole was inverted from the
     // previous edge's angle there, a quarter turn and more away, and its first node fell on a
