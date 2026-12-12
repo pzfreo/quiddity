@@ -399,6 +399,8 @@
     "tests/fixtures/edge_open_pocket_floor_hole.step": "91ed4b52d481870cb527ee359a62e1ec3790562e67c1f2651723faa09951cfcd",
     "tests/fixtures/edge_sewn_boxes.step": "23f6ec36286720920d87282631d22ecb46f5f85ed7caabb98089172266384cf4",
     "tests/fixtures/fcadsample.step": "19ae27c40263f979510ae2ecaaf143b560c8435514e66e3182fa466ba5cb93f0",
+    "tests/fixtures/fillet_ended_chamfer.README.md": "6922e02eb62ae8195b5370ee70d06d2bb422df837f72c5f14fc3a0c7c6f00d22",
+    "tests/fixtures/fillet_ended_chamfer.step.gz": "ac51a713633119fce545e982f231df9114f518349363277d3fe91818673c2cd8",
     "tests/fixtures/fillet_chain_box.step.gz": "5bc90484f359f165a1346b236af86adffda40025bbc0c9bdabf892e36778b103",
     "tests/fixtures/fillet_chain_crease.README.md": "8afa8faffcb12fa071b0dcadf3e7b09b8b1eb389c915d92c932a934e9c72d233",
     "tests/fixtures/fillet_chain_crease.step.gz": "0611470f374980d84fcb10540850a4ca3c2285a2c67725ee9809c18512418646",
