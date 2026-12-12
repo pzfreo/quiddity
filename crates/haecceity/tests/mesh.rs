@@ -202,6 +202,26 @@ fn an_unconverged_ribbon_is_meshed_once() {
     );
 }
 
+/// The same ribbon at a tenth of that deflection: the vertex cap stops its refinement while
+/// the surface still lies more than ten deflections from the mesh, so the face is refused
+/// rather than meshed with folds over much of it, and it is not meshed again with its edges'
+/// spatial samples, which would not change that (#638).
+#[test]
+fn a_face_far_off_at_the_vertex_cap_is_refused() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/twisted-ribbon-unconverged.step.gz");
+    let part = read_step_file(&path).unwrap();
+    let before = haecceity::mesh::face_meshings();
+    let meshes = part.mesh(0.004612, ANGULAR);
+    let meshings = haecceity::mesh::face_meshings() - before;
+    let refusal = meshes[0].as_ref().unwrap_err();
+    assert_eq!(
+        refusal.reason,
+        "it needs more than 60,000 points at this deflection"
+    );
+    assert_eq!(meshings, 1, "the refused face was meshed {meshings} times");
+}
+
 #[test]
 fn square_mesh_distinguishes_a_selected_trim_from_the_spatial_fallback() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

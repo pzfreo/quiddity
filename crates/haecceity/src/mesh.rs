@@ -46,7 +46,8 @@
 //! Honest failure: a face whose surface did not resolve, whose loops do not close or collapse,
 //! whose boundary crosses itself in parameter space even unthinned, whose boundary jumps across
 //! the surface, whose triangles fold over its boundary chords even unthinned (a sliver narrower
-//! than its edges' samples' chords sag across it), or whose periodic loops cannot be cut is
+//! than its edges' samples' chords sag across it), whose refinement the vertex cap stops while
+//! the surface is still more than ten deflections off, or whose periodic loops cannot be cut is
 //! refused with the reason
 //! ([`MeshRefusal`]). No patch is guessed, and no face is dropped silently.
 //!
@@ -72,9 +73,26 @@ const MAX_ROUNDS: usize = 40;
 /// single face can take (a large freeform face at a fine deflection). A face stopped by it is
 /// still meshed, coarser than asked, and says so ([`FaceMesh::converged`]).
 const MAX_VERTICES: usize = 60_000;
+/// Why a face is refused when [`MAX_VERTICES`] stops its refinement while the surface still
+/// lies more than [`FAR_OFF`] deflections from its mesh: no mesh of it is kept (see
+/// `Mesher::refine`).
+const TOO_FINE: &str = "it needs more than 60,000 points at this deflection";
+/// How many deflections from its mesh the surface may still lie, as last measured, when
+/// [`MAX_VERTICES`] stops a face's refinement, for its mesh to be kept rather than refused.
+const FAR_OFF: f64 = 10.0;
 /// A face's mesh, with the edge samples (edge, sample) it asks its edges to keep (see
 /// `PartMesher::force_splits`), or why it was refused.
 type Meshed = Result<(FaceMesh, Vec<(usize, usize)>, Chords), String>;
+
+/// How a face's refinement stopped (see `Mesher::refine`).
+enum Refined {
+    /// Every inside triangle meets the deflections.
+    Converged,
+    /// A cap or a round inserting nothing stopped it; the mesh is kept, coarser than asked.
+    Short,
+    /// The vertex cap stopped it far from the surface: the face is refused.
+    Far,
+}
 
 /// How a face's triangles stand to its boundary chords (see `Mesher::finish`).
 #[derive(Clone, Copy, Debug, Default)]
@@ -232,7 +250,8 @@ impl Part {
     ) -> Result<FaceMesh, MeshRefusal> {
         let mut mesher = PartMesher::new(self, deflection, angular)?;
         let mut result = mesher.triangulate(face);
-        if result.is_err() && mesher.use_spatial_edges([face]) {
+        // A face refused as too fine for the vertex cap is refused whatever its edges.
+        if result.as_ref().is_err_and(|why| why != TOO_FINE) && mesher.use_spatial_edges([face]) {
             result = mesher.triangulate(face);
         }
         result.map_err(|reason| MeshRefusal { reason })
@@ -253,10 +272,10 @@ impl Part {
         };
         loop {
             let meshes = mesher.mesh();
-            let refused = meshes
-                .iter()
-                .enumerate()
-                .filter_map(|(face, mesh)| mesh.is_err().then_some(face));
+            // A face refused as too fine for the vertex cap is refused whatever its edges.
+            let refused = meshes.iter().enumerate().filter_map(|(face, mesh)| {
+                matches!(mesh, Err(why) if why.reason != TOO_FINE).then_some(face)
+            });
             // Switching a shared edge can make a previously successful neighbour fail.
             // Each retry permanently switches at least one more edge for this mesh.
             if !mesher.use_spatial_edges(refused) {
@@ -2048,7 +2067,11 @@ fn triangulate_face(
             }
         })?;
     let converged = if refine {
-        mesher.refine(deflection, 2.0 * angular)
+        match mesher.refine(deflection, 2.0 * angular) {
+            Refined::Converged => true,
+            Refined::Short => false,
+            Refined::Far => return Err(TOO_FINE.into()),
+        }
     } else {
         true
     };
@@ -4314,7 +4337,10 @@ impl<'a> Mesher<'a> {
     }
 
     /// Inserts edge midpoints and centroids until every inside triangle meets the deflections,
-    /// or a cap stops it. Returns whether it converged.
+    /// or a cap stops it, or a round inserts nothing. Returns how it stopped: [`Refined::Far`]
+    /// when [`MAX_VERTICES`] stopped it while that round's judging still found the surface more
+    /// than [`FAR_OFF`] deflections from an edge or triangle (a twisted sweep that would need
+    /// millions of points: its capped mesh folds over up to half its area, #638).
     ///
     /// An edge is split at its parameter midpoint when the surface there strays from it by more
     /// than the chordal deflection, or when the normals at its ends differ by more than the
@@ -4328,7 +4354,7 @@ impl<'a> Mesher<'a> {
     /// are never split, so a triangle on one that leans by more than the angular deflection
     /// through that side's sag alone is not split for its lean. Triangles are judged by the
     /// surface's points at their corners' parameters, not by a boundary point's edge position.
-    fn refine(&mut self, deflection: f64, angular: f64) -> bool {
+    fn refine(&mut self, deflection: f64, angular: f64) -> Refined {
         let angle_test = AngularTest::new(angular, true);
         let lean_limit = angular.min(1.5).tan();
         let freeform = matches!(self.surface.surface, Surface::Freeform { .. });
@@ -4345,6 +4371,8 @@ impl<'a> Mesher<'a> {
             // An edge both its triangles split is listed twice, with the same point: the copies
             // are dropped once sorted.
             let mut wanted: Vec<([usize; 3], (f64, f64))> = Vec::new();
+            // The farthest the surface lies from an edge or triangle judged this round.
+            let mut farthest = 0.0f64;
             let want_edge = |key: (usize, usize), a: &Node, b: &Node, wanted: &mut Vec<_>| {
                 wanted.push(([key.0, key.1, usize::MAX], self.mean_uv(&[*a, *b])));
             };
@@ -4380,6 +4408,7 @@ impl<'a> Mesher<'a> {
                             .or_insert_with(|| self.surface.value(mid.0, mid.1));
                         segment_distance(point, a.point, b.point)
                     };
+                    farthest = farthest.max(off);
                     if bent || off > deflection {
                         split = true;
                         want_edge(key, a, b, &mut wanted);
@@ -4471,6 +4500,7 @@ impl<'a> Mesher<'a> {
                     let point = mesh_sample(&mut face_values, slot, self.surface, uv);
                     triangle_distance(point, a.point, b.point, c.point)
                 };
+                farthest = farthest.max(off);
                 if off > deflection || askew {
                     match longest {
                         Some((_, key, a, b)) => want_edge(key, a, b, &mut wanted),
@@ -4481,7 +4511,7 @@ impl<'a> Mesher<'a> {
                 }
             }
             if wanted.is_empty() {
-                return true;
+                return Refined::Converged;
             }
             wanted.sort_unstable_by_key(|w| w.0);
             // Both copies of a shared edge carry the same uv to the bit (`mean_uv` of two nodes
@@ -4490,7 +4520,11 @@ impl<'a> Mesher<'a> {
             let mut inserted = 0;
             for (_, uv) in wanted {
                 if self.cdt.num_vertices() >= MAX_VERTICES {
-                    return false;
+                    return if farthest > FAR_OFF * deflection {
+                        Refined::Far
+                    } else {
+                        Refined::Short
+                    };
                 }
                 // A point the triangulation already has is skipped; the round after judges the
                 // result again.
@@ -4505,10 +4539,10 @@ impl<'a> Mesher<'a> {
             // vertex: an edge beside a pole or a collapsed line whose midpoint is one of its
             // neighbours' vertices, #638). It is a fixed point, not converged.
             if inserted == 0 {
-                return false;
+                return Refined::Short;
             }
         }
-        false
+        Refined::Short
     }
 
     /// Whether a triangle (its doubled area vector, along `Su × Sv` when it faces the right
@@ -4989,7 +5023,7 @@ mod boundary_tests {
                 nudge(6.666666639244177, 41 * shift),
             );
             let mut mesher = Mesher::new(sheet, scale, &[boundary], 0.12, None, None).unwrap();
-            assert!(mesher.refine(0.12, 0.3));
+            assert!(matches!(mesher.refine(0.12, 0.3), Refined::Converged));
             mesher.finish(false, 0.12).0
         };
         let first = mesh(0);
