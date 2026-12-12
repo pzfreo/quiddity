@@ -1157,11 +1157,15 @@ fn across_crease(
     best.map_or((u, v), |b| b.0)
 }
 
-/// Whether the surface turns across its knot line at `knot` (along u if `along_u`): an interior
-/// knot of full multiplicity, where the surface passes through a row of control points, and the
-/// control polygon bends at a point of that row. Where it runs straight through every point
-/// (the knots of a rational circle, a smooth surface split into Bézier patches) the surface is
-/// tangent-continuous across it and an inversion crosses it freely.
+/// Whether the surface turns across its knot line at `knot` (along u if `along_u`): the surface
+/// passes through a row of control points there, and the control polygon bends at a point of
+/// that row. It passes through one at an interior knot of full multiplicity, and at a knot of
+/// lower multiplicity whose rows of control points living there all coincide (#649: a crease
+/// made from coincident control rows, where the cross-derivative vanishes along the whole line
+/// and the surface turns as its polygon does, through the legs either side of the coincident
+/// rows). Where the polygon runs straight through every point (the knots of a rational circle,
+/// a smooth surface split into Bézier patches) the surface is tangent-continuous across it and
+/// an inversion crosses it freely.
 fn kinked(s: &crate::nurbs::NurbsSurface, along_u: bool, knot: f64) -> bool {
     let (knots, degree) = if along_u {
         (&s.knots_u, s.degree_u)
@@ -1170,10 +1174,13 @@ fn kinked(s: &crate::nurbs::NurbsSurface, along_u: bool, knot: f64) -> bool {
     };
     let first = knots.partition_point(|&k| k < knot);
     let last = knots.partition_point(|&k| k <= knot);
-    if last - first < degree || first == 0 {
+    // The rows of control points whose basis functions live at the knot: `through` alone at
+    // full multiplicity, and the `degree - multiplicity` before it below that.
+    let multiplicity = (last - first).min(degree);
+    if first < 1 + degree - multiplicity {
         return false;
     }
-    let row = first - 1;
+    let (row, through) = (first - 1 - (degree - multiplicity), first - 1);
     let point = |a: usize, b: usize| {
         if along_u {
             s.control_points.get(a).and_then(|r| r.get(b)).copied()
@@ -1188,11 +1195,22 @@ fn kinked(s: &crate::nurbs::NurbsSurface, along_u: bool, knot: f64) -> bool {
     };
     let (lo, hi) = s.control_bounds();
     let tiny = 1e-12 * geom::dist(lo, hi);
+    // Below full multiplicity the surface passes through a row only where those rows coincide,
+    // in every column: anywhere else along the line its cross-derivative is not zero.
+    let coincide = (0..across).all(|b| {
+        (row..through).all(|a| match (point(a, b), point(a + 1, b)) {
+            (Some(p), Some(q)) => geom::dist(p, q) <= tiny,
+            _ => false,
+        })
+    });
+    if !coincide {
+        return false;
+    }
     (0..across).any(|b| {
         let (Some(before), Some(at), Some(after)) = (
             point(row.wrapping_sub(1), b),
             point(row, b),
-            point(row + 1, b),
+            point(through + 1, b),
         ) else {
             return false;
         };

@@ -289,6 +289,29 @@ fn a_seam_only_ball_meshes_watertight_with_its_area_and_volume() {
     }
 }
 
+/// A post's foot on a seam-only ball passing within a degree of its pole (#637,
+/// `post_feet_ball_pole`, README): the foot's loop is routed through the pole, so it ran along
+/// the pole line the ball's own loop runs along, and the ball face was refused. The hole now
+/// opens into the outer polygon there and a fan from the pole closes it onto the loop's chords;
+/// a generated foot beside the south pole (`post_foot_ball_south_pole`) meshes clean too. Where
+/// no fan closes it (`post_foot_ball_pole_r60`: the foot's near corners are within a degree of
+/// the pole, so the routed stretch cuts across the hole) the ball face is refused, never meshed
+/// open with nothing folded.
+#[test]
+fn a_post_foot_along_a_balls_pole_line_meshes_watertight() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    for name in ["post_feet_ball_pole.step", "post_foot_ball_south_pole.step"] {
+        assert_whole_part_meshes_clean(&fixtures.join(name));
+    }
+    let part = read_step_file(&fixtures.join("post_foot_ball_pole_r60.step")).unwrap();
+    let refusal = part.triangulate(0, deflection(&part), ANGULAR).unwrap_err();
+    assert!(
+        refusal.reason.contains("pole line cannot be closed"),
+        "{}",
+        refusal.reason
+    );
+}
+
 /// Meshes the part at `path` and checks that every face meshes, folds nothing, is watertight,
 /// and has its mesh area within 1% of its exact area (the corpus check's bound).
 fn assert_whole_part_meshes_clean(path: &std::path::Path) {
