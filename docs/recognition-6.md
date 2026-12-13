@@ -1857,3 +1857,17 @@ are ignored by fingerprints).
   `members` (record ids, in record order), `faces` and `diameter`. A hole joins the first set
   whose first hole it matches. Nothing is claimed about spacing: they are equal holes, not a
   layout, so they are not records and claim no faces.
+
+## Fine-pitch slots (#700)
+
+Slot and pocket readings of one void merge when their centres lie within the smaller of
+0.5 mm and half the narrower reading's width. Two disjoint recesses side by side have centres
+at least the narrower width apart, so openings on a pitch finer than 0.5 mm (a comb's 0.23 mm
+openings on a 0.47 mm pitch) no longer chain into one group; recesses 1 mm wide or wider merge
+as before. A group of slot readings that still chains (each within tolerance of the next, the
+ends not) is not proved one occurrence, and it is published rather than dropped: optional
+additive family `slot_refusals` carries
+`SlotRefusal {reason: "unresolved_colocated_readings", faces: [...]}` with the group's defining
+faces through the existing discovery-refusal contract. It adds no fingerprint. Schema `/6` is
+unchanged, following the other additive discovery-refusal families. A pocket group that chains
+is still left out without a record.

@@ -242,4 +242,33 @@ mod tests {
         claim_rectangular_end_walls(&inward, &slot.record, &mut faces);
         assert_eq!(faces, slot.defining);
     }
+
+    /// #700: openings at a pitch under the absolute merge tolerance are separate slots,
+    /// not one chained group dropped without a reason.
+    #[test]
+    fn fine_pitch_comb_openings_are_each_a_slot() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/fine_pitch_comb.step.gz");
+        let part = crate::read_step_file(&path).unwrap();
+        let found = analyse(&Context::new(&part));
+        assert!(found.refusals.is_empty(), "{:?}", found.refusals);
+        let mut centres: Vec<f64> = found
+            .accepted
+            .iter()
+            .map(|s| *s.record.w_center.raw())
+            .collect();
+        centres.sort_by(f64::total_cmp);
+        assert_eq!(centres.len(), 8);
+        // Openings 0.2 wide on a 0.4 pitch, the first centred 0.3 from the x = 0 edge.
+        for (k, c) in centres.iter().enumerate() {
+            assert!(
+                (c - (0.3 + 0.4 * k as f64)).abs() < 1e-6,
+                "opening {k} at {c}"
+            );
+        }
+        for s in &found.accepted {
+            assert!((s.record.width - 0.2).abs() < 1e-6 && (s.record.length - 17.).abs() < 1e-6);
+            assert_eq!(s.defining.len(), 2);
+        }
+    }
 }
