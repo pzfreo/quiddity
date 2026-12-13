@@ -187,10 +187,11 @@ impl<'c, 'a> Scan<'c, 'a> {
         by_axis
     }
 
-    /// The wall *face* belongs to: its coplanar region (`regions::coplanar_region`, joined
-    /// across smooth arcs only) where every member is a wall of this solid facing the same way
-    /// and the members tile the region's box as strips, each spanning it across and abutting
-    /// along it. Any other region leaves the face a wall on its own.
+    /// The wall *face* belongs to: within its coplanar region (`regions::coplanar_region`,
+    /// joined across smooth arcs only), the walls of this solid facing the same way that span
+    /// *face*'s extent across one in-plane axis and abut it end to end along the other, as a
+    /// split wall's strips do. Strips found along both axes, or none, leave the face a wall on
+    /// its own.
     fn wall_of(&self, face: &Face, axis: usize) -> Wall {
         let single = || Wall {
             face: face.clone(),
@@ -200,47 +201,60 @@ impl<'c, 'a> Scan<'c, 'a> {
         if region.len() < 2 {
             return single();
         }
-        let mut members: Vec<&Face> = Vec::with_capacity(region.len());
-        for &node in &region {
-            match self.faces.iter().find(|f| f.node == node) {
-                Some(f)
-                    if f.wall
-                        && f.axis == Some(axis)
-                        && f.normal[axis] * face.normal[axis] > 0.0 =>
-                {
-                    members.push(f)
-                }
-                _ => return single(),
-            }
-        }
-        let bb = members
+        // The region's walls facing the same way; another face of the region (a groove's
+        // wall strip, a non-wall face) only ends a run.
+        let eligible: Vec<&Face> = region
             .iter()
-            .skip(1)
-            .fold(members[0].bb, |b, f| union_bb(&b, &f.bb));
+            .filter_map(|&node| self.faces.iter().find(|f| f.node == node))
+            .filter(|f| f.wall && f.axis == Some(axis) && f.normal[axis] * face.normal[axis] > 0.0)
+            .collect();
+        let bb = eligible.iter().fold(face.bb, |b, f| union_bb(&b, &f.bb));
         let plane: Vec<usize> = (0..3).filter(|&a| a != axis).collect();
         let extents: Vec<f64> = plane.iter().map(|&a| bb.max[a] - bb.min[a]).collect();
         let tol = super::regions::length_tolerance(&extents);
         let near = |a: f64, b: f64| (a - b).abs() <= tol;
-        let strips = |across: usize, along: usize| {
-            let spans_across = members.iter().all(|f| {
-                near(f.bb.min[across], bb.min[across]) && near(f.bb.max[across], bb.max[across])
-            });
-            let mut runs: Vec<(f64, f64)> = members
+        // The run of strips through *face*: walls spanning exactly its extent across, chained
+        // to it end to end along (#709).
+        let run = |across: usize, along: usize| -> Vec<&Face> {
+            let mut strips: Vec<&Face> = eligible
                 .iter()
-                .map(|f| (f.bb.min[along], f.bb.max[along]))
+                .copied()
+                .filter(|f| {
+                    near(f.bb.min[across], face.bb.min[across])
+                        && near(f.bb.max[across], face.bb.max[across])
+                })
                 .collect();
-            runs.sort_by(|a, b| py::order(a.0, b.0));
-            spans_across
-                && near(runs[0].0, bb.min[along])
-                && runs.windows(2).all(|w| near(w[0].1, w[1].0))
-                && near(runs[runs.len() - 1].1, bb.max[along])
+            strips.sort_by(|a, b| py::order(a.bb.min[along], b.bb.min[along]));
+            let Some(at) = strips.iter().position(|f| f.node == face.node) else {
+                return Vec::new();
+            };
+            let (mut lo, mut hi) = (at, at);
+            while lo > 0 && near(strips[lo - 1].bb.max[along], strips[lo].bb.min[along]) {
+                lo -= 1;
+            }
+            while hi + 1 < strips.len()
+                && near(strips[hi].bb.max[along], strips[hi + 1].bb.min[along])
+            {
+                hi += 1;
+            }
+            strips[lo..=hi].to_vec()
         };
-        if !(strips(plane[0], plane[1]) || strips(plane[1], plane[0])) {
-            return single();
-        }
+        let (first, second) = (run(plane[0], plane[1]), run(plane[1], plane[0]));
+        // Strips both ways round (a grid of pieces) are not one strip run: no wall is chosen.
+        let members = match (first.len() > 1, second.len() > 1) {
+            (true, false) => first,
+            (false, true) => second,
+            _ => return single(),
+        };
+        let bb = members
+            .iter()
+            .skip(1)
+            .fold(members[0].bb, |b, f| union_bb(&b, &f.bb));
+        let mut nodes: Vec<usize> = members.iter().map(|f| f.node).collect();
+        nodes.sort_unstable();
         Wall {
             face: Face { bb, ..face.clone() },
-            members: members.iter().map(|f| f.node).collect(),
+            members: nodes,
         }
     }
 
