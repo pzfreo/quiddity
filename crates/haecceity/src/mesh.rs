@@ -1676,17 +1676,26 @@ impl<'a> PartMesher<'a> {
                 // are kept: the chord into the pole is then the window's width. Left as one
                 // chord from farther out, the face filled the gap between it and the surface
                 // with fins standing on the side, each folded against the surface (#635).
-                let window = (i + 1..j).filter(|&k| skip[k]);
-                // Only where the edge runs through a sphere's pole (to the chord tolerance): kept
-                // also where it passes beside one inside the window, or by a horn torus's
-                // apex, the samples refused faces or folded others that had meshed clean.
-                let through = views.iter().any(|(setup, _, _, _)| {
-                    matches!(setup.sheet.surface, Surface::Sphere { .. })
-                        && singular_points(&setup.sheet)
-                            .iter()
-                            .any(|&(_, p)| (i..=j).any(|k| geom::dist(samples[k], p) <= boundary))
-                });
-                if through && let (Some(first), Some(last)) = (window.clone().next(), window.last())
+                let mut window = (i + 1..j).filter(|&k| skip[k]);
+                // Only where the edge runs through a sphere's pole (to the chord tolerance) and
+                // the window (a degree, see `Surface::singular_v`) is wider than that tolerance.
+                // Kept also where the edge passes beside the pole inside the window, or by a
+                // horn torus's apex, the samples refused faces or folded others that had meshed
+                // clean; on a sphere within a few deflections across, the sample kept beside the
+                // pole turned triangles of its fan inside out (cgb202 faces 596, 600 and 1111).
+                let through = views
+                    .iter()
+                    .any(|(setup, _, _, _)| match *setup.sheet.surface {
+                        Surface::Sphere { radius, .. } => {
+                            boundary < 0.02 * radius
+                                && singular_points(&setup.sheet).iter().any(|&(_, p)| {
+                                    (i..=j).any(|k| geom::dist(samples[k], p) <= boundary)
+                                })
+                        }
+                        _ => false,
+                    });
+                if through
+                    && let (Some(first), Some(last)) = (window.clone().next(), window.next_back())
                 {
                     if first - 1 > i {
                         add(&mut at, first - 1, 0.0, samples[first - 1]);
