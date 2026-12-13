@@ -317,11 +317,17 @@ mod tests {
         assert_eq!(centres.len(), 4);
         // Openings 2 wide between 1 mm teeth, the first centred 2 from the x = 0 edge.
         for (k, c) in centres.iter().enumerate() {
-            assert!((c - (2. + 3. * k as f64)).abs() < 1e-6, "opening {k} at {c}");
+            assert!(
+                (c - (2. + 3. * k as f64)).abs() < 1e-6,
+                "opening {k} at {c}"
+            );
         }
         for (s, faces) in found.slots.iter().zip(&found.defining["slots"]) {
             assert!((s.width - 2.).abs() < 1e-6, "{s:?}");
-            assert!((*s.lo - 3.).abs() < 1e-6 && (*s.hi - 13.).abs() < 1e-6, "{s:?}");
+            assert!(
+                (*s.lo - 3.).abs() < 1e-6 && (*s.hi - 13.).abs() < 1e-6,
+                "{s:?}"
+            );
             assert!((s.length - 10.).abs() < 1e-6, "{s:?}");
             // Both pieces of each long wall.
             assert!(faces.len() >= 4, "{faces:?}");
