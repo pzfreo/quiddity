@@ -230,6 +230,32 @@ fn an_unconverged_ribbon_is_meshed_once() {
 /// an angular deflection of 0.1 the cap stops it within ten deflections of the surface, but its
 /// triangles left out folded cover 3.3% of it and those kept cover 5.6% more than its exact
 /// area: it is refused too, and not meshed again either (#671).
+/// A line edge on a B-spline whose parameter runs unevenly along it (a repeated control row:
+/// x = 20u² from u = 0) has only its two ends as samples, and its points between them sat at
+/// even u, up to 5 mm from where they are: a triangle in each of 13 columns folded, 31% of the
+/// face (#717). Each point now sits at its own parameters, and the slab meshes watertight with
+/// the face's exact area, 20√405.
+#[test]
+fn edge_points_between_samples_sit_at_their_own_parameters() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/slab_top_still_row.step");
+    let part = read_step_file(&path).unwrap();
+    let meshes = part.mesh(deflection(&part), ANGULAR);
+    let top = meshes[1].as_ref().unwrap();
+    assert_eq!(top.folded_dropped.0, 0);
+    let exact = 20.0 * 405f64.sqrt();
+    assert!((top.area() - exact).abs() <= 1e-9 * exact, "{}", top.area());
+    for (k, &(u, v)) in top.uv.iter().enumerate() {
+        let off = geom::dist(part.faces[1].surface.value(u, v), top.points[k]);
+        assert!(off <= 1e-9, "point {k} at ({u}, {v}) is {off:.3e} off");
+    }
+    assert!(meshes.iter().all(|m| m.is_ok()));
+    assert_eq!(
+        haecceity::mesh::open_edges(&meshes).iter().sum::<usize>(),
+        0
+    );
+}
+
 /// A face whose refinement converges but whose triangles left out folded still cover more than
 /// 2% of its meshed area is refused, as one that stops short is (#717): the B-spline crease
 /// folded 5° from itself leaves out 3.3% of it.
