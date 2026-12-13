@@ -11,7 +11,7 @@ use super::recess_faces::{
     Cylinder, Face, MERGE_TOL, center, floor_end_faces, has_side_walls, union_bb,
 };
 use super::recess_records::{AXES, Pocket, Recess, Slot};
-use super::recess_reduce::Proposal;
+use super::recess_reduce::{Proposal, width_merge_tol};
 use crate::kernel::geom::{Bounds, V3};
 use crate::kernel::py;
 
@@ -147,15 +147,18 @@ pub fn obround_ends(cylinders: &[Cylinder]) -> Vec<End> {
 }
 }
 
-/// Every distinct cap cluster matching one end of a record (`_matching_end_groups`).
+/// Every distinct cap cluster matching one end of a record (`_matching_end_groups`). The
+/// cap's place across and along the record is compared within the width's merge tolerance,
+/// so a neighbouring slot's caps on a fine pitch never compete for this one's ends (#708).
 fn matching_end_groups<R: Recess>(ends: &[End], record: &R, coord: f64) -> Vec<BTreeSet<usize>> {
     let radius = record.width() / 2.0;
+    let place_tol = width_merge_tol(record.width());
     let mut groups: Vec<BTreeSet<usize>> = Vec::new();
     for end in ends {
         if end.axis == record.depth_axis()
             && (end.radius - radius).abs() <= length_tol(radius, END_RADIUS_FRAC)
-            && (end.flat - coord).abs() <= MERGE_TOL
-            && (end.w_center - record.w_center()).abs() <= MERGE_TOL
+            && (end.flat - coord).abs() <= place_tol
+            && (end.w_center - record.w_center()).abs() <= place_tol
             && (end.d_lo - record.d_lo()).abs() <= MERGE_TOL
             && (end.d_hi - record.d_hi()).abs() <= MERGE_TOL
             && !end.patches.is_empty()

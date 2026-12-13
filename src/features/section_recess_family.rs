@@ -1840,10 +1840,17 @@ fn prove_open_channel(
             continue;
         }
         let slot = &mut walls[usize::from(n[w] <= 0.0)];
-        if slot.is_some() {
-            return None; // ambiguous opposed-wall authority
+        let bounds = vertex_bounds(part, node);
+        match slot {
+            // Coplanar pieces of one split side wall (#709) are that wall: their union.
+            Some(side) if side[w] == bounds[w] && bounds[w].0 == bounds[w].1 => {
+                for i in 0..3 {
+                    side[i] = (side[i].0.min(bounds[i].0), side[i].1.max(bounds[i].1));
+                }
+            }
+            Some(_) => return None, // ambiguous opposed-wall authority
+            None => *slot = Some(bounds),
         }
-        *slot = Some(vertex_bounds(part, node));
     }
     let (Some(positive), Some(negative)) = (walls[0], walls[1]) else {
         return None;
