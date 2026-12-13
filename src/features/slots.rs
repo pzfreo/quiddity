@@ -329,8 +329,16 @@ mod tests {
                 "{s:?}"
             );
             assert!((s.length - 10.).abs() < 1e-6, "{s:?}");
-            // Both pieces of each long wall.
-            assert!(faces.len() >= 4, "{faces:?}");
+            // Both pieces of each long wall: on each side, the wall faces cover the full run.
+            for side in [*s.w_center - 1., *s.w_center + 1.] {
+                let covered: f64 = faces
+                    .iter()
+                    .map(|&f| part.face_bounds(f))
+                    .filter(|b| (b.min[0] - side).abs() < 1e-6 && (b.max[0] - side).abs() < 1e-6)
+                    .map(|b| b.max[1] - b.min[1])
+                    .sum();
+                assert!((covered - 10.).abs() < 1e-6, "side {side}: {faces:?}");
+            }
         }
     }
 }

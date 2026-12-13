@@ -828,13 +828,15 @@ fn rectangular_boundary(scan: &Scan<'_, '_>, p: &Proposal<Pocket>) -> bool {
 }
 
 /// One channel with its two side walls (low then high along the width axis) and its floor
-/// (`_ChannelProposal`).
+/// (`_ChannelProposal`). A side wall split into coplanar strips is named by its first face;
+/// `pieces` are its other faces (#709).
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct ChannelProposal {
     pub record: Channel,
     pub low_wall: usize,
     pub high_wall: usize,
+    pub pieces: Vec<usize>,
     pub floor: BTreeSet<usize>,
 }
 
@@ -847,13 +849,14 @@ pub fn channel_proposals(ctx: &Context<'_>, solid: usize) -> Vec<ChannelProposal
         for i in 0..walls.len() {
             for j in i + 1..walls.len() {
                 let (first, second) = (&walls[i], &walls[j]);
-                // A channel record names one face per side wall: a split wall is not read here.
-                if first.members.len() > 1 || second.members.len() > 1 {
-                    continue;
-                }
                 if let Some((Floored::Channel(record), floor)) =
                     scan.floored_candidate(first, second, axis, Some(&scan.envelope))
                 {
+                    let pieces = first.members[1..]
+                        .iter()
+                        .chain(&second.members[1..])
+                        .copied()
+                        .collect();
                     let (first, second) = (&first.face, &second.face);
                     let (low_wall, high_wall) =
                         if center(&first.bb, axis) <= center(&second.bb, axis) {
@@ -865,6 +868,7 @@ pub fn channel_proposals(ctx: &Context<'_>, solid: usize) -> Vec<ChannelProposal
                         record,
                         low_wall,
                         high_wall,
+                        pieces,
                         floor: floor.into_iter().collect(),
                     });
                 }
