@@ -492,9 +492,14 @@ fn corpus_direction_sets_keep_their_winning_frames() {
         return;
     };
     for (file, expected_y) in [
+        // cgb203's roll is a six-way tie among equal tiny cylinders (0.172 mm² each, axes at
+        // 2.4°, 28.1°, 53.8°, 79.5°, 130.9° and 156.7°), broken by round-off. #670's closed
+        // shell puts the centroid on the symmetry axis (it was 3.8e-4 mm off), which leaves the
+        // tie visible: the gauge now reads orthogonal and y moves from the 79.5° axis to the
+        // 28.1° one, deliberately. Draftwright's drawing of it is byte-identical.
         (
             "cadgenbench_inputs/cgb203.step",
-            [0.18196311701898504, 0.9833053564609191, 0.],
+            [0.8822312323261682, 0.4708163683520898, 0.],
         ),
         // #91: cgb217's vote (98, the 45-degree rounds) settles Z; its roll goes to the
         // 13.07-degree set of its cross bores and largest walls (93 votes), whose box is 0.80
