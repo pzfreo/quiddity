@@ -1058,7 +1058,7 @@ pub(super) fn foot(
     spans: (f64, f64),
     p: V3,
     hint: Option<(f64, f64)>,
-    tangent: Option<V3>,
+    tangent: Option<(V3, &Kinks)>,
 ) -> Option<(f64, f64)> {
     foot_by(
         surface,
@@ -1076,7 +1076,7 @@ fn foot_by(
     spans: (f64, f64),
     p: V3,
     hint: Option<(f64, f64)>,
-    tangent: Option<V3>,
+    tangent: Option<(V3, &Kinks)>,
     parameters: &impl Fn(V3, Option<(f64, f64)>) -> Option<(f64, f64)>,
     partials: &impl Fn(f64, f64) -> (V3, V3, V3),
 ) -> Option<(f64, f64)> {
@@ -1084,8 +1084,8 @@ fn foot_by(
     let Surface::Freeform { surface: s, .. } = surface else {
         return Some((u, v));
     };
-    if let Some(tangent) = tangent {
-        (u, v) = across_crease(s, p, tangent, (u, v), parameters, partials);
+    if let Some((tangent, kinks)) = tangent {
+        (u, v) = across_crease(kinks, p, tangent, (u, v), parameters, partials);
     }
     let (u0, u1, v0, v1) = s.domain();
     let across = |x: f64, lo: f64, hi: f64, span: f64| {
@@ -1151,7 +1151,7 @@ fn foot_by(
 /// lands within round-off of it). Only the kinks bounding the knot span the inversion lands in
 /// are tried: the point is seeded at its mirror image across each.
 fn across_crease(
-    s: &crate::nurbs::NurbsSurface,
+    kinks: &Kinks,
     p: V3,
     tangent: V3,
     (u, v): (f64, f64),
@@ -1166,17 +1166,14 @@ fn across_crease(
         (scale > 0.0).then(|| geom::dot(n, tangent).abs() / scale)
     };
     let mut best: Option<((f64, f64), Option<f64>)> = None;
-    for (knots, degree, x, along_u) in [
-        (&s.knots_u, s.degree_u, u, true),
-        (&s.knots_v, s.degree_v, v, false),
-    ] {
-        let lines = breaks(knots, degree);
+    for (x, along_u) in [(u, true), (v, false)] {
+        let lines = kinks.lines(along_u);
         let i = lines.partition_point(|&k| k <= x);
-        let kinks = [i.checked_sub(1), Some(i)]
+        let near = [i.checked_sub(1), Some(i)]
             .into_iter()
             .flatten()
-            .filter(|&j| j > 0 && j + 1 < lines.len() && kinked(s, along_u, lines[j]));
-        for j in kinks {
+            .filter(|&j| kinks.at(along_u, j));
+        for j in near {
             let (_, before) = *best.get_or_insert_with(|| ((u, v), tilt((u, v))));
             let Some(before) = before else {
                 return (u, v);
@@ -1207,7 +1204,8 @@ fn across_crease(
 /// had. Where the polygon runs straight through every point (the knots of a rational
 /// circle, a smooth surface split into Bézier patches) the surface is tangent-continuous across
 /// it and an inversion crosses it freely.
-fn kinked(s: &crate::nurbs::NurbsSurface, along_u: bool, knot: f64) -> bool {
+/// `tiny` is 1e-12 of the control net's diagonal.
+fn kinked(s: &crate::nurbs::NurbsSurface, along_u: bool, knot: f64, tiny: f64) -> bool {
     let (knots, degree) = if along_u {
         (&s.knots_u, s.degree_u)
     } else {
@@ -1234,8 +1232,6 @@ fn kinked(s: &crate::nurbs::NurbsSurface, along_u: bool, knot: f64) -> bool {
     } else {
         s.control_points.len()
     };
-    let (lo, hi) = s.control_bounds();
-    let tiny = 1e-12 * geom::dist(lo, hi);
     (0..across).any(|b| {
         let (Some(before), Some(at), Some(last), Some(after)) = (
             point(row.wrapping_sub(1), b),
@@ -1265,6 +1261,61 @@ fn kinked(s: &crate::nurbs::NurbsSurface, along_u: bool, knot: f64) -> bool {
             })
             && (geom::dot(d0, d1) <= 0.0 || geom::norm(geom::cross(d0, d1)) > 1e-9 * n0 * n1)
     })
+}
+
+/// A B-spline surface's knot lines along u and v, and which interior ones are kinks
+/// ([`kinked`]), each judged at most once and only when asked. [`across_crease`] asks at every
+/// boundary node of a face with a kink: reading the lines afresh there (#650), and the net's
+/// size for every line judged (#658), cost spline-fillet solids most of their measurement (#713).
+pub(super) struct Kinks<'a> {
+    s: &'a crate::nurbs::NurbsSurface,
+    tiny: f64,
+    lines: [Vec<f64>; 2],
+    kinked: [Vec<std::cell::Cell<Option<bool>>>; 2],
+}
+
+impl<'a> Kinks<'a> {
+    fn new(s: &'a crate::nurbs::NurbsSurface) -> Self {
+        let (lo, hi) = s.control_bounds();
+        let lines = [
+            breaks(&s.knots_u, s.degree_u),
+            breaks(&s.knots_v, s.degree_v),
+        ];
+        let kinked = [0, 1].map(|k| vec![std::cell::Cell::new(None); lines[k].len()]);
+        Self {
+            s,
+            tiny: 1e-12 * geom::dist(lo, hi),
+            lines,
+            kinked,
+        }
+    }
+
+    /// The knot lines along u (if `along_u`) or v.
+    fn lines(&self, along_u: bool) -> &[f64] {
+        &self.lines[usize::from(!along_u)]
+    }
+
+    /// Whether knot line `j` along u (if `along_u`) or v is interior and a kink.
+    fn at(&self, along_u: bool, j: usize) -> bool {
+        let k = usize::from(!along_u);
+        let lines = &self.lines[k];
+        if j == 0 || j + 1 >= lines.len() {
+            return false;
+        }
+        let cell = &self.kinked[k][j];
+        cell.get().unwrap_or_else(|| {
+            let kink = kinked(self.s, along_u, lines[j], self.tiny);
+            cell.set(Some(kink));
+            kink
+        })
+    }
+
+    /// Whether any interior knot line is a kink.
+    fn any(&self) -> bool {
+        [true, false]
+            .into_iter()
+            .any(|along_u| (0..self.lines(along_u).len()).any(|j| self.at(along_u, j)))
+    }
 }
 
 /// How far apart, against the polygon's legs either side, a column's control points at a knot
@@ -3077,19 +3128,9 @@ impl Part {
         let collapsed = collapsed_sides(surface);
         let has_pole = collapsed.0.is_some() || collapsed.1.is_some();
         // Foot points beside a kink are read with the edge's tangent ([`across_crease`]).
-        let has_kink = match surface {
-            Surface::Freeform { surface: s, .. } => [true, false].into_iter().any(|along_u| {
-                let lines = if along_u {
-                    breaks(&s.knots_u, s.degree_u)
-                } else {
-                    breaks(&s.knots_v, s.degree_v)
-                };
-                let inner = lines.len().saturating_sub(1);
-                lines[1.min(inner)..inner]
-                    .iter()
-                    .any(|&k| kinked(s, along_u, k))
-            }),
-            _ => false,
+        let kinks = match surface {
+            Surface::Freeform { surface: s, .. } => Some(Kinks::new(s)).filter(Kinks::any),
+            _ => None,
         };
         let poles = match surface {
             Surface::Freeform { surface: s, .. } => {
@@ -3302,7 +3343,7 @@ impl Part {
                     spans,
                     point,
                     Some(seed),
-                    has_kink.then(|| curve.derivative(t)),
+                    kinks.as_ref().map(|k| (curve.derivative(t), k)),
                 )?;
                 // Round a closed B-spline surface the point takes the parameters a whole span
                 // round that lie beside the walk (on the surface's seam it has both, and a
@@ -3539,7 +3580,7 @@ impl Part {
                         spans,
                         curve.value(t),
                         Some(wrap(near)),
-                        has_kink.then(|| curve.derivative(t)),
+                        kinks.as_ref().map(|k| (curve.derivative(t), k)),
                     )
                     .map(|q| unwrap(q, near))
                 }
