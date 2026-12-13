@@ -121,17 +121,16 @@ struct Body<'c, 'a> {
     max_leg_frac: f64,
 }
 
-/// The record for a bevel between two support faces, or `None` (`_pair`).
+/// The record for a bevel between two support faces, given each one's `edge_info`, or `None`
+/// (`_pair`).
 fn pair(
     part: &Part,
     body: &Body<'_, '_>,
     bevel: usize,
     quad: bool,
-    left: usize,
-    right: usize,
+    (edge1, normal1): (usize, V3),
+    (edge2, normal2): (usize, V3),
 ) -> Option<OrientedChamfer> {
-    let (edge1, normal1) = edge_info(part, bevel, left)?;
-    let (edge2, normal2) = edge_info(part, bevel, right)?;
     if dot(normal1, normal2).abs() > SMOOTH_ARC_GAP {
         return None;
     }
@@ -352,13 +351,20 @@ pub fn discover(
             }) {
                 continue;
             }
+            // Once per neighbour, not per pair: a many-sided end face has N(N-1)/2 pairs (#706).
+            let infos: Vec<_> = neighbours
+                .iter()
+                .map(|&n| edge_info(part, bevel, n))
+                .collect();
             let n = neighbours.len();
             let records: Vec<_> = (0..n)
                 .flat_map(|i| (i + 1..n).map(move |j| (i, j)))
                 .filter_map(|(i, j)| {
+                    let (Some(left), Some(right)) = (infos[i], infos[j]) else {
+                        return None;
+                    };
                     let supports = [neighbours[i], neighbours[j]];
-                    pair(part, &body, bevel, quad, supports[0], supports[1])
-                        .map(|record| (record, supports))
+                    pair(part, &body, bevel, quad, left, right).map(|record| (record, supports))
                 })
                 .collect();
             if let [(record, supports)] = &records[..] {

@@ -410,6 +410,10 @@
     "tests/fixtures/filleted_box_one_edge.step": "aa5813e8bb2d6966eb137b9afc636625069179a5d8baa8468a5034dadc7be8f1",
     "tests/fixtures/filleted_plate_with_holes.step": "d5ad2cc3c627a8ccd5171c2ab4fa1f7f948858f6f866080d268897e2bbf89a08",
     "tests/fixtures/filleted_stepped_shaft.step": "f076385408f7f77a51d84764896b79879e3447709666f6d8825d8a0c810e58fc",
+    "tests/fixtures/fine_pitch_comb.README.md": "d9b188d38b0bf24f77e4cd4efdec551385816faa9b6db94d5d9e3ae397f99c1e",
+    "tests/fixtures/fine_pitch_comb.step.gz": "87dc19873d653a596548fcf5cbb5b6b2cc91fae3d518543b80b07491a1a78ba2",
+    "tests/fixtures/fine_pitch_obround.README.md": "0e9fce9d9cf4e0e55faa6aed41f6aa2ab895e93542d72d0c5158b118b0c9df20",
+    "tests/fixtures/fine_pitch_obround.step.gz": "e8687005ce87fc873b53a1c20c5d2e80696e3d225f57c3a5dcc1974e82a9baf2",
     "tests/fixtures/flat_floor_controls.step.gz": "0dc05229fb8af5d792538c51396139911010a067605b55b09778e39df8347ca4",
     "tests/fixtures/flat_floor_patterns.step.gz": "97889759623a22cea1dd86378f9bcd4acfcb8ff2a11343c4fabfa2ac586257f2",
     "tests/fixtures/flats.README.md": "2c6e60fed69649f8eccec2899033ffde024c96579badecb6b7151027d27797b5",
@@ -893,6 +897,8 @@
     "tests/fixtures/spindle_flats.step": "b5b390ceae9f76d23da67d2d9fe8e8ee8fd2347137b5778787a33c98547892de",
     "tests/fixtures/spindle_plain.step": "edd539ffd9e05fedb63c15d7cfffd66567227a4b0432bd81680ba336905b5caf",
     "tests/fixtures/split_coplanar_support.step": "084beaffe0fadc052dd7644d1556e2557a69616887adfede148a87c5a63aab32",
+    "tests/fixtures/split_wall_slots.README.md": "9c229cea296d594daaa8e810ae279998c529ef4e25dc753f6cd9d0436b7d6992",
+    "tests/fixtures/split_wall_slots.step.gz": "464169e65a0a0d99fa98d0608c705b175331aeed69ce1b5637a8331e32a05cf4",
     "tests/fixtures/spoked_rim.README.md": "c1f5d54f48ece519f9c6e4b50f8bcaa407809373739715ce2b0b07fbf3539e78",
     "tests/fixtures/spoked_rim.step.gz": "37c9bad4d8dde0d140fec055557f8aa9e2d7e1f5d03e1e9ba822d90be8ce60c9",
     "tests/fixtures/spotface_outer_steps.step": "57d97bd5afeaae6b7bfe84b70fd96c49419f3a2c1ee71904429d86db8f1e70da",
@@ -966,9 +972,9 @@
   },
   "schema": 1,
   "snapshots": {
-    "corpus_summary.json.gz": "62d86988d99174debffc532f829f1b4f7186746ad5a832d898705551083cd6b3",
-    "planner_parity.json.gz": "cb859efedc8ef0226c82522bffe3c719939cde2bf5a5540508dcd6294cb64d63",
+    "corpus_summary.json.gz": "1577e5bd55d3cb69fa46ccef8f849e5951d0412fea500418e94e809909942379",
+    "planner_parity.json.gz": "77dd7055bc401692435d0562a614ace1899a3237b76e8b298cb81f340130c276",
     "pmi.json.gz": "ca2db5a080cf3dede9162cd0d948578b28e5fa1757f739aa853536727a10132b"
   },
-  "source_commit": "cf65adc3c3289e7f0956c0b6c95c0e2d3789e600"
+  "source_commit": "32a77beb79d1097c0b34beb882ab50c1933b0841"
 }

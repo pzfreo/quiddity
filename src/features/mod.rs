@@ -1087,10 +1087,21 @@ fn inventory_in_with(
         "gusset_ribs",
         discover!("gusset_ribs", gussets::discover(ctx)),
     );
+    let slot_analysis = discover!("slots", {
+        let mut analysis = slots::analyse(ctx);
+        analysis.accepted = skip_unproved(part, analysis.accepted);
+        analysis
+    });
+    let slot_refusals: Vec<_> = slot_analysis
+        .refusals
+        .into_iter()
+        .filter(|r| !explained(&r.faces))
+        .collect();
     let slots = kept(
         &mut defining,
         "slots",
-        discover!("slots", skip_unproved(part, slots::discover(ctx)))
+        slot_analysis
+            .accepted
             .into_iter()
             // Opposed skins and the two walls of a relief can both look like slot walls.
             // A separate through-slot cut in the sheet still owns its cut walls.
@@ -1110,6 +1121,9 @@ fn inventory_in_with(
             .collect();
     let thin_wall_bodies = kept_shared(&mut defining, "thin_wall_bodies", walls);
     let mut discovery_refusals = BTreeMap::new();
+    if !slot_refusals.is_empty() {
+        discovery_refusals.insert("slot_refusals", slot_refusals);
+    }
     // A face the caller's integration budget refused is left out as an unmeasured face is,
     // and published under its own reason.
     let (over_budget, unmeasured): (Vec<usize>, Vec<usize>) = unmeasured
@@ -1185,6 +1199,7 @@ fn inventory_in_with(
     );
     // A panic after an ordinary refusal must also revoke that family's refusal faces.
     for (family, refusals) in [
+        ("slots", "slot_refusals"),
         ("section_passages", "section_passage_refusals"),
         ("oriented_slots", "oriented_slot_refusals"),
     ] {

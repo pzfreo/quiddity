@@ -3,6 +3,7 @@
 //! recognised per solid.
 
 use super::Context;
+use super::discovery::Analysis;
 use super::evidence::{EvidenceError, Occurrence, common_valid_solid};
 use super::recess_core::slot_proposals;
 use super::recess_reduce::{Proposal, body_scoped};
@@ -142,12 +143,21 @@ internal_entry! {
 /// Every slot with its faces, in (width, centre) order. Competing cap clusters skip the
 /// ambiguous occurrence on this record path; the evidence path returns `CompetingCaps`.
 pub fn discover(ctx: &Context<'_>) -> Vec<Occurrence<Slot>> {
-    body_scoped(ctx, |ctx, solid| slot_proposals(ctx, solid, false))
-        .unwrap_or_else(|_| unreachable!("only a strict scan refuses"))
-        .into_iter()
-        .map(occurrence)
-        .collect()
+    analyse(ctx).accepted
 }
+}
+
+/// [`discover`], with a refusal for each group of readings not proved one occurrence.
+pub(crate) fn analyse(ctx: &Context<'_>) -> Analysis<Slot> {
+    let mut refusals = Vec::new();
+    let accepted = body_scoped(ctx, |ctx, solid| {
+        slot_proposals(ctx, solid, false, &mut refusals)
+    })
+    .unwrap_or_else(|_| unreachable!("only a strict scan refuses"))
+    .into_iter()
+    .map(occurrence)
+    .collect();
+    Analysis { accepted, refusals }
 }
 
 internal_entry! {
@@ -155,7 +165,9 @@ internal_entry! {
 /// faces without one valid solid and one record given two face sets on one solid; a record
 /// found twice from the same faces is published once.
 pub fn discover_verified(ctx: &Context<'_>) -> Result<Vec<Occurrence<Slot>>, EvidenceError> {
-    let proposals = body_scoped(ctx, |ctx, solid| slot_proposals(ctx, solid, true))
+    let proposals = body_scoped(ctx, |ctx, solid| {
+        slot_proposals(ctx, solid, true, &mut Vec::new())
+    })
         .map_err(|_| EvidenceError::CompetingCaps)?;
     let mut pending: Vec<(Occurrence<Slot>, usize)> = Vec::new();
     for proposal in proposals {
@@ -229,5 +241,104 @@ mod tests {
         let mut faces = slot.defining.clone();
         claim_rectangular_end_walls(&inward, &slot.record, &mut faces);
         assert_eq!(faces, slot.defining);
+    }
+
+    /// #700: openings at a pitch under the absolute merge tolerance are separate slots,
+    /// not one chained group dropped without a reason.
+    #[test]
+    fn fine_pitch_comb_openings_are_each_a_slot() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/fine_pitch_comb.step.gz");
+        let part = crate::read_step_file(&path).unwrap();
+        let found = analyse(&Context::new(&part));
+        assert!(found.refusals.is_empty(), "{:?}", found.refusals);
+        let mut centres: Vec<f64> = found
+            .accepted
+            .iter()
+            .map(|s| *s.record.w_center.raw())
+            .collect();
+        centres.sort_by(f64::total_cmp);
+        assert_eq!(centres.len(), 8);
+        // Openings 0.2 wide on a 0.4 pitch, the first centred 0.3 from the x = 0 edge.
+        for (k, c) in centres.iter().enumerate() {
+            assert!(
+                (c - (0.3 + 0.4 * k as f64)).abs() < 1e-6,
+                "opening {k} at {c}"
+            );
+        }
+        for s in &found.accepted {
+            assert!((s.record.width - 0.2).abs() < 1e-6 && (s.record.length - 17.).abs() < 1e-6);
+            assert_eq!(s.defining.len(), 2);
+        }
+    }
+
+    /// #708: obround slots on a pitch under the absolute merge tolerance keep their own caps,
+    /// not their neighbours' as competitors, so each is a slot of its full length.
+    #[test]
+    fn fine_pitch_obround_slots_are_each_a_slot() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/fine_pitch_obround.step.gz");
+        let part = crate::read_step_file(&path).unwrap();
+        let found = analyse(&Context::new(&part));
+        assert!(found.refusals.is_empty(), "{:?}", found.refusals);
+        let mut centres: Vec<f64> = found
+            .accepted
+            .iter()
+            .map(|s| *s.record.w_center.raw())
+            .collect();
+        centres.sort_by(f64::total_cmp);
+        assert_eq!(centres.len(), 4);
+        // Slots 0.3 wide on a 0.45 pitch, the first centred 1.225 from the x = 0 edge.
+        for (k, c) in centres.iter().enumerate() {
+            assert!(
+                (c - (1.225 + 0.45 * k as f64)).abs() < 1e-6,
+                "slot {k} at {c}"
+            );
+        }
+        for s in &found.accepted {
+            assert!((s.record.width - 0.3).abs() < 1e-6, "{:?}", s.record);
+            assert!((s.record.length - 10.3).abs() < 1e-6, "{:?}", s.record);
+            assert_eq!(s.record.end_radius, Some(0.15));
+        }
+    }
+
+    /// #709: an opening whose long walls are each split into two coplanar faces, at a
+    /// different point on each side, is one slot of its full length, not half-length slots or
+    /// half-wall channels.
+    #[test]
+    fn split_wall_openings_are_each_one_slot() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/split_wall_slots.step.gz");
+        let part = crate::read_step_file(&path).unwrap();
+        let found = crate::features::inventory(&part).unwrap().accepted();
+        assert!(found.channels.is_empty(), "{:?}", found.channels);
+        let mut centres: Vec<f64> = found.slots.iter().map(|s| *s.w_center.raw()).collect();
+        centres.sort_by(f64::total_cmp);
+        assert_eq!(centres.len(), 4);
+        // Openings 2 wide between 1 mm teeth, the first centred 2 from the x = 0 edge.
+        for (k, c) in centres.iter().enumerate() {
+            assert!(
+                (c - (2. + 3. * k as f64)).abs() < 1e-6,
+                "opening {k} at {c}"
+            );
+        }
+        for (s, faces) in found.slots.iter().zip(&found.defining["slots"]) {
+            assert!((s.width - 2.).abs() < 1e-6, "{s:?}");
+            assert!(
+                (*s.lo - 3.).abs() < 1e-6 && (*s.hi - 13.).abs() < 1e-6,
+                "{s:?}"
+            );
+            assert!((s.length - 10.).abs() < 1e-6, "{s:?}");
+            // Both pieces of each long wall: on each side, the wall faces cover the full run.
+            for side in [*s.w_center - 1., *s.w_center + 1.] {
+                let covered: f64 = faces
+                    .iter()
+                    .map(|&f| part.face_bounds(f))
+                    .filter(|b| (b.min[0] - side).abs() < 1e-6 && (b.max[0] - side).abs() < 1e-6)
+                    .map(|b| b.max[1] - b.min[1])
+                    .sum();
+                assert!((covered - 10.).abs() < 1e-6, "side {side}: {faces:?}");
+            }
+        }
     }
 }

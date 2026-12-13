@@ -33,7 +33,7 @@ use super::placed::{Grid, Placed};
 use super::policy::round_measurement;
 use super::recess_faces::{
     Cylinder, FLOOR_TOL, Face, MERGE_TOL, center, cylinder_faces, end_cap_faces, has_floor,
-    overlap_len, planar_faces,
+    overlap_len, planar_faces, union_bb,
 };
 use super::recess_obround::{
     CompetingCaps, extend_obround_proposals, pockets_from_ends, slots_from_ends,
@@ -120,16 +120,6 @@ impl<'a> Graph<'a> {
         }
         region
     }
-
-    /// The neighbours two faces share, in the first face's neighbour order.
-    fn common(&self, a: usize, b: usize) -> Vec<usize> {
-        let theirs = self.neighbours(b);
-        self.neighbours(a)
-            .iter()
-            .copied()
-            .filter(|n| theirs.contains(n))
-            .collect()
-    }
 }
 
 /// Assign run/depth from intrinsic extents; an unresolved geometric tie refuses.
@@ -174,27 +164,149 @@ impl<'c, 'a> Scan<'c, 'a> {
         }
     }
 
-    /// Wall faces bucketed by their normal's axis, in first-seen order; an oblique wall has no
-    /// axis to pair on and is declined here (ADR 0009).
-    fn walls_by_axis(&self) -> Vec<(usize, Vec<&Face>)> {
-        let mut by_axis: Vec<(usize, Vec<&Face>)> = Vec::new();
+    /// Walls bucketed by their normal's axis, in first-seen order; an oblique wall has no
+    /// axis to pair on and is declined here (ADR 0009). A wall split into coplanar strips is
+    /// one wall (#709): see [`Scan::wall_of`].
+    fn walls_by_axis(&self) -> Vec<(usize, Vec<Wall>)> {
+        let mut by_axis: Vec<(usize, Vec<Wall>)> = Vec::new();
+        let mut grouped = BTreeSet::new();
         for f in &self.faces {
             let (true, Some(axis)) = (f.wall, f.axis) else {
                 continue;
             };
+            if grouped.contains(&f.node) {
+                continue;
+            }
+            let wall = self.wall_of(f, axis);
+            grouped.extend(wall.members.iter().copied());
             match by_axis.iter_mut().find(|(a, _)| *a == axis) {
-                Some((_, walls)) => walls.push(f),
-                None => by_axis.push((axis, vec![f])),
+                Some((_, walls)) => walls.push(wall),
+                None => by_axis.push((axis, vec![wall])),
             }
         }
         by_axis
     }
 
+    /// The wall *face* belongs to: within its coplanar region (`regions::coplanar_region`,
+    /// joined across smooth arcs only), the walls of this solid facing the same way that span
+    /// *face*'s extent across one in-plane axis and abut it end to end along the other, as a
+    /// split wall's strips do. Strips found along both axes, or none, leave the face a wall on
+    /// its own.
+    fn wall_of(&self, face: &Face, axis: usize) -> Wall {
+        let single = || Wall {
+            face: face.clone(),
+            members: vec![face.node],
+        };
+        let region = super::regions::coplanar_region(self.ctx.part, face.node);
+        if region.len() < 2 {
+            return single();
+        }
+        // The region's walls facing the same way; another face of the region (a groove's
+        // wall strip, a non-wall face) only ends a run.
+        let eligible: Vec<&Face> = region
+            .iter()
+            .filter_map(|&node| self.faces.iter().find(|f| f.node == node))
+            .filter(|f| f.wall && f.axis == Some(axis) && f.normal[axis] * face.normal[axis] > 0.0)
+            .collect();
+        let bb = eligible.iter().fold(face.bb, |b, f| union_bb(&b, &f.bb));
+        let plane: Vec<usize> = (0..3).filter(|&a| a != axis).collect();
+        let extents: Vec<f64> = plane.iter().map(|&a| bb.max[a] - bb.min[a]).collect();
+        let tol = super::regions::length_tolerance(&extents);
+        let near = |a: f64, b: f64| (a - b).abs() <= tol;
+        // The run of strips through *face*: walls spanning exactly its extent across, chained
+        // to it end to end along (#709).
+        let run = |across: usize, along: usize| -> Vec<&Face> {
+            let mut strips: Vec<&Face> = eligible
+                .iter()
+                .copied()
+                .filter(|f| {
+                    near(f.bb.min[across], face.bb.min[across])
+                        && near(f.bb.max[across], face.bb.max[across])
+                })
+                .collect();
+            strips.sort_by(|a, b| py::order(a.bb.min[along], b.bb.min[along]));
+            let Some(at) = strips.iter().position(|f| f.node == face.node) else {
+                return Vec::new();
+            };
+            let (mut lo, mut hi) = (at, at);
+            while lo > 0 && near(strips[lo - 1].bb.max[along], strips[lo].bb.min[along]) {
+                lo -= 1;
+            }
+            while hi + 1 < strips.len()
+                && near(strips[hi].bb.max[along], strips[hi + 1].bb.min[along])
+            {
+                hi += 1;
+            }
+            strips[lo..=hi].to_vec()
+        };
+        let (first, second) = (run(plane[0], plane[1]), run(plane[1], plane[0]));
+        // Strips both ways round (a grid of pieces) are not one strip run: no wall is chosen.
+        let members = match (first.len() > 1, second.len() > 1) {
+            (true, false) => first,
+            (false, true) => second,
+            _ => return single(),
+        };
+        let bb = members
+            .iter()
+            .skip(1)
+            .fold(members[0].bb, |b, f| union_bb(&b, &f.bb));
+        let mut nodes: Vec<usize> = members.iter().map(|f| f.node).collect();
+        nodes.sort_unstable();
+        Wall {
+            face: Face { bb, ..face.clone() },
+            members: nodes,
+        }
+    }
+
+    /// A wall's neighbours outside it, in member then neighbour order.
+    fn wall_neighbours(&self, wall: &Wall) -> Rc<Vec<usize>> {
+        if let [only] = wall.members[..] {
+            return self.graph.neighbours(only);
+        }
+        let mut out: Vec<usize> = Vec::new();
+        for &m in &wall.members {
+            for &n in self.graph.neighbours(m).iter() {
+                if !wall.members.contains(&n) && !out.contains(&n) {
+                    out.push(n);
+                }
+            }
+        }
+        Rc::new(out)
+    }
+
+    /// How a wall meets *face*: the one arc every member touching it agrees on, else `None`.
+    fn wall_arc(&self, wall: &Wall, face: usize) -> Option<Arc> {
+        if let [only] = wall.members[..] {
+            return self.graph.arc(only, face);
+        }
+        let mut arcs = wall
+            .members
+            .iter()
+            .filter(|&&m| self.graph.neighbours(m).contains(&face))
+            .map(|&m| self.graph.arc(m, face));
+        let first = arcs.next()?;
+        if arcs.all(|a| a == first) {
+            first
+        } else {
+            None
+        }
+    }
+
+    /// The neighbours two walls share, in the first wall's neighbour order.
+    fn wall_common(&self, a: &Wall, b: &Wall) -> Vec<usize> {
+        let theirs = self.wall_neighbours(b);
+        self.wall_neighbours(a)
+            .iter()
+            .copied()
+            .filter(|n| theirs.contains(n))
+            .collect()
+    }
+
     /// The smooth regions met concavely from a wall (`_concave_boundary_regions`).
-    fn concave_boundary_regions(&self, wall: usize) -> Vec<Rc<BTreeSet<usize>>> {
+    fn concave_boundary_regions(&self, wall: &Wall) -> Vec<Rc<BTreeSet<usize>>> {
         let mut out: Vec<Rc<BTreeSet<usize>>> = Vec::new();
-        for &n in self.graph.neighbours(wall).iter() {
-            if self.graph.arc(wall, n) == Some(Arc::Concave) {
+        for &n in self.wall_neighbours(wall).iter() {
+            if self.wall_arc(wall, n) == Some(Arc::Concave) {
                 let region = self.graph.smooth_region(n);
                 if !out.contains(&region) {
                     out.push(region);
@@ -211,14 +323,14 @@ impl<'c, 'a> Scan<'c, 'a> {
         &self,
         long_axis: usize,
         (mut lo, mut hi): (f64, f64),
-        fa: &Face,
-        fb: &Face,
+        fa: &Wall,
+        fb: &Wall,
     ) -> Option<(f64, f64)> {
-        for node in self.graph.common(fa.node, fb.node) {
+        for node in self.wall_common(fa, fb) {
             if self.graph.is_planar(node) {
                 continue;
             }
-            let arcs = (self.graph.arc(fa.node, node), self.graph.arc(fb.node, node));
+            let arcs = (self.wall_arc(fa, node), self.wall_arc(fb, node));
             let opposed = matches!(
                 arcs,
                 (Some(Arc::Convex), Some(Arc::Concave)) | (Some(Arc::Concave), Some(Arc::Convex))
@@ -238,7 +350,7 @@ impl<'c, 'a> Scan<'c, 'a> {
 
     /// Whether the record's uninterrupted prism, inset by `COORD_FLOOR`, is exactly empty
     /// (`_candidate_has_void_evidence`).
-    fn has_void_evidence(&self, spans: Spans, long_axis: usize, fa: &Face, fb: &Face) -> bool {
+    fn has_void_evidence(&self, spans: Spans, long_axis: usize, fa: &Wall, fb: &Wall) -> bool {
         let Some(long_span) = self.uninterrupted_long_span(long_axis, spans[long_axis], fa, fb)
         else {
             return false;
@@ -252,14 +364,14 @@ impl<'c, 'a> Scan<'c, 'a> {
     /// a deep obround pocket read along the wrong axis (`_has_smooth_depth_closure`).
     fn has_smooth_depth_closure(
         &self,
-        fa: &Face,
-        fb: &Face,
+        fa: &Wall,
+        fb: &Wall,
         depth_axis: usize,
         (lo, hi): (f64, f64),
     ) -> bool {
         let g = &self.graph;
-        for &seed in g.neighbours(fa.node).iter() {
-            if g.is_planar(seed) || g.arc(fa.node, seed) != Some(Arc::Smooth) {
+        for &seed in self.wall_neighbours(fa).iter() {
+            if g.is_planar(seed) || self.wall_arc(fa, seed) != Some(Arc::Smooth) {
                 continue;
             }
             let available: BTreeSet<usize> = g
@@ -282,7 +394,9 @@ impl<'c, 'a> Scan<'c, 'a> {
                 }
             }
             let joins_b = region.iter().any(|&n| {
-                g.neighbours(n).contains(&fb.node) && g.arc(n, fb.node) == Some(Arc::Smooth)
+                fb.members
+                    .iter()
+                    .any(|&m| g.neighbours(n).contains(&m) && g.arc(n, m) == Some(Arc::Smooth))
             });
             if !joins_b {
                 continue;
@@ -305,43 +419,45 @@ impl<'c, 'a> Scan<'c, 'a> {
     /// Whether two opposed walls bound one void (`_bounds_one_void`): every shared boundary
     /// face (planar ones preferred) meets both alike, or, with none shared, one concave region
     /// or one smooth region joins them.
-    fn bounds_one_void(&self, fa: &Face, fb: &Face) -> bool {
+    fn bounds_one_void(&self, fa: &Wall, fb: &Wall) -> bool {
         let g = &self.graph;
-        let common = g.common(fa.node, fb.node);
+        let common = self.wall_common(fa, fb);
         if !common.is_empty() {
             let planar: Vec<usize> = common.iter().copied().filter(|&n| g.is_planar(n)).collect();
             let boundary = if planar.is_empty() { common } else { planar };
             return boundary
                 .iter()
-                .all(|&n| g.arc(fa.node, n) == g.arc(fb.node, n));
+                .all(|&n| self.wall_arc(fa, n) == self.wall_arc(fb, n));
         }
-        let theirs = self.concave_boundary_regions(fb.node);
+        let theirs = self.concave_boundary_regions(fb);
         if self
-            .concave_boundary_regions(fa.node)
+            .concave_boundary_regions(fa)
             .iter()
             .any(|r| theirs.contains(r))
         {
             return true;
         }
-        g.smooth_region(fa.node).contains(&fb.node)
+        let region = g.smooth_region(fa.face.node);
+        fb.members.iter().any(|m| region.contains(m))
     }
 
     /// The facing pair's centres along the width axis, if the walls are anti-parallel, face
     /// each other across a cavity and bound one void.
-    fn facing(&self, fa: &Face, fb: &Face, k: usize) -> Option<(f64, f64)> {
-        if fa.normal[k] * fb.normal[k] >= 0.0 {
+    fn facing(&self, fa: &Wall, fb: &Wall, k: usize) -> Option<(f64, f64)> {
+        if fa.face.normal[k] * fb.face.normal[k] >= 0.0 {
             return None;
         }
-        let (c_a, c_b) = (center(&fa.bb, k), center(&fb.bb, k));
-        if (c_b - c_a) * fa.normal[k] <= 0.0 {
+        let (c_a, c_b) = (center(&fa.face.bb, k), center(&fb.face.bb, k));
+        if (c_b - c_a) * fa.face.normal[k] <= 0.0 {
             return None;
         }
         self.bounds_one_void(fa, fb).then_some((c_a, c_b))
     }
 
     /// A through-slot candidate from two facing walls, before the floor test (`_candidate`).
-    fn candidate(&self, fa: &Face, fb: &Face, axis: usize) -> Option<Slot> {
-        let (c_a, c_b) = self.facing(fa, fb, axis)?;
+    fn candidate(&self, wa: &Wall, wb: &Wall, axis: usize) -> Option<Slot> {
+        let (c_a, c_b) = self.facing(wa, wb, axis)?;
+        let (fa, fb) = (&wa.face, &wb.face);
         let others: Vec<usize> = (0..3).filter(|&a| a != axis).collect();
         let ov: Vec<f64> = others
             .iter()
@@ -363,14 +479,14 @@ impl<'c, 'a> Scan<'c, 'a> {
         let hi = fa.bb.max[long_axis].min(fb.bb.max[long_axis]);
         let d_lo = fa.bb.min[depth_axis].max(fb.bb.min[depth_axis]);
         let d_hi = fa.bb.max[depth_axis].min(fb.bb.max[depth_axis]);
-        if self.has_smooth_depth_closure(fa, fb, depth_axis, (d_lo, d_hi)) {
+        if self.has_smooth_depth_closure(wa, wb, depth_axis, (d_lo, d_hi)) {
             return None;
         }
         let mut spans: Spans = [(0.0, 0.0); 3];
         spans[axis] = (c_a.min(c_b), c_a.max(c_b));
         spans[long_axis] = (lo, hi);
         spans[depth_axis] = (d_lo, d_hi);
-        if !self.has_void_evidence(spans, long_axis, fa, fb) {
+        if !self.has_void_evidence(spans, long_axis, wa, wb) {
             return None;
         }
         Some(Slot {
@@ -396,12 +512,13 @@ impl<'c, 'a> Scan<'c, 'a> {
     /// are a corner ambiguity and refuse.
     fn floored_candidate(
         &self,
-        fa: &Face,
-        fb: &Face,
+        wa: &Wall,
+        wb: &Wall,
         axis: usize,
         channel_bounds: Option<&Bounds>,
     ) -> Option<(Floored, Vec<usize>)> {
-        let (c_a, c_b) = self.facing(fa, fb, axis)?;
+        let (c_a, c_b) = self.facing(wa, wb, axis)?;
+        let (fa, fb) = (&wa.face, &wb.face);
         let width = (c_b - c_a).abs();
         let others: Vec<usize> = (0..3).filter(|&a| a != axis).collect();
         let mut ranges = [(0.0, 0.0); 3];
@@ -438,7 +555,7 @@ impl<'c, 'a> Scan<'c, 'a> {
                 None => {
                     if width > length + COORD_FLOOR
                         || length >= SLOT_MAX_SPAN_FRAC * self.part_ext[long_axis]
-                        || !self.has_void_evidence(spans, long_axis, fa, fb)
+                        || !self.has_void_evidence(spans, long_axis, wa, wb)
                     {
                         continue;
                     }
@@ -467,7 +584,7 @@ impl<'c, 'a> Scan<'c, 'a> {
                     let (part_lo, part_hi) = (bounds.min[long_axis], bounds.max[long_axis]);
                     if (l_lo - part_lo).abs() > FLOOR_TOL
                         || (l_hi - part_hi).abs() > FLOOR_TOL
-                        || !self.has_void_evidence(spans, long_axis, fa, fb)
+                        || !self.has_void_evidence(spans, long_axis, wa, wb)
                     {
                         continue;
                     }
@@ -497,31 +614,44 @@ impl<'c, 'a> Scan<'c, 'a> {
     }
 }
 
+/// A side wall to pair: one planar face, or the coplanar strips of one split face read as
+/// their union (`face`, named by the first of its faces in the solid's face order).
+struct Wall {
+    face: Face,
+    members: Vec<usize>,
+}
+
 /// What `floored_candidate` builds.
 enum Floored {
     Pocket(Pocket),
     Channel(Channel),
 }
 
+/// Why a group of slot readings refuses: their centres chain beyond the merge tolerance, so
+/// they are not proved one occurrence, and which of them are separate is undecided.
+pub(crate) const SLOT_CHAIN_REFUSAL: &str = "unresolved_colocated_readings";
+
 internal_entry! {
 /// Every through-slot of one solid with the faces it was built from (`_slot_proposals_one`):
 /// unfloored wall pairs and obround ends, merged, arms rejoined, obround ends extended and
-/// corner radii proved. With *strict*, competing cap clusters refuse.
+/// corner radii proved. With *strict*, competing cap clusters refuse. A group of readings
+/// whose centres chain beyond the merge tolerance is published nowhere, so it joins *refused*.
 pub fn slot_proposals(
     ctx: &Context<'_>,
     solid: usize,
     strict: bool,
+    refused: &mut Vec<super::discovery::DiscoveryRefusal>,
 ) -> Result<Vec<Proposal<Slot>>, CompetingCaps> {
     let scan = Scan::new(ctx, solid);
     let mut candidates = Vec::new();
     for (axis, walls) in scan.walls_by_axis() {
         for i in 0..walls.len() {
             for j in i + 1..walls.len() {
-                if let Some(s) = scan.candidate(walls[i], walls[j], axis)
+                if let Some(s) = scan.candidate(&walls[i], &walls[j], axis)
                     && !has_floor(&scan.faces, &s)
                 {
                     candidates.push(Proposal {
-                        planar: BTreeSet::from([walls[i].node, walls[j].node]),
+                        planar: walls[i].members.iter().chain(&walls[j].members).copied().collect(),
                         ..Proposal::new(s)
                     });
                 }
@@ -529,11 +659,11 @@ pub fn slot_proposals(
         }
     }
     candidates.extend(slots_from_ends(&scan.faces, &scan.cylinders));
-    let merged = collapse_collinear_proposals(
-        ctx,
-        solid,
-        merge_proposals_in(candidates, Some(scan.part_ext)),
-    );
+    let merged = merge_proposals_in(candidates, Some(scan.part_ext));
+    refused.extend(merged.chained.into_iter().map(|faces| {
+        super::discovery::DiscoveryRefusal::new(SLOT_CHAIN_REFUSAL, faces)
+    }));
+    let merged = collapse_collinear_proposals(ctx, solid, merged.merged);
     let extended = extend_obround_proposals(merged, &scan.cylinders, strict)?;
     // Supported pockets compete in reconciliation; an unsupported closed floor
     // is still positive evidence against a through-slot, independent of a winner.
@@ -567,13 +697,13 @@ pub fn pocket_proposals(
         for i in 0..walls.len() {
             for j in i + 1..walls.len() {
                 if let Some((Floored::Pocket(p), floors)) =
-                    scan.floored_candidate(walls[i], walls[j], axis, None)
+                    scan.floored_candidate(&walls[i], &walls[j], axis, None)
                 {
                     // A cap is found only where some face covers the footprint, so there is
                     // always at least one floor face here.
                     debug_assert!(!floors.is_empty());
                     candidates.push(Proposal {
-                        planar: BTreeSet::from([walls[i].node, walls[j].node]),
+                        planar: walls[i].members.iter().chain(&walls[j].members).copied().collect(),
                         floors: floors.into_iter().collect(),
                         ..Proposal::new(p)
                     });
@@ -584,7 +714,7 @@ pub fn pocket_proposals(
     candidates.extend(corner_notch_proposals(&scan.faces, &scan.envelope));
     candidates.extend(pockets_from_ends(&scan.faces, &scan.cylinders));
     let extended = extend_obround_proposals(
-        merge_proposals_in(candidates, Some(scan.part_ext)),
+        merge_proposals_in(candidates, Some(scan.part_ext)).merged,
         &scan.cylinders,
         strict,
     )?;
@@ -712,13 +842,15 @@ fn rectangular_boundary(scan: &Scan<'_, '_>, p: &Proposal<Pocket>) -> bool {
 }
 
 /// One channel with its two side walls (low then high along the width axis) and its floor
-/// (`_ChannelProposal`).
+/// (`_ChannelProposal`). A side wall split into coplanar strips is named by its first face;
+/// `pieces` are its other faces (#709).
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct ChannelProposal {
     pub record: Channel,
     pub low_wall: usize,
     pub high_wall: usize,
+    pub pieces: Vec<usize>,
     pub floor: BTreeSet<usize>,
 }
 
@@ -730,10 +862,16 @@ pub fn channel_proposals(ctx: &Context<'_>, solid: usize) -> Vec<ChannelProposal
     for (axis, walls) in scan.walls_by_axis() {
         for i in 0..walls.len() {
             for j in i + 1..walls.len() {
-                let (first, second) = (walls[i], walls[j]);
+                let (first, second) = (&walls[i], &walls[j]);
                 if let Some((Floored::Channel(record), floor)) =
                     scan.floored_candidate(first, second, axis, Some(&scan.envelope))
                 {
+                    let pieces = [first, second]
+                        .iter()
+                        .flat_map(|w| w.members.iter().filter(|&&m| m != w.face.node))
+                        .copied()
+                        .collect();
+                    let (first, second) = (&first.face, &second.face);
                     let (low_wall, high_wall) =
                         if center(&first.bb, axis) <= center(&second.bb, axis) {
                             (first.node, second.node)
@@ -744,6 +882,7 @@ pub fn channel_proposals(ctx: &Context<'_>, solid: usize) -> Vec<ChannelProposal
                         record,
                         low_wall,
                         high_wall,
+                        pieces,
                         floor: floor.into_iter().collect(),
                     });
                 }

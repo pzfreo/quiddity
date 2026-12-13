@@ -86,16 +86,41 @@ internal_entry! {
 /// unique. A directional square record needs a unique body-relative run, too (ADR 0011).
 /// Evidence is combined only after this decision; a face number cannot choose the record.
 pub fn merge_proposals<R: Recess>(proposals: Vec<Proposal<R>>) -> Vec<Proposal<R>> {
-    merge_proposals_in(proposals, None)
+    merge_proposals_in(proposals, None).merged
 }
+}
+
+/// The share of the narrower reading's width within which two readings' centres are one
+/// occurrence. Two disjoint recesses side by side have centres at least the narrower width
+/// apart, so half of it never joins neighbours, however fine their pitch (#700).
+const MERGE_WIDTH_FRACTION: f64 = 0.5;
+
+/// What "the same place" means for a recess of *width*: `MERGE_TOL`, or
+/// `MERGE_WIDTH_FRACTION` of the width where that is smaller, so a neighbour at any pitch is
+/// never within it (#700, #708).
+pub(crate) fn width_merge_tol(width: f64) -> f64 {
+    (MERGE_WIDTH_FRACTION * width).clamp(crate::kernel::geom::COORD_FLOOR, MERGE_TOL)
+}
+
+/// Whether two readings are co-located: centres within the narrower width's merge tolerance.
+fn co_located<R: Recess>(a: &R, b: &R) -> bool {
+    py::dist(&a.region_center(), &b.region_center()) <= width_merge_tol(a.width().min(b.width()))
+}
+
+/// What `merge_proposals_in` keeps, and the faces of each group it could not resolve into
+/// one occurrence because its readings chain beyond the merge tolerance.
+pub(crate) struct Merged<R> {
+    pub merged: Vec<Proposal<R>>,
+    pub chained: Vec<BTreeSet<usize>>,
 }
 
 pub(crate) fn merge_proposals_in<R: Recess>(
     proposals: Vec<Proposal<R>>,
     extents: Option<[f64; 3]>,
-) -> Vec<Proposal<R>> {
+) -> Merged<R> {
     let mut remaining: BTreeSet<usize> = (0..proposals.len()).collect();
     let mut out = Vec::new();
+    let mut chained = Vec::new();
     while let Some(first) = remaining.pop_first() {
         let mut members = vec![first];
         let mut pending = vec![first];
@@ -103,12 +128,7 @@ pub(crate) fn merge_proposals_in<R: Recess>(
             let adjacent: Vec<_> = remaining
                 .iter()
                 .copied()
-                .filter(|&j| {
-                    py::dist(
-                        &proposals[i].record.region_center(),
-                        &proposals[j].record.region_center(),
-                    ) <= MERGE_TOL
-                })
+                .filter(|&j| co_located(&proposals[i].record, &proposals[j].record))
                 .collect();
             for j in adjacent {
                 remaining.remove(&j);
@@ -116,15 +136,18 @@ pub(crate) fn merge_proposals_in<R: Recess>(
                 pending.push(j);
             }
         }
-        // A tolerance chain does not prove one co-located occurrence.
+        // A tolerance chain does not prove one co-located occurrence: the caller reports it.
         if members.iter().any(|&i| {
-            members.iter().any(|&j| {
-                py::dist(
-                    &proposals[i].record.region_center(),
-                    &proposals[j].record.region_center(),
-                ) > MERGE_TOL
-            })
+            members
+                .iter()
+                .any(|&j| !co_located(&proposals[i].record, &proposals[j].record))
         }) {
+            chained.push(
+                members
+                    .iter()
+                    .flat_map(|&i| proposals[i].defining())
+                    .collect(),
+            );
             continue;
         }
         let width = members
@@ -195,7 +218,10 @@ pub(crate) fn merge_proposals_in<R: Recess>(
         out.push(combine(best.record.clone(), &refs));
     }
     out.sort_by(|a, b| width_then_centre(&a.record, &b.record));
-    out
+    Merged {
+        merged: out,
+        chained,
+    }
 }
 
 /// Two square readings may describe one box, but their directional role still needs a
@@ -333,7 +359,7 @@ internal_entry! {
 /// compound is scanned per solid, so faces of separate bodies never combine into one recess.
 pub fn body_scoped<R: Recess, E>(
     ctx: &Context<'_>,
-    scan: impl Fn(&Context<'_>, usize) -> Result<Vec<Proposal<R>>, E>,
+    mut scan: impl FnMut(&Context<'_>, usize) -> Result<Vec<Proposal<R>>, E>,
 ) -> Result<Vec<Proposal<R>>, E> {
     let keys = ctx.body_keys(false);
     let mut out = Vec::new();

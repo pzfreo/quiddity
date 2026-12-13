@@ -1559,3 +1559,67 @@ fn an_edge_by_a_small_spheres_pole_keeps_its_points_on_the_edge() {
         );
     }
 }
+
+/// A quarter ball of radius 0.5 (`quarter_sphere_small`, README): its sphere face is bounded by
+/// two half-meridian edges from pole to pole, each shared with a plane. At 0.001 of the
+/// diagonal an edge's chord from the pole vertex to its next point sags past the deflection at
+/// its middle, so the sphere divided that side alone while the plane kept the chord: four open
+/// sides on the sphere and one on each plane (#686). The side is that edge's chord, kept by
+/// both faces: at 0.001, 0.01 and 0.1 of the diagonal the part meshes watertight, folding
+/// nothing, each face within 1% of its exact area.
+#[test]
+fn a_spheres_edge_chord_from_its_pole_vertex_is_kept_by_both_faces() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/quarter_sphere_small.step");
+    let part = read_step_file(&path).unwrap();
+    for share in [0.001, 0.01, 0.1] {
+        let meshes = part.mesh(share * part.bounds().diagonal(), ANGULAR);
+        assert_eq!(
+            haecceity::mesh::open_edges(&meshes),
+            vec![0; meshes.len()],
+            "{share}"
+        );
+        for (face, mesh) in meshes.iter().enumerate() {
+            let mesh = mesh.as_ref().unwrap();
+            let exact = part.face_moments(face).unwrap().area;
+            assert_eq!(mesh.folded_dropped.0, 0, "{share} face {face}");
+            assert!(
+                (mesh.area() - exact).abs() <= 0.01 * exact,
+                "{share} face {face}: {} against {exact}",
+                mesh.area()
+            );
+        }
+    }
+}
+
+/// A 270° revolve of half an ellipse about its axis (`spheroid_270`, README): its face lies on a
+/// surface of revolution of the whole ellipse, a B-spline closed both ways with a pole at a side
+/// of its v range and one at an interior knot, and runs from pole to pole between two meridian
+/// edges. Its loop was unwrapped the short way round each pole, so the mesh covered the 90°
+/// complement, 66.7% short and kept (#689). At 0.001, 0.01 and 0.1 of the diagonal the part now
+/// meshes watertight, folding nothing, each face within 1.5% of its exact area (the angular
+/// deflection's shortfall at the coarsest).
+#[test]
+fn a_spheroid_over_half_a_turn_meshes_its_own_side_of_the_poles() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/spheroid_270.step");
+    let part = read_step_file(&path).unwrap();
+    for share in [0.001, 0.01, 0.1] {
+        let meshes = part.mesh(share * part.bounds().diagonal(), ANGULAR);
+        assert_eq!(
+            haecceity::mesh::open_edges(&meshes),
+            vec![0; meshes.len()],
+            "{share}"
+        );
+        for (face, mesh) in meshes.iter().enumerate() {
+            let mesh = mesh.as_ref().unwrap();
+            let exact = part.face_moments(face).unwrap().area;
+            assert_eq!(mesh.folded_dropped.0, 0, "{share} face {face}");
+            assert!(
+                (mesh.area() - exact).abs() <= 0.015 * exact,
+                "{share} face {face}: {} against {exact}",
+                mesh.area()
+            );
+        }
+    }
+}

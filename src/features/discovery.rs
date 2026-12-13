@@ -55,6 +55,7 @@ pub(crate) mod tests {
             "pocket_refusals",
             "prismatic_pocket_refusals",
             "section_passage_refusals",
+            "slot_refusals",
             "oriented_slot_refusals",
             "reconciliation_refusals",
             "polygonal_boss_refusals",

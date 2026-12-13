@@ -327,6 +327,7 @@ fn is_refusal_type(record_type: &str) -> bool {
             | "PocketRefusal"
             | "PrismaticPocketRefusal"
             | "SectionPassageRefusal"
+            | "SlotRefusal"
             | "OrientedSlotRefusal"
             | "ReconciliationRefusal"
             | "PolygonalBossRefusal"
@@ -433,6 +434,7 @@ const DISCOVERY_REFUSAL_TYPES: &[(&str, &[&str])] = &[
         "section_recess_source_refusals",
         &["SectionRecessSourceRefusal"],
     ),
+    ("slot_refusals", &["SlotRefusal"]),
     ("oriented_slot_refusals", &["OrientedSlotRefusal"]),
     ("reconciliation_refusals", &["ReconciliationRefusal"]),
     ("polygonal_boss_refusals", &["PolygonalBossRefusal"]),
