@@ -1415,7 +1415,13 @@ impl<'a> PartMesher<'a> {
             route_collapsed(&sheet, &mut points);
             // Both nearest calls return their input when neither axis is periodic.
             if unwrap {
-                let turns = collapsed_turns(&sheet, &points, f.reversed);
+                let mut turns = collapsed_turns(&sheet, &points, f.reversed);
+                for (t, p) in turns
+                    .iter_mut()
+                    .zip(pole_line_turns(&sheet, &mut points, f.reversed))
+                {
+                    *t += p;
+                }
                 for k in 1..points.len() {
                     let (last, here) = (points[k - 1], points[k]);
                     points[k] = (
@@ -1935,6 +1941,14 @@ fn triangulate_face(
     let mut closed: Vec<Vec<BNode>> = Vec::new();
     let mut winding_u: Vec<Vec<BNode>> = Vec::new();
     let mut winding_v: Vec<Vec<BNode>> = Vec::new();
+    let pole_lines = pole_lines(&sheet);
+    let on_line = |n: &BNode, v: f64| (sheet.nearest(n.uv.1, v, 1) - v).abs() <= 1e-9;
+    // Two points at one place along a side collapsed to a point, or along a pole line of a
+    // surface closed both ways (an interior one too, `pole_line_turns`).
+    let along = |a: &BNode, b: &BNode| {
+        along_collapsed(&collapsed, a, b)
+            || (a.uv.0 != b.uv.0 && pole_lines.iter().any(|&v| on_line(a, v) && on_line(b, v)))
+    };
     for (li, lp) in raw.iter().enumerate() {
         let points = &setup.loops[li];
         if points.len() < 2 {
@@ -1953,11 +1967,42 @@ fn triangulate_face(
             alias,
             &poles,
         );
+        // A surface covering itself twice (a whole profile revolved, symmetric about its axis:
+        // each point on both sides of a pole line, half a turn apart) has two sheets of opposite
+        // normals, so the face's side round a pole, the left of its loop seen from su × sv, is
+        // the face on one sheet and its complement on the other. The file's parameter curves name
+        // the sheet; with none of them accepted, inverted from its edges' points alone the loop lands on either, and a 90°
+        // spheroid meshed its 270° complement (#689). Without them the side is not decided.
+        if !setup.selected
+            && nodes
+                .iter()
+                .any(|n| pole_lines.iter().any(|&v| on_line(n, v)))
+            && doubly_covered(&sheet, &pole_lines)
+        {
+            return Err(
+                "its surface covers itself twice and its boundary has no usable \
+                 parameter curves, so the side of its pole it lies on is not decided"
+                    .into(),
+            );
+        }
+        let nodes = route_pole_nodes(
+            nodes,
+            &|n| pole_lines.iter().any(|&v| on_line(n, v)),
+            &|a, b| period[0].is_some_and(|p| (b - a).abs() > 0.5 * p),
+        );
         let (first, last) = (nodes[0], nodes[nodes.len() - 1]);
         let (du, dv) = (last.uv.0 - first.uv.0, last.uv.1 - first.uv.1);
         // Runs once round a periodic direction: ends about a period from where it began.
         let round = |d: f64, axis: usize| period[axis].is_some_and(|p| d.abs() > 0.5 * p);
-        if round(du, 0) && !round(dv, 1) {
+        // A loop on a surface closed both ways that starts and ends at one vertex on a pole line
+        // (`pole_line_turns`) closes along that line, however far round: it does not wind.
+        let pole_closed = period[1].is_some()
+            && first.key.is_some()
+            && first.key == last.key
+            && pole_lines
+                .iter()
+                .any(|&v| on_line(&first, v) && on_line(&last, v));
+        if round(du, 0) && !round(dv, 1) && !pole_closed {
             if raw.len() == 1
                 && let Some(v) = collapsed_closing(&sheet, points, f.reversed)
             {
@@ -1983,7 +2028,7 @@ fn triangulate_face(
         } else if round(dv, 1) && !round(du, 0) {
             winding_v.push(nodes);
         } else {
-            if round(du, 0) || round(dv, 1) {
+            if (round(du, 0) && !pole_closed) || round(dv, 1) {
                 return Err("a boundary loop runs round both directions".into());
             }
             let mut nodes = nodes;
@@ -1997,12 +2042,11 @@ fn triangulate_face(
             }
             // The last point is the first again, unless the loop starts and ends at a vertex on
             // a collapsed side, reached and left at two places along it, and the side from the
-            // point before to the first would jump across the face.
+            // point before to the first would jump across the face, or the two are more than half
+            // a turn apart round a pole line (`pole_line_turns`).
             let n = nodes.len();
-            if !(n > 2
-                && along_collapsed(&collapsed, &first, &last)
-                && strays(&nodes[n - 2], &first))
-            {
+            let wide = period[0].is_some_and(|p| (last.uv.0 - first.uv.0).abs() > 0.5 * p);
+            if !(n > 2 && along(&first, &last) && (strays(&nodes[n - 2], &first) || wide)) {
                 nodes.pop();
             }
             if nodes.len() < 3 {
@@ -2110,14 +2154,14 @@ fn triangulate_face(
             if n > 3
                 && matches!(a.key, Some(Key::Shared(_)))
                 && a.key == b.key
-                && along_collapsed(&collapsed, &a, &b)
+                && along(&a, &b)
                 && !turn(&a, &b)
                 && !strays(&a, &c)
             {
                 polygon[(i + 1) % n].uv = a.uv;
             }
         }
-        dedup_consecutive(polygon, &collapsed);
+        dedup_consecutive(polygon, &along);
         if polygon.len() < 3 {
             return Err("a boundary polygon collapses to fewer than three points".into());
         }
@@ -2135,7 +2179,7 @@ fn triangulate_face(
                 && a.key.is_some()
                 && a.key == b.key
                 && let Some(Key::Shared(point)) = a.key
-                && along_collapsed(&collapsed, &a, &b)
+                && along(&a, &b)
                 && let axis = usize::from(a.uv.0 == b.uv.0)
                 && let length = if axis == 0 {
                     (b.uv.0 - a.uv.0).abs()
@@ -2777,6 +2821,168 @@ fn collapsed_turns(sheet: &Sheet<'_>, points: &[(f64, f64)], reversed: bool) -> 
         }
     }
     turns
+}
+
+/// Per point of a loop on a B-spline surface closed both ways (a whole ellipse revolved, a
+/// spheroid), the whole turn its u takes on top of following on from the point before, where the
+/// loop crosses a line of constant v collapsed to a point (a pole, at the domain's side or at an
+/// interior knot): the face lies on the loop's left, so round the pole it runs -u rising to the
+/// line on a forward face, as `route_singular_points` runs a sphere's. The nearest unwrapping
+/// takes the short way round, and a sector of more than half a turn meshed its complement (a
+/// 270° spheroid 66.7% short, #689). A run going the wrong way has its first point at the
+/// arriving point's u and the rest a turn on from the leaving one's. A run spanning the loop's
+/// ends is left (it closes the polygon, so it follows from the others), and so is a run arriving
+/// and leaving at one u.
+fn pole_line_turns(sheet: &Sheet<'_>, points: &mut [(f64, f64)], reversed: bool) -> Vec<f64> {
+    let n = points.len();
+    let mut turns = vec![0.0; n];
+    let Some(period) = sheet.period[0] else {
+        return turns;
+    };
+    for v in pole_lines(sheet) {
+        let on: Vec<bool> = points
+            .iter()
+            .map(|p| (sheet.nearest(p.1, v, 1) - v).abs() <= 1e-9)
+            .collect();
+        for start in (1..n).filter(|&k| on[k] && !on[k - 1]) {
+            let run = (start..n).take_while(|&k| on[k]).count();
+            if start + run >= n {
+                continue;
+            }
+            let (before, after) = (points[start - 1], points[start + run]);
+            let rising = v > sheet.nearest(before.1, v, 1);
+            let sign = if rising != reversed { -1.0 } else { 1.0 };
+            let d = sheet.nearest(after.0, before.0, 0) - before.0;
+            if d.abs() > 1e-6 * period && d * sign < 0.0 {
+                for m in 0..run {
+                    points[start + m].0 = if m == 0 { before.0 } else { after.0 };
+                }
+                turns[start + 1] = sign * period;
+            }
+        }
+    }
+    turns
+}
+
+/// A B-spline surface closed both ways: its lines of constant v collapsed to a point
+/// (`pole_line_turns`), a line at both ends of the closed v range once. Empty for any other.
+fn pole_lines(sheet: &Sheet<'_>) -> Vec<f64> {
+    let (Some(_), Some(v_period)) = (sheet.period[0], sheet.period[1]) else {
+        return Vec::new();
+    };
+    let mut lines: Vec<f64> = Vec::new();
+    for (along_u, v) in crate::mass::collapsed_lines(sheet.surface) {
+        if along_u
+            && !lines
+                .iter()
+                .any(|&w| (sheet.nearest(v, w, 1) - w).abs() <= 1e-9 * v_period)
+        {
+            lines.push(v);
+        }
+    }
+    lines
+}
+
+/// Whether a B-spline surface closed both ways covers itself twice across a pole line inside its
+/// v range (`pole_lines`): each point away from the poles is also the point half a turn round u
+/// and mirrored across that line (a whole ellipse or circle revolved about its own axis), the
+/// two sheets' normals opposite. Checked at 3 × 8 points off the lines, each inverted from its
+/// mirror image's parameters.
+fn doubly_covered(sheet: &Sheet<'_>, lines: &[f64]) -> bool {
+    let (Surface::Freeform { surface: nurbs, .. }, Some(period)) = (sheet.surface, sheet.period[0])
+    else {
+        return false;
+    };
+    let (u0, _, v0, v1) = nurbs.domain();
+    let (lo, hi) = nurbs.control_bounds();
+    let tol = 1e-9 * geom::dist(lo, hi).max(1e-300);
+    lines.iter().any(|&c| {
+        if c <= v0 || c >= v1 {
+            return false;
+        }
+        let vs: Vec<f64> = (0..8)
+            .map(|k| v0 + (k as f64 + 0.37) / 8.0 * (v1 - v0))
+            .filter(|&v| lines.iter().all(|&w| (v - w).abs() > 1e-3 * (v1 - v0)))
+            .collect();
+        !vs.is_empty()
+            && (0..3).all(|i| {
+                let u = u0 + (i as f64 + 0.21) / 3.0 * period;
+                vs.iter().all(|&v| {
+                    let p = sheet.value(u, v);
+                    let mirror = sheet.wrapped(u + 0.5 * period, 2.0 * c - v);
+                    sheet.surface.parameters(p, Some(mirror)).is_some_and(|q| {
+                        geom::dist(sheet.value(q.0, q.1), p) <= tol
+                            && (sheet.nearest(q.1, v, 1) - v).abs() > 1e-6 * (v1 - v0)
+                    })
+                })
+            })
+    })
+}
+
+/// A loop's nodes with each visit to a pole line (`pole_lines`, *on*) that turns more than half
+/// a turn round it (*wide*, as `pole_line_turns` makes the face's way round) running along it
+/// from where the loop arrives to where it leaves, as `route_collapsed` routes a collapsed
+/// side's: a lone node there is two, at the arriving and leaving nodes' u, and in a longer run
+/// the first takes the arriving u and the rest the leaving one's. A run spanning the loop's ends
+/// has its last node at the arriving u and the rest the leaving one's. The pole's point and key
+/// are kept. Left to the polygon's sides, the turn was a diagonal cutting across the whole
+/// sector between them (#689). A narrower visit is left as it was.
+fn route_pole_nodes(
+    mut nodes: Vec<BNode>,
+    on: &dyn Fn(&BNode) -> bool,
+    wide: &dyn Fn(f64, f64) -> bool,
+) -> Vec<BNode> {
+    let n = nodes.len();
+    if n < 3 || !nodes.iter().any(on) || nodes.iter().all(on) {
+        return nodes;
+    }
+    // The run spanning the loop's ends.
+    if on(&nodes[0]) && on(&nodes[n - 1]) {
+        let head = (0..n).take_while(|&k| on(&nodes[k])).count();
+        let tail = (0..n).rev().take_while(|&k| on(&nodes[k])).count();
+        let (arriving, leaving) = (nodes[n - 1 - tail].uv.0, nodes[head].uv.0);
+        if wide(arriving, leaving) {
+            for (k, node) in nodes.iter_mut().enumerate() {
+                if k < head || k > n - tail {
+                    node.uv.0 = leaving;
+                } else if k == n - tail {
+                    node.uv.0 = arriving;
+                }
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(n + 4);
+    let mut k = 0;
+    while k < n {
+        if !on(&nodes[k]) || k == 0 {
+            out.push(nodes[k]);
+            k += 1;
+            continue;
+        }
+        let run = (k..n).take_while(|&j| on(&nodes[j])).count();
+        if k + run >= n {
+            out.extend_from_slice(&nodes[k..]);
+            break;
+        }
+        let (arriving, leaving) = (nodes[k - 1].uv.0, nodes[k + run].uv.0);
+        if wide(arriving, leaving) {
+            let at = |node: BNode, u: f64| BNode {
+                uv: (u, node.uv.1),
+                ..node
+            };
+            out.push(at(nodes[k], arriving));
+            if run == 1 {
+                out.push(at(nodes[k], leaving));
+            }
+            for &node in &nodes[k + 1..k + run] {
+                out.push(at(node, leaving));
+            }
+        } else {
+            out.extend_from_slice(&nodes[k..k + run]);
+        }
+        k += run;
+    }
+    out
 }
 
 /// The collapsed side (`collapsed_lines`) along which a loop running once round u closes: the
@@ -3528,12 +3734,9 @@ fn inside_collapsed(
 /// Consecutive points that are one (the same edge point, or the same parameters) are kept once,
 /// round the closed polygon too; a vertex's two uses at two places along a collapsed side are
 /// both kept (`along_collapsed`).
-fn dedup_consecutive(polygon: &mut Vec<BNode>, collapsed: &Collapsed) {
+fn dedup_consecutive(polygon: &mut Vec<BNode>, along: &dyn Fn(&BNode, &BNode) -> bool) {
     let same = |a: &BNode, b: &BNode| {
-        a.uv == b.uv
-            || (matches!(a.key, Some(Key::Shared(_)))
-                && a.key == b.key
-                && !along_collapsed(collapsed, a, b))
+        a.uv == b.uv || (matches!(a.key, Some(Key::Shared(_))) && a.key == b.key && !along(a, b))
     };
     polygon.dedup_by(|b, a| same(a, b));
     while polygon.len() > 1 && same(&polygon[0], &polygon[polygon.len() - 1]) {
@@ -3660,7 +3863,9 @@ fn strip(
             return Err("a loop running round the surface does not return to its start".into());
         }
         lp.pop();
-        dedup_consecutive(&mut lp, &([None; 2], [None; 2]));
+        dedup_consecutive(&mut lp, &|a, b| {
+            along_collapsed(&([None; 2], [None; 2]), a, b)
+        });
         if lp.len() < 2 {
             return Err("a loop running round the surface collapses".into());
         }
@@ -4195,6 +4400,10 @@ struct Mesher<'a> {
     /// The sides of constant v of a B-spline surface closed in u that collapse to a point
     /// (`collapsed_lines`), with its parameter ranges: the normal there is taken just inside.
     collapsed: Option<(Collapsed, (f64, f64, f64, f64))>,
+    /// On a B-spline surface closed both ways, its pole lines (`pole_lines`), the mean v of the
+    /// face's boundary points, and a millionth of the v range: on a line the normal is taken that
+    /// far toward the face's side of it (the side of that mean), as `collapsed`'s is (#689).
+    pole_step: Option<(Vec<f64>, f64, f64)>,
     /// Per triangulation face and side, the last tie test `triangles` made there: the four
     /// vertices it tested and whether they tied. Refinement asks for the triangles every round
     /// and most sides keep their four vertices from one round to the next (#409).
@@ -4234,6 +4443,17 @@ impl<'a> Mesher<'a> {
                         ends[usize::from(v != v0)] = Some(v);
                     }
                     (ends != [None; 2]).then(|| (([None; 2], ends), nurbs.domain()))
+                }
+                _ => None,
+            },
+            pole_step: match surface.surface {
+                Surface::Freeform { surface: nurbs, .. } => {
+                    let lines = pole_lines(&surface);
+                    let count = polygons.iter().map(Vec::len).sum::<usize>();
+                    let mean =
+                        polygons.iter().flatten().map(|n| n.uv.1).sum::<f64>() / count as f64;
+                    let (_, _, v0, v1) = nurbs.domain();
+                    (!lines.is_empty() && count > 0).then_some((lines, mean, 1e-6 * (v1 - v0)))
                 }
                 _ => None,
             },
@@ -4326,6 +4546,13 @@ impl<'a> Mesher<'a> {
             let inside = self
                 .collapsed
                 .and_then(|(collapsed, domain)| inside_collapsed(&collapsed, domain, (u, v)));
+            let inside = inside.or_else(|| {
+                let (lines, mean, h) = self.pole_step.as_ref()?;
+                lines
+                    .iter()
+                    .any(|&c| (self.surface.nearest(uv.1, c, 1) - c).abs() <= 1e-9)
+                    .then(|| self.surface.wrapped(uv.0, uv.1 + h.copysign(mean - uv.1)))
+            });
             let (du, dv) = match inside {
                 Some((a, b)) => {
                     let (_, du, dv) = evaluator.borrow_mut().mesh_point_and_partials(a, b);

@@ -334,3 +334,12 @@ touching the axis, revolved as B-spline surfaces; faces 2 and 3 (area 22.4253 ea
 the half-spaces x < 0 and y < 0. Its sphere face (area π/4 = 0.7853981634) is bounded by two
 half-meridian edges running from pole to pole, each shared with a plane face (half-discs of
 area π/8 = 0.3926990817).
+
+## 270° spheroid (#689)
+
+`spheroid_270.step` is an original synthetic fixture under Apache-2.0, built by
+`spheroid_270.py` (build123d 0.11.1, OCCT 7.9 STEP export): half an ellipse of semi-axes 0.5
+across the z axis and 1 along it, revolved 270° about z. Its curved face (area 4.0272066240 by
+`Part::face_moments` and the prolate spheroid's closed form × 3/4) lies on a surface of
+revolution of the whole ellipse and runs from pole to pole between two meridian edges, each
+shared with a plane face (half-ellipses of area π/4 = 0.7853981634).
