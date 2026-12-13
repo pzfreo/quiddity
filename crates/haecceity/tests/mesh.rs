@@ -249,6 +249,24 @@ fn edge_points_between_samples_sit_at_their_own_parameters() {
     );
 }
 
+/// A circle edge that starts at a sphere's pole kept one chord from the pole to a point a
+/// millimetre out, across the samples inside the pole's window: the cap filled the gap between
+/// that chord and the surface with fins folded against it, and the mesh was open there (#635).
+/// The samples at the window's edge are now kept, and the cut ball meshes watertight.
+#[test]
+fn an_edge_from_a_sphere_pole_is_kept_to_the_pole_window() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/sphere_cut_through_pole.step");
+    let part = read_step_file(&path).unwrap();
+    let meshes = part.mesh(deflection(&part), ANGULAR);
+    for m in &meshes {
+        let m = m.as_ref().unwrap();
+        assert_eq!(m.folded_dropped.0, 0);
+        assert!(m.converged);
+    }
+    assert_eq!(haecceity::mesh::open_edges(&meshes), vec![0; meshes.len()]);
+}
+
 /// A face whose refinement converges but whose triangles left out folded still cover more than
 /// 2% of its meshed area is refused, as one that stops short is (#717): the B-spline crease
 /// folded 5° from itself leaves out 3.3% of it.

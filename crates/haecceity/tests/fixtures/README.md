@@ -371,3 +371,12 @@ unchanged (SHA-256 `fc2f1977f9dac2b8b82c9a146c954bb5ed618812e79e59d8653b867433a5
 control rows equal, so x = 20u² up to u = 0.5 along each row. The top is flat, its normal
 (−2, −1, 20): its area is 20√405 = 402.4922359…, and the slab's volume 2600. Its edges along x
 are straight lines, and their parameter curves run as √x.
+
+## Sphere cut through its pole (#635)
+
+`sphere_cut_through_pole.step` is brep-conformance 3.0.1 (MIT/Apache-2.0, synthetic) case
+`booleans/degenerate/sphere-cut-beside-or-through-a-pole`, file
+`sphere-pole-cuts-5aab06beb325a672.e27c39020ee2dc7f.step`, written by springrep, unchanged
+(SHA-256 `9e7de6170190a5f0f3afbae206401e4912fbf02e9855e97a60909d21624a9a32`): a ball of radius
+10 cut by a plane 7.071 from its centre whose circle (radius 7.071) runs through the sphere's
+pole, where its one vertex lies. Face 0 is the spherical cap, face 1 the plane disc.
