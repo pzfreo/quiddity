@@ -603,6 +603,18 @@ fn winners(group: &Group, wins: impl Fn(&Faces) -> bool) -> Vec<usize> {
 /// Passages pooled under one slot grouping key (axis and section): their indices and walls.
 type Pool<'a> = ((&'static str, &'a [V2]), Vec<usize>, Faces);
 
+/// The corners of a closed section: its vertices where the boundary turns. A vertex between
+/// two collinear edges (exactly, on the section's 3-decimal grid) is not one.
+fn corners(section: &[V2]) -> usize {
+    let n = section.len();
+    (0..n)
+        .filter(|&i| {
+            let (a, b, c) = (section[(i + n - 1) % n], section[i], section[(i + 1) % n]);
+            (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]) != 0.0
+        })
+        .count()
+}
+
 /// The recess families' cascading precedence (`reconcile_recess_candidates`).
 #[allow(clippy::too_many_arguments)]
 fn recesses(
@@ -722,11 +734,14 @@ fn recesses(
     }
 
     // Non-rectangular passages' walls pooled by their exact (axis, section) grouping key, in
-    // first-seen order; four-sided passages are tested on their own below.
+    // first-seen order; four-sided passages are tested on their own below. Sides are the
+    // section's corners: a wall split into coplanar faces adds a vertex, not a side (#709).
     let groupings: Vec<Option<(&'static str, &[V2], usize)>> = evidence
         .passage_compatibility
         .iter()
-        .map(grouping_from_view)
+        .map(|view| {
+            grouping_from_view(view).map(|(axis, section, _)| (axis, section, corners(section)))
+        })
         .collect();
     let mut pooled: Vec<Pool> = Vec::new();
     for (i, grouping) in groupings.iter().enumerate() {

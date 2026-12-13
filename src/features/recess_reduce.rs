@@ -95,12 +95,16 @@ pub fn merge_proposals<R: Recess>(proposals: Vec<Proposal<R>>) -> Vec<Proposal<R
 /// apart, so half of it never joins neighbours, however fine their pitch (#700).
 const MERGE_WIDTH_FRACTION: f64 = 0.5;
 
-/// Whether two readings are co-located: centres within `MERGE_TOL`, or within
-/// `MERGE_WIDTH_FRACTION` of the narrower width where that is smaller.
+/// What "the same place" means for a recess of *width*: `MERGE_TOL`, or
+/// `MERGE_WIDTH_FRACTION` of the width where that is smaller, so a neighbour at any pitch is
+/// never within it (#700, #708).
+pub(crate) fn width_merge_tol(width: f64) -> f64 {
+    (MERGE_WIDTH_FRACTION * width).clamp(crate::kernel::geom::COORD_FLOOR, MERGE_TOL)
+}
+
+/// Whether two readings are co-located: centres within the narrower width's merge tolerance.
 fn co_located<R: Recess>(a: &R, b: &R) -> bool {
-    let tol = (MERGE_WIDTH_FRACTION * a.width().min(b.width()))
-        .clamp(crate::kernel::geom::COORD_FLOOR, MERGE_TOL);
-    py::dist(&a.region_center(), &b.region_center()) <= tol
+    py::dist(&a.region_center(), &b.region_center()) <= width_merge_tol(a.width().min(b.width()))
 }
 
 /// What `merge_proposals_in` keeps, and the faces of each group it could not resolve into

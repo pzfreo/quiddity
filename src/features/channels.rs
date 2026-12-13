@@ -38,7 +38,10 @@ fn sort_key(a: &Channel, b: &Channel) -> Ordering {
 fn occurrence(proposal: &ChannelProposal) -> Occurrence<Channel> {
     Occurrence {
         record: proposal.record.clone(),
-        defining: vec![proposal.low_wall, proposal.high_wall],
+        defining: [proposal.low_wall, proposal.high_wall]
+            .into_iter()
+            .chain(proposal.pieces.iter().copied())
+            .collect(),
         context: proposal.floor.iter().copied().collect(),
     }
 }
@@ -163,6 +166,7 @@ mod tests {
                         record: record.clone(),
                         low_wall,
                         high_wall,
+                        pieces: Vec::new(),
                         floor: BTreeSet::from([9]),
                     };
                     let mut proposals = vec![proposal(1, 2), proposal(3, 4)];
