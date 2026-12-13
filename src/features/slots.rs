@@ -3,6 +3,7 @@
 //! recognised per solid.
 
 use super::Context;
+use super::discovery::Analysis;
 use super::evidence::{EvidenceError, Occurrence, common_valid_solid};
 use super::recess_core::slot_proposals;
 use super::recess_reduce::{Proposal, body_scoped};
@@ -142,12 +143,21 @@ internal_entry! {
 /// Every slot with its faces, in (width, centre) order. Competing cap clusters skip the
 /// ambiguous occurrence on this record path; the evidence path returns `CompetingCaps`.
 pub fn discover(ctx: &Context<'_>) -> Vec<Occurrence<Slot>> {
-    body_scoped(ctx, |ctx, solid| slot_proposals(ctx, solid, false))
-        .unwrap_or_else(|_| unreachable!("only a strict scan refuses"))
-        .into_iter()
-        .map(occurrence)
-        .collect()
+    analyse(ctx).accepted
 }
+}
+
+/// [`discover`], with a refusal for each group of readings not proved one occurrence.
+pub(crate) fn analyse(ctx: &Context<'_>) -> Analysis<Slot> {
+    let mut refusals = Vec::new();
+    let accepted = body_scoped(ctx, |ctx, solid| {
+        slot_proposals(ctx, solid, false, &mut refusals)
+    })
+    .unwrap_or_else(|_| unreachable!("only a strict scan refuses"))
+    .into_iter()
+    .map(occurrence)
+    .collect();
+    Analysis { accepted, refusals }
 }
 
 internal_entry! {
@@ -155,7 +165,9 @@ internal_entry! {
 /// faces without one valid solid and one record given two face sets on one solid; a record
 /// found twice from the same faces is published once.
 pub fn discover_verified(ctx: &Context<'_>) -> Result<Vec<Occurrence<Slot>>, EvidenceError> {
-    let proposals = body_scoped(ctx, |ctx, solid| slot_proposals(ctx, solid, true))
+    let proposals = body_scoped(ctx, |ctx, solid| {
+        slot_proposals(ctx, solid, true, &mut Vec::new())
+    })
         .map_err(|_| EvidenceError::CompetingCaps)?;
     let mut pending: Vec<(Occurrence<Slot>, usize)> = Vec::new();
     for proposal in proposals {
@@ -229,5 +241,34 @@ mod tests {
         let mut faces = slot.defining.clone();
         claim_rectangular_end_walls(&inward, &slot.record, &mut faces);
         assert_eq!(faces, slot.defining);
+    }
+
+    /// #700: openings at a pitch under the absolute merge tolerance are separate slots,
+    /// not one chained group dropped without a reason.
+    #[test]
+    fn fine_pitch_comb_openings_are_each_a_slot() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/fine_pitch_comb.step.gz");
+        let part = crate::read_step_file(&path).unwrap();
+        let found = analyse(&Context::new(&part));
+        assert!(found.refusals.is_empty(), "{:?}", found.refusals);
+        let mut centres: Vec<f64> = found
+            .accepted
+            .iter()
+            .map(|s| *s.record.w_center.raw())
+            .collect();
+        centres.sort_by(f64::total_cmp);
+        assert_eq!(centres.len(), 8);
+        // Openings 0.2 wide on a 0.4 pitch, the first centred 0.3 from the x = 0 edge.
+        for (k, c) in centres.iter().enumerate() {
+            assert!(
+                (c - (0.3 + 0.4 * k as f64)).abs() < 1e-6,
+                "opening {k} at {c}"
+            );
+        }
+        for s in &found.accepted {
+            assert!((s.record.width - 0.2).abs() < 1e-6 && (s.record.length - 17.).abs() < 1e-6);
+            assert_eq!(s.defining.len(), 2);
+        }
     }
 }

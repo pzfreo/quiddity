@@ -410,6 +410,8 @@
     "tests/fixtures/filleted_box_one_edge.step": "aa5813e8bb2d6966eb137b9afc636625069179a5d8baa8468a5034dadc7be8f1",
     "tests/fixtures/filleted_plate_with_holes.step": "d5ad2cc3c627a8ccd5171c2ab4fa1f7f948858f6f866080d268897e2bbf89a08",
     "tests/fixtures/filleted_stepped_shaft.step": "f076385408f7f77a51d84764896b79879e3447709666f6d8825d8a0c810e58fc",
+    "tests/fixtures/fine_pitch_comb.README.md": "d9b188d38b0bf24f77e4cd4efdec551385816faa9b6db94d5d9e3ae397f99c1e",
+    "tests/fixtures/fine_pitch_comb.step.gz": "87dc19873d653a596548fcf5cbb5b6b2cc91fae3d518543b80b07491a1a78ba2",
     "tests/fixtures/flat_floor_controls.step.gz": "0dc05229fb8af5d792538c51396139911010a067605b55b09778e39df8347ca4",
     "tests/fixtures/flat_floor_patterns.step.gz": "97889759623a22cea1dd86378f9bcd4acfcb8ff2a11343c4fabfa2ac586257f2",
     "tests/fixtures/flats.README.md": "2c6e60fed69649f8eccec2899033ffde024c96579badecb6b7151027d27797b5",
@@ -970,5 +972,5 @@
     "planner_parity.json.gz": "77dd7055bc401692435d0562a614ace1899a3237b76e8b298cb81f340130c276",
     "pmi.json.gz": "ca2db5a080cf3dede9162cd0d948578b28e5fa1757f739aa853536727a10132b"
   },
-  "source_commit": "b95c7ab41256f8d41b9cc8f44fed4e02c7bd37b2"
+  "source_commit": "74c2a1b0f6fe053a55bf4b77151cd93440bf5389"
 }
