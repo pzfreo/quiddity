@@ -70,7 +70,7 @@ const KNOWN_FOLDED: &[(&str, f64, &str)] = &[
     (
         "cadgenbench_inputs/cgb242.step.gz",
         0.1,
-        "torus cusps as in cgb207 (faces 422, 426, 429, 430: the chord along the top circle \
+        "torus cusps as in cgb207 (faces 422, 426, 429: the chord along the top circle \
          cannot be divided, its samples stray past the circle), and slivers at B-spline corners",
     ),
     (
@@ -114,6 +114,9 @@ const KNOWN_REFUSALS: &[(&str, &[usize])] = &[
         &[3, 16, 138, 140],
     ),
     ("cadgenbench_inputs/cgb202.step.gz", &[399]),
+    // A torus cusp as in KNOWN_FOLDED: refinement converges, but the triangles left out folded
+    // against the chord along the top circle cover 5.3% of its meshed area (#717).
+    ("cadgenbench_inputs/cgb242.step.gz", &[430]),
     ("inventory_refusal/14052.step.gz", &[1]),
 ];
 
@@ -227,6 +230,21 @@ fn an_unconverged_ribbon_is_meshed_once() {
 /// an angular deflection of 0.1 the cap stops it within ten deflections of the surface, but its
 /// triangles left out folded cover 3.3% of it and those kept cover 5.6% more than its exact
 /// area: it is refused too, and not meshed again either (#671).
+/// A face whose refinement converges but whose triangles left out folded still cover more than
+/// 2% of its meshed area is refused, as one that stops short is (#717): the B-spline crease
+/// folded 5° from itself leaves out 3.3% of it.
+#[test]
+fn a_converged_face_folded_over_a_material_share_is_refused() {
+    let part =
+        read_step_file(&common::fixtures().join("bspline_crease_coincident.step.gz")).unwrap();
+    let meshes = part.mesh(deflection(&part), ANGULAR);
+    let refusal = meshes[0].as_ref().unwrap_err();
+    assert_eq!(
+        refusal.reason,
+        "its mesh folds back over a material share of it"
+    );
+}
+
 #[test]
 fn a_face_far_off_at_the_vertex_cap_is_refused() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

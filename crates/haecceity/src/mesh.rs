@@ -50,7 +50,9 @@
 //! than its edges' samples' chords sag across it), whose refinement the vertex cap stops while
 //! the surface is still more than ten deflections off, whose refinement stops short with its
 //! mesh folded over a material share of it (triangles left out folded over 2% of it, or those
-//! kept covering 1% beyond its exact area), or whose periodic loops cannot be cut is
+//! kept covering 1% beyond its exact area), whose converged mesh still leaves out triangles
+//! folded over more than 2% of it once its folded chords are divided, or whose periodic loops
+//! cannot be cut is
 //! refused with the reason
 //! ([`MeshRefusal`]). No patch is guessed, and no face is dropped silently.
 //!
@@ -94,16 +96,38 @@ const FAR_OFF: f64 = 10.0;
 /// cap, or near the surface in deflections when they are coarse, and was kept 29–90% off its
 /// area (#671).
 const FOLDS_OVER: &str = "its refinement stalls with its mesh folded over a material share of it";
-/// The share of an unconverged face's meshed area (kept and left out) its triangles left out
-/// folded may cover for its mesh to be kept: an unconverged rim fillet's two folds cover 1.04%.
+/// The share of a face's meshed area (kept and left out) its triangles left out folded may
+/// cover for its mesh to be kept: an unconverged rim fillet's two folds cover 1.04%.
 const FOLDED_SHARE: f64 = 0.02;
+/// Why a face whose refinement met the deflections is refused when, after its edge chords were
+/// divided where triangles folded on them, its triangles left out folded still cover more than
+/// [`FOLDED_SHARE`] of its meshed area: what is kept has holes where they were, and stands
+/// askew over the rest (a B-spline slab top 31% folded was kept, #717).
+const FOLDED: &str = "its mesh folds back over a material share of it";
 /// How far an unconverged face's kept triangles may cover beyond its exact area, as a share of
 /// it, for its mesh to be kept.
 const OVER_COVER: f64 = 0.01;
 /// Whether a face's refinement stopped it in a way its edges' spatial samples would not change
 /// (`Part::mesh` does not mesh it again with them).
 fn stalled(why: &str) -> bool {
-    why == TOO_FINE || why == FOLDS_OVER
+    why == TOO_FINE || why == FOLDS_OVER || why == FOLDED
+}
+
+/// `result` refused ([`FOLDED`]) if its triangles left out folded cover more than
+/// [`FOLDED_SHARE`] of the face's meshed area. A face that did not converge was held to this
+/// test already, where its refinement stopped ([`FOLDS_OVER`]); a converged face is held to it
+/// on its final mesh, once its folded chords have been divided.
+fn folded_over(result: Meshed) -> Meshed {
+    match &result {
+        Ok((mesh, _, _))
+            if mesh.converged
+                && mesh.folded_dropped.1 > 0.0
+                && mesh.folded_dropped.1 > FOLDED_SHARE * (mesh.area() + mesh.folded_dropped.1) =>
+        {
+            Err(FOLDED.into())
+        }
+        _ => result,
+    }
 }
 /// A face's mesh, with the edge samples (edge, sample) it asks its edges to keep (see
 /// `PartMesher::force_splits`), or why it was refused.
@@ -737,7 +761,7 @@ impl PartMesher<'_> {
                 return Err(why);
             }
         }
-        result.map(|(mesh, _, _)| mesh)
+        folded_over(result).map(|(mesh, _, _)| mesh)
     }
 
     /// Keeps, in each edge's plan, the samples the meshed faces asked for: one inside each
@@ -942,7 +966,7 @@ impl PartMesher<'_> {
         }
         out.into_iter()
             .map(|r| {
-                r.unwrap_or_else(|| Err("the face was not meshed".into()))
+                folded_over(r.unwrap_or_else(|| Err("the face was not meshed".into())))
                     .map(|(mesh, _, _)| mesh)
                     .map_err(|reason| MeshRefusal { reason })
             })
