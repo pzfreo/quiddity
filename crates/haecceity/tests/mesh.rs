@@ -70,7 +70,7 @@ const KNOWN_FOLDED: &[(&str, f64, &str)] = &[
     (
         "cadgenbench_inputs/cgb242.step.gz",
         0.1,
-        "torus cusps as in cgb207 (faces 422, 426, 429, 430: the chord along the top circle \
+        "torus cusps as in cgb207 (faces 422, 426, 429: the chord along the top circle \
          cannot be divided, its samples stray past the circle), and slivers at B-spline corners",
     ),
     (
@@ -114,6 +114,9 @@ const KNOWN_REFUSALS: &[(&str, &[usize])] = &[
         &[3, 16, 138, 140],
     ),
     ("cadgenbench_inputs/cgb202.step.gz", &[399]),
+    // A torus cusp as in KNOWN_FOLDED: refinement converges, but the triangles left out folded
+    // against the chord along the top circle cover 5.3% of its meshed area (#717).
+    ("cadgenbench_inputs/cgb242.step.gz", &[430]),
     ("inventory_refusal/14052.step.gz", &[1]),
 ];
 
@@ -217,6 +220,47 @@ fn an_unconverged_ribbon_is_meshed_once() {
     assert!(
         tie_work <= 200_000,
         "tie-breaking work {tie_work} on the unconverged face"
+    );
+}
+
+/// A line edge on a B-spline whose parameter runs unevenly along it (a repeated control row:
+/// x = 20u² from u = 0) has only its two ends as samples, and its points between them sat at
+/// even u, up to 5 mm from where they are: a triangle in each of 13 columns folded, 31% of the
+/// face (#717). Each point now sits at its own parameters, and the slab meshes watertight with
+/// the face's exact area, 20√405.
+#[test]
+fn edge_points_between_samples_sit_at_their_own_parameters() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/slab_top_still_row.step");
+    let part = read_step_file(&path).unwrap();
+    let meshes = part.mesh(deflection(&part), ANGULAR);
+    let top = meshes[1].as_ref().unwrap();
+    assert_eq!(top.folded_dropped.0, 0);
+    let exact = 20.0 * 405f64.sqrt();
+    assert!((top.area() - exact).abs() <= 1e-9 * exact, "{}", top.area());
+    for (k, &(u, v)) in top.uv.iter().enumerate() {
+        let off = geom::dist(part.faces[1].surface.value(u, v), top.points[k]);
+        assert!(off <= 1e-9, "point {k} at ({u}, {v}) is {off:.3e} off");
+    }
+    assert!(meshes.iter().all(|m| m.is_ok()));
+    assert_eq!(
+        haecceity::mesh::open_edges(&meshes).iter().sum::<usize>(),
+        0
+    );
+}
+
+/// A face whose refinement converges but whose triangles left out folded still cover more than
+/// 2% of its meshed area is refused, as one that stops short is (#717): the B-spline crease
+/// folded 5° from itself leaves out 3.3% of it.
+#[test]
+fn a_converged_face_folded_over_a_material_share_is_refused() {
+    let part =
+        read_step_file(&common::fixtures().join("bspline_crease_coincident.step.gz")).unwrap();
+    let meshes = part.mesh(deflection(&part), ANGULAR);
+    let refusal = meshes[0].as_ref().unwrap_err();
+    assert_eq!(
+        refusal.reason,
+        "its mesh folds back over a material share of it"
     );
 }
 

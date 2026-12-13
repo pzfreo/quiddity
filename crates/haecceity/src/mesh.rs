@@ -50,7 +50,9 @@
 //! than its edges' samples' chords sag across it), whose refinement the vertex cap stops while
 //! the surface is still more than ten deflections off, whose refinement stops short with its
 //! mesh folded over a material share of it (triangles left out folded over 2% of it, or those
-//! kept covering 1% beyond its exact area), or whose periodic loops cannot be cut is
+//! kept covering 1% beyond its exact area), whose converged mesh still leaves out triangles
+//! folded over more than 2% of it once its folded chords are divided, or whose periodic loops
+//! cannot be cut is
 //! refused with the reason
 //! ([`MeshRefusal`]). No patch is guessed, and no face is dropped silently.
 //!
@@ -94,16 +96,38 @@ const FAR_OFF: f64 = 10.0;
 /// cap, or near the surface in deflections when they are coarse, and was kept 29–90% off its
 /// area (#671).
 const FOLDS_OVER: &str = "its refinement stalls with its mesh folded over a material share of it";
-/// The share of an unconverged face's meshed area (kept and left out) its triangles left out
-/// folded may cover for its mesh to be kept: an unconverged rim fillet's two folds cover 1.04%.
+/// The share of a face's meshed area (kept and left out) its triangles left out folded may
+/// cover for its mesh to be kept: an unconverged rim fillet's two folds cover 1.04%.
 const FOLDED_SHARE: f64 = 0.02;
+/// Why a face whose refinement met the deflections is refused when, after its edge chords were
+/// divided where triangles folded on them, its triangles left out folded still cover more than
+/// [`FOLDED_SHARE`] of its meshed area: what is kept has holes where they were, and stands
+/// askew over the rest (a B-spline slab top 31% folded was kept, #717).
+const FOLDED: &str = "its mesh folds back over a material share of it";
 /// How far an unconverged face's kept triangles may cover beyond its exact area, as a share of
 /// it, for its mesh to be kept.
 const OVER_COVER: f64 = 0.01;
 /// Whether a face's refinement stopped it in a way its edges' spatial samples would not change
 /// (`Part::mesh` does not mesh it again with them).
 fn stalled(why: &str) -> bool {
-    why == TOO_FINE || why == FOLDS_OVER
+    why == TOO_FINE || why == FOLDS_OVER || why == FOLDED
+}
+
+/// `result` refused ([`FOLDED`]) if its triangles left out folded cover more than
+/// [`FOLDED_SHARE`] of the face's meshed area. A face that did not converge was held to this
+/// test already, where its refinement stopped ([`FOLDS_OVER`]); a converged face is held to it
+/// on its final mesh, once its folded chords have been divided.
+fn folded_over(result: Meshed) -> Meshed {
+    match &result {
+        Ok((mesh, _, _))
+            if mesh.converged
+                && mesh.folded_dropped.1 > 0.0
+                && mesh.folded_dropped.1 > FOLDED_SHARE * (mesh.area() + mesh.folded_dropped.1) =>
+        {
+            Err(FOLDED.into())
+        }
+        _ => result,
+    }
 }
 /// A face's mesh, with the edge samples (edge, sample) it asks its edges to keep (see
 /// `PartMesher::force_splits`), or why it was refused.
@@ -737,7 +761,7 @@ impl PartMesher<'_> {
                 return Err(why);
             }
         }
-        result.map(|(mesh, _, _)| mesh)
+        folded_over(result).map(|(mesh, _, _)| mesh)
     }
 
     /// Keeps, in each edge's plan, the samples the meshed faces asked for: one inside each
@@ -942,7 +966,7 @@ impl PartMesher<'_> {
         }
         out.into_iter()
             .map(|r| {
-                r.unwrap_or_else(|| Err("the face was not meshed".into()))
+                folded_over(r.unwrap_or_else(|| Err("the face was not meshed".into())))
                     .map(|(mesh, _, _)| mesh)
                     .map_err(|reason| MeshRefusal { reason })
             })
@@ -3141,6 +3165,7 @@ fn loop_nodes(
     poles: &Poles<'_>,
 ) -> Vec<BNode> {
     let lp = &part.faces[face].loops[li];
+    let lp_surface = &part.faces[face].surface;
     let shared = |e: usize, index: usize, plan: &Plan| boundary_point(part, alias, e, index, plan);
     let mut out: Vec<BNode> = Vec::with_capacity(points.len());
     // The previous point's edge sample: (edge, sample, its parameters).
@@ -3172,19 +3197,22 @@ fn loop_nodes(
             && ps.abs_diff(sample) == 1
         {
             // A point on the chord between two samples sits at its place along their parameter
-            // chord (inverting it instead could land anywhere on a collapsed side or a seam).
+            // chord (inverting it instead could land anywhere on a collapsed side or a seam),
+            // moved on a freeform surface to where it is (see `between_uvs`).
             let segment = ps.min(sample);
             let (from, to) = if sample > ps { (puv, uv) } else { (uv, puv) };
             let inside = &plan.between[segment];
+            let places: Vec<(V3, f64)> = inside.iter().map(|&(i, t)| (plan.points[i], t)).collect();
+            let uvs = between_uvs(lp_surface, from, to, &places);
             for step in 0..inside.len() {
                 let position = if sample < ps {
                     inside.len() - 1 - step
                 } else {
                     step
                 };
-                let (index, t) = inside[position];
+                let index = inside[position].0;
                 out.push(BNode {
-                    uv: (from.0 + t * (to.0 - from.0), from.1 + t * (to.1 - from.1)),
+                    uv: uvs[position],
                     point: plan.points[index],
                     key: Some(Key::Shared(shared(e, index, plan))),
                 });
@@ -3200,6 +3228,61 @@ fn loop_nodes(
         previous = Some((e, sample, uv));
     }
     out
+}
+
+/// The parameters of the points `inside` a chord between two edge samples at `from` and `to`
+/// (each a point and its fraction along the chord, in order): their places along the parameter
+/// chord, or on a freeform surface, where every one of them lies on the surface (to 1e-9 of its
+/// distance from the origin, plus 1e-9) at parameters inverted from that place, inside the
+/// chord's parameter box and in order along it, those parameters. A line edge between two
+/// samples on a B-spline whose parameter runs unevenly along it (a repeated control row, u² from
+/// its end) put its points at even u, up to 5 mm from where they are; triangles from them to
+/// the surface's own points folded over a third of the face (#717). A chord standing off the
+/// surface (its edge curves away between the samples, across a crease or a fold) keeps the
+/// parameter chord's places: inverting a point off the surface can land anywhere, on a
+/// collapsed side, across a seam or on the other sheet of a fold.
+fn between_uvs(
+    surface: &Surface,
+    from: (f64, f64),
+    to: (f64, f64),
+    inside: &[(V3, f64)],
+) -> Vec<(f64, f64)> {
+    let seeds: Vec<(f64, f64)> = inside
+        .iter()
+        .map(|&(_, t)| (from.0 + t * (to.0 - from.0), from.1 + t * (to.1 - from.1)))
+        .collect();
+    let Surface::Freeform { surface: nurbs, .. } = surface else {
+        return seeds;
+    };
+    let on = |uv: (f64, f64), p: V3| {
+        geom::dist(nurbs.value(uv.0, uv.1), p) <= 1e-9 * (1.0 + geom::norm(p))
+    };
+    if inside.iter().zip(&seeds).all(|(&(p, _), &uv)| on(uv, p)) {
+        return seeds;
+    }
+    let (lo, hi) = (
+        (from.0.min(to.0), from.1.min(to.1)),
+        (from.0.max(to.0), from.1.max(to.1)),
+    );
+    let margin = 1e-9 * (1.0 + lo.0.abs().max(lo.1.abs()).max(hi.0.abs()).max(hi.1.abs()));
+    let along =
+        |uv: (f64, f64)| (uv.0 - from.0) * (to.0 - from.0) + (uv.1 - from.1) * (to.1 - from.1);
+    let mut found = Vec::with_capacity(inside.len());
+    let mut last = along(from);
+    for (&(p, _), &seed) in inside.iter().zip(&seeds) {
+        let (u, v) = nurbs.invert(p, Some(seed));
+        if u < lo.0 - margin || u > hi.0 + margin || v < lo.1 - margin || v > hi.1 + margin {
+            return seeds;
+        }
+        let uv = (u.clamp(lo.0, hi.0), v.clamp(lo.1, hi.1));
+        let place = along(uv);
+        if !on(uv, p) || place <= last {
+            return seeds;
+        }
+        last = place;
+        found.push(uv);
+    }
+    if last < along(to) { found } else { seeds }
 }
 
 /// A boundary polyline's place on a surface, for [`thin`]: each point's parameters and normal
