@@ -601,7 +601,7 @@ impl<'c, 'a> Scan<'c, 'a> {
 }
 
 /// A side wall to pair: one planar face, or the coplanar strips of one split face read as
-/// their union (`face`, named by its first member).
+/// their union (`face`, named by the first of its faces in the solid's face order).
 struct Wall {
     face: Face,
     members: Vec<usize>,
@@ -852,9 +852,9 @@ pub fn channel_proposals(ctx: &Context<'_>, solid: usize) -> Vec<ChannelProposal
                 if let Some((Floored::Channel(record), floor)) =
                     scan.floored_candidate(first, second, axis, Some(&scan.envelope))
                 {
-                    let pieces = first.members[1..]
+                    let pieces = [first, second]
                         .iter()
-                        .chain(&second.members[1..])
+                        .flat_map(|w| w.members.iter().filter(|&&m| m != w.face.node))
                         .copied()
                         .collect();
                     let (first, second) = (&first.face, &second.face);
