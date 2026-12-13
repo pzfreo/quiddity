@@ -360,3 +360,14 @@ across the z axis and 1 along it, revolved 270° about z. Its curved face (area 
 `Part::face_moments` and the prolate spheroid's closed form × 3/4) lies on a surface of
 revolution of the whole ellipse and runs from pole to pole between two meridian edges, each
 shared with a plane face (half-ellipses of area π/4 = 0.7853981634).
+
+## Slab under a B-spline top with a repeated control row (#717)
+
+`slab_top_still_row.step` is brep-conformance 3.0.1 (MIT/Apache-2.0, synthetic) case
+`step/read-each-kind-of-spline-surface`, file
+`fixture-slab-top-still-row-733b4aff4f0289b6.1792a23d36a0bb68.step`, written by springrep,
+unchanged (SHA-256 `fc2f1977f9dac2b8b82c9a146c954bb5ed618812e79e59d8653b867433a5eb92`): a
+20 × 20 slab whose top is a degree (2, 1) B-spline face over its whole domain, its first two
+control rows equal, so x = 20u² up to u = 0.5 along each row. The top is flat, its normal
+(−2, −1, 20): its area is 20√405 = 402.4922359…, and the slab's volume 2600. Its edges along x
+are straight lines, and their parameter curves run as √x.
