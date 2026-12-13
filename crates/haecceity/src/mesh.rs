@@ -1672,6 +1672,29 @@ impl<'a> PartMesher<'a> {
                 if let Some((k, p)) = pole {
                     add(&mut at, k.min(j - 1), 0.5, p);
                 }
+                // The samples either side of the window, which every face has parameters for,
+                // are kept: the chord into the pole is then the window's width. Left as one
+                // chord from farther out, the face filled the gap between it and the surface
+                // with fins standing on the side, each folded against the surface (#635).
+                let window = (i + 1..j).filter(|&k| skip[k]);
+                // Only where the edge runs through a sphere's pole (to the chord tolerance): kept
+                // also where it passes beside one inside the window, or by a horn torus's
+                // apex, the samples refused faces or folded others that had meshed clean.
+                let through = views.iter().any(|(setup, _, _, _)| {
+                    matches!(setup.sheet.surface, Surface::Sphere { .. })
+                        && singular_points(&setup.sheet)
+                            .iter()
+                            .any(|&(_, p)| (i..=j).any(|k| geom::dist(samples[k], p) <= boundary))
+                });
+                if through && let (Some(first), Some(last)) = (window.clone().next(), window.last())
+                {
+                    if first - 1 > i {
+                        add(&mut at, first - 1, 0.0, samples[first - 1]);
+                    }
+                    if last + 1 < j {
+                        add(&mut at, last + 1, 0.0, samples[last + 1]);
+                    }
+                }
                 continue;
             }
             if pieces <= 1 {
