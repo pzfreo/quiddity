@@ -223,13 +223,6 @@ fn an_unconverged_ribbon_is_meshed_once() {
     );
 }
 
-/// The same ribbon at a tenth of that deflection: the vertex cap stops its refinement while
-/// the surface still lies more than ten deflections from the mesh, so the face is refused
-/// rather than meshed with folds over much of it, and it is not meshed again with its edges'
-/// spatial samples, which would not change that (#638). At a hundred times that deflection and
-/// an angular deflection of 0.1 the cap stops it within ten deflections of the surface, but its
-/// triangles left out folded cover 3.3% of it and those kept cover 5.6% more than its exact
-/// area: it is refused too, and not meshed again either (#671).
 /// A line edge on a B-spline whose parameter runs unevenly along it (a repeated control row:
 /// x = 20u² from u = 0) has only its two ends as samples, and its points between them sat at
 /// even u, up to 5 mm from where they are: a triangle in each of 13 columns folded, 31% of the
@@ -271,6 +264,13 @@ fn a_converged_face_folded_over_a_material_share_is_refused() {
     );
 }
 
+/// The same ribbon at a tenth of that deflection: the vertex cap stops its refinement while
+/// the surface still lies more than ten deflections from the mesh, so the face is refused
+/// rather than meshed with folds over much of it, and it is not meshed again with its edges'
+/// spatial samples, which would not change that (#638). At a hundred times that deflection and
+/// an angular deflection of 0.1 the cap stops it within ten deflections of the surface, but its
+/// triangles left out folded cover 3.3% of it and those kept cover 5.6% more than its exact
+/// area: it is refused too, and not meshed again either (#671).
 #[test]
 fn a_face_far_off_at_the_vertex_cap_is_refused() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
