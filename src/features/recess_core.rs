@@ -503,14 +503,20 @@ enum Floored {
     Channel(Channel),
 }
 
+/// Why a group of slot readings refuses: their centres chain beyond the merge tolerance, so
+/// they are not proved one occurrence, and which of them are separate is undecided.
+pub(crate) const SLOT_CHAIN_REFUSAL: &str = "unresolved_colocated_readings";
+
 internal_entry! {
 /// Every through-slot of one solid with the faces it was built from (`_slot_proposals_one`):
 /// unfloored wall pairs and obround ends, merged, arms rejoined, obround ends extended and
-/// corner radii proved. With *strict*, competing cap clusters refuse.
+/// corner radii proved. With *strict*, competing cap clusters refuse. A group of readings
+/// whose centres chain beyond the merge tolerance is published nowhere, so it joins *refused*.
 pub fn slot_proposals(
     ctx: &Context<'_>,
     solid: usize,
     strict: bool,
+    refused: &mut Vec<super::discovery::DiscoveryRefusal>,
 ) -> Result<Vec<Proposal<Slot>>, CompetingCaps> {
     let scan = Scan::new(ctx, solid);
     let mut candidates = Vec::new();
@@ -529,11 +535,11 @@ pub fn slot_proposals(
         }
     }
     candidates.extend(slots_from_ends(&scan.faces, &scan.cylinders));
-    let merged = collapse_collinear_proposals(
-        ctx,
-        solid,
-        merge_proposals_in(candidates, Some(scan.part_ext)),
-    );
+    let merged = merge_proposals_in(candidates, Some(scan.part_ext));
+    refused.extend(merged.chained.into_iter().map(|faces| {
+        super::discovery::DiscoveryRefusal::new(SLOT_CHAIN_REFUSAL, faces)
+    }));
+    let merged = collapse_collinear_proposals(ctx, solid, merged.merged);
     let extended = extend_obround_proposals(merged, &scan.cylinders, strict)?;
     // Supported pockets compete in reconciliation; an unsupported closed floor
     // is still positive evidence against a through-slot, independent of a winner.
@@ -584,7 +590,7 @@ pub fn pocket_proposals(
     candidates.extend(corner_notch_proposals(&scan.faces, &scan.envelope));
     candidates.extend(pockets_from_ends(&scan.faces, &scan.cylinders));
     let extended = extend_obround_proposals(
-        merge_proposals_in(candidates, Some(scan.part_ext)),
+        merge_proposals_in(candidates, Some(scan.part_ext)).merged,
         &scan.cylinders,
         strict,
     )?;
