@@ -1496,3 +1496,89 @@ fn a_seam_walked_out_and_back_costs_no_inner_integrals() {
     relative(volume, pi * 10.0, 1e-13);
     relative(area, 2.0 * pi * 10.0 + 2.0 * pi, 1e-13);
 }
+
+/// A part of the pinned corpus, as read (public mass) and as recognition reads it
+/// (`quiddity FILE`).
+fn corpus_part(file: &str) -> Option<haecceity::Part> {
+    let Some(dir) = common::corpus_dir() else {
+        assert!(std::env::var_os("QUIDDITY_CORPUS_REQUIRED").is_none());
+        return None;
+    };
+    Some(read_step_file(&dir.join(file)).unwrap())
+}
+
+fn corpus_recognition_part(file: &str) -> Option<haecceity::Part> {
+    corpus_part(file).map(haecceity::Part::into_recognition_part)
+}
+
+/// #726: a straight chord bounds a cylinder and two B-spline faces beside it. The chord sits on
+/// each B-spline face (to 5e-9) but its helix pcurve on the cylinder, the edge's master, lies
+/// its sagitta (5.3e-6) away. Integrated on that neighbour's pcurve, faces 3 and 143 read
+/// 5.55e-4 and 5.58e-3 low; on their projected edges they have their converged areas
+/// (closest-point projection, two methods at 40 digits agreeing to 2e-18).
+#[test]
+fn a_neighbours_stray_master_leaves_a_face_on_its_projected_edges() {
+    let Some(part) = corpus_recognition_part("cadgenbench/threaded_connector_109.step") else {
+        return;
+    };
+    relative(
+        part.face_mass(3).unwrap()[0],
+        6.282_909_025_574_594e-4,
+        1e-9,
+    );
+    relative(
+        part.face_mass(143).unwrap()[0],
+        2.947_672_864_201_095_6e-5,
+        1e-9,
+    );
+}
+
+/// #726: cgb207 face 80, a fillet of radius 1 whose two arcs have their masters on a sphere and a
+/// B-spline beside it; the sphere's strays 0.048 mm from its arc, while all four edges lie on
+/// the fillet's cylinder to 2e-11. Integrated on the neighbours' pcurves it read 2.2% high; its
+/// area is the angle between its lines times their length, 1.4033482476 × 1.4598312049 (the
+/// edges' own Green's integral agrees to 8e-13).
+#[test]
+fn a_fillet_on_its_own_cylinder_ignores_a_strayed_neighbour_master() {
+    let Some(part) = corpus_recognition_part("cadgenbench_inputs/cgb207.step") else {
+        return;
+    };
+    relative(part.face_mass(80).unwrap()[0], 2.048_651_563_243, 1e-9);
+}
+
+/// #726: public mass (the STEP master boundary) takes the same projected edges where an edge's
+/// master lies on a neighbour: cgb207 face 80 read 2.0929, 2.2% high, through the sphere's pcurve.
+#[test]
+fn public_face_mass_ignores_a_neighbours_master() {
+    let Some(part) = corpus_part("cadgenbench_inputs/cgb207.step") else {
+        return;
+    };
+    relative(part.face_mass(80).unwrap()[0], 2.048_651_563_243, 1e-9);
+}
+
+/// #726: faces whose edges' masters lie on neighbours, against converged two-method references
+/// for the region of each face's own surface bounded by its projected edges (40 digits; the two
+/// methods agree to 7e-21 to 1.2e-9). Main integrated them on the neighbours' pcurves (1.3e-2 to
+/// 6.9e-2 mm off their edges): +8.6e-2, +2.65e-2, -2.15e-3, -1.09e-2, -1.15e-1 and -2.62e-2.
+/// cgb242 554's reference closes its vertex gaps (up to 8.9e-5 mm) straight in parameters, which
+/// leaves 1e-9; cgb242 792 has an edge 1.5e-2 mm off its surface, which leaves its projected
+/// area defined to about 1e-5. The pole faces cgb243 543 and cgb242 517 keep a known shortfall
+/// of their projected path beside a collapsed side (#729: -1.5e-3 and -1.4e-4).
+#[test]
+fn faces_with_neighbour_masters_have_their_projected_areas() {
+    let (Some(cgb243), Some(cgb242), Some(cgb202)) = (
+        corpus_recognition_part("cadgenbench_inputs/cgb243.step.gz"),
+        corpus_recognition_part("cadgenbench_inputs/cgb242.step.gz"),
+        corpus_recognition_part("cadgenbench_inputs/cgb202.step.gz"),
+    ) else {
+        return;
+    };
+    let area = |part: &haecceity::Part, face: usize| part.face_mass(face).unwrap()[0];
+    relative(area(&cgb243, 490), 1.148_989_416_602_13, 1e-9);
+    relative(area(&cgb242, 554), 0.012_782_961_847_262, 2e-9);
+    relative(area(&cgb242, 792), 2.681_379_252_472_71, 1e-5);
+    relative(area(&cgb202, 1231), 40.998_880_594_095_3, 1e-9);
+    // #729: the projected path beside a pole.
+    relative(area(&cgb243, 543), 0.544_375_677_866_29, 2e-3);
+    relative(area(&cgb242, 517), 2.471_591_105_897_98, 2e-4);
+}

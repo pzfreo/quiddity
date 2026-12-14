@@ -377,7 +377,8 @@ fn selected_area_centroid_and_projected_area_agree_on_mixed_loops() {
 
 #[test]
 fn mixed_and_transferred_edges_measure_the_same_simple_region() {
-    for (height, area, usable) in [("0.04", 1. - 0.04 / 3., true), ("2.4", 1., false)] {
+    // A bow of 0.0012 (6e-4 from the edge) stays within the file's 1e-3 (#730).
+    for (height, area, usable) in [("0.0012", 1. - 0.0012 / 3., true), ("2.4", 1., false)] {
         let local = plane().replace("(0.5,0.0004)", &format!("(0.5,{height})"));
         let spatial = entity(&local, 142, "SURFACE_CURVE('',#135,(#141),.CURVE_3D.)");
         let other_plane = local.replace(
@@ -416,8 +417,10 @@ fn a_declared_boundary_can_enclose_a_spatial_hole() {
         );
     }
     extra += "#220=EDGE_LOOP('',(#216,#217,#218,#219));\n#221=FACE_BOUND('',#220,.F.);\n";
-    // The outer pcurve bows inward while the explicit square hole stays fixed.
-    let text = plane().replace("(0.5,0.0004)", "(0.5,0.04)").replace(
+    // The outer pcurve bows inward while the explicit square hole stays fixed. Its bow, 6e-4,
+    // stays within the file's 1e-3: a pcurve straying further from an edge on the plane would
+    // leave the face to its 3D edges (#730).
+    let text = plane().replace("(0.5,0.0004)", "(0.5,0.0012)").replace(
         "#159=ADVANCED_FACE('',(#158)",
         &(extra + "#159=ADVANCED_FACE('',(#221,#158)"),
     );
@@ -427,7 +430,7 @@ fn a_declared_boundary_can_enclose_a_spatial_hole() {
     for (data, marked) in [(text, 1), (mislabeled, 0)] {
         let p = crate::step::read_step(data.as_bytes()).unwrap();
         assert_eq!(p.outer_bounds.get(&0), Some(&marked));
-        assert!((p.face_mass(0).unwrap()[0] - (0.75 - 0.04 / 3.)).abs() < 1e-12);
+        assert!((p.face_mass(0).unwrap()[0] - (0.75 - 0.0012 / 3.)).abs() < 1e-12);
     }
 }
 
