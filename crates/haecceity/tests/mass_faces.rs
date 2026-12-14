@@ -342,21 +342,29 @@ fn a_narrow_pit_in_a_spline_face_is_measured_and_a_void_crossing_it_refused() {
 /// span (24 points, 8 sub-panels; 4 sub-panels agree to 7e-14).
 #[test]
 fn a_c0_knot_across_the_outer_parameter_keeps_the_exact_area() {
-    for (name, want) in [
-        ("bspline_kink_v.step.gz", 23.250386198258425),
-        ("bspline_kink_v_flat.step.gz", 2.4213967365234996),
+    for (name, want, tolerance) in [
+        ("bspline_kink_v.step.gz", 23.250386198258425, 1e-12),
+        ("bspline_kink_v_flat.step.gz", 2.4213967365234996, 1e-12),
         // Folded back on itself at the crease, its other sheet within 3e-4 of the boundary:
         // how close each side's inversion lands does not tell which side a point is on.
-        ("bspline_fold_rational.step.gz", 2.03964895830801),
+        ("bspline_fold_rational.step.gz", 2.03964895830801, 1e-12),
         // #649: a 5° crease made from two coincident control rows at a double knot, not a
         // knot of full multiplicity (72% too little before).
-        ("bspline_crease_coincident.step.gz", 2.2941991863922766),
+        (
+            "bspline_crease_coincident.step.gz",
+            2.2941991863922766,
+            1e-12,
+        ),
         // #657: the same crease with no two rows coinciding: 1e-9 of the net apart, and one
         // column 0.01 mm further (72% too little before). The reference is graded toward v = 0.5.
-        ("bspline_crease_near.step.gz", 2.296556916518097),
+        ("bspline_crease_near.step.gz", 2.296556916518097, 1e-12),
+        // #667: a 30° near-coincident crease with weights over 0.01–100 and no pcurves. Its
+        // side u = 1 was held at both corners for 1e-12 of v, and lost those strips (4.0e-10
+        // too little before); it is now 1.6e-12 low, as its integrand's 1.8e-12 round-off allows.
+        ("bspline_crease_rational.step.gz", 2.241714496006074, 3e-12),
     ] {
         let part = read_step_file(&common::fixtures().join(name)).unwrap();
-        relative(part.face_mass(0).unwrap()[0], want, 1e-12);
+        relative(part.face_mass(0).unwrap()[0], want, tolerance);
     }
 }
 

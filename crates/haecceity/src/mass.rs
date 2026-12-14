@@ -1116,7 +1116,24 @@ fn foot_by(
         }
         *x == lo || *x == hi
     };
-    let (on_u, on_v) = (snap(&mut u, u0, u1, spans.0), snap(&mut v, v0, v1, spans.1));
+    let inverted = (u, v);
+    let (mut on_u, mut on_v) = (snap(&mut u, u0, u1, spans.0), snap(&mut v, v0, v1, spans.1));
+    // Within round-off of two sides, only the parameter nearer its side is put on it, and the
+    // other is refined along that side below: it reaches its own side only if the point lies
+    // there. Snapped onto the corner, a point on one side within 1e-12 of the other was held in
+    // both parameters and its velocity was zero, so the strip of the boundary integral between
+    // the corner and that point was lost (#667: an edge along u = 1 of a rational face, whose
+    // corner weights make the integrand 240 and 660 there, missed 1e-12 at each end, 4.0e-10
+    // of the face's area).
+    if on_u && on_v {
+        let off = |x: f64, lo: f64, hi: f64| (x - lo).abs().min((hi - x).abs()) / (hi - lo);
+        let (du, dv) = (off(inverted.0, u0, u1), off(inverted.1, v0, v1));
+        if dv > du {
+            (v, on_v) = (inverted.1, false);
+        } else if du > dv {
+            (u, on_u) = (inverted.0, false);
+        }
+    }
     if on_u == on_v {
         return Some((u, v));
     }
