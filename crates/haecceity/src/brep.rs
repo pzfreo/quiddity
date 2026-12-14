@@ -401,6 +401,8 @@ pub(super) struct FaceCache {
     /// The side net's verdict on the published mass ([`Part::net_refusal`]).
     pub(super) net: OnceLock<Option<&'static str>>,
     pub(super) sphere_patch: OnceLock<Option<Box<super::mass::SpherePatch>>>,
+    /// The strips closing the face's copies of its edges onto their 3D curves (#670).
+    pub(super) strips: OnceLock<Box<super::mass::FaceStrips>>,
     pub(super) moments: OnceLock<Option<super::mass::FaceMoments>>,
     pub(super) raw_moments: OnceLock<super::mass::RawMoments>,
     pub(super) file_integrals_carried: OnceLock<()>,

@@ -294,7 +294,7 @@ fn truck_master_bore_repairs_only_proved_inward_normals() {
     close(
         "truck_master_shaft_hole.step.gz repaired mixed volume",
         part.solid_mass(0).unwrap().0,
-        46140.658347174205,
+        46139.133655855076,
     );
     assert!(part.solid_is_valid(0));
     for (i, f) in part.faces.iter().enumerate() {

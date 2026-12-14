@@ -45,9 +45,19 @@ pub fn sample_edge(curve: &Curve, start: V3, end: V3, same_sense: bool, closed: 
     let n = match curve {
         Curve::Line { .. } => return vec![start, end],
         Curve::Nurbs(_) => INITIAL_SEGMENTS,
-        _ => ((b - a).abs() / (TAU / 4.0) * INITIAL_SEGMENTS as f64)
-            .ceil()
-            .max(4.0) as usize,
+        // A whole number of segments (a half or a full turn) is that number however the
+        // parameters' round-off falls: a ceiling on round-off would sample a semicircle in 32
+        // segments or 33 by where the part lies.
+        _ => {
+            let segments = (b - a).abs() / (TAU / 4.0) * INITIAL_SEGMENTS as f64;
+            let whole = segments.round();
+            let segments = if (segments - whole).abs() <= 1e-9 * whole.max(1.0) {
+                whole
+            } else {
+                segments.ceil()
+            };
+            segments.max(4.0) as usize
+        }
     };
     let breaks = interior_breaks(curve, (a, b));
     let params: Vec<f64> = (0..=n).map(|i| a + (b - a) * i as f64 / n as f64).collect();
@@ -318,6 +328,17 @@ mod tests {
             },
             radius: 1.0,
         }
+    }
+
+    /// A semicircle's ends carry round-off (where the part lies moves it); either side of
+    /// exactly half a turn it is sampled alike, not in 32 segments one way and 33 the other.
+    #[test]
+    fn a_half_turn_is_sampled_alike_either_side_of_round_off() {
+        let start = [1.0, 0.0, 0.0];
+        let count =
+            |dy: f64| sample_edge(&unit_circle(), start, [-1.0, dy, 0.0], true, false).len();
+        assert_eq!(count(1e-14), count(-1e-14));
+        assert_eq!(count(-1e-14), count(0.0));
     }
 
     #[test]

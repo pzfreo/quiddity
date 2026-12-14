@@ -297,6 +297,23 @@ The seam edge is the surface's v = 0 row with its inner control points nudged ±
 the tube, alternately, as a sweep's separately fitted seam curve strays from the iso-line.
 Volume 10π = 31.41592653589793, area 22π = 69.11503837897544.
 
+## Cylinder sliver (#670)
+
+`cylinder_sliver.step` is brep-conformance 3.0.1 (MIT/Apache-2.0, synthetic) case
+`booleans/tolerance/crossing-cylinders-overlapping-by-a-hair`, file
+`crossing-near-tangent-3fa5af7a9fbb45fe.289c92b260eec16d.step`, written by springrep, unchanged
+(SHA-256 `fd35ede1fca93f51126e08e8b9df829c2b365812a17d27c0c508ca103bf82a96`): the lens where two
+perpendicular cylinders (radii 5.343465483890151 and 5.142610477007706, axes
+10.486043828802815 apart) overlap by about 3.2e-5 mm. Its two faces share one closed B-spline
+edge, each with its own pcurve; the two lifts lie about 1e-11 mm apart.
+
+The exact values in `a_cylinder_sliver_is_its_exact_lens` are the lens of the two cylinders as
+written, computed with mpmath at 50 digits (closed-form inner integrals, tanh-sinh outer) by the
+independent #670 checker (`compute_lib.cyl_mp` and `assemble`), for the file as written and for
+the copy whose CARTESIAN_POINTs are moved by (−40, 25, 7) and written back as shortest
+round-trip decimals, as the test does. Volumes 1.7003197999544108e-8 and 1.7003198001660769e-8
+(the translated copy's coordinates round differently).
+
 ## Tiny caps beside a collapsed side (#643, #644)
 
 `lemon_tip.step` is brep-conformance 3.0.1 (MIT/Apache-2.0, synthetic) case

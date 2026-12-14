@@ -262,9 +262,14 @@ fn check_expectation(
 
 /// Specify #271: fingerprints stored by quiddity 0.5.5 (`fingerprint/4`, made as
 /// `tests/fixtures/correspondence/README.md` says) are read by this quiddity, and the unchanged
-/// part is reported unchanged.
+/// part keeps every face and feature.
+///
+/// Its verdict is `changed`, by one size, deliberately: #670 closes the drilled void's shell
+/// (faces 361–363), so its volume is now 27.0630 mm³ where 0.5.5 stored the open shell's 27.0961.
+/// An independent quadrature over the analytic drill cone and bore gives 27.063152. The maintainer
+/// ruled that such answers are re-checked once, with no fingerprint version bump.
 #[test]
-fn stored_earlier_fingerprints_of_an_unchanged_part_give_verdict_unchanged() {
+fn stored_earlier_fingerprints_of_an_unchanged_part_keep_its_faces_and_features() {
     let Some(dir) = common::corpus_dir() else {
         assert!(std::env::var_os("QUIDDITY_CORPUS_REQUIRED").is_none());
         return;
@@ -285,9 +290,24 @@ fn stored_earlier_fingerprints_of_an_unchanged_part_give_verdict_unchanged() {
     assert_eq!(c.fingerprint_version, correspondence::FINGERPRINT_VERSION);
     assert_eq!(
         c.verdict,
-        correspondence::Verdict::Unchanged,
+        correspondence::Verdict::Changed,
         "{:?}",
         c.alignment
+    );
+    let changed: Vec<(&str, Vec<&str>)> = c
+        .features
+        .iter()
+        .filter(|e| !e.changes.is_empty())
+        .map(|e| {
+            (
+                e.old.as_str(),
+                e.changes.keys().map(String::as_str).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        changed,
+        [("interior_voids/0", vec!["sizes.estimated_volume"])]
     );
     assert_eq!(
         c.face_map(),

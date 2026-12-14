@@ -538,10 +538,13 @@ fn truck_master_shaft_has_outward_mass_and_exact_caps() {
     }
     // Off-surface bore intersection curves (up to 0.12 mm) make the shaft volume
     // intrinsically ambiguous by about 2e-4; analytic design intent is 46139.110 mm³.
-    // These pins specify this quadrature's convention, not that geometric uncertainty.
+    // These pins specify this quadrature's convention, not that geometric uncertainty:
+    // the faces' copies of those curves closed by the strips to the curves themselves (#670;
+    // as an open shell, the volume read 46140.658 about the vertices' mean and 46140.380
+    // about the centroid, the centroid 1.3e-4 off the shaft's axis, now 3.5e-6).
     let (volume, area) = part.solid_mass(0).unwrap();
     assert!(
-        (volume - 46140.658347174205).abs() <= 1e-6 * 5.187457999658829,
+        (volume - 46139.133655855076).abs() <= 1e-6 * 5.187457999658829,
         "{volume}"
     );
     assert!(
@@ -549,14 +552,14 @@ fn truck_master_shaft_has_outward_mass_and_exact_caps() {
         "{area}"
     );
     let (v, c) = part.volume_centroid().unwrap();
-    relative(v, 46140.3795561635, 1e-9);
+    relative(v, 46139.13164257426, 1e-9);
     assert!(
         geom::dist(
             c,
             [
-                39.36041247055186,
-                -4.339035384208806e-5,
-                -0.00011897503090313706
+                39.3597010802026,
+                -4.2433348562490293e-7,
+                -3.444667557816548e-6
             ]
         ) < 1e-9
     );
@@ -564,7 +567,8 @@ fn truck_master_shaft_has_outward_mass_and_exact_caps() {
 
 /// Face moments and the solid's volume and centroid share one integration per face; neither
 /// depends on which is asked first, and both keep the values the two separate integrations
-/// gave (pinned from before they were shared, to round-off).
+/// gave (pinned from before they were shared, to round-off; the volume and centroid since with
+/// the strips closing the faces' copies of its edges, #670).
 #[test]
 fn face_moments_and_volume_centroid_share_one_integration() {
     let path = common::fixtures().join("ap242/nist/nist_stc_10_asme1_ap242-e2.stp.gz");
@@ -580,10 +584,10 @@ fn face_moments_and_volume_centroid_share_one_integration() {
         assert_eq!(centroid_first.face_moments(face), *want, "face {face}");
     }
     let close = |a: f64, b: f64| (a - b).abs() <= 1e-12 * b.abs().max(1.0);
-    assert!(close(volume, 188312.77072775364));
+    assert!(close(volume, 188312.87199199037));
     for (a, b) in centre
         .iter()
-        .zip([84.00764760460824, 14.608745222541721, 37.4990086816463])
+        .zip([84.00768953918595, 14.608748833649102, 37.49901333974308])
     {
         assert!(close(*a, b), "{centre:?}");
     }
@@ -737,12 +741,12 @@ fn spherical_solid_measurements() {
         assert_eq!(step.matches(rim).count(), 1, "{name}");
         for (source, shift, centre_tolerance) in [
             (moved.to_owned(), offset, 1e-12),
-            // Exceed the file's uncertainty and exercise the checked UV flux.
-            (
-                moved.replace("1.E-12", "1.E-6"),
-                geom::scale(offset, 1e6),
-                3e-12,
-            ),
+            // Exceed the file's uncertainty and exercise the checked UV flux. The faces' copies
+            // of the moved rim, closed by the strips to it (#670), bound the same lens: the
+            // lens is nil thick at its rim, so moving its rim along the spheres moves neither
+            // its volume nor its centroid at first order (nor its centroid at second, by
+            // symmetry). As an open shell its centroid moved with the rim.
+            (moved.replace("1.E-12", "1.E-6"), [0.0; 3], 3e-12),
         ] {
             let perturbed = haecceity::read_step(step.replace(rim, &source).as_bytes()).unwrap();
             check(
@@ -1384,6 +1388,82 @@ fn far_from_origin_thin_wall_is_refused() {
     let moved = part.transformed_carrying_integrals(&at).unwrap();
     assert!(moved.solid_mass(0).is_none() && moved.volume_centroid().is_none());
     assert!(moved.solid_inertia(0).is_none());
+}
+
+/// Two cylinders crossing by a hair (brep-conformance 3.0.1, #670): a lens of 1.7e-8 mm³ whose two
+/// faces each integrate their own copy of its one closed edge, lifted from their own pcurves. The
+/// copies stray about 1e-11 mm apart, and that open ribbon left the volume 2.8e-7 and the inertia
+/// 5e-7 off, wherever it was measured from. Closed, the solid is its exact lens (README), at the
+/// file's placement and translated by (−40, 25, 7).
+#[test]
+fn a_cylinder_sliver_is_its_exact_lens() {
+    let text = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/cylinder_sliver.step"),
+    )
+    .unwrap();
+    // Every CARTESIAN_POINT moved by `by`, written back as the shortest round-trip decimal.
+    let moved = |by: [f64; 3]| {
+        let mut out = String::new();
+        for line in text.lines() {
+            match line.split_once("CARTESIAN_POINT('',(") {
+                Some((head, rest)) => {
+                    let (xyz, tail) = rest.split_once("))").unwrap();
+                    let xyz: Vec<String> = xyz
+                        .split(',')
+                        .zip(by)
+                        .map(|(x, d)| format!("{:?}", x.parse::<f64>().unwrap() + d))
+                        .collect();
+                    out += &format!("{head}CARTESIAN_POINT('',({})){tail}\n", xyz.join(","));
+                }
+                None => out += &format!("{line}\n"),
+            }
+        }
+        out
+    };
+    // The exact lens of each file as written (README): volume, centroid z, and the inertia
+    // tensor's diagonal (its products vanish).
+    let cases = [
+        (
+            [0.0, 0.0, 0.0],
+            1.7003197999544108e-08,
+            5.343449417842512,
+            [
+                9.731305021349717e-13,
+                9.365515526362407e-13,
+                1.9096798603564773e-12,
+            ],
+        ),
+        (
+            [-40.0, 25.0, 7.0],
+            1.7003198001660767e-08,
+            12.34344941784251,
+            [
+                9.731305023166835e-13,
+                9.365515528111222e-13,
+                1.9096798607130697e-12,
+            ],
+        ),
+    ];
+    for (by, volume, z, diagonal) in cases {
+        let part = haecceity::read_step(moved(by).as_bytes()).unwrap();
+        let (mass, _) = part.solid_mass(0).expect("solid mass");
+        relative(mass, volume, 1e-9);
+        let inertia = part.solid_inertia(0).expect("inertia");
+        relative(inertia.volume, volume, 1e-9);
+        let want = [by[0], by[1], z];
+        assert!(
+            geom::dist(inertia.centroid, want) < 1e-12,
+            "{:?}",
+            inertia.centroid
+        );
+        for i in 0..3 {
+            relative(inertia.tensor[i][i], diagonal[i], 1e-9);
+            for j in (0..3).filter(|&j| j != i) {
+                assert!(inertia.tensor[i][j].abs() < 1e-9 * diagonal[0], "{i}{j}");
+            }
+        }
+    }
 }
 
 /// #600: a tube whose side is a rational B-spline closed round its circle (v), with 40 cubic

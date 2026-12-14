@@ -145,22 +145,22 @@ impl Part {
         // div(q qᵢ qⱼ) = 5 qᵢ qⱼ for dimensionless offsets q about the centroid.
         // Restore the three remaining length factors after surface quadrature.
         let mut flux = Vec::with_capacity(faces.len());
+        let moments = |p: V3, n: V3| {
+            let q = geom::scale(p, length.recip());
+            let weight = geom::dot(q, n);
+            let [x, y, z] = q;
+            [
+                geom::norm(n),
+                x * x * weight,
+                y * y * weight,
+                z * z * weight,
+                x * y * weight,
+                x * z * weight,
+                y * z * weight,
+            ]
+        };
         for &face in faces {
             let fc = &self.faces[face];
-            let moments = |p: V3, n: V3| {
-                let q = geom::scale(p, length.recip());
-                let weight = geom::dot(q, n);
-                let [x, y, z] = q;
-                [
-                    geom::norm(n),
-                    x * x * weight,
-                    y * y * weight,
-                    z * z * weight,
-                    x * y * weight,
-                    x * z * weight,
-                    y * z * weight,
-                ]
-            };
             let second = if self.shallow_sphere(face, faces) {
                 let [_, xx, yy, zz, xy, xz, yz] =
                     self.spherical_local_flux(face, (origin, offset), moments)?;
@@ -179,6 +179,13 @@ impl Part {
             let sense = if fc.reversed { -1.0 } else { 1.0 };
             let [xx, yy, zz, xy, xz, yz] = second;
             flux.push([yy + zz, xx + zz, xx + yy, -xy, -xz, -yz].map(|v| v * sense));
+        }
+        // The strips closing the shell (#670), already signed outward.
+        for (sign, strip) in self.shell_closure(faces).into_iter().flatten() {
+            let t = strip.second_flux(centroid);
+            let [xx, yy, zz, xy, xz, yz] =
+                [t[0][0], t[1][1], t[2][2], t[0][1], t[0][2], t[1][2]].map(|v| v / length.powi(3));
+            flux.push([yy + zz, xx + zz, xx + yy, -xy, -xz, -yz].map(|v| v * sign));
         }
         let scale = length.powi(3) / 5.0;
         let tensor = symmetric_tensor(|k, _, _| crate::py::fsum(flux.iter().map(|f| f[k])) * scale);
