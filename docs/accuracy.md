@@ -53,7 +53,7 @@ If you find a wrong number, please open an issue.
 
 ## References
 
-1. haecceity, the STEP kernel in the quiddity repository (`crates/haecceity`): https://github.com/pzfreo/quiddity, https://crates.io/crates/haecceity. Measured in November 2026 on the code of main `08f6175e`; the brep-conformance and inertia rows on 14 December 2026 on main `ca82e1e3` (0.7.3-rc.1).
+1. haecceity, the STEP kernel in the quiddity repository (`crates/haecceity`): https://github.com/pzfreo/quiddity, https://crates.io/crates/haecceity. Measured in November 2026 on the code of main `08f6175e`; the brep-conformance and inertia rows on 14 December 2026 on main `ca82e1e3`, and re-run on main `d4ce12a1` (0.7.3-rc.1) with every value unchanged.
 2. springrep, an exact B-rep modelling kernel in Rust (MIT OR Apache-2.0), versions 2.1.0 and 2.1.1 (exact formulas) and 2.2.1 (brep-conformance 3.0.1): https://github.com/springcraft-ai/springrep, https://crates.io/crates/springrep.
 3. brep-conformance 3.0.1 (springrep adapter `54d8ab2e`, run with `--skip-nist`), a conformance suite for exact B-rep kernels (MIT), Springcraft: https://springcraft-ai.github.io/brep-conformance/, https://github.com/springcraft-ai/brep-conformance.
 4. Open CASCADE Technology (OCCT), versions 7.8.1 and 8.0.1 through the CadQuery OCP bindings, using `BRepGProp::VolumePropertiesGK` and `BRepGProp::SurfaceProperties`: https://dev.opencascade.org, https://github.com/CadQuery/OCP (LGPL-2.1 with exception).
