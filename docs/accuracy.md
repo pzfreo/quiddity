@@ -17,17 +17,17 @@ For each solid, ε is the largest of three lengths in mm: the volume difference 
 | Source | Parts | Reference | ε ≤ 10⁻⁷ mm | % | 10⁻⁷ < ε ≤ 10⁻³ mm | % | ε > 10⁻³ mm or no answer | % | The misses |
 |---|---:|---|---:|---:|---:|---:|---:|---:|---|
 | Exact formulas (plain shapes and closed-form intersections) | 705 | mathematics | 694 | 98.44% | 11 | 1.56% | 0 | 0.00% | 11 nearly touching boxes, ε ≤ 2·10⁻⁶ mm; springrep's value is identical to ours |
-| brep-conformance [3] test solids | 4,325 | springrep [2], reading its own STEP files back | 4,300 | 99.42% | 11 | 0.25% | 14 | 0.32% | 9 spline slabs and lofts, ε ≤ 5·10⁻⁶ mm, and 1 sewn lens, ε = 5·10⁻⁷ mm, where it is not settled which tool is right (#601); 1 shaft a hair off its bore axis, centres of gravity 1.1·10⁻⁷ mm apart. No answer on 14, none of them a wrong number: 9 have revolved or spline faces quiddity does not integrate yet (#599); 4 very large twisted sweeps do not finish in 300 s (#600); 1 cylinder about 2·10⁵ mm from the origin whose face integral is refused |
+| brep-conformance [3] test solids | 4,322 | springrep [2], reading its own STEP files back | 4,313 | 99.79% | 9 | 0.21% | 0 | 0.00% | 4 heavily twisted sweeps, ε ≤ 6·10⁻⁶ mm, where springrep is wrong: a direct integration of the exact surface agrees with quiddity to 10⁻¹¹ and puts springrep's area 5·10⁻⁵ to 3·10⁻⁴ mm² high; 1 shaft a hair off its bore axis, centres of gravity 1.2·10⁻⁶ mm apart, where an exact calculation of the solid agrees with quiddity; 3 smooth lofts and 1 spline slab, ε ≤ 2.4·10⁻⁶ mm, where it is not settled which tool is right (#601). Every solid has an answer |
 | BenDFM [5] bent sheet metal | 20,000 | volumes recorded by the dataset's authors | 20,000 | 100.00% | 0 | 0.00% | 0 | 0.00% | none |
 | MFInstSeg [6] machined parts | 62,495 | OpenCascade [4], accurate method | 62,265 | 99.63% | 159 | 0.25% | 71 | 0.11% | 52 with ε > 10⁻³ mm and 19 with no answer: zero-volume, reversed or degenerate shells |
-| **Total** | **87,525** | | **87,259** | **99.70%** | **181** | **0.21%** | **85** | **0.10%** | |
+| **Total** | **87,522** | | **87,272** | **99.71%** | **179** | **0.20%** | **71** | **0.08%** | |
 
 Two sets use a different measure, so they are separate:
 
 | Check | Count | Measure | Within | % | Misses | % | What the misses are |
 |---|---:|---|---:|---:|---:|---:|---|
 | NIST [7] values stored by CAD makers [8] | 73 checks (12 files) | relative error ≤ 10⁻³ | 70 | 95.89% | 3 | 4.11% | all one file whose stored values are zero |
-| Moments of inertia against springrep [2] | 4,253 single-solid | relative error ≤ 10⁻⁷ | 4,232 | 99.51% | 21 | 0.49% | 21 hair-thin overlapping-shape slivers (volumes about 10⁻¹¹ to 10⁻⁶ mm³) whose volume, area and centre of gravity match; OpenCascade agrees with quiddity on all 21 to 2·10⁻⁶. The 58 multi-solid files also return tensors; the 14 with no answer in the table above have none |
+| Moments of inertia against springrep [2] | 4,264 single-solid | relative error ≤ 10⁻⁷ | 4,237 | 99.37% | 27 | 0.63% | 27 hair-thin overlapping-shape slivers and near-tangent fits: 18 pairs of crossing cylinders, 7 nearly touching spheres, 1 scaled pair of cylinders and 1 shaft a hair off its bore. On all 27 an exact calculation of the solid agrees with quiddity to 3·10⁻¹³ or better relative to the largest moment, within its rounding floor on 26, and puts springrep 1.2·10⁻⁷ to 4.4·10⁻⁴ off. The 58 multi-solid files also return tensors |
 
 The 0.5.1 benchmark ([docs/benchmarks/v0.5.1-measurements.md](benchmarks/v0.5.1-measurements.md)) ran 18 NIST files and 106 checks, 103 within 0.1%. This run covers the 12 files that store values among those we ran; the same file, STC-06, accounts for the misses in both.
 
@@ -35,8 +35,8 @@ The 0.5.1 benchmark ([docs/benchmarks/v0.5.1-measurements.md](benchmarks/v0.5.1-
 
 No tool was always right, quiddity included.
 
-- **quiddity:** four faults found and fixed. Spherical faces were refused or wrong (#351). A recent change broke 74 machined parts (#355). Smooth spline fillets were off by up to 3·10⁻⁷ mm (#357). Inertia was wrong on shallow domes (#359). brep-conformance 3.0.0 found 15 solids with wrong numbers, all fixed in 0.7.2 (#591–#594): spheroid caps with turned rims, revolves tangent to their axis, and a threaded rod whose spline edges were sampled too coarsely. 0.7.2 also refuses a face integrated over the side its file does not give, rather than answering. Spindle tori written as `DEGENERATE_TOROIDAL_SURFACE`, refused by 0.7.2, are now measured (#598); a face on a spindle torus's inner sheet is still measured wrongly when written as `TOROIDAL_SURFACE` (#613).
-- **springrep:** versions 2.1.x reloaded two smooth lofts wrongly (springrep issue #99), where a direct integration of the exact surface agreed with quiddity. springrep 2.2.0 fixed it, and on brep-conformance 3.0.0 springrep and quiddity agree on both to 6 decimals.
+- **quiddity:** four faults found and fixed. Spherical faces were refused or wrong (#351). A recent change broke 74 machined parts (#355). Smooth spline fillets were off by up to 3·10⁻⁷ mm (#357). Inertia was wrong on shallow domes (#359). brep-conformance 3.0.0 found 15 solids with wrong numbers, all fixed in 0.7.2 (#591–#594): spheroid caps with turned rims, revolves tangent to their axis, and a threaded rod whose spline edges were sampled too coarsely. 0.7.2 also refuses a face integrated over the side its file does not give, rather than answering. Spindle tori written as `DEGENERATE_TOROIDAL_SURFACE`, refused by 0.7.2, are now measured (#598); a face on a spindle torus's inner sheet, measured wrongly by 0.7.2 when written as `TOROIDAL_SURFACE`, is now refused (#613). Until 0.7.3, where two faces' copies of a shared edge lay apart, quiddity integrated an open shell; the hair-thin slivers' inertia was 10⁻⁷ to 2·10⁻⁶ off, in agreement with springrep, and is now on the exact solid (#670).
+- **springrep:** versions 2.1.x reloaded two smooth lofts wrongly (springrep issue #99), where a direct integration of the exact surface agreed with quiddity. springrep 2.2.0 fixed it, and on brep-conformance 3.0.0 springrep and quiddity agree on both to 6 decimals. springrep 2.2.1 reads the heavily twisted sweeps' area 5·10⁻⁵ to 3·10⁻⁴ mm² high, and the inertia of the 27 slivers above 1.2·10⁻⁷ to 4.4·10⁻⁴ off.
 - **OpenCascade:** its default volume method is wrong on spline shapes, and even its accurate method (`BRepGProp::VolumePropertiesGK`) misreads 97 test solids, giving them zero area.
 
 Where a tool could show its working by exact calculation, the table says who was right.
@@ -45,14 +45,15 @@ Where a tool could show its working by exact calculation, the table says who was
 
 - **Zero-volume or reversed (inside-out) shells.** You get 0, or a negative volume, as the file states.
 - **Spherical domes with radius far larger than the part.** The centre of gravity can be about 2·10⁻⁴ mm off, and inertia is refused.
-- **A few spline faces** (height-field slabs): the area can be 5·10⁻⁶ mm off.
+- **A few spline faces** (smooth lofts and height-field slabs): the area can be up to 2.4·10⁻⁶ mm off, and it is not settled which tool is right.
+- **Input with noise on thin gaps.** A thin-gap crescent wedge whose edges carry 10⁻⁹ of noise (moon301_a1_b0_z1) reads 6.2·10⁻⁶ off. The error grows linearly with the noise and is 10⁻¹⁴ without it; the file's own integrals as written differ by about 3·10⁻⁶.
 - **Files with small gaps between faces**, a few thousandths of a mm: other tools may differ slightly from us.
 
 If you find a wrong number, please open an issue.
 
 ## References
 
-1. haecceity, the STEP kernel in the quiddity repository (`crates/haecceity`): https://github.com/pzfreo/quiddity, https://crates.io/crates/haecceity. Measured in November 2026 on the code of main `08f6175e`; the brep-conformance and inertia rows in December 2026 on main `36aad10a` (0.7.2 and #598).
+1. haecceity, the STEP kernel in the quiddity repository (`crates/haecceity`): https://github.com/pzfreo/quiddity, https://crates.io/crates/haecceity. Measured in November 2026 on the code of main `08f6175e`; the brep-conformance and inertia rows on 14 December 2026 on main `ca82e1e3` (0.7.3-rc.1).
 2. springrep, an exact B-rep modelling kernel in Rust (MIT OR Apache-2.0), versions 2.1.0 and 2.1.1 (exact formulas) and 2.2.1 (brep-conformance 3.0.1): https://github.com/springcraft-ai/springrep, https://crates.io/crates/springrep.
 3. brep-conformance 3.0.1 (springrep adapter `54d8ab2e`, run with `--skip-nist`), a conformance suite for exact B-rep kernels (MIT), Springcraft: https://springcraft-ai.github.io/brep-conformance/, https://github.com/springcraft-ai/brep-conformance.
 4. Open CASCADE Technology (OCCT), versions 7.8.1 and 8.0.1 through the CadQuery OCP bindings, using `BRepGProp::VolumePropertiesGK` and `BRepGProp::SurfaceProperties`: https://dev.opencascade.org, https://github.com/CadQuery/OCP (LGPL-2.1 with exception).

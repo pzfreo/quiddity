@@ -69,9 +69,11 @@ cgb217, KTH T1, NIST CTC-05 (rd and AP242) and linkrods.
 
 ### Known
 
+- **Sliver B-spline faces read 2e-7 low (#728).** On `threaded_connector_109`, 28 sliver faces of 3.3e-8 mm² are each 2.06e-7 relative low. The part's totals are unaffected at 1e-9.
 - On five faces whose own pcurve strays from 3D edges lying on the surface, the projected area disagrees with OpenCascade, which reads the pcurve: cgb202 face 1519 (+2.9e-3), cgb217 face 96 (-1.3e-3), cgb242 faces 356 (+5.7e-4) and 510 (-8.8e-6), cgb243 face 237 (-1.4e-4) (#731).
 - The mesh of a face corrected here still follows the file's trim (cgb243 face 543: 0.4835 mm² against its 0.5444 mm²).
 - Beside a collapsed side (a pole at a loop vertex), a face's projected edges still leave it short: cgb243 face 543 by 1.5e-3 and cgb242 face 517 by 1.4e-4 (#729).
+- **Mesh folds left for a later release (#635):** torus faces crossed by their apex line, the 9 remaining sphere-pole faces, cone apexes, slivers inside freeform faces and at torus cusps. No measured number is affected.
 
 ## 0.7.2 (2026-12-10)
 
