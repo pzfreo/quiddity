@@ -10,7 +10,9 @@ The first release candidate for 0.7.3, for testing. Changes from 0.7.2 follow. N
 Python API is removed or changed incompatibly: haecceity gains `mesh::open_edges`. Fingerprints
 stored by 0.5.5 for parts with an internal void or closed cavity may read Changed once, because
 their void and body volumes are now more accurate (#670); in the test set these are cgb203,
-cgb217, KTH T1, NIST CTC-05 (rd and AP242) and linkrods.
+cgb217, KTH T1, NIST CTC-05 (rd and AP242) and linkrods. Fingerprints of parts whose file gives
+an edge a pcurve that strays from its 3D curve may also read Changed once, because those faces'
+areas are corrected (#726, #730); every other face reads exactly as before.
 
 ### Added
 
