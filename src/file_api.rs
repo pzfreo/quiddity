@@ -14,9 +14,10 @@ use crate::{
 
 /// Pretty JSON with the CLI's terminating newline.
 pub fn json<T: Serialize>(value: &T) -> Result<String, String> {
-    serde_json::to_string_pretty(value)
-        .map(|text| format!("{text}\n"))
-        .map_err(|e| e.to_string())
+    let mut text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
+    text.try_reserve_exact(1).map_err(|e| e.to_string())?;
+    text.push('\n');
+    Ok(text)
 }
 
 /// Recognition on a snapshot of STEP bytes, with the same digest and output as a file.
@@ -501,6 +502,13 @@ pub fn product_ids(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pretty_json_escapes_embedded_newlines_and_ends_with_one_line_feed() {
+        let value = serde_json::json!({"text": "a\nb"});
+        let text = super::json(&value).unwrap();
+        assert_eq!(text, "{\n  \"text\": \"a\\nb\"\n}\n");
+    }
+
     /// #527: the file and byte entry points must not hold a master-trim part's geometry twice.
     /// A part with STEP master trims keeps its recognition geometry in a separate view; the
     /// entry points convert it in place, so the recognition part is the loaded part itself.
