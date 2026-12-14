@@ -328,7 +328,8 @@ fn solid_centroid_flux_moments_stay_measured_under_motion() {
     }
 }
 
-/// Closed-form square and torus, plus independent selected-boundary patch integrals.
+/// Closed-form square and torus, independent selected-boundary patch integrals, and faces whose
+/// stray pcurves leave them to their 3D edges (#730), against closed forms and OpenCascade.
 #[test]
 fn public_mass_queries_match_six_independent_master_areas() {
     let square = include_bytes!("fixtures/master-trim-square.step");
@@ -345,16 +346,35 @@ fn public_mass_queries_match_six_independent_master_areas() {
         (
             "cgb242",
             &[
-                (65, 16214, 0.032706929563026, 1e-12),
-                (440, 72751, 0.155480500339, 1e-7 * 0.155480500339),
+                // Torus face 65's own master strays 1.6e-2 from 3D edges on its surface, so it is
+                // measured on them (#730): OpenCascade's 0.04329246748 agrees to 2.4e-9; on the
+                // stray pcurve it read 0.032706929563 (24.5% low).
+                (65, 16214, 0.043_292_467_4, 1e-9 * 0.043_292_467_4),
+                // Sphere face 440's own master strays from 3D edges on its surface (#730): measured
+                // on them, OpenCascade agrees to 6.8e-7; the stray pcurve gave 0.155480500339.
+                (
+                    440,
+                    72751,
+                    0.167_363_537_645_131_8,
+                    1e-7 * 0.167_363_537_645_131_8,
+                ),
                 (468, 74882, 19.874517329223, 1e-7 * 19.874517329223),
             ][..],
         ),
         (
             "cgb243",
             &[
-                (381, 54412, 6.283905180147, 1e-7 * 6.283905180147),
-                (543, 60132, 0.481554763985622, 1e-7 * 0.481554763985622),
+                // Geodesic triangle on a sphere of radius 3 (#730): R² × spherical excess and two
+                // integrations agree on 6.399724166762391; its own straight (u, v) pcurve, 5.9e-2
+                // from a great circle, gave 6.283905180147 (1.8% low).
+                (
+                    381,
+                    54412,
+                    6.399_724_166_762_391,
+                    1e-9 * 6.399_724_166_762_391,
+                ),
+                // Face 543 now takes its projected edges; it is held to its converged reference
+                // in `mass_faces.rs` (#726, #729).
             ][..],
         ),
     ] {

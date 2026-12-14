@@ -44,6 +44,74 @@ impl Part {
         Some(disagrees)
     }
 
+    /// Whether edge `e`'s selected master strays from its 3D edge beyond `face`'s uncertainty,
+    /// as [`Self::declares_disagreeing_edge`] decides it. `None` where the work budget runs out.
+    pub(super) fn master_strays_on(&self, face: usize, e: usize) -> Option<bool> {
+        let Some(&tolerance) = self.measure_uncertainty.get(&face) else {
+            return Some(false);
+        };
+        if !self.measure_trims.get(&e).is_some_and(Option::is_some) {
+            return Some(false);
+        }
+        Some(
+            self.edge_master_deviation(e)?
+                .is_some_and(|d| d > tolerance),
+        )
+    }
+
+    /// Whether every 3D edge of `face` lies on its own surface within the face's uncertainty.
+    /// `None` where the work budget runs out.
+    pub(super) fn edges_on_face_surface(&self, face: usize) -> Option<bool> {
+        let Some(&tolerance) = self.measure_uncertainty.get(&face) else {
+            return Some(false);
+        };
+        for edge in self.face_edges(face) {
+            if !self.edge_on_face_surface(face, edge, tolerance + geom::COORD_FLOOR)? {
+                return Some(false);
+            }
+        }
+        Some(true)
+    }
+
+    /// Whether edge `e`'s 3D curve lies within `tolerance` of `face`'s surface: its foot
+    /// points at 64 stations per knot span of the curve (at least 64 along it), each inverted
+    /// from the last. `None` where the work budget runs out; an inversion that fails reads as
+    /// off the surface.
+    fn edge_on_face_surface(&self, face: usize, e: usize, tolerance: f64) -> Option<bool> {
+        let surface = &self.faces[face].surface;
+        let curve = &self.edges[e].curve;
+        let (a, b) = self.edge_interval(e);
+        let (lo, hi) = (a.min(b), a.max(b));
+        if !(lo.is_finite() && hi.is_finite() && hi > lo) {
+            return Some(false);
+        }
+        let knots = match curve {
+            Curve::Nurbs(c) => knots_on_interval(c.breaks(), curve.period(), lo, hi),
+            _ => Some(Vec::new()),
+        };
+        let Some(cuts) = knots.and_then(|k| cuts(lo, hi, 1, &k)) else {
+            return Some(false);
+        };
+        let mut hint = None;
+        for (i, w) in cuts.windows(2).enumerate() {
+            let n = (64. * ((w[1] - w[0]) / (hi - lo))).ceil().max(64.) as usize;
+            for j in usize::from(i != 0)..=n {
+                spend_work()?;
+                let t = w[0] + (w[1] - w[0]) * j as f64 / n as f64;
+                let p = curve.value(t);
+                let Some((u, v)) = surface.parameters(p, hint) else {
+                    return Some(false);
+                };
+                let off = geom::dist(surface.value(u, v), p);
+                if off.is_nan() || off > tolerance {
+                    return Some(false);
+                }
+                hint = Some((u, v));
+            }
+        }
+        Some(true)
+    }
+
     fn edge_master_deviation(&self, edge: usize) -> Option<Option<f64>> {
         let entries = self
             .master_deviations

@@ -789,7 +789,9 @@ mod tests {
             (source, 0.0004, true),
             (unmarked.as_str(), 0., false),
             (narrow.as_str(), 0.0012, true),
-            (wide.as_str(), 0.04, true),
+            // A bow of 0.04 strays 0.02 from the straight edge, beyond the file's 1e-3, and
+            // the edge lies on the plane, so the face is measured on it (#730).
+            (wide.as_str(), 0., false),
             // The larger bow crosses the opposite coedge twice.
             (crossed.as_str(), 0., false),
         ] {

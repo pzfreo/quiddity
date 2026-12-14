@@ -452,7 +452,9 @@ fn cgb217_turning_stations_preserve_the_recognised_context() {
         .position(|f| f == &[314])
         .unwrap();
     let source = &raw.turned_steps[index];
-    near(*source.hi - *source.lo, 5., 1e-9);
+    // Since #730 the 60 mm boss below it is a turned step, as `quiddity evidence` reads it, so this
+    // 95 mm step starts 1 mm higher.
+    near(*source.hi - *source.lo, 4., 1e-9);
     let found = correspondence::recognise(&part);
     let doc = recognition::document(&found, part.faces.len());
     let record = doc
@@ -465,7 +467,7 @@ fn cgb217_turning_stations_preserve_the_recognised_context() {
     near(number(&p["hi"]), *source.hi, 1e-12);
     let o = origin(&p);
     let d = vector(&p["axis"]);
-    near(dot(o, d) + number(&p["lo"]), -30., 0.0005);
+    near(dot(o, d) + number(&p["lo"]), -29., 0.0005);
     near(dot(o, d) + number(&p["hi"]), -25., 0.0005);
     let caller = quiddity::features::recognise(&part);
     let index = caller.defining["turned_steps"]

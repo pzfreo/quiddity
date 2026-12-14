@@ -873,6 +873,31 @@ impl Part {
             BoundaryPolicy::Recognition if !self.declares_disagreeing_edge(face)? => return None,
             BoundaryPolicy::Recognition => {}
         }
+        // A face none of whose edges' masters strays from its 3D edge beyond the face's
+        // uncertainty keeps the boundary above. Where one strays (#726, #730):
+        // (a) If every 3D edge lies on the face's own surface, the 3D edges bound the face as
+        //     written and projection is exact; the stray pcurve, whichever face it belongs to, is
+        //     the outlier (tc109 q3: a cylinder's helix 5.3e-6 mm from a straight chord on the
+        //     B-spline face to 5e-9; cgb207 face 80: a sphere's pcurve 0.048 mm from arcs on the
+        //     fillet's cylinder to 2e-11; cgb243 face 381: a straight (u, v) pcurve 5.9e-2 mm from
+        //     a great circle on its sphere).
+        // (b) Otherwise, a stray master on a neighbour is never integrated. Where this face's own
+        //     pcurve follows that master's image within the face's uncertainty, the file's two
+        //     pcurves agree and the 3D edge, off the surface, is the outlier, so the own pcurve
+        //     bounds the face (cgb242 face 555: within 2e-10 of OpenCascade, which reads it too).
+        //     The limit is the face's uncertainty: with the gate in, cgb202 1344/849 and cgb207
+        //     134/175 equal main and cgb207 78 is closer to OpenCascade; a tighter limit sends
+        //     cgb242 555 to projection, 1.35e-3 off OpenCascade.
+        // (c) Otherwise, with a neighbour's stray master and no own pcurve agreeing, projection is
+        //     the most defensible reading (cgb242 554: own pcurves +2.1e-2, projection 1e-9).
+        // (d) A stray master of the face's own with 3D edges off the surface: neither reading is
+        //     exact, and the face keeps its declared boundary.
+        let strays = !mesh
+            && (self.boundary_policy == BoundaryPolicy::Recognition
+                || self.declares_disagreeing_edge(face)?);
+        if strays && self.edges_on_face_surface(face)? {
+            return None;
+        }
         let coedges = || self.faces[face].loops.iter().flat_map(|lp| &lp.edges);
         if self.measure_trims.is_empty()
             || !coedges().any(|(e, _)| self.measure_trims.contains_key(e))
@@ -930,6 +955,9 @@ impl Part {
                 continue;
             };
             let (carrier, raw) = selection.as_ref()?;
+            let neighbour = strays
+                && matches!(carrier, TrimCarrier::Faces(owners) if !owners.contains(&face))
+                && self.master_strays_on(face, e)?;
             let curve = match carrier {
                 TrimCarrier::Faces(owners) if owners.contains(&face) => {
                     make_curve(raw, surface, Some(face), Some(e))?
@@ -975,6 +1003,28 @@ impl Part {
                 mesh,
                 witnesses,
             )?;
+            if neighbour {
+                let limit = self.measure_uncertainty.get(&face).copied()?;
+                let own = self
+                    .file_pcurves(face)
+                    .iter()
+                    .filter(|(edge, _)| *edge == e)
+                    .filter_map(|(_, raw)| make_curve(raw, surface, Some(face), None))
+                    .filter_map(|curve| {
+                        resolve(
+                            (surface, spans),
+                            (&self.edges[e], self.edge_interval(e)),
+                            curve,
+                            tolerance,
+                            false,
+                            Vec::new(),
+                        )
+                    })
+                    .map(|own| Some(follows(surface, &own, &trim, limit)?.then_some(own)))
+                    .find(|own| !matches!(own, Some(None)))
+                    .flatten();
+                trim = own??;
+            }
             if mesh {
                 // Keep the opposite sides of a narrow freeform strip aligned.
                 // A freeform-owned trim transferred to an analytic neighbour
@@ -999,6 +1049,49 @@ impl Part {
         }
         Some(result)
     }
+}
+
+/// Whether `own`'s image on `surface` lies within `limit` of `master`'s: 33 stations along
+/// `own`, each against the 64 chords between 65 stations along `master`, every evaluation
+/// charged to the work budget. A chord cuts a curve's bow by its sagitta, at most about 1.2e-3
+/// of the radius for a full circle at these counts. An overestimate only fails the check, and
+/// a failed check falls back to projection. `None` where the work budget runs out.
+fn follows(surface: &Surface, own: &EdgeTrim, master: &EdgeTrim, limit: f64) -> Option<bool> {
+    let at = |(a, b): (f64, f64), i: usize, n: usize| a + (b - a) * i as f64 / n as f64;
+    let mut chords = Vec::with_capacity(65);
+    for i in 0..=64 {
+        spend_work()?;
+        chords.push(master.point(surface, at(master.interval, i, 64)));
+    }
+    if !chords.iter().flatten().all(|x| x.is_finite()) {
+        return Some(false);
+    }
+    for i in 0..=32 {
+        spend_work()?;
+        let p = own.point(surface, at(own.interval, i, 32));
+        if !p.iter().all(|x| x.is_finite()) {
+            return Some(false);
+        }
+        let near = chords
+            .windows(2)
+            .map(|w| segment_distance(p, w[0], w[1]))
+            .fold(f64::INFINITY, f64::min);
+        if near.is_nan() || near > limit {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
+fn segment_distance(p: V3, a: V3, b: V3) -> f64 {
+    let ab = geom::sub(b, a);
+    let length = geom::dot(ab, ab);
+    let t = if length > 0. {
+        (geom::dot(geom::sub(p, a), ab) / length).clamp(0., 1.)
+    } else {
+        0.
+    };
+    geom::dist(p, geom::add(a, geom::scale(ab, t)))
 }
 
 fn scaled_pcurve(raw: &RawCurve2d, su: f64, sv: f64) -> Option<Curve> {
