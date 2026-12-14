@@ -1053,9 +1053,9 @@ impl Part {
 
 /// Whether `own`'s image on `surface` lies within `limit` of `master`'s: 33 stations along
 /// `own`, each against the 64 chords between 65 stations along `master`, every evaluation
-/// charged to the work budget. The chords cut a curve's bow by its sagitta (under 1e-4 of an
-/// arc's radius at these counts), far below the face uncertainties the check is used with.
-/// `None` where the work budget runs out.
+/// charged to the work budget. A chord cuts a curve's bow by its sagitta, at most about 1.2e-3
+/// of the radius for a full circle at these counts. An overestimate only fails the check, and
+/// a failed check falls back to projection. `None` where the work budget runs out.
 fn follows(surface: &Surface, own: &EdgeTrim, master: &EdgeTrim, limit: f64) -> Option<bool> {
     let at = |(a, b): (f64, f64), i: usize, n: usize| a + (b - a) * i as f64 / n as f64;
     let mut chords = Vec::with_capacity(65);
