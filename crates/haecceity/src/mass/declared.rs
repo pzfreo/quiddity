@@ -885,6 +885,9 @@ impl Part {
         //     pcurve follows that master's image within the face's uncertainty, the file's two
         //     pcurves agree and the 3D edge, off the surface, is the outlier, so the own pcurve
         //     bounds the face (cgb242 face 555: within 2e-10 of OpenCascade, which reads it too).
+        //     The limit is the face's uncertainty: with the gate in, cgb202 1344/849 and cgb207
+        //     134/175 equal main and cgb207 78 is closer to OpenCascade; a tighter limit sends
+        //     cgb242 555 to projection, 1.35e-3 off OpenCascade.
         // (c) Otherwise, with a neighbour's stray master and no own pcurve agreeing, projection is
         //     the most defensible reading (cgb242 554: own pcurves +2.1e-2, projection 1e-9).
         // (d) A stray master of the face's own with 3D edges off the surface: neither reading is

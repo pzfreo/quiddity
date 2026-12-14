@@ -305,9 +305,15 @@ fn stored_earlier_fingerprints_of_an_unchanged_part_keep_its_faces_and_features(
             )
         })
         .collect();
+    // Since #730 the 60 mm boss (faces 321, 330-342) reads as a turned step, as `quiddity
+    // evidence` already gave it, and the 95 mm step above it starts 1 mm higher.
     assert_eq!(
         changed,
-        [("interior_voids/0", vec!["sizes.estimated_volume"])]
+        [
+            ("bosses/4", vec!["family"]),
+            ("interior_voids/0", vec!["sizes.estimated_volume"]),
+            ("turned_steps/0", vec!["sizes.length"])
+        ]
     );
     assert_eq!(
         c.face_map(),

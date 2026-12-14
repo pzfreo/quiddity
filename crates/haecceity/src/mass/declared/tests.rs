@@ -393,6 +393,12 @@ fn mixed_and_transferred_edges_measure_the_same_simple_region() {
             assert!((part.face_mass(0).unwrap()[0] - area).abs() < 1e-12);
         }
     }
+    // At the bow of 0.04 the quadratic strays 0.02 from the straight lower edge on the plane,
+    // beyond the file's 1e-3, so the face is measured on its 3D edges (#730): the unit square,
+    // to 1e-12.
+    let stray = plane().replace("(0.5,0.0004)", "(0.5,0.04)");
+    let part = crate::step::read_step(stray.as_bytes()).unwrap();
+    assert!((part.face_mass(0).unwrap()[0] - 1.).abs() < 1e-12);
 }
 
 #[test]
@@ -427,11 +433,16 @@ fn a_declared_boundary_can_enclose_a_spatial_hole() {
     let mislabeled = text
         .replace("#158=FACE_OUTER_BOUND", "#158=FACE_BOUND")
         .replace("#221=FACE_BOUND", "#221=FACE_OUTER_BOUND");
-    for (data, marked) in [(text, 1), (mislabeled, 0)] {
+    for (data, marked) in [(text.clone(), 1), (mislabeled, 0)] {
         let p = crate::step::read_step(data.as_bytes()).unwrap();
         assert_eq!(p.outer_bounds.get(&0), Some(&marked));
         assert!((p.face_mass(0).unwrap()[0] - (0.75 - 0.0012 / 3.)).abs() < 1e-12);
     }
+    // At the bow of 0.04 the pcurve strays 0.02 from an outer edge lying on the plane, so the
+    // face is measured on its 3D edges (#730): the square less its hole, 0.75, to 1e-12.
+    let stray =
+        crate::step::read_step(text.replace("(0.5,0.0012)", "(0.5,0.04)").as_bytes()).unwrap();
+    assert!((stray.face_mass(0).unwrap()[0] - 0.75).abs() < 1e-12);
 }
 
 #[test]
