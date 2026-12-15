@@ -380,3 +380,11 @@ are straight lines, and their parameter curves run as √x.
 (SHA-256 `9e7de6170190a5f0f3afbae206401e4912fbf02e9855e97a60909d21624a9a32`): a ball of radius
 10 cut by a plane 7.071 from its centre whose circle (radius 7.071) runs through the sphere's
 pole, where its one vertex lies. Face 0 is the spherical cap, face 1 the plane disc.
+
+## Spherical cap with a seam (#735)
+
+`mesh_spherical_cap.step` is copied unchanged from specify-core's test parts,
+`tests/fixtures/parts/mesh_spherical_cap.step` (build123d, Open CASCADE 8.0 STEP export): a
+spherical cap of radius 60 mm (centre (0, 0, −54), rim radius 36 mm at z = −6 to the pole at z = 6,
+area 1440π = 4523.89342117) closed by a seam meridian edge used twice in face 0's loop, and its
+planar base disc (face 1, area 1296π = 4071.50407905).

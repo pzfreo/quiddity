@@ -59,11 +59,11 @@
 //! The method is specify-core-rust's stand-in (its `triangulate.rs`, upstream need U4), with
 //! the boundary discretised per edge instead of per face.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::f64::consts::TAU;
 
-use spade::handles::FixedVertexHandle;
-use spade::{ConstrainedDelaunayTriangulation, HasPosition, Point2, Triangulation};
+use spade::handles::{FixedUndirectedEdgeHandle, FixedVertexHandle};
+use spade::{ConstrainedDelaunayTriangulation, HasPosition, InsertionError, Point2, Triangulation};
 
 use super::brep::Part;
 use super::geom::{self, Surface, V3};
@@ -4511,6 +4511,10 @@ struct Mesher<'a> {
     sphere: Option<SphereChart>,
     cone: Option<ConeChart>,
     cdt: ConstrainedDelaunayTriangulation<Node>,
+    /// The constraints an odd number of polygon sides lie on: crossing one changes between
+    /// inside and outside. Two sides on one line (a cap's seam in `SphereChart`) change nothing,
+    /// though the line is still a boundary (#735).
+    odd_constraints: HashSet<FixedUndirectedEdgeHandle, FxBuild>,
     node_evaluation: Option<Box<std::cell::RefCell<crate::nurbs::SurfaceEvaluation<'a>>>>,
     /// The sides of constant v of a B-spline surface closed in u that collapse to a point
     /// (`collapsed_lines`), with its parameter ranges: the normal there is taken just inside.
@@ -4543,6 +4547,7 @@ impl<'a> Mesher<'a> {
             sphere,
             cone,
             cdt: ConstrainedDelaunayTriangulation::new(),
+            odd_constraints: HashSet::default(),
             node_evaluation: match surface.surface {
                 Surface::Freeform { surface, .. } => Some(Box::new(std::cell::RefCell::new(
                     crate::nurbs::SurfaceEvaluation::new(surface),
@@ -4633,7 +4638,6 @@ impl<'a> Mesher<'a> {
                     continue;
                 }
                 let handle = mesher
-                    .cdt
                     .insert(node)
                     .map_err(|e| format!("a boundary point cannot be triangulated ({e:?})"))?;
                 inserted.insert(key, handle);
@@ -4644,12 +4648,38 @@ impl<'a> Mesher<'a> {
                 if a == b {
                     continue;
                 }
-                if mesher.cdt.try_add_constraint(a, b).is_empty() {
+                let edges = mesher.cdt.try_add_constraint(a, b);
+                if edges.is_empty() {
                     return Err(CROSSES.into());
+                }
+                for edge in edges {
+                    let edge = edge.as_undirected();
+                    if !mesher.odd_constraints.remove(&edge) {
+                        mesher.odd_constraints.insert(edge);
+                    }
                 }
             }
         }
         Ok(mesher)
+    }
+
+    /// `node` inserted at a place without a vertex. On a constraint, it splits the constraint
+    /// (the only way a new vertex has constraints), and both halves count the sides the whole
+    /// did. One half keeps the whole's handle.
+    fn insert(&mut self, node: Node) -> Result<FixedVertexHandle, InsertionError> {
+        let vertex = self.cdt.insert(node)?;
+        let halves = || {
+            let edges = self.cdt.vertex(vertex).out_edges();
+            edges
+                .map(|e| e.as_undirected())
+                .filter(|e| e.is_constraint_edge())
+                .map(|e| e.fix())
+        };
+        if halves().any(|half| self.odd_constraints.contains(&half)) {
+            let halves: Vec<_> = halves().collect();
+            self.odd_constraints.extend(halves);
+        }
+        Ok(vertex)
     }
 
     fn node(&self, uv: (f64, f64)) -> Node {
@@ -4729,7 +4759,8 @@ impl<'a> Mesher<'a> {
     /// points, so it is the same on every target.
     ///
     /// One pass over the triangulation: the faces inside the polygons are flooded from the
-    /// convex hull (crossing a constraint, a polygon side, toggles inside and outside), and each
+    /// convex hull (crossing a constraint an odd number of polygon sides lie on toggles inside
+    /// and outside; an even number, such as a seam walked both ways, does not), and each
     /// inside face's corners and tied sides are read as it is reached. Refinement calls this
     /// every round on faces of tens of thousands of triangles (#409): a side whose four
     /// vertices were tested before keeps its answer, and the neighbour across a side is looked
@@ -4762,11 +4793,12 @@ impl<'a> Mesher<'a> {
             |here: bool, constraint: bool| if here != constraint { INSIDE } else { OUTSIDE };
         let mut queue = VecDeque::new();
         for edge in self.cdt.convex_hull() {
+            let toggles = self.odd_constraints.contains(&edge.as_undirected().fix());
             for side in [edge, edge.rev()] {
                 if let Some(face) = side.face().as_inner() {
                     let index = face.fix().index();
                     if state[index] == 0 {
-                        state[index] = toggled(false, edge.is_constraint_edge());
+                        state[index] = toggled(false, toggles);
                         queue.push_back(face.fix());
                     }
                 }
@@ -4782,12 +4814,15 @@ impl<'a> Mesher<'a> {
             let edges = face.adjacent_edges();
             let mut across = [None; 3];
             for (k, edge) in edges.into_iter().enumerate() {
-                let constraint = edge.as_undirected().is_constraint_edge();
+                let undirected = edge.as_undirected();
+                let constraint = undirected.is_constraint_edge();
                 let next = edge.rev().face().as_inner();
                 if let Some(next) = next {
                     let index = next.fix().index();
                     if state[index] == 0 {
-                        state[index] = toggled(here, constraint);
+                        let toggles =
+                            constraint && self.odd_constraints.contains(&undirected.fix());
+                        state[index] = toggled(here, toggles);
                         queue.push_back(next.fix());
                     }
                     across[k] = Some(index);
@@ -5119,7 +5154,7 @@ impl<'a> Mesher<'a> {
                 // result again.
                 let node = self.node(uv);
                 if self.cdt.locate_vertex(node.position).is_none() {
-                    let _ = self.cdt.insert(node);
+                    let _ = self.insert(node);
                     inserted += 1;
                 }
             }
@@ -5514,6 +5549,57 @@ mod boundary_tests {
         assert!(
             matches!(Mesher::new(Sheet::new(&surface), (1., 1.), &[crossing], 0.01, None, None), Err(why) if why == CROSSES)
         );
+    }
+
+    #[test]
+    fn a_slit_walked_both_ways_has_the_face_on_both_sides_even_when_split() {
+        let surface = plane();
+        // A 2 × 2 square with a slit from its right side to beyond its middle.
+        let points = [
+            (0., -1.),
+            (2., -1.),
+            (2., 0.),
+            (0.5, 0.),
+            (2., 0.),
+            (2., 1.),
+            (0., 1.),
+        ];
+        let square = points
+            .iter()
+            .map(|&(u, v)| BNode {
+                uv: (u, v),
+                point: [u, v, 0.],
+                key: Some(Key::Cut(points.iter().position(|&q| q == (u, v)).unwrap())),
+            })
+            .collect::<Vec<_>>();
+        // A point on the slit or on an outer side splits it. Five sides are walked once. The
+        // point off the slit makes the flood reach its two sides in different numbers of steps.
+        for (points, odd) in [
+            (&[][..], 5),
+            (&[(1.25, 0.)], 5),
+            (&[(1.5, -0.3), (1.25, 0.)], 5),
+            (&[(1., -1.)], 6),
+        ] {
+            let mut mesher = Mesher::new(
+                Sheet::new(&surface),
+                (1., 1.),
+                std::slice::from_ref(&square),
+                0.01,
+                None,
+                None,
+            )
+            .unwrap();
+            for &uv in points {
+                mesher.insert(mesher.node(uv)).unwrap();
+            }
+            assert_eq!(mesher.odd_constraints.len(), odd, "{points:?}");
+            let (mesh, _, _) = mesher.finish(false, 0.01);
+            assert!(
+                (mesh.area() - 4.0).abs() <= 1e-12,
+                "{points:?}: {}",
+                mesh.area()
+            );
+        }
     }
 
     /// `x` moved by `n` units in the last place.

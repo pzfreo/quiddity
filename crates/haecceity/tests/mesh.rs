@@ -1669,6 +1669,98 @@ fn a_spheres_edge_chord_from_its_pole_vertex_is_kept_by_both_faces() {
     }
 }
 
+/// A spherical cap running to its pole, closed by a seam edge used twice in its own loop
+/// (`mesh_spherical_cap`, README). The mesher took the seam, two sides on one line, for one side
+/// and left out triangles beside it (#735). Every face meshes to 0.1 and 0.05 mm deviation with no
+/// crack on the way, and the part's mesh is closed.
+#[test]
+fn a_sphere_cap_with_a_seam_meshes_to_a_fine_deviation() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/mesh_spherical_cap.step");
+    let part = read_step_file(&path).unwrap();
+    let diagonal = part.bounds().diagonal();
+    for limit in [0.1, 0.05] {
+        for face in 0..part.faces.len() {
+            let exact = part.face_moments(face).unwrap().area;
+            let allowed = if part.faces[face].surface.kind() == SurfaceType::Sphere {
+                0.95 * limit
+            } else {
+                limit
+            };
+            let mut target = (0.001 * diagonal).min(limit);
+            let mut accepted = false;
+            for attempt in 1..=8 {
+                let mesh = part
+                    .triangulate_for_deviation(face, target, ANGULAR)
+                    .unwrap_or_else(|e| panic!("limit {limit} face {face} target {target}: {e}"));
+                let deviation = part
+                    .mesh_deviation(face, &mesh)
+                    .unwrap_or_else(|e| panic!("limit {limit} face {face} target {target}: {e}"));
+                assert!(
+                    !mesh.converged || deviation.boundary <= 2.0 * target,
+                    "limit {limit} face {face} cracked at {target}: {deviation:?}"
+                );
+                let area_ok = (mesh.area() - exact).abs() <= 0.01 * exact;
+                if area_ok && deviation.surface <= allowed && deviation.boundary <= allowed {
+                    accepted = true;
+                    break;
+                }
+                if !mesh.converged || attempt == 8 {
+                    panic!(
+                        "limit {limit} face {face} gave up on attempt {attempt} at {target} (converged {}): area {} against {exact}, {deviation:?}",
+                        mesh.converged,
+                        mesh.area()
+                    );
+                }
+                target *= if area_ok { 0.5 } else { 0.1 };
+            }
+            assert!(accepted);
+        }
+    }
+    let meshes = part.mesh(deflection(&part), ANGULAR);
+    assert_eq!(haecceity::mesh::open_edges(&meshes), vec![0; meshes.len()]);
+}
+
+/// The seamed spherical dome of `GRM-01_shank` (face 3): every triangle faces within about 25° of
+/// the sphere's radius and the mesh is not over the exact area. Meshed without `SphereChart`, it
+/// had a fin standing on edge along the seam (#735).
+#[test]
+fn a_seamed_sphere_dome_has_no_seam_fin() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/presentation/thread-callouts/GRM-01_shank.step.gz");
+    let part = read_step_file(&path).unwrap();
+    let haecceity::geom::Surface::Sphere { frame, .. } = part.faces[3].surface else {
+        panic!("expected sphere on face 3");
+    };
+    let sign = if frame.direct() != part.faces[3].reversed {
+        1.0
+    } else {
+        -1.0
+    };
+    let mesh = part
+        .mesh(deflection(&part), ANGULAR)
+        .swap_remove(3)
+        .unwrap();
+    let exact = part.face_moments(3).unwrap().area;
+    let min_dot = mesh
+        .triangles
+        .iter()
+        .map(|&[ia, ib, ic]| {
+            let (a, b, c) = (mesh.points[ia], mesh.points[ib], mesh.points[ic]);
+            let normal = geom::unit(geom::cross(geom::sub(b, a), geom::sub(c, a))).unwrap();
+            let centroid = geom::scale(geom::add(geom::add(a, b), c), 1.0 / 3.0);
+            let radial = geom::scale(geom::unit(geom::sub(centroid, frame.origin)).unwrap(), sign);
+            geom::dot(normal, radial)
+        })
+        .fold(f64::INFINITY, f64::min);
+    assert!(
+        min_dot >= 0.9 && mesh.area() <= exact,
+        "face 3: {} triangles, area {} vs exact {exact}, min_dot {min_dot}",
+        mesh.triangles.len(),
+        mesh.area()
+    );
+}
+
 /// A 270° revolve of half an ellipse about its axis (`spheroid_270`, README): its face lies on a
 /// surface of revolution of the whole ellipse, a B-spline closed both ways with a pole at a side
 /// of its v range and one at an interior knot, and runs from pole to pole between two meridian
