@@ -5554,15 +5554,13 @@ mod boundary_tests {
     #[test]
     fn a_slit_walked_both_ways_has_the_face_on_both_sides_even_when_split() {
         let surface = plane();
-        // A 2 × 2 square cut in from its right side to its middle. The extra point beside the
-        // slit's mouth makes the flood reach one side of the slit first.
+        // A 2 × 2 square with a slit from its right side to beyond its middle.
         let points = [
             (0., -1.),
             (2., -1.),
             (2., 0.),
             (0.5, 0.),
             (2., 0.),
-            (2., 0.2),
             (2., 1.),
             (0., 1.),
         ];
@@ -5574,12 +5572,13 @@ mod boundary_tests {
                 key: Some(Key::Cut(points.iter().position(|&q| q == (u, v)).unwrap())),
             })
             .collect::<Vec<_>>();
-        // A point on the slit or on an outer side splits it. Six sides are walked once.
+        // A point on the slit or on an outer side splits it. Five sides are walked once. The
+        // point off the slit makes the flood reach its two sides in different numbers of steps.
         for (points, odd) in [
-            (&[][..], 6),
-            (&[(1.25, 0.)], 6),
-            (&[(1.5, -0.3), (1.25, 0.)], 6),
-            (&[(1., -1.)], 7),
+            (&[][..], 5),
+            (&[(1.25, 0.)], 5),
+            (&[(1.5, -0.3), (1.25, 0.)], 5),
+            (&[(1., -1.)], 6),
         ] {
             let mut mesher = Mesher::new(
                 Sheet::new(&surface),
