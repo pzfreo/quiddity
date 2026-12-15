@@ -1562,8 +1562,10 @@ fn public_face_mass_ignores_a_neighbours_master() {
 /// 6.9e-2 mm off their edges): +8.6e-2, +2.65e-2, -2.15e-3, -1.09e-2, -1.15e-1 and -2.62e-2.
 /// cgb242 554's reference closes its vertex gaps (up to 8.9e-5 mm) straight in parameters, which
 /// leaves 1e-9; cgb242 792 has an edge 1.5e-2 mm off its surface, which leaves its projected
-/// area defined to about 1e-5. The pole faces cgb243 543 and cgb242 517 keep a known shortfall
-/// of their projected path beside a collapsed side (#729: -1.5e-3 and -1.4e-4).
+/// area defined to about 1e-5. cgb243 543 and cgb242 517 have edges up to 1.5e-3 and 3.0e-4 mm
+/// past the side where their surface ends, and their area stops at that side (#729): their
+/// references do too, each by one converged method. A surface continued to the edges would give
+/// 0.54437567786629 and 2.47159110589798.
 #[test]
 fn faces_with_neighbour_masters_have_their_projected_areas() {
     let (Some(cgb243), Some(cgb242), Some(cgb202)) = (
@@ -1578,7 +1580,6 @@ fn faces_with_neighbour_masters_have_their_projected_areas() {
     relative(area(&cgb242, 554), 0.012_782_961_847_262, 2e-9);
     relative(area(&cgb242, 792), 2.681_379_252_472_71, 1e-5);
     relative(area(&cgb202, 1231), 40.998_880_594_095_3, 1e-9);
-    // #729: the projected path beside a pole.
-    relative(area(&cgb243, 543), 0.544_375_677_866_29, 2e-3);
-    relative(area(&cgb242, 517), 2.471_591_105_897_98, 2e-4);
+    relative(area(&cgb243, 543), 0.543_561_381_440_5, 2e-8);
+    relative(area(&cgb242, 517), 2.471_238_807_814_56, 1e-9);
 }
