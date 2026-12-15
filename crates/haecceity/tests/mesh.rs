@@ -1669,6 +1669,59 @@ fn a_spheres_edge_chord_from_its_pole_vertex_is_kept_by_both_faces() {
     }
 }
 
+/// A spherical cap running to its pole, closed by a seam edge used twice in its own loop
+/// (`mesh_spherical_cap`, README): `SphereChart` put both uses of the seam onto one constraint
+/// line inside the cap, where parity flooding dropped triangles on one side and cracked the mesh
+/// ~30 mm from the rim (#735). Every face meshes to 0.1 and 0.05 mm deviation with no cracked
+/// attempt, and the part's mesh is closed.
+#[test]
+fn a_sphere_cap_with_a_seam_meshes_to_a_fine_deviation() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/mesh_spherical_cap.step");
+    let part = read_step_file(&path).unwrap();
+    let diagonal = part.bounds().diagonal();
+    for limit in [0.1, 0.05] {
+        for face in 0..part.faces.len() {
+            let exact = part.face_moments(face).unwrap().area;
+            let allowed = if part.faces[face].surface.kind() == SurfaceType::Sphere {
+                0.95 * limit
+            } else {
+                limit
+            };
+            let mut target = (0.001 * diagonal).min(limit);
+            let mut accepted = false;
+            for attempt in 1..=8 {
+                let mesh = part
+                    .triangulate_for_deviation(face, target, ANGULAR)
+                    .unwrap_or_else(|e| panic!("limit {limit} face {face} target {target}: {e}"));
+                let deviation = part
+                    .mesh_deviation(face, &mesh)
+                    .unwrap_or_else(|e| panic!("limit {limit} face {face} target {target}: {e}"));
+                assert!(
+                    !mesh.converged || deviation.boundary <= 2.0 * target,
+                    "limit {limit} face {face} cracked at {target}: {deviation:?}"
+                );
+                let area_ok = (mesh.area() - exact).abs() <= 0.01 * exact;
+                if area_ok && deviation.surface <= allowed && deviation.boundary <= allowed {
+                    accepted = true;
+                    break;
+                }
+                if !mesh.converged || attempt == 8 {
+                    panic!(
+                        "limit {limit} face {face} gave up on attempt {attempt} at {target} (converged {}): area {} against {exact}, {deviation:?}",
+                        mesh.converged,
+                        mesh.area()
+                    );
+                }
+                target *= if area_ok { 0.5 } else { 0.1 };
+            }
+            assert!(accepted);
+        }
+    }
+    let meshes = part.mesh(deflection(&part), ANGULAR);
+    assert_eq!(haecceity::mesh::open_edges(&meshes), vec![0; meshes.len()]);
+}
+
 /// A 270° revolve of half an ellipse about its axis (`spheroid_270`, README): its face lies on a
 /// surface of revolution of the whole ellipse, a B-spline closed both ways with a pole at a side
 /// of its v range and one at an interior knot, and runs from pole to pole between two meridian

@@ -4377,7 +4377,7 @@ impl SphereChart {
         } else {
             geom::cross(x, z)
         };
-        Some(Self {
+        let chart = Self {
             frame: geom::Frame {
                 origin: frame.origin,
                 x,
@@ -4385,7 +4385,27 @@ impl SphereChart {
                 z,
             },
             radius,
-        })
+        };
+        // Two polygon sides projecting onto one constraint segment (a seam edge, or a meridian
+        // closing a loop through a pole) put that constraint inside the cap, where parity
+        // flooding drops triangles on one side of it (#735).
+        let key = |p: V3| {
+            let q = chart.project(p);
+            [q.x, q.y].map(|x| if x.abs() < 1e-30 { 0 } else { x.to_bits() })
+        };
+        let mut sides = std::collections::HashSet::new();
+        for polygon in polygons {
+            for i in 0..polygon.len() {
+                let (a, b) = (
+                    key(polygon[i].point),
+                    key(polygon[(i + 1) % polygon.len()].point),
+                );
+                if a != b && !sides.insert((a.min(b), a.max(b))) {
+                    return None;
+                }
+            }
+        }
+        Some(chart)
     }
 
     fn project(self, point: V3) -> Point2<f64> {
