@@ -11,8 +11,8 @@
 //! support bridges of selected chains are built, in [`super::experimental_geometry`], which
 //! is all the recognisers read of it.
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Mutex;
 
 use super::analytic_surfaces::{
     AnalyticFact, SurfaceKind, effective_fact, equivalent_parameters, native_fact,
@@ -371,13 +371,20 @@ pub struct BlendGraph<'a> {
     pub part: &'a Part,
     native: Vec<Option<AnalyticFact>>,
     effective: Vec<std::sync::OnceLock<Option<AnalyticFact>>>,
-    arcs: RefCell<BTreeMap<(usize, usize), Option<Arc>>>,
-    sides: RefCell<BTreeMap<(usize, usize), Option<SmoothSide>>>,
+    arcs: Mutex<BTreeMap<(usize, usize), Option<Arc>>>,
+    sides: Mutex<BTreeMap<(usize, usize), Option<SmoothSide>>>,
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static BLEND_GRAPHS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl<'a> BlendGraph<'a> {
     internal_entry! {
         pub fn new(part: &'a Part) -> Self {
+            #[cfg(test)]
+            BLEND_GRAPHS.set(BLEND_GRAPHS.get() + 1);
             BlendGraph {
                 part,
                 native: (0..part.faces.len())
@@ -386,8 +393,8 @@ impl<'a> BlendGraph<'a> {
                 effective: (0..part.faces.len())
                     .map(|_| std::sync::OnceLock::new())
                     .collect(),
-                arcs: RefCell::new(BTreeMap::new()),
-                sides: RefCell::new(BTreeMap::new()),
+                arcs: Mutex::new(BTreeMap::new()),
+                sides: Mutex::new(BTreeMap::new()),
             }
         }
     }
@@ -414,11 +421,11 @@ impl<'a> BlendGraph<'a> {
     /// `FaceGraph.arc`, cached per unordered pair.
     pub fn arc(&self, a: usize, b: usize) -> Option<Arc> {
         let key = (a.min(b), a.max(b));
-        if let Some(found) = self.arcs.borrow().get(&key) {
+        if let Some(found) = self.arcs.lock().unwrap().get(&key) {
             return *found;
         }
         let found = self.part.arc(a, b);
-        self.arcs.borrow_mut().insert(key, found);
+        self.arcs.lock().unwrap().insert(key, found);
         found
     }
 
@@ -430,7 +437,7 @@ impl<'a> BlendGraph<'a> {
     /// side every shared edge proves, or `Unproven`.
     pub fn smooth_side(&self, a: usize, b: usize) -> Option<SmoothSide> {
         let key = (a.min(b), a.max(b));
-        if let Some(found) = self.sides.borrow().get(&key) {
+        if let Some(found) = self.sides.lock().unwrap().get(&key) {
             return *found;
         }
         let found = self.smooth(a, b).then(|| {
@@ -446,7 +453,7 @@ impl<'a> BlendGraph<'a> {
                 SmoothSide::Unproven
             }
         });
-        self.sides.borrow_mut().insert(key, found);
+        self.sides.lock().unwrap().insert(key, found);
         found
     }
 

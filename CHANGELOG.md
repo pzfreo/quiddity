@@ -4,6 +4,12 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## Unreleased
+
+### Fixed
+
+- **Polygonal-boss discovery shares one `BlendGraph` across a part's solids (#740).** `polygonal_bosses::analyse` built a separate `BlendGraph`, sized for every face of the part, for each solid's `GeometryGraph`. All per-solid graphs of an `analyse` call now share one `BlendGraph`, with no change to recognition outputs or refusals.
+
 ## 0.7.3-rc.2 (2026-12-15)
 
 The second release candidate for 0.7.3, for testing. Changes from 0.7.3-rc.1 follow. No public
