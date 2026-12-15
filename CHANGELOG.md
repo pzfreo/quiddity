@@ -29,6 +29,7 @@ cgb202, cgb203, cgb217, cgb242, cgb243 and NIST CTC-02.
 
 - **Looking for polygonal bosses uses far less memory on parts with many solids (#740).** Each solid built its own copy of tables sized for the whole part; one copy is now shared. On 512 separate cubes the process peak falls from 196 to 36 MiB. Results are unchanged.
 - **Looking for polygonal bosses no longer repeats the part-wide search for rounded edges for every solid (#743).** The search now runs once and each solid picks out its own. On 128 rounded blocks, reading the part and finding bosses takes 79% fewer instructions. Results are unchanged.
+- **Recognising parts with many separate bodies or planar walls is much faster (#692).** Grouping planar walls into closed loops now checks only walls that touch each other instead of comparing every pair across the part, leaving every result unchanged.
 
 ## 0.7.3-rc.2 (2026-12-15)
 
