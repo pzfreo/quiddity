@@ -8,8 +8,8 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
-- **Polygonal-boss discovery shares one `BlendGraph` across a part's solids (#740).** `polygonal_bosses::analyse` built a separate `BlendGraph`, sized for every face of the part, for each solid's `GeometryGraph`. All per-solid graphs of an `analyse` call now share one `BlendGraph`, with no change to recognition outputs or refusals.
-- **`BlendGraph` caches its whole-part blend chain list across queries (#743).** Each solid's `GeometryGraph::blend_facts` rebuilt every cylindrical blend chain of the whole part before filtering to its own solid's faces. `BlendGraph` now computes the chain list on first demand and reuses it while each `GeometryGraph` applies its own solid filter, leaving outputs and refusals unchanged.
+- **Looking for polygonal bosses uses far less memory on parts with many solids (#740).** Each solid built its own copy of tables sized for the whole part; one copy is now shared. On 512 separate cubes the process peak falls from 196 to 36 MiB. Results are unchanged.
+- **Looking for polygonal bosses no longer repeats the part-wide search for rounded edges for every solid (#743).** The search now runs once and each solid picks out its own. On 128 rounded blocks, reading the part and finding bosses takes 79% fewer instructions. Results are unchanged.
 
 ## 0.7.3-rc.2 (2026-12-15)
 
