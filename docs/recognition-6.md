@@ -1871,3 +1871,15 @@ additive family `slot_refusals` carries
 faces through the existing discovery-refusal contract. It adds no fingerprint. Schema `/6` is
 unchanged, following the other additive discovery-refusal families. A pocket group that chains
 is still left out without a record.
+
+## Hole patterns are found per solid (#737)
+
+Holes make a pattern only with holes of their own solid. Before, the holes of every solid in the
+file were pooled, so two plates side by side lost their grids where the gap between them did not
+fit the grid's pitch. A hole's solid is the one its `bore_faces` belong to.
+
+Two solids in one place each keep their own hole patterns, so such a file lists each pattern
+twice, over different faces. The other pattern families (slots, pockets, oriented slots, gusset
+ribs) tell bodies apart by `body_key`, which two identical solids in one place cannot supply,
+and give no patterns there. `hole_sets` still gathers equal holes across solids. No field is
+added, so the schema stays at recognition/6.

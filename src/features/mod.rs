@@ -821,6 +821,8 @@ pub struct Inventory {
     pub constituent: Defining,
     /// Ordered instance faces from circular pattern discovery, before whole-spring filtering.
     pub(crate) circular_face_groups: Vec<Vec<Vec<usize>>>,
+    /// The solid each face belongs to, by which hole patterns are grouped.
+    pub(crate) face_solids: Vec<Option<usize>>,
 }
 
 impl Inventory {
@@ -925,7 +927,7 @@ impl Inventory {
                         .then(|| (family, defining.iter().cloned().zip(faces).collect()))
                 })
                 .collect();
-            f.hole_patterns = isolation::guarded(&mut f.failures, "hole_patterns", "discover", || hole_patterns::recognise_hole_patterns(&f.holes));
+            f.hole_patterns = isolation::guarded(&mut f.failures, "hole_patterns", "discover", || hole_patterns::per_solid(&f.holes, &self.face_solids));
             f.gusset_rib_patterns = isolation::guarded(&mut f.failures, "gusset_rib_patterns", "discover", || gussets::recognise_gusset_rib_patterns(&f.gusset_ribs));
             f.slot_patterns = isolation::guarded(&mut f.failures, "slot_patterns", "discover", || recess_patterns::recognise_slot_patterns(&f.slots));
             f.pocket_patterns = isolation::guarded(&mut f.failures, "pocket_patterns", "discover", || recess_patterns::recognise_pocket_patterns(&f.pockets));
@@ -1617,6 +1619,7 @@ fn inventory_in_with(
         dispositions,
         constituent: defining.constituent,
         circular_face_groups,
+        face_solids: part.faces.iter().map(|f| f.solid).collect(),
     };
     // For #127, new inside rounds also respect the complete defining claims of the
     // section-recess projection. Those claims include cavity treatments that the seed

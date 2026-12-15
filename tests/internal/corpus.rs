@@ -64,7 +64,7 @@ fn inventory_counts(part: &quiddity::Part) -> (Value, Value) {
     use quiddity::features;
     let inventory = features::inventory(part).unwrap();
     let mut raw = inventory.physical.clone();
-    raw.hole_patterns = features::hole_patterns::recognise_hole_patterns(&raw.holes);
+    raw.hole_patterns = features::hole_patterns::per_solid(&raw.holes, &inventory.face_solids);
     raw.gusset_rib_patterns = features::gussets::recognise_gusset_rib_patterns(&raw.gusset_ribs);
     raw.slot_patterns = features::recess_patterns::recognise_slot_patterns(&raw.slots);
     raw.pocket_patterns = features::recess_patterns::recognise_pocket_patterns(&raw.pockets);
