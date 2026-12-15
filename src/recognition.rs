@@ -237,7 +237,7 @@ pub struct Record {
     pub id: String,
     /// The family's field in [`Features`], its serde key.
     pub family: String,
-    /// The record's type name ([`RECORD_TYPES`]).
+    /// The record's type name ([`RECORD_TYPES`] or [`DISCOVERY_REFUSAL_TYPES`]).
     pub record_type: String,
     /// Core defining faces, ascending (a pattern's are its members'). These anchor
     /// the fingerprint; use `claimed_faces` for nested treatment claims as well.
@@ -336,8 +336,11 @@ fn is_refusal_type(record_type: &str) -> bool {
     )
 }
 
-/// The record type names for each family's records, in [`Features`]' order: one, or one
+/// The record type names for each ordinary family's records, in [`Features`]' order: one, or one
 /// per variant of an untagged family ([`record_type`] picks it).
+///
+/// Discovery-refusal families are listed separately in [`DISCOVERY_REFUSAL_TYPES`]; a reader must
+/// handle both lists to read every document.
 pub const RECORD_TYPES: &[(&str, &[&str])] = &[
     ("helical_springs", &["HelicalSpring"]),
     ("fillets", &["Fillet"]),
@@ -423,9 +426,17 @@ pub const RECORD_TYPES: &[(&str, &[&str])] = &[
     ("modelled_thread_refusals", &["ModelledThreadRefusal"]),
 ];
 
-/// Optional refusal families carried in `Features::discovery_refusals`, rather than
-/// ordinary feature fields. They have record types but no feature fingerprint tables.
-const DISCOVERY_REFUSAL_TYPES: &[(&str, &[&str])] = &[
+/// The record type names for each optional discovery-refusal family carried in
+/// [`Features::discovery_refusals`].
+///
+/// Unlike the ordinary feature families in [`RECORD_TYPES`], these families are optional (omitted
+/// from a document when empty), come from [`Features::discovery_refusals`] rather than ordinary
+/// [`Features`] fields, carry refusal records with no feature fingerprint tables, and appear in a
+/// document after the ordinary families in family-name order.
+///
+/// A reader must handle both [`RECORD_TYPES`] and [`DISCOVERY_REFUSAL_TYPES`] to read every
+/// document.
+pub const DISCOVERY_REFUSAL_TYPES: &[(&str, &[&str])] = &[
     ("pad_refusals", &["PadRefusal"]),
     ("pocket_refusals", &["PocketRefusal"]),
     ("prismatic_pocket_refusals", &["PrismaticPocketRefusal"]),

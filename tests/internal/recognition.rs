@@ -22,7 +22,9 @@ use quiddity::framed_records::{self, Rigid, map_features};
 use quiddity::frames::{self, PartFrame, RecordFrame};
 use quiddity::kernel::step::{IDENTITY, Placement, read_step_file_placed};
 use quiddity::published_records::PublishedFeatures;
-use quiddity::recognition::{self, RECORD_TYPES, RecognitionDocument, record_types};
+use quiddity::recognition::{
+    self, DISCOVERY_REFUSAL_TYPES, RECORD_TYPES, RecognitionDocument, Record, record_types,
+};
 use quiddity::serve;
 use serde_json::Value;
 
@@ -104,6 +106,390 @@ fn every_family_has_a_record_type() {
         table, keys,
         "RECORD_TYPES must list exactly Features' families, in its order"
     );
+}
+
+/// Strip comments, string/char literal contents, and `#[cfg(test)]` items from Rust source so a
+/// static check sees only production tokens.
+fn strip_non_production_rust(src: &str) -> String {
+    let bytes = src.as_bytes();
+    let mut cleaned = String::with_capacity(src.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        // Line comment.
+        if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        // Nested block comment.
+        if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            i += 2;
+            let mut depth = 1usize;
+            while i < bytes.len() && depth > 0 {
+                if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+                    depth += 1;
+                    i += 2;
+                } else if bytes[i] == b'*' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    if bytes[i] == b'\n' {
+                        cleaned.push('\n');
+                    }
+                    i += 1;
+                }
+            }
+            cleaned.push(' ');
+            continue;
+        }
+        // Raw string literal: r"..." or r#"..."# (optionally preceded by b).
+        if bytes[i] == b'r'
+            && (i == 0
+                || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_')
+                || (bytes[i - 1] == b'b'
+                    && (i == 1 || !(bytes[i - 2].is_ascii_alphanumeric() || bytes[i - 2] == b'_'))))
+        {
+            let mut j = i + 1;
+            while j < bytes.len() && bytes[j] == b'#' {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'"' {
+                let hashes = j - (i + 1);
+                i = j + 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'"'
+                        && i + 1 + hashes <= bytes.len()
+                        && bytes[i + 1..i + 1 + hashes].iter().all(|&b| b == b'#')
+                    {
+                        i += 1 + hashes;
+                        break;
+                    }
+                    if bytes[i] == b'\n' {
+                        cleaned.push('\n');
+                    }
+                    i += 1;
+                }
+                cleaned.push_str("\"\"");
+                continue;
+            }
+        }
+        // Normal string literal.
+        if bytes[i] == b'"' {
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == b'"' {
+                    i += 1;
+                    break;
+                }
+                if bytes[i] == b'\n' {
+                    cleaned.push('\n');
+                }
+                i += 1;
+            }
+            cleaned.push_str("\"\"");
+            continue;
+        }
+        // Char literal (distinguished from lifetimes like `'static`).
+        if bytes[i] == b'\'' {
+            if i + 1 < bytes.len() && bytes[i + 1] == b'\\' {
+                i += 2;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i += 2;
+                        continue;
+                    }
+                    if bytes[i] == b'\'' {
+                        i += 1;
+                        break;
+                    }
+                    i += 1;
+                }
+                cleaned.push_str("''");
+                continue;
+            }
+            if i + 2 < bytes.len() && bytes[i + 2] == b'\'' {
+                i += 3;
+                cleaned.push_str("''");
+                continue;
+            }
+        }
+        cleaned.push(src[i..].chars().next().unwrap());
+        i += src[i..].chars().next().unwrap().len_utf8();
+    }
+    // Remove every `#[cfg(test)]` item.
+    let mut out = String::with_capacity(cleaned.len());
+    let cb = cleaned.as_bytes();
+    let mut pos = 0;
+    while pos < cb.len() {
+        if cb[pos] == b'#' {
+            let mut j = pos + 1;
+            let skip_ws = |k: &mut usize| {
+                while *k < cb.len() && cb[*k].is_ascii_whitespace() {
+                    *k += 1;
+                }
+            };
+            let expect = |k: &mut usize, lit: &[u8]| -> bool {
+                skip_ws(k);
+                if cb[*k..].starts_with(lit) {
+                    *k += lit.len();
+                    true
+                } else {
+                    false
+                }
+            };
+            if expect(&mut j, b"[")
+                && expect(&mut j, b"cfg")
+                && expect(&mut j, b"(")
+                && expect(&mut j, b"test")
+                && expect(&mut j, b")")
+                && expect(&mut j, b"]")
+            {
+                // Skip stacked attributes and the guarded statement/item.
+                let mut bracket_depth = 0usize;
+                while j < cb.len() {
+                    match cb[j] {
+                        b'[' => {
+                            bracket_depth += 1;
+                            j += 1;
+                        }
+                        b']' => {
+                            bracket_depth = bracket_depth.saturating_sub(1);
+                            j += 1;
+                        }
+                        b';' if bracket_depth == 0 => {
+                            j += 1;
+                            break;
+                        }
+                        b'{' if bracket_depth == 0 => {
+                            let mut brace_depth = 1usize;
+                            j += 1;
+                            while j < cb.len() && brace_depth > 0 {
+                                match cb[j] {
+                                    b'{' => brace_depth += 1,
+                                    b'}' => brace_depth -= 1,
+                                    _ => {}
+                                }
+                                j += 1;
+                            }
+                            break;
+                        }
+                        _ => j += 1,
+                    }
+                }
+                pos = j;
+                continue;
+            }
+        }
+        let ch = cleaned[pos..].chars().next().unwrap();
+        out.push(ch);
+        pos += ch.len_utf8();
+    }
+    out
+}
+
+fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let mut entries: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            collect_rs_files(&path, out);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+/// Whether one production occurrence of `discovery_refusals` at `code[start..end]` cannot insert
+/// an untyped family key into `Features::discovery_refusals`.
+fn is_allowed_discovery_refusals_use(code: &str, start: usize, end: usize) -> bool {
+    let before = code[..start].trim_end();
+    let after = code[end..].trim_start();
+    // Struct field declaration.
+    if before.ends_with("pub") && after.starts_with(": BTreeMap<") {
+        return true;
+    }
+    // Empty local map initialization.
+    if before.ends_with("let mut") && after.starts_with("= BTreeMap::new();") {
+        return true;
+    }
+    // Typed insertion via `discovery::record_refusals(&mut ...discovery_refusals, ...)`.
+    if after.starts_with(',')
+        && let Some(open) = before.rfind('(')
+        && before[..open].trim_end().ends_with("record_refusals")
+        && let Some(arg) = before[open + 1..].trim().strip_prefix("&mut")
+        && arg
+            .trim()
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+    {
+        return true;
+    }
+    // Read-only / removal method calls (none of these can insert a key).
+    if let Some(rest) = after.strip_prefix('.') {
+        let method: String = rest
+            .trim_start()
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        if matches!(
+            method.as_str(),
+            "iter"
+                | "values"
+                | "keys"
+                | "get"
+                | "contains_key"
+                | "is_empty"
+                | "len"
+                | "remove"
+                | "clear"
+                | "retain"
+        ) {
+            return true;
+        }
+    }
+    // Struct field shorthand or destructuring pattern binding (moves an existing map).
+    if (after.starts_with(',') || after.starts_with('}'))
+        && (before.ends_with('{') || before.ends_with(','))
+    {
+        return true;
+    }
+    false
+}
+
+#[test]
+fn discovery_refusal_types_cover_every_published_family() {
+    use quiddity::features::discovery::DiscoveryRefusalFamily;
+
+    // 1. Every production write to `discovery_refusals` in `src/` must go through
+    //    `discovery::record_refusals`, which requires a `DiscoveryRefusalFamily` variant.
+    let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    collect_rs_files(&src_dir, &mut files);
+    assert!(!files.is_empty());
+    let mut raw_writes = Vec::new();
+    let ident = "discovery_refusals";
+    for path in files {
+        let text = std::fs::read_to_string(&path).unwrap();
+        let code = strip_non_production_rust(&text);
+        let bytes = code.as_bytes();
+        let mut offset = 0;
+        while let Some(rel) = code[offset..].find(ident) {
+            let start = offset + rel;
+            let end = start + ident.len();
+            let left_ok = start == 0
+                || !(bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_');
+            let right_ok =
+                end == bytes.len() || !(bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_');
+            if left_ok && right_ok && !is_allowed_discovery_refusals_use(&code, start, end) {
+                let lo = start.saturating_sub(40);
+                let hi = (end + 40).min(code.len());
+                raw_writes.push(format!(
+                    "{}: `{}`",
+                    path.display(),
+                    code[lo..hi].replace('\n', " ")
+                ));
+            }
+            offset = end;
+        }
+    }
+    assert!(
+        raw_writes.is_empty(),
+        "production code must insert into Features::discovery_refusals via \
+         discovery::record_refusals and DiscoveryRefusalFamily:\n{}",
+        raw_writes.join("\n")
+    );
+
+    // 2. `DISCOVERY_REFUSAL_TYPES` must list every `DiscoveryRefusalFamily` (and no others),
+    //    with no duplicate entries in either list.
+    let published: BTreeSet<&str> = DiscoveryRefusalFamily::ALL
+        .iter()
+        .map(|f| f.as_str())
+        .collect();
+    assert_eq!(
+        published.len(),
+        DiscoveryRefusalFamily::ALL.len(),
+        "duplicate family name in DiscoveryRefusalFamily"
+    );
+    let mut refusal_families = BTreeSet::new();
+    for &(family, _) in DISCOVERY_REFUSAL_TYPES {
+        assert!(
+            refusal_families.insert(family),
+            "duplicate family {family} in DISCOVERY_REFUSAL_TYPES"
+        );
+    }
+    let missing: Vec<&str> = published.difference(&refusal_families).copied().collect();
+    let extra: Vec<&str> = refusal_families.difference(&published).copied().collect();
+    assert!(
+        missing.is_empty() && extra.is_empty(),
+        "DISCOVERY_REFUSAL_TYPES must match every family published via \
+         Features::discovery_refusals (missing: {missing:?}, extra: {extra:?})"
+    );
+
+    // 3. No family may appear in both `RECORD_TYPES` and `DISCOVERY_REFUSAL_TYPES`, and
+    //    `record_types(family)` must answer for every family in both lists.
+    let mut ordinary_families = BTreeSet::new();
+    for &(family, types) in RECORD_TYPES {
+        assert!(
+            ordinary_families.insert(family),
+            "duplicate family {family} in RECORD_TYPES"
+        );
+        assert!(
+            !types.is_empty(),
+            "RECORD_TYPES entry for {family} is empty"
+        );
+        assert_eq!(
+            record_types(family),
+            Some(types),
+            "record_types({family:?}) did not match RECORD_TYPES"
+        );
+    }
+    let overlap: Vec<&str> = ordinary_families
+        .intersection(&refusal_families)
+        .copied()
+        .collect();
+    assert!(
+        overlap.is_empty(),
+        "families listed in both RECORD_TYPES and DISCOVERY_REFUSAL_TYPES: {overlap:?}"
+    );
+    let empty = features::Features::default();
+    for &(family, types) in DISCOVERY_REFUSAL_TYPES {
+        assert!(
+            !types.is_empty(),
+            "DISCOVERY_REFUSAL_TYPES entry for {family} is empty"
+        );
+        assert_eq!(
+            record_types(family),
+            Some(types),
+            "record_types({family:?}) did not match DISCOVERY_REFUSAL_TYPES"
+        );
+        assert_eq!(
+            recognition::record_type(&empty, family, 0),
+            types[0],
+            "record_type did not resolve discovery-refusal family {family}"
+        );
+        for &ty in types {
+            let record = Record::new(
+                format!("{family}/0"),
+                family.to_owned(),
+                ty.to_owned(),
+                vec![0],
+                serde_json::Map::new(),
+            );
+            assert!(
+                record.is_refusal(),
+                "{family} record type {ty} is not recognised by Record::is_refusal()"
+            );
+        }
+    }
 }
 
 #[test]

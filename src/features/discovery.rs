@@ -1,7 +1,56 @@
 //! Geometry-dependent discovery refusals. Like thread and section-recess refusals, these
 //! retain the source faces and reason in the document without issuing a feature claim.
 
+use std::collections::BTreeMap;
+
 use serde::Serialize;
+
+macro_rules! discovery_refusal_families {
+    ($($variant:ident => $name:literal),* $(,)?) => {
+        /// Every discovery-refusal family key that production code may insert into
+        /// [`super::Features::discovery_refusals`].
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub(crate) enum DiscoveryRefusalFamily {
+            $($variant,)*
+        }
+
+        impl DiscoveryRefusalFamily {
+            #[cfg(test)]
+            pub(crate) const ALL: &'static [Self] = &[$(Self::$variant,)*];
+
+            pub(crate) const fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $name,)*
+                }
+            }
+        }
+    };
+}
+
+discovery_refusal_families! {
+    Pad => "pad_refusals",
+    Pocket => "pocket_refusals",
+    PrismaticPocket => "prismatic_pocket_refusals",
+    SectionPassage => "section_passage_refusals",
+    SectionRecessSource => "section_recess_source_refusals",
+    Slot => "slot_refusals",
+    OrientedSlot => "oriented_slot_refusals",
+    Reconciliation => "reconciliation_refusals",
+    PolygonalBoss => "polygonal_boss_refusals",
+    UnmeasuredFace => "unmeasured_face_refusals",
+    IntegrationBudget => "integration_budget_refusals",
+}
+
+/// Record non-empty discovery refusals under a typed [`DiscoveryRefusalFamily`] key.
+pub(crate) fn record_refusals(
+    map: &mut BTreeMap<&'static str, Vec<DiscoveryRefusal>>,
+    family: DiscoveryRefusalFamily,
+    refusals: Vec<DiscoveryRefusal>,
+) {
+    if !refusals.is_empty() {
+        map.insert(family.as_str(), refusals);
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[non_exhaustive]

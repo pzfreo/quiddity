@@ -152,6 +152,11 @@ doesn't promise.
 | Body | `plates`, `polygonal_stock`, `sheet_metal_bodies`, `thin_wall_bodies`, `flats`, `interior_voids`, `cylindrical_profiles`, `freeform_surfaces` |
 | Sections | `section_passages`, `section_recesses` |
 
+In Rust, `quiddity::recognition::RECORD_TYPES` lists the ordinary families and their record types,
+and `quiddity::recognition::DISCOVERY_REFUSAL_TYPES` lists the optional discovery-refusal families
+(omitted when empty, carrying refusal records with no feature fingerprint tables); a reader must
+handle both lists to read every document.
+
 ## Read and write PMI
 
 quiddity reads semantic AP242 PMI and writes it back into the same file. PMI JSON is bound
