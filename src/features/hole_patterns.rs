@@ -1,7 +1,7 @@
 //! Hole patterns (`quiddity.holes.recognise_hole_patterns`): bolt circles, linear arrays,
 //! rectangular grids and four-corner rectangles among holes of one machining spec.
 //!
-//! Pure arithmetic over [`HoleRecord`]s. Holes are grouped by spec and drilling axis; circles,
+//! Pure arithmetic over [`HoleRecord`]s. Holes are grouped by solid, spec and drilling axis; circles,
 //! grids and rectangles are found per shared opening plane, linear arrays in world space. All
 //! candidates are allocated greedily, largest first, so each hole joins at most one pattern.
 
@@ -430,18 +430,36 @@ fn rectangular_hole_set(holes: &[&HoleRecord], pts: &[(f64, f64)]) -> Option<Hol
 }
 
 internal_entry! {
-/// `recognise_hole_patterns`.
+/// `recognise_hole_patterns`: the patterns among holes of one solid.
 pub fn recognise_hole_patterns(holes: &[HoleRecord]) -> Vec<HolePattern> {
-    let mut groups: Vec<(HoleSpec, Vec<&HoleRecord>)> = Vec::new();
+    patterns(holes, |_| None)
+}
+}
+
+/// The patterns among a part's holes, each solid's apart (#737): a row or grid is drilled in one
+/// body, and another body's equal holes in the same plane would break it up. A hole's solid is
+/// its bore's (*face_solids*, by face), so two solids in one place keep their own patterns too.
+pub(crate) fn per_solid(holes: &[HoleRecord], face_solids: &[Option<usize>]) -> Vec<HolePattern> {
+    patterns(holes, |h| {
+        h.bore_faces.first().and_then(|&f| face_solids[f])
+    })
+}
+
+/// The patterns among the holes of each solid (*solid_of*) and specification.
+fn patterns(
+    holes: &[HoleRecord],
+    solid_of: impl Fn(&HoleRecord) -> Option<usize>,
+) -> Vec<HolePattern> {
+    let mut groups: Vec<((Option<usize>, HoleSpec), Vec<&HoleRecord>)> = Vec::new();
     for h in holes {
-        let spec = HoleSpec::of(h);
-        match groups.iter_mut().find(|(s, _)| *s == spec) {
+        let key = (solid_of(h), HoleSpec::of(h));
+        match groups.iter_mut().find(|(k, _)| *k == key) {
             Some((_, members)) => members.push(h),
-            None => groups.push((spec, vec![h])),
+            None => groups.push((key, vec![h])),
         }
     }
     let mut patterns = Vec::new();
-    for (spec, members) in groups {
+    for ((_, spec), members) in groups {
         if members.len() < 3 {
             continue;
         }
@@ -487,11 +505,51 @@ pub fn recognise_hole_patterns(holes: &[HoleRecord]) -> Vec<HolePattern> {
     }
     patterns
 }
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #737: two solids each with a 2 x 3 grid keep it side by side, where the gap between the
+    /// plates broke the six-column grid into rows, and in one place, where the holes doubled.
+    #[test]
+    fn each_solid_keeps_its_own_grid() {
+        let template: HoleRecord = serde_json::from_value(serde_json::json!({
+            "axis": [0.0, 0.0, 1.0], "location": [0.0, 0.0, 0.0], "diameter": 3.0, "depth": 2.0,
+            "bottom": "through", "cbore": null, "spotface": null, "csink": null
+        }))
+        .unwrap();
+        for shift in [37.0, 0.0] {
+            // Hole i's bore is face i.
+            let holes: Vec<HoleRecord> = (0..12)
+                .map(|i| {
+                    let (solid, col, row) = (i / 6, i % 3, i % 6 / 3);
+                    let mut hole = template.clone();
+                    hole.bore_faces = vec![i];
+                    hole.location = [
+                        10.0 * col as f64 + shift * solid as f64,
+                        8.0 * row as f64,
+                        0.0,
+                    ]
+                    .into();
+                    hole
+                })
+                .collect();
+            let face_solids: Vec<Option<usize>> = (0..12).map(|i| Some(i / 6)).collect();
+            let patterns = per_solid(&holes, &face_solids);
+            assert_eq!(patterns.len(), 2, "{shift}: {patterns:?}");
+            for (solid, pattern) in patterns.iter().enumerate() {
+                let HolePattern::RectGrid {
+                    holes, rows, cols, ..
+                } = pattern
+                else {
+                    panic!("{shift}: {pattern:?}");
+                };
+                assert_eq!(rows * cols, 6);
+                assert!(holes.iter().all(|h| h.bore_faces[0] / 6 == solid));
+            }
+        }
+    }
 
     #[test]
     fn clusters_are_bounded_not_chained() {
