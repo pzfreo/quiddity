@@ -485,7 +485,8 @@ pub fn record_type(features: &Features, family: &str, n: usize) -> &'static str 
             Some([one]) => one,
             _ => panic!(
                 "family {family} has no single record type: add (\"{family}\", \
-                 &[\"<Python record class>\"]) to RECORD_TYPES in src/recognition.rs"
+                 &[\"<Python record class>\"]) to RECORD_TYPES in src/recognition.rs, or a \
+                 discovery refusal to discovery_refusal_families! in src/features/discovery.rs"
             ),
         },
     }
