@@ -22,7 +22,9 @@ use quiddity::framed_records::{self, Rigid, map_features};
 use quiddity::frames::{self, PartFrame, RecordFrame};
 use quiddity::kernel::step::{IDENTITY, Placement, read_step_file_placed};
 use quiddity::published_records::PublishedFeatures;
-use quiddity::recognition::{self, RECORD_TYPES, RecognitionDocument, record_types};
+use quiddity::recognition::{
+    self, DISCOVERY_REFUSAL_TYPES, RECORD_TYPES, RecognitionDocument, Record, record_types,
+};
 use quiddity::serve;
 use serde_json::Value;
 
@@ -104,6 +106,31 @@ fn every_family_has_a_record_type() {
         table, keys,
         "RECORD_TYPES must list exactly Features' families, in its order"
     );
+}
+
+#[test]
+fn discovery_refusal_types_are_disjoint_and_resolved_by_record_types() {
+    let mut seen = BTreeSet::new();
+    for &(family, types) in RECORD_TYPES.iter().chain(DISCOVERY_REFUSAL_TYPES) {
+        assert!(
+            seen.insert(family),
+            "family {family} listed more than once across RECORD_TYPES and DISCOVERY_REFUSAL_TYPES"
+        );
+        assert!(!types.is_empty(), "empty record types for {family}");
+        assert_eq!(record_types(family), Some(types), "{family}");
+    }
+    for &(family, types) in DISCOVERY_REFUSAL_TYPES {
+        for &ty in types {
+            let record = Record::new(
+                format!("{family}/0"),
+                family.to_owned(),
+                ty.to_owned(),
+                vec![0],
+                serde_json::Map::new(),
+            );
+            assert!(record.is_refusal(), "{family}: {ty}");
+        }
+    }
 }
 
 #[test]

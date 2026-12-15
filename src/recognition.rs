@@ -237,7 +237,7 @@ pub struct Record {
     pub id: String,
     /// The family's field in [`Features`], its serde key.
     pub family: String,
-    /// The record's type name ([`RECORD_TYPES`]).
+    /// The record's type name ([`RECORD_TYPES`] or [`DISCOVERY_REFUSAL_TYPES`]).
     pub record_type: String,
     /// Core defining faces, ascending (a pattern's are its members'). These anchor
     /// the fingerprint; use `claimed_faces` for nested treatment claims as well.
@@ -319,25 +319,17 @@ impl Record {
 fn is_refusal_type(record_type: &str) -> bool {
     matches!(
         record_type,
-        "SectionRecessRefusal"
-            | "SectionRecessSourceRefusal"
-            | "ModelledThreadRefusal"
-            | "InteriorVoidRefusal"
-            | "PadRefusal"
-            | "PocketRefusal"
-            | "PrismaticPocketRefusal"
-            | "SectionPassageRefusal"
-            | "SlotRefusal"
-            | "OrientedSlotRefusal"
-            | "ReconciliationRefusal"
-            | "PolygonalBossRefusal"
-            | "UnmeasuredFaceRefusal"
-            | "IntegrationBudgetRefusal"
-    )
+        "SectionRecessRefusal" | "ModelledThreadRefusal" | "InteriorVoidRefusal"
+    ) || DISCOVERY_REFUSAL_TYPES
+        .iter()
+        .any(|(_, types)| types.contains(&record_type))
 }
 
-/// The record type names for each family's records, in [`Features`]' order: one, or one
+/// The record type names for each ordinary family's records, in [`Features`]' order: one, or one
 /// per variant of an untagged family ([`record_type`] picks it).
+///
+/// Discovery-refusal families are listed separately in [`DISCOVERY_REFUSAL_TYPES`]; a reader must
+/// handle both lists to read every document.
 pub const RECORD_TYPES: &[(&str, &[&str])] = &[
     ("helical_springs", &["HelicalSpring"]),
     ("fillets", &["Fillet"]),
@@ -423,24 +415,17 @@ pub const RECORD_TYPES: &[(&str, &[&str])] = &[
     ("modelled_thread_refusals", &["ModelledThreadRefusal"]),
 ];
 
-/// Optional refusal families carried in `Features::discovery_refusals`, rather than
-/// ordinary feature fields. They have record types but no feature fingerprint tables.
-const DISCOVERY_REFUSAL_TYPES: &[(&str, &[&str])] = &[
-    ("pad_refusals", &["PadRefusal"]),
-    ("pocket_refusals", &["PocketRefusal"]),
-    ("prismatic_pocket_refusals", &["PrismaticPocketRefusal"]),
-    ("section_passage_refusals", &["SectionPassageRefusal"]),
-    (
-        "section_recess_source_refusals",
-        &["SectionRecessSourceRefusal"],
-    ),
-    ("slot_refusals", &["SlotRefusal"]),
-    ("oriented_slot_refusals", &["OrientedSlotRefusal"]),
-    ("reconciliation_refusals", &["ReconciliationRefusal"]),
-    ("polygonal_boss_refusals", &["PolygonalBossRefusal"]),
-    ("unmeasured_face_refusals", &["UnmeasuredFaceRefusal"]),
-    ("integration_budget_refusals", &["IntegrationBudgetRefusal"]),
-];
+/// The record type names for each discovery-refusal family carried in
+/// [`Features::discovery_refusals`].
+///
+/// Unlike the families in [`RECORD_TYPES`], these come from [`Features::discovery_refusals`]
+/// rather than ordinary [`Features`] fields, have no feature fingerprint tables, and appear in a
+/// document after the [`RECORD_TYPES`] families in family-name order.
+///
+/// A reader must handle both [`RECORD_TYPES`] and [`DISCOVERY_REFUSAL_TYPES`] to read every
+/// document.
+pub const DISCOVERY_REFUSAL_TYPES: &[(&str, &[&str])] =
+    crate::features::discovery::DiscoveryRefusalFamily::TYPES;
 
 /// The record class names a family's records can have.
 pub fn record_types(family: &str) -> Option<&'static [&'static str]> {
@@ -500,7 +485,8 @@ pub fn record_type(features: &Features, family: &str, n: usize) -> &'static str 
             Some([one]) => one,
             _ => panic!(
                 "family {family} has no single record type: add (\"{family}\", \
-                 &[\"<Python record class>\"]) to RECORD_TYPES in src/recognition.rs"
+                 &[\"<Python record class>\"]) to RECORD_TYPES in src/recognition.rs, or a \
+                 discovery refusal to discovery_refusal_families! in src/features/discovery.rs"
             ),
         },
     }

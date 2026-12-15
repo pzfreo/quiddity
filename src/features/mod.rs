@@ -123,6 +123,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use crate::kernel::brep::Part;
+use discovery::DiscoveryRefusalFamily;
 
 /// Every family's records for one part, computed in one run that shares its analysis.
 /// `recognise` gives the records the aggregate's cross-family reconciliation
@@ -375,13 +376,12 @@ pub(crate) fn recognise_with<T>(
 }
 
 pub(crate) fn reconciliation_refusal(part: &Part, error: reconcile::ReconcileError) -> Features {
-    Features {
-        discovery_refusals: BTreeMap::from([(
-            "reconciliation_refusals",
-            vec![discovery::DiscoveryRefusal::new(error, 0..part.faces.len())],
-        )]),
-        ..Features::default()
-    }
+    let mut features = Features::default();
+    DiscoveryRefusalFamily::Reconciliation.record(
+        &mut features.discovery_refusals,
+        vec![discovery::DiscoveryRefusal::new(error, 0..part.faces.len())],
+    );
+    features
 }
 
 pub(crate) type RecessProjection = Option<
@@ -785,10 +785,10 @@ pub(crate) fn project_recesses(ctx: &Context<'_>, inventory: &mut Inventory) -> 
     );
     match &projection {
         Some(Ok(p)) if !p.source_refusals.is_empty() => {
-            inventory
-                .physical
-                .discovery_refusals
-                .insert("section_recess_source_refusals", p.source_refusals.clone());
+            DiscoveryRefusalFamily::SectionRecessSource.record(
+                &mut inventory.physical.discovery_refusals,
+                p.source_refusals.clone(),
+            );
         }
         Some(Err(error)) => failures.push(FamilyFailure {
             family: "section_recesses".into(),
@@ -1121,31 +1121,31 @@ fn inventory_in_with(
             .collect();
     let thin_wall_bodies = kept_shared(&mut defining, "thin_wall_bodies", walls);
     let mut discovery_refusals = BTreeMap::new();
-    if !slot_refusals.is_empty() {
-        discovery_refusals.insert("slot_refusals", slot_refusals);
-    }
+    DiscoveryRefusalFamily::Slot.record(&mut discovery_refusals, slot_refusals);
     // A face the caller's integration budget refused is left out as an unmeasured face is,
     // and published under its own reason.
     let (over_budget, unmeasured): (Vec<usize>, Vec<usize>) = unmeasured
         .iter()
         .partition(|&&face| part.integration_refused(face));
     for (family, reason, faces) in [
-        ("unmeasured_face_refusals", "unmeasured_face", unmeasured),
         (
-            "integration_budget_refusals",
+            DiscoveryRefusalFamily::UnmeasuredFace,
+            "unmeasured_face",
+            unmeasured,
+        ),
+        (
+            DiscoveryRefusalFamily::IntegrationBudget,
             "integration_budget",
             over_budget,
         ),
     ] {
-        if !faces.is_empty() {
-            discovery_refusals.insert(
-                family,
-                faces
-                    .into_iter()
-                    .map(|face| discovery::DiscoveryRefusal::new(reason, [face]))
-                    .collect(),
-            );
-        }
+        family.record(
+            &mut discovery_refusals,
+            faces
+                .into_iter()
+                .map(|face| discovery::DiscoveryRefusal::new(reason, [face]))
+                .collect(),
+        );
     }
     let (passages, compatibility) =
         isolation::guarded(&mut failures, "section_passages", "discover", || {
@@ -1154,8 +1154,8 @@ fn inventory_in_with(
                     Ok(found) => found,
                     Err(error) => {
                         let faces = passages::proposal_faces(ctx);
-                        discovery_refusals.insert(
-                            "section_passage_refusals",
+                        DiscoveryRefusalFamily::SectionPassage.record(
+                            &mut discovery_refusals,
                             vec![discovery::DiscoveryRefusal::new(error, faces)],
                         );
                         Vec::new()
@@ -1163,7 +1163,9 @@ fn inventory_in_with(
                 };
                 // Reconciliation must read the same completed passages; a refused family has no
                 // compatibility views and cannot suppress a pocket or slot.
-                let compatibility = if discovery_refusals.contains_key("section_passage_refusals") {
+                let compatibility = if discovery_refusals
+                    .contains_key(DiscoveryRefusalFamily::SectionPassage.as_str())
+                {
                     Vec::new()
                 } else {
                     passages::compatibility_views(ctx)?
@@ -1182,8 +1184,8 @@ fn inventory_in_with(
             match oriented_slots::discover(ctx, &passages) {
                 Ok(found) => found,
                 Err(error) => {
-                    discovery_refusals.insert(
-                        "oriented_slot_refusals",
+                    DiscoveryRefusalFamily::OrientedSlot.record(
+                        &mut discovery_refusals,
                         vec![discovery::DiscoveryRefusal::new(
                             error,
                             passages
@@ -1199,12 +1201,12 @@ fn inventory_in_with(
     );
     // A panic after an ordinary refusal must also revoke that family's refusal faces.
     for (family, refusals) in [
-        ("slots", "slot_refusals"),
-        ("section_passages", "section_passage_refusals"),
-        ("oriented_slots", "oriented_slot_refusals"),
+        ("slots", DiscoveryRefusalFamily::Slot),
+        ("section_passages", DiscoveryRefusalFamily::SectionPassage),
+        ("oriented_slots", DiscoveryRefusalFamily::OrientedSlot),
     ] {
         if failures.iter().any(|failure| failure.family == family) {
-            discovery_refusals.remove(refusals);
+            discovery_refusals.remove(refusals.as_str());
         }
     }
     let empty_threads = modelled_threads::ThreadAnalysis::default();
@@ -1273,25 +1275,18 @@ fn inventory_in_with(
         "polygonal_bosses",
         polygonal_bosses::analyse(ctx, &Default::default())
     );
-    if !boss_analysis.refusals.is_empty() {
-        discovery_refusals.insert("polygonal_boss_refusals", boss_analysis.refusals);
-    }
+    DiscoveryRefusalFamily::PolygonalBoss.record(&mut discovery_refusals, boss_analysis.refusals);
     let mut pad_analysis = discover!("pads", pads::analyse(ctx, &Default::default()));
     pad_analysis
         .accepted
         .retain(|o| !sheet_metal::replaces_pad(part, &sheet_metal_bodies, o));
     let mut radial_faces: BTreeSet<usize> = BTreeSet::new();
     let prismatic_analysis = discover!("prismatic_pockets", prismatic_pockets::analyse(ctx));
-    if !pad_analysis.refusals.is_empty() {
-        discovery_refusals.insert("pad_refusals", pad_analysis.refusals);
-    }
-    if !prismatic_analysis.refusals.is_empty() {
-        discovery_refusals.insert("prismatic_pocket_refusals", prismatic_analysis.refusals);
-    }
+    DiscoveryRefusalFamily::Pad.record(&mut discovery_refusals, pad_analysis.refusals);
+    DiscoveryRefusalFamily::PrismaticPocket
+        .record(&mut discovery_refusals, prismatic_analysis.refusals);
     let floor_refusals = discover!("pockets", recess_core::floor_blend_refusals(ctx));
-    if !floor_refusals.is_empty() {
-        discovery_refusals.insert("pocket_refusals", floor_refusals);
-    }
+    DiscoveryRefusalFamily::Pocket.record(&mut discovery_refusals, floor_refusals);
     let circular_face_groups;
     let mut physical = Features {
         helical_springs,
