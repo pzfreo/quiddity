@@ -450,16 +450,16 @@ fn patterns(
     holes: &[HoleRecord],
     solid_of: impl Fn(&HoleRecord) -> Option<usize>,
 ) -> Vec<HolePattern> {
-    let mut groups: Vec<((Option<usize>, HoleSpec), Vec<&HoleRecord>)> = Vec::new();
+    let mut groups: Vec<(Option<usize>, HoleSpec, Vec<&HoleRecord>)> = Vec::new();
     for h in holes {
-        let key = (solid_of(h), HoleSpec::of(h));
-        match groups.iter_mut().find(|(k, _)| *k == key) {
-            Some((_, members)) => members.push(h),
-            None => groups.push((key, vec![h])),
+        let (solid, spec) = (solid_of(h), HoleSpec::of(h));
+        match groups.iter_mut().find(|g| g.0 == solid && g.1 == spec) {
+            Some((_, _, members)) => members.push(h),
+            None => groups.push((solid, spec, vec![h])),
         }
     }
     let mut patterns = Vec::new();
-    for ((_, spec), members) in groups {
+    for (_, spec, members) in groups {
         if members.len() < 3 {
             continue;
         }
