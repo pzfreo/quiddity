@@ -190,62 +190,49 @@ fn connected(part: &Part, group: &BTreeSet<usize>) -> bool {
 fn groups(
     part: &Part,
     facts: &[FaceFact],
-    axis: &Axis,
+    angles: &[f64],
     count: usize,
     excluded: &BTreeSet<usize>,
 ) -> Vec<Vec<BTreeSet<usize>>> {
-    let moving: Vec<&FaceFact> = facts
+    let moving: Vec<_> = facts
         .iter()
-        .filter(|f| !excluded.contains(&f.face))
+        .zip(angles.iter().copied())
+        .filter(|(f, _)| !excluded.contains(&f.face))
         .collect();
     if moving.len() < count * 2 {
         return Vec::new();
     }
     let pitch = TAU / count as f64;
-    let Some(frame) = basis(axis.direction) else {
-        return Vec::new();
-    };
-    let angles: Vec<f64> = moving
-        .iter()
-        .map(|f| angle(f.centre, axis, frame))
-        .collect();
-    let mut residues: Vec<f64> = angles.iter().map(|&a| py::modulo(a, pitch)).collect();
+    let mut residues: Vec<f64> = moving.iter().map(|&(_, a)| py::modulo(a, pitch)).collect();
     residues.sort_by(f64::total_cmp);
     residues.dedup();
-    let phases: Vec<f64> = (0..residues.len())
-        .map(|i| {
-            let next = residues.get(i + 1).copied().unwrap_or(residues[0] + pitch);
-            (residues[i] + next) / 2.0
-        })
-        .collect();
+    let phases = (0..residues.len()).map(|i| {
+        let next = residues.get(i + 1).copied().unwrap_or(residues[0] + pitch);
+        (residues[i] + next) / 2.0
+    });
     let mut seen: BTreeSet<Vec<Vec<usize>>> = BTreeSet::new();
     let mut out = Vec::new();
+    // Each solid is collected in increasing face order. Appending keeps
+    // exactly the same summation order as iterating over the face sets.
+    let mut sectors: Vec<Vec<&FaceFact>> = vec![Vec::new(); count];
     for phase in phases {
-        let mut groups = vec![BTreeSet::new(); count];
-        for (f, &a) in moving.iter().zip(&angles) {
+        for s in &mut sectors {
+            s.clear();
+        }
+        for &(f, a) in &moving {
             let index = (py::modulo(a - phase, TAU) / pitch) as usize;
-            if let Some(g) = groups.get_mut(index) {
-                g.insert(f.face);
+            if let Some(s) = sectors.get_mut(index) {
+                s.push(f);
             }
         }
-        if groups.iter().any(|g| g.len() < 2) {
+        if sectors.iter().any(|s| s.len() < 2) {
             continue;
         }
-        let identity: Vec<Vec<usize>> =
-            groups.iter().map(|g| g.iter().copied().collect()).collect();
-        if !seen.insert(identity) {
-            continue;
+        let mut areas = [0.0; MAX_COUNT];
+        for (area, sector) in areas.iter_mut().zip(&sectors) {
+            *area = py::sum(sector.iter().map(|f| f.area));
         }
-        let fact = |face: usize| moving.iter().find(|f| f.face == face).unwrap();
-        let area_of = |g: &BTreeSet<usize>, kind: Option<&str>| {
-            py::sum(
-                g.iter()
-                    .map(|&n| fact(n))
-                    .filter(|f| kind.is_none_or(|k| f.kind == k))
-                    .map(|f| f.area),
-            )
-        };
-        let areas: Vec<f64> = groups.iter().map(|g| area_of(g, None)).collect();
+        let areas = &areas[..count];
         let mean = py::sum(areas.iter().copied()) / count as f64;
         if areas
             .iter()
@@ -253,18 +240,32 @@ fn groups(
         {
             continue;
         }
-        let kinds = |g: &BTreeSet<usize>| -> BTreeSet<&'static str> {
-            g.iter().map(|&n| fact(n).kind).collect()
+        let identity: Groups = sectors
+            .iter()
+            .map(|s| s.iter().map(|f| f.face).collect())
+            .collect();
+        if !seen.insert(identity) {
+            continue;
+        }
+        let kinds =
+            |s: &[&FaceFact]| -> BTreeSet<&'static str> { s.iter().map(|f| f.kind).collect() };
+        let area_of = |s: &[&FaceFact], kind: &str| {
+            py::sum(s.iter().filter(|f| f.kind == kind).map(|f| f.area))
         };
-        let first = &groups[0];
-        let mismatched = groups[1..].iter().any(|other| {
-            kinds(first).union(&kinds(other)).any(|&k| {
-                (area_of(first, Some(k)) - area_of(other, Some(k))).abs() > mean * GROUP_AREA_FRAC
-            })
+        let first = &sectors[0];
+        let first_kinds = kinds(first);
+        let mismatched = sectors[1..].iter().any(|other| {
+            first_kinds
+                .union(&kinds(other))
+                .any(|&k| (area_of(first, k) - area_of(other, k)).abs() > mean * GROUP_AREA_FRAC)
         });
         if mismatched {
             continue;
         }
+        let groups: Vec<BTreeSet<_>> = sectors
+            .iter()
+            .map(|s| s.iter().map(|f| f.face).collect())
+            .collect();
         if groups.iter().all(|g| connected(part, g)) {
             out.push(groups);
         }
@@ -339,6 +340,99 @@ impl Clouds<'_> {
     }
 }
 
+/// Build the shared-edge graph for this solid alone. Avoid populating the
+/// part-wide edge-to-face table just to reject a trial. Deduplicating (edge,
+/// face) makes a seam count once. Multiple uses still connect every pair of
+/// distinct incident faces, as in `Part::neighbours`.
+fn adjacency(part: &Part, faces: &[usize]) -> Vec<Vec<usize>> {
+    let mut uses = Vec::new();
+    for (i, &face) in faces.iter().enumerate() {
+        for lp in &part.faces[face].loops {
+            uses.extend(lp.edges.iter().map(|&(edge, _)| (edge, i)));
+        }
+    }
+    uses.sort_unstable();
+    uses.dedup();
+    let mut adjacent = vec![Vec::new(); faces.len()];
+    for edge in uses.chunk_by(|a, b| a.0 == b.0) {
+        for &(_, i) in edge {
+            adjacent[i].extend(edge.iter().filter_map(|&(_, j)| (j != i).then_some(j)));
+        }
+    }
+    for ns in &mut adjacent {
+        ns.sort_unstable();
+        ns.dedup();
+    }
+    adjacent
+}
+
+/// Each accepted sector contains both ends of some edge of the face graph.
+/// Orient each edge towards the higher-degree face, breaking ties by index.
+/// Its heads cover all edges. Disjoint sectors must use distinct heads, even
+/// after some of the faces are removed as hubs. No minimum cover is needed.
+fn sector_limit(adjacent: &[Vec<usize>]) -> usize {
+    let heads = adjacent
+        .iter()
+        .enumerate()
+        .filter(|&(i, ns)| ns.iter().any(|&j| (ns.len(), i) > (adjacent[j].len(), j)))
+        .count();
+    MAX_COUNT.min(adjacent.len() / 2).min(heads)
+}
+
+/// A bit for every sector that may contain a face as the phase sweeps
+/// `[start, end]`. On either side of zero the actual sector calculation is
+/// monotone. Split a wrap, keeping both endpoints. The extra bit at `count`
+/// represents an index out of bounds due to rounding up at the seam.
+fn possible_sectors(a: f64, start: f64, end: f64, pitch: f64, count: usize) -> u32 {
+    let index = |x| (py::modulo(x, TAU) / pitch) as usize;
+    let span = |lo, hi| (2u32 << hi) - (1u32 << lo);
+    let (lo, hi) = (a - end, a - start);
+    if lo < 0.0 && hi >= 0.0 {
+        span(index(lo), count) | span(0, index(hi))
+    } else {
+        span(index(lo), index(hi))
+    }
+}
+
+/// Try the necessary connectivity conditions before any surface distance
+/// queries. A retained interval is only a possibility, never an acceptance.
+/// Residue midpoints lie in `[0, pitch]`, except the wrap midpoint, bounded
+/// above by (pitch + (pitch + pitch)) / 2. Use closed subintervals: making
+/// them wider can miss a rejection but cannot rule out an actual partition.
+fn can_connect(adjacent: &[Vec<usize>], angles: &[f64], central: &[bool], count: usize) -> bool {
+    if angles.iter().any(|&a| !(0.0..TAU).contains(&a)) {
+        return true;
+    }
+    let pitch = TAU / count as f64;
+    let required = (1_u32 << count) - 1;
+    let mut masks = [0_u32; MAX_FACES];
+    let ends = [
+        0.0,
+        pitch * 0.25,
+        pitch * 0.5,
+        pitch * 0.75,
+        pitch,
+        pitch * 1.25,
+        (pitch + (pitch + pitch)) / 2.0,
+    ];
+    ends.windows(2).any(|pair| {
+        for (m, &a) in masks.iter_mut().zip(angles) {
+            *m = possible_sectors(a, pair[0], pair[1], pitch, count);
+        }
+        let mut covered = 0;
+        for (i, ns) in adjacent.iter().enumerate() {
+            let shared = masks[i] & ns.iter().fold(0, |set, &j| set | masks[j]);
+            // A non-central face must have a partner unless it can fall
+            // outside the sector array. A central face might be fixed.
+            if shared == 0 && !central[i] && masks[i] & !required == 0 {
+                return false;
+            }
+            covered |= shared;
+        }
+        covered & required == required
+    })
+}
+
 /// `_recognise_solid`: the first axis and count (most first) whose groups match after one
 /// pitch, with the faces that turn onto themselves (hubs, bores) left out.
 fn recognise_solid(
@@ -347,6 +441,11 @@ fn recognise_solid(
     faces: &[usize],
 ) -> Option<(CircularFacePattern, Vec<Vec<usize>>)> {
     if faces.len() < MIN_COUNT * 2 || faces.len() > MAX_FACES {
+        return None;
+    }
+    let adjacent = adjacency(part, faces);
+    let limit = sector_limit(&adjacent);
+    if limit < MIN_COUNT {
         return None;
     }
     let bounds = part.solid_bounds(solid);
@@ -397,45 +496,76 @@ fn recognise_solid(
     let mut probes = std::collections::HashMap::new();
     let mut winner = None;
     let mut winner_score = None;
-    'axis: for axis in axes(&facts, bounds.centre(), part_scale) {
+    // A central face may turn onto itself. Keep it in the graph until
+    // the exact probe decides. The centre and azimuth are pitch-independent.
+    let mut trials = Vec::new();
+    for axis in axes(&facts, bounds.centre(), part_scale) {
+        let central: Vec<bool> = facts
+            .iter()
+            .map(|fact| {
+                length(cross(sub(fact.centre, axis.origin), axis.direction))
+                    <= part_scale * CENTRAL_CENTRE_FRAC
+                    || fact.axis.is_some_and(|a| same_axis(&a, &axis, part_scale))
+            })
+            .collect();
+        let angles: Vec<f64> = basis(axis.direction)
+            .map(|frame| {
+                facts
+                    .iter()
+                    .map(|f| angle(f.centre, &axis, frame))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let counts: Vec<_> = (MIN_COUNT..=limit)
+            .rev()
+            .filter(|&count| !angles.is_empty() && can_connect(&adjacent, &angles, &central, count))
+            .collect();
+        trials.push((axis, central, angles, counts));
+    }
+    let last = trials
+        .iter()
+        .rposition(|(_, _, _, counts)| !counts.is_empty())?;
+    'axis: for (axis, central, angles, counts) in trials.into_iter().take(last + 1) {
         if winner_score.is_some_and(|score| axis.score < score) {
             break;
         }
-        'count: for count in (MIN_COUNT..=MAX_COUNT).rev() {
+        // The cloud budget spans axes. Even a rejected earlier axis must
+        // request its central clouds in face order, stopping at the first
+        // empty or over-budget cloud as every pitch on that axis would.
+        let centres: Vec<_> = facts
+            .iter()
+            .zip(&central)
+            .filter_map(|(fact, &is_central)| is_central.then_some(fact.face))
+            .collect();
+        for &face in &centres {
+            if clouds.get(face).is_none_or(|cloud| cloud.is_empty()) {
+                continue 'axis;
+            }
+        }
+        'count: for count in counts {
             let pitch = TAU / count as f64;
             let mut excluded = BTreeSet::new();
-            for fact in &facts {
-                let central = length(cross(sub(fact.centre, axis.origin), axis.direction))
-                    <= part_scale * CENTRAL_CENTRE_FRAC
-                    || fact.axis.is_some_and(|a| same_axis(&a, &axis, part_scale));
-                if !central {
-                    continue;
-                }
-                let Some(cloud) = clouds.get(fact.face) else {
-                    continue 'count;
-                };
-                if cloud.is_empty() {
-                    continue 'count;
-                }
+            for &face in &centres {
+                let cloud = &clouds.by_face[&face];
                 // Whether the face turns onto itself, measured exactly (a mesh test would answer
                 // by how its point counts happen to divide).
                 let probe = probes
-                    .entry(fact.face)
-                    .or_insert_with(|| FaceProbe::new(part, fact.face));
+                    .entry(face)
+                    .or_insert_with(|| FaceProbe::new(part, face));
                 let onto_itself = [pitch, -pitch].into_iter().all(|turn| {
                     within_quantile(&rotated(cloud, &axis, turn), tolerance, |q| {
                         probe.distance(q)
                     })
                 });
                 if onto_itself {
-                    excluded.insert(fact.face);
+                    excluded.insert(face);
                 }
             }
             // Every sector phase that fits is a reading of the same pattern; which one a
             // first-found rule keeps depends on where the file's axes put the angular origin
             // (#504). Keep the one whose groups' faces are least in the part's own face order.
             let mut fitted: Option<(Groups, Groups, f64)> = None;
-            for groups in groups(part, &facts, &axis, count, &excluded) {
+            for groups in groups(part, &facts, &angles, count, &excluded) {
                 let mut group_clouds = Vec::new();
                 for g in &groups {
                     let mut cloud = Vec::new();
@@ -551,6 +681,77 @@ pub fn discover_with_groups(
     out.sort_by(|a, b| py::tuple_order(&a.0.record.sort_key(), &b.0.record.sort_key()));
     out
 }
+}
+
+#[cfg(test)]
+mod connected_sector_tests {
+    use super::*;
+
+    #[test]
+    fn drilled_discs_cannot_form_three_disjoint_connected_sectors() {
+        // Every cylindrical wall, including the rim, meets only the two caps.
+        for holes in [5, 8, 16, 100, 297] {
+            let mut neighbours = vec![vec![0, 1]; holes + 3];
+            neighbours[0] = (2..holes + 3).collect();
+            neighbours[1] = neighbours[0].clone();
+            assert_eq!(sector_limit(&neighbours), 2);
+        }
+    }
+
+    #[test]
+    fn every_connected_pair_survives_wrap_and_optional_hubs() {
+        for count in MIN_COUNT..=MAX_COUNT {
+            let pitch = TAU / count as f64;
+            let mut adjacent: Vec<_> = (0..count * 2).map(|i| vec![i ^ 1]).collect();
+            let mut central = vec![false; count * 2];
+            adjacent.push(Vec::new());
+            central.push(true);
+            assert_eq!(sector_limit(&adjacent), count);
+            for shift in [0.0, 0.5, 0.75, 1.0_f64.next_down()] {
+                let mut angles = Vec::new();
+                for i in 0..count {
+                    let a = (i as f64 + shift) * pitch;
+                    angles.extend([a.next_down().max(0.0), a]);
+                }
+                angles.push(0.0);
+                assert!(can_connect(&adjacent, &angles, &central, count));
+            }
+            let mut clustered = vec![0.0; central.len()];
+            assert!(!can_connect(&adjacent, &clustered, &central, count));
+            clustered[0] = f64::NAN;
+            assert!(can_connect(&adjacent, &clustered, &central, count));
+        }
+    }
+
+    #[test]
+    fn sector_masks_contain_exact_indices_on_phase_boundaries() {
+        for count in MIN_COUNT..=MAX_COUNT {
+            let pitch = TAU / count as f64;
+            for i in 0..=count {
+                let a = i as f64 * pitch;
+                for x in [a.next_down(), a, a.next_up()] {
+                    if !(0.0..TAU).contains(&x) {
+                        continue;
+                    }
+                    for j in 0..6 {
+                        let start = j as f64 * pitch / 4.0;
+                        let end = (j + 1) as f64 * pitch / 4.0;
+                        let mask = possible_sectors(x, start, end, pitch, count);
+                        for phase in [
+                            start,
+                            start.next_up(),
+                            (start + end) / 2.0,
+                            end.next_down(),
+                            end,
+                        ] {
+                            let sector = (py::modulo(x - phase, TAU) / pitch) as usize;
+                            assert_ne!(mask & (1 << sector), 0);
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
