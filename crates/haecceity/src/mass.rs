@@ -2734,11 +2734,13 @@ impl Part {
                 let to = primitive(middle + delta)?;
                 return Some(std::array::from_fn(|k| (weight * half) * (from[k] + to[k])));
             }
+            // A node that does not move across its inner integral's line adds nothing, whatever
+            // the integral (#742).
+            if weight == 0. {
+                return Some([0.0; N]);
+            }
             let cuts = surface_cuts(surface, span, along_v, reference, end)?;
             let y = if let Some(budget) = inner_budget.get() {
-                if weight == 0. {
-                    return Some([0.; N]);
-                }
                 preferred::integrate_inner(&cuts, budget / weight.abs(), primitive, rule)?.0
             } else if matches!(surface, Surface::Freeform { .. }) {
                 integrate_resolved(&cuts, primitive, area_index)?
