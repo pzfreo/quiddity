@@ -192,7 +192,7 @@ impl PassageFrame {
         if py::dist(&u, &expected_u) > 3e-6 || py::dist(&v, &expected_v) > 3e-6 {
             return refuse("frame in-plane basis is not canonical");
         }
-        if dot(*origin, run).abs() > 8e-4 {
+        if dot(*origin, run).abs() > super::sections::perpendicular_tolerance(*origin) {
             return refuse("frame origin must be perpendicular to its run");
         }
         Ok(PassageFrame { origin, run, u, v })
@@ -716,6 +716,22 @@ pub(crate) fn proposal_faces(ctx: &Context<'_>) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #741: 11 m from zero, a tilted run's six decimals put a correctly rounded origin 8.7e-3
+    /// off the plane square to it. An origin 0.05 along the run from there is still refused.
+    #[test]
+    fn a_rounded_frame_far_from_zero_is_accepted() {
+        let run = [0.416189, 0.271096, 0.867925];
+        let six = |a: V3| a.map(|c| py::round_to(c, 6));
+        let u = py::unit([1.0 - run[0] * run[0], -run[0] * run[1], -run[0] * run[2]]).unwrap();
+        let v = cross(run, u);
+        let frame = |origin: V3| PassageFrame::new(Placed::exact(origin), run, six(u), six(v));
+        assert!(frame([7380.053, 5916.241, -5386.822]).is_ok());
+        assert_eq!(
+            frame([7380.074, 5916.255, -5386.779]).unwrap_err().0,
+            "frame origin must be perpendicular to its run"
+        );
+    }
 
     fn legacy(at: V3) -> Passage {
         Passage {

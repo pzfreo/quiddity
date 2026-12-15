@@ -28,6 +28,13 @@ const POSITION_TOL: f64 = 8e-4;
 const OCCURRENCE_TOL: f64 = 2e-3;
 const BULGE_DIGITS: usize = 12;
 
+/// How far a serialized frame's *origin* may lie off the plane through zero square to its run.
+/// Both are rounded: the origin to three decimals (at most 0.000866 off), and the run to six,
+/// which tilts the plane by up to 0.866e-6 and so counts in proportion to the origin's distance.
+pub(super) fn perpendicular_tolerance(origin: V3) -> f64 {
+    0.000868 + 1e-6 * dot(origin, origin).sqrt()
+}
+
 /// A refusal, with its message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -962,8 +969,7 @@ pub fn occurrence_geometry(
     {
         return refuse("serialized frame exceeds its canonical validation tolerances");
     }
-    let perpendicular_bound = 0.000868 + 1e-6 * norm(origin);
-    if dot(origin, run).abs() > perpendicular_bound {
+    if dot(origin, run).abs() > perpendicular_tolerance(origin) {
         return refuse("serialized frame origin exceeds its perpendicularity tolerance");
     }
     let boundary = o.section.boundary();
