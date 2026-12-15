@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 macro_rules! discovery_refusal_families {
-    ($($variant:ident => $name:literal),* $(,)?) => {
-        /// Every discovery-refusal family key that production code may insert into
+    ($($variant:ident => ($family:literal, $record_type:literal)),* $(,)?) => {
+        /// Every discovery-refusal family key that production code inserts into
         /// [`super::Features::discovery_refusals`].
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub(crate) enum DiscoveryRefusalFamily {
@@ -15,12 +15,23 @@ macro_rules! discovery_refusal_families {
         }
 
         impl DiscoveryRefusalFamily {
-            #[cfg(test)]
-            pub(crate) const ALL: &'static [Self] = &[$(Self::$variant,)*];
+            pub(crate) const TYPES: &'static [(&'static str, &'static [&'static str])] = &[
+                $(($family, &[$record_type]),)*
+            ];
 
             pub(crate) const fn as_str(self) -> &'static str {
                 match self {
-                    $(Self::$variant => $name,)*
+                    $(Self::$variant => $family,)*
+                }
+            }
+
+            pub(crate) fn record(
+                self,
+                map: &mut BTreeMap<&'static str, Vec<DiscoveryRefusal>>,
+                refusals: Vec<DiscoveryRefusal>,
+            ) {
+                if !refusals.is_empty() {
+                    map.insert(self.as_str(), refusals);
                 }
             }
         }
@@ -28,28 +39,17 @@ macro_rules! discovery_refusal_families {
 }
 
 discovery_refusal_families! {
-    Pad => "pad_refusals",
-    Pocket => "pocket_refusals",
-    PrismaticPocket => "prismatic_pocket_refusals",
-    SectionPassage => "section_passage_refusals",
-    SectionRecessSource => "section_recess_source_refusals",
-    Slot => "slot_refusals",
-    OrientedSlot => "oriented_slot_refusals",
-    Reconciliation => "reconciliation_refusals",
-    PolygonalBoss => "polygonal_boss_refusals",
-    UnmeasuredFace => "unmeasured_face_refusals",
-    IntegrationBudget => "integration_budget_refusals",
-}
-
-/// Record non-empty discovery refusals under a typed [`DiscoveryRefusalFamily`] key.
-pub(crate) fn record_refusals(
-    map: &mut BTreeMap<&'static str, Vec<DiscoveryRefusal>>,
-    family: DiscoveryRefusalFamily,
-    refusals: Vec<DiscoveryRefusal>,
-) {
-    if !refusals.is_empty() {
-        map.insert(family.as_str(), refusals);
-    }
+    Pad => ("pad_refusals", "PadRefusal"),
+    Pocket => ("pocket_refusals", "PocketRefusal"),
+    PrismaticPocket => ("prismatic_pocket_refusals", "PrismaticPocketRefusal"),
+    SectionPassage => ("section_passage_refusals", "SectionPassageRefusal"),
+    SectionRecessSource => ("section_recess_source_refusals", "SectionRecessSourceRefusal"),
+    Slot => ("slot_refusals", "SlotRefusal"),
+    OrientedSlot => ("oriented_slot_refusals", "OrientedSlotRefusal"),
+    Reconciliation => ("reconciliation_refusals", "ReconciliationRefusal"),
+    PolygonalBoss => ("polygonal_boss_refusals", "PolygonalBossRefusal"),
+    UnmeasuredFace => ("unmeasured_face_refusals", "UnmeasuredFaceRefusal"),
+    IntegrationBudget => ("integration_budget_refusals", "IntegrationBudgetRefusal"),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

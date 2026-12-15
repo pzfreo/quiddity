@@ -319,21 +319,10 @@ impl Record {
 fn is_refusal_type(record_type: &str) -> bool {
     matches!(
         record_type,
-        "SectionRecessRefusal"
-            | "SectionRecessSourceRefusal"
-            | "ModelledThreadRefusal"
-            | "InteriorVoidRefusal"
-            | "PadRefusal"
-            | "PocketRefusal"
-            | "PrismaticPocketRefusal"
-            | "SectionPassageRefusal"
-            | "SlotRefusal"
-            | "OrientedSlotRefusal"
-            | "ReconciliationRefusal"
-            | "PolygonalBossRefusal"
-            | "UnmeasuredFaceRefusal"
-            | "IntegrationBudgetRefusal"
-    )
+        "SectionRecessRefusal" | "ModelledThreadRefusal" | "InteriorVoidRefusal"
+    ) || DISCOVERY_REFUSAL_TYPES
+        .iter()
+        .any(|(_, types)| types.contains(&record_type))
 }
 
 /// The record type names for each ordinary family's records, in [`Features`]' order: one, or one
@@ -426,32 +415,17 @@ pub const RECORD_TYPES: &[(&str, &[&str])] = &[
     ("modelled_thread_refusals", &["ModelledThreadRefusal"]),
 ];
 
-/// The record type names for each optional discovery-refusal family carried in
+/// The record type names for each discovery-refusal family carried in
 /// [`Features::discovery_refusals`].
 ///
-/// Unlike the ordinary feature families in [`RECORD_TYPES`], these families are optional (omitted
-/// from a document when empty), come from [`Features::discovery_refusals`] rather than ordinary
-/// [`Features`] fields, carry refusal records with no feature fingerprint tables, and appear in a
-/// document after the ordinary families in family-name order.
+/// Unlike the families in [`RECORD_TYPES`], these come from [`Features::discovery_refusals`]
+/// rather than ordinary [`Features`] fields, have no feature fingerprint tables, and appear in a
+/// document after the [`RECORD_TYPES`] families in family-name order.
 ///
 /// A reader must handle both [`RECORD_TYPES`] and [`DISCOVERY_REFUSAL_TYPES`] to read every
 /// document.
-pub const DISCOVERY_REFUSAL_TYPES: &[(&str, &[&str])] = &[
-    ("pad_refusals", &["PadRefusal"]),
-    ("pocket_refusals", &["PocketRefusal"]),
-    ("prismatic_pocket_refusals", &["PrismaticPocketRefusal"]),
-    ("section_passage_refusals", &["SectionPassageRefusal"]),
-    (
-        "section_recess_source_refusals",
-        &["SectionRecessSourceRefusal"],
-    ),
-    ("slot_refusals", &["SlotRefusal"]),
-    ("oriented_slot_refusals", &["OrientedSlotRefusal"]),
-    ("reconciliation_refusals", &["ReconciliationRefusal"]),
-    ("polygonal_boss_refusals", &["PolygonalBossRefusal"]),
-    ("unmeasured_face_refusals", &["UnmeasuredFaceRefusal"]),
-    ("integration_budget_refusals", &["IntegrationBudgetRefusal"]),
-];
+pub const DISCOVERY_REFUSAL_TYPES: &[(&str, &[&str])] =
+    crate::features::discovery::DiscoveryRefusalFamily::TYPES;
 
 /// The record class names a family's records can have.
 pub fn record_types(family: &str) -> Option<&'static [&'static str]> {

@@ -153,9 +153,9 @@ doesn't promise.
 | Sections | `section_passages`, `section_recesses` |
 
 In Rust, `quiddity::recognition::RECORD_TYPES` lists the ordinary families and their record types,
-and `quiddity::recognition::DISCOVERY_REFUSAL_TYPES` lists the optional discovery-refusal families
-(omitted when empty, carrying refusal records with no feature fingerprint tables); a reader must
-handle both lists to read every document.
+and `quiddity::recognition::DISCOVERY_REFUSAL_TYPES` lists the discovery-refusal families carried
+in `Features::discovery_refusals` (which have no feature fingerprints); a reader must handle both
+lists to read every document.
 
 ## Read and write PMI
 
