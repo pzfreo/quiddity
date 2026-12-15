@@ -4,6 +4,12 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## Unreleased
+
+### Added
+
+- **`recognition::DISCOVERY_REFUSAL_TYPES` is now public (#733).** Lists the discovery-refusal families carried in `Features::discovery_refusals` and their record types, beside `recognition::RECORD_TYPES`, so downstream document readers can test that they handle every family a recognition document may publish. Additive only: no published document, family name, record type or order changes.
+
 ## 0.7.3-rc.1 (2026-12-14)
 
 The first release candidate for 0.7.3, for testing. Changes from 0.7.2 follow. No public Rust or
