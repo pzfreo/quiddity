@@ -740,8 +740,9 @@ pub(crate) fn analyse(
     let graphs: Vec<GeometryGraph<'_>> = if part.solids.is_empty() {
         vec![GeometryGraph::new(part)]
     } else {
+        let blends = std::sync::Arc::new(super::blend_view::BlendGraph::new(part));
         (0..part.solids.len())
-            .map(|s| GeometryGraph::for_solid(part, s))
+            .map(|s| GeometryGraph::over(part.solids[s].faces.clone(), blends.clone()))
             .collect()
     };
     let mut found: Vec<(Proposal, usize)> = Vec::new();
@@ -933,5 +934,137 @@ mod tests {
         assert_eq!(faces, sides, "the support plane extends beyond the ring");
         claim_terminal_cap(&part, record, &mut faces, &[1, 6, 7, 8, 9, 10, 11]);
         assert_eq!(faces, sides, "a side of the block is not a cap");
+    }
+
+    fn repeat_solids(source: &Part, count: usize, step: f64) -> Part {
+        let (mut faces, mut edges, mut solids) = (Vec::new(), Vec::new(), Vec::new());
+        let mut next_vertex = 0;
+        for i in 0..count {
+            let placed = source
+                .transformed(&[
+                    [1.0, 0.0, 0.0, i as f64 * step],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                ])
+                .unwrap();
+            let (face_base, edge_base, solid_base) = (faces.len(), edges.len(), solids.len());
+            let mut max_vertex = 0;
+            for mut edge in placed.edges {
+                max_vertex = max_vertex.max(edge.vertices.0).max(edge.vertices.1);
+                edge.vertices.0 += next_vertex;
+                edge.vertices.1 += next_vertex;
+                edges.push(edge);
+            }
+            next_vertex += max_vertex + 1;
+            for mut face in placed.faces {
+                face.solid = face.solid.map(|s| s + solid_base);
+                for wire in &mut face.loops {
+                    for (edge, _) in &mut wire.edges {
+                        *edge += edge_base;
+                    }
+                }
+                for (edge, _) in &mut face.pcurves {
+                    *edge += edge_base;
+                }
+                faces.push(face);
+            }
+            for mut solid in placed.solids {
+                for face in &mut solid.faces {
+                    *face += face_base;
+                }
+                solids.push(solid);
+            }
+        }
+        Part::new(faces, edges, solids)
+    }
+
+    /// #740: one `analyse` call builds one `BlendGraph`, however many solids the part has.
+    #[test]
+    fn analyse_builds_one_blend_graph_across_solids() {
+        use super::super::blend_view::BLEND_GRAPHS;
+
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let cube = crate::read_step_file(&fixtures.join("ties/cube.step")).unwrap();
+        BLEND_GRAPHS.set(0);
+        assert!(
+            analyse(&Context::new(&cube), &PolygonalOptions::default())
+                .accepted
+                .is_empty()
+        );
+        assert_eq!(BLEND_GRAPHS.get(), 1);
+
+        let cubes = repeat_solids(&cube, 8, 50.0);
+        assert_eq!(cubes.solids.len(), 8);
+        BLEND_GRAPHS.set(0);
+        assert!(
+            analyse(&Context::new(&cubes), &PolygonalOptions::default())
+                .accepted
+                .is_empty()
+        );
+        assert_eq!(BLEND_GRAPHS.get(), 1);
+
+        let boss = crate::read_step_file(&fixtures.join("golden_polygonal_boss.step")).unwrap();
+        let bosses = repeat_solids(&boss, 3, 200.0);
+        assert_eq!(bosses.solids.len(), 3);
+        BLEND_GRAPHS.set(0);
+        let found = analyse(&Context::new(&bosses), &PolygonalOptions::default());
+        assert_eq!(BLEND_GRAPHS.get(), 1);
+        let owners: Vec<_> = found
+            .accepted
+            .iter()
+            .map(|o| super::super::evidence::common_valid_solid(&bosses, &o.defining))
+            .collect();
+        assert_eq!(owners, [Some(0), Some(1), Some(2)]);
+    }
+
+    /// #743: the whole-part blend chain list is built at most once per `analyse` call across
+    /// rounded solids, and not at all when no solid has rounded edges.
+    #[test]
+    fn analyse_builds_blend_chains_once_across_rounded_solids() {
+        use super::super::blend_view::{BlendGraph, CHAIN_BUILDS};
+
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let cube = crate::read_step_file(&fixtures.join("ties/cube.step")).unwrap();
+        let cubes = repeat_solids(&cube, 8, 50.0);
+        CHAIN_BUILDS.set(0);
+        analyse(&Context::new(&cubes), &PolygonalOptions::default());
+        assert_eq!(CHAIN_BUILDS.get(), 0);
+
+        let rounded = crate::read_step_file(&fixtures.join("rounded_box_r1.step")).unwrap();
+        CHAIN_BUILDS.set(0);
+        analyse(&Context::new(&rounded), &PolygonalOptions::default());
+        assert_eq!(CHAIN_BUILDS.get(), 1);
+
+        let blocks = repeat_solids(&rounded, 8, 50.0);
+        assert_eq!(blocks.solids.len(), 8);
+        CHAIN_BUILDS.set(0);
+        analyse(&Context::new(&blocks), &PolygonalOptions::default());
+        assert_eq!(CHAIN_BUILDS.get(), 1);
+
+        let two = crate::read_step_file(&fixtures.join("two_solids.step")).unwrap();
+        assert_eq!(two.solids.len(), 2);
+        CHAIN_BUILDS.set(0);
+        analyse(&Context::new(&two), &PolygonalOptions::default());
+        assert_eq!(CHAIN_BUILDS.get(), 1);
+
+        let shared = std::sync::Arc::new(BlendGraph::new(&blocks));
+        CHAIN_BUILDS.set(0);
+        for s in 0..blocks.solids.len() {
+            let graph = GeometryGraph::over(blocks.solids[s].faces.clone(), shared.clone());
+            let facts = graph.blend_facts();
+            assert_eq!(facts.len(), 4);
+            assert!(
+                facts
+                    .windows(2)
+                    .all(|w| w[0].blend_faces[0] < w[1].blend_faces[0])
+            );
+            assert!(facts.iter().all(|f| {
+                f.blend_faces
+                    .iter()
+                    .chain(f.supports.iter().flatten())
+                    .all(|face| blocks.solids[s].faces.contains(face))
+            }));
+        }
+        assert_eq!(CHAIN_BUILDS.get(), 1);
     }
 }

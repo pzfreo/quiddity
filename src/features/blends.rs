@@ -473,7 +473,7 @@ internal_entry! {
 pub fn discover(ctx: &Context<'_>) -> Vec<Occurrence<Blend>> {
     let graph = BlendGraph::new(ctx.part);
     let mut found: Vec<Occurrence<Blend>> = graph
-        .chains()
+        .chain_list()
         .iter()
         .filter_map(|chain| straight_proposal(&graph, chain))
         .collect();

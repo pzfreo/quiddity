@@ -55,7 +55,7 @@ pub struct GeometryGraph<'a> {
     pub part: &'a Part,
     /// Ascending.
     faces: Vec<usize>,
-    blends: BlendGraph<'a>,
+    blends: std::sync::Arc<BlendGraph<'a>>,
     facts: OnceLock<Vec<BlendFact>>,
 }
 
@@ -63,24 +63,24 @@ impl<'a> GeometryGraph<'a> {
     internal_entry! {
         /// The graph over every face of the part (`GeometryGraph(part)`).
         pub fn new(part: &'a Part) -> Self {
-            Self::over(part, (0..part.faces.len()).collect())
+            Self::over((0..part.faces.len()).collect(), BlendGraph::new(part).into())
         }
     }
 
     internal_entry! {
         /// The graph over one solid's faces (`GeometryGraph(solid)`).
         pub fn for_solid(part: &'a Part, solid: usize) -> Self {
-            Self::over(part, part.solids[solid].faces.clone())
+            Self::over(part.solids[solid].faces.clone(), BlendGraph::new(part).into())
         }
     }
 
-    fn over(part: &'a Part, mut faces: Vec<usize>) -> Self {
+    pub(crate) fn over(mut faces: Vec<usize>, blends: std::sync::Arc<BlendGraph<'a>>) -> Self {
         faces.sort_unstable();
         faces.dedup();
         GeometryGraph {
-            part,
+            part: blends.part,
             faces,
-            blends: BlendGraph::new(part),
+            blends,
             facts: OnceLock::new(),
         }
     }
@@ -154,16 +154,16 @@ impl<'a> GeometryGraph<'a> {
     pub fn blend_facts(&self) -> &[BlendFact] {
         self.facts.get_or_init(|| {
             self.blends
-                .chains()
-                .into_iter()
+                .chain_list()
+                .iter()
                 .filter(|c| self.within(c))
                 .map(|c| {
                     let mut boundary = c.spring_arcs.clone();
                     boundary.extend(&c.internal_arcs);
                     boundary.extend(&c.terminal_arcs);
                     BlendFact {
-                        blend_faces: c.blend_nodes,
-                        supports: c.supports,
+                        blend_faces: c.blend_nodes.clone(),
+                        supports: c.supports.clone(),
                         side: c.side,
                         radius: c.radius,
                         boundary,
