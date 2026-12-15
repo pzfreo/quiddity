@@ -12,7 +12,7 @@
 //! is all the recognisers read of it.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use super::analytic_surfaces::{
     AnalyticFact, SurfaceKind, effective_fact, equivalent_parameters, native_fact,
@@ -373,11 +373,13 @@ pub struct BlendGraph<'a> {
     effective: Vec<std::sync::OnceLock<Option<AnalyticFact>>>,
     arcs: Mutex<BTreeMap<(usize, usize), Option<Arc>>>,
     sides: Mutex<BTreeMap<(usize, usize), Option<SmoothSide>>>,
+    chains: OnceLock<Vec<BlendChain>>,
 }
 
 #[cfg(test)]
 thread_local! {
     pub(crate) static BLEND_GRAPHS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static CHAIN_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl<'a> BlendGraph<'a> {
@@ -395,6 +397,7 @@ impl<'a> BlendGraph<'a> {
                     .collect(),
                 arcs: Mutex::new(BTreeMap::new()),
                 sides: Mutex::new(BTreeMap::new()),
+                chains: OnceLock::new(),
             }
         }
     }
@@ -899,6 +902,16 @@ impl BlendGraph<'_> {
     /// `BlendCollapseIndex.chains`: every complete chain, chains whose supports overlap without
     /// being the same refused.
     pub fn chains(&self) -> Vec<BlendChain> {
+        self.chain_list().to_vec()
+    }
+
+    pub(crate) fn chain_list(&self) -> &[BlendChain] {
+        self.chains.get_or_init(|| self.build_chains())
+    }
+
+    fn build_chains(&self) -> Vec<BlendChain> {
+        #[cfg(test)]
+        CHAIN_BUILDS.set(CHAIN_BUILDS.get() + 1);
         let chains: Vec<BlendChain> = self
             .cylinder_components()
             .iter()

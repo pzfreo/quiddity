@@ -9,6 +9,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 ### Fixed
 
 - **Polygonal-boss discovery shares one `BlendGraph` across a part's solids (#740).** `polygonal_bosses::analyse` built a separate `BlendGraph`, sized for every face of the part, for each solid's `GeometryGraph`. All per-solid graphs of an `analyse` call now share one `BlendGraph`, with no change to recognition outputs or refusals.
+- **`BlendGraph` caches its whole-part blend chain list across queries (#743).** Each solid's `GeometryGraph::blend_facts` rebuilt every cylindrical blend chain of the whole part before filtering to its own solid's faces. `BlendGraph` now computes the chain list on first demand and reuses it while each `GeometryGraph` applies its own solid filter, leaving outputs and refusals unchanged.
 
 ## 0.7.3-rc.2 (2026-12-15)
 

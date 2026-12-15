@@ -154,16 +154,16 @@ impl<'a> GeometryGraph<'a> {
     pub fn blend_facts(&self) -> &[BlendFact] {
         self.facts.get_or_init(|| {
             self.blends
-                .chains()
-                .into_iter()
+                .chain_list()
+                .iter()
                 .filter(|c| self.within(c))
                 .map(|c| {
                     let mut boundary = c.spring_arcs.clone();
                     boundary.extend(&c.internal_arcs);
                     boundary.extend(&c.terminal_arcs);
                     BlendFact {
-                        blend_faces: c.blend_nodes,
-                        supports: c.supports,
+                        blend_faces: c.blend_nodes.clone(),
+                        supports: c.supports.clone(),
                         side: c.side,
                         radius: c.radius,
                         boundary,

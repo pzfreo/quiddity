@@ -1016,4 +1016,55 @@ mod tests {
             .collect();
         assert_eq!(owners, [Some(0), Some(1), Some(2)]);
     }
+
+    /// #743: the whole-part blend chain list is built at most once per `analyse` call across
+    /// rounded solids, and not at all when no solid has rounded edges.
+    #[test]
+    fn analyse_builds_blend_chains_once_across_rounded_solids() {
+        use super::super::blend_view::{BlendGraph, CHAIN_BUILDS};
+
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let cube = crate::read_step_file(&fixtures.join("ties/cube.step")).unwrap();
+        let cubes = repeat_solids(&cube, 8, 50.0);
+        CHAIN_BUILDS.set(0);
+        analyse(&Context::new(&cubes), &PolygonalOptions::default());
+        assert_eq!(CHAIN_BUILDS.get(), 0);
+
+        let rounded = crate::read_step_file(&fixtures.join("rounded_box_r1.step")).unwrap();
+        CHAIN_BUILDS.set(0);
+        analyse(&Context::new(&rounded), &PolygonalOptions::default());
+        assert_eq!(CHAIN_BUILDS.get(), 1);
+
+        let blocks = repeat_solids(&rounded, 8, 50.0);
+        assert_eq!(blocks.solids.len(), 8);
+        CHAIN_BUILDS.set(0);
+        analyse(&Context::new(&blocks), &PolygonalOptions::default());
+        assert_eq!(CHAIN_BUILDS.get(), 1);
+
+        let two = crate::read_step_file(&fixtures.join("two_solids.step")).unwrap();
+        assert_eq!(two.solids.len(), 2);
+        CHAIN_BUILDS.set(0);
+        analyse(&Context::new(&two), &PolygonalOptions::default());
+        assert_eq!(CHAIN_BUILDS.get(), 1);
+
+        let shared = std::sync::Arc::new(BlendGraph::new(&blocks));
+        CHAIN_BUILDS.set(0);
+        for s in 0..blocks.solids.len() {
+            let graph = GeometryGraph::over(blocks.solids[s].faces.clone(), shared.clone());
+            let facts = graph.blend_facts();
+            assert_eq!(facts.len(), 4);
+            assert!(
+                facts
+                    .windows(2)
+                    .all(|w| w[0].blend_faces[0] < w[1].blend_faces[0])
+            );
+            assert!(facts.iter().all(|f| {
+                f.blend_faces
+                    .iter()
+                    .chain(f.supports.iter().flatten())
+                    .all(|face| blocks.solids[s].faces.contains(face))
+            }));
+        }
+        assert_eq!(CHAIN_BUILDS.get(), 1);
+    }
 }
