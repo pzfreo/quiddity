@@ -1670,10 +1670,9 @@ fn a_spheres_edge_chord_from_its_pole_vertex_is_kept_by_both_faces() {
 }
 
 /// A spherical cap running to its pole, closed by a seam edge used twice in its own loop
-/// (`mesh_spherical_cap`, README): `SphereChart` puts both uses of the seam onto one constraint
-/// line inside the cap, where parity flooding toggled once instead of twice and cracked the mesh
-/// ~30 mm from the rim (#735). Flooding no longer toggles across an even-multiplicity constraint,
-/// so every face meshes to 0.1 and 0.05 mm deviation with no crack and the part's mesh is closed.
+/// (`mesh_spherical_cap`, README). The mesher took the seam, two sides on one line, for one side
+/// and left out triangles beside it (#735). Every face meshes to 0.1 and 0.05 mm deviation with no
+/// crack on the way, and the part's mesh is closed.
 #[test]
 fn a_sphere_cap_with_a_seam_meshes_to_a_fine_deviation() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1722,9 +1721,9 @@ fn a_sphere_cap_with_a_seam_meshes_to_a_fine_deviation() {
     assert_eq!(haecceity::mesh::open_edges(&meshes), vec![0; meshes.len()]);
 }
 
-/// The seamed spherical dome of `GRM-01_shank` (face 3) stays on `SphereChart`: every triangle lies
-/// on the sphere within ~25° of the outward radius and the mesh does not exceed the exact area,
-/// without a fin standing on edge along the seam (#735).
+/// The seamed spherical dome of `GRM-01_shank` (face 3): every triangle faces within about 25° of
+/// the sphere's radius and the mesh is not over the exact area. Meshed without `SphereChart`, it
+/// had a fin standing on edge along the seam (#735).
 #[test]
 fn a_seamed_sphere_dome_has_no_seam_fin() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -63,9 +63,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::f64::consts::TAU;
 
 use spade::handles::{FixedUndirectedEdgeHandle, FixedVertexHandle};
-use spade::{
-    ConstrainedDelaunayTriangulation, HasPosition, Point2, PositionInTriangulation, Triangulation,
-};
+use spade::{ConstrainedDelaunayTriangulation, HasPosition, InsertionError, Point2, Triangulation};
 
 use super::brep::Part;
 use super::geom::{self, Surface, V3};
@@ -4513,11 +4511,10 @@ struct Mesher<'a> {
     sphere: Option<SphereChart>,
     cone: Option<ConeChart>,
     cdt: ConstrainedDelaunayTriangulation<Node>,
-    /// Constraints used by an even number of polygon sides (a seam edge or closing meridian in
-    /// `SphereChart`, or touching boundary stretches): crossing one crosses the boundary twice,
-    /// so `triangles` does not toggle inside and outside across it, while keeping it a boundary
-    /// constraint everywhere else (#735).
-    even_constraints: HashSet<FixedUndirectedEdgeHandle, FxBuild>,
+    /// The constraints an odd number of polygon sides lie on: crossing one changes between
+    /// inside and outside. Two sides on one line (a cap's seam in `SphereChart`) change nothing,
+    /// though the line is still a boundary (#735).
+    odd_constraints: HashSet<FixedUndirectedEdgeHandle, FxBuild>,
     node_evaluation: Option<Box<std::cell::RefCell<crate::nurbs::SurfaceEvaluation<'a>>>>,
     /// The sides of constant v of a B-spline surface closed in u that collapse to a point
     /// (`collapsed_lines`), with its parameter ranges: the normal there is taken just inside.
@@ -4550,7 +4547,7 @@ impl<'a> Mesher<'a> {
             sphere,
             cone,
             cdt: ConstrainedDelaunayTriangulation::new(),
-            even_constraints: HashSet::default(),
+            odd_constraints: HashSet::default(),
             node_evaluation: match surface.surface {
                 Surface::Freeform { surface, .. } => Some(Box::new(std::cell::RefCell::new(
                     crate::nurbs::SurfaceEvaluation::new(surface),
@@ -4588,7 +4585,6 @@ impl<'a> Mesher<'a> {
         // each insertion. Signed zeros denote the same triangulation point.
         let mut inserted =
             std::collections::HashMap::with_capacity(polygons.iter().map(Vec::len).sum());
-        let mut parity: HashMap<FixedUndirectedEdgeHandle, bool, FxBuild> = HashMap::default();
         // A plane's partials are the same frame axes for every parameter.
         // Boundary points are pinned below; their discarded surface value is
         // not needed to construct a planar triangulation position.
@@ -4641,28 +4637,9 @@ impl<'a> Mesher<'a> {
                     handles.push(existing.fix());
                     continue;
                 }
-                let split = match mesher.cdt.locate(node.position) {
-                    PositionInTriangulation::OnEdge(e) => {
-                        let edge = e.as_undirected();
-                        parity.get(&edge).copied().map(|even| {
-                            let de = mesher.cdt.directed_edge(e);
-                            (edge, de.from().fix(), de.to().fix(), even)
-                        })
-                    }
-                    _ => None,
-                };
                 let handle = mesher
-                    .cdt
                     .insert(node)
                     .map_err(|e| format!("a boundary point cannot be triangulated ({e:?})"))?;
-                if let Some((edge, u, v, even)) = split {
-                    parity.remove(&edge);
-                    for a in [u, v] {
-                        if let Some(half) = mesher.cdt.get_edge_from_neighbors(a, handle) {
-                            parity.insert(half.as_undirected().fix(), even);
-                        }
-                    }
-                }
                 inserted.insert(key, handle);
                 handles.push(handle);
             }
@@ -4676,16 +4653,33 @@ impl<'a> Mesher<'a> {
                     return Err(CROSSES.into());
                 }
                 for edge in edges {
-                    let even = parity.entry(edge.as_undirected()).or_insert(true);
-                    *even = !*even;
+                    let edge = edge.as_undirected();
+                    if !mesher.odd_constraints.remove(&edge) {
+                        mesher.odd_constraints.insert(edge);
+                    }
                 }
             }
         }
-        mesher.even_constraints = parity
-            .into_iter()
-            .filter_map(|(edge, even)| even.then_some(edge))
-            .collect();
         Ok(mesher)
+    }
+
+    /// `node` inserted at a place without a vertex. On a constraint, it splits the constraint
+    /// (the only way a new vertex has constraints), and both halves count the sides the whole
+    /// did. One half keeps the whole's handle.
+    fn insert(&mut self, node: Node) -> Result<FixedVertexHandle, InsertionError> {
+        let vertex = self.cdt.insert(node)?;
+        let halves = || {
+            let edges = self.cdt.vertex(vertex).out_edges();
+            edges
+                .map(|e| e.as_undirected())
+                .filter(|e| e.is_constraint_edge())
+                .map(|e| e.fix())
+        };
+        if halves().any(|half| self.odd_constraints.contains(&half)) {
+            let halves: Vec<_> = halves().collect();
+            self.odd_constraints.extend(halves);
+        }
+        Ok(vertex)
     }
 
     fn node(&self, uv: (f64, f64)) -> Node {
@@ -4765,8 +4759,8 @@ impl<'a> Mesher<'a> {
     /// points, so it is the same on every target.
     ///
     /// One pass over the triangulation: the faces inside the polygons are flooded from the
-    /// convex hull (crossing a constraint used by an odd number of polygon sides toggles inside
-    /// and outside; an even one, such as a seam walked both ways, does not), and each
+    /// convex hull (crossing a constraint an odd number of polygon sides lie on toggles inside
+    /// and outside; an even number, such as a seam walked both ways, does not), and each
     /// inside face's corners and tied sides are read as it is reached. Refinement calls this
     /// every round on faces of tens of thousands of triangles (#409): a side whose four
     /// vertices were tested before keeps its answer, and the neighbour across a side is looked
@@ -4799,8 +4793,7 @@ impl<'a> Mesher<'a> {
             |here: bool, constraint: bool| if here != constraint { INSIDE } else { OUTSIDE };
         let mut queue = VecDeque::new();
         for edge in self.cdt.convex_hull() {
-            let toggles = edge.is_constraint_edge()
-                && !self.even_constraints.contains(&edge.as_undirected().fix());
+            let toggles = self.odd_constraints.contains(&edge.as_undirected().fix());
             for side in [edge, edge.rev()] {
                 if let Some(face) = side.face().as_inner() {
                     let index = face.fix().index();
@@ -4828,7 +4821,7 @@ impl<'a> Mesher<'a> {
                     let index = next.fix().index();
                     if state[index] == 0 {
                         let toggles =
-                            constraint && !self.even_constraints.contains(&undirected.fix());
+                            constraint && self.odd_constraints.contains(&undirected.fix());
                         state[index] = toggled(here, toggles);
                         queue.push_back(next.fix());
                     }
@@ -5158,31 +5151,12 @@ impl<'a> Mesher<'a> {
                     };
                 }
                 // A point the triangulation already has is skipped; the round after judges the
-                // result again. If a new point falls on an even-multiplicity constraint, spade
-                // splits that constraint in two and both halves keep its even parity.
+                // result again.
                 let node = self.node(uv);
-                let split = match self.cdt.locate(node.position) {
-                    PositionInTriangulation::OnVertex(_) => continue,
-                    PositionInTriangulation::OnEdge(e) => {
-                        let edge = e.as_undirected();
-                        self.even_constraints.contains(&edge).then(|| {
-                            let de = self.cdt.directed_edge(e);
-                            (edge, de.from().fix(), de.to().fix())
-                        })
-                    }
-                    _ => None,
-                };
-                if let Ok(w) = self.cdt.insert(node)
-                    && let Some((edge, u, v)) = split
-                {
-                    self.even_constraints.remove(&edge);
-                    for a in [u, v] {
-                        if let Some(half) = self.cdt.get_edge_from_neighbors(a, w) {
-                            self.even_constraints.insert(half.as_undirected().fix());
-                        }
-                    }
+                if self.cdt.locate_vertex(node.position).is_none() {
+                    let _ = self.insert(node);
+                    inserted += 1;
                 }
-                inserted += 1;
             }
             // A round that inserted nothing leaves the triangulation as it was: every later
             // round would judge the same triangles and want the same points (each already a
@@ -5578,77 +5552,55 @@ mod boundary_tests {
     }
 
     #[test]
-    fn even_multiplicity_constraints_do_not_toggle_even_when_split() {
+    fn a_slit_walked_both_ways_has_the_face_on_both_sides_even_when_split() {
         let surface = plane();
-        // A square [0, 2] x [-1, 1] with an asymmetric slit from (2, 0) to (0.5, 0) walked both
-        // ways, plus a vertex at (2, 0.2) so the flood reaches one side of the slit in fewer hops
-        // than the other.
-        let slit = vec![
-            BNode {
-                uv: (0., -1.),
-                point: [0., -1., 0.],
-                key: Some(Key::Cut(0)),
-            },
-            BNode {
-                uv: (2., -1.),
-                point: [2., -1., 0.],
-                key: Some(Key::Cut(1)),
-            },
-            BNode {
-                uv: (2., 0.),
-                point: [2., 0., 0.],
-                key: Some(Key::Cut(2)),
-            },
-            BNode {
-                uv: (0.5, 0.),
-                point: [0.5, 0., 0.],
-                key: Some(Key::Cut(3)),
-            },
-            BNode {
-                uv: (2., 0.),
-                point: [2., 0., 0.],
-                key: Some(Key::Cut(2)),
-            },
-            BNode {
-                uv: (2., 0.2),
-                point: [2., 0.2, 0.],
-                key: Some(Key::Cut(4)),
-            },
-            BNode {
-                uv: (2., 1.),
-                point: [2., 1., 0.],
-                key: Some(Key::Cut(5)),
-            },
-            BNode {
-                uv: (0., 1.),
-                point: [0., 1., 0.],
-                key: Some(Key::Cut(6)),
-            },
+        // A 2 × 2 square cut in from its right side to its middle. The extra point beside the
+        // slit's mouth makes the flood reach one side of the slit first.
+        let points = [
+            (0., -1.),
+            (2., -1.),
+            (2., 0.),
+            (0.5, 0.),
+            (2., 0.),
+            (2., 0.2),
+            (2., 1.),
+            (0., 1.),
         ];
-        let mut mesher =
-            Mesher::new(Sheet::new(&surface), (1., 1.), &[slit], 0.01, None, None).unwrap();
-        assert_eq!(mesher.even_constraints.len(), 1);
-        // Simulate refinement landing on the slit constraint at (1.25, 0): spade splits the
-        // constraint in two, and both halves must stay even-multiplicity boundary constraints.
-        let before = mesher.cdt.num_constraints();
-        let node = mesher.node((1.25, 0.));
-        let PositionInTriangulation::OnEdge(e) = mesher.cdt.locate(node.position) else {
-            panic!("expected collinear point to land OnEdge of the slit constraint");
-        };
-        let edge = e.as_undirected();
-        let de = mesher.cdt.directed_edge(e);
-        let (u, v) = (de.from().fix(), de.to().fix());
-        assert!(mesher.even_constraints.remove(&edge));
-        let w = mesher.cdt.insert(node).unwrap();
-        for a in [u, v] {
-            let half = mesher.cdt.get_edge_from_neighbors(a, w).unwrap();
-            assert!(half.is_constraint_edge());
-            mesher.even_constraints.insert(half.as_undirected().fix());
+        let square = points
+            .iter()
+            .map(|&(u, v)| BNode {
+                uv: (u, v),
+                point: [u, v, 0.],
+                key: Some(Key::Cut(points.iter().position(|&q| q == (u, v)).unwrap())),
+            })
+            .collect::<Vec<_>>();
+        // A point on the slit or on an outer side splits it. Six sides are walked once.
+        for (points, odd) in [
+            (&[][..], 6),
+            (&[(1.25, 0.)], 6),
+            (&[(1.5, -0.3), (1.25, 0.)], 6),
+            (&[(1., -1.)], 7),
+        ] {
+            let mut mesher = Mesher::new(
+                Sheet::new(&surface),
+                (1., 1.),
+                std::slice::from_ref(&square),
+                0.01,
+                None,
+                None,
+            )
+            .unwrap();
+            for &uv in points {
+                mesher.insert(mesher.node(uv)).unwrap();
+            }
+            assert_eq!(mesher.odd_constraints.len(), odd, "{points:?}");
+            let (mesh, _, _) = mesher.finish(false, 0.01);
+            assert!(
+                (mesh.area() - 4.0).abs() <= 1e-12,
+                "{points:?}: {}",
+                mesh.area()
+            );
         }
-        assert_eq!(mesher.cdt.num_constraints(), before + 1);
-        assert_eq!(mesher.even_constraints.len(), 2);
-        let (mesh, _, _) = mesher.finish(false, 0.01);
-        assert!((mesh.area() - 4.0).abs() <= 1e-12, "area {}", mesh.area());
     }
 
     /// `x` moved by `n` units in the last place.
