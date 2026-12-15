@@ -543,6 +543,8 @@ fn recognise_solid(
             }
         }
         'count: for count in counts {
+            #[cfg(test)]
+            PITCH_TRIALS.set(PITCH_TRIALS.get() + 1);
             let pitch = TAU / count as f64;
             let mut excluded = BTreeSet::new();
             for &face in &centres {
@@ -644,6 +646,8 @@ pub fn discover(ctx: &Context<'_>) -> Vec<Occurrence<CircularFacePattern>> {
 #[cfg(test)]
 thread_local! {
     pub(crate) static DISCOVERY_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Pitches tried against the solid's geometry.
+    static PITCH_TRIALS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 internal_entry! {
@@ -686,6 +690,27 @@ pub fn discover_with_groups(
 #[cfg(test)]
 mod connected_sector_tests {
     use super::*;
+
+    /// #704: a solid whose faces cannot form connected sectors tries no pitch at all. The
+    /// second file does hold a pattern, so the count is known to be taken.
+    #[test]
+    fn a_solid_without_connected_sectors_tries_no_pitch() {
+        let trials = |file: &str| {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures")
+                .join(file);
+            let part = crate::kernel::step::read_step_file(&path)
+                .unwrap()
+                .into_recognition_part();
+            PITCH_TRIALS.set(0);
+            let found = discover(&Context::new(&part)).len();
+            (found, PITCH_TRIALS.get())
+        };
+        assert_eq!(trials("revisions/symplate.old.step.gz"), (0, 0));
+        let (found, tried) = trials("golden_polygonal_stock.step");
+        assert_eq!(found, 1);
+        assert!(tried > 0);
+    }
 
     #[test]
     fn drilled_discs_cannot_form_three_disjoint_connected_sectors() {
