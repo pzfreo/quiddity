@@ -21,7 +21,9 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Known
 
-- **haecceity: `volume::common_volume` and `fills_at_most` can be badly wrong when a sampling line runs exactly along edges on both sides of the region asked about (#760).** A made-up solid reads 3,000 mm³ where the answer is 1,200. 0.7.2 and 0.7.3 do the same. No real part is known to meet it, and whether recognition can is not checked.
+- **haecceity: `volume::common_volume` and `fills_at_most` can be badly wrong when a sampling line runs exactly along edges on both sides of the region asked about (#760).** A made-up solid reads 3,000 mm³ where the answer is 1,200. It can make recognition miss a feature: on one made-up plate, a slot is missed. No real part is known to meet it. 0.7.2 and 0.7.3 do the same.
+- **haecceity: `face_mass` can give a wrong area for a B-spline face whose surface has a very narrow band between knots, depending on which edge the file lists first (#764).** A made-up unit square reads 0.875 from two of its four edges, with no warning; a solid's volume would be wrong in the same way. No real part is known to meet it. 0.7.2 and 0.7.3 do the same.
+- **A 0.61 × 1.78 × 0.1 mm pocket on NIST FTC-11 is missed (#763).** Two faces both count one sampling line's crossing near the edge they share, so the line is refused and the pocket is dropped. 0.7.2 and 0.7.3 do the same.
 
 ## 0.7.3 (2026-12-16)
 
