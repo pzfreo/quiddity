@@ -42,13 +42,21 @@ internal_entry! {
 /// direction, edges in [`Part::face_edges`] order. The oblique through-step reading: it uses
 /// the points as a set (their depths, each point's offset).
 pub fn face_vertices(part: &Part, face: usize) -> Vec<V3> {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = Vec::new();
     let mut out = Vec::new();
+    let mut set: Option<std::collections::HashSet<usize>> = None;
     for e in part.face_edges(face) {
         let edge = &part.edges[e];
         for (v, p) in [(edge.vertices.0, edge.start), (edge.vertices.1, edge.end)] {
-            if seen.insert(v) {
+            if set.as_mut().map_or_else(|| !seen.contains(&v), |s| s.insert(v)) {
                 out.push(p);
+                if out.len() <= 16 {
+                    seen.push(v);
+                } else if set.is_none() {
+                    #[cfg(test)]
+                    tests::VERTEX_SET_BUILDS.set(tests::VERTEX_SET_BUILDS.get() + 1);
+                    set = Some(seen.drain(..).chain([v]).collect());
+                }
             }
         }
     }
@@ -184,4 +192,63 @@ pub fn ordered_chain(
     b.sort_unstable();
     (a == b).then_some(ordered)
 }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+    use crate::features::section_recess_geometry::tests::polygon_prism;
+    use crate::kernel::brep::Loop;
+
+    thread_local! {
+        pub(super) static VERTEX_SET_BUILDS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[test]
+    fn face_edges_and_vertices_match_plain_scan_at_4_and_40_edges() {
+        for (sides, expected_sets) in [(4, 0), (16, 0), (40, 1)] {
+            let mut part = polygon_prism(sides, 20.0, 5.0);
+            let mut second = vec![(0, false), (sides / 2, true), (sides - 1, false)];
+            second.extend(
+                part.faces[0].loops[0]
+                    .edges
+                    .iter()
+                    .copied()
+                    .rev()
+                    .step_by(3),
+            );
+            part.faces[0].loops.push(Loop::new(second));
+
+            let mut plain_edges = Vec::new();
+            for lp in &part.faces[0].loops {
+                for &(e, _) in &lp.edges {
+                    if !plain_edges.contains(&e) {
+                        plain_edges.push(e);
+                    }
+                }
+            }
+            assert_eq!(part.face_edges(0), plain_edges);
+
+            let (mut plain_ids, mut plain_verts) = (Vec::new(), Vec::new());
+            for &e in &plain_edges {
+                let ed = &part.edges[e];
+                for (v, p) in [(ed.vertices.0, ed.start), (ed.vertices.1, ed.end)] {
+                    if !plain_ids.contains(&v) {
+                        plain_ids.push(v);
+                        plain_verts.push(p);
+                    }
+                }
+            }
+            VERTEX_SET_BUILDS.set(0);
+            assert_eq!(face_vertices(&part, 0), plain_verts);
+            assert_eq!(
+                VERTEX_SET_BUILDS.get(),
+                expected_sets,
+                "sides={sides}, set builds={}",
+                VERTEX_SET_BUILDS.get()
+            );
+        }
+    }
 }

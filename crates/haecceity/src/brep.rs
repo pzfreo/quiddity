@@ -1810,11 +1810,17 @@ impl Part {
     /// The face's distinct edges in loop order (build123d `face.edges()`): a seam once.
     pub fn face_edges(&self, face: usize) -> Vec<usize> {
         let mut out = Vec::new();
-        let mut seen = std::collections::HashSet::new();
+        let mut set: Option<std::collections::HashSet<usize>> = None;
         for lp in &self.faces[face].loops {
             for &(e, _) in &lp.edges {
-                if seen.insert(e) {
+                if set
+                    .as_mut()
+                    .map_or_else(|| !out.contains(&e), |s| s.insert(e))
+                {
                     out.push(e);
+                    if out.len() == 17 {
+                        set = Some(out.iter().copied().collect());
+                    }
                 }
             }
         }
