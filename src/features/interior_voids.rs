@@ -154,7 +154,24 @@ pub fn recognise_interior_voids(part: &Part) -> Vec<InteriorVoid> {
 }
 }
 
-type Cell = [i64; 3];
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Cell([i64; 3]);
+impl Ord for Cell {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        #[cfg(test)]
+        tests::CELL_COMPARISONS.set(tests::CELL_COMPARISONS.get() + 1);
+        self.0.cmp(&other.0)
+    }
+}
+impl PartialOrd for Cell {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+fn cell_index([nx, ny, nz]: [i64; 3], Cell([x, y, z]): Cell) -> Option<usize> {
+    ((0..nx).contains(&x) && (0..ny).contains(&y) && (0..nz).contains(&z))
+        .then(|| ((x * ny + y) * nz + z) as usize)
+}
 
 /// The sampled grid (`VoidGrid`): cells are material, air, or neither (no clean evidence).
 struct Grid {
@@ -169,9 +186,7 @@ struct Grid {
 
 impl Grid {
     fn index(&self, c: Cell) -> Option<usize> {
-        let [nx, ny, nz] = self.dims;
-        ((0..nx).contains(&c[0]) && (0..ny).contains(&c[1]) && (0..nz).contains(&c[2]))
-            .then(|| ((c[0] * ny + c[1]) * nz + c[2]) as usize)
+        cell_index(self.dims, c)
     }
     fn is_material(&self, c: Cell) -> bool {
         self.index(c).is_some_and(|i| self.material[i])
@@ -180,19 +195,18 @@ impl Grid {
         self.index(c).is_some_and(|i| self.air[i])
     }
     fn centre(&self, c: Cell) -> V3 {
-        [0, 1, 2].map(|a| self.origin[a] + (c[a] as f64 + 0.5) * self.pitch)
+        [0, 1, 2].map(|a| self.origin[a] + (c.0[a] as f64 + 0.5) * self.pitch)
     }
 }
 
-fn neighbours(c: Cell) -> [Cell; 6] {
-    let [x, y, z] = c;
+fn neighbours(Cell([x, y, z]): Cell) -> [Cell; 6] {
     [
-        [x - 1, y, z],
-        [x + 1, y, z],
-        [x, y - 1, z],
-        [x, y + 1, z],
-        [x, y, z - 1],
-        [x, y, z + 1],
+        Cell([x - 1, y, z]),
+        Cell([x + 1, y, z]),
+        Cell([x, y - 1, z]),
+        Cell([x, y + 1, z]),
+        Cell([x, y, z - 1]),
+        Cell([x, y, z + 1]),
     ]
 }
 
@@ -279,7 +293,7 @@ fn sample_grid(ctx: &Context<'_>, solid: usize, bounds: &Bounds) -> Option<Grid>
         }
     }
     let (mut material, mut air) = (vec![false; size], vec![false; size]);
-    let mut bounded: BTreeSet<Cell> = BTreeSet::new();
+    let mut bounded = vec![false; size];
     let mut air_samples = 0;
     for x in 0..nx {
         for y in 0..ny {
@@ -294,7 +308,7 @@ fn sample_grid(ctx: &Context<'_>, solid: usize, bounds: &Bounds) -> Option<Grid>
                     air_samples += 1;
                     air[i] = true;
                     if bounded_votes[i] == 3 {
-                        bounded.insert([x, y, z]);
+                        bounded[i] = true;
                     }
                 }
             }
@@ -306,21 +320,26 @@ fn sample_grid(ctx: &Context<'_>, solid: usize, bounds: &Bounds) -> Option<Grid>
         dims,
         material,
         air,
-        components: components(bounded),
+        components: components(dims, bounded),
         air_samples,
     })
 }
 
 /// `_components`: face-connected groups of cells at least three cells across on every axis,
 /// ordered by their smallest cell.
-fn components(mut remaining: BTreeSet<Cell>) -> Vec<Vec<Cell>> {
+fn components(dims: [i64; 3], mut rem: Vec<bool>) -> Vec<Vec<Cell>> {
+    let [_, ny, nz] = dims;
     let mut out: Vec<Vec<Cell>> = Vec::new();
-    while let Some(seed) = remaining.pop_first() {
+    for i in 0..rem.len() {
+        if !std::mem::replace(&mut rem[i], false) {
+            continue;
+        }
+        let seed = Cell([(i as i64 / (ny * nz)), (i as i64 / nz) % ny, i as i64 % nz]);
         let mut found = vec![seed];
         let mut pending = vec![seed];
         while let Some(current) = pending.pop() {
             for n in neighbours(current) {
-                if remaining.remove(&n) {
+                if cell_index(dims, n).is_some_and(|j| std::mem::replace(&mut rem[j], false)) {
                     found.push(n);
                     pending.push(n);
                 }
@@ -328,7 +347,7 @@ fn components(mut remaining: BTreeSet<Cell>) -> Vec<Vec<Cell>> {
         }
         let spans = (0..3).all(|a| {
             let (lo, hi) = found.iter().fold((i64::MAX, i64::MIN), |(lo, hi), c| {
-                (lo.min(c[a]), hi.max(c[a]))
+                (lo.min(c.0[a]), hi.max(c.0[a]))
             });
             hi - lo + 1 >= MIN_COMPONENT_SPAN
         });
@@ -344,51 +363,55 @@ fn components(mut remaining: BTreeSet<Cell>) -> Vec<Vec<Cell>> {
 /// `expanded_air_components`: the components whose core is wider than every sampled route to
 /// the outside — a cavity behind a throat, not a constant-width pocket.
 fn expanded_components(grid: &Grid) -> BTreeSet<usize> {
+    const ABSENT: i64 = -1;
     let [nx, ny, nz] = grid.dims;
-    let cells =
-        || (0..nx).flat_map(move |x| (0..ny).flat_map(move |y| (0..nz).map(move |z| [x, y, z])));
+    let size = (nx * ny * nz) as usize;
+    let get = |t: &[i64], c: Cell| grid.index(c).map(|i| t[i]).filter(|&v| v != ABSENT);
+    let cells = || {
+        (0..nx).flat_map(move |x| (0..ny).flat_map(move |y| (0..nz).map(move |z| Cell([x, y, z]))))
+    };
     // Clearance: the grid distance to material.
-    let mut clearance: BTreeMap<Cell, i64> = BTreeMap::new();
+    let mut clearance = vec![ABSENT; size];
     let mut pending: VecDeque<Cell> = VecDeque::new();
     for c in cells().filter(|&c| grid.is_air(c)) {
         if neighbours(c).iter().any(|&n| grid.is_material(n)) {
-            clearance.insert(c, 1);
+            clearance[grid.index(c).unwrap()] = 1;
             pending.push_back(c);
         }
     }
     while let Some(c) = pending.pop_front() {
-        let d = clearance[&c] + 1;
+        let d = clearance[grid.index(c).unwrap()] + 1;
         for n in neighbours(c) {
-            if grid.is_air(n) && !clearance.contains_key(&n) {
-                clearance.insert(n, d);
+            if grid.is_air(n) && get(&clearance, n).is_none() {
+                clearance[grid.index(n).unwrap()] = d;
                 pending.push_back(n);
             }
         }
     }
     // Widest path from the box boundary: the largest clearance a route in can keep.
     let infinity = nx.max(ny).max(nz) + 1;
-    let mut widest: BTreeMap<Cell, i64> = BTreeMap::new();
+    let mut widest = vec![ABSENT; size];
     let mut frontier: BinaryHeap<(i64, std::cmp::Reverse<Cell>)> = BinaryHeap::new();
     for c in cells().filter(|&c| grid.is_air(c)) {
-        if c.contains(&0) || c[0] == nx - 1 || c[1] == ny - 1 || c[2] == nz - 1 {
-            widest.insert(c, infinity);
+        if c.0.contains(&0) || c.0[0] == nx - 1 || c.0[1] == ny - 1 || c.0[2] == nz - 1 {
+            widest[grid.index(c).unwrap()] = infinity;
             frontier.push((infinity, std::cmp::Reverse(c)));
         }
     }
     while let Some((width, std::cmp::Reverse(c))) = frontier.pop() {
-        if width < widest[&c] {
+        if width < widest[grid.index(c).unwrap()] {
             continue;
         }
         for n in neighbours(c) {
-            let Some(&clear) = clearance.get(&n) else {
+            let Some(clear) = get(&clearance, n) else {
                 continue;
             };
             if !grid.is_air(n) {
                 continue;
             }
             let next = width.min(clear);
-            if next > widest.get(&n).copied().unwrap_or(0) {
-                widest.insert(n, next);
+            if next > get(&widest, n).unwrap_or(0) {
+                widest[grid.index(n).unwrap()] = next;
                 frontier.push((next, std::cmp::Reverse(n)));
             }
         }
@@ -399,12 +422,12 @@ fn expanded_components(grid: &Grid) -> BTreeSet<usize> {
         .filter(|(_, comp)| {
             let core = comp
                 .iter()
-                .map(|c| clearance.get(c).copied().unwrap_or(0))
+                .map(|&c| get(&clearance, c).unwrap_or(0))
                 .max()
                 .unwrap_or(0);
             let throat = comp
                 .iter()
-                .map(|c| widest.get(c).copied().unwrap_or(0))
+                .map(|&c| get(&widest, c).unwrap_or(0))
                 .max()
                 .unwrap_or(0);
             core > 0 && (throat == 0 || core as f64 >= 1.5 * throat as f64)
@@ -471,7 +494,7 @@ fn contact_faces(
     for &cell in component {
         let source = grid.centre(cell);
         for dir in AXES {
-            let n = [0, 1, 2].map(|a| cell[a] + dir[a] as i64);
+            let n = Cell([0, 1, 2].map(|a| cell.0[a] + dir[a] as i64));
             if !grid.is_material(n) {
                 continue;
             }
@@ -724,6 +747,71 @@ pub(super) fn analyse(ctx: &Context<'_>) -> Analysis {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        pub(super) static CELL_COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[test]
+    fn flat_cell_tables_avoid_btree_walks_and_match_reference() {
+        let raw = crate::read_step_file("tests/fixtures/taper_bore_chamber.step.gz".as_ref());
+        let t = [[0.8, 0., 0.6, 0.], [0., 1., 0., 0.], [-0.6, 0., 0.8, 0.]];
+        let part = raw.unwrap().transformed(&t).unwrap();
+        let mut g = sample_grid(&Context::new(&part), 0, &part.solid_bounds(0)).unwrap();
+        let _ = (CELL_COMPARISONS.set(0), expanded_components(&g));
+        assert!(!g.components.is_empty() && CELL_COMPARISONS.get() < 30 * g.air_samples);
+        let at = |i: usize| Cell([(i as i64 / 225), (i as i64 / 15) % 15, i as i64 % 15]);
+        let (mut mat, mut air, mut bnd) = (vec![false; 3375], vec![false; 3375], vec![false; 3375]);
+        let (mut rem, mut ref_c): (BTreeSet<_>, Vec<_>) = Default::default();
+        for (i, Cell(p)) in (0..3375).map(|i| (i, at(i))) {
+            let c = p.iter().all(|&v| v > 8 && v < 14) || p[0] < 9 && p[2] == 11 && p[1] | 2 == 11;
+            let poc = p[0] < 6 && (5..8).contains(&p[1]) && (9..12).contains(&p[2]);
+            mat[i] = p[1] >= 4 && p[2] >= 8 && !(c || poc);
+            air[i] = c || poc || p.iter().all(|&v| (1..4).contains(&v)) || p == [6, 1, 1];
+            bnd[i] = air[i] && !p.contains(&0) && rem.insert(Cell(p));
+        }
+        while let Some(s) = rem.pop_first() {
+            let (mut fd, mut st) = (vec![s], vec![s]);
+            while let Some(u) = st.pop() {
+                let _ = neighbours(u).map(|m| rem.remove(&m).then(|| (fd.push(m), st.push(m))));
+            }
+            fd.sort_unstable();
+            if (0..3).all(|k| fd.iter().any(|u| fd.iter().any(|v| u.0[k] > v.0[k] + 1))) {
+                ref_c.push(fd);
+            }
+        }
+        (g.dims, g.material, g.air, g.components) = ([15; 3], mat, air, components([15; 3], bnd));
+        assert_eq!((g.components.len(), &g.components), (3, &ref_c));
+        let (mut cl, mut q) = (BTreeMap::new(), VecDeque::new());
+        let (mut wd, mut hp) = (BTreeMap::new(), BinaryHeap::new());
+        for u in (0..3375).filter(|&i| g.air[i]).map(at) {
+            if neighbours(u).iter().any(|&m| g.is_material(m)) {
+                let _ = (cl.insert(u, 1i64), q.push_back(u));
+            }
+            if u.0.contains(&0) || u.0.contains(&14) {
+                let _ = (wd.insert(u, 16i64), hp.push((16i64, std::cmp::Reverse(u))));
+            }
+        }
+        while let Some(u) = q.pop_front() {
+            let d = cl[&u] + 1;
+            for m in neighbours(u).into_iter().filter(|&m| g.is_air(m)) {
+                cl.entry(m).or_insert_with(|| (q.push_back(m), d).1);
+            }
+        }
+        while let Some((w, std::cmp::Reverse(u))) = hp.pop() {
+            for m in neighbours(u) {
+                let nx = w.min(*cl.get(&m).unwrap_or(&0));
+                if w >= wd[&u] && g.is_air(m) && nx > *wd.get(&m).unwrap_or(&0) {
+                    let _ = (wd.insert(m, nx), hp.push((nx, std::cmp::Reverse(m))));
+                }
+            }
+        }
+        let got = expanded_components(&g);
+        for (i, cp) in g.components.iter().enumerate() {
+            let [c, w] = [&cl, &wd].map(|m| *cp.iter().flat_map(|u| m.get(u)).max().unwrap_or(&0));
+            assert_eq!(got.contains(&i), c > 0 && (w == 0 || 2 * c >= 3 * w));
+        }
+    }
 
     #[test]
     fn sampled_void_ids_survive_sealed_replacements_and_new_shells() {

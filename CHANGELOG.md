@@ -15,6 +15,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 - **Recognising plates on parts with many angled walls or faces is much faster (#698).** Measuring the tightest cross-section now reuses boundary points that do not depend on the trial angle and skips wall angles whose outer corners already exceed a smaller envelope.
 - **Finding constant-section passages and reading face boundaries is much faster on parts with many-sided flat faces (#701).** Passage discovery now indexes junction directions instead of scanning all junctions and end-face corners for every edge direction, and face edge and corner lists deduplicate in one pass while keeping their exact order.
 - **Checking solid and face validity is much faster on multi-body parts and flat faces with many holes or fine loops (#705).** Faulted faces are now checked only for the solids asked for instead of every solid on first use, and loop-crossing checks skip boundary segments whose coordinate spans lie apart.
+- **Checking sampled interior-void grids for enclosed chambers is faster on parts with fine void grids (#703).** Component flooding and throat-clearance tables now index flat per-cell arrays instead of tree maps and sets over up to 262,144 cells.
 
 ### Known
 
