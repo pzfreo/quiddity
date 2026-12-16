@@ -204,8 +204,21 @@ pub(crate) fn linear_array_candidates<M: Located, R, const D: usize>(
     pts: &[[f64; D]],
     make: impl Fn(Vec<&M>, f64, V3) -> R,
 ) -> Vec<Candidate<R>> {
-    let n = pts.len();
-    let (mut out, mut seen) = (Vec::new(), Vec::<Vec<usize>>::new());
+    let (n, p0) = (pts.len(), pts.first().copied().unwrap_or([0.0; D]));
+    let finite = pts.iter().all(|p| p.iter().all(|c| c.is_finite()));
+    let r = 2.0 * pts.iter().fold(0.0f64, |r, p| r.max(py::dist(p, &p0)));
+    let cert = |s: &([f64; D], Vec<bool>, [f64; 5]), (i, j), d: [f64; D], tol: f64| {
+        let [p_in, p_out, g0, g1, sl] = s.2;
+        let delta = (0..D).map(|k| (d[k] - s.0[k]).powi(2)).sum::<f64>().sqrt();
+        let err = (D as f64) * 1e-9 * (1.0 + r + tol);
+        let shift = 2.0 * r * delta + p_in + err;
+        let eta = |g| (g + 2.0 * p_in) * delta + err;
+        let ok_p = p_in + shift < tol && p_out * (1.0 - delta) - shift > tol;
+        let ok_g = tol.is_finite() && delta < 0.1 && g0 > eta(g0) && 2.05 * eta(g1) < sl;
+        s.1[i] && s.1[j] && ok_p && ok_g
+    };
+    let (mut out, mut seen) = (Vec::new(), std::collections::HashSet::<Vec<usize>>::new());
+    let (mut scans, mut positions) = (Vec::new(), Vec::with_capacity(n));
     for i in 0..n {
         for j in i + 1..n {
             let span = py::dist(&pts[j], &pts[i]);
@@ -214,29 +227,42 @@ pub(crate) fn linear_array_candidates<M: Located, R, const D: usize>(
             }
             let direction = sub(pts[j], pts[i]).map(|c| c / span);
             let tol = pattern_tol(span);
-            let mut positions: Vec<(usize, f64)> = (0..n)
-                .filter_map(|m| {
-                    let (along, perpendicular) = line_position(pts[m], pts[i], direction);
-                    (perpendicular <= tol).then_some((m, along))
-                })
-                .collect();
+            if finite && scans.iter().any(|s| cert(s, (i, j), direction, tol)) {
+                continue;
+            }
+            positions.clear();
+            let (mut in_max, mut out_min) = (0.0f64, f64::INFINITY);
+            for (m, &pt) in pts.iter().enumerate() {
+                #[cfg(test)]
+                tests::POINT_PROJECTIONS.set(tests::POINT_PROJECTIONS.get() + 1);
+                let (along, perp) = line_position(pt, pts[i], direction);
+                positions.extend((perp <= tol).then_some((m, along)));
+                in_max = in_max.max(if perp <= tol { perp } else { 0.0 });
+                out_min = out_min.min(if perp <= tol { f64::INFINITY } else { perp });
+            }
+            if positions.len() < 3 {
+                continue;
+            }
             positions.sort_by(|a, b| py::order(a.1, b.1));
             let order: Vec<usize> = positions.iter().map(|p| p.0).collect();
             let ts: Vec<f64> = positions.iter().map(|p| p.1).collect();
+            let mut min_slack = f64::INFINITY;
             let mut a = 0;
             while a + 2 < order.len() {
                 let pitch = ts[a + 1] - ts[a];
+                let ptol = pattern_tol(pitch);
                 let mut b = a + 1;
-                while b + 1 < order.len()
-                    && ((ts[b + 1] - ts[b]) - pitch).abs() <= pattern_tol(pitch)
-                {
+                while b + 1 < order.len() && {
+                    let d = ((ts[b + 1] - ts[b]) - pitch).abs();
+                    min_slack = min_slack.min((ptol - d).abs());
+                    d <= ptol
+                } {
                     b += 1;
                 }
                 let run = &order[a..=b];
                 let mut run_key = run.to_vec();
                 run_key.sort_unstable();
-                if run.len() >= 3 && !seen.contains(&run_key) {
-                    seen.push(run_key.clone());
+                if run.len() >= 3 && seen.insert(run_key.clone()) {
                     let sub: Vec<&M> = run.iter().map(|&m| members[m]).collect();
                     let sub_pts: Vec<[f64; D]> = run.iter().map(|&m| pts[m]).collect();
                     if let Some(p) = as_linear_array(&sub, &sub_pts, &make) {
@@ -245,6 +271,15 @@ pub(crate) fn linear_array_candidates<M: Located, R, const D: usize>(
                 }
                 // A broken pitch starts the next run at the break.
                 a = b;
+            }
+            let (mut g0, mut g1) = (f64::INFINITY, 0.0f64);
+            ts.windows(2)
+                .for_each(|w| (g0, g1) = (g0.min(w[1] - w[0]), g1.max(w[1] - w[0])));
+            let ok = r < 1e100 && g0 > 0.0 && min_slack > 0.0 && min_slack.is_finite();
+            if finite && ok && scans.len() < 128 {
+                let mut on = vec![false; n];
+                order.iter().for_each(|&m| on[m] = true);
+                scans.push((direction, on, [in_max, out_min, g0, g1, min_slack]));
             }
         }
     }
@@ -375,7 +410,121 @@ pub(crate) fn rect_grid<M: Located, R>(
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
+
+    thread_local! {
+        pub(super) static POINT_PROJECTIONS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct Pt(usize, V3);
+    impl Located for Pt {
+        fn location(&self) -> V3 {
+            self.1
+        }
+    }
+
+    type RawRec = (Vec<usize>, u64, [u64; 3]);
+
+    fn naive_linear(members: &[&Pt], pts: &[V3]) -> Vec<Candidate<RawRec>> {
+        let make = |ms: Vec<&Pt>, p: f64, d: V3| {
+            (
+                ms.into_iter().map(|m| m.0).collect(),
+                p.to_bits(),
+                d.map(f64::to_bits),
+            )
+        };
+        let n = pts.len();
+        let (mut out, mut seen) = (Vec::new(), Vec::<Vec<usize>>::new());
+        for i in 0..n {
+            for j in i + 1..n {
+                let span = py::dist(&pts[j], &pts[i]);
+                if span < PATTERN_ABS_TOL {
+                    continue;
+                }
+                let dir = sub(pts[j], pts[i]).map(|c| c / span);
+                let tol = pattern_tol(span);
+                let mut pos: Vec<(usize, f64)> = (0..n)
+                    .filter_map(|m| {
+                        let (a, p) = line_position(pts[m], pts[i], dir);
+                        (p <= tol).then_some((m, a))
+                    })
+                    .collect();
+                pos.sort_by(|a, b| py::order(a.1, b.1));
+                let mut a = 0;
+                while a + 2 < pos.len() {
+                    let pitch = pos[a + 1].1 - pos[a].1;
+                    let mut b = a + 1;
+                    while b + 1 < pos.len()
+                        && ((pos[b + 1].1 - pos[b].1) - pitch).abs() <= pattern_tol(pitch)
+                    {
+                        b += 1;
+                    }
+                    let mut key: Vec<usize> = pos[a..=b].iter().map(|p| p.0).collect();
+                    key.sort_unstable();
+                    if key.len() >= 3 && !seen.contains(&key) {
+                        seen.push(key.clone());
+                        let sub_m: Vec<&Pt> = pos[a..=b].iter().map(|p| members[p.0]).collect();
+                        let sub_p: Vec<V3> = pos[a..=b].iter().map(|p| pts[p.0]).collect();
+                        if let Some(r) = as_linear_array(&sub_m, &sub_p, &make) {
+                            out.push((r, key));
+                        }
+                    }
+                    a = b;
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn linear_candidates_skip_certified_rescanning_and_keep_awkward_ties() {
+        let make = |ms: Vec<&Pt>, p: f64, d: V3| {
+            (
+                ms.into_iter().map(|m| m.0).collect(),
+                p.to_bits(),
+                d.map(f64::to_bits),
+            )
+        };
+        let row: Vec<Pt> = (0..64)
+            .map(|k| {
+                let t = k as f64 * 10.0;
+                Pt(k, [0.8 * t, 0.6 * t, 3.0].map(|c| py::quantise(c, 11)))
+            })
+            .collect();
+        let refs: Vec<&Pt> = row.iter().collect();
+        let pts: Vec<V3> = row.iter().map(|p| p.1).collect();
+        POINT_PROJECTIONS.set(0);
+        let got = linear_array_candidates(&refs, &pts, make);
+        let projections = POINT_PROJECTIONS.get();
+        assert_eq!(got, naive_linear(&refs, &pts));
+        assert!(projections <= 256, "point projections = {projections}");
+
+        // Broken reverse pitch, duplicates, near-tolerance bend and crossing tied-span rows.
+        let raw = [
+            [40.0, 0.0, 0.0],
+            [30.25, 0.0, 0.0],
+            [20.0, 0.0, 0.0],
+            [20.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+            [10.04, 0.0, 0.0],
+            [0.0, 0.0, 0.0],
+            [0.0, 10.0, 0.0],
+            [0.0, 20.0, 0.0],
+            [0.0, 50.0, 0.0],
+            [10.0, 50.24, 0.0],
+            [20.0, 50.0, 0.0],
+            [30.0, 50.0, 0.0],
+        ];
+        let items: Vec<Pt> = raw.into_iter().enumerate().map(|(i, p)| Pt(i, p)).collect();
+        let irefs: Vec<&Pt> = items.iter().collect();
+        assert_eq!(
+            linear_array_candidates(&irefs, &raw, make),
+            naive_linear(&irefs, &raw),
+        );
+    }
 
     #[test]
     fn plane_uv_is_orthonormal_and_canonical_on_principal_axes() {
