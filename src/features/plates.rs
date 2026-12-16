@@ -20,7 +20,7 @@ use super::planes::unit_plane_normal;
 use super::policy::{self, AXIS_ALIGNED_COS};
 use super::turned::axis_letter;
 use crate::kernel::brep::Part;
-use crate::kernel::geom::{self, Bounds, Surface, V3};
+use crate::kernel::geom::{self, Bounds, Curve, Surface, V3};
 use crate::kernel::py;
 
 /// The minimum slab thickness and coordinate-clustering tolerance: a minimum-evidence
@@ -626,36 +626,206 @@ fn oriented_cross_area(part: &Part, scope: &Scope, faces: &[usize], i: usize, ex
             angles.push(angle);
         }
     }
-    if angles.is_empty() {
-        return extents[other[0]] * extents[other[1]];
+    let a0 = extents[other[0]] * extents[other[1]];
+    if angles.is_empty() || angles == [0.0] {
+        return [a0.min(f64::INFINITY), a0][usize::from(angles.is_empty())];
     }
+    let mut best = [f64::INFINITY, a0.min(f64::INFINITY)][usize::from(angles.contains(&0.0))];
+    let (mut pts, mut seen, mut rest) = (Vec::new(), std::collections::HashSet::new(), Vec::new());
+    let is_line = |e: &(usize, bool)| matches!(part.edges[e.0].curve, Curve::Line { .. });
+    for &face in &scope.faces {
+        let f = &part.faces[face];
+        let mut exact = matches!(f.surface, Surface::Plane { .. } | Surface::Cylinder { .. });
+        for l in &f.loops {
+            exact &= l.edges.iter().all(is_line);
+            let es = l.edges.iter().flat_map(|e| &part.edges[e.0].samples);
+            for &p in l.vertex.iter().chain(es) {
+                let on = f.surface.foot(p).map_or(0.0, |q| geom::dist(p, q)) <= geom::COORD_FLOOR;
+                exact &= on;
+                pts.extend((on && seen.insert(p.map(f64::to_bits))).then_some(p));
+            }
+        }
+        rest.extend((!exact).then_some(face));
+    }
+    let mut witness: Vec<V3> = Vec::new();
+    let w_size = |w: &[V3], d: V3| {
+        let f = |(a, b): (f64, f64), &p: &V3| (a.min(geom::dot(p, d)), b.max(geom::dot(p, d)));
+        let (lo, hi) = w.iter().fold((f64::INFINITY, f64::NEG_INFINITY), f);
+        (hi - lo).max(0.0)
+    };
     // `part.rotate(axis, sign·angle)`: the turned body's extent along a coordinate axis is the
     // body's extent along that axis turned back.
     let sign = if i == 1 { 1.0 } else { -1.0 };
-    let mut axis = [0.0; 3];
-    axis[i] = 1.0;
-    angles
-        .iter()
-        .map(|&angle| {
-            if angle == 0.0 {
-                return extents[other[0]] * extents[other[1]];
+    let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let full = |d: V3, w: &mut Vec<V3>| {
+        #[cfg(test)]
+        tests::CANDIDATE_SIDES.set(tests::CANDIDATE_SIDES.get() + 1);
+        let (mut lo, mut hi, mut lp, mut hp) = (f64::INFINITY, f64::NEG_INFINITY, None, None);
+        let fin = |p: V3| p.iter().all(|c| c.abs() < 1e150).then_some(p);
+        for &p in &pts {
+            let s = geom::dot(p, d);
+            lp = if s < lo { fin(p) } else { lp };
+            hp = if s > hi { fin(p) } else { hp };
+            (lo, hi) = (lo.min(s), hi.max(s));
+        }
+        let cap = 16usize.saturating_sub(w.len());
+        w.extend([lp, hp].into_iter().flatten().take(cap));
+        #[cfg(test)]
+        tests::CANDIDATE_FACE_EXTENTS.set(tests::CANDIDATE_FACE_EXTENTS.get() + rest.len());
+        let (rlo, rhi) = part.extent_along(&rest, d);
+        hi.max(rhi) - lo.min(rlo)
+    };
+    for &angle in angles.iter().filter(|&&a| a != 0.0) {
+        let (s, c) = (-sign * angle).to_radians().sin_cos();
+        let rot = |e| geom::add(geom::scale(e, c), geom::scale(geom::cross(axes[i], e), s));
+        let [d0, d1] = other.map(|j| rot(axes[j]));
+        if best < 0.0 || w_size(&witness, d0) * w_size(&witness, d1) <= best {
+            let s0 = full(d0, &mut witness);
+            if !s0.is_finite() || best < 0.0 || s0 * w_size(&witness, d1) <= best {
+                best = best.min(s0 * full(d1, &mut witness));
             }
-            let (s, c) = (-sign * angle).to_radians().sin_cos();
-            let size = |j: usize| {
-                let mut e = [0.0; 3];
-                e[j] = 1.0;
-                let d = geom::add(geom::scale(e, c), geom::scale(geom::cross(axis, e), s));
-                let (lo, hi) = part.extent_along(&scope.faces, d);
-                hi - lo
-            };
-            size(other[0]) * size(other[1])
-        })
-        .fold(f64::INFINITY, f64::min)
+        }
+    }
+    best
 }
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
+    use crate::features::section_recess_geometry::tests::{extruded_polygon, polygon_prism};
+
+    thread_local! {
+        pub(super) static CANDIDATE_SIDES: Cell<usize> = const { Cell::new(0) };
+        pub(super) static CANDIDATE_FACE_EXTENTS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn naive_cross_area(part: &Part, axis_i: usize) -> f64 {
+        let scope = Scope {
+            faces: (0..part.faces.len()).collect(),
+            bounds: part.bounds(),
+            key: None,
+        };
+        let extents: V3 = std::array::from_fn(|k| scope.bounds.max[k] - scope.bounds.min[k]);
+        let other = match axis_i {
+            0 => [1, 2],
+            1 => [0, 2],
+            _ => [0, 1],
+        };
+        let support_eps = extents.iter().copied().fold(1.0, f64::max) * 1e-9;
+        let verts: Vec<V3> = scope
+            .faces
+            .iter()
+            .flat_map(|&f| &part.faces[f].loops)
+            .flat_map(|lp| {
+                lp.vertex.into_iter().chain(
+                    lp.edges
+                        .iter()
+                        .flat_map(|&(e, _)| [part.edges[e].start, part.edges[e].end]),
+                )
+            })
+            .collect();
+        let mut angles = Vec::new();
+        for f in 0..part.faces.len() {
+            let (Some(n), Surface::Plane { frame }) =
+                (unit_plane_normal(part, f), &part.faces[f].surface)
+            else {
+                continue;
+            };
+            if n[axis_i].abs() > 1.0 - AXIS_ALIGNED_COS
+                || n[other[0]].hypot(n[other[1]]) < AXIS_ALIGNED_COS
+            {
+                continue;
+            }
+            let p0 = geom::dot(frame.origin, n);
+            if verts
+                .iter()
+                .map(|&v| geom::dot(v, n))
+                .fold(f64::NEG_INFINITY, f64::max)
+                > p0 + support_eps
+            {
+                continue;
+            }
+            let a = py::modulo(
+                py::round_to(
+                    py::modulo(n[other[1]].atan2(n[other[0]]).to_degrees(), 90.0),
+                    ORIENTED_ANGLE_DIGITS,
+                ),
+                90.0,
+            );
+            if !angles.contains(&a) {
+                angles.push(a);
+            }
+        }
+        if angles.is_empty() {
+            return extents[other[0]] * extents[other[1]];
+        }
+        let sign = if axis_i == 1 { 1.0 } else { -1.0 };
+        let mut axis = [0.0; 3];
+        axis[axis_i] = 1.0;
+        angles
+            .into_iter()
+            .map(|a| {
+                if a == 0.0 {
+                    return extents[other[0]] * extents[other[1]];
+                }
+                let (s, c) = (-sign * a).to_radians().sin_cos();
+                let sz = |j: usize| {
+                    let mut e = [0.0; 3];
+                    e[j] = 1.0;
+                    let d = geom::add(geom::scale(e, c), geom::scale(geom::cross(axis, e), s));
+                    let (lo, hi) = part.extent_along(&scope.faces, d);
+                    hi - lo
+                };
+                sz(other[0]) * sz(other[1])
+            })
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    #[test]
+    fn oriented_cross_area_reuses_fixed_points_and_skips_losing_angles() {
+        // A tilted 120 x 70 plate with 16 faceted corner bevels, a concave notch and tied walls.
+        let mut poly = vec![
+            [0.0, 12.0],
+            [50.0, 0.0],
+            [60.0, 8.0],
+            [70.0, 0.0],
+            [108.0, 0.0],
+        ];
+        for k in 0..16 {
+            let a = std::f64::consts::FRAC_PI_2 * (k + 1) as f64 / 17.0;
+            poly.push([108.0 + 12.0 * a.cos(), 58.0 + 12.0 * a.sin()]);
+        }
+        poly.extend([[12.0, 70.0], [0.0, 58.0]]);
+        let (s, c) = 23.0_f64.to_radians().sin_cos();
+        let turned: Vec<[f64; 2]> = poly
+            .into_iter()
+            .map(|[x, y]| [x * c - y * s, x * s + y * c])
+            .collect();
+        let part = extruded_polygon(&turned, 4.0);
+        let check = |p: &Part| {
+            let scope = Scope {
+                faces: (0..p.faces.len()).collect(),
+                bounds: p.bounds(),
+                key: None,
+            };
+            let ext: V3 = std::array::from_fn(|k| scope.bounds.max[k] - scope.bounds.min[k]);
+            let planar: Vec<usize> = (0..p.faces.len()).collect();
+            CANDIDATE_SIDES.set(0);
+            CANDIDATE_FACE_EXTENTS.set(0);
+            let got = oriented_cross_area(p, &scope, &planar, 2, ext);
+            assert_eq!(got.to_bits(), naive_cross_area(p, 2).to_bits());
+            (CANDIDATE_SIDES.get(), CANDIDATE_FACE_EXTENTS.get())
+        };
+        let (sides, face_extents) = check(&part);
+        assert!(
+            sides <= 8 && face_extents == 0,
+            "sides={sides}, extents={face_extents}"
+        );
+        let (_, tied_extents) = check(&polygon_prism(32, 25.0, 3.0));
+        assert_eq!(tied_extents, 0);
+    }
 
     #[test]
     fn face_band_midpoint_is_covariant_under_axis_reversal() {
