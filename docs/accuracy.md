@@ -43,7 +43,7 @@ Where a tool could show its working by exact calculation, the table says who was
 
 ## When to double-check a number
 
-- **Zero-volume or reversed (inside-out) shells.** You get 0, or a negative volume, as the file states.
+- **Zero-volume or reversed (inside-out) shells.** A zero-volume shell gives 0. A reversed solid read from a file is refused when import cannot repair it (#610); one built in memory gives the negative volume it describes.
 - **Spherical domes with radius far larger than the part.** The centre of gravity can be about 2·10⁻⁴ mm off, and inertia is refused.
 - **A few spline faces** (smooth lofts and height-field slabs): the area can be up to 2.4·10⁻⁶ mm off, and it is not settled which tool is right.
 - **Input with noise on thin gaps.** A thin-gap crescent wedge whose edges carry 10⁻⁹ of noise (moon301_a1_b0_z1) reads 6.2·10⁻⁶ off. The error grows linearly with the noise and is 10⁻¹⁴ without it; the file's own integrals as written differ by about 3·10⁻⁶.
@@ -53,7 +53,7 @@ If you find a wrong number, please open an issue.
 
 ## References
 
-1. haecceity, the STEP kernel in the quiddity repository (`crates/haecceity`): https://github.com/pzfreo/quiddity, https://crates.io/crates/haecceity. Measured in November 2026 on the code of main `08f6175e`; the brep-conformance and inertia rows on 14 December 2026 on main `ca82e1e3`, and re-run on main `d4ce12a1` (0.7.3-rc.1) and `e60edabb` (0.7.3-rc.2) with every value unchanged.
+1. haecceity, the STEP kernel in the quiddity repository (`crates/haecceity`): https://github.com/pzfreo/quiddity, https://crates.io/crates/haecceity. Measured in November 2026 on the code of main `08f6175e`; the brep-conformance and inertia rows on 14 December 2026 on main `ca82e1e3`, and re-run on main `d4ce12a1` (0.7.3-rc.1) and `e60edabb` (0.7.3-rc.2, whose haecceity source 0.7.3 ships unchanged) with every value unchanged.
 2. springrep, an exact B-rep modelling kernel in Rust (MIT OR Apache-2.0), versions 2.1.0 and 2.1.1 (exact formulas) and 2.2.1 (brep-conformance 3.0.1): https://github.com/springcraft-ai/springrep, https://crates.io/crates/springrep.
 3. brep-conformance 3.0.1 (springrep adapter `54d8ab2e`, run with `--skip-nist`), a conformance suite for exact B-rep kernels (MIT), Springcraft: https://springcraft-ai.github.io/brep-conformance/, https://github.com/springcraft-ai/brep-conformance.
 4. Open CASCADE Technology (OCCT), versions 7.8.1 and 8.0.1 through the CadQuery OCP bindings, using `BRepGProp::VolumePropertiesGK` and `BRepGProp::SurfaceProperties`: https://dev.opencascade.org, https://github.com/CadQuery/OCP (LGPL-2.1 with exception).
