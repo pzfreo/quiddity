@@ -1348,7 +1348,7 @@ pub(crate) mod tests {
         pub(super) static THREE_PLANES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
-    fn line_edge(start: V3, end: V3, vertices: (usize, usize)) -> Edge {
+    pub(crate) fn line_edge(start: V3, end: V3, vertices: (usize, usize)) -> Edge {
         let dir = geom::sub(end, start);
         Edge::new(
             Curve::Line { origin: start, dir },
@@ -1360,7 +1360,7 @@ pub(crate) mod tests {
         )
     }
 
-    fn extruded_sheet(
+    pub(crate) fn extruded_sheet(
         axes: (V3, V3, V3),
         edges: Vec<Edge>,
         loops: Vec<crate::brep::Loop>,

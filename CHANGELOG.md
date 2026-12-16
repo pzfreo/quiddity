@@ -16,6 +16,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 - **Finding constant-section passages and reading face boundaries is much faster on parts with many-sided flat faces (#701).** Passage discovery now indexes junction directions instead of scanning all junctions and end-face corners for every edge direction, and face edge and corner lists deduplicate in one pass while keeping their exact order.
 - **Checking solid and face validity is much faster on multi-body parts and flat faces with many holes or fine loops (#705).** Faulted faces are now checked only for the solids asked for instead of every solid on first use, and loop-crossing checks skip boundary segments whose coordinate spans lie apart.
 - **Checking sampled interior-void grids for enclosed chambers is faster on parts with fine void grids (#703).** Component flooding and throat-clearance tables now index flat per-cell arrays instead of tree maps and sets over up to 262,144 cells.
+- **haecceity: classifying points against solids with many faces and edges is much faster (#702).** Boundary checks now index edge and face boxes on larger solids while keeping their exact visit order, and ray hierarchies split along box-centre spread when a prism's height exceeds its width.
 
 ### Known
 
