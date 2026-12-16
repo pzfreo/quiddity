@@ -11,6 +11,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 - **Recognising parts with many separate bodies or planar walls is much faster (#692).** Grouping planar walls into closed loops now checks only walls that touch each other instead of comparing every pair across the part, leaving every result unchanged.
 - **Measuring flat-sided volume probes against parts with many flat faces is much faster (#694).** Shared-volume integration now works out once over which slice heights each pair of flat faces can meet instead of intersecting every pair on every slice.
 - **Finding linear hole, pocket and slot patterns on parts with long rows or large groups of features is much faster (#695).** Collinear runs no longer rescan and re-sort every feature for pairs whose trial line cannot change the members, order or pitch splits of an already-checked line.
+- **Combining section-recess discovery with floor readings is faster on parts with many flat faces (#696).** Each flat face's precomputed floor reading is now fetched by face index instead of scanning earlier flat faces one by one.
 
 ### Known
 

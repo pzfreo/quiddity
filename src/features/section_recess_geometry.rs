@@ -1675,6 +1675,10 @@ pub fn candidates(ctx: &Context<'_>, surfaces: &EffectiveFaces<'_, '_>) -> Check
 }
 }
 
+fn first_reading_index(r: &PlanarFloorReadings) -> std::collections::HashMap<usize, usize> {
+    (0..r.len()).rev().map(|i| (r[i].0, i)).collect()
+}
+
 internal_entry! {
 /// [`candidates`] together with every planar face's three `floor_readings`, in face order,
 /// each reader asked once: the candidates take their floor readings from these (the readers
@@ -1688,12 +1692,11 @@ pub fn candidates_and_floor_readings(
         .filter(|&node| is_planar(ctx.part, node))
         .map(|node| (node, floor_readings(ctx, node)))
         .collect();
+    let by_floor = first_reading_index(&readings);
     let found = candidates_reading(ctx, surfaces, |floor| {
-        let [obround, polygonal, mixed] = &readings
-            .iter()
-            .find(|(node, _)| *node == floor)
-            .expect("every planar face was read")
-            .1;
+        #[cfg(test)]
+        tests::FLOOR_PROBES.set(tests::FLOOR_PROBES.get() + 1);
+        let [obround, polygonal, mixed] = &readings[by_floor[&floor]].1;
         preferred(
             obround.clone().expect("the obround reader never refuses"),
             || polygonal.clone(),
@@ -1784,8 +1787,59 @@ fn candidates_reading(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use std::cell::Cell;
+    use std::f64::consts::TAU;
+
     use super::*;
+    use crate::features::support_patches::ruled_prism;
+
+    thread_local! {
+        pub(super) static FLOOR_PROBES: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(crate) fn extruded_polygon(xy: &[[f64; 2]], height: f64) -> Part {
+        let low: Vec<V3> = xy.iter().map(|&[x, y]| [x, y, 0.0]).collect();
+        let high: Vec<V3> = xy.iter().map(|&[x, y]| [x, y, height]).collect();
+        ruled_prism(&low, &high).expect("valid extruded polygon")
+    }
+
+    pub(crate) fn polygon_prism(sides: usize, radius: f64, height: f64) -> Part {
+        let xy: Vec<[f64; 2]> = (0..sides)
+            .map(|k| {
+                let (s, c) = (TAU * k as f64 / sides as f64).sin_cos();
+                [radius * c, radius * s]
+            })
+            .collect();
+        extruded_polygon(&xy, height)
+    }
+
+    #[test]
+    fn floor_readings_use_keyed_lookup_and_keep_first_duplicate() {
+        let part = polygon_prism(48, 20.0, 10.0);
+        let ctx = Context::new(&part);
+        let surfaces = EffectiveFaces::new(&ctx);
+        FLOOR_PROBES.set(0);
+        let (got, readings) = candidates_and_floor_readings(&ctx, &surfaces);
+        let probes = FLOOR_PROBES.get();
+        assert_eq!(readings.len(), 50);
+        assert_eq!(got, candidates(&ctx, &surfaces));
+        assert_eq!(probes, readings.len(), "floor probes = {probes}");
+
+        let row = |tag| [Ok(None), Err(SectionRecessError(tag)), Ok(None)];
+        let dup = vec![
+            (9, row("9a")),
+            (4, row("4-first")),
+            (2, row("2")),
+            (4, row("4-second")),
+            (9, row("9b")),
+        ];
+        let by_floor = first_reading_index(&dup);
+        for key in [2, 4, 9] {
+            let expected = &dup.iter().find(|(n, _)| *n == key).unwrap().1;
+            assert_eq!(&dup[by_floor[&key]].1, expected);
+        }
+    }
 
     #[test]
     fn shapes_are_named_by_their_corners() {
