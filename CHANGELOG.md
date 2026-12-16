@@ -4,6 +4,17 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## Unreleased
+
+### Fixed
+
+- **Recognising parts with many separate bodies or planar walls is much faster (#692).** Grouping planar walls into closed loops now checks only walls that touch each other instead of comparing every pair across the part, leaving every result unchanged.
+- **Measuring flat-sided volume probes against parts with many flat faces is much faster (#694).** Shared-volume integration now works out once over which slice heights each pair of flat faces can meet instead of intersecting every pair on every slice.
+
+### Known
+
+- **haecceity: `volume::common_volume` and `fills_at_most` can be badly wrong when a sampling line runs exactly along edges on both sides of the region asked about (#760).** A made-up solid reads 3,000 mm³ where the answer is 1,200. 0.7.2 and 0.7.3 do the same. No real part is known to meet it, and whether recognition can is not checked.
+
 ## 0.7.3 (2026-12-16)
 
 The code of 0.7.3-rc.2 plus two cost fixes (#740, #743). Those two follow; the rc.2 and rc.1
@@ -29,8 +40,6 @@ cgb202, cgb203, cgb217, cgb242, cgb243 and NIST CTC-02.
 
 - **Looking for polygonal bosses uses far less memory on parts with many solids (#740).** Each solid built its own copy of tables sized for the whole part; one copy is now shared. On 512 separate cubes the process peak falls from 196 to 36 MiB. Results are unchanged.
 - **Looking for polygonal bosses no longer repeats the part-wide search for rounded edges for every solid (#743).** The search now runs once and each solid picks out its own. On 128 rounded blocks, reading the part and finding bosses takes 79% fewer instructions. Results are unchanged.
-- **Recognising parts with many separate bodies or planar walls is much faster (#692).** Grouping planar walls into closed loops now checks only walls that touch each other instead of comparing every pair across the part, leaving every result unchanged.
-- **Measuring flat-sided volume probes against parts with many flat faces is much faster (#694).** Shared-volume integration now works out once over which slice heights each pair of flat faces can meet instead of intersecting every pair on every slice.
 
 ## 0.7.3-rc.2 (2026-12-15)
 
