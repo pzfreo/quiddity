@@ -204,9 +204,12 @@ pub(crate) fn linear_array_candidates<M: Located, R, const D: usize>(
     pts: &[[f64; D]],
     make: impl Fn(Vec<&M>, f64, V3) -> R,
 ) -> Vec<Candidate<R>> {
-    let (n, p0) = (pts.len(), pts.first().copied().unwrap_or([0.0; D]));
-    let finite = pts.iter().all(|p| p.iter().all(|c| c.is_finite()));
-    let r = 2.0 * pts.iter().fold(0.0f64, |r, p| r.max(py::dist(p, &p0)));
+    let (n, p0, mut r) = (pts.len(), pts.first().copied().unwrap_or([0.0; D]), 0.0f64);
+    let finite = pts.iter().all(|p| {
+        let d = 2.0 * py::dist(p, &p0);
+        r = r.max(d);
+        p.iter().all(|c| c.is_finite()) && d.is_finite()
+    });
     let cert = |s: &([f64; D], Vec<bool>, [f64; 5]), (i, j), d: [f64; D], tol: f64| {
         let [p_in, p_out, g0, g1, sl] = s.2;
         let delta = (0..D).map(|k| (d[k] - s.0[k]).powi(2)).sum::<f64>().sqrt();
@@ -428,7 +431,7 @@ mod tests {
 
     type RawRec = (Vec<usize>, u64, [u64; 3]);
 
-    fn naive_linear(members: &[&Pt], pts: &[V3]) -> Vec<Candidate<RawRec>> {
+    fn naive_linear<const D: usize>(members: &[&Pt], pts: &[[f64; D]]) -> Vec<Candidate<RawRec>> {
         let make = |ms: Vec<&Pt>, p: f64, d: V3| {
             (
                 ms.into_iter().map(|m| m.0).collect(),
@@ -467,7 +470,7 @@ mod tests {
                     if key.len() >= 3 && !seen.contains(&key) {
                         seen.push(key.clone());
                         let sub_m: Vec<&Pt> = pos[a..=b].iter().map(|p| members[p.0]).collect();
-                        let sub_p: Vec<V3> = pos[a..=b].iter().map(|p| pts[p.0]).collect();
+                        let sub_p: Vec<[f64; D]> = pos[a..=b].iter().map(|p| pts[p.0]).collect();
                         if let Some(r) = as_linear_array(&sub_m, &sub_p, &make) {
                             out.push((r, key));
                         }
@@ -488,22 +491,22 @@ mod tests {
                 d.map(f64::to_bits),
             )
         };
-        let row: Vec<Pt> = (0..64)
-            .map(|k| {
-                let t = k as f64 * 10.0;
-                Pt(k, [0.8 * t, 0.6 * t, 3.0].map(|c| py::quantise(c, 11)))
-            })
+        let check = |ps: &[V3]| {
+            let items: Vec<Pt> = (0..ps.len()).map(|i| Pt(i, ps[i])).collect();
+            let refs: Vec<&Pt> = items.iter().collect();
+            let got = linear_array_candidates(&refs, ps, make);
+            assert_eq!(got, naive_linear(&refs, ps));
+        };
+        let row: Vec<V3> = (0..64)
+            .map(|k| [8.0 * k as f64, 6.0 * k as f64, 3.0].map(|c| py::quantise(c, 11)))
             .collect();
-        let refs: Vec<&Pt> = row.iter().collect();
-        let pts: Vec<V3> = row.iter().map(|p| p.1).collect();
         POINT_PROJECTIONS.set(0);
-        let got = linear_array_candidates(&refs, &pts, make);
+        check(&row);
         let projections = POINT_PROJECTIONS.get();
-        assert_eq!(got, naive_linear(&refs, &pts));
         assert!(projections <= 256, "point projections = {projections}");
 
         // Broken reverse pitch, duplicates, near-tolerance bend and crossing tied-span rows.
-        let raw = [
+        check(&[
             [40.0, 0.0, 0.0],
             [30.25, 0.0, 0.0],
             [20.0, 0.0, 0.0],
@@ -517,12 +520,25 @@ mod tests {
             [10.0, 50.24, 0.0],
             [20.0, 50.0, 0.0],
             [30.0, 50.0, 0.0],
+        ]);
+
+        let far = [
+            [0.0, 1e200],
+            [0.0, 0.0],
+            [10.0, 0.0],
+            [20.0, 0.0096],
+            [10000.0, 5.0],
+            [10010.0, 5.255],
+            [10020.0, 5.01],
+            [10005.0, 5.46],
         ];
-        let items: Vec<Pt> = raw.into_iter().enumerate().map(|(i, p)| Pt(i, p)).collect();
-        let irefs: Vec<&Pt> = items.iter().collect();
+        let f_items: Vec<Pt> = (0..8).map(|i| Pt(i, [far[i][0], far[i][1], 0.0])).collect();
+        let f_refs: Vec<&Pt> = f_items.iter().collect();
+        let got_far = linear_array_candidates(&f_refs, &far, make);
+        assert_eq!(got_far, naive_linear(&f_refs, &far));
         assert_eq!(
-            linear_array_candidates(&irefs, &raw, make),
-            naive_linear(&irefs, &raw),
+            [&got_far[0].1[..], &got_far[1].1[..]],
+            [&[1, 2, 3][..], &[4, 5, 6][..]]
         );
     }
 
