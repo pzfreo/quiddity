@@ -14,6 +14,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 - **Combining section-recess discovery with floor readings is faster on parts with many flat faces (#696).** Each flat face's precomputed floor reading is now fetched by face index instead of scanning earlier flat faces one by one.
 - **Recognising plates on parts with many angled walls or faces is much faster (#698).** Measuring the tightest cross-section now reuses boundary points that do not depend on the trial angle and skips wall angles whose outer corners already exceed a smaller envelope.
 - **Finding constant-section passages and reading face boundaries is much faster on parts with many-sided flat faces (#701).** Passage discovery now indexes junction directions instead of scanning all junctions and end-face corners for every edge direction, and face edge and corner lists deduplicate in one pass while keeping their exact order.
+- **Checking solid and face validity is much faster on multi-body parts and flat faces with many holes or fine loops (#705).** Faulted faces are now checked only for the solids asked for instead of every solid on first use, and loop-crossing checks skip boundary segments whose coordinate spans lie apart.
 
 ### Known
 
