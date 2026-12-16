@@ -17,6 +17,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 - **Checking solid and face validity is much faster on multi-body parts and flat faces with many holes or fine loops (#705).** Faulted faces are now checked only for the solids asked for instead of every solid on first use, and loop-crossing checks skip boundary segments whose coordinate spans lie apart.
 - **Checking sampled interior-void grids for enclosed chambers is faster on parts with fine void grids (#703).** Component flooding and throat-clearance tables now index flat per-cell arrays instead of tree maps and sets over up to 262,144 cells.
 - **haecceity: classifying points against solids with many faces and edges is much faster (#702).** Boundary checks now index edge and face boxes on larger solids while keeping their exact visit order, and ray hierarchies split along box-centre spread when a prism's height exceeds its width.
+- **haecceity: measuring one bounded curved or B-spline face no longer integrates every face of its solid (#697).** Side-net checks for open faces that do not reach a free surface border now stop once enough open faces settle the shell's majority sense, counting already-measured faces and planes first.
 
 ### Known
 
