@@ -626,8 +626,9 @@ fn observed_planar_ring_ends(
                 }
                 let mut members = walls.to_vec();
                 members.push(neighbour);
-                let ok = spans_interval(&face_vertices(part, neighbour), run, at, at)
-                    && common_valid_solid(part, &members) == Some(owner);
+                let ok = face_interval(part, neighbour, run).is_some_and(|(lo, hi)| {
+                    (lo - at).abs() <= INTERVAL_TOL && (hi - at).abs() <= INTERVAL_TOL
+                }) && common_valid_solid(part, &members) == Some(owner);
                 end_ok.insert(neighbour, ok);
                 ok
             });
@@ -1105,6 +1106,24 @@ mod tests {
         );
         let (par, dots) = (PARALLEL_TESTS.get(), INTERVAL_DOTS.get());
         assert!(par <= 600 && dots <= 1500, "parallel={par}, dots={dots}");
+        let tri = polygon_prism(3, 10.0, 4.0);
+        let walls: Vec<_> = (0..5)
+            .filter(|&f| normal(&tri, f).unwrap()[2] == 0.0)
+            .collect();
+        assert!(observed_planar_ring_ends(
+            &tri,
+            &walls,
+            [0.0, 0.0, 1.0],
+            (0.0, 4.0),
+            0
+        ));
+        assert!(!observed_planar_ring_ends(
+            &tri,
+            &walls,
+            [0.0, 0.0, 1.0],
+            (f64::NAN, 4.0),
+            0
+        ));
 
         // Seam edges, cross-loop duplicates and shared vertex ids keep exact first-seen order.
         let mut awkward = polygon_prism(5, 10.0, 4.0);
