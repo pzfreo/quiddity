@@ -382,7 +382,7 @@ impl<'a> Side<'a> {
         }
     }
 
-    /// Each planar face's extents in its own plane, for [`plane_breaks`]' filter.
+    /// Each planar face's extents in its own plane, for [`plane_breaks_in`]'s filter.
     fn with_extents(mut self) -> Self {
         let Some(rays) = self.rays else {
             return self;
@@ -674,6 +674,7 @@ fn shared_with_witness(
     if only_where_faces_are {
         (mine, theirs) = (mine.with_extents(), theirs.with_extents());
     }
+    let pairs = only_where_faces_are.then(|| live_pairs(&mine, &theirs, frame.z, (h0, h1)));
     let area = |h: f64| {
         if unresolved.get() {
             return [0.0, 0.0];
@@ -683,7 +684,9 @@ fn shared_with_witness(
             ss.extend(crossings(e, frame.z, h, frame.x));
         }
         ss.extend(
-            plane_breaks(&mine, &theirs, frame.z, h, only_where_faces_are).map(|v| at(v, frame.x)),
+            plane_breaks_in(&mine, &theirs, frame.z, h, pairs.as_deref())
+                .into_iter()
+                .map(|v| at(v, frame.x)),
         );
         for (curved, flat) in [(&mine, &theirs), (&theirs, &mine)] {
             ss.extend(
@@ -727,7 +730,7 @@ fn slice_axes(size: V3) -> [usize; 3] {
 /// Where a plane of *flat* meets a curved face of *curved* in the slice `z · p = h`: the line
 /// the plane shares with the slice, cut by the face's surface, where both faces claim the point.
 fn plane_cuts(curved: &Side<'_>, flat: &Side<'_>, z: V3, h: f64, region: &Bounds) -> Vec<V3> {
-    let Some(rays) = curved.rays else {
+    let Some(rays) = curved.rays.filter(|_| !curved.curved_faces.is_empty()) else {
         return Vec::new();
     };
     let reach = region.diagonal();
@@ -770,39 +773,122 @@ fn plane_cuts(curved: &Side<'_>, flat: &Side<'_>, z: V3, h: f64, region: &Bounds
     out
 }
 
-/// Where the line a plane of *mine* shares with a plane of *theirs* crosses the slice
-/// `z · p = h`. With *only_where_faces_are*, kept only where both faces can be (within each
-/// one's box and its extents in its own plane): elsewhere it is no corner of the arrangement (a
-/// many-sided pocket and its cavity probe made each slice ~4,700 breaks after dedup, so
-/// ~28,000 integration lines, #530).
-fn plane_breaks<'s>(
-    mine: &'s Side<'_>,
-    theirs: &'s Side<'_>,
+/// Plane indices `(mine, theirs)` and a padded height span holding every slice where both meet.
+type PlanePair = (usize, usize, f64, f64);
+
+/// [`plane_breaks_in`] on one slice.
+#[cfg(test)]
+fn plane_breaks(
+    mine: &Side<'_>,
+    theirs: &Side<'_>,
     z: V3,
     h: f64,
     only_where_faces_are: bool,
-) -> impl Iterator<Item = V3> + 's {
-    let on = move |side: &Side<'_>, i: usize, v: V3| {
-        !only_where_faces_are
-            || side.planes[i].2.contains(v, COORD_FLOOR)
-                && side.extents[i].is_none_or(|axes| {
-                    axes.iter().all(|&(axis, lo, hi)| {
-                        let t = geom::dot(v, axis);
-                        lo - COORD_FLOOR <= t && t <= hi + COORD_FLOOR
-                    })
+) -> std::vec::IntoIter<V3> {
+    let pairs = only_where_faces_are.then(|| live_pairs(mine, theirs, z, (h, h)));
+    plane_breaks_in(mine, theirs, z, h, pairs.as_deref()).into_iter()
+}
+
+/// Where the line a plane of *mine* shares with a plane of *theirs* crosses the slice
+/// `z · p = h`. With *pairs* (`only_where_faces_are`), kept only where both faces can be (within
+/// each one's box and its extents in its own plane): elsewhere it is no corner of the arrangement
+/// (a many-sided pocket and its cavity probe made each slice ~4,700 breaks after dedup, so
+/// ~28,000 integration lines, #530).
+fn plane_breaks_in(
+    mine: &Side<'_>,
+    theirs: &Side<'_>,
+    z: V3,
+    h: f64,
+    pairs: Option<&[PlanePair]>,
+) -> Vec<V3> {
+    let Some(pairs) = pairs else {
+        return (0..mine.planes.len())
+            .flat_map(|i| {
+                let (n1, d1, ..) = mine.planes[i];
+                (0..theirs.planes.len()).filter_map(move |j| {
+                    let (n2, d2, ..) = theirs.planes[j];
+                    three_planes(n1, d1, n2, d2, z, h)
                 })
+            })
+            .collect();
     };
-    (0..mine.planes.len()).flat_map(move |i| {
-        let (n1, d1, ..) = mine.planes[i];
-        (0..theirs.planes.len()).filter_map(move |j| {
-            let (n2, d2, ..) = theirs.planes[j];
-            three_planes(n1, d1, n2, d2, z, h).filter(|&v| on(mine, i, v) && on(theirs, j, v))
+    let on_face = |side: &Side<'_>, index: usize, point: V3| {
+        side.planes[index].2.contains(point, COORD_FLOOR)
+            && side.extents[index].is_none_or(|axes| {
+                axes.iter().all(|&(axis, lo, hi)| {
+                    let coord = geom::dot(point, axis);
+                    lo - COORD_FLOOR <= coord && coord <= hi + COORD_FLOOR
+                })
+            })
+    };
+    pairs
+        .iter()
+        .filter(|&&(.., lo, hi)| lo <= h && h <= hi)
+        .filter_map(|&(i, j, ..)| {
+            let ((n1, d1, ..), (n2, d2, ..)) = (mine.planes[i], theirs.planes[j]);
+            three_planes(n1, d1, n2, d2, z, h)
+                .filter(|&point| on_face(mine, i, point) && on_face(theirs, j, point))
         })
-    })
+        .collect()
+}
+
+/// Plane pairs live in *heights*, padded for rounding so no slice point [`plane_breaks_in`] keeps is lost.
+fn live_pairs(mine: &Side<'_>, theirs: &Side<'_>, z: V3, heights: (f64, f64)) -> Vec<PlanePair> {
+    let mut out = Vec::new();
+    for (i, &(n1, d1, mine_box, _)) in mine.planes.iter().enumerate() {
+        for (j, &(n2, d2, theirs_box, _)) in theirs.planes.iter().enumerate() {
+            let det = geom::dot(n1, geom::cross(n2, z));
+            if !(det.is_finite() && det.abs() > 1e-12) {
+                continue;
+            }
+            let (cross1, cross2, cross3) =
+                (geom::cross(n2, z), geom::cross(z, n1), geom::cross(n1, n2));
+            let base = geom::add(geom::scale(cross1, d1), geom::scale(cross2, d2));
+            let (origin, slope) = (geom::scale(base, 1.0 / det), geom::scale(cross3, 1.0 / det));
+            let padding = 2.0 * COORD_FLOOR
+                + 1e-9
+                    * (1.0
+                        + geom::norm(origin)
+                        + heights.0.abs().max(heights.1.abs()) * geom::norm(slope));
+            let (mut lo, mut hi) = (heights.0 - COORD_FLOOR, heights.1 + COORD_FLOOR);
+            let box_axes = [0, 1, 2].map(|k| {
+                (
+                    origin[k],
+                    slope[k],
+                    mine_box.min[k].max(theirs_box.min[k]),
+                    mine_box.max[k].min(theirs_box.max[k]),
+                )
+            });
+            let face_extents = mine.extents[i].iter().chain(&theirs.extents[j]).flatten();
+            let plane_axes = face_extents.map(|&(axis, low, high)| {
+                (geom::dot(origin, axis), geom::dot(slope, axis), low, high)
+            });
+            for (offset, rate, min, max) in box_axes.into_iter().chain(plane_axes) {
+                let (lower, upper) = (min - padding, max + padding);
+                if (offset + rate + lower + upper).is_finite()
+                    && rate.abs() > 1e-300
+                    && lower <= upper
+                {
+                    let (start, end) = ((lower - offset) / rate, (upper - offset) / rate);
+                    (lo, hi) = (lo.max(start.min(end)), hi.min(start.max(end)));
+                } else if (offset + rate + lower + upper).is_finite()
+                    && (lower > upper || !(lower..=upper).contains(&offset))
+                {
+                    (lo, hi) = (1.0, 0.0);
+                }
+            }
+            if lo <= hi {
+                out.push((i, j, lo, hi));
+            }
+        }
+    }
+    out
 }
 
 /// The point three planes `n · p = d` share, if they meet in one.
 fn three_planes(n1: V3, d1: f64, n2: V3, d2: f64, n3: V3, d3: f64) -> Option<V3> {
+    #[cfg(test)]
+    tests::THREE_PLANES.with(|count| count.set(count.get() + 1));
     let det = geom::dot(n1, geom::cross(n2, n3));
     if det.abs() <= 1e-12 {
         return None;
@@ -1259,6 +1345,33 @@ mod tests {
 
     thread_local! {
         pub(super) static SHARED_LINES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        pub(super) static THREE_PLANES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    fn line_edge(start: V3, end: V3, vertices: (usize, usize)) -> Edge {
+        let dir = geom::sub(end, start);
+        Edge::new(
+            Curve::Line { origin: start, dir },
+            start,
+            end,
+            vertices,
+            true,
+            vec![start, end],
+        )
+    }
+
+    fn extruded_sheet(
+        axes: (V3, V3, V3),
+        edges: Vec<Edge>,
+        loops: Vec<crate::brep::Loop>,
+        sweep: V3,
+    ) -> crate::Part {
+        let frame = Frame::new([0.0; 3], axes.0, axes.1, axes.2);
+        let face = crate::brep::Face::new(Surface::Plane { frame }, loops);
+        let sheet = crate::Part::new(vec![face], edges, vec![]);
+        let part = crate::sweep::extrude_face(&sheet, 0, [0.0; 3], sweep).unwrap();
+        assert!(part.solid_is_geometrically_valid(0));
+        part
     }
 
     #[test]
@@ -1331,6 +1444,101 @@ mod tests {
         let z = [0.0, 0.0, 1.0];
         assert_eq!(plane_breaks(&a, &apart, z, 0.5, true).count(), 0);
         assert!(plane_breaks(&a, &across, z, 0.5, true).any(|v| v[0] == 1.0 && v[1] == 0.5));
+    }
+
+    fn polygon_ring(sides: usize, shift: [f64; 2], radius: f64, phase: f64) -> Vec<V3> {
+        (0..sides)
+            .map(|i| {
+                let (s, c) = (phase + TAU * i as f64 / sides as f64).sin_cos();
+                [shift[0] + radius * c, shift[1] + radius * s, 0.0]
+            })
+            .collect()
+    }
+
+    fn tiered_polygons(sides: usize) -> crate::Part {
+        let axes = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+        let (mut faces, mut edges, mut solids) = (Vec::new(), Vec::new(), Vec::new());
+        for (tier, &(z0, r)) in [(0.5, 10.0), (5.5, 12.0), (10.5, 13.0), (15.5, 11.5)]
+            .iter()
+            .enumerate()
+        {
+            let pts = polygon_ring(sides, [0.0; 2], r, 0.11 * tier as f64);
+            let tier_edges = (0..sides)
+                .map(|i| line_edge(pts[i], pts[(i + 1) % sides], (i, (i + 1) % sides)))
+                .collect();
+            let lp = crate::brep::Loop::new((0..sides).map(|i| (i, true)).collect());
+            let raw = extruded_sheet(axes, tier_edges, vec![lp], [0.0, 0.0, 3.8]);
+            let (s, c) = (0.02 + 0.005 * tier as f64).sin_cos();
+            let tilt = [[1.0, 0.0, 0.0, 0.0], [0.0, c, -s, 0.0], [0.0, s, c, z0]];
+            let prism = raw.transformed(&tilt).unwrap();
+            let (f_base, e_base, v_base) = (faces.len(), edges.len(), 2 * sides * tier);
+            for mut e in prism.edges {
+                e.vertices = (e.vertices.0 + v_base, e.vertices.1 + v_base);
+                edges.push(e);
+            }
+            for mut f in prism.faces {
+                f.solid = Some(tier);
+                f.loops
+                    .iter_mut()
+                    .flat_map(|l| &mut l.edges)
+                    .for_each(|(e, _)| *e += e_base);
+                faces.push(f);
+            }
+            solids.push(crate::brep::Solid::new((f_base..faces.len()).collect()));
+        }
+        crate::Part::new(faces, edges, solids)
+    }
+
+    fn polygon_prism_probe(sides: usize, shift: [f64; 2], radius: f64, straight: bool) -> Prism {
+        let pts = polygon_ring(sides, shift, radius, 0.0);
+        let mut loop_edges: Vec<PrismEdge> = (0..sides)
+            .map(|i| PrismEdge {
+                points: vec![pts[i], pts[(i + 1) % sides]],
+                straight: true,
+            })
+            .collect();
+        loop_edges[0].straight = straight;
+        Prism {
+            axis: 2,
+            lo: 0.5,
+            hi: 19.5,
+            loops: vec![loop_edges],
+        }
+    }
+
+    #[test]
+    fn plane_breaks_visit_only_pairs_live_at_each_slice_and_keep_exact_points() {
+        let part = tiered_polygons(32);
+        let solid = Classifier::new(&part);
+        let prism = polygon_prism_probe(30, [6.0, 2.5], 7.0, true);
+        let region = overlap(&solid.rays().bounds(), &prism.bounds()).unwrap();
+        let mine = Side::of_solid(solid.rays(), &region, None).with_extents();
+        let theirs = Side::of_prism(&prism).with_extents();
+        let z = [0.0, 0.0, 1.0];
+        let pairs = live_pairs(&mine, &theirs, z, (0.5, 19.5));
+        let all_pairs: Vec<PlanePair> = (0..mine.planes.len())
+            .flat_map(|i| {
+                (0..theirs.planes.len()).map(move |j| (i, j, f64::NEG_INFINITY, f64::INFINITY))
+            })
+            .collect();
+        for h in [0.5, 2.3, 4.3 - 1e-7, 4.3, 5.5 + 1e-7, 12.7, 19.5] {
+            let all = plane_breaks_in(&mine, &theirs, z, h, Some(&all_pairs));
+            let live = plane_breaks_in(&mine, &theirs, z, h, Some(&pairs));
+            assert_eq!(live, all, "slice h = {h}");
+        }
+
+        let probe = Probe::Prism(prism);
+        THREE_PLANES.set(0);
+        let got = common_volume(&solid, &probe).unwrap();
+        let calls = THREE_PLANES.get();
+        assert!(got > 0.0 && got < probe_volume(&probe).unwrap());
+        assert!(calls < 20_000, "three_planes calls = {calls}");
+
+        let curved_probe = Probe::Prism(polygon_prism_probe(30, [6.0, 2.5], 7.0, false));
+        THREE_PLANES.set(0);
+        let curved_vol = common_volume(&solid, &curved_probe).unwrap();
+        assert!((curved_vol - got).abs() <= 1e-4 * got);
+        assert!(THREE_PLANES.get() > 60_000);
     }
 
     #[test]

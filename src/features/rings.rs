@@ -73,12 +73,15 @@ pub fn rings(ctx: &Context<'_>) -> Vec<Ring> {
             .collect();
         let at = |node: usize| walls.binary_search(&node).expect("a wall");
         let shares_a_span = |a: usize, b: usize| {
+            #[cfg(test)]
+            tests::PAIR_TESTS.set(tests::PAIR_TESTS.get() + 1);
+            if !adjacent[at(a)].contains(&b) {
+                return false;
+            }
             let (sa, sb) = (span(part, a, axis), span(part, b, axis));
-            adjacent[at(a)].contains(&b)
-                && (sa.0 - sb.0).abs() <= SPAN_EPS
-                && (sa.1 - sb.1).abs() <= SPAN_EPS
+            (sa.0 - sb.0).abs() <= SPAN_EPS && (sa.1 - sb.1).abs() <= SPAN_EPS
         };
-        for ring in components(&walls, shares_a_span) {
+        for ring in components(&walls, &adjacent, shares_a_span) {
             let members: BTreeSet<usize> = ring.iter().copied().collect();
             if ring.len() < 3
                 || ring
@@ -113,15 +116,22 @@ pub fn rings(ctx: &Context<'_>) -> Vec<Ring> {
 
 /// The components of *items* under the symmetric relation *joined* (`connected_components`),
 /// each ascending, by their least member, so both orders are deterministic.
-fn components(items: &[usize], joined: impl Fn(usize, usize) -> bool) -> Vec<Vec<usize>> {
+fn components(
+    items: &[usize],
+    adjacent: &[BTreeSet<usize>],
+    joined: impl Fn(usize, usize) -> bool,
+) -> Vec<Vec<usize>> {
     let mut unseen: BTreeSet<usize> = items.iter().copied().collect();
     let mut out = Vec::new();
     while let Some(start) = unseen.pop_first() {
         let mut component = vec![start];
         let mut frontier = vec![start];
         while let Some(current) = frontier.pop() {
-            let attached: Vec<usize> = unseen
-                .iter()
+            let Ok(i) = items.binary_search(&current) else {
+                continue;
+            };
+            let attached: Vec<usize> = adjacent[i]
+                .intersection(&unseen)
                 .copied()
                 .filter(|&o| joined(current, o))
                 .collect();
@@ -355,7 +365,97 @@ pub(crate) fn capped_ends(
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
+    use crate::features::support_patches::ruled_prism;
+    use crate::kernel::brep::{Part, Solid};
+
+    thread_local! {
+        pub(super) static PAIR_TESTS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn separate_cubes(count: usize) -> Part {
+        let (mut faces, mut edges, mut solids) = (Vec::new(), Vec::new(), Vec::new());
+        for k in 0..count {
+            let x = 3.0 * k as f64;
+            let low = [
+                [x, 0.0, 0.0],
+                [x + 1.0, 0.0, 0.0],
+                [x + 1.0, 1.0, 0.0],
+                [x, 1.0, 0.0],
+            ];
+            let high = low.map(|[px, py, _]| [px, py, 1.0]);
+            let cube = ruled_prism(&low, &high).unwrap();
+            let (face_base, edge_base, vertex_base) = (faces.len(), edges.len(), 8 * k);
+            for mut edge in cube.edges {
+                edge.vertices = (edge.vertices.0 + vertex_base, edge.vertices.1 + vertex_base);
+                edges.push(edge);
+            }
+            for mut face in cube.faces {
+                face.solid = Some(k);
+                for lp in &mut face.loops {
+                    for (e, _) in &mut lp.edges {
+                        *e += edge_base;
+                    }
+                }
+                faces.push(face);
+            }
+            solids.push(Solid::new((face_base..faces.len()).collect()));
+        }
+        Part::new(faces, edges, solids)
+    }
+
+    #[test]
+    fn ring_components_test_only_neighbouring_walls_and_keep_order() {
+        let count_tests = |n: usize| {
+            let part = separate_cubes(n);
+            PAIR_TESTS.set(0);
+            assert!(rings(&Context::new(&part)).is_empty());
+            PAIR_TESTS.get()
+        };
+        // Each cube's four walls per axis walk three undirected edges: nine pair tests per cube.
+        assert_eq!(count_tests(16), 16 * 9);
+        assert_eq!(count_tests(64), 64 * 9);
+
+        // Disconnected cycles, non-wall neighbours and adjacent walls whose spans disagree keep
+        // the exact order and content an all-pairs scan gives.
+        let items = [2, 5, 7, 11, 13, 19, 23];
+        let adjacent: Vec<BTreeSet<usize>> = vec![
+            [1, 7, 13, 99].into(),
+            [11, 19].into(),
+            [2, 13, 23].into(),
+            [5, 19].into(),
+            [2, 7].into(),
+            [5, 11].into(),
+            [7, 40].into(),
+        ];
+        let span_group = |n: usize| usize::from(n == 23);
+        let joined = |a: usize, b: usize| {
+            let i = items.binary_search(&a).unwrap();
+            adjacent[i].contains(&b) && span_group(a) == span_group(b)
+        };
+        assert_eq!(
+            components(&items, &adjacent, joined),
+            vec![vec![2, 7, 13], vec![5, 11, 19], vec![23]],
+        );
+
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/golden_triangular_and_hex_pockets.step");
+        let part = crate::read_step_file(&path)
+            .unwrap()
+            .into_recognition_part();
+        let found = rings(&Context::new(&part));
+        assert_eq!(found.len(), 3);
+        for ring in &found {
+            assert!(ring.nodes.windows(2).all(|w| w[0] < w[1]));
+        }
+        assert!(
+            found
+                .windows(2)
+                .all(|w| (w[0].axis, w[0].nodes[0]) < (w[1].axis, w[1].nodes[0]))
+        );
+    }
 
     #[test]
     fn canonical_refuses_repeated_and_collinear_corners() {
