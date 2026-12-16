@@ -4,7 +4,26 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
-## Unreleased
+## 0.7.3 (2026-12-16)
+
+The code of 0.7.3-rc.2 plus two cost fixes (#740, #743). Those two follow; the rc.2 and rc.1
+entries below cover the rest since 0.7.2. No public Rust or Python API is removed or changed
+incompatibly. Additions since 0.7.2 include haecceity's `mesh::open_edges`,
+`Part::solid_void_misplaced`, `NurbsSurface::control_bounds_over` and `RayCaster::clean_hits`;
+quiddity's `recognition::DISCOVERY_REFUSAL_TYPES` becomes public, and `GeometryGraph` and
+`BlendGraph` can now be shared between threads (`Sync`).
+
+**Output changes since rc.2.** None: `quiddity FILE` and `evidence` are byte-identical on 947
+corpus and fixture files apart from the version number.
+
+**Against 0.7.2, measured directly.** Of 926 readable corpus and fixture files, 62 read `changed`
+when a result saved by 0.7.2 is matched against 0.7.3's; three of those read `changed` against
+themselves too, so 59 come from the upgrade, 13 of them corpus files (cgb202, cgb203, cgb207,
+cgb217, cgb242, cgb243, gantry-plate, KTH T1, MFCAD++ 464 and 10127, NIST CTC-05 rd and AP242,
+linkrods). Most features carry over; a few change family, merge or lose their match, so check
+stored feature references when recognising stored parts again. The volume of cgb241 moves by
+40.3 mm³ (4.4e-5 of it). Full recognition takes 2.7–14.0% fewer instructions on
+cgb202, cgb203, cgb217, cgb242, cgb243 and NIST CTC-02.
 
 ### Fixed
 
