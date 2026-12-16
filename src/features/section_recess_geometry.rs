@@ -17,7 +17,7 @@
 //! discovery.
 
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use super::Context;
 use super::cylindrical_channels::CylindricalChannelProof;
@@ -1675,8 +1675,10 @@ pub fn candidates(ctx: &Context<'_>, surfaces: &EffectiveFaces<'_, '_>) -> Check
 }
 }
 
-fn first_reading_index(r: &PlanarFloorReadings) -> std::collections::HashMap<usize, usize> {
-    (0..r.len()).rev().map(|i| (r[i].0, i)).collect()
+fn floor_at(_r: &PlanarFloorReadings, m: &HashMap<usize, usize>, f: usize) -> usize {
+    #[cfg(test)]
+    tests::FLOOR_PROBES.set(tests::FLOOR_PROBES.get() + 1);
+    m[&f]
 }
 
 internal_entry! {
@@ -1692,11 +1694,9 @@ pub fn candidates_and_floor_readings(
         .filter(|&node| is_planar(ctx.part, node))
         .map(|node| (node, floor_readings(ctx, node)))
         .collect();
-    let by_floor = first_reading_index(&readings);
+    let by_floor = (0..readings.len()).rev().map(|i| (readings[i].0, i)).collect();
     let found = candidates_reading(ctx, surfaces, |floor| {
-        #[cfg(test)]
-        tests::FLOOR_PROBES.set(tests::FLOOR_PROBES.get() + 1);
-        let [obround, polygonal, mixed] = &readings[by_floor[&floor]].1;
+        let [obround, polygonal, mixed] = &readings[floor_at(&readings, &by_floor, floor)].1;
         preferred(
             obround.clone().expect("the obround reader never refuses"),
             || polygonal.clone(),
@@ -1824,7 +1824,7 @@ pub(crate) mod tests {
         let probes = FLOOR_PROBES.get();
         assert_eq!(readings.len(), 50);
         assert_eq!(got, candidates(&ctx, &surfaces));
-        assert_eq!(probes, readings.len(), "floor probes = {probes}");
+        assert_eq!(probes, readings.len(), "entries examined = {probes}");
 
         let row = |tag| [Ok(None), Err(SectionRecessError(tag)), Ok(None)];
         let dup = vec![
@@ -1834,10 +1834,10 @@ pub(crate) mod tests {
             (4, row("4-second")),
             (9, row("9b")),
         ];
-        let by_floor = first_reading_index(&dup);
+        let by_floor = (0..dup.len()).rev().map(|i| (dup[i].0, i)).collect();
         for key in [2, 4, 9] {
             let expected = &dup.iter().find(|(n, _)| *n == key).unwrap().1;
-            assert_eq!(&dup[by_floor[&key]].1, expected);
+            assert_eq!(&dup[floor_at(&dup, &by_floor, key)].1, expected);
         }
     }
 
