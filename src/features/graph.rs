@@ -42,13 +42,12 @@ internal_entry! {
 /// direction, edges in [`Part::face_edges`] order. The oblique through-step reading: it uses
 /// the points as a set (their depths, each point's offset).
 pub fn face_vertices(part: &Part, face: usize) -> Vec<V3> {
-    let mut seen = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for e in part.face_edges(face) {
         let edge = &part.edges[e];
         for (v, p) in [(edge.vertices.0, edge.start), (edge.vertices.1, edge.end)] {
-            if !seen.contains(&v) {
-                seen.push(v);
+            if seen.insert(v) {
                 out.push(p);
             }
         }

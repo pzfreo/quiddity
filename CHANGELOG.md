@@ -13,6 +13,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 - **Finding linear hole, pocket and slot patterns on parts with long rows or large groups of features is much faster (#695).** Collinear runs no longer rescan and re-sort every feature for pairs whose trial line cannot change the members, order or pitch splits of an already-checked line.
 - **Combining section-recess discovery with floor readings is faster on parts with many flat faces (#696).** Each flat face's precomputed floor reading is now fetched by face index instead of scanning earlier flat faces one by one.
 - **Recognising plates on parts with many angled walls or faces is much faster (#698).** Measuring the tightest cross-section now reuses boundary points that do not depend on the trial angle and skips wall angles whose outer corners already exceed a smaller envelope.
+- **Finding constant-section passages and reading face boundaries is much faster on parts with many-sided flat faces (#701).** Passage discovery now indexes junction directions instead of scanning all junctions and end-face corners for every edge direction, and face edge and corner lists deduplicate in one pass while keeping their exact order.
 
 ### Known
 

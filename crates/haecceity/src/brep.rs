@@ -1810,9 +1810,10 @@ impl Part {
     /// The face's distinct edges in loop order (build123d `face.edges()`): a seam once.
     pub fn face_edges(&self, face: usize) -> Vec<usize> {
         let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for lp in &self.faces[face].loops {
             for &(e, _) in &lp.edges {
-                if !out.contains(&e) {
+                if seen.insert(e) {
                     out.push(e);
                 }
             }
