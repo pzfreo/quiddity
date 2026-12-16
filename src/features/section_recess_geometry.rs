@@ -1675,10 +1675,21 @@ pub fn candidates(ctx: &Context<'_>, surfaces: &EffectiveFaces<'_, '_>) -> Check
 }
 }
 
-fn floor_at(_r: &PlanarFloorReadings, m: &HashMap<usize, usize>, f: usize) -> usize {
-    #[cfg(test)]
-    tests::FLOOR_PROBES.set(tests::FLOOR_PROBES.get() + 1);
-    m[&f]
+/// Each reading's face, with its place in the list. Every search of the list goes through here,
+/// where the tests count the entries examined.
+fn reading_faces(
+    readings: &PlanarFloorReadings,
+) -> impl DoubleEndedIterator<Item = (usize, usize)> + '_ {
+    readings.iter().enumerate().map(|(i, (face, _))| {
+        #[cfg(test)]
+        tests::READINGS_EXAMINED.set(tests::READINGS_EXAMINED.get() + 1);
+        (*face, i)
+    })
+}
+
+/// Where each face's first reading is.
+fn first_reading_index(readings: &PlanarFloorReadings) -> HashMap<usize, usize> {
+    reading_faces(readings).rev().collect()
 }
 
 internal_entry! {
@@ -1694,9 +1705,9 @@ pub fn candidates_and_floor_readings(
         .filter(|&node| is_planar(ctx.part, node))
         .map(|node| (node, floor_readings(ctx, node)))
         .collect();
-    let by_floor = (0..readings.len()).rev().map(|i| (readings[i].0, i)).collect();
+    let by_floor = first_reading_index(&readings);
     let found = candidates_reading(ctx, surfaces, |floor| {
-        let [obround, polygonal, mixed] = &readings[floor_at(&readings, &by_floor, floor)].1;
+        let [obround, polygonal, mixed] = &readings[by_floor[&floor]].1;
         preferred(
             obround.clone().expect("the obround reader never refuses"),
             || polygonal.clone(),
@@ -1795,7 +1806,7 @@ pub(crate) mod tests {
     use crate::features::support_patches::ruled_prism;
 
     thread_local! {
-        pub(super) static FLOOR_PROBES: Cell<usize> = const { Cell::new(0) };
+        pub(super) static READINGS_EXAMINED: Cell<usize> = const { Cell::new(0) };
     }
 
     pub(crate) fn extruded_polygon(xy: &[[f64; 2]], height: f64) -> Part {
@@ -1819,12 +1830,12 @@ pub(crate) mod tests {
         let part = polygon_prism(48, 20.0, 10.0);
         let ctx = Context::new(&part);
         let surfaces = EffectiveFaces::new(&ctx);
-        FLOOR_PROBES.set(0);
+        READINGS_EXAMINED.set(0);
         let (got, readings) = candidates_and_floor_readings(&ctx, &surfaces);
-        let probes = FLOOR_PROBES.get();
+        let examined = READINGS_EXAMINED.get();
         assert_eq!(readings.len(), 50);
         assert_eq!(got, candidates(&ctx, &surfaces));
-        assert_eq!(probes, readings.len(), "entries examined = {probes}");
+        assert_eq!(examined, readings.len(), "entries examined = {examined}");
 
         let row = |tag| [Ok(None), Err(SectionRecessError(tag)), Ok(None)];
         let dup = vec![
@@ -1834,10 +1845,10 @@ pub(crate) mod tests {
             (4, row("4-second")),
             (9, row("9b")),
         ];
-        let by_floor = (0..dup.len()).rev().map(|i| (dup[i].0, i)).collect();
+        let by_floor = first_reading_index(&dup);
         for key in [2, 4, 9] {
             let expected = &dup.iter().find(|(n, _)| *n == key).unwrap().1;
-            assert_eq!(&dup[floor_at(&dup, &by_floor, key)].1, expected);
+            assert_eq!(&dup[by_floor[&key]].1, expected);
         }
     }
 
