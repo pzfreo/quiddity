@@ -77,6 +77,8 @@ impl Part {
     /// against the outward normal (its outer loop clockwise, or an inner loop counter-clockwise).
     /// `false` for a face this does not check (not planar).
     pub(super) fn face_loops_faulted(&self, face: usize) -> bool {
+        #[cfg(test)]
+        tests::FACE_CHECKS.set(tests::FACE_CHECKS.get() + 1);
         let f = &self.faces[face];
         if !matches!(f.surface, Surface::Plane { .. }) {
             return false;
@@ -86,9 +88,7 @@ impl Part {
         };
         let polygons: Vec<Polygon<'_>> = loops.iter().map(|l| Polygon::new(&l.points)).collect();
         let scale = polygons.iter().map(Polygon::extent).fold(0.0, f64::max);
-        let crossing = (0..polygons.len()).any(|i| {
-            (i + 1..polygons.len()).any(|j| loops_cross(&polygons[i], &polygons[j], scale))
-        });
+        let crossing = polygons_cross(&polygons, scale);
         let sense = if f.reversed { -1.0 } else { 1.0 };
         crossing
             || polygons.iter().enumerate().any(|(i, p)| {
@@ -103,8 +103,8 @@ impl Part {
 /// Whether an edge of polygon *a* crosses one of *b*'s: each passes strictly from one side of
 /// the other to the other side. Loops touching (at a shared vertex, or along a shared stretch)
 /// do not cross.
-fn loops_cross(a: &Polygon<'_>, b: &Polygon<'_>, scale: f64) -> bool {
-    if a.hi.0 < b.lo.0 || b.hi.0 < a.lo.0 || a.hi.1 < b.lo.1 || b.hi.1 < a.lo.1 {
+fn polygons_cross(polygons: &[Polygon<'_>], scale: f64) -> bool {
+    if polygons.len() < 2 {
         return false;
     }
     // Twice the area of a triangle whose apex is off the base line by more than round-off.
@@ -119,19 +119,25 @@ fn loops_cross(a: &Polygon<'_>, b: &Polygon<'_>, scale: f64) -> bool {
             0
         }
     };
-    let overlaps = |(p, q): ((f64, f64), (f64, f64)), (r, s): ((f64, f64), (f64, f64))| {
-        p.0.min(q.0) <= r.0.max(s.0)
-            && r.0.min(s.0) <= p.0.max(q.0)
-            && p.1.min(q.1) <= r.1.max(s.1)
-            && r.1.min(s.1) <= p.1.max(q.1)
-    };
-    a.segments().any(|(p, q)| {
-        b.segments().any(|(r, s)| {
-            overlaps((p, q), (r, s))
-                && side(p, q, r) * side(p, q, s) < 0
-                && side(r, s, p) * side(r, s, q) < 0
-        })
-    })
+    let mut segs = Vec::new();
+    for (i, poly) in polygons.iter().enumerate() {
+        for (p, q) in poly.segments() {
+            let (u0, u1, v0, v1) = (p.0.min(q.0), p.0.max(q.0), p.1.min(q.1), p.1.max(q.1));
+            segs.extend((u0 <= u1 && v0 <= v1).then_some((u0, u1, v0, v1, i, p, q)));
+        }
+    }
+    segs.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    let cross = |a, b, c, d| side(a, b, c) * side(a, b, d) < 0;
+    for (i, &(_, u1, v0, v1, pi, p, q)) in segs.iter().enumerate() {
+        for &(_, _, rv0, rv1, pj, r, s) in segs[i + 1..].iter().take_while(|s| s.0 <= u1) {
+            #[cfg(test)]
+            tests::SEGMENT_PAIRS.set(tests::SEGMENT_PAIRS.get() + usize::from(pi != pj));
+            if pi != pj && v0 <= rv1 && rv0 <= v1 && cross(p, q, r, s) && cross(r, s, p, q) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 impl Part {
@@ -158,5 +164,103 @@ impl Part {
             }
         }
         shells
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+    use crate::volume::tests::{polygon_ring, tiered_polygons};
+
+    thread_local! {
+        pub(super) static FACE_CHECKS: Cell<usize> = const { Cell::new(0) };
+        pub(super) static SEGMENT_PAIRS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn ring_2d(sides: usize, c: [f64; 2], r: f64, ccw: bool) -> Vec<(f64, f64)> {
+        let mut pts: Vec<_> = polygon_ring(sides, c, r, 0.0)
+            .into_iter()
+            .map(|[u, v, _]| (u, v))
+            .collect();
+        if !ccw {
+            pts[1..].reverse();
+        }
+        pts
+    }
+
+    fn naive_cross(polys: &[Polygon<'_>], scale: f64) -> bool {
+        let floor = 1e-12 * scale * scale;
+        let side = |p: (f64, f64), q: (f64, f64), r: (f64, f64)| {
+            let s = (q.0 - p.0) * (r.1 - p.1) - (q.1 - p.1) * (r.0 - p.0);
+            if s > floor {
+                1
+            } else if s < -floor {
+                -1
+            } else {
+                0
+            }
+        };
+        (0..polys.len()).any(|i| {
+            (i + 1..polys.len()).any(|j| {
+                let (a, b) = (&polys[i], &polys[j]);
+                !(a.hi.0 < b.lo.0 || b.hi.0 < a.lo.0 || a.hi.1 < b.lo.1 || b.hi.1 < a.lo.1)
+                    && a.segments().any(|(p, q)| {
+                        b.segments().any(|(r, s)| {
+                            p.0.min(q.0) <= r.0.max(s.0)
+                                && r.0.min(s.0) <= p.0.max(q.0)
+                                && p.1.min(q.1) <= r.1.max(s.1)
+                                && r.1.min(s.1) <= p.1.max(q.1)
+                                && side(p, q, r) * side(p, q, s) < 0
+                                && side(r, s, p) * side(r, s, q) < 0
+                        })
+                    })
+            })
+        })
+    }
+
+    #[test]
+    fn bad_faces_check_only_queried_solid_and_prune_loop_segments() {
+        let part = tiered_polygons(16);
+        FACE_CHECKS.set(0);
+        assert!(part.solid_is_geometrically_valid(0));
+        assert_eq!(
+            FACE_CHECKS.get(),
+            part.solids[0].faces.len(),
+            "checked {} faces",
+            FACE_CHECKS.get()
+        );
+
+        // Outer 64-gon enclosing 24 inner 16-gons, plus touching and near-touching loop pairs.
+        let mut rings = vec![ring_2d(64, [50.0, 50.0], 60.0, true)];
+        for k in 0..24 {
+            let c = [12.0 + 3.2 * k as f64, 25.0 + 18.0 * (k % 3) as f64];
+            rings.push(ring_2d(16, c, 3.0, false));
+        }
+        let check = |rs: &[Vec<(f64, f64)>]| {
+            let polys: Vec<Polygon<'_>> = rs.iter().map(|r| Polygon::new(r)).collect();
+            let scale = polys.iter().map(Polygon::extent).fold(0.0, f64::max);
+            SEGMENT_PAIRS.set(0);
+            let got = polygons_cross(&polys, scale);
+            assert_eq!(got, naive_cross(&polys, scale));
+            (got, SEGMENT_PAIRS.get())
+        };
+        let (crossed, pairs) = check(&rings);
+        assert!(!crossed && pairs < 2000, "segment pairs = {pairs}");
+        let a = vec![(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
+        let _ = check(&[
+            a.clone(),
+            vec![(3.0, 10.0), (7.0, 10.0), (7.0, 20.0), (3.0, 20.0)],
+        ]);
+        for d in [0.0, 1e-15, -0.4e-12, -3e-12] {
+            let b = vec![
+                (5.0, 10.0 + 10.0 * d),
+                (15.0, 10.0),
+                (15.0, 20.0),
+                (5.0, 20.0),
+            ];
+            let _ = check(&[a.clone(), b]);
+        }
     }
 }

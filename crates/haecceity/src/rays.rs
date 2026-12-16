@@ -455,6 +455,8 @@ impl<'a> RayCaster<'a> {
         let mut in_surface = false;
         let mut stack = vec![(&self.root_box, &self.root)];
         while let Some((b, node)) = stack.pop() {
+            #[cfg(test)]
+            RAY_BOX_TESTS.set(RAY_BOX_TESTS.get() + 1);
             if !ray_meets_box(origin, dir, t_max, b, self.edge_tol) {
                 continue;
             }
@@ -465,6 +467,8 @@ impl<'a> RayCaster<'a> {
                 }
                 Node::Leaf(faces) => {
                     for &i in faces {
+                        #[cfg(test)]
+                        RAY_BOX_TESTS.set(RAY_BOX_TESTS.get() + 1);
                         if !ray_meets_box(origin, dir, t_max, &self.face_boxes[i], self.edge_tol) {
                             continue;
                         }
@@ -1054,11 +1058,18 @@ fn build(mut faces: Vec<usize>, boxes: &FaceBoxes) -> Node {
     if faces.len() <= LEAF {
         return Node::Leaf(faces);
     }
-    let mut all = Bounds::empty();
+    let mid = |f: usize| [0, 1, 2].map(|k| 0.5 * boxes[f].min[k] + 0.5 * boxes[f].max[k]);
+    let (mut all, mut sp, mut ok) = (Bounds::empty(), [0.0; 3], true);
+    let m0 = mid(faces[faces.len() / 2]);
     for &f in &faces {
         all.merge(&boxes[f]);
+        ok &= (boxes[f].min.iter().chain(&boxes[f].max)).all(|x| x.is_finite());
+        sp = [0, 1, 2].map(|k| sp[k] + (mid(f)[k] - m0[k]).abs());
     }
-    let extent = geom::sub(all.max, all.min);
+    let mut extent = geom::sub(all.max, all.min);
+    if ok && sp != [0.0; 3] {
+        extent = sp;
+    }
     let axis = (0..3)
         .max_by(|&a, &b| extent[a].total_cmp(&extent[b]))
         .unwrap_or(0);
@@ -1117,6 +1128,11 @@ fn ray_box_entry(p: V3, dir: V3, t_max: f64, b: &Bounds, pad: f64) -> Option<f64
         }
     }
     Some(t0)
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static RAY_BOX_TESTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]

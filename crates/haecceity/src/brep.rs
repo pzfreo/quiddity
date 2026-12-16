@@ -549,7 +549,7 @@ pub struct Part {
     pub(super) selected_curves: OnceLock<Vec<OnceLock<super::mass::SelectedCurve>>>,
     pub(super) selected_curve_pool: super::mass::SelectedCurvePool,
     valid_solids: OnceLock<Vec<bool>>,
-    bad_faces: OnceLock<Vec<Vec<usize>>>,
+    bad_faces: OnceLock<Vec<OnceLock<Vec<usize>>>>,
     unresolved_faces: Vec<usize>,
     unresolved_edges: Vec<usize>,
     face_sources: Vec<Source>,
@@ -1810,10 +1810,17 @@ impl Part {
     /// The face's distinct edges in loop order (build123d `face.edges()`): a seam once.
     pub fn face_edges(&self, face: usize) -> Vec<usize> {
         let mut out = Vec::new();
+        let mut set: Option<std::collections::HashSet<usize>> = None;
         for lp in &self.faces[face].loops {
             for &(e, _) in &lp.edges {
-                if !out.contains(&e) {
+                if set
+                    .as_mut()
+                    .map_or_else(|| !out.contains(&e), |s| s.insert(e))
+                {
                     out.push(e);
+                    if out.len() == 17 {
+                        set = Some(out.iter().copied().collect());
+                    }
                 }
             }
         }
@@ -2009,22 +2016,15 @@ impl Part {
     /// loops that cross or are wound against the outward normal ([`crate::validity`], planar
     /// faces).
     pub fn bad_faces(&self, solid: usize) -> &[usize] {
-        &self.bad_faces.get_or_init(|| {
-            self.solids
-                .iter()
-                .map(|s| {
-                    let mut bad: Vec<usize> = s
-                        .faces
-                        .iter()
-                        .copied()
-                        .filter(|&f| self.face_loops_faulted(f))
-                        .collect();
-                    bad.sort_unstable();
-                    bad.dedup();
-                    bad
-                })
-                .collect()
-        })[solid]
+        self.bad_faces
+            .get_or_init(|| (0..self.solids.len()).map(|_| OnceLock::new()).collect())[solid]
+            .get_or_init(|| {
+                let f = |&i: &usize| self.face_loops_faulted(i);
+                let mut bad: Vec<_> = self.solids[solid].faces.iter().copied().filter(f).collect();
+                bad.sort_unstable();
+                bad.dedup();
+                bad
+            })
     }
 
     /// Valid as `BRepCheck_Analyzer::IsValid` reads it, as far as the kernel checks: the

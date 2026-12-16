@@ -1340,7 +1340,7 @@ fn adapt(f: &dyn Fn(f64) -> Pair, x0: f64, x1: f64, whole: Pair, tol: f64, depth
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     thread_local! {
@@ -1348,7 +1348,7 @@ mod tests {
         pub(super) static THREE_PLANES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
-    fn line_edge(start: V3, end: V3, vertices: (usize, usize)) -> Edge {
+    pub(crate) fn line_edge(start: V3, end: V3, vertices: (usize, usize)) -> Edge {
         let dir = geom::sub(end, start);
         Edge::new(
             Curve::Line { origin: start, dir },
@@ -1360,7 +1360,7 @@ mod tests {
         )
     }
 
-    fn extruded_sheet(
+    pub(crate) fn extruded_sheet(
         axes: (V3, V3, V3),
         edges: Vec<Edge>,
         loops: Vec<crate::brep::Loop>,
@@ -1446,7 +1446,7 @@ mod tests {
         assert!(plane_breaks(&a, &across, z, 0.5, true).any(|v| v[0] == 1.0 && v[1] == 0.5));
     }
 
-    fn polygon_ring(sides: usize, shift: [f64; 2], radius: f64, phase: f64) -> Vec<V3> {
+    pub(crate) fn polygon_ring(sides: usize, shift: [f64; 2], radius: f64, phase: f64) -> Vec<V3> {
         (0..sides)
             .map(|i| {
                 let (s, c) = (phase + TAU * i as f64 / sides as f64).sin_cos();
@@ -1455,7 +1455,7 @@ mod tests {
             .collect()
     }
 
-    fn tiered_polygons(sides: usize) -> crate::Part {
+    pub(crate) fn tiered_polygons(sides: usize) -> crate::Part {
         let axes = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
         let (mut faces, mut edges, mut solids) = (Vec::new(), Vec::new(), Vec::new());
         for (tier, &(z0, r)) in [(0.5, 10.0), (5.5, 12.0), (10.5, 13.0), (15.5, 11.5)]

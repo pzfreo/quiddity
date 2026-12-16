@@ -7,7 +7,7 @@
 //! never rests on a knife-edge hit.
 
 use super::brep::Part;
-use super::geom::{self, V3};
+use super::geom::{self, Bounds, V3};
 use super::rays::{RayCaster, polyline_distance};
 
 /// Fixed, deliberately irrational-looking directions: none is parallel to a principal axis or a
@@ -30,8 +30,8 @@ pub const ON_TOLERANCE: f64 = 1e-6;
 /// Point classification against one part or solid, casting through its [`RayCaster`].
 pub struct Classifier<'a> {
     rays: RayCaster<'a>,
-    /// The edges of the faces classified against.
-    edges: Vec<usize>,
+    /// The edges of the faces classified against, and the boundary box indices.
+    edges: (Vec<usize>, BoxIndex, BoxIndex),
     reach: f64,
 }
 
@@ -91,6 +91,9 @@ impl<'a> Classifier<'a> {
             .collect();
         edges.sort_unstable();
         edges.dedup();
+        let eb = BoxIndex::new(&edges, rays.edge_tol, |e| rays.edge_boxes[e]);
+        let fb = BoxIndex::new(&rays.faces, ON_TOLERANCE, |f| rays.face_boxes[f]);
+        let edges = (edges, eb, fb);
         let reach = rays.root_box.diagonal() * 2.0 + 1.0;
         Classifier { rays, edges, reach }
     }
@@ -149,19 +152,15 @@ impl<'a> Classifier<'a> {
     /// Whether *p* lies on a face, within [`ON_TOLERANCE`] (the on-face tolerance, as handed to
     /// `BRepClass3d_SolidClassifier::Perform`).
     fn on_boundary(&self, p: V3) -> bool {
-        let (part, rays) = (self.rays.part, &self.rays);
+        let ((part, rays), (es, eb, fb)) = ((self.rays.part, &self.rays), &self.edges);
         // On an edge, a face's own containment test is at its boundary and may say no.
-        let on_edge = self.edges.iter().any(|&e| {
+        let on_edge = eb.any(es, p, &|e| rays.edge_boxes[e], |e| {
             let edge = &part.edges[e];
-            rays.edge_boxes[e].contains(p, rays.edge_tol)
-                && polyline_distance(p, &edge.samples) <= rays.edge_tol
+            polyline_distance(p, &edge.samples) <= rays.edge_tol
                 && geom::dist(edge.curve.value(edge.curve.parameter(p)), p) <= ON_TOLERANCE
         });
         on_edge
-            || rays.faces.iter().any(|&i| {
-                if !rays.face_boxes[i].contains(p, ON_TOLERANCE) {
-                    return false;
-                }
+            || fb.any(&rays.faces, p, &|i| rays.face_boxes[i], |i| {
                 let face = &part.faces[i];
                 let Some((u, v)) = face.surface.parameters(p, None) else {
                     return false;
@@ -181,7 +180,141 @@ impl<'a> Classifier<'a> {
     }
 }
 
+type Padded = (usize, usize, V3, V3);
+type BoxFn<'a> = &'a dyn Fn(usize) -> Bounds;
+enum BoxIndex {
+    Plain(f64),
+    Leaf(Bounds, Vec<Padded>),
+    Split(Bounds, Box<[Self; 2]>),
+}
+fn in_box(p: V3, lo: V3, hi: V3) -> bool {
+    #[cfg(test)]
+    tests::BOX_TESTS.set(tests::BOX_TESTS.get() + 1);
+    (0..3).all(|k| p[k] >= lo[k] && p[k] <= hi[k])
+}
+impl BoxIndex {
+    fn new(ids: &[usize], pad: f64, bx: impl Fn(usize) -> Bounds) -> Self {
+        if ids.len() <= 64 {
+            return Self::Plain(pad);
+        }
+        let mut xs = Vec::new();
+        for (r, &id) in ids.iter().enumerate() {
+            let b = bx(id);
+            let (lo, hi) = (b.min.map(|v| v - pad), b.max.map(|v| v + pad));
+            if (0..3).all(|k| lo[k] <= hi[k]) {
+                xs.push((r, id, lo, hi));
+            }
+        }
+        Self::build(xs)
+    }
+    fn build(mut xs: Vec<Padded>) -> Self {
+        let mut b = Bounds::empty();
+        for x in &xs {
+            b.merge(&Bounds { min: x.2, max: x.3 });
+        }
+        if xs.len() <= 8 {
+            return Self::Leaf(b, xs);
+        }
+        let mid = |x: &Padded| [0, 1, 2].map(|k| 0.5 * x.2[k] + 0.5 * x.3[k]);
+        let m0 = mid(&xs[xs.len() / 2]).map(|v| if v.is_finite() { v } else { 0.0 });
+        let mut sp = [0.0; 3];
+        for c in xs.iter().map(mid) {
+            if c.iter().all(|v| v.is_finite()) {
+                sp = [0, 1, 2].map(|k| sp[k] + (c[k] - m0[k]).abs());
+            }
+        }
+        let a = (0..3).max_by(|&i, &j| sp[i].total_cmp(&sp[j])).unwrap_or(0);
+        xs.sort_by(|x, y| mid(x)[a].total_cmp(&mid(y)[a]).then(x.0.cmp(&y.0)));
+        let right = xs.split_off(xs.len() / 2);
+        Self::Split(b, Box::new([Self::build(xs), Self::build(right)]))
+    }
+    fn query(&self, p: V3, out: &mut Vec<(usize, usize)>) {
+        match self {
+            Self::Leaf(b, xs) if in_box(p, b.min, b.max) => {
+                let hit = |x: &&Padded| in_box(p, x.2, x.3);
+                out.extend(xs.iter().filter(hit).map(|x| (x.0, x.1)));
+            }
+            Self::Split(b, ch) if in_box(p, b.min, b.max) => {
+                ch.iter().for_each(|c| c.query(p, out));
+            }
+            _ => {}
+        }
+    }
+    fn any(&self, ids: &[usize], p: V3, bx: BoxFn<'_>, mut f: impl FnMut(usize) -> bool) -> bool {
+        if let Self::Plain(pad) = *self {
+            let hit = |i| in_box(p, bx(i).min.map(|v| v - pad), bx(i).max.map(|v| v + pad));
+            return ids.iter().any(|&id| hit(id) && f(id));
+        }
+        let mut hits = Vec::new();
+        self.query(p, &mut hits);
+        hits.sort_unstable_by_key(|&(r, _)| r);
+        hits.into_iter().any(|(_, id)| f(id))
+    }
+}
+
 /// Is *p* inside the material of *part*? (`_bevel._material_at`: only a clean `IN` counts.)
 pub fn material_at(classifier: &Classifier<'_>, p: V3) -> bool {
     classifier.classify(p) == State::In
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::brep::{Loop, Part, Solid};
+    use crate::rays::RAY_BOX_TESTS;
+    use crate::volume::tests::{extruded_sheet, line_edge, polygon_ring, tiered_polygons};
+
+    thread_local! {
+        pub(super) static BOX_TESTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[test]
+    fn indexed_classifier_prunes_prism_boxes_and_preserves_order_and_special_bounds() {
+        use BoxIndex::Plain;
+        let small = tiered_polygons(3);
+        let s_clf = Classifier::for_solid(&small, 0);
+        assert!(matches!(&s_clf.edges, (_, Plain(_), Plain(_))));
+        let p = polygon_ring(512, [0.0; 2], 10.0, 0.0);
+        let e = (0..512)
+            .map(|i| line_edge(p[i], p[(i + 1) % 512], (i, (i + 1) % 512)))
+            .collect();
+        let lp = Loop::new((0..512).map(|i| (i, true)).collect());
+        let ax = ([1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
+        let raw = extruded_sheet(ax, e, vec![lp], [0., 0., 40.]);
+        let m = raw.faces.len();
+        let faces = (0..m).map(|i| raw.faces[(i * 197) % m].clone()).collect();
+        let part = Part::new(faces, raw.edges, vec![Solid::new((0..m).collect())]);
+        let mut plain = Classifier::for_solid(&part, 0);
+        (plain.edges.1, plain.edges.2) = (Plain(plain.rays.edge_tol), Plain(ON_TOLERANCE));
+        let clf = Classifier::for_solid(&part, 0);
+        BOX_TESTS.set(0);
+        RAY_BOX_TESTS.set(0);
+        for k in 0..50 {
+            assert_eq!(clf.classify([0.3, -0.2, 1.0 + 0.75 * k as f64]), State::In);
+        }
+        assert!(BOX_TESTS.get() < 5_000 && RAY_BOX_TESTS.get() < 10_000);
+        let pad = ON_TOLERANCE;
+        for q in [[0.2, 0., 7.], [10., 0., 20.], [10. + pad, 0., 0.]] {
+            assert_eq!(clf.classify(q), plain.classify(q));
+            assert_eq!(clf.explain(q), plain.explain(q));
+        }
+        let bx = |min, max| Bounds { min, max };
+        let mut bxs: Vec<_> = (0..70)
+            .map(|i| bx([i as f64; 3], [i as f64 + 2.0; 3]))
+            .collect();
+        let inf = f64::INFINITY;
+        (bxs[3], bxs[7]) = (Bounds::empty(), bx([f64::NAN, 0., 0.], [9.; 3]));
+        (bxs[11], bxs[19]) = (bx([-inf; 3], [1.; 3]), bx([1.; 3], [inf; 3]));
+        let ids: Vec<_> = (0..75).map(|k| (k * 37 + 11) % 70).collect();
+        let (idx, raw_idx) = (BoxIndex::new(&ids, pad, |i| bxs[i]), Plain(pad));
+        let seen = |ix: &BoxIndex, q| {
+            let mut v = Vec::new();
+            ix.any(&ids, q, &|i| bxs[i], |id| (v.push(id), false).1);
+            v
+        };
+        for q in [[1. - pad; 3], [3. + pad; 3], [-inf; 3], [inf; 3]] {
+            assert_eq!(seen(&idx, q), seen(&raw_idx, q));
+        }
+        assert_eq!(seen(&idx, [f64::NAN; 3]), seen(&raw_idx, [f64::NAN; 3]));
+    }
 }

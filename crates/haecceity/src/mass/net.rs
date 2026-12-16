@@ -516,11 +516,8 @@ impl Part {
                     );
                 (!whole).then_some("anchor")
             }
-            // A plane never reaches a free side, so it asks the polarity only whether it is
-            // outvoted, which needs only as many of the solid's open faces as decide it (#668).
-            FaceSide::Agree | FaceSide::Oppose
-                if matches!(self.faces[face].surface, Surface::Plane { .. }) =>
-            {
+            // An open face not reaching a free side asks only whether it is outvoted (#668, #697).
+            FaceSide::Agree | FaceSide::Oppose if !self.domain_reaches_free_side(face) => {
                 self.outvoted(face, side).then_some("sense")
             }
             FaceSide::Agree | FaceSide::Oppose => match polarity() {
@@ -531,9 +528,7 @@ impl Part {
                         (FaceSide::Agree, Polarity::Normal | Polarity::Unknown)
                             | (FaceSide::Oppose, Polarity::Inverted)
                     );
-                    // Ask the polarity only of a region reaching a free side: an open face
-                    // that does not is its own loops' region whatever its sense says.
-                    (!matches && self.domain_reaches_free_side(face)).then_some("open-free-side")
+                    (!matches).then_some("open-free-side")
                 }
             },
         }
@@ -1137,7 +1132,11 @@ fn segment_distance(p: V3, a: V3, b: V3) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    use super::super::INTEGRAND_EVALUATIONS as EVALS;
     use super::*;
+    use crate::brep::{Face, Loop};
+    use crate::nurbs::NurbsSurface;
+    use crate::volume::tests::{extruded_sheet, line_edge, polygon_ring};
 
     /// Turn contract: the torus rims of a ring elbow, sampled densely, turn as their circles do;
     /// stepped by 4π/3 (more than half a turn between points, as a helix seeded at whole turns
@@ -1202,5 +1201,66 @@ mod tests {
             );
         }
         assert!(part.solid_mass(0).is_some());
+    }
+
+    #[test]
+    fn bspline_face_mass_stops_once_majority_is_decided_and_matches_full_polarity() {
+        let (n, ax) = (259, ([1., 0., 0.], [0., 1., 0.], [0., 0., 1.]));
+        let p = polygon_ring(n, [0.0; 2], 10.0, 0.0);
+        let e = (0..n)
+            .map(|i| line_edge(p[i], p[(i + 1) % n], (i, (i + 1) % n)))
+            .collect();
+        let lp = Loop::new((0..n).map(|i| (i, true)).collect());
+        let raw = extruded_sheet(ax, e, vec![lp], [0., 0., 10.]);
+        let (mut faces, raw_edges, solids) = (raw.faces, raw.edges, raw.solids);
+        let (w, kv) = (vec![vec![1.; 2]; 2], vec![0., 0., 1., 1.]);
+        let patch = |a: V3, b: V3, z0: f64, z1: f64, nrm: V3| {
+            let flip = geom::dot(nrm, [b[1] - a[1], a[0] - b[0], 0.]) < 0.;
+            let [u, v] = if flip { [b, a] } else { [a, b] };
+            let col = |q: V3| vec![[q[0], q[1], z0], [q[0], q[1], z1]];
+            let (g, w1, k1, k2) = (vec![col(u), col(v)], w.clone(), kv.clone(), kv.clone());
+            let s = NurbsSurface::new(1, 1, g, w1, k1, k2).unwrap();
+            let (kind, surface) = ("BSPLINE", Box::new(s));
+            Surface::Freeform { kind, surface }
+        };
+        let has = |e: &[(usize, bool)], k| e.len() == 4 && e.iter().any(|x| x.0 == k);
+        let mut bs = Vec::new();
+        for k in 0..20 {
+            let f = (0..261)
+                .find(|&i| has(&faces[i].loops[0].edges, k))
+                .unwrap();
+            if let Surface::Plane { frame } = faces[f].surface {
+                faces[f].surface = patch(p[k], p[k + 1], 0.0, 10.0, frame.z);
+                bs.push((f, p[k], p[k + 1], frame.z));
+            }
+        }
+        let mk = |fs: &[Face]| Part::new(fs.to_vec(), raw_edges.clone(), solids.clone());
+        let check = |fs: &[Face], qs: &[usize]| {
+            let (pt, rf) = (mk(fs), mk(fs));
+            let _ = rf.solid_polarity(0);
+            let eq =
+                |f| (pt.net_refusal(f), pt.face_mass(f)) == (rf.net_refusal(f), rf.face_mass(f));
+            assert!(qs.iter().copied().all(eq));
+            pt
+        };
+        let (_, part) = (EVALS.with(|c| c.set(0)), mk(&faces));
+        let (got, ev) = (part.face_mass(bs[0].0), EVALS.with(|c| c.get()));
+        let done = part.cache.iter().filter(|c| c.mass.get().is_some()).count();
+        assert!(got.is_some() && done == 131 && ev < 300_000);
+        assert!(bs[1..].iter().all(|x| part.cache[x.0].mass.get().is_none()));
+        assert_eq!(got, check(&faces, &[bs[0].0]).face_mass(bs[0].0));
+        let mut mixed = faces.clone();
+        mixed[bs[1].0].reversed = !mixed[bs[1].0].reversed;
+        check(&mixed, &[bs[0].0, bs[1].0]);
+        let mut tie = faces;
+        let is_p = |i: usize| matches!(tie[i].surface, Surface::Plane { .. });
+        let ps: Vec<_> = (0..261).filter(|&i| is_p(i)).collect();
+        (0..130).for_each(|j| tie[ps[j]].reversed ^= true);
+        tie[ps[130]].surface = Surface::Other { kind: "X" };
+        assert_eq!(check(&tie, &[bs[0].0]).net_refusal(bs[0].0), Some("sense"));
+        let ((f0, a, b, nrm), d) = (bs[0], geom::sub(bs[0].2, bs[0].1));
+        mixed[f0].surface = patch(geom::sub(a, d), geom::add(b, d), -5.0, 15.0, nrm);
+        mixed[f0].reversed ^= true;
+        check(&mixed, &[f0]);
     }
 }
