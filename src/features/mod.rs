@@ -1036,6 +1036,7 @@ fn inventory_in_with(
         };
     }
     let part = ctx.part;
+    let unmeasured = unmeasured_faces(part);
     let seats = discover!("countersinks", countersinks::discover(ctx));
     let (found_holes, retry) = discover!("holes", {
         let found = holes::discover(ctx, &seats);
@@ -1046,7 +1047,6 @@ fn inventory_in_with(
     if retry {
         return Ok(None);
     }
-    let unmeasured = unmeasured_faces(part);
     let mut defining = Kept {
         part,
         unmeasured: unmeasured.iter().copied().collect(),
@@ -1817,5 +1817,53 @@ mod unmeasured_tests {
         };
         assert_eq!(names("holes"), ["consults"]);
         assert!(names("blends").is_empty());
+    }
+
+    #[test]
+    fn open_bspline_sheet_integrates_once_across_whole_recognition() {
+        use crate::kernel::brep::{Edge, Face, Loop, Part};
+        use crate::kernel::geom::{Curve, Surface, sub, unit};
+        use crate::kernel::nurbs::NurbsSurface;
+        let c = [
+            [0.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [2.0, 3.0, 0.0],
+            [0.0, 3.0, 0.0],
+        ];
+        let edges = (0..4)
+            .map(|i| {
+                let (a, b) = (c[i], c[(i + 1) % 4]);
+                let curve = Curve::Line {
+                    origin: a,
+                    dir: unit(sub(b, a)).unwrap(),
+                };
+                Edge::new(curve, a, b, (i, (i + 1) % 4), true, vec![a, b])
+            })
+            .collect();
+        let spline = NurbsSurface::new(
+            1,
+            1,
+            vec![vec![c[0], c[3]], vec![c[1], c[2]]],
+            vec![vec![1.0, 1.0]; 2],
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![0.0, 0.0, 1.0, 1.0],
+        )
+        .unwrap();
+        let surface = Surface::Freeform {
+            kind: "BSPLINE",
+            surface: Box::new(spline),
+        };
+        let lp = Loop::new((0..4).map(|i| (i, true)).collect());
+        let sheet = Part::new(vec![Face::new(surface, vec![lp])], edges, Vec::new());
+        let once = sheet
+            .with_integration_budget(u64::MAX)
+            .integration_budget()
+            .unwrap()
+            .work[0];
+        assert!(once > 0);
+        let (_, spent) = crate::kernel::mass::count_integration_work(|| {
+            crate::correspondence::recognise(&sheet)
+        });
+        assert_eq!(spent, once);
     }
 }
