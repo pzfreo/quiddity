@@ -425,6 +425,8 @@ pub(super) fn work_exhausted() -> bool {
     METER.with(|meter| meter.get().is_some_and(|(spent, limit)| spent > limit))
 }
 
+/// The integrand evaluations *f* makes on this thread, for tests. Not to be used inside an
+/// integration budget: it takes over the thread's meter.
 #[doc(hidden)]
 pub fn count_integration_work<R>(f: impl FnOnce() -> R) -> (R, u64) {
     let _guard = MeterGuard::new();
