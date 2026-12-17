@@ -425,6 +425,17 @@ pub(super) fn work_exhausted() -> bool {
     METER.with(|meter| meter.get().is_some_and(|(spent, limit)| spent > limit))
 }
 
+/// The integrand evaluations *f* makes on this thread, for tests. Not to be used inside an
+/// integration budget: it takes over the thread's meter.
+#[doc(hidden)]
+pub fn count_integration_work<R>(f: impl FnOnce() -> R) -> (R, u64) {
+    let _guard = MeterGuard::new();
+    METER.with(|meter| meter.set(Some((0, u64::MAX))));
+    let out = f();
+    let (spent, _) = METER.with(|meter| meter.take()).unwrap_or((0, u64::MAX));
+    (out, spent)
+}
+
 /// A per-face integration budget applied to a part ([`Part::with_integration_budget`]): the
 /// limit, the work each face's integration took (`limit + 1` for a face abandoned on passing
 /// it) and the faces refused.
