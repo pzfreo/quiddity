@@ -1858,6 +1858,12 @@ are ignored by fingerprints).
   whose first hole it matches. Nothing is claimed about spacing: they are equal holes, not a
   layout, so they are not records and claim no faces.
 
+## Continuity groups of freeform faces (#736)
+
+A `freeform_surfaces` record's `continuity_group` is exactly the set of faces reachable from its
+own face through `continuity_links`, its own included. It adds nothing to the links, so a reader
+can ignore it and follow the links instead, which is much smaller for a group of many faces.
+
 ## Fine-pitch slots (#700)
 
 Slot and pocket readings of one void merge when their centres lie within the smaller of
