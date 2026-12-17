@@ -450,10 +450,17 @@ pub fn infer_part_frame(part: &Part) -> Result<PartFrame, FrameRefusal> {
     let mut votes_of: Vec<usize> = Vec::new();
     let mut best: Option<(usize, usize)> = None;
     let mut aligned = None;
+    // The sign and its observability depend only on the class and the fixed
+    // centres. Sort each class's signed offsets once, before pairing directions.
+    let oriented: Vec<_> = if ranked.len() > 1 {
+        classes.iter().map(|c| c.oriented(&centres)).collect()
+    } else {
+        Vec::new()
+    };
     for (k, &a) in ranked.iter().enumerate() {
         for &b in &ranked[k + 1..] {
-            let (first, first_signed) = classes[a].oriented(&centres);
-            let (second, second_signed) = classes[b].oriented(&centres);
+            let (first, first_signed) = oriented[a];
+            let (second, second_signed) = oriented[b];
             let along = py::dot(&first, &second);
             if along.abs() > ORTHOGONAL_COS {
                 continue;
