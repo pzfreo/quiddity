@@ -42,21 +42,47 @@ internal_entry! {
 /// direction, edges in [`Part::face_edges`] order. The oblique through-step reading: it uses
 /// the points as a set (their depths, each point's offset).
 pub fn face_vertices(part: &Part, face: usize) -> Vec<V3> {
-    let mut seen = Vec::new();
-    let mut out = Vec::new();
-    let mut set: Option<std::collections::HashSet<usize>> = None;
-    for e in part.face_edges(face) {
+    let edges = part.face_edges(face);
+    let mut out = Vec::with_capacity(edges.len());
+    let mut seen = [0usize; 16];
+    let mut index: Option<(Vec<usize>, Vec<bool>)> = None;
+    for (at, &e) in edges.iter().enumerate() {
         let edge = &part.edges[e];
         for (v, p) in [(edge.vertices.0, edge.start), (edge.vertices.1, edge.end)] {
-            if set.as_mut().map_or_else(|| !seen.contains(&v), |s| s.insert(v)) {
-                out.push(p);
-                if out.len() <= 16 {
-                    seen.push(v);
-                } else if set.is_none() {
+            let fresh = match &mut index {
+                None if seen[..out.len()].contains(&v) => false,
+                None if out.len() < 16 => {
+                    seen[out.len()] = v;
+                    true
+                }
+                None => {
                     #[cfg(test)]
                     tests::VERTEX_SET_BUILDS.set(tests::VERTEX_SET_BUILDS.get() + 1);
-                    set = Some(seen.drain(..).chain([v]).collect());
+                    let mut ids: Vec<usize> = seen
+                        .into_iter()
+                        .chain(
+                            edges[at..].iter().flat_map(|&i| {
+                                [part.edges[i].vertices.0, part.edges[i].vertices.1]
+                            }),
+                        )
+                        .collect();
+                    ids.sort_unstable();
+                    ids.dedup();
+                    let mut flags = vec![false; ids.len()];
+                    for s in seen.into_iter().chain([v]) {
+                        if let Ok(i) = ids.binary_search(&s) {
+                            flags[i] = true;
+                        }
+                    }
+                    index = Some((ids, flags));
+                    true
                 }
+                Some((ids, flags)) => ids
+                    .binary_search(&v)
+                    .is_ok_and(|i| !std::mem::replace(&mut flags[i], true)),
+            };
+            if fresh {
+                out.push(p);
             }
         }
     }
