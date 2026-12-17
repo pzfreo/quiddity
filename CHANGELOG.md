@@ -8,10 +8,11 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
-- Frame inference now resolves each direction’s sign once before pairing directions, avoiding repeated sorts on parts with many face directions.
+- **haecceity: `volume::common_volume` counts only the material inside a probe that sticks out of the solid (#775).** When the part inside was full, it returned the probe's whole volume: 3.75 mm³ instead of 0.75 for a box mostly outside a plain block. `fills_at_most` could answer false where the share was within the limit. 0.7.3 and earlier do this. No recognised feature changes on our test files.
 - **Recognising parts with many separate bodies or planar walls is much faster (#692).** Grouping planar walls into closed loops now checks only walls that touch each other instead of comparing every pair across the part, leaving every result unchanged.
 - **Measuring flat-sided volume probes against parts with many flat faces is much faster (#694).** Shared-volume integration now works out once over which slice heights each pair of flat faces can meet instead of intersecting every pair on every slice.
 - **Finding linear hole, pocket and slot patterns on parts with long rows or large groups of features is much faster (#695).** Collinear runs no longer rescan and re-sort every feature for pairs whose trial line cannot change the members, order or pitch splits of an already-checked line.
+- Frame inference now resolves each direction’s sign once before pairing directions, avoiding repeated sorts on parts with many face directions.
 - **Looking up precomputed floor readings by face is faster on parts with many flat faces (#696).** Each flat face's floor reading is now fetched by face index instead of scanning earlier flat faces one by one.
 - **Recognising plates on parts with many angled walls or faces is much faster (#698).** Measuring the tightest cross-section now reuses boundary points that do not depend on the trial angle and skips wall angles whose outer corners already exceed a smaller envelope.
 - **Finding constant-section passages and reading face boundaries is much faster on parts with many-sided flat faces (#701).** Passage discovery now indexes junction directions instead of scanning all junctions and end-face corners for every edge direction, and face edge and corner lists deduplicate in one pass while keeping their exact order. Those lists no longer build a hash set on each call: a 1,025-face plate takes 72% fewer instructions than in 0.7.3, a 129-face one 18% fewer.
