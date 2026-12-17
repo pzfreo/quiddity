@@ -125,6 +125,8 @@ pub struct RayCaster<'a> {
     member: Vec<usize>,
     /// Whether every face rays meet can be intersected, so that [`Self::hits`] never gives up.
     intersectable: bool,
+    /// Whole-solid straight edges and box hierarchy for flat range cutting, once asked.
+    pub(super) flat: std::sync::OnceLock<Option<Box<super::volume::FlatSolid>>>,
 }
 
 impl<'a> RayCaster<'a> {
@@ -230,6 +232,7 @@ impl<'a> RayCaster<'a> {
             cracks: &edges.cracks,
             member,
             intersectable,
+            flat: std::sync::OnceLock::new(),
         }
     }
 
