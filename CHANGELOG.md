@@ -8,6 +8,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- **haecceity: `volume::common_volume` counts only the material inside a probe that sticks out of the solid (#775).** When the part inside was full, it returned the probe's whole volume: 3.75 mm³ instead of 0.75 for a box mostly outside a plain block. `fills_at_most` could answer false where the share was within the limit. 0.7.3 and earlier do this. No recognised feature changes on our test files.
 - **Recognising parts with many separate bodies or planar walls is much faster (#692).** Grouping planar walls into closed loops now checks only walls that touch each other instead of comparing every pair across the part, leaving every result unchanged.
 - **Measuring flat-sided volume probes against parts with many flat faces is much faster (#694).** Shared-volume integration now works out once over which slice heights each pair of flat faces can meet instead of intersecting every pair on every slice.
 - **Finding linear hole, pocket and slot patterns on parts with long rows or large groups of features is much faster (#695).** Collinear runs no longer rescan and re-sort every feature for pairs whose trial line cannot change the members, order or pitch splits of an already-checked line.

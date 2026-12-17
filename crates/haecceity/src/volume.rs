@@ -166,10 +166,37 @@ impl Prism {
 /// Halvings allowed within one interval between breaks, where curved faces bend the length.
 const MAX_DEPTH: usize = 5;
 
+/// The box of points on the probe's own faces. A spline face's ray box is its control net's,
+/// which may reach far past the face; every other face's is this one.
+fn own_box(probe: &Probe<'_>) -> Bounds {
+    let Probe::Solid(p) = probe else {
+        return probe.bounds();
+    };
+    let mut b = Bounds::empty();
+    for &f in &p.faces {
+        b.merge(&p.part.face_bounds(f));
+    }
+    b
+}
+
+/// The volume shared by a probe whose inset interior meets no air within the solid's box: all of
+/// it, unless the probe reaches past that box, where no pass looks. The part inside is measured
+/// over the probe's own box.
+fn airless_volume(solid: &Classifier<'_>, probe: &Probe<'_>) -> Option<f64> {
+    let (sb, pb) = (solid.rays().bounds(), own_box(probe));
+    if (0..3).all(|k| pb.min[k] >= sb.min[k] - COORD_FLOOR && pb.max[k] <= sb.max[k] + COORD_FLOOR)
+    {
+        return probe_volume(probe);
+    }
+    let region = overlap(&sb, &pb)?;
+    Some(measured(solid, probe, region, 0.0, &|_| false, false)?.0[0])
+}
+
 /// The volume *probe* shares with the material classified by *solid*.
 ///
 /// Emptiness and fullness are decided exactly, on the probe drawn in by `COORD_FLOOR`: if no
-/// material reaches that interior the probe is empty, and if no air does it is full. Material
+/// material reaches that interior the probe is empty, and if no air does it is full, the part of
+/// it outside the solid's box counting as air. Material
 /// or air that reaches no deeper than the coordinate tolerance is where the probe's boundary
 /// lies on the solid's within the file's own precision, and is what the probes' 1e-6 insets
 /// exist to ignore. Anything between is measured on the probe itself.
@@ -183,7 +210,7 @@ pub fn common_volume(solid: &Classifier<'_>, probe: &Probe<'_>) -> Option<f64> {
     if material == 0.0 {
         Some(0.0)
     } else if air == 0.0 {
-        probe_volume(probe)
+        airless_volume(solid, probe)
     } else {
         Some(shared(solid, probe, 0.0, &|_| false)?.0[0])
     }
@@ -203,6 +230,13 @@ pub fn fills_at_most(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> b
         return false;
     };
     let at_most = |volume: Option<f64>| volume.is_some_and(|v| v / whole <= limit);
+    // The passes below run over the probe's ray box. Where its own box is smaller and either
+    // reaches past the solid's, only the complete answer knows which one to measure over.
+    let (sb, pb, own) = (solid.rays().bounds(), probe.bounds(), own_box(probe));
+    let past = (0..3).any(|k| pb.min[k] < sb.min[k] || pb.max[k] > sb.max[k]);
+    if past && (pb.min != own.min || pb.max != own.max) {
+        return at_most(common_volume(solid, probe));
+    }
     // Only rejection may use an original slab out of order. A positive inset
     // witness rules out emptiness; a raw witness above the limit rules out the
     // nonnegative full integral. Acceptance still completes every required pass.
@@ -220,7 +254,7 @@ pub fn fills_at_most(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> b
         return at_most(Some(0.0));
     }
     if air == 0.0 && !short {
-        return at_most(probe_volume(probe));
+        return at_most(airless_volume(solid, probe));
     }
     match shared_with_witness(solid, probe, 0.0, &|[m, _]| m / whole > limit, witness) {
         Some(([m, _], false)) => {
@@ -233,7 +267,7 @@ pub fn fills_at_most(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> b
                 // the inset pass and retain its exact empty/full conventions.
                 match shared(solid, probe, COORD_FLOOR, &|_| false) {
                     Some(([0.0, _], _)) => return at_most(Some(0.0)),
-                    Some(([_, 0.0], _)) => return at_most(probe_volume(probe)),
+                    Some(([_, 0.0], _)) => return at_most(airless_volume(solid, probe)),
                     Some(_) => {}
                     None => return false,
                 }
@@ -521,12 +555,24 @@ fn shared_with_witness(
     stop: &dyn Fn(Pair) -> bool,
     witness: bool,
 ) -> Option<(Pair, bool)> {
+    match overlap(&solid.rays().bounds(), &probe.bounds()) {
+        Some(region) => measured(solid, probe, region, inset, stop, witness),
+        None => Some(([0.0, probe_volume(probe)?], false)),
+    }
+}
+
+/// As [`shared_with_witness`], over the part of the probe within *region*.
+fn measured(
+    solid: &Classifier<'_>,
+    probe: &Probe<'_>,
+    region: Bounds,
+    inset: f64,
+    stop: &dyn Fn(Pair) -> bool,
+    witness: bool,
+) -> Option<(Pair, bool)> {
     let rays = solid.rays();
     let (sb, pb) = (rays.bounds(), probe.bounds());
     let whole = probe_volume(probe)?;
-    let Some(region) = overlap(&sb, &pb) else {
-        return Some(([0.0, whole], false));
-    };
     // A probe whose box meets no face's box is wholly inside or wholly outside. Its centre lies
     // clear of every face, so `On` there is as unresolved as `Unknown`.
     if !rays.any_face_box_meets(&pb) {
@@ -1832,6 +1878,367 @@ pub(crate) mod tests {
         // of the part without them (it took over eleven times as many before).
         for (control, bored) in lines[0].iter().zip(&lines[1]) {
             assert!(*bored <= 2 * control, "{lines:?}");
+        }
+    }
+
+    fn box_part(min: V3, max: V3) -> crate::Part {
+        let z = min[2];
+        let pts = [
+            [min[0], min[1], z],
+            [max[0], min[1], z],
+            [max[0], max[1], z],
+            [min[0], max[1], z],
+        ];
+        let edges = (0..4)
+            .map(|i| line_edge(pts[i], pts[(i + 1) % 4], (i, (i + 1) % 4)))
+            .collect();
+        let lp = crate::brep::Loop::new((0..4).map(|i| (i, true)).collect());
+        let frame = Frame::new(
+            [0.0, 0.0, z],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+        );
+        let sheet = crate::Part::new(
+            vec![crate::brep::Face::new(Surface::Plane { frame }, vec![lp])],
+            edges,
+            vec![],
+        );
+        let part = crate::sweep::extrude_face(&sheet, 0, [0.0; 3], [0.0, 0.0, max[2] - z]).unwrap();
+        assert!(part.solid_is_geometrically_valid(0));
+        part
+    }
+
+    fn box_prism(min: V3, max: V3) -> Prism {
+        let pts = [
+            [min[0], min[1], 0.0],
+            [max[0], min[1], 0.0],
+            [max[0], max[1], 0.0],
+            [min[0], max[1], 0.0],
+        ];
+        let ring = (0..4)
+            .map(|i| PrismEdge {
+                points: vec![pts[i], pts[(i + 1) % 4]],
+                straight: true,
+            })
+            .collect();
+        Prism {
+            axis: 2,
+            lo: min[2],
+            hi: max[2],
+            loops: vec![ring],
+        }
+    }
+
+    fn cylinder_part(radius: f64, z0: f64, z1: f64) -> crate::Part {
+        let frame = Frame::new(
+            [0.0, 0.0, z0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+        );
+        let curve = Curve::Circle { frame, radius };
+        let seam = [radius, 0.0, z0];
+        let samples = crate::sampling::sample_edge(&curve, seam, seam, true, true);
+        let edge = Edge::new(curve, seam, seam, (0, 0), true, samples);
+        let lp = crate::brep::Loop::new(vec![(0, true)]);
+        let sheet = crate::Part::new(
+            vec![crate::brep::Face::new(Surface::Plane { frame }, vec![lp])],
+            vec![edge],
+            vec![],
+        );
+        let part = crate::sweep::extrude_face(&sheet, 0, [0.0; 3], [0.0, 0.0, z1 - z0]).unwrap();
+        assert!(part.solid_is_geometrically_valid(0));
+        part
+    }
+
+    fn hollow_box_part(outer: (V3, V3), inner: (V3, V3)) -> crate::Part {
+        let mut out = box_part(outer.0, outer.1);
+        let inn = box_part(inner.0, inner.1);
+        let e_base = out.edges.len();
+        for mut e in inn.edges {
+            e.vertices = (e.vertices.0 + 8, e.vertices.1 + 8);
+            out.edges.push(e);
+        }
+        for mut f in inn.faces {
+            f.reversed = !f.reversed;
+            f.solid = Some(0);
+            for lp in &mut f.loops {
+                lp.edges.reverse();
+                for (e, fwd) in &mut lp.edges {
+                    *e += e_base;
+                    *fwd = !*fwd;
+                }
+            }
+            out.faces.push(f);
+        }
+        let part = crate::Part::new(
+            out.faces,
+            out.edges,
+            vec![crate::brep::Solid::new((0..12).collect())],
+        );
+        assert!(part.solid_is_geometrically_valid(0));
+        part
+    }
+
+    fn split_upright_edge(part: &crate::Part, z: f64) -> crate::Part {
+        let upright = |e: &Edge| e.start[2] != e.end[2];
+        let e = part.edges.iter().position(upright).unwrap();
+        let (old, new) = (&part.edges[e], part.edges.len());
+        let mid = [old.start[0], old.start[1], z];
+        let mut edges = part.edges.clone();
+        edges[e] = line_edge(old.start, mid, (old.vertices.0, 1000));
+        edges.push(line_edge(mid, old.end, (1000, old.vertices.1)));
+        let mut faces = part.faces.clone();
+        for lp in faces.iter_mut().flat_map(|f| &mut f.loops) {
+            if let Some(i) = lp.edges.iter().position(|&(k, _)| k == e) {
+                let forward = lp.edges[i].1;
+                lp.edges.insert(i + usize::from(forward), (new, forward));
+            }
+        }
+        let part = crate::Part::new(faces, edges, part.solids.clone());
+        assert!(part.solid_is_geometrically_valid(0));
+        part
+    }
+
+    fn assert_shared(solid: &Classifier<'_>, probe: &Probe<'_>, want: f64, tol: f64, tag: &str) {
+        let whole = probe_volume(probe).unwrap();
+        let got = common_volume(solid, probe).unwrap();
+        if want == 0.0 {
+            assert_eq!(got, 0.0, "{tag}");
+            assert!(!fills_at_most(solid, probe, -1e-9), "{tag} below 0");
+            assert!(fills_at_most(solid, probe, 0.0), "{tag} at 0");
+            assert!(fills_at_most(solid, probe, 1e-9), "{tag} above 0");
+        } else if want == whole {
+            assert_eq!(got, whole, "{tag}");
+            assert!(
+                !fills_at_most(solid, probe, 1.0f64.next_down()),
+                "{tag} below 1"
+            );
+            assert!(fills_at_most(solid, probe, 1.0), "{tag} at 1");
+            assert!(fills_at_most(solid, probe, 1.0 + 1e-9), "{tag} above 1");
+        } else {
+            assert!((got - want).abs() <= tol * whole, "{tag}: {got} vs {want}");
+            let share = want / whole;
+            let margin = (10.0 * tol).max(1e-9);
+            assert!(
+                !fills_at_most(solid, probe, share - margin),
+                "{tag} below {share}"
+            );
+            assert!(
+                fills_at_most(solid, probe, share + margin),
+                "{tag} above {share}"
+            );
+        }
+    }
+
+    #[test]
+    fn probes_sticking_out_touching_full_or_hollow_measure_exact_shared_volume() {
+        let block_part = box_part([0.0, 0.0, 0.0], [1.0, 2.0, 3.0]);
+        let block = Classifier::for_solid(&block_part, 0);
+
+        // One side (#775: 0.5 * 1 * 1.5 = 0.75 of 3.75), as Box, Prism and Solid.
+        let (one_min, one_max) = ([0.5, 0.5, 0.5], [3.0, 1.5, 2.0]);
+        let one_part = box_part(one_min, one_max);
+        let one_box = Probe::Box(Bounds {
+            min: one_min,
+            max: one_max,
+        });
+        assert_shared(&block, &one_box, 0.75, 1e-12, "one-box");
+        assert_shared(
+            &block,
+            &Probe::Prism(box_prism(one_min, one_max)),
+            0.75,
+            1e-12,
+            "one-prism",
+        );
+        assert_shared(
+            &block,
+            &Probe::Solid(RayCaster::for_solid(&one_part, 0)),
+            0.75,
+            1e-12,
+            "one-solid",
+        );
+
+        // Three sides, mostly outside, wholly outside, and only touching a face.
+        let boxes: &[(&str, V3, V3, f64)] = &[
+            (
+                "three-faces",
+                [0.25, 0.25, -0.5],
+                [1.5, 1.75, 3.5],
+                0.75 * 1.5 * 3.0,
+            ),
+            (
+                "three-axes",
+                [0.5, 1.0, 2.0],
+                [2.5, 4.0, 6.0],
+                0.5 * 1.0 * 1.0,
+            ),
+            (
+                "mostly-outside",
+                [0.75, 0.5, 0.5],
+                [10.75, 1.5, 2.5],
+                0.25 * 1.0 * 2.0,
+            ),
+            ("wholly-outside", [2.0, 0.5, 0.5], [3.0, 1.5, 2.5], 0.0),
+            ("touching-face", [1.0, 0.5, 0.5], [2.0, 1.5, 2.5], 0.0),
+        ];
+        for &(tag, min, max, want) in boxes {
+            assert_shared(&block, &Probe::Box(Bounds { min, max }), want, 1e-12, tag);
+        }
+
+        // Exactly on the solid's faces: the block itself as the probe.
+        let self_probe = Probe::Solid(RayCaster::for_solid(&block_part, 0));
+        let self_whole = probe_volume(&self_probe).unwrap();
+        assert!((self_whole - 6.0).abs() <= 1e-12);
+        assert_shared(&block, &self_probe, self_whole, 0.0, "block-itself");
+        assert_shared(
+            &block,
+            &Probe::Box(Bounds {
+                min: [0.0; 3],
+                max: [1.0, 2.0, 3.0],
+            }),
+            6.0,
+            0.0,
+            "block-box",
+        );
+
+        // A rod (r = 1, h = 10) through a shorter knob (R = 2, h = 2), both ways round: pi * r^2 * h.
+        let rod_part = cylinder_part(1.0, -3.0, 7.0);
+        let knob_part = cylinder_part(2.0, 0.0, 2.0);
+        let (rod, knob) = (
+            Classifier::for_solid(&rod_part, 0),
+            Classifier::for_solid(&knob_part, 0),
+        );
+        assert_shared(
+            &knob,
+            &Probe::Solid(RayCaster::for_solid(&rod_part, 0)),
+            2.0 * PI,
+            1e-4,
+            "rod-in-knob",
+        );
+        assert_shared(
+            &rod,
+            &Probe::Solid(RayCaster::for_solid(&knob_part, 0)),
+            2.0 * PI,
+            1e-4,
+            "knob-on-rod",
+        );
+
+        // Closed [1, 3]^3 hollow inside [0, 4]^3: inside hollow (0) and larger (3^3 - 2^3 = 19).
+        let hollow_part = hollow_box_part(([0.0; 3], [4.0; 3]), ([1.0; 3], [3.0; 3]));
+        let hollow = Classifier::for_solid(&hollow_part, 0);
+        let in_hollow = Probe::Box(Bounds {
+            min: [1.25; 3],
+            max: [2.75; 3],
+        });
+        let over_hollow = Probe::Box(Bounds {
+            min: [0.5; 3],
+            max: [3.5; 3],
+        });
+        assert_shared(&hollow, &in_hollow, 0.0, 0.0, "in-hollow");
+        assert_shared(&hollow, &over_hollow, 27.0 - 8.0, 1e-12, "over-hollow");
+    }
+
+    #[test]
+    fn fills_at_most_finishing_a_short_inset_pass_does_not_call_a_sticking_out_probe_full() {
+        let block_part = box_part([0.0, 0.0, 0.0], [1.0, 2.0, 3.0]);
+        let block = Classifier::for_solid(&block_part, 0);
+        // Triangle in (y, z) of area 0.5 * 1.6 * 2.6 = 2.08, swept along x in [0.5, 1.5] (0.5
+        // inside, 0.5 past x = 1). Its z span (2.6) is longest and x span (1.0) shortest (so
+        // across-slicing clips x to [0.5, 1.0]), and the vertex at z = 1.4 splits the overlap
+        // into two full slabs: the inset witness stops after one slab (`short`), and completing
+        // the inset pass finds no air inside the overlap even though half the prism sticks out.
+        let pts = [[0.0, 0.2, 0.2], [0.0, 1.8, 1.4], [0.0, 0.2, 2.8]];
+        let ring = (0..3)
+            .map(|i| PrismEdge {
+                points: vec![pts[i], pts[(i + 1) % 3]],
+                straight: true,
+            })
+            .collect();
+        let probe = Probe::Prism(Prism {
+            axis: 0,
+            lo: 0.5,
+            hi: 1.5,
+            loops: vec![ring],
+        });
+        let ([m1, a1], short) =
+            shared_with_witness(&block, &probe, COORD_FLOOR, &|[m, _]| m > 0.0, true).unwrap();
+        let ([_, full_air], _) = shared(&block, &probe, COORD_FLOOR, &|_| false).unwrap();
+        assert!(
+            short
+                && m1 > 0.0
+                && a1 == 0.0
+                && full_air == 0.0
+                && airless_volume(&block, &probe) != probe_volume(&probe)
+        );
+        assert_shared(&block, &probe, 2.08 * 0.5, 1e-12, "short-stickout");
+    }
+
+    /// A cap drawn on a spline surface reaching past its trim gives the probe a ray box wider
+    /// than its shape. Such a rod wholly inside a block is full, and half out of it is half.
+    #[test]
+    fn a_probe_with_a_loose_box_is_full_inside_and_measured_where_it_sticks_out() {
+        // Block half-widths, and the cap's surface's.
+        for (block, cap) in [
+            ([2.941341, 3.5], [2.941341, 3.5 + 5e-7]),
+            ([2.941341, 3.5], [2.941341, 4.0]),
+            ([2.941341, 3.5], [3.1, 4.0]),
+            ([1.25, 1.75], [1.5, 2.0]),
+            ([1.732049, 1500.0], [2.0, 4.0]),
+        ] {
+            let mut rod = cylinder_part(1.0, -5.0, 5.0);
+            let top = (0..rod.faces.len())
+                .find(|&f| {
+                    matches!(&rod.faces[f].surface, Surface::Plane { frame } if frame.origin[2] == 5.0)
+                })
+                .unwrap();
+            let Surface::Plane { frame } = rod.faces[top].surface.clone() else {
+                unreachable!()
+            };
+            let at = |u: f64, v: f64| {
+                let offset = geom::add(
+                    geom::scale(frame.x, u * cap[0]),
+                    geom::scale(frame.y, v * cap[1]),
+                );
+                geom::add(frame.origin, offset)
+            };
+            let surface = crate::nurbs::NurbsSurface::new(
+                1,
+                1,
+                vec![
+                    vec![at(-1.0, -1.0), at(-1.0, 1.0)],
+                    vec![at(1.0, -1.0), at(1.0, 1.0)],
+                ],
+                vec![vec![1.0; 2]; 2],
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![0.0, 0.0, 1.0, 1.0],
+            )
+            .unwrap();
+            rod.faces[top].surface = Surface::Freeform {
+                kind: "B_SPLINE_SURFACE_WITH_KNOTS",
+                surface: Box::new(surface),
+            };
+            let rod = crate::Part::new(rod.faces, rod.edges, rod.solids);
+            let probe = Probe::Solid(RayCaster::for_solid(&rod, 0));
+            assert!(probe.bounds().max[1] >= cap[1], "{cap:?}: the box is loose");
+            let whole = probe_volume(&probe).unwrap();
+            assert!((whole - 10.0 * PI).abs() < 1e-9, "{cap:?}: {whole}");
+            for (z0, z1, want, tol) in [
+                (-6.0, 6.0, whole, 0.0),
+                (-6.0, 0.0, 5.0 * PI, 1e-4),
+                (0.0, 6.0, 5.0 * PI, 1e-4),
+            ] {
+                let part = box_part([-block[0], -block[1], z0], [block[0], block[1], z1]);
+                // The same block with an upright edge in two adds a slab, so that
+                // `fills_at_most` stops its first pass short.
+                let cut = split_upright_edge(&part, (z0 + z1) / 2.0 + 0.5);
+                for (part, name) in [(&part, "whole edges"), (&cut, "split edge")] {
+                    let solid = Classifier::for_solid(part, 0);
+                    let tag = format!("{cap:?} {z0} {z1} {name}");
+                    assert_shared(&solid, &probe, want, tol, &tag);
+                }
+            }
         }
     }
 }
