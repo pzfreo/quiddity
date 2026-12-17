@@ -11,7 +11,7 @@ use super::Context;
 use super::policy::round_measurement;
 use super::recess_faces::MERGE_TOL;
 use super::recess_records::{Recess, Slot};
-use super::volume_probe::{Spans, prism_material_fraction};
+use super::volume_probe::{Spans, prism_fraction_at_most};
 use crate::kernel::py;
 
 /// One recess occurrence and the faces carried through reduction (`_RecessProposal`): planar
@@ -275,7 +275,7 @@ fn gap_is_void(ctx: &Context<'_>, solid: usize, gap: (f64, f64), arm: &Slot) -> 
         *arm.w_center + arm.width / 2.0,
     );
     spans[arm.depth_axis()] = (*arm.d_lo, *arm.d_hi);
-    prism_material_fraction(ctx, solid, &spans, VOID_INSET).is_some_and(|f| f <= VOID_VOL_FRAC)
+    prism_fraction_at_most(ctx, solid, &spans, VOID_INSET, VOID_VOL_FRAC)
 }
 
 internal_entry! {
@@ -378,9 +378,8 @@ pub fn body_scoped<R: Recess, E>(
 mod tests {
     use super::*;
 
-    #[test]
-    fn equal_width_recess_order_ignores_roundoff_in_a_tied_coordinate() {
-        let slot = |x: f64, y: f64| Slot {
+    fn slot(x: f64, y: f64) -> Slot {
+        Slot {
             width_axis: 'x',
             long_axis: 'y',
             width: 2.0,
@@ -394,7 +393,26 @@ mod tests {
             end_radius: None,
             corner_radius: None,
             walls: Default::default(),
+        }
+    }
+
+    #[test]
+    fn only_join_collinear_arms_when_the_gap_clears_the_wall() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/rejected_bored_box.step");
+        let part = crate::kernel::read_step_file(&path).unwrap();
+        let ctx = Context::new(&part);
+        let count = |y: f64| {
+            let arms = vec![Proposal::new(slot(0., -y)), Proposal::new(slot(0., y))];
+            collapse_collinear_proposals(&ctx, 0, arms).len()
         };
+        // A gap from -2 to 2 lies inside the bore. From -8 to 8 it crosses the wall.
+        assert_eq!(count(4.0), 1);
+        assert_eq!(count(10.0), 2);
+    }
+
+    #[test]
+    fn equal_width_recess_order_ignores_roundoff_in_a_tied_coordinate() {
         for noise in [-1e-12, 0.0, 1e-12] {
             let a = slot(noise, 10.0);
             let b = slot(-noise, 20.0);

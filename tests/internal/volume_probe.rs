@@ -1,6 +1,8 @@
 //! The recognition fast path must answer exactly as the complete volume query does.
 use quiddity::features::Context;
-use quiddity::features::volume_probe::{Spans, prism_is_empty, prism_material_fraction};
+use quiddity::features::volume_probe::{
+    Spans, prism_fraction_at_most, prism_is_empty, prism_material_fraction,
+};
 use quiddity::kernel as haecceity;
 use std::path::Path;
 
@@ -42,8 +44,13 @@ fn bounded_emptiness_matches_complete_volume_on_planar_and_curved_parts() {
             probes.push(thin);
         }
         for spans in probes {
-            for inset in [0., 1e-6, 0.25] {
+            for inset in [0., 1e-6, 0.1, 0.25] {
                 let reference = prism_material_fraction(&ctx, 0, &spans, inset);
+                assert_eq!(
+                    prism_fraction_at_most(&ctx, 0, &spans, inset, 0.01),
+                    reference.is_some_and(|f| f <= 0.01),
+                    "{name}: {spans:?}, {inset}"
+                );
                 let bounded = prism_is_empty(&ctx, 0, &spans, inset);
                 assert_eq!(bounded, reference == Some(0.), "{name}: {spans:?}, {inset}");
                 if reference == Some(0.) {
