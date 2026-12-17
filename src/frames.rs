@@ -571,6 +571,50 @@ fn envelope_volume(points: &[V3], axes: [V3; 3]) -> f64 {
     (0..3).map(|i| (hi[i] - lo[i]).max(0.0)).product()
 }
 
+/// Axis-aligned bounds for consecutive batches of the original edge samples.
+const BLOCK: usize = 64;
+
+fn point_bounds(points: &[V3]) -> Vec<[V3; 2]> {
+    points
+        .chunks(BLOCK)
+        .map(|block| {
+            let mut lo = block[0];
+            let mut hi = lo;
+            for p in &block[1..] {
+                for i in 0..3 {
+                    lo[i] = lo[i].min(p[i]);
+                    hi[i] = hi[i].max(p[i]);
+                }
+            }
+            [lo, hi]
+        })
+        .collect()
+}
+
+/// For a fixed axis each dot-product term is monotone in its coordinate, with
+/// the sign of that axis component. Project the two extremal corners in the
+/// same arithmetic order as an actual point. Only skip a block when neither
+/// corner can extend the interval. Only sample points set the final extents.
+fn bounded_volume(points: &[V3], blocks: &[[V3; 2]], axes: [V3; 3]) -> f64 {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for (block, bounds) in points.chunks(BLOCK).zip(blocks) {
+        for (i, &axis) in axes.iter().enumerate() {
+            let lower = [0, 1, 2].map(|j| bounds[usize::from(axis[j] < 0.0)][j]);
+            let upper = [0, 1, 2].map(|j| bounds[usize::from(axis[j] >= 0.0)][j]);
+            if geom::dot(lower, axis) >= lo[i] && geom::dot(upper, axis) <= hi[i] {
+                continue;
+            }
+            for &p in block {
+                let t = geom::dot(p, axis);
+                lo[i] = lo[i].min(t);
+                hi[i] = hi[i].max(t);
+            }
+        }
+    }
+    (0..3).map(|i| (hi[i] - lo[i]).max(0.0)).product()
+}
+
 /// The roll about the winning basis's leading line (#91). The vote settles that line; a
 /// less-voted candidate basis that contains it replaces the winner when its box around the
 /// material (every edge's sampled points) is smaller, so a repeated feature direction cannot
@@ -600,7 +644,15 @@ fn tightest_roll(
         .iter()
         .flat_map(|e| e.samples.iter().copied().chain([e.start, e.end]))
         .collect();
-    let volume = |c: &PartFrame| envelope_volume(&points, [c.x, c.y, c.z]);
+    let blocks = (points.len() >= 8 * BLOCK && points.iter().flatten().all(|x| x.is_finite()))
+        .then(|| point_bounds(&points));
+    let volume = |c: &PartFrame| {
+        let axes = [c.x, c.y, c.z];
+        match &blocks {
+            Some(b) => bounded_volume(&points, b, axes),
+            None => envelope_volume(&points, axes),
+        }
+    };
     let mut chosen = (winner, volume(&candidates[winner]));
     for (i, c) in candidates.iter().enumerate() {
         if !rival(i) {
@@ -884,6 +936,32 @@ mod rigid_basis_tests {
             for (j, b) in [x, y, z].iter().enumerate() {
                 assert!((py::dot(a, b) - if i == j { 1.0 } else { 0.0 }).abs() < 1e-14);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod roll_bounds_tests {
+    use super::*;
+
+    #[test]
+    fn projected_blocks_match_the_sample_envelope() {
+        // Inner blocks lie strictly inside, then a single point of the final
+        // incomplete block extends the previous range in one direction.
+        let mut points = vec![[0.25, -0.5, 0.125]; 10 * BLOCK + 1];
+        points[0] = [3.0, -2.0, 5.0];
+        points[1] = [-3.0, 2.0, -5.0];
+        points[2] = [3.0, 2.0, -5.0];
+        points[3] = [-3.0, -2.0, 5.0];
+        *points.last_mut().unwrap() = [4.0, -2.0, 5.0];
+        let blocks = point_bounds(&points);
+        for angle in [0.0_f64, -1e-12, 0.3, -0.3, 1.5, 2.0, 3.2, -1.8] {
+            let (s, c) = angle.sin_cos();
+            let axes = [[c, s, 0.0], [-s, c, -0.0], [0.0, 0.0, 1.0]];
+            assert_eq!(
+                bounded_volume(&points, &blocks, axes).to_bits(),
+                envelope_volume(&points, axes).to_bits()
+            );
         }
     }
 }

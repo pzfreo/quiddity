@@ -19,6 +19,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 - **haecceity: classifying points against solids with many faces and edges is faster (#702).** Boundary checks now index edge and face boxes on larger solids while keeping their exact visit order, and ray hierarchies split along the axis on which the face boxes' centres spread most.
 - **haecceity: measuring one bounded curved or B-spline face can avoid integrating every face of its solid (#697).** Side-net checks for open faces that do not reach a free surface border now stop once enough open faces settle the shell's majority sense, counting already-measured faces and planes first. In recognition, the B-spline faces of open sheets are now integrated once instead of twice.
 - **A straight passage found both from its walls and from its openings has its material checked once (#766).** On a turned part the second check missed the cache and was then thrown away. A small prism with a triangular passage turned by 17° takes 8% fewer instructions.
+- Frame inference skips groups of edge samples that cannot extend the current projected bounds when comparing rolls about the winning axis.
 
 ### Known
 
