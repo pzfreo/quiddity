@@ -2061,3 +2061,25 @@ fn bevel_corner_proof_keeps_good_wider_and_named_part_points() {
         );
     }
 }
+
+/// On FTC-11 a ray near the end of arc 4 counted both cylinder 35 and wall 36,
+/// leaving an odd crossing count and no proof of air between the pocket walls.
+#[test]
+fn ftc11_pocket_beside_bowed_arc_is_recognised() {
+    let doc = document(&fixture("ap242/nist/nist_ftc_11_asme1_ap242-e3.stp.gz"));
+    let pockets: Vec<_> = doc
+        .records
+        .iter()
+        .filter(|r| r.family == "pockets")
+        .collect();
+    assert_eq!(pockets.len(), 8);
+    let pocket = pockets
+        .iter()
+        .find(|r| r.faces == [26, 36])
+        .expect("pocket between walls 26 and 36");
+    assert_eq!(pocket.constituent_faces, [0, 26, 36, 41]);
+    assert_eq!(
+        ["width", "length", "depth"].map(|key| pocket.parameters[key].as_f64()),
+        [Some(0.61), Some(1.78), Some(0.1)]
+    );
+}
