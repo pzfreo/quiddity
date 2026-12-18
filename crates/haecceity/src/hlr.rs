@@ -843,9 +843,16 @@ fn draw(
     Ok(out)
 }
 
+// Away from the near-parallel rule, a stretch is covered only if a drawn line stays within
+// reach d along at least this many d of it. A straight line at angle θ stays within ±d of
+// another for at most 2d / |sin θ|, so the length keeps out lines that merely approach or
+// pass: one stopping just short is kept from about sin θ 0.057, one turning away from about
+// 0.11. 14 is the largest value that still covers the shortest run beside a coarsely sampled
+// silhouette on cgb202 (14.38d); a longer minimum leaves those lines doubled (#745).
+const MIN_COVER_REACHES: f64 = 14.0;
 const PARALLEL_SIN: f64 = 0.025;
 type Runs = Vec<(bool, Vec<V3>)>;
-type CoverSeg = ([f64; 2], [f64; 2], f64, f64, f64);
+type CoverSeg = ([f64; 2], [f64; 2], f64, f64, f64, bool);
 type SegGrid = (Vec<CoverSeg>, HashMap<(i64, i64), Vec<usize>>);
 type SplitMap = HashMap<(usize, usize), Vec<(bool, V3, V3)>>;
 
@@ -864,16 +871,17 @@ fn clip_linear(
 }
 
 /// The sub-interval of chord *a*–*b* (vector *u*, 2D length *lu*, depths *za*–*zb*) covered by
-/// segment `(p, q, zp, zq, d)`: near-parallel, projecting onto it, within its *d*, and > *gap*
-/// behind.
+/// a nearer segment: projects onto it, within its *d*, and > *gap* behind.
+/// The flag distinguishes near-parallel coverage from a possible longer stretch.
 fn cover_interval(
     (a, u, lu, za, zb): ([f64; 2], [f64; 2], f64, f64, f64),
-    (p, q, zp, zq, d): CoverSeg,
+    (p, q, zp, zq, d, boundary): CoverSeg,
     (gap, tol): (f64, f64),
-) -> Option<(f64, f64)> {
+) -> Option<(f64, f64, bool)> {
     let v = [q[0] - p[0], q[1] - p[1]];
     let lv = v[0].hypot(v[1]);
-    if lv <= tol || (u[0] * v[1] - u[1] * v[0]).abs() > PARALLEL_SIN * lu * lv {
+    let parallel = (u[0] * v[1] - u[1] * v[0]).abs() <= PARALLEL_SIN * lu * lv;
+    if lv <= tol || (!parallel && !boundary) {
         return None;
     }
     let (ex, ey, dx, dy) = (v[0] / lv, v[1] / lv, a[0] - p[0], a[1] - p[1]);
@@ -890,7 +898,15 @@ fn cover_interval(
     let (t0, t1) = clip_linear((0.0, 1.0), s0, ds, (0.0, lv))
         .and_then(|sp| clip_linear(sp, w0, dw, (-d, d)))
         .and_then(|sp| clip_linear(sp, dz0, ddz, (gap, f64::INFINITY)))?;
-    (dz0 + 0.5 * (t0 + t1) * ddz > gap).then_some((t0, t1))
+    // For oblique neighbours, exclude a crossing or touch even allowing
+    // each face its modelling accuracy on either side of the line.
+    if !parallel {
+        let (a, b) = (w0 + t0 * dw, w0 + t1 * dw);
+        if a.min(b) < 2.0 * gap && a.max(b) > -2.0 * gap {
+            return None;
+        }
+    }
+    (dz0 + 0.5 * (t0 + t1) * ddz > gap).then_some((t0, t1, parallel))
 }
 
 /// Hides stretches of visible outlines on faces with cracks where a kept visible line runs
@@ -917,7 +933,7 @@ fn hide_covered_outlines(
     let key = |p: [f64; 2]| ((p[0] / cell).floor() as i64, (p[1] / cell).floor() as i64);
     let mut sg: SegGrid = (Vec::new(), HashMap::new());
     // A chord covers within `d` less how far the curve drawn for it may stand off it.
-    let add_seg = |a3: V3, b3: V3, curve: Option<&Curve>, (segs, grid): &mut SegGrid| {
+    let add_seg = |a3: V3, b3: V3, curve: Option<&Curve>, boundary, (segs, grid): &mut SegGrid| {
         let (p, q) = (view.map(a3), view.map(b3));
         let off = curve
             .filter(|c| !matches!(c, Curve::Line { .. }))
@@ -931,7 +947,7 @@ fn hide_covered_outlines(
         if (q[0] - p[0]).hypot(q[1] - p[1]) > tol && off < d {
             let (id, ka, kb) = (segs.len(), key(p), key(q));
             let (zp, zq) = (geom::dot(a3, view.toward), geom::dot(b3, view.toward));
-            segs.push((p, q, zp, zq, d - off));
+            segs.push((p, q, zp, zq, d - off, boundary));
             for ix in ka.0.min(kb.0)..=ka.0.max(kb.0) {
                 for iy in ka.1.min(kb.1)..=ka.1.max(kb.1) {
                     grid.entry((ix, iy)).or_default().push(id);
@@ -951,7 +967,8 @@ fn hide_covered_outlines(
                     } else {
                         None
                     };
-                    add_seg(w[0], w[1], curve, &mut sg);
+                    // A smooth join need not bound the occluder.
+                    add_seg(w[0], w[1], curve, curves[i].0 != Class::Smooth, &mut sg);
                 }
             }
         }
@@ -962,6 +979,8 @@ fn hide_covered_outlines(
     });
     let (mut spans, mut merged) = (Vec::new(), Vec::<(f64, f64)>::new());
     let mut splits: Vec<SplitMap> = (0..curves.len()).map(|_| HashMap::new()).collect();
+    let mut covered = Vec::new();
+    let mut ends = HashMap::<(usize, [u64; 3]), Vec<usize>>::new();
     for &(_, i, j, k) in &chords {
         let Some(face) = cand[i] else { continue };
         let (a3, b3) = (resolved[i][j].1[k], resolved[i][j].1[k + 1]);
@@ -989,10 +1008,17 @@ fn hide_covered_outlines(
         // Only overlapping stretches join: a gap between two is not covered. A piece shorter
         // than `none` (rounding: 1e-12 of the part's size, at least 2e-9) is no line at all and is not left on its own.
         let none = (1e-12 * scale).max(2e-9);
-        for &(mut t0, mut t1) in &spans {
+        let mut reach: f64 = 0.0;
+        for &(mut t0, mut t1, parallel) in &spans {
             t0 = if lu * t0 <= none { 0.0 } else { t0 };
             t1 = if lu * (1.0 - t1) <= none { 1.0 } else { t1 };
             if lu * (t1 - t0) > tol {
+                if !parallel {
+                    if lu * (t0 - reach) <= none {
+                        reach = reach.max(t1);
+                    }
+                    continue;
+                }
                 if let Some(last) = merged.last_mut()
                     && lu * (t0 - last.1) <= none
                 {
@@ -1012,8 +1038,20 @@ fn hide_covered_outlines(
             }
         };
         merged.retain(|&(t0, t1)| super::rays::remembering(|| blocked(face, at(0.5 * (t0 + t1)))));
+        // Keep near-parallel coverage, including short clipped ends. Only
+        // consider additional hiding for a whole, continuously covered chord.
         if merged.is_empty() {
-            add_seg(a3, b3, None, &mut sg);
+            let pending = reach == 1.0 && super::rays::remembering(|| blocked(face, at(0.5)));
+            if pending {
+                let keys = [a3, b3].map(|p| (face, p.map(f64::to_bits)));
+                for key in keys {
+                    ends.entry(key).or_default().push(covered.len());
+                }
+                covered.push((keys, lu, i, j, k));
+            }
+            // Pending chords still participate in the near-parallel pass,
+            // but cannot support another pending stretch.
+            add_seg(a3, b3, None, !pending, &mut sg);
             continue;
         }
         // As in `pieces`, a visible stretch shorter than `tol` (1e-9 of the part's size) is not
@@ -1040,17 +1078,50 @@ fn hide_covered_outlines(
         let (mut sub, mut cur) = (Vec::with_capacity(merged.len() * 2 + 1), 0.0);
         for &(t0, t1) in &merged {
             if t0 > cur {
-                add_seg(at(cur), at(t0), None, &mut sg);
+                add_seg(at(cur), at(t0), None, true, &mut sg);
                 sub.push((true, at(cur), at(t0)));
             }
             sub.push((false, at(t0), at(t1)));
             cur = t1;
         }
         if cur < 1.0 {
-            add_seg(at(cur), b3, None, &mut sg);
+            add_seg(at(cur), b3, None, true, &mut sg);
             sub.push((true, at(cur), b3));
         }
         splits[i].insert((j, k), sub);
+    }
+    // Contour tracing can start a new curve at each cell boundary.
+    // Walk across exact shared endpoints on the same face, stopping
+    // at branches and gaps, and measure in the drawing plane.
+    let mut seen = vec![false; covered.len()];
+    let mut stack = Vec::new();
+    let mut chain = Vec::new();
+    for start in 0..covered.len() {
+        if seen[start] {
+            continue;
+        }
+        let mut length = 0.0;
+        chain.clear();
+        stack.push(start);
+        while let Some(c) = stack.pop() {
+            if std::mem::replace(&mut seen[c], true) {
+                continue;
+            }
+            let (keys, len, i, j, k) = covered[c];
+            chain.push((i, j, k));
+            length += len;
+            for key in keys {
+                if let &[a, b] = ends[&key].as_slice() {
+                    stack.push(if c == a { b } else { a });
+                }
+            }
+        }
+        if length >= MIN_COVER_REACHES * d {
+            for &(i, j, k) in &chain {
+                let run = &resolved[i][j].1;
+                splits[i].insert((j, k), vec![(false, run[k], run[k + 1])]);
+            }
+        }
     }
     for (i, sp) in splits
         .into_iter()
@@ -2111,6 +2182,66 @@ mod tests {
             }
         }
         (vis, hid)
+    }
+
+    #[test]
+    fn curved_cracked_outline_and_crossings_under_a_straight_cover() {
+        let view = View::new([0.0, 0.0, 1.0], [0.0, 1.0, 0.0]).unwrap();
+        let scale = 600.0;
+        let d: f64 = 1e-5 * scale;
+        let line = Curve::Line {
+            origin: [0.0, 0.0, 1.0],
+            dir: [1.0, 0.0, 0.0],
+        };
+        let cover = vec![[-1.0, 0.0, 1.0], [1.0, 0.0, 1.0]];
+        let check = |outline: Vec<V3>, visible| {
+            let curves = [
+                (Class::Outline, outline.clone(), On::Silhouette(0)),
+                (Class::Sharp, cover.clone(), On::Edge(&line, 0)),
+            ];
+            let mut runs = [vec![(true, outline.clone())], vec![(true, cover.clone())]];
+            // Assume a cracked face and a blocked on-face ray to isolate coverage.
+            hide_covered_outlines(
+                &curves,
+                &mut runs,
+                (&view, scale),
+                (&|_| false, &|_, _| true),
+            );
+            assert_eq!(runs[0], [(visible, outline)]);
+            assert_eq!(runs[1], [(true, cover.clone())]);
+        };
+        // No chord alone reaches 14d. Together the three follow the
+        // straight line at slopes 0.035, 0.040 and 0.045.
+        let arc = vec![
+            [0.0, 0.0016, 0.0],
+            [0.03, 0.00265, 0.0],
+            [0.06, 0.00385, 0.0],
+            [0.09, 0.0052, 0.0],
+        ];
+        check(arc.clone(), false);
+        check(arc[..3].to_vec(), true);
+        // Bracket the length threshold without crossing or touching.
+        for (length, visible) in [(13.99 * d, true), (14.01 * d, false)] {
+            let x = length / 0.04_f64.hypot(1.0);
+            check(
+                vec![[0.0, 0.0016, 0.0], [x, 0.0016 + 0.04 * x, 0.0]],
+                visible,
+            );
+        }
+        // The 1 mm chord drifts by more than d but stays inside ±d.
+        check(vec![[0.0, -0.005, 0.0], [0.99995, 0.005, 0.0]], false);
+        // Subdividing a crossing must not make it cover. The shallow
+        // crossing spends just under 14d inside the band, the steep one 2.5d.
+        for length in [13.99 * d, 2.5 * d] {
+            let width = (length * length - 4.0 * d * d).sqrt();
+            let points = (-10..=10)
+                .map(|i| {
+                    let t = f64::from(i) / 16.0;
+                    [width * t, 2.0 * d * t, 0.0]
+                })
+                .collect();
+            check(points, true);
+        }
     }
 
     #[test]
