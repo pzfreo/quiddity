@@ -20,7 +20,7 @@ use super::classify::{Classifier, State};
 use super::geom::{self, Bounds, COORD_FLOOR, Curve, Frame, Surface, V3};
 use super::rays::{RayCaster, ray_meets_box};
 
-/// A probe region: an axis-aligned box, a solid (its part's first solid), or a planar region
+/// A probe region: an axis-aligned box, one complete solid, or a planar region
 /// swept along a coordinate axis (`Solid.extrude(face, ...)`).
 #[non_exhaustive]
 pub enum Probe<'a> {
@@ -166,6 +166,10 @@ impl Prism {
 
 /// Halvings allowed within one interval between breaks, where curved faces bend the length.
 const MAX_DEPTH: usize = 5;
+/// Bound the cubic plane intersections and the work of nested quadrature
+/// when the probe can see overlapping solids. Exhaustion refuses the pass.
+const MAX_UNION_PLANES: usize = 32;
+const MAX_UNION_LINES: usize = 65_536;
 const MAX_INTERVAL_CUTS: usize = 512;
 const MAX_QUERY_CUTS: usize = 16_384;
 
@@ -242,6 +246,12 @@ fn inset_in(s: &Classifier<'_>, p: &Probe<'_>, stop: Stop<'_>, w: bool, c: CutRe
 }
 
 /// The volume *probe* shares with the material classified by *solid*.
+/// Where solids overlap, their common material counts once. Ambiguous solid
+/// ownership or a solid probe spanning several solids gives `None`.
+/// For compounds, curved faces in the measurement must be coaxial cylinders
+/// on one side, parallel to a sampling axis. Overlapping solid boxes also
+/// require at most 32 local planes. The extra integration work is bounded
+/// by 65,536 lines per pass for overlaps or curved faces.
 ///
 /// Emptiness and fullness are decided exactly, on the probe drawn in by `COORD_FLOOR`: if no
 /// material reaches that interior the probe is empty, and if no air does it is full, the part of
@@ -329,7 +339,21 @@ pub fn probe_volume(probe: &Probe<'_>) -> Option<f64> {
             let s = geom::sub(b.max, b.min);
             Some(s[0] * s[1] * s[2])
         }
-        Probe::Solid(rays) => rays.part.solid_mass(0).map(|m| m.0),
+        Probe::Solid(rays) => {
+            let part = rays.part;
+            let id = if part.solids.len() > 1 {
+                let id = part.faces[*rays.faces.first()?].solid?;
+                if rays.faces.len() != part.solids.get(id)?.faces.len()
+                    || rays.faces.iter().any(|&f| part.faces[f].solid != Some(id))
+                {
+                    return None;
+                }
+                id
+            } else {
+                0
+            };
+            part.solid_mass(id).map(|m| m.0)
+        }
         Probe::Prism(prism) => Some(prism.area() * (prism.hi - prism.lo)),
     }
 }
@@ -604,6 +628,7 @@ fn measured_in(
     cut: CutRef<'_>,
 ) -> Option<(Pair, bool)> {
     let rays = solid.rays();
+    let members = solid.members.as_deref()?;
     let (sb, pb) = (rays.bounds(), probe.bounds());
     let whole = probe_volume(probe)?;
     // A probe whose box meets no face's box is wholly inside or wholly outside. Its centre lies
@@ -626,6 +651,18 @@ fn measured_in(
         Probe::Solid(p) => Side::of_solid(p, &region, None),
         Probe::Prism(p) => Side::of_prism(p),
     };
+    // Where solids overlap, their faces also cut one another. Their common line
+    // can end at an edge of either solid, a third solid, or the probe.
+    let internal = members.iter().enumerate().any(|(i, a)| {
+        overlap(&region, &a.rays().bounds()).is_some_and(|b| {
+            members[..i]
+                .iter()
+                .any(|m| overlap(&b, &m.rays().bounds()).is_some())
+        })
+    });
+    if internal && mine.planes.len() + theirs.planes.len() > MAX_UNION_PLANES {
+        return None;
+    }
     // Slices across the probe's longest side, lines along its middle one (#505); a prism whose
     // run lies off every axis is sliced across its run, where its vertices sit at two heights
     // only.
@@ -677,6 +714,16 @@ fn measured_in(
     if h1 <= h0 || across.1 <= across.0 {
         return Some(([0.0, 0.0], false));
     }
+    let mut hs = Vec::new();
+    let mut widths = Vec::new();
+    let curved_union = !members.is_empty() && (mine.curved || !theirs.curved_faces.is_empty());
+    if curved_union {
+        if mine.curved && theirs.curved {
+            return None;
+        }
+        let side = if mine.curved { &mine } else { &theirs };
+        cylinder_breaks(side, &frame, &mut hs, &mut widths)?;
+    }
     // The integrators take plain lengths: a line either shape cannot resolve is noted here, and
     // the whole answer refused.
     let local_unres = Cell::new(false);
@@ -699,12 +746,20 @@ fn measured_in(
     let active = fc.as_ref().map(|c| c.4);
     let unres = active.map_or(&local_unres, |s| &s.unres);
     let bad = || unres.get() || active.is_some_and(|s| s.doubt.get());
+    let lines = Cell::new(0);
     let length = |h: f64, s: f64| {
         // One unanswered line already refuses this whole pass. Later samples
         // cannot restore an answer, and the accumulated numbers will be discarded:
         // these placeholder zeros must never become a published air/material result.
         if bad() {
             return [0.0, 0.0];
+        }
+        if internal || curved_union {
+            if lines.get() == MAX_UNION_LINES {
+                unres.set(true);
+                return [0.0, 0.0];
+            }
+            lines.set(lines.get() + 1);
         }
         #[cfg(test)]
         tests::SHARED_LINES.with(|count| count.set(count.get() + 1));
@@ -716,9 +771,12 @@ fn measured_in(
             (Probe::Solid(p), Some(st)) => intervals_on(p, origin, frame.y, reach, Some(st)),
             _ => probe.intervals(origin, frame.y, reach),
         };
-        let (Some(material), Some(probed)) =
-            (intervals_on(rays, origin, frame.y, reach, active), probed)
-        else {
+        let material = if members.is_empty() {
+            intervals_on(rays, origin, frame.y, reach, active)
+        } else {
+            union_on(members, origin, frame.y, reach, active)
+        };
+        let (Some(material), Some(probed)) = (material, probed) else {
             if let Some(s) = active {
                 s.altered.set(true);
             }
@@ -735,17 +793,24 @@ fn measured_in(
             overlap_length(&gaps(&material, reach), &inside),
         ]
     };
-    let rule = if mine.curved || theirs.curved {
-        Rule::Adaptive(1e-10 * whole)
-    } else {
-        Rule::Exact
-    };
-
+    // FlatCuts requires one closed solid. On a compound, keep projected
+    // edges even beyond the region on both sides (#760). If the entire
+    // probe is in the region its edges are already present.
+    let mut projected = Vec::new();
+    if !members.is_empty() {
+        let slabs = [(frame.x, across.0, across.1), (frame.z, h0, h1)];
+        projected = line_edges(rays, solid.edge_ids().iter().copied(), &slabs);
+        if let Probe::Solid(p) = probe
+            && region != pb
+        {
+            let ids = p.faces.iter().flat_map(|&f| p.part.face_edges(f));
+            projected.extend(line_edges(p, ids, &slabs));
+        }
+    }
     // Breaks in height: both shapes' vertices and turning points, and each shape's straight
     // edges piercing the other's faces.
     let at = |v: V3, axis: V3| geom::dot(v, axis);
-    let mut hs: Vec<f64> = Vec::new();
-    for e in mine.edges.iter().chain(&theirs.edges) {
+    for e in mine.edges.iter().chain(&theirs.edges).chain(&projected) {
         hs.extend(turning_points(&e.points, frame.z));
     }
     for e in mine.edges.iter().filter(|e| e.straight) {
@@ -753,7 +818,21 @@ fn measured_in(
             hs.extend(probe.pierce(w[0], w[1])?.iter().map(|v| at(*v, frame.z)));
         }
     }
-    for e in theirs.edges.iter().filter(|e| e.straight) {
+    if internal {
+        union_heights(rays.part, &mine, &theirs, frame.z, &mut hs);
+    }
+    let rule = if mine.curved || theirs.curved {
+        // Resolve the square-root ends of exposed circular sections even where
+        // the other solid fills the rest of the slice.
+        Rule::Adaptive(1e-10 * whole, if curved_union { 16 } else { MAX_DEPTH })
+    } else {
+        Rule::Exact
+    };
+    let extra = (internal && mine.curved)
+        .then_some(&mine.edges)
+        .into_iter()
+        .flatten();
+    for e in theirs.edges.iter().chain(extra).filter(|e| e.straight) {
         for w in e.points.windows(2) {
             if let Some(dir) = geom::unit(geom::sub(w[1], w[0])) {
                 let hits = rays.hits(w[0], dir, geom::dist(w[0], w[1]))?;
@@ -779,11 +858,17 @@ fn measured_in(
         (mine, theirs) = (mine.with_extents(), theirs.with_extents());
     }
     let pairs = only_where_faces_are.then(|| live_pairs(&mine, &theirs, frame.z, (h0, h1)));
+    let internal_pairs = internal.then(|| {
+        let mut pairs = live_pairs(&mine, &mine, frame.z, (h0, h1));
+        let owner = |i: usize| mine.planes[i].3.and_then(|f| rays.part.faces[f].solid);
+        pairs.retain(|&(i, j, ..)| i < j && owner(i) != owner(j));
+        pairs
+    });
     let area = |h: f64| {
         if bad() {
             return [0.0, 0.0];
         }
-        let mut ss: Vec<f64> = Vec::new();
+        let mut ss = widths.clone();
         for e in mine.edges.iter().chain(&theirs.edges) {
             ss.extend(crossings(e, frame.z, h, frame.x));
         }
@@ -792,12 +877,31 @@ fn measured_in(
                 .into_iter()
                 .map(|v| at(v, frame.x)),
         );
+        if let Some(pairs) = &internal_pairs {
+            ss.extend(
+                plane_breaks_in(&mine, &mine, frame.z, h, Some(pairs))
+                    .into_iter()
+                    .chain(plane_cuts(&mine, &mine, frame.z, h, &region))
+                    .map(|v| at(v, frame.x)),
+            );
+        }
         for (curved, flat) in [(&mine, &theirs), (&theirs, &mine)] {
             ss.extend(
                 plane_cuts(curved, flat, frame.z, h, &region)
                     .into_iter()
                     .map(|v| at(v, frame.x)),
             );
+        }
+        if !projected.is_empty() {
+            let guards: Vec<_> = projected
+                .iter()
+                .flat_map(|e| crossings(e, frame.z, h, frame.x))
+                .collect();
+            // A remote edge cannot bend the integral. For the two-point
+            // rule split only when a sample would actually graze one.
+            if !matches!(rule, Rule::Exact) || grazes(across, &ss, &guards) {
+                ss.extend(guards);
+            }
         }
         let live = fc.as_ref().map(|c| c.live_at(h));
         let s_rule = match (fc.as_ref(), live.as_deref()) {
@@ -828,6 +932,68 @@ fn measured_in(
         return None;
     }
     total
+}
+
+/// A cylinder's silhouette may have no edge, e.g. a seamless band between
+/// caps. Split at its extrema perpendicular to the axis. Only coaxial bands
+/// are supported: other curved intersections can fall between all samples.
+fn cylinder_breaks(
+    side: &Side<'_>,
+    frame: &Frame,
+    heights: &mut Vec<f64>,
+    widths: &mut Vec<f64>,
+) -> Option<()> {
+    let rays = side.rays?;
+    let mut axis = None;
+    for &f in &side.curved_faces {
+        let Surface::Cylinder { frame: c, radius } = rays.part.faces[f].surface else {
+            return None;
+        };
+        if ![frame.x, frame.y, frame.z]
+            .iter()
+            .any(|&n| geom::norm(geom::cross(n, c.z)) <= 1e-12)
+        {
+            return None;
+        }
+        if let Some((o, d)) = axis
+            && (geom::norm(geom::cross(d, c.z)) > 1e-12
+                || geom::norm(geom::cross(geom::sub(c.origin, o), d)) > 1e-12)
+        {
+            return None;
+        }
+        axis.get_or_insert((c.origin, c.z));
+        for (n, breaks) in [(frame.x, &mut *widths), (frame.z, &mut *heights)] {
+            if geom::dot(n, c.z).abs() <= 1e-12 {
+                let t = geom::dot(c.origin, n);
+                breaks.extend([t - radius, t + radius]);
+            }
+        }
+    }
+    Some(())
+}
+
+/// A shared line between solids can end at a face of either solid, the
+/// probe or another solid. For planar boundaries these triples also cover
+/// every edge piercing, without casting each edge through the whole part.
+fn union_heights(part: &crate::Part, mine: &Side<'_>, theirs: &Side<'_>, z: V3, hs: &mut Vec<f64>) {
+    let owner = |f: Option<usize>| f.and_then(|f| part.faces[f].solid);
+    for (i, &(n, d, a, f)) in mine.planes.iter().enumerate() {
+        for &(m, e, b, g) in &mine.planes[..i] {
+            if owner(f) == owner(g)
+                || geom::norm(geom::cross(n, m)) <= 1e-12
+                || (0..3).any(|k| a.min[k] > b.max[k] || b.min[k] > a.max[k])
+            {
+                continue;
+            }
+            for &(l, t, c, _) in mine.planes.iter().chain(&theirs.planes) {
+                if let Some(p) = three_planes(n, d, m, e, l, t)
+                    && [a, b, c].iter().all(|bx| bx.contains(p, COORD_FLOOR))
+                {
+                    hs.push(geom::dot(p, z));
+                }
+            }
+        }
+    }
 }
 
 /// An axis-aligned probe's slicing axes from its side lengths, as `[height, across, line]`:
@@ -1141,6 +1307,55 @@ fn faces_meeting(rays: &RayCaster<'_>, region: &Bounds) -> Vec<usize> {
         .collect()
 }
 
+fn grazes(range: Span, breaks: &[f64], edges: &[f64]) -> bool {
+    integration_breaks(range, breaks.to_vec())
+        .windows(2)
+        .any(|w| {
+            let mid = 0.5 * (w[0] + w[1]);
+            let step = 0.5 * (w[1] - w[0]) / 3f64.sqrt();
+            edges
+                .iter()
+                .any(|x| ((x - mid).abs() - step).abs() <= 2. * COORD_FLOOR)
+        })
+}
+
+fn line_edges<'a>(
+    rays: &'a RayCaster<'a>,
+    ids: impl Iterator<Item = usize>,
+    slabs: &[Slab],
+) -> Vec<Polyline<'a>> {
+    ids.filter(|&e| !box_misses_slabs(&rays.edge_boxes[e], slabs))
+        .map(|e| Polyline::of(&rays.part.edges[e]))
+        .collect()
+}
+
+/// Pair crossings within each solid (including its voids) before merging. Even
+/// coincident hits on different solids can be an exit followed by an entry.
+fn union_on(
+    members: &[Classifier<'_>],
+    origin: V3,
+    dir: V3,
+    reach: f64,
+    state: CutRef<'_>,
+) -> Option<Vec<Span>> {
+    let mut spans = Vec::new();
+    for member in members {
+        let rays = member.rays();
+        if ray_meets_box(origin, dir, reach, &rays.bounds(), rays.edge_tol) {
+            spans.extend(intervals_on(rays, origin, dir, reach, state)?);
+        }
+    }
+    spans.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    spans.dedup_by(|next, last| {
+        if next.0 > last.1 {
+            return false;
+        }
+        last.1 = last.1.max(next.1);
+        true
+    });
+    Some(spans)
+}
+
 /// The material intervals along a ray that starts outside the solid, by the parity of its
 /// crossings. Crossings closer than the kernel can tell apart are one (a ray through an edge
 /// meets both faces there); a line still left odd (a graze) is nudged off it, first by
@@ -1318,7 +1533,7 @@ fn on_curve(curve: &Curve, p: V3, q: V3, axis: V3, x: f64) -> Option<V3> {
 enum Rule<'a> {
     Exact,
     Cut(&'a FlatCuts<'a>, SliceRef<'a>),
-    Adaptive(f64),
+    Adaptive(f64, usize),
 }
 
 impl Rule<'_> {
@@ -1327,13 +1542,13 @@ impl Rule<'_> {
         match self {
             Rule::Exact => gauss2(f, lo, hi),
             Rule::Cut(ctx, slice) => cut_gauss(f, ctx, slice, (lo, hi)),
-            Rule::Adaptive(tol) => {
+            Rule::Adaptive(tol, depth) => {
                 let share = tol * (hi - lo) / extent;
                 let (coarse, fine) = (gauss2(f, lo, hi), gauss4(f, lo, hi));
                 if (0..2).all(|i| (fine[i] - coarse[i]).abs() <= share) {
                     fine
                 } else {
-                    adapt(f, lo, hi, fine, share, 0)
+                    adapt(f, lo, hi, fine, share, depth)
                 }
             }
         }
@@ -1343,7 +1558,7 @@ impl Rule<'_> {
     fn per(self, extent: f64) -> Self {
         match self {
             Rule::Exact | Rule::Cut(..) => Rule::Exact,
-            Rule::Adaptive(tol) => Rule::Adaptive(tol / extent),
+            Rule::Adaptive(tol, depth) => Rule::Adaptive(tol / extent, depth),
         }
     }
 }
@@ -1509,12 +1724,12 @@ fn adapt(f: &dyn Fn(f64) -> Pair, x0: f64, x1: f64, whole: Pair, tol: f64, depth
     let (l, r) = (gauss4(f, x0, xm), gauss4(f, xm, x1));
     let both = add(l, r);
     let settled = (0..2).all(|i| (both[i] - whole[i]).abs() <= tol);
-    if settled || depth >= MAX_DEPTH {
+    if settled || depth == 0 {
         return both;
     }
     add(
-        adapt(f, x0, xm, l, tol / 2.0, depth + 1),
-        adapt(f, xm, x1, r, tol / 2.0, depth + 1),
+        adapt(f, x0, xm, l, tol / 2.0, depth - 1),
+        adapt(f, xm, x1, r, tol / 2.0, depth - 1),
     )
 }
 
@@ -2043,7 +2258,7 @@ pub(crate) mod tests {
 
     pub(crate) fn tiered_polygons(sides: usize) -> crate::Part {
         let axes = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
-        let (mut faces, mut edges, mut solids) = (Vec::new(), Vec::new(), Vec::new());
+        let mut parts = Vec::new();
         for (tier, &(z0, r)) in [(0.5, 10.0), (5.5, 12.0), (10.5, 13.0), (15.5, 11.5)]
             .iter()
             .enumerate()
@@ -2056,23 +2271,98 @@ pub(crate) mod tests {
             let raw = extruded_sheet(axes, tier_edges, vec![lp], [0.0, 0.0, 3.8]);
             let (s, c) = (0.02 + 0.005 * tier as f64).sin_cos();
             let tilt = [[1.0, 0.0, 0.0, 0.0], [0.0, c, -s, 0.0], [0.0, s, c, z0]];
-            let prism = raw.transformed(&tilt).unwrap();
-            let (f_base, e_base, v_base) = (faces.len(), edges.len(), 2 * sides * tier);
-            for mut e in prism.edges {
+            parts.push(raw.transformed(&tilt).unwrap());
+        }
+        compound(parts)
+    }
+
+    fn compound(parts: impl IntoIterator<Item = crate::Part>) -> crate::Part {
+        let (mut faces, mut edges, mut solids) = (Vec::new(), Vec::new(), Vec::new());
+        let mut vertices = 0;
+        for part in parts {
+            let (f_base, e_base, v_base) = (faces.len(), edges.len(), vertices);
+            for mut e in part.edges {
                 e.vertices = (e.vertices.0 + v_base, e.vertices.1 + v_base);
+                vertices = vertices.max(e.vertices.0.max(e.vertices.1) + 1);
                 edges.push(e);
             }
-            for mut f in prism.faces {
-                f.solid = Some(tier);
-                f.loops
-                    .iter_mut()
-                    .flat_map(|l| &mut l.edges)
-                    .for_each(|(e, _)| *e += e_base);
+            for mut f in part.faces {
+                f.solid = Some(solids.len());
+                for (e, _) in f.loops.iter_mut().flat_map(|lp| &mut lp.edges) {
+                    *e += e_base;
+                }
                 faces.push(f);
             }
             solids.push(crate::brep::Solid::new((f_base..faces.len()).collect()));
         }
         crate::Part::new(faces, edges, solids)
+    }
+
+    #[test]
+    fn crossing_trapezoids_count_the_overlap_once() {
+        let trap = |a, b| flat_prism_part(&[[0., 0.], [1., 0.], [1., a], [0., b]], 0., 1.);
+        let part = compound([trap(2., 1.), trap(1., 2.)]);
+        let solid = Classifier::new(&part);
+        let (min, max) = ([0.; 3], [1., 3., 1.]);
+        let tool = box_part(min, max);
+        // Integral of max(1 + x, 2 - x), switching at x = 1/2.
+        for probe in [
+            Probe::Box(Bounds { min, max }),
+            Probe::Prism(box_prism(min, max)),
+            Probe::Solid(RayCaster::for_solid(&tool, 0)),
+        ] {
+            assert_shared(&solid, &probe, 1.75, 1e-12, "trapezoids");
+            assert!(!fills_at_most(&solid, &probe, 0.5));
+        }
+    }
+
+    #[test]
+    fn overlapping_bars_fill_the_box_including_a_probe_clear_of_every_face() {
+        let bar = |x| box_part([x, 0., 0.], [x + 12., 25., 6.]);
+        let part = compound([bar(0.), bar(4.)]);
+        let solid = Classifier::new(&part);
+        let full = Probe::Box(Bounds {
+            min: [0.; 3],
+            max: [16., 25., 6.],
+        });
+        assert_eq!(common_volume(&solid, &full), Some(2400.));
+        assert!(!fills_at_most(&solid, &full, 0.5));
+        assert_eq!(solid.classify([8., 10., 3.]), State::In);
+        let inside = Probe::Box(Bounds {
+            min: [7., 9., 2.],
+            max: [9., 11., 4.],
+        });
+        assert_eq!(common_volume(&solid, &inside), Some(8.));
+    }
+
+    #[test]
+    fn cylinder_ends_count_but_intersecting_curved_faces_refuse() {
+        let part = compound([
+            cylinder_part(1., -2., 4.),
+            box_part([-2., -2., 0.], [2., 2., 2.]),
+        ]);
+        let probe = Probe::Box(Bounds {
+            min: [-2., -2., -2.],
+            max: [2., 2., 4.],
+        });
+        let got = common_volume(&Classifier::new(&part), &probe).unwrap();
+        assert!((got - (32. + 4. * PI)).abs() < 1e-6, "{got}");
+
+        // Two perpendicular unit cylinders share 16/3. A missed silhouette
+        // used to lose a whole arm, even for a box enclosing both cylinders.
+        let along_x = [[0., 0., 1., 0.], [0., 1., 0., 0.], [-1., 0., 0., 0.]];
+        let z = cylinder_part(1., -3., 3.);
+        let x = z.transformed(&along_x).unwrap();
+        let crossed = compound([x, z]);
+        let solid = Classifier::new(&crossed);
+        for r in [4., 2., 1.] {
+            let probe = Probe::Box(Bounds {
+                min: [-r; 3],
+                max: [r; 3],
+            });
+            assert_eq!(common_volume(&solid, &probe), None);
+            assert!(!fills_at_most(&solid, &probe, 1.0));
+        }
     }
 
     fn polygon_prism_probe(sides: usize, shift: [f64; 2], radius: f64, straight: bool) -> Prism {
@@ -2843,24 +3133,21 @@ pub(crate) mod tests {
     #[test]
     fn flat_range_cuts_resolve_edge_grazes_thin_walls_and_reversed_inset_loops() {
         let s0 = 5.0 - 5.0 / 3.0f64.sqrt();
-        let e_part = flat_prism_part(
-            &[
-                [-5.0, -30.0],
-                [s0, -30.0],
-                [s0, -20.0],
-                [-2.0, -20.0],
-                [-2.0, -2.0],
-                [12.0, -2.0],
-                [12.0, 2.0],
-                [-2.0, 2.0],
-                [-2.0, 20.0],
-                [s0, 20.0],
-                [s0, 30.0],
-                [-5.0, 30.0],
-            ],
-            -5.0,
-            35.0,
-        );
+        let outline = [
+            [-5.0, -30.0],
+            [s0, -30.0],
+            [s0, -20.0],
+            [-2.0, -20.0],
+            [-2.0, -2.0],
+            [12.0, -2.0],
+            [12.0, 2.0],
+            [-2.0, 2.0],
+            [-2.0, 20.0],
+            [s0, 20.0],
+            [s0, 30.0],
+            [-5.0, 30.0],
+        ];
+        let e_part = flat_prism_part(&outline, -5.0, 35.0);
         let e_solid = Classifier::for_solid(&e_part, 0);
         let std_box = Probe::Box(Bounds {
             min: [0.0, -10.0, 0.0],
@@ -2869,6 +3156,18 @@ pub(crate) mod tests {
         assert_eq!(common_volume(&e_solid, &std_box), Some(1200.0));
         assert!(fills_at_most(&e_solid, &std_box, 0.3));
         assert!(!fills_at_most(&e_solid, &std_box, 0.1));
+
+        // The same graze on the probe side. The tall E makes the lines run
+        // along y, through the ends of both arms beyond the material.
+        let tool = flat_prism_part(&outline, -5., 85.);
+        let probe = Probe::Solid(RayCaster::for_solid(&tool, 0));
+        for lap in [0., 1.] {
+            let bars = compound([
+                box_part([0., -10., 0.], [10., lap, 30.]),
+                box_part([0., -lap, 0.], [10., 10., 30.]),
+            ]);
+            assert_shared(&Classifier::new(&bars), &probe, 1200., 1e-12, "E probe");
+        }
 
         // 2 um rounding-trap empty box straddling the arm edge x = s0.
         let trap = Probe::Box(Bounds {

@@ -33,6 +33,9 @@ pub struct Classifier<'a> {
     /// The edges of the faces classified against, and the boundary box indices.
     edges: (Vec<usize>, BoxIndex, BoxIndex),
     reach: f64,
+    /// One classifier per solid when faces have different owners. Empty for a single
+    /// parity domain (including any void shells), absent for ambiguous ownership.
+    pub(super) members: Option<Box<[Self]>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,7 +62,7 @@ impl<'a> Classifier<'a> {
         if faces.is_empty() {
             faces = (0..part.faces.len()).collect();
         }
-        Self::from_rays(RayCaster::for_faces(part, faces))
+        Self::for_faces(part, faces)
     }
 
     /// Classifies against one solid alone, for probing one solid of a compound rather than
@@ -70,7 +73,24 @@ impl<'a> Classifier<'a> {
 
     /// Classifies against the given faces (closed shells between them).
     pub fn for_faces(part: &'a Part, faces: Vec<usize>) -> Self {
-        Self::from_rays(RayCaster::for_faces(part, faces))
+        let mut classifier = Self::from_rays(RayCaster::for_faces(part, faces));
+        if part.solids.len() > 1 {
+            let mut groups = std::collections::BTreeMap::<_, Vec<_>>::new();
+            for &f in &classifier.rays.faces {
+                groups.entry(part.faces[f].solid).or_default().push(f);
+            }
+            if groups.contains_key(&None) {
+                classifier.members = None;
+            } else if groups.len() > 1 {
+                classifier.members = Some(
+                    groups
+                        .into_values()
+                        .map(|fs| Self::from_rays(RayCaster::for_faces(part, fs)))
+                        .collect(),
+                );
+            }
+        }
+        classifier
     }
 
     /// Classifies against *faces*, pruning by *face_boxes* (one per entry of faces, each certainly
@@ -95,7 +115,12 @@ impl<'a> Classifier<'a> {
         let fb = BoxIndex::new(&rays.faces, ON_TOLERANCE, |f| rays.face_boxes[f]);
         let edges = (edges, eb, fb);
         let reach = rays.root_box.diagonal() * 2.0 + 1.0;
-        Classifier { rays, edges, reach }
+        Classifier {
+            rays,
+            edges,
+            reach,
+            members: Some(Box::default()),
+        }
     }
 
     /// The rays this classifier casts, for callers that need the hits themselves.
@@ -103,7 +128,30 @@ impl<'a> Classifier<'a> {
         &self.rays
     }
 
+    pub(super) fn edge_ids(&self) -> &[usize] {
+        &self.edges.0
+    }
+
     pub fn classify(&self, p: V3) -> State {
+        let Some(members) = self.members.as_deref() else {
+            return State::Unknown;
+        };
+        if !members.is_empty() {
+            // A face buried in another solid is interior to the union.
+            let mut state = State::Out;
+            for member in members {
+                if !member.rays.bounds().contains(p, ON_TOLERANCE) {
+                    continue;
+                }
+                match member.classify(p) {
+                    State::In => return State::In,
+                    State::Unknown => state = State::Unknown,
+                    State::On if state == State::Out => state = State::On,
+                    _ => {}
+                }
+            }
+            return state;
+        }
         if self.on_boundary(p) {
             return State::On;
         }
@@ -171,6 +219,7 @@ impl<'a> Classifier<'a> {
     }
 
     /// Each probe ray's crossing count (`None` when ambiguous), for diagnosing a classification.
+    /// These count all faces. For a compound, classification votes on each solid separately.
     pub fn explain(&self, p: V3) -> Vec<Option<usize>> {
         DIRECTIONS
             .iter()
