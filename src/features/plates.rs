@@ -250,18 +250,14 @@ fn proposals(
             continue;
         }
         let threshold = opts.min_area_frac * cross;
-        let coverage = |g: &Group, sign| {
-            policy::clears_threshold(g.area, threshold)
-                || policy::clears_threshold(trimmed_coverage(ctx, g, i, sign).0.area, threshold)
-        };
         let mut events: Vec<(f64, i8, &Group)> = negative
             .iter()
-            .filter(|(_, g)| coverage(g, -1.0))
+            .filter(|(_, g)| covers(ctx, g, threshold))
             .map(|(c, g)| (c.0, -1, g))
             .chain(
                 positive
                     .iter()
-                    .filter(|(_, g)| coverage(g, 1.0))
+                    .filter(|(_, g)| covers(ctx, g, threshold))
                     .map(|(c, g)| (c.0, 1, g)),
             )
             .collect();
@@ -325,6 +321,53 @@ fn proposals(
             .then(py::order(*a.hi, *b.hi))
     });
     out
+}
+
+fn covers(ctx: &Context<'_>, g: &Group, threshold: f64) -> bool {
+    if policy::clears_threshold(g.area, threshold) {
+        return true;
+    }
+    if coverage_too_small(ctx, g, threshold) {
+        return false;
+    }
+    supporting_moments(ctx, &g.faces).is_some_and(|m| policy::clears_threshold(m.area, threshold))
+}
+
+/// A strip projects onto a unit plane normal d with weight n · d <= 1.
+/// Count the whole round, even across a fold, and include every adjacent
+/// treatment before the junction, extent and duplicate checks in measure_skin.
+/// This can only overcount. Never admit a group or populate a Skin from it.
+fn coverage_too_small(ctx: &Context<'_>, g: &Group, threshold: f64) -> bool {
+    let part = ctx.part;
+    // Preserve the order of integration when work is limited.
+    if part.integration_budget().is_some() {
+        return false;
+    }
+    let mut upper = g.area;
+    for &face in &g.faces {
+        let neighbours = part.neighbours(face);
+        for &strip in ctx.edge_treatments().iter().flat_map(|t| &t.defining) {
+            if !neighbours.contains(&strip) {
+                continue;
+            }
+            if !matches!(part.faces[strip].surface, Surface::Cylinder { .. }) {
+                return false;
+            }
+            let Some([area, _]) = part.face_mass(strip) else {
+                return false;
+            };
+            if !area.is_finite() || area <= 0. {
+                return false;
+            }
+            // Leave 2% headroom on the independently integrated round area.
+            upper += 1.02 * area;
+            if upper >= threshold {
+                return false;
+            }
+        }
+    }
+    // Send ties and near ties through the original projection as well.
+    threshold.is_finite() && policy::clears_threshold(threshold, upper)
 }
 
 /// Cached supporting-plane moments. Projection and deduplication are shared by
@@ -699,6 +742,68 @@ mod tests {
     thread_local! {
         pub(super) static CANDIDATE_SIDES: Cell<usize> = const { Cell::new(0) };
         pub(super) static CANDIDATE_FACE_EXTENTS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[test]
+    fn whole_round_can_rule_out_coverage_but_only_its_projection_can_supply_it() {
+        use crate::kernel::mass::count_integration_work;
+
+        let part =
+            crate::read_step_file("tests/fixtures/plate_edge_round.step.gz".as_ref()).unwrap();
+        let reference = Context::new(&part);
+        let (face, skin) = (0..part.faces.len())
+            .filter(|&f| matches!(part.faces[f].surface, Surface::Plane { .. }))
+            .find_map(|f| {
+                reference
+                    .skin(f)
+                    .filter(|s| !s.strips.is_empty())
+                    .map(|s| (f, s))
+            })
+            .unwrap();
+        let g = Group {
+            low: 0.,
+            high: 0.,
+            area: skin.area,
+            u_sum: 0.,
+            v_sum: 0.,
+            faces: vec![face],
+        };
+        let projected = supporting_moments(&reference, &g.faces).unwrap();
+        let whole = skin.area + part.face_mass(skin.strips[0].face).unwrap()[0];
+        assert!(skin.area < projected.area && projected.area < whole);
+
+        let ctx = Context::new(&part);
+        ctx.edge_treatments();
+        let (passes, work) = count_integration_work(|| covers(&ctx, &g, 2. * whole));
+        assert!(!passes);
+        assert_eq!(work, 0);
+        // A whole round would pass here. Its actual projection falls short.
+        let (passes, work) =
+            count_integration_work(|| covers(&ctx, &g, (whole + projected.area) * 0.5));
+        assert!(!passes);
+        assert!(work > 0);
+        assert!(!covers(&ctx, &g, projected.area));
+        assert!(covers(&ctx, &g, (g.area + projected.area) * 0.5));
+        let measured = supporting_moments(&ctx, &g.faces).unwrap();
+        assert_eq!(measured.area, projected.area);
+        assert_eq!(measured.sum, projected.sum);
+        assert_eq!(measured.context, projected.context);
+    }
+
+    #[test]
+    fn budgeted_coverage_keeps_the_original_measurement_order() {
+        let part = extruded_polygon(&[[0., 0.], [10., 0.], [10., 8.], [0., 8.]], 2.)
+            .with_integration_budget(100_000);
+        let ctx = Context::new(&part);
+        let g = Group {
+            low: 0.,
+            high: 0.,
+            area: part.face_mass(0).unwrap()[0],
+            u_sum: 0.,
+            v_sum: 0.,
+            faces: vec![0],
+        };
+        assert!(!coverage_too_small(&ctx, &g, 2. * g.area));
     }
 
     fn naive_cross_area(part: &Part, axis_i: usize) -> f64 {

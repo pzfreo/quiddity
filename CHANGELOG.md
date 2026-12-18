@@ -8,6 +8,8 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- **Plate recognition skips unnecessary projections of edge rounds.** When even the full areas of the adjoining rounds cannot give a group of flat faces enough coverage, the group is ruled out before projecting the rounds. Plate centres and fingerprints still use the original projected moments.
+
 - **haecceity: `volume::common_volume` and `fills_at_most` no longer miscount where a sample line runs along an edge of a flat-faced solid (#760).** Both shapes have to be closed and have only flat faces and straight edges; curved ones are unchanged. The answer was wrong by as much as a third of the volume, and `fills_at_most` could say yes where the share was over the limit. No recognised feature changes on our test files.
 - **haecceity: `volume::common_volume` counts only the material inside a probe that sticks out of the solid (#775).** When the part inside was full, it returned the probe's whole volume: 3.75 mm³ instead of 0.75 for a box mostly outside a plain block. `fills_at_most` could answer false where the share was within the limit. 0.7.3 and earlier do this. No recognised feature changes on our test files.
 - **Recognising parts with many separate bodies or planar walls is much faster (#692).** Grouping planar walls into closed loops now checks only walls that touch each other instead of comparing every pair across the part, leaving every result unchanged.
