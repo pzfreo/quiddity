@@ -310,6 +310,15 @@ enum Side {
     Unproved,
 }
 
+/// Check every face before substituting signed flux for a parity volume.
+/// Testing the reversed normal asks for three witnesses on each face.
+pub(super) fn faces_outward(classifier: &Classifier<'_>) -> bool {
+    let rays = classifier.rays();
+    rays.faces
+        .iter()
+        .all(|&f| face_side_with_normal(rays.part, classifier, f, true) == Side::Inward)
+}
+
 fn face_side(part: &Part, classifier: &Classifier<'_>, face: usize) -> Side {
     face_side_with_normal(part, classifier, face, false)
 }
