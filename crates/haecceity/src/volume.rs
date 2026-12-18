@@ -405,28 +405,6 @@ impl Probe<'_> {
             Probe::Prism(prism) => prism.intervals(origin, dir, reach),
         })
     }
-
-    /// Where a straight segment p–q pierces the probe's faces; `None` where a solid probe's
-    /// rays cannot resolve the segment.
-    fn pierce(&self, p: V3, q: V3) -> Option<Vec<V3>> {
-        let Some(dir) = geom::unit(geom::sub(q, p)) else {
-            return Some(Vec::new());
-        };
-        let span = geom::dist(p, q);
-        let ts: Vec<f64> = match self {
-            Probe::Box(_) | Probe::Prism(_) => self
-                .intervals(p, dir, span)?
-                .into_iter()
-                .flat_map(|(a, b)| [a, b])
-                .collect(),
-            Probe::Solid(rays) => rays.hits(p, dir, span)?.iter().map(|h| h.t).collect(),
-        };
-        Some(
-            ts.into_iter()
-                .map(|t| geom::add(p, geom::scale(dir, t)))
-                .collect(),
-        )
-    }
 }
 
 /// One shape's part in the arrangement near the region: its edges, the planes of its planar
@@ -546,6 +524,100 @@ impl<'a> Side<'a> {
 }
 
 impl Side<'_> {
+    // The tangent generators below only cover cylinders. With other curved
+    // faces, moving the Gauss points can lose a whole cap between lines.
+    fn cylinder_outlines_suffice(&self) -> bool {
+        self.rays.map_or(!self.curved, |r| {
+            self.curved_faces
+                .iter()
+                .all(|&f| matches!(r.part.faces[f].surface, Surface::Cylinder { .. }))
+        })
+    }
+
+    // A cylinder's two tangent generators bound the projection seen along a line.
+    // Include the other view too: where the barrel first meets the side of a slab
+    // need not be a rim point (#771). These are integration breaks only.
+    fn outlines(
+        &mut self,
+        frame: Frame,
+        other: &Side<'_>,
+        region: &Bounds,
+        hs: &mut Vec<f64>,
+    ) -> bool {
+        let Some(rays) = self.rays else { return false };
+        let mut cut = false;
+        for &f in &self.curved_faces {
+            let Surface::Cylinder { frame: c, radius } = rays.part.faces[f].surface else {
+                continue;
+            };
+            let slope = geom::dot(c.z, frame.z).abs();
+            if !(1e-9..1.0 - 1e-9).contains(&slope) {
+                continue;
+            }
+            let Some((lo, hi)) = rays.part.face_projection_bounds(f, c.z) else {
+                continue;
+            };
+            // A bore's outline can bound a gap in a tube, but only an
+            // exterior cylinder can leave an isolated tip of material.
+            for id in rays.part.face_edges(f) {
+                let edge = Polyline::of(&rays.part.edges[id]);
+                if edge.straight {
+                    continue;
+                }
+                for &(n, d, b, _) in &other.planes {
+                    for p in crossings(&edge, n, d) {
+                        if b.contains(p, COORD_FLOOR) && region.contains(p, COORD_FLOOR) {
+                            hs.push(geom::dot(p, frame.z));
+                            cut |= !rays.part.faces[f].reversed;
+                        }
+                    }
+                }
+            }
+            // A plane oblique to both slice axes can meet the barrel before
+            // either outline. At a height extreme of the section, its tangent
+            // lies along the intersection of the cutting and slicing planes.
+            for &(n, d, b, _) in &other.planes {
+                let den = geom::dot(c.z, n);
+                if den.abs() < 1e-9
+                    || geom::dot(n, frame.x).abs() < 1e-9
+                    || geom::dot(n, frame.y).abs() < 1e-9
+                {
+                    continue;
+                }
+                let Some(radial) = geom::unit(geom::cross(c.z, geom::cross(n, frame.z))) else {
+                    continue;
+                };
+                for r in [-radius, radius] {
+                    let base = geom::add(c.origin, geom::scale(radial, r));
+                    let t = (d - geom::dot(n, base)) / den;
+                    let p = geom::add(base, geom::scale(c.z, t));
+                    if (lo..=hi).contains(&geom::dot(c.z, p))
+                        && b.contains(p, COORD_FLOOR)
+                        && region.contains(p, COORD_FLOOR)
+                    {
+                        hs.push(geom::dot(p, frame.z));
+                    }
+                }
+            }
+            for dir in [frame.y, frame.x] {
+                let Some(radial) = geom::unit(geom::cross(c.z, dir)) else {
+                    continue;
+                };
+                for r in [-radius, radius] {
+                    let base = geom::add(c.origin, geom::scale(radial, r));
+                    let points = [lo, hi]
+                        .map(|t| geom::add(base, geom::scale(c.z, t - geom::dot(c.origin, c.z))));
+                    self.edges.push(Polyline {
+                        points: points.to_vec().into(),
+                        curve: None,
+                        straight: true,
+                    });
+                }
+            }
+        }
+        cut
+    }
+
     /// A prism's edges at both ends and along the axis from each edge's start, the planes of
     /// its ends and straight sides, and whether it has curved sides.
     fn of_prism(prism: &Prism) -> Self {
@@ -828,39 +900,82 @@ fn measured_in(
             projected.extend(line_edges(p, ids, &slabs));
         }
     }
-    // Breaks in height: both shapes' vertices and turning points, and each shape's straight
-    // edges piercing the other's faces.
-    let at = |v: V3, axis: V3| geom::dot(v, axis);
-    for e in mine.edges.iter().chain(&theirs.edges).chain(&projected) {
-        hs.extend(turning_points(&e.points, frame.z));
-    }
-    for e in mine.edges.iter().filter(|e| e.straight) {
-        for w in e.points.windows(2) {
-            hs.extend(probe.pierce(w[0], w[1])?.iter().map(|v| at(*v, frame.z)));
+    // Compounds already have axis-aligned cylinder breaks or were refused
+    // above. Keep those heights and the union's integration bounds intact.
+    let split = if members.is_empty() {
+        let real_edges = mine.edges.len();
+        let probe_edges = theirs.edges.len();
+        // Only split for a rim on the cylinder supplying the outlines (#771).
+        // Gather both sets of breaks even when the first side already qualifies.
+        let split = mine.cylinder_outlines_suffice()
+            && theirs.cylinder_outlines_suffice()
+            && (mine.outlines(frame, &theirs, &region, &mut hs)
+                | theirs.outlines(frame, &mine, &region, &mut hs));
+        if !split {
+            hs.clear();
+            mine.edges.truncate(real_edges);
+            theirs.edges.truncate(probe_edges);
         }
-    }
-    if internal {
-        union_heights(rays.part, &mine, &theirs, frame.z, &mut hs);
-    }
-    let rule = if mine.curved || theirs.curved {
+        split
+    } else {
+        false
+    };
+    // Chord lengths have square-root ends at a tangent. Allow two more
+    // halvings there and scale the tolerance to the overlap, even for a long probe.
+    let rule = if split {
+        let [a, b, c] = geom::sub(region.max, region.min);
+        Rule::Adaptive(1e-10 * whole.min(a * b * c), MAX_DEPTH + 2)
+    } else if mine.curved || theirs.curved {
         // Resolve the square-root ends of exposed circular sections even where
         // the other solid fills the rest of the slice.
         Rule::Adaptive(1e-10 * whole, if curved_union { 16 } else { MAX_DEPTH })
     } else {
         Rule::Exact
     };
-    let extra = (internal && mine.curved)
-        .then_some(&mine.edges)
+    // Breaks in height: both shapes' vertices and turning points, and each shape's straight
+    // edges piercing the other's faces.
+    let at = |v: V3, axis: V3| geom::dot(v, axis);
+    for e in mine.edges.iter().chain(&theirs.edges).chain(&projected) {
+        hs.extend(turning_points(&e.points, frame.z));
+    }
+    if internal {
+        union_heights(rays.part, &mine, &theirs, frame.z, &mut hs);
+    }
+    // In a split pass, also pierce curved faces with sampled chords. Ignore
+    // artificial ends or a rim lying on a face would split at every sample.
+    // A level chord or one clear of the overlap adds no height.
+    let live = |w: &[V3]| {
+        let dp = geom::sub(w[1], w[0]);
+        at(dp, frame.z).abs() > 1e-9 && ray_meets_box(w[0], dp, 1., &region, COORD_FLOOR)
+    };
+    for (side, other) in [(&mine, &theirs), (&theirs, &mine)]
         .into_iter()
-        .flatten();
-    for e in theirs.edges.iter().chain(extra).filter(|e| e.straight) {
-        for w in e.points.windows(2) {
-            if let Some(dir) = geom::unit(geom::sub(w[1], w[0])) {
-                let hits = rays.hits(w[0], dir, geom::dist(w[0], w[1]))?;
-                hs.extend(
-                    hits.iter()
-                        .map(|hit| at(geom::add(w[0], geom::scale(dir, hit.t)), frame.z)),
-                );
+        .chain((internal && mine.curved).then_some((&mine, &mine)))
+    {
+        for e in side
+            .edges
+            .iter()
+            .filter(|e| e.straight || (split && other.curved))
+        {
+            for w in e.points.windows(2).filter(|w| e.straight || live(w)) {
+                let p = w[0];
+                let Some(dir) = geom::unit(geom::sub(w[1], p)) else {
+                    continue;
+                };
+                let span = geom::dist(p, w[1]);
+                let ts: Vec<_> = match other.rays {
+                    Some(r) => r.hits(p, dir, span)?.into_iter().map(|hit| hit.t).collect(),
+                    None => probe
+                        .intervals(p, dir, span)?
+                        .into_iter()
+                        .flat_map(|(a, b)| [a, b])
+                        .collect(),
+                };
+                for t in ts {
+                    if e.straight || (1e-9 < t && t < span - 1e-9) {
+                        hs.push(at(geom::add(p, geom::scale(dir, t)), frame.z));
+                    }
+                }
             }
         }
     }
@@ -891,7 +1006,7 @@ fn measured_in(
         }
         let mut ss = widths.clone();
         for e in mine.edges.iter().chain(&theirs.edges) {
-            ss.extend(crossings(e, frame.z, h, frame.x));
+            ss.extend(crossings(e, frame.z, h).map(|p| at(p, frame.x)));
         }
         ss.extend(
             plane_breaks_in(&mine, &theirs, frame.z, h, pairs.as_deref())
@@ -916,7 +1031,7 @@ fn measured_in(
         if !projected.is_empty() {
             let guards: Vec<_> = projected
                 .iter()
-                .flat_map(|e| crossings(e, frame.z, h, frame.x))
+                .flat_map(|e| crossings(e, frame.z, h).map(|p| at(p, frame.x)))
                 .collect();
             // A remote edge cannot bend the integral. For the two-point
             // rule split only when a sample would actually graze one.
@@ -1642,24 +1757,21 @@ fn turning_points(points: &[V3], axis: V3) -> Vec<f64> {
     out
 }
 
-/// Where an edge crosses the plane `axis · p = x`, as coordinates along *across*: found between
-/// its samples, then, on a curve, solved on the curve itself.
-fn crossings(edge: &Polyline<'_>, axis: V3, x: f64, across: V3) -> Vec<f64> {
-    let mut out = Vec::new();
-    for w in edge.points.windows(2) {
+/// Plane crossings found between samples and refined on the curve itself.
+fn crossings(edge: &Polyline<'_>, axis: V3, x: f64) -> impl Iterator<Item = V3> {
+    edge.points.windows(2).filter_map(move |w| {
         let (p, q) = (w[0], w[1]);
         let (dp, dq) = (geom::dot(p, axis) - x, geom::dot(q, axis) - x);
         if dp * dq > 0.0 || dp == dq {
-            continue;
+            return None;
         }
         let linear = geom::add(p, geom::scale(geom::sub(q, p), dp / (dp - dq)));
         let at = match edge.curve {
             None => linear,
             Some(curve) => on_curve(curve, p, q, axis, x).unwrap_or(linear),
         };
-        out.push(geom::dot(at, across));
-    }
-    out
+        Some(at)
+    })
 }
 
 /// The point of *curve* between its points *p* and *q* where `axis · point = x`, by bisection.
@@ -3027,6 +3139,365 @@ pub(crate) mod tests {
         let part = crate::sweep::extrude_face(&sheet, 0, [0.0; 3], [0.0, 0.0, z1 - z0]).unwrap();
         assert!(part.solid_is_geometrically_valid(0));
         part
+    }
+
+    #[test]
+    fn tilted_cylinder_tip_between_sampling_lines_771() {
+        let tilt = [
+            [0.6, 0.0, 0.8, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [-0.8, 0.0, 0.6, 0.0],
+        ];
+        let tip = cylinder_part(1.0, 0.0, 10.0).transformed(&tilt).unwrap();
+        let axes = ([1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
+        let ring = |radius, i| {
+            let frame = Frame::new([0.; 3], axes.0, axes.1, axes.2);
+            let curve = Curve::Circle { frame, radius };
+            let p = [radius, 0., 0.];
+            let samples = crate::sampling::sample_edge(&curve, p, p, true, true);
+            Edge::new(curve, p, p, (i, i), true, samples)
+        };
+        let loops = [(0, true), (1, false)].map(|edge| crate::brep::Loop::new(vec![edge]));
+        let tube = extruded_sheet(
+            axes,
+            vec![ring(1., 0), ring(0.5, 1)],
+            loops.into(),
+            [0., 0., 10.],
+        )
+        .transformed(&tilt)
+        .unwrap();
+        let (s, c) = 0.37_f64.sin_cos();
+        let rotate = [[1.0, 0.0, 0.0, 0.0], [0.0, c, -s, 0.0], [0.0, s, c, 0.0]];
+
+        // In disk coordinate u and axial distance t, x = .8t + .6u, z = .6t - .8u.
+        // Integrate the positive axial length times 2 sqrt(r²-u²) analytically.
+        // The upper bound on t switches from the box top to the end at u = split.
+        let cap = |r: f64, x: f64, top: f64| {
+            let split = ((6.0 - top) / 0.8).clamp(-r, r);
+            let integral = |k: f64, lo: f64, hi: f64| {
+                let primitive = |u: f64| {
+                    let h = (r * r - u * u).sqrt();
+                    -2.0 * h.powi(3) / 3.0 - k * (u * h + r * r * (u / r).asin())
+                };
+                primitive(hi) - primitive(k.clamp(lo, hi))
+            };
+            integral(0.6 * x - 0.8 * top, -r, split) / 0.48
+                + 0.75 * integral((x - 8.0) / 0.6, split, r)
+        };
+        for (part, hollow) in [(&tip, false), (&tube, true)] {
+            let moved = part.transformed(&rotate).unwrap();
+            for x in [7.5, 7.9, 8.2, 8.45, 8.5, 8.58] {
+                for (far, top) in [
+                    (12., 10.),
+                    (12., 6.5),
+                    (12., 5.5),
+                    (8.55, 10.),
+                    (8.59, 6.5),
+                    (12., 30.),
+                    (30., 10.),
+                    (30., 30.),
+                ] {
+                    let (lo, hi) = if x < far { (x, far) } else { (far, x) };
+                    let volume = |r| cap(r, lo, top) - cap(r, hi, top);
+                    let expected = volume(1.) - if hollow { volume(0.5) } else { 0. };
+                    let check = |body: &crate::Part, probe: Probe<'_>| {
+                        let solid = Classifier::for_solid(body, 0);
+                        let v = common_volume(&solid, &probe).unwrap();
+                        assert!(
+                            (v / expected - 1.0).abs() <= 1e-6,
+                            "x={x} far={far} top={top} hollow={hollow}: {v} vs {expected}"
+                        );
+                        assert!(!fills_at_most(&solid, &probe, 0.0));
+                    };
+                    let b = Bounds {
+                        min: [x, -5., -5.],
+                        max: [far, 5., top],
+                    };
+                    // A prism's loop can also run backwards.
+                    check(part, Probe::Prism(box_prism(b.min, b.max)));
+                    if x >= far {
+                        continue;
+                    }
+                    check(part, Probe::Box(b));
+                    let block = box_part(b.min, b.max);
+                    check(part, Probe::Solid(RayCaster::for_solid(&block, 0)));
+                    check(&block, Probe::Solid(RayCaster::for_solid(part, 0)));
+                    let tool = block.transformed(&rotate).unwrap();
+                    check(&moved, Probe::Solid(RayCaster::for_solid(&tool, 0)));
+                }
+            }
+        }
+
+        // The long side stays on X, so the cutting plane is oblique to
+        // both axes of a slice. At z >= 6.3, integrate the axial length
+        // 4/3 (u - k) against 2 sqrt(1 - u²) from k to 1, with u reversed.
+        let block = box_part([-2., -2., 6.3], [9.6, 2., 7.8])
+            .transformed(&rotate)
+            .unwrap();
+        let moved = tip.transformed(&rotate).unwrap();
+        let probe = Probe::Solid(RayCaster::for_solid(&block, 0));
+        let v = common_volume(&Classifier::for_solid(&moved, 0), &probe).unwrap();
+        let k = 0.375_f64;
+        let h = (1. - k * k).sqrt();
+        let expected = 4. / 3. * (2. / 3. * h.powi(3) - k * (k.acos() - k * h));
+        assert!((v / expected - 1.).abs() <= 1e-6, "{v} vs {expected}");
+    }
+
+    #[test]
+    fn torus_seam_does_not_hide_a_thin_cap_771() {
+        // The two seams of a complete torus meet at the outer equator.
+        let (x, y, z) = ([1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
+        let frame = Frame::new([0.; 3], x, y, z);
+        let circle = |frame, radius| {
+            let curve = Curve::Circle { frame, radius };
+            let p = [4., 0., 0.];
+            let samples = crate::sampling::sample_edge(&curve, p, p, true, true);
+            Edge::new(curve, p, p, (0, 0), true, samples)
+        };
+        let edges = vec![
+            circle(frame, 4.),
+            circle(Frame::new([3., 0., 0.], x, z, [0., -1., 0.]), 1.),
+        ];
+        let seam = crate::brep::Loop::new(vec![(0, false), (1, false), (0, true), (1, true)]);
+        let face = crate::brep::Face::new(
+            Surface::Torus {
+                frame,
+                major: 3.,
+                minor: 1.,
+            },
+            vec![seam],
+        );
+        let torus = crate::Part::new(vec![face], edges, vec![crate::brep::Solid::new(vec![0])]);
+        let (s, c) = 20_f64.to_radians().sin_cos();
+        let (t, d) = 37_f64.to_radians().sin_cos();
+        let rotated = torus
+            .transformed(&[
+                [d, 0., t, 0.],
+                [s * t, c, -s * d, 0.],
+                [-c * t, s, c * d, 0.],
+            ])
+            .unwrap();
+        let solid = Classifier::for_solid(&rotated, 0);
+        let min = [3.3759066301418788, -10., -10.];
+        let max = [10.; 3];
+        let block = box_part(min, max);
+        for probe in [
+            Probe::Box(Bounds { min, max }),
+            Probe::Prism(box_prism(min, max)),
+            Probe::Solid(RayCaster::for_solid(&block, 0)),
+        ] {
+            let v = common_volume(&solid, &probe).unwrap();
+            // Independent integral and OpenCascade agree. Preserve the accuracy
+            // of the original unsplit slab (relative error 6.98311e-4).
+            assert!((v / 0.002731555761759458 - 1.).abs() <= 6.98311e-4, "{v}");
+        }
+    }
+
+    #[test]
+    fn a_fillet_crossing_is_not_a_cylinder_rim_771() {
+        use crate::brep::{Face, Loop, Solid};
+
+        // A boss on a plate, with a 2 mm root fillet and a 1 mm top fillet.
+        let mut plate = box_part([-15., -15., -5.], [15., 15., 0.]);
+        let (x, y, z) = ([1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
+        let axis = |h| Frame::new([0., 0., h], x, y, z);
+        let points = [[7., 0., 0.], [5., 0., 2.], [5., 0., 9.], [4., 0., 10.]];
+        let circle = |frame, radius, i: usize, j: usize| {
+            let curve = Curve::Circle { frame, radius };
+            let (p, q) = (points[i], points[j]);
+            let samples = crate::sampling::sample_edge(&curve, p, q, true, i == j);
+            Edge::new(curve, p, q, (8 + i, 8 + j), true, samples)
+        };
+        let rim = plate.edges.len();
+        for (i, &[r, _, h]) in points.iter().enumerate() {
+            plate.edges.push(circle(axis(h), r, i, i));
+        }
+        plate.faces[1].loops.push(Loop::new(vec![(rim, false)]));
+        let seam = plate.edges.len();
+        plate.edges.extend([
+            circle(Frame::new([7., 0., 2.], x, [0., 0., -1.], y), 2., 0, 1),
+            line_edge(points[1], points[2], (9, 10)),
+            circle(Frame::new([4., 0., 9.], x, z, [0., -1., 0.]), 1., 2, 3),
+        ]);
+        for (i, surface) in [
+            Surface::Torus {
+                frame: Frame::new([0., 0., 2.], x, [0., -1., 0.], [0., 0., -1.]),
+                major: 7.,
+                minor: 2.,
+            },
+            Surface::Cylinder {
+                frame: axis(0.),
+                radius: 5.,
+            },
+            Surface::Torus {
+                frame: axis(9.),
+                major: 4.,
+                minor: 1.,
+            },
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let lp = Loop::new(vec![
+                (rim + i, true),
+                (seam + i, true),
+                (rim + i + 1, false),
+                (seam + i, false),
+            ]);
+            let mut face = Face::new(surface, vec![lp]);
+            face.reversed = i == 0;
+            plate.faces.push(face);
+        }
+        plate.faces.push(Face::new(
+            Surface::Plane { frame: axis(10.) },
+            vec![Loop::new(vec![(rim + 3, true)])],
+        ));
+        let solid = Solid::new((0..plate.faces.len()).collect());
+        let part = crate::Part::new(plate.faces, plate.edges, vec![solid]);
+        assert!(part.solid_is_geometrically_valid(0));
+
+        let [(sx, cx), (sy, cy), (sz, cz)] = [10_f64, 20., 30.].map(|a| a.to_radians().sin_cos());
+        let boss = part
+            .transformed(&[
+                [cy * cz, -cy * sz, sy, 0.],
+                [cx * sz + sx * sy * cz, cx * cz - sx * sy * sz, -sx * cy, 0.],
+                [sx * sz - cx * sy * cz, sx * cz + cx * sy * sz, cx * cy, 0.],
+            ])
+            .unwrap();
+        let block = box_part(
+            [-21.964760592763263, -21.505166306917396, 10.744554867920872],
+            [20.25465987613492, 22.321045862750076, 11.844554867920872],
+        );
+        let (s, c) = 0.37_f64.sin_cos();
+        let rot = [[1., 0., 0., 0.], [0., c, -s, 0.], [0., s, c, 0.]];
+        let boss = boss.transformed(&rot).unwrap();
+        let block = block.transformed(&rot).unwrap();
+        let probe = Probe::Solid(RayCaster::for_solid(&block, 0));
+        let v = common_volume(&Classifier::for_solid(&boss, 0), &probe).unwrap();
+        // OpenCascade reference. Do not lose any more of the rounded cap
+        // than the original slab rule did in this orientation.
+        let reference = 0.10549931249977089;
+        let original = 0.05532927270854771;
+        assert!(
+            (v - reference).abs() <= reference - original + 1e-6 * reference,
+            "{v}"
+        );
+    }
+
+    #[test]
+    fn touching_tools_share_no_volume_at_concave_edges_771() {
+        use crate::Part;
+        use crate::brep::{Face, Loop, Solid};
+
+        // Join two extrusions at their common cap planes. For a cut, turn
+        // the inner shell inside out. The shared caps become holes in the base.
+        fn join(mut base: Part, mut inner: Part, cut: bool, caps: &[(usize, usize)]) -> Part {
+            if cut {
+                inner.reverse_faces(&inner.solids[0].faces.clone(), true);
+            }
+            let offset = base.edges.len();
+            for e in &mut inner.edges {
+                e.vertices.0 += offset;
+                e.vertices.1 += offset;
+            }
+            base.edges.extend(inner.edges);
+            for (i, mut face) in inner.faces.into_iter().enumerate() {
+                for (edge, _) in face.loops.iter_mut().flat_map(|lp| &mut lp.edges) {
+                    *edge += offset;
+                }
+                if let Some(&(_, cap)) = caps.iter().find(|&&(j, _)| j == i) {
+                    base.faces[cap].loops.extend(face.loops);
+                } else {
+                    base.faces.push(face);
+                }
+            }
+            let solid = Solid::new((0..base.faces.len()).collect());
+            let part = Part::new(base.faces, base.edges, vec![solid]);
+            assert!(part.solid_is_geometrically_valid(0));
+            part
+        }
+        let check = |part: &Part, tool: &Part| {
+            let solid = Classifier::for_solid(part, 0);
+            let probe = Probe::Solid(RayCaster::for_solid(tool, 0));
+            let volume = common_volume(&solid, &probe);
+            let empty = fills_at_most(&solid, &probe, 0.0);
+            assert_eq!((volume, empty), (Some(0.0), true));
+        };
+        // The plug shoulder sits flush against the end of the bushing.
+        let shaft = || cylinder_part(5., 0., 10.);
+        let bush = join(cylinder_part(8., 0., 10.), shaft(), true, &[(0, 0), (1, 1)]);
+        let plug = join(cylinder_part(8., -3., 0.), shaft(), false, &[(0, 1)]);
+        // The two STEP placements, as rotations about X, Y and Z in degrees.
+        let rotation = |angles: [f64; 3]| {
+            let [(sx, cx), (sy, cy), (sz, cz)] = angles.map(|a| a.to_radians().sin_cos());
+            [
+                [cy * cz, -cy * sz, sy, 0.],
+                [cx * sz + sx * sy * cz, cx * cz - sx * sy * sz, -sx * cy, 0.],
+                [sx * sz - cx * sy * cz, sx * cz + cx * sy * sz, cx * cy, 0.],
+            ]
+        };
+        let tilt = rotation([25., 10., 0.]);
+        check(
+            &bush.transformed(&tilt).unwrap(),
+            &plug.transformed(&tilt).unwrap(),
+        );
+
+        // L-shaped pocket with five rounded corners and one sharp inside corner.
+        let points = [
+            (22, 20),
+            (48, 20),
+            (50, 22),
+            (50, 28),
+            (48, 30),
+            (30, 30),
+            (30, 48),
+            (28, 50),
+            (22, 50),
+            (20, 48),
+            (20, 22),
+        ]
+        .map(|(x, y)| [f64::from(x), f64::from(y), 0.]);
+        let frame = |origin| Frame::new(origin, [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
+        let mut edges = Vec::new();
+        for (i, &p) in points.iter().enumerate() {
+            let j = (i + 1) % points.len();
+            let q = points[j];
+            if p[0] == q[0] || p[1] == q[1] {
+                edges.push(line_edge(p, q, (i, j)));
+            } else {
+                // The centre of the counterclockwise quarter circle is
+                // half a chord to the left of its midpoint.
+                let [dx, dy, _] = geom::sub(q, p);
+                let centre = geom::scale(geom::add(geom::add(p, q), [-dy, dx, 0.]), 0.5);
+                let arc = Curve::Circle {
+                    frame: frame(centre),
+                    radius: 2.,
+                };
+                let samples = crate::sampling::sample_edge(&arc, p, q, true, false);
+                edges.push(Edge::new(arc, p, q, (i, j), true, samples));
+            }
+        }
+        let lp = Loop::new((0..edges.len()).map(|i| (i, true)).collect());
+        let face = Face::new(
+            Surface::Plane {
+                frame: frame([0.; 3]),
+            },
+            vec![lp],
+        );
+        let sheet = Part::new(vec![face], edges, vec![]);
+        let insert =
+            || crate::sweep::extrude_face(&sheet, 0, [0., 0., 10.], [0., 0., 10.]).unwrap();
+        let pocket = join(
+            box_part([0.; 3], [70., 70., 20.]),
+            insert(),
+            true,
+            &[(1, 1)],
+        );
+        let tilt = rotation([10., 20., 30.]);
+        let pocket = pocket.transformed(&tilt).unwrap();
+        let tool = insert().transformed(&tilt).unwrap();
+        check(&pocket, &tool);
+        check(&tool, &pocket);
     }
 
     fn hollow_box_part(outer: (V3, V3), inner: (V3, V3)) -> crate::Part {
