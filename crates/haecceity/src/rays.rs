@@ -702,7 +702,7 @@ impl<'a> RayCaster<'a> {
             }
             // The polyline only finds the edges near; the distance that decides is the curve's,
             // at the tolerance OpenCascade's intersector is loaded with.
-            let (c, between_ends) = nearest_on_edge(edge, q);
+            let (c, between_ends, end) = nearest_on_edge(edge, q);
             let d = geom::dist(c, q);
             on_edge |= d <= COORD_FLOOR;
             if in_band.is_none() {
@@ -716,7 +716,7 @@ impl<'a> RayCaster<'a> {
                 } else {
                     None
                 };
-                in_band = stray.map(|s| Contact::Band(e, COORD_FLOOR + s));
+                in_band = stray.map(|s| (e, COORD_FLOOR + s, end));
             }
             // Nearer an end than the point is to the curve, the sliver is too thin to hold it.
             let clear_of_ends = between_ends
@@ -744,10 +744,76 @@ impl<'a> RayCaster<'a> {
             return Some(Contact::Edge { inside });
         }
         if inside {
-            Some(Contact::Interior)
-        } else {
-            in_band
+            return Some(Contact::Interior);
         }
+        let (e, band, end) = in_band?;
+        // A loose edge's band can cover a crack along it, but cannot continue round
+        // its end past a tight trim (FTC-11's arc 4 and generator 93 on cylinder 35).
+        // Only for crossings: standalone visibility queries keep their own tolerance.
+        if across
+            && let Some(vertex) = end
+            && part.edge_faces()[e].len() == 2
+            && near
+                .iter()
+                .any(|&(other, c, _)| other != e && self.past_corner(i, q, vertex, other, c))
+        {
+            return None;
+        }
+        Some(Contact::Band(e, band))
+    }
+
+    /// The band edge's nearest point must be the very corner shared with the
+    /// straight boundary. Its foot *c* is already clear of both ends (`near`):
+    /// never extend a side through a vertex or across a narrow face.
+    fn past_corner(&self, i: usize, q: V3, vertex: usize, other: usize, c: V3) -> bool {
+        let part = self.part;
+        let edge = &part.edges[other];
+        let geom::Curve::Line { dir, .. } = edge.curve else {
+            return false;
+        };
+        if edge.is_closed() || (vertex != edge.vertices.0 && vertex != edge.vertices.1) {
+            return false;
+        }
+        // A folded support need not invert to the right sheet. Check the
+        // fit on both analytic surfaces here as well as at the line's ends.
+        let owners = &part.edge_faces()[other];
+        if owners.len() != 2 {
+            return false;
+        }
+        let mut tolerance = self.crack(other);
+        for &f in owners {
+            let surface = &part.faces[f].surface;
+            if !exact(surface) {
+                return false;
+            }
+            let Some((u, v)) = surface.parameters(c, None) else {
+                return false;
+            };
+            tolerance = tolerance.max(geom::dist(c, surface.value(u, v)));
+        }
+        // Left of the boundary walk points into the face (as in Part::arc_at).
+        // A seam has two walks and no outside.
+        let mut uses = part.faces[i]
+            .loops
+            .iter()
+            .flat_map(|lp| &lp.edges)
+            .filter(|&&(k, _)| k == other);
+        let (Some(&(_, forward)), None) = (uses.next(), uses.next()) else {
+            return false;
+        };
+        let Some(n) = part.normal_at_point(i, c) else {
+            return false;
+        };
+        let Some(left) = geom::unit(geom::cross(n, dir)) else {
+            return false;
+        };
+        let side = geom::dot(geom::sub(q, c), left);
+        let outside = if forward == edge.same_sense {
+            -side
+        } else {
+            side
+        };
+        outside > COORD_FLOOR + tolerance
     }
 }
 
@@ -887,11 +953,12 @@ fn exact(surface: &Surface) -> bool {
 }
 
 /// The point of an edge nearest *q*, and whether it lies between the edge's ends (else it is
-/// the nearer end).
-fn nearest_on_edge(edge: &Edge, q: V3) -> (V3, bool) {
+/// the nearer end). Also return the vertex at an end, including when inversion
+/// clamps to the curve's endpoint, which can differ from the vertex in space.
+fn nearest_on_edge(edge: &Edge, q: V3) -> (V3, bool, Option<usize>) {
     let t = edge.curve.parameter(q);
     if edge.is_closed() {
-        return (edge.curve.value(t), true);
+        return (edge.curve.value(t), true, None);
     }
     let (a, b) = edge_interval(&edge.curve, edge.start, edge.end, edge.same_sense, false);
     let (lo, hi) = (a.min(b), a.max(b));
@@ -900,11 +967,18 @@ fn nearest_on_edge(edge: &Edge, q: V3) -> (V3, bool) {
         .period()
         .map_or(t, |period| lo + (t - lo).rem_euclid(period));
     if (lo..=hi).contains(&t) {
-        (edge.curve.value(t), true)
+        let vertex = if t == a {
+            Some(edge.vertices.0)
+        } else if t == b {
+            Some(edge.vertices.1)
+        } else {
+            None
+        };
+        (edge.curve.value(t), true, vertex)
     } else if geom::dist(edge.start, q) <= geom::dist(edge.end, q) {
-        (edge.start, false)
+        (edge.start, false, Some(edge.vertices.0))
     } else {
-        (edge.end, false)
+        (edge.end, false, Some(edge.vertices.1))
     }
 }
 
