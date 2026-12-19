@@ -6,6 +6,10 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ## Unreleased
 
+### Changed
+
+- **Format change. Freeform faces now share one continuity group list (#736).** Recognition/7 and evidence/2 write each group once in `continuity_groups`. Each face gives its `continuity_group_id` instead of a `continuity_group` list. Direct links are unchanged. For 1,024 connected faces the two documents together write 2,048 member indices, down from 3,145,728. Fingerprints move to /6 so earlier readers refuse the new recognition output. `correspond` still reads /4 and /5.
+
 ### Fixed
 
 - **Tilted recesses and passages far from zero are no longer lost to direction rounding (#741).** At 21 m, rounding the run direction to six decimal places could move the feature by more than the allowed 0.002 mm. We now write extra places only when needed and check the positions again in file coordinates. On the reported part, `evidence` finds the recess in all 40 placements at 21 m, up from 3, and in all 40 with an extra 27° turn, up from 2.

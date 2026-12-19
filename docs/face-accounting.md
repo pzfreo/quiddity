@@ -1,7 +1,7 @@
 # Face accounting (recognition document 6)
 
 Every newly emitted document, including `quiddity serve`'s `result.document`, uses
-`quiddity-rust/recognition/6`. `face_accounting` is an array of exactly `face_count`
+`quiddity-rust/recognition/7`. `face_accounting` is an array of exactly `face_count`
 objects: array index is the original file face index. Accounting itself does not change record order, IDs, parameters, face claims,
 fingerprints or evidence status. Precedence is:
 

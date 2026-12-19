@@ -1,20 +1,22 @@
-# Evidence document, version 1
+# Evidence document, version 2
 
 `quiddity evidence part.step` and Python `quiddity.evidence(step)` emit
-`quiddity-rust/evidence/1`. This is the owned JSON form of the root crate's
+`quiddity-rust/evidence/2`. This is the owned JSON form of the root crate's
 `RecognitionEvidence`, available to Rust through `evidence_view::document(&part, framed)`.
-It is additive: recognition/6 and fingerprints/3 are unchanged.
+Version 2 replaces each freeform record's `continuity_group` list with a
+`continuity_group_id` into this run's [group table](recognition-7.md).
 
 The top-level fields are:
 
 | Field | Meaning |
 | --- | --- |
-| `schema_version` | `quiddity-rust/evidence/1` |
+| `schema_version` | `quiddity-rust/evidence/2` |
 | `coordinate_space` | `file` by default; `part` with `--framed` / `framed=True` |
 | `frame` | null by default; inferred origin, x/y/z axes and gauge in file coordinates when framed |
 | `face_count` | Number of input faces; all face indices are zero based |
 | `face_sources` | Array indexed by face: `{entity, instance}` identifies the original STEP `#entity` and its placed instance, or null for geometry without source identity |
 | `edge_sources` | Array indexed by edge (haecceity's edge numbering, as PMI edge anchors and `quiddity parts` count them): `{entity, instance}` identifies the original STEP `EDGE_CURVE` `#entity` and its placed instance, or null |
+| `continuity_groups` | Freeform components in this run, omitted when empty |
 | `features` | Accepted evidence features and section-recess refusal records |
 | `candidates` | Rejected candidates and the transitive closure of their reconciliation links |
 | `rejected_candidates` | Positions in `candidates` |
@@ -43,7 +45,7 @@ existing Rust evidence view.
 The evidence view retains its own physical-family registry and section-recess
 aggregation: recess source families are represented by `section_recesses`,
 `passages` names section passages, and oriented families retain their names.
-It is not a one-to-one enumeration of recognition/6 records. Evidence IDs and
+It is not a one-to-one enumeration of recognition/7 records. Evidence IDs and
 order belong to this run; never join the two documents by array position or
 assume the same family-local index after oriented-family merging.
 
@@ -51,7 +53,7 @@ Default evidence recognises directly in file coordinates, as the old caller-spac
 evidence API did. Framed evidence transforms the loaded geometry into an inferred
 part frame before recognition; records then use that local frame. Both preserve
 exactly the input face numbering. Framed requests refuse when the frame cannot
-be inferred. This differs from recognition/6, whose records always use file
+be inferred. This differs from recognition/7, whose records always use file
 coordinates and whose frame is provenance only.
 
 ## Face index order is a contract
