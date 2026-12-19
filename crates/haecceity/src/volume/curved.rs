@@ -179,7 +179,9 @@ impl<'a> Splines<'a> {
         other: &Side<'_>,
         z: V3,
         hs: &mut Vec<f64>,
+        section: Option<&Section>,
     ) -> Option<()> {
+        let base = self.0.len();
         for edge in &side.edges {
             let Some(Curve::Nurbs(curve)) = edge.curve else {
                 continue;
@@ -211,6 +213,12 @@ impl<'a> Splines<'a> {
                     hs.extend([b, c]);
                 }
             }
+        }
+        // On a verified pair of barrels the true intersection in each
+        // slice comes from equating the two chords. Keeping a second,
+        // approximate trim there would create a spurious narrow panel.
+        if matches!(section, Some(Section::Cross { .. })) {
+            self.0.truncate(base);
         }
         Some(())
     }
@@ -300,12 +308,7 @@ pub(super) fn heights(side: &Side<'_>, other: &Side<'_>, z: V3, hs: &mut Vec<f64
                 }
                 continue;
             }
-            Surface::Freeform { ref surface, .. }
-                if planar(surface)
-                    && side.edges.iter().all(|e| e.straight || e.curve.is_some()) =>
-            {
-                continue;
-            }
+            Surface::Freeform { ref surface, .. } if planar(surface) => continue,
             _ => return None,
         };
         if !matches!(s, Surface::Sphere { .. }) && norm(cross(c.z, z)) > PARALLEL {
@@ -421,10 +424,119 @@ pub(super) fn widths(
     circular
 }
 
+// At a pipe junction the spline in the file approximates the intersection.
+// A ray inside that tolerance band may have odd parity. When two outward
+// barrels have crossing axes and four full end disks clear of the crossing,
+// the material is their union. Normal to both axes the chords are concentric.
+pub(super) struct Barrel {
+    mid: f64,
+    radius: f64,
+    ends: Span,
+}
+
+fn crossed(rays: &RayCaster<'_>, frame: Frame) -> Option<Section> {
+    let part = rays.part;
+    let owner = part.faces[*rays.faces.first()?].solid?;
+    if part.solids.get(owner)?.faces.len() != rays.faces.len() {
+        return None;
+    }
+    let mut caps = [Vec::new(), Vec::new()];
+    let mut barrels = [false; 2];
+    let mut walls: [Option<(f64, f64, f64)>; 2] = [None, None];
+    for &f in &rays.faces {
+        let face = &part.faces[f];
+        if face.solid != Some(owner) {
+            return None;
+        }
+        let (c, r, cap) = match face.surface {
+            Surface::Cylinder { frame: c, radius } if !face.reversed => (c, radius, false),
+            Surface::Plane { frame: p } => {
+                let &[e] = part.face_edges(f).as_slice() else {
+                    return None;
+                };
+                let edge = &part.edges[e];
+                let Curve::Circle { frame: c, radius } = edge.curve else {
+                    return None;
+                };
+                if !edge.is_closed()
+                    || norm(cross(p.z, c.z)) > PARALLEL
+                    || dot(sub(c.origin, p.origin), p.z).abs() > 1e-9
+                {
+                    return None;
+                }
+                (c, radius, true)
+            }
+            _ => return None,
+        };
+        let k = [frame.x, frame.z]
+            .iter()
+            .position(|&n| norm(cross(c.z, n)) < PARALLEL)?;
+        let centre = frame.dir_to_local(c.origin);
+        let profile = (centre[2 - 2 * k], centre[1], r);
+        if let Some((m, y, radius)) = walls[k] {
+            if (m - profile.0).abs() > 1e-9
+                || (y - profile.1).abs() > 1e-9
+                || (radius - r).abs() > 1e-9
+            {
+                return None;
+            }
+        } else {
+            walls[k] = Some(profile);
+        }
+        if cap {
+            let axis = [frame.x, frame.z][k];
+            let Surface::Plane { frame: p } = face.surface else {
+                return None;
+            };
+            let positive = (dot(p.z, axis) > 0.) != face.reversed;
+            caps[k].push((centre[2 * k], positive));
+        } else {
+            barrels[k] = true;
+        }
+    }
+    let make = |k: usize| {
+        let (mid, _, radius) = walls[k]?;
+        let (centre, _, other) = walls[1 - k]?;
+        let &[(a, plus), (b, other_plus)] = caps[k].as_slice() else {
+            return None;
+        };
+        let ends = if plus { (b, a) } else { (a, b) };
+        if !barrels[k] || plus == other_plus || ends.0 >= centre - other || ends.1 <= centre + other
+        {
+            return None;
+        }
+        Some(Barrel { mid, radius, ends })
+    };
+    let y = walls[0]?.1;
+    if (y - walls[1]?.1).abs() > 1e-9 {
+        return None;
+    }
+    Some(Section::Cross {
+        along_x: make(0)?,
+        along_z: make(1)?,
+        y,
+    })
+}
+
+impl Barrel {
+    fn chord_squared(&self, axis: f64, across: f64) -> f64 {
+        if axis < self.ends.0 || axis > self.ends.1 {
+            return 0.;
+        }
+        let d = across - self.mid;
+        ((self.radius - d) * (self.radius + d)).max(0.)
+    }
+}
+
 // On a complete ball or circular cone evaluate chords directly in
 // section coordinates. A world-space ray close to the pole can round
 // to a double hit, and near the apex the seam can swallow a crossing.
-pub(super) enum Disk {
+pub(super) enum Section {
+    Cross {
+        along_x: Barrel,
+        along_z: Barrel,
+        y: f64,
+    },
     Ball {
         centre: V3,
         radius: f64,
@@ -437,8 +549,17 @@ pub(super) enum Disk {
     },
 }
 
-impl Disk {
+impl Section {
     pub(super) fn of(side: &Side<'_>, frame: Frame) -> Option<Self> {
+        if !side.curved_faces.is_empty()
+            && side
+                .edges
+                .iter()
+                .any(|e| matches!(e.curve, Some(Curve::Nurbs(_))))
+            && let Some(pair) = crossed(side.rays?, frame)
+        {
+            return Some(pair);
+        }
         let &[id] = side.curved_faces.as_slice() else {
             return None;
         };
@@ -535,8 +656,34 @@ impl Disk {
         })
     }
 
+    pub(super) fn junction(&self, h: f64, ss: &mut Vec<f64>) {
+        if let Self::Cross {
+            along_x, along_z, ..
+        } = self
+        {
+            let q = along_z.radius.powi(2) - along_x.chord_squared(along_z.mid, h);
+            if q >= 0. {
+                ss.extend([along_z.mid - q.sqrt(), along_z.mid + q.sqrt()]);
+            }
+        }
+    }
+
     pub(super) fn intervals(&self, h: f64, x: f64, start: f64) -> Vec<Span> {
         let ([cx, cy, _], r) = match *self {
+            Self::Cross {
+                ref along_x,
+                ref along_z,
+                y,
+            } => {
+                let w = along_x
+                    .chord_squared(x, h)
+                    .max(along_z.chord_squared(h, x))
+                    .sqrt();
+                if w == 0. {
+                    return Vec::new();
+                }
+                return vec![(y - start - w, y - start + w)];
+            }
             Self::Ball { centre, radius } => {
                 let t = h - centre[2];
                 if t.abs() >= radius {

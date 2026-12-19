@@ -869,11 +869,19 @@ fn measured_in(
     let bad = || unres.get() || active.is_some_and(|s| s.doubt.get());
     let lines = Cell::new(0);
     let bounded = internal || curved;
-    let disk = members
+    let section = members
         .is_empty()
-        .then(|| curved::Disk::of(&mine, frame))
+        .then(|| curved::Section::of(&mine, frame))
         .flatten();
-    let tool_disk = curved::Disk::of(&theirs, frame);
+    let tool_section = curved::Section::of(&theirs, frame);
+    // A sphere's meridian seam is not a trim. Intersecting it with
+    // every chord plane would create a separate slab for each chord.
+    if matches!(section, Some(curved::Section::Ball { .. })) {
+        mine.edges.clear();
+    }
+    if matches!(tool_section, Some(curved::Section::Ball { .. })) {
+        theirs.edges.clear();
+    }
     let length = |h: f64, s: f64, spans: Option<&mut Vec<Span>>| {
         // One unanswered line already refuses this whole pass. Later samples
         // cannot restore an answer, and the accumulated numbers will be discarded:
@@ -899,7 +907,7 @@ fn measured_in(
             geom::add(geom::scale(frame.z, h), geom::scale(frame.x, s)),
             geom::scale(frame.y, start),
         );
-        let probed = match (probe, active, &tool_disk) {
+        let probed = match (probe, active, &tool_section) {
             (_, _, Some(c)) => Some(c.intervals(h, s, start)),
             (Probe::Solid(p), Some(st), _) => intervals_on(p, origin, frame.y, reach, Some(st)),
             _ => probe.intervals(origin, frame.y, reach),
@@ -910,7 +918,7 @@ fn measured_in(
         if curved && probed.as_ref().is_some_and(|spans| spans.is_empty()) {
             return [0.; 2];
         }
-        let material = if let Some(c) = &disk {
+        let material = if let Some(c) = &section {
             Some(c.intervals(h, s, start))
         } else if members.is_empty() {
             intervals_on(rays, origin, frame.y, reach, active)
@@ -976,8 +984,8 @@ fn measured_in(
     }
     let mut splines = curved::Splines::new();
     if curved {
-        splines.add(&mine, &theirs, frame.z, &mut hs)?;
-        splines.add(&theirs, &mine, frame.z, &mut hs)?;
+        splines.add(&mine, &theirs, frame.z, &mut hs, section.as_ref())?;
+        splines.add(&theirs, &mine, frame.z, &mut hs, tool_section.as_ref())?;
     }
     let supported = !curved
         || !members.is_empty()
@@ -1066,6 +1074,9 @@ fn measured_in(
         }
         let mut ss = widths.clone();
         splines.widths(frame, h, &mut ss);
+        for shape in section.iter().chain(&tool_section) {
+            shape.junction(h, &mut ss);
+        }
         let mut circles = Vec::new();
         let circular = curved && members.is_empty() && {
             let left = curved::widths(&mine, frame, h, start, &mut ss, &mut circles);
