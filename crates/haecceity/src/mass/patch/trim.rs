@@ -451,18 +451,34 @@ impl Grid {
         let (u0, u1, v0, v1) = s.domain();
         let uv = |q: V3| [(q[0] - u0) / (u1 - u0), (q[1] - v0) / (v1 - v0), 0.];
         let mut result = Vec::new();
+        if let Some(paths) = paths {
+            // prepare_preferred_paths already checked the physical length
+            // of each gap and appended its closing segment. Integrate all
+            // of them, even when a short segment spans a large UV distance.
+            for (c, a, b) in paths {
+                result.extend(pieces(c, *a, *b, uv)?.into_iter().map(|p| (p, false)));
+            }
+            return Some(result);
+        }
         let mut previous = None;
         let mut first = None;
         let connect = |start: V3, end: V3| {
             let d = (end[0] - start[0]).hypot(end[1] - start[1]);
-            (d <= 1e-6).then(|| Piece::line(start, end))
+            if d > 1e-6 {
+                // Multiple loops do not go through prepare_preferred_paths.
+                // Apply its physical check to gaps between native pcurves.
+                if self.projection.is_some() || boundary.is_none() {
+                    return None;
+                }
+                let native = |q: V3| [u0 + (u1 - u0) * q[0], v0 + (v1 - v0) * q[1], 0.];
+                let from = native(start);
+                part.check_trim_gap(s, from, geom::sub(native(end), from))?;
+            }
+            d.is_finite().then(|| Piece::line(start, end))
         };
-        for (j, &(e, fwd)) in fc.loops[i].edges.iter().enumerate() {
+        for &(e, fwd) in &fc.loops[i].edges {
             let order = |(a, b)| if fwd { (a, b) } else { (b, a) };
-            let (segments, spatial) = if let Some(paths) = paths {
-                let (c, a, b) = paths.get(j)?;
-                (pieces(c, *a, *b, uv)?, false)
-            } else if let Some(trim) = boundary.and_then(|d| d.edges.get(&e)) {
+            let (segments, spatial) = if let Some(trim) = boundary.and_then(|d| d.edges.get(&e)) {
                 let (a, b) = order(trim.interval);
                 (pieces(trim.native_curve()?, a, b, uv)?, false)
             } else {
