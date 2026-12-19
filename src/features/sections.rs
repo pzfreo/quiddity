@@ -18,6 +18,7 @@ use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use serde::Serialize;
 
 use super::placed::{Grid, Placed};
+use super::run_precision::{Corner, Domain, RunCheck, runs};
 use crate::kernel::geom::V3;
 use crate::kernel::py;
 
@@ -29,7 +30,7 @@ const OCCURRENCE_TOL: f64 = 2e-3;
 const BULGE_DIGITS: usize = 12;
 
 /// How far a serialized frame's *origin* may lie off the plane through zero square to its run.
-/// Both are rounded: the origin to three decimals (at most 0.000866 off), and the run to six,
+/// Both are rounded: the origin to three decimals (at most 0.000866 off), and the run to at least six,
 /// which tilts the plane by up to 0.866e-6 and so counts in proportion to the origin's distance.
 pub(super) fn perpendicular_tolerance(origin: V3) -> f64 {
     0.000868 + 1e-6 * dot(origin, origin).sqrt()
@@ -912,6 +913,8 @@ pub struct OccurrenceGeometry {
     pub placed_origin: Placed<V3>,
     #[serde(skip)]
     pub placed_run_interval: Placed<(f64, f64)>,
+    #[serde(skip)]
+    pub(super) check: std::sync::Arc<RunCheck>,
     pub section: SectionValue,
     pub ends: SectionEnds,
 }
@@ -934,7 +937,7 @@ pub fn section_vertex_value(vertex: &SectionVertex) -> Checked<VertexValue> {
 
 internal_entry! {
 /// The occurrence as published (`occurrence_geometry_dict`): origin and interval to 3
-/// decimals, directions to 6, refused unless the rounded values still describe the geometry
+/// decimals, u and v to 6, run to 6–12, refused unless the rounded values still describe the geometry
 /// within 2e-3.
 pub fn occurrence_geometry(
     o: &SectionOccurrence,
@@ -956,6 +959,57 @@ pub fn occurrence_geometry(
     if interval.1 <= interval.0 {
         return refuse("serialized run interval collapses");
     }
+    let boundary = o.section.boundary();
+    let projected = PlanarSection::new(
+        boundary
+            .iter()
+            .map(|vertex| {
+                let [x, y, bulge] = serialized(vertex)?;
+                SectionVertex::new([x, y], bulge)
+            })
+            .collect::<Checked<_>>()?,
+    )?;
+    if py::hypot(&projected.centroid()) > POSITION_TOL {
+        return refuse("serialized section centroid exceeds its canonical tolerance");
+    }
+    let origin_error = py::dist(&f.origin, &origin);
+    let u_error = py::dist(&f.u, &u);
+    let v_error = py::dist(&f.v, &v);
+    let interval_error = (o.run_interval.0 - interval.0)
+        .abs()
+        .max((o.run_interval.1 - interval.1).abs());
+    let mut transverse: f64 = f64::NEG_INFINITY;
+    for (i, vertex) in boundary.iter().enumerate() {
+        let extent = match arc(vertex, &boundary[(i + 1) % boundary.len()])? {
+            None => py::hypot(&vertex.point),
+            Some(a) => py::hypot(&a.centre) + a.radius,
+        };
+        transverse = transverse.max(extent);
+    }
+    let squares = |a: V3| py::sum(a.map(|c| c * c));
+    let lateral = transverse * (u_error + v_error)
+        + projection_bound(boundary)? * (squares(u) + squares(v)).sqrt();
+    // A run with no rounding error cannot benefit from more places. Keep its original
+    // whole-occurrence gate, including the independent profile and station errors.
+    if run == f.run && origin_error + interval_error * squares(run).sqrt() + lateral > OCCURRENCE_TOL {
+        return refuse("serialized occurrence moves its geometry beyond local tolerance");
+    }
+    let domain = if boundary.iter().all(|v| v.bulge == 0.) {
+        let (lo, hi) = o.run_interval;
+        let corners = boundary.iter().map(|v| {
+            let point = v.point.map(|x| round_clean(x, 3));
+            Corner::new(f, v.point, [lo, hi], point, [0.; 2])
+        });
+        Domain::Polygon(corners.collect())
+    } else {
+        Domain::Sweep { span: o.run_interval, transverse: lateral, surface_error: None }
+    };
+    let check = RunCheck { raw: *f, interval: o.run_interval, domain };
+    let frame = runs(f.run)
+        .map(|run| LocalFrame { origin, run, u, v })
+        .find(|frame| check.holds(frame, interval, None, 0.))
+        .ok_or(SectionError("serialized occurrence moves its geometry beyond local tolerance"))?;
+    let run = frame.run;
     let canonical = LocalFrame::canonical(run, [0.0; 3])?;
     let norm = |a: V3| dot(a, a).sqrt();
     if [run, u, v].iter().any(|&a| (norm(a) - 1.0).abs() > 1e-6)
@@ -972,45 +1026,9 @@ pub fn occurrence_geometry(
     if dot(origin, run).abs() > perpendicular_tolerance(origin) {
         return refuse("serialized frame origin exceeds its perpendicularity tolerance");
     }
-    let boundary = o.section.boundary();
-    let projected = PlanarSection::new(
-        boundary
-            .iter()
-            .map(|vertex| {
-                let [x, y, bulge] = serialized(vertex)?;
-                SectionVertex::new([x, y], bulge)
-            })
-            .collect::<Checked<_>>()?,
-    )?;
-    if py::hypot(&projected.centroid()) > POSITION_TOL {
-        return refuse("serialized section centroid exceeds its canonical tolerance");
-    }
-    let origin_error = py::dist(&f.origin, &origin);
-    let run_error = py::dist(&f.run, &run);
-    let u_error = py::dist(&f.u, &u);
-    let v_error = py::dist(&f.v, &v);
-    let interval_error = (o.run_interval.0 - interval.0)
-        .abs()
-        .max((o.run_interval.1 - interval.1).abs());
-    let mut transverse: f64 = f64::NEG_INFINITY;
-    for (i, vertex) in boundary.iter().enumerate() {
-        let extent = match arc(vertex, &boundary[(i + 1) % boundary.len()])? {
-            None => py::hypot(&vertex.point),
-            Some(a) => py::hypot(&a.centre) + a.radius,
-        };
-        transverse = transverse.max(extent);
-    }
-    let squares = |a: V3| py::sum(a.map(|c| c * c));
-    let world_bound = origin_error
-        + o.run_interval.0.abs().max(o.run_interval.1.abs()) * run_error
-        + interval_error * squares(run).sqrt()
-        + transverse * (u_error + v_error)
-        + projection_bound(boundary)? * (squares(u) + squares(v)).sqrt();
-    if world_bound > OCCURRENCE_TOL {
-        return refuse("serialized occurrence moves its geometry beyond local tolerance");
-    }
     Ok(OccurrenceGeometry {
-        frame: LocalFrame { origin, run, u, v },
+        frame,
+        check: std::sync::Arc::new(check),
         run_interval: interval,
         placed_origin: Placed::new(f.origin, Grid::CleanDecimals(3)),
         placed_run_interval: Placed::new(o.run_interval, Grid::CleanDecimals(3)),
@@ -1141,6 +1159,37 @@ mod tests {
         occurrence_geometry(&occurrence, &issuer)
     }
 
+    /// A shorter run uses six places, and the old million-mm refusal now has
+    /// a safe representation. Check the actual corners and every coarser grid.
+    #[test]
+    fn run_uses_the_first_grid_that_preserves_both_ends() {
+        let f = LocalFrame::canonical([1., 2., 3.], [0.; 3]).unwrap();
+        for reach in [10., 11_000., 1e6] {
+            let section = rectangle(0.);
+            let written = published(f, (-reach, reach), section.clone())
+                .unwrap()
+                .frame;
+            let error = |run: V3| {
+                let mut worst = 0.0_f64;
+                for vertex in section.boundary() {
+                    let [x, y] = vertex.point;
+                    for t in [-reach, reach] {
+                        let source: V3 = [0, 1, 2].map(|i| t * f.run[i] + x * f.u[i] + y * f.v[i]);
+                        let result: V3 =
+                            [0, 1, 2].map(|i| t * run[i] + x * written.u[i] + y * written.v[i]);
+                        worst = worst.max(py::dist(&source, &result));
+                    }
+                }
+                worst
+            };
+            assert!(error(written.run) <= 0.002);
+            let first = (6..=12)
+                .map(|d| f.run.map(|c| py::round_to(c, d)))
+                .find(|&run| error(run) <= 0.002);
+            assert_eq!(Some(written.run), first);
+        }
+    }
+
     /// Each invalid occurrence, or one that serialization would move, with the refusal it must
     /// give.
     #[test]
@@ -1185,7 +1234,8 @@ mod tests {
                 "serialized run interval collapses",
             ),
             (
-                published(oblique, (-1e6, 1e6), rectangle(0.0)).map(drop),
+                // Even the finest supported run grid moves these ends too far.
+                published(oblique, (-1e10, 1e10), rectangle(0.0)).map(drop),
                 "serialized occurrence moves its geometry beyond local tolerance",
             ),
         ]);
