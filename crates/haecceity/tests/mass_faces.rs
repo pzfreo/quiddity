@@ -2088,3 +2088,33 @@ fn coincident_rational_control_rows_can_enclose_area() {
     let area = 1. / 3. - 3_f64.sqrt() * (2. + 3_f64.sqrt()).ln() / 9.;
     relative(part.face_mass(0).unwrap()[0], area, 1e-11);
 }
+
+/// #791. Both top faces are graphs over rectangles with a rectangular
+/// cutout. The case integrals use z = 1/2 + 3x²/10 + y/10, plus x^(3/2)/1000
+/// on the pierced block. The carrier continues onto a second sheet.
+#[test]
+fn local_pcurves_choose_the_trimmed_sheet_of_a_folded_patch() {
+    for (name, face, volume, area) in [
+        (
+            "folded-patch-notched-at-its-rim",
+            7,
+            0.48658855,
+            4.1267385566944163,
+        ),
+        (
+            "patch-over-a-near-layer-pierced",
+            9,
+            0.54336907553665484,
+            5.070253321350833,
+        ),
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("tests/fixtures/{name}.step.gz"));
+        let part = read_step_file(&path).unwrap();
+        let moments = part.face_moments(face).unwrap();
+        relative(part.face_mass(face).unwrap()[0], moments.area, 1e-12);
+        let (v, a) = part.solid_mass(0).unwrap();
+        relative(v, volume, 1e-11);
+        relative(a, area, 1e-10);
+    }
+}
