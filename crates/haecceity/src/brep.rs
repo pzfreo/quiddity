@@ -1738,8 +1738,7 @@ impl Part {
                 }
             }
             // Sampled: a grid over the surface's parameter domain.
-            Surface::Freeform { .. } | Surface::Offset(_) => {
-                let surface = f.surface.chart().unwrap();
+            _ if let Some(surface) = f.surface.chart() => {
                 let (u0, u1, v0, v1) = surface.domain();
                 let n = 12;
                 let h = (1e-6 * (u1 - u0), 1e-6 * (v1 - v0));

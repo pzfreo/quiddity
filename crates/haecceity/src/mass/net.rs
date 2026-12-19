@@ -251,8 +251,7 @@ impl Part {
     pub(super) fn surface_closed(&self, face: usize) -> bool {
         match &self.faces[face].surface {
             Surface::Sphere { .. } | Surface::Torus { .. } => true,
-            Surface::Freeform { .. } | Surface::Offset(_) => {
-                let surface = self.faces[face].surface.chart().unwrap();
+            s if let Some(surface) = s.chart() => {
                 let spans = self.face_closed_spans(face);
                 let (u0, u1, v0, v1) = surface.domain();
                 let (lo, hi) = surface.control_bounds();
@@ -742,8 +741,7 @@ impl Part {
                     })
                 })
             }
-            Surface::Freeform { .. } | Surface::Offset(_) => {
-                let s = fc.surface.chart().unwrap();
+            _ if let Some(s) = surface.chart() => {
                 let spans = self.face_closed_spans(face);
                 let (u0, u1, v0, v1) = s.domain();
                 let (lo, hi) = s.control_bounds();

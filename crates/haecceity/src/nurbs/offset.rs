@@ -3,17 +3,21 @@
 use super::{Bezier, MAX_DEGREE, NurbsCurve, NurbsSurface, breaks};
 use crate::geom::{V3, cross, dist, dot, norm, scale, unit};
 
-/// A parallel surface. Its private basis owns the inversion grid, which
-/// is populated exclusively through the displaced chart.
+/// A parallel surface with its own inversion grid, independent of the basis.
 #[derive(Clone, Debug)]
 pub struct OffsetSurface {
     basis: NurbsSurface,
     distance: f64,
+    pub(super) grid: std::sync::OnceLock<super::Grid>,
 }
 
 impl OffsetSurface {
     pub(crate) fn new(basis: NurbsSurface, distance: f64) -> Self {
-        Self { basis, distance }
+        Self {
+            basis,
+            distance,
+            grid: Default::default(),
+        }
     }
 
     pub fn distance(&self) -> f64 {
@@ -26,6 +30,7 @@ impl OffsetSurface {
 
     pub(crate) fn transform_points(&mut self, point: impl Fn(V3) -> V3) {
         self.basis.transform_points(point);
+        self.grid.take();
     }
 
     pub(crate) fn same_surface(&self, other: &Self) -> bool {

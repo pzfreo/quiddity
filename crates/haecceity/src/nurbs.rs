@@ -903,7 +903,8 @@ impl<'a> Chart<'a> {
     }
 
     fn grid(&self) -> &'a Grid {
-        self.net.grid.get_or_init(|| {
+        let grid = self.offset.map_or(&self.net.grid, |s| &s.grid);
+        grid.get_or_init(|| {
             // Halve the cells in each direction whose triangles stray further than
             // GRID_DEVIATION of the surface's size, so that a seed's pad stays small.
             let mut per_span = [GRID_PER_SPAN; 2];

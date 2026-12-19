@@ -773,8 +773,7 @@ fn surface_cuts(surface: &Surface, span: f64, along_v: bool, a: f64, b: f64) -> 
     match surface {
         Surface::Plane { .. } => Some(vec![a, b]),
         Surface::Cylinder { .. } | Surface::Cone { .. } if along_v => Some(vec![a, b]),
-        Surface::Freeform { .. } | Surface::Offset(_) => {
-            let surface = surface.chart()?;
+        _ if let Some(surface) = surface.chart() => {
             let knots = if along_v {
                 breaks(surface.knots_v, surface.degree_v)
             } else {
@@ -3306,9 +3305,9 @@ impl Part {
                                     continue;
                                 }
                                 let (x, lo, hi, knots) = if along_u {
-                                    (q.1, v0, v1, breaks(&s.knots_v, s.degree_v))
+                                    (q.1, v0, v1, breaks(s.knots_v, s.degree_v))
                                 } else {
-                                    (q.0, u0, u1, breaks(&s.knots_u, s.degree_u))
+                                    (q.0, u0, u1, breaks(s.knots_u, s.degree_u))
                                 };
                                 let mirrors = lines
                                     .iter()

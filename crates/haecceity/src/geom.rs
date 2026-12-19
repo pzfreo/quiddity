@@ -341,8 +341,11 @@ impl Surface {
                     ]),
                 )
             }
-            Surface::Freeform { .. } | Surface::Offset(_) => {
-                let surface = self.chart().unwrap();
+            Surface::Freeform { ref surface, .. } => {
+                let (_, du, dv) = surface.value_and_partials(u, v);
+                (du, dv)
+            }
+            Surface::Offset(ref surface) => {
                 let (_, du, dv) = surface.value_and_partials(u, v);
                 (du, dv)
             }
@@ -637,7 +640,7 @@ impl Surface {
                 }
             }
             Surface::Freeform { .. } | Surface::Offset(_) => {
-                let surface = self.chart().unwrap();
+                let surface = self.chart()?;
                 let (found, graze) = surface.ray_hits(origin, dir, t_max);
                 grazing |= graze;
                 hits.extend(found.into_iter().map(|h| h.0));
