@@ -12,6 +12,8 @@
 //! linear and the area quadratic, so two-point Gauss is exact; curved faces refine adaptively.
 //! Two exact shortcuts come first.
 
+mod curved;
+
 use std::cell::Cell;
 use std::f64::consts::{PI, TAU};
 
@@ -165,7 +167,7 @@ impl Prism {
 }
 
 /// Halvings allowed within one interval between breaks, where curved faces bend the length.
-const MAX_DEPTH: usize = 5;
+const MAX_DEPTH: usize = 10;
 /// Bound the cubic plane intersections and the work of nested quadrature
 /// when the probe can see overlapping solids. Exhaustion refuses the pass.
 const MAX_UNION_PLANES: usize = 32;
@@ -654,7 +656,8 @@ impl Side<'_> {
             });
             if !e.straight {
                 curved = true;
-            } else if let Some(n) = geom::unit(geom::cross(geom::sub(last, first), unit_axis)) {
+            }
+            if let Some(n) = geom::unit(geom::cross(geom::sub(last, first), unit_axis)) {
                 planes.push((n, geom::dot(n, at(first, prism.lo)), b, None));
             }
         }
@@ -802,6 +805,26 @@ fn measured_in(
             )
         }
     };
+    // Prefer circular sections on a single solid. Project the whole overlap
+    // box onto the new axes, including both solids along the ray direction.
+    let curved = mine.curved || theirs.curved;
+    let (frame, (h0, h1), across, start, reach) = if members.is_empty()
+        && let Some(f) = curved::axes(&mine, &theirs)
+        && !(mine.cylinder_outlines_suffice()
+            && theirs.cylinder_outlines_suffice()
+            && [frame.x, frame.y, frame.z]
+                .iter()
+                .any(|&n| geom::norm(geom::cross(n, f.z)) < 1e-12))
+    {
+        let range = |n| {
+            let (lo, hi) = span(&[region], n);
+            (lo + inset, hi - inset)
+        };
+        let (lo, hi) = span(&[sb, pb], f.y);
+        (f, range(f.z), range(f.x), lo - 1., hi - lo + 2.)
+    } else {
+        (frame, (h0, h1), across, start, reach)
+    };
     if h1 <= h0 || across.1 <= across.0 {
         return Some(([0.0, 0.0], false));
     }
@@ -840,6 +863,12 @@ fn measured_in(
     let unres = active.map_or(&local_unres, |s| &s.unres);
     let bad = || unres.get() || active.is_some_and(|s| s.doubt.get());
     let lines = Cell::new(0);
+    let bounded = internal || !mine.curved_faces.is_empty() || !theirs.curved_faces.is_empty();
+    let cone = members
+        .is_empty()
+        .then(|| curved::Cone::of(&mine, frame))
+        .flatten();
+    let tool_cone = curved::Cone::of(&theirs, frame);
     let length = |h: f64, s: f64| {
         // One unanswered line already refuses this whole pass. Later samples
         // cannot restore an answer, and the accumulated numbers will be discarded:
@@ -847,8 +876,13 @@ fn measured_in(
         if bad() {
             return [0.0, 0.0];
         }
-        if internal || curved_union {
-            if lines.get() == MAX_UNION_LINES {
+        if bounded {
+            let budget = if internal || curved_union {
+                MAX_UNION_LINES
+            } else {
+                2_000_000
+            };
+            if lines.get() == budget {
                 unres.set(true);
                 return [0.0, 0.0];
             }
@@ -860,11 +894,14 @@ fn measured_in(
             geom::add(geom::scale(frame.z, h), geom::scale(frame.x, s)),
             geom::scale(frame.y, start),
         );
-        let probed = match (probe, active) {
-            (Probe::Solid(p), Some(st)) => intervals_on(p, origin, frame.y, reach, Some(st)),
+        let probed = match (probe, active, &tool_cone) {
+            (_, _, Some(c)) => Some(c.intervals(h, s, start)),
+            (Probe::Solid(p), Some(st), _) => intervals_on(p, origin, frame.y, reach, Some(st)),
             _ => probe.intervals(origin, frame.y, reach),
         };
-        let material = if members.is_empty() {
+        let material = if let Some(c) = &cone {
+            Some(c.intervals(h, s, start))
+        } else if members.is_empty() {
             intervals_on(rays, origin, frame.y, reach, active)
         } else {
             union_on(members, origin, frame.y, reach, active)
@@ -920,15 +957,14 @@ fn measured_in(
     } else {
         false
     };
-    // Chord lengths have square-root ends at a tangent. Allow two more
-    // halvings there and scale the tolerance to the overlap, even for a long probe.
-    let rule = if split {
-        let [a, b, c] = geom::sub(region.max, region.min);
-        Rule::Adaptive(1e-10 * whole.min(a * b * c), MAX_DEPTH + 2)
-    } else if mine.curved || theirs.curved {
-        // Resolve the square-root ends of exposed circular sections even where
-        // the other solid fills the rest of the slice.
-        Rule::Adaptive(1e-10 * whole, if curved_union { 16 } else { MAX_DEPTH })
+    let supported = !curved
+        || !members.is_empty()
+        || (curved::heights(&mine, &theirs, frame.z, &mut hs).is_some()
+            && curved::heights(&theirs, &mine, frame.z, &mut hs).is_some());
+    // The inset needs only presence or absence on the open panels.
+    // Only the second pass publishes a numerical integral.
+    let rule = if curved && inset == 0. {
+        Rule::Adaptive(2e-10, unres)
     } else {
         Rule::Exact
     };
@@ -1005,7 +1041,17 @@ fn measured_in(
             return [0.0, 0.0];
         }
         let mut ss = widths.clone();
+        if curved && members.is_empty() {
+            curved::widths(&mine, frame, h, &mut ss);
+            curved::widths(&theirs, frame, h, &mut ss);
+        }
         for e in mine.edges.iter().chain(&theirs.edges) {
+            if curved && let Some(c) = e.curve {
+                if let Some(ps) = curved::intersections(c, frame.z, h) {
+                    ss.extend(ps.map(|p| at(p, frame.x)));
+                }
+                continue;
+            }
             ss.extend(crossings(e, frame.z, h).map(|p| at(p, frame.x)));
         }
         ss.extend(
@@ -1047,9 +1093,10 @@ fn measured_in(
         integrate(&|s| length(h, s), across, ss, s_rule)
     };
     let h_rule = fc.as_ref().map_or(rule, |c| Rule::Cut(c, None));
+    let panel_count = hs.len() + 1;
     let total = if witness {
         let slab = |lo, hi| {
-            let value = h_rule.interval(&area, lo, hi, h1 - h0);
+            let value = h_rule.interval(&area, lo, hi, panel_count);
             (!bad()).then_some(value)
         };
         integrate_witness_slabs(&slab, (h0, h1), hs, stop)
@@ -1061,7 +1108,7 @@ fn measured_in(
     // What was left out may be all there is: an answer of nothing at all needs the uncut pass.
     let nothing = active.is_some_and(|s| s.thin.iter().any(|w| w.get() > 0.0))
         && matches!(total, Some(([0.0, air], false)) if inset == 0.0 || air == 0.0);
-    if bad() || total.is_none() || nothing {
+    if !supported || bad() || total.is_none() || nothing {
         if let Some(s) = active {
             s.fallback.set(true);
         }
@@ -1799,28 +1846,56 @@ fn on_curve(curve: &Curve, p: V3, q: V3, axis: V3, x: f64) -> Option<V3> {
 }
 
 /// How an interval between breaks is integrated: exactly by two-point Gauss (planar faces and a
-/// straight outline), or by four-point Gauss halved until the halves agree.
+/// straight outline), or adaptively with a separate check on the halves.
 #[derive(Clone, Copy)]
 enum Rule<'a> {
     Exact,
     Cut(&'a FlatCuts<'a>, SliceRef<'a>),
-    Adaptive(f64, usize),
+    Adaptive(f64, &'a Cell<bool>),
 }
 
 impl Rule<'_> {
     /// One original interval, retaining its tolerance share and arithmetic.
-    fn interval(self, f: &dyn Fn(f64) -> Pair, lo: f64, hi: f64, extent: f64) -> Pair {
+    fn interval(self, f: &dyn Fn(f64) -> Pair, lo: f64, hi: f64, count: usize) -> Pair {
         match self {
             Rule::Exact => gauss2(f, lo, hi),
             Rule::Cut(ctx, slice) => cut_gauss(f, ctx, slice, (lo, hi)),
-            Rule::Adaptive(tol, depth) => {
-                let share = tol * (hi - lo) / extent;
-                let (coarse, fine) = (gauss2(f, lo, hi), gauss4(f, lo, hi));
-                if (0..2).all(|i| (fine[i] - coarse[i]).abs() <= share) {
-                    fine
-                } else {
-                    adapt(f, lo, hi, fine, share, depth)
+            Rule::Adaptive(tol, failed) => {
+                if failed.get() {
+                    return [0.; 2];
                 }
+                // Share the absolute allowance by panel count. A narrow
+                // panel at a tangent is the most sensitive to roundoff.
+                let share = tol / count as f64;
+                let coarse = gauss2(f, lo, hi);
+                let fine = gauss4(f, lo, hi);
+                if agrees(coarse, fine, share) {
+                    let mid = 0.5 * (lo + hi);
+                    let check = add(gauss2(f, lo, mid), gauss2(f, mid, hi));
+                    if agrees(fine, check, share) {
+                        return fine;
+                    }
+                }
+                // x(t) has zero derivative at both ends. A square-root
+                // chord at either tangent becomes smooth in t.
+                let mid = 0.5 * (hi + lo);
+                let half = 0.5 * (hi - lo);
+                let smooth = |t: f64| {
+                    scaled(
+                        f(mid + half * t * (1.5 - 0.5 * t * t)),
+                        1.5 * half * (1. - t * t),
+                    )
+                };
+                let whole = gauss8(&smooth, -1., 1.);
+                adapt(
+                    &smooth,
+                    -1.,
+                    1.,
+                    whole,
+                    share + 2e-8 * whole[0],
+                    MAX_DEPTH,
+                    failed,
+                )
             }
         }
     }
@@ -1829,7 +1904,7 @@ impl Rule<'_> {
     fn per(self, extent: f64) -> Self {
         match self {
             Rule::Exact | Rule::Cut(..) => Rule::Exact,
-            Rule::Adaptive(tol, depth) => Rule::Adaptive(tol / extent, depth),
+            Rule::Adaptive(tol, failed) => Rule::Adaptive(tol / extent, failed),
         }
     }
 }
@@ -1876,10 +1951,11 @@ fn integrate_until(
     if hi <= lo {
         return ([0.0, 0.0], false);
     }
+    let panel_count = breaks.len() + 1;
     let breaks = integration_breaks((lo, hi), breaks);
     let mut total = [0.0, 0.0];
     for (at, w) in breaks.windows(2).enumerate() {
-        let part = rule.interval(f, w[0], w[1], hi - lo);
+        let part = rule.interval(f, w[0], w[1], panel_count);
         total = add(total, part);
         if at + 2 < breaks.len() && stop(total) {
             return (total, true);
@@ -1990,17 +2066,51 @@ fn gauss4(f: &dyn Fn(f64) -> Pair, x0: f64, x1: f64) -> Pair {
     scaled(sum, h)
 }
 
-fn adapt(f: &dyn Fn(f64) -> Pair, x0: f64, x1: f64, whole: Pair, tol: f64, depth: usize) -> Pair {
+// Only material is read from the uninset pass. Scale its error to
+// material, not to the volume of a possibly enormous empty probe.
+fn agrees(a: Pair, b: Pair, tol: f64) -> bool {
+    (a[0] - b[0]).abs() <= tol + 2e-8 * b[0].abs()
+}
+
+fn gauss8(f: &dyn Fn(f64) -> Pair, l: f64, r: f64) -> Pair {
+    let (h, c) = (0.5 * (r - l), 0.5 * (l + r));
+    let mut sum = [0.; 2];
+    for (t, w) in [
+        (0.1834346424956498, 0.362683783378362),
+        (0.525532409916329, 0.3137066458778873),
+        (0.7966664774136267, 0.2223810344533745),
+        (0.9602898564975363, 0.1012285362903763),
+    ] {
+        sum = add(sum, scaled(add(f(c - h * t), f(c + h * t)), w));
+    }
+    scaled(sum, h)
+}
+
+fn adapt(
+    f: &dyn Fn(f64) -> Pair,
+    x0: f64,
+    x1: f64,
+    whole: Pair,
+    tol: f64,
+    depth: usize,
+    failed: &Cell<bool>,
+) -> Pair {
+    if failed.get() {
+        return [0.; 2];
+    }
     let xm = 0.5 * (x0 + x1);
-    let (l, r) = (gauss4(f, x0, xm), gauss4(f, xm, x1));
+    let (l, r) = (gauss8(f, x0, xm), gauss8(f, xm, x1));
     let both = add(l, r);
-    let settled = (0..2).all(|i| (both[i] - whole[i]).abs() <= tol);
-    if settled || depth == 0 {
+    if agrees(whole, both, tol) {
         return both;
     }
+    if depth == 0 {
+        failed.set(true);
+        return [0.; 2];
+    }
     add(
-        adapt(f, x0, xm, l, tol / 2.0, depth - 1),
-        adapt(f, xm, x1, r, tol / 2.0, depth - 1),
+        adapt(f, x0, xm, l, tol / 2.0, depth - 1, failed),
+        adapt(f, xm, x1, r, tol / 2.0, depth - 1, failed),
     )
 }
 
