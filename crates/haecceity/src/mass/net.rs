@@ -251,7 +251,8 @@ impl Part {
     pub(super) fn surface_closed(&self, face: usize) -> bool {
         match &self.faces[face].surface {
             Surface::Sphere { .. } | Surface::Torus { .. } => true,
-            Surface::Freeform { surface, .. } => {
+            Surface::Freeform { .. } | Surface::Offset(_) => {
+                let surface = self.faces[face].surface.chart().unwrap();
                 let spans = self.face_closed_spans(face);
                 let (u0, u1, v0, v1) = surface.domain();
                 let (lo, hi) = surface.control_bounds();
@@ -625,7 +626,7 @@ impl Part {
         match &self.faces[face].surface {
             Surface::Cylinder { .. } | Surface::Cone { .. } => [Some(TAU), None],
             Surface::Torus { .. } => [Some(TAU), Some(TAU)],
-            Surface::Freeform { .. } => {
+            Surface::Freeform { .. } | Surface::Offset(_) => {
                 let (u, v) = self.face_closed_spans(face);
                 [u.is_finite().then_some(u), v.is_finite().then_some(v)]
             }
@@ -741,7 +742,8 @@ impl Part {
                     })
                 })
             }
-            Surface::Freeform { surface: ref s, .. } => {
+            Surface::Freeform { .. } | Surface::Offset(_) => {
+                let s = fc.surface.chart().unwrap();
                 let spans = self.face_closed_spans(face);
                 let (u0, u1, v0, v1) = s.domain();
                 let (lo, hi) = s.control_bounds();

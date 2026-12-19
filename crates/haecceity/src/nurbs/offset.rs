@@ -3,6 +3,63 @@
 use super::{Bezier, MAX_DEGREE, NurbsCurve, NurbsSurface, breaks};
 use crate::geom::{V3, cross, dist, dot, norm, scale, unit};
 
+/// A parallel surface. Its private basis owns the inversion grid, which
+/// is populated exclusively through the displaced chart.
+#[derive(Clone, Debug)]
+pub struct OffsetSurface {
+    basis: NurbsSurface,
+    distance: f64,
+}
+
+impl OffsetSurface {
+    pub(crate) fn new(basis: NurbsSurface, distance: f64) -> Self {
+        Self { basis, distance }
+    }
+
+    pub fn distance(&self) -> f64 {
+        self.distance
+    }
+
+    pub(crate) fn chart(&self) -> super::Chart<'_> {
+        super::Chart::new(&self.basis, Some(self))
+    }
+
+    pub(crate) fn transform_points(&mut self, point: impl Fn(V3) -> V3) {
+        self.basis.transform_points(point);
+    }
+
+    pub(crate) fn same_surface(&self, other: &Self) -> bool {
+        self.distance == other.distance && self.basis.same_net(&other.basis)
+    }
+
+    pub fn value_and_partials(&self, u: f64, v: f64) -> (V3, V3, V3) {
+        let ((point, x, y), [uu, uv, vv]) = self.basis.partials::<true>(u, v);
+        // n_i · S_j = -n · S_ij.
+        use crate::geom::{add, cross, dot, norm, scale, sub};
+        let normal = cross(x, y);
+        let area = norm(normal);
+        let n = scale(normal, 1. / area);
+        let curvature = |h| self.distance * dot(n, h);
+        let (e, f, g) = (curvature(uu), curvature(uv), curvature(vv));
+        let adjust = |t, r, s| {
+            sub(
+                t,
+                scale(add(scale(cross(y, n), r), scale(cross(n, x), s)), 1. / area),
+            )
+        };
+        let (tx, ty) = (adjust(x, e, f), adjust(y, f, g));
+        // Both principal stretches must remain positive. A positive
+        // determinant alone would accept a patch folded in both directions.
+        if !(area > 1e-12 * norm(x) * norm(y)
+            && dot(x, tx) > 1e-12 * dot(x, x)
+            && dot(n, cross(tx, ty)) > 1e-12 * area)
+        {
+            return ([f64::NAN; 3], [f64::NAN; 3], [f64::NAN; 3]);
+        }
+        (add(point, scale(n, self.distance)), tx, ty)
+    }
+}
+
 type Pole = [f64; 4];
 type Net = Vec<Vec<Pole>>;
 

@@ -733,7 +733,7 @@ fn uniform_linear_spans(surface: &Surface, along_v: bool) -> Option<crate::nurbs
     } else {
         (surface.degree_u, &surface.knots_u)
     };
-    if surface.offset != 0. || !clustered_linear(degree, knots) {
+    if !clustered_linear(degree, knots) {
         return None;
     }
     let (mut ku, mut kv) = (surface.knots_u.clone(), surface.knots_v.clone());
@@ -771,11 +771,12 @@ fn surface_cuts(surface: &Surface, span: f64, along_v: bool, a: f64, b: f64) -> 
     match surface {
         Surface::Plane { .. } => Some(vec![a, b]),
         Surface::Cylinder { .. } | Surface::Cone { .. } if along_v => Some(vec![a, b]),
-        Surface::Freeform { surface, .. } => {
+        Surface::Freeform { .. } | Surface::Offset(_) => {
+            let surface = surface.chart()?;
             let knots = if along_v {
-                breaks(&surface.knots_v, surface.degree_v)
+                breaks(surface.knots_v, surface.degree_v)
             } else {
-                breaks(&surface.knots_u, surface.degree_u)
+                breaks(surface.knots_u, surface.degree_u)
             };
             let knots = knots_on_interval(knots, span.is_finite().then_some(span), a, b)?;
             cuts(a, b, 1, &knots)
@@ -825,7 +826,7 @@ pub(crate) fn collapsed_sides(surface: &Surface) -> (Option<f64>, Option<f64>) {
 /// point, at the low and the high end of each range: a meridian running from pole to pole
 /// collapses at both ends.
 pub(crate) fn collapsed_ends(surface: &Surface) -> ([Option<f64>; 2], [Option<f64>; 2]) {
-    let Surface::Freeform { surface, .. } = surface else {
+    let Some(surface) = surface.chart() else {
         return ([None; 2], [None; 2]);
     };
     let (u0, u1, v0, v1) = surface.domain();
@@ -848,7 +849,7 @@ pub(crate) fn collapsed_ends(surface: &Surface) -> ([Option<f64>; 2], [Option<f6
 /// touching its axis at a knot), each as whether the parameter left undetermined along it is u
 /// (a line of constant v), and its other parameter.
 pub(crate) fn collapsed_lines(surface: &Surface) -> Vec<(bool, f64)> {
-    let Surface::Freeform { surface: s, .. } = surface else {
+    let Some(s) = surface.chart() else {
         return Vec::new();
     };
     let (u0, u1, v0, v1) = s.domain();
@@ -859,12 +860,12 @@ pub(crate) fn collapsed_lines(surface: &Surface) -> Vec<(bool, f64)> {
         (1..=8).all(|k| geom::dist(f(k as f64 / 8.0), first) <= tiny)
     };
     let mut lines = Vec::new();
-    for v in breaks(&s.knots_v, s.degree_v) {
+    for v in breaks(s.knots_v, s.degree_v) {
         if point(&|t| s.value(u0 + (u1 - u0) * t, v)) {
             lines.push((true, v));
         }
     }
-    for u in breaks(&s.knots_u, s.degree_u) {
+    for u in breaks(s.knots_u, s.degree_u) {
         if point(&|t| s.value(u, v0 + (v1 - v0) * t)) {
             lines.push((false, u));
         }
@@ -875,7 +876,7 @@ pub(crate) fn collapsed_lines(surface: &Surface) -> Vec<(bool, f64)> {
 /// The parameter spans across which a B-spline surface closes on itself (its sides of
 /// constant u, or of constant v, coincide), infinite where it does not.
 pub(crate) fn closed_spans(surface: &Surface) -> (f64, f64) {
-    let Surface::Freeform { surface, .. } = surface else {
+    let Some(surface) = surface.chart() else {
         return (f64::INFINITY, f64::INFINITY);
     };
     let (u0, u1, v0, v1) = surface.domain();
@@ -904,7 +905,7 @@ pub(crate) fn closed_spans(surface: &Surface) -> (f64, f64) {
 /// Parameters a whole number of `spans` round a closed B-spline surface, brought back into its
 /// domain (the lower side of each closed direction, where the domain starts).
 fn wrap_closed(surface: &Surface, spans: (f64, f64), (u, v): (f64, f64)) -> (f64, f64) {
-    let Surface::Freeform { surface: s, .. } = surface else {
+    let Some(s) = surface.chart() else {
         return (u, v);
     };
     let (u0, u1, v0, v1) = s.domain();
@@ -1279,7 +1280,7 @@ fn foot_by(
     partials: &impl Fn(f64, f64) -> (V3, V3, V3),
 ) -> Option<(f64, f64)> {
     let (mut u, mut v) = parameters(p, hint)?;
-    let Surface::Freeform { surface: s, .. } = surface else {
+    let Some(s) = surface.chart() else {
         return Some((u, v));
     };
     if let Some((tangent, kinks)) = tangent {
@@ -1621,6 +1622,7 @@ impl<'a> SurfaceInversion<'a> {
 fn point_and_partials(surface: &Surface, u: f64, v: f64) -> (V3, V3, V3) {
     match surface {
         Surface::Freeform { surface, .. } => surface.value_and_partials(u, v),
+        Surface::Offset(s) => s.value_and_partials(u, v),
         _ => {
             let (su, sv) = surface.partials(u, v);
             (surface.value(u, v), su, sv)
@@ -1663,8 +1665,8 @@ fn uv_velocity(surface: &Surface, spans: (f64, f64), u: f64, v: f64, p: V3, c: V
     // Compare rank with the product of the two tangent metrics, not their largest
     // square: rescaling either UV coordinate must not turn a regular patch singular.
     let metric = (a, d);
-    let (hu, hv, (u0, u1, v0, v1), piece) = match surface {
-        Surface::Freeform { surface, .. } => {
+    let (hu, hv, (u0, u1, v0, v1), piece) = match surface.chart() {
+        Some(surface) => {
             let (u0, u1, v0, v1) = surface.domain();
             // The polynomial piece the point is in (a knot belongs to the piece above it, as
             // the walk's kinks are found): the second partials jump across a knot line, and a
@@ -1674,8 +1676,8 @@ fn uv_velocity(surface: &Surface, spans: (f64, f64), u: f64, v: f64, p: V3, c: V
                 piece_of(&knots[degree..knots.len() - degree], x)
             };
             let (pu, pv) = (
-                span(u, &surface.knots_u, surface.degree_u),
-                span(v, &surface.knots_v, surface.degree_v),
+                span(u, surface.knots_u, surface.degree_u),
+                span(v, surface.knots_v, surface.degree_v),
             );
             (
                 1e-5 * (u1 - u0),
@@ -1744,6 +1746,7 @@ fn translated_surface(surface: &Surface, origin: V3) -> Option<Surface> {
         | Surface::Sphere { frame, .. }
         | Surface::Torus { frame, .. } => frame.origin = geom::sub(frame.origin, origin),
         Surface::Freeform { surface, .. } => **surface = surface.relative_to(origin)?,
+        Surface::Offset(s) => s.transform_points(|p| geom::sub(p, origin)),
         Surface::Other { .. } => return None,
     }
     Some(local)
@@ -1932,7 +1935,7 @@ impl Part {
         faces.iter().any(|&i| {
             let face = &self.faces[i];
             let s = &face.surface;
-            if !matches!(s, Surface::Freeform { kind: "OFFSET", .. }) {
+            if !matches!(s, Surface::Offset(_)) {
                 return false;
             }
             let spans = self.face_closed_spans(i);
@@ -2906,17 +2909,17 @@ impl Part {
         // A node moving along its inner integral's own parameter line (an edge that is a side
         // of the surface: dv = 0 to round-off for the stock form) weighs nothing; where that
         // integral crosses many knot spans, its terms are not evaluated.
-        let inner_spans = |along_v: bool| match surface {
-            Surface::Freeform { surface: s, .. } if along_v => breaks(&s.knots_v, s.degree_v).len(),
-            Surface::Freeform { surface: s, .. } => breaks(&s.knots_u, s.degree_u).len(),
+        let inner_spans = |along_v: bool| match surface.chart() {
+            Some(s) if along_v => breaks(s.knots_v, s.degree_v).len(),
+            Some(s) => breaks(s.knots_u, s.degree_u).len(),
             _ => 0,
         };
         let (cheap_spans, stock_spans) = (inner_spans(true), inner_spans(false));
         // Motions are compared as shares of their own active parameter ranges (the domain, not
         // the knot vector's ends, which a writer may pad), so a surface whose u and v differ in
         // scale is judged the same as a normalised one.
-        let (u_extent, v_extent) = match surface {
-            Surface::Freeform { surface: s, .. } => {
+        let (u_extent, v_extent) = match surface.chart() {
+            Some(s) => {
                 let (u0, u1, v0, v1) = s.domain();
                 let extent = |a: f64, b: f64| if b > a { b - a } else { 1.0 };
                 (extent(u0, u1), extent(v0, v1))
@@ -2989,7 +2992,7 @@ impl Part {
                     Some(surface),
                 )?
                 .0
-            } else if let Surface::Freeform { surface, .. } = surface {
+            } else if let Some(surface) = surface.chart() {
                 let scale = (outer_weight * weight).abs();
                 let degree = if along_v {
                     surface.degree_v
@@ -3222,7 +3225,7 @@ impl Part {
     ) -> Option<Vec<Option<PoleStep>>> {
         let fc = &self.faces[face];
         let surface = &fc.surface;
-        let Surface::Freeform { surface: s, .. } = surface else {
+        let Some(s) = surface.chart() else {
             return Some(Vec::new());
         };
         if lines.is_empty() {
@@ -3513,8 +3516,8 @@ impl Part {
         // precision, at most 1e-7) places a point along it to no better than that.
         let precision = self.pole_precision();
         let pole_blur = pole_blur(precision);
-        let (u_extent, v_extent) = match surface {
-            Surface::Freeform { surface: s, .. } => {
+        let (u_extent, v_extent) = match surface.chart() {
+            Some(s) => {
                 let (u0, u1, v0, v1) = s.domain();
                 (u1 - u0, v1 - v0)
             }
@@ -3569,7 +3572,8 @@ impl Part {
             total.3 += swept;
         };
         // The face's seams, on a closed B-spline surface: edges its loops walk both ways.
-        let seams: std::collections::HashSet<usize> = if matches!(surface, Surface::Freeform { .. })
+        let seams: std::collections::HashSet<usize> = if surface.kind()
+            == geom::SurfaceType::Freeform
             && (spans.0.is_finite() || spans.1.is_finite())
         {
             let uses: std::collections::HashSet<(usize, bool)> = fc
@@ -3617,8 +3621,8 @@ impl Part {
             // ran an inner integral across all of the surface's knot spans (1,388 there, #600),
             // which a line of the parameter adds nothing to. Along such an edge the parameter's
             // motion is zero.
-            let still = match surface {
-                Surface::Freeform { surface: s, .. } if trim.is_none() && seams.contains(&e) => {
+            let still = match surface.chart() {
+                Some(s) if trim.is_none() && seams.contains(&e) => {
                     let (u0, u1, v0, v1) = s.domain();
                     let off = |x: f64, lo: f64, hi: f64| {
                         (x - lo).abs().min((hi - x).abs()) > SEAM_ROUND_OFF * (hi - lo)
@@ -3662,8 +3666,8 @@ impl Part {
                 let point = curve.value(t);
                 // On a collapsed B-spline side, where the other parameter is undetermined,
                 // Newton cannot leave the seed; it starts a little inside instead.
-                let seed = match surface {
-                    Surface::Freeform { surface: s, .. } => {
+                let seed = match surface.chart() {
+                    Some(s) => {
                         let (u0, u1, v0, v1) = s.domain();
                         let (u, v) = wrap(walk.last);
                         let (_, su, sv) = point_and_partials(surface, u, v);
@@ -3692,7 +3696,7 @@ impl Part {
                 // round that lie beside the walk (on the surface's seam it has both, and a
                 // boundary may cross that seam anywhere: a face's own seam need not lie on it).
                 let (mut su, mut sv) = surface.partials(u, v);
-                if matches!(surface, Surface::Freeform { .. }) {
+                if surface.chart().is_some() {
                     let small_jacobian = geom::norm(su) <= 1e-12 * geom::norm(sv)
                         || geom::norm(sv) <= 1e-12 * geom::norm(su);
                     if small_jacobian || has_pole {
@@ -3756,7 +3760,7 @@ impl Part {
                         // alone, and kept only if it lies on the surface (#660).
                         if best.1 > 10.0 * precision {
                             for &(along_u, _, _) in &interior {
-                                let Surface::Freeform { surface: s, .. } = surface else {
+                                let Some(s) = surface.chart() else {
                                     continue;
                                 };
                                 let (u0, u1, v0, v1) = s.domain();
@@ -3883,17 +3887,17 @@ impl Part {
             // foot point, and a split where it crosses the knot line misses the real crossing
             // by enough to leave the jump inside a panel (1e-8 of cgb242 face 546's area, and a
             // different answer with each placement).
-            let knots = match surface {
-                Surface::Freeform { surface, .. } => (
-                    breaks(&surface.knots_u, surface.degree_u),
-                    breaks(&surface.knots_v, surface.degree_v),
+            let knots = match surface.chart() {
+                Some(surface) => (
+                    breaks(surface.knots_u, surface.degree_u),
+                    breaks(surface.knots_v, surface.degree_v),
                 ),
                 _ => (Vec::new(), Vec::new()),
             };
             // (A closed direction's sides are its seam, which the foot point crosses freely:
             // they hold nothing, and its pieces count on round the turns.)
-            let held = |(u, v): (f64, f64)| match surface {
-                Surface::Freeform { surface: s, .. } => {
+            let held = |(u, v): (f64, f64)| match surface.chart() {
+                Some(s) => {
                     let (u0, u1, v0, v1) = s.domain();
                     let (wu, wv) = wrap((u, v));
                     let piece = |x: f64, w: f64, span: f64, knots: &[f64]| {
@@ -3986,8 +3990,8 @@ impl Part {
                         })
                 };
                 // (Only refinement splits, so a single pass need not look.)
-                let kink = match surface {
-                    Surface::Freeform { .. } if kink.is_none() && floor.is_some() => unseen(),
+                let kink = match surface.chart() {
+                    Some(_) if kink.is_none() && floor.is_some() => unseen(),
                     _ => kink,
                 };
                 Some((panel, kink))
@@ -4035,7 +4039,7 @@ impl Part {
             // nodes stop short of a panel's ends) leaves the turn inside that panel, unseen by
             // its error estimate (2.3e-4 of cgb203 face 3, whose edge leaves the surface's side
             // v = 1 within 1e-4 of its end): the edge is cut there too.
-            if matches!(surface, Surface::Freeform { .. }) && cuts.len() >= 2 {
+            if surface.chart().is_some() && cuts.len() >= 2 {
                 let x = 0.5 * (1.0 + kronrod_nodes()[0].0);
                 let at = |t: f64, near: (f64, f64)| edge_uv(t, near).map(|q| (t, q));
                 let mut more = Vec::new();
@@ -4082,9 +4086,9 @@ impl Part {
                 // every knot line instead cost a gear's extruded flanks +50% of the part's
                 // integration, along edges whose own knots fall between the surface's.) A knot
                 // line of the other parameter only moves the inner integral's end.
-                let reach = match surface {
-                    Surface::Freeform { surface: s, .. } if inner_v => s.degree_u as u64 + 1,
-                    Surface::Freeform { surface: s, .. } => s.degree_v as u64 + 1,
+                let reach = match surface.chart() {
+                    Some(s) if inner_v => s.degree_u as u64 + 1,
+                    Some(s) => s.degree_v as u64 + 1,
                     _ => u64::MAX,
                 };
                 // (A surface with no more spans than that along the parameter has nothing to

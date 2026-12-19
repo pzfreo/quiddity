@@ -1003,13 +1003,12 @@ impl<'p> Writer<'p> {
                     )?,
                 )
             }
+            Surface::Offset(_) => {
+                return Err(
+                    WriteError::Unsupported(vec![format!("face {face}: offset surface")]).into(),
+                );
+            }
             Surface::Freeform { kind, surface } => {
-                if surface.offset != 0. {
-                    return Err(WriteError::Unsupported(vec![format!(
-                        "face {face}: offset surface"
-                    )])
-                    .into());
-                }
                 // A swept surface the file stated in millimetres is written as the file
                 // stated it, which converts back to the same NURBS.
                 // Moved, it is the file's definition moved alike (its NURBS then within

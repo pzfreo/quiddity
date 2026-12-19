@@ -6,6 +6,7 @@
 use super::geom::{self, COORD_FLOOR, V3};
 
 mod offset;
+pub use offset::OffsetSurface;
 
 fn find_span(knots: &[f64], degree: usize, n: usize, t: f64) -> usize {
     // n = number of control points; valid spans are degree..n-1: the last whose knot is <= t.
@@ -569,8 +570,7 @@ impl NurbsCurve {
     }
 }
 
-/// A rational B-spline basis, control points indexed `[u][v]`, optionally
-/// evaluated at a signed distance along its normal (itself non-rational).
+/// A rational B-spline surface, control points indexed `[u][v]`.
 #[derive(Clone)]
 pub struct NurbsSurface {
     pub degree_u: usize,
@@ -579,7 +579,6 @@ pub struct NurbsSurface {
     pub weights: Vec<Vec<f64>>,
     pub knots_u: Vec<f64>,
     pub knots_v: Vec<f64>,
-    pub(crate) offset: f64,
     /// A sampled grid over the domain: seeds for inversion and ray intersection, built on
     /// first use so that reading a file pays nothing for surfaces no query touches.
     grid: std::sync::OnceLock<Grid>,
@@ -720,7 +719,7 @@ impl NurbsSurface {
     /// Express the same spline relative to a nearby origin before evaluating
     /// positions and derivatives. The parameter net and weights are unchanged.
     pub(crate) fn relative_to(&self, origin: V3) -> Option<Self> {
-        let mut local = Self::new(
+        Self::new(
             self.degree_u,
             self.degree_v,
             self.control_points
@@ -730,9 +729,7 @@ impl NurbsSurface {
             self.weights.clone(),
             self.knots_u.clone(),
             self.knots_v.clone(),
-        )?;
-        local.offset = self.offset;
-        Some(local)
+        )
     }
 
     pub(crate) fn transform_points(&mut self, point: impl Fn(V3) -> V3) {
@@ -771,7 +768,6 @@ impl NurbsSurface {
             weights,
             knots_u,
             knots_v,
-            offset: 0.,
             grid: std::sync::OnceLock::new(),
         })
     }
@@ -786,15 +782,7 @@ impl NurbsSurface {
                 hi[k] = hi[k].max(p[k]);
             }
         }
-        self.pad_bounds(lo, hi)
-    }
-
-    fn pad_bounds(&self, lo: V3, hi: V3) -> (V3, V3) {
-        if self.offset == 0. {
-            return (lo, hi);
-        }
-        let pad = [self.offset.abs(); 3];
-        (geom::sub(lo, pad), geom::add(hi, pad))
+        (lo, hi)
     }
 
     /// [`Self::control_bounds`] of the control points that weigh anywhere on `u` × `v`: by the
@@ -824,17 +812,104 @@ impl NurbsSurface {
                 }
             }
         }
-        self.pad_bounds(lo, hi)
+        (lo, hi)
     }
 
-    fn grid(&self) -> &Grid {
-        self.grid.get_or_init(|| {
+    pub(crate) fn same_net(&self, other: &Self) -> bool {
+        self.degree_u == other.degree_u
+            && self.degree_v == other.degree_v
+            && self.control_points == other.control_points
+            && self.weights == other.weights
+            && self.knots_u == other.knots_u
+            && self.knots_v == other.knots_v
+    }
+
+    fn chart(&self) -> Chart<'_> {
+        Chart::new(self, None)
+    }
+
+    pub fn invert(&self, p: V3, hint: Option<(f64, f64)>) -> (f64, f64) {
+        self.chart().invert(p, hint)
+    }
+
+    pub fn ray_hits(&self, origin: V3, dir: V3, t_max: f64) -> (Vec<(f64, f64, f64)>, bool) {
+        self.chart().ray_hits(origin, dir, t_max)
+    }
+
+    pub fn extreme_near(&self, uv: (f64, f64), step: (f64, f64), d: V3) -> (f64, f64) {
+        self.chart().extreme_near(uv, step, d)
+    }
+}
+
+/// Common parameter space and evaluation, without access to the control net.
+/// Only a plain Freeform may be subdivided or integrated as a rational spline.
+#[derive(Clone, Copy)]
+pub(crate) struct Chart<'a> {
+    net: &'a NurbsSurface,
+    offset: Option<&'a OffsetSurface>,
+    pub degree_u: usize,
+    pub degree_v: usize,
+    pub knots_u: &'a [f64],
+    pub knots_v: &'a [f64],
+}
+
+impl geom::Surface {
+    pub(crate) fn chart(&self) -> Option<Chart<'_>> {
+        match self {
+            Self::Freeform { surface, .. } => Some(surface.chart()),
+            Self::Offset(s) => Some(s.chart()),
+            _ => None,
+        }
+    }
+}
+
+impl<'a> Chart<'a> {
+    fn new(net: &'a NurbsSurface, offset: Option<&'a OffsetSurface>) -> Self {
+        Self {
+            net,
+            offset,
+            degree_u: net.degree_u,
+            degree_v: net.degree_v,
+            knots_u: &net.knots_u,
+            knots_v: &net.knots_v,
+        }
+    }
+
+    pub fn domain(&self) -> (f64, f64, f64, f64) {
+        self.net.domain()
+    }
+
+    pub fn value(&self, u: f64, v: f64) -> V3 {
+        match self.offset {
+            Some(s) => s.value_and_partials(u, v).0,
+            None => self.net.value(u, v),
+        }
+    }
+
+    pub fn value_and_partials(&self, u: f64, v: f64) -> (V3, V3, V3) {
+        match self.offset {
+            Some(s) => s.value_and_partials(u, v),
+            None => self.net.value_and_partials(u, v),
+        }
+    }
+
+    pub fn control_bounds(&self) -> (V3, V3) {
+        let (lo, hi) = self.net.control_bounds();
+        let Some(s) = self.offset else {
+            return (lo, hi);
+        };
+        let pad = [s.distance().abs(); 3];
+        (geom::sub(lo, pad), geom::add(hi, pad))
+    }
+
+    fn grid(&self) -> &'a Grid {
+        self.net.grid.get_or_init(|| {
             // Halve the cells in each direction whose triangles stray further than
             // GRID_DEVIATION of the surface's size, so that a seed's pad stays small.
             let mut per_span = [GRID_PER_SPAN; 2];
             loop {
-                let us = grid_params(&self.knots_u, self.degree_u, per_span[0]);
-                let vs = grid_params(&self.knots_v, self.degree_v, per_span[1]);
+                let us = grid_params(self.knots_u, self.degree_u, per_span[0]);
+                let vs = grid_params(self.knots_v, self.degree_v, per_span[1]);
                 let points: Vec<Vec<V3>> = us
                     .iter()
                     .map(|&u| vs.iter().map(|&v| self.value(u, v)).collect())
@@ -897,7 +972,9 @@ impl NurbsSurface {
             off(um, vm, mid(quad[0], quad[2])),
         ]
     }
+}
 
+impl NurbsSurface {
     pub fn domain(&self) -> (f64, f64, f64, f64) {
         let (pu, pv) = (self.degree_u, self.degree_v);
         (
@@ -909,9 +986,6 @@ impl NurbsSurface {
     }
 
     pub fn value(&self, u: f64, v: f64) -> V3 {
-        if self.offset != 0. {
-            return self.value_and_partials(u, v).0;
-        }
         let (u0, u1, v0, v1) = self.domain();
         let (u, v) = (u.clamp(u0, u1), v.clamp(v0, v1));
         let nu = self.control_points.len();
@@ -937,7 +1011,9 @@ impl NurbsSurface {
         }
         [acc[0] / acc[3], acc[1] / acc[3], acc[2] / acc[3]]
     }
+}
 
+impl Chart<'_> {
     /// Where the surface is furthest along *d* within *reach* = (du, dv) of (u, v), inside its
     /// domain: alternate golden-section searches along u and v from the start, which should be
     /// the best of a grid of that spacing. Never worse than the start.
@@ -970,17 +1046,17 @@ impl NurbsSurface {
         }
         (bu, bv)
     }
+}
 
+impl NurbsSurface {
     /// The point and its exact first partial derivatives (quotient rule on the homogeneous form).
     pub fn value_and_partials(&self, u: f64, v: f64) -> (V3, V3, V3) {
-        if self.offset != 0. {
-            self.partials::<true>(u, v).0
-        } else {
-            self.partials::<false>(u, v).0
-        }
+        self.partials::<false>(u, v).0
     }
 
-    fn partials<const OFFSET: bool>(&self, u: f64, v: f64) -> ((V3, V3, V3), f64) {
+    // For the second fundamental form only the normal components matter.
+    // The omitted second-order quotient-rule terms are tangent.
+    fn partials<const SECOND: bool>(&self, u: f64, v: f64) -> ((V3, V3, V3), [V3; 3]) {
         let (u0, u1, v0, v1) = self.domain();
         let (u, v) = (u.clamp(u0, u1), v.clamp(v0, v1));
         let nu = self.control_points.len();
@@ -993,7 +1069,7 @@ impl NurbsSurface {
             let lower = basis_and_derivative(knots, degree - 1, span, t).1;
             differentiate(knots, degree, span, &lower)
         };
-        let dd = OFFSET.then(|| {
+        let dd = SECOND.then(|| {
             (
                 second(&self.knots_u, self.degree_u, su, u),
                 second(&self.knots_v, self.degree_v, sv, v),
@@ -1022,36 +1098,11 @@ impl NurbsSurface {
         }
         let point = [a[0] / a[3], a[1] / a[3], a[2] / a[3]];
         let derive = |d: [f64; 4]| [0, 1, 2].map(|k| (d[k] - d[3] * point[k]) / a[3]);
-        let (x, y) = (derive(a_u), derive(a_v));
-        if !OFFSET {
-            return ((point, x, y), a[3]);
-        }
-        // n_i · S_j = -n · S_ij. The remaining quotient-rule terms in
-        // S_ij are tangent, so drop out of the second fundamental form.
-        use geom::{add, cross, dot, norm, scale, sub};
-        let normal = cross(x, y);
-        let area = norm(normal);
-        let n = scale(normal, 1. / area);
-        let curvature = |h| self.offset * dot(n, derive(h));
-        let (e, f, g) = (curvature(uu), curvature(uv), curvature(vv));
-        let adjust = |t, r, s| {
-            sub(
-                t,
-                scale(add(scale(cross(y, n), r), scale(cross(n, x), s)), 1. / area),
-            )
-        };
-        let (tx, ty) = (adjust(x, e, f), adjust(y, f, g));
-        // Both principal stretches must remain positive. A positive
-        // determinant alone would accept a patch folded in both directions.
-        if !(area > 1e-12 * norm(x) * norm(y)
-            && dot(x, tx) > 1e-12 * dot(x, x)
-            && dot(n, cross(tx, ty)) > 1e-12 * area)
-        {
-            return (([f64::NAN; 3], [f64::NAN; 3], [f64::NAN; 3]), f64::NAN);
-        }
-        ((add(point, scale(n, self.offset)), tx, ty), a[3])
+        ((point, derive(a_u), derive(a_v)), [uu, uv, vv].map(derive))
     }
+}
 
+impl Chart<'_> {
     pub fn invert(&self, p: V3, hint: Option<(f64, f64)>) -> (f64, f64) {
         self.invert_with(p, hint, &mut |u, v| self.value_and_partials(u, v))
     }
@@ -1594,6 +1645,7 @@ impl<'a> SurfaceEvaluation<'a> {
 
     pub(crate) fn invert(&mut self, p: V3, hint: Option<(f64, f64)>) -> (f64, f64) {
         self.surface
+            .chart()
             .invert_with(p, hint, &mut |u, v| self.value_and_partials(u, v))
     }
     pub(crate) fn new(surface: &'a NurbsSurface) -> Self {
@@ -1619,9 +1671,6 @@ impl<'a> SurfaceEvaluation<'a> {
 
     pub(crate) fn weighted_partials(&mut self, u: f64, v: f64) -> ((V3, V3, V3), f64) {
         let surface = self.surface;
-        if surface.offset != 0. {
-            return surface.partials::<true>(u, v);
-        }
         let (u0, u1, v0, v1) = surface.domain();
         let (u, v) = (u.clamp(u0, u1), v.clamp(v0, v1));
         if !(u.is_finite() && v.is_finite()) {
@@ -1736,9 +1785,6 @@ impl<'a> SurfacePointEvaluation<'a> {
 
     pub(crate) fn value(&mut self, u: f64, v: f64) -> V3 {
         let surface = self.surface;
-        if surface.offset != 0. {
-            return surface.value(u, v);
-        }
         let (u0, u1, v0, v1) = surface.domain();
         let (u, v) = (u.clamp(u0, u1), v.clamp(v0, v1));
         if !(u.is_finite() && v.is_finite()) {
@@ -2131,6 +2177,7 @@ mod tests {
                 continue;
             };
             surfaces += 1;
+            let s = s.chart();
             let g = s.grid();
             let size = g.us.len() * g.vs.len();
             let (lo, hi) = s.control_bounds();

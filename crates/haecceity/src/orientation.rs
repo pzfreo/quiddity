@@ -252,6 +252,10 @@ fn certain_box(part: &Part, f: usize) -> Option<crate::geom::Bounds> {
             major,
             minor,
         } => b = around(frame.origin, major + minor),
+        Surface::Offset(s) => {
+            let (min, max) = s.chart().control_bounds();
+            b = Bounds { min, max };
+        }
         Surface::Freeform { surface, .. } => {
             if !surface.weights.iter().flatten().all(|&w| w > 0.0) {
                 return None;

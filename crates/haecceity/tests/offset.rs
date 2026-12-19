@@ -18,19 +18,14 @@ fn check(file: &str, volume: f64, area: f64) -> haecceity::Part {
 
 // These files' 3D edge curves miss the offset by more than the declared
 // uncertainty. Require the exact parallel face and refuse the open shell.
-fn check_gap(file: &str, face_area: f64) {
+fn check_gap(file: &str, i: usize, face_area: f64) {
     let part = read_step(file.as_bytes()).unwrap();
     assert!(part.unresolved_faces().is_empty());
-    let i = part
-        .faces
-        .iter()
-        .position(|f| {
-            matches!(
-                f.surface,
-                haecceity::geom::Surface::Freeform { kind: "OFFSET", .. }
-            )
-        })
-        .unwrap();
+    // Use the fixture's face index so the same regression runs on main.
+    assert_eq!(
+        part.faces[i].surface.kind(),
+        haecceity::geom::SurfaceType::Freeform
+    );
     close(part.face_mass(i).unwrap()[0], face_area);
     assert!(part.solid_mass(0).is_none());
     assert!(part.solid_inertia(0).is_none());
@@ -41,6 +36,7 @@ fn elliptic_cylinder_grown() {
     // Height times (ellipse perimeter + 2πd).
     check_gap(
         include_str!("fixtures/offset/elliptic-cylinder-grown.step"),
+        2,
         10. * (25.526_998_863_398_1 + std::f64::consts::TAU),
     );
 }
@@ -57,6 +53,7 @@ fn elliptic_cylinder_shrunk() {
 fn flat_elliptic_cylinder_grown() {
     check_gap(
         include_str!("fixtures/offset/flat-elliptic-cylinder-grown.step"),
+        1,
         10. * (42.020_089_079_378 + std::f64::consts::TAU),
     );
 }
@@ -71,6 +68,7 @@ fn kentron_parabolic_trough() {
     // Parabola arc length less its total turning angle times d.
     check_gap(
         include_str!("fixtures/offset/kentron-parabolic-trough.step"),
+        1,
         10. * (4. * (2_f64.sqrt() + 1_f64.asinh()) - std::f64::consts::FRAC_PI_2),
     );
 }

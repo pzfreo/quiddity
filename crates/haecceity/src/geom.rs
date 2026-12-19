@@ -205,6 +205,8 @@ pub enum Surface {
         kind: &'static str,
         surface: Box<NurbsSurface>,
     },
+    /// A signed normal offset. Its points are generally not rational.
+    Offset(Box<crate::nurbs::OffsetSurface>),
     /// A surface that could not be resolved at all.
     Other {
         kind: &'static str,
@@ -245,6 +247,7 @@ impl Surface {
                 frame.y = scale(cross(frame.z, frame.x), sign);
             }
             Self::Freeform { surface, .. } => surface.transform_points(point),
+            Self::Offset(s) => s.transform_points(point),
             Self::Other { .. } => {}
         }
         result
@@ -271,7 +274,7 @@ impl Surface {
             Surface::Cone { .. } => SurfaceType::Cone,
             Surface::Sphere { .. } => SurfaceType::Sphere,
             Surface::Torus { .. } => SurfaceType::Torus,
-            Surface::Freeform { .. } => SurfaceType::Freeform,
+            Surface::Freeform { .. } | Surface::Offset(_) => SurfaceType::Freeform,
             Surface::Other { .. } => SurfaceType::Other,
         }
     }
@@ -279,9 +282,10 @@ impl Surface {
     /// (u periodic, v periodic) — both with period 2π where periodic.
     pub fn periodic(&self) -> (bool, bool) {
         match self {
-            Surface::Plane { .. } | Surface::Freeform { .. } | Surface::Other { .. } => {
-                (false, false)
-            }
+            Surface::Plane { .. }
+            | Surface::Freeform { .. }
+            | Surface::Offset(_)
+            | Surface::Other { .. } => (false, false),
             Surface::Cylinder { .. } | Surface::Cone { .. } | Surface::Sphere { .. } => {
                 (true, false)
             }
@@ -337,7 +341,8 @@ impl Surface {
                     ]),
                 )
             }
-            Surface::Freeform { ref surface, .. } => {
+            Surface::Freeform { .. } | Surface::Offset(_) => {
+                let surface = self.chart().unwrap();
                 let (_, du, dv) = surface.value_and_partials(u, v);
                 (du, dv)
             }
@@ -395,6 +400,7 @@ impl Surface {
                 frame.to_world([rho * u.cos(), rho * u.sin(), minor * v.sin()])
             }
             Surface::Freeform { ref surface, .. } => surface.value(u, v),
+            Surface::Offset(ref surface) => surface.chart().value(u, v),
             Surface::Other { .. } => [f64::NAN; 3],
         }
     }
@@ -403,7 +409,7 @@ impl Surface {
     /// its closed-form inversion; `None` on the others.
     pub fn foot(&self, p: V3) -> Option<V3> {
         match self {
-            Surface::Freeform { .. } | Surface::Other { .. } => None,
+            Surface::Freeform { .. } | Surface::Offset(_) | Surface::Other { .. } => None,
             _ => self.parameters(p, None).map(|(u, v)| self.value(u, v)),
         }
     }
@@ -445,6 +451,7 @@ impl Surface {
                 Some((angle(l), l[2].atan2(rho - major).rem_euclid(TAU)))
             }
             Surface::Freeform { ref surface, .. } => Some(surface.invert(p, hint)),
+            Surface::Offset(ref surface) => Some(surface.chart().invert(p, hint)),
             Surface::Other { .. } => None,
         }
     }
@@ -629,7 +636,8 @@ impl Surface {
                     }
                 }
             }
-            Surface::Freeform { ref surface, .. } => {
+            Surface::Freeform { .. } | Surface::Offset(_) => {
+                let surface = self.chart().unwrap();
                 let (found, graze) = surface.ray_hits(origin, dir, t_max);
                 grazing |= graze;
                 hits.extend(found.into_iter().map(|h| h.0));

@@ -862,7 +862,9 @@ impl Reader<'_> {
             // STEP's cone v is axial height; OpenCascade's runs along the slant.
             Surface::Cone { semi_angle, .. } => (self.to_rad, self.to_mm / semi_angle.cos()),
             Surface::Sphere { .. } | Surface::Torus { .. } => (self.to_rad, self.to_rad),
-            Surface::Freeform { .. } | Surface::Other { .. } => return (Vec::new(), Vec::new()),
+            Surface::Freeform { .. } | Surface::Offset(_) | Surface::Other { .. } => {
+                return (Vec::new(), Vec::new());
+            }
         };
         let scale = |(u, v): (f64, f64)| (u * su, v * sv);
         let mut out = Vec::new();
@@ -1090,7 +1092,7 @@ impl Reader<'_> {
             return None;
         }
         let basis = face.surface().basis_surface()?;
-        let mut surface = match basis.kind() {
+        let surface = match basis.kind() {
             SurfaceKind::LinearExtrusion(s) => self.ellipse_extrusion(face, s, d)?,
             SurfaceKind::Revolution(_)
             | SurfaceKind::BSplineWithKnots(_)
@@ -1104,11 +1106,9 @@ impl Reader<'_> {
             }
             _ => return None,
         };
-        surface.offset = d;
-        Some(Surface::Freeform {
-            kind: "OFFSET",
-            surface: Box::new(surface),
-        })
+        Some(Surface::Offset(Box::new(crate::nurbs::OffsetSurface::new(
+            surface, d,
+        ))))
     }
 
     // An unbounded extrusion has no standalone step-io patch. The profile
@@ -2776,7 +2776,7 @@ fn build_any(
             if let Some(frame) = reader.surface_raw_frame(&face)? {
                 face_frames.insert(out_faces.len(), frame);
             }
-            if matches!(surface, Surface::Freeform { .. })
+            if surface.chart().is_some()
                 && let Some(source) = reader.swept_source(&face)?
             {
                 swept.insert(out_faces.len(), source);
