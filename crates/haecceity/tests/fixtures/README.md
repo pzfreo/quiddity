@@ -388,3 +388,14 @@ pole, where its one vertex lies. Face 0 is the spherical cap, face 1 the plane d
 spherical cap of radius 60 mm (centre (0, 0, −54), rim radius 36 mm at z = −6 to the pole at z = 6,
 area 1440π = 4523.89342117) closed by a seam meridian edge used twice in face 0's loop, and its
 planar base disc (face 1, area 1296π = 4071.50407905).
+
+## Tilted intersection of perpendicular cylinders (#779)
+
+`cylinder_intersection.step` is a synthetic part created for this repository (Apache-2.0)
+with Open CASCADE 7.9. Intersect two length-12 cylinders centred at the origin, radius 2
+along Z and radius 1.5 along X. Rotate the unit direction of (1, b, 1) onto Z, where
+b = y₀ (1/√(4 − y₀²) + 1/√(2.25 − y₀²)) and y₀ = 0.643. The highest point is then
+inside a B-spline trim at the original y = y₀. For a shallow cut above rotated height H,
+the original constant-y sections are right triangles with legs equal to the positive part
+of √(4 − y²) + √(2.25 − y²) + by − H√(2 + b²). The test reference integrates half the
+square of that length from −1.5 to 1.5.

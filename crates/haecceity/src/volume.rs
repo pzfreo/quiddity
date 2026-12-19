@@ -681,11 +681,8 @@ impl Side<'_> {
 
 impl<'a> Polyline<'a> {
     fn of(edge: &'a Edge) -> Self {
-        // Conics invert in closed form; other curves keep their samples' crossing, within the
-        // chordal error, and the adaptive rule absorbs the difference.
-        let conic = matches!(edge.curve, Curve::Circle { .. } | Curve::Ellipse { .. });
-        let curve = conic.then_some(&edge.curve);
         let straight = matches!(edge.curve, Curve::Line { .. });
+        let curve = (!straight).then_some(&edge.curve);
         Polyline {
             points: edge.samples.as_slice().into(),
             curve,
@@ -816,7 +813,7 @@ fn measured_in(
     // box onto the new axes, including both solids along the ray direction.
     let curved = mine.curved || theirs.curved;
     let (frame, (h0, h1), across, start, reach) = if members.is_empty()
-        && let Some(f) = curved::axes(&mine, &theirs, inset)
+        && let Some(f) = curved::axes(&mine, &theirs, probe, inset)
         && !(theirs.curved_faces.is_empty()
             && mine.cylinder_outlines_suffice()
             && theirs.cylinder_outlines_suffice()
@@ -872,11 +869,11 @@ fn measured_in(
     let bad = || unres.get() || active.is_some_and(|s| s.doubt.get());
     let lines = Cell::new(0);
     let bounded = internal || curved;
-    let cone = members
+    let disk = members
         .is_empty()
-        .then(|| curved::Cone::of(&mine, frame))
+        .then(|| curved::Disk::of(&mine, frame))
         .flatten();
-    let tool_cone = curved::Cone::of(&theirs, frame);
+    let tool_disk = curved::Disk::of(&theirs, frame);
     let length = |h: f64, s: f64, spans: Option<&mut Vec<Span>>| {
         // One unanswered line already refuses this whole pass. Later samples
         // cannot restore an answer, and the accumulated numbers will be discarded:
@@ -902,7 +899,7 @@ fn measured_in(
             geom::add(geom::scale(frame.z, h), geom::scale(frame.x, s)),
             geom::scale(frame.y, start),
         );
-        let probed = match (probe, active, &tool_cone) {
+        let probed = match (probe, active, &tool_disk) {
             (_, _, Some(c)) => Some(c.intervals(h, s, start)),
             (Probe::Solid(p), Some(st), _) => intervals_on(p, origin, frame.y, reach, Some(st)),
             _ => probe.intervals(origin, frame.y, reach),
@@ -913,7 +910,7 @@ fn measured_in(
         if curved && probed.as_ref().is_some_and(|spans| spans.is_empty()) {
             return [0.; 2];
         }
-        let material = if let Some(c) = &cone {
+        let material = if let Some(c) = &disk {
             Some(c.intervals(h, s, start))
         } else if members.is_empty() {
             intervals_on(rays, origin, frame.y, reach, active)
@@ -976,6 +973,11 @@ fn measured_in(
     };
     if members.is_empty() && !mine.curved_faces.is_empty() && !theirs.curved_faces.is_empty() {
         curved::contacts(&mine, &theirs, frame, &mut hs, &mut widths)?;
+    }
+    let mut splines = curved::Splines::new();
+    if curved {
+        splines.add(&mine, &theirs, frame.z, &mut hs)?;
+        splines.add(&theirs, &mine, frame.z, &mut hs)?;
     }
     let supported = !curved
         || !members.is_empty()
@@ -1063,11 +1065,15 @@ fn measured_in(
             return [0.0, 0.0];
         }
         let mut ss = widths.clone();
+        splines.widths(frame, h, &mut ss);
         let mut circles = Vec::new();
-        let circular = curved
-            && members.is_empty()
-            && (curved::widths(&mine, frame, h, start, &mut ss, &mut circles)
-                & curved::widths(&theirs, frame, h, start, &mut ss, &mut circles));
+        let circular = curved && members.is_empty() && {
+            let left = curved::widths(&mine, frame, h, start, &mut ss, &mut circles);
+            let split = circles.len();
+            let right = curved::widths(&theirs, frame, h, start, &mut ss, &mut circles);
+            curved::Circle::split_at_contacts(&circles, split, &mut ss);
+            left && right
+        };
         for e in mine.edges.iter().chain(&theirs.edges) {
             if curved && let Some(c) = e.curve {
                 if let Some(ps) = curved::intersections(c, frame.z, h) {
@@ -1850,7 +1856,7 @@ fn crossings(edge: &Polyline<'_>, axis: V3, x: f64) -> impl Iterator<Item = V3> 
         }
         let linear = geom::add(p, geom::scale(geom::sub(q, p), dp / (dp - dq)));
         let at = match edge.curve {
-            None => linear,
+            None | Some(Curve::Nurbs(_)) => linear,
             Some(curve) => on_curve(curve, p, q, axis, x).unwrap_or(linear),
         };
         Some(at)
@@ -2553,6 +2559,85 @@ fn cut_gauss(f: &dyn Fn(f64) -> Pair, c: &FlatCuts<'_>, sl: SliceRef<'_>, (l, r)
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[test]
+    fn spherical_contact_circle_separates_the_two_caps() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/seam_ball.step");
+        let ball = crate::step::read_step_file(&path).unwrap();
+        let Surface::Sphere { radius: r, .. } = ball.faces[0].surface else {
+            panic!()
+        };
+        let direction = geom::unit([0.3, -0.5, 0.8]).unwrap();
+        for distance in [0., r, 2. * r - 1e-3, 2. * r] {
+            let [x, y, z] = geom::scale(direction, distance);
+            let other = ball
+                .transformed(&[[1., 0., 0., x], [0., 1., 0., y], [0., 0., 1., z]])
+                .unwrap();
+            let s = Classifier::for_solid(&ball, 0);
+            let p = Probe::Solid(RayCaster::for_solid(&other, 0));
+            let h = r - 0.5 * distance;
+            let expected = 2. * PI * h * h * (3. * r - h) / 3.;
+            let v = common_volume(&s, &p).unwrap();
+            assert!(
+                (v - expected).abs() <= 1e-9_f64.max(expected * 1e-6),
+                "{distance}: {v}"
+            );
+            assert_eq!(fills_at_most(&s, &p, 0.), h == 0.);
+        }
+    }
+
+    #[test]
+    fn sampled_prism_through_a_tilted_sphere() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/seam_ball.step");
+        let ball = crate::step::read_step_file(&path).unwrap();
+        let Surface::Sphere { frame, radius: r } = ball.faces[0].surface else {
+            panic!()
+        };
+        let [x, y, z] = frame.origin;
+        let points = (0..=200)
+            .map(|i| {
+                let (s, c) = (TAU * i as f64 / 200.).sin_cos();
+                [x + 0.6 * r * c, y + 0.6 * r * s, 0.]
+            })
+            .collect();
+        let p = Probe::Prism(Prism {
+            axis: 2,
+            lo: z - 2. * r,
+            hi: z + 2. * r,
+            loops: vec![vec![PrismEdge {
+                points,
+                straight: false,
+            }]],
+        });
+        // Integrate the sphere chord over each of 200 triangular fans,
+        // with radial limit 0.6 r cos(π/200) / cos(theta).
+        let expected = 173.4074940513852;
+        let v = common_volume(&Classifier::for_solid(&ball, 0), &p).unwrap();
+        assert!((v / expected - 1.).abs() < 1e-6, "{v}");
+    }
+
+    #[test]
+    fn shallow_cut_at_the_spline_between_two_cylinders() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/cylinder_intersection.step");
+        let part = crate::step::read_step_file(&path).unwrap();
+        assert!(
+            part.edges
+                .iter()
+                .any(|e| matches!(e.curve, Curve::Nurbs(_)))
+        );
+        let s = Classifier::for_solid(&part, 0);
+        let p = Probe::Box(Bounds {
+            min: [-5., -5., 2.3108894757874063],
+            max: [5.; 3],
+        });
+        // Integrate triangular sections normal to the original y axis.
+        let v = common_volume(&s, &p).unwrap();
+        assert!((v - 6.638976414059689e-8).abs() < 1e-9, "{v}");
+        assert!(!fills_at_most(&s, &p, 0.));
+    }
+
     #[test]
     fn sphere_caps_between_sampling_lines() {
         let path =

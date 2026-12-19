@@ -14,7 +14,7 @@ fn faces<'a>(side: &'a Side<'_>) -> impl Iterator<Item = &'a Surface> {
     })
 }
 
-pub(super) fn axes(a: &Side<'_>, b: &Side<'_>, inset: f64) -> Option<Frame> {
+pub(super) fn axes(a: &Side<'_>, b: &Side<'_>, probe: &Probe<'_>, inset: f64) -> Option<Frame> {
     let mut choice = None;
     for s in faces(a).chain(faces(b)) {
         match s {
@@ -45,6 +45,25 @@ pub(super) fn axes(a: &Side<'_>, b: &Side<'_>, inset: f64) -> Option<Frame> {
         }
     }
     let f = choice?;
+    // Spheres have no preferred axis. Slice a swept polygon normal to
+    // its run so that each chord stays put through the entire sweep.
+    // For two balls their contact circle is level along the centre line.
+    if faces(a)
+        .chain(faces(b))
+        .all(|s| matches!(s, Surface::Sphere { .. }))
+    {
+        let direction = match probe {
+            Probe::Prism(p) => Some(std::array::from_fn(|k| if k == p.axis { 1. } else { 0. })),
+            _ => faces(b).find_map(|s| match s {
+                Surface::Sphere { frame, .. } => unit(sub(frame.origin, f.origin)),
+                _ => None,
+            }),
+        };
+        if let Some(z) = direction {
+            let x = geom::default_x_axis(z);
+            return Some(Frame::new(f.origin, x, cross(z, x), z));
+        }
+    }
     // In a swept profile with several parallel barrels, a line along
     // the run crosses the caps normally, even for a paper-thin probe
     // immediately outside a pocket. Use this for the presence test only.
@@ -85,6 +104,126 @@ fn planar(s: &crate::nurbs::NurbsSurface) -> bool {
     points().all(|v| dot(n, v).abs() <= PARALLEL * norm(v).max(1.))
 }
 
+// The trim on two intersecting barrels can be a spline even though both
+// faces are analytic. Isolate every turn of the projected control polygon
+// before bisecting crossings. With positive weights a monotone polygon
+// gives a monotone rational Bézier curve (variation diminishing).
+struct SplineSpan<'a> {
+    curve: &'a crate::nurbs::NurbsCurve,
+    t: Span,
+    heights: Span,
+}
+
+impl SplineSpan<'_> {
+    fn crossing(&self, n: V3, d: f64) -> Option<V3> {
+        let (a, b) = self.heights;
+        if d < a.min(b) || d > a.max(b) || a == b {
+            return None;
+        }
+        let (mut lo, mut hi) = self.t;
+        for _ in 0..55 {
+            let mid = 0.5 * (lo + hi);
+            if (dot(self.curve.value(mid), n) < d) == (a < b) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        Some(self.curve.value(0.5 * (lo + hi)))
+    }
+}
+
+fn monotone<'a>(
+    curve: &'a crate::nurbs::NurbsCurve,
+    ctrl: &crate::nurbs::Bezier,
+    (a, b): Span,
+    n: V3,
+    spans: &mut Vec<SplineSpan<'a>>,
+    depth: u32,
+) -> Option<()> {
+    let at = |p: &[f64; 4]| dot([p[0], p[1], p[2]], n) / p[3];
+    let (h, k) = (at(&ctrl[0]), at(ctrl.last()?));
+    let ordered = ctrl.windows(2).all(|p| {
+        if h < k {
+            at(&p[0]) <= at(&p[1])
+        } else {
+            at(&p[0]) >= at(&p[1])
+        }
+    });
+    if ordered || ctrl.iter().all(|p| (at(p) - h).abs() < 1e-12) {
+        spans.push(SplineSpan {
+            curve,
+            t: (a, b),
+            heights: (h, k),
+        });
+        return Some(());
+    }
+    let mid = (a + b) * 0.5;
+    if depth == 0 || mid == a || mid == b {
+        return None;
+    }
+    let (left, right) = ctrl.halves();
+    monotone(curve, &left, (a, mid), n, spans, depth - 1)?;
+    monotone(curve, &right, (mid, b), n, spans, depth - 1)
+}
+
+pub(super) struct Splines<'a>(Vec<SplineSpan<'a>>);
+
+impl<'a> Splines<'a> {
+    pub(super) fn new() -> Self {
+        Self(Vec::new())
+    }
+    pub(super) fn add(
+        &mut self,
+        side: &Side<'a>,
+        other: &Side<'_>,
+        z: V3,
+        hs: &mut Vec<f64>,
+    ) -> Option<()> {
+        for edge in &side.edges {
+            let Some(Curve::Nurbs(curve)) = edge.curve else {
+                continue;
+            };
+            let start = self.0.len();
+            let knots = crate::nurbs::breaks(curve.knots(), curve.degree());
+            let mut cuts = Vec::new();
+            for pair in knots.windows(2) {
+                let t = (pair[0], pair[1]);
+                let ctrl = curve.bezier_on(t.0, t.1);
+                monotone(curve, &ctrl, t, z, &mut self.0, 52)?;
+                for &(n, d, ..) in &other.planes {
+                    cuts.clear();
+                    monotone(curve, &ctrl, t, n, &mut cuts, 52)?;
+                    for cut in &cuts {
+                        if let Some(p) = cut.crossing(n, d) {
+                            hs.push(dot(p, z));
+                        }
+                    }
+                }
+            }
+            // Retain a break at each reversal, including knot boundaries.
+            let spans = &self.0[start..];
+            hs.extend([spans.first()?.heights.0, spans.last()?.heights.1]);
+            for w in spans.windows(2) {
+                let (a, b) = w[0].heights;
+                let (c, d) = w[1].heights;
+                if (b - a) * (d - c) <= 0. || (b - c).abs() > 1e-12 {
+                    hs.extend([b, c]);
+                }
+            }
+        }
+        Some(())
+    }
+
+    pub(super) fn widths(&self, frame: Frame, h: f64, ss: &mut Vec<f64>) {
+        ss.extend(
+            self.0
+                .iter()
+                .filter_map(|s| s.crossing(frame.z, h).map(|p| dot(p, frame.x))),
+        );
+    }
+}
+
 // The extrema and plane crossings of p + u cos(t) + v sin(t). Using just
 // the sampled chords can miss both intersections near a tangent.
 fn conic(curve: &Curve) -> Option<(V3, V3, V3)> {
@@ -115,6 +254,9 @@ pub(super) fn intersections(curve: &Curve, n: V3, d: f64) -> Option<[V3; 2]> {
 pub(super) fn heights(side: &Side<'_>, other: &Side<'_>, z: V3, hs: &mut Vec<f64>) -> Option<()> {
     for e in &side.edges {
         let Some(curve) = e.curve else { continue };
+        if matches!(curve, Curve::Nurbs(_)) {
+            continue;
+        }
         let (p, u, v) = conic(curve)?;
         let r = dot(z, u).hypot(dot(z, v));
         hs.extend([dot(p, z) - r, dot(p, z) + r]);
@@ -266,7 +408,7 @@ pub(super) fn widths(
                 };
                 let t = h - dot(z, c.origin);
                 if t.abs() <= minor {
-                    let r = (minor * minor - t * t).sqrt();
+                    let r = ((minor - t) * (minor + t)).sqrt();
                     circle(ss, c.origin, major + r);
                     if major != 0. {
                         circle(ss, c.origin, major - r);
@@ -279,23 +421,50 @@ pub(super) fn widths(
     circular
 }
 
-// A complete cone has a singular parameterisation at its apex. Close to
-// it the trim tolerance can swallow one side of the seam. For a verified
-// circular cone or frustum take the two ends directly on the section disk.
-pub(super) struct Cone {
-    centre: V3,
-    ends: Span,
-    radius: f64,
-    slope: f64,
+// On a complete ball or circular cone evaluate chords directly in
+// section coordinates. A world-space ray close to the pole can round
+// to a double hit, and near the apex the seam can swallow a crossing.
+pub(super) enum Disk {
+    Ball {
+        centre: V3,
+        radius: f64,
+    },
+    Cone {
+        centre: V3,
+        ends: Span,
+        radius: f64,
+        slope: f64,
+    },
 }
 
-impl Cone {
+impl Disk {
     pub(super) fn of(side: &Side<'_>, frame: Frame) -> Option<Self> {
         let &[id] = side.curved_faces.as_slice() else {
             return None;
         };
         let rays = side.rays?;
         let part = rays.part;
+        let face = &part.faces[id];
+        if let Surface::Sphere { frame: c, radius } = face.surface {
+            // No boundary apart from a possible seam used both ways.
+            if face.reversed
+                || part.solids.get(face.solid?)?.faces.as_slice() != [id]
+                || rays.faces.len() != 1
+            {
+                return None;
+            }
+            for ring in &face.loops {
+                for &(e, dir) in &ring.edges {
+                    if !ring.edges.contains(&(e, !dir)) {
+                        return None;
+                    }
+                }
+            }
+            return Some(Self::Ball {
+                centre: frame.dir_to_local(c.origin),
+                radius,
+            });
+        }
         let Surface::Cone {
             frame: c,
             radius,
@@ -358,7 +527,7 @@ impl Cone {
         if !(0..2).all(|i| (seam_ends[i] - ends[i]).abs() < 1e-9) {
             return None;
         }
-        Some(Self {
+        Some(Self::Cone {
             centre,
             ends: (ends[0], ends[1]),
             radius,
@@ -367,10 +536,28 @@ impl Cone {
     }
 
     pub(super) fn intervals(&self, h: f64, x: f64, start: f64) -> Vec<Span> {
-        let [cx, cy, cz] = self.centre;
-        let r = self.radius + (h - cz) * self.slope;
+        let ([cx, cy, _], r) = match *self {
+            Self::Ball { centre, radius } => {
+                let t = h - centre[2];
+                if t.abs() >= radius {
+                    return Vec::new();
+                }
+                (centre, ((radius - t) * (radius + t)).sqrt())
+            }
+            Self::Cone {
+                centre,
+                ends,
+                radius,
+                slope,
+            } => {
+                if h < ends.0 || h > ends.1 {
+                    return Vec::new();
+                }
+                (centre, radius + (h - centre[2]) * slope)
+            }
+        };
         let dx = (x - cx).abs();
-        if h < self.ends.0 || h > self.ends.1 || dx >= r {
+        if dx >= r {
             return Vec::new();
         }
         let w = ((r - dx) * (r + dx)).sqrt();
@@ -390,6 +577,35 @@ pub(super) struct Circle {
 }
 
 impl Circle {
+    // Used both in the vertical meridian and in horizontal sections.
+    // Concentric circles introduce no isolated crossing.
+    fn meets(self, b: Self) -> Option<[(f64, f64); 2]> {
+        let (dx, dy) = (b.x - self.x, b.y - self.y);
+        let d = dx.hypot(dy);
+        if d == 0. || d > self.r + b.r || d < (self.r - b.r).abs() {
+            return None;
+        }
+        let t = 0.5 * (d + (self.r - b.r) * (self.r + b.r) / d);
+        let w = ((self.r - t) * (self.r + t)).max(0.).sqrt();
+        Some([-w, w].map(|v| {
+            (
+                self.x + (t * dx - v * dy) / d,
+                self.y + (t * dy + v * dx) / d,
+            )
+        }))
+    }
+
+    pub(super) fn split_at_contacts(circles: &[Self], split: usize, ss: &mut Vec<f64>) {
+        let (a, b) = circles.split_at(split);
+        for &p in a {
+            for &q in b {
+                if let Some(pts) = p.meets(q) {
+                    ss.extend(pts.map(|(x, _)| x));
+                }
+            }
+        }
+    }
+
     fn correction(self, (lo, hi): Span, x: f64, y: f64) -> Option<f64> {
         let y = y - self.y;
         if ((x - self.x).hypot(y) - self.r).abs() > 1e-9 {
@@ -484,6 +700,111 @@ fn crosses_diameter(strip: &Surface, round: &Surface, frame: Frame) -> bool {
         && dot(sub(axis.origin, drill.origin), frame.x).abs() + radius < minimum
 }
 
+// A tangency between two circular sections lies on their line of
+// centres. In that vertical plane every meridian is a line or a
+// circle. Keep both sides of each axis, even outside the face trim.
+#[derive(Clone, Copy)]
+enum Meridian {
+    Arc(Circle),
+    Line { x: f64, h: f64, slope: f64 },
+}
+
+impl Meridian {
+    fn of(s: &Surface, z: V3, sign: f64) -> Option<(V3, Self)> {
+        let (f, radius, slope) = match *s {
+            Surface::Sphere { frame, radius } => {
+                return Some((
+                    frame.origin,
+                    Self::Arc(Circle {
+                        x: 0.,
+                        y: dot(frame.origin, z),
+                        r: radius,
+                    }),
+                ));
+            }
+            Surface::Torus {
+                frame,
+                major,
+                minor,
+            } if norm(cross(z, frame.z)) < PARALLEL => {
+                return Some((
+                    frame.origin,
+                    Self::Arc(Circle {
+                        x: sign * major,
+                        y: dot(frame.origin, z),
+                        r: minor,
+                    }),
+                ));
+            }
+            Surface::Cone {
+                frame,
+                radius,
+                semi_angle,
+            } => (frame, radius, semi_angle.tan()),
+            Surface::Cylinder { frame, radius } => (frame, radius, 0.),
+            _ => return None,
+        };
+        (norm(cross(z, f.z)) < PARALLEL).then_some((
+            f.origin,
+            Self::Line {
+                x: sign * radius,
+                h: dot(f.origin, z),
+                slope: sign * slope * dot(z, f.z),
+            },
+        ))
+    }
+
+    fn shifted(self, d: f64) -> Self {
+        match self {
+            Self::Arc(c) => Self::Arc(Circle { x: c.x + d, ..c }),
+            Self::Line { x, h, slope } => Self::Line { x: x + d, h, slope },
+        }
+    }
+
+    fn contacts(self, other: Self, hs: &mut Vec<f64>) {
+        match (self, other) {
+            (Self::Arc(a), Self::Arc(b)) => {
+                if let Some(pts) = a.meets(b) {
+                    hs.extend(pts.map(|(_, h)| h));
+                }
+            }
+            (Self::Arc(c), Self::Line { x, h, slope })
+            | (Self::Line { x, h, slope }, Self::Arc(c)) => {
+                let len = slope.hypot(1.);
+                let dist = (x - c.x + slope * (c.y - h)) / len;
+                if dist.abs() <= c.r {
+                    let mid = c.y - dist * slope / len;
+                    let half = ((c.r - dist) * (c.r + dist)).sqrt() / len;
+                    hs.extend([mid - half, mid + half]);
+                }
+            }
+            (
+                Self::Line { x, h, slope },
+                Self::Line {
+                    x: u,
+                    h: v,
+                    slope: t,
+                },
+            ) => {
+                if slope != t {
+                    hs.push(h + (u - x + t * (h - v)) / (slope - t));
+                }
+            }
+        }
+    }
+}
+
+fn meridian_contacts(one: &Surface, two: &Surface, z: V3, hs: &mut Vec<f64>) -> Option<()> {
+    for i in [-1., 1.] {
+        let (p, a) = Meridian::of(one, z, i)?;
+        for j in [-1., 1.] {
+            let (q, b) = Meridian::of(two, z, j)?;
+            a.contacts(b.shifted(norm(cross(sub(q, p), z))), hs);
+        }
+    }
+    Some(())
+}
+
 // Where two parallel barrels meet, their common generators are corners
 // of every transverse section. Split at both, including where either one
 // meets a cap. A pair whose common curve we cannot bound must not give an
@@ -514,59 +835,24 @@ pub(super) fn contacts(
             if crosses_diameter(one, two, frame) || crosses_diameter(two, one, frame) {
                 continue;
             }
-            let (c, r, other) = match (one, two) {
-                (
-                    Surface::Cylinder {
-                        frame: c,
-                        radius: r,
-                    },
-                    s,
-                )
-                | (
-                    s,
-                    Surface::Cylinder {
-                        frame: c,
-                        radius: r,
-                    },
-                ) => (*c, *r, s),
-                _ => return None,
-            };
-            let coaxial = |q: Frame| {
-                norm(cross(q.z, c.z)) < PARALLEL && norm(cross(sub(q.origin, c.origin), c.z)) < 1e-9
-            };
-            let (q, r2) = match *other {
+            let (
+                Surface::Cylinder {
+                    frame: c,
+                    radius: r,
+                },
                 Surface::Cylinder {
                     frame: q,
                     radius: r2,
-                } if norm(cross(q.z, c.z)) < PARALLEL => (q.origin, r2),
-                Surface::Cone {
-                    frame: q,
-                    radius,
-                    semi_angle,
-                } if coaxial(q) => {
-                    // A straight bore meets a coaxial countersink at one
-                    // level, even if neither face has a rim there.
-                    let t = (r - radius) / semi_angle.tan();
-                    hs.push(dot(frame.z, q.origin) + t * dot(frame.z, q.z));
-                    continue;
-                }
-                Surface::Torus {
-                    frame: q,
-                    major,
-                    minor,
-                } if coaxial(q) => {
-                    // A coaxial wall meets the swept circle on at most
-                    // two parallels. Both are level in the torus frame.
-                    let d = (r - major).abs();
-                    if d <= minor {
-                        let h = dot(frame.z, q.origin);
-                        let w = ((minor - d) * (minor + d)).sqrt();
-                        hs.extend([h - w, h + w]);
-                    }
-                    continue;
-                }
-                _ => return None,
+                },
+            ) = (one, two)
+            else {
+                meridian_contacts(one, two, frame.z, hs)?;
+                continue;
             };
+            if norm(cross(q.z, c.z)) >= PARALLEL {
+                return None;
+            }
+            let (r, r2, q) = (*r, *r2, q.origin);
             let v = sub(q, c.origin);
             let v = sub(v, scale(c.z, dot(v, c.z)));
             let d = norm(v);
