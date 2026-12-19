@@ -907,6 +907,12 @@ fn measured_in(
             (Probe::Solid(p), Some(st), _) => intervals_on(p, origin, frame.y, reach, Some(st)),
             _ => probe.intervals(origin, frame.y, reach),
         };
+        // A supporting circle can put a break well outside the trimmed
+        // probe. Without an interval in the probe neither material nor
+        // air can contribute, whatever the line meets elsewhere.
+        if curved && probed.as_ref().is_some_and(|spans| spans.is_empty()) {
+            return [0.; 2];
+        }
         let material = if let Some(c) = &cone {
             Some(c.intervals(h, s, start))
         } else if members.is_empty() {
@@ -976,8 +982,10 @@ fn measured_in(
         || (curved::heights(&mine, &theirs, frame.z, &mut hs).is_some()
             && curved::heights(&theirs, &mine, frame.z, &mut hs).is_some());
     // The inset needs only presence or absence on the open panels.
-    // Only the second pass publishes a numerical integral.
-    let rule = if curved && inset == 0. {
+    // A sampled prism keeps every plane pair, but its chords are straight
+    // in the ray query. Only a curved surface needs adaptive integration.
+    let round = !mine.curved_faces.is_empty() || !theirs.curved_faces.is_empty();
+    let rule = if round && inset == 0. {
         Rule::Adaptive(2e-10, unres)
     } else {
         Rule::Exact

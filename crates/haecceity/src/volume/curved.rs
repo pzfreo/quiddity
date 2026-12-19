@@ -155,7 +155,12 @@ pub(super) fn heights(side: &Side<'_>, other: &Side<'_>, z: V3, hs: &mut Vec<f64
                 }
                 continue;
             }
-            Surface::Freeform { ref surface, .. } if planar(surface) => continue,
+            Surface::Freeform { ref surface, .. }
+                if planar(surface)
+                    && side.edges.iter().all(|e| e.straight || e.curve.is_some()) =>
+            {
+                continue;
+            }
             _ => return None,
         };
         if !matches!(s, Surface::Sphere { .. }) && norm(cross(c.z, z)) > PARALLEL {
@@ -516,18 +521,30 @@ pub(super) fn contacts(
                 ) => (*c, *r, s),
                 _ => return None,
             };
+            let coaxial = |q: Frame| {
+                norm(cross(q.z, c.z)) < PARALLEL && norm(cross(sub(q.origin, c.origin), c.z)) < 1e-9
+            };
             let (q, r2) = match *other {
                 Surface::Cylinder {
                     frame: q,
                     radius: r2,
                 } if norm(cross(q.z, c.z)) < PARALLEL => (q.origin, r2),
+                Surface::Cone {
+                    frame: q,
+                    radius,
+                    semi_angle,
+                } if coaxial(q) => {
+                    // A straight bore meets a coaxial countersink at one
+                    // level, even if neither face has a rim there.
+                    let t = (r - radius) / semi_angle.tan();
+                    hs.push(dot(frame.z, q.origin) + t * dot(frame.z, q.z));
+                    continue;
+                }
                 Surface::Torus {
                     frame: q,
                     major,
                     minor,
-                } if norm(cross(q.z, c.z)) < PARALLEL
-                    && norm(cross(sub(q.origin, c.origin), c.z)) < 1e-9 =>
-                {
+                } if coaxial(q) => {
                     // A coaxial wall meets the swept circle on at most
                     // two parallels. Both are level in the torus frame.
                     let d = (r - major).abs();
@@ -569,6 +586,7 @@ pub(super) fn contacts(
     }
     Some(())
 }
+
 // Axis-aligned boxes can include the empty space inside a twisted blade.
 // A positive-weight NURBS lies in its control hull. Try separating planes
 // along the sides of the net in each coordinate projection. Failure to
