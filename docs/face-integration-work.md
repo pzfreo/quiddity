@@ -57,6 +57,9 @@ Greville abscissae. A bilinear graph can also have nonuniformly spaced
 columns and sloping rows. Separable weights on such a cell only change
 the speed along each coordinate. For a planar patch with monotone
 fibres, an affine rectangle suffices inside the region they all cover.
+This also works for non-separable positive weights on planar bilinear
+cells. A vertical section at fixed physical x interpolates in a fixed
+ratio between the two increasing side heights.
 If only the boundary projects affinely, the corner tangents can supply
 a candidate parameter curve. Require disjoint cones for the projected
 control differences in u and v so that the surface has a single sheet
@@ -79,11 +82,14 @@ each loop before taking the exterior and subtracting holes. The first
 edge never selects a primitive. Charge the absolute discrepancies to
 the final integral, including roundoff from cancellation of swept areas.
 
-Without a verified projection, uneven bilinear patches and isolated
-interior bands that can contain a complete basis function require
-parameter curves. Also guard non-affine terminal spans that fit before
+Without a verified projection, isolated interior bands that can contain
+a complete basis function (or a single velocity span in a linear
+direction) require parameter curves. Also guard non-affine terminal spans that fit before
 the first Kronrod node. A failed cell integration of the selected trim
-cannot be retried on a different loop of projected edges.
+cannot be retried on a different loop of projected edges. Include the
+short UV connectors from the preferred walk. For gaps that exceed the
+parameter tolerance on multi-loop native trims, check their physical
+length against file uncertainty, splitting at intervening knot lines.
 Other spatial trims retain the projected walk below. The
 quadrature comparisons estimate error and provide no rigorous enclosure
 for arbitrary rational surfaces.

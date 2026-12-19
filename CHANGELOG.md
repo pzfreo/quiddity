@@ -9,6 +9,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 ### Fixed
 
 - **Tilted recesses and passages far from zero are no longer lost to direction rounding (#741).** At 21 m, rounding the run direction to six decimal places could move the feature by more than the allowed 0.002 mm. We now write extra places only when needed and check the positions again in file coordinates. On the reported part, `evidence` finds the recess in all 40 placements at 21 m, up from 3, and in all 40 with an extra 27° turn, up from 2.
+- **haecceity measures the notched and pierced blocks under folded B-spline patches (#791).** The two volumes are 0.48658855 and 0.54336907554 mm³. When projection lands on the opposite sheet, the face can use its own parameter curves after checking their lifts against the selected STEP curves.
 - **haecceity now measures the notched B-spline ridge as 0.960467718082484 mm² from every starting edge (#764).** Two starts previously gave 0.96 mm² and zero position flux. `face_mass` and `face_moments` split parameter curves and supported spatial trims at the knot lines, including curves that cross a band twice between samples. This also handles holes and trims along knot lines. A trim that cannot be verified on an isolated band can now return `None`.
 - **haecceity now measures the narrow-band B-spline square as 1 mm² from every starting edge (#764).** Two starting edges previously gave 0.875 mm². When the boundary follows the sides of a clamped patch with uneven spans or a straight profile, `face_mass` and `face_moments` can integrate each knot cell in local coordinates. This also covers some strips across a seam.
 - **haecceity: `face_mass` no longer reports 1 mm² for a rippled B-spline face of area 1.0019086 mm² (#769).** All 16 samples missed the slope. Even on quadratic faces, errors in two rules could cancel. With projected edges or declared pcurves, the inner integral now checks area and its first two moments at fresh points on both halves of a spline panel. Where the samples determine the weighted normal and weight polynomials, the check reuses them. Disagreement beyond tolerance causes refinement or refusal. Narrow linear knot spans can use local coordinates to preserve precision.
@@ -35,6 +36,8 @@ in [docs/alpha1.md](docs/alpha1.md).
 - Frame inference skips groups of edge samples that cannot extend the current projected bounds when comparing rolls about the winning axis.
 
 ### Known
+
+- On a B-spline patch of degree two or higher with uneven knot spacing, a spatial trim can still give a wrong area if the inverse chart cannot be verified and no isolated band is detected (#764).
 
 - **haecceity: `volume::common_volume` and `fills_at_most` can be badly wrong when a sampling line runs exactly along edges on both sides of the region asked about (#760).** A made-up solid reads 3,000 mm³ where the answer is 1,200. It can make recognition miss a feature: on one made-up plate, a slot is missed. No real part is known to meet it. 0.7.2 and 0.7.3 do the same.
 
