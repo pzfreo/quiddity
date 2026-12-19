@@ -1693,3 +1693,180 @@ fn spline_cells_keep_their_mass_from_every_starting_edge() {
         }
     }
 }
+
+/// Build a projected loop from curves given in their native direction.
+fn spline_with_edges(
+    surface: haecceity::nurbs::NurbsSurface,
+    boundary: Vec<(geom::Curve, bool)>,
+) -> haecceity::Part {
+    use haecceity::brep::{Edge, Face, Loop};
+    let n = boundary.len();
+    let mut edges = Vec::new();
+    let mut uses = Vec::new();
+    for (i, (curve, forward)) in boundary.into_iter().enumerate() {
+        let samples: Vec<_> = (0..=16).map(|j| curve.value(j as f64 / 16.)).collect();
+        let next = (i + 1) % n;
+        let vertices = if forward { (i, next) } else { (next, i) };
+        edges.push(Edge::new(
+            curve,
+            samples[0],
+            samples[16],
+            vertices,
+            true,
+            samples,
+        ));
+        uses.push((i, forward));
+    }
+    let surface = geom::Surface::Freeform {
+        kind: "BSPLINE",
+        surface: Box::new(surface),
+    };
+    haecceity::Part::new(
+        vec![Face::new(surface, vec![Loop::new(uses)])],
+        edges,
+        vec![],
+    )
+}
+
+fn unit_line(a: geom::V3, b: geom::V3) -> (geom::Curve, bool) {
+    (
+        geom::Curve::Line {
+            origin: a,
+            dir: geom::sub(b, a),
+        },
+        true,
+    )
+}
+
+/// The two arms of the parabola cross both high knots between samples.
+/// The whole boundary is at z=1, but the enclosed surface rises above it.
+#[test]
+fn a_quadratic_trim_returns_through_a_narrow_ridge() {
+    use haecceity::nurbs::{NurbsCurve, NurbsSurface};
+    let c = 197. / 512.;
+    let d = 1. / 16384.;
+    let v = 1. - d;
+    let heights = [1. - c * c, 1. - c * c + c, 1. - (1. - c) * (1. - c)];
+    let mut net = Vec::new();
+    let mut top = Vec::new();
+    for (i, h) in heights.into_iter().enumerate() {
+        let x = i as f64 / 2.;
+        top.push([x, h, 1.]);
+        // Insert a knot halfway across the band. Above v the height is
+        // 1 + 8(y-v)(1-(x-c)²-y)/d.
+        let mid = 1. + 4. * (h - v);
+        let end = 1. + 8. * (h - 1.);
+        net.push(vec![
+            [x, 0., 1.],
+            [x, v / 2., 1.],
+            [x, v, 1.],
+            [x, v + d / 4., (1. + mid) / 2.],
+            [x, v + 3. * d / 4., (mid + end) / 2.],
+            [x, 1., end],
+        ]);
+    }
+    let k = vec![0., 0., 0., 1., 1., 1.];
+    let s = NurbsSurface::new(
+        2,
+        2,
+        net,
+        vec![vec![1.; 6]; 3],
+        k.clone(),
+        vec![0., 0., 0., v, v, 1. - d / 2., 1., 1., 1.],
+    )
+    .unwrap();
+    let (a, b) = ([0., 0., 1.], [1., 0., 1.]);
+    let (l, r) = (top[0], top[2]);
+    let edge = geom::Curve::Nurbs(NurbsCurve::new(2, top, vec![1.; 3], k).unwrap());
+    let part = spline_with_edges(
+        s,
+        vec![
+            unit_line(a, b),
+            unit_line(b, r),
+            (edge, false),
+            unit_line(l, a),
+        ],
+    );
+    let [area, flux] = part.face_mass(0).unwrap();
+    // Tensor Gauss on the smooth pieces at orders 32 and 64. Flux
+    // equals the projected area plus three times the volume above z=1.
+    relative(area, 0.9033892653190516, 1e-11);
+    relative(flux, 710453. / 786432. + 1. / (35. * 268435456.), 1e-11);
+}
+
+/// A strip of a closed surface runs from x=0 to x=1 across the join
+/// at x=1/2. The complementary strip turns two corners behind the face.
+#[test]
+fn a_closed_spline_strip_crosses_the_seam_once() {
+    use haecceity::nurbs::NurbsSurface;
+    let w = 2_f64.powi(-34);
+    let v = [0., w, 0.765625, 0.767578125, 1.];
+    let path = [
+        (0.5, 1.),
+        (0.75, 1.),
+        (1., 1.),
+        (1., 0.),
+        (0., 0.),
+        (0., 1.),
+        (0.25, 1.),
+        (0.5, 1.),
+    ];
+    let rows = path
+        .into_iter()
+        .map(|(x, z)| {
+            let bump = (0.5_f64 - (x - 0.5_f64).abs()) / 1024.;
+            vec![
+                [x, 0., z],
+                [x, w + bump, z],
+                [x, v[2] + bump, z],
+                [x, v[3], z],
+                [x, 1., z],
+            ]
+        })
+        .collect();
+    let s = NurbsSurface::new(
+        1,
+        1,
+        rows,
+        vec![vec![1.; 5]; 8],
+        vec![0., 0., 1., 2., 3., 4., 5., 6., 7., 7.],
+        [vec![0.], v.to_vec(), vec![1.]].concat(),
+    )
+    .unwrap();
+    let [a, b, c, d] = [[0., 0., 1.], [1., 0., 1.], [1., 1., 1.], [0., 1., 1.]];
+    let part = spline_with_edges(
+        s,
+        vec![
+            unit_line(b, c),
+            unit_line(c, d),
+            unit_line(d, a),
+            unit_line(a, b),
+        ],
+    );
+    let [area, flux] = part.face_mass(0).unwrap();
+    relative(area, 1., 1e-12);
+    relative(flux, 1., 1e-12);
+}
+
+/// Equal control points with different weights bound a lens. Both ends
+/// collapse and the chord between the two rows is zero everywhere.
+#[test]
+fn coincident_rational_control_rows_can_enclose_area() {
+    use haecceity::nurbs::{NurbsCurve, NurbsSurface};
+    let row = vec![
+        [1000., -700., 301.],
+        [1000.5, -699., 301.],
+        [1001., -700., 301.],
+    ];
+    let k = vec![0., 0., 0., 1., 1., 1.];
+    let weights = vec![vec![1., 2., 1.], vec![1.; 3]];
+    let curve = |i: usize| {
+        geom::Curve::Nurbs(NurbsCurve::new(2, row.clone(), weights[i].clone(), k.clone()).unwrap())
+    };
+    let sides = vec![(curve(1), true), (curve(0), false)];
+    let s = NurbsSurface::new(1, 2, vec![row; 2], weights, vec![0., 0., 1., 1.], k).unwrap();
+    let part = spline_with_edges(s, sides);
+    // Integral of y dx on the two rational quadratic arches.
+    let area = 1. / 3. - 3_f64.sqrt() * (2. + 3_f64.sqrt()).ln() / 9.;
+    relative(part.face_mass(0).unwrap()[0], area, 1e-11);
+}
