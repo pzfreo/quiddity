@@ -26,6 +26,35 @@ location cannot affect the next step. All quadrature nodes and the walking state
 still evaluated. The discarded corner search has local state, cannot change the walk,
 and does not propagate its projection failures. The initial boundary cuts are untouched.
 
+## Integrating complete knot cells (#764)
+
+Both boundary rules can agree if their nodes skip the same narrow span.
+For a clamped patch with uneven knots, or a multi-span surface with straight
+single-piece profiles, first check whether the loop traces the four sides.
+Compare the selected parameter curves, matching spatial splines including
+their weights, or ordered collinear control points and straight edges.
+The corner vertices alone do not determine the region. The match gives the
+loop direction for the side check. A matched exterior can be integrated
+separately while holes retain their own boundary integrals.
+
+On each nonempty knot rectangle, translate the active control block and
+rescale both knot vectors, including each basis function's support outside
+the rectangle. This keeps a span between adjacent floating-point numbers
+sampleable. Grade the panels near the ends for large weight ratios. Compare
+two Gauss orders on the rectangle and its four quarters, including the
+first two moments of area in both parameters. Sum absolute discrepancies
+across cells so errors in separate spans cannot cancel. Exhaustion of the
+work or refinement limit refuses the cell integral.
+
+A closed piecewise linear direction allows a strip of consecutive rows to
+cross the seam when only one of the two strips matches the edges. A pair
+of opposite collapsed sides can leave just two bounding curves. On a
+polynomial graph, a quadratic upper edge with affine u can turn within a
+span. Check its lift and the other three edges, split at the turn and both
+crossings of each knot line, then scale each cell to its occupied height.
+Other trims retain the boundary walk below. The quadrature comparisons
+estimate error and provide no rigorous enclosure for arbitrary rational surfaces.
+
 ## Faces with one very large B-spline net
 
 A face whose B-spline net has many knot spans in u and few in v (a threaded part's
