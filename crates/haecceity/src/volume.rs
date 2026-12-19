@@ -876,10 +876,10 @@ fn measured_in(
     let tool_section = curved::Section::of(&theirs, frame);
     // A sphere's meridian seam is not a trim. Intersecting it with
     // every chord plane would create a separate slab for each chord.
-    if matches!(section, Some(curved::Section::Ball { .. })) {
+    if matches!(section, Some(curved::Section::Round { ref planes,.. }) if planes.is_empty()) {
         mine.edges.clear();
     }
-    if matches!(tool_section, Some(curved::Section::Ball { .. })) {
+    if matches!(tool_section, Some(curved::Section::Round { ref planes,.. }) if planes.is_empty()) {
         theirs.edges.clear();
     }
     let length = |h: f64, s: f64, spans: Option<&mut Vec<Span>>| {
@@ -982,7 +982,7 @@ fn measured_in(
     if members.is_empty() && !mine.curved_faces.is_empty() && !theirs.curved_faces.is_empty() {
         curved::contacts(&mine, &theirs, frame, &mut hs, &mut widths)?;
     }
-    let mut splines = curved::Splines::new();
+    let mut splines = curved::Splines::default();
     if curved {
         splines.add(&mine, &theirs, frame.z, &mut hs, section.as_ref(), &region)?;
         splines.add(
@@ -1003,7 +1003,12 @@ fn measured_in(
     // in the ray query. Only a curved surface needs adaptive integration.
     let round = !mine.curved_faces.is_empty() || !theirs.curved_faces.is_empty();
     let rule = if round && inset == 0. {
-        Rule::Adaptive(2e-10, unres)
+        // Scale the absolute error allowance with the volume of the
+        // overlap box, so a change of length units rescales it cubically.
+        Rule::Adaptive(
+            2e-12 * geom::sub(region.max, region.min).iter().product::<f64>(),
+            unres,
+        )
     } else {
         Rule::Exact
     };
@@ -1165,7 +1170,8 @@ fn measured_in(
     // What was left out may be all there is: an answer of nothing at all needs the uncut pass.
     let nothing = active.is_some_and(|s| s.thin.iter().any(|w| w.get() > 0.0))
         && matches!(total, Some(([0.0, air], false)) if inset == 0.0 || air == 0.0);
-    if !supported || bad() || total.is_none() || nothing {
+    let uncertain = splines.unresolved_contact && matches!(total, Some(([0., _], false)));
+    if !supported || bad() || total.is_none() || nothing || uncertain {
         if let Some(s) = active {
             s.fallback.set(true);
         }
@@ -2577,6 +2583,114 @@ fn cut_gauss(f: &dyn Fn(f64) -> Pair, c: &FlatCuts<'_>, sl: SliceRef<'_>, (l, r)
 
 #[cfg(test)]
 pub(crate) mod tests {
+    fn test_ball(origin: V3, radius: f64) -> crate::Part {
+        use crate::brep::{Face, Loop, Solid};
+        let frame = Frame::new(origin, [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
+        let mut pole = Loop::new(Vec::new());
+        pole.vertex = Some(geom::add(origin, [0., 0., -radius]));
+        let mut face = Face::new(Surface::Sphere { frame, radius }, vec![pole]);
+        face.solid = Some(0);
+        crate::Part::new(vec![face], vec![], vec![Solid::new(vec![0])])
+    }
+
+    fn quarter_torus(r: f64) -> crate::Part {
+        use crate::brep::{Face, Loop, Solid};
+        let (x, y, z) = ([1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
+        let frame = Frame::new([0.; 3], x, y, z);
+        let a = Frame::new([3. * r, 0., 0.], x, z, [0., -1., 0.]);
+        let b = Frame::new([0., 3. * r, 0.], y, z, x);
+        let vertices = [[4. * r, 0., 0.], [0., 4. * r, 0.]];
+        let arc = |frame, radius, i: usize, j: usize| {
+            let curve = Curve::Circle { frame, radius };
+            let (u, v) = (vertices[i], vertices[j]);
+            let samples = crate::sampling::sample_edge(&curve, u, v, true, i == j);
+            Edge::new(curve, u, v, (i, j), true, samples)
+        };
+        let edges = vec![arc(a, r, 0, 0), arc(frame, 4. * r, 0, 1), arc(b, r, 1, 1)];
+        let mut faces = vec![
+            Face::new(
+                Surface::Torus {
+                    frame,
+                    major: 3. * r,
+                    minor: r,
+                },
+                vec![Loop::new(vec![
+                    (0, false),
+                    (1, true),
+                    (2, true),
+                    (1, false),
+                ])],
+            ),
+            Face::new(
+                Surface::Plane { frame: a },
+                vec![Loop::new(vec![(0, true)])],
+            ),
+            Face::new(
+                Surface::Plane { frame: b },
+                vec![Loop::new(vec![(2, false)])],
+            ),
+        ];
+        faces[2].reversed = true;
+        for f in &mut faces {
+            f.solid = Some(0);
+        }
+        crate::Part::new(faces, edges, vec![Solid::new(vec![0, 1, 2])])
+    }
+
+    #[test]
+    fn a_sphere_just_entering_a_torus_end_disk_is_not_empty() {
+        let bend = quarter_torus(100.);
+        let ball = test_ball([-2.928235510167, 392.32398565577, 58.83751387057], 10.);
+        for (s, p) in [(&bend, &ball), (&ball, &bend)] {
+            let body = Classifier::for_solid(s, 0);
+            let probe = Probe::Solid(RayCaster::for_solid(p, 0));
+            // Integrate the radial first moment of the two overlapping
+            // meridian disks over the sweep angle.
+            let v = common_volume(&body, &probe).unwrap();
+            assert!((v / 0.0140254282267 - 1.).abs() < 1e-6, "{v}");
+            assert!(!fills_at_most(&body, &probe, 0.));
+        }
+    }
+
+    #[test]
+    fn sphere_chords_clip_at_both_planar_rims() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/quarter_sphere_small.step");
+        let quarter = crate::step::read_step_file(&path).unwrap();
+        let ball = test_ball(
+            geom::scale([-0.02258175200313, -0.02258175200313, 0.955000412251], 0.5),
+            0.025,
+        );
+        // Integral of the vertical chord shared by the balls for x,y >= 0.
+        for (s, p) in [(&quarter, &ball), (&ball, &quarter)] {
+            let v = common_volume(
+                &Classifier::for_solid(s, 0),
+                &Probe::Solid(RayCaster::for_solid(p, 0)),
+            )
+            .unwrap();
+            assert!((v * 8. / 1.29410062446e-5 - 1.).abs() < 1e-6, "{v}");
+        }
+    }
+
+    #[test]
+    fn a_small_overlap_scales_as_the_cube_of_the_length_unit() {
+        let (s, c) = 140_f64.to_radians().sin_cos();
+        for k in [1., 10., 100.] {
+            let bend = quarter_torus(k);
+            let ball = test_ball(geom::scale([3. + 1.01 * c, -0.016, 1.01 * s], k), 0.02 * k);
+            let v = common_volume(
+                &Classifier::for_solid(&bend, 0),
+                &Probe::Solid(RayCaster::for_solid(&ball, 0)),
+            )
+            .unwrap();
+            // Same independent disk moment integral as the end-disk test.
+            assert!(
+                (v / (k.powi(3) * 9.82275626355e-9) - 1.).abs() < 1e-6,
+                "{k} {v}"
+            );
+        }
+    }
+
     #[test]
     fn spherical_contact_circle_separates_the_two_caps() {
         let path =
