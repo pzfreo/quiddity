@@ -763,7 +763,11 @@ impl Reader<'_> {
     }
 
     /// The face's surface, or `None` when no form of it resolves.
-    fn surface(&self, face: &StepFace<'_>) -> Result<Option<Surface>, StepError> {
+    fn surface(
+        &self,
+        face: &StepFace<'_>,
+        heights: Option<(f64, f64)>,
+    ) -> Result<Option<Surface>, StepError> {
         let mm = self.to_mm;
         match face.surface().kind() {
             SurfaceKind::Plane(p) => Ok(self
@@ -819,7 +823,7 @@ impl Reader<'_> {
                     minor: t.minor_radius * mm,
                 }))
             }
-            SurfaceKind::Offset(o) => Ok(self.offset_surface(face, o)),
+            SurfaceKind::Offset(o) => Ok(self.offset_surface(face, o, heights)),
             _ => self.freeform(face, "OTHER"),
         }
     }
@@ -1086,14 +1090,50 @@ impl Reader<'_> {
             .collect()
     }
 
-    fn offset_surface(&self, face: &StepFace<'_>, o: &m::OffsetSurface) -> Option<Surface> {
+    // A closed rim can have just one vertex, anywhere between its height
+    // extremes. Cover the whole trim, including the sag between samples.
+    fn offset_heights(
+        &self,
+        face: &StepFace<'_>,
+        loops: &[Loop],
+        edges: &[Edge],
+    ) -> Option<(f64, f64)> {
+        let basis = face.surface().basis_surface()?;
+        let SurfaceKind::LinearExtrusion(s) = basis.kind() else {
+            return None;
+        };
+        let Curve::Ellipse { frame, .. } = self.curve(&s.swept_curve)? else {
+            return None;
+        };
+        let z = geom::unit(self.place_direction(self.raw_vector(&s.extrusion_axis)?.0))?;
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        for &(e, _) in loops.iter().flat_map(|lp| &lp.edges) {
+            for &p in &edges[e].samples {
+                let h = geom::dot(geom::sub(p, frame.origin), z);
+                if !h.is_finite() {
+                    return None;
+                }
+                lo = lo.min(h);
+                hi = hi.max(h);
+            }
+        }
+        let margin = crate::sampling::CHORD_TOLERANCE;
+        (lo < hi).then_some((lo - margin, hi + margin))
+    }
+
+    fn offset_surface(
+        &self,
+        face: &StepFace<'_>,
+        o: &m::OffsetSurface,
+        heights: Option<(f64, f64)>,
+    ) -> Option<Surface> {
         let d = o.distance * self.to_mm;
         if !d.is_finite() || !matches!(o.self_intersect, m::Logical::False) {
             return None;
         }
         let basis = face.surface().basis_surface()?;
         let surface = match basis.kind() {
-            SurfaceKind::LinearExtrusion(s) => self.ellipse_extrusion(face, s, d)?,
+            SurfaceKind::LinearExtrusion(s) => self.ellipse_extrusion(heights?, s, d)?,
             SurfaceKind::Revolution(_)
             | SurfaceKind::BSplineWithKnots(_)
             | SurfaceKind::Bezier(_)
@@ -1115,7 +1155,7 @@ impl Reader<'_> {
     // has four exact rational quadrants. Its parallel curve generally doesn't.
     fn ellipse_extrusion(
         &self,
-        face: &StepFace<'_>,
+        (lo, hi): (f64, f64),
         s: &m::SurfaceOfLinearExtrusion,
         d: f64,
     ) -> Option<NurbsSurface> {
@@ -1138,20 +1178,6 @@ impl Reader<'_> {
             && geom::norm(geom::cross(z, frame.z)) < 1e-12
             && -d * sense < minor * minor / major * (1. - 1e-12))
         {
-            return None;
-        }
-        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-        for bound in face.bounds() {
-            for edge in bound.edges() {
-                for vertex in [edge.start()?, edge.end()?] {
-                    let p = self.place_point(geom::scale(vertex.point()?.xyz(), self.to_mm));
-                    let h = geom::dot(geom::sub(p, frame.origin), z);
-                    lo = lo.min(h);
-                    hi = hi.max(h);
-                }
-            }
-        }
-        if lo >= hi {
             return None;
         }
         let x = [1., 1., 0., -1., -1., -1., 0., 1., 1.];
@@ -2764,7 +2790,10 @@ fn build_any(
             }
             members.push(out_faces.len());
             // A surface no form resolves stays in the part, unevaluable, and is recorded.
-            let read = reader.surface(&face)?;
+            // Heights along the extrusion are invariant under the instance's
+            // rigid placement. Reuse them for the unsampled native geometry.
+            let heights = reader.offset_heights(&face, &loops, &edges_out);
+            let read = reader.surface(&face, heights)?;
             let off_sheet = off_selected_sheet(&face, &read, &loops, &edges_out);
             let surface = read.filter(|_| !off_sheet).unwrap_or_else(|| {
                 unresolved_faces.push(out_faces.len());
@@ -2806,7 +2835,7 @@ fn build_any(
                 };
                 let mut native = placed_face.clone();
                 native.surface = native_reader
-                    .surface(&face)?
+                    .surface(&face, heights)?
                     .filter(|_| !off_sheet)
                     .unwrap_or(Surface::Other { kind: "UNRESOLVED" });
                 let bounds: Vec<_> = face.bounds().collect();
