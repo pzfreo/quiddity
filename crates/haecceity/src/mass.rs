@@ -308,12 +308,13 @@ fn split_tolerance(area: f64) -> f64 {
 /// therefore determine both this vector and W exactly. Interpolate those polynomials,
 /// not the norm: take the norm and divide by W³ at the same 28 fresh check nodes.
 /// Use direct evaluation for poorly spaced or ill-conditioned samples and on disagreement.
+/// An offset has no rational degree here. Its unit normal introduces a square root.
 fn integrate_resolved<const N: usize>(
     cuts: &[f64],
     f: impl Fn(f64) -> Option<([f64; N], V3, f64)>,
     index: usize,
     outer_weight: f64,
-    degree: usize,
+    rational_degree: Option<usize>,
 ) -> Option<([f64; N], f64)> {
     let index = index.min(N - 1);
     // One rule over (a, b), each node's term added to `into` as [`integrate`] adds it: the
@@ -325,7 +326,8 @@ fn integrate_resolved<const N: usize>(
         let mut sum = [0.0; N];
         let mut moments = PanelMoments::default();
         let (mut tail, mut size) = ([0.0; 2], 0.0);
-        let mut reconstruct = N != 4 && degree <= 5 && half.abs() > 1e-4 * centre.abs();
+        let mut reconstruct =
+            N != 4 && matches!(rational_degree, Some(0..=5)) && half.abs() > 1e-4 * centre.abs();
         let mut samples = [[0.; 4]; 16];
         for ((&(x, weight), t), sample) in gauss_nodes().iter().zip(gauss_tail()).zip(&mut samples)
         {
@@ -354,7 +356,7 @@ fn integrate_resolved<const N: usize>(
         }
         let estimate = if !reconstruct {
             None
-        } else if degree <= 3 {
+        } else if matches!(rational_degree, Some(0..=3)) {
             const SUBSET: [usize; 8] = [0, 2, 4, 6, 9, 11, 13, 15];
             static CUBIC: OnceLock<Vec<[f64; 8]>> = OnceLock::new();
             let matrix = CUBIC.get_or_init(|| interpolation(SUBSET));
@@ -1938,12 +1940,14 @@ impl Part {
             if !matches!(s, Surface::Offset(_)) {
                 return false;
             }
-            let spans = self.face_closed_spans(i);
-            let precision = self.pole_precision();
-            face.loops.iter().flat_map(|l| &l.edges).any(|&(e, _)| {
-                self.edges[e].samples.iter().any(|&p| {
-                    !foot(s, spans, p, None, None)
-                        .is_some_and(|(u, v)| geom::dist(s.value(u, v), p) <= precision)
+            *self.cache[i].offset_gap.get_or_init(|| {
+                let spans = self.face_closed_spans(i);
+                let precision = self.pole_precision();
+                face.loops.iter().flat_map(|l| &l.edges).any(|&(e, _)| {
+                    self.edges[e].samples.iter().any(|&p| {
+                        !foot(s, spans, p, None, None)
+                            .is_some_and(|(u, v)| geom::dist(s.value(u, v), p) <= precision)
+                    })
                 })
             })
         })
@@ -2994,11 +2998,12 @@ impl Part {
                 .0
             } else if let Some(surface) = surface.chart() {
                 let scale = (outer_weight * weight).abs();
-                let degree = if along_v {
-                    surface.degree_v
-                } else {
-                    surface.degree_u
-                };
+                let degree =
+                    matches!(evaluation_surface, Surface::Freeform { .. }).then_some(if along_v {
+                        surface.degree_v
+                    } else {
+                        surface.degree_u
+                    });
                 let integrate_line = |range: &[f64], active: &Evaluator<'_>| {
                     let sample = |at| {
                         if along_v {
@@ -6729,7 +6734,7 @@ mod tests {
             let slope = 5.605642708936553 - 20. * (2. * u - 1.).powi(2);
             Some(([slope.hypot(1.)], [-slope, 0., 1.], 1.))
         };
-        let ([area], error) = integrate_resolved(&[0., 1.], density, 0, 1., 3).unwrap();
+        let ([area], error) = integrate_resolved(&[0., 1.], density, 0, 1., Some(3)).unwrap();
         assert!(error <= 1e-11 * area, "{error}");
         assert!((area - 5.193035280858131).abs() < 1e-11, "{area}");
     }
