@@ -93,9 +93,19 @@ A converted turned-profile `body_bounds` uses `{origin, axes, bounds}`. These pr
 oriented box, not its larger file-aligned envelope. Unconverted box arrays retain their
 old layout. `profile.axis_origin` is a full file-coordinate point after conversion.
 
-Already explicit passage/recess frames remain self-contained. If independently rounded
-reanchoring would invalidate a previously proved recess, carry its original relative geometry
-and complete measuring frame without a second rounding; do not discard it or require provenance.
+Passage and recess frames are self-contained, including a slot's `source.frame`.
+The recogniser rounds `u` and `v` to six decimal places. It starts `run` at six
+places too. A small direction error multiplied by a large run station can move
+a distant feature by more than 0.002 mm. In that case the recogniser tries one
+more place at a time, up to twelve, and uses the first precision that keeps the
+geometry within 0.002 mm. If none works it refuses the projection. Origin and
+interval coordinates keep their three decimal places.
+
+Mapping to the file rotates these directions, so the resulting components can
+have more digits. Keep them all. Publication checks positions again in file
+coordinates. If rounding a new origin and stations would invalidate the proof,
+the record can carry the original relative geometry and its complete measuring
+frame without a second rounding.
 
 ## Merged families and IDs
 

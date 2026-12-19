@@ -698,6 +698,28 @@ fn draw(
             })
             .unwrap_or(p)
     };
+    let blocked_from_face = |face: usize, p: V3| -> bool {
+        let s = &part.faces[face].surface;
+        let Some(on_face) = s.parameters(p, None).map(|(u, v)| s.value(u, v)) else {
+            return false;
+        };
+        let end = plane.map_or(reach, |pl| {
+            let rate = -geom::dot(view.toward, pl.normal);
+            if rate > 0.0 {
+                (pl.distance(on_face) / rate).min(reach)
+            } else {
+                reach
+            }
+        });
+        let start = 1e-6 * scale;
+        end > start
+            && match rays.other_hit((on_face, view.toward, end), &[face], (start, f64::INFINITY)) {
+                Some(met) => met,
+                None => rays
+                    .hits(on_face, view.toward, end)
+                    .is_some_and(|hits| hits.iter().any(|h| h.face != face && h.t > start)),
+            }
+    };
     let judged = parallel(&order, |i| {
         let (class, points, on) = &curves[i];
         // An edge standing off its faces (within the file's tolerance) can start its ray just
@@ -752,30 +774,7 @@ fn draw(
                 // edges lie on (within 1e-6 of the part's size): along the cracks a file leaves
                 // between faces, a neighbour's band would stop a ray that only passes it.
                 On::Silhouette(face) if !verdict && crack_free(*face) => {
-                    let surface = &part.faces[*face].surface;
-                    let Some(on_face) = surface
-                        .parameters(p, None)
-                        .map(|(u, v)| surface.value(u, v))
-                    else {
-                        return Ok(false);
-                    };
-                    let end = plane.map_or(reach, |plane| {
-                        let rate = -geom::dot(view.toward, plane.normal);
-                        if rate > 0.0 {
-                            (plane.distance(on_face) / rate).min(reach)
-                        } else {
-                            reach
-                        }
-                    });
-                    let ray = (on_face, view.toward, end);
-                    Ok(
-                        match rays.other_hit(ray, &[*face], (start, f64::INFINITY)) {
-                            Some(met) => met,
-                            None => rays.hits(on_face, view.toward, end).is_some_and(|hits| {
-                                hits.iter().any(|h| h.face != *face && h.t > start)
-                            }),
-                        },
-                    )
+                    Ok(blocked_from_face(*face, p))
                 }
                 _ => Ok(verdict),
             }
@@ -785,41 +784,56 @@ fn draw(
         let judge = |p: V3| super::rays::remembering(|| judge(p));
         pieces(points, &cuts[i], (view, 1e-9 * scale), &judge)
     });
+    // A stretch whose visibility is not known is drawn neither way: the drawing is refused,
+    // naming the faces its ray could not be intersected with, and its edge.
+    let mut resolved: Vec<Runs> = curves
+        .iter()
+        .zip(judged)
+        .map(|((_, _, on), runs)| {
+            runs.map_err(|at| Unresolved {
+                faces: faces
+                    .iter()
+                    .copied()
+                    .filter(|&f| {
+                        part.faces[f]
+                            .surface
+                            .ray_hits(at, view.toward, reach)
+                            .is_none()
+                    })
+                    .collect(),
+                edges: if let On::Edge(_, e) = on {
+                    vec![*e]
+                } else {
+                    Vec::new()
+                },
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    hide_covered_outlines(
+        &curves,
+        &mut resolved,
+        (view, scale),
+        (&crack_free, &blocked_from_face),
+    );
     let mut out = Vec::new();
-    for ((class, _, on), runs) in curves.iter().zip(judged) {
-        // A stretch whose visibility is not known is drawn neither way: the drawing is refused,
-        // naming the faces its ray could not be intersected with, and its edge.
-        let runs = runs.map_err(|at| Unresolved {
-            faces: faces
-                .iter()
-                .copied()
-                .filter(|&f| {
-                    part.faces[f]
-                        .surface
-                        .ray_hits(at, view.toward, reach)
-                        .is_none()
-                })
-                .collect(),
-            edges: match on {
-                On::Edge(_, e) => vec![*e],
-                _ => Vec::new(),
-            },
-        })?;
+    for ((class, _, on), runs) in curves.iter().zip(resolved) {
         for (visible, run) in runs {
-            let exact = match on {
-                On::Edge(curve, _) => exact(curve, view, &run),
-                _ => None,
+            let exact = if let On::Edge(c, _) = on {
+                exact(c, view, &run)
+            } else {
+                None
             };
             let origin = match on {
                 On::Edge(_, edge) => ProjectionOrigin::Edge(*edge),
                 On::Silhouette(face) => ProjectionOrigin::Face(*face),
                 On::Section(origin) => *origin,
             };
+            let points = run.iter().map(|p| view.map(*p)).collect();
             out.push((
                 Projected {
                     class: *class,
                     visible,
-                    points: run.iter().map(|p| view.map(*p)).collect(),
+                    points,
                     exact,
                 },
                 origin,
@@ -827,6 +841,314 @@ fn draw(
         }
     }
     Ok(out)
+}
+
+// Away from the near-parallel rule, a stretch is covered only if a drawn line stays within
+// reach d along at least this many d of it. A straight line at angle θ stays within ±d of
+// another for at most 2d / |sin θ|, so the length keeps out lines that merely approach or
+// pass: one stopping just short is kept from about sin θ 0.057, one turning away from about
+// 0.11. 14 is the largest value that still covers the shortest run beside a coarsely sampled
+// silhouette on cgb202 (14.38d); a longer minimum leaves those lines doubled (#745).
+const MIN_COVER_REACHES: f64 = 14.0;
+const PARALLEL_SIN: f64 = 0.025;
+type Runs = Vec<(bool, Vec<V3>)>;
+type CoverSeg = ([f64; 2], [f64; 2], f64, f64, f64, bool);
+type SegGrid = (Vec<CoverSeg>, HashMap<(i64, i64), Vec<usize>>);
+type SplitMap = HashMap<(usize, usize), Vec<(bool, V3, V3)>>;
+
+fn clip_linear(
+    (mut t0, mut t1): (f64, f64),
+    v0: f64,
+    dv: f64,
+    (lo, hi): (f64, f64),
+) -> Option<(f64, f64)> {
+    if dv.abs() <= 1e-30 {
+        return (v0 >= lo && v0 <= hi).then_some((t0, t1));
+    }
+    let (r0, r1) = ((lo - v0) / dv, (hi - v0) / dv);
+    (t0, t1) = (t0.max(r0.min(r1)), t1.min(r0.max(r1)));
+    (t1 > t0).then_some((t0, t1))
+}
+
+/// The sub-interval of chord *a*–*b* (vector *u*, 2D length *lu*, depths *za*–*zb*) covered by
+/// a nearer segment: projects onto it, within its *d*, and > *gap* behind.
+/// The flag distinguishes near-parallel coverage from a possible longer stretch.
+fn cover_interval(
+    (a, u, lu, za, zb): ([f64; 2], [f64; 2], f64, f64, f64),
+    (p, q, zp, zq, d, boundary): CoverSeg,
+    (gap, tol): (f64, f64),
+) -> Option<(f64, f64, bool)> {
+    let v = [q[0] - p[0], q[1] - p[1]];
+    let lv = v[0].hypot(v[1]);
+    let parallel = (u[0] * v[1] - u[1] * v[0]).abs() <= PARALLEL_SIN * lu * lv;
+    if lv <= tol || (!parallel && !boundary) {
+        return None;
+    }
+    let (ex, ey, dx, dy) = (v[0] / lv, v[1] / lv, a[0] - p[0], a[1] - p[1]);
+    let (s0, ds, w0, dw) = (
+        dx * ex + dy * ey,
+        u[0] * ex + u[1] * ey,
+        -dx * ey + dy * ex,
+        -u[0] * ey + u[1] * ex,
+    );
+    let (dz0, ddz) = (
+        zp + (s0 / lv) * (zq - zp) - za,
+        (ds / lv) * (zq - zp) - (zb - za),
+    );
+    let (t0, t1) = clip_linear((0.0, 1.0), s0, ds, (0.0, lv))
+        .and_then(|sp| clip_linear(sp, w0, dw, (-d, d)))
+        .and_then(|sp| clip_linear(sp, dz0, ddz, (gap, f64::INFINITY)))?;
+    // For oblique neighbours, exclude a crossing or touch even allowing
+    // each face its modelling accuracy on either side of the line.
+    if !parallel {
+        let (a, b) = (w0 + t0 * dw, w0 + t1 * dw);
+        if a.min(b) < 2.0 * gap && a.max(b) > -2.0 * gap {
+            return None;
+        }
+    }
+    (dz0 + 0.5 * (t0 + t1) * ddz > gap).then_some((t0, t1, parallel))
+}
+
+/// Hides stretches of visible outlines on faces with cracks where a kept visible line runs
+/// alongside within `min(1e-5 * scale, 0.02)` mm and > `1e-6 * scale` nearer, and an on-face ray hits.
+fn hide_covered_outlines(
+    curves: &[(Class, Vec<V3>, On)],
+    resolved: &mut [Runs],
+    (view, scale): (&View, f64),
+    (crack_free, blocked): (&impl Fn(usize) -> bool, &impl Fn(usize, V3) -> bool),
+) {
+    let cand: Vec<Option<usize>> = curves
+        .iter()
+        .zip(resolved.iter())
+        .map(|((_, _, on), runs)| match on {
+            On::Silhouette(f) if runs.iter().any(|(v, _)| *v) && !crack_free(*f) => Some(*f),
+            _ => None,
+        })
+        .collect();
+    if cand.iter().all(Option::is_none) {
+        return;
+    }
+    let (d, gap, tol) = ((1e-5 * scale).min(0.02), 1e-6 * scale, 1e-9 * scale);
+    let cell = (scale / 64.0).max(d);
+    let key = |p: [f64; 2]| ((p[0] / cell).floor() as i64, (p[1] / cell).floor() as i64);
+    let mut sg: SegGrid = (Vec::new(), HashMap::new());
+    // A chord covers within `d` less how far the curve drawn for it may stand off it.
+    let add_seg = |a3: V3, b3: V3, curve: Option<&Curve>, boundary, (segs, grid): &mut SegGrid| {
+        let (p, q) = (view.map(a3), view.map(b3));
+        let off = curve
+            .filter(|c| !matches!(c, Curve::Line { .. }))
+            .map_or(0.0, |c| {
+                [0.25, 0.5, 0.75].iter().fold(0.0, |m: f64, &s| {
+                    let on = geom::add(a3, geom::scale(geom::sub(b3, a3), s));
+                    let (x, y) = (view.map(on), view.map(c.value(c.parameter(on))));
+                    m.max((x[0] - y[0]).hypot(x[1] - y[1]))
+                })
+            });
+        if (q[0] - p[0]).hypot(q[1] - p[1]) > tol && off < d {
+            let (id, ka, kb) = (segs.len(), key(p), key(q));
+            let (zp, zq) = (geom::dot(a3, view.toward), geom::dot(b3, view.toward));
+            segs.push((p, q, zp, zq, d - off, boundary));
+            for ix in ka.0.min(kb.0)..=ka.0.max(kb.0) {
+                for iy in ka.1.min(kb.1)..=ka.1.max(kb.1) {
+                    grid.entry((ix, iy)).or_default().push(id);
+                }
+            }
+        }
+    };
+    let mut chords: Vec<(f64, usize, usize, usize)> = Vec::new();
+    for (i, runs) in resolved.iter().enumerate() {
+        for (j, (_, run)) in runs.iter().enumerate().filter(|(_, (v, _))| *v) {
+            for (k, w) in run.windows(2).enumerate() {
+                if cand[i].is_some() {
+                    chords.push((0.5 * geom::dot(geom::add(w[0], w[1]), view.toward), i, j, k));
+                } else {
+                    let curve = if let On::Edge(c, _) = &curves[i].2 {
+                        Some(*c)
+                    } else {
+                        None
+                    };
+                    // A smooth join need not bound the occluder.
+                    add_seg(w[0], w[1], curve, curves[i].0 != Class::Smooth, &mut sg);
+                }
+            }
+        }
+    }
+    chords.sort_by(|a, b| {
+        b.0.total_cmp(&a.0)
+            .then((a.1, a.2, a.3).cmp(&(b.1, b.2, b.3)))
+    });
+    let (mut spans, mut merged) = (Vec::new(), Vec::<(f64, f64)>::new());
+    let mut splits: Vec<SplitMap> = (0..curves.len()).map(|_| HashMap::new()).collect();
+    let mut covered = Vec::new();
+    let mut ends = HashMap::<(usize, [u64; 3]), Vec<usize>>::new();
+    for &(_, i, j, k) in &chords {
+        let Some(face) = cand[i] else { continue };
+        let (a3, b3) = (resolved[i][j].1[k], resolved[i][j].1[k + 1]);
+        let (a, b) = (view.map(a3), view.map(b3));
+        let u = [b[0] - a[0], b[1] - a[1]];
+        let lu = u[0].hypot(u[1]);
+        if lu <= tol {
+            continue;
+        }
+        let (za, zb) = (geom::dot(a3, view.toward), geom::dot(b3, view.toward));
+        let (lo, hi) = (
+            key([a[0].min(b[0]) - d, a[1].min(b[1]) - d]),
+            key([a[0].max(b[0]) + d, a[1].max(b[1]) + d]),
+        );
+        spans.clear();
+        spans.extend(
+            (lo.0..=hi.0)
+                .flat_map(|ix| (lo.1..=hi.1).map(move |iy| (ix, iy)))
+                .filter_map(|c| sg.1.get(&c))
+                .flatten()
+                .filter_map(|&id| cover_interval((a, u, lu, za, zb), sg.0[id], (gap, tol))),
+        );
+        spans.sort_by(|x, y| x.0.total_cmp(&y.0));
+        merged.clear();
+        // Only overlapping stretches join: a gap between two is not covered. A piece shorter
+        // than `none` (rounding: 1e-12 of the part's size, at least 2e-9) is no line at all and is not left on its own.
+        let none = (1e-12 * scale).max(2e-9);
+        let mut reach: f64 = 0.0;
+        for &(mut t0, mut t1, parallel) in &spans {
+            t0 = if lu * t0 <= none { 0.0 } else { t0 };
+            t1 = if lu * (1.0 - t1) <= none { 1.0 } else { t1 };
+            if lu * (t1 - t0) > tol {
+                if !parallel {
+                    if lu * (t0 - reach) <= none {
+                        reach = reach.max(t1);
+                    }
+                    continue;
+                }
+                if let Some(last) = merged.last_mut()
+                    && lu * (t0 - last.1) <= none
+                {
+                    last.1 = last.1.max(t1);
+                } else {
+                    merged.push((t0, t1));
+                }
+            }
+        }
+        let at = |t: f64| {
+            if t <= 0.0 {
+                a3
+            } else if t >= 1.0 {
+                b3
+            } else {
+                geom::add(a3, geom::scale(geom::sub(b3, a3), t))
+            }
+        };
+        merged.retain(|&(t0, t1)| super::rays::remembering(|| blocked(face, at(0.5 * (t0 + t1)))));
+        // Keep near-parallel coverage, including short clipped ends. Only
+        // consider additional hiding for a whole, continuously covered chord.
+        if merged.is_empty() {
+            let pending = reach == 1.0 && super::rays::remembering(|| blocked(face, at(0.5)));
+            if pending {
+                let keys = [a3, b3].map(|p| (face, p.map(f64::to_bits)));
+                for key in keys {
+                    ends.entry(key).or_default().push(covered.len());
+                }
+                covered.push((keys, lu, i, j, k));
+            }
+            // Pending chords still participate in the near-parallel pass,
+            // but cannot support another pending stretch.
+            add_seg(a3, b3, None, !pending, &mut sg);
+            continue;
+        }
+        // As in `pieces`, a visible stretch shorter than `tol` (1e-9 of the part's size) is not
+        // drawn on its own: it joins the hidden stretch beside it.
+        let sliver = |c: f64, e: f64| lu * (e - c) <= tol;
+        let mut folded: Vec<(f64, f64)> = Vec::with_capacity(merged.len());
+        for &(mut t0, t1) in &merged {
+            let c = folded.last().map_or(0.0, |l| l.1);
+            if t0 > c && sliver(c, t0) {
+                t0 = c;
+            }
+            match folded.last_mut() {
+                Some(l) if t0 <= l.1 => l.1 = l.1.max(t1),
+                _ => folded.push((t0, t1)),
+            }
+        }
+        if let Some(l) = folded.last_mut()
+            && l.1 < 1.0
+            && sliver(l.1, 1.0)
+        {
+            l.1 = 1.0;
+        }
+        let merged = folded;
+        let (mut sub, mut cur) = (Vec::with_capacity(merged.len() * 2 + 1), 0.0);
+        for &(t0, t1) in &merged {
+            if t0 > cur {
+                add_seg(at(cur), at(t0), None, true, &mut sg);
+                sub.push((true, at(cur), at(t0)));
+            }
+            sub.push((false, at(t0), at(t1)));
+            cur = t1;
+        }
+        if cur < 1.0 {
+            add_seg(at(cur), b3, None, true, &mut sg);
+            sub.push((true, at(cur), b3));
+        }
+        splits[i].insert((j, k), sub);
+    }
+    // Contour tracing can start a new curve at each cell boundary.
+    // Walk across exact shared endpoints on the same face, stopping
+    // at branches and gaps, and measure in the drawing plane.
+    let mut seen = vec![false; covered.len()];
+    let mut stack = Vec::new();
+    let mut chain = Vec::new();
+    for start in 0..covered.len() {
+        if seen[start] {
+            continue;
+        }
+        let mut length = 0.0;
+        chain.clear();
+        stack.push(start);
+        while let Some(c) = stack.pop() {
+            if std::mem::replace(&mut seen[c], true) {
+                continue;
+            }
+            let (keys, len, i, j, k) = covered[c];
+            chain.push((i, j, k));
+            length += len;
+            for key in keys {
+                if let &[a, b] = ends[&key].as_slice() {
+                    stack.push(if c == a { b } else { a });
+                }
+            }
+        }
+        if length >= MIN_COVER_REACHES * d {
+            for &(i, j, k) in &chain {
+                let run = &resolved[i][j].1;
+                splits[i].insert((j, k), vec![(false, run[k], run[k + 1])]);
+            }
+        }
+    }
+    for (i, sp) in splits
+        .into_iter()
+        .enumerate()
+        .filter(|(_, s)| !s.is_empty())
+    {
+        let mut new_runs: Vec<(bool, Vec<V3>)> = Vec::new();
+        let mut push = |vis: bool, p0: V3, p1: V3| {
+            if let Some((lv, pts)) = new_runs.last_mut()
+                && *lv == vis
+                && pts.last() == Some(&p0)
+            {
+                pts.push(p1);
+            } else {
+                new_runs.push((vis, vec![p0, p1]));
+            }
+        };
+        for (j, (vis, run)) in std::mem::take(&mut resolved[i]).into_iter().enumerate() {
+            for (k, w) in run.windows(2).enumerate() {
+                match sp.get(&(j, k)).filter(|_| vis) {
+                    Some(sub) => sub.iter().for_each(|&(sv, p0, p1)| push(sv, p0, p1)),
+                    None => push(vis, w[0], w[1]),
+                }
+            }
+        }
+        resolved[i] = new_runs;
+    }
 }
 
 /// Where the ray from *p*, on edge *e* standing off its faces, may start so that it does not
@@ -1765,6 +2087,800 @@ mod tests {
                     "{ts:?}: {q:?} for {p:?}"
                 );
             }
+        }
+    }
+
+    fn test_line_edge(p: V3, q: V3, va: usize, vb: usize) -> super::super::brep::Edge {
+        let dir = geom::unit(geom::sub(q, p)).unwrap();
+        super::super::brep::Edge::new(
+            Curve::Line { origin: p, dir },
+            p,
+            q,
+            (va, vb),
+            true,
+            vec![p, q],
+        )
+    }
+
+    fn add_cracked_rib(
+        faces: &mut Vec<super::super::brep::Face>,
+        edges: &mut Vec<super::super::brep::Edge>,
+        (len, y0, crest_z, dev): (f64, f64, f64, f64),
+    ) -> usize {
+        use super::super::brep::{Edge, Face, Loop};
+        use super::super::nurbs::{NurbsCurve, NurbsSurface};
+
+        let (rise, hw, z0) = (0.5, 5.0, crest_z - 0.5);
+        let surf = NurbsSurface::new(
+            2,
+            1,
+            vec![
+                vec![[0.0, y0 + hw, z0], [len, y0 + hw, z0]],
+                vec![[0.0, y0, z0 + 2.0 * rise], [len, y0, z0 + 2.0 * rise]],
+                vec![[0.0, y0 - hw, z0], [len, y0 - hw, z0]],
+            ],
+            vec![vec![1.0; 2]; 3],
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![0.0, 0.0, 1.0, 1.0],
+        )
+        .unwrap();
+        let vb = edges.len() * 2 + 100;
+        let vs = [
+            [0.0, y0 + hw, z0 + dev],
+            [len, y0 + hw, z0 + dev],
+            [len, y0 - hw, z0 + dev],
+            [0.0, y0 - hw, z0 + dev],
+        ];
+        let arch = |x: f64, a: usize, b: usize| {
+            let c = NurbsCurve::new(
+                2,
+                vec![
+                    [x, y0 + hw, z0 + dev],
+                    [x, y0, z0 + 2.0 * rise],
+                    [x, y0 - hw, z0 + dev],
+                ],
+                vec![1.0; 3],
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            )
+            .unwrap();
+            let s = (0..=32).map(|k| c.value(f64::from(k) / 32.0)).collect();
+            Edge::new(Curve::Nurbs(c), vs[a], vs[b], (vb + a, vb + b), true, s)
+        };
+        let e = edges.len();
+        edges.extend([
+            test_line_edge(vs[0], vs[1], vb, vb + 1),
+            test_line_edge(vs[3], vs[2], vb + 3, vb + 2),
+            arch(0.0, 0, 3),
+            arch(len, 1, 2),
+        ]);
+        let f = faces.len();
+        faces.push(Face::new(
+            Surface::Freeform {
+                kind: "BSPLINE",
+                surface: Box::new(surf),
+            },
+            vec![Loop::new(vec![
+                (e, true),
+                (e + 3, true),
+                (e + 1, false),
+                (e + 2, false),
+            ])],
+        ));
+        f
+    }
+
+    fn face_vis_hid(part: &Part, face: usize, view: &View) -> (f64, f64) {
+        let (mut vis, mut hid) = (0.0, 0.0);
+        for (p, o) in project_with_origin(part, view).unwrap() {
+            if o == ProjectionOrigin::Face(face) {
+                let d: f64 = p
+                    .points
+                    .windows(2)
+                    .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+                    .sum();
+                if p.visible { vis += d } else { hid += d }
+            }
+        }
+        (vis, hid)
+    }
+
+    #[test]
+    fn curved_cracked_outline_and_crossings_under_a_straight_cover() {
+        let view = View::new([0.0, 0.0, 1.0], [0.0, 1.0, 0.0]).unwrap();
+        let scale = 600.0;
+        let d: f64 = 1e-5 * scale;
+        let line = Curve::Line {
+            origin: [0.0, 0.0, 1.0],
+            dir: [1.0, 0.0, 0.0],
+        };
+        let cover = vec![[-1.0, 0.0, 1.0], [1.0, 0.0, 1.0]];
+        let check = |outline: Vec<V3>, visible| {
+            let curves = [
+                (Class::Outline, outline.clone(), On::Silhouette(0)),
+                (Class::Sharp, cover.clone(), On::Edge(&line, 0)),
+            ];
+            let mut runs = [vec![(true, outline.clone())], vec![(true, cover.clone())]];
+            // Assume a cracked face and a blocked on-face ray to isolate coverage.
+            hide_covered_outlines(
+                &curves,
+                &mut runs,
+                (&view, scale),
+                (&|_| false, &|_, _| true),
+            );
+            assert_eq!(runs[0], [(visible, outline)]);
+            assert_eq!(runs[1], [(true, cover.clone())]);
+        };
+        // No chord alone reaches 14d. Together the three follow the
+        // straight line at slopes 0.035, 0.040 and 0.045.
+        let arc = vec![
+            [0.0, 0.0016, 0.0],
+            [0.03, 0.00265, 0.0],
+            [0.06, 0.00385, 0.0],
+            [0.09, 0.0052, 0.0],
+        ];
+        check(arc.clone(), false);
+        check(arc[..3].to_vec(), true);
+        // Bracket the length threshold without crossing or touching.
+        for (length, visible) in [(13.99 * d, true), (14.01 * d, false)] {
+            let x = length / 0.04_f64.hypot(1.0);
+            check(
+                vec![[0.0, 0.0016, 0.0], [x, 0.0016 + 0.04 * x, 0.0]],
+                visible,
+            );
+        }
+        // The 1 mm chord drifts by more than d but stays inside ±d.
+        check(vec![[0.0, -0.005, 0.0], [0.99995, 0.005, 0.0]], false);
+        // Subdividing a crossing must not make it cover. The shallow
+        // crossing spends just under 14d inside the band, the steep one 2.5d.
+        for length in [13.99 * d, 2.5 * d] {
+            let width = (length * length - 4.0 * d * d).sqrt();
+            let points = (-10..=10)
+                .map(|i| {
+                    let t = f64::from(i) / 16.0;
+                    [width * t, 2.0 * d * t, 0.0]
+                })
+                .collect();
+            check(points, true);
+        }
+    }
+
+    #[test]
+    fn covered_cracked_rib_outlines_hide_behind_keep_clear_and_keep_one_coincident() {
+        let view = View::new([0.0, -1.0, 0.0], [0.0, 0.0, 1.0]).unwrap();
+        // 300 mm ribs: rear 1e-3 mm behind is hidden; rear 0.05 mm clear stays visible.
+        for (dz, expect_rear) in [(-1e-3, (0.0, 300.0)), (0.05, (300.0, 0.0))] {
+            let (mut faces, mut edges) = (Vec::new(), Vec::new());
+            let front = add_cracked_rib(&mut faces, &mut edges, (300.0, 0.0, 1.0, 0.002));
+            let rear = add_cracked_rib(&mut faces, &mut edges, (300.0, 20.0, 1.0 + dz, 0.002));
+            let part = Part::new(faces, edges, Vec::new());
+            let (fv, fh) = face_vis_hid(&part, front, &view);
+            let (rv, rh) = face_vis_hid(&part, rear, &view);
+            assert!(
+                (fv - 300.0).abs() < 1e-6 && fh < 1e-6,
+                "{dz}: front {fv}/{fh}"
+            );
+            assert!(
+                (rv - expect_rear.0).abs() < 1e-6 && (rh - expect_rear.1).abs() < 1e-6,
+                "{dz}: rear {rv}/{rh}"
+            );
+        }
+        // 3 m ribs clear by 0.005, 0.01 and 0.03 mm all stay visible.
+        for clear in [0.005, 0.01, 0.03] {
+            let (mut faces, mut edges) = (Vec::new(), Vec::new());
+            let front = add_cracked_rib(&mut faces, &mut edges, (3000.0, 0.0, 1.0, 0.015));
+            let rear = add_cracked_rib(&mut faces, &mut edges, (3000.0, 20.0, 1.0 + clear, 0.015));
+            let part = Part::new(faces, edges, Vec::new());
+            let (fv, fh) = face_vis_hid(&part, front, &view);
+            let (rv, rh) = face_vis_hid(&part, rear, &view);
+            assert!(
+                (fv - 3000.0).abs() < 1e-6 && fh < 1e-6,
+                "{clear}: front {fv}/{fh}"
+            );
+            assert!(
+                (rv - 3000.0).abs() < 1e-6 && rh < 1e-6,
+                "{clear}: rear {rv}/{rh}"
+            );
+        }
+        // Two coincident outlines (both crest_z = 1.0), in either face order: front stays, rear hides.
+        for rear_first in [false, true] {
+            let (mut faces, mut edges) = (Vec::new(), Vec::new());
+            let (front, rear) = if rear_first {
+                let r = add_cracked_rib(&mut faces, &mut edges, (300.0, 20.0, 1.0, 0.002));
+                let f = add_cracked_rib(&mut faces, &mut edges, (300.0, 0.0, 1.0, 0.002));
+                (f, r)
+            } else {
+                let f = add_cracked_rib(&mut faces, &mut edges, (300.0, 0.0, 1.0, 0.002));
+                let r = add_cracked_rib(&mut faces, &mut edges, (300.0, 20.0, 1.0, 0.002));
+                (f, r)
+            };
+            let part = Part::new(faces, edges, Vec::new());
+            let (fv, fh) = face_vis_hid(&part, front, &view);
+            let (rv, rh) = face_vis_hid(&part, rear, &view);
+            assert!(
+                (fv - 300.0).abs() < 1e-6 && fh < 1e-6,
+                "{rear_first}: front {fv}/{fh}"
+            );
+            assert!(
+                rv < 1e-6 && (rh - 300.0).abs() < 1e-6,
+                "{rear_first}: rear {rv}/{rh}"
+            );
+        }
+    }
+
+    #[test]
+    fn astra_sphere_bowed_sheets_short_lip_and_crossing_never_lose_a_line() {
+        use super::super::brep::{Edge, Face, Loop};
+        use super::super::geom::Frame;
+        use super::super::nurbs::{NurbsCurve, NurbsSurface};
+
+        let view = View::new([0.0, -1.0, 0.0], [0.0, 0.0, 1.0]).unwrap();
+        // 1. Astra's grazing sphere beside an 0.08 mm planar crack band.
+        for dy in [0.0, 1e-11, 5e-11] {
+            let (mut faces, mut edges) = (Vec::new(), Vec::new());
+            let rib = add_cracked_rib(&mut faces, &mut edges, (3000.0, 20.0, 1.0, 0.005));
+            let top = NurbsCurve::new(
+                2,
+                vec![
+                    [3000.0, 0.08, 0.935],
+                    [1550.0, 0.0, 0.935],
+                    [100.0, 0.0, 0.935],
+                ],
+                vec![1.0; 3],
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            )
+            .unwrap();
+            let top_s = (0..=64).map(|k| top.value(f64::from(k) / 64.0)).collect();
+            let e = edges.len();
+            edges.extend([
+                test_line_edge([0.0, 0.0, 0.0], [3000.0, 0.0, 0.0], 10, 11),
+                test_line_edge([3000.0, 0.0, 0.0], [3000.0, 0.08, 0.935], 11, 12),
+                Edge::new(
+                    Curve::Nurbs(top),
+                    [3000.0, 0.08, 0.935],
+                    [100.0, 0.0, 0.935],
+                    (12, 13),
+                    true,
+                    top_s,
+                ),
+                test_line_edge([100.0, 0.0, 0.935], [100.0, 0.0, 2.0], 13, 14),
+                test_line_edge([100.0, 0.0, 2.0], [0.0, 0.0, 2.0], 14, 15),
+                test_line_edge([0.0, 0.0, 2.0], [0.0, 0.0, 0.0], 15, 10),
+            ]);
+            faces.push(Face::new(
+                Surface::Plane {
+                    frame: Frame::new([0.0; 3], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]),
+                },
+                vec![Loop::new((e..e + 6).map(|k| (k, true)).collect())],
+            ));
+            let (c, r) = ([1494.46715677735, dy, 0.97], 0.03);
+            let (sa, ca) = 0.01_f64.sin_cos();
+            let seam = Curve::Circle {
+                frame: Frame::new(c, [-1.0, 0.0, 0.0], [0.0, sa, ca], [0.0, ca, -sa]),
+                radius: r,
+            };
+            let seam_s = (0..=32)
+                .map(|k| seam.value(std::f64::consts::PI * f64::from(k) / 32.0))
+                .collect();
+            let es = edges.len();
+            edges.push(Edge::new(
+                seam,
+                [c[0] - r, c[1], c[2]],
+                [c[0] + r, c[1], c[2]],
+                (20, 21),
+                true,
+                seam_s,
+            ));
+            faces.push(Face::new(
+                Surface::Sphere {
+                    frame: Frame::new(c, [0.0, sa, ca], [0.0, -ca, sa], [1.0, 0.0, 0.0]),
+                    radius: r,
+                },
+                vec![Loop::new(vec![(es, true), (es, false)])],
+            ));
+            let part = Part::new(faces, edges, Vec::new());
+            let (vis, hid) = face_vis_hid(&part, rib, &view);
+            assert!(
+                (vis - 2900.0).abs() < 0.005 && (hid - 100.0).abs() < 0.005,
+                "{dy}: {vis}/{hid}"
+            );
+        }
+        // 2. Astra's bowed sheets (300 mm and 3 m): whole rib crest stays visible.
+        for (len, top, h, bow) in [(300.0, 0.0, 10.0, 4.004), (3000.0, 0.96, 12.0, 0.2)] {
+            let (mut faces, mut edges) = (Vec::new(), Vec::new());
+            let rib = add_cracked_rib(&mut faces, &mut edges, (len, 20.0, 1.0, 0.015));
+            let hb = 0.5 * bow;
+            let sheet = NurbsSurface::new(
+                2,
+                1,
+                vec![
+                    vec![[0.0, 0.0, -10.0], [0.0, 0.0, -10.0 + h]],
+                    vec![
+                        [0.5 * len, 0.0, -10.0 + hb],
+                        [0.5 * len, 0.0, -10.0 + h + hb],
+                    ],
+                    vec![[len, 0.0, -10.0], [len, 0.0, -10.0 + h]],
+                ],
+                vec![vec![1.0; 2]; 3],
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                vec![0.0, 0.0, 1.0, 1.0],
+            )
+            .unwrap();
+            let pts = [
+                [0.0, 0.0, -5.0],
+                [len, 0.0, -5.0],
+                [len, 0.0, top],
+                [0.0, 0.0, top],
+            ];
+            let e = edges.len();
+            for k in 0..4 {
+                edges.push(test_line_edge(
+                    pts[k],
+                    pts[(k + 1) % 4],
+                    30 + k,
+                    30 + (k + 1) % 4,
+                ));
+            }
+            faces.push(Face::new(
+                Surface::Freeform {
+                    kind: "BSPLINE",
+                    surface: Box::new(sheet),
+                },
+                vec![Loop::new((e..e + 4).map(|k| (k, true)).collect())],
+            ));
+            let part = Part::new(faces, edges, Vec::new());
+            let (vis, hid) = face_vis_hid(&part, rib, &view);
+            assert!((vis - len).abs() < 1e-6 && hid < 1e-6, "{len}: {vis}/{hid}");
+        }
+        // 3. Astra's 3 m short lip: hides only within d = 0.02 mm of the lip's visible top edge,
+        // both when sampled finely and through STEP (where 16-chord sampling misses the crossings).
+        {
+            let (raw, rib) = {
+                let (mut faces, mut edges) = (Vec::new(), Vec::new());
+                let rib = add_cracked_rib(&mut faces, &mut edges, (3000.0, 20.0, 1.0, 0.015));
+                let (x0, xm, x1, z0, zm, z1) = (1489.3, 1494.3, 1499.3, 0.97297, 1.02497, 0.97697);
+                let quad = |y: f64, va: usize, vb: usize| {
+                    let c = NurbsCurve::new(
+                        2,
+                        vec![[x0, y, z0], [xm, y, zm], [x1, y, z1]],
+                        vec![1.0; 3],
+                        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                    )
+                    .unwrap();
+                    let s = (0..=64).map(|k| c.value(f64::from(k) / 64.0)).collect();
+                    Edge::new(Curve::Nurbs(c), [x0, y, z0], [x1, y, z1], (va, vb), true, s)
+                };
+                let e = edges.len();
+                edges.extend([
+                    test_line_edge([x0, 0.0, 0.0], [x1, 0.0, 0.0], 40, 41),
+                    test_line_edge([x1, 0.0, 0.0], [x1, 0.0, z1], 41, 42),
+                    quad(0.0, 43, 42),
+                    test_line_edge([x0, 0.0, 0.0], [x0, 0.0, z0], 40, 43),
+                ]);
+                faces.push(Face::new(
+                    Surface::Plane {
+                        frame: Frame::new(
+                            [x0, 0.0, 0.0],
+                            [1.0, 0.0, 0.0],
+                            [0.0, 0.0, 1.0],
+                            [0.0, -1.0, 0.0],
+                        ),
+                    },
+                    vec![Loop::new(vec![
+                        (e, true),
+                        (e + 1, true),
+                        (e + 2, false),
+                        (e + 3, false),
+                    ])],
+                ));
+                (Part::new(faces, edges, Vec::new()), rib)
+            };
+            let (vis, hid) = face_vis_hid(&raw, rib, &view);
+            assert!(
+                (vis + hid - 3000.0).abs() < 1e-6 && (0.1..0.3).contains(&hid),
+                "lip fine: {vis}/{hid}"
+            );
+            // Through STEP the 10 mm quadratic is sampled into 16 chords (0.625 mm each), whose
+            // chords stay below z = 1 and do not join across their unmerged vertex gaps; each
+            // covered chord's midpoint lies outside the 0.2 mm tip where the exact lip reaches
+            // z = 1, so nothing is hidden (as on main; expecting 8.9 mm relied on the sampled
+            // chords covering where the exact curve does not reach).
+            let (bytes, _) =
+                crate::brep_write::write_step(&raw, &crate::brep_write::WriteOptions::new("lip"))
+                    .unwrap();
+            let step_part = crate::read_step(&bytes).unwrap();
+            let (sv, sh) = face_vis_hid(&step_part, rib, &view);
+            assert!(
+                (sv - 3000.0).abs() < 1e-6 && sh < 1e-6,
+                "lip step: {sv}/{sh}"
+            );
+        }
+        // 4. Crossing covers nothing: a 6-deg gable in front peaking at z = 1.001 crosses z = 1.0 twice.
+        {
+            let (mut faces, mut edges) = (Vec::new(), Vec::new());
+            let rib = add_cracked_rib(&mut faces, &mut edges, (300.0, 20.0, 1.0, 0.002));
+            let pts = [
+                [140.0, 0.0, 0.0],
+                [160.0, 0.0, 0.0],
+                [160.0, 0.0, 0.001],
+                [150.0, 0.0, 1.001],
+                [140.0, 0.0, 0.001],
+            ];
+            let e = edges.len();
+            for k in 0..5 {
+                edges.push(test_line_edge(
+                    pts[k],
+                    pts[(k + 1) % 5],
+                    50 + k,
+                    50 + (k + 1) % 5,
+                ));
+            }
+            faces.push(Face::new(
+                Surface::Plane {
+                    frame: Frame::new(
+                        [140.0, 0.0, 0.0],
+                        [1.0, 0.0, 0.0],
+                        [0.0, 0.0, 1.0],
+                        [0.0, -1.0, 0.0],
+                    ),
+                },
+                vec![Loop::new((e..e + 5).map(|k| (k, true)).collect())],
+            ));
+            let part = Part::new(faces, edges, Vec::new());
+            let (vis, hid) = face_vis_hid(&part, rib, &view);
+            assert!(
+                (vis - 300.0).abs() < 1e-6 && hid < 1e-6,
+                "crossing: {vis}/{hid}"
+            );
+        }
+    }
+
+    fn add_rib_and_bowed_sheet_y10(
+        faces: &mut Vec<super::super::brep::Face>,
+        edges: &mut Vec<super::super::brep::Edge>,
+    ) -> usize {
+        use super::super::brep::{Face, Loop};
+        use super::super::nurbs::NurbsSurface;
+
+        let rib = add_cracked_rib(faces, edges, (3000.0, 20.0, 1.0, 0.015));
+        let sheet = NurbsSurface::new(
+            2,
+            1,
+            vec![
+                vec![[0.0, 10.0, -10.0], [0.0, 10.0, 2.0]],
+                vec![[1500.0, 10.0, -9.9], [1500.0, 10.0, 2.1]],
+                vec![[3000.0, 10.0, -10.0], [3000.0, 10.0, 2.0]],
+            ],
+            vec![vec![1.0; 2]; 3],
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![0.0, 0.0, 1.0, 1.0],
+        )
+        .unwrap();
+        let pts = [
+            [0.0, 10.0, -5.0],
+            [3000.0, 10.0, -5.0],
+            [3000.0, 10.0, 0.96],
+            [0.0, 10.0, 0.96],
+        ];
+        let e = edges.len();
+        for k in 0..4 {
+            edges.push(test_line_edge(
+                pts[k],
+                pts[(k + 1) % 4],
+                30 + k,
+                30 + (k + 1) % 4,
+            ));
+        }
+        faces.push(Face::new(
+            Surface::Freeform {
+                kind: "BSPLINE",
+                surface: Box::new(sheet),
+            },
+            vec![Loop::new((e..e + 4).map(|k| (k, true)).collect())],
+        ));
+        rib
+    }
+
+    fn pt_seg_dist_2d(pt: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+        let (vx, vy) = (b[0] - a[0], b[1] - a[1]);
+        let l2 = vx * vx + vy * vy;
+        let t = if l2 > 0.0 {
+            (((pt[0] - a[0]) * vx + (pt[1] - a[1]) * vy) / l2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (pt[0] - (a[0] + t * vx)).hypot(pt[1] - (a[1] + t * vy))
+    }
+
+    fn dist_to_visible_drawing(
+        pt: [f64; 2],
+        drawn: &[(Projected, ProjectionOrigin)],
+        use_exact: bool,
+    ) -> f64 {
+        let mut best = f64::INFINITY;
+        for (p, _) in drawn.iter().filter(|(p, _)| p.visible) {
+            let d = match (&p.exact, use_exact) {
+                (Some(Exact::Line(a, b)), true) => pt_seg_dist_2d(pt, *a, *b),
+                (Some(ex), true) => {
+                    let (t0, t1) = ex.range();
+                    let (lo_t, hi_t) = (t0.min(t1), t0.max(t1));
+                    let step = (hi_t - lo_t) / 128.0;
+                    let f = |t: f64| {
+                        let q = ex.at(t);
+                        (pt[0] - q[0]).hypot(pt[1] - q[1])
+                    };
+                    let mut bk = 0u16;
+                    let mut bd = f64::INFINITY;
+                    for k in 0..=128u16 {
+                        let dk = f(lo_t + step * f64::from(k));
+                        if dk < bd {
+                            (bd, bk) = (dk, k);
+                        }
+                    }
+                    let (mut a, mut b) = (
+                        (lo_t + step * f64::from(bk.saturating_sub(1))).max(lo_t),
+                        (lo_t + step * f64::from(bk + 1)).min(hi_t),
+                    );
+                    let r = 0.5 * (5.0_f64.sqrt() - 1.0);
+                    for _ in 0..40 {
+                        let (c1, c2) = (b - r * (b - a), a + r * (b - a));
+                        if f(c1) < f(c2) { b = c2 } else { a = c1 }
+                    }
+                    bd.min(f(0.5 * (a + b)))
+                }
+                _ => p
+                    .points
+                    .windows(2)
+                    .map(|w| pt_seg_dist_2d(pt, w[0], w[1]))
+                    .fold(f64::INFINITY, f64::min),
+            };
+            best = best.min(d);
+        }
+        best
+    }
+
+    fn max_hidden_cover_gap(
+        drawn: &[(Projected, ProjectionOrigin)],
+        rib: usize,
+        probes_x: &[f64],
+        use_exact: bool,
+    ) -> f64 {
+        let mut worst = 0.0_f64;
+        for (p, _) in drawn
+            .iter()
+            .filter(|(p, o)| !p.visible && *o == ProjectionOrigin::Face(rib))
+        {
+            for w in p.points.windows(2) {
+                for k in 0..=64 {
+                    let s = f64::from(k) / 64.0;
+                    let pt = [
+                        w[0][0] + s * (w[1][0] - w[0][0]),
+                        w[0][1] + s * (w[1][1] - w[0][1]),
+                    ];
+                    worst = worst.max(dist_to_visible_drawing(pt, drawn, use_exact));
+                }
+                let (x0, x1) = (w[0][0].min(w[1][0]), w[0][0].max(w[1][0]));
+                for &px in probes_x {
+                    if (x0..=x1).contains(&px) && x1 > x0 {
+                        let s = (px - w[0][0]) / (w[1][0] - w[0][0]);
+                        let pt = [px, w[0][1] + s * (w[1][1] - w[0][1])];
+                        worst = worst.max(dist_to_visible_drawing(pt, drawn, use_exact));
+                    }
+                }
+            }
+        }
+        worst
+    }
+
+    #[test]
+    fn valley_gap_between_covered_stretches_is_not_bridged() {
+        use super::super::brep::{Face, Loop};
+        use super::super::geom::Frame;
+
+        let view = View::new([0.0, -1.0, 0.0], [0.0, 0.0, 1.0]).unwrap();
+        let (mut faces, mut edges) = (Vec::new(), Vec::new());
+        let rib = add_rib_and_bowed_sheet_y10(&mut faces, &mut edges);
+        let pts = [
+            [1493.7, 0.0, 0.0],
+            [1495.3, 0.0, 0.0],
+            [1495.3, 0.0, 0.995989],
+            [1494.5, 0.0, 0.979989],
+            [1493.7, 0.0, 0.995989],
+        ];
+        let e = edges.len();
+        for k in 0..5 {
+            edges.push(test_line_edge(
+                pts[k],
+                pts[(k + 1) % 5],
+                60 + k,
+                60 + (k + 1) % 5,
+            ));
+        }
+        faces.push(Face::new(
+            Surface::Plane {
+                frame: Frame::new(
+                    [1493.7, 0.0, 0.0],
+                    [1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0],
+                    [0.0, -1.0, 0.0],
+                ),
+            },
+            vec![Loop::new((e..e + 5).map(|k| (k, true)).collect())],
+        ));
+        let part = Part::new(faces, edges, Vec::new());
+        let drawn = project_with_origin(&part, &view).unwrap();
+        let (vis, hid) = face_vis_hid(&part, rib, &view);
+        let d_poly = max_hidden_cover_gap(&drawn, rib, &[1494.5], false);
+        let d_exact = max_hidden_cover_gap(&drawn, rib, &[1494.5], true);
+        assert!(
+            d_poly <= 0.02 + 1e-12 && d_exact <= 0.02 + 1e-12,
+            "valley d={d_poly}/{d_exact} vis={vis} hid={hid}"
+        );
+        assert!(
+            (vis + hid - 3000.0).abs() < 1e-6 && (hid - 1.5991395).abs() < 1e-5,
+            "valley vis={vis} hid={hid}"
+        );
+        assert!(
+            drawn.iter().any(|(p, o)| {
+                p.visible
+                    && *o == ProjectionOrigin::Face(rib)
+                    && p.points
+                        .windows(2)
+                        .any(|w| pt_seg_dist_2d([1494.5, 1.0], w[0], w[1]) < 1e-9)
+            }),
+            "valley centre [1494.5, 1.0] lost from visible rib: vis={vis} hid={hid}"
+        );
+    }
+
+    #[test]
+    fn chord_boundary_uncovered_gap_is_not_snapped_shut() {
+        use super::super::brep::{Face, Loop};
+        use super::super::geom::Frame;
+
+        for factor in [1.0, 2.0] {
+            let view = View::new([0.0, -1.0, 0.0], [0.0, 0.0, 1.0]).unwrap();
+            let (mut faces, mut edges) = (Vec::new(), Vec::new());
+            let rib = add_rib_and_bowed_sheet_y10(&mut faces, &mut edges);
+            let xc = 1471.02965677735;
+            let z_min = 1.0 - 0.02 * 1.0004_f64.sqrt() - 0.02 * 0.000002 * factor;
+            let pts = [
+                [xc - 0.8, 0.0, 0.0],
+                [xc + 0.8, 0.0, 0.0],
+                [xc + 0.8, 0.0, z_min + 0.016],
+                [xc, 0.0, z_min],
+                [xc - 0.8, 0.0, z_min + 0.016],
+            ];
+            let e = edges.len();
+            for k in 0..5 {
+                edges.push(test_line_edge(
+                    pts[k],
+                    pts[(k + 1) % 5],
+                    60 + k,
+                    60 + (k + 1) % 5,
+                ));
+            }
+            faces.push(Face::new(
+                Surface::Plane {
+                    frame: Frame::new(
+                        [xc - 0.8, 0.0, 0.0],
+                        [1.0, 0.0, 0.0],
+                        [0.0, 0.0, 1.0],
+                        [0.0, -1.0, 0.0],
+                    ),
+                },
+                vec![Loop::new((e..e + 5).map(|k| (k, true)).collect())],
+            ));
+            let part = Part::new(faces, edges, Vec::new());
+            let drawn = project_with_origin(&part, &view).unwrap();
+            let (vis, hid) = face_vis_hid(&part, rib, &view);
+            let d_poly = max_hidden_cover_gap(&drawn, rib, &[xc], false);
+            let d_exact = max_hidden_cover_gap(&drawn, rib, &[xc], true);
+            // At `factor` 1 the uncovered gap is two pieces of about 2e-6 mm, one each side of the
+            // chord boundary, each under the 1e-9 x size (3e-6 mm) below which `pieces` draws no
+            // stretch of its own; each joins the hidden stretch beside it. Doubled, both stay visible.
+            let slack = if factor > 1.0 { 1e-12 } else { 2e-9 * 3000.0 };
+            assert!(
+                d_poly <= 0.02 + slack && d_exact <= 0.02 + slack,
+                "{factor}: boundary d={d_poly}/{d_exact} vis={vis} hid={hid}"
+            );
+            assert!(
+                (vis + hid - 3000.0).abs() < 1e-6 && (hid - 1.5998358).abs() < 1e-5 * factor,
+                "boundary vis={vis} hid={hid}"
+            );
+            assert!(
+                factor == 1.0
+                    || drawn.iter().any(|(p, o)| {
+                        p.visible
+                            && *o == ProjectionOrigin::Face(rib)
+                            && p.points
+                                .windows(2)
+                                .any(|w| pt_seg_dist_2d([xc, 1.0], w[0], w[1]) < 1e-9)
+                    }),
+                "chord boundary [{xc}, 1.0] lost from visible rib: vis={vis} hid={hid}"
+            );
+        }
+    }
+
+    #[test]
+    fn curved_edge_chord_does_not_cover_where_its_exact_curve_misses() {
+        use super::super::brep::{Edge, Face, Loop};
+        use super::super::geom::Frame;
+        use super::super::nurbs::NurbsCurve;
+
+        let view = View::new([0.0, -1.0, 0.0], [0.0, 0.0, 1.0]).unwrap();
+        let (mut faces, mut edges) = (Vec::new(), Vec::new());
+        let rib = add_rib_and_bowed_sheet_y10(&mut faces, &mut edges);
+        // z = 0.97997 + 2.4e-8 * (x - 1450)^2 on x in [700, 2300]:
+        // z(700) = 0.99347, z(2300) = 0.99731, middle Bezier pole at x = 1500 has z = 0.96467.
+        let top = NurbsCurve::new(
+            2,
+            vec![
+                [700.0, 0.0, 0.99347],
+                [1500.0, 0.0, 0.96467],
+                [2300.0, 0.0, 0.99731],
+            ],
+            vec![1.0; 3],
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        )
+        .unwrap();
+        let top_s = (0..=16).map(|k| top.value(f64::from(k) / 16.0)).collect();
+        let e = edges.len();
+        edges.extend([
+            test_line_edge([700.0, 0.0, 0.0], [2300.0, 0.0, 0.0], 60, 61),
+            test_line_edge([2300.0, 0.0, 0.0], [2300.0, 0.0, 0.99731], 61, 62),
+            Edge::new(
+                Curve::Nurbs(top),
+                [700.0, 0.0, 0.99347],
+                [2300.0, 0.0, 0.99731],
+                (63, 62),
+                true,
+                top_s,
+            ),
+            test_line_edge([700.0, 0.0, 0.0], [700.0, 0.0, 0.99347], 60, 63),
+        ]);
+        faces.push(Face::new(
+            Surface::Plane {
+                frame: Frame::new(
+                    [700.0, 0.0, 0.0],
+                    [1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0],
+                    [0.0, -1.0, 0.0],
+                ),
+            },
+            vec![Loop::new(vec![
+                (e, true),
+                (e + 1, true),
+                (e + 2, false),
+                (e + 3, false),
+            ])],
+        ));
+        let raw = Part::new(faces, edges, Vec::new());
+        let (bytes, _) =
+            crate::brep_write::write_step(&raw, &crate::brep_write::WriteOptions::new("quad"))
+                .unwrap();
+        let part = crate::read_step(&bytes).unwrap();
+        let drawn = project_with_origin(&part, &view).unwrap();
+        let (vis, hid) = face_vis_hid(&part, rib, &view);
+        let d_poly = max_hidden_cover_gap(&drawn, rib, &[1450.0], false);
+        let d_exact = max_hidden_cover_gap(&drawn, rib, &[1450.0], true);
+        assert!(
+            d_poly <= 0.02 + 1e-12 && d_exact <= 0.02 + 1e-12,
+            "quad d={d_poly}/{d_exact} vis={vis} hid={hid}"
+        );
+        assert!(
+            (vis + hid - 3000.0).abs() < 1e-6 && vis > 1710.0,
+            "quad vis={vis} hid={hid}"
+        );
+        for x in [1415.0, 1450.0, 1485.0] {
+            assert!(
+                drawn.iter().any(|(p, o)| {
+                    p.visible
+                        && *o == ProjectionOrigin::Face(rib)
+                        && p.points
+                            .windows(2)
+                            .any(|w| pt_seg_dist_2d([x, 1.0], w[0], w[1]) < 1e-9)
+                }),
+                "quad [{x}, 1.0] lost from visible rib: vis={vis} hid={hid}"
+            );
         }
     }
 }

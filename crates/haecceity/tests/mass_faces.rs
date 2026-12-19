@@ -368,23 +368,21 @@ fn a_c0_knot_across_the_outer_parameter_keeps_the_exact_area() {
     }
 }
 
-#[test]
-fn rational_parameter_stretch_preserves_rectangle_integrals() {
+fn check_rational_rectangle(rows: &[(f64, f64)], knots: Vec<f64>) {
     use haecceity::brep::{Edge, Face, Loop};
     use haecceity::geom::{Curve, Surface};
     use haecceity::nurbs::NurbsSurface;
 
-    // S(u,v) = (4u/(10 - 9u), 2v, 3). Its edges and all physical
-    // integrals are those of a 4-by-2 rectangle despite the rational u rate.
     let points = [[0., 0., 3.], [4., 0., 3.], [4., 2., 3.], [0., 2., 3.]];
-    let knots = vec![0., 0., 1., 1.];
     let surface = NurbsSurface::new(
         1,
         1,
-        vec![vec![points[0], points[3]], vec![points[1], points[2]]],
-        vec![vec![10., 10.], vec![1., 1.]],
-        knots.clone(),
+        rows.iter()
+            .map(|&(x, _)| vec![[x, 0., 3.], [x, 2., 3.]])
+            .collect(),
+        rows.iter().map(|&(_, weight)| vec![weight; 2]).collect(),
         knots,
+        vec![0., 0., 1., 1.],
     )
     .unwrap();
     let edges = (0..4)
@@ -421,6 +419,21 @@ fn rational_parameter_stretch_preserves_rectangle_integrals() {
     relative(flux, 24., 1e-11);
     let moments = part.face_moments(0).unwrap();
     assert!(geom::dist(moments.centroid, [2., 1., 3.]) < 1e-11);
+}
+
+#[test]
+fn rational_parameter_stretch_preserves_rectangle_integrals() {
+    // S(u,v) = (4u/(10 - 9u), 2v, 3). Its edges and all physical
+    // integrals are those of a 4-by-2 rectangle despite the rational u rate.
+    check_rational_rectangle(&[(0., 10.), (4., 1.)], vec![0., 0., 1., 1.]);
+}
+
+#[test]
+fn a_clustered_linear_knot_span_keeps_its_share_of_the_rectangle() {
+    check_rational_rectangle(
+        &[(0., 1.), (1., 1.), (3., 2.), (4., 2.)],
+        vec![0., 0., 0.5, 0.5 + 2f64.powi(-36), 1., 1.],
+    );
 }
 
 /// Independent polygonal Green integrals on a cylinder, with explicit gap closure.
