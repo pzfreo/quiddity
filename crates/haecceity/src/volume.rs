@@ -2853,7 +2853,7 @@ pub(crate) mod tests {
             let body = Classifier::for_solid(solid, 0);
             let probe = Probe::Solid(RayCaster::for_solid(tool, 0));
             let v = common_volume(&body, &probe).unwrap();
-            assert!((v / 1.8165807537307352e-5 - 1.).abs() < 1e-6, "{v}");
+            assert!((v / 1.816_580_753_730_735e-5 - 1.).abs() < 1e-6, "{v}");
             assert!(!fills_at_most(&body, &probe, 0.));
         }
     }
