@@ -209,6 +209,95 @@ fn isolated_band(k: &[f64], degree: usize) -> bool {
     false
 }
 
+// At a clamped end even a single span can carry an independent pole.
+// A terminal run shorter than the distance to the first Kronrod node
+// can disappear from both rules. An affine extension does not change
+// speed: compare all its extra poles against the continuing line.
+fn terminal_band(s: &NurbsSurface, along_u: bool) -> bool {
+    let (k, p, across) = if along_u {
+        (&s.knots_u, s.degree_u, s.control_points[0].len())
+    } else {
+        (&s.knots_v, s.degree_v, s.control_points.len())
+    };
+    let n = k.len() - p - 1;
+    let fraction = (1. + kronrod_nodes()[0].0) * 0.5;
+    for reverse in [false, true] {
+        let knot = |i: usize| if reverse { -k[k.len() - 1 - i] } else { k[i] };
+        let g = |i: usize| (1..=p).map(|l| knot(i + l) - knot(p)).sum::<f64>() / p as f64;
+        for j in p + 1..n {
+            if knot(j) - knot(p) >= fraction * (knot(j + 1) - knot(j)) {
+                continue;
+            }
+            let h = j - p;
+            let (lo, hi) = s.control_bounds();
+            let tol = 128. * f64::EPSILON * geom::dist(lo, hi);
+            for a in 0..across {
+                let at = |l: usize| {
+                    let b = if reverse { n - 1 - l } else { l };
+                    let (i, j) = if along_u { (b, a) } else { (a, b) };
+                    (s.control_points[i][j], s.weights[i][j])
+                };
+                let (q, w) = at(h);
+                let (r, z) = at(h + 1);
+                for i in 0..h {
+                    let (point, weight) = at(i);
+                    let t = (g(i) - g(h)) / (g(h + 1) - g(h));
+                    let residual = geom::sub(geom::sub(point, q), geom::scale(geom::sub(r, q), t));
+                    if weight != w || w != z || geom::norm(residual) > tol {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+// The interior may move sideways even when every edge still has an
+// affine projection onto its true UV curve. Use the corner tangents to
+// propose that projection, with a separate lift check in add_strip.
+// Require disjoint cones for the two families of control differences.
+// Each partial is a positive combination in its cone. Two parameter
+// points cannot coincide: moving along u and then v cannot cancel.
+fn boundary_projection(s: &NurbsSurface) -> Option<Projection> {
+    if !s.weights.iter().flatten().all(|&w| w == s.weights[0][0]) {
+        return None;
+    }
+    let rows = &s.control_points;
+    let o = rows[0][0];
+    let x = geom::scale(
+        geom::sub(rows[1][0], o),
+        greville(&s.knots_u, s.degree_u, 1).recip(),
+    );
+    let y = geom::scale(
+        geom::sub(rows[0][1], o),
+        greville(&s.knots_v, s.degree_v, 1).recip(),
+    );
+    let chart = Projection::new(o, x, y, geom::cross(x, y))?;
+    let mut slopes = [0_f64; 2];
+    for (i, row) in rows.iter().enumerate() {
+        for (j, &q) in row.iter().enumerate() {
+            for (axis, prev) in [
+                i.checked_sub(1).map(|k| rows[k][j]),
+                j.checked_sub(1).map(|k| row[k]),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if let Some(prev) = prev {
+                    let delta = geom::sub(q, prev);
+                    let d = [geom::dot(chart.x, delta), geom::dot(chart.y, delta)];
+                    if d[axis] <= 0. {
+                        return None;
+                    }
+                    slopes[axis] = slopes[axis].max(d[1 - axis].abs() / d[axis]);
+                }
+            }
+        }
+    }
+    (slopes[0] * slopes[1] < 1. - 1e-10).then_some(chart)
+}
+
 impl Part {
     pub(in crate::mass) fn trim_grid(
         &self,
@@ -227,18 +316,23 @@ impl Part {
         if !eligible(s) || fc.loops.is_empty() || fc.loops.iter().any(|lp| lp.edges.is_empty()) {
             return None;
         }
-        let require_uv = || {
+        let guarded = || {
             (s.degree_u == 1 && s.degree_v == 1
                 || isolated_band(&s.knots_u, s.degree_u)
-                || isolated_band(&s.knots_v, s.degree_v))
-            .then(Grid::default)
+                || isolated_band(&s.knots_v, s.degree_v)
+                || terminal_band(s, true)
+                || terminal_band(s, false))
+            .then(|| Grid {
+                projection: boundary_projection(s),
+                ..Grid::default()
+            })
         };
         let mut any = false;
         let mut all = true;
         for &(e, _) in fc.loops.iter().flat_map(|lp| &lp.edges) {
             if let Some(t) = boundary.and_then(|b| b.edges.get(&e)) {
                 if t.native_curve().is_none() {
-                    return require_uv();
+                    return guarded();
                 }
                 any = true;
             } else {
@@ -250,7 +344,7 @@ impl Part {
         }
         // With no verified inverse chart, an isolated band needs an
         // explicit trim. Grid::boundary will refuse missing UV curves.
-        spatial_grid(s, !any).or_else(require_uv)
+        spatial_grid(s, !any).or_else(guarded)
     }
 }
 
@@ -577,8 +671,21 @@ impl<const N: usize> Strips<'_, N> {
                 let degree = (piece.0.len() - 1) * (cell.degree_u + cell.degree_v + 1);
                 for k in 0..=degree {
                     spend_work()?;
-                    let (a, b, h, _) = trace(k as f64 / degree as f64);
+                    // Chebyshev extrema bound amplification between tests
+                    // of the degree-bounded polynomial after denominators
+                    // have been cleared.
+                    let t = 0.5 * (1. - (std::f64::consts::PI * k as f64 / degree as f64).cos());
+                    let (a, b, h, _) = trace(t);
                     let pt = geom::add(geom::sub(origin, base), eval.value_and_partials(a, b).0);
+                    if self.grid.columns.is_none()
+                        && self.grid.plane.is_none()
+                        && ((geom::dot(pt, chart.x) - (u.start + a * (u.end - u.start))).abs()
+                            > 2e-11
+                            || (geom::dot(pt, chart.y) - (v.start + b * (v.end - v.start))).abs()
+                                > 2e-11)
+                    {
+                        return None;
+                    }
                     if !h.is_finite()
                         || !pt.iter().all(|v| v.is_finite())
                         || (geom::dot(pt, chart.normal) - h).abs() > 2e-11 * scale

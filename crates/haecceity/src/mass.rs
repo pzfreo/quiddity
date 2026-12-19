@@ -2228,22 +2228,30 @@ impl Part {
         // the position flux. Integrate about a boundary vertex so a change of
         // placement cannot dominate the error test for the selected trim.
         let origin = self.face_mass_origin(face)?;
-        let mut terms = self.integrate_boundary(
-            face,
-            Some(boundary),
-            None,
-            |p, su, sv| mass_density(geom::sub(p, origin), su, sv),
-            IntegralRule {
-                components: Components::Prefix(5),
-                observe_mass: None,
-            },
-            &mut None,
-            true,
-        )?;
-        terms[1] += geom::dot(origin, [terms[2], terms[3], terms[4]]);
-        let terms = valid_mass(terms)?;
+        let terms = self
+            .integrate_boundary(
+                face,
+                Some(boundary),
+                None,
+                |p, su, sv| mass_density(geom::sub(p, origin), su, sv),
+                IntegralRule {
+                    components: Components::Prefix(5),
+                    observe_mass: None,
+                },
+                &mut None,
+                true,
+            )
+            .and_then(|mut terms| {
+                terms[1] += geom::dot(origin, [terms[2], terms[3], terms[4]]);
+                valid_mass(terms)
+            });
+        // Once the selected trim requires cell integration, a numerical
+        // refusal cannot authorize a different projected boundary.
+        if terms.is_none() {
+            self.trim_grid(face, Some(boundary), false)?;
+        }
         Some(FaceMass {
-            terms: Some(terms),
+            terms,
             method: BoundaryMethod::Declared,
         })
     }

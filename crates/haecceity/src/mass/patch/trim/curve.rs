@@ -185,9 +185,10 @@ fn partition(
         return None;
     }
     if lines.len() == 2 {
-        let (p, _) = curve.sample(0.5);
-        let tol = 2e-12;
-        if !(p[axis] >= lines[0].at(p[0], 1.) - tol && p[axis] <= lines[1].at(p[0], 1.) + tol) {
+        if !curve.0.iter().all(|&h| {
+            let tol = 2e-12 * h[3];
+            lines[0].distance(axis, h) >= -tol && lines[1].distance(axis, h) <= tol
+        }) {
             return None;
         }
         out.push((base, curve));
@@ -197,8 +198,15 @@ fn partition(
     let mut parts = Vec::new();
     curve.cut(axis, lines[mid], 0, &mut parts)?;
     for piece in parts {
-        let (p, _) = piece.sample(0.5);
-        if p[axis] <= lines[mid].at(p[0], 1.) {
+        // A midpoint very close to a tangency can round onto the line.
+        // After isolation the control polygon is on one side. Use the
+        // coefficient farthest from zero to decide which side.
+        let side = piece
+            .0
+            .iter()
+            .map(|&h| lines[mid].distance(axis, h))
+            .max_by(|a, b| a.abs().total_cmp(&b.abs()))?;
+        if side <= 0. {
             partition(piece, axis, &lines[..=mid], base, out)?;
         } else {
             partition(piece, axis, &lines[mid..], base + mid, out)?;

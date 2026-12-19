@@ -1932,6 +1932,53 @@ fn a_quadratic_trim_returns_through_a_narrow_ridge() {
     // equals the projected area plus three times the volume above z=1.
     relative(area, 0.9033892653190516, 1e-11);
     relative(flux, 710453. / 786432. + 1. / (35. * 268435456.), 1e-11);
+
+    // Move the interior sideways by x(z-1)/100, keeping every boundary
+    // point fixed. Only the trim now projects affinely. Elevating to
+    // degree three in x gives the controls of the product x(z-1).
+    let geom::Surface::Freeform { surface, .. } = &part.faces[0].surface else {
+        unreachable!()
+    };
+    let mut net = Vec::new();
+    for i in 0_usize..=3 {
+        let t = i as f64 / 3.;
+        let left = &surface.control_points[i.saturating_sub(1)];
+        let right = &surface.control_points[i.min(2)];
+        net.push(
+            left.iter()
+                .zip(right)
+                .map(|(a, b)| {
+                    [
+                        t * (1. + (a[2] - 1.) / 100.),
+                        a[1],
+                        t * a[2] + (1. - t) * b[2],
+                    ]
+                })
+                .collect(),
+        );
+    }
+    let warped = NurbsSurface::new(
+        3,
+        2,
+        net,
+        vec![vec![1.; 6]; 4],
+        vec![0., 0., 0., 0., 1., 1., 1., 1.],
+        surface.knots_v.clone(),
+    )
+    .unwrap();
+    let face = haecceity::brep::Face::new(
+        geom::Surface::Freeform {
+            kind: "BSPLINE",
+            surface: Box::new(warped),
+        },
+        part.faces[0].loops.clone(),
+    );
+    let warped = haecceity::Part::new(vec![face], part.edges.clone(), vec![]);
+    let [area, flux] = warped.face_mass(0).unwrap();
+    // Orders 64 and 96 on the analytic graph above v. For h=z-1
+    // and a=1+h/100 the normal is (-h_x, -a h_y, a+x h_x/100).
+    relative(area, 0.9033892653199346, 1e-12);
+    relative(flux, 0.9033877055914629, 1e-12);
 }
 
 /// A strip of a closed surface runs from x=0 to x=1 across the join
