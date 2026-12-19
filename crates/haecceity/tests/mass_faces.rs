@@ -1738,6 +1738,37 @@ fn unit_line(a: geom::V3, b: geom::V3) -> (geom::Curve, bool) {
     )
 }
 
+/// Positive, non-separable weights change the parameterization of this
+/// planar unit square. The triangle still has determinant 0.6 and z = 1.
+#[test]
+fn a_spatial_triangle_on_a_rational_bilinear_band() {
+    let xs = [0., 0.5, 1.];
+    let ys = [0., 0.25, 0.251, 1.];
+    let net = xs
+        .iter()
+        .map(|&x| ys.iter().map(|&y| [x, y, 1.]).collect())
+        .collect();
+    let knots = |k: &[f64]| [vec![0.], k.to_vec(), vec![1.]].concat();
+    let surface = haecceity::nurbs::NurbsSurface::new(
+        1,
+        1,
+        net,
+        vec![vec![1.; 4], vec![1., 2., 3., 1.], vec![1.; 4]],
+        knots(&xs),
+        knots(&ys),
+    )
+    .unwrap();
+    let [a, b, c] = [[0.1, 0.1, 1.], [0.9, 0.2, 1.], [0.5, 0.9, 1.]];
+    let part = spline_with_edges(
+        surface,
+        vec![unit_line(a, b), unit_line(b, c), unit_line(c, a)],
+    );
+    let [area, flux] = part.face_mass(0).unwrap();
+    for value in [area, flux, part.face_moments(0).unwrap().area] {
+        assert!((value - 0.3).abs() < 1e-12);
+    }
+}
+
 /// #764. Cut a 1/5 square from the flat corner of the tent constructed
 /// above. This removes exactly 1/25 of area and zero position flux.
 /// Starting on the right or the short horizontal edge used to miss both

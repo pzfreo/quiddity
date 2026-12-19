@@ -111,11 +111,17 @@ fn spatial_grid(s: &NurbsSurface, spatial_only: bool) -> Option<Grid> {
                 product.is_normal() && product == b * r[0]
             })
         });
+    // Positive rational bilinear weights also preserve a planar cell.
+    // At fixed v each row runs monotonically between the two vertical
+    // sides. At fixed physical x the height is a fixed convex combination
+    // of the two side heights, both strictly increasing in v. Hence the
+    // same trapezoid is covered once, even for non-separable weights.
+    let bilinear = s.degree_u == 1 && s.degree_v == 1;
     if flat
         && monotone
         && floor < ceiling
-        && separable
-        && (floor <= 0. && ceiling >= 1. || s.degree_u != 1 || s.degree_v != 1)
+        && (separable || spatial_only && bilinear)
+        && (!separable || !bilinear || floor <= 0. && ceiling >= 1.)
     {
         return Some(Grid {
             projection: Some(base),
@@ -123,7 +129,7 @@ fn spatial_grid(s: &NurbsSurface, spatial_only: bool) -> Option<Grid> {
             ..Grid::default()
         });
     }
-    if separable && s.degree_u == 1 && s.degree_v == 1 {
+    if separable && bilinear {
         // Use whichever family of projected knot lines is parallel.
         // Within a column the other family interpolates linearly.
         for transpose in [false, true] {
@@ -349,8 +355,7 @@ impl Part {
             return None;
         }
         let guarded = || {
-            (s.degree_u == 1 && s.degree_v == 1
-                || isolated_band(&s.knots_u, s.degree_u)
+            (isolated_band(&s.knots_u, s.degree_u)
                 || isolated_band(&s.knots_v, s.degree_v)
                 || terminal_band(s, true)
                 || terminal_band(s, false))
