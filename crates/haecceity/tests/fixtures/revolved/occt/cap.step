@@ -1,9 +1,9 @@
 ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION(('Open CASCADE Model'),'2;1');
-FILE_NAME('Open CASCADE Shape Model','2026-12-18T21:23:02',('Author'),(
-    'Open CASCADE'),'Open CASCADE STEP processor 8.0','Open CASCADE 8.0'
-  ,'Unknown');
+FILE_NAME('Quiddity cap','2026-12-19T00:00:00',('Author'),(
+    'Open CASCADE'),'Open CASCADE STEP processor 7.9','build123d',
+  'Unknown');
 FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));
 ENDSEC;
 DATA;
@@ -15,8 +15,7 @@ DATA;
 #4 = PRODUCT_DEFINITION_SHAPE('','',#5);
 #5 = PRODUCT_DEFINITION('design','',#6,#9);
 #6 = PRODUCT_DEFINITION_FORMATION('','',#7);
-#7 = PRODUCT('Open CASCADE STEP translator 8.0 1',
-  'Open CASCADE STEP translator 8.0 1','',(#8));
+#7 = PRODUCT('Quiddity cap','Quiddity cap','',(#8));
 #8 = PRODUCT_CONTEXT('',#2,'mechanical');
 #9 = PRODUCT_DEFINITION_CONTEXT('part definition',#2,'design');
 #10 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#11,#15),#87);
@@ -32,21 +31,21 @@ DATA;
 #20 = ORIENTED_EDGE('',*,*,#21,.T.);
 #21 = EDGE_CURVE('',#22,#24,#26,.T.);
 #22 = VERTEX_POINT('',#23);
-#23 = CARTESIAN_POINT('',(0.,0.,0.));
+#23 = CARTESIAN_POINT('',(0.,0.,3.));
 #24 = VERTEX_POINT('',#25);
-#25 = CARTESIAN_POINT('',(8.,0.,8.));
+#25 = CARTESIAN_POINT('',(0.,6.928203230276,6.));
 #26 = SEAM_CURVE('',#27,(#32,#48),.PCURVE_S1.);
-#27 = PARABOLA('',#28,2.);
+#27 = HYPERBOLA('',#28,3.,4.);
 #28 = AXIS2_PLACEMENT_3D('',#29,#30,#31);
 #29 = CARTESIAN_POINT('',(0.,0.,0.));
-#30 = DIRECTION('',(-0.,1.,0.));
+#30 = DIRECTION('',(-1.,0.,0.));
 #31 = DIRECTION('',(0.,0.,1.));
 #32 = PCURVE('',#33,#42);
 #33 = SURFACE_OF_REVOLUTION('',#34,#39);
-#34 = PARABOLA('',#35,2.);
+#34 = HYPERBOLA('',#35,3.,4.);
 #35 = AXIS2_PLACEMENT_3D('',#36,#37,#38);
 #36 = CARTESIAN_POINT('',(0.,0.,0.));
-#37 = DIRECTION('',(-0.,1.,0.));
+#37 = DIRECTION('',(-1.,0.,0.));
 #38 = DIRECTION('',(0.,0.,1.));
 #39 = AXIS1_PLACEMENT('',#40,#41);
 #40 = CARTESIAN_POINT('',(0.,0.,0.));
@@ -71,15 +70,15 @@ PARAMETRIC_REPRESENTATION_CONTEXT() REPRESENTATION_CONTEXT('2D SPACE',''
 #55 = ORIENTED_EDGE('',*,*,#56,.F.);
 #56 = EDGE_CURVE('',#24,#24,#57,.T.);
 #57 = SURFACE_CURVE('',#58,(#63,#70),.PCURVE_S1.);
-#58 = CIRCLE('',#59,8.);
+#58 = CIRCLE('',#59,6.928203230276);
 #59 = AXIS2_PLACEMENT_3D('',#60,#61,#62);
-#60 = CARTESIAN_POINT('',(0.,0.,8.));
-#61 = DIRECTION('',(0.,0.,1.));
-#62 = DIRECTION('',(1.,0.,-0.));
+#60 = CARTESIAN_POINT('',(0.,0.,6.));
+#61 = DIRECTION('',(0.,-0.,1.));
+#62 = DIRECTION('',(0.,1.,0.));
 #63 = PCURVE('',#33,#64);
 #64 = DEFINITIONAL_REPRESENTATION('',(#65),#69);
 #65 = LINE('',#66,#67);
-#66 = CARTESIAN_POINT('',(0.,8.));
+#66 = CARTESIAN_POINT('',(0.,1.316957896925));
 #67 = VECTOR('',#68,1.);
 #68 = DIRECTION('',(1.,0.));
 #69 = ( GEOMETRIC_REPRESENTATION_CONTEXT(2) 
@@ -88,11 +87,11 @@ PARAMETRIC_REPRESENTATION_CONTEXT() REPRESENTATION_CONTEXT('2D SPACE',''
 #70 = PCURVE('',#71,#76);
 #71 = PLANE('',#72);
 #72 = AXIS2_PLACEMENT_3D('',#73,#74,#75);
-#73 = CARTESIAN_POINT('',(0.,0.,8.));
+#73 = CARTESIAN_POINT('',(0.,0.,6.));
 #74 = DIRECTION('',(0.,0.,1.));
-#75 = DIRECTION('',(1.,0.,-0.));
+#75 = DIRECTION('',(0.,1.,0.));
 #76 = DEFINITIONAL_REPRESENTATION('',(#77),#81);
-#77 = CIRCLE('',#78,8.);
+#77 = CIRCLE('',#78,6.928203230276);
 #78 = AXIS2_PLACEMENT_2D('',#79,#80);
 #79 = CARTESIAN_POINT('',(0.,0.));
 #80 = DIRECTION('',(1.,0.));

@@ -1,4 +1,4 @@
-//! #787. The same brep-bench solid with OpenCascade's pcurves and Kentron's 3D edges.
+//! #787. Full turns of conics with OpenCascade pcurves and with 3D edges alone.
 
 use std::path::Path;
 
@@ -28,64 +28,56 @@ macro_rules! both_writers {
         mod $case {
             #[test]
             fn opencascade() {
-                super::check("step", $name, $volume, $area);
+                super::check("occt", $name, $volume, $area);
             }
 
             #[test]
-            fn kentron() {
-                super::check("step-kentron", $name, $volume, $area);
+            fn spatial() {
+                super::check("spatial", $name, $volume, $area);
             }
         }
     };
 }
 
-both_writers!(
-    hyperboloid,
-    "hyperboloid",
-    804.247719318987,
-    564.4508882371365
-);
-both_writers!(
-    two_sheets,
-    "hyperboloid-of-two-sheets",
-    201.06192982974676,
-    322.7472450737855
-);
-both_writers!(paraboloid, "paraboloid", 804.247719318987, 542.208393846961);
-both_writers!(
-    cup,
-    "ball-in-a-paraboloid-cup",
-    654.498_469_497_873_5,
-    455.329_476_094_537_26
-);
+// V = 256π, A = 64π + 8π(2√22 + 18 asinh(√13/3)/√13).
+both_writers!(hyperboloid, "waist", 804.247719318987, 564.4508882371365);
+// V = 64π, A = 48π + 8π(√91 − 2 − 0.9 ln((10 + √91)/9)).
+both_writers!(two_sheets, "cap", 201.06192982974676, 322.7472450737855);
+// V = 256π, A = 64π + 32π(5√5 − 1)/3.
+both_writers!(paraboloid, "bowl", 804.247719318987, 542.208393846961);
+// V = 625π/3, A = 75π + 50π(3√3 − 1)/3.
+both_writers!(cup, "cup", 654.498_469_497_873_5, 455.329_476_094_537_26);
+// h = 10⁻⁴, V = 4πh², A = 8πh + 32π((1 + h/2)^(3/2) − 1)/3.
 both_writers!(
     tiny_tip,
-    "paraboloid-tip-a-ten-thousandth-high",
+    "tip",
     1.2566370614359173e-7,
     0.005_026_579_661_408_410_4
 );
+// V = 4000 + 225π, A = 1600 + 20π + 4π(29√29 − 48√6)/3.
 both_writers!(
     tip_on_face,
-    "paraboloid-tip-on-face",
+    "block",
     4_706.858_347_057_703,
     1824.4951605529168
 );
 
 #[test]
 fn oblate_spheroid() {
-    check(
-        "step-kentron",
-        "oblate-spheroid",
-        452.3893421169302,
-        312.18777732042184,
-    );
+    // V = 144π, A = 72π + 12√3π ln(2 + √3).
+    check("spatial", "oblate", 452.3893421169302, 312.18777732042184);
 }
 
 #[test]
 fn inconsistent_meridian_is_refused() {
     // Same poles, but the seam no longer traces the swept ellipse.
-    let text = include_str!("fixtures/revolved/step-kentron/oblate-spheroid.step")
-        .replace("ELLIPSE('',#35,6.,3.)", "ELLIPSE('',#35,7.,3.)");
+    let original = include_str!("fixtures/revolved/spatial/oblate.step");
+    let text = original.replace(
+        "ELLIPSE('meridian',#4,6.0,3.0)",
+        "ELLIPSE('meridian',#4,7.0,3.0)",
+    );
+    assert_ne!(text, original);
     let part = haecceity::read_step(text.as_bytes()).unwrap();
+    assert_eq!(part.solids.len(), 1);
     assert_eq!(part.solid_mass(0), None);
 }
