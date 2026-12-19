@@ -293,10 +293,11 @@ fn empty_volume_with(s: &Classifier<'_>, p: &Probe<'_>, c: CutRef<'_>) -> Option
 ///
 /// A ball against a ring sector is measured directly in meridian planes when
 /// its disks are nested. A pointed cone probe also checks an apparently empty
-/// tip on the original chords. Across verified crossed barrels, the inset
-/// along the common normal is capped at a quarter of the overlap span.
-/// Otherwise emptiness and fullness are decided on the probe drawn in by
-/// `COORD_FLOOR`: if no
+/// tip on the original chords. On single curved parts the draw-in is
+/// limited to one millionth of the smaller bounding diagonal and a
+/// quarter of the narrowest planar probe slab. Across crossed barrels
+/// it also preserves the middle half of the overlap on the common normal.
+/// Otherwise the probe is drawn in by `COORD_FLOOR`. If no
 /// material reaches that interior the probe is empty, and if no air does it is full, the part of
 /// it outside the solid's box counting as air. Material
 /// or air that reaches no deeper than the coordinate tolerance is where the probe's boundary
@@ -796,6 +797,19 @@ fn measured_in(
         Probe::Solid(p) => Side::of_solid(p, &region, None),
         Probe::Prism(p) => Side::of_prism(p),
     };
+    // A fixed draw-in can consume a whole small body or a thin slab.
+    // Keep it within both the local scale and the probe's calipers.
+    let inset = if inset > 0. && members.is_empty() && (mine.curved || theirs.curved) {
+        let narrow = slabs
+            .iter()
+            .flatten()
+            .map(|&(_, a, b)| b - a)
+            .fold(f64::INFINITY, f64::min);
+        let size = sb.diagonal().min(pb.diagonal());
+        inset.min(narrow * 0.25).min(size * 1e-6)
+    } else {
+        inset
+    };
     // Broad phase for scheduling extra cuts only. Where solids overlap,
     // their faces also cut one another. Their common line
     // can end at an edge of either solid, a third solid, or the probe.
@@ -866,15 +880,29 @@ fn measured_in(
     // With oblique barrels and a planar counterpart, slice along the
     // common normal. Preserve the middle half of even a very thin slab.
     let strips = match (members.is_empty(), mine.curved, theirs.curved) {
-        (true, true, false) => curved::strips(&mine),
-        (true, false, true) => curved::strips(&theirs),
+        (true, true, false) => curved::strips(&mine, &theirs),
+        (true, false, true) => curved::strips(&theirs, &mine),
         _ => None,
     };
     // Prefer circular sections on a single solid. Project the whole overlap
     // box onto the new axes, including both solids along the ray direction.
     let curved = mine.curved || theirs.curved;
     let (frame, (h0, h1), across, start, reach) = if let Some((f, _)) = &strips {
-        let (lo, hi) = span(&[region], f.z);
+        let (mut lo, mut hi) = span(&[region], f.z);
+        let flat = if mine.curved { &theirs } else { &mine };
+        // The projected world box can dwarf a tilted slab. Bound the
+        // integral by the actual vertices, but keep the air beyond the
+        // solid when checking a curved probe for full containment.
+        if (mine.curved || inset == 0.)
+            && let Some(r) = flat.rays
+            && r.faces
+                .iter()
+                .all(|&i| matches!(r.part.faces[i].surface, Surface::Plane { .. }))
+            && let Some((a, b)) = points_span(r, f.z)
+        {
+            lo = lo.max(a);
+            hi = hi.min(b);
+        }
         let pad = inset.min(0.25 * (hi - lo));
         let (a, b) = span(&[region], f.x);
         let (l, r) = span(&[sb, pb], f.y);
@@ -947,9 +975,10 @@ fn measured_in(
     let bad = || unres.get() || active.is_some_and(|s| s.doubt.get());
     let lines = Cell::new(0);
     let bounded = internal || curved;
+    let linear = strips.is_some();
     let (section, tool_section) = match strips {
-        Some((_, pair)) if mine.curved => (Some(pair), None),
-        Some((_, pair)) => (None, Some(pair)),
+        Some((_, pair)) if mine.curved => (pair, None),
+        Some((_, pair)) => (None, pair),
         None => (
             members
                 .is_empty()
@@ -1181,6 +1210,9 @@ fn measured_in(
             return [0.0, 0.0];
         }
         let mut ss = widths.clone();
+        if linear {
+            curved::line_breaks(&mine, &theirs, frame, h, &mut ss);
+        }
         splines.widths(frame, h, &mut ss);
         for shape in section.iter().chain(&tool_section) {
             shape.junction(h, &mut ss);
@@ -1250,6 +1282,14 @@ fn measured_in(
         }
         integrate(&|s| length(h, s, None), across, ss, s_rule)
     };
+
+    if linear {
+        // Corners of a tilted slab project to its end height with a few
+        // ulps of scatter. Sampling between those copies puts rays on
+        // the face itself, where the parity is indeterminate.
+        let noise = 64. * f64::EPSILON * reach.max(h0.abs()).max(h1.abs());
+        hs.retain(|&h| h > h0 + noise && h < h1 - noise);
+    }
     let h_rule = fc.as_ref().map_or(rule, |c| Rule::Cut(c, None));
     let panel_count = hs.len() + 1;
     let total = if witness {
@@ -2799,6 +2839,40 @@ pub(crate) mod tests {
             assert!((v / expected - 1.).abs() < 1e-6, "{lo} {hi} {v}");
             assert!(!fills_at_most(&body, &probe, 0.));
         }
+    }
+
+    #[test]
+    fn a_rotated_slab_keeps_its_projected_thickness() {
+        // Both placements are rounded independently in STEP. The slab
+        // is [-3,3]² by [0,1e-6] along the common normal of unit barrels
+        // at 30 degrees. Integrate their clipped strip union over height.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let cross = crate::step::read_step_file(&dir.join("rotated_cross.step")).unwrap();
+        let slab = crate::step::read_step_file(&dir.join("rotated_slab.step")).unwrap();
+        for (solid, tool) in [(&cross, &slab), (&slab, &cross)] {
+            let body = Classifier::for_solid(solid, 0);
+            let probe = Probe::Solid(RayCaster::for_solid(tool, 0));
+            let v = common_volume(&body, &probe).unwrap();
+            assert!((v / 1.8165807537307352e-5 - 1.).abs() < 1e-6, "{v}");
+            assert!(!fills_at_most(&body, &probe, 0.));
+        }
+    }
+
+    #[test]
+    fn unequal_barrels_have_straight_sides_in_a_common_normal_slice() {
+        // The junction of cylinders of radii 1 and 0.7 at 30 degrees is
+        // a spline in STEP. The reference integrates the clipped polygon
+        // union with half-widths sqrt(1-y²) and sqrt(0.49-y²).
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/unequal_cross.step");
+        let part = crate::step::read_step_file(&path).unwrap();
+        let body = Classifier::for_solid(&part, 0);
+        let probe = Probe::Box(Bounds {
+            min: [-3., -0.15, -3.],
+            max: [3., 0.15, 3.],
+        });
+        let v = common_volume(&body, &probe).unwrap();
+        assert!((v / 4.815377158882874 - 1.).abs() < 1e-6, "{v}");
     }
 
     #[test]

@@ -287,7 +287,10 @@ impl<'a> Splines<'a> {
         // On a verified pair of barrels the true intersection in each
         // slice comes from equating the two chords. Keeping a second,
         // approximate trim there would create a spurious narrow panel.
-        if matches!(section, Some(Section::Cross { .. })) {
+        if matches!(
+            section,
+            Some(Section::Cross { .. } | Section::Strips { .. })
+        ) {
             self.spans.truncate(base);
         }
         Some(())
@@ -577,7 +580,7 @@ pub(super) struct Barrel {
     ends: Span,
 }
 
-fn crossed(rays: &RayCaster<'_>, axes: [V3; 2], normal: V3) -> Option<[Barrel; 2]> {
+fn crossed(rays: &RayCaster<'_>, axes: [V3; 2], normal: V3, strips: bool) -> Option<[Barrel; 2]> {
     let cosine = dot(axes[0], axes[1]);
     let sine = norm(cross(axes[0], axes[1]));
     // In the plane of the axes, each radial points towards the other axis.
@@ -588,7 +591,14 @@ fn crossed(rays: &RayCaster<'_>, axes: [V3; 2], normal: V3) -> Option<[Barrel; 2
     if part.solids.get(owner)?.faces.len() != rays.faces.len() {
         return None;
     }
-    let mut caps = [Vec::new(), Vec::new()];
+    let tol = if strips {
+        (1e-11 * rays.bounds().diagonal()).max(1e-12)
+    } else {
+        1e-9
+    };
+    let mut caps: [Vec<(f64, bool)>; 2] = [Vec::new(), Vec::new()];
+    let mut owners = Vec::new();
+    let mut partial = false;
     let mut barrels = [false; 2];
     let mut walls: [Option<(f64, f64, f64)>; 2] = [None, None];
     for &f in &rays.faces {
@@ -599,17 +609,18 @@ fn crossed(rays: &RayCaster<'_>, axes: [V3; 2], normal: V3) -> Option<[Barrel; 2
         let (c, r, cap) = match face.surface {
             Surface::Cylinder { frame: c, radius } if !face.reversed => (c, radius, false),
             Surface::Plane { frame: p } => {
-                let &[e] = part.face_edges(f).as_slice() else {
-                    return None;
-                };
-                let edge = &part.edges[e];
-                let Curve::Circle { frame: c, radius } = edge.curve else {
-                    return None;
-                };
-                if !edge.is_closed()
-                    || norm(cross(p.z, c.z)) > PARALLEL
-                    || dot(sub(c.origin, p.origin), p.z).abs() > 1e-9
-                {
+                let edges = part.face_edges(f);
+                let (c, radius) = edges.iter().find_map(|&e| {
+                    let edge = &part.edges[e];
+                    let Curve::Circle { frame: c, radius } = edge.curve else {
+                        return None;
+                    };
+                    (norm(cross(p.z, c.z)) < PARALLEL
+                        && dot(sub(c.origin, p.origin), p.z).abs() < tol)
+                        .then_some((c, radius))
+                })?;
+                partial |= edges.len() != 1 || !part.edges[edges[0]].is_closed();
+                if partial && !strips {
                     return None;
                 }
                 (c, radius, true)
@@ -617,11 +628,12 @@ fn crossed(rays: &RayCaster<'_>, axes: [V3; 2], normal: V3) -> Option<[Barrel; 2
             _ => return None,
         };
         let k = axes.iter().position(|&n| norm(cross(c.z, n)) < PARALLEL)?;
+        owners.push((f, k));
         let profile = (dot(c.origin, radial[k]), dot(c.origin, normal), r);
         if let Some((m, y, radius)) = walls[k] {
-            if (m - profile.0).abs() > 1e-9
-                || (y - profile.1).abs() > 1e-9
-                || (radius - r).abs() > 1e-9
+            if (m - profile.0).abs() > tol
+                || (y - profile.1).abs() > tol
+                || (radius - r).abs() > tol
             {
                 return None;
             }
@@ -634,12 +646,20 @@ fn crossed(rays: &RayCaster<'_>, axes: [V3; 2], normal: V3) -> Option<[Barrel; 2
                 return None;
             };
             let positive = (dot(p.z, axis) > 0.) != face.reversed;
-            caps[k].push((dot(c.origin, axis), positive));
+            let t = dot(c.origin, axis);
+            if !strips
+                || !caps[k]
+                    .iter()
+                    .any(|&(v, up)| up == positive && (v - t).abs() < tol)
+            {
+                caps[k].push((t, positive));
+            }
         } else {
             barrels[k] = true;
         }
     }
-    let make = |k: usize| {
+    let mut clear = !partial;
+    let mut make = |k: usize| {
         let (mid, y, radius) = walls[k]?;
         let (centre, _, other) = walls[1 - k]?;
         let &[(a, plus), (b, other_plus)] = caps[k].as_slice() else {
@@ -650,11 +670,8 @@ fn crossed(rays: &RayCaster<'_>, axes: [V3; 2], normal: V3) -> Option<[Barrel; 2
         // to t sin(theta) - mid cos(theta), with half-width r |cos(theta)|.
         let crossing = centre + mid * cosine;
         let extent = other + radius * cosine.abs();
-        if !barrels[k]
-            || plus == other_plus
-            || ends.0 * sine >= crossing - extent
-            || ends.1 * sine <= crossing + extent
-        {
+        clear &= ends.0 * sine < crossing - extent && ends.1 * sine > crossing + extent;
+        if !barrels[k] || plus == other_plus || ends.0 >= ends.1 {
             return None;
         }
         Some(Barrel {
@@ -664,7 +681,32 @@ fn crossed(rays: &RayCaster<'_>, axes: [V3; 2], normal: V3) -> Option<[Barrel; 2
             ends,
         })
     };
-    Some([make(0)?, make(1)?])
+    let pair = [make(0)?, make(1)?];
+    if !clear {
+        // Only the rectangular sections clip against both axial ends.
+        // When an end can meet the other barrel, require every change
+        // of owner (including on the disks) to be a re-entrant edge.
+        if !strips {
+            return None;
+        }
+        let mut joined = false;
+        for &(f, i) in &owners {
+            for &(g, j) in &owners {
+                if i < j
+                    && let Some(turn) = part.arc(f, g)
+                {
+                    if turn != crate::brep::Arc::Concave {
+                        return None;
+                    }
+                    joined = true;
+                }
+            }
+        }
+        if !joined {
+            return None;
+        }
+    }
+    Some(pair)
 }
 
 impl Barrel {
@@ -906,11 +948,11 @@ fn segment(r: f64, h: f64) -> f64 {
     r * r * area
 }
 
-// Oblique barrels meeting on ellipses. At a fixed distance along the
-// common normal the two sections are rectangles. Bisect the axes to
-// keep the rays transverse to both, even close to a right angle.
-pub(super) fn strips(side: &Side<'_>) -> Option<(Frame, Section)> {
-    if !side.elliptic_joint() {
+// Choose the slice independently of the section shortcut. Every
+// cylinder parallel to the slice gives straight sides, even if a trim
+// or an extra face means the ray caster must decide which ones are real.
+pub(super) fn strips(side: &Side<'_>, flat: &Side<'_>) -> Option<(Frame, Option<Section>)> {
+    if side.curved_faces.is_empty() || !side.cylinder_outlines_suffice() {
         return None;
     }
     let mut axes = faces(side).filter_map(|s| match s {
@@ -918,29 +960,96 @@ pub(super) fn strips(side: &Side<'_>) -> Option<(Frame, Section)> {
         _ => None,
     });
     let u = axes.next()?;
-    let v = axes.find(|&v| norm(cross(u, v)) > PARALLEL)?;
+    // A thin probe at a tip may meet just one of the two walls.
+    // Retain the same frame there if the full pair can be verified.
+    let rays = side.rays?;
+    let local = axes.find(|&v| norm(cross(u, v)) > PARALLEL);
+    let v = local.or_else(|| {
+        rays.faces
+            .iter()
+            .find_map(|&i| match rays.part.faces[i].surface {
+                Surface::Cylinder { frame, .. } if norm(cross(u, frame.z)) > PARALLEL => {
+                    Some(frame.z)
+                }
+                _ => None,
+            })
+    })?;
     let cosine = dot(u, v);
-    if cosine.abs() < PARALLEL {
-        return None;
-    }
     let v = scale(v, cosine.signum());
-    let z = unit(cross(u, v))?;
-    let x = unit(add(u, v))?;
-    let y = cross(z, x);
-    if dot(v, y) <= PARALLEL || dot(x, z).abs() > PARALLEL {
+    let normal = unit(cross(u, v))?;
+    if faces(side).any(
+        |s| !matches!(s, Surface::Cylinder { frame, .. } if dot(frame.z, normal).abs() < 1e-10),
+    ) {
         return None;
     }
-    let walls = crossed(side.rays?, [u, v], z)?;
-    // The ellipse breaks apply to equal radii and intersecting axes.
-    if (walls[0].radius - walls[1].radius).abs() > 1e-9 || (walls[0].y - walls[1].y).abs() > 1e-9 {
+    // Prefer the slab normal when parallel within STEP direction
+    // precision. Bisect in that plane so rays cross both sets of sides.
+    let slab = flat
+        .planes
+        .iter()
+        .find(|(n, ..)| norm(cross(*n, normal)) < 1e-10);
+    // Keep circular sections for perpendicular barrels in oblique probes.
+    if cosine.abs() < PARALLEL && slab.is_none() {
         return None;
     }
-    let section = Section::Strips {
+    let z = slab.map_or(normal, |(n, ..)| scale(*n, dot(normal, *n).signum()));
+    let y = unit(cross(z, add(u, v)))?;
+    let x = cross(y, z);
+    if dot(v, y) <= PARALLEL {
+        return None;
+    }
+    let section = crossed(rays, [u, v], z, true).map(|walls| Section::Strips {
         walls,
         cos: dot(v, x),
         sin: dot(v, y),
-    };
+    });
+    if local.is_none() && section.is_none() {
+        return None;
+    }
     Some((Frame::new([0.; 3], x, y, z), section))
+}
+
+// The plane of a common-normal slice cuts every cylinder in two
+// lines. Split wherever the order along a ray can change, including
+// intersections with oblique clipping planes and partial end caps.
+// The trims still decide material. Extra intersections are harmless.
+pub(super) fn line_breaks(a: &Side<'_>, b: &Side<'_>, frame: Frame, h: f64, ss: &mut Vec<f64>) {
+    let mut lines = Vec::new();
+    for &(n, d, ..) in a.planes.iter().chain(&b.planes) {
+        let [x, y, z] = frame.dir_to_local(n);
+        if x.hypot(y) > PARALLEL {
+            lines.push((x, y, d - z * h));
+        }
+    }
+    for surface in faces(a).chain(faces(b)) {
+        let Surface::Cylinder {
+            frame: c,
+            radius: r,
+        } = *surface
+        else {
+            continue;
+        };
+        let d = h - dot(c.origin, frame.z);
+        if d.abs() > r {
+            continue;
+        }
+        let w = ((r - d) * (r + d)).sqrt();
+        let n = cross(frame.z, c.z);
+        for k in [-w, w] {
+            lines.push((dot(n, frame.x), dot(n, frame.y), dot(n, c.origin) + k));
+        }
+    }
+    for (i, &(a, b, c)) in lines.iter().enumerate() {
+        if b.abs() < PARALLEL && a.abs() > PARALLEL {
+            ss.push(c / a);
+        }
+        for &(d, e, f) in &lines[..i] {
+            let det = a * e - b * d;
+            if det.abs() > PARALLEL {
+                ss.push((c * e - b * f) / det);
+            }
+        }
+    }
 }
 
 fn merged(mut a: Span, mut b: Span) -> Vec<Span> {
@@ -966,7 +1075,7 @@ impl Section {
         {
             return None;
         }
-        let [along_x, along_z] = crossed(side.rays?, [frame.x, frame.z], frame.y)?;
+        let [along_x, along_z] = crossed(side.rays?, [frame.x, frame.z], frame.y, false)?;
         Some(Self::Cross { along_x, along_z })
     }
 
@@ -1081,13 +1190,14 @@ impl Section {
                 planes,
             });
         }
-        let Surface::Cone {
-            frame: c,
-            radius,
-            semi_angle,
-        } = part.faces[id].surface
-        else {
-            return None;
+        let (c, radius, semi_angle) = match part.faces[id].surface {
+            Surface::Cone {
+                frame,
+                radius,
+                semi_angle,
+            } => (frame, radius, semi_angle),
+            Surface::Cylinder { frame, radius } if rays.faces.len() == 3 => (frame, radius, 0.),
+            _ => return None,
         };
         if norm(cross(frame.z, c.z)) > PARALLEL || !(2..=3).contains(&rays.faces.len()) {
             return None;
