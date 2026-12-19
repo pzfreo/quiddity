@@ -12,6 +12,11 @@ pub(super) fn plain_shell(graph: &impl RecordGraph, target: u64) -> bool {
     graph.kind(target) == Some("CLOSED_SHELL")
 }
 
+pub(super) fn exact_real(n: i64) -> bool {
+    // Compare in i128 so a rounded i64::MAX cannot saturate back to itself.
+    (n as f64) as i128 == i128::from(n)
+}
+
 /// step-io already normalizes scalar REALs and missing required labels. Its
 /// list reader is strict. Follow only declared aggregate and defined types,
 /// never infer a type from a neighbour, a SELECT or the spelling of a value.
@@ -27,8 +32,7 @@ fn real_members(value: &mut A, ty: Ty) {
                 real_members(value, *base);
             }
         }
-        // Compare in i128 so a rounded i64::MAX cannot saturate back to itself.
-        (A::Integer(n), Ty::Real) if (*n as f64) as i128 == i128::from(*n) => {
+        (A::Integer(n), Ty::Real) if exact_real(*n) => {
             *value = A::Real(*n as f64);
         }
         _ => {}

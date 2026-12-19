@@ -494,8 +494,8 @@ fn decoded<'a, R: Read + 'a>(reader: &'a mut R, gzip: bool) -> Box<dyn Read + 'a
 }
 
 // A fast path for the many points and directions that would otherwise be
-// omitted with their shells. Anything outside this spelling (including a
-// comment or an integer list) goes through step-io and the usual repair.
+// omitted with their shells. Only skip integers the reader can promote
+// exactly. Unusual spellings go through step-io and the usual repair.
 fn ordinary_coordinates(bytes: &[u8]) -> bool {
     let Some(start) = bytes.iter().position(|&b| b == b'(') else {
         return false;
@@ -517,18 +517,49 @@ fn ordinary_coordinates(bytes: &[u8]) -> bool {
     else {
         return false;
     };
-    let mut count = 0;
-    for v in values.split(|&b| b == b',') {
-        let v = v.trim_ascii();
-        count += 1;
-        if count > 3
-            || !v.contains(&b'.')
-            || !std::str::from_utf8(v).is_ok_and(|v| v.parse::<f64>().is_ok_and(f64::is_finite))
-        {
-            return false;
+    values.split(|&b| b == b',').enumerate().all(|(i, v)| {
+        i < 3
+            && std::str::from_utf8(v.trim_ascii()).is_ok_and(|v| {
+                if v.contains('.') {
+                    v.parse::<f64>().is_ok_and(f64::is_finite)
+                } else {
+                    v.parse::<i64>().is_ok_and(leniency::exact_real)
+                }
+            })
+    })
+}
+
+// A representation need not belong to a product (e.g. an assembly frame).
+// Find the geometry components that might depend on a suspect record. Within
+// geometry the index already joins dependencies. Across its boundary follow
+// the directed links backwards, so sharing a frame doesn't join two products.
+fn suspect_shapes(
+    index: &Index,
+    graph: &BTreeMap<u64, RawEntity>,
+    mut suspect: Vec<u32>,
+) -> HashSet<u32> {
+    if suspect.is_empty() {
+        return HashSet::new();
+    }
+    let mut incoming: Vec<_> = index
+        .boundary
+        .iter()
+        .filter(|&&(from, to)| !index.kind(from).geometry() || !index.kind(to).geometry())
+        .map(|&(from, to)| (index.root_read(to), index.root_read(from)))
+        .collect();
+    incoming.sort_unstable();
+    let mut reached = HashSet::new();
+    while let Some(slot) = suspect.pop() {
+        let root = index.root_read(slot);
+        if reached.insert(root) {
+            suspect.extend(outgoing(&incoming, root).iter().map(|e| e.1));
         }
     }
-    true
+    ids_of_kind(index, graph.keys().copied(), |k| k == Kind::Representation)
+        .into_iter()
+        .map(|s| index.root_read(s))
+        .filter(|root| reached.contains(root))
+        .collect()
 }
 
 /// Two forward passes separated by one rewind. `Read + Seek` is needed only to replay the
@@ -803,6 +834,19 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
             }
         }
     }
+    // Fetch the boundary dependencies of suspect components, just as for
+    // placement frames. Only the whole reader decides whether a loss matters.
+    let check = suspect_shapes(&index, &graph, suspect);
+    if !check.is_empty() {
+        for &(from, to) in &index.boundary {
+            if !index.kind(to).geometry()
+                && check.contains(&index.root_read(from))
+                && fetch_set.insert(to)
+            {
+                queue.push_back(to);
+            }
+        }
+    }
     while let Some(slot) = queue.pop_front() {
         for &(_, to) in outgoing(&index.boundary, slot) {
             if fetch_set.insert(to) {
@@ -822,29 +866,22 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
         .map(|(&root, &tag)| (root, tag))
         .collect();
     let mut fetches = Vec::new();
-    // Ownership is conservative (even a reverse reference can join a component).
-    // Use it only to choose what to fetch. The whole reader decides which losses
-    // matter by following representation items in the forward direction.
-    let mut validate: Vec<_> = plans.iter().map(|p| p.plain_void).collect();
-    for slot in suspect {
-        owners.each(owners.labels[slot as usize], |p| validate[p] = true);
-    }
-    let check_shapes = validate.iter().any(|&v| v);
+    let plain_void = plans.iter().any(|p| p.plain_void);
     let mut keep_items = HashSet::new();
     for slot in index.file_slots() {
-        let mut for_assembly = fetch_set.contains(&slot);
-        if check_shapes {
+        let kind = index.kind(slot);
+        let mut full =
+            !check.is_empty() && kind.geometry() && check.contains(&index.root_read(slot));
+        if plain_void {
             owners.each(owners.labels[slot as usize], |p| {
-                if validate[p] {
-                    if matches!(index.kind(slot), Kind::Shell | Kind::Representation) {
-                        keep_items.insert(slot);
-                    } else if !index.kind(slot).retained() {
-                        for_assembly = true;
-                    }
-                }
+                full |= plans[p].plain_void;
             });
         }
-        let for_shared = index.kind(slot).geometry() && shared.contains_key(&index.root_read(slot));
+        if full && matches!(kind, Kind::Shell | Kind::Representation) {
+            keep_items.insert(slot);
+        }
+        let for_assembly = !kind.retained() && (full || fetch_set.contains(&slot));
+        let for_shared = kind.geometry() && shared.contains_key(&index.root_read(slot));
         if for_assembly || for_shared {
             fetches.push(Fetch {
                 range: index.range(slot),
@@ -883,12 +920,12 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
         products,
         instances,
         renumber: old_to_new,
-    } = if check_shapes || !report.dropped.is_empty() {
+    } = if plain_void || !check.is_empty() || !report.dropped.is_empty() {
         // A dropped placement frame can silently turn into identity. Share the
         // whole reader's retry, reserving ids even for records omitted here.
         let parsed = Parsed::from_model(&bytes, model, report, None, index.max_id)?;
         drop(bytes);
-        if plans.iter().any(|p| p.plain_void) {
+        if plain_void {
             build(&parsed, Scope::Placed)?;
         }
         place_products(

@@ -87,8 +87,7 @@ mod manifest {
         let reason = StepFile::read(bytes).err().unwrap().to_string();
         assert!(reason.contains(cause), "{reason}");
         let error = scan(Cursor::new(bytes), &ScanOptions::default())
-            .err()
-            .expect("scan accepted a lost shape dependency");
+            .expect_err("scan accepted a lost shape dependency");
         assert_eq!(error.to_string(), reason);
     }
 
@@ -121,6 +120,14 @@ mod manifest {
         );
         check_refusal(
             &source.replace("(#11,#33)", "(#11,#33,#711)"),
+            "#711 is referenced but not in the file",
+        );
+        // Assembly-only representations are also roots of the whole reader's check.
+        check_refusal(
+            &source.replace("(#11,#15)", "(#11,#15,#712)").replace(
+                "#710 =",
+                "#712 = AXIS2_PLACEMENT_3D('',#711,#13,#14);\n#710 =",
+            ),
             "#711 is referenced but not in the file",
         );
     }
