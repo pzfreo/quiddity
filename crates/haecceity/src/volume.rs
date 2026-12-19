@@ -2492,6 +2492,59 @@ fn cut_gauss(f: &dyn Fn(f64) -> Pair, c: &FlatCuts<'_>, sl: SliceRef<'_>, (l, r)
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[test]
+    fn sphere_caps_between_sampling_lines() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/seam_ball.step");
+        let part = crate::step::read_step_file(&path).unwrap();
+        let Surface::Sphere { frame, radius: r } = part.faces[0].surface else {
+            panic!()
+        };
+        let body = Classifier::for_solid(&part, 0);
+        for h in [0.01, 0.001, 0.0001] {
+            let mut min = geom::sub(frame.origin, [5.; 3]);
+            min[0] = frame.origin[0] + r - h;
+            let max = geom::add(frame.origin, [5.; 3]);
+            let block = box_part(min, max);
+            let expected = PI * h * h * (3. * r - h) / 3.;
+            let check = |s: &Classifier<'_>, p: Probe<'_>| {
+                let v = common_volume(s, &p).unwrap();
+                assert!((v / expected - 1.).abs() < 1e-6, "{h}: {v} vs {expected}");
+                assert!(!fills_at_most(s, &p, 0.));
+            };
+            check(&body, Probe::Box(Bounds { min, max }));
+            check(&body, Probe::Prism(box_prism(min, max)));
+            check(&body, Probe::Solid(RayCaster::for_solid(&block, 0)));
+            check(
+                &Classifier::for_solid(&block, 0),
+                Probe::Solid(RayCaster::for_solid(&part, 0)),
+            );
+        }
+    }
+
+    #[test]
+    fn agreeing_gauss_rules_can_share_an_error() {
+        // Cancel the difference between the fourth and eighth moments
+        // of the two rules. Both give the same wrong integral.
+        let k = (1. / 9. - 64. / 11025. - 1. / 81.) / (1. / 5. - 1. / 9.);
+        let f = |t: f64| [1. + t.powi(8) - k * t.powi(4), 0.];
+        let exact = 2. * (1. + 1. / 9. - k / 5.);
+        let a = gauss2(&f, -1., 1.)[0];
+        let b = gauss4(&f, -1., 1.)[0];
+        assert!((a - b).abs() < 1e-14 && (a - exact).abs() > 0.01);
+        let failed = Cell::new(false);
+        let v = Rule::Adaptive(1e-10, &failed).interval(&f, -1., 1., 1);
+        assert!(!failed.get() && (v[0] - exact).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_unsettled_last_split_refuses_the_integral() {
+        let failed = Cell::new(false);
+        let f = |t: f64| [t.sqrt(), 0.];
+        adapt(&f, 0., 1., gauss8(&f, 0., 1.), 1e-12, 0, &failed);
+        assert!(failed.get());
+    }
+
     use super::*;
 
     thread_local! {
@@ -3397,9 +3450,8 @@ pub(crate) mod tests {
             Probe::Solid(RayCaster::for_solid(&block, 0)),
         ] {
             let v = common_volume(&solid, &probe).unwrap();
-            // Independent integral and OpenCascade agree. Preserve the accuracy
-            // of the original unsplit slab (relative error 6.98311e-4).
-            assert!((v / 0.002731555761759458 - 1.).abs() <= 6.98311e-4, "{v}");
+            // Independent integral and OpenCascade agree.
+            assert!((v / 0.002731555761759458 - 1.).abs() <= 1e-6, "{v}");
         }
     }
 
@@ -3484,14 +3536,9 @@ pub(crate) mod tests {
         let block = block.transformed(&rot).unwrap();
         let probe = Probe::Solid(RayCaster::for_solid(&block, 0));
         let v = common_volume(&Classifier::for_solid(&boss, 0), &probe).unwrap();
-        // OpenCascade reference. Do not lose any more of the rounded cap
-        // than the original slab rule did in this orientation.
+        // OpenCascade reference for the rounded cap in the rotated frame.
         let reference = 0.10549931249977089;
-        let original = 0.05532927270854771;
-        assert!(
-            (v - reference).abs() <= reference - original + 1e-6 * reference,
-            "{v}"
-        );
+        assert!((v - reference).abs() <= 1e-6 * reference, "{v}");
     }
 
     #[test]
