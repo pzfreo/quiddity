@@ -1738,6 +1738,59 @@ fn unit_line(a: geom::V3, b: geom::V3) -> (geom::Curve, bool) {
     )
 }
 
+/// #764. Cut a 1/5 square from the flat corner of the tent constructed
+/// above. This removes exactly 1/25 of area and zero position flux.
+/// Starting on the right or the short horizontal edge used to miss both
+/// flanks altogether.
+#[test]
+fn a_notch_keeps_the_interior_ridge_from_every_start() {
+    use haecceity::nurbs::NurbsSurface;
+    let d = 1_f64 / 2048.;
+    let u: Vec<_> = (0..=8).map(|i| i as f64 / 8.).collect();
+    let v = [0., 0.5 - d, 0.5, 0.5 + d, 1.];
+    let knots = |x: &[f64]| [vec![0.], x.to_vec(), vec![1.]].concat();
+    let net = u
+        .iter()
+        .map(|&x| {
+            let h = (1. - (2. * x - 1.).abs()) / 1024.;
+            v.iter()
+                .map(|&y| [x, y, if y == 0.5 { h } else { 0. }])
+                .collect()
+        })
+        .collect();
+    let surface = NurbsSurface::new(
+        1,
+        1,
+        net,
+        vec![vec![1.; v.len()]; u.len()],
+        knots(&u),
+        knots(&v),
+    )
+    .unwrap();
+    let points = [
+        [0.8, 1., 0.],
+        [0., 1., 0.],
+        [0., 0., 0.],
+        [1., 0., 0.],
+        [1., 0.8, 0.],
+        [0.8, 0.8, 0.],
+    ];
+    for start in 0..points.len() {
+        let boundary = (start..start + points.len())
+            .map(|i| unit_line(points[i % points.len()], points[(i + 1) % points.len()]))
+            .collect();
+        let part = spline_with_edges(surface.clone(), boundary);
+        let [area, flux] = part.face_mass(0).unwrap();
+        relative(area, 0.9604677180824841, 1e-12);
+        assert!((flux - 3. / 4194304.).abs() < 1e-15);
+        relative(
+            part.face_moments(0).unwrap().area,
+            0.9604677180824841,
+            1e-12,
+        );
+    }
+}
+
 /// The two arms of the parabola cross both high knots between samples.
 /// The whole boundary is at z=1, but the enclosed surface rises above it.
 #[test]

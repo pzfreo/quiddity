@@ -2441,19 +2441,9 @@ impl Part {
             net::record_direction(face, 0, dir);
             return patch::integrate(&strip, f);
         }
-        if self.faces[face].loops.len() == 1
-            && boundary.is_none()
-            && let Some((cap, dir)) = self.graph_cap(face)
-        {
-            net::restart_directions(face);
-            net::record_direction(face, 0, dir);
-            return patch::integrate_cells(
-                local_surface.unwrap_or(&self.faces[face].surface),
-                Some(&cap),
-                f,
-            );
+        if let Some(grid) = self.trim_grid(face, boundary, false) {
+            return grid.integrate(self, face, boundary, None, local_surface, &f);
         }
-
         let key = (N, rule.observe_mass.is_some(), boundary.is_some());
         let remembered = remember && self.cache[face].trial_refused(key);
         if self.cheaper_inner_form(face) && !remembered {
