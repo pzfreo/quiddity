@@ -951,7 +951,11 @@ fn segment(r: f64, h: f64) -> f64 {
 // Choose the slice independently of the section shortcut. Every
 // cylinder parallel to the slice gives straight sides, even if a trim
 // or an extra face means the ray caster must decide which ones are real.
-pub(super) fn strips(side: &Side<'_>, flat: &Side<'_>) -> Option<(Frame, Option<Section>)> {
+pub(super) fn strips(
+    retry: bool,
+    side: &Side<'_>,
+    flat: &Side<'_>,
+) -> Option<(Frame, Option<Section>)> {
     if side.curved_faces.is_empty() || !side.cylinder_outlines_suffice() {
         return None;
     }
@@ -988,8 +992,11 @@ pub(super) fn strips(side: &Side<'_>, flat: &Side<'_>) -> Option<(Frame, Option<
         .planes
         .iter()
         .find(|(n, ..)| norm(cross(*n, normal)) < 1e-10);
-    // Keep circular sections for perpendicular barrels in oblique probes.
-    if cosine.abs() < PARALLEL && slab.is_none() {
+
+    // Start perpendicular barrels in oblique probes on the original
+    // circular sections. On a retry use verified rectangles instead.
+    let perpendicular = cosine.abs() < PARALLEL && slab.is_none();
+    if perpendicular && !retry {
         return None;
     }
     let z = slab.map_or(normal, |(n, ..)| scale(*n, dot(normal, *n).signum()));
@@ -1003,8 +1010,14 @@ pub(super) fn strips(side: &Side<'_>, flat: &Side<'_>) -> Option<(Frame, Option<
         cos: dot(v, x),
         sin: dot(v, y),
     });
-    if local.is_none() && section.is_none() {
+    if (local.is_none() || perpendicular) && section.is_none() {
         return None;
+    }
+    // For a general trim keep the same height breaks but take rays
+    // parallel to the first end disk rather than across its rim.
+    if retry && section.is_none() {
+        let y = unit(cross(z, u))?;
+        return Some((Frame::new([0.; 3], cross(y, z), y, z), None));
     }
     Some((Frame::new([0.; 3], x, y, z), section))
 }
@@ -1171,7 +1184,7 @@ impl Section {
                 }
                 planes.push((frame.dir_to_local(n), d));
             }
-            if major > 0. && planes.len() != 2 {
+            if major > 0. && !planes.is_empty() && planes.len() != 2 {
                 return None;
             }
             if planes.is_empty() {
@@ -1250,7 +1263,15 @@ impl Section {
         ends.sort_by(f64::total_cmp);
         let mut seam_ends = [e.start, e.end].map(|p| dot(p, frame.z));
         seam_ends.sort_by(f64::total_cmp);
-        if !(0..2).all(|i| (seam_ends[i] - ends[i]).abs() < 1e-9) {
+        // Rounding the written semi-angle moves the implied apex
+        // proportionally to the axial length. Use the surface for the
+        // actual height, the seam only to verify the topology.
+        let seam_tol = if rays.faces.len() == 2 {
+            1e-9_f64.max(2e-12 * (ends[1] - ends[0]))
+        } else {
+            1e-9
+        };
+        if !(0..2).all(|i| (seam_ends[i] - ends[i]).abs() < seam_tol) {
             return None;
         }
         Some(Self::Cone {
@@ -1415,7 +1436,11 @@ impl Circle {
 
     fn correction(self, (lo, hi): Span, x: f64, y: f64) -> Option<f64> {
         let y = y - self.y;
-        if ((x - self.x).hypot(y) - self.r).abs() > 1e-9 {
+        // Two nearly tangent circles may be less than a nanometre
+        // apart. Only attribute an endpoint to this circle within the
+        // rounding error of the coordinate subtraction.
+        let roundoff = 64. * f64::EPSILON * (self.y.abs() + self.x.abs() + self.r).max(1.);
+        if ((x - self.x).hypot(y) - self.r).abs() > roundoff {
             return None;
         }
         let (a, b) = (lo - self.x, hi - self.x);
@@ -1439,7 +1464,15 @@ pub(super) fn section(
     failed: &Cell<bool>,
     circles: &[Circle],
 ) -> Pair {
-    let breaks = integration_breaks(range, breaks);
+    // Merging by a fraction of the whole sweep can erase a disk
+    // near a cone apex. Keep every distinct circular endpoint.
+    let mut breaks: Vec<_> = breaks
+        .into_iter()
+        .filter(|&x| range.0 < x && x < range.1)
+        .collect();
+    breaks.extend([range.0, range.1]);
+    breaks.sort_by(f64::total_cmp);
+    breaks.dedup();
     let count = breaks.len() - 1;
     let mut total = 0.;
     let mut spans = Vec::new();

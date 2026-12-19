@@ -269,11 +269,20 @@ fn empty_volume_with(s: &Classifier<'_>, p: &Probe<'_>, c: CutRef<'_>) -> Option
             Surface::Cone { frame, .. } => Some(frame),
             _ => None,
         })
-        && matches!(
-            curved::Section::of(&Side::of_solid(r, &r.bounds(), None), frame),
-            Some(curved::Section::Cone { .. })
-        )
+        && let Some(curved::Section::Cone { ends, .. }) =
+            curved::Section::of(&Side::of_solid(r, &r.bounds(), None), frame)
     {
+        if let Some(region) = overlap(&s.rays().bounds(), &r.bounds()) {
+            let (_, hi) = span(&[region], frame.z);
+            // The apex is computed from radius / tan(angle). Subtraction
+            // there loses absolute precision on the scale of the cone,
+            // and a relative depth error triples in the cap volume.
+            // Retain the inset's empty result only within COORD_FLOOR.
+            let uncertainty = 16. * f64::EPSILON * (ends.1 - ends.0).max(ends.0.abs()) / 1e-6;
+            if hi - ends.0 <= uncertainty.min(COORD_FLOOR) {
+                return Some(0.);
+            }
+        }
         return Some(shared_in(s, p, 0., &|_| false, false, c)?.0[0]);
     }
     Some(0.)
@@ -773,6 +782,19 @@ fn measured_in(
     witness: bool,
     cut: CutRef<'_>,
 ) -> Option<(Pair, bool)> {
+    measured_in_frame(solid, probe, (region, inset), stop, witness, cut, None)
+}
+
+fn measured_in_frame(
+    solid: &Classifier<'_>,
+    probe: &Probe<'_>,
+    (region, inset): (Bounds, f64),
+    stop: Stop<'_>,
+    witness: bool,
+    cut: CutRef<'_>,
+    remaining: Option<usize>,
+) -> Option<(Pair, bool)> {
+    let retry = remaining.is_some();
     let rays = solid.rays();
     let members = solid.members.as_deref()?;
     let (sb, pb) = (rays.bounds(), probe.bounds());
@@ -880,10 +902,13 @@ fn measured_in(
     // With oblique barrels and a planar counterpart, slice along the
     // common normal. Preserve the middle half of even a very thin slab.
     let strips = match (members.is_empty(), mine.curved, theirs.curved) {
-        (true, true, false) => curved::strips(&mine, &theirs),
-        (true, false, true) => curved::strips(&theirs, &mine),
+        (true, true, false) => curved::strips(retry, &mine, &theirs),
+        (true, false, true) => curved::strips(retry, &theirs, &mine),
         _ => None,
     };
+    if retry && strips.is_none() {
+        return None;
+    }
     // Prefer circular sections on a single solid. Project the whole overlap
     // box onto the new axes, including both solids along the ray direction.
     let curved = mine.curved || theirs.curved;
@@ -987,7 +1012,7 @@ fn measured_in(
             curved::Section::of(&theirs, frame),
         ),
     };
-    // A sphere's meridian seam is not a trim. Intersecting it with
+    // A closed surface's meridian seam is not a trim. Intersecting it with
     // every chord plane would create a separate slab for each chord.
     if matches!(section, Some(curved::Section::Round { ref planes,.. }) if planes.is_empty()) {
         mine.edges.clear();
@@ -1007,6 +1032,16 @@ fn measured_in(
     } else {
         inset
     };
+    // Traced coincident faces can leave a spurious nanometre of
+    // material. Analytic chords at an apex or between two round
+    // sections can genuinely be that short, even well inside a chip.
+    let pointed = matches!(section.as_ref().or(tool_section.as_ref()),
+        Some(curved::Section::Cone { slope, .. }) if *slope != 0.);
+    let chord_floor = if inset == 0. && (pointed || (section.is_some() && tool_section.is_some())) {
+        0.
+    } else {
+        1e-9
+    };
     let length = |h: f64, s: f64, spans: Option<&mut Vec<Span>>| {
         // One unanswered line already refuses this whole pass. Later samples
         // cannot restore an answer, and the accumulated numbers will be discarded:
@@ -1018,7 +1053,7 @@ fn measured_in(
             let budget = if internal || curved_union {
                 MAX_UNION_LINES
             } else {
-                MAX_CURVED_LINES
+                remaining.unwrap_or(MAX_CURVED_LINES)
             };
             if lines.get() == budget {
                 unres.set(true);
@@ -1062,11 +1097,11 @@ fn measured_in(
             .map(|(a, b)| (a + ray_inset, b - ray_inset))
             .filter(|(a, b)| a < b)
             .collect();
-        let shared = overlap_length(&material, &inside, spans);
+        let shared = overlap_length(&material, &inside, spans, chord_floor);
         let air = if curved && inset == 0.0 {
             0.0
         } else {
-            overlap_length(&gaps(&material, reach), &inside, None)
+            overlap_length(&gaps(&material, reach), &inside, None, 1e-9)
         };
         [shared, air]
     };
@@ -1308,6 +1343,30 @@ fn measured_in(
         && matches!(total, Some(([0.0, air], false)) if inset == 0.0 || air == 0.0);
     let uncertain = splines.unresolved_contact && matches!(total, Some(([0., _], false)));
     if !supported || bad() || total.is_none() || nothing || uncertain {
+        // A trimmed barrel can have an unresolved ray through an end
+        // disk or a noisy length near a grazing ray. Discard the pass
+        // and try a different transverse direction with the unused
+        // line budget. All break and convergence checks still apply.
+        if !retry
+            && supported
+            && bad()
+            && lines.get() < MAX_CURVED_LINES
+            && members.is_empty()
+            && active.is_none()
+            && mine.curved != theirs.curved
+            && mine.curved_faces.len() + theirs.curved_faces.len() >= 2
+            && (!linear || (section.is_none() && tool_section.is_none()))
+        {
+            return measured_in_frame(
+                solid,
+                probe,
+                (region, inset),
+                stop,
+                witness,
+                cut,
+                Some(MAX_CURVED_LINES - lines.get()),
+            );
+        }
         if let Some(s) = active {
             s.fallback.set(true);
         }
@@ -1955,15 +2014,13 @@ fn intervals_on(
     None
 }
 
-/// The total length the two sets of intervals share. A shared stretch shorter than a nanometre
-/// is two coincident ends (a probe face lying on a solid face) seen through rounding, and shares
-/// nothing.
-fn overlap_length(a: &[Span], b: &[Span], mut spans: Option<&mut Vec<Span>>) -> f64 {
+/// Total shared length, treating endpoints within `tol` as coincident.
+fn overlap_length(a: &[Span], b: &[Span], mut spans: Option<&mut Vec<Span>>, tol: f64) -> f64 {
     let mut total = 0.0;
     for &(a0, a1) in a {
         for &(b0, b1) in b {
             let shared = a1.min(b1) - a0.max(b0);
-            if shared > 1e-9 {
+            if shared > tol {
                 total += shared;
                 if let Some(out) = &mut spans {
                     out.push((a0.max(b0), a1.min(b1)));
@@ -2873,6 +2930,50 @@ pub(crate) mod tests {
         });
         let v = common_volume(&body, &probe).unwrap();
         assert!((v / 4.815377158882874 - 1.).abs() < 1e-6, "{v}");
+    }
+
+    #[test]
+    fn short_curved_chords_keep_their_relative_volume() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let cone = crate::read_step_file(&dir.join("pointed_cone.step")).unwrap();
+        let slab = box_part([-2000., -2000., 1999.99999], [2000., 2000., 3000.]);
+        let ring = crate::read_step_file(&dir.join("chip_ring.step")).unwrap();
+        let ball = test_ball(
+            [0.0006441933633608, 0.0005794083188243, 0.004450209043011],
+            0.0006159787654459,
+        );
+        // Compute the apex from the STEP semi-angle, not the seam vertex.
+        // The second reference integrates circular lenses in planes
+        // normal to the ring axis at 50 decimal digits.
+        let slope = 0.463647609001_f64.tan();
+        let depth = 1000. / slope - 1999.99999;
+        let cap = PI * slope.powi(2) * depth.powi(3) / 3.;
+        for (part, tool, expected) in [(&cone, &slab, cap), (&ring, &ball, 1.9863612464155267e-17)]
+        {
+            for (s, p) in [(part, tool), (tool, part)] {
+                let body = Classifier::for_solid(s, 0);
+                let probe = Probe::Solid(RayCaster::for_solid(p, 0));
+                let v = common_volume(&body, &probe).unwrap();
+                assert!((v / expected - 1.).abs() < 1e-6, "{v}");
+                assert!(!fills_at_most(&body, &probe, 0.));
+            }
+        }
+    }
+
+    #[test]
+    fn a_miter_cut_through_a_cross_keeps_the_end_disk_tip() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/miter_cross.step");
+        let part = crate::read_step_file(&path).unwrap();
+        let body = Classifier::for_solid(&part, 0);
+        let probe = Probe::Box(Bounds {
+            min: [-4., 0.95, -4.],
+            max: [4., 1., 4.],
+        });
+        // Integrate the union of the two rectangular sections clipped
+        // by the miter plane at each height.
+        let v = common_volume(&body, &probe).unwrap();
+        assert!((v / 0.16301630321160332 - 1.).abs() < 1e-6, "{v}");
     }
 
     #[test]
