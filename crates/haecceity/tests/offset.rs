@@ -17,8 +17,8 @@ fn check(file: &str, volume: f64, area: f64) -> haecceity::Part {
     part
 }
 
-// These files' 3D edge curves miss the offset by more than the declared
-// uncertainty. Require the exact parallel face and refuse the open shell.
+// These files' 3D edge curves miss the offset by more than the reader's
+// precision allows. Require the exact parallel face and refuse the open shell.
 fn check_gap(file: &str, i: usize, face_area: f64) {
     let part = read_step(file.as_bytes()).unwrap();
     assert!(part.unresolved_faces().is_empty());
