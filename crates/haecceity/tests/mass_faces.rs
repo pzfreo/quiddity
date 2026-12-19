@@ -2099,12 +2099,12 @@ fn local_pcurves_choose_the_trimmed_sheet_of_a_folded_patch() {
             "folded-patch-notched-at-its-rim",
             7,
             0.48658855,
-            4.1267385566944163,
+            4.126_738_556_694_416,
         ),
         (
             "patch-over-a-near-layer-pierced",
             9,
-            0.54336907553665484,
+            0.543_369_075_536_654_8,
             5.070253321350833,
         ),
     ] {
