@@ -29,7 +29,7 @@ and does not propagate its projection failures. The initial boundary cuts are un
 ## Integrating complete knot cells (#764)
 
 Both boundary rules can agree if their nodes skip the same narrow span.
-For a clamped patch with uneven knots, or a multi-span surface with straight
+For a clamped patch with uneven knots, or a multi-span surface with straight, non-affine
 single-piece profiles, first check whether the loop traces the four sides.
 Compare the selected parameter curves, matching spatial splines including
 their weights, or ordered collinear control points and straight edges.

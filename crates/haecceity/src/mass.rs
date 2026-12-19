@@ -2649,7 +2649,7 @@ impl Part {
         let (pu, pv) = surface.periodic();
         let uv = self.loops_on(face, boundary)?;
         let domain = self.domain_on(face, boundary)?;
-        let (_, shifts) = self.place_loops(face, boundary)?;
+        let (outer, shifts) = self.place_loops(face, boundary)?;
         let spans = closed_spans(surface);
         // On a closed spline, inversion may give a seam vertex the very same
         // parameter at both ends of a loop that goes all the way around.
@@ -2735,7 +2735,6 @@ impl Part {
             && !along_v
             && spans == (f64::INFINITY, f64::INFINITY)
         {
-            let outer = self.place_loops(face, boundary)?.0;
             if let Some(dir) = self.patch_direction(face, outer, boundary, None) {
                 let sum = patch::integrate(evaluation_surface, &f)?;
                 Some((outer, dir, sum))

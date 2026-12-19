@@ -23,19 +23,18 @@ fn eligible(s: &NurbsSurface) -> bool {
         }
         low < 0.5 * high
     };
-    // A single polynomial profile opposite many spans can also be
-    // traversed very unevenly. Keep regular tensor grids and single
-    // pieces on the existing checked boundary rule.
+    // A straight profile opposite many spans can also be traversed
+    // very unevenly. A single affine span has constant speed.
     let multi_u = s.control_points.len() > s.degree_u + 1;
     let multi_v = s.control_points[0].len() > s.degree_v + 1;
     let straight_profile = || {
         let rows = &s.control_points;
         let (n, m) = (rows.len() - 1, rows[0].len() - 1);
-        if multi_u && !multi_v {
+        if multi_u && !multi_v && (s.degree_v > 1 || s.weights.iter().any(|w| w[0] != w[1])) {
             [0, n]
                 .into_iter()
                 .all(|i| straight(rows[i].iter().copied(), rows[i][0], rows[i][m]))
-        } else if multi_v && !multi_u {
+        } else if multi_v && !multi_u && (s.degree_u > 1 || s.weights[0] != s.weights[1]) {
             [0, m]
                 .into_iter()
                 .all(|j| straight(rows.iter().map(|r| r[j]), rows[0][j], rows[n][j]))
@@ -43,9 +42,9 @@ fn eligible(s: &NurbsSurface) -> bool {
             false
         }
     };
-    (uneven(&s.knots_u) || uneven(&s.knots_v) || straight_profile())
-        && clamped(&s.knots_u, s.degree_u)
+    clamped(&s.knots_u, s.degree_u)
         && clamped(&s.knots_v, s.degree_v)
+        && (uneven(&s.knots_u) || uneven(&s.knots_v) || straight_profile())
 }
 
 /// A positive-weight spline with ordered collinear controls traces the chord.
@@ -532,8 +531,11 @@ fn refine<const N: usize>(
     }
     let mut sum = [0.; N];
     let (mut residual, mut size) = (0., 0.);
+    // Order three suffices on a flat bilinear element. A nearly
+    // reversing normal needs a higher order even on the children,
+    // otherwise splitting in both directions exhausts the panel limit.
     for sub in quarters {
-        let part = refine(sample, sub, order, depth + 1, remaining, scale)?;
+        let part = refine(sample, sub, order.max(10), depth + 1, remaining, scale)?;
         for (x, y) in sum.iter_mut().zip(part.0) {
             *x += y;
         }
