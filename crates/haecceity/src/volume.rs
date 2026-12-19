@@ -267,7 +267,9 @@ fn inset_in(s: &Classifier<'_>, p: &Probe<'_>, stop: Stop<'_>, w: bool, c: CutRe
 /// their mass. For the union integral, curved faces must be coaxial cylinders
 /// on one side, parallel to a sampling axis. Overlapping solid boxes also
 /// require at most 32 local planes. The extra integration work is bounded
-/// by 65,536 lines per pass for overlaps or curved faces.
+/// by 65,536 lines per pass for these unions. A single curved solid
+/// allows up to two million lines and requires resolved surface extrema
+/// and converged quadrature.
 ///
 /// Emptiness and fullness are decided exactly, on the probe drawn in by `COORD_FLOOR`: if no
 /// material reaches that interior the probe is empty, and if no air does it is full, the part of
@@ -442,6 +444,7 @@ impl<'a> Side<'a> {
     /// one of them: a face clear of a slab cannot bend a length inside the probe.
     fn of_solid(rays: &'a RayCaster<'a>, region: &Bounds, slabs: Option<&[Slab]>) -> Self {
         let mut faces = faces_meeting(rays, region);
+        faces.retain(|&f| !matches!(&rays.part.faces[f].surface, Surface::Freeform{surface,..} if curved::misses(surface,region)));
         if let Some(slabs) = slabs {
             faces.retain(|&f| !box_misses_slabs(&rays.face_boxes[f], slabs));
         }
@@ -640,27 +643,29 @@ impl Side<'_> {
         ];
         let mut curved = false;
         for e in prism.loops.iter().flatten() {
-            let (Some(&first), Some(&last)) = (e.points.first(), e.points.last()) else {
-                continue;
-            };
-            for x in [prism.lo, prism.hi] {
-                let points: Vec<V3> = e.points.iter().map(|&p| at(p, x)).collect();
+            // Prism::intervals uses every chord. Each corner of a sampled
+            // edge therefore generates a real edge of the swept probe.
+            curved |= !e.straight;
+            let size = if e.straight { e.points.len().max(1) } else { 2 };
+            for segment in e.points.windows(size) {
+                let (first, last) = (segment[0], segment[size - 1]);
+                for x in [prism.lo, prism.hi] {
+                    let points: Vec<V3> = segment.iter().map(|&p| at(p, x)).collect();
+                    edges.push(Polyline {
+                        points: points.into(),
+                        curve: None,
+                        straight: true,
+                    });
+                }
                 edges.push(Polyline {
-                    points: points.into(),
+                    points: vec![at(first, prism.lo), at(first, prism.hi)].into(),
                     curve: None,
-                    straight: e.straight,
+                    straight: true,
                 });
-            }
-            edges.push(Polyline {
-                points: vec![at(first, prism.lo), at(first, prism.hi)].into(),
-                curve: None,
-                straight: true,
-            });
-            if !e.straight {
-                curved = true;
-            }
-            if let Some(n) = geom::unit(geom::cross(geom::sub(last, first), unit_axis)) {
-                planes.push((n, geom::dot(n, at(first, prism.lo)), b, None));
+
+                if let Some(n) = geom::unit(geom::cross(geom::sub(last, first), unit_axis)) {
+                    planes.push((n, geom::dot(n, at(first, prism.lo)), b, None));
+                }
             }
         }
         Side {
@@ -812,7 +817,8 @@ fn measured_in(
     let curved = mine.curved || theirs.curved;
     let (frame, (h0, h1), across, start, reach) = if members.is_empty()
         && let Some(f) = curved::axes(&mine, &theirs)
-        && !(mine.cylinder_outlines_suffice()
+        && !(theirs.curved_faces.is_empty()
+            && mine.cylinder_outlines_suffice()
             && theirs.cylinder_outlines_suffice()
             && [frame.x, frame.y, frame.z]
                 .iter()
@@ -865,7 +871,7 @@ fn measured_in(
     let unres = active.map_or(&local_unres, |s| &s.unres);
     let bad = || unres.get() || active.is_some_and(|s| s.doubt.get());
     let lines = Cell::new(0);
-    let bounded = internal || !mine.curved_faces.is_empty() || !theirs.curved_faces.is_empty();
+    let bounded = internal || curved;
     let cone = members
         .is_empty()
         .then(|| curved::Cone::of(&mine, frame))
@@ -920,20 +926,13 @@ fn measured_in(
             .map(|(a, b)| (a + inset, b - inset))
             .filter(|(a, b)| a < b)
             .collect();
-        if let Some(out) = spans {
-            for &(a, b) in &material {
-                for &(c, d) in &inside {
-                    let (l, r) = (a.max(c), b.min(d));
-                    if r - l > 1e-9 {
-                        out.push((l, r));
-                    }
-                }
-            }
-        }
-        [
-            overlap_length(&material, &inside),
-            overlap_length(&gaps(&material, reach), &inside),
-        ]
+        let shared = overlap_length(&material, &inside, spans);
+        let air = if curved && inset == 0.0 {
+            0.0
+        } else {
+            overlap_length(&gaps(&material, reach), &inside, None)
+        };
+        [shared, air]
     };
     // FlatCuts requires one closed solid. On a compound, keep projected
     // edges even beyond the region on both sides (#760). If the entire
@@ -1106,12 +1105,13 @@ fn measured_in(
             (Some(c), Some(l)) => Rule::Cut(c, Some((h, l))),
             _ => rule.per(h1 - h0),
         };
-        if circular && matches!(s_rule, Rule::Adaptive(..)) {
+        if circular && let Rule::Adaptive(tol, failed) = s_rule {
             return curved::section(
                 &|x, spans| length(h, x, spans),
                 across,
                 ss,
-                s_rule,
+                tol,
+                failed,
                 &circles,
             );
         }
@@ -1784,13 +1784,16 @@ fn intervals_on(
 /// The total length the two sets of intervals share. A shared stretch shorter than a nanometre
 /// is two coincident ends (a probe face lying on a solid face) seen through rounding, and shares
 /// nothing.
-fn overlap_length(a: &[(f64, f64)], b: &[(f64, f64)]) -> f64 {
+fn overlap_length(a: &[Span], b: &[Span], mut spans: Option<&mut Vec<Span>>) -> f64 {
     let mut total = 0.0;
     for &(a0, a1) in a {
         for &(b0, b1) in b {
             let shared = a1.min(b1) - a0.max(b0);
             if shared > 1e-9 {
                 total += shared;
+                if let Some(out) = &mut spans {
+                    out.push((a0.max(b0), a1.min(b1)));
+                }
             }
         }
     }
@@ -1917,7 +1920,7 @@ impl Rule<'_> {
                     -1.,
                     1.,
                     whole,
-                    share + 2e-8 * whole[0],
+                    share + 5e-8 * whole[0],
                     MAX_DEPTH,
                     failed,
                 )
@@ -2123,20 +2126,42 @@ fn adapt(
     if failed.get() {
         return [0.; 2];
     }
+    // Keep half the allowance for panels with very uneven errors. A
+    // tangent at one end can need nearly the entire budget. Charge the
+    // absolute discrepancies, so errors on opposite sides cannot cancel.
+    let mut reserve = tol * 0.5;
+    let result = refine(f, (x0, x1), whole, reserve, depth, &mut reserve);
+    if let Some(value) = result {
+        return value;
+    }
+    failed.set(true);
+    [0.; 2]
+}
+
+fn refine(
+    f: &dyn Fn(f64) -> Pair,
+    (x0, x1): Span,
+    whole: Pair,
+    share: f64,
+    depth: usize,
+    reserve: &mut f64,
+) -> Option<Pair> {
     let xm = 0.5 * (x0 + x1);
     let (l, r) = (gauss8(f, x0, xm), gauss8(f, xm, x1));
     let both = add(l, r);
-    if agrees(whole, both, tol) {
-        return both;
+    let error = (whole[0] - both[0]).abs();
+    let allowed = share + 2e-8 * both[0].abs();
+    if error <= allowed {
+        return Some(both);
     }
     if depth == 0 {
-        failed.set(true);
-        return [0.; 2];
+        *reserve -= error - allowed;
+        return (*reserve >= 0.).then_some(both);
     }
-    add(
-        adapt(f, x0, xm, l, tol / 2.0, depth - 1, failed),
-        adapt(f, xm, x1, r, tol / 2.0, depth - 1, failed),
-    )
+    Some(add(
+        refine(f, (x0, xm), l, share / 2., depth - 1, reserve)?,
+        refine(f, (xm, x1), r, share / 2., depth - 1, reserve)?,
+    ))
 }
 
 type FlatEdge = (V3, V3, f64);

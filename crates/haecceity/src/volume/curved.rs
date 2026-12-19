@@ -7,16 +7,34 @@ use geom::{add, cross, dot, norm, scale, sub, unit};
 const PARALLEL: f64 = 1e-12;
 
 fn faces<'a>(side: &'a Side<'_>) -> impl Iterator<Item = &'a Surface> {
-    side.curved_faces
-        .iter()
-        .map(|&f| &side.rays.unwrap().part.faces[f].surface)
+    side.rays.into_iter().flat_map(|rays| {
+        side.curved_faces
+            .iter()
+            .map(|&f| &rays.part.faces[f].surface)
+    })
 }
 
 pub(super) fn axes(a: &Side<'_>, b: &Side<'_>) -> Option<Frame> {
     let mut choice = None;
     for s in faces(a).chain(faces(b)) {
         match s {
-            Surface::Torus { frame, .. } => return Some(*frame),
+            Surface::Torus { frame, .. } => {
+                // A transverse drill cuts each circular section in a strip.
+                // Send rays along the drill so the strip sides are breaks.
+                for wall in faces(a).chain(faces(b)) {
+                    if let Surface::Cylinder { frame: drill, .. } = wall
+                        && dot(frame.z, drill.z).abs() < PARALLEL
+                    {
+                        let x = unit(cross(drill.z, frame.z))?;
+                        return Some(Frame {
+                            x,
+                            y: cross(frame.z, x),
+                            ..*frame
+                        });
+                    }
+                }
+                return Some(*frame);
+            }
             Surface::Cone { frame, .. } => return Some(*frame),
             Surface::Other { .. } => return None,
             Surface::Cylinder { frame, .. } => choice = Some(*frame),
@@ -26,7 +44,23 @@ pub(super) fn axes(a: &Side<'_>, b: &Side<'_>) -> Option<Frame> {
             _ => {}
         }
     }
-    choice
+    let f = choice?;
+    // In a swept profile with several parallel barrels, a line along
+    // the run crosses the caps normally, even for a paper-thin probe
+    // immediately outside a pocket. The barrels become strip boundaries.
+    if b.curved_faces.len() > 1
+        && faces(a).chain(faces(b)).all(
+            |s| matches!(s,Surface::Cylinder{frame,..} if norm(cross(frame.z, f.z)) < PARALLEL),
+        )
+    {
+        return Some(Frame {
+            x: f.x,
+            y: f.z,
+            z: scale(f.y, -1.),
+            ..f
+        });
+    }
+    Some(f)
 }
 
 // A planar control net has no isolated interior support point. Its trim
@@ -192,10 +226,10 @@ pub(super) fn widths(
                     let w = radius * norm(n) / a;
                     ss.extend([mid - w, mid + w]);
                 } else if norm(n) < PARALLEL {
-                    circular = false;
                     let t = h - dot(z, c.origin);
                     if t.abs() <= radius {
-                        circle(ss, c.origin, (radius * radius - t * t).sqrt());
+                        let w = (radius * radius - t * t).sqrt();
+                        ss.extend([dot(x, c.origin) - w, dot(x, c.origin) + w]);
                     }
                 }
             }
@@ -335,6 +369,7 @@ impl Cone {
         vec![(cy - start - w, cy - start + w)]
     }
 }
+
 // In a transverse slice an endpoint is linear or runs on a circle.
 // Integrate the latter by the trapezoid under the chord plus the circular
 // segment above it. This avoids chasing a square root down to where a
@@ -369,12 +404,10 @@ pub(super) fn section(
     f: &dyn Fn(f64, Option<&mut Vec<Span>>) -> Pair,
     range: Span,
     breaks: Vec<f64>,
-    rule: Rule<'_>,
+    tol: f64,
+    failed: &Cell<bool>,
     circles: &[Circle],
 ) -> Pair {
-    let Rule::Adaptive(tol, failed) = rule else {
-        unreachable!()
-    };
     let breaks = integration_breaks(range, breaks);
     let count = breaks.len() - 1;
     let mut total = 0.;
@@ -409,11 +442,40 @@ pub(super) fn section(
         total += if verified {
             mean
         } else {
-            rule.interval(&|x| f(x, None), lo, hi, count)[0]
+            // All contributions are nonnegative. The running area is a
+            // lower bound on the final sum, so even charging this share
+            // on every panel costs at most one relative allowance.
+            Rule::Adaptive(tol + 2e-8 * total, failed).interval(&|x| f(x, None), lo, hi, count)[0]
         };
     }
     [total, 0.]
 }
+
+// A drill parallel to the rays is a strip between two known widths. If
+// the strip stays strictly inside the diameter, it crosses both sides of
+// every circle and no extra contact height can appear between the tips.
+fn crosses_diameter(strip: &Surface, round: &Surface, frame: Frame) -> bool {
+    let Surface::Cylinder {
+        frame: drill,
+        radius,
+    } = *strip
+    else {
+        return false;
+    };
+    let (axis, minimum) = match *round {
+        Surface::Cylinder { frame, radius } => (frame, radius),
+        Surface::Torus {
+            frame,
+            major,
+            minor,
+        } => (frame, major - minor),
+        _ => return false,
+    };
+    norm(cross(drill.z, frame.y)) < PARALLEL
+        && norm(cross(axis.z, frame.z)) < PARALLEL
+        && dot(sub(axis.origin, drill.origin), frame.x).abs() + radius < minimum
+}
+
 // Where two parallel barrels meet, their common generators are corners
 // of every transverse section. Split at both, including where either one
 // meets a cap. A pair whose common curve we cannot bound must not give an
@@ -434,6 +496,9 @@ pub(super) fn contacts(
                 continue;
             }
             let (one, two) = (&left.part.faces[i].surface, &right.part.faces[j].surface);
+            if crosses_diameter(one, two, frame) || crosses_diameter(two, one, frame) {
+                continue;
+            }
             let (c, r, other) = match (one, two) {
                 (
                     Surface::Cylinder {
@@ -461,8 +526,16 @@ pub(super) fn contacts(
                     major,
                     minor,
                 } if norm(cross(q.z, c.z)) < PARALLEL
-                    && norm(cross(sub(q.origin, c.origin), c.z)) + major + minor < r =>
+                    && norm(cross(sub(q.origin, c.origin), c.z)) < 1e-9 =>
                 {
+                    // A coaxial wall meets the swept circle on at most
+                    // two parallels. Both are level in the torus frame.
+                    let d = (r - major).abs();
+                    if d <= minor {
+                        let h = dot(frame.z, q.origin);
+                        let w = ((minor - d) * (minor + d)).sqrt();
+                        hs.extend([h - w, h + w]);
+                    }
                     continue;
                 }
                 _ => return None,
@@ -470,7 +543,7 @@ pub(super) fn contacts(
             let v = sub(q, c.origin);
             let v = sub(v, scale(c.z, dot(v, c.z)));
             let d = norm(v);
-            if d < PARALLEL || d > r + r2 || d < (r - r2).abs() {
+            if d < 1e-9 || d > r + r2 || d < (r - r2).abs() {
                 continue;
             }
             let u = scale(v, 1. / d);
@@ -495,4 +568,30 @@ pub(super) fn contacts(
         }
     }
     Some(())
+}
+// Axis-aligned boxes can include the empty space inside a twisted blade.
+// A positive-weight NURBS lies in its control hull. Try separating planes
+// along the sides of the net in each coordinate projection. Failure to
+// separate leaves the face in the query and requires exact extrema.
+pub(super) fn misses(s: &crate::nurbs::NurbsSurface, region: &Bounds) -> bool {
+    let rows = &s.control_points;
+    let last = rows.len() - 1;
+    let end = rows[0].len() - 1;
+    let corners = [rows[0][0], rows[0][end], rows[last][end], rows[last][0]];
+    for i in 0..4 {
+        for j in 0..i {
+            let d = sub(corners[i], corners[j]);
+            for axis in [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]] {
+                let Some(n) = unit(cross(d, axis)) else {
+                    continue;
+                };
+                let (lo, hi) = span(&[*region], n);
+                let mut ps = rows.iter().flatten().map(|&p| dot(p, n));
+                if ps.clone().all(|v| v < lo - COORD_FLOOR) || ps.all(|v| v > hi + COORD_FLOOR) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
