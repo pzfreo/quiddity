@@ -88,6 +88,12 @@ Other spatial trims retain the projected walk below. The
 quadrature comparisons estimate error and provide no rigorous enclosure
 for arbitrary rational surfaces.
 
+On a low-degree polynomial extrusion with the declared edges at fixed
+u or fixed v, the ordinary `F dv` walk already visits each u span in
+the inner integral. The outer integrand is polynomial on every trim
+span. Keep this evaluation when the knot coordinates resolve the
+span widths and the walk uses u on the inside.
+
 ## Faces with one very large B-spline net
 
 A face whose B-spline net has many knot spans in u and few in v (a threaded part's

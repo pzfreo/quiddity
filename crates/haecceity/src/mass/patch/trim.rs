@@ -298,6 +298,38 @@ fn boundary_projection(s: &NurbsSurface) -> Option<Projection> {
     (slopes[0] * slopes[1] < 1. - 1e-10).then_some(chart)
 }
 
+// On an extrusion S(u,v) = C(u) + vD, orthogonal parameter trims
+// already give a cell integral in the ordinary Green walk. Edges
+// at fixed v contribute nothing to F dv. At fixed u the inner limits
+// are constant and surface_cuts visits every u span. The outer density
+// is polynomial on each trim span. Keep that evaluation (and its
+// rounding) for low-degree polynomials with well-resolved abscissae.
+fn extrusion(s: &NurbsSurface) -> bool {
+    let rows = &s.control_points;
+    if s.degree_v != 1 || rows[0].len() != 2 || s.degree_u > 3 {
+        return false;
+    }
+    let step = geom::sub(rows[0][1], rows[0][0]);
+    rows.iter().all(|r| geom::sub(r[1], r[0]) == step)
+        && s.weights.iter().flatten().all(|&w| w == s.weights[0][0])
+        && s.knots_u.windows(2).all(|w| {
+            w[0] == w[1] || f64::EPSILON * w[0].abs().max(w[1].abs()) <= 1e-12 * (w[1] - w[0])
+        })
+}
+
+fn isoparametric(c: &Curve) -> bool {
+    match c {
+        Curve::Line { dir, .. } => dir[0] == 0. || dir[1] == 0.,
+        Curve::Nurbs(n) => {
+            let points = n.control_points();
+            n.degree() <= 3
+                && n.weights().iter().all(|&w| w == n.weights()[0])
+                && (0..2).any(|axis| points.iter().all(|q| q[axis] == points[0][axis]))
+        }
+        _ => false,
+    }
+}
+
 impl Part {
     pub(in crate::mass) fn trim_grid(
         &self,
@@ -329,15 +361,25 @@ impl Part {
         };
         let mut any = false;
         let mut all = true;
+        let mut aligned = true;
         for &(e, _) in fc.loops.iter().flat_map(|lp| &lp.edges) {
             if let Some(t) = boundary.and_then(|b| b.edges.get(&e)) {
-                if t.native_curve().is_none() {
+                let Some(c) = t.native_curve() else {
                     return guarded();
-                }
+                };
+                aligned &= isoparametric(c);
                 any = true;
             } else {
                 all = false;
             }
+        }
+        if all
+            && aligned
+            && extrusion(s)
+            && !self.cheaper_inner_form(face)
+            && closed_spans(&fc.surface) == (f64::INFINITY, f64::INFINITY)
+        {
+            return None;
         }
         if preferred || all {
             return Some(Grid::default());
