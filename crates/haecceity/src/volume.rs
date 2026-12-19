@@ -1905,10 +1905,13 @@ impl Rule<'_> {
                 let share = tol / count as f64;
                 let coarse = gauss2(f, lo, hi);
                 let fine = gauss4(f, lo, hi);
-                if agrees(coarse, fine, share) {
+                // A whole tip can fit inside the absolute allowance. Only
+                // take the shortcut on relative agreement, leaving the
+                // absolute allowance for the endpoint-smoothed integral.
+                if agrees(coarse, fine) {
                     let mid = 0.5 * (lo + hi);
                     let check = add(gauss2(f, lo, mid), gauss2(f, mid, hi));
-                    if agrees(fine, check, share) {
+                    if agrees(fine, check) {
                         return fine;
                     }
                 }
@@ -2104,8 +2107,8 @@ fn gauss4(f: &dyn Fn(f64) -> Pair, x0: f64, x1: f64) -> Pair {
 
 // Only material is read from the uninset pass. Scale its error to
 // material, not to the volume of a possibly enormous empty probe.
-fn agrees(a: Pair, b: Pair, tol: f64) -> bool {
-    (a[0] - b[0]).abs() <= tol + 2e-8 * b[0].abs()
+fn agrees(a: Pair, b: Pair) -> bool {
+    (a[0] - b[0]).abs() <= 2e-8 * b[0].abs()
 }
 
 fn gauss8(f: &dyn Fn(f64) -> Pair, l: f64, r: f64) -> Pair {
@@ -3448,6 +3451,18 @@ pub(crate) mod tests {
                 }
             }
         }
+
+        // Below the absolute tolerance, the ordinary cap primitive loses
+        // digits. Integrate 1.5 (d-w) sqrt(2w-w²) for w = 1-u in [0,d]
+        // using the first two terms of sqrt(1-w/2), accurate to O(d²).
+        let d = 0.0001_f64 / 0.6;
+        let expected = 0.4 * 2_f64.sqrt() * d.powf(2.5) * (1. - 3. * d / 28.);
+        let probe = Probe::Box(Bounds {
+            min: [8.5999, -5., -5.],
+            max: [12., 5., 10.],
+        });
+        let v = common_volume(&Classifier::for_solid(&tip, 0), &probe).unwrap();
+        assert!((v / expected - 1.).abs() <= 1e-6, "{v} vs {expected}");
 
         // The long side stays on X, so the cutting plane is oblique to
         // both axes of a slice. At z >= 6.3, integrate the axial length
