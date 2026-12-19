@@ -150,7 +150,7 @@ impl RecessWalls {
     }
 
     /// An oriented slot's walls, read as a principal slot's are, along its own width and long
-    /// directions. Its section is published to 0.0001 and its directions to six decimals, so
+    /// directions. Its section is published to 0.0001 and its in-plane directions to six decimals, so
     /// an end wall is matched within the serialization quantum; the end points are where the
     /// centre line meets each end wall's own plane (else the published section's end), and
     /// the centre line lies midway between the side wall planes when both sides have one.
@@ -236,6 +236,41 @@ impl RecessWalls {
         };
         walls.end_lo = point(lo, walls.end_walls[0]);
         walls.end_hi = point(hi, walls.end_walls[1]);
+        // Projecting a distant plane onto a rounded long direction can lose the
+        // wall altogether. Check the result against the two measured corners at
+        // each end, halfway through the depth. Keep an already accurate reading.
+        if let Some(check) = &frame.check
+            && let super::run_precision::Domain::Polygon(corners) = &check.domain
+            && let [a, b, c, d] = corners.as_slice()
+        {
+            let mid = |a, b| geom::scale(geom::add(a, b), 0.5);
+            let mut points = [a, b, c, d].map(|c| mid(c.source[0], c.source[1]));
+            points.sort_by(|a, b| geom::dot(*a, l).total_cmp(&geom::dot(*b, l)));
+            let ends = [mid(points[0], points[1]), mid(points[2], points[3])];
+            for (i, endpoint) in [&mut walls.end_lo, &mut walls.end_hi]
+                .into_iter()
+                .enumerate()
+            {
+                if walls.end_walls[i].is_some()
+                    && endpoint.is_some_and(|p| geom::dist(*p, ends[i]) <= 0.002)
+                {
+                    continue;
+                }
+                let mut matching = defining.iter().copied().filter(|&face| {
+                    plane(face).is_some_and(|(o, n)| {
+                        geom::dot(n, l).abs() >= 1. - 1e-9
+                            && geom::dot(geom::sub(ends[i], o), n).abs()
+                                <= super::oriented_slots::SERIALIZATION_QUANTUM
+                    })
+                });
+                if let Some(face) = matching.next()
+                    && matching.next().is_none()
+                {
+                    walls.end_walls[i] = Some(face);
+                    *endpoint = Some(Placed::new(ends[i], Grid::Figures(11)));
+                }
+            }
+        }
         walls
     }
 

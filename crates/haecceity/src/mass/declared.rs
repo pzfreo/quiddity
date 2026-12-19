@@ -236,6 +236,13 @@ pub(crate) struct DeclaredBoundary {
 }
 
 impl EdgeTrim {
+    pub(super) fn native_curve(&self) -> Option<&Curve> {
+        (self.curve.transfer.is_none()
+            && self.curve.axes == [Axis::ID; 2]
+            && self.witnesses.is_empty())
+        .then_some(&self.curve.source)
+    }
+
     /// A direct line which traverses one full u period at constant v.
     pub(super) fn full_u_latitude(&self, near: f64) -> Option<f64> {
         if self.curve.transfer.is_some()
