@@ -128,7 +128,7 @@ fn shared_analysis_keeps_digest_and_bytes_file_equivalence() {
     assert_eq!(shared["evidence_error"], Value::Null);
     assert_eq!(
         shared["evidence"]["schema_version"],
-        "quiddity-rust/evidence/1"
+        "quiddity-rust/evidence/2"
     );
     assert!(
         !shared["evidence"]["features"]

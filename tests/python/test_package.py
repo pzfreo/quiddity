@@ -32,7 +32,7 @@ def test_recognise_matches_cli(fixture):
     assert data == json.loads(run.stdout)
     assert quiddity.recognise(path.read_bytes()) == data
     document = data["document"]
-    assert document["schema_version"] == "quiddity-rust/recognition/6"
+    assert document["schema_version"] == "quiddity-rust/recognition/7"
     assert document["coordinate_space"] == "file"
     assert document["source_sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
     assert document["records"]
@@ -46,7 +46,7 @@ def test_recognise_matches_cli(fixture):
 def test_evidence(framed):
     data = quiddity.evidence(PLATE.read_bytes(), framed=framed)
     assert data == quiddity.evidence(str(PLATE), framed=framed)
-    assert data["schema_version"] == "quiddity-rust/evidence/1"
+    assert data["schema_version"] == "quiddity-rust/evidence/2"
     assert data["coordinate_space"] == ("part" if framed else "file")
     assert (data["frame"] is not None) == framed
     assert len(data["face_sources"]) == data["face_count"]
@@ -168,7 +168,7 @@ def test_anchor_and_fingerprints():
     assert anchor["face"] == 0
     assert len(anchor["point"]) == 3 and len(anchor["uv"]) == 2
     fp = quiddity.fingerprints(str(PLATE))
-    assert fp["fingerprint_version"] == "quiddity-rust/fingerprint/5"
+    assert fp["fingerprint_version"] == "quiddity-rust/fingerprint/6"
     assert fp == quiddity.fingerprints(PLATE.read_bytes())
     assert fp == quiddity.recognise(str(PLATE))["fingerprints"]
     assert fp == json.loads(cli("fingerprints", PLATE).stdout)
@@ -252,6 +252,11 @@ def test_correspond_takes_fingerprints_json_or_a_recognition_result():
     assert quiddity.correspond(json.dumps(stored), str(new)) == expected
     assert quiddity.correspond(json.dumps(stored).encode(), recognition) == expected
     assert quiddity.correspond(json.dumps(stored).encode(), json.dumps(recognition)) == expected
+    # Saved recognition/6 results carry /5 fingerprints.
+    previous = quiddity.recognise(str(old))
+    previous["document"]["schema_version"] = "quiddity-rust/recognition/6"
+    previous["fingerprints"]["fingerprint_version"] = "quiddity-rust/fingerprint/5"
+    assert quiddity.correspond(previous, recognition)["verdict"] == "changed"
     same = quiddity.correspond(stored, stored)
     assert same["verdict"] == "unchanged"
 
@@ -261,8 +266,8 @@ def test_capabilities_version_and_console_script():
     assert not importlib.metadata.requires("quiddity")
     assert importlib.metadata.metadata("quiddity")["Requires-Python"] == ">=3.11"
     caps = quiddity.capabilities()
-    assert caps["evidence"] == "quiddity-rust/evidence/1"
-    assert caps["fingerprints"] == "quiddity-rust/fingerprint/5"
+    assert caps["evidence"] == "quiddity-rust/evidence/2"
+    assert caps["fingerprints"] == "quiddity-rust/fingerprint/6"
     assert caps["pmi_json_import"] is True
     assert caps == json.loads(cli("capabilities").stdout)
     executable = Path(sys.executable).parent / ("quiddity.exe" if os.name == "nt" else "quiddity")
