@@ -81,6 +81,7 @@ use crate::features::recess_records::{Channel, Pocket, Recess, Slot};
 use crate::features::rectangular_blind_slots::RectangularBlindSlot;
 use crate::features::repeating_profiles::RepeatingRadialProfile;
 use crate::features::round_bottom_slots::RoundBottomBlindSlot;
+use crate::features::run_precision::{SlotAxes, runs};
 use crate::features::section_recess::{
     EndSurface, PlanarEndTerm, PlanarEnvelopeEndSurface, SectionEnd, SectionRecess,
     SectionRecessArray, SectionRecessEnds, SectionRecessGeometry, SectionRecessPattern,
@@ -2485,31 +2486,108 @@ fn polygonal_prism(out: &mut Out, r: PolygonalPrism) -> PolygonalPrism {
     }
 }
 
+/// Transport the complete validated frame without changing any stations. This is also
+/// the fallback if rounding reanchored positions would exceed the displacement limit.
+fn carried_frame(out: &Out, f: &PassageFrame) -> PassageFrame {
+    PassageFrame {
+        origin: f.origin.carried(false, |p| out.point(p)),
+        run: out.direction(f.run),
+        u: out.direction(f.u),
+        v: out.direction(f.v),
+        check: None,
+    }
+}
+
+/// Reanchor a section in the file. Try the historical mapping first when it uses six
+/// places. Otherwise project with the measured run and round only the written direction.
+/// Every member is checked independently, including copies in patterns and recesses.
+fn published_frame(
+    out: &Out,
+    f: &PassageFrame,
+    interval: Placed<(f64, f64)>,
+    passage: bool,
+    slot: Option<SlotAxes>,
+) -> Option<(PassageFrame, f64)> {
+    let q = out.point(*f.origin.raw());
+    let project = |run: V3, axis: V3| {
+        let along = py::dot(&q, &axis);
+        let origin = f
+            .origin
+            .carried(true, |_| [0, 1, 2].map(|i| q[i] - along * axis[i]));
+        let shift = if passage {
+            py::dot(&out.motion.translation, &axis)
+        } else {
+            along
+        };
+        let frame = PassageFrame {
+            origin,
+            run,
+            u: out.direction(f.u),
+            v: out.direction(f.v),
+            check: None,
+        };
+        let moved = interval.carried(true, |(lo, hi)| (lo + shift, hi + shift));
+        f.check
+            .as_ref()
+            .is_none_or(|check| {
+                check.holds(&frame.local(), *moved, Some(out.motion), shift)
+                    && slot.is_none_or(|axes| {
+                        check.slot_holds(&frame.local(), *moved, Some(out.motion), axes)
+                    })
+            })
+            .then_some((frame, shift))
+    };
+    let run = out.direction(f.run);
+    let Some(check) = &f.check else {
+        return project(run, run);
+    };
+    if runs(check.raw.run).next() == Some(f.run)
+        && let Some(mapped) = project(run, run)
+    {
+        return Some(mapped);
+    }
+    let axis = out.direction(check.raw.run);
+    runs(check.raw.run).find_map(|candidate| project(out.direction(candidate), axis))
+}
+
 /// The passage frame's origin is where its centre line crosses the plane through the origin
-/// across `run`, and `run_interval` is measured along `run` from the origin; the section and the
-/// ends' gradients are in the frame's `u` and `v`, which turn with it.
+/// across `run`. Both gradients stay in the section's own basis.
 fn section_passage(out: &mut Out, r: SectionPassage) -> SectionPassage {
+    mapped_passage(out, r, None)
+}
+
+fn mapped_passage(out: &Out, r: SectionPassage, slot: Option<SlotAxes>) -> SectionPassage {
     let SectionPassage {
-        frame: PassageFrame { origin, run, u, v },
+        frame,
         run_interval,
         section,
         ends,
     } = r;
-    let run = out.direction(run);
-    let origin = out.placed(origin, |out, o| {
-        let q = out.point(o);
-        let along = py::dot(&q, &run);
-        [0, 1, 2].map(|i| q[i] - along * run[i])
-    });
-    let shift = py::dot(&out.motion.translation, &run);
+    let (frame, run_interval) = if out.publish {
+        match published_frame(out, &frame, run_interval, true, slot) {
+            Some((mapped, shift)) => (
+                mapped,
+                run_interval.carried(true, |(lo, hi)| (lo + shift, hi + shift)),
+            ),
+            None => (carried_frame(out, &frame), run_interval),
+        }
+    } else {
+        let mut mapped = carried_frame(out, &frame);
+        let run = mapped.run;
+        mapped.origin = frame.origin.carried(false, |o| {
+            let q = out.point(o);
+            let along = py::dot(&q, &run);
+            [0, 1, 2].map(|i| q[i] - along * run[i])
+        });
+        let shift = py::dot(&out.motion.translation, &run);
+        (
+            mapped,
+            run_interval.carried(false, |(lo, hi)| (lo + shift, hi + shift)),
+        )
+    };
     SectionPassage {
-        frame: PassageFrame {
-            origin,
-            run,
-            u: out.direction(u),
-            v: out.direction(v),
-        },
-        run_interval: out.placed(run_interval, |_, (lo, hi)| (lo + shift, hi + shift)),
+        frame,
+        run_interval,
         section: passage_section(section),
         ends: passage_ends(ends),
     }
@@ -2533,13 +2611,7 @@ fn section_recess(out: &mut Out, r: SectionRecess) -> SectionRecess {
             moved
         }
         None => {
-            let frame = r.geometry().frame();
-            let mapped = PassageFrame {
-                origin: frame.origin.carried(false, |p| out.point(p)),
-                run: out.direction(frame.run),
-                u: out.direction(frame.u),
-                v: out.direction(frame.v),
-            };
+            let mapped = carried_frame(out, r.geometry().frame());
             r.with_frame(mapped)
         }
     }
@@ -2548,26 +2620,23 @@ fn section_recess(out: &mut Out, r: SectionRecess) -> SectionRecess {
 /// [`section_recess`]'s moved record, or `None` where its checks refuse it.
 fn moved_section_recess(out: &Out, r: &SectionRecess) -> Option<SectionRecess> {
     let geometry = r.geometry();
-    let PassageFrame { origin, run, u, v } = geometry.frame().clone();
-    let run = out.direction(run);
-    let (origin, shift) = if out.publish {
-        let q = out.point(*origin.raw());
-        let along = py::dot(&q, &run);
-        let projected = origin.carried(true, |_| [0, 1, 2].map(|i| q[i] - along * run[i]));
-        (projected, along)
+    let (frame, shift) = if out.publish {
+        published_frame(
+            out,
+            geometry.frame(),
+            geometry.placed_run_interval(),
+            false,
+            None,
+        )?
     } else {
+        let mut frame = carried_frame(out, geometry.frame());
+        let run = frame.run;
         let shift = py::round_to(py::dot(&out.motion.translation, &run), 3);
-        let moved = origin.carried(false, |o| {
+        frame.origin = geometry.frame().origin.carried(false, |o| {
             let q = out.point(o);
             [0, 1, 2].map(|i| q[i] - shift * run[i])
         });
-        (moved, shift)
-    };
-    let frame = PassageFrame {
-        origin,
-        run,
-        u: out.direction(u),
-        v: out.direction(v),
+        (frame, shift)
     };
     // A run coordinate on its grid of *digits* decimals, moved by the shift.
     let publish = out.publish;
@@ -2683,7 +2752,12 @@ fn oriented_slot(out: &mut Out, r: OrientedSlot) -> OrientedSlot {
         body_key,
         mut walls,
     } = r;
-    let source = section_passage(out, source);
+    let axes = SlotAxes {
+        width,
+        across: out.direction(width_direction),
+        along: out.direction(long_direction),
+    };
+    let source = mapped_passage(out, source, Some(axes));
     // The centre is the source's mid-run point: published, measured on the published source as
     // the recogniser measured it.
     let center = if out.publish {
@@ -3174,6 +3248,56 @@ mod publication_tests {
         Rigid {
             rotation: [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
             translation,
+        }
+    }
+
+    /// Moving a distant passage back to the file origin must not bake the error
+    /// of its working direction into the new origin or stations (#741).
+    #[test]
+    fn passage_publication_checks_both_ends_in_file_coordinates() {
+        use crate::features::passages::section_passage_record;
+        use crate::features::section_passages::SectionRingProposal;
+        use crate::features::sections::{
+            BodyRefIssuer, LocalFrame, PlanarSection, SectionEnds, SectionOccurrence,
+        };
+        let raw = LocalFrame::canonical([1., 2., 3.], [0.; 3]).unwrap();
+        let points = [[-3., -12.], [3., -12.], [3., 12.], [-3., 12.]];
+        for distance in [0., 21_000.] {
+            let occurrence = SectionOccurrence::new(
+                BodyRefIssuer::default().issue(None).unwrap(),
+                raw,
+                (distance - 5., distance + 5.),
+                PlanarSection::polygon(&points).unwrap(),
+                SectionEnds::new(false, false).unwrap(),
+            )
+            .unwrap();
+            let r = section_passage_record(&SectionRingProposal {
+                occurrence,
+                nodes: vec![],
+                solid: 0,
+                constituent: Default::default(),
+                low_gradient: [0.; 2],
+                high_gradient: [0.; 2],
+            })
+            .unwrap();
+            let mut motion = quarter_turn([0.; 3]);
+            motion.translation = motion
+                .direction(raw.run)
+                .map(|x| x * (21_000. - 2. * distance));
+            let mapped = section_passage(&mut Out::new(&motion, true, ""), r);
+            let f = mapped.frame;
+            for [x, y] in points {
+                for (t, station) in [(-5., mapped.run_interval.0), (5., mapped.run_interval.1)] {
+                    let exact =
+                        motion
+                            .point([0, 1, 2].map(|i| {
+                                raw.run[i] * (distance + t) + x * raw.u[i] + y * raw.v[i]
+                            }));
+                    let got: V3 = [0, 1, 2]
+                        .map(|i| f.origin[i] + station * f.run[i] + x * f.u[i] + y * f.v[i]);
+                    assert!(py::dist(&got, &exact) <= 0.002);
+                }
+            }
         }
     }
 

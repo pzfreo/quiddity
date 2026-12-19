@@ -93,6 +93,7 @@ pub mod repeating_profiles;
 pub mod rings;
 pub mod round_bottom_slots;
 pub mod round_grooves;
+pub(crate) mod run_precision;
 pub mod section_passages;
 pub mod section_recess;
 pub mod section_recess_discovery;
