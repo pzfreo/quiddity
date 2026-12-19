@@ -506,6 +506,17 @@ impl Part {
             shifted = surface.relative_to(origin)?;
             (&shifted, origin)
         };
+        if let Some(dir) = self.patch_direction(face, 0, None, Some(paths)) {
+            let total = patch::integrate(local_surface.unwrap_or(&fc.surface), density)?;
+            if check_strip && trim.maximum_deviation > 0. {
+                let length = master_boundary_length(&fc.surface, local, paths)?;
+                if !(total[0] > 0. && trim.maximum_deviation * length / total[0] <= 0.001) {
+                    return None;
+                }
+            }
+            net::record_direction(face, 0, dir);
+            return Some(total);
+        }
         let evaluator = std::cell::RefCell::new(crate::nurbs::SurfaceEvaluation::new(local));
         let f = |u, v| {
             super::spend_work()?;
