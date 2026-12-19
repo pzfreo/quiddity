@@ -984,8 +984,15 @@ fn measured_in(
     }
     let mut splines = curved::Splines::new();
     if curved {
-        splines.add(&mine, &theirs, frame.z, &mut hs, section.as_ref())?;
-        splines.add(&theirs, &mine, frame.z, &mut hs, tool_section.as_ref())?;
+        splines.add(&mine, &theirs, frame.z, &mut hs, section.as_ref(), &region)?;
+        splines.add(
+            &theirs,
+            &mine,
+            frame.z,
+            &mut hs,
+            tool_section.as_ref(),
+            &region,
+        )?;
     }
     let supported = !curved
         || !members.is_empty()

@@ -180,14 +180,30 @@ impl<'a> Splines<'a> {
         z: V3,
         hs: &mut Vec<f64>,
         section: Option<&Section>,
+        region: &Bounds,
     ) -> Option<()> {
         let base = self.0.len();
         for edge in &side.edges {
             let Some(Curve::Nurbs(curve)) = edge.curve else {
                 continue;
             };
+            // Each knot span lies in the hull of its degree + 1 active
+            // control points. A nearby face can have distant trims whose
+            // projected breaks send rays through unrelated tangencies.
+            if curve
+                .control_points()
+                .windows(curve.degree() + 1)
+                .all(|ps| {
+                    (0..3).any(|k| {
+                        ps.iter().all(|p| p[k] < region.min[k] - COORD_FLOOR)
+                            || ps.iter().all(|p| p[k] > region.max[k] + COORD_FLOOR)
+                    })
+                })
+            {
+                continue;
+            }
             let start = self.0.len();
-            let knots = crate::nurbs::breaks(curve.knots(), curve.degree());
+            let knots = curve.breaks();
             let mut cuts = Vec::new();
             for pair in knots.windows(2) {
                 let t = (pair[0], pair[1]);
