@@ -14,7 +14,7 @@ fn faces<'a>(side: &'a Side<'_>) -> impl Iterator<Item = &'a Surface> {
     })
 }
 
-pub(super) fn axes(a: &Side<'_>, b: &Side<'_>) -> Option<Frame> {
+pub(super) fn axes(a: &Side<'_>, b: &Side<'_>, inset: f64) -> Option<Frame> {
     let mut choice = None;
     for s in faces(a).chain(faces(b)) {
         match s {
@@ -47,8 +47,11 @@ pub(super) fn axes(a: &Side<'_>, b: &Side<'_>) -> Option<Frame> {
     let f = choice?;
     // In a swept profile with several parallel barrels, a line along
     // the run crosses the caps normally, even for a paper-thin probe
-    // immediately outside a pocket. The barrels become strip boundaries.
-    if b.curved_faces.len() > 1
+    // immediately outside a pocket. Use this for the presence test only.
+    // For volume, slice across the run so the arcs can be integrated
+    // directly instead of refining across near-coincident strip sides.
+    if inset > 0.
+        && b.curved_faces.len() > 1
         && faces(a).chain(faces(b)).all(
             |s| matches!(s,Surface::Cylinder{frame,..} if norm(cross(frame.z, f.z)) < PARALLEL),
         )

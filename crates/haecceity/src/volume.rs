@@ -816,7 +816,7 @@ fn measured_in(
     // box onto the new axes, including both solids along the ray direction.
     let curved = mine.curved || theirs.curved;
     let (frame, (h0, h1), across, start, reach) = if members.is_empty()
-        && let Some(f) = curved::axes(&mine, &theirs)
+        && let Some(f) = curved::axes(&mine, &theirs, inset)
         && !(theirs.curved_faces.is_empty()
             && mine.cylinder_outlines_suffice()
             && theirs.cylinder_outlines_suffice()
