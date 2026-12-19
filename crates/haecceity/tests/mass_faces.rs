@@ -2048,3 +2048,62 @@ END-ISO-10303-21;",
         relative(part.face_moments(0).unwrap().area, area, 1e-11);
     }
 }
+
+/// A unit sphere in rational quadrants. The two outer u knots are
+/// outside the active range. Its end basis functions still interpolate.
+#[test]
+fn a_closed_spline_can_have_knots_beyond_its_seam() {
+    use haecceity::brep::{Face, Loop, Solid};
+    use haecceity::nurbs::NurbsSurface;
+    use std::f64::consts::{FRAC_1_SQRT_2 as W, PI};
+    let ring = [
+        (1., 0.),
+        (1., 1.),
+        (0., 1.),
+        (-1., 1.),
+        (-1., 0.),
+        (-1., -1.),
+        (0., -1.),
+        (1., -1.),
+        (1., 0.),
+    ];
+    let net = ring
+        .map(|(x, y)| {
+            vec![
+                [0., 0., -1.],
+                [x, y, -1.],
+                [x, y, 0.],
+                [x, y, 1.],
+                [0., 0., 1.],
+            ]
+        })
+        .to_vec();
+    let weights = (0..9)
+        .map(|i| {
+            let w = if i % 2 == 0 { 1. } else { W };
+            vec![w, w * W, w, w * W, w]
+        })
+        .collect();
+    let surface = NurbsSurface::new(
+        2,
+        2,
+        net,
+        weights,
+        vec![-1., 0., 0., 1., 1., 2., 2., 3., 3., 4., 4., 5.],
+        vec![-1., -1., -1., 0., 0., 1., 1., 1.],
+    )
+    .unwrap();
+    let mut pole = Loop::new(vec![]);
+    pole.vertex = Some([0., 0., -1.]);
+    let face = Face::new(
+        geom::Surface::Freeform {
+            kind: "BSPLINE",
+            surface: Box::new(surface),
+        },
+        vec![pole],
+    );
+    let part = haecceity::Part::new(vec![face], vec![], vec![Solid::new(vec![0])]);
+    let (volume, area) = part.solid_mass(0).unwrap();
+    relative(area, 4. * PI, 1e-11);
+    relative(volume, 4. * PI / 3., 1e-11);
+}

@@ -321,14 +321,25 @@ impl Part {
         if !self.material_boundary(face)?.is_empty() {
             return None;
         }
-        let (u0, u1, v0, v1) = surface.domain();
-        // With clamped end knots the boundary curves are exactly the perimeter
-        // control rows. A matching pair of rational curves must have proportional
-        // weights. A pair of collapsed sides can be two different points.
-        if surface.knots_u[0] != u0
-            || surface.knots_u.last().copied() != Some(u1)
-            || surface.knots_v[0] != v0
-            || surface.knots_v.last().copied() != Some(v1)
+        // At multiplicity p a degree-p basis already interpolates its
+        // end control: the very first and last knots never enter the
+        // active spans. A cyclic writer may put them outside the domain.
+        // With fewer repeats the perimeter rows don't establish closure.
+        let interpolates = |k: &[f64], p: usize| {
+            let n = k.len() - p - 1;
+            (k[0] == k[p] && k[n] == k[n + p])
+                || (p > 0
+                    && k[1] == k[p]
+                    && k[n] == k[n + p - 1]
+                    && k[p] < k[p + 1]
+                    && k[n - 1] < k[n]
+                    && fc
+                        .loops
+                        .iter()
+                        .all(|lp| lp.vertex.is_some() && lp.edges.is_empty()))
+        };
+        if !interpolates(&surface.knots_u, surface.degree_u)
+            || !interpolates(&surface.knots_v, surface.degree_v)
             || !surface
                 .weights
                 .iter()
