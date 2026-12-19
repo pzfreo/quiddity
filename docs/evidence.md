@@ -113,7 +113,7 @@ WASM builds abort on panic, so this has no effect in the browser.
 ## Recess sources without body authority
 
 A STEP file may contain both solids and open surface shells. A prismatic candidate
-on such a shell can be retained as `unproved` in recognition/6, but cannot authorize
+on such a shell can be retained as `unproved` in recognition, but cannot authorize
 a material section recess. All eight recess source families check the union of their
 defining and consulted faces before projection. A candidate without a common valid
 solid produces a `section_recess_source_refusals` record. This intentionally also
@@ -135,7 +135,7 @@ family and does not set `complete: false`.
 
 If the section projection itself returns an error, both recognition and evidence
 instead record `section_recesses / section_recess_projection` in `failures` and mark
-the result incomplete, including `complete: false` in recognition/6. This is a
+the result incomplete, including `complete: false` in recognition. This is a
 deliberate partial-result contract, not a successful empty evaluation. Independent
 families survive. Input parsing, source identity
 and document validation errors still fail the call. No sewing, solidification, input

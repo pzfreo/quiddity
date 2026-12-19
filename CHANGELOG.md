@@ -8,7 +8,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Changed
 
-- **Format change. Freeform faces now share one continuity group list (#736).** Recognition/7 and evidence/2 write each group once in `continuity_groups`. Each face gives its `continuity_group_id` instead of a `continuity_group` list. Direct links are unchanged. For 1,024 connected faces the two documents together write 2,048 member indices, down from 3,145,728. Fingerprints move to /6 so earlier readers refuse the new recognition output. `correspond` still reads /4 and /5.
+- **Format change. Freeform faces now share one continuity group list (#736).** Recognition/7 and evidence/2 write each group once in `continuity_groups`. Each face gives its `continuity_group_id` instead of a `continuity_group` list. Direct links are unchanged. For 1,024 connected faces the two documents together write 2,048 member indices, down from 3,145,728. Fingerprints move to /6 so earlier readers refuse the new recognition output. `correspond` still reads /4 and /5. In Rust, `FreeformSurface::continuity_group` is now filled only on the first retained face of each group and is empty on the others; look a face's group up by `continuity_group_id` in the document's `continuity_groups`, or with `RecognitionDocument::continuity_group`.
 
 ### Fixed
 

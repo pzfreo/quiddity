@@ -1,4 +1,4 @@
-# Face accounting (recognition document 6)
+# Face accounting (since recognition document 6)
 
 Every newly emitted document, including `quiddity serve`'s `result.document`, uses
 `quiddity-rust/recognition/7`. `face_accounting` is an array of exactly `face_count`
