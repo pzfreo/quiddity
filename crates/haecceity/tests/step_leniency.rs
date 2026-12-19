@@ -83,6 +83,33 @@ mod manifest {
     }
 
     #[test]
+    fn dropped_face_point_matches_whole_read() {
+        let source = TRANSLATED.replace(
+            "#41 = CARTESIAN_POINT('',(-20.,-13.,10.))",
+            "#41 = CARTESIAN_POINT('',(-20.,'a',10.))",
+        );
+        let bytes = source.as_bytes();
+        let reason = StepFile::read(bytes).err().unwrap().to_string();
+        assert!(
+            reason.contains("#41 CARTESIAN_POINT was dropped"),
+            "{reason}"
+        );
+        let error = scan(Cursor::new(bytes), &ScanOptions::default())
+            .err()
+            .expect("scan accepted a dropped face point");
+        assert_eq!(error.to_string(), reason);
+    }
+
+    #[test]
+    fn unrelated_dangling_reference_matches_whole_read() {
+        let source = TRANSLATED.replace(
+            "ENDSEC;\nEND-ISO",
+            "#710 = PROPERTY_DEFINITION('x','',#711);\nENDSEC;\nEND-ISO",
+        );
+        check_translation(&source);
+    }
+
+    #[test]
     fn integer_placement_point() {
         let source = TRANSLATED.replace(
             "#16 = CARTESIAN_POINT('',(13.,-7.,5.))",
