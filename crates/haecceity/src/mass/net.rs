@@ -125,6 +125,8 @@ pub(crate) struct NetCache {
     polarity: OnceLock<Vec<OnceLock<Polarity>>>,
     /// Each face's [`Part::published_side`], for the counts [`Part::outvoted`] repeats.
     sides: OnceLock<Vec<OnceLock<Option<FaceSide>>>>,
+    /// Possible votes only, never counted as published sides.
+    polygon_sides: OnceLock<Vec<OnceLock<Option<FaceSide>>>>,
 }
 
 impl Part {
@@ -553,6 +555,21 @@ impl Part {
             .copied()
             .filter(|&f| !self.surface_closed(f))
             .collect();
+        // A mixed polarity needs an opposing vote. A projected polygon can rule one out
+        // without promising a vote: if its integration fails it simply abstains.
+        let unopposed = |&f: &usize| {
+            if self.cache[f].mass.get().is_some() {
+                return self.published_side(f) == Some(side);
+            }
+            let possible = self
+                .net
+                .polygon_sides
+                .get_or_init(|| self.faces.iter().map(|_| OnceLock::new()).collect());
+            *possible[f].get_or_init(|| self.polygon_side(f)) == Some(side)
+        };
+        if self.integral_origin.is_none() && open.iter().all(unopposed) {
+            return false;
+        }
         open.sort_by_key(|&f| {
             (
                 self.cache[f].mass.get().is_none(),
@@ -576,6 +593,74 @@ impl Part {
             }
         }
         same > 0 && other > 0 && other >= same
+    }
+
+    /// The only vote a single projected planar polygon can cast. Use the integrator's
+    /// signed sweep ∮ (u − u_ref) dv. On a straight edge u is affine and dv constant,
+    /// so the midpoint gives the sweep exactly in real arithmetic. Leave uncertain
+    /// signs, other trims and winding loops to the published integration.
+    fn polygon_side(&self, face: usize) -> Option<FaceSide> {
+        let fc = &self.faces[face];
+        let (Surface::Plane { frame }, [lp]) = (&fc.surface, fc.loops.as_slice()) else {
+            return None;
+        };
+        if lp.vertex.is_some()
+            || self.declared_boundary(face).is_some()
+            || (geom::dot(frame.x, frame.x) - 1.).abs() > 1e-9
+            || (geom::dot(frame.y, frame.y) - 1.).abs() > 1e-9
+            || geom::dot(frame.x, frame.y).abs() > 1e-9
+        {
+            return None;
+        }
+        let uv = &self.uv_loops(face)?[0];
+        let &(u_ref, _) = uv.points.first()?;
+        if uv.points.last() != uv.points.first() || uv.winds_v {
+            return None;
+        }
+        let mut swept = 0.;
+        let mut scale =
+            geom::norm(frame.origin) + geom::norm(self.face_mass_origin(face)?) + u_ref.abs();
+        for &(e, forward) in &lp.edges {
+            let curve = &self.edges[e].curve;
+            let (a, b) = self.edge_interval(e);
+            let extent = match curve {
+                geom::Curve::Line { origin, dir } => {
+                    geom::norm(*origin) + a.abs().max(b.abs()) * geom::norm(*dir)
+                }
+                geom::Curve::Nurbs(c) if c.degree() == 1 && c.weights() == [1., 1.] => {
+                    let (lo, hi) = c.domain();
+                    if curve.period().is_some()
+                        || a.min(b) < lo
+                        || a.max(b) > hi
+                        || lo.abs().max(hi.abs()) > 2. * (hi - lo)
+                    {
+                        return None;
+                    }
+                    geom::norm(c.control_points()[0]) + geom::norm(c.control_points()[1])
+                }
+                _ => return None,
+            };
+            scale = scale.max(extent);
+            let t = 0.5 * (a + b);
+            let p = curve.value(t);
+            let [u, v, _] = frame.to_local(p);
+            let spans = (f64::INFINITY, f64::INFINITY);
+            let (_, dv) = super::uv_velocity(&fc.surface, spans, u, v, p, curve.derivative(t));
+            swept += (u - u_ref) * dv * if forward { b - a } else { a - b };
+        }
+        // Allow for rounding of world coordinates (also on a recentred retry), up to
+        // four panels of 21 nodes per edge at maximum refinement, and the loop sum.
+        let n = lp.edges.len() as f64;
+        let nodes = (4 * 21 * (1 << super::MAX_DEPTH)) as f64;
+        let roundoff = 32. * f64::EPSILON * (nodes + n) * n * scale.max(1.).powi(2);
+        if !(swept.is_finite() && swept.abs() > roundoff) {
+            return None;
+        }
+        let recorded = Recorded {
+            directions: vec![(0, swept.signum())],
+            geometric: false,
+        };
+        Some(self.face_side(face, &recorded))
     }
 
     /// Whether every bounding loop of the face was integrated over the side its own sense
@@ -1223,6 +1308,17 @@ mod tests {
         assert!(matches!(part.recovered(0), Some(Surface::Plane { .. })));
         let integrated = part.cache.iter().filter(|c| c.mass.get().is_some()).count();
         assert_eq!(integrated, 1);
+
+        // Reversing the spline and two planes ties the vote. The shortcut must
+        // leave this to the same count as a full polarity check.
+        let mut faces = part.faces;
+        for f in &mut faces[..3] {
+            f.reversed = !f.reversed;
+        }
+        let mixed = Part::new(faces, part.edges, part.solids);
+        assert_eq!(mixed.net_refusal(0), Some("sense"));
+        assert_eq!(mixed.solid_polarity(0), Polarity::Mixed(None));
+        assert!(mixed.recovered(0).is_none());
     }
 
     #[test]
