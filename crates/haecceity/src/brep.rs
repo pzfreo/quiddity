@@ -2041,7 +2041,7 @@ impl Part {
     pub fn solid_is_valid(&self, solid: usize) -> bool {
         self.valid_solids.get_or_init(|| {
             (0..self.solids.len())
-                .map(|s| self.check_solid(s))
+                .map(|s| self.check_shell(&self.solids[s].faces))
                 .collect()
         })[solid]
     }
@@ -2067,8 +2067,67 @@ impl Part {
         self.solid_is_valid(solid) && self.bad_faces(solid).is_empty()
     }
 
-    fn check_solid(&self, solid: usize) -> bool {
-        let faces = &self.solids[solid].faces;
+    /// A cone placed at its apex can be written along the wrong axis. Only
+    /// select its other nappe when the entire 3D trim agrees with that one
+    /// and there is no parameter-space trim to contradict it (#789).
+    pub(super) fn align_void_cone(&mut self, i: usize) {
+        let face = &self.faces[i];
+        let Surface::Cone {
+            frame,
+            radius,
+            semi_angle,
+        } = face.surface
+        else {
+            return;
+        };
+        if semi_angle <= 0. || !face.pcurves.is_empty() || !self.file_pcurves(i).is_empty() {
+            return;
+        }
+        let mut rim = false;
+        for &(e, _) in face.loops.iter().flat_map(|l| &l.edges) {
+            let edge = &self.edges[e];
+            match edge.curve {
+                Curve::Circle {
+                    frame: c,
+                    radius: r,
+                } if r > 0.
+                    && radius <= r * 1e-14
+                    && geom::norm(geom::cross(c.z, frame.z)) < 1e-12 =>
+                {
+                    let [x, y, z] = frame.to_local(c.origin);
+                    if x.hypot(y) + (r + z * semi_angle.tan()).abs() > r * 1e-12 {
+                        return;
+                    }
+                    rim = true;
+                }
+                Curve::Line { .. } => (),
+                _ => return,
+            }
+            for &p in &edge.samples {
+                let [x, y, z] = frame.to_local(p);
+                if (x.hypot(y) + z * semi_angle.tan()).abs()
+                    > 1e-12 * geom::norm(geom::sub(edge.start, edge.end)).max(z.abs())
+                {
+                    return;
+                }
+            }
+        }
+        if rim {
+            let turn = |face: &mut Face| {
+                if let Surface::Cone { frame, .. } = &mut face.surface {
+                    frame.y = geom::scale(frame.y, -1.);
+                    frame.z = geom::scale(frame.z, -1.);
+                }
+            };
+            turn(&mut self.faces[i]);
+            if let Some(native) = &mut self.native_faces[i].0 {
+                turn(std::sync::Arc::make_mut(native));
+            }
+            self.face_frames.remove(&i);
+        }
+    }
+
+    pub(super) fn check_shell(&self, faces: &[usize]) -> bool {
         if faces
             .iter()
             .any(|f| self.unresolved_faces.binary_search(f).is_ok())
