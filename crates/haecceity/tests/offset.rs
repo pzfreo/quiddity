@@ -50,6 +50,15 @@ fn elliptic_cylinder_shrunk() {
 }
 
 #[test]
+fn shrunk_face_mass_uses_parallel_curve() {
+    let part = read_step(SHRUNK.as_bytes()).unwrap();
+    // Face 1 is the offset wall. Its height is 8 and shrinking the
+    // ellipse by 1 reduces its perimeter by the total turning angle, 2π.
+    let [area, _] = part.face_mass(1).expect("regular offset wall");
+    close(area, 8. * (25.526_998_863_398_1 - std::f64::consts::TAU));
+}
+
+#[test]
 fn flat_elliptic_cylinder_grown() {
     check_gap(
         include_str!("fixtures/offset/flat-elliptic-cylinder-grown.step"),
