@@ -1596,3 +1596,100 @@ fn faces_with_neighbour_masters_have_their_projected_areas() {
     relative(area(&cgb243, 543), 0.543_561_381_440_5, 2e-8);
     relative(area(&cgb242, 517), 2.471_238_807_814_56, 1e-9);
 }
+
+/// #764. All the physical edges are lines. No sample of the left edge
+/// lands in the fast band, and no edge sample sees the interior ridge.
+#[test]
+fn spline_cells_keep_their_mass_from_every_starting_edge() {
+    use haecceity::brep::{Edge, Face, Loop};
+    use haecceity::geom::{Curve, Surface};
+    use haecceity::nurbs::NurbsSurface;
+
+    let d = 1_f64 / 2048.;
+    let u: Vec<_> = (0..=8).map(|i| i as f64 / 8.).collect();
+    let knots = |x: &[f64]| [vec![0.], x.to_vec(), vec![1.]].concat();
+    let a = 17. / 64. - d;
+    for (vs, area, flux, z) in [
+        (vec![0., a, a + 2. * d, 1.], 1., 1., 1.),
+        // Integrate sqrt(1 + z_u² + z_v²) on the two flanks.
+        // Position flux is three times the volume under the tent.
+        (
+            vec![0., 0.5 - d, 0.5, 0.5 + d, 1.],
+            1.0004677180824841,
+            3. / 4194304.,
+            0.,
+        ),
+    ] {
+        let net = u
+            .iter()
+            .map(|&x| {
+                vs.iter()
+                    .map(|&v| {
+                        if z == 1. {
+                            let ramp = ((v - a) / (2. * d)).clamp(0., 1.);
+                            [x, v + x * (ramp - v) / 4., z]
+                        } else {
+                            [
+                                x,
+                                v,
+                                (1. - (2. * x - 1.).abs()) * (1. - (v - 0.5).abs() / d).max(0.)
+                                    / 1024.,
+                            ]
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        let s = NurbsSurface::new(
+            1,
+            1,
+            net,
+            vec![vec![1.; vs.len()]; u.len()],
+            knots(&u),
+            knots(&vs),
+        )
+        .unwrap();
+        for hole in [false, true] {
+            for start in 0..4 {
+                let surface = Surface::Freeform {
+                    kind: "BSPLINE",
+                    surface: Box::new(s.clone()),
+                };
+                let mut edges = Vec::new();
+                let mut rect = |points: [geom::V3; 4]| {
+                    let base = edges.len();
+                    for i in 0..4 {
+                        let j = (i + 1) % 4;
+                        let (p, q) = (points[i], points[j]);
+                        let c = Curve::Line {
+                            origin: p,
+                            dir: geom::unit(geom::sub(q, p)).unwrap(),
+                        };
+                        edges.push(Edge::new(c, p, q, (base + i, base + j), true, vec![p, q]));
+                    }
+                    Loop::new((base..base + 4).map(|e| (e, true)).collect())
+                };
+                let mut outer = rect([[0., 0., z], [1., 0., z], [1., 1., z], [0., 1., z]]);
+                outer.edges.rotate_left(start);
+                let mut loops = vec![outer];
+                if hole {
+                    loops.push(rect([
+                        [0.25, 0.625, z],
+                        [0.25, 0.875, z],
+                        [0.75, 0.875, z],
+                        [0.75, 0.625, z],
+                    ]));
+                }
+                let part = haecceity::Part::new(vec![Face::new(surface, loops)], edges, vec![]);
+                let removed = if hole { 0.125 } else { 0. };
+                let [measured, position] = part.face_mass(0).unwrap();
+                relative(measured, area - removed, 1e-12);
+                assert!(
+                    (position - (flux - z * removed)).abs() < 1e-15,
+                    "{position}"
+                );
+                relative(part.face_moments(0).unwrap().area, area - removed, 1e-12);
+            }
+        }
+    }
+}

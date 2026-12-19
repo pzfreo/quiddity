@@ -21,6 +21,7 @@ mod closed;
 mod declared;
 mod inertia;
 mod net;
+mod patch;
 mod preferred;
 mod ribbon;
 mod sphere;
@@ -2425,6 +2426,13 @@ impl Part {
                 rule.components,
             );
         }
+        if self.faces[face].loops.len() == 1
+            && let Some(dir) = self.patch_direction(face, 0, boundary, None)
+        {
+            net::restart_directions(face);
+            net::record_direction(face, 0, dir);
+            return patch::integrate(local_surface.unwrap_or(&self.faces[face].surface), f);
+        }
         let key = (N, rule.observe_mass.is_some(), boundary.is_some());
         let remembered = remember && self.cache[face].trial_refused(key);
         if self.cheaper_inner_form(face) && !remembered {
@@ -2699,6 +2707,23 @@ impl Part {
             return None;
         }
         let evaluation_surface = local_surface.unwrap_or(surface);
+        // A complete exterior loop can be integrated independently. Keep the
+        // original boundary walk, reference and orientation checks for holes.
+        let exterior = if fc.loops.len() > 1
+            && cheaper.is_none()
+            && !along_v
+            && spans == (f64::INFINITY, f64::INFINITY)
+        {
+            let outer = self.place_loops(face, boundary)?.0;
+            if let Some(dir) = self.patch_direction(face, outer, boundary, None) {
+                let sum = patch::integrate(evaluation_surface, &f)?;
+                Some((outer, dir, sum))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let evaluator = match evaluation_surface {
             Surface::Freeform { surface, .. } => Some(std::cell::RefCell::new(
                 crate::nurbs::SurfaceEvaluation::for_integral(
@@ -3039,6 +3064,13 @@ impl Part {
         // unresolved at the scale of the whole face's terms.
         let mut passes = Vec::with_capacity(loops.len());
         for &i in &loops {
+            if let Some((outer, dir, sum)) = exterior
+                && i == outer
+            {
+                let size = sum[area_index].abs();
+                passes.push(((sum.map(|y| dir * y), 0., size, dir), (0., size)));
+                continue;
+            }
             passes.push(self.boundary_integral(
                 (face, boundary, recentre),
                 (i, shifts[i]),
@@ -3132,7 +3164,9 @@ impl Part {
         }
         let mut total = [0.0; N];
         for (&i, ((mut sum, excess, _, mut swept), _)) in loops.iter().zip(passes) {
-            if boundary.is_some() || excess > floor {
+            if (boundary.is_some() && !exterior.is_some_and(|(outer, _, _)| outer == i))
+                || excess > floor
+            {
                 let (refined, _) = self.boundary_integral(
                     (face, boundary, recentre),
                     (i, shifts[i]),
