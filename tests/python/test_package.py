@@ -294,16 +294,41 @@ def test_nist_ctc_counts():
         if os.environ.get("QUIDDITY_CORPUS_REQUIRED"):
             pytest.fail("QUIDDITY_CORPUS_REQUIRED requires QUIDDITY_CORPUS")
         pytest.skip("set QUIDDITY_CORPUS for NIST CTC counts")
-    # Counts frozen from the existing Rust caller-space evidence snapshot, independently
-    # of this binding. This also checks every feature's face evidence on the five CTC parts.
-    snapshot = json.loads(gzip.decompress((FIXTURES / "rust-snapshot/recognition_evidence.json.gz").read_bytes()))
-    cases = [item for item in snapshot if item["file"].startswith("nist/nist_ctc_")]
+    # The caller-space family counts from recognition_evidence.json.gz at ce7ed62a,
+    # before the full replay snapshots were retired in d3e9cc30. The corpus summary
+    # counts published records, which merge some of these families.
+    cases = {
+        "nist/nist_ctc_01_asme1_rd.stp": {
+            "blends": 3, "chamfers": 3, "fillet_chains": 36, "fillet_groups": 5, "fillets": 36,
+            "hole_patterns": 2, "holes": 10, "oriented_chamfers": 4, "plates": 1,
+            "polygonal_bosses": 1, "section_recesses": 4, "slots": 2, "step_levels": 5,
+        },
+        "nist/nist_ctc_02_asme1_rc.stp": {
+            "blends": 3, "fillet_chains": 65, "fillet_groups": 8, "fillets": 113,
+            "freeform_surfaces": 34, "hole_patterns": 13, "holes": 85, "section_recesses": 8,
+            "step_levels": 21,
+        },
+        "nist/nist_ctc_03_asme1_rc.stp": {
+            "blends": 8, "chamfers": 6, "fillet_chains": 19, "fillet_groups": 5, "fillets": 19,
+            "hole_patterns": 3, "holes": 15, "risers": 2, "section_recesses": 4, "slots": 2,
+            "step_levels": 3, "thin_wall_bodies": 1,
+        },
+        "nist/nist_ctc_04_asme1_rd.stp": {
+            "blends": 3, "chamfers": 8, "fillet_chains": 42, "fillet_groups": 10, "fillets": 130,
+            "hole_patterns": 12, "holes": 56, "oriented_chamfers": 4, "risers": 2,
+            "section_recesses": 4, "slots": 6, "step_levels": 24,
+        },
+        "nist/nist_ctc_05_asme1_rd.stp": {
+            "blends": 3, "chamfers": 4, "fillet_chains": 14, "fillet_groups": 2, "fillets": 20,
+            "flats": 4, "freeform_surfaces": 9, "hole_patterns": 2, "holes": 21,
+            "section_recesses": 6, "step_levels": 13, "turned_steps": 3,
+        },
+    }
     assert len(cases) == 5
-    for item in cases:
-        expected = Counter(feature["family"] for feature in item["view"]["Ok"]["features"])
-        actual = quiddity.evidence(str(Path(corpus) / item["file"]))
-        assert Counter(feature["family"] for feature in actual["features"]) == expected, item["file"]
-        recognised = quiddity.recognise(str(Path(corpus) / item["file"]))
+    for file, expected in cases.items():
+        actual = quiddity.evidence(str(Path(corpus) / file))
+        assert Counter(feature["family"] for feature in actual["features"]) == expected, file
+        recognised = quiddity.recognise(str(Path(corpus) / file))
         assert recognised["document"]["face_count"] == actual["face_count"]
 
 
