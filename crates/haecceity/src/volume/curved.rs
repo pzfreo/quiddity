@@ -497,7 +497,14 @@ pub(super) fn contacts(
     };
     for &i in &a.curved_faces {
         for &j in &b.curved_faces {
-            if overlap(&left.face_boxes[i], &right.face_boxes[j]).is_none() {
+            let Some(region) = overlap(&left.face_boxes[i], &right.face_boxes[j]) else {
+                continue;
+            };
+            // A common rim is already a break on both sides. Changing
+            // frames can put the two copies a few ulps apart. Do not
+            // mistake that for a crossing of the face interiors.
+            let roundoff = 64. * f64::EPSILON * norm(region.centre()).max(1.);
+            if (0..3).any(|k| region.max[k] - region.min[k] <= roundoff.min(1e-9)) {
                 continue;
             }
             let (one, two) = (&left.part.faces[i].surface, &right.part.faces[j].surface);
