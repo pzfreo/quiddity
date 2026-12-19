@@ -567,8 +567,8 @@ pub(super) fn widths(
 
 // At a pipe junction the spline in the file approximates the intersection.
 // A ray inside that tolerance band may have odd parity. When two outward
-// barrels have crossing axes and four full end disks clear of the crossing,
-// the material is their union. Normal to both axes the chords are concentric.
+// barrels have perpendicular directions and four full disks clear of the crossing,
+// the material is their union. Trace chords normal to both axes.
 pub(super) struct Barrel {
     mid: f64,
     y: f64,
@@ -692,15 +692,42 @@ pub(super) enum Section {
     },
 }
 
+// A supporting plane need not cut off the rest of the ball: a dome
+// can continue down straight walls well past the opposite pole. A disk
+// is convex, so it suffices to bound every edge of each planar face.
+fn inside_ball(edge: &crate::brep::Edge, centre: V3, radius: f64) -> bool {
+    let limit = radius + 1e-9;
+    if [edge.start, edge.end]
+        .iter()
+        .any(|&p| norm(sub(p, centre)) > limit)
+    {
+        return false;
+    }
+    match edge.curve {
+        Curve::Line { .. } => true,
+        Curve::Circle { frame, radius: r } => {
+            let v = sub(frame.origin, centre);
+            dot(v, frame.z).hypot(norm(cross(v, frame.z)) + r) <= limit
+        }
+        _ => false,
+    }
+}
+
 impl Section {
-    pub(super) fn of(side: &Side<'_>, frame: Frame) -> Option<Self> {
-        if !side.curved_faces.is_empty()
-            && side
+    pub(super) fn cross(side: &Side<'_>, frame: Frame) -> Option<Self> {
+        if side.curved_faces.is_empty()
+            || !side
                 .edges
                 .iter()
                 .any(|e| matches!(e.curve, Some(Curve::Nurbs(_))))
-            && let Some(pair) = crossed(side.rays?, frame)
         {
+            return None;
+        }
+        crossed(side.rays?, frame)
+    }
+
+    pub(super) fn of(side: &Side<'_>, frame: Frame) -> Option<Self> {
+        if let Some(pair) = Self::cross(side, frame) {
             return Some(pair);
         }
         let &[id] = side.curved_faces.as_slice() else {
@@ -709,6 +736,16 @@ impl Section {
         let rays = side.rays?;
         let part = rays.part;
         let face = &part.faces[id];
+        let owner = face.solid?;
+        if face.reversed
+            || part.solids.get(owner)?.faces.len() != rays.faces.len()
+            || rays
+                .faces
+                .iter()
+                .any(|&i| part.faces[i].solid != Some(owner))
+        {
+            return None;
+        }
         let round = match face.surface {
             Surface::Sphere { frame: c, radius } => Some((c, 0., radius)),
             Surface::Torus {
@@ -722,10 +759,6 @@ impl Section {
             // A sphere clipped by supporting planes, or a ring torus
             // between radial end disks. Check the entire solid, not just
             // the faces near the probe. A recess isn't a halfspace.
-            let owner = face.solid?;
-            if face.reversed || part.solids.get(owner)?.faces.len() != rays.faces.len() {
-                return None;
-            }
             let mut planes = Vec::new();
             for &f in &rays.faces {
                 if f == id {
@@ -735,19 +768,48 @@ impl Section {
                 let Surface::Plane { frame: plane } = cap.surface else {
                     return None;
                 };
-                if cap.solid != Some(owner) {
-                    return None;
-                }
                 let n = if cap.reversed {
                     scale(plane.z, -1.)
                 } else {
                     plane.z
                 };
                 let d = dot(n, plane.origin);
-                if major > 0.
-                    && (dot(n, c.z).abs() > PARALLEL || (dot(n, c.origin) - d).abs() > 1e-9)
-                {
-                    return None;
+                let edges = part.face_edges(f);
+                if major == 0. {
+                    if edges.is_empty()
+                        || edges
+                            .iter()
+                            .any(|&e| !inside_ball(&part.edges[e], c.origin, radius))
+                    {
+                        return None;
+                    }
+                } else {
+                    // A radial cut must be a full meridian disk, shared
+                    // with the torus, not just a plane through its axis.
+                    let &[rim] = edges.as_slice() else {
+                        return None;
+                    };
+                    let e = &part.edges[rim];
+                    let Curve::Circle {
+                        frame: r,
+                        radius: rr,
+                    } = e.curve
+                    else {
+                        return None;
+                    };
+                    let offset = sub(r.origin, c.origin);
+                    if !e.is_closed()
+                        || !part.face_edges(id).contains(&rim)
+                        || dot(n, c.z).abs() > PARALLEL
+                        || (dot(n, c.origin) - d).abs() > 1e-9
+                        || norm(cross(n, r.z)) > PARALLEL
+                        || dot(n, offset).abs() > 1e-9
+                        || dot(c.z, offset).abs() > 1e-9
+                        || (norm(offset) - major).abs() > 1e-9
+                        || (rr - radius).abs() > 1e-9
+                    {
+                        return None;
+                    }
                 }
                 for &j in &rays.faces {
                     if part.face_projection_bounds(j, n)?.1 > d + 1e-9 {

@@ -817,6 +817,10 @@ fn measured_in(
         && !(theirs.curved_faces.is_empty()
             && mine.cylinder_outlines_suffice()
             && theirs.cylinder_outlines_suffice()
+            // Crossed barrels need rays normal to both axes. Along
+            // either barrel the approximate spline trim can disagree
+            // with the circular chord at their junction.
+            && curved::Section::cross(&mine, f).is_none()
             && [frame.x, frame.y, frame.z]
                 .iter()
                 .any(|&n| geom::norm(geom::cross(n, f.z)) < 1e-12))
