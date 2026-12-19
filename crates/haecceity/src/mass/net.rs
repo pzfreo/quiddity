@@ -94,7 +94,7 @@ pub(super) enum FaceSide {
     Mixed,
     /// A loop was integrated with both directions.
     BothWays,
-    /// No loop decided: no non-seam loop, ambiguous readings or nothing recorded.
+    /// No loop decided: no non-seam loop, ambiguous readings, no record or a negligible sliver.
     #[default]
     Undecided,
 }
@@ -125,6 +125,14 @@ pub(crate) struct NetCache {
     polarity: OnceLock<Vec<OnceLock<Polarity>>>,
     /// Each face's [`Part::published_side`], for the counts [`Part::outvoted`] repeats.
     sides: OnceLock<Vec<OnceLock<Option<FaceSide>>>>,
+    sliver_budgets: OnceLock<Vec<OnceLock<Option<SliverBudget>>>>,
+}
+
+#[derive(Debug)]
+struct SliverBudget {
+    centre: V3,
+    volume: f64,
+    area: f64,
 }
 
 impl Part {
@@ -405,7 +413,105 @@ impl Part {
             .net
             .sides
             .get_or_init(|| self.faces.iter().map(|_| OnceLock::new()).collect());
-        *cache[face].get_or_init(|| Some(self.face_side(face, self.recorded(face)?)))
+        *cache[face].get_or_init(|| {
+            let side = self.face_side(face, self.recorded(face)?);
+            // Abstain in both the early count and the full polarity. An
+            // undecided open face keeps its integral, still subject to contract.
+            Some(match side {
+                FaceSide::Agree | FaceSide::Oppose if self.negligible_sliver(face) => {
+                    FaceSide::Undecided
+                }
+                _ => side,
+            })
+        })
+    }
+
+    /// A single loop on an open surface can be too thin to tell which way it
+    /// runs (#791). Require a resolved chord, with the whole sampled boundary
+    /// within one chord tolerance of it. Keep both copies close to the chord:
+    /// a small integral alone says nothing about where the trim landed.
+    fn negligible_sliver(&self, face: usize) -> bool {
+        let fc = &self.faces[face];
+        let [lp] = fc.loops.as_slice() else {
+            return false;
+        };
+        let Some(solid) = fc.solid.filter(|&s| s < self.solids.len()) else {
+            return false;
+        };
+        let Some([area, flux, nx, ny, nz]) = self.raw_face_terms(face) else {
+            return false;
+        };
+        let Some((length, a, b)) = lp
+            .edges
+            .iter()
+            .map(|&(e, _)| {
+                let edge = &self.edges[e];
+                (geom::dist(edge.start, edge.end), edge.start, edge.end)
+            })
+            .max_by(|x, y| x.0.total_cmp(&y.0))
+        else {
+            return false;
+        };
+        if !(length > 4.0 * CHORD_TOLERANCE && area <= length * CHORD_TOLERANCE)
+            || self.surface_closed(face)
+            || self.domain_reaches_free_side(face)
+        {
+            return false;
+        }
+        let boundary = self.measured_boundary(face);
+        let near = |p| segment_distance(p, a, b) <= CHORD_TOLERANCE;
+        for &(e, _) in &lp.edges {
+            let edge = &self.edges[e];
+            if edge.samples.len() < 2
+                || !matches!(self.edge_faces()[e].as_slice(), [i, j]
+                if self.faces[*i].solid == Some(solid) && self.faces[*j].solid == Some(solid))
+                || !edge.samples.iter().copied().all(near)
+            {
+                return false;
+            }
+            if let Some(trim) = boundary.and_then(|b| b.edges.get(&e)) {
+                if !trim
+                    .samples(&fc.surface, edge)
+                    .is_some_and(|s| s.points.iter().copied().all(near))
+                {
+                    return false;
+                }
+            } else if !edge.samples.iter().all(|&p| {
+                fc.surface
+                    .parameters(p, None)
+                    .is_some_and(|(u, v)| near(fc.surface.value(u, v)))
+            }) {
+                return false;
+            }
+        }
+
+        // The volume term is the flux about the vertex-use mean divided by
+        // three. Allow for reversing it, and charge at least area times the
+        // reach of the chord even if the measured flux cancels. Split 1e-10
+        // (a tenth of #616's relative limit) across ALL faces so even many
+        // slivers share one budget. Only a candidate needs the raw shell sum.
+        let budgets = self
+            .net
+            .sliver_budgets
+            .get_or_init(|| self.solids.iter().map(|_| OnceLock::new()).collect());
+        let Some(budget) = budgets[solid].get_or_init(|| {
+            let faces = &self.solids[solid].faces;
+            let (v, a) = self.raw_solid_mass(solid)?;
+            let share = 1e-10 / faces.len() as f64;
+            (v.is_finite() && a.is_finite() && v > 0.0 && a > 0.0).then(|| SliverBudget {
+                centre: self.vertex_use_mean(faces),
+                volume: share * v,
+                area: share * a,
+            })
+        }) else {
+            return false;
+        };
+        let reach =
+            geom::dist(a, budget.centre).max(geom::dist(b, budget.centre)) + CHORD_TOLERANCE;
+        let centred = flux - geom::dot(budget.centre, [nx, ny, nz]);
+        area <= budget.area
+            && centred.is_finite()
+            && 2.0 * centred.abs().max(area * reach) / 3.0 <= budget.volume
     }
 
     /// How the solid's file writes its senses, from its faces on open surfaces: their loops
@@ -455,6 +561,8 @@ impl Part {
     ///   when it takes the file's side in a solid whose open faces do too (or decide nothing).
     ///   Where the open faces oppose, the senses contradict a closed face's: turning its sense
     ///   alone turns its region to the complement, so no reading of the file makes it whole;
+    /// - a negligible sliver on an open surface keeps its integral without voting
+    ///   on any sense ([`Part::negligible_sliver`]);
     /// - `sense`: open faces sharing edges take opposite sides, so some senses contradict the
     ///   shell; those on the side fewer of them take (all of them on a tie) are refused;
     /// - `anchor`: a face anchored by a seam gives its loops their readings, so it takes their
