@@ -1263,4 +1263,83 @@ mod tests {
         mixed[f0].reversed ^= true;
         check(&mixed, &[f0]);
     }
+
+    /// Split a thin triangle off the lid of a 10 mm cube. Keep its shared edges
+    /// running opposite their neighbours, but turn just the triangle's sense.
+    fn block_with_opposing_corner(width: f64) -> (Part, usize) {
+        let points = [
+            [0., width, 0.],
+            [0., 0., 0.],
+            [0.002, 0., 0.],
+            [10., 0., 0.],
+            [10., 10., 0.],
+            [0., 10., 0.],
+        ];
+        let n = points.len();
+        let edges = (0..n)
+            .map(|i| {
+                let j = (i + 1) % n;
+                line_edge(points[i], points[j], (i, j))
+            })
+            .collect();
+        let axes = ([1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
+        let lp = Loop::new((0..n).map(|i| (i, true)).collect());
+        let block = extruded_sheet(axes, edges, vec![lp], [0., 0., 10.]);
+        let (mut faces, mut edges, mut solids) = (block.faces, block.edges, block.solids);
+        let lid = &mut faces[1].loops[0].edges;
+        let (a, b) = (&edges[lid[0].0], &edges[lid[1].0]);
+        let diagonal = edges.len();
+        edges.push(line_edge(a.start, b.end, (a.vertices.0, b.vertices.1)));
+        let mut rim: Vec<_> = lid.splice(..2, [(diagonal, true)]).collect();
+        rim.push((diagonal, false));
+        let mut corner = faces[1].clone();
+        corner.loops = vec![Loop::new(rim)];
+        corner.reversed = !corner.reversed;
+        let f = faces.len();
+        faces.push(corner);
+        solids[0].faces.push(f);
+        let part = Part::new(faces, edges, solids);
+        assert!(part.solid_is_valid(0));
+        assert_eq!(
+            part.face_side(f, part.recorded(f).unwrap()),
+            FaceSide::Oppose
+        );
+        (part, f)
+    }
+
+    #[test]
+    fn a_negligible_opposing_sliver_keeps_its_integral_without_a_vote() {
+        let (part, f) = block_with_opposing_corner(1e-6);
+        assert_eq!(part.net_refusal(f), None);
+        assert!((part.face_mass(f).unwrap()[0] - 1e-9).abs() < 1e-18);
+        assert_eq!(part.solid_polarity(0), Polarity::Normal);
+        let (volume, area) = part.solid_mass(0).unwrap();
+        assert!((volume - 1000.).abs() < 1e-10 * 1000.);
+        assert!((area - 600.).abs() < 1e-10 * 600.);
+    }
+
+    #[test]
+    fn an_opposing_sliver_over_budget_still_refuses_the_block() {
+        // Still thinner than the chord tolerance.
+        let (part, f) = block_with_opposing_corner(1e-4);
+        assert_eq!(part.net_refusal(f), Some("sense"));
+        assert_eq!(
+            part.solid_polarity(0),
+            Polarity::Mixed(Some(FaceSide::Agree))
+        );
+        assert_eq!(part.solid_mass(0), None);
+    }
+
+    #[test]
+    fn a_negligible_opposing_sliver_on_a_displaced_plane_still_refuses() {
+        let (part, f) = block_with_opposing_corner(1e-6);
+        let mut faces = part.faces;
+        let Surface::Plane { frame } = &mut faces[f].surface else {
+            panic!("the corner is planar");
+        };
+        frame.origin[2] += 1.;
+        let part = Part::new(faces, part.edges, part.solids);
+        assert_eq!(part.net_refusal(f), Some("sense"));
+        assert_eq!(part.solid_mass(0), None);
+    }
 }
