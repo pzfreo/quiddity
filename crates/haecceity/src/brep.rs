@@ -2067,9 +2067,11 @@ impl Part {
         self.solid_is_valid(solid) && self.bad_faces(solid).is_empty()
     }
 
-    /// A cone placed at its apex can be written along the wrong axis. Only
-    /// select its other nappe when the entire 3D trim agrees with that one
-    /// and there is no parameter-space trim to contradict it (#789).
+    /// A cone placed at its apex may bound a face on its far nappe (v < 0),
+    /// which ISO 10303-42 allows but the sense checks misread. Re-express it
+    /// with the axis reversed, an exact change of parameters, only when the
+    /// entire 3D trim lies on that nappe and no parameter-space trim
+    /// contradicts it (#789). The same cone outside a plain void still refuses.
     pub(super) fn align_void_cone(&mut self, i: usize) {
         let face = &self.faces[i];
         let Surface::Cone {
