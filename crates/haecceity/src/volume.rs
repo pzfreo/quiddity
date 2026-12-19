@@ -294,7 +294,7 @@ fn empty_volume_with(s: &Classifier<'_>, p: &Probe<'_>, c: CutRef<'_>) -> Option
 /// A ball against a ring sector is measured directly in meridian planes when
 /// its disks are nested. A pointed cone probe also checks an apparently empty
 /// tip on the original chords. Across verified crossed barrels, the inset
-/// along the common normal is capped at a quarter of the probe span.
+/// along the common normal is capped at a quarter of the overlap span.
 /// Otherwise emptiness and fullness are decided on the probe drawn in by
 /// `COORD_FLOOR`: if no
 /// material reaches that interior the probe is empty, and if no air does it is full, the part of
@@ -863,10 +863,29 @@ fn measured_in(
             )
         }
     };
+    // With oblique barrels and a planar counterpart, slice along the
+    // common normal. Preserve the middle half of even a very thin slab.
+    let strips = match (members.is_empty(), mine.curved, theirs.curved) {
+        (true, true, false) => curved::strips(&mine),
+        (true, false, true) => curved::strips(&theirs),
+        _ => None,
+    };
     // Prefer circular sections on a single solid. Project the whole overlap
     // box onto the new axes, including both solids along the ray direction.
     let curved = mine.curved || theirs.curved;
-    let (frame, (h0, h1), across, start, reach) = if members.is_empty()
+    let (frame, (h0, h1), across, start, reach) = if let Some((f, _)) = &strips {
+        let (lo, hi) = span(&[region], f.z);
+        let pad = inset.min(0.25 * (hi - lo));
+        let (a, b) = span(&[region], f.x);
+        let (l, r) = span(&[sb, pb], f.y);
+        (
+            *f,
+            (lo + pad, hi - pad),
+            (a + inset, b - inset),
+            l - 1.,
+            r - l + 2.,
+        )
+    } else if members.is_empty()
         && let Some(f) = curved::axes(&mine, &theirs, probe, inset)
         && !(theirs.curved_faces.is_empty()
             && mine.cylinder_outlines_suffice()
@@ -928,11 +947,17 @@ fn measured_in(
     let bad = || unres.get() || active.is_some_and(|s| s.doubt.get());
     let lines = Cell::new(0);
     let bounded = internal || curved;
-    let section = members
-        .is_empty()
-        .then(|| curved::Section::of(&mine, frame))
-        .flatten();
-    let tool_section = curved::Section::of(&theirs, frame);
+    let (section, tool_section) = match strips {
+        Some((_, pair)) if mine.curved => (Some(pair), None),
+        Some((_, pair)) => (None, Some(pair)),
+        None => (
+            members
+                .is_empty()
+                .then(|| curved::Section::of(&mine, frame))
+                .flatten(),
+            curved::Section::of(&theirs, frame),
+        ),
+    };
     // A sphere's meridian seam is not a trim. Intersecting it with
     // every chord plane would create a separate slab for each chord.
     if matches!(section, Some(curved::Section::Round { ref planes,.. }) if planes.is_empty()) {
@@ -944,8 +969,11 @@ fn measured_in(
     // A thin slab can be narrower than two insets along the common
     // normal. Keep its middle half for the presence pass; the volume
     // pass still takes the full interval.
-    let ray_inset = if matches!(section, Some(curved::Section::Cross { .. })) {
-        let (lo, hi) = span(&[pb], frame.y);
+    let ray_inset = if matches!(
+        section.as_ref().or(tool_section.as_ref()),
+        Some(curved::Section::Cross { .. })
+    ) {
+        let (lo, hi) = span(&[region], frame.y);
         inset.min((hi - lo) * 0.25)
     } else {
         inset
@@ -2745,6 +2773,31 @@ pub(crate) mod tests {
                 assert!((v / expected - 1.).abs() < 1e-6, "{lo} {hi} {v}");
                 assert!(!fills_at_most(&body, &probe, 0.));
             }
+        }
+    }
+
+    #[test]
+    fn thin_slabs_through_oblique_barrels() {
+        // Equal unit cylinders at 89.9 degrees. In the square [-3,3]²,
+        // a strip of half-width w has area 12w, the tilted one 12w/c,
+        // and their common parallelogram 4w²/c, where c = cos(0.1°).
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/oblique_cross.step");
+        let part = crate::step::read_step_file(&path).unwrap();
+        let body = Classifier::for_solid(&part, 0);
+        let c = 0.1_f64.to_radians().cos();
+        let primitive = |y: f64| {
+            (6. + 6. / c) * (y.asin() + y * (1. - y * y).sqrt()) - 4. / c * (y - y.powi(3) / 3.)
+        };
+        for (lo, hi) in [(-5e-5, 5e-5), (0., 1e-4), (1. - 3e-6, 1.)] {
+            let probe = Probe::Box(Bounds {
+                min: [-3., lo, -3.],
+                max: [3., hi, 3.],
+            });
+            let v = common_volume(&body, &probe).unwrap();
+            let expected = primitive(hi) - primitive(lo);
+            assert!((v / expected - 1.).abs() < 1e-6, "{lo} {hi} {v}");
+            assert!(!fills_at_most(&body, &probe, 0.));
         }
     }
 

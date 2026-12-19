@@ -567,8 +567,9 @@ pub(super) fn widths(
 
 // At a pipe junction the spline in the file approximates the intersection.
 // A ray inside that tolerance band may have odd parity. When two outward
-// barrels have perpendicular directions and four full disks clear of the crossing,
-// the material is their union. Trace chords normal to both axes.
+// barrels have four full disks clear of the crossing,
+// the material is their union. Measure each barrel in coordinates along
+// its axis, along the common normal, and in the remaining radial direction.
 pub(super) struct Barrel {
     mid: f64,
     y: f64,
@@ -576,7 +577,12 @@ pub(super) struct Barrel {
     ends: Span,
 }
 
-fn crossed(rays: &RayCaster<'_>, frame: Frame) -> Option<Section> {
+fn crossed(rays: &RayCaster<'_>, axes: [V3; 2], normal: V3) -> Option<[Barrel; 2]> {
+    let cosine = dot(axes[0], axes[1]);
+    let sine = norm(cross(axes[0], axes[1]));
+    // In the plane of the axes, each radial points towards the other axis.
+    let n = unit(cross(axes[0], axes[1]))?;
+    let radial = [cross(n, axes[0]), cross(axes[1], n)];
     let part = rays.part;
     let owner = part.faces[*rays.faces.first()?].solid?;
     if part.solids.get(owner)?.faces.len() != rays.faces.len() {
@@ -610,11 +616,8 @@ fn crossed(rays: &RayCaster<'_>, frame: Frame) -> Option<Section> {
             }
             _ => return None,
         };
-        let k = [frame.x, frame.z]
-            .iter()
-            .position(|&n| norm(cross(c.z, n)) < PARALLEL)?;
-        let centre = frame.dir_to_local(c.origin);
-        let profile = (centre[2 - 2 * k], centre[1], r);
+        let k = axes.iter().position(|&n| norm(cross(c.z, n)) < PARALLEL)?;
+        let profile = (dot(c.origin, radial[k]), dot(c.origin, normal), r);
         if let Some((m, y, radius)) = walls[k] {
             if (m - profile.0).abs() > 1e-9
                 || (y - profile.1).abs() > 1e-9
@@ -626,12 +629,12 @@ fn crossed(rays: &RayCaster<'_>, frame: Frame) -> Option<Section> {
             walls[k] = Some(profile);
         }
         if cap {
-            let axis = [frame.x, frame.z][k];
+            let axis = axes[k];
             let Surface::Plane { frame: p } = face.surface else {
                 return None;
             };
             let positive = (dot(p.z, axis) > 0.) != face.reversed;
-            caps[k].push((centre[2 * k], positive));
+            caps[k].push((dot(c.origin, axis), positive));
         } else {
             barrels[k] = true;
         }
@@ -643,7 +646,14 @@ fn crossed(rays: &RayCaster<'_>, frame: Frame) -> Option<Section> {
             return None;
         };
         let ends = if plus { (b, a) } else { (a, b) };
-        if !barrels[k] || plus == other_plus || ends.0 >= centre - other || ends.1 <= centre + other
+        // On the other radial, the disk at axial coordinate t projects
+        // to t sin(theta) - mid cos(theta), with half-width r |cos(theta)|.
+        let crossing = centre + mid * cosine;
+        let extent = other + radius * cosine.abs();
+        if !barrels[k]
+            || plus == other_plus
+            || ends.0 * sine >= crossing - extent
+            || ends.1 * sine <= crossing + extent
         {
             return None;
         }
@@ -654,10 +664,7 @@ fn crossed(rays: &RayCaster<'_>, frame: Frame) -> Option<Section> {
             ends,
         })
     };
-    Some(Section::Cross {
-        along_x: make(0)?,
-        along_z: make(1)?,
-    })
+    Some([make(0)?, make(1)?])
 }
 
 impl Barrel {
@@ -674,6 +681,11 @@ impl Barrel {
 // section coordinates. A world-space ray close to the pole can round
 // to a double hit, and near the apex the seam can swallow a crossing.
 pub(super) enum Section {
+    Strips {
+        walls: [Barrel; 2],
+        cos: f64,
+        sin: f64,
+    },
     Cross {
         along_x: Barrel,
         along_z: Barrel,
@@ -894,6 +906,54 @@ fn segment(r: f64, h: f64) -> f64 {
     r * r * area
 }
 
+// Oblique barrels meeting on ellipses. At a fixed distance along the
+// common normal the two sections are rectangles. Bisect the axes to
+// keep the rays transverse to both, even close to a right angle.
+pub(super) fn strips(side: &Side<'_>) -> Option<(Frame, Section)> {
+    if !side.elliptic_joint() {
+        return None;
+    }
+    let mut axes = faces(side).filter_map(|s| match s {
+        Surface::Cylinder { frame, .. } => Some(frame.z),
+        _ => None,
+    });
+    let u = axes.next()?;
+    let v = axes.find(|&v| norm(cross(u, v)) > PARALLEL)?;
+    let cosine = dot(u, v);
+    if cosine.abs() < PARALLEL {
+        return None;
+    }
+    let v = scale(v, cosine.signum());
+    let z = unit(cross(u, v))?;
+    let x = unit(add(u, v))?;
+    let y = cross(z, x);
+    if dot(v, y) <= PARALLEL || dot(x, z).abs() > PARALLEL {
+        return None;
+    }
+    let walls = crossed(side.rays?, [u, v], z)?;
+    // The ellipse breaks apply to equal radii and intersecting axes.
+    if (walls[0].radius - walls[1].radius).abs() > 1e-9 || (walls[0].y - walls[1].y).abs() > 1e-9 {
+        return None;
+    }
+    let section = Section::Strips {
+        walls,
+        cos: dot(v, x),
+        sin: dot(v, y),
+    };
+    Some((Frame::new([0.; 3], x, y, z), section))
+}
+
+fn merged(mut a: Span, mut b: Span) -> Vec<Span> {
+    if a.0 > b.0 {
+        std::mem::swap(&mut a, &mut b);
+    }
+    if a.1 >= b.0 {
+        a.1 = a.1.max(b.1);
+        b.1 = b.0;
+    }
+    [a, b].into_iter().filter(|(l, r)| l < r).collect()
+}
+
 impl Section {
     pub(super) fn cross(side: &Side<'_>, frame: Frame) -> Option<Self> {
         // Equal-radius barrels meet on ellipses. The complete wall and
@@ -906,7 +966,8 @@ impl Section {
         {
             return None;
         }
-        crossed(side.rays?, frame)
+        let [along_x, along_z] = crossed(side.rays?, [frame.x, frame.z], frame.y)?;
+        Some(Self::Cross { along_x, along_z })
     }
 
     pub(super) fn of(side: &Side<'_>, frame: Frame) -> Option<Self> {
@@ -1118,16 +1179,27 @@ impl Section {
                     let w = b.chord_squared(axis, across).sqrt();
                     (b.y - start - w, b.y - start + w)
                 };
-                let mut a = interval(along_x, x, h);
-                let mut b = interval(along_z, h, x);
-                if a.0 > b.0 {
-                    std::mem::swap(&mut a, &mut b);
-                }
-                if a.1 >= b.0 {
-                    a.1 = a.1.max(b.1);
-                    b.1 = b.0;
-                }
-                return [a, b].into_iter().filter(|(l, r)| l < r).collect();
+                return merged(interval(along_x, x, h), interval(along_z, h, x));
+            }
+            Self::Strips {
+                ref walls,
+                cos,
+                sin,
+            } => {
+                // In each rectangle the axial and radial coordinates of
+                // (x, ±t) are x cos + t sin and x sin - t cos.
+                let interval = |b: &Barrel| {
+                    let d = h - b.y;
+                    let w = ((b.radius - d) * (b.radius + d)).max(0.).sqrt();
+                    let mid = x * sin - b.mid;
+                    (
+                        ((b.ends.0 - x * cos) / sin).max((mid - w) / cos),
+                        ((b.ends.1 - x * cos) / sin).min((mid + w) / cos),
+                    )
+                };
+                let (a, b) = interval(&walls[0]);
+                let (c, d) = interval(&walls[1]);
+                return merged((-b - start, -a - start), (c - start, d - start));
             }
             Self::Round {
                 centre,
