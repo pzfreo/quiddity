@@ -172,6 +172,8 @@ const MAX_DEPTH: usize = 10;
 /// when the probe can see overlapping solids. Exhaustion refuses the pass.
 const MAX_UNION_PLANES: usize = 32;
 const MAX_UNION_LINES: usize = 65_536;
+/// A single curved solid can expose many separate bores in each slice.
+const MAX_CURVED_LINES: usize = 2_000_000;
 const MAX_INTERVAL_CUTS: usize = 512;
 const MAX_QUERY_CUTS: usize = 16_384;
 
@@ -869,7 +871,7 @@ fn measured_in(
         .then(|| curved::Cone::of(&mine, frame))
         .flatten();
     let tool_cone = curved::Cone::of(&theirs, frame);
-    let length = |h: f64, s: f64| {
+    let length = |h: f64, s: f64, spans: Option<&mut Vec<Span>>| {
         // One unanswered line already refuses this whole pass. Later samples
         // cannot restore an answer, and the accumulated numbers will be discarded:
         // these placeholder zeros must never become a published air/material result.
@@ -880,7 +882,7 @@ fn measured_in(
             let budget = if internal || curved_union {
                 MAX_UNION_LINES
             } else {
-                2_000_000
+                MAX_CURVED_LINES
             };
             if lines.get() == budget {
                 unres.set(true);
@@ -918,6 +920,16 @@ fn measured_in(
             .map(|(a, b)| (a + inset, b - inset))
             .filter(|(a, b)| a < b)
             .collect();
+        if let Some(out) = spans {
+            for &(a, b) in &material {
+                for &(c, d) in &inside {
+                    let (l, r) = (a.max(c), b.min(d));
+                    if r - l > 1e-9 {
+                        out.push((l, r));
+                    }
+                }
+            }
+        }
         [
             overlap_length(&material, &inside),
             overlap_length(&gaps(&material, reach), &inside),
@@ -957,6 +969,9 @@ fn measured_in(
     } else {
         false
     };
+    if members.is_empty() && !mine.curved_faces.is_empty() && !theirs.curved_faces.is_empty() {
+        curved::contacts(&mine, &theirs, frame, &mut hs, &mut widths)?;
+    }
     let supported = !curved
         || !members.is_empty()
         || (curved::heights(&mine, &theirs, frame.z, &mut hs).is_some()
@@ -1041,10 +1056,11 @@ fn measured_in(
             return [0.0, 0.0];
         }
         let mut ss = widths.clone();
-        if curved && members.is_empty() {
-            curved::widths(&mine, frame, h, &mut ss);
-            curved::widths(&theirs, frame, h, &mut ss);
-        }
+        let mut circles = Vec::new();
+        let circular = curved
+            && members.is_empty()
+            && (curved::widths(&mine, frame, h, start, &mut ss, &mut circles)
+                & curved::widths(&theirs, frame, h, start, &mut ss, &mut circles));
         for e in mine.edges.iter().chain(&theirs.edges) {
             if curved && let Some(c) = e.curve {
                 if let Some(ps) = curved::intersections(c, frame.z, h) {
@@ -1090,7 +1106,16 @@ fn measured_in(
             (Some(c), Some(l)) => Rule::Cut(c, Some((h, l))),
             _ => rule.per(h1 - h0),
         };
-        integrate(&|s| length(h, s), across, ss, s_rule)
+        if circular && matches!(s_rule, Rule::Adaptive(..)) {
+            return curved::section(
+                &|x, spans| length(h, x, spans),
+                across,
+                ss,
+                s_rule,
+                &circles,
+            );
+        }
+        integrate(&|s| length(h, s, None), across, ss, s_rule)
     };
     let h_rule = fc.as_ref().map_or(rule, |c| Rule::Cut(c, None));
     let panel_count = hs.len() + 1;

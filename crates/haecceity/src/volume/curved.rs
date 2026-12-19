@@ -155,21 +155,44 @@ pub(super) fn heights(side: &Side<'_>, other: &Side<'_>, z: V3, hs: &mut Vec<f64
     Some(())
 }
 
-pub(super) fn widths(side: &Side<'_>, frame: Frame, h: f64, ss: &mut Vec<f64>) {
+pub(super) fn widths(
+    side: &Side<'_>,
+    frame: Frame,
+    h: f64,
+    start: f64,
+    ss: &mut Vec<f64>,
+    circles: &mut Vec<Circle>,
+) -> bool {
+    let mut circular = true;
     let Frame { x, y, z, .. } = frame;
     for s in faces(side) {
-        let circle = |ss: &mut Vec<f64>, p: V3, r: f64| ss.extend([dot(p, x) - r, dot(p, x) + r]);
+        let mut circle = |ss: &mut Vec<f64>, p: V3, r: f64| {
+            ss.extend([dot(p, x) - r, dot(p, x) + r]);
+            if r > 0. {
+                circles.push(Circle {
+                    x: dot(p, x),
+                    y: dot(p, y) - start,
+                    r,
+                });
+            }
+        };
         match *s {
             Surface::Cylinder { frame: c, radius } => {
                 // Project the two generators tangent along y onto the
                 // (x,height) plane and intersect them with this slice.
+                if norm(cross(c.z, z)) < PARALLEL {
+                    circle(ss, c.origin, radius);
+                    continue;
+                }
                 let n = cross(c.z, y);
                 let a = dot(n, x);
                 if a.abs() > PARALLEL {
+                    circular = false;
                     let mid = dot(x, c.origin) + (dot(z, c.origin) - h) * dot(n, z) / a;
                     let w = radius * norm(n) / a;
                     ss.extend([mid - w, mid + w]);
                 } else if norm(n) < PARALLEL {
+                    circular = false;
                     let t = h - dot(z, c.origin);
                     if t.abs() <= radius {
                         circle(ss, c.origin, (radius * radius - t * t).sqrt());
@@ -211,6 +234,7 @@ pub(super) fn widths(side: &Side<'_>, frame: Frame, h: f64, ss: &mut Vec<f64>) {
             _ => {}
         }
     }
+    circular
 }
 
 // A complete cone has a singular parameterisation at its apex. Close to
@@ -310,4 +334,165 @@ impl Cone {
         let w = ((r - dx) * (r + dx)).sqrt();
         vec![(cy - start - w, cy - start + w)]
     }
+}
+// In a transverse slice an endpoint is linear or runs on a circle.
+// Integrate the latter by the trapezoid under the chord plus the circular
+// segment above it. This avoids chasing a square root down to where a
+// tangent ray is indistinguishable from a double hit.
+#[derive(Clone, Copy)]
+pub(super) struct Circle {
+    x: f64,
+    y: f64,
+    r: f64,
+}
+
+impl Circle {
+    fn correction(self, (lo, hi): Span, x: f64, y: f64) -> Option<f64> {
+        let y = y - self.y;
+        if ((x - self.x).hypot(y) - self.r).abs() > 1e-9 {
+            return None;
+        }
+        let (a, b) = (lo - self.x, hi - self.x);
+        if a < -self.r - 1e-9 || b > self.r + 1e-9 {
+            return None;
+        }
+        let root = |t: f64| ((self.r - t) * (self.r + t)).max(0.).sqrt();
+        let (u, v) = (root(a), root(b));
+        let theta = 2. * (b - a).hypot(v - u).atan2((b + a).hypot(v + u));
+        let segment = self.r * self.r * (theta - theta.sin());
+        let mean = 0.5 * (u + v + segment / (hi - lo));
+        Some(mean.copysign(y) - y)
+    }
+}
+
+pub(super) fn section(
+    f: &dyn Fn(f64, Option<&mut Vec<Span>>) -> Pair,
+    range: Span,
+    breaks: Vec<f64>,
+    rule: Rule<'_>,
+    circles: &[Circle],
+) -> Pair {
+    let Rule::Adaptive(tol, failed) = rule else {
+        unreachable!()
+    };
+    let breaks = integration_breaks(range, breaks);
+    let count = breaks.len() - 1;
+    let mut total = 0.;
+    let mut spans = Vec::new();
+    for w in breaks.windows(2) {
+        if failed.get() {
+            break;
+        }
+        let (lo, hi) = (w[0], w[1]);
+        let mid = 0.5 * (lo + hi);
+        let half = 0.5 * (hi - lo);
+        // Replace the curved part of each clipped endpoint by its mean.
+        // The remainder must be affine: two fresh symmetric pairs check
+        // both the choice of arc and the partition before we use it.
+        let mut at = |x| {
+            spans.clear();
+            let v = f(x, Some(&mut spans))[0];
+            let delta = |y| {
+                circles
+                    .iter()
+                    .find_map(|c| c.correction((lo, hi), x, y))
+                    .unwrap_or(0.)
+            };
+            (v + spans.iter().map(|&(a, b)| delta(b) - delta(a)).sum::<f64>()) * half
+        };
+        let mean = 2. * at(mid);
+        let verified = mean >= 0.
+            && [0.5, 0.9375].into_iter().all(|u| {
+                let pair = at(mid - u * half) + at(mid + u * half);
+                (pair - mean).abs() <= tol / count as f64 + 1e-9 * mean
+            });
+        total += if verified {
+            mean
+        } else {
+            rule.interval(&|x| f(x, None), lo, hi, count)[0]
+        };
+    }
+    [total, 0.]
+}
+// Where two parallel barrels meet, their common generators are corners
+// of every transverse section. Split at both, including where either one
+// meets a cap. A pair whose common curve we cannot bound must not give an
+// empty answer simply because both silhouettes were sampled separately.
+pub(super) fn contacts(
+    a: &Side<'_>,
+    b: &Side<'_>,
+    frame: Frame,
+    hs: &mut Vec<f64>,
+    ss: &mut Vec<f64>,
+) -> Option<()> {
+    let (Some(left), Some(right)) = (a.rays, b.rays) else {
+        return Some(());
+    };
+    for &i in &a.curved_faces {
+        for &j in &b.curved_faces {
+            if overlap(&left.face_boxes[i], &right.face_boxes[j]).is_none() {
+                continue;
+            }
+            let (one, two) = (&left.part.faces[i].surface, &right.part.faces[j].surface);
+            let (c, r, other) = match (one, two) {
+                (
+                    Surface::Cylinder {
+                        frame: c,
+                        radius: r,
+                    },
+                    s,
+                )
+                | (
+                    s,
+                    Surface::Cylinder {
+                        frame: c,
+                        radius: r,
+                    },
+                ) => (*c, *r, s),
+                _ => return None,
+            };
+            let (q, r2) = match *other {
+                Surface::Cylinder {
+                    frame: q,
+                    radius: r2,
+                } if norm(cross(q.z, c.z)) < PARALLEL => (q.origin, r2),
+                Surface::Torus {
+                    frame: q,
+                    major,
+                    minor,
+                } if norm(cross(q.z, c.z)) < PARALLEL
+                    && norm(cross(sub(q.origin, c.origin), c.z)) + major + minor < r =>
+                {
+                    continue;
+                }
+                _ => return None,
+            };
+            let v = sub(q, c.origin);
+            let v = sub(v, scale(c.z, dot(v, c.z)));
+            let d = norm(v);
+            if d < PARALLEL || d > r + r2 || d < (r - r2).abs() {
+                continue;
+            }
+            let u = scale(v, 1. / d);
+            let x = 0.5 * (d + (r - r2) * (r + r2) / d);
+            let y = ((r - x) * (r + x)).max(0.).sqrt();
+            for k in [-y, y] {
+                let p = add(c.origin, add(scale(u, x), scale(cross(c.z, u), k)));
+                if dot(frame.z, c.z).abs() < PARALLEL {
+                    hs.push(dot(p, frame.z));
+                } else if norm(cross(frame.z, c.z)) < PARALLEL {
+                    ss.push(dot(p, frame.x));
+                } else {
+                    return None;
+                }
+                for &(n, d, ..) in a.planes.iter().chain(&b.planes) {
+                    let den = dot(n, c.z);
+                    if den.abs() > PARALLEL {
+                        hs.push(dot(p, frame.z) + dot(frame.z, c.z) * (d - dot(n, p)) / den);
+                    }
+                }
+            }
+        }
+    }
+    Some(())
 }
