@@ -1204,6 +1204,28 @@ mod tests {
     }
 
     #[test]
+    fn recovering_one_block_face_integrates_only_that_face() {
+        let axes = ([1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
+        let p = [[0., 0., 0.], [4., 0., 0.], [4., 1., 0.], [0., 1., 0.]];
+        let edges = (0..4)
+            .map(|i| line_edge(p[i], p[(i + 1) % 4], (i, (i + 1) % 4)))
+            .collect();
+        let lp = Loop::new((0..4).map(|i| (i, true)).collect());
+        let mut block = extruded_sheet(axes, edges, vec![lp], [0., 0., 2.]);
+        let poles = vec![vec![p[0], p[3]], vec![p[1], p[2]]];
+        let knots = vec![0., 0., 1., 1.];
+        let patch = NurbsSurface::new(1, 1, poles, vec![vec![1.; 2]; 2], knots.clone(), knots);
+        block.faces[0].surface = Surface::Freeform {
+            kind: "BSPLINE",
+            surface: Box::new(patch.unwrap()),
+        };
+        let part = Part::new(block.faces, block.edges, block.solids);
+        assert!(matches!(part.recovered(0), Some(Surface::Plane { .. })));
+        let integrated = part.cache.iter().filter(|c| c.mass.get().is_some()).count();
+        assert_eq!(integrated, 1);
+    }
+
+    #[test]
     fn bspline_face_mass_stops_once_majority_is_decided_and_matches_full_polarity() {
         let (n, ax) = (259, ([1., 0., 0.], [0., 1., 0.], [0., 0., 1.]));
         let p = polygon_ring(n, [0.0; 2], 10.0, 0.0);
