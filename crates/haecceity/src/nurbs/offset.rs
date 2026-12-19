@@ -179,7 +179,7 @@ fn certify(mut patch: Net, d: f64, depth: usize, budget: &mut usize) -> Option<(
         let normal_error = 2. * error / norm(normal);
         let bend = |net: Net| {
             let (z, c) = ball(&net);
-            d * weight * (dot(n, z).abs() + normal_error * norm(z) + c)
+            d * weight * (dot(n, z).abs() + normal_error * (norm(z) + c) + c)
         };
         // Positive definiteness of I - d II (scaled by w²) excludes
         // crossing either focal distance, even if both stretches reverse.

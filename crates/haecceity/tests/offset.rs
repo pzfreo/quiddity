@@ -1,4 +1,5 @@
 //! #788. STEP offsets from brep-bench, including two writers of the same trough.
+use haecceity::geom::{Surface, SurfaceType};
 use haecceity::step::read_step;
 
 const SHRUNK: &str = include_str!("fixtures/offset/elliptic-cylinder-shrunk.step");
@@ -21,11 +22,8 @@ fn check(file: &str, volume: f64, area: f64) -> haecceity::Part {
 fn check_gap(file: &str, i: usize, face_area: f64) {
     let part = read_step(file.as_bytes()).unwrap();
     assert!(part.unresolved_faces().is_empty());
-    // Use the fixture's face index so the same regression runs on main.
-    assert_eq!(
-        part.faces[i].surface.kind(),
-        haecceity::geom::SurfaceType::Freeform
-    );
+    assert_eq!(part.faces[i].surface.kind(), SurfaceType::Freeform);
+    assert!(matches!(part.faces[i].surface, Surface::Offset(_)));
     close(part.face_mass(i).unwrap()[0], face_area);
     assert!(part.solid_mass(0).is_none());
     assert!(part.solid_inertia(0).is_none());
@@ -52,6 +50,7 @@ fn elliptic_cylinder_shrunk() {
 #[test]
 fn shrunk_face_mass_uses_parallel_curve() {
     let part = read_step(SHRUNK.as_bytes()).unwrap();
+    assert!(matches!(part.faces[1].surface, Surface::Offset(_)));
     // Face 1 is the offset wall. Its height is 8 and shrinking the
     // ellipse by 1 reduces its perimeter by the total turning angle, 2π.
     let [area, _] = part.face_mass(1).expect("regular offset wall");
@@ -83,6 +82,7 @@ fn slanted_trim_reaches_above_the_seam() {
     }
     file.replace_range(rim, &tilted);
     let part = read_step(file.as_bytes()).unwrap();
+    assert!(matches!(part.faces[1].surface, Surface::Offset(_)));
     // By reflection the y term in ∮(8 + y) ds cancels.
     let exact = 8. * (25.526_998_863_398_1 - std::f64::consts::TAU);
     close(part.face_mass(1).expect("slanted wall")[0], exact);

@@ -893,6 +893,10 @@ impl<'a> Chart<'a> {
         }
     }
 
+    pub(crate) fn has_positive_weights(&self) -> bool {
+        self.net.weights.iter().flatten().all(|&w| w > 0.0)
+    }
+
     pub fn control_bounds(&self) -> (V3, V3) {
         let (lo, hi) = self.net.control_bounds();
         let Some(s) = self.offset else {
