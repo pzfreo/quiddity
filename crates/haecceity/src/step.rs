@@ -819,9 +819,7 @@ impl Reader<'_> {
                     minor: t.minor_radius * mm,
                 }))
             }
-            // step-io 0.3 adds this conversion independently of conic support.
-            // Preserve haecceity's existing unresolved-surface behaviour for it.
-            SurfaceKind::Offset(_) => Ok(None),
+            SurfaceKind::Offset(o) => Ok(self.offset_surface(face, o)),
             _ => self.freeform(face, "OTHER"),
         }
     }
@@ -1086,6 +1084,100 @@ impl Reader<'_> {
             .collect()
     }
 
+    fn offset_surface(&self, face: &StepFace<'_>, o: &m::OffsetSurface) -> Option<Surface> {
+        let d = o.distance * self.to_mm;
+        if !d.is_finite() || !matches!(o.self_intersect, m::Logical::False) {
+            return None;
+        }
+        let basis = face.surface().basis_surface()?;
+        let mut surface = match basis.kind() {
+            SurfaceKind::LinearExtrusion(s) => self.ellipse_extrusion(face, s, d)?,
+            SurfaceKind::Revolution(_)
+            | SurfaceKind::BSplineWithKnots(_)
+            | SurfaceKind::Bezier(_)
+            | SurfaceKind::Uniform(_)
+            | SurfaceKind::QuasiUniform(_)
+            | SurfaceKind::Other("COMPLEX") => {
+                let net = self.placed_net(basis.to_nurbs()?)?;
+                net.regular_offset(d, matches!(basis.kind(), SurfaceKind::Revolution(_)))?;
+                net
+            }
+            _ => return None,
+        };
+        surface.offset = d;
+        Some(Surface::Freeform {
+            kind: "OFFSET",
+            surface: Box::new(surface),
+        })
+    }
+
+    // An unbounded extrusion has no standalone step-io patch. The profile
+    // has four exact rational quadrants. Its parallel curve generally doesn't.
+    fn ellipse_extrusion(
+        &self,
+        face: &StepFace<'_>,
+        s: &m::SurfaceOfLinearExtrusion,
+        d: f64,
+    ) -> Option<NurbsSurface> {
+        let Curve::Ellipse {
+            frame,
+            major,
+            minor,
+        } = self.curve(&s.swept_curve)?
+        else {
+            return None;
+        };
+        let (axis, magnitude) = self.raw_vector(&s.extrusion_axis)?;
+        let z = geom::unit(self.place_direction(axis))?;
+        let sense = geom::dot(z, frame.z);
+        // Only right cylinders. Growing is regular even past the smallest
+        // radius of curvature. Shrinking first folds at a major-axis tip.
+        if !(magnitude > 0.
+            && major >= minor
+            && minor > 0.
+            && geom::norm(geom::cross(z, frame.z)) < 1e-12
+            && -d * sense < minor * minor / major * (1. - 1e-12))
+        {
+            return None;
+        }
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        for bound in face.bounds() {
+            for edge in bound.edges() {
+                for vertex in [edge.start()?, edge.end()?] {
+                    let p = self.place_point(geom::scale(vertex.point()?.xyz(), self.to_mm));
+                    let h = geom::dot(geom::sub(p, frame.origin), z);
+                    lo = lo.min(h);
+                    hi = hi.max(h);
+                }
+            }
+        }
+        if lo >= hi {
+            return None;
+        }
+        let x = [1., 1., 0., -1., -1., -1., 0., 1., 1.];
+        let y = [0., 1., 1., 1., 0., -1., -1., -1., 0.];
+        let points = x
+            .into_iter()
+            .zip(y)
+            .map(|(x, y)| {
+                let p = frame.to_world([x * major, y * minor, 0.]);
+                [lo, hi].map(|h| geom::add(p, geom::scale(z, h))).to_vec()
+            })
+            .collect();
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        let weights = [1., w, 1., w, 1., w, 1., w, 1.]
+            .map(|w| vec![w; 2])
+            .to_vec();
+        NurbsSurface::new(
+            2,
+            1,
+            points,
+            weights,
+            vec![0., 0., 0., 1., 1., 2., 2., 3., 3., 4., 4., 4.],
+            vec![lo, lo, hi, hi],
+        )
+    }
+
     fn freeform(
         &self,
         face: &StepFace<'_>,
@@ -1184,25 +1276,26 @@ impl Reader<'_> {
                 }
             }
         }
+        Ok(self.placed_net(n).map(|surface| Surface::Freeform {
+            kind,
+            surface: Box::new(surface),
+        }))
+    }
+
+    fn placed_net(&self, n: step_io::scene::NurbsSurface) -> Option<NurbsSurface> {
         let place = |row: &Vec<[f64; 3]>| -> Vec<V3> {
             row.iter()
                 .map(|p| self.place_point(geom::scale(*p, self.to_mm)))
                 .collect()
         };
-        let Some(surface) = NurbsSurface::new(
+        NurbsSurface::new(
             n.degree_u,
             n.degree_v,
             n.control_points.iter().map(place).collect(),
             n.weights,
             n.knots_u,
             n.knots_v,
-        ) else {
-            return Ok(None);
-        };
-        Ok(Some(Surface::Freeform {
-            kind,
-            surface: Box::new(surface),
-        }))
+        )
     }
 
     // Retain a LINE's original direction ratios and placement: normalising before rotating

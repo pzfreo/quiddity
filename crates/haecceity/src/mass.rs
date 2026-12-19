@@ -733,7 +733,7 @@ fn uniform_linear_spans(surface: &Surface, along_v: bool) -> Option<crate::nurbs
     } else {
         (surface.degree_u, &surface.knots_u)
     };
-    if !clustered_linear(degree, knots) {
+    if surface.offset != 0. || !clustered_linear(degree, knots) {
         return None;
     }
     let (mut ku, mut kv) = (surface.knots_u.clone(), surface.knots_v.clone());
@@ -1918,8 +1918,32 @@ impl Part {
     /// whose senses were changed after import, keeps its signed volume, negative for an
     /// inside-out shell.
     pub fn solid_volume_refused(&self, solid: usize) -> bool {
-        self.shell_mass(&self.solids[solid].faces)
-            .is_some_and(|(v, a)| self.volume_refused(solid, v, a))
+        let faces = &self.solids[solid].faces;
+        match self.shell_mass(faces) {
+            Some((v, a)) => self.volume_refused(solid, v, a),
+            None => self.offset_gap(faces),
+        }
+    }
+
+    // Approximate trim curves can put a neighbouring cap or blend beyond
+    // the file's uncertainty. The offset still has its own face integral,
+    // but a strip between two different boundaries cannot recover the solid.
+    fn offset_gap(&self, faces: &[usize]) -> bool {
+        faces.iter().any(|&i| {
+            let face = &self.faces[i];
+            let s = &face.surface;
+            if !matches!(s, Surface::Freeform { kind: "OFFSET", .. }) {
+                return false;
+            }
+            let spans = self.face_closed_spans(i);
+            let precision = self.pole_precision();
+            face.loops.iter().flat_map(|l| &l.edges).any(|&(e, _)| {
+                self.edges[e].samples.iter().any(|&p| {
+                    !foot(s, spans, p, None, None)
+                        .is_some_and(|(u, v)| geom::dist(s.value(u, v), p) <= precision)
+                })
+            })
+        })
     }
 
     fn volume_refused(&self, solid: usize, volume: f64, area: f64) -> bool {
@@ -2098,6 +2122,9 @@ impl Part {
     /// edge's 3D curve where the shell can be closed ([`Part::shell_closure`], #670), so that
     /// the volume does not depend on that point.
     pub fn shell_mass(&self, faces: &[usize]) -> Option<(f64, f64)> {
+        if self.offset_gap(faces) {
+            return None;
+        }
         let (volume, area) = self.shell_mass_by(faces, |face| self.face_terms(face))?;
         let Some(closure) = self.shell_closure(faces) else {
             return Some((volume, area));

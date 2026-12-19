@@ -5,6 +5,8 @@
 
 use super::geom::{self, COORD_FLOOR, V3};
 
+mod offset;
+
 fn find_span(knots: &[f64], degree: usize, n: usize, t: f64) -> usize {
     // n = number of control points; valid spans are degree..n-1: the last whose knot is <= t.
     degree + knots[degree + 1..n.max(degree + 1)].partition_point(|&k| k <= t)
@@ -139,12 +141,16 @@ fn basis_and_lower_in<const N: usize>(
 /// The basis functions and their first derivatives at *t* in *span*.
 fn basis_and_derivative(knots: &[f64], degree: usize, span: usize, t: f64) -> (Basis, Basis) {
     let (n, lower) = basis_and_lower(knots, degree, span, t);
+    (n, differentiate(knots, degree, span, &lower))
+}
+
+fn differentiate(knots: &[f64], degree: usize, span: usize, lower: &Basis) -> Basis {
     let mut d = Basis {
         values: [0.0; MAX_DEGREE + 1],
         len: degree + 1,
     };
     if degree == 0 {
-        return (n, d);
+        return d;
     }
     // dN(i,p) = p (N(i,p-1) / (k[i+p]-k[i]) - N(i+1,p-1) / (k[i+p+1]-k[i+1])), N(·,p-1) from
     // the same pass.
@@ -158,7 +164,7 @@ fn basis_and_derivative(knots: &[f64], degree: usize, span: usize, t: f64) -> (B
             * (ratio(left, knots[i + degree] - knots[i])
                 - ratio(right, knots[i + degree + 1] - knots[i + 1]));
     }
-    (n, d)
+    d
 }
 
 /// Up to `MAX_DEGREE + 1` homogeneous Bézier control points, read as a slice.
@@ -563,7 +569,8 @@ impl NurbsCurve {
     }
 }
 
-/// A rational B-spline surface, control points indexed `[u][v]`.
+/// A rational B-spline basis, control points indexed `[u][v]`, optionally
+/// evaluated at a signed distance along its normal (itself non-rational).
 #[derive(Clone)]
 pub struct NurbsSurface {
     pub degree_u: usize,
@@ -572,6 +579,7 @@ pub struct NurbsSurface {
     pub weights: Vec<Vec<f64>>,
     pub knots_u: Vec<f64>,
     pub knots_v: Vec<f64>,
+    pub(crate) offset: f64,
     /// A sampled grid over the domain: seeds for inversion and ray intersection, built on
     /// first use so that reading a file pays nothing for surfaces no query touches.
     grid: std::sync::OnceLock<Grid>,
@@ -712,7 +720,7 @@ impl NurbsSurface {
     /// Express the same spline relative to a nearby origin before evaluating
     /// positions and derivatives. The parameter net and weights are unchanged.
     pub(crate) fn relative_to(&self, origin: V3) -> Option<Self> {
-        Self::new(
+        let mut local = Self::new(
             self.degree_u,
             self.degree_v,
             self.control_points
@@ -722,7 +730,9 @@ impl NurbsSurface {
             self.weights.clone(),
             self.knots_u.clone(),
             self.knots_v.clone(),
-        )
+        )?;
+        local.offset = self.offset;
+        Some(local)
     }
 
     pub(crate) fn transform_points(&mut self, point: impl Fn(V3) -> V3) {
@@ -761,6 +771,7 @@ impl NurbsSurface {
             weights,
             knots_u,
             knots_v,
+            offset: 0.,
             grid: std::sync::OnceLock::new(),
         })
     }
@@ -775,7 +786,15 @@ impl NurbsSurface {
                 hi[k] = hi[k].max(p[k]);
             }
         }
-        (lo, hi)
+        self.pad_bounds(lo, hi)
+    }
+
+    fn pad_bounds(&self, lo: V3, hi: V3) -> (V3, V3) {
+        if self.offset == 0. {
+            return (lo, hi);
+        }
+        let pad = [self.offset.abs(); 3];
+        (geom::sub(lo, pad), geom::add(hi, pad))
     }
 
     /// [`Self::control_bounds`] of the control points that weigh anywhere on `u` × `v`: by the
@@ -805,7 +824,7 @@ impl NurbsSurface {
                 }
             }
         }
-        (lo, hi)
+        self.pad_bounds(lo, hi)
     }
 
     fn grid(&self) -> &Grid {
@@ -890,6 +909,9 @@ impl NurbsSurface {
     }
 
     pub fn value(&self, u: f64, v: f64) -> V3 {
+        if self.offset != 0. {
+            return self.value_and_partials(u, v).0;
+        }
         let (u0, u1, v0, v1) = self.domain();
         let (u, v) = (u.clamp(u0, u1), v.clamp(v0, v1));
         let nu = self.control_points.len();
@@ -951,6 +973,14 @@ impl NurbsSurface {
 
     /// The point and its exact first partial derivatives (quotient rule on the homogeneous form).
     pub fn value_and_partials(&self, u: f64, v: f64) -> (V3, V3, V3) {
+        if self.offset != 0. {
+            self.partials::<true>(u, v).0
+        } else {
+            self.partials::<false>(u, v).0
+        }
+    }
+
+    fn partials<const OFFSET: bool>(&self, u: f64, v: f64) -> ((V3, V3, V3), f64) {
         let (u0, u1, v0, v1) = self.domain();
         let (u, v) = (u.clamp(u0, u1), v.clamp(v0, v1));
         let nu = self.control_points.len();
@@ -959,6 +989,17 @@ impl NurbsSurface {
         let sv = find_span(&self.knots_v, self.degree_v, nv, v);
         let (bu, du) = basis_and_derivative(&self.knots_u, self.degree_u, su, u);
         let (bv, dv) = basis_and_derivative(&self.knots_v, self.degree_v, sv, v);
+        let second = |knots: &[f64], degree, span, t| {
+            let lower = basis_and_derivative(knots, degree - 1, span, t).1;
+            differentiate(knots, degree, span, &lower)
+        };
+        let dd = OFFSET.then(|| {
+            (
+                second(&self.knots_u, self.degree_u, su, u),
+                second(&self.knots_v, self.degree_v, sv, v),
+            )
+        });
+        let (mut uu, mut uv, mut vv) = ([0.; 4], [0.; 4], [0.; 4]);
         let (mut a, mut a_u, mut a_v) = ([0.0; 4], [0.0; 4], [0.0; 4]);
         for i in 0..bu.len() {
             let ci = su - self.degree_u + i;
@@ -971,12 +1012,44 @@ impl NurbsSurface {
                     a[k] += bu[i] * bv[j] * h[k];
                     a_u[k] += du[i] * bv[j] * h[k];
                     a_v[k] += bu[i] * dv[j] * h[k];
+                    if let Some((duu, dvv)) = &dd {
+                        uu[k] += duu[i] * bv[j] * h[k];
+                        uv[k] += du[i] * dv[j] * h[k];
+                        vv[k] += bu[i] * dvv[j] * h[k];
+                    }
                 }
             }
         }
         let point = [a[0] / a[3], a[1] / a[3], a[2] / a[3]];
         let derive = |d: [f64; 4]| [0, 1, 2].map(|k| (d[k] - d[3] * point[k]) / a[3]);
-        (point, derive(a_u), derive(a_v))
+        let (x, y) = (derive(a_u), derive(a_v));
+        if !OFFSET {
+            return ((point, x, y), a[3]);
+        }
+        // n_i · S_j = -n · S_ij. The remaining quotient-rule terms in
+        // S_ij are tangent, so drop out of the second fundamental form.
+        use geom::{add, cross, dot, norm, scale, sub};
+        let normal = cross(x, y);
+        let area = norm(normal);
+        let n = scale(normal, 1. / area);
+        let curvature = |h| self.offset * dot(n, derive(h));
+        let (e, f, g) = (curvature(uu), curvature(uv), curvature(vv));
+        let adjust = |t, r, s| {
+            sub(
+                t,
+                scale(add(scale(cross(y, n), r), scale(cross(n, x), s)), 1. / area),
+            )
+        };
+        let (tx, ty) = (adjust(x, e, f), adjust(y, f, g));
+        // Both principal stretches must remain positive. A positive
+        // determinant alone would accept a patch folded in both directions.
+        if !(area > 1e-12 * norm(x) * norm(y)
+            && dot(x, tx) > 1e-12 * dot(x, x)
+            && dot(n, cross(tx, ty)) > 1e-12 * area)
+        {
+            return (([f64::NAN; 3], [f64::NAN; 3], [f64::NAN; 3]), f64::NAN);
+        }
+        ((add(point, scale(n, self.offset)), tx, ty), a[3])
     }
 
     pub fn invert(&self, p: V3, hint: Option<(f64, f64)>) -> (f64, f64) {
@@ -1546,6 +1619,9 @@ impl<'a> SurfaceEvaluation<'a> {
 
     pub(crate) fn weighted_partials(&mut self, u: f64, v: f64) -> ((V3, V3, V3), f64) {
         let surface = self.surface;
+        if surface.offset != 0. {
+            return surface.partials::<true>(u, v);
+        }
         let (u0, u1, v0, v1) = surface.domain();
         let (u, v) = (u.clamp(u0, u1), v.clamp(v0, v1));
         if !(u.is_finite() && v.is_finite()) {
@@ -1660,6 +1736,9 @@ impl<'a> SurfacePointEvaluation<'a> {
 
     pub(crate) fn value(&mut self, u: f64, v: f64) -> V3 {
         let surface = self.surface;
+        if surface.offset != 0. {
+            return surface.value(u, v);
+        }
         let (u0, u1, v0, v1) = surface.domain();
         let (u, v) = (u.clamp(u0, u1), v.clamp(v0, v1));
         if !(u.is_finite() && v.is_finite()) {

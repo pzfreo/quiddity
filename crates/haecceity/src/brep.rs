@@ -2211,6 +2211,7 @@ fn same_surface(a: &Surface, b: &Surface) -> bool {
             ak == bk
                 && a.degree_u == b.degree_u
                 && a.degree_v == b.degree_v
+                && a.offset == b.offset
                 && a.control_points == b.control_points
                 && a.weights == b.weights
                 && a.knots_u == b.knots_u
