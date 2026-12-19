@@ -824,6 +824,7 @@ impl NurbsSurface {
             && self.knots_v == other.knots_v
     }
 
+    #[inline]
     fn chart(&self) -> Chart<'_> {
         Chart::new(self, None)
     }
@@ -864,6 +865,7 @@ impl geom::Surface {
 }
 
 impl<'a> Chart<'a> {
+    #[inline]
     fn new(net: &'a NurbsSurface, offset: Option<&'a OffsetSurface>) -> Self {
         Self {
             net,
@@ -875,10 +877,12 @@ impl<'a> Chart<'a> {
         }
     }
 
+    #[inline]
     pub fn domain(&self) -> (f64, f64, f64, f64) {
         self.net.domain()
     }
 
+    #[inline]
     pub fn value(&self, u: f64, v: f64) -> V3 {
         match self.offset {
             Some(s) => s.value_and_partials(u, v).0,
@@ -886,6 +890,7 @@ impl<'a> Chart<'a> {
         }
     }
 
+    #[inline]
     pub fn value_and_partials(&self, u: f64, v: f64) -> (V3, V3, V3) {
         match self.offset {
             Some(s) => s.value_and_partials(u, v),
@@ -1055,6 +1060,7 @@ impl Chart<'_> {
 
 impl NurbsSurface {
     /// The point and its exact first partial derivatives (quotient rule on the homogeneous form).
+    #[inline]
     pub fn value_and_partials(&self, u: f64, v: f64) -> (V3, V3, V3) {
         self.partials::<false>(u, v).0
     }
