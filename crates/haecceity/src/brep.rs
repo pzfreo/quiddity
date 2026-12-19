@@ -394,6 +394,7 @@ pub(super) struct FaceCache {
     pub(super) mesh_loops: OnceLock<(Vec<usize>, Option<Vec<UvLoop>>)>,
     pub(super) uv_loops: OnceLock<Option<Vec<UvLoop>>>,
     pub(super) domain: OnceLock<Option<FaceDomain>>,
+    pub(super) closed_domain: OnceLock<Option<Box<FaceDomain>>>,
     pub(super) bounds: OnceLock<Bounds>,
     pub(super) mass: OnceLock<super::mass::FaceMass>,
     /// The loop directions the integration publishing `mass` applied (#591).
@@ -1591,7 +1592,7 @@ impl Part {
         let direction = geom::unit(direction)?;
         let mut lo = f64::INFINITY;
         let mut hi = f64::NEG_INFINITY;
-        for point in self.face_extreme_points(face, &[direction]) {
+        for point in self.face_extreme_points(face, &[direction], self.domain(face)) {
             let t = geom::dot(point, direction);
             if !t.is_finite() {
                 return None;
@@ -1604,7 +1605,7 @@ impl Part {
 
     fn compute_face_bounds(&self, face: usize) -> Bounds {
         let mut b = Bounds::empty();
-        for p in self.face_extreme_points(face, &AXES) {
+        for p in self.face_extreme_points(face, &AXES, self.domain(face)) {
             b.add(p);
         }
         b
@@ -1614,7 +1615,12 @@ impl Part {
     /// unit directions *dirs* (both senses): circle arcs' exact extremes and the interior
     /// extremes of doubly-curved faces (exact for spheres and tori, sampled for freeform
     /// surfaces) that lie on the face. Their extent along each direction is the face's.
-    pub(crate) fn face_extreme_points(&self, face: usize, dirs: &[V3]) -> Vec<V3> {
+    pub(crate) fn face_extreme_points(
+        &self,
+        face: usize,
+        dirs: &[V3],
+        domain: Option<&FaceDomain>,
+    ) -> Vec<V3> {
         let f = &self.faces[face];
         let mut out = Vec::new();
         // Where each edge's points start in `out`, to snap them knowing the edge's faces.
@@ -1705,7 +1711,7 @@ impl Part {
         }
         // Doubly-curved faces can bulge past their boundary: add their interior extremes that
         // lie on the face.
-        let Some(domain) = self.domain(face) else {
+        let Some(domain) = domain else {
             return out;
         };
         // A candidate counts where the face holds a neighbourhood of it (`holds`): one on the
@@ -1777,7 +1783,7 @@ impl Part {
         let mut lo = f64::INFINITY;
         let mut hi = f64::NEG_INFINITY;
         for &face in faces {
-            for p in self.face_extreme_points(face, &[d]) {
+            for p in self.face_extreme_points(face, &[d], self.domain(face)) {
                 let s = geom::dot(p, d);
                 lo = lo.min(s);
                 hi = hi.max(s);

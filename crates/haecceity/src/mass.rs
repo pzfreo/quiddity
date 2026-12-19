@@ -2101,7 +2101,8 @@ impl Part {
                     let mut edges = self.face_edges(face);
                     edges.sort_unstable();
                     edges.dedup();
-                    let grid = self.domain(face).map(|domain| {
+                    let domain = self.classification_domain(face);
+                    let grid = domain.map(|domain| {
                         let ((u0, u1), (v0, v1)) = (domain.u_range(), domain.v_range());
                         let at = |i: usize| (i as f64 + 0.5) / PLACEMENT_GRID as f64;
                         (0..PLACEMENT_GRID * PLACEMENT_GRID).filter_map(move |k| {
@@ -2122,7 +2123,7 @@ impl Part {
                                 .flat_map(|&e| self.edges[e].samples.iter().copied()),
                         )
                         .chain(grid.into_iter().flatten())
-                        .chain(self.face_extreme_points(face, directions));
+                        .chain(self.face_extreme_points(face, directions, domain));
                     // A point nearer a point inside than any outer face's surface (or box) is
                     // inside, as is one joined to it by a segment that cleanly crosses no outer
                     // face; only the others are classified.
