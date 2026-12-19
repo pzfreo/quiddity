@@ -12,18 +12,64 @@ pub(super) fn integrate_inner<const N: usize>(
     f: impl Fn(f64) -> Option<[f64; N]>,
     rule: IntegralRule,
 ) -> Option<([f64; N], f64)> {
+    integrate_inner_on(cuts, budget, f, rule, None)
+}
+
+/// On a cylinder the area density is constant, and a projected area density is
+/// constant along the axis or a first harmonic on angular panels of at most one
+/// radian. Even the degree-20 Taylor remainder there is below 1e−25 of amplitude.
+/// Keep the embedded check for all components, but no second rule is needed for area.
+pub(super) fn integrate_inner_on<const N: usize>(
+    cuts: &[f64],
+    budget: f64,
+    f: impl Fn(f64) -> Option<[f64; N]>,
+    rule: IntegralRule,
+    surface: Option<&Surface>,
+) -> Option<([f64; N], f64)> {
+    let constant_area = match surface {
+        Some(Surface::Cylinder { frame, .. }) => {
+            let first = geom::cross(frame.x, frame.z);
+            let second = geom::cross(frame.y, frame.z);
+            (geom::dot(first, first) - 1.).abs() <= 1e-14
+                && (geom::dot(second, second) - 1.).abs() <= 1e-14
+                && geom::dot(first, second).abs() <= 1e-14
+        }
+        _ => false,
+    };
     if !(budget.is_finite() && budget >= 0.) || cuts.is_empty() || cuts.len() > MAX_PANELS {
         return None;
     }
     if cuts.len() == 1 && cuts[0].is_finite() {
         return Some(([0.; N], 0.));
     }
+    let index = match rule.components {
+        Components::Prefix(_) => 0,
+        Components::Mass(indices) => indices[0],
+    };
     let eval = |a, b, depth| {
-        let (p, _) = kronrod_rule((), a, b, |(), t| f(t), rule)?;
+        let mut moments = PanelMoments::default();
+        let (p, _) = kronrod_rule(
+            (),
+            a,
+            b,
+            |(), at, node, weight| {
+                let value = f(at)?;
+                if !constant_area {
+                    moments.add(node, weight * value[index]);
+                }
+                Some(value)
+            },
+            rule,
+        )?;
         if !p.1.is_finite() || p.0.iter().any(|x| !x.is_finite()) {
             return None;
         }
-        Some((a, b, depth, p.0, p.1))
+        let error = if !constant_area && p.1 <= budget {
+            p.1.max(split_error(a, b, moments, index, &f)?)
+        } else {
+            p.1
+        };
+        Some((a, b, depth, p.0, error))
     };
     let mut panels = Vec::new();
     let mut heap = std::collections::BinaryHeap::new();
@@ -1021,6 +1067,20 @@ mod tests {
                 assert!(p.cache[0].mass.get().unwrap().method != BoundaryMethod::Projected);
             });
         }
+    }
+
+    #[test]
+    fn declared_quadratic_area_survives_a_cancelled_kronrod_difference() {
+        let density = |u: f64| {
+            let slope = 1.5095219760903635 + 20. * (2. * u - 1.);
+            Some([slope.hypot(1.)])
+        };
+        let rule = IntegralRule {
+            components: Components::Prefix(1),
+            observe_mass: None,
+        };
+        let ([area], _) = integrate_inner(&[0., 1.], 1e-11, density, rule).unwrap();
+        assert!((area - 10.161624931776833).abs() < 1e-11, "{area}");
     }
 
     #[test]
