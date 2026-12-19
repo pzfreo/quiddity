@@ -2642,6 +2642,41 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_dome_can_continue_below_the_ball() {
+        // Box [-1,1]² × [-3,2] with its top clipped by the upper
+        // hemisphere of radius 2. The lower four corners lie outside it.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/domed_box.step");
+        let part = crate::step::read_step_file(&path).unwrap();
+        let body = Classifier::for_solid(&part, 0);
+        let p = Probe::Box(Bounds {
+            min: [-5., -5., -2.9],
+            max: [5., 5., 1.95],
+        });
+        // Integrate 2.9 + min(1.95, sqrt(4 - x² - y²)) over the square.
+        let v = common_volume(&body, &p).unwrap();
+        assert!((v / 18.8721497126 - 1.).abs() < 1e-6, "{v}");
+    }
+
+    #[test]
+    fn a_narrow_box_through_offset_barrels() {
+        // Union of perpendicular cylinders of length 10, radius 1 along
+        // x and radius 0.8 along z with its axis offset by 0.5 along y.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/offset_cross.step");
+        let part = crate::step::read_step_file(&path).unwrap();
+        let body = Classifier::for_solid(&part, 0);
+        let p = Probe::Box(Bounds {
+            min: [-0.85, 0.3, -1.2],
+            max: [0.85, 0.6, 1.2],
+        });
+        // At fixed y, the union of two strips has area 1.7 h + 2.4 w - h w,
+        // with h = 2 sqrt(1 - y²) and w = 2 sqrt(0.64 - (y - 0.5)²).
+        let v = common_volume(&body, &p).unwrap();
+        assert!((v / 1.2031657691822553 - 1.).abs() < 1e-6, "{v}");
+    }
+
+    #[test]
     fn a_sphere_just_entering_a_torus_end_disk_is_not_empty() {
         let bend = quarter_torus(100.);
         let ball = test_ball([-2.928235510167, 392.32398565577, 58.83751387057], 10.);
