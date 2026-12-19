@@ -259,6 +259,26 @@ fn inset_in(s: &Classifier<'_>, p: &Probe<'_>, stop: Stop<'_>, w: bool, c: CutRe
     Some(res)
 }
 
+// Drawing in the two endpoints of every chord removes a sharp cone
+// tip much farther back than the coordinate tolerance. Check a complete
+// pointed probe on its true intervals before certifying absence.
+fn empty_volume_with(s: &Classifier<'_>, p: &Probe<'_>, c: CutRef<'_>) -> Option<f64> {
+    if let Probe::Solid(r) = p
+        && r.faces.len() == 2
+        && let Some(frame) = r.faces.iter().find_map(|&i| match r.part.faces[i].surface {
+            Surface::Cone { frame, .. } => Some(frame),
+            _ => None,
+        })
+        && matches!(
+            curved::Section::of(&Side::of_solid(r, &r.bounds(), None), frame),
+            Some(curved::Section::Cone { .. })
+        )
+    {
+        return Some(shared_in(s, p, 0., &|_| false, false, c)?.0[0]);
+    }
+    Some(0.)
+}
+
 /// The volume *probe* shares with the material classified by *solid*.
 /// Where solids overlap, their common material counts once. Ambiguous solid
 /// ownership or a solid probe spanning several solids gives `None`.
@@ -271,7 +291,10 @@ fn inset_in(s: &Classifier<'_>, p: &Probe<'_>, stop: Stop<'_>, w: bool, c: CutRe
 /// allows up to two million lines and requires resolved surface extrema
 /// and converged quadrature.
 ///
-/// Emptiness and fullness are decided exactly, on the probe drawn in by `COORD_FLOOR`: if no
+/// A ball against a ring sector is measured directly in meridian planes when
+/// its disks are nested. A pointed cone probe also checks an apparently empty
+/// tip on the original chords. Otherwise emptiness and fullness are decided
+/// on the probe drawn in by `COORD_FLOOR`: if no
 /// material reaches that interior the probe is empty, and if no air does it is full, the part of
 /// it outside the solid's box counting as air. Material
 /// or air that reaches no deeper than the coordinate tolerance is where the probe's boundary
@@ -283,10 +306,13 @@ fn inset_in(s: &Classifier<'_>, p: &Probe<'_>, stop: Stop<'_>, w: bool, c: CutRe
 /// centre the classifier cannot place, or a solid probe whose own volume is unknown. An
 /// unanswered line is never read as air.
 pub fn common_volume(solid: &Classifier<'_>, probe: &Probe<'_>) -> Option<f64> {
+    if let Some(pair) = curved::BallSector::of(solid, probe) {
+        return pair.volume();
+    }
     let run = |c: CutRef<'_>| {
         let ([material, air], _) = inset_in(solid, probe, &|_| false, false, c)?;
         if material == 0.0 {
-            Some(0.0)
+            empty_volume_with(solid, probe, c)
         } else if air == 0.0 {
             airless_volume_with(solid, probe, c)
         } else {
@@ -306,6 +332,11 @@ pub fn common_volume(solid: &Classifier<'_>, probe: &Probe<'_>) -> Option<f64> {
 /// left the volume unanswered:
 /// the first pass is finished before an at-most answer stands on it.
 pub fn fills_at_most(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> bool {
+    if let Some(pair) = curved::BallSector::of(solid, probe) {
+        return pair
+            .volume()
+            .is_some_and(|v| v / pair.probe_volume <= limit);
+    }
     let Some(whole) = probe_volume(probe).filter(|&v| v > 0.0) else {
         return false;
     };
@@ -328,7 +359,7 @@ pub fn fills_at_most(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> b
             return false;
         };
         if material == 0.0 {
-            return at_most(Some(0.0));
+            return at_most(empty_volume_with(solid, probe, c));
         }
         if air == 0.0 && !short {
             return at_most(airless_volume_with(solid, probe, c));
@@ -338,7 +369,7 @@ pub fn fills_at_most(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> b
             Some(([m, _], false)) if at_most(Some(m)) => {
                 !short
                     || match inset_in(solid, probe, &|_| false, false, c) {
-                        Some(([0.0, _], _)) => at_most(Some(0.0)),
+                        Some(([0.0, _], _)) => at_most(empty_volume_with(solid, probe, c)),
                         Some(([_, 0.0], _)) => at_most(airless_volume_with(solid, probe, c)),
                         Some(_) => true,
                         None => false,
@@ -2645,8 +2676,8 @@ pub(crate) mod tests {
     fn a_dome_can_continue_below_the_ball() {
         // Box [-1,1]² × [-3,2] with its top clipped by the upper
         // hemisphere of radius 2. The lower four corners lie outside it.
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/domed_box.step");
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/domed_box.step");
         let part = crate::step::read_step_file(&path).unwrap();
         let body = Classifier::for_solid(&part, 0);
         let p = Probe::Box(Bounds {

@@ -713,6 +713,187 @@ fn inside_ball(edge: &crate::brep::Edge, centre: V3, radius: f64) -> bool {
     }
 }
 
+// A small ball meeting a ring sector can leave a lens thinner than the
+// coordinate inset. Integrate in meridian planes through the ring axis.
+// The whole sector also has a closed-form volume: disk area times arc length.
+pub(super) struct BallSector {
+    major: f64,
+    minor: f64,
+    ball: f64,
+    rho: f64,
+    height: f64,
+    angles: Span,
+    pub(super) probe_volume: f64,
+}
+
+impl BallSector {
+    pub(super) fn of(solid: &Classifier<'_>, probe: &Probe<'_>) -> Option<Self> {
+        let Probe::Solid(tool) = probe else {
+            return None;
+        };
+        if !solid.members.as_deref()?.is_empty() {
+            return None;
+        }
+        let body = solid.rays();
+        let (bend, sphere) = match (body.faces.len(), tool.faces.len()) {
+            (3, 1) => (body, tool),
+            (1, 3) => (tool, body),
+            _ => return None,
+        };
+        let frame = bend
+            .faces
+            .iter()
+            .find_map(|&i| match bend.part.faces[i].surface {
+                Surface::Torus { frame, .. } => Some(frame),
+                _ => None,
+            })?;
+        let section = |r: &RayCaster<'_>| Section::of(&Side::of_solid(r, &r.bounds(), None), frame);
+        let Section::Round {
+            major,
+            radius: minor,
+            planes,
+            centre,
+        } = section(bend)?
+        else {
+            return None;
+        };
+        let &[(a, _), (b, _)] = planes.as_slice() else {
+            return None;
+        };
+        let Section::Round {
+            radius: ball,
+            centre: p,
+            major: 0.,
+            ..
+        } = section(sphere)?
+        else {
+            return None;
+        };
+        let [x, y, height] = sub(p, centre);
+        let rho = x.hypot(y);
+        if ball >= minor || ball >= rho || major <= minor {
+            return None;
+        }
+        let sweep = norm(cross(a, b)).atan2(-dot(a, b));
+        if sweep == 0. {
+            return None;
+        }
+        let probe_volume = if tool.faces.len() == 1 {
+            4. * PI * ball.powi(3) / 3.
+        } else {
+            PI * minor * minor * major * sweep
+        };
+        // Angle zero points at the ball centre. All visible meridians
+        // have positive cosine, so each end plane clips tan(theta)
+        // by one linear inequality.
+        let limit = (ball / rho).asin();
+        let (mut lo, mut hi) = (-limit, limit);
+        for [u, v, _] in [a, b] {
+            let c = u * x + v * y;
+            let s = v * x - u * y;
+            if s > 0. {
+                hi = hi.min((-c / s).atan());
+            } else if s < 0. {
+                lo = lo.max((-c / s).atan());
+            } else if c > 0. {
+                hi = lo;
+            }
+        }
+        Some(Self {
+            major,
+            minor,
+            ball,
+            rho,
+            height,
+            angles: (lo, hi),
+            probe_volume,
+        })
+    }
+
+    fn disks(&self, theta: f64) -> (f64, f64, f64) {
+        let (s, c) = theta.sin_cos();
+        let x = self.rho * c;
+        let offset = self.rho * s;
+        let r = ((self.ball - offset) * (self.ball + offset)).max(0.).sqrt();
+        (x, r, (self.major - x).hypot(self.height))
+    }
+
+    pub(super) fn volume(&self) -> Option<f64> {
+        let (lo, hi) = self.angles;
+        if hi <= lo {
+            return Some(0.);
+        }
+        let m = self.minor;
+        // As |theta| increases, the ball's disk shrinks faster than
+        // its centre moves (rho > ball). Hence the disks are nested.
+        // There is at most one transition on each side, to disjoint
+        // disks or to complete containment in the meridian disk.
+        let mut left = 0.;
+        let mut right = (self.ball / self.rho).asin();
+        if lo == -right && hi == right && self.disks(0.).2 + self.ball <= m {
+            return Some(4. * PI * self.ball.powi(3) / 3.);
+        }
+        for _ in 0..54 {
+            let mid = (left + right) * 0.5;
+            let (_, r, d) = self.disks(mid);
+            if (d - m).abs() < r {
+                left = mid;
+            } else {
+                right = mid;
+            }
+        }
+        let moment = |theta| {
+            let (x, r, d) = self.disks(theta);
+            let depth = (m - d) + r;
+            let value = if depth <= 0. {
+                0.
+            } else if d + r <= m {
+                PI * r * r * x
+            } else {
+                // First radial moment of two opposing circular caps.
+                // The offsets of their centroids from their respective
+                // centres cancel because the common chord is the same.
+                let h = depth / (2. * d);
+                self.major * segment(m, h * (d + r - m)) + x * segment(r, h * (d + m - r))
+            };
+            [value, 0.]
+        };
+        let failed = Cell::new(false);
+        // Keep even a very short contact interval. Coalescing angles
+        // on the scale of the full sweep could erase the entire lens.
+        let rule = Rule::Adaptive(0., &failed);
+        let mut value = 0.;
+        let mut start = lo;
+        for end in [-left, 0., left, hi] {
+            let end = end.min(hi);
+            if end > start {
+                value += rule.interval(&moment, start, end, 1)[0];
+                start = end;
+            }
+        }
+        // The closest meridian has the largest disk. A positive overlap
+        // there must occupy an open interval of angles.
+        let (_, r, d) = self.disks(0_f64.clamp(lo, hi));
+        if value == 0. && d - m < r {
+            return None;
+        }
+        (!failed.get() && value.is_finite()).then_some(value)
+    }
+}
+
+fn segment(r: f64, h: f64) -> f64 {
+    let a = (r - h).clamp(-r, r);
+    let b = (h * (2. * r - h)).max(0.).sqrt();
+    let t = b.atan2(a);
+    // t - sin(2t)/2 loses the lens at a shallow tangency.
+    let area = if t < 0.01 {
+        t.powi(3) * (2. / 3. + t * t * (-2. / 15. + t * t * (4. / 315.)))
+    } else {
+        t - t.sin() * t.cos()
+    };
+    r * r * area
+}
+
 impl Section {
     pub(super) fn cross(side: &Side<'_>, frame: Frame) -> Option<Self> {
         if side.curved_faces.is_empty()
