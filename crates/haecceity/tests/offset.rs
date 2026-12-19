@@ -59,6 +59,40 @@ fn shrunk_face_mass_uses_parallel_curve() {
 }
 
 #[test]
+fn slanted_trim_reaches_above_the_seam() {
+    // Shear the top rim onto z = 9 + y. Use the 3D spline directly,
+    // dropping the old horizontal pcurves. The seam stays at y = 0.
+    let mut file = SHRUNK.replace("#915,#915,#939", "#915,#915,#940");
+    for (from, to) in [
+        ("#939 =", "#940 ="),
+        ("#1111 =", "#1638 ="),
+        ("#1643 =", "#1816 ="),
+    ] {
+        file.replace_range(file.find(from).unwrap()..file.find(to).unwrap(), "");
+    }
+    file = file.replace(
+        "#1641 = DIRECTION('',(0.,0.,1.))",
+        "#1641 = DIRECTION('',(0.,-1.,1.))",
+    );
+    let rim = file.find("#941 =").unwrap()..file.find("#1638 =").unwrap();
+    let mut tilted = String::new();
+    for line in file[rim.clone()].lines() {
+        let xy = line.strip_suffix(",9.));").unwrap();
+        let y: f64 = xy.rsplit_once(',').unwrap().1.parse().unwrap();
+        tilted.push_str(&format!("{xy},{:?}));\n", 9. + y));
+    }
+    file.replace_range(rim, &tilted);
+    let part = read_step(file.as_bytes()).unwrap();
+    // By reflection the y term in ∮(8 + y) ds cancels.
+    let exact = 8. * (25.526_998_863_398_1 - std::f64::consts::TAU);
+    close(part.face_mass(1).expect("slanted wall")[0], exact);
+    let moments = part.face_moments(1).unwrap();
+    close(moments.area, exact);
+    // Each vertical generator is centred at z = 5 + y/2.
+    close(moments.centroid[2], 5. + 0.5 * moments.centroid[1]);
+}
+
+#[test]
 fn flat_elliptic_cylinder_grown() {
     check_gap(
         include_str!("fixtures/offset/flat-elliptic-cylinder-grown.step"),
