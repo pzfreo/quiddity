@@ -11,10 +11,12 @@ from elapsed time, face size, spline degree or a large parent-panel error.
 geometry caches, and sense repairs also replace the face caches. The mass
 cache introduced by the existing shared moment/mass integration retains its own rule.
 
-Within one face integral, the NURBS evaluator borrows one immutable surface and
-retains each axis's last basis and derivative by the exact bits of its clamped
-parameter. A changed span pair rebuilds the homogeneous control block; non-finite
-parameters use the uncached path. Reuse preserves u/v/component accumulation order,
+Within one face integral, the NURBS evaluator borrows one immutable surface. It
+retains the last outer basis and derivative and up to 256 inner ones, since many
+boundary points use the same inner knot spans. A hit requires an exact match of the
+clamped parameter bits. A collision recomputes the entry. A changed span pair
+rebuilds the homogeneous control block. Non-finite parameters use the uncached
+path. Reuse preserves u/v/component accumulation order,
 quadrature nodes, convergence criteria and refusal conditions. These operands are
 discarded with the integral.
 
@@ -66,17 +68,54 @@ The checked along-v trial also applies to eligible spline faces with degree one 
 two v control points per row, equal weights within each row, and varying weights across u.
 This lets the adaptive outer rule resolve variation along the rational profile. The half-panel
 comparison samples the same primitive in two ways and can detect disagreement at those nodes.
-Both rules can miss variation between their nodes. If the two along-v trials fail, the stock
-projected path still integrates each spline knot span with one fixed 16-point Gauss panel.
-The outer error estimate can miss a bias shared by all of those inner panels.
+Both rules can miss variation between their nodes. When #357 landed, the stock
+projected path used one fixed 16-point Gauss panel per spline knot span after the
+two along-v trials failed. The outer estimate could miss a bias shared by all those panels.
 
 Degree elevation, insertion of a v knot, and changes to the v weights can exclude even the
-same physical rectangle. The unchecked rule can also under-resolve non-rational surfaces.
+same physical rectangle. The unchecked rule also under-resolved non-rational surfaces.
 On the 40 brep-conformance height-field slabs, the largest face-area discrepancy against
 composite tensor quadrature was 1.27e-6 relative (6.68e-5 mm² absolute). Trials of a general
 embedded check resolved the slab areas but exceeded existing work budgets for already accurate
 faces, and refused previously measured corpus integrals. The along-v extension remains limited
-to the parameterization above.
+to the parameterization above, excluding clustered linear u spans as described below.
+
+## Checking inner panels before acceptance (#769)
+
+The last two coefficients of the 16-point interpolant can vanish by symmetry
+and cancellation. A difference of two quadrature sums can also vanish while
+both are wrong. On projected splines, after the tail test, compare the area
+and its first two moments in the panel coordinate with a 14-point Gauss rule
+on each half. On declared splines, make the same comparison once the embedded
+error fits the budget. A failed comparison counts against the error budget even
+when further subdivision is unavailable. This is a numerical check. No fixed
+set of nodes can certify an arbitrary degree or an unresolved trim.
+
+On a single spline span let H = (W S, W) have degree p in the inner coordinate u.
+The signed 3-by-3 minors of (H, Hᵤ, Hᵥ) give the components of W³ (Sᵤ × Sᵥ).
+The degree is at most 3p−2 because the leading coefficient vectors of H and Hᵤ
+are proportional. Thus eight samples through cubic, or sixteen through quintic,
+determine these polynomials and W. At each of the 28 other nodes, evaluate
+the polynomials first, then take the norm and divide by W³. Symmetry or a
+vanishing tail in the sampled **norm** cannot erase a polynomial mode of the
+vector. This gives the same check in exact arithmetic. Use direct evaluations
+for higher degrees, narrow panels, projected signed densities, poor weight
+ratios or reconstructed discrepancies exceeding 1e-13 of panel area.
+
+Declared planes already integrate polynomial densities exactly. On a circular
+cylinder the two transverse derivatives crossed with the axis form an
+orthonormal pair up to the frame tolerance of 1e-14. Area density is constant
+to that tolerance. A signed projection is constant along the axis or a first
+harmonic in the angle. On panels of at most one radian, the degree-20 Taylor
+remainder is at most 0.5²¹ / 21! times the amplitude. Kronrod integrates that
+polynomial exactly, so these cylinders keep the embedded test alone.
+
+For clustered linear knots, subtracting nearby parameters can destroy the
+fractional position within a span. Keep this direction inside the projected
+integral. On a complete open linear span with exact knot endpoints, the two
+homogeneous basis functions are 1−t and t in the local fraction t. Mapping the
+span to unit length scales the derivative and differential inversely, preserving
+the integral, including with rational weights. Trims stay in the original domain.
 
 ## A certificate for an inevitable refusal
 
