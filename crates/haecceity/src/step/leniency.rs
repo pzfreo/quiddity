@@ -7,6 +7,11 @@ use std::collections::{HashMap, HashSet};
 /// BREP_WITH_VOIDS id -> original plain shell id at each void position, if any.
 pub(super) type PlainVoids = HashMap<u64, Vec<Option<u64>>>;
 
+/// A candidate only. The assembled shell still has to pass `orient`.
+pub(super) fn plain_shell(graph: &impl RecordGraph, target: u64) -> bool {
+    graph.kind(target) == Some("CLOSED_SHELL")
+}
+
 /// step-io already normalizes scalar REALs and missing required labels. Its
 /// list reader is strict. Follow only declared aggregate and defined types,
 /// never infer a type from a neighbour, a SELECT or the spelling of a value.
@@ -58,7 +63,7 @@ pub(super) fn repair(
                     if !seen.insert(target) {
                         return None;
                     }
-                    if graph.kind(target) == Some("CLOSED_SHELL") {
+                    if plain_shell(graph, target) {
                         // Forward transports the faces as written. Only orient() decides
                         // the sense, after placement, topology and trims are available.
                         *shell = Some(target);

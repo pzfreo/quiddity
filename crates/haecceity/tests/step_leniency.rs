@@ -6,6 +6,49 @@ use std::f64::consts::PI;
 const SPHERE: &str = include_str!("fixtures/q789/sphere-hollowed.step");
 const BOX: &str = include_str!("fixtures/q789/box-hollowed.step");
 
+#[cfg(feature = "manifest")]
+mod manifest {
+    use super::BOX;
+    use haecceity::step::{StepFile, manifest::ScanOptions, manifest::scan};
+    use std::io::Cursor;
+
+    #[test]
+    fn plain_void_manifest_matches_whole_file() {
+        let whole = StepFile::read(BOX.as_bytes()).unwrap();
+        let options = ScanOptions::default()
+            .with_chunk_size(7)
+            .with_no_product_hashes(true);
+        let m = scan(Cursor::new(BOX.as_bytes()), &options).unwrap();
+        assert!(m.refusals.is_empty());
+        assert_eq!(m.assemblies, whole.assemblies);
+        assert_eq!(m.products.len(), whole.parts.len());
+        assert_eq!(m.products.len(), 1);
+        let (p, d) = (&m.products[0], &whole.parts[0]);
+        assert_eq!(p.product_definition, d.product_definition);
+        assert_eq!(p.shape, d.shape);
+        assert_eq!(p.name, d.name);
+        assert_eq!(p.product_id, d.product_id);
+        assert_eq!(p.faces, d.faces);
+        assert_eq!(p.edge_count as usize, d.edges.len());
+        assert_eq!(m.instances.len(), 1);
+        assert_eq!(m.instances[0].product, p.id);
+        assert!(m.instances[0].path.is_empty());
+    }
+
+    #[test]
+    fn open_plain_void_manifest_keeps_the_read_error() {
+        let open = BOX.replace(",#315)", ")");
+        let bytes = open.as_bytes();
+        let reason = StepFile::read(bytes).err().unwrap().to_string();
+        assert!(
+            reason.contains("open") && reason.contains("#316"),
+            "{reason}"
+        );
+        let error = scan(Cursor::new(bytes), &ScanOptions::default()).unwrap_err();
+        assert_eq!(error.to_string(), reason);
+    }
+}
+
 fn mass(part: &haecceity::brep::Part, solid: usize, volume: f64, area: f64) {
     let (v, a) = part.solid_mass(solid).unwrap();
     for (got, want) in [(v, volume), (a, area)] {

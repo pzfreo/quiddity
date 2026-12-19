@@ -191,6 +191,7 @@ fn ids_of_kind(
 
 struct Plan {
     product: Product,
+    plain_void: bool,
     sdrs: Vec<u64>,
     representations: Vec<u64>,
     /// Every representation reached from `representations` through shape-representation
@@ -316,7 +317,7 @@ fn plans(
                 "part #{pd}: not exactly one represented product definition shape"
             )));
         };
-        let faces = face_list(graph, &solids)?;
+        let (faces, plain_void) = face_list(graph, &solids)?;
         let mut visited: Vec<_> = visited.into_iter().collect();
         visited.sort_unstable();
         let mut skeleton = HashSet::new();
@@ -338,6 +339,7 @@ fn plans(
         product_reps.extend(visited.iter().copied());
         let p = result.len();
         result.push(Plan {
+            plain_void,
             product: Product {
                 id: format!("p{p}"),
                 product_definition: pd,
@@ -420,13 +422,17 @@ fn plans(
         },
     ))
 }
-fn face_list(graph: &BTreeMap<u64, RawEntity>, solids: &[u64]) -> Result<Vec<u64>, StepError> {
+fn face_list(
+    graph: &BTreeMap<u64, RawEntity>,
+    solids: &[u64],
+) -> Result<(Vec<u64>, bool), StepError> {
     let get = |id| {
         graph
             .get(&id)
             .ok_or_else(|| failure(format!("missing topology root #{id}")))
     };
     let mut shells = Vec::new();
+    let mut plain_void = false;
     for &id in solids {
         let e = get(id)?;
         let a = attributes(e);
@@ -437,7 +443,10 @@ fn face_list(graph: &BTreeMap<u64, RawEntity>, solids: &[u64]) -> Result<Vec<u64
                 shells.push(shell);
             }
             for void in list(a.get(2)) {
-                if let Some(shell) = reference(attributes(get(void)?).get(2)) {
+                if name(e) == "BREP_WITH_VOIDS" && leniency::plain_shell(graph, void) {
+                    shells.push(void);
+                    plain_void = true;
+                } else if let Some(shell) = reference(attributes(get(void)?).get(2)) {
                     shells.push(shell);
                 }
             }
@@ -447,7 +456,7 @@ fn face_list(graph: &BTreeMap<u64, RawEntity>, solids: &[u64]) -> Result<Vec<u64
     for shell in shells {
         faces.extend(list(attributes(get(shell)?).get(1)));
     }
-    Ok(faces)
+    Ok((faces, plain_void))
 }
 struct Hashed<R> {
     inner: R,
@@ -769,8 +778,24 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
         .map(|(&root, &tag)| (root, tag))
         .collect();
     let mut fetches = Vec::new();
+    // The usual empty shells suffice for placement, but cannot prove closure
+    // or signed volume. Carry only affected products' geometry through the
+    // existing second pass, leaving source ranges and hashes untouched.
+    let validate = plans.iter().any(|p| p.plain_void);
+    let mut keep_shells = HashSet::new();
     for slot in index.file_slots() {
-        let for_assembly = fetch_set.contains(&slot);
+        let mut for_assembly = fetch_set.contains(&slot);
+        if validate {
+            owners.each(owners.labels[slot as usize], |p| {
+                if plans[p].plain_void {
+                    if index.kind(slot) == Kind::Shell {
+                        keep_shells.insert(slot);
+                    } else if !index.kind(slot).retained() {
+                        for_assembly = true;
+                    }
+                }
+            });
+        }
         let for_shared = index.kind(slot).geometry() && shared.contains_key(&index.root_read(slot));
         if for_assembly || for_shared {
             fetches.push(Fetch {
@@ -803,13 +828,29 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
         options.no_product_hashes,
     )?;
     let assemblies = super::super::assemblies(&graph);
-    let (model, placement_graph, report) = placement_model(&graph, &index, &extra, &fetch_set)?;
+    let bytes = placement_document(&graph, &index, &extra, &fetch_set, &keep_shells)?;
     drop(extra);
     let PlacedProducts {
         products,
         instances,
         renumber: old_to_new,
-    } = place_products(&model, &placement_graph, &report, products, options)?;
+    } = if validate {
+        // Use the whole reader's retry and geometry checks, including the
+        // refusal reason, before publishing any inferred void's faces.
+        let parsed = Parsed::owned(bytes)?;
+        build(&parsed, Scope::Placed)?;
+        place_products(
+            &parsed.model,
+            &parsed.graph,
+            &parsed.report,
+            products,
+            options,
+        )?
+    } else {
+        let graph = step_io::parser::parse(bytes.as_slice()).map_err(failure)?;
+        let (model, report) = step_io::read(bytes.as_slice()).map_err(failure)?;
+        place_products(&model, &graph, &report, products, options)?
+    };
     let refusals = refusals(&mut index, &plans, &shared_sets, &shared_edges, &old_to_new)?;
     let mut manifest = Manifest {
         product_index: HashMap::new(),
@@ -978,8 +1019,8 @@ fn second_pass(
     })
 }
 
-struct PlacementWalk<'a, 'b> {
-    ids: &'a FileIds<'b>,
+struct PlacementWalk<'a, 'b, G: RecordGraph> {
+    ids: &'a FileIds<'b, G>,
     product_index: HashMap<u64, usize>,
     seen: Vec<bool>,
     order: Vec<usize>,
@@ -988,7 +1029,7 @@ struct PlacementWalk<'a, 'b> {
     limit: usize,
     to_mm: f64,
 }
-impl PlacementWalk<'_, '_> {
+impl<G: RecordGraph> PlacementWalk<'_, '_, G> {
     fn visit(
         &mut self,
         def: step_io::scene::ProductDef<'_>,
@@ -1054,7 +1095,7 @@ struct PlacedProducts {
 }
 fn place_products(
     model: &m::StepModel,
-    graph: &step_io::parser::Graph,
+    graph: &impl RecordGraph,
     report: &step_io::Report,
     products: Vec<Product>,
     options: &ScanOptions,
