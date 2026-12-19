@@ -71,6 +71,23 @@ pub(super) fn axes(a: &Side<'_>, b: &Side<'_>, probe: &Probe<'_>, inset: f64) ->
         .chain(faces(b))
         .all(|s| matches!(s, Surface::Sphere { .. }))
     {
+        // A single plane (or parallel pair) leaves complete disk
+        // sections. Slice normal to it so a shallow cap never requires
+        // subtracting almost coincident arcs across its narrow width.
+        let mut walls = faces(a).chain(faces(b));
+        if let Some(Surface::Sphere { frame, radius }) = walls.next()
+            && walls.next().is_none()
+        {
+            let mut normals = a.planes.iter().chain(&b.planes).filter_map(|&(n, d, ..)| {
+                ((dot(n, frame.origin) - d).abs() < *radius).then_some(n)
+            });
+            if let Some(z) = normals.next()
+                && normals.all(|n| norm(cross(n, z)) < PARALLEL)
+            {
+                let x = geom::default_x_axis(z);
+                return Some(Frame::new(f.origin, x, cross(z, x), z));
+            }
+        }
         // On a clipped ball, align the sweep with its cutting planes.
         // In an oblique view rays can graze a rim and lose one endpoint.
         if !a.curved_faces.is_empty()
