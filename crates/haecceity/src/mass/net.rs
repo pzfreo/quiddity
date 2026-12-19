@@ -742,6 +742,34 @@ impl Part {
         }
     }
 
+    /// A circle swept about an axis in its plane, with its centre off that axis.
+    /// Away from the poles a point determines its meridian uniquely: the two
+    /// candidate radii r and -r cannot both lie on the circle at the same height.
+    pub(super) fn circular_meridian(&self, face: usize) -> bool {
+        use crate::brep::{RawProfile, SweptSource};
+        let Some(SweptSource::Revolution {
+            profile:
+                RawProfile::Circle {
+                    origin,
+                    frame,
+                    radius,
+                },
+            location,
+            axis: Some(axis),
+            ..
+        }) = self.face_swept(face)
+        else {
+            return false;
+        };
+        let (Some(n), Some(z)) = (frame.axis.and_then(geom::unit), geom::unit(*axis)) else {
+            return false;
+        };
+        let centre = geom::sub(*origin, *location);
+        geom::dot(n, z).abs() <= 1e-12
+            && geom::dot(n, centre).abs() <= 1e-12 * radius
+            && geom::norm(geom::cross(centre, z)) > 1e-7 * radius
+    }
+
     /// Whether `line`, the polyline standing for edge `e` on the face's surface, and the
     /// exact edge curve turn a different number of times round a periodic parameter. The
     /// integration unwraps the polyline by the nearest turn between consecutive points, which
@@ -787,33 +815,50 @@ impl Part {
             }
         };
         let exact: Vec<V3> = steps.iter().map(|&t| ed.curve.value(t)).collect();
-        let walk = |points: &[V3], k: usize, period: f64| -> Option<f64> {
-            let (mut previous, mut total) = (None::<f64>, 0.0);
+        // Invert each sample once for both periodic coordinates. Only seed from the
+        // last sample where the meridian is unique, and check the fit even there.
+        let meridian = self.circular_meridian(face);
+        let walk = |points: &[V3]| -> Option<[f64; 2]> {
+            let (mut previous, mut total) = (None::<[f64; 2]>, [0.; 2]);
             for &p in points {
-                let (u, v) = surface.parameters(p, None)?;
-                let (su, sv) = surface.partials(u, v);
                 let scale = 1.0 + geom::norm(p);
+                let (uv, su, sv) = match surface {
+                    Surface::Freeform {
+                        kind: "REVOLUTION",
+                        surface: s,
+                    } if periods[0].is_some() => {
+                        let hint = previous.filter(|_| meridian).map(|[u, v]| (u, v));
+                        revolution_sample(s, p, hint)
+                    }
+                    _ => {
+                        let (u, v) = surface.parameters(p, None)?;
+                        let (su, sv) = surface.partials(u, v);
+                        ([u, v], su, sv)
+                    }
+                };
                 if geom::norm(su) <= 1e-7 * scale || geom::norm(sv) <= 1e-7 * scale {
                     previous = None;
                     continue;
                 }
-                let x = if k == 0 { u } else { v };
                 if let Some(q) = previous {
-                    let d = x - q;
-                    total += d - period * (d / period).round();
+                    for (k, period) in periods.iter().enumerate() {
+                        if let Some(period) = period {
+                            let d = uv[k] - q[k];
+                            total[k] += d - period * (d / period).round();
+                        }
+                    }
                 }
-                previous = Some(x);
+                previous = Some(uv);
             }
             Some(total)
         };
-        periods.iter().enumerate().any(|(k, period)| {
-            period.is_some_and(|period| {
-                matches!(
-                    (walk(&exact, k, period), walk(line, k, period)),
-                    (Some(e), Some(p)) if (e - p).abs() > 0.5 * period
-                )
-            })
-        })
+        let (Some(e), Some(p)) = (walk(&exact), walk(line)) else {
+            return false;
+        };
+        periods
+            .iter()
+            .enumerate()
+            .any(|(k, period)| period.is_some_and(|period| (e[k] - p[k]).abs() > 0.5 * period))
     }
 
     /// Whether the face's measured region reaches a free side of its surface (a side of the
@@ -1228,6 +1273,41 @@ impl Part {
     }
 }
 
+/// Beside a pole Newton can settle on the opposite meridian (#791). A change
+/// of branch then looks like half a turn, with rounding deciding which way.
+/// Retry a clear miss half a turn away, keeping only a fit to the spatial
+/// sample. A real half turn still counts.
+pub(super) fn revolution_sample(
+    s: &crate::nurbs::NurbsSurface,
+    p: V3,
+    hint: Option<(f64, f64)>,
+) -> ([f64; 2], V3, V3) {
+    let scale = 1.0 + geom::norm(p);
+    let sample = |seed| {
+        let (u, v) = s.invert(p, seed);
+        let (q, su, sv) = s.value_and_partials(u, v);
+        (([u, v], su, sv), geom::dist(q, p))
+    };
+    if hint.is_some() {
+        let (near, error) = sample(hint);
+        if error <= 1e-12 * scale {
+            return near;
+        }
+    }
+    let (first, error) = sample(None);
+    if error > 1e-7 * scale {
+        let [u, v] = first.0;
+        let (lo, hi, _, _) = s.domain();
+        let half = 0.5 * (hi - lo);
+        let opposite = if u < lo + half { u + half } else { u - half };
+        let (other, error) = sample(Some((opposite, v)));
+        if error <= 1e-12 * scale {
+            return other;
+        }
+    }
+    first
+}
+
 fn segment_distance(p: V3, a: V3, b: V3) -> f64 {
     let ab = geom::sub(b, a);
     let length = geom::dot(ab, ab);
@@ -1246,6 +1326,79 @@ mod tests {
     use crate::brep::{Face, Loop};
     use crate::nurbs::NurbsSurface;
     use crate::volume::tests::{extruded_sheet, line_edge, polygon_ring};
+
+    /// A circular profile crossing its axis gives a spindle. On the meridian from
+    /// the equator to a pole the azimuth is constant, even beside the pole (#791).
+    #[test]
+    fn a_meridian_ending_at_a_pole_does_not_turn() {
+        let circle = [
+            (1., 0.),
+            (1., 1.),
+            (0., 1.),
+            (-1., 1.),
+            (-1., 0.),
+            (-1., -1.),
+            (0., -1.),
+            (1., -1.),
+            (1., 0.),
+        ];
+        let knots = vec![0., 0., 0., 1., 1., 2., 2., 3., 3., 4., 4., 4.];
+        let weight = |i: usize| {
+            if i.is_multiple_of(2) {
+                1.0
+            } else {
+                std::f64::consts::FRAC_1_SQRT_2
+            }
+        };
+        let (major, minor) = (18.0_f64, 20.0_f64);
+        let grid = circle
+            .iter()
+            .map(|&(c, s)| {
+                circle
+                    .iter()
+                    .map(|&(x, y)| {
+                        let r = major + minor * x;
+                        [r * c, r * s, minor * y]
+                    })
+                    .collect()
+            })
+            .collect();
+        let weights = (0..9)
+            .map(|i| (0..9).map(|j| weight(i) * weight(j)).collect())
+            .collect();
+        let surface = Surface::Freeform {
+            kind: "REVOLUTION",
+            surface: Box::new(
+                NurbsSurface::new(2, 2, grid, weights, knots.clone(), knots).unwrap(),
+            ),
+        };
+        let curve = geom::Curve::Circle {
+            frame: geom::Frame::new([major, 0., 0.], [1., 0., 0.], [0., 0., 1.], [0., -1., 0.]),
+            radius: minor,
+        };
+        let pole = (-major / minor).acos();
+        for sign in [1., -1.] {
+            let (a, b) = (curve.value(0.), curve.value(sign * pole));
+            let line = crate::sampling::sample_edge(&curve, a, b, sign > 0., false);
+            let edge = crate::brep::Edge::new(curve.clone(), a, b, (0, 1), sign > 0., line);
+            let face = Face::new(surface.clone(), vec![Loop::new(vec![(0, true)])]);
+            let part = Part::new(vec![face], vec![edge], vec![]);
+            assert!(!part.boundary_breaks_contract(0), "sign {sign}");
+        }
+
+        // On a parallel, a genuine half-turn followed by two quarter-turns
+        // unwraps to zero instead of one turn. Dropping the half-turn would
+        // leave only half a turn of disagreement and miss the alias.
+        let parallel = geom::Curve::Circle {
+            frame: geom::Frame::new([0.; 3], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]),
+            radius: major + minor,
+        };
+        let line = [0., 2., 3., 4.].map(|u| surface.value(u, 0.));
+        let edge = crate::brep::Edge::new(parallel, line[0], line[3], (0, 0), true, line.to_vec());
+        let face = Face::new(surface, vec![Loop::new(vec![(0, true)])]);
+        let part = Part::new(vec![face], vec![edge], vec![]);
+        assert!(part.boundary_breaks_contract(0));
+    }
 
     /// Turn contract: the torus rims of a ring elbow, sampled densely, turn as their circles do;
     /// stepped by 4π/3 (more than half a turn between points, as a helix seeded at whole turns
