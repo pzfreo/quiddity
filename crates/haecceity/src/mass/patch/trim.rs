@@ -8,180 +8,8 @@
 //! homogeneous controls do. This includes tangencies and coincident runs.
 use super::*;
 
-type Pole = [f64; 4];
-
-fn point(p: Pole) -> V3 {
-    [p[0] / p[3], p[1] / p[3], p[2] / p[3]]
-}
-
-fn mix(a: Pole, b: Pole, t: f64) -> Pole {
-    std::array::from_fn(|k| (b[k] - a[k]).mul_add(t, a[k]))
-}
-
-#[derive(Clone)]
-struct Piece(Vec<Pole>);
-
-impl Piece {
-    fn line(a: V3, b: V3) -> Self {
-        Self([a, b].map(|[x, y, z]| [x, y, z, 1.]).to_vec())
-    }
-    fn first(&self) -> V3 {
-        point(self.0[0])
-    }
-    fn last(&self) -> V3 {
-        point(self.0[self.0.len() - 1])
-    }
-
-    // de Casteljau's penultimate level gives the tangent as well.
-    fn sample(&self, t: f64) -> (V3, f64) {
-        let n = self.0.len() - 1;
-        let mut tmp = [[0.; 4]; crate::nurbs::MAX_DEGREE + 1];
-        tmp[..=n].copy_from_slice(&self.0);
-        for m in (2..=n).rev() {
-            for i in 0..m {
-                tmp[i] = mix(tmp[i], tmp[i + 1], t);
-            }
-        }
-        let (a, b) = (tmp[0], tmp[1]);
-        let h = mix(a, b, t);
-        let p = point(h);
-        (p, n as f64 * ((b[0] - a[0]) - p[0] * (b[3] - a[3])) / h[3])
-    }
-
-    fn split(&self, t: f64) -> (Self, Self) {
-        let mut left = self.0.clone();
-        let mut right = self.0.clone();
-        for k in 1..left.len() {
-            for i in (k..left.len()).rev() {
-                left[i] = mix(left[i - 1], left[i], t);
-            }
-            right[left.len() - 1 - k] = left[left.len() - 1];
-        }
-        (Self(left), Self(right))
-    }
-
-    /// Subdivide at every crossing, even a pair on the same side of the
-    /// two end points. One sign variation isolates a unique simple root.
-    fn cut(self, axis: usize, k: f64, depth: usize, out: &mut Vec<Self>) -> Option<()> {
-        if depth > 64 || out.len() >= MAX_PANELS {
-            return None;
-        }
-        let mut prev = 0.;
-        let mut changes = 0;
-        for h in &self.0 {
-            let d = h[axis] - k * h[3];
-            if d != 0. {
-                if prev != 0. && (d > 0.) != (prev > 0.) {
-                    changes += 1;
-                }
-                prev = d;
-            }
-        }
-        if changes == 0 {
-            out.push(self);
-            return Some(());
-        }
-        if changes > 1 {
-            let (l, r) = self.split(0.5);
-            l.cut(axis, k, depth + 1, out)?;
-            return r.cut(axis, k, depth + 1, out);
-        }
-        let (mut a, mut b) = (0., 1.);
-        for _ in 0..100 {
-            let t = 0.5 * (a + b);
-            if t == a || t == b {
-                break;
-            }
-            let y = self.sample(t).0[axis] - k;
-            if y == 0. {
-                a = t;
-                b = t;
-                break;
-            }
-            if (y > 0.) == (prev > 0.) {
-                b = t;
-            } else {
-                a = t;
-            }
-        }
-        let (mut l, mut r) = self.split(0.5 * (a + b));
-        let joint = l.0.last_mut()?;
-        joint[axis] = k * joint[3];
-        r.0[0] = *joint;
-        out.extend([l, r]);
-        Some(())
-    }
-}
-
-fn pieces(curve: &Curve, a: f64, b: f64, map: impl Fn(V3) -> V3) -> Option<Vec<Piece>> {
-    let mut out = Vec::new();
-    match curve {
-        Curve::Line { .. } => out.push(Piece::line(map(curve.value(a)), map(curve.value(b)))),
-        Curve::Circle { .. } | Curve::Ellipse { .. } => {
-            // Quadratic rational arcs of at most a quarter turn.
-            let count = ((b - a).abs() / std::f64::consts::FRAC_PI_2).ceil().max(1.) as usize;
-            if count > MAX_PANELS {
-                return None;
-            }
-            for i in 0..count {
-                let t = |j| a + (b - a) * (j as f64 / count as f64);
-                let (lo, hi) = (t(i), t(i + 1));
-                let w = (0.5 * (hi - lo)).cos();
-                let start = map(curve.value(lo));
-                let end = map(curve.value(hi));
-                let mid = map(curve.value(0.5 * (lo + hi)));
-                let mut h = [0.; 4];
-                for k in 0..3 {
-                    h[k] = (1. + w) * mid[k] - 0.5 * (start[k] + end[k]);
-                }
-                h[3] = w;
-                let mut arc = Piece::line(start, end);
-                arc.0.insert(1, h);
-                out.push(arc);
-            }
-        }
-        Curve::Nurbs(c) => {
-            let (lo, hi) = c.domain();
-            let period = c.is_closed().then_some(hi - lo);
-            // Like NurbsCurve::value, a nonperiodic curve is constant
-            // outside its domain. Keep the actual two endpoints: computing
-            // b again as a + (b - a) can drop the last narrow span.
-            let clip = |x: f64| if period.is_some() { x } else { x.clamp(lo, hi) };
-            let (a, b) = (clip(a), clip(b));
-            let mut knots = knots_on_interval(c.breaks(), period, a, b)?;
-            knots.retain(|&x| x > a.min(b) && x < a.max(b));
-            knots.extend([a, b]);
-            knots.sort_by(f64::total_cmp);
-            knots.dedup();
-            if a > b {
-                knots.reverse();
-            }
-            for pair in knots.windows(2) {
-                let (mut x, mut y) = (pair[0].min(pair[1]), pair[0].max(pair[1]));
-                if let Some(period) = period {
-                    let shift = ((x - lo) / period).floor() * period;
-                    x -= shift;
-                    y -= shift;
-                }
-                if x < lo || y > hi || x >= y || c.degree() == 0 {
-                    return None;
-                }
-                let bez = c.bezier_on(x, y);
-                let mut poles = Vec::with_capacity(bez.len());
-                for &h in bez.iter() {
-                    let [u, v, z] = map(point(h));
-                    let w = h[3];
-                    poles.push([w * u, w * v, w * z, w]);
-                }
-                if a > b {
-                    poles.reverse();
-                }
-                out.push(Piece(poles));
-            }
-        }
-    }
-    Some(out)
-}
+mod curve;
+use curve::{Line, Piece, pieces, point, split_at_lines};
 
 #[derive(Clone, Copy)]
 struct Projection {
@@ -217,12 +45,16 @@ impl Projection {
     }
 }
 
+#[derive(Default)]
 pub(in crate::mass) struct Grid {
     // A native trim is already in parameter space. Spatial curves require
     // a verified inverse chart on the carrier.
     projection: Option<Projection>,
     // An injective planar patch can use physical coordinates directly.
     plane: Option<[f64; 2]>,
+    // Physical knot vertices for a bilinear graph with vertical columns.
+    columns: Option<Vec<Vec<V3>>>,
+    transpose: bool,
 }
 
 fn greville(k: &[f64], p: usize, i: usize) -> f64 {
@@ -234,7 +66,7 @@ fn greville(k: &[f64], p: usize, i: usize) -> f64 {
         / p as f64
 }
 
-fn spatial_grid(s: &NurbsSurface, allow_plane: bool) -> Option<Grid> {
+fn spatial_grid(s: &NurbsSurface, spatial_only: bool) -> Option<Grid> {
     let rows = &s.control_points;
     let (n, m) = (rows.len() - 1, rows[0].len() - 1);
     let o = rows[0][0];
@@ -270,21 +102,59 @@ fn spatial_grid(s: &NurbsSurface, allow_plane: bool) -> Option<Grid> {
         last_x = a[0];
     }
     // Separable weights keep the first coordinate independent of v.
-    // Each vertical fibre then covers at least [floor,ceiling].
+    // On a bilinear cell the two rational linear maps are independent
+    // increasing changes of variable, so remove their weights entirely.
+    let separable = spatial_only
+        && s.weights.iter().all(|r| {
+            r.iter().zip(&s.weights[0]).all(|(&a, &b)| {
+                let product = a * s.weights[0][0];
+                product.is_normal() && product == b * r[0]
+            })
+        });
     if flat
         && monotone
-        && allow_plane
         && floor < ceiling
-        && s.weights.iter().all(|r| {
-            r.iter()
-                .zip(&s.weights[0])
-                .all(|(&a, &b)| a * s.weights[0][0] == b * r[0])
-        })
+        && separable
+        && (floor <= 0. && ceiling >= 1. || s.degree_u != 1 || s.degree_v != 1)
     {
         return Some(Grid {
             projection: Some(base),
             plane: Some([floor, ceiling]),
+            ..Grid::default()
         });
+    }
+    if separable && s.degree_u == 1 && s.degree_v == 1 {
+        // Use whichever family of projected knot lines is parallel.
+        // Within a column the other family interpolates linearly.
+        for transpose in [false, true] {
+            let mut chart = base;
+            if transpose {
+                std::mem::swap(&mut chart.x, &mut chart.y);
+            }
+            let (a, b) = if transpose { (m, n) } else { (n, m) };
+            let columns: Vec<Vec<_>> = (0..=a)
+                .map(|i| {
+                    (0..=b)
+                        .map(|j| chart.project(if transpose { rows[j][i] } else { rows[i][j] }))
+                        .collect()
+                })
+                .collect();
+            if columns.windows(2).all(|w| w[0][0][0] < w[1][0][0])
+                && columns.iter().all(|col| {
+                    col.windows(2).all(|w| w[0][1] < w[1][1])
+                        && col
+                            .iter()
+                            .all(|q| (q[0] - col[0][0]).abs() <= 128. * f64::EPSILON)
+                })
+            {
+                return Some(Grid {
+                    projection: Some(chart),
+                    plane: None,
+                    columns: Some(columns),
+                    transpose,
+                });
+            }
+        }
     }
     if !s.weights.iter().flatten().all(|&w| w == s.weights[0][0]) {
         return None;
@@ -308,8 +178,35 @@ fn spatial_grid(s: &NurbsSurface, allow_plane: bool) -> Option<Grid> {
     }
     Some(Grid {
         projection: Some(chart),
-        plane: None,
+        ..Grid::default()
     })
+}
+
+// An entire position basis can be supported between two much wider
+// spans. Neither samples of a projected edge nor agreement of its two
+// quadrature rules exclude an excursion there. Check the whole cluster,
+// counting repeated knots, against the spacing of a bisected 16-point
+// panel. In a linear direction a single interior span can already carry
+// an independent, constant velocity.
+fn isolated_band(k: &[f64], degree: usize) -> bool {
+    let end = k.len() - degree - 1;
+    for i in degree + 1..end {
+        let left = k[i] - k[i - 1];
+        if left == 0. {
+            continue;
+        }
+        let support = if degree == 1 { 1 } else { degree + 1 };
+        for j in i + support..end {
+            let width = k[j] - k[i];
+            if 32. * width >= left {
+                break;
+            }
+            if 32. * width < k[j + 1] - k[j] {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 impl Part {
@@ -330,23 +227,30 @@ impl Part {
         if !eligible(s) || fc.loops.is_empty() || fc.loops.iter().any(|lp| lp.edges.is_empty()) {
             return None;
         }
+        let require_uv = || {
+            (s.degree_u == 1 && s.degree_v == 1
+                || isolated_band(&s.knots_u, s.degree_u)
+                || isolated_band(&s.knots_v, s.degree_v))
+            .then(Grid::default)
+        };
         let mut any = false;
         let mut all = true;
         for &(e, _) in fc.loops.iter().flat_map(|lp| &lp.edges) {
             if let Some(t) = boundary.and_then(|b| b.edges.get(&e)) {
-                t.native_curve()?;
+                if t.native_curve().is_none() {
+                    return require_uv();
+                }
                 any = true;
             } else {
                 all = false;
             }
         }
         if preferred || all {
-            return Some(Grid {
-                projection: None,
-                plane: None,
-            });
+            return Some(Grid::default());
         }
-        spatial_grid(s, !any)
+        // With no verified inverse chart, an isolated band needs an
+        // explicit trim. Grid::boundary will refuse missing UV curves.
+        spatial_grid(s, !any).or_else(require_uv)
     }
 }
 
@@ -354,19 +258,39 @@ struct Span {
     index: usize,
     start: f64,
     end: f64,
+    offset: f64,
+    scale: f64,
 }
 
-fn spans(knots: &[f64], degree: usize) -> Vec<Span> {
+fn spans(knots: &[f64], degree: usize, grades: &[f64]) -> Option<Vec<Span>> {
     let k = &knots[degree..knots.len() - degree];
     let norm = |x: f64| (x - k[0]) / (k[k.len() - 1] - k[0]);
-    k.windows(2)
-        .enumerate()
-        .filter(|(_, w)| w[0] < w[1])
-        .map(|(index, w)| Span {
-            index,
-            start: norm(w[0]),
-            end: norm(w[1]),
-        })
+    let mut spans = Vec::new();
+    for (index, w) in k.windows(2).enumerate().filter(|(_, w)| w[0] < w[1]) {
+        let (a, b) = (norm(w[0]), norm(w[1]));
+        let at = |x: f64| if x == 1. { b } else { (b - a).mul_add(x, a) };
+        for g in grades.windows(2) {
+            let (start, end) = (at(g[0]), at(g[1]));
+            if start >= end || spans.len() >= MAX_PANELS {
+                return None;
+            }
+            spans.push(Span {
+                index,
+                start,
+                end,
+                offset: g[0],
+                scale: g[1] - g[0],
+            });
+        }
+    }
+    Some(spans)
+}
+
+fn lines(spans: &[Span]) -> Vec<Line> {
+    spans
+        .iter()
+        .map(|s| Line::constant(s.start))
+        .chain([Line::constant(1.)])
         .collect()
 }
 
@@ -444,14 +368,14 @@ impl Grid {
         let Surface::Freeform { surface: s, .. } = local.unwrap_or(&fc.surface) else {
             return None;
         };
-        let plane;
+        let mapped;
         let surface = if self.plane.is_some() {
             let rows = &s.control_points;
             let p = rows[0][0];
             let x = rows[rows.len() - 1][0];
             let y = *rows[0].last()?;
             let k = vec![0., 0., 1., 1.];
-            plane = NurbsSurface::new(
+            mapped = NurbsSurface::new(
                 1,
                 1,
                 vec![vec![p, y], vec![x, geom::add(x, geom::sub(y, p))]],
@@ -459,137 +383,77 @@ impl Grid {
                 k.clone(),
                 k,
             )?;
-            &plane
+            &mapped
+        } else if self.columns.is_some()
+            && (self.transpose || s.weights.iter().flatten().any(|&w| w != 1.))
+        {
+            let rows = &s.control_points;
+            let (net, ku, kv) = if self.transpose {
+                let net = (0..rows[0].len())
+                    .map(|j| rows.iter().map(|row| row[j]).collect())
+                    .collect();
+                (net, &s.knots_v, &s.knots_u)
+            } else {
+                (rows.clone(), &s.knots_u, &s.knots_v)
+            };
+            let weights = vec![vec![1.; net[0].len()]; net.len()];
+            mapped = NurbsSurface::new(1, 1, net, weights, ku.clone(), kv.clone())?;
+            &mapped
         } else {
             s.as_ref()
         };
         let (lo, hi) = s.control_bounds();
         let scale = geom::dist(lo, hi);
         let (us, vs) = (
-            spans(&surface.knots_u, surface.degree_u),
-            spans(&surface.knots_v, surface.degree_v),
+            spans(
+                &surface.knots_u,
+                surface.degree_u,
+                &graded(&surface.weights, true)?,
+            )?,
+            spans(
+                &surface.knots_v,
+                surface.degree_v,
+                &graded(&surface.weights, false)?,
+            )?,
         );
-        let mut remaining = MAX_PANELS;
+        let mut vertical = lines(&us);
+        let horizontal = lines(&vs);
+        if let Some(columns) = &self.columns {
+            for (line, col) in vertical.iter_mut().zip(columns) {
+                *line = Line::constant(col[0][0]);
+            }
+        }
+        let mut strips = Strips {
+            grid: self,
+            surface,
+            us,
+            vs,
+            vertical,
+            horizontal,
+            remaining: MAX_PANELS,
+            error: 0.,
+            swept_area: 0.,
+            scale,
+            f,
+        };
         let mut loops = Vec::new();
-        let mut error = 0.;
         for i in 0..fc.loops.len() {
-            let segments = self.boundary(part, (face, i), boundary, paths)?;
-            let mut total = [0.; N];
-            let mut correction = [0.; N];
-            let mut sweep = 0.;
-            for (curve, spatial) in segments {
-                if !curve
-                    .0
-                    .iter()
-                    .all(|p| p[3] > 0. && p.iter().all(|x| x.is_finite()))
-                {
-                    return None;
-                }
-                let mut fragments = vec![curve];
-                let [bottom, top] = self.plane.unwrap_or([0., 1.]);
-                for (axis, lines, min, max) in [(0, &us, 0., 1.), (1, &vs, bottom, top)] {
-                    for knot in lines.iter().skip(1).map(|s| s.start).chain([min, max]) {
-                        let mut next = Vec::new();
-                        for piece in fragments {
-                            piece.cut(axis, knot, 0, &mut next)?;
-                        }
-                        fragments = next;
-                    }
-                }
-                for frag in fragments {
-                    let ([x, y, _], _) = frag.sample(0.5);
-                    let inside = |x: f64, a: f64, b: f64| x >= a - 2e-12 && x <= b + 2e-12;
-                    if !inside(x, 0., 1.) || !inside(y, bottom, top) {
-                        return None;
-                    }
-                    let u = us.iter().find(|s| x <= s.end).or_else(|| us.last())?;
-                    let last = vs.iter().position(|s| y <= s.end).unwrap_or(vs.len() - 1);
-                    let mut piece = frag;
-                    for p in &mut piece.0 {
-                        p[0] = (p[0] - u.start * p[3]) / (u.end - u.start);
-                        p[1] = (p[1] - vs[last].start * p[3]) / (vs[last].end - vs[last].start);
-                    }
-                    let order = (2 * (piece.0.len() - 1)).max(10);
-                    for (j, v) in vs[..=last].iter().enumerate() {
-                        let (origin, cell) = local_cell(surface, u.index, v.index)?;
-                        let mut eval = SurfaceEvaluation::for_integral(&cell, true);
-                        let full = j < last;
-                        if !full && spatial {
-                            let chart = self.projection?;
-                            let base = s.control_points[0][0];
-                            // The lifted curve and spatial edge must agree on
-                            // every piece, including both sides of a turn.
-                            let degree = (piece.0.len() - 1) * (s.degree_u + s.degree_v + 1);
-                            for k in 0..=degree {
-                                spend_work()?;
-                                let ([a, b, h], _) = piece.sample(k as f64 / degree as f64);
-                                let pt = geom::add(
-                                    geom::sub(origin, base),
-                                    eval.value_and_partials(a, b).0,
-                                );
-                                if (geom::dot(pt, chart.normal) - h).abs() > 2e-11 * scale {
-                                    return None;
-                                }
-                            }
-                        }
-                        let (a, b) = (piece.first()[0], piece.last()[0]);
-                        let width = if full {
-                            (b - a).abs()
-                        } else {
-                            piece
-                                .0
-                                .windows(2)
-                                .map(|w| (point(w[1])[0] - point(w[0])[0]).abs())
-                                .sum::<f64>()
-                        };
-                        if width == 0. {
-                            continue;
-                        }
-                        let path = |t: f64| {
-                            if full {
-                                (a + t * (b - a), 1., b - a)
-                            } else {
-                                let ([u, v, _], du) = piece.sample(t);
-                                (u, v, du)
-                            }
-                        };
-                        let mut sample = |t, r| {
-                            spend_work()?;
-                            let (x, h, dx) = path(t);
-                            let (pt, du, dv) = eval.value_and_partials(x, r * h);
-                            let value = f(geom::add(pt, origin), du, dv);
-                            Some((
-                                value.map(|z| -dx * h * z),
-                                width * h * geom::norm(geom::cross(du, dv)),
-                            ))
-                        };
-                        let n = order.max(2 * cell.degree_u.max(cell.degree_v));
-                        let (value, residual, _) = refine(
-                            &mut sample,
-                            [0., 0., 1., 1.],
-                            n,
-                            0,
-                            &mut remaining,
-                            scale * scale,
-                        )?;
-                        error += residual;
-                        for k in 0..N {
-                            let term = value[k] - correction[k];
-                            let sum = total[k] + term;
-                            correction[k] = (sum - total[k]) - term;
-                            total[k] = sum;
-                        }
-                        for &(t, w) in nodes(n) {
-                            let (_, h, dx) = path(0.5 * (t + 1.));
-                            sweep -= 0.5 * w * dx * h * (u.end - u.start) * (v.end - v.start);
-                        }
-                    }
+            let mut sum = LoopSum {
+                total: [0.; N],
+                correction: [0.; N],
+                sweep: 0.,
+            };
+            for (curve, spatial) in self.boundary(part, (face, i), boundary, paths)? {
+                let mut conditioned = Vec::new();
+                curve.condition(Line::constant(1.), 0, &mut conditioned)?;
+                for piece in conditioned {
+                    strips.add_piece(piece, spatial, &mut sum)?;
                 }
             }
-            if sweep == 0. || !sweep.is_finite() {
+            if sum.sweep == 0. || !sum.sweep.is_finite() {
                 return None;
             }
-            loops.push((sweep, total));
+            loops.push((sum.sweep, sum.total));
         }
         let outer = loops
             .iter()
@@ -603,11 +467,193 @@ impl Grid {
             } else {
                 -sweep.signum()
             };
-            net::record_direction(face, i, dir);
+            net::record_direction(face, i, if self.transpose { -dir } else { dir });
             for k in 0..N {
                 total[k] += dir * terms[k];
             }
         }
-        (total.iter().all(|v| v.is_finite()) && error <= 1e-10 * total[0].abs()).then_some(total)
+        (total.iter().all(|v| v.is_finite())
+            && strips.error + f64::EPSILON * strips.swept_area <= 1e-11 * total[0].abs())
+        .then_some(total)
+    }
+}
+
+struct LoopSum<const N: usize> {
+    total: [f64; N],
+    correction: [f64; N],
+    sweep: f64,
+}
+
+struct Strips<'a, const N: usize> {
+    grid: &'a Grid,
+    surface: &'a NurbsSurface,
+    us: Vec<Span>,
+    vs: Vec<Span>,
+    vertical: Vec<Line>,
+    horizontal: Vec<Line>,
+    remaining: usize,
+    error: f64,
+    swept_area: f64,
+    scale: f64,
+    f: &'a dyn Fn(V3, V3, V3) -> [f64; N],
+}
+
+impl<const N: usize> Strips<'_, N> {
+    fn add_piece(&mut self, curve: Piece, spatial: bool, sum: &mut LoopSum<N>) -> Option<()> {
+        for (column, mut part) in split_at_lines(curve, 0, &self.vertical)? {
+            let left = self.vertical[column].intercept;
+            let width = self.vertical[column + 1].intercept - left;
+            for p in &mut part.0 {
+                p[0] = (p[0] - left * p[3]) / width;
+            }
+            if let Some(columns) = &self.grid.columns {
+                for (j, l) in self.horizontal.iter_mut().enumerate() {
+                    let y = columns[column][j][1];
+                    *l = Line {
+                        intercept: y,
+                        slope: columns[column + 1][j][1] - y,
+                    };
+                }
+            }
+            for (last, mut piece) in split_at_lines(part, 1, &self.horizontal)? {
+                let bottom = self.horizontal[last];
+                let top = self.horizontal[last + 1];
+                let height = Line {
+                    intercept: top.intercept - bottom.intercept,
+                    slope: top.slope - bottom.slope,
+                };
+                if let Some([low, high]) = self.grid.plane {
+                    // Only the common rectangle is proved covered.
+                    if piece
+                        .0
+                        .iter()
+                        .any(|p| point(*p)[1] < low - 2e-12 || point(*p)[1] > high + 2e-12)
+                    {
+                        return None;
+                    }
+                }
+                for p in &mut piece.0 {
+                    p[1] = bottom.distance(1, *p);
+                }
+
+                let mut conditioned = Vec::new();
+                piece.condition(height, 0, &mut conditioned)?;
+                for segment in conditioned {
+                    self.add_strip((column, last), &segment, height, spatial, sum)?;
+                }
+            }
+        }
+        Some(())
+    }
+
+    fn add_strip(
+        &mut self,
+        (column, last): (usize, usize),
+        piece: &Piece,
+        height: Line,
+        spatial: bool,
+        sum: &mut LoopSum<N>,
+    ) -> Option<()> {
+        let u = &self.us[column];
+        let scale = self.scale;
+        let surface = self.surface;
+        let trace = |t: f64| {
+            let ([x, y, h], dx) = piece.sample(t);
+            (x, y / height.at(x, 1.), h, dx)
+        };
+        let order = (2 * (piece.0.len() - 1)).max(10);
+        for (j, v) in self.vs[..=last].iter().enumerate() {
+            let (origin, cell) = local_cell(surface, u.index, v.index)?;
+            let mut eval = SurfaceEvaluation::for_integral(&cell, true);
+            // Below the crossing cell the primitive is independent of
+            // the boundary height. Its integral only needs the two end
+            // abscissae, even if the boundary doubles back.
+            let full = j < last;
+            if !full && spatial {
+                let chart = self.grid.projection?;
+                let base = surface.control_points[0][0];
+                // The lifted curve and spatial edge must agree on
+                // every piece, including both sides of a turn.
+                let degree = (piece.0.len() - 1) * (cell.degree_u + cell.degree_v + 1);
+                for k in 0..=degree {
+                    spend_work()?;
+                    let (a, b, h, _) = trace(k as f64 / degree as f64);
+                    let pt = geom::add(geom::sub(origin, base), eval.value_and_partials(a, b).0);
+                    if !h.is_finite()
+                        || !pt.iter().all(|v| v.is_finite())
+                        || (geom::dot(pt, chart.normal) - h).abs() > 2e-11 * scale
+                    {
+                        return None;
+                    }
+                }
+            }
+            let (a, b) = (piece.first()[0], piece.last()[0]);
+            let width = if full {
+                (b - a).abs()
+            } else {
+                piece
+                    .0
+                    .windows(2)
+                    .map(|w| (point(w[1])[0] - point(w[0])[0]).abs())
+                    .sum::<f64>()
+            };
+            if width == 0. {
+                continue;
+            }
+            let path = |t: f64| {
+                if full {
+                    (a + t * (b - a), 1., b - a)
+                } else {
+                    let (u, v, _, du) = trace(t);
+                    (u, v, du)
+                }
+            };
+            let mut sample = |t, r| {
+                spend_work()?;
+                #[cfg(test)]
+                INTEGRAND_EVALUATIONS.with(|n| n.set(n.get() + 1));
+                let (x, h, dx) = path(t);
+                if !(-2e-10..=1. + 2e-10).contains(&x) || !(-2e-10..=1. + 2e-10).contains(&h) {
+                    return None;
+                }
+                let (pt, du, dv) =
+                    eval.value_and_partials(u.offset + u.scale * x, v.offset + v.scale * r * h);
+                let du = geom::scale(du, u.scale);
+                let dv = geom::scale(dv, v.scale);
+                let (du, dv) = if self.grid.transpose {
+                    (dv, du)
+                } else {
+                    (du, dv)
+                };
+                let value = (self.f)(geom::add(pt, origin), du, dv);
+                Some((
+                    value.map(|z| -dx * h * z),
+                    width * h * geom::norm(geom::cross(du, dv)),
+                ))
+            };
+            let n = order.max(2 * cell.degree_u.max(cell.degree_v));
+            let (value, residual, size) = refine(
+                &mut sample,
+                [0., 0., 1., 1.],
+                n,
+                0,
+                &mut self.remaining,
+                scale * scale,
+            )?;
+            self.error += residual;
+            self.swept_area += size;
+            for (k, component) in value.into_iter().enumerate() {
+                let term = component - sum.correction[k];
+                let next = sum.total[k] + term;
+                sum.correction[k] = (next - sum.total[k]) - term;
+                sum.total[k] = next;
+            }
+            for &(t, w) in nodes(n) {
+                let (_, h, dx) = path(0.5 * (t + 1.));
+                sum.sweep -= 0.5 * w * dx * h * (u.end - u.start) * (v.end - v.start);
+            }
+        }
+
+        Some(())
     }
 }
