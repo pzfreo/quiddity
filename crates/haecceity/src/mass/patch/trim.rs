@@ -77,13 +77,17 @@ fn spatial_grid(s: &NurbsSurface, spatial_only: bool) -> Option<Grid> {
     let mut axis = [0.; 3];
     let mut flat = true;
     let mut monotone = true;
+    let mut straight_rims = true;
     let (mut floor, mut ceiling) = (f64::NEG_INFINITY, f64::INFINITY);
     let mut last_x = f64::NEG_INFINITY;
     for (i, row) in rows.iter().enumerate() {
         let u = greville(&s.knots_u, s.degree_u, i);
         let a = base.project(row[0]);
         floor = floor.max(a[1]);
-        ceiling = ceiling.min(base.project(row[m])[1]);
+        let top = base.project(row[m])[1];
+        ceiling = ceiling.min(top);
+        straight_rims &=
+            a[1].abs() <= 128. * f64::EPSILON && (top - 1.).abs() <= 128. * f64::EPSILON;
         let mut last_y = f64::NEG_INFINITY;
         for (j, &q) in row.iter().enumerate() {
             let v = greville(&s.knots_v, s.degree_v, j);
@@ -117,19 +121,18 @@ fn spatial_grid(s: &NurbsSurface, spatial_only: bool) -> Option<Grid> {
     // of the two side heights, both strictly increasing in v. Hence the
     // same trapezoid is covered once, even for non-separable weights.
     let bilinear = s.degree_u == 1 && s.degree_v == 1;
-    if flat
-        && monotone
-        && floor < ceiling
-        && (separable || spatial_only && bilinear)
-        && (!separable || !bilinear || floor <= 0. && ceiling >= 1.)
-    {
+    let unweighted = separable || spatial_only && flat && bilinear;
+    // A trim can leave the common rectangle while staying inside the
+    // patch. Keep the actual bottom and top segments of each bilinear
+    // column whenever either rim deviates from the rectangle.
+    if flat && monotone && floor < ceiling && unweighted && (!bilinear || straight_rims) {
         return Some(Grid {
             projection: Some(base),
             plane: Some([floor, ceiling]),
             ..Grid::default()
         });
     }
-    if separable && bilinear {
+    if unweighted && bilinear {
         // Use whichever family of projected knot lines is parallel.
         // Within a column the other family interpolates linearly.
         for transpose in [false, true] {

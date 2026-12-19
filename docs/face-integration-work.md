@@ -60,6 +60,9 @@ fibres, an affine rectangle suffices inside the region they all cover.
 This also works for non-separable positive weights on planar bilinear
 cells. A vertical section at fixed physical x interpolates in a fixed
 ratio between the two increasing side heights.
+When the bottom or top rim departs from the rectangle, use each
+column's straight boundary segments. A valid trim can pass below the
+highest bottom vertex or above the lowest top vertex.
 If only the boundary projects affinely, the corner tangents can supply
 a candidate parameter curve. Require disjoint cones for the projected
 control differences in u and v so that the surface has a single sheet

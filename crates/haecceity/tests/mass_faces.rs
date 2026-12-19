@@ -1769,6 +1769,42 @@ fn a_spatial_triangle_on_a_rational_bilinear_band() {
     }
 }
 
+/// #764. The first vertex is above the valley at x=1/4 but below the
+/// neighbouring peaks at y=0.01. The whole triangle is on the patch.
+#[test]
+fn a_rational_trim_can_leave_the_rectangle_common_to_all_columns() {
+    let d = 1_f64 / 2048.;
+    let u: Vec<_> = (0..=8).map(|i| i as f64 / 8.).collect();
+    let a = 17. / 64. - d;
+    let v = [0., a, a + 2. * d, 1.];
+    let mut net = Vec::new();
+    let mut weights = Vec::new();
+    for (i, &x) in u.iter().enumerate() {
+        let bottom = 0.01 * (i % 2) as f64;
+        let heights = [bottom, a * (1. - x / 4.), v[2] + x * (1. - v[2]) / 4., 1.];
+        net.push(heights.map(|y| [x, y, 1.]).to_vec());
+        weights.push(
+            (0..4)
+                .map(|j| 1. + 0.3 * ((7 * i + 3 * j) % 5) as f64)
+                .collect(),
+        );
+    }
+    let knots = |k: &[f64]| [vec![0.], k.to_vec(), vec![1.]].concat();
+    let s = haecceity::nurbs::NurbsSurface::new(1, 1, net, weights, knots(&u), knots(&v)).unwrap();
+    let [p, q, r] = [[0.25, 0.005, 1.], [0.9, 0.5, 1.], [0.5, 0.9, 1.]];
+    let mut edges = vec![unit_line(p, q), unit_line(q, r), unit_line(r, p)];
+    for _ in 0..3 {
+        let part = spline_with_edges(s.clone(), edges.clone());
+        // Half the determinant of (0.65,0.495) and (0.25,0.895).
+        // The flux equals the area since z=1 and the normal is +z.
+        let [area, flux] = part.face_mass(0).unwrap();
+        for value in [area, flux, part.face_moments(0).unwrap().area] {
+            assert!((value - 0.229).abs() < 1e-12);
+        }
+        edges.rotate_left(1);
+    }
+}
+
 /// #764. Cut a 1/5 square from the flat corner of the tent constructed
 /// above. This removes exactly 1/25 of area and zero position flux.
 /// Starting on the right or the short horizontal edge used to miss both
