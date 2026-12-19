@@ -896,11 +896,13 @@ fn segment(r: f64, h: f64) -> f64 {
 
 impl Section {
     pub(super) fn cross(side: &Side<'_>, frame: Frame) -> Option<Self> {
+        // Equal-radius barrels meet on ellipses. The complete wall and
+        // end-disk checks below establish the union for either trim type.
         if side.curved_faces.is_empty()
             || !side
                 .edges
                 .iter()
-                .any(|e| matches!(e.curve, Some(Curve::Nurbs(_))))
+                .any(|e| matches!(e.curve, Some(Curve::Nurbs(_) | Curve::Ellipse { .. })))
         {
             return None;
         }

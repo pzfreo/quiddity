@@ -293,8 +293,10 @@ fn empty_volume_with(s: &Classifier<'_>, p: &Probe<'_>, c: CutRef<'_>) -> Option
 ///
 /// A ball against a ring sector is measured directly in meridian planes when
 /// its disks are nested. A pointed cone probe also checks an apparently empty
-/// tip on the original chords. Otherwise emptiness and fullness are decided
-/// on the probe drawn in by `COORD_FLOOR`: if no
+/// tip on the original chords. Across verified crossed barrels, the inset
+/// along the common normal is capped at a quarter of the probe span.
+/// Otherwise emptiness and fullness are decided on the probe drawn in by
+/// `COORD_FLOOR`: if no
 /// material reaches that interior the probe is empty, and if no air does it is full, the part of
 /// it outside the solid's box counting as air. Material
 /// or air that reaches no deeper than the coordinate tolerance is where the probe's boundary
@@ -570,6 +572,27 @@ impl Side<'_> {
                 .iter()
                 .all(|&f| matches!(r.part.faces[f].surface, Surface::Cylinder { .. }))
         })
+    }
+
+    // Two patches of the same barrel may also share an elliptical
+    // trim. Slicing normal to the barrel keeps its circular section
+    // intact even where the trim is nearly tangent to a thin probe.
+    fn elliptic_joint(&self) -> bool {
+        let Some(rays) = self.rays else { return false };
+        let part = rays.part;
+        self.curved_faces.len() >= 2
+            && self
+                .edges
+                .iter()
+                .any(|e| matches!(e.curve, Some(Curve::Ellipse { .. })))
+            && self.curved_faces.iter().any(|&i| {
+                part.face_edges(i).iter().any(|&e| {
+                    matches!(part.edges[e].curve, Curve::Ellipse { .. })
+                        && part.edge_faces()[e]
+                            .iter()
+                            .any(|&j| j != i && self.curved_faces.contains(&j))
+                })
+            })
     }
 
     // A cylinder's two tangent generators bound the projection seen along a line.
@@ -852,6 +875,7 @@ fn measured_in(
             // either barrel the approximate spline trim can disagree
             // with the circular chord at their junction.
             && curved::Section::cross(&mine, f).is_none()
+            && !mine.elliptic_joint()
             && [frame.x, frame.y, frame.z]
                 .iter()
                 .any(|&n| geom::norm(geom::cross(n, f.z)) < 1e-12))
@@ -917,6 +941,15 @@ fn measured_in(
     if matches!(tool_section, Some(curved::Section::Round { ref planes,.. }) if planes.is_empty()) {
         theirs.edges.clear();
     }
+    // A thin slab can be narrower than two insets along the common
+    // normal. Keep its middle half for the presence pass; the volume
+    // pass still takes the full interval.
+    let ray_inset = if matches!(section, Some(curved::Section::Cross { .. })) {
+        let (lo, hi) = span(&[pb], frame.y);
+        inset.min((hi - lo) * 0.25)
+    } else {
+        inset
+    };
     let length = |h: f64, s: f64, spans: Option<&mut Vec<Span>>| {
         // One unanswered line already refuses this whole pass. Later samples
         // cannot restore an answer, and the accumulated numbers will be discarded:
@@ -969,7 +1002,7 @@ fn measured_in(
         };
         let inside: Vec<(f64, f64)> = probed
             .into_iter()
-            .map(|(a, b)| (a + inset, b - inset))
+            .map(|(a, b)| (a + ray_inset, b - ray_inset))
             .filter(|(a, b)| a < b)
             .collect();
         let shared = overlap_length(&material, &inside, spans);
@@ -2687,6 +2720,32 @@ pub(crate) mod tests {
         // Integrate 2.9 + min(1.95, sqrt(4 - x² - y²)) over the square.
         let v = common_volume(&body, &p).unwrap();
         assert!((v / 18.8721497126 - 1.).abs() < 1e-6, "{v}");
+    }
+
+    #[test]
+    fn thin_slabs_through_equal_barrels() {
+        // Two length-10 cylinders of radius 1 along x and z. Their
+        // intersection edges are ellipses, not spline approximations.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/equal_cross.step");
+        let part = crate::step::read_step_file(&path).unwrap();
+        let body = Classifier::for_solid(&part, 0);
+        // Each y section is the union of two strips of width 2 sqrt(1-y²).
+        let primitive =
+            |y: f64| 20. * (y.asin() + y * (1. - y * y).sqrt()) - 4. * y + 4. * y.powi(3) / 3.;
+        for (lo, hi) in [(-0.001, 0.001), (0., 0.001), (-5e-7, 5e-7)] {
+            let min = [-5., lo, -5.];
+            let max = [5., hi, 5.];
+            let expected = primitive(hi) - primitive(lo);
+            for probe in [
+                Probe::Box(Bounds { min, max }),
+                Probe::Prism(box_prism(min, max)),
+            ] {
+                let v = common_volume(&body, &probe).unwrap();
+                assert!((v / expected - 1.).abs() < 1e-6, "{lo} {hi} {v}");
+                assert!(!fills_at_most(&body, &probe, 0.));
+            }
+        }
     }
 
     #[test]
