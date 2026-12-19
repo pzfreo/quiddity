@@ -23,15 +23,27 @@ fn eligible(s: &NurbsSurface) -> bool {
         }
         low < 0.5 * high
     };
-    // Uneven spans, or a varying speed across a multi-span profile. Leave
-    // uniform single-span extrusions to the checked along-v rule.
+    // A single polynomial profile opposite many spans can also be
+    // traversed very unevenly. Keep regular tensor grids and single
+    // pieces on the existing checked boundary rule.
     let multi_u = s.control_points.len() > s.degree_u + 1;
     let multi_v = s.control_points[0].len() > s.degree_v + 1;
-    (uneven(&s.knots_u)
-        || uneven(&s.knots_v)
-        || (multi_u && multi_v)
-        || (multi_u && s.degree_v == 2)
-        || (multi_v && s.degree_u == 2))
+    let straight_profile = || {
+        let rows = &s.control_points;
+        let (n, m) = (rows.len() - 1, rows[0].len() - 1);
+        if multi_u && !multi_v {
+            [0, n]
+                .into_iter()
+                .all(|i| straight(rows[i].iter().copied(), rows[i][0], rows[i][m]))
+        } else if multi_v && !multi_u {
+            [0, m]
+                .into_iter()
+                .all(|j| straight(rows.iter().map(|r| r[j]), rows[0][j], rows[n][j]))
+        } else {
+            false
+        }
+    };
+    (uneven(&s.knots_u) || uneven(&s.knots_v) || straight_profile())
         && clamped(&s.knots_u, s.degree_u)
         && clamped(&s.knots_v, s.degree_v)
 }
@@ -60,7 +72,7 @@ fn straight(points: impl Iterator<Item = V3>, a: V3, b: V3) -> bool {
 fn spatial_side(s: &NurbsSurface, side: usize, edge: &Edge, ascending: bool, gap: f64) -> bool {
     let points = &s.control_points;
     let (nu, nv) = (points.len(), points[0].len());
-    let (p, k, count) = if side % 2 == 0 {
+    let (p, k, count) = if side.is_multiple_of(2) {
         (s.degree_u, &s.knots_u, nu)
     } else {
         (s.degree_v, &s.knots_v, nv)
@@ -176,9 +188,47 @@ impl Part {
             return None;
         };
         let edges = &fc.loops[i].edges;
+        // A lens may have only two edges. Both other sides must
+        // collapse identically, including every intermediate control.
+        // Coincident rows of points can still describe different curves
+        // when their weights differ.
+        if edges.len() == 2
+            && boundary.is_none()
+            && paths.is_none()
+            && clamped(&s.knots_u, s.degree_u)
+            && clamped(&s.knots_v, s.degree_v)
+        {
+            let rows = &s.control_points;
+            let m = rows[0].len() - 1;
+            if rows
+                .iter()
+                .all(|r| r[0] == rows[0][0] && r[m] == rows[0][m])
+            {
+                for dir in [true, false] {
+                    for first in [1, 3] {
+                        if edges.iter().enumerate().all(|(i, &(e, fwd))| {
+                            let side = if i == 0 { first } else { 4 - first };
+                            spatial_side(s, side, &self.edges[e], (dir == (side == 1)) == fwd, 0.)
+                        }) {
+                            return Some(if dir { 1. } else { -1. });
+                        }
+                    }
+                }
+            }
+        }
         if edges.len() != 4 || paths.is_some_and(|p| p.len() < 4) || !eligible(s) {
             return None;
         }
+        self.match_sides(s, edges, boundary, paths)
+    }
+
+    fn match_sides(
+        &self,
+        s: &NurbsSurface,
+        edges: &[(usize, bool)],
+        boundary: Option<&DeclaredBoundary>,
+        paths: Option<&[(Curve, f64, f64)]>,
+    ) -> Option<f64> {
         let (u0, u1, v0, v1) = s.domain();
         let corners = [[u0, v0, 0.], [u1, v0, 0.], [u1, v1, 0.], [u0, v1, 0.]];
         for step in [1, 3] {
@@ -246,6 +296,14 @@ pub(super) fn integrate<const N: usize>(
     surface: &Surface,
     f: impl Fn(V3, V3, V3) -> [f64; N],
 ) -> Option<[f64; N]> {
+    integrate_cells(surface, None, f)
+}
+
+pub(super) fn integrate_cells<const N: usize>(
+    surface: &Surface,
+    cap: Option<&Cap>,
+    f: impl Fn(V3, V3, V3) -> [f64; N],
+) -> Option<[f64; N]> {
     let Surface::Freeform { surface: s, .. } = surface else {
         return None;
     };
@@ -288,11 +346,18 @@ pub(super) fn integrate<const N: usize>(
                 local_knots(&s.knots_v, q, j),
             )?;
             let mut eval = SurfaceEvaluation::for_integral(&cell, true);
+            let (u0, u1) = (s.knots_u[i + p], s.knots_u[i + p + 1]);
+            let (v0, v1) = (s.knots_v[j + q], s.knots_v[j + q + 1]);
             let mut sample = |u, v| {
+                // For a trimmed cell map [0,1] onto its occupied height.
+                // The shear contributes a multiple of dv to du and drops
+                // out of every cross product. Only the height scales it.
+                let height = cap.map_or(1., |c| c.height(u0 + u * (u1 - u0), v0, v1));
                 spend_work()?;
                 #[cfg(test)]
                 INTEGRAND_EVALUATIONS.with(|n| n.set(n.get() + 1));
-                let (pt, du, dv) = eval.value_and_partials(u, v);
+                let (pt, du, dv) = eval.value_and_partials(u, v * height);
+                let dv = geom::scale(dv, height);
                 Some((
                     f(geom::add(pt, origin), du, dv),
                     geom::norm(geom::cross(du, dv)),
@@ -310,7 +375,17 @@ pub(super) fn integrate<const N: usize>(
             } else {
                 (2 * p.max(q)).max(10)
             };
-            let u = graded(&cell.weights, true)?;
+            let mut u = graded(&cell.weights, true)?;
+            if let Some(c) = cap {
+                u.extend(
+                    c.cuts
+                        .iter()
+                        .filter(|&&x| x > u0 && x < u1)
+                        .map(|x| (x - u0) / (u1 - u0)),
+                );
+                u.sort_by(f64::total_cmp);
+                u.dedup();
+            }
             let v = graded(&cell.weights, false)?;
             for us in u.windows(2) {
                 for vs in v.windows(2) {
@@ -342,20 +417,20 @@ pub(super) fn integrate<const N: usize>(
 // Resolve the scale of the weight change before testing convergence.
 fn graded(weights: &[Vec<f64>], along_u: bool) -> Option<Vec<f64>> {
     let mut ratio = 1_f64;
-    let (n, m) = (weights.len(), weights[0].len());
-    let (lines, count) = if along_u { (m, n) } else { (n, m) };
-    for i in 0..lines {
-        let mut lo = f64::INFINITY;
-        let mut hi = 0_f64;
-        for j in 0..count {
-            let w = if along_u {
-                weights[j][i]
-            } else {
-                weights[i][j]
-            };
-            lo = lo.min(w);
-            hi = hi.max(w);
+    let lines = if along_u {
+        weights[0].len()
+    } else {
+        weights.len()
+    };
+    let mut ranges = vec![(f64::INFINITY, 0_f64); lines];
+    for (i, row) in weights.iter().enumerate() {
+        for (j, &w) in row.iter().enumerate() {
+            let (lo, hi) = &mut ranges[if along_u { j } else { i }];
+            *lo = lo.min(w);
+            *hi = hi.max(w);
         }
+    }
+    for (lo, hi) in ranges {
         ratio = ratio.max(hi / lo);
     }
     if ratio <= 16. {
@@ -375,7 +450,8 @@ fn graded(weights: &[Vec<f64>], along_u: bool) -> Option<Vec<f64>> {
 }
 
 fn nodes(order: usize) -> &'static [(f64, f64)] {
-    static RULES: [OnceLock<Vec<(f64, f64)>>; 52] = [const { OnceLock::new() }; 52];
+    const COUNT: usize = 2 * crate::nurbs::MAX_DEGREE + 2;
+    static RULES: [OnceLock<Vec<(f64, f64)>>; COUNT] = [const { OnceLock::new() }; COUNT];
     RULES[order].get_or_init(|| gauss_legendre(order))
 }
 
@@ -388,23 +464,30 @@ fn refine<const N: usize>(
     scale: f64,
 ) -> Option<([f64; N], f64, f64)> {
     *remaining = remaining.checked_sub(1)?;
-    let mut rule = |a, b, h, g, n| {
+    // Two different orders on the cell and its four children. Also
+    // compare the first two area moments in each local parameter:
+    // errors at opposite ends can cancel in the integral alone (#769).
+    let h = width * 0.5;
+    let g = height * 0.5;
+    let mut rule = |a, b, offset: (f64, f64), factor: f64, n| {
         let mut sum = [0.; N];
-        let mut area = 0.;
+        let mut moments = [0.; 5];
         for &(x, wx) in nodes(n) {
             for &(y, wy) in nodes(n) {
-                let (z, size) = sample(a + h * (1. + x), b + g * (1. + y))?;
-                area += wx * wy * h * g * size;
+                let (z, size) = sample(a + factor * h * (1. + x), b + factor * g * (1. + y))?;
+                let weight = wx * wy * (h * factor) * (g * factor);
+                let (r, t) = (offset.0 + factor * x, offset.1 + factor * y);
+                for (m, w) in moments.iter_mut().zip([1., r, r * r, t, t * t]) {
+                    *m += weight * size * w;
+                }
                 for k in 0..N {
-                    sum[k] += wx * wy * h * g * z[k];
+                    sum[k] += weight * z[k];
                 }
             }
         }
-        Some((sum, area))
+        Some((sum, moments))
     };
-    let h = width * 0.5;
-    let g = height * 0.5;
-    let coarse = rule(u, v, h, g, order)?;
+    let coarse = rule(u, v, (0., 0.), 1., order)?;
     let quarters = [
         [u, v, h, g],
         [u + h, v, h, g],
@@ -412,15 +495,26 @@ fn refine<const N: usize>(
         [u + h, v + g, h, g],
     ];
     let mut fine = [0.; N];
-    let mut area = 0.;
-    for [a, b, _, _] in quarters {
-        let part = rule(a, b, h * 0.5, g * 0.5, order + 1)?;
-        for k in 0..N {
-            fine[k] += part.0[k];
+    let mut moments = [0.; 5];
+    for ([a, b, _, _], offset) in
+        quarters
+            .into_iter()
+            .zip([(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)])
+    {
+        let part = rule(a, b, offset, 0.5, order + 1)?;
+        for (x, y) in fine.iter_mut().zip(part.0) {
+            *x += y;
         }
-        area += part.1;
+        for (x, y) in moments.iter_mut().zip(part.1) {
+            *x += y;
+        }
     }
-    let mut error = (area - coarse.1).abs();
+    let area = moments[0];
+    let mut error = moments
+        .into_iter()
+        .zip(coarse.1)
+        .map(|(x, y)| (x - y).abs())
+        .fold(0_f64, f64::max);
     for (&x, y) in fine.iter().zip(coarse.0) {
         if !(x - y).is_finite() {
             return None;
@@ -440,11 +534,294 @@ fn refine<const N: usize>(
     let (mut residual, mut size) = (0., 0.);
     for sub in quarters {
         let part = refine(sample, sub, order, depth + 1, remaining, scale)?;
-        for k in 0..N {
-            sum[k] += part.0[k];
+        for (x, y) in sum.iter_mut().zip(part.0) {
+            *x += y;
         }
         residual += part.1;
         size += part.2;
     }
     Some((sum, residual, size))
+}
+
+impl Part {
+    /// A clamped linear direction can close up in space. A sub-strip between
+    /// two of its rows is itself a clamped patch, including across the join.
+    /// Use row indices throughout: lifting a knot by a floating period and
+    /// reducing it again need not recover even the same span.
+    pub(super) fn seam_patch(
+        &self,
+        face: usize,
+        local: Option<&Surface>,
+    ) -> Option<(Surface, f64)> {
+        let fc = &self.faces[face];
+        let Surface::Freeform {
+            kind: "BSPLINE",
+            surface: s,
+        } = &fc.surface
+        else {
+            return None;
+        };
+        let edges = &fc.loops[0].edges;
+        let rows = &s.control_points;
+        let n = rows.len() - 1;
+        if s.degree_u != 1
+            || edges.len() != 4
+            || rows[0] != rows[n]
+            || s.weights[0] != s.weights[n]
+            || !eligible(s)
+            || !edges
+                .iter()
+                .all(|&(e, _)| matches!(self.edges[e].curve, Curve::Line { .. }))
+        {
+            return None;
+        }
+        let vertex = |pt| {
+            edges
+                .iter()
+                .any(|&(e, _)| self.edges[e].start == pt || self.edges[e].end == pt)
+        };
+        let mut ends = (0..n).filter(|&i| vertex(rows[i][0]) && vertex(rows[i][rows[i].len() - 1]));
+        let (a, b) = (ends.next()?, ends.next()?);
+        if ends.next().is_some() {
+            return None;
+        }
+        let strip = |s: &NurbsSurface, from: usize, to: usize| {
+            let count = (to + n - from) % n + 1;
+            let indices = (0..count).map(|i| (from + i) % n);
+            let knots = std::iter::once(0.)
+                .chain((0..count).map(|i| i as f64))
+                .chain(std::iter::once((count - 1) as f64))
+                .collect();
+            NurbsSurface::new(
+                1,
+                s.degree_v,
+                indices
+                    .clone()
+                    .map(|i| s.control_points[i].clone())
+                    .collect(),
+                indices.map(|i| s.weights[i].clone()).collect(),
+                knots,
+                s.knots_v.clone(),
+            )
+        };
+        let mut found = None;
+        for (from, to) in [(a, b), (b, a)] {
+            let patch = strip(s, from, to)?;
+            if let Some(dir) = self.match_sides(&patch, edges, None, None) {
+                if found.is_some() {
+                    return None;
+                }
+                let surface = if let Some(Surface::Freeform { surface, .. }) = local {
+                    strip(surface, from, to)?
+                } else {
+                    patch
+                };
+                found = Some((
+                    Surface::Freeform {
+                        surface: Box::new(surface),
+                        kind: "BSPLINE",
+                    },
+                    dir,
+                ));
+            }
+        }
+        found
+    }
+}
+
+/// A trim running from left to right with a quadratic upper boundary.
+/// Store v relative to its lower limit to retain the clearance at knots.
+pub(super) struct Cap {
+    cuts: Vec<f64>,
+    u0: f64,
+    width: f64,
+    v0: f64,
+    polynomial: [f64; 3],
+}
+impl Cap {
+    fn height(&self, u: f64, lo: f64, hi: f64) -> f64 {
+        let t = (u - self.u0) / self.width;
+        let [a, b, c] = self.polynomial;
+        let delta = c.mul_add(t, b).mul_add(t, a - (lo - self.v0));
+        (delta / (hi - lo)).clamp(0., 1.)
+    }
+}
+
+impl Part {
+    /// A quadratic edge on a polynomial height field can enter and leave
+    /// a band between two samples. Prove the projection from the control
+    /// net, then split at both roots, including a turn within a single cell.
+    pub(super) fn graph_cap(&self, face: usize) -> Option<(Cap, f64)> {
+        let fc = &self.faces[face];
+        let Surface::Freeform {
+            surface: s,
+            kind: "BSPLINE",
+        } = &fc.surface
+        else {
+            return None;
+        };
+        let edges = &fc.loops[0].edges;
+        if edges.len() != 4 {
+            return None;
+        }
+        let index = edges
+            .iter()
+            .position(|&(e, _)| matches!(self.edges[e].curve, Curve::Nurbs(_)))?;
+        let (e, fwd) = edges[index];
+        let edge = &self.edges[e];
+        let Curve::Nurbs(c) = &edge.curve else {
+            return None;
+        };
+        if c.degree() != 2
+            || c.control_points().len() != 3
+            || !clamped(c.knots(), 2)
+            || !eligible(s)
+            || !c.weights().iter().all(|&w| w == c.weights()[0])
+            || !s.weights.iter().flatten().all(|&w| w == s.weights[0][0])
+        {
+            return None;
+        }
+        let (u0, u1, v0, v1) = s.domain();
+        let p = s.control_points[0][0];
+        let axis = |q, k: &[f64], d: usize| {
+            let a = geom::sub(q, p);
+            geom::scale(a, (k[d + 1] - k[d]) / (d as f64 * geom::dot(a, a)))
+        };
+        let u = axis(s.control_points[1][0], &s.knots_u, s.degree_u);
+        let v = axis(s.control_points[0][1], &s.knots_v, s.degree_v);
+        let project = |q| [geom::dot(geom::sub(q, p), u), geom::dot(geom::sub(q, p), v)];
+        let greville = |k: &[f64], d: usize, i: usize| {
+            k[i + 1..=i + d].iter().map(|x| x - k[d]).sum::<f64>() / d as f64
+        };
+        for (i, row) in s.control_points.iter().enumerate() {
+            for (j, &q) in row.iter().enumerate() {
+                let [a, b] = project(q);
+                if !((a - greville(&s.knots_u, s.degree_u, i)).abs() <= 1e-12 * (u1 - u0)
+                    && (b - greville(&s.knots_v, s.degree_v, j)).abs() <= 1e-12 * (v1 - v0))
+                {
+                    return None;
+                }
+            }
+        }
+        // The projected u must be affine along the whole edge. The other
+        // three edges run along the bottom and up the two sides.
+        let width = u1 - u0;
+        let controls = c.control_points();
+        let forward = project(controls[0])[0] < project(controls[2])[0];
+        let at = |i: usize| controls[if forward { i } else { 2 - i }];
+        let dir = if (edge.start, edge.end) == (at(0), at(2)) {
+            !fwd
+        } else if (edge.start, edge.end) == (at(2), at(0)) {
+            fwd
+        } else {
+            return None;
+        };
+        let step = if dir { 1 } else { 3 };
+        let mut heights = [0.; 3];
+        for (i, y) in heights.iter_mut().enumerate() {
+            let [x, h] = project(at(i));
+            if (x - width * i as f64 * 0.5).abs() > 1e-13 * width {
+                return None;
+            }
+            *y = h;
+        }
+        let [a, b, d] = heights;
+        let (linear, square) = (2. * (b - a), a - 2. * b + d);
+        let turn = -linear / (2. * square);
+        if !(turn > 0. && turn < 1.) {
+            return None;
+        }
+        let mut cuts = breaks(&s.knots_u, s.degree_u);
+        cuts.push(u0 + turn * width);
+        let spans = breaks(&s.knots_v, s.degree_v);
+        let mut returns = false;
+        for &knot in &spans[1..spans.len() - 1] {
+            let roots = crate::poly::roots(&[a - (knot - v0), linear, square], 0., 1.);
+            returns |= roots.len() == 2;
+            cuts.extend(roots.iter().map(|r| u0 + r.x * width));
+        }
+        if !returns || cuts.len() > MAX_PANELS {
+            return None;
+        }
+        cuts.sort_by(f64::total_cmp);
+        cuts.dedup();
+        let (e, f) = edges[(index + 2) % 4];
+        if !spatial_side(s, 0, &self.edges[e], dir == f, 0.) {
+            return None;
+        }
+        let (min, max) = s.control_bounds();
+        let tol = 1e-12 * geom::dist(min, max);
+        for (side, x, h, top, row) in [
+            (1, u0, a, at(0), 0),
+            (3, u1, d, at(2), s.control_points.len() - 1),
+        ] {
+            let (e, f) = edges[(index + step * side) % 4];
+            let edge = &self.edges[e];
+            let bottom = s.control_points[row][0];
+            let (from, to) = if (dir == (side == 1)) == f {
+                (top, bottom)
+            } else {
+                (bottom, top)
+            };
+            let Curve::Line { origin, dir } = edge.curve else {
+                return None;
+            };
+            if !(h > 0.
+                && h <= v1 - v0
+                && edge.start == from
+                && edge.end == to
+                && [from, to]
+                    .iter()
+                    .all(|&q| geom::norm(geom::cross(geom::sub(q, origin), dir)) <= tol))
+            {
+                return None;
+            }
+            // Each piece is polynomial of degree q. Verify the lift of
+            // the straight segment on every piece it actually occupies.
+            for pair in spans.windows(2).take_while(|w| w[0] < v0 + h) {
+                for i in 0..=s.degree_v {
+                    spend_work()?;
+                    let y =
+                        pair[0] + (pair[1].min(v0 + h) - pair[0]) * (i as f64 / s.degree_v as f64);
+                    let point =
+                        geom::add(bottom, geom::scale(geom::sub(top, bottom), (y - v0) / h));
+                    if geom::dist(s.value(x, y), point) > tol {
+                        return None;
+                    }
+                }
+            }
+        }
+        // On each piece S(u(t),v(t))-C(t) has degree at most p+2q.
+        let degree = s.degree_u + 2 * s.degree_v;
+        let (lo, hi) = c.domain();
+        for w in cuts.windows(2) {
+            for i in 0..=degree {
+                spend_work()?;
+                let x = w[0] + (w[1] - w[0]) * (i as f64 / degree as f64);
+                let t = (x - u0) / width;
+                let y = square.mul_add(t, linear).mul_add(t, a);
+                let point = c.value(if forward {
+                    lo + (hi - lo) * t
+                } else {
+                    hi - (hi - lo) * t
+                });
+                if !(y >= 0.
+                    && y <= (1. + 1e-13) * (v1 - v0)
+                    && geom::dist(point, s.value(x, v0 + y)) <= tol)
+                {
+                    return None;
+                }
+            }
+        }
+        Some((
+            Cap {
+                cuts,
+                u0,
+                width,
+                v0,
+                polynomial: [a, linear, square],
+            },
+            if dir { 1. } else { -1. },
+        ))
+    }
 }

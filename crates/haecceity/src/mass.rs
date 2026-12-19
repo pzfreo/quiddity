@@ -2433,6 +2433,27 @@ impl Part {
             net::record_direction(face, 0, dir);
             return patch::integrate(local_surface.unwrap_or(&self.faces[face].surface), f);
         }
+        if self.faces[face].loops.len() == 1
+            && boundary.is_none()
+            && let Some((strip, dir)) = self.seam_patch(face, local_surface)
+        {
+            net::restart_directions(face);
+            net::record_direction(face, 0, dir);
+            return patch::integrate(&strip, f);
+        }
+        if self.faces[face].loops.len() == 1
+            && boundary.is_none()
+            && let Some((cap, dir)) = self.graph_cap(face)
+        {
+            net::restart_directions(face);
+            net::record_direction(face, 0, dir);
+            return patch::integrate_cells(
+                local_surface.unwrap_or(&self.faces[face].surface),
+                Some(&cap),
+                f,
+            );
+        }
+
         let key = (N, rule.observe_mass.is_some(), boundary.is_some());
         let remembered = remember && self.cache[face].trial_refused(key);
         if self.cheaper_inner_form(face) && !remembered {
