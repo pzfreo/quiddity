@@ -1,4 +1,4 @@
-//! #788. STEP offsets from brep-bench, including two writers of the same trough.
+//! #788. STEP offsets, including two representations of the same trough.
 use haecceity::geom::{Surface, SurfaceType};
 use haecceity::step::read_step;
 
@@ -34,7 +34,7 @@ fn elliptic_cylinder_grown() {
     // Height times (ellipse perimeter + 2πd).
     check_gap(
         include_str!("fixtures/offset/elliptic-cylinder-grown.step"),
-        2,
+        1,
         10. * (25.526_998_863_398_1 + std::f64::consts::TAU),
     );
 }
@@ -61,19 +61,20 @@ fn shrunk_face_mass_uses_parallel_curve() {
 fn slanted_trim_reaches_above_the_seam() {
     // Shear the top rim onto z = 9 + y. Use the 3D spline directly,
     // dropping the old horizontal pcurves. The seam stays at y = 0.
-    let mut file = SHRUNK.replace("#915,#915,#939", "#915,#915,#940");
+    let mut file = SHRUNK.replace("#22,#22,#24", "#22,#22,#25");
     for (from, to) in [
-        ("#939 =", "#940 ="),
-        ("#1111 =", "#1638 ="),
-        ("#1643 =", "#1816 ="),
+        ("#24 =", "#25 ="),
+        ("#217 =", "#218 ="),
+        ("#223 =", "#418 ="),
+        ("#427 =", "#1252 ="),
     ] {
         file.replace_range(file.find(from).unwrap()..file.find(to).unwrap(), "");
     }
     file = file.replace(
-        "#1641 = DIRECTION('',(0.,0.,1.))",
-        "#1641 = DIRECTION('',(0.,-1.,1.))",
+        "#221 = DIRECTION('',(0.,0.,1.))",
+        "#221 = DIRECTION('',(0.,-1.,1.))",
     );
-    let rim = file.find("#941 =").unwrap()..file.find("#1638 =").unwrap();
+    let rim = file.find("#26 =").unwrap()..file.find("#218 =").unwrap();
     let mut tilted = String::new();
     for line in file[rim.clone()].lines() {
         let xy = line.strip_suffix(",9.));").unwrap();
@@ -142,8 +143,8 @@ fn shrink_refuses_at_and_past_minimum_radius() {
     // the cusp and beyond, independently of the unchanged trimming edges.
     for (distance, regular) in [("1.", true), ("1.8", false), ("2.", false)] {
         let file = SHRUNK.replace(
-            "OFFSET_SURFACE('',#377,1.,",
-            &format!("OFFSET_SURFACE('',#377,{distance},"),
+            "OFFSET_SURFACE('',#419,1.,",
+            &format!("OFFSET_SURFACE('',#419,{distance},"),
         );
         let part = read_step(file.as_bytes()).unwrap();
         assert_eq!(
