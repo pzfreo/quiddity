@@ -94,7 +94,7 @@ impl Part {
         }
     }
 
-    pub(super) fn closed_spline(&self, face: usize) -> Option<&NurbsSurface> {
+    pub(crate) fn closed_spline(&self, face: usize) -> Option<&NurbsSurface> {
         let fc = &self.faces[face];
         let Surface::Freeform { surface, .. } = &fc.surface else {
             return None;

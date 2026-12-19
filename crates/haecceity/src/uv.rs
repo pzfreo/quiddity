@@ -564,6 +564,18 @@ impl Part {
         cache
             .get_or_init(|| {
                 let f = &self.faces[face];
+                // Opposite uses of a seam can project to the same line. When the
+                // entire spline rectangle closes and no material boundary remains,
+                // use the same full domain as the mass integral (#786).
+                if let Some(surface) = self.closed_spline(face) {
+                    let (u0, u1, v0, v1) = surface.domain();
+                    return Some(FaceDomain {
+                        u_range: (u0, u1),
+                        v_range: (v0, v1),
+                        whole: true,
+                        ..FaceDomain::new(&[], f.surface.periodic())
+                    });
+                }
                 if self.whole_sphere(face) || self.seam_sphere(face) {
                     // The band between the two pole lines, as a sphere zone between circles is.
                     let pole = |v: f64| UvLoop {
