@@ -94,7 +94,8 @@ pub(super) enum FaceSide {
     Mixed,
     /// A loop was integrated with both directions.
     BothWays,
-    /// No loop decided: no non-seam loop, ambiguous readings, no record or a negligible sliver.
+    /// No loop decided because there is no non-seam loop, readings are ambiguous or no
+    /// direction was recorded. `published_side` also returns this for a negligible sliver.
     #[default]
     Undecided,
 }
@@ -1430,6 +1431,70 @@ mod tests {
     fn an_opposing_sliver_over_budget_still_refuses_the_block() {
         // Still thinner than the chord tolerance.
         let (part, f) = block_with_opposing_corner(1e-4);
+        assert!(!part.negligible_sliver(f));
+        assert_eq!(part.net_refusal(f), Some("sense"));
+        assert_eq!(
+            part.solid_polarity(0),
+            Polarity::Mixed(Some(FaceSide::Agree))
+        );
+        assert_eq!(part.solid_mass(0), None);
+    }
+
+    #[test]
+    fn an_opposing_sliver_over_volume_budget_still_refuses_the_thin_block() {
+        let (block, f) = block_with_opposing_corner(1e-6);
+        // Compress only the height from 10 mm to 0.01 mm. The lid's corner
+        // keeps its chord and area while the solid loses almost all its volume.
+        let compress = |mut p: V3| {
+            p[2] *= 1e-3;
+            p
+        };
+        let (mut faces, mut edges) = (block.faces, block.edges);
+        for face in &mut faces {
+            let Surface::Plane { frame } = &mut face.surface else {
+                panic!("the block has only axis-aligned planes");
+            };
+            frame.origin = compress(frame.origin);
+        }
+        for edge in &mut edges {
+            let geom::Curve::Line { origin, dir } = &mut edge.curve else {
+                panic!("the block has only lines");
+            };
+            *origin = compress(*origin);
+            *dir = compress(*dir);
+            edge.start = compress(edge.start);
+            edge.end = compress(edge.end);
+            for p in &mut edge.samples {
+                *p = compress(*p);
+            }
+        }
+        let part = Part::new(faces, edges, block.solids);
+        assert!(part.solid_is_valid(0));
+        let (a, b) = ([0., 1e-6, 0.01], [0.002, 0., 0.01]);
+        let length = geom::dist(a, b);
+        let [area, flux, nx, ny, nz] = part.raw_face_terms(f).unwrap();
+        assert!(length > 4.0 * CHORD_TOLERANCE);
+        assert!(area <= length * CHORD_TOLERANCE);
+        for &(e, _) in &part.faces[f].loops[0].edges {
+            assert!(
+                part.edges[e]
+                    .samples
+                    .iter()
+                    .all(|&p| { segment_distance(p, a, b) <= CHORD_TOLERANCE })
+            );
+        }
+        assert!(!part.negligible_sliver(f));
+        let budget = part.net.sliver_budgets.get().unwrap()[0]
+            .get()
+            .unwrap()
+            .as_ref()
+            .unwrap();
+        let reach =
+            geom::dist(a, budget.centre).max(geom::dist(b, budget.centre)) + CHORD_TOLERANCE;
+        let centred = flux - geom::dot(budget.centre, [nx, ny, nz]);
+        assert!(area <= budget.area);
+        assert!(centred.is_finite());
+        assert!(2.0 * centred.abs().max(area * reach) / 3.0 > budget.volume);
         assert_eq!(part.net_refusal(f), Some("sense"));
         assert_eq!(
             part.solid_polarity(0),
@@ -1447,6 +1512,7 @@ mod tests {
         };
         frame.origin[2] += 1.;
         let part = Part::new(faces, part.edges, part.solids);
+        assert!(!part.negligible_sliver(f));
         assert_eq!(part.net_refusal(f), Some("sense"));
         assert_eq!(part.solid_mass(0), None);
     }
