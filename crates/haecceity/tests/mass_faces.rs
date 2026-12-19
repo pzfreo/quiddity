@@ -1791,6 +1791,93 @@ fn a_notch_keeps_the_interior_ridge_from_every_start() {
     }
 }
 
+/// A circle cuts through both flanks between quadrature nodes. Construct
+/// the carrier directly from z = 4 (d - |y|)₊ (R² - x² - y²), where x
+/// and y are measured from the centre of the unit square. The entire
+/// spatial circle is at z = 0.
+#[test]
+fn a_circular_trim_crosses_both_flanks_of_a_narrow_band() {
+    use haecceity::brep::{Edge, Face, Loop};
+    use haecceity::nurbs::NurbsSurface;
+    use std::f64::consts::FRAC_PI_2;
+
+    let d = 1_f64 / 2048.;
+    let radius = 3. / 8.;
+    let low = 0.5 - d;
+    let high = 0.5 + d;
+    let mut net = Vec::new();
+    // Quadratic Bernstein coefficients of -(u - 1/2)². Form each
+    // cubic flank from its end values and one-sided derivatives.
+    for (i, a) in [-0.25, 0.25, -0.25].into_iter().enumerate() {
+        let x = i as f64 / 2.;
+        let q = radius * radius + a;
+        let foot = 4. * d * (q - d * d) / 3.;
+        let peak = 4. * d * q;
+        net.push(vec![
+            [x, 0., 0.],
+            [x, low / 3., 0.],
+            [x, 2. * low / 3., 0.],
+            [x, low, 0.],
+            [x, low + d / 3., foot],
+            [x, 0.5 - d / 3., 2. * peak / 3.],
+            [x, 0.5, peak],
+            [x, 0.5 + d / 3., 2. * peak / 3.],
+            [x, high - d / 3., foot],
+            [x, high, 0.],
+            [x, high + low / 3., 0.],
+            [x, 1. - low / 3., 0.],
+            [x, 1., 0.],
+        ]);
+    }
+    let s = NurbsSurface::new(
+        2,
+        3,
+        net,
+        vec![vec![1.; 13]; 3],
+        vec![0., 0., 0., 1., 1., 1.],
+        [
+            vec![0.; 4],
+            vec![low; 3],
+            vec![0.5; 3],
+            vec![high; 3],
+            vec![1.; 4],
+        ]
+        .concat(),
+    )
+    .unwrap();
+    let circle = geom::Curve::Circle {
+        frame: geom::Frame::new([0.5, 0.5, 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]),
+        radius,
+    };
+    let mut edges = Vec::new();
+    for i in 0..4 {
+        let samples: Vec<_> = (0..=16)
+            .map(|j| circle.value(0.117 + FRAC_PI_2 * (i as f64 + j as f64 / 16.)))
+            .collect();
+        edges.push(Edge::new(
+            circle.clone(),
+            samples[0],
+            samples[16],
+            (i, (i + 1) % 4),
+            true,
+            samples,
+        ));
+    }
+    let surface = geom::Surface::Freeform {
+        kind: "BSPLINE",
+        surface: Box::new(s),
+    };
+    let outer = Loop::new((0..4).map(|i| (i, true)).collect());
+    let part = haecceity::Part::new(vec![Face::new(surface, vec![outer])], edges, vec![]);
+    let [area, flux] = part.face_mass(0).unwrap();
+    // Integrate the analytic graph on horizontal chords with y=R sin θ,
+    // splitting at -d, 0 and d. The flux is three times the volume
+    // under the graph, 32 ∫₀ᵈ (d-y)(R²-y²)^(3/2) dy.
+    relative(area, 0.4418449633302063, 1e-12);
+    assert!((flux - 2.011655908517512e-7).abs() < 1e-15);
+    relative(part.face_moments(0).unwrap().area, area, 1e-12);
+}
+
 /// The two arms of the parabola cross both high knots between samples.
 /// The whole boundary is at z=1, but the enclosed surface rises above it.
 #[test]
