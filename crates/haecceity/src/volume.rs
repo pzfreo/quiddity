@@ -1035,13 +1035,16 @@ fn measured_in_frame(
     // Traced coincident faces can leave a spurious nanometre of
     // material. Analytic chords at an apex or between two round
     // sections can genuinely be that short, even well inside a chip.
-    let pointed = matches!(section.as_ref().or(tool_section.as_ref()),
-        Some(curved::Section::Cone { slope, .. }) if *slope != 0.);
-    let chord_floor = if inset == 0. && (pointed || (section.is_some() && tool_section.is_some())) {
-        0.
-    } else {
-        1e-9
-    };
+    let short_chords = inset == 0.
+        && section
+            .iter()
+            .chain(&tool_section)
+            .any(|shape| match shape {
+                curved::Section::Cone { slope, .. } => *slope != 0.,
+                curved::Section::Round { major, planes, .. } => *major > 0. && planes.is_empty(),
+                _ => false,
+            });
+    let chord_floor = if short_chords { 0. } else { 1e-9 };
     let length = |h: f64, s: f64, spans: Option<&mut Vec<Span>>| {
         // One unanswered line already refuses this whole pass. Later samples
         // cannot restore an answer, and the accumulated numbers will be discarded:
@@ -1313,6 +1316,7 @@ fn measured_in_frame(
                 tol,
                 failed,
                 &circles,
+                short_chords,
             );
         }
         integrate(&|s| length(h, s, None), across, ss, s_rule)
@@ -2228,10 +2232,14 @@ fn integrate_until(
 
 /// The same geometric intervals used by the complete and prefix integrators.
 fn integration_breaks((lo, hi): (f64, f64), breaks: Vec<f64>) -> Vec<f64> {
+    sorted_breaks((lo, hi), breaks, 1e-9 * (hi - lo))
+}
+
+fn sorted_breaks((lo, hi): Span, breaks: Vec<f64>, tolerance: f64) -> Vec<f64> {
     let mut breaks: Vec<f64> = breaks.into_iter().filter(|&x| lo < x && x < hi).collect();
     breaks.extend([lo, hi]);
     breaks.sort_by(f64::total_cmp);
-    breaks.dedup_by(|x, y| *x - *y <= 1e-9 * (hi - lo));
+    breaks.dedup_by(|x, y| *x - *y <= tolerance);
     breaks
 }
 

@@ -1434,12 +1434,17 @@ impl Circle {
         }
     }
 
-    fn correction(self, (lo, hi): Span, x: f64, y: f64) -> Option<f64> {
+    fn correction(self, (lo, hi): Span, x: f64, y: f64, short_chords: bool) -> Option<f64> {
         let y = y - self.y;
         // Two nearly tangent circles may be less than a nanometre
         // apart. Only attribute an endpoint to this circle within the
         // rounding error of the coordinate subtraction.
-        let roundoff = 64. * f64::EPSILON * (self.y.abs() + self.x.abs() + self.r).max(1.);
+        let roundoff = if short_chords {
+            64. * f64::EPSILON * (self.y.abs() + self.x.abs() + self.r).max(1.)
+        } else {
+            // General trimmed ray hits carry the kernel's geometric tolerance.
+            1e-9
+        };
         if ((x - self.x).hypot(y) - self.r).abs() > roundoff {
             return None;
         }
@@ -1463,16 +1468,15 @@ pub(super) fn section(
     tol: f64,
     failed: &Cell<bool>,
     circles: &[Circle],
+    short_chords: bool,
 ) -> Pair {
     // Merging by a fraction of the whole sweep can erase a disk
     // near a cone apex. Keep every distinct circular endpoint.
-    let mut breaks: Vec<_> = breaks
-        .into_iter()
-        .filter(|&x| range.0 < x && x < range.1)
-        .collect();
-    breaks.extend([range.0, range.1]);
-    breaks.sort_by(f64::total_cmp);
-    breaks.dedup();
+    let breaks = if short_chords {
+        sorted_breaks(range, breaks, 0.)
+    } else {
+        integration_breaks(range, breaks)
+    };
     let count = breaks.len() - 1;
     let mut total = 0.;
     let mut spans = Vec::new();
@@ -1492,7 +1496,7 @@ pub(super) fn section(
             let delta = |y| {
                 circles
                     .iter()
-                    .find_map(|c| c.correction((lo, hi), x, y))
+                    .find_map(|c| c.correction((lo, hi), x, y, short_chords))
                     .unwrap_or(0.)
             };
             (v + spans.iter().map(|&(a, b)| delta(b) - delta(a)).sum::<f64>()) * half
