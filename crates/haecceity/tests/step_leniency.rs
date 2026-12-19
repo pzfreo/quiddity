@@ -82,22 +82,29 @@ mod manifest {
         }
     }
 
-    #[test]
-    fn dropped_face_point_matches_whole_read() {
-        let source = TRANSLATED.replace(
-            "#41 = CARTESIAN_POINT('',(-20.,-13.,10.))",
-            "#41 = CARTESIAN_POINT('',(-20.,'a',10.))",
-        );
+    fn check_refusal(source: &str, cause: &str) {
         let bytes = source.as_bytes();
         let reason = StepFile::read(bytes).err().unwrap().to_string();
-        assert!(
-            reason.contains("#41 CARTESIAN_POINT was dropped"),
-            "{reason}"
-        );
+        assert!(reason.contains(cause), "{reason}");
         let error = scan(Cursor::new(bytes), &ScanOptions::default())
             .err()
-            .expect("scan accepted a dropped face point");
+            .expect("scan accepted a lost shape dependency");
         assert_eq!(error.to_string(), reason);
+    }
+
+    #[test]
+    fn dropped_face_point_matches_whole_read() {
+        let point = "#41 = CARTESIAN_POINT('',(-20.,-13.,10.))";
+        let broken = "#41 = CARTESIAN_POINT('',(-20.,'a',10.))";
+        check_refusal(
+            &TRANSLATED.replace(point, broken),
+            "#41 CARTESIAN_POINT was dropped",
+        );
+        check_translation(&TRANSLATED.replace(point, "#41 = CARTESIAN_POINT('',(-20,-13,10))"));
+        check_translation(&TRANSLATED.replace(
+            "#709 =",
+            &format!("{};\n#709 =", broken.replace("#41", "#710")),
+        ));
     }
 
     #[test]
@@ -107,6 +114,15 @@ mod manifest {
             "#710 = PROPERTY_DEFINITION('x','',#711);\nENDSEC;\nEND-ISO",
         );
         check_translation(&source);
+        // The same absent id reached through an actual face must still be refused.
+        check_refusal(
+            &source.replace("VERTEX_POINT('',#41)", "VERTEX_POINT('',#711)"),
+            "#711 is referenced but not in the file",
+        );
+        check_refusal(
+            &source.replace("(#11,#33)", "(#11,#33,#711)"),
+            "#711 is referenced but not in the file",
+        );
     }
 
     #[test]

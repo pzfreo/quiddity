@@ -493,12 +493,51 @@ fn decoded<'a, R: Read + 'a>(reader: &'a mut R, gzip: bool) -> Box<dyn Read + 'a
     }
 }
 
+// A fast path for the many points and directions that would otherwise be
+// omitted with their shells. Anything outside this spelling (including a
+// comment or an integer list) goes through step-io and the usual repair.
+fn ordinary_coordinates(bytes: &[u8]) -> bool {
+    let Some(start) = bytes.iter().position(|&b| b == b'(') else {
+        return false;
+    };
+    let args = bytes[start + 1..].trim_ascii_start();
+    let Some(comma) = args.iter().position(|&b| b == b',') else {
+        return false;
+    };
+    let label = args[..comma].trim_ascii_end();
+    if label != b"$" && !(label.starts_with(b"'") && label.ends_with(b"'")) {
+        return false;
+    }
+    let Some(values) = args[comma + 1..]
+        .trim_ascii_start()
+        .strip_prefix(b"(")
+        .and_then(|s| s.strip_suffix(b";"))
+        .and_then(|s| s.trim_ascii_end().strip_suffix(b")"))
+        .and_then(|s| s.trim_ascii_end().strip_suffix(b")"))
+    else {
+        return false;
+    };
+    let mut count = 0;
+    for v in values.split(|&b| b == b',') {
+        let v = v.trim_ascii();
+        count += 1;
+        if count > 3
+            || !v.contains(&b'.')
+            || !std::str::from_utf8(v).is_ok_and(|v| v.parse::<f64>().is_ok_and(f64::is_finite))
+        {
+            return false;
+        }
+    }
+    true
+}
+
 /// Two forward passes separated by one rewind. `Read + Seek` is needed only to replay the
 /// original source; gzip is decoded exactly once per pass, with no backwards decoded seeks.
 pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Manifest, StepError> {
     let gzip = compressed(&mut reader)?;
     let mut index = Index::new(options)?;
     let mut graph = BTreeMap::new();
+    let mut suspect = Vec::new();
     let mut header_end = 0;
     let mut data = Vec::new();
     let (size, sha256) = {
@@ -513,11 +552,16 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
                     let slot = index
                         .add(i)
                         .map_err(|e| p21::P21Error::Parse(e.to_string()))?;
-                    if index.kind(slot).retained() {
+                    let kind = index.kind(slot);
+                    if kind.retained() {
                         graph.insert(
                             i.id,
                             record(b, i.id).map_err(|e| p21::P21Error::Parse(e.to_string()))?,
                         );
+                    } else if matches!(kind, Kind::Point | Kind::Direction)
+                        && !ordinary_coordinates(b)
+                    {
+                        suspect.push(slot);
                     }
                 }
                 streaming::Event::HeaderEnd(end) => header_end = end,
@@ -534,7 +578,7 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
             "manifest header exceeds {MAX_HEADER_BYTES} bytes"
         )));
     }
-    index.finish()?;
+    suspect.extend(index.finish()?);
     let (plans, chains) = plans(&graph, &index)?;
     if plans.len() >= (MULTI - 2) as usize {
         return Err(StepError::Limit(
@@ -778,18 +822,22 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
         .map(|(&root, &tag)| (root, tag))
         .collect();
     let mut fetches = Vec::new();
-    // The usual empty shells suffice for placement, but cannot prove closure
-    // or signed volume. Carry only affected products' geometry through the
-    // existing second pass, leaving source ranges and hashes untouched.
-    let validate = plans.iter().any(|p| p.plain_void);
-    let mut keep_shells = HashSet::new();
+    // Ownership is conservative (even a reverse reference can join a component).
+    // Use it only to choose what to fetch. The whole reader decides which losses
+    // matter by following representation items in the forward direction.
+    let mut validate: Vec<_> = plans.iter().map(|p| p.plain_void).collect();
+    for slot in suspect {
+        owners.each(owners.labels[slot as usize], |p| validate[p] = true);
+    }
+    let check_shapes = validate.iter().any(|&v| v);
+    let mut keep_items = HashSet::new();
     for slot in index.file_slots() {
         let mut for_assembly = fetch_set.contains(&slot);
-        if validate {
+        if check_shapes {
             owners.each(owners.labels[slot as usize], |p| {
-                if plans[p].plain_void {
-                    if index.kind(slot) == Kind::Shell {
-                        keep_shells.insert(slot);
+                if validate[p] {
+                    if matches!(index.kind(slot), Kind::Shell | Kind::Representation) {
+                        keep_items.insert(slot);
                     } else if !index.kind(slot).retained() {
                         for_assembly = true;
                     }
@@ -828,19 +876,19 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
         options.no_product_hashes,
     )?;
     let assemblies = super::super::assemblies(&graph);
-    let bytes = placement_document(&graph, &index, &extra, &fetch_set, &keep_shells)?;
+    let bytes = placement_document(&graph, &index, &extra, &fetch_set, &keep_items)?;
     drop(extra);
     let (model, report) = step_io::read(bytes.as_slice()).map_err(failure)?;
     let PlacedProducts {
         products,
         instances,
         renumber: old_to_new,
-    } = if validate || !report.dropped.is_empty() {
+    } = if check_shapes || !report.dropped.is_empty() {
         // A dropped placement frame can silently turn into identity. Share the
         // whole reader's retry, reserving ids even for records omitted here.
         let parsed = Parsed::from_model(&bytes, model, report, None, index.max_id)?;
         drop(bytes);
-        if validate {
+        if plans.iter().any(|p| p.plain_void) {
             build(&parsed, Scope::Placed)?;
         }
         place_products(

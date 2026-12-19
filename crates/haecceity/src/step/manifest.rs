@@ -389,7 +389,7 @@ fn placement_document(
     index: &Index,
     extra: &[u8],
     placement_nodes: &HashSet<u32>,
-    keep_shells: &HashSet<u32>,
+    keep_items: &HashSet<u32>,
 ) -> Result<Vec<u8>, StepError> {
     let mut b = PRELUDE.to_vec();
     for (&id, e) in graph {
@@ -406,11 +406,13 @@ fn placement_document(
         }
         let mut e = e.clone();
         let prune = |name: &str, a: &mut Vec<Attribute>| {
-            if matches!(name, "CLOSED_SHELL" | "OPEN_SHELL")
-                && !index
-                    .lookup(id)
-                    .is_some_and(|slot| keep_shells.contains(&slot))
+            if index
+                .lookup(id)
+                .is_some_and(|slot| keep_items.contains(&slot))
             {
+                return;
+            }
+            if matches!(name, "CLOSED_SHELL" | "OPEN_SHELL") {
                 if let Some(item) = a.get_mut(1) {
                     *item = Attribute::List(Vec::new());
                 }
@@ -429,7 +431,7 @@ fn placement_document(
                                     | "AXIS2_PLACEMENT_3D"
                                     | "AXIS2_PLACEMENT_2D"
                             )
-                        }) || index.lookup(n).is_some_and(|slot| {
+                        }) || index.lookup(n).is_none_or(|slot| {
                             index.kind(slot) == Kind::Frame && placement_nodes.contains(&slot)
                         })
                     })

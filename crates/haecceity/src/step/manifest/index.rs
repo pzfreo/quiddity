@@ -525,15 +525,42 @@ impl Index {
         }
         Ok(slot)
     }
-    pub fn finish(&mut self) -> Result<(), StepError> {
-        // Unknown references in unowned metadata must not silently become geometry. They are
-        // rejected here, as missing dependencies cannot be copied into a product document.
+    pub fn finish(&mut self) -> Result<Vec<u32>, StepError> {
+        let mut suspect = Vec::new();
         if self.count != self.len() {
-            let missing = (0..self.len() as u32).find(|&s| !self.present(s));
-            return Err(failure(format!(
-                "missing referenced entity #{}",
-                missing.and_then(|s| self.id(s)).unwrap_or_default()
-            )));
+            // A waiter identifies the referrer, not whether a shape needs it. Save
+            // those sources for validation after ownership is known. Remove the
+            // placeholders from lookup and file order: they have no byte range.
+            let entries = &self.entries;
+            let mut missing = |slot| {
+                let e = entries.get(slot);
+                if e.present() {
+                    return false;
+                }
+                if e.length != 0 {
+                    suspect.push(e.length - 1);
+                }
+                let mut link = e.parent;
+                while link != 0 {
+                    let waiter = &self.links[(link - 1) as usize];
+                    suspect.push(waiter.source);
+                    link = waiter.next;
+                }
+                true
+            };
+            for slot in self.dense.pages.iter_mut().flatten() {
+                if *slot != NONE && missing(*slot) {
+                    *slot = NONE;
+                }
+            }
+            self.sparse.retain(|_, slot| !missing(*slot));
+            self.boundary.retain(|&(source, target)| {
+                let present = entries.get(target).present();
+                if !present {
+                    suspect.push(source);
+                }
+                present
+            });
         }
         self.links = Vec::new();
         self.free = NONE;
@@ -541,7 +568,9 @@ impl Index {
             self.sparse = HashMap::new();
         }
         if self.order.is_none() && !self.sparse.is_empty() {
-            let mut order: Vec<_> = (0..self.len() as u32).collect();
+            let mut order: Vec<_> = (0..self.len() as u32)
+                .filter(|&s| self.present(s))
+                .collect();
             order.sort_unstable_by_key(|&s| self.range(s)[0]);
             self.order = Some(order);
         }
@@ -555,7 +584,7 @@ impl Index {
         }
         self.boundary.sort_unstable();
         self.boundary.dedup();
-        Ok(())
+        Ok(suspect)
     }
 }
 
