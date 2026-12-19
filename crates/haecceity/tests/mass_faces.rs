@@ -2002,3 +2002,49 @@ fn a_spline_rim_with_a_doubled_seam_reaches_the_pole() {
     relative(flux, 2. * PI, 1e-11);
     relative(part.face_moments(0).unwrap().area, area, 1e-11);
 }
+
+/// Rotate the two complementary circular segments about their chord.
+/// The same carrier can produce either the lemon or the spindle.
+#[test]
+fn a_doubled_meridian_selects_one_sheet_of_a_revolved_circle() {
+    use std::f64::consts::PI;
+    let (header, _) = INNER_BAND.split_once("#19=").unwrap();
+    let (r, h) = (5_f64, 3_f64);
+    for d in [-4_f64, 4.] {
+        let text = format!(
+            "{header}
+#19=AXIS1_PLACEMENT('',#15,#16);
+#20=CARTESIAN_POINT('',({d:?},0.,0.));
+#21=DIRECTION('',(0.,-1.,0.));
+#22=DIRECTION('',({x:?},0.,-0.6));
+#23=AXIS2_PLACEMENT_3D('',#20,#21,#22);
+#24=CIRCLE('',#23,{r:?});
+#25=SURFACE_OF_REVOLUTION('',#24,#19);
+#26=CARTESIAN_POINT('',(0.,0.,-{h:?}));
+#27=CARTESIAN_POINT('',(0.,0.,{h:?}));
+#28=VERTEX_POINT('',#26);
+#29=VERTEX_POINT('',#27);
+#30=EDGE_CURVE('',#28,#29,#24,.T.);
+#31=ORIENTED_EDGE('',*,*,#30,.F.);
+#32=ORIENTED_EDGE('',*,*,#30,.T.);
+#33=EDGE_LOOP('',(#31,#32));
+#34=FACE_OUTER_BOUND('',#33,.T.);
+#35=ADVANCED_FACE('',(#34),#25,.T.);
+#36=CLOSED_SHELL('',(#35));
+#37=MANIFOLD_SOLID_BREP('',#36);
+#38=ADVANCED_BREP_SHAPE_REPRESENTATION('',(#18,#37),#14);
+#39=SHAPE_DEFINITION_REPRESENTATION(#9,#38);
+ENDSEC;
+END-ISO-10303-21;",
+            x = -d / r
+        );
+        let part = haecceity::read_step(text.as_bytes()).unwrap();
+        let angle = (-d / r).acos();
+        let area = 4. * PI * r * (h + d * angle);
+        let volume = 2. * PI * (2. * h.powi(3) / 3. + d * (r * r * angle + d * h));
+        let (v, a) = part.solid_mass(0).unwrap();
+        relative(v, volume, 1e-11);
+        relative(a, area, 1e-11);
+        relative(part.face_moments(0).unwrap().area, area, 1e-11);
+    }
+}

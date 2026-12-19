@@ -8,6 +8,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- **haecceity now measures lemons and spindle tori made by revolving a circular arc.** When the seam runs between the two poles and back, its arc identifies the sheet to measure. For #790.
 - **haecceity now measures B-spline caps with a closed rim and a seam to a pole.** The rim and control points establish which part of the surface to measure, even when a cone continues past its tip. This recovers half an ellipsoid, hollow cones and the thin gap between two cones. For #790.
 
 - **Tilted recesses and passages far from zero are no longer lost to direction rounding (#741).** At 21 m, rounding the run direction to six decimal places could move the feature by more than the allowed 0.002 mm. We now write extra places only when needed and check the positions again in file coordinates. On the reported part, `evidence` finds the recess in all 40 placements at 21 m, up from 3, and in all 40 with an extra 27° turn, up from 2.

@@ -248,6 +248,63 @@ impl Part {
         Some(([bottom.min(top), bottom.max(top)], dir))
     }
 
+    /// A circular profile meeting its axis twice sweeps two sheets. With
+    /// just a doubled meridian between the poles, it is the meridian's
+    /// arc, not the rest of the generating circle, that closes the face.
+    pub(super) fn circular_sheet(&self, face: usize, s: &NurbsSurface) -> Option<[f64; 2]> {
+        use crate::brep::{RawProfile, SweptSource};
+        let SweptSource::Revolution {
+            profile: RawProfile::Circle { .. },
+            ..
+        } = self.face_swept(face)?
+        else {
+            return None;
+        };
+        let [lp] = self.faces[face].loops.as_slice() else {
+            return None;
+        };
+        let &[(e, forward), (other, back)] = lp.edges.as_slice() else {
+            return None;
+        };
+        let edge = &self.edges[e];
+        let Curve::Circle { radius, .. } = edge.curve else {
+            return None;
+        };
+        if e != other || forward == back || edge.is_closed() || s.domain() != (0., 4., 0., 4.) {
+            return None;
+        }
+        let (a, b) = self.edge_interval(e);
+        let tol = 1e-11 * radius;
+        // The first row is the original circle, in rational quadrants.
+        // Three non-collinear points fix the circle and its orientation.
+        // Require both ends of the arc to be fixed by a quarter rotation.
+        let point = |t: f64| edge.curve.value(a + t * (b - a).signum());
+        if geom::dist(edge.start, edge.end) <= tol
+            || !(0..=2)
+                .all(|i| geom::dist(s.value(0., i as f64), point(i as f64 * (PI / 2.))) <= tol)
+        {
+            return None;
+        }
+        let profile = crate::nurbs::NurbsCurve::new(
+            s.degree_v,
+            s.control_points[0].clone(),
+            s.weights[0].clone(),
+            s.knots_v.clone(),
+        )?;
+        let end = profile.invert(edge.end);
+        if ![(0., edge.start), (end, edge.end)]
+            .into_iter()
+            .all(|(v, p)| {
+                [0., 1.]
+                    .into_iter()
+                    .all(|u| geom::dist(s.value(u, v), p) <= tol)
+            })
+        {
+            return None;
+        }
+        Some([0., end])
+    }
+
     pub(super) fn closed_spline(&self, face: usize) -> Option<&NurbsSurface> {
         let fc = &self.faces[face];
         let Surface::Freeform { surface, .. } = &fc.surface else {
@@ -322,8 +379,12 @@ pub(super) fn integrate_spline<const N: usize>(
     let u_knots = breaks(&surface.knots_u, surface.degree_u);
     let mut v_knots = breaks(&surface.knots_v, surface.degree_v);
     if let Some([a, b]) = range {
-        v_knots[0] = a;
-        *v_knots.last_mut()? = b;
+        if a >= b {
+            return None;
+        }
+        v_knots.retain(|&v| v > a && v < b);
+        v_knots.insert(0, a);
+        v_knots.push(b);
     }
     // Along each generator of an affine cone, p and the area vector
     // are linear, with no sign change before the pole. Even second
