@@ -407,3 +407,7 @@ name, as written by the named writer:
 | `sphere-skin.step` | `thicken/sphere-skin` | kentron adapter (MIT) |
 | `torus-hollowed.step` | `shell/torus-hollowed` | kentron adapter (MIT) |
 | `ctc-03-metric-enclosure.step` | `integration/ctc-03-metric-enclosure` | the case's reference file: a metric re-authoring of NIST PMI Complex Test Case 3, reconstructed in Firmament by Aetheris (brep-bench, MIT OR Apache-2.0). NIST's own CTC-03 file is not included. |
+
+`plain-void-assembly.step` is the #789 review case `mixed3_int.step` with trailing blanks removed.
+It combines `q789/box-hollowed.step` with the repository's `tests/fixtures/prismatic_translated.step`,
+offsetting the assembly ids by 100000 and writing the translation at #100016 as integers.

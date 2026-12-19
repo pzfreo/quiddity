@@ -2234,8 +2234,19 @@ impl Parsed {
     }
 
     fn read(bytes: &[u8], retry: Option<leniency::PlainVoids>) -> Result<Parsed, StepError> {
+        let (model, report) = step_io::read(bytes)
+            .map_err(|e| StepError::Parse(crate::p21::parse_message(bytes, &e)))?;
+        Self::from_model(bytes, model, report, retry, 0)
+    }
+
+    fn from_model(
+        bytes: &[u8],
+        model: m::StepModel,
+        report: step_io::Report,
+        retry: Option<leniency::PlainVoids>,
+        source_max: u64,
+    ) -> Result<Parsed, StepError> {
         let parse_error = |e| StepError::Parse(crate::p21::parse_message(bytes, &e));
-        let (model, report) = step_io::read(bytes).map_err(parse_error)?;
         let mut stream = step_io::parser::stream(bytes).map_err(parse_error)?;
         let graph = PackedGraph::from_stream(&mut stream).map_err(parse_error)?;
         drop(stream);
@@ -2243,7 +2254,7 @@ impl Parsed {
         if let Err(reason) = refuse_dropped_shapes(&graph, &report, &complex_drops) {
             drop(model);
             if retry.is_none()
-                && let Some((fixed, plain)) = leniency::repair(bytes, &graph, &report)
+                && let Some((fixed, plain)) = leniency::repair(bytes, &graph, &report, source_max)
             {
                 drop(graph);
                 return Self::read(&fixed, Some(plain));

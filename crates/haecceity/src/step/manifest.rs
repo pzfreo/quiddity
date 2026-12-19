@@ -393,6 +393,17 @@ fn placement_document(
 ) -> Result<Vec<u8>, StepError> {
     let mut b = PRELUDE.to_vec();
     for (&id, e) in graph {
+        // Unused representations can have deliberately unfetched contexts.
+        // Omit both together so the retry sees only genuine shape drops.
+        if index
+            .lookup(id)
+            .is_some_and(|s| index.kind(s) == Kind::Representation)
+            && let Some(context) = reference(attributes(e).get(2)).and_then(|n| index.lookup(n))
+            && index.kind(context).context()
+            && !placement_nodes.contains(&context)
+        {
+            continue;
+        }
         let mut e = e.clone();
         let prune = |name: &str, a: &mut Vec<Attribute>| {
             if matches!(name, "CLOSED_SHELL" | "OPEN_SHELL")

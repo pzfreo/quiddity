@@ -830,15 +830,19 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
     let assemblies = super::super::assemblies(&graph);
     let bytes = placement_document(&graph, &index, &extra, &fetch_set, &keep_shells)?;
     drop(extra);
+    let (model, report) = step_io::read(bytes.as_slice()).map_err(failure)?;
     let PlacedProducts {
         products,
         instances,
         renumber: old_to_new,
-    } = if validate {
-        // Use the whole reader's retry and geometry checks, including the
-        // refusal reason, before publishing any inferred void's faces.
-        let parsed = Parsed::owned(bytes)?;
-        build(&parsed, Scope::Placed)?;
+    } = if validate || !report.dropped.is_empty() {
+        // A dropped placement frame can silently turn into identity. Share the
+        // whole reader's retry, reserving ids even for records omitted here.
+        let parsed = Parsed::from_model(&bytes, model, report, None, index.max_id)?;
+        drop(bytes);
+        if validate {
+            build(&parsed, Scope::Placed)?;
+        }
         place_products(
             &parsed.model,
             &parsed.graph,
@@ -848,7 +852,6 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
         )?
     } else {
         let graph = step_io::parser::parse(bytes.as_slice()).map_err(failure)?;
-        let (model, report) = step_io::read(bytes.as_slice()).map_err(failure)?;
         place_products(&model, &graph, &report, products, options)?
     };
     let refusals = refusals(&mut index, &plans, &shared_sets, &shared_edges, &old_to_new)?;

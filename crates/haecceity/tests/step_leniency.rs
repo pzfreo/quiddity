@@ -9,30 +9,103 @@ const BOX: &str = include_str!("fixtures/q789/box-hollowed.step");
 #[cfg(feature = "manifest")]
 mod manifest {
     use super::BOX;
-    use haecceity::step::{StepFile, manifest::ScanOptions, manifest::scan};
+    use haecceity::step::{
+        StepFile,
+        manifest::{Manifest, ScanOptions, scan},
+    };
     use std::io::Cursor;
 
-    #[test]
-    fn plain_void_manifest_matches_whole_file() {
-        let whole = StepFile::read(BOX.as_bytes()).unwrap();
+    const TRANSLATED: &str = include_str!("../../../tests/fixtures/prismatic_translated.step");
+
+    fn check_scan(source: &str) -> Manifest {
+        let whole = StepFile::read(source.as_bytes()).unwrap();
         let options = ScanOptions::default()
             .with_chunk_size(7)
             .with_no_product_hashes(true);
-        let m = scan(Cursor::new(BOX.as_bytes()), &options).unwrap();
+        let m = scan(Cursor::new(source.as_bytes()), &options).unwrap();
         assert!(m.refusals.is_empty());
         assert_eq!(m.assemblies, whole.assemblies);
         assert_eq!(m.products.len(), whole.parts.len());
+        for (p, d) in m.products.iter().zip(&whole.parts) {
+            assert_eq!(p.product_definition, d.product_definition);
+            assert_eq!(p.shape, d.shape);
+            assert_eq!(p.name, d.name);
+            assert_eq!(p.product_id, d.product_id);
+            assert_eq!(p.faces, d.faces);
+            assert_eq!(p.edge_count as usize, d.edges.len());
+            let instances = m.instances.iter().filter(|i| i.product == p.id);
+            assert_eq!(instances.clone().count(), d.placements.len());
+            for (i, placement) in instances.zip(&d.placements) {
+                for (got, want) in i
+                    .placement
+                    .into_iter()
+                    .flatten()
+                    .zip(placement.placement.into_iter().flatten())
+                {
+                    assert!((got - want).abs() <= 1e-12 * want.abs(), "{got} vs {want}");
+                }
+            }
+        }
+        m
+    }
+
+    #[test]
+    fn plain_void_manifest_matches_whole_file() {
+        let m = check_scan(BOX);
         assert_eq!(m.products.len(), 1);
-        let (p, d) = (&m.products[0], &whole.parts[0]);
-        assert_eq!(p.product_definition, d.product_definition);
-        assert_eq!(p.shape, d.shape);
-        assert_eq!(p.name, d.name);
-        assert_eq!(p.product_id, d.product_id);
-        assert_eq!(p.faces, d.faces);
-        assert_eq!(p.edge_count as usize, d.edges.len());
         assert_eq!(m.instances.len(), 1);
-        assert_eq!(m.instances[0].product, p.id);
+        assert_eq!(m.instances[0].product, m.products[0].id);
         assert!(m.instances[0].path.is_empty());
+    }
+
+    #[test]
+    fn plain_void_wrapper_respects_omitted_ids() {
+        // The placement document ends at #321 but still references #322.
+        let source = BOX.replace(
+            "#319 =",
+            "#320 = SHAPE_DEFINITION_REPRESENTATION(#322,#321);
+#321 = SHAPE_REPRESENTATION('',(#18),#14);
+#322 = PROPERTY_DEFINITION('','',#323);
+#323 = SHAPE_ASPECT('hole','',#9,.F.);
+#319 =",
+        );
+        assert_ne!(source, BOX);
+        assert_eq!(check_scan(&source).products[0].faces.len(), 12);
+    }
+
+    fn check_translation(source: &str) {
+        assert_ne!(source, TRANSLATED);
+        let m = check_scan(source);
+        assert_eq!(m.instances.len(), 1);
+        for (row, want) in m.instances[0].placement.iter().zip([13., -7., 5.]) {
+            assert!((row[3] - want).abs() <= 1e-12 * want.abs());
+        }
+    }
+
+    #[test]
+    fn integer_placement_point() {
+        let source = TRANSLATED.replace(
+            "#16 = CARTESIAN_POINT('',(13.,-7.,5.))",
+            "#16 = CARTESIAN_POINT('',(13,-7,5))",
+        );
+        check_translation(&source);
+    }
+
+    #[test]
+    fn integer_placement_direction() {
+        let source = TRANSLATED.replace(
+            "#17 = DIRECTION('',(0.,0.,1.))",
+            "#17 = DIRECTION('',(0,0,1))",
+        );
+        check_translation(&source);
+    }
+
+    #[test]
+    fn plain_void_and_translated_assembly() {
+        let m = check_scan(include_str!("fixtures/plain-void-assembly.step"));
+        assert_eq!(m.products.len(), 2);
+        assert_eq!(m.assemblies.len(), 1);
+        assert_eq!(m.instances.len(), 2);
     }
 
     #[test]
