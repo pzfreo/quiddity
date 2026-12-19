@@ -2107,3 +2107,40 @@ fn a_closed_spline_can_have_knots_beyond_its_seam() {
     relative(area, 4. * PI, 1e-11);
     relative(volume, 4. * PI / 3., 1e-11);
 }
+
+/// A planar lens with sides x = ±2y(1−y) between the two poles.
+/// Write the meridians one degree higher than the carrier.
+#[test]
+fn open_longitudes_between_two_poles_do_not_wind() {
+    use haecceity::nurbs::{NurbsCurve, NurbsSurface};
+    let a = [0., 0., 1.];
+    let b = [0., 1., 1.];
+    let surface = NurbsSurface::new(
+        1,
+        2,
+        [-1., 1.].map(|x| vec![a, [x, 0.5, 1.], b]).to_vec(),
+        vec![vec![1.; 3]; 2],
+        vec![0., 0., 1., 1.],
+        vec![0., 0., 0., 1., 1., 1.],
+    )
+    .unwrap();
+    let edge = |x| {
+        geom::Curve::Nurbs(
+            NurbsCurve::new(
+                3,
+                vec![a, [x, 1. / 3., 1.], [x, 2. / 3., 1.], b],
+                vec![1.; 4],
+                vec![0., 0., 0., 0., 1., 1., 1., 1.],
+            )
+            .unwrap(),
+        )
+    };
+    let mut edges = vec![(edge(2. / 3.), true), (edge(-2. / 3.), false)];
+    for _ in 0..2 {
+        let part = spline_with_edges(surface.clone(), edges.clone());
+        let [area, flux] = part.face_mass(0).unwrap();
+        relative(area, 2. / 3., 1e-11);
+        relative(flux, area, 1e-11);
+        edges.rotate_left(1);
+    }
+}
