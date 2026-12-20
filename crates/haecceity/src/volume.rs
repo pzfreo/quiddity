@@ -4725,10 +4725,8 @@ pub(crate) mod tests {
         assert!(work[1] <= 2 * work[0], "{work:?}");
     }
 
-    #[test]
-    fn floor_probe_skips_empty_slices_beyond_a_tilted_rounded_corner() {
-        // Sweep a 20 x 10 rectangle with one R2 corner. The block
-        // covers the half containing that corner at every height.
+    // Sweep a 20 x 10 rectangle with one R2 corner.
+    pub(crate) fn rounded_corner_tool() -> crate::Part {
         let axes = ([1., 0., 0.], ALONG_Y, [0., 0., 1.]);
         let points = [
             [-10., -5., 0.],
@@ -4747,7 +4745,13 @@ pub(crate) mod tests {
         let samples = crate::sampling::sample_edge(&arc, points[1], points[2], true, false);
         edges[1] = Edge::new(arc, points[1], points[2], (1, 2), true, samples);
         let lp = crate::brep::Loop::new((0..5).map(|e| (e, true)).collect());
-        let tool = extruded_sheet(axes, edges, vec![lp], [0., 0., 1.]);
+        extruded_sheet(axes, edges, vec![lp], [0., 0., 1.])
+    }
+
+    #[test]
+    fn floor_probe_skips_empty_slices_beyond_a_tilted_rounded_corner() {
+        let tool = rounded_corner_tool();
+        // The block covers the half containing that corner at every height.
         let block = box_part([-20., -20., -10.], [20., 0., 10.]);
         let work = [0_f64, 23., 45.].map(|angle| {
             let (s, c) = angle.to_radians().sin_cos();
