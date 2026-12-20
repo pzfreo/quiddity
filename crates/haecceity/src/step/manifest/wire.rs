@@ -383,6 +383,8 @@ impl<'a> Lex<'a> {
 #[derive(Default)]
 pub(super) struct Checks {
     closed: Vec<(u32, u64)>,
+    batch_closed: usize,
+    splines: HashMap<u64, std::ops::Range<usize>>,
     wrappers: HashMap<u32, u64>,
     codes: Vec<u16>,
     complex: HashMap<u32, Vec<u16>>,
@@ -401,6 +403,38 @@ pub(super) struct Findings {
     pub verify_build: bool,
     pub suspect: Vec<u32>,
     pub defect: Option<(u32, String)>,
+}
+
+// A simple spline with Cartesian poles and valid knots converts without
+// consulting the vertex. Bound expansion even on hostile multiplicities.
+fn spline_resolves(index: &Index, id: u64, bytes: &[u8]) -> Option<bool> {
+    use Attribute::*;
+    let entity = record(bytes, id).ok()?;
+    let a = attributes(&entity);
+    let (Integer(d), List(poles), List(mults), List(values)) =
+        (a.get(1)?, a.get(2)?, a.get(6)?, a.get(7)?)
+    else {
+        return None;
+    };
+    let degree = usize::try_from(*d).ok()?;
+    let n = poles.len();
+    (degree > 0 && degree < n).then_some(())?;
+    for p in poles {
+        let s = index.lookup(reference(Some(p))?)?;
+        (index.kind(s) == Kind::Point).then_some(())?;
+    }
+    let mut knots = Vec::new();
+    for (mult, value) in mults.iter().zip(values) {
+        let (Integer(m), Real(k)) = (mult, value) else {
+            return None;
+        };
+        let end = knots.len().checked_add(usize::try_from(*m).ok()?)?;
+        if end > n + degree + 1 {
+            return None;
+        }
+        knots.resize(end, *k);
+    }
+    Some(crate::nurbs::well_formed(degree, n, n, &knots))
 }
 
 impl Checks {
@@ -471,6 +505,10 @@ impl Checks {
             match (entity.0, i.references) {
                 ("EDGE_CURVE", &[start, end, curve, ..]) if start == end => {
                     self.closed.push((slot, curve));
+                }
+                ("B_SPLINE_CURVE_WITH_KNOTS", _) => {
+                    let start = self.bytes.len();
+                    self.splines.insert(i.id, start..start + b.len());
                 }
                 ("SURFACE_CURVE" | "SEAM_CURVE", &[curve, ..]) => {
                     self.wrappers.insert(slot, curve);
@@ -581,6 +619,17 @@ impl Checks {
             self.findings.suspect.extend(found.suspect);
             self.findings.defect = self.findings.defect.take().or(found.defect);
         }
+        // Only parse splines actually used by closed edges in this batch.
+        // Cross-batch cases still go through the component check.
+        self.closed
+            .extract_if(self.batch_closed.., |&mut (_, id)| {
+                self.splines.remove(&id).is_some_and(|range| {
+                    spline_resolves(index, id, &self.bytes[range]) == Some(true)
+                })
+            })
+            .for_each(drop);
+        self.splines.clear();
+        self.batch_closed = self.closed.len();
         self.rows.clear();
         self.bytes.clear();
         Ok(())

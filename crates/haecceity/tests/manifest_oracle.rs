@@ -67,6 +67,8 @@ fn closed_edge_contract() {
         "B_SPLINE_CURVE('',1,(#57,#82),.UNSPECIFIED.,.F.,.F.)",
         "B_SPLINE_CURVE_WITH_KNOTS('',1,(#57,#82),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.)",
         "B_SPLINE_CURVE_WITH_KNOTS('',1,(#57,#82),.UNSPECIFIED.,.F.,.F.,(2,1),(0.,1.),.UNSPECIFIED.)",
+        "B_SPLINE_CURVE_WITH_KNOTS('',1,(#57,#82),.UNSPECIFIED.,.T.,.F.,(2,2),(1.,0.),.UNSPECIFIED.)",
+        "B_SPLINE_CURVE_WITH_KNOTS('',1,(#57,#82),.UNSPECIFIED.,.T.,.F.,(2,2),(0.,0.),.UNSPECIFIED.)",
         "BEZIER_CURVE('',1,(#57,#82),.UNSPECIFIED.,.F.,.F.)",
         "UNIFORM_CURVE('',1,(#57,#82),.UNSPECIFIED.,.F.,.F.)",
         "QUASI_UNIFORM_CURVE('',1,(#57,#82),.UNSPECIFIED.,.F.,.F.)",
