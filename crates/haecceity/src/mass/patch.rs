@@ -664,8 +664,7 @@ mod tests {
     use crate::nurbs::NurbsCurve;
     use crate::volume::tests::line_edge;
 
-    // Exercise the proof directly even if the general integration succeeds.
-    fn check_trim(top: [f64; 2], bow: f64, area: f64) {
+    fn trimmed_square(top: [f64; 2], bow: f64) -> Part {
         let knots = vec![0., 0., 1., 1.];
         let surface = NurbsSurface::new(
             1,
@@ -709,10 +708,59 @@ mod tests {
             },
             vec![Loop::new((0..4).map(|i| (i, true)).collect())],
         );
-        let part = Part::new(vec![face], edges, vec![]);
+        Part::new(vec![face], edges, vec![])
+    }
+
+    // Exercise the proof directly even if the general integration succeeds.
+    fn check_trim(top: [f64; 2], bow: f64, area: f64) {
+        let part = trimmed_square(top, bow);
         assert_eq!(part.fallback_patch_direction(0), None);
         let [a, flux] = part.face_mass(0).unwrap();
         assert!((a - area).abs() < 1e-12 && (flux - area).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_line_on_its_side_stops_short_of_the_corner() {
+        let mut part = trimmed_square([1., 1.], 0.);
+        assert_eq!(part.fallback_patch_direction(0), Some(1.));
+        // Leave the other three sides untouched, including the next start.
+        part.edges[0] = line_edge([0., 0., 1.], [0.75, 0., 1.], (0, 1));
+        assert_eq!(part.fallback_patch_direction(0), None);
+    }
+
+    #[test]
+    fn a_trim_uses_only_part_of_the_exact_side_spline() {
+        let mut part = trimmed_square([1., 1.], 0.375);
+        let edge = &part.edges[0];
+        let Curve::Nurbs(c) = &edge.curve else {
+            unreachable!()
+        };
+        // Give the patch the edge's own curved control row. Only the
+        // exact-spline branch can match this side, even before shortening.
+        let rows = c
+            .control_points()
+            .iter()
+            .map(|&p| vec![p, [p[0], 1., 1.]])
+            .collect();
+        part.faces[0].surface = Surface::Freeform {
+            kind: "BSPLINE",
+            surface: Box::new(
+                NurbsSurface::new(
+                    2,
+                    1,
+                    rows,
+                    vec![vec![1.; 2]; 3],
+                    c.knots().to_vec(),
+                    vec![0., 0., 1., 1.],
+                )
+                .unwrap(),
+            ),
+        };
+        assert_eq!(part.fallback_patch_direction(0), Some(1.));
+        let edge = &mut part.edges[0];
+        edge.end = edge.curve.value(0.75);
+        edge.samples = crate::sampling::sample_edge(&edge.curve, edge.start, edge.end, true, false);
+        assert_eq!(part.fallback_patch_direction(0), None);
     }
 
     #[test]

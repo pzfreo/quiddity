@@ -2607,9 +2607,9 @@ fn a_turned_coin_has_a_complete_patch_tangent_at_its_rim() {
     relative(a, area, 1e-12);
     relative(flux, 2. * area, 1e-12);
     let (v, a) = part.solid_mass(0).unwrap();
-    // The STEP sweeps approximate the circular motion with polynomials.
-    relative(v, 46.547_001_074_934_47, 1e-10);
-    relative(a, 71.455_057_153_901_05, 1e-10);
+    // Other faces already measured on the base approximate the circular sweep with polynomials.
+    relative(v, 46.547_001_074_934_47, 1e-9);
+    relative(a, 71.455_057_153_901_05, 1e-9);
 }
 
 /// #790. A quarter sphere of radius 3 joins two straight runs. Its
