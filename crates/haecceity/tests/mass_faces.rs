@@ -2558,8 +2558,8 @@ fn fitted_rims_need_not_project_into_the_corner_rectangle() {
     relative(flux, -84.892_451_073_891_13, 1e-11);
     relative(part.face_moments(6).unwrap().area, area, 1e-11);
     let (v, a) = part.solid_mass(0).unwrap();
-    relative(v, 2560.159_285_020_757, 1e-9);
-    relative(a, 1281.519_283_947_129_7, 1e-9);
+    relative(v, 2_560.159_285_020_757, 1e-9);
+    relative(a, 1_281.519_283_947_129_7, 1e-9);
 
     // Keep the same vertices and pcurves but bow a 3D master away from
     // the patch. A local pcurve alone cannot authorize the answer.
@@ -2587,6 +2587,6 @@ fn fitted_rims_on_a_rational_strip_without_an_affine_chart() {
     relative(flux, -79.659_784_018_919_26, 1e-11);
     relative(part.face_moments(6).unwrap().area, area, 1e-11);
     let (v, a) = part.solid_mass(0).unwrap();
-    relative(v, 2567.428_547_668_121, 1e-9);
-    relative(a, 1286.029_735_486_653_2, 1e-9);
+    relative(v, 2_567.428_547_668_121, 1e-9);
+    relative(a, 1_286.029_735_486_653_2, 1e-9);
 }
