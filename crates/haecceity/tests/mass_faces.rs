@@ -2652,3 +2652,125 @@ fn an_unsplit_edge_leaving_a_fold_is_refused() {
     // Once the panel next to the fold is split, expect the exact area 1/24 here.
     assert!(part.face_mass(0).is_none());
 }
+
+/// S = (x + v, x², 0), with x affine in u and zero at the fold. Keep
+/// x = 1/2 within reach even when the fold is near the far end. The trim
+/// follows y = lower², x + v = 3/4, and v = 1/4, all on the x >= 0 sheet.
+fn fold_edge_part(
+    fold: f64,
+    lower: f64,
+    transpose: bool,
+    reverse: bool,
+    scale: f64,
+    offset: f64,
+) -> haecceity::Part {
+    use haecceity::brep::{Edge, Face, Loop};
+    use haecceity::nurbs::{NurbsCurve, NurbsSurface};
+
+    let span = (0.5 / (1. - fold)).max(1.);
+    let (a, b) = (-fold * span, (1. - fold) * span);
+    let rows = [(a, a * a), ((a + b) / 2., a * b), (b, b * b)];
+    let row = |v: f64| rows.map(|(x, y)| [scale * (x + v), scale * y, 0.]);
+    let net = if transpose {
+        vec![row(0.).to_vec(), row(1.).to_vec()]
+    } else {
+        (0..3).map(|i| vec![row(0.)[i], row(1.)[i]]).collect()
+    };
+    let weights = vec![vec![1.; net[0].len()]; net.len()];
+    let linear = vec![0., 0., 1., 1.];
+    let quadratic = vec![0., 0., 0., 1., 1., 1.];
+    let surface = if transpose {
+        NurbsSurface::new(1, 2, net, weights, linear, quadratic)
+    } else {
+        NurbsSurface::new(2, 1, net, weights, quadratic, linear)
+    }
+    .unwrap();
+
+    let y = lower * lower;
+    let point = |x, y| [scale * x, scale * y, offset];
+    let start = point(0.25 + lower, y);
+    let mid = 0.5 + lower / 2.;
+    // Insert the same simple knot as in the boundary-fold test above.
+    let rim = NurbsCurve::new(
+        2,
+        vec![
+            start,
+            point(mid, y),
+            point(0.75, y),
+            point(0.75, y + (0.25 - y) / 32.),
+            point(0.75, y + (0.25 - y) * 17. / 32.),
+            point(0.75, 0.25),
+            point(mid, lower / 2.),
+            start,
+        ],
+        vec![1.; 8],
+        vec![0., 0., 0., 1., 1., 1.0625, 2., 2., 3., 3., 3.],
+    )
+    .unwrap();
+    let curve = geom::Curve::Nurbs(rim);
+    let samples = haecceity::sampling::sample_edge(&curve, start, start, true, true);
+    let edge = Edge::new(curve, start, start, (0, 0), true, samples);
+    let mut face = Face::new(
+        geom::Surface::Freeform {
+            kind: "BSPLINE",
+            surface: Box::new(surface),
+        },
+        vec![Loop::new(vec![(0, !reverse)])],
+    );
+    face.reversed = transpose == reverse;
+    haecceity::Part::new(vec![face], vec![edge], vec![])
+}
+
+#[test]
+fn fold_edge_sweep_never_measures_the_mirror_sheet() {
+    let mut wrong = Vec::new();
+    for (fold, lower) in [
+        (0., 0.),
+        (0.001, 0.),
+        (0.125, 0.),
+        (0.25, 0.),
+        (0.375, 0.),
+        (0.5, 0.),
+        (0.625, 0.),
+        (0.75, 0.),
+        (0.999, 0.),
+        (0.25, 0.125), // The trim stops short of the fold.
+    ] {
+        for transpose in [false, true] {
+            for reverse in [false, true] {
+                let part = fold_edge_part(fold, lower, transpose, reverse, 1., 0.);
+                // Integral of x² - lower² from lower to 1/2.
+                let exact = (0.5 - lower).powi(2) * (0.5 + 2. * lower) / 3.;
+                if let Some([area, _]) = part.face_mass(0)
+                    && !(area.is_finite() && (area / exact - 1.).abs() <= 1e-9)
+                {
+                    wrong.push((fold, lower, transpose, reverse, area));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "wrong fold areas: {wrong:?}");
+}
+
+#[test]
+fn fold_edge_interior_has_two_spatially_identical_feet() {
+    // (3/4, 1/64, 0) lifts to (5/8, 5/8) and (3/8, 7/8).
+    let part = fold_edge_part(0.5, 0., false, false, 1., 0.);
+    if let Some([area, _]) = part.face_mass(0) {
+        relative(area, 1. / 24., 1e-9);
+    }
+}
+
+#[test]
+fn fold_edge_projection_scales_with_the_face() {
+    for scale in [1e-3, 1., 1e3] {
+        let part = fold_edge_part(0., 0., false, false, scale, 0.);
+        relative(part.face_mass(0).unwrap()[0], scale * scale / 24., 1e-9);
+    }
+}
+
+#[test]
+fn fold_edge_off_the_surface_is_refused() {
+    let part = fold_edge_part(0., 0., false, false, 1., 1e-7);
+    assert!(part.face_mass(0).is_none());
+}

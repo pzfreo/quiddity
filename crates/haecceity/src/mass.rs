@@ -1384,9 +1384,35 @@ fn foot_by(
             return Some((u, v));
         }
         let at = if (u, v) == inverted { q } else { s.value(u, v) };
-        if geom::dist(at, p) <= 1e-9 {
+        // Scale the spatial check like the face's absolute integration
+        // floor, retaining the old ceiling even for a large control net.
+        let (lo, hi) = s.control_bounds();
+        let tolerance = (1e-11 * geom::dist(lo, hi)).min(1e-9);
+        if geom::dist(at, p) <= tolerance {
             return Some((u, v));
         }
+        // Mirror feet fit equally well. Probe either way along the null
+        // direction (1, -su.sv / |sv|²), where the partials cancel. A fold
+        // reverses the oriented normal across it. Stop at the chart sides:
+        // probing along u or v alone can see a reversal even at a one-sided
+        // fold where the second foot would be outside the chart (#815).
+        let regular_normal = |(u, v)| {
+            let (_, a, b) = partials(u, v);
+            let n = geom::cross(a, b);
+            (geom::dot(n, n) > 4. * f64::EPSILON * geom::dot(a, a) * geom::dot(b, b)).then_some(n)
+        };
+        let slope = -geom::dot(su, sv) / b;
+        let step = (1e-3 * (u1 - u0)).min(1e-3 * (v1 - v0) / slope.abs());
+        let probe = |du: f64| {
+            let (x, y) = inverted;
+            let dv = slope * du;
+            let room = |x: f64, d: f64, lo, hi| if d > 0. { (hi - x) / d } else { (lo - x) / d };
+            let t = step.min(room(x, du, u0, u1)).min(room(y, dv, v0, v1));
+            regular_normal((x + t * du, y + t * dv))
+        };
+        let two_sided = probe(-1.)
+            .zip(probe(1.))
+            .is_some_and(|(a, b)| geom::dot(a, b) < 0.);
         // The nearest grid point can itself be on the fold. Try just
         // inside it too, accepting only a verified point on the edge.
         let fresh = parameters(p, None)?;
@@ -1420,7 +1446,16 @@ fn foot_by(
                     .into_iter()
                     .filter_map(|seed| parameters(p, Some(seed))),
             )
-            .find(|&(u, v)| geom::dist(s.value(u, v), p) <= 1e-9)
+            .find(|&(u, v)| {
+                // A point on the fold can still follow it. To leave a
+                // two-sided fold we need a regular hint on the same sheet.
+                geom::dist(s.value(u, v), p) <= tolerance
+                    && (!two_sided
+                        || regular_normal((u, v)).is_none_or(|n| {
+                            hint.and_then(regular_normal)
+                                .is_some_and(|h| geom::dot(h, n) > 0.)
+                        }))
+            })
     };
     if on_u == on_v {
         return checked(u, v);
