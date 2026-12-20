@@ -153,13 +153,22 @@ fn check_curve_wrappers(model: &m::StepModel) -> Result<(), StepError> {
 
 // Never silently discard an external binding. ANCHOR also permits
 // non-entity values. Geometry reads ignore signatures, as step-io does.
-fn check_prelude(warnings: &[step_io::ParseWarning]) -> Result<(), StepError> {
+fn check_prelude(
+    warnings: &[step_io::ParseWarning],
+    mut source: Option<&[u8]>,
+) -> Result<(), StepError> {
     use step_io::ParseWarning::{Ed3LinesSkipped, Ed3SectionDiscarded};
     for warning in warnings {
-        if let Ed3SectionDiscarded { section, .. } | Ed3LinesSkipped { section, .. } = warning
-            && section == "REFERENCE"
-        {
-            return Err(StepError::Parse(format!("malformed {section} section")));
+        if let Ed3SectionDiscarded { section, .. } | Ed3LinesSkipped { section, .. } = warning {
+            if section == "REFERENCE" {
+                return Err(StepError::Parse(format!("malformed {section} section")));
+            }
+            if section == "ANCHOR"
+                && let Some(bytes) = source.take()
+            {
+                crate::p21::streaming::check_anchors(bytes)
+                    .map_err(|e| StepError::Parse(e.to_string()))?;
+            }
         }
     }
     Ok(())
@@ -2643,7 +2652,7 @@ impl Parsed {
     ) -> Result<Parsed, StepError> {
         let parse_error = |e| StepError::Parse(crate::p21::parse_message(bytes, &e));
         let mut stream = step_io::parser::stream(bytes).map_err(parse_error)?;
-        check_prelude(stream.warnings())?;
+        check_prelude(stream.warnings(), Some(bytes))?;
         let graph = PackedGraph::from_stream(&mut stream).map_err(parse_error)?;
         drop(stream);
         // The scan checks against its original index before pruning. A retry

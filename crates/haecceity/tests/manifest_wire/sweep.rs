@@ -438,3 +438,27 @@ fn unreachable_cycle() {
 #1011=NEXT_ASSEMBLY_USAGE_OCCURRENCE('c','','',#1005,#1005,$);",
     ));
 }
+
+#[test]
+fn malformed_anchor_entries() {
+    for entry in ["(1)=#33;", "$;", "*;", ".E.=#33;", "+1;"] {
+        let s = change(
+            "DATA;",
+            &format!("ANCHOR;\n<good>=#33;\n/* comment */ {entry}\nENDSEC;\nDATA;"),
+        );
+        let message = same_refusal(s.as_bytes());
+        assert!(
+            message.contains("ANCHOR") && message.contains("line 11"),
+            "{message}"
+        );
+    }
+    for value in ["$", "(1,2)", "'a;b'"] {
+        accepted(
+            &change(
+                "DATA;",
+                &format!("ANCHOR;\n<good>={value};\nENDSEC;\nDATA;"),
+            ),
+            10,
+        );
+    }
+}

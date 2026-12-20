@@ -1221,7 +1221,7 @@ fn second_pass(
     let mut tail = reader.by_ref().take(prelude_end - header_end);
     let prelude = step_io::parser::stream(header.as_slice().chain(&mut tail))
         .map_err(|e| StepError::Parse(e.to_string()))?;
-    check_prelude(prelude.warnings())?;
+    check_prelude(prelude.warnings(), None)?;
     drop(prelude);
     std::io::copy(&mut tail, &mut std::io::sink()).map_err(io)?;
     let mut at = prelude_end;

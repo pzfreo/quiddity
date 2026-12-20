@@ -85,7 +85,7 @@ pub fn scan<R: Read>(
     chunk_size: usize,
     visit: impl FnMut(Event<'_>) -> Result<(), P21Error>,
 ) -> Result<(), P21Error> {
-    scan_inner(reader, chunk_size, false, visit)
+    scan_inner(reader, chunk_size, false, false, visit)
 }
 /// Capture types and references outside strings, binaries and comments. Borrowed tokens are
 /// valid only during `visit`; the next statement reuses their buffers.
@@ -94,12 +94,19 @@ pub fn scan_structure<R: Read>(
     chunk_size: usize,
     visit: impl FnMut(Event<'_>) -> Result<(), P21Error>,
 ) -> Result<(), P21Error> {
-    scan_inner(reader, chunk_size, true, visit)
+    scan_inner(reader, chunk_size, true, false, visit)
 }
+// A skipped ANCHOR entry may simply bind a non-entity value. Recheck
+// the prelude only, using the same statement boundaries as the manifest.
+pub(crate) fn check_anchors(bytes: &[u8]) -> Result<(), P21Error> {
+    scan_inner(bytes, 8192, false, true, |_| Ok(()))
+}
+
 fn scan_inner<R: Read>(
     reader: R,
     chunk_size: usize,
     capture: bool,
+    prelude_only: bool,
     mut visit: impl FnMut(Event<'_>) -> Result<(), P21Error>,
 ) -> Result<(), P21Error> {
     if chunk_size == 0 {
@@ -113,6 +120,7 @@ fn scan_inner<R: Read>(
     let mut section = Section::Start;
     let mut data_start = 0;
     let mut header_seen = false;
+    let mut anchor = false;
     let mut previous_end = 0;
     let mut text = Vec::with_capacity(1024);
     let mut type_spans = Vec::new();
@@ -159,7 +167,14 @@ fn scan_inner<R: Read>(
             Statement::Anchor
         } else {
             if !first.is_ascii_alphanumeric() && !b"_-".contains(&first) {
-                return Err(error(line, "expected a keyword or #N"));
+                return Err(error(
+                    line,
+                    if anchor {
+                        "malformed ANCHOR entry"
+                    } else {
+                        "expected a keyword or #N"
+                    },
+                ));
             }
             while input
                 .peek()?
@@ -247,6 +262,16 @@ fn scan_inner<R: Read>(
             Statement::Word(w) => w.as_str(),
             _ => "",
         };
+        if anchor && word != "ENDSEC" {
+            let equals = text
+                .iter()
+                .position(|&c| c == b'>')
+                .and_then(|i| super::skip_blank(&text, i + 1))
+                .and_then(|i| text.get(i));
+            if text[0] != b'<' || equals != Some(&b'=') {
+                return Err(error(line, "malformed ANCHOR entry"));
+            }
+        }
         match (section, &first) {
             (Section::Start, _) if word == "ISO-10303-21" => section = Section::Top,
             (Section::Start, _) => return Err(error(line, "expected ISO-10303-21;")),
@@ -255,12 +280,16 @@ fn scan_inner<R: Read>(
                     header_seen = true;
                     section = Section::Header;
                 }
+                "DATA" if prelude_only => return Ok(()),
                 "DATA" if data_start == 0 => {
                     section = Section::Data;
                     data_start = start;
                 }
                 // Edition 3 anchors and external references precede DATA.
-                "ANCHOR" | "REFERENCE" if data_start == 0 => section = Section::Ed3,
+                "ANCHOR" | "REFERENCE" if data_start == 0 => {
+                    anchor = word == "ANCHOR";
+                    section = Section::Ed3;
+                }
                 "END-ISO-10303-21" => section = Section::End,
                 "SIGNATURE" if header_seen && data_start == 0 => section = Section::Ed3,
                 "SIGNATURE" => return Err(error(line, "SIGNATURE sections are not supported")),
@@ -310,6 +339,7 @@ fn scan_inner<R: Read>(
             (Section::Ed3, _) => {}
             _ => return Err(error(line, "unexpected statement")),
         }
+        anchor &= section == Section::Ed3;
         previous_end = input.at;
     }
 }
