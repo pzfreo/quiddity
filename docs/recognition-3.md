@@ -1,6 +1,6 @@
 # Recognition document 3
 
-Historical contract; new output uses [recognition 6](recognition-6.md).
+Historical contract; new output uses [recognition 7](recognition-7.md).
 
 Recognition 6 retains [version 5 face accounting](face-accounting.md).
 
