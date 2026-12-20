@@ -574,17 +574,17 @@ just the seam's equatorial radius to 7 to test refusal despite matching poles.
 
 ## Spline rims across narrow knot bands
 
-`chamfer_sweep_caps.step.gz` is brep-conformance 3.1.0 (Apache-2.0, synthetic) case
+`chamfer_sweep_caps.step.gz` is brep-conformance 3.1.0 (MIT/Apache-2.0, synthetic) case
 `chamfers/loft-and-sweep-caps`, file
-`chamfer-sweep-path-caps-0ab92278b69f219f.600c55fd95ec2d31.step`, written by springrep 2.4.0,
+`chamfer-sweep-path-caps-0ab92278b69f219f.600c55fd95ec2d31.step`, written by springrep 2.3.0,
 unchanged before compression (SHA-256 `e54c41c43f6dc02d362ff34ab9185565413e5340b5ca52227d47448bb838b4c6`).
 
-`chamfer_repeated_knot.step.gz` is brep-conformance 3.1.0 (Apache-2.0, synthetic) case
+`chamfer_repeated_knot.step.gz` is brep-conformance 3.1.0 (MIT/Apache-2.0, synthetic) case
 `chamfers/across-a-repeated-knot`, file
-`chamfer-across-a-repeated-knot-891ffde71817d1a3.25bda5a1cace487a.step`, written by springrep 2.4.0,
+`chamfer-across-a-repeated-knot-891ffde71817d1a3.25bda5a1cace487a.step`, written by springrep 2.3.0,
 unchanged before compression (SHA-256 `8d4ef8211cfaf1729dc0c37fd4fba6943ccf10657c95036673a441ee1ce86739`).
 
-`fillet_repeated_knot.step.gz` is brep-conformance 3.1.0 (Apache-2.0, synthetic) case
+`fillet_repeated_knot.step.gz` is brep-conformance 3.1.0 (MIT/Apache-2.0, synthetic) case
 `fillets/across-a-repeated-knot`, file
-`fillet-across-a-repeated-knot-0d4415b821c9336f.17d64fb8275be87b.step`, written by springrep 2.4.0,
+`fillet-across-a-repeated-knot-0d4415b821c9336f.17d64fb8275be87b.step`, written by springrep 2.3.0,
 unchanged before compression (SHA-256 `1401ca9532394ab1778fda8005ccdd5bf0219355027c009f7a71181800580d4f`).
