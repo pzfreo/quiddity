@@ -6,6 +6,10 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ## Unreleased
 
+### Changed
+
+- **Format change. Freeform faces now share one continuity group list (#736).** Recognition/7 and evidence/2 write each group once in `continuity_groups`. Each face gives its `continuity_group_id` instead of a `continuity_group` list. Direct links are unchanged. For 1,024 connected faces the two documents together write 2,048 member indices, down from 3,145,728. Fingerprints move to /6 so earlier readers refuse the new recognition output. `correspond` still reads /4 and /5. In Rust, `FreeformSurface::continuity_group` is now filled only on the first retained face of each group and is empty on the others; look a face's group up by `continuity_group_id` in the document's `continuity_groups`, or with `RecognitionDocument::continuity_group`.
+
 ### Fixed
 
 - **haecceity: a solid whose void is written as a plain `CLOSED_SHELL`, or whose file has integers in REAL lists, is no longer dropped (#789).** Such files are not schema-valid, so step-io rejects them and the solid was lost. Where step-io rejects a file, haecceity now retries once: it wraps a `BREP_WITH_VOIDS` member that is a `CLOSED_SHELL`, and writes an exact integer in a REAL list as a real. The void's sense comes from its own signed volume. An open, disconnected or zero-volume void is refused. Files that read before are unchanged. Fourteen solids from one writer, and an enclosure from another, now agree with their exact or cross-writer values to 4e-11.

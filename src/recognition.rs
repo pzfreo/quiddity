@@ -34,8 +34,8 @@ use crate::features::recess_patterns::{PocketPattern, SlotPattern};
 use crate::features::section_recess::SectionRecessPattern;
 use crate::frames::RecordFrame;
 
-/// Version 6 unifies the plain and oriented slot, chamfer and slot-pattern namespaces.
-pub const SCHEMA_VERSION: &str = "quiddity-rust/recognition/6";
+/// Version 7 shares one continuity group table across the freeform surface records.
+pub const SCHEMA_VERSION: &str = "quiddity-rust/recognition/7";
 /// Historical pre-thread contract, accepted on input but no longer emitted.
 pub const LEGACY_SCHEMA_VERSION: &str = "quiddity-rust/recognition/3";
 
@@ -112,6 +112,9 @@ pub struct RecognitionDocument {
     /// none and in older documents.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hole_sets: Vec<HoleSet>,
+    /// Freeform components by ascending id. Absent before version 7 and when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub continuity_groups: Vec<ContinuityGroup>,
     /// Array index is the file face index. None means an older, unaccounted document;
     /// every newly produced document contains exactly `face_count` entries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -227,6 +230,53 @@ pub struct HoleSet {
 pub struct Package {
     pub name: String,
     pub version: String,
+}
+
+/// A connected component of native freeform faces, including isolated faces.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ContinuityGroup {
+    /// The lowest face index in the component.
+    pub id: usize,
+    /// The original face indices, ascending.
+    pub faces: Vec<usize>,
+}
+
+pub(crate) fn continuity_groups(features: &Features) -> Vec<ContinuityGroup> {
+    let mut groups: Vec<_> = features
+        .freeform_surfaces
+        .iter()
+        .filter(|r| !r.continuity_group.is_empty())
+        .map(|r| ContinuityGroup {
+            id: r.continuity_group_id,
+            faces: r.continuity_group.clone(),
+        })
+        .collect();
+    groups.sort_unstable_by_key(|g| g.id);
+    groups
+}
+
+impl RecognitionDocument {
+    /// Resolve a freeform record's members from this document or a legacy inline list.
+    pub fn continuity_group(&self, record: &Record) -> Option<std::borrow::Cow<'_, [usize]>> {
+        if record.family != "freeform_surfaces" {
+            return None;
+        }
+        if let Some(id) = record.parameters.get("continuity_group_id") {
+            let id = usize::try_from(id.as_u64()?).ok()?;
+            let index = self
+                .continuity_groups
+                .binary_search_by_key(&id, |g| g.id)
+                .ok()?;
+            Some(std::borrow::Cow::Borrowed(
+                &self.continuity_groups[index].faces,
+            ))
+        } else {
+            let faces =
+                Vec::<usize>::deserialize(record.parameters.get("continuity_group")?).ok()?;
+            Some(std::borrow::Cow::Owned(faces))
+        }
+    }
 }
 
 /// A recognised feature.
@@ -705,6 +755,7 @@ pub fn document(recognition: &Recognition, face_count: usize) -> RecognitionDocu
         face_accounting: Some(face_accounting),
         records,
         hole_sets,
+        continuity_groups: continuity_groups(working),
         source_sha256: recognition.source_sha256.clone(),
         run_mode: working.run_mode,
         input_repairs: recognition.input_repairs.clone(),

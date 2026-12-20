@@ -1,6 +1,8 @@
 # Recognition 6: file-coordinate measurements (for #92)
 
-Readers in draftwright and Specify should accept `quiddity-rust/recognition/6`.
+Historical contract. New output uses [recognition 7](recognition-7.md).
+
+`quiddity-rust/recognition/6` introduced file-coordinate measurements.
 Every published record is usable without the top-level `frame`, which remains recognition
 provenance. There is no `local` key, including on nested records. Schema 6 publishes one
 family per feature kind: oriented slots, chamfers and slot patterns join their plain

@@ -364,7 +364,7 @@ pub fn capabilities() -> String {
         "schema_version": "quiddity-rust/capabilities/1",
         "package": {"name": "quiddity-rust", "version": env!("CARGO_PKG_VERSION")},
         "recognition": crate::recognition::SCHEMA_VERSION,
-        "evidence": "quiddity-rust/evidence/1",
+        "evidence": crate::evidence_view::SCHEMA_VERSION,
         "analysis": "quiddity-rust/analysis/1",
         "fingerprints": crate::correspondence::fingerprint::FINGERPRINT_VERSION,
         "inputs": ["step-path", "step-bytes"],
