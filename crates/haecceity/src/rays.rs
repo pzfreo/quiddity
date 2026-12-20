@@ -82,7 +82,13 @@ pub(super) struct RayEdges {
     runs: Vec<Vec<Bounds>>,
     cracks: Vec<std::sync::OnceLock<f64>>,
     /// Geometry-only cylinder trim checks, shared across probe passes.
-    full_walls: std::sync::OnceLock<Box<[std::sync::OnceLock<bool>]>>,
+    walls: std::sync::OnceLock<Box<[WallChecks]>>,
+}
+
+#[derive(Debug, Default)]
+struct WallChecks {
+    full: std::sync::OnceLock<bool>,
+    clearance: std::sync::OnceLock<Option<f64>>,
 }
 
 /// The boxes of the faces rays meet, indexed by part face number.
@@ -218,7 +224,7 @@ impl<'a> RayCaster<'a> {
                 })
                 .collect(),
             runs: part.edges.iter().map(|e| runs(&e.samples)).collect(),
-            full_walls: std::sync::OnceLock::new(),
+            walls: std::sync::OnceLock::new(),
             cracks: (0..part.edges.len())
                 .map(|_| std::sync::OnceLock::new())
                 .collect(),
@@ -410,6 +416,70 @@ impl<'a> RayCaster<'a> {
         false
     }
 
+    fn wall_checks(&self, i: usize) -> &WallChecks {
+        let edges = self.part.ray_edges.get().expect("caster has edge geometry");
+        &edges.walls.get_or_init(|| {
+            (0..self.part.faces.len())
+                .map(|_| WallChecks::default())
+                .collect()
+        })[i]
+    }
+
+    // The run boxes bound the sampled deviations without projecting
+    // the rims. Cache the maximum over the wall: only edge_tol and the
+    // two root positions vary between casters or lines.
+    fn wall_clearance(&self, i: usize, frame: &geom::Frame, radius: f64) -> Option<f64> {
+        let [x, y, _] = axes(frame)?;
+        let mut clearance = 0_f64;
+        let edges = self.part.faces[i].loops.iter().flat_map(|lp| &lp.edges);
+        for &(e, _) in edges {
+            let b = &self.edge_boxes[e];
+            let runs = &self.edge_runs[e];
+            if runs.is_empty() {
+                return None;
+            }
+            // Nearest and farthest squared radii of every run. Keep ample
+            // slack for projecting to the surface and back, and refuse
+            // coordinates large enough to risk overflow in squared distances.
+            let mut near = f64::INFINITY;
+            let mut far = 0.0_f64;
+            for r in runs {
+                let range = |k: usize| {
+                    let a = r.min[k] - frame.origin[k];
+                    let b = frame.origin[k] - r.max[k];
+                    (a.max(b).max(0.).powi(2), a.min(b).powi(2))
+                };
+                let (u, v) = (range(x), range(y));
+                near = near.min(u.0 + v.0);
+                far = far.max(u.1 + v.1);
+            }
+            let slack = |p: V3| run_slack(b) + run_slack(&Bounds { min: p, max: p });
+            // Include the radius in the rounding allowance even when the
+            // samples themselves are much closer to the axis.
+            let deviation = (radius - near.sqrt()).max(far.sqrt() - radius)
+                + slack(frame.origin)
+                + 1e-9 * radius;
+            let mut crack = deviation;
+            for &f in &self.part.edge_faces()[e] {
+                if f == i {
+                    continue;
+                }
+                let Surface::Plane { frame: p } = &self.part.faces[f].surface else {
+                    return None;
+                };
+                let [_, _, k] = axes(p)?;
+                let offset = (b.max[k] - p.origin[k]).max(p.origin[k] - b.min[k]);
+                crack = crack.max(offset + slack(p.origin));
+            }
+            let pad = crack.max(OVERSHOOT_BANDS * (COORD_FLOOR + deviation));
+            if !(0.0..=1e100).contains(&pad) {
+                return None;
+            }
+            clearance = clearance.max(pad);
+        }
+        Some(clearance)
+    }
+
     /// The hits that lie on their faces' trimmed regions themselves, not merely within the
     /// tolerance of an edge: the crossings that bound material along a line. A line passing an
     /// edge at a distance sees one face or the other there, never both and never neither. A
@@ -424,64 +494,20 @@ impl<'a> RayCaster<'a> {
             }
             _ => true,
         };
-        // A bore can cost hundreds of sample projections just to establish that
-        // neither root is near an edge. Bound those deviations by the existing
-        // boxes of short polyline runs. Only use coordinate-aligned frames, so
-        // plane distance and distance to the cylinder axis use the boxes directly.
         let clear = |i: usize, qs: [V3; 2], frame: &geom::Frame, radius: f64| {
-            let Some([x, y, _]) = axes(frame) else {
+            let Some(bound) = *self
+                .wall_checks(i)
+                .clearance
+                .get_or_init(|| self.wall_clearance(i, frame, radius))
+            else {
                 return false;
             };
-            let edges = self.part.faces[i].loops.iter().flat_map(|lp| &lp.edges);
-            for &(e, _) in edges {
-                let b = &self.edge_boxes[e];
-                let runs = &self.edge_runs[e];
-                if runs.is_empty() {
-                    return false;
-                }
-                // Nearest and farthest squared radii of every run. Keep ample
-                // slack for projecting to the surface and back, and refuse
-                // coordinates large enough to risk overflow in squared distances.
-                let mut near = f64::INFINITY;
-                let mut far = 0.0_f64;
-                for r in runs {
-                    let range = |k: usize| {
-                        let a = r.min[k] - frame.origin[k];
-                        let b = frame.origin[k] - r.max[k];
-                        (a.max(b).max(0.).powi(2), a.min(b).powi(2))
-                    };
-                    let (u, v) = (range(x), range(y));
-                    near = near.min(u.0 + v.0);
-                    far = far.max(u.1 + v.1);
-                }
-                let slack = |p: V3| run_slack(b) + run_slack(&Bounds { min: p, max: p });
-                // Include the radius in the rounding allowance even when the
-                // samples themselves are much closer to the axis.
-                let deviation = (radius - near.sqrt()).max(far.sqrt() - radius)
-                    + slack(frame.origin)
-                    + 1e-9 * radius;
-                let mut crack = deviation;
-                for &f in &self.part.edge_faces()[e] {
-                    if f == i {
-                        continue;
-                    }
-                    let Surface::Plane { frame: p } = &self.part.faces[f].surface else {
-                        return false;
-                    };
-                    let Some([_, _, k]) = axes(p) else {
-                        return false;
-                    };
-                    let offset = (b.max[k] - p.origin[k]).max(p.origin[k] - b.min[k]);
-                    crack = crack.max(offset + slack(p.origin));
-                }
-                // These are the two box tests in contact and overshoots. No
-                // edge, band or neighbour can change either root outside both.
-                let pad = (self.edge_tol + crack).max(OVERSHOOT_BANDS * (COORD_FLOOR + deviation));
-                if !(0.0..=1e100).contains(&pad) || qs.iter().any(|&q| b.contains(q, pad)) {
-                    return false;
-                }
-            }
-            true
+            let pad = bound + self.edge_tol;
+            self.part.faces[i]
+                .loops
+                .iter()
+                .flat_map(|lp| &lp.edges)
+                .all(|&(e, _)| qs.iter().all(|&q| !self.edge_boxes[e].contains(q, pad)))
         };
         // On a single split the extra traversal costs more than it saves.
         if self.faces.len() > 2 * LEAF && self.intersectable {
@@ -592,12 +618,11 @@ impl<'a> RayCaster<'a> {
                     {
                         return None;
                     }
-                    let checks = self.part.ray_edges.get()?.full_walls.get_or_init(|| {
-                        (0..self.part.faces.len())
-                            .map(|_| std::sync::OnceLock::new())
-                            .collect()
-                    });
-                    if !checks[i].get_or_init(|| self.full_wall(i, [x, y, z])) {
+                    if !self
+                        .wall_checks(i)
+                        .full
+                        .get_or_init(|| self.full_wall(i, [x, y, z]))
+                    {
                         return None;
                     }
                     pairs.push((l, h));
@@ -625,14 +650,10 @@ impl<'a> RayCaster<'a> {
                 return None;
             }
             let p = geom::add(origin, geom::scale(dir, lo));
-            let mut out = Vec::new();
-            let mut along = false;
+            // In particular, a flush planar face vetoes every line.
+            // Find it before intersecting any of the other kept faces.
             for &i in &kept {
-                let b = &self.face_boxes[i];
-                if !ray_meets_box(origin, dir, reach, b, self.edge_tol) {
-                    continue;
-                }
-                if b.contains(p, self.edge_tol) {
+                if self.face_boxes[i].contains(p, self.edge_tol) {
                     let Surface::Cylinder { frame, radius } = self.part.faces[i].surface else {
                         return None;
                     };
@@ -647,7 +668,13 @@ impl<'a> RayCaster<'a> {
                         return None;
                     }
                 }
-                self.face_crossings(i, (origin, dir, reach), &mut out, &mut along)?;
+            }
+            let mut out = Vec::new();
+            let mut along = false;
+            for &i in &kept {
+                if ray_meets_box(origin, dir, reach, &self.face_boxes[i], self.edge_tol) {
+                    self.face_crossings(i, (origin, dir, reach), &mut out, &mut along)?;
+                }
             }
             // A band might yield to an omitted crossing. A coincidence
             // could turn two crossings into one. Let the full line decide.
@@ -656,6 +683,7 @@ impl<'a> RayCaster<'a> {
                 || out.iter().any(|c| {
                     c.tangent
                         || c.contact != Contact::Interior
+                        || (c.hit.t - hi).abs() <= self.edge_tol
                         || omitted
                             .iter()
                             .flatten()
@@ -688,14 +716,18 @@ impl<'a> RayCaster<'a> {
             return false;
         };
         let (bottom, top) = d.v_range();
-        // Containment casts towards +v. Between the rims the only
-        // possible boundary is the seam. Both roots are > .4 rad from
-        // it. Check one point in this connected open rectangle. Short
-        // steps ensure that the periodic crossing test wraps shared
-        // endpoints identically, even on a sample longitude.
+        // We rely on FaceDomain::contains being constant in the open
+        // rim-to-rim rectangle, away from the seam. Its +v ray can only
+        // cross the top rim: every segment below is on a rim or the seam.
+        // Short steps wrap shared endpoints identically. Both roots are
+        // > .4 rad from the seam. Check the centre and just inside both
+        // ends of each rim as a guard against changes to containment.
         let seam = |u: f64| u == 0. || u.abs() == std::f64::consts::TAU;
         if lp.points.first() != lp.points.last()
             || !d.contains(std::f64::consts::PI, 0.5 * (top + bottom))
+            || ![0.4, std::f64::consts::TAU - 0.4]
+                .iter()
+                .all(|&u| d.contains(u, bottom.next_up()) && d.contains(u, top.next_down()))
             || !lp.points.windows(2).fold(true, |ok, w| {
                 let [(u, v), (a, b)] = [w[0], w[1]];
                 ok & (u.abs() <= 7.)
