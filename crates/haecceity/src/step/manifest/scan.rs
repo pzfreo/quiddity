@@ -173,7 +173,7 @@ impl Queue {
         Some(n)
     }
 }
-fn outgoing(edges: &[(u32, u32)], slot: u32) -> &[(u32, u32)] {
+pub(super) fn outgoing(edges: &[(u32, u32)], slot: u32) -> &[(u32, u32)] {
     let a = edges.partition_point(|e| e.0 < slot);
     let b = edges.partition_point(|e| e.0 <= slot);
     &edges[a..b]
@@ -572,6 +572,7 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
     let mut index = Index::new(options)?;
     let mut graph = BTreeMap::new();
     let mut findings = wire::Findings::default();
+    let mut unresolved = false;
     let mut header_end = 0;
     let mut data = Vec::new();
     let (size, sha256, first_pass) = {
@@ -604,6 +605,9 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
             Ok(())
         });
         let result = result.and_then(|_| {
+            unresolved = index
+                .finish()
+                .map_err(|e| p21::P21Error::Parse(e.to_string()))?;
             findings = checks
                 .finish(&index)
                 .map_err(|e| p21::P21Error::Parse(e.to_string()))?;
@@ -624,7 +628,7 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
             "manifest header exceeds {MAX_HEADER_BYTES} bytes"
         )));
     }
-    if index.finish()? {
+    if unresolved {
         for record in graph.values() {
             check_assembly_links(record, |id| index.lookup(id).is_some())?;
         }
@@ -833,6 +837,9 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
                 continue;
             }
             if index.kind(slot) == Kind::Edge {
+                if let Some(kind) = findings.unresolved.get(&slot) {
+                    return Err(unresolved_closed_curve(kind));
+                }
                 p.edge_count += 1;
             } else if index.kind(slot) == Kind::Topology {
                 stack.extend(outgoing(&index.boundary, slot).iter().map(|e| e.1));

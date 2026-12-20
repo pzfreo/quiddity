@@ -42,6 +42,12 @@ fn closed_circle_resolution() {
         "#83 = DIRECTION('',(0.,0.,0.))",
     );
     assert!(compare(&zero).unwrap().is_none());
+    // An unused edge can share the product's vertices and frame.
+    let unused = circle.replace(
+        "#109 =",
+        "#999 = HYPERBOLA('',#81,10.,5.);\n#998 = EDGE_CURVE('',#56,#56,#999,.T.);\n#109 =",
+    );
+    assert!(compare(&unused).unwrap().is_some());
 }
 
 #[test]

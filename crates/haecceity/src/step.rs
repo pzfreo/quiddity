@@ -1785,9 +1785,7 @@ impl Reader<'_> {
                 }
             );
             let kind = kind.split('(').next().unwrap_or_default();
-            return Err(StepError::Unsupported(format!(
-                "a closed edge's curve ({kind}) does not resolve"
-            )));
+            return Err(unresolved_closed_curve(kind));
         }
         // An open edge's curve no form resolves is replaced by its chord, which keeps the loop
         // closed where dropping the edge would open it; the part records the substitution.
@@ -2027,6 +2025,10 @@ fn collect_instances<'m>(
     }
     paths.current_products.pop();
     Ok(())
+}
+
+fn unresolved_closed_curve(kind: &str) -> StepError {
+    StepError::Unsupported(format!("a closed edge's curve ({kind}) does not resolve"))
 }
 
 #[allow(

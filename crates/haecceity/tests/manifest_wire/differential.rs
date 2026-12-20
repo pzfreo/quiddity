@@ -13,29 +13,51 @@ fn big_int_coordinates_stay_on_the_wire_path() {
     assert!(!ordinary_coordinates(b"#1=CARTESIAN_POINT('',(0,0,1),$);"));
 }
 
+fn suspects(records: &str) -> Vec<u64> {
+    let file = format!("ISO-10303-21;DATA;{records}ENDSEC;END-ISO-10303-21;");
+    let mut index = Index::new(&ScanOptions::default()).unwrap();
+    let mut checks = Checks::default();
+    streaming::scan_structure(file.as_bytes(), 7, |event| {
+        if let streaming::Event::Instance(i, bytes) = event {
+            let slot = index.add(i).unwrap();
+            checks.push(&index, slot, i, bytes).unwrap();
+            checks.flush(&index).unwrap(); // include cross-batch forward references
+        }
+        Ok(())
+    })
+    .unwrap();
+    index.finish().unwrap();
+    let result = checks.finish(&index).unwrap();
+    result
+        .suspect
+        .into_iter()
+        .map(|s| index.id(s).unwrap())
+        .collect::<Vec<_>>()
+}
+
+#[test]
+fn ordinary_closed_circles_stay_on_the_wire_path() {
+    let records = include_str!("../../../../tests/fixtures/broken/unresolved_closed_curve.step")
+        .split_once("DATA;")
+        .unwrap()
+        .1
+        .split_once("ENDSEC;")
+        .unwrap()
+        .0;
+    let circle = records.replace("HYPERBOLA('',#81,10.,5.)", "CIRCLE('',#81,10.)");
+    assert!(suspects(&circle).is_empty());
+    assert!(suspects(&circle.replace("#81,10.)", "#81,5.)")).is_empty());
+    for axis in ["0.,0.,0.", "0.,0.,0.,1.", "0.,0.,1.E-200"] {
+        let zero = circle.replace(
+            "#83 = DIRECTION('',(0.,0.,1.))",
+            &format!("#83 = DIRECTION('',({axis}))"),
+        );
+        assert!(suspects(&zero).contains(&78));
+    }
+}
+
 #[test]
 fn unsupported_metadata_only_matters_as_a_dependency() {
-    let suspects = |records: &str| {
-        let file = format!("ISO-10303-21;DATA;{records}ENDSEC;END-ISO-10303-21;");
-        let mut index = Index::new(&ScanOptions::default()).unwrap();
-        let mut checks = Checks::default();
-        streaming::scan_structure(file.as_bytes(), 7, |event| {
-            if let streaming::Event::Instance(i, bytes) = event {
-                let slot = index.add(i).unwrap();
-                checks.push(&index, slot, i, bytes).unwrap();
-                checks.flush(&index).unwrap(); // include cross-batch forward references
-            }
-            Ok(())
-        })
-        .unwrap();
-        let result = checks.finish(&index).unwrap();
-        index.finish().unwrap();
-        result
-            .suspect
-            .into_iter()
-            .map(|s| index.id(s).unwrap())
-            .collect::<Vec<_>>()
-    };
     let metadata = "#1=EXPORTER_NOTE(#2,#99);#2=CARTESIAN_POINT('',(1.,2.,3.));";
     assert!(suspects(metadata).is_empty());
     assert_eq!(suspects(&format!("#3=VERTEX_POINT('',#1);{metadata}")), [3]);

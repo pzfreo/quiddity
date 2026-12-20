@@ -89,6 +89,9 @@ struct Lex<'a> {
     promoted: bool,
     unusual_bool: bool,
     empty_list: bool,
+    ratios_left: u8,
+    nonzero: bool,
+    extreme: bool,
 }
 impl<'a> Lex<'a> {
     fn new(bytes: &'a [u8]) -> Self {
@@ -97,6 +100,9 @@ impl<'a> Lex<'a> {
             promoted: false,
             unusual_bool: false,
             empty_list: false,
+            ratios_left: 0,
+            nonzero: false,
+            extreme: false,
         }
     }
     fn peek(&mut self) -> Option<u8> {
@@ -132,6 +138,10 @@ impl<'a> Lex<'a> {
         let whole = self.take(u8::is_ascii_digit);
         whole.first()?;
         if !self.eat(b'.') {
+            if self.ratios_left > 0 {
+                self.ratios_left -= 1;
+                self.nonzero |= whole.iter().any(|&c| c != b'0');
+            }
             let promote = !top && matches!(kind, Real);
             self.promoted |= promote;
             // Every integer with at most 15 digits fits exactly in binary64.
@@ -162,6 +172,13 @@ impl<'a> Lex<'a> {
             if neg {
                 exp = -exp;
             }
+        }
+        if self.ratios_left > 0 {
+            self.ratios_left -= 1;
+            // A nonzero component in these conservative bounds has a
+            // representable square. Leave extremes to Reader::frame3.
+            self.extreme |= whole.len() + frac.len() > 50 || !(-100..=100).contains(&exp);
+            self.nonzero |= whole.iter().chain(frac).any(|&c| c != b'0');
         }
         // Leave overflow and precision-boundary cases to the real reader.
         if whole.len() as i64 + i64::from(exp) > 308 {
@@ -312,6 +329,13 @@ impl<'a> Lex<'a> {
             if !self.eat(b')') {
                 loop {
                     let slot = slots.get(i).copied().unwrap_or(EXTRA);
+                    // Reader::raw_direction uses only the first three components.
+                    self.ratios_left = if REPAIR && i == 1 && name.eq_ignore_ascii_case("DIRECTION")
+                    {
+                        3
+                    } else {
+                        0
+                    };
                     // step-io accepts any value for BOOLEAN. FileIds also
                     // compares the written sense of edges and faces to the model.
                     if REPAIR && i < slots.len() && matches!(slot.0, Any) {
@@ -358,6 +382,8 @@ impl<'a> Lex<'a> {
 // wire text and references crossing a forward batch boundary.
 #[derive(Default)]
 pub(super) struct Checks {
+    closed: Vec<(u32, u64)>,
+    wrappers: HashMap<u32, u64>,
     codes: Vec<u16>,
     complex: HashMap<u32, Vec<u16>>,
     bytes: Vec<u8>,
@@ -370,6 +396,8 @@ pub(super) struct Checks {
 // check if it touches a shape, but does not prove the file is malformed.
 #[derive(Default)]
 pub(super) struct Findings {
+    weak_directions: HashSet<u32>,
+    pub unresolved: HashMap<u32, &'static str>,
     pub verify_build: bool,
     pub suspect: Vec<u32>,
     pub defect: Option<(u32, String)>,
@@ -439,6 +467,16 @@ impl Checks {
         if complex {
             self.complex
                 .insert(slot, std::iter::once(first).chain(names).collect());
+        } else if let Some(entity) = ENTITIES.get(first as usize) {
+            match (entity.0, i.references) {
+                ("EDGE_CURVE", &[start, end, curve, ..]) if start == end => {
+                    self.closed.push((slot, curve));
+                }
+                ("SURFACE_CURVE" | "SEAM_CURVE", &[curve, ..]) => {
+                    self.wrappers.insert(slot, curve);
+                }
+                _ => {}
+            }
         }
         self.rows.push((
             slot,
@@ -495,6 +533,10 @@ impl Checks {
                 // finish; their outgoing edges alone do not imply shape loss.
                 let complex = owner[0] >= BASE;
                 let verify = match index.kind(from) {
+                    Kind::Direction if !lex.nonzero || lex.extreme => {
+                        found.weak_directions.insert(from);
+                        false
+                    }
                     Kind::Topology | Kind::Edge => {
                         complex || lex.unusual_bool || lex.empty_list || valid.is_none()
                     }
@@ -533,6 +575,7 @@ impl Checks {
                 .collect::<Result<Vec<_>, _>>()
         })?;
         for (pending, found) in results {
+            self.findings.weak_directions.extend(found.weak_directions);
             self.findings.verify_build |= found.verify_build;
             self.pending.extend(pending);
             self.findings.suspect.extend(found.suspect);
@@ -577,8 +620,75 @@ impl Checks {
             let detail = format!("{name} attribute {pos} references incompatible #{id} ({target})");
             found.defect = Some((from, detail));
         }
+        for &(edge, curve) in &self.closed {
+            match self.closed_curve(index, curve, &found.weak_directions) {
+                Some(Closed::Resolved) => {}
+                Some(Closed::Unresolved(name)) => {
+                    found.unresolved.insert(edge, name);
+                }
+                None => {
+                    found.suspect.push(edge);
+                    found.verify_build = true;
+                }
+            }
+        }
         Ok(found)
     }
+
+    // Only the ordinary analytic cases can bypass Reader::edge. The frame
+    // and its dependencies already have links in the sorted boundary index.
+    fn closed_curve(&self, index: &Index, mut curve: u64, weak: &HashSet<u32>) -> Option<Closed> {
+        let name = |s: u32| ENTITIES.get(self.codes[s as usize] as usize).map(|e| e.0);
+        let links = |s| super::scan::outgoing(&index.boundary, s);
+        let mut reported = None;
+        for depth in 0..=limits::CURVE_WRAPPERS {
+            let slot = index.lookup(curve)?;
+            let kind = match name(slot)? {
+                wrapper @ ("SURFACE_CURVE" | "SEAM_CURVE") => {
+                    // Reader::edge names the curve one level below the wrapper.
+                    if depth == 1 {
+                        reported = Some(if wrapper == "SURFACE_CURVE" {
+                            "SurfaceCurve"
+                        } else {
+                            "SeamCurve"
+                        });
+                    }
+                    curve = *self.wrappers.get(&slot)?;
+                    continue;
+                }
+                "HYPERBOLA" => "Hyperbola",
+                "PARABOLA" => "Parabola",
+                "PCURVE" => "Pcurve",
+                "B_SPLINE_CURVE" => "BSplineCurve",
+                "RATIONAL_B_SPLINE_CURVE" => "RationalBSplineCurve",
+                "CIRCLE" | "ELLIPSE" => {
+                    let &[(_, frame)] = links(slot) else {
+                        return None;
+                    };
+                    if name(frame)? != "AXIS2_PLACEMENT_3D" {
+                        return None;
+                    }
+                    let mut origin = false;
+                    for &(_, dep) in links(frame) {
+                        match name(dep)? {
+                            "CARTESIAN_POINT" => origin = true,
+                            "DIRECTION" if !weak.contains(&dep) => {}
+                            _ => return None,
+                        }
+                    }
+                    return origin.then_some(Closed::Resolved);
+                }
+                _ => return None,
+            };
+            return Some(Closed::Unresolved(reported.unwrap_or(kind)));
+        }
+        None
+    }
+}
+
+enum Closed {
+    Resolved,
+    Unresolved(&'static str),
 }
 
 #[cfg(test)]
