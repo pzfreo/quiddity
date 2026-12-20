@@ -142,6 +142,39 @@ fn whole_file_refusals_are_explicit_negative_fixture_contracts() {
         assert!(error.to_string().contains(reason), "{file}: {error}");
     }
 }
+// These six have no bodies. The whole-read refusals above still apply, while
+// an empty manifest is correct unless the scan finds a wire defect.
+#[test]
+fn productless_manifest_contracts() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    for file in [
+        "ap242/rules/valid.stp",
+        "ap242/no-solid/pmi_no_solid.stp",
+        "ap242/removal/handmade.stp",
+        "broken/empty_data.step",
+        "occt_trimmed_parabola.step",
+    ] {
+        let m = scan(
+            Cursor::new(bytes(&root.join(file))),
+            &ScanOptions::default(),
+        )
+        .unwrap_or_else(|err| panic!("{file}: {err}"));
+        assert!(
+            m.products.is_empty() && m.instances.is_empty() && m.refusals.is_empty(),
+            "{file}"
+        );
+    }
+    let invalid = bytes(&root.join("ap242/rules/invalid.stp"));
+    let error = scan(Cursor::new(invalid), &ScanOptions::default())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("#830 PERPENDICULARITY_TOLERANCE")
+            && error.contains("DATUM_REFERENCE_COMPARTMENT"),
+        "{error}"
+    );
+}
+
 fn inputs() -> Vec<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut out = Vec::new();

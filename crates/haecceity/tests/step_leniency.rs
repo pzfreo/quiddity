@@ -123,9 +123,32 @@ mod manifest {
         #[test]
         fn zero_products() {
             let header = TRANSLATED.split_once("DATA;").unwrap().0;
-            check_refusal(
-                &format!("{header}DATA;#1=CARTESIAN_POINT('',(0.,0.,0.));ENDSEC;END-ISO-10303-21;"),
-                "no solid or shell with faces",
+            let source =
+                format!("{header}DATA;#1=CARTESIAN_POINT('',(0.,0.,0.));ENDSEC;END-ISO-10303-21;");
+            let bytes = source.as_bytes();
+            assert!(
+                StepFile::read(bytes)
+                    .err()
+                    .unwrap()
+                    .to_string()
+                    .contains("no solid or shell with faces")
+            );
+            let m = scan(Cursor::new(bytes), &ScanOptions::default()).unwrap();
+            assert!(m.products.is_empty() && m.instances.is_empty() && m.refusals.is_empty());
+        }
+
+        #[test]
+        fn zero_products_bad_reference() {
+            let header = TRANSLATED.split_once("DATA;").unwrap().0;
+            let source = format!(
+                "{header}DATA;#1=VERTEX_POINT('',#2);#2=DIRECTION('',(1.,0.,0.));ENDSEC;END-ISO-10303-21;"
+            );
+            let reason = scan(Cursor::new(source.as_bytes()), &ScanOptions::default())
+                .unwrap_err()
+                .to_string();
+            assert!(
+                reason.contains("#1 VERTEX_POINT") && reason.contains("DIRECTION"),
+                "{reason}"
             );
         }
 
