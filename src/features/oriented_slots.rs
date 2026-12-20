@@ -26,6 +26,7 @@ use super::evidence::{Occurrence, common_valid_solid};
 use super::passages::{PassageError, SectionPassage, section_passage_record};
 use super::pattern_geometry::{Candidate, Located, linear_array_candidates, plane_uv, rect_grid};
 use super::policy::AXIS_ALIGNED_COS;
+use super::run_precision::{SlotAxes, runs};
 use super::section_passages::section_ring_proposals;
 use crate::kernel::brep::Part;
 use crate::kernel::geom::V3;
@@ -40,7 +41,7 @@ type Checked<T> = Result<T, PassageError>;
 
 /// A rectangular through slot with free in-plane width and long directions (`OrientedSlot`).
 /// `source` is the accepted rectangular passage it was issued from: its frame's run and its run
-/// interval are the slot's depth direction and span. Directions to 6 decimals, sizes and centre
+/// interval are the slot's depth direction and span. In-plane directions to 6 decimals, sizes and centre
 /// to 3; `body_key` is `None` when the slot's body is ambiguous.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -209,15 +210,45 @@ fn project(source: &SectionPassage, body_key: Option<BodyKey>) -> Checked<Option
     if principal(width_direction) && principal(long_direction) {
         return Ok(None);
     }
-    let f = &source.frame;
-    let run_midpoint = 0.5 * py::sum([source.run_interval.0, source.run_interval.1]);
-    Ok(Some(OrientedSlot {
-        source: source.clone(),
-        width_direction: width_direction.map(|c| py::round_to(c, 6)),
-        long_direction: long_direction.map(|c| py::round_to(c, 6)),
+    let axes = SlotAxes {
         width: py::round_to(width, 3),
+        across: width_direction.map(|c| py::round_to(c, 6)),
+        along: long_direction.map(|c| py::round_to(c, 6)),
+    };
+    let mut source = source.clone();
+    let f = &mut source.frame;
+    if let Some(check) = &f.check
+        && !check.slot_holds(&f.local(), *source.run_interval, None, axes)
+    {
+        let mut local = f.local();
+        let Some(run) = runs(check.raw.run).find(|&run| {
+            local.run = run;
+            check.holds(&local, *source.run_interval, None, 0.)
+                && check.slot_holds(&local, *source.run_interval, None, axes)
+        }) else {
+            return Err(PassageError(
+                "slot serialization exceeds the displacement bound",
+            ));
+        };
+        super::passages::PassageFrame::new(f.origin, run, f.u, f.v)?;
+        f.run = run;
+    }
+    let run_midpoint = 0.5 * py::sum([source.run_interval.0, source.run_interval.1]);
+    let mut center = [0, 1, 2].map(|a| py::round_to(f.origin[a] + run_midpoint * f.run[a], 3));
+    if let Some(check) = &f.check {
+        let (lo, hi) = check.interval;
+        let measured = [0, 1, 2].map(|i| check.raw.origin[i] + (lo + hi) * 0.5 * check.raw.run[i]);
+        if py::dist(&center, &measured) > 0.002 {
+            center = measured.map(py::round_to3);
+        }
+    }
+    Ok(Some(OrientedSlot {
+        source,
+        width_direction: axes.across,
+        long_direction: axes.along,
+        width: axes.width,
         length: py::round_to(length, 3),
-        center: [0, 1, 2].map(|a| py::round_to(f.origin[a] + run_midpoint * f.run[a], 3)),
+        center,
         body_key,
         walls: Default::default(),
     }))

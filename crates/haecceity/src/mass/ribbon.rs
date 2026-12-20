@@ -283,6 +283,26 @@ impl Part {
             }
             let c = curve.value(t);
             let dc = curve.derivative(t);
+            // A translated spline has no inversion grid. For a circular meridian
+            // reuse the face's grid to seed the first node of each strip. Check
+            // against the translated curve before letting it guide the local solve.
+            if hint.is_none()
+                && let Surface::Freeform {
+                    kind: "REVOLUTION",
+                    surface: s,
+                } = world
+                && spans.0.is_finite()
+                && self.circular_meridian(face)
+            {
+                let p = ed.curve.value(t);
+                let ([u, v], _, _) = net::revolution_sample(s, p, None);
+                let fits = |&(a, b): &(f64, f64)| {
+                    geom::dist(surface.value(a, b), c) <= 1e-12 * (1. + geom::norm(c))
+                };
+                hint = Some((u, v))
+                    .filter(fits)
+                    .or_else(|| foot(world, spans, p, None, None).filter(fits));
+            }
             let (u, v) = foot(&surface, spans, c, hint, None)?;
             hint = Some((u, v));
             let (u, v) = wrap_closed(&surface, spans, (u, v));

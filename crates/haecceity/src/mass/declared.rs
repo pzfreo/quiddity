@@ -236,6 +236,13 @@ pub(crate) struct DeclaredBoundary {
 }
 
 impl EdgeTrim {
+    pub(super) fn native_curve(&self) -> Option<&Curve> {
+        (self.curve.transfer.is_none()
+            && self.curve.axes == [Axis::ID; 2]
+            && self.witnesses.is_empty())
+        .then_some(&self.curve.source)
+    }
+
     /// A direct line which traverses one full u period at constant v.
     pub(super) fn full_u_latitude(&self, near: f64) -> Option<f64> {
         if self.curve.transfer.is_some()
@@ -866,6 +873,98 @@ impl Part {
             .as_deref()
     }
 
+    /// A folded patch can give two feet with opposite normals, even
+    /// with zero residual (#791). Only change sheets as a whole. Require
+    /// a unique local pcurve for every edge, with its lift following the
+    /// STEP master at the same parameters within file uncertainty.
+    fn folded_boundary(
+        &self,
+        face: usize,
+        master: impl Fn(usize) -> Option<ParamCurve>,
+        tolerance: f64,
+    ) -> Option<DeclaredBoundary> {
+        let surface = &self.faces[face].surface;
+        let Surface::Freeform {
+            surface: s,
+            kind: "BSPLINE",
+        } = surface
+        else {
+            return None;
+        };
+        // Restrict the lift comparison to a single polynomial patch.
+        // Multiple cells would require cuts at their preimages too.
+        if s.control_points.len() != s.degree_u + 1
+            || s.control_points[0].len() != s.degree_v + 1
+            || !s.weights.iter().flatten().all(|&w| w == s.weights[0][0])
+            || s.degree_u == 1 && s.degree_v == 1
+        {
+            return None;
+        }
+        let spans = self.face_closed_spans(face);
+        let mut local = DeclaredBoundary::default();
+        let mut opposite = false;
+        for &(e, _) in self.faces[face].loops.iter().flat_map(|lp| &lp.edges) {
+            let selected = master(e)?;
+            let transfer = selected.transfer.as_ref()?;
+            let mut choices = self
+                .file_pcurves(face)
+                .iter()
+                .filter(|(edge, _)| *edge == e);
+            let (_, raw) = choices.next()?;
+            if choices.next().is_some() || local.edges.contains_key(&e) {
+                return None;
+            }
+            let curve = ParamCurve {
+                source: Arc::new(scaled_pcurve(raw, 1., 1.)?),
+                axes: [Axis::ID; 2],
+                transfer: None,
+            };
+            let trim = resolve(
+                (surface, spans),
+                (&self.edges[e], self.edge_interval(e)),
+                curve,
+                tolerance,
+                false,
+                Vec::new(),
+            )?;
+            let (a, b) = trim.interval;
+            let mut breaks = Vec::new();
+            for c in [&trim.curve.source, &selected.source] {
+                if let Curve::Nurbs(n) = c.as_ref() {
+                    let (lo, hi) = n.domain();
+                    if a.min(b) < lo || a.max(b) > hi {
+                        return None;
+                    }
+                    breaks.extend(n.breaks());
+                }
+            }
+            // Match resolve's validation on every span of *both* curves.
+            for w in cuts(a, b, 1, &breaks)?.windows(2) {
+                for i in 0..=32 {
+                    spend_work()?;
+                    let t = w[0] + (w[1] - w[0]) * (i as f64 / 32.);
+                    let (_, p) = selected.lifted(t, transfer)?;
+                    let (u, v) = trim.surface_uv(surface, t);
+                    let residual = geom::dist(p, surface.value(u, v));
+                    if !residual.is_finite() || residual > tolerance {
+                        return None;
+                    }
+                    if !opposite
+                        && i == 16
+                        && let Some((x, y)) = transfer.face_uv_near(p, None)
+                        && let (Some(n), Some(m)) = (surface.normal(u, v), surface.normal(x, y))
+                    {
+                        opposite = geom::dot(n, m) < 0.;
+                    }
+                }
+            }
+            local.edges.insert(e, trim);
+        }
+        opposite.then_some(())?;
+        self.loops_on(face, Some(&local))?;
+        Some(local)
+    }
+
     fn read_declared_boundary(&self, face: usize, mesh: bool) -> Option<DeclaredBoundary> {
         match self.boundary_policy {
             BoundaryPolicy::Master => {}
@@ -947,17 +1046,8 @@ impl Part {
                 .clone()
         };
         let spans = self.face_closed_spans(face);
-        for &(e, _) in self.faces[face].loops.iter().flat_map(|lp| &lp.edges) {
-            if result.edges.contains_key(&e) {
-                continue;
-            }
-            let Some(selection) = self.measure_trims.get(&e) else {
-                continue;
-            };
-            let (carrier, raw) = selection.as_ref()?;
-            let neighbour = strays
-                && matches!(carrier, TrimCarrier::Faces(owners) if !owners.contains(&face))
-                && self.master_strays_on(face, e)?;
+        let master = |e: usize| {
+            let (carrier, raw) = self.measure_trims.get(&e)?.as_ref()?;
             let curve = match carrier {
                 TrimCarrier::Faces(owners) if owners.contains(&face) => {
                     make_curve(raw, surface, Some(face), Some(e))?
@@ -986,6 +1076,26 @@ impl Part {
                     curve
                 }
             };
+            Some(curve)
+        };
+        if !mesh
+            && !strays
+            && let Some(local) = self.folded_boundary(face, master, tolerance)
+        {
+            return Some(local);
+        }
+        for &(e, _) in self.faces[face].loops.iter().flat_map(|lp| &lp.edges) {
+            if result.edges.contains_key(&e) {
+                continue;
+            }
+            let Some(selection) = self.measure_trims.get(&e) else {
+                continue;
+            };
+            let (carrier, _) = selection.as_ref()?;
+            let neighbour = strays
+                && matches!(carrier, TrimCarrier::Faces(owners) if !owners.contains(&face))
+                && self.master_strays_on(face, e)?;
+            let curve = master(e)?;
             let witnesses: Vec<_> = if mesh && curve.transfer.is_some() {
                 self.file_pcurves(face)
                     .iter()

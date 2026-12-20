@@ -26,6 +26,83 @@ location cannot affect the next step. All quadrature nodes and the walking state
 still evaluated. The discarded corner search has local state, cannot change the walk,
 and does not propagate its projection failures. The initial boundary cuts are untouched.
 
+## Integrating complete and trimmed knot cells (#764)
+
+Both boundary rules can agree if their nodes skip the same narrow span.
+For a clamped patch with uneven knots, or a multi-span surface with straight, non-affine
+single-piece profiles, first check whether the loop traces the four sides.
+Compare the selected parameter curves, matching spatial splines including
+their weights, or ordered collinear control points and straight edges.
+The corner vertices alone do not determine the region. The match gives the
+loop direction for the side check. A matched exterior can be integrated
+separately while holes retain their own boundary integrals.
+
+On each nonempty knot rectangle, translate the active control block and
+rescale both knot vectors, including each basis function's support outside
+the rectangle. This keeps a span between adjacent floating-point numbers
+sampleable. Grade the panels near the ends for large weight ratios. Compare
+two Gauss orders on the rectangle and its four quarters, including the
+first two moments of area in both parameters. Sum absolute discrepancies
+across cells so errors in separate spans cannot cancel. Exhaustion of the
+work or refinement limit refuses the cell integral.
+
+A closed piecewise linear direction allows a strip of consecutive rows to
+cross the seam when only one of the two strips matches the edges. A pair
+of opposite collapsed sides can leave just two bounding curves.
+
+For a trimmed region, use the selected native parameter curves where
+available. A polynomial graph admits a spatial projection when its
+projected control points reproduce the two parameter functions at their
+Greville abscissae. A bilinear graph can also have nonuniformly spaced
+columns and sloping rows. Separable weights on such a cell only change
+the speed along each coordinate. For a planar patch with monotone
+fibres, an affine rectangle suffices inside the region they all cover.
+This also works for non-separable positive weights on planar bilinear
+cells. A vertical section at fixed physical x interpolates in a fixed
+ratio between the two increasing side heights.
+When the bottom or top rim departs from the rectangle, use each
+column's straight boundary segments. A valid trim can pass below the
+highest bottom vertex or above the lowest top vertex.
+If only the boundary projects affinely, the corner tangents can supply
+a candidate parameter curve. Require disjoint cones for the projected
+control differences in u and v so that the surface has a single sheet
+over the projection. Check all three components of the lift.
+
+Express each curve segment as a positive-weight rational Bézier piece.
+A knot line's signed distances from the homogeneous controls give its
+Bernstein coefficients. One sign variation isolates one crossing.
+Subdivide on multiple variations, including when both endpoints are
+on the same side. Check spatial curves against the surface on each
+resulting piece. A whole run along a knot line belongs to either
+adjoining cell by continuity.
+
+Within a cell, use the boundary integral of `-F du`, where `F` is the
+integral of the density with respect to v from the cell bottom to the
+trim, clipped to the cell. A segment contributes a variable height
+in its own row and full heights below. In the latter rows the integral
+depends only on the two end abscissae. Sum signed contributions around
+each loop before taking the exterior and subtracting holes. The first
+edge never selects a primitive. Charge the absolute discrepancies to
+the final integral, including roundoff from cancellation of swept areas.
+
+Without a verified projection, isolated interior bands that can contain
+a complete basis function (or a single velocity span in a linear
+direction) require parameter curves. Also guard non-affine terminal spans that fit before
+the first Kronrod node. A failed cell integration of the selected trim
+cannot be retried on a different loop of projected edges. Include the
+short UV connectors from the preferred walk. For gaps that exceed the
+parameter tolerance on multi-loop native trims, check their physical
+length against file uncertainty, splitting at intervening knot lines.
+Other spatial trims retain the projected walk below. The
+quadrature comparisons estimate error and provide no rigorous enclosure
+for arbitrary rational surfaces.
+
+On a low-degree polynomial extrusion with the declared edges at fixed
+u or fixed v, the ordinary `F dv` walk already visits each u span in
+the inner integral. The outer integrand is polynomial on every trim
+span. Keep this evaluation when the knot coordinates resolve the
+span widths and the walk uses u on the inside.
+
 ## Faces with one very large B-spline net
 
 A face whose B-spline net has many knot spans in u and few in v (a threaded part's

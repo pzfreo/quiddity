@@ -395,6 +395,40 @@ impl Part {
         })
     }
 
+    /// A small physical gap may cover a large parameter interval. Split
+    /// its straight UV connector at knot lines before testing its length.
+    pub(super) fn check_trim_gap(
+        &self,
+        surface: &crate::nurbs::NurbsSurface,
+        from: V3,
+        delta: V3,
+    ) -> Option<()> {
+        let noise = self
+            .file_uncertainty()
+            .filter(|x| x.is_finite() && *x >= 0.)
+            .unwrap_or(0.)
+            + geom::COORD_FLOOR;
+        let mut breaks = Vec::new();
+        for (axis, knots) in [&surface.knots_u, &surface.knots_v].into_iter().enumerate() {
+            if delta[axis] != 0. {
+                breaks.extend(knots.iter().map(|k| (k - from[axis]) / delta[axis]));
+            }
+        }
+        let length = integrate(&cuts(0., 1., 1, &breaks)?, |t| {
+            let q = geom::add(from, geom::scale(delta, t));
+            super::spend_work()?;
+            let (_, su, sv) = surface.value_and_partials(q[0], q[1]);
+            Some([geom::norm(geom::add(
+                geom::scale(su, delta[0]),
+                geom::scale(sv, delta[1]),
+            ))])
+        })?[0];
+        if !length.is_finite() || length > noise {
+            return None;
+        }
+        Some(())
+    }
+
     fn prepare_preferred_paths(&self, face: usize) -> Option<Box<PreferredPaths>> {
         let trim = self.integration_pcurves(face)?;
         let curves = &trim.curves;
@@ -414,11 +448,6 @@ impl Part {
             paths.push((curve.clone(), a, b));
         }
         let count = paths.len();
-        let noise = self
-            .file_uncertainty()
-            .filter(|x| x.is_finite() && *x >= 0.)
-            .unwrap_or(0.)
-            + geom::COORD_FLOOR;
         // Complete the same small endpoint gaps as the ordinary boundary walk.
         // A gap with appreciable physical length is an incomplete trim, not a
         // licence to close an arbitrary region in UV.
@@ -429,18 +458,7 @@ impl Part {
             if delta == [0.; 3] {
                 continue;
             }
-            let length = integrate(&[0., 1.], |t| {
-                let q = geom::add(from, geom::scale(delta, t));
-                super::spend_work()?;
-                let (_, su, sv) = surface.value_and_partials(q[0], q[1]);
-                Some([geom::norm(geom::add(
-                    geom::scale(su, delta[0]),
-                    geom::scale(sv, delta[1]),
-                ))])
-            })?[0];
-            if !length.is_finite() || length > noise {
-                return None;
-            }
+            self.check_trim_gap(surface, from, delta)?;
             paths.push((
                 Curve::Line {
                     origin: from,
@@ -506,6 +524,27 @@ impl Part {
             shifted = surface.relative_to(origin)?;
             (&shifted, origin)
         };
+        let whole = self.patch_direction(face, 0, None, Some(paths));
+        let cells = if let Some(dir) = whole {
+            net::record_direction(face, 0, dir);
+            Some(patch::integrate(
+                local_surface.unwrap_or(&fc.surface),
+                &density,
+            )?)
+        } else if let Some(grid) = self.trim_grid(face, None, true) {
+            Some(grid.integrate(self, face, None, Some(paths), local_surface, &density)?)
+        } else {
+            None
+        };
+        if let Some(total) = cells {
+            if check_strip && trim.maximum_deviation > 0. {
+                let length = master_boundary_length(&fc.surface, local, paths)?;
+                if !(total[0] > 0. && trim.maximum_deviation * length / total[0] <= 0.001) {
+                    return None;
+                }
+            }
+            return Some(total);
+        }
         let evaluator = std::cell::RefCell::new(crate::nurbs::SurfaceEvaluation::new(local));
         let f = |u, v| {
             super::spend_work()?;
