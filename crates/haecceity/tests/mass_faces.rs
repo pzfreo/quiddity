@@ -2590,3 +2590,24 @@ fn fitted_rims_on_a_rational_strip_without_an_affine_chart() {
     relative(v, 2_567.428_547_668_121, 1e-9);
     relative(a, 1_286.029_735_486_653_2, 1e-9);
 }
+
+/// #790. At height z the original rectangle occupies one angular interval
+/// per radius. Turning it adds π/2 to each interval. Integrate that union
+/// and its exposed surfaces, including the two flat sectors at z = ±2.
+#[test]
+fn a_turned_coin_has_a_complete_patch_tangent_at_its_rim() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/coin-turned-about-a-line-through-its-rim.step.gz");
+    let part = read_step_file(&path).unwrap();
+    // Face #2127 is the planar ruled patch at z = -2. Integrating the
+    // STEP quintic rows span by span gives this area (55-digit arithmetic).
+    let area = 0.196_349_540_829_770_62;
+    relative(part.face_moments(6).unwrap().area, area, 1e-12);
+    let [a, flux] = part.face_mass(6).unwrap();
+    relative(a, area, 1e-12);
+    relative(flux, 2. * area, 1e-12);
+    let (v, a) = part.solid_mass(0).unwrap();
+    // The STEP sweeps approximate the circular motion with polynomials.
+    relative(v, 46.547_001_074_934_47, 1e-10);
+    relative(a, 71.455_057_153_901_05, 1e-10);
+}

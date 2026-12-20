@@ -588,3 +588,10 @@ unchanged before compression (SHA-256 `8d4ef8211cfaf1729dc0c37fd4fba6943ccf10657
 `fillets/across-a-repeated-knot`, file
 `fillet-across-a-repeated-knot-0d4415b821c9336f.17d64fb8275be87b.step`, written by springrep 2.3.0,
 unchanged before compression (SHA-256 `1401ca9532394ab1778fda8005ccdd5bf0219355027c009f7a71181800580d4f`).
+
+## Swept faces (#790)
+
+These gzip-compressed STEP files come from
+[bmander/brep-bench](https://github.com/bmander/brep-bench) (MIT OR Apache-2.0).
+
+- `coin-turned-about-a-line-through-its-rim.step.gz` is the step-next.BREP export of `swept/coin-turned-about-a-line-through-its-rim`.

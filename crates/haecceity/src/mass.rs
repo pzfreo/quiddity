@@ -1815,6 +1815,7 @@ pub(super) struct FaceMass {
 enum BoundaryMethod {
     Projected,
     CertifiedPatch,
+    FullPatch,
     Declared,
 }
 
@@ -2323,7 +2324,25 @@ impl Part {
     /// The face's mass as `integrate` publishes it, keeping the directions its loops took
     /// for the side net ([`Part::net_refusal`]).
     fn publish_face_mass(&self, face: usize, integrate: impl FnOnce() -> FaceMass) -> FaceMass {
-        let (mass, recorded) = net::recording(face, integrate);
+        // Both standalone and shared moment queries finish all ordinary mass
+        // attempts here. Only a refusal can select the rectangle fallback.
+        let (mass, recorded) = net::recording(face, || {
+            let mass = integrate();
+            if mass.terms.is_none()
+                && !work_exhausted()
+                && let Some(dir) = self.fallback_patch_direction(face)
+                && let Some(terms) =
+                    patch::integrate(&self.faces[face].surface, mass_density).and_then(valid_mass)
+            {
+                net::restart_directions(face);
+                net::record_direction(face, 0, dir);
+                return FaceMass {
+                    terms: Some(terms),
+                    method: BoundaryMethod::FullPatch,
+                };
+            }
+            mass
+        });
         let _ = self.cache[face].sides.set(recorded);
         mass
     }
@@ -2479,10 +2498,13 @@ impl Part {
         {
             return Some(sum);
         }
-        if attempted {
+        if attempted && choice.method != BoundaryMethod::FullPatch {
             return shared.map(|y| std::array::from_fn(|k| y[k]));
         }
-        let boundary = if choice.method != BoundaryMethod::Projected {
+        let boundary = if matches!(
+            choice.method,
+            BoundaryMethod::Declared | BoundaryMethod::CertifiedPatch
+        ) {
             Some(self.declared_boundary(face)?)
         } else {
             None
@@ -2541,6 +2563,15 @@ impl Part {
         observed: &mut Option<FaceMass>,
         remember: bool,
     ) -> Option<[f64; N]> {
+        // A moment query can arrive first, or request a translated carrier.
+        // In both cases reuse the rectangle selected by canonical mass.
+        if self.cache[face]
+            .mass
+            .get()
+            .is_some_and(|m| m.method == BoundaryMethod::FullPatch)
+        {
+            return patch::integrate(local_surface.unwrap_or(&self.faces[face].surface), f);
+        }
         if let Some(surface) = self.closed_spline(face) {
             net::record_geometric(face);
             let sheet = self.circular_sheet(face, surface);
