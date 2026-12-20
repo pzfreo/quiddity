@@ -2590,3 +2590,57 @@ fn fitted_rims_on_a_rational_strip_without_an_affine_chart() {
     relative(v, 2_567.428_547_668_121, 1e-9);
     relative(a, 1_286.029_735_486_653_2, 1e-9);
 }
+
+fn bench_trim(name: &str, faces: &[(usize, f64, f64)], solid: (f64, f64), tolerance: f64) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("tests/fixtures/{name}.step.gz"));
+    let part = read_step_file(&path).unwrap();
+    for &(face, area, flux) in faces {
+        let [a, f] = part.face_mass(face).unwrap();
+        relative(a, area, 1e-10);
+        relative(f, flux, 1e-10);
+        relative(part.face_moments(face).unwrap().area, area, 1e-10);
+    }
+    let (v, a) = part.solid_mass(0).unwrap();
+    relative(v, solid.0, tolerance);
+    relative(a, solid.1, tolerance);
+}
+
+#[test]
+fn split_spline_rims_and_a_repeated_seam() {
+    // Rational de Boor on the full strip, orders 12 and 16 per knot span.
+    bench_trim(
+        "nb-tee",
+        &[(5, 26.503_809_871_364_77, 146.440_019_180_099_17)],
+        (4786.206_212_384_999, 1906.169_728_39),
+        1e-10,
+    );
+}
+
+#[test]
+fn transferred_spherical_trims_cut_into_the_fillet() {
+    // De Boor on each knot cell minus the projected spherical pcurve's
+    // strip, split at contacts with u0, Gauss orders 14 and 20.
+    // Solid reference from OCCT GProp on this particular export.
+    bench_trim(
+        "oc-vane",
+        &[
+            (3, 207.164_511_995_294_4, -1872.666_376_078_372_2),
+            (6, 207.034_629_879_948_03, -1871.520_070_381_162),
+        ],
+        (199_664.851_452_732_75, 68_173.026_853_174_33),
+        1e-9,
+    );
+}
+
+#[test]
+fn spatial_lens_trim_is_separated_from_the_terminal_span() {
+    // De Boor on both cubic edges and the rational sphere, projecting
+    // radially. Outer/inner orders 6/10 and 9/14 per span.
+    bench_trim(
+        "sr-lens",
+        &[(0, 62.831_853_047_940_616, 163.362_817_910_332_46)],
+        (108.908_545_324_446_17, 125.663_706_143_591_72),
+        5e-10,
+    );
+}
