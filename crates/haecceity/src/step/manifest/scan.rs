@@ -845,6 +845,21 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
     // Every geometry-to-boundary dependency is one flat pair. Copying a frame's point does
     // not claim the geometry component that might also happen to use that point.
     for &(from, to) in &index.boundary {
+        // A syntactically valid #N in a topology slot must still name geometry.
+        // The index sees both types here, including forward references.
+        if matches!(
+            index.kind(from),
+            Kind::Topology
+                | Kind::Edge
+                | Kind::Shell
+                | Kind::OrientedShell
+                | Kind::Solid
+                | Kind::Voids
+                | Kind::SurfaceModel
+        ) && !index.kind(to).geometry()
+        {
+            suspect.push(from);
+        }
         let tag = owners.labels[from as usize];
         if tag != NONE && owners.add(to, tag) {
             queue.push_back(to);

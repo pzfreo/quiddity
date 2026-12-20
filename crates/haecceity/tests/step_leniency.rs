@@ -172,6 +172,12 @@ mod manifest {
         );
         refused!(face_string, "(#36),#50,", "(#36),'s',", "#35 ADVANCED_FACE");
         refused!(
+            face_context,
+            "(#36),#50,",
+            "(#36),#60,",
+            "#35 ADVANCED_FACE"
+        );
+        refused!(
             surfcurve_string,
             "(#49,#61)",
             "(#49,'p')",
