@@ -225,6 +225,11 @@ impl Part {
                         .iter()
                         .enumerate()
                         .map(|(k, &(e, forward))| {
+                            // A seam is paired with itself. Shell closure never
+                            // reads its strips, which each build an inversion grid.
+                            if lp.edges.len() <= 4 && lp.edges.contains(&(e, !forward)) {
+                                return None;
+                            }
                             if let Some(paths) = certified {
                                 // The certified patch walks its one loop's pcurves in order.
                                 let (pc, a, b) = paths.get(k).filter(|_| i == 0)?;
@@ -271,7 +276,30 @@ impl Part {
         if !scale.is_finite() {
             return None;
         }
+        // A certified perimeter spline is exactly the edge curve, including
+        // its parameter. Its strip has zero width but its rim still votes.
         let mut hint = None;
+        if trim.is_none()
+            && ed.is_closed()
+            && let Surface::Freeform { surface: s, .. } = world
+            && let Some(([a, b], _)) = self.spline_cap(face)
+        {
+            if matches!(curve, Curve::Nurbs(_)) {
+                return Strip::ruled(origin, &ts, |t| {
+                    let (p, d) = (curve.value(t), curve.derivative(t));
+                    Some((p, d, p, d))
+                });
+            }
+            // Start the circle on its known generator instead of building
+            // a second inversion grid for the translated surface.
+            let u = s.domain().0;
+            let nearest = if geom::dist(s.value(u, a), origin) < geom::dist(s.value(u, b), origin) {
+                a
+            } else {
+                b
+            };
+            hint = Some((u, nearest));
+        }
         Strip::ruled(origin, &ts, |t| {
             if let Some(trim) = trim {
                 let (p, d) = trim.checked_uv_and_derivative(world, t)?;

@@ -2511,11 +2511,21 @@ impl Part {
     ) -> Option<[f64; N]> {
         if let Some(surface) = self.closed_spline(face) {
             net::record_geometric(face);
+            let sheet = self.circular_sheet(face, surface);
             let surface = match local_surface {
                 Some(Surface::Freeform { surface, .. }) => surface,
                 _ => surface,
             };
-            return closed::integrate_spline(surface, f, rule.components);
+            return closed::integrate_spline(surface, sheet, f, rule.components);
+        }
+        if boundary.is_none()
+            && let Some((range, dir)) = self.spline_cap(face)
+            && let Surface::Freeform { surface, .. } =
+                local_surface.unwrap_or(&self.faces[face].surface)
+        {
+            net::restart_directions(face);
+            net::record_direction(face, 0, dir);
+            return closed::integrate_spline(surface, Some(range), f, rule.components);
         }
         if let Some(range) = self.spindle_sweep(face, boundary) {
             net::record_geometric(face);

@@ -583,6 +583,29 @@ impl Part {
         cache
             .get_or_init(|| {
                 let f = &self.faces[face];
+                // A seam to an interior pole closes along a full turn when
+                // the carrier continues past the tip. Use the same strip as
+                // the integral so containment probes stay on the cap.
+                if boundary.is_none()
+                    && let Surface::Freeform { surface, .. } = &f.surface
+                    && let Some((range, _)) = self.spline_cap(face)
+                    && range[0] > surface.domain().2
+                    && range[1] < surface.domain().3
+                {
+                    let (u0, u1, _, _) = surface.domain();
+                    let rims = range.map(|v| UvLoop {
+                        points: periodic_line(0., TAU, v),
+                        anchors: Vec::new(),
+                        winds_u: false,
+                        winds_v: false,
+                        sources: Vec::new(),
+                    });
+                    return Some(FaceDomain::scaled(
+                        &rims,
+                        (true, false),
+                        [(u0, TAU / (u1 - u0)), (0., 1.)],
+                    ));
+                }
                 if self.whole_sphere(face) || self.seam_sphere(face) {
                     // The band between the two pole lines, as a sphere zone between circles is.
                     let pole = |v: f64| UvLoop {
