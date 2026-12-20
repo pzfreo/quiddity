@@ -20,22 +20,57 @@ pub(super) fn exact_real(n: i64) -> bool {
 /// step-io already normalizes scalar REALs and missing required labels. Its
 /// list reader is strict. Follow only declared aggregate and defined types,
 /// never infer a type from a neighbour, a SELECT or the spelling of a value.
-fn real_members(value: &mut A, ty: Ty) {
-    match (&mut *value, ty) {
-        (A::List(items), Ty::Aggregate(list)) => {
-            for item in items {
-                real_members(item, list.of);
+pub(super) fn real_lists(name: &str, complex: bool) -> Vec<Option<usize>> {
+    fn depth(ty: Ty) -> Option<usize> {
+        match ty {
+            Ty::Real => Some(0),
+            Ty::Aggregate(list) => Some(1 + depth(list.of)?),
+            Ty::Named(name) => match &TARGET.type_decl(name)?.def {
+                TypeDef::Defined(base) => depth(*base),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+    if complex {
+        TARGET.entity(name).map_or_else(Vec::new, |e| {
+            e.attributes.iter().map(|a| depth(a.ty)).collect()
+        })
+    } else {
+        TARGET
+            .explicit_attributes(name)
+            .unwrap_or_default()
+            .iter()
+            .map(|s| {
+                if !s.derived && s.redeclared.is_empty() {
+                    depth(s.ty)
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+}
+
+fn repair_lists(name: &str, complex: bool, attributes: &mut [A]) {
+    fn promote(value: &mut A, depth: usize) {
+        match value {
+            A::List(items) if depth > 0 => {
+                for item in items {
+                    promote(item, depth - 1);
+                }
+            }
+            A::Integer(n) if depth == 0 && exact_real(*n) => *value = A::Real(*n as f64),
+            _ => {}
+        }
+    }
+    let depths = real_lists(name, complex);
+    if attributes.len() == depths.len() {
+        for (value, depth) in attributes.iter_mut().zip(depths) {
+            if let Some(n @ 1..) = depth {
+                promote(value, n);
             }
         }
-        (value, Ty::Named(name)) => {
-            if let Some(TypeDef::Defined(base)) = TARGET.type_decl(name).map(|d| &d.def) {
-                real_members(value, *base);
-            }
-        }
-        (A::Integer(n), Ty::Real) if exact_real(*n) => {
-            *value = A::Real(*n as f64);
-        }
-        _ => {}
     }
 }
 
@@ -87,33 +122,10 @@ pub(super) fn repair(
             }
             RawEntity::Simple {
                 name, attributes, ..
-            } => {
-                let Some(slots) = TARGET.explicit_attributes(name) else {
-                    continue;
-                };
-                if slots.len() == attributes.len() {
-                    for (value, slot) in attributes.iter_mut().zip(slots) {
-                        if matches!(value, A::List(_))
-                            && !slot.derived
-                            && slot.redeclared.is_empty()
-                        {
-                            real_members(value, slot.ty);
-                        }
-                    }
-                }
-            }
+            } => repair_lists(name, false, attributes),
             RawEntity::Complex { parts, .. } => {
                 for part in parts {
-                    let Some(entity) = TARGET.entity(&part.name) else {
-                        continue;
-                    };
-                    if entity.attributes.len() == part.attributes.len() {
-                        for (value, attr) in part.attributes.iter_mut().zip(entity.attributes) {
-                            if matches!(value, A::List(_)) {
-                                real_members(value, attr.ty);
-                            }
-                        }
-                    }
+                    repair_lists(&part.name, true, &mut part.attributes);
                 }
             }
         }

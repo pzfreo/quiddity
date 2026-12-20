@@ -2,6 +2,18 @@ use super::*;
 use std::fmt::Write;
 
 #[test]
+fn big_int_coordinates_stay_on_the_wire_path() {
+    assert!(ordinary_coordinates(b"#1=CARTESIAN_POINT('',(0,0,1));"));
+    assert!(ordinary_coordinates(
+        b"#1=DIRECTION('',(-1,0,9007199254740994));"
+    ));
+    assert!(!ordinary_coordinates(
+        b"#1=DIRECTION('',(0,0,9007199254740993));"
+    ));
+    assert!(!ordinary_coordinates(b"#1=CARTESIAN_POINT('',(0,0,1),$);"));
+}
+
+#[test]
 fn unsupported_metadata_only_matters_as_a_dependency() {
     let suspects = |records: &str| {
         let file = format!("ISO-10303-21;DATA;{records}ENDSEC;END-ISO-10303-21;");
@@ -81,8 +93,8 @@ impl Batch {
         write!(self.body, "#{}=", self.want.len() + ENTITIES.len() + 1).unwrap();
         let at = self.body.len();
         write!(self.body, "{record};").unwrap();
-        let expected = Lex(&self.body.as_bytes()[at..])
-            .record(parts, |reference, id| {
+        let expected = Lex::new(&self.body.as_bytes()[at..])
+            .record::<false>(parts, |reference, id| {
                 id <= ENTITIES.len() as u64 && admits(parts, reference, &[(id - 1) as u16])
             })
             .unwrap_or_else(|| panic!("failed to lex {record}"));

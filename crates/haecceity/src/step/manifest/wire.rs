@@ -1,6 +1,7 @@
 //! The wire contract of the locked reader, including its normalization before
 //! resolution. Unknown syntax is handed back to the parser for diagnostics.
 use super::*;
+use crate::step::leniency;
 #[path = "reader_table.rs"]
 mod table;
 use Value::*;
@@ -65,27 +66,45 @@ fn admits(owner: &[u16], Reference { part, i, leaf }: Reference, target: &[u16])
                 .all(|&(p, j, by, set)| p != part || j != i || !owner.contains(&by) || fits(set)))
 }
 
-struct Lex<'a>(&'a [u8]);
+// Consult EXPRESS only when a REAL list actually contains an integer.
+static REAL_LISTS: std::sync::LazyLock<Vec<Vec<Option<usize>>>> = std::sync::LazyLock::new(|| {
+    ENTITIES
+        .iter()
+        .enumerate()
+        .map(|(n, e)| leniency::real_lists(e.0, n >= BASE as usize))
+        .collect()
+});
+
+struct Lex<'a> {
+    bytes: &'a [u8],
+    promoted: bool,
+}
 impl<'a> Lex<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        Self {
+            bytes,
+            promoted: false,
+        }
+    }
     fn peek(&mut self) -> Option<u8> {
-        self.0 = &self.0[p21::skip_blank(self.0, 0)?..];
-        self.0.first().copied()
+        self.bytes = &self.bytes[p21::skip_blank(self.bytes, 0)?..];
+        self.bytes.first().copied()
     }
     fn eat(&mut self, c: u8) -> bool {
-        if self.0.first() != Some(&c) {
+        if self.bytes.first() != Some(&c) {
             return false;
         }
-        self.0 = &self.0[1..];
+        self.bytes = &self.bytes[1..];
         true
     }
     fn take(&mut self, f: impl Fn(&u8) -> bool) -> &'a [u8] {
-        let n = self.0.iter().take_while(|b| f(b)).count();
-        let (v, rest) = self.0.split_at(n);
-        self.0 = rest;
+        let n = self.bytes.iter().take_while(|b| f(b)).count();
+        let (v, rest) = self.bytes.split_at(n);
+        self.bytes = rest;
         v
     }
     fn word(&mut self) -> Option<&'a str> {
-        if self.0.first()?.is_ascii_digit() {
+        if self.bytes.first()?.is_ascii_digit() {
             return None;
         }
         let w = self.take(|c| c.is_ascii_alphanumeric() || *c == b'_');
@@ -93,22 +112,27 @@ impl<'a> Lex<'a> {
         std::str::from_utf8(w).ok()
     }
     fn number(&mut self, kind: Value, top: bool) -> Option<bool> {
-        let start = self.0;
+        let start = self.bytes;
         if !self.eat(b'-') {
             self.eat(b'+');
         }
         let whole = self.take(u8::is_ascii_digit);
         whole.first()?;
         if !self.eat(b'.') {
-            if whole.len() >= 19 {
-                std::str::from_utf8(&start[..start.len() - self.0.len()])
+            let promote = !top && matches!(kind, Real);
+            self.promoted |= promote;
+            // Every integer with at most 15 digits fits exactly in binary64.
+            if whole.len() >= 19 || promote && whole.len() >= 16 {
+                let n = std::str::from_utf8(&start[..start.len() - self.bytes.len()])
                     .ok()?
                     .parse::<i64>()
                     .ok()?;
+                if promote && !leniency::exact_real(n) {
+                    return Some(false);
+                }
             }
             return Some(
-                matches!(kind, Int | Measure | Number | BareMeasure | Any)
-                    || top && matches!(kind, Real),
+                matches!(kind, Int | Measure | Number | BareMeasure | Any) || matches!(kind, Real),
             );
         }
         let frac = self.take(u8::is_ascii_digit);
@@ -193,7 +217,7 @@ impl<'a> Lex<'a> {
         }
         let valid = match c {
             b'#' => {
-                self.0 = &self.0[1..];
+                self.bytes = &self.bytes[1..];
                 let id = std::str::from_utf8(self.take(u8::is_ascii_digit))
                     .ok()?
                     .parse()
@@ -206,15 +230,15 @@ impl<'a> Lex<'a> {
                 );
             }
             b'\'' => {
-                self.0 = &self.0[p21::string_end(self.0, 0)?..];
+                self.bytes = &self.bytes[p21::string_end(self.bytes, 0)?..];
                 matches!(k, Text | TextSelect)
             }
             b'*' => {
-                self.0 = &self.0[1..];
+                self.bytes = &self.bytes[1..];
                 return Some(any || top && unset & 2 != 0);
             }
             b'.' => {
-                self.0 = &self.0[1..];
+                self.bytes = &self.bytes[1..];
                 let s = self.word()?;
                 self.eat(b'.').then_some(())?;
                 let choices = match k {
@@ -252,7 +276,7 @@ impl<'a> Lex<'a> {
         Some(levels == 0 && (any || valid))
     }
 
-    fn record(
+    fn record<const REPAIR: bool>(
         &mut self,
         parts: &[u16],
         mut check: impl FnMut(Reference, u64) -> bool,
@@ -269,6 +293,7 @@ impl<'a> Lex<'a> {
             self.peek()?;
             self.eat(b'(').then_some(())?;
             let mut i = 0;
+            let mut repair_arity = None;
             self.peek()?;
             if !self.eat(b')') {
                 loop {
@@ -282,6 +307,15 @@ impl<'a> Lex<'a> {
                             check(Reference { part, i, leaf }, id)
                         })?;
                     }
+                    if std::mem::take(&mut self.promoted) {
+                        if REPAIR {
+                            let depths = &REAL_LISTS[part as usize];
+                            ok &= depths.get(i) == Some(&Some(slot.1 as usize));
+                            repair_arity = Some(depths.len());
+                        } else {
+                            ok = false;
+                        }
+                    }
                     i += 1;
                     self.peek()?;
                     if self.eat(b')') {
@@ -290,6 +324,7 @@ impl<'a> Lex<'a> {
                     self.eat(b',').then_some(())?;
                 }
             }
+            ok &= repair_arity.is_none_or(|arity| i == arity);
             ok &= i >= slots.len() || matches!(slots[i].0, OptionalDerived);
         }
         self.peek()?;
@@ -418,20 +453,21 @@ impl Checks {
                 let r = index.range(from);
                 let bytes = &self.bytes[start..start + (r[1] - r[0]) as usize];
                 let owner = self.types(from);
-                let valid = Lex(&bytes[offset as usize..]).record(owner, |reference, id| {
-                    // Classify failed and forward references together once all
-                    // target types are known. Check value kinds independently.
-                    if !index
-                        .lookup(id)
-                        .is_some_and(|to| index.present(to) && validate(from, to, reference))
-                    {
-                        pending.push((from, id, reference));
-                    }
-                    true
-                });
+                let valid =
+                    Lex::new(&bytes[offset as usize..]).record::<true>(owner, |reference, id| {
+                        // Classify failed and forward references together once all
+                        // target types are known. Check value kinds independently.
+                        if !index
+                            .lookup(id)
+                            .is_some_and(|to| index.present(to) && validate(from, to, reference))
+                        {
+                            pending.push((from, id, reference));
+                        }
+                        true
+                    });
                 if valid.is_none() {
                     // Recover the parser's diagnostic, including in unowned records.
-                    let digits = Lex(&bytes[1..]).take(u8::is_ascii_digit);
+                    let digits = Lex::new(&bytes[1..]).take(u8::is_ascii_digit);
                     let id = std::str::from_utf8(digits)
                         .ok()
                         .and_then(|s| s.parse().ok());
@@ -517,8 +553,8 @@ impl Checks {
 pub(super) fn ordinary_coordinates(bytes: &[u8]) -> bool {
     bytes.splitn(2, |&c| c == b'=').nth(1).and_then(|b| {
         let b = b.trim_ascii_start();
-        let ty = code(false, Lex(b).word()?);
-        Lex(b).record(&[ty], |_, _| false)
+        let ty = code(false, Lex::new(b).word()?);
+        Lex::new(b).record::<true>(&[ty], |_, _| false)
     }) == Some(true)
 }
 
