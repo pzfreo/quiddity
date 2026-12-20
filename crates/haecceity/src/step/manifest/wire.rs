@@ -44,6 +44,15 @@ struct Reference {
     leaf: &'static [u16],
 }
 
+impl Reference {
+    fn normalized(self) -> bool {
+        ENTITIES
+            .get(self.part as usize)
+            .and_then(|e| e.1.get(self.i))
+            .is_some_and(|s| matches!(s.0, Ignored | OptionalDerived))
+    }
+}
+
 fn admits(owner: &[u16], Reference { part, i, leaf }: Reference, target: &[u16]) -> bool {
     let Some(entity) = ENTITIES.get(part as usize) else {
         return false;
@@ -54,7 +63,7 @@ fn admits(owner: &[u16], Reference { part, i, leaf }: Reference, target: &[u16])
     if target.contains(&u16::MAX) {
         return false;
     }
-    if matches!(slot.0, Any) {
+    if matches!(slot.0, Any | Ignored | OptionalDerived) {
         return true;
     }
     let fits = |set: &[u16]| target.iter().any(|t| set.binary_search(t).is_ok());
@@ -79,6 +88,7 @@ struct Lex<'a> {
     bytes: &'a [u8],
     promoted: bool,
     unusual_bool: bool,
+    empty_list: bool,
 }
 impl<'a> Lex<'a> {
     fn new(bytes: &'a [u8]) -> Self {
@@ -86,6 +96,7 @@ impl<'a> Lex<'a> {
             bytes,
             promoted: false,
             unusual_bool: false,
+            empty_list: false,
         }
     }
     fn peek(&mut self) -> Option<u8> {
@@ -215,6 +226,7 @@ impl<'a> Lex<'a> {
                     self.eat(b',').then_some(())?;
                 }
             }
+            self.empty_list |= top && n == 0 && levels > 0;
             return Some(ok && (!limit || levels != 1 || n <= 3));
         }
         let valid = match c {
@@ -306,15 +318,13 @@ impl<'a> Lex<'a> {
                         self.peek()?;
                         self.unusual_bool |= !matches!(self.bytes.get(..3), Some(b".T." | b".F."));
                     }
-                    // Generic derived slots and the rendering-method default
-                    // are overwritten before step-io retains any references.
-                    if matches!(slot.0, Ignored | OptionalDerived) {
-                        self.value(EXTRA, true, 0, &mut |_, _| true)?;
-                    } else {
-                        ok &= self.value(slot, true, 0, &mut |id, leaf| {
-                            check(Reference { part, i, leaf }, id)
-                        })?;
-                    }
+                    // step-io overwrites derived values, but the whole reader
+                    // checks complex references against the original EXPRESS slot.
+                    let ignored = matches!(slot.0, Ignored | OptionalDerived);
+                    let value = if ignored { EXTRA } else { slot };
+                    ok &= self.value(value, true, 0, &mut |id, leaf| {
+                        (!REPAIR && ignored) || check(Reference { part, i, leaf }, id)
+                    })?;
                     if std::mem::take(&mut self.promoted) {
                         if REPAIR {
                             let depths = &REAL_LISTS[part as usize];
@@ -360,6 +370,7 @@ pub(super) struct Checks {
 // check if it touches a shape, but does not prove the file is malformed.
 #[derive(Default)]
 pub(super) struct Findings {
+    pub verify_build: bool,
     pub suspect: Vec<u32>,
     pub defect: Option<(u32, String)>,
 }
@@ -381,15 +392,13 @@ impl Checks {
         move |from, to, reference: Reference| {
             let Reference { part: p, i, .. } = reference;
             let (owner, target) = (self.types(from), self.types(to));
+            if target[0] == u16::MAX && reference.normalized() {
+                return true;
+            }
             if !admits(owner, reference, target) {
                 return false;
             }
-            if target[0] < BASE
-                || ENTITIES[p as usize]
-                    .1
-                    .get(i)
-                    .is_none_or(|s| matches!(s.0, Any))
-            {
+            if target[0] < BASE || i >= ENTITIES[p as usize].1.len() {
                 return true;
             }
             if target.contains(&u16::MAX) || owner.contains(&u16::MAX) {
@@ -484,11 +493,20 @@ impl Checks {
                 // An extension can point into a shape without the shape
                 // depending on it. Check references *to* unsupported types in
                 // finish; their outgoing edges alone do not imply shape loss.
-                let check_sense =
-                    lex.unusual_bool && matches!(index.kind(from), Kind::Topology | Kind::Edge);
-                if valid == Some(true) && !check_sense || owner.contains(&u16::MAX) {
+                let complex = owner[0] >= BASE;
+                let verify = match index.kind(from) {
+                    Kind::Topology | Kind::Edge => {
+                        complex || lex.unusual_bool || lex.empty_list || valid.is_none()
+                    }
+                    Kind::Frame => complex,
+                    Kind::Shell => lex.empty_list,
+                    Kind::Geometry => complex && owner.contains(&code(true, "VERTEX_POINT")),
+                    _ => false,
+                };
+                if valid == Some(true) && !verify || owner.contains(&u16::MAX) {
                     continue;
                 }
+                found.verify_build |= verify;
                 found.suspect.push(from);
                 if valid == Some(false) {
                     let name = ENTITIES[owner[0] as usize].0;
@@ -515,6 +533,7 @@ impl Checks {
                 .collect::<Result<Vec<_>, _>>()
         })?;
         for (pending, found) in results {
+            self.findings.verify_build |= found.verify_build;
             self.pending.extend(pending);
             self.findings.suspect.extend(found.suspect);
             self.findings.defect = self.findings.defect.take().or(found.defect);
@@ -531,6 +550,9 @@ impl Checks {
         for &(from, id, reference) in &self.pending {
             let Reference { part, i, .. } = reference;
             let to = index.lookup(id).filter(|&s| index.present(s));
+            if to.is_none() && reference.normalized() {
+                continue;
+            }
             if to.is_some_and(|s| validate(from, s, reference)) {
                 continue;
             }

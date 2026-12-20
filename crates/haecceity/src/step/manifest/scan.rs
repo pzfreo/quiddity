@@ -629,12 +629,19 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
             check_assembly_links(record, |id| index.lookup(id).is_some())?;
         }
     }
-    let verify_ids = findings
-        .suspect
-        .iter()
-        .any(|&s| matches!(index.kind(s), Kind::Topology | Kind::Edge));
     let mut check = suspect_shapes(&index, &graph, findings.suspect);
     let (plans, chains) = plans(&graph, &index, &check)?;
+    // Without placed shapes the scene falls back to standalone solids. Let
+    // part_definitions distinguish an orphan body from genuinely empty data.
+    if plans.is_empty() {
+        check.extend(
+            ids_of_kind(&index, graph.keys().copied(), |k| {
+                matches!(k, Kind::Solid | Kind::Voids)
+            })
+            .into_iter()
+            .map(|s| index.root_read(s)),
+        );
+    }
     if plans.len() >= (MULTI - 2) as usize {
         return Err(StepError::Limit(
             "manifest has too many distinct products".into(),
@@ -984,9 +991,13 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
         // whole reader's retry, reserving ids even for records omitted here.
         let parsed = Parsed::from_model(&bytes, model, report, None, Some(index.max_id))?;
         drop(bytes);
-        if plain_void {
+        if products.is_empty() && !check.is_empty() {
+            if let Some(read) = build_any(&parsed, Scope::Placed)? {
+                part_definitions(read, &assemblies, &parsed.declared_units)?;
+            }
+        } else if plain_void || products.iter().any(|p| p.faces.is_empty()) {
             build(&parsed, Scope::Placed)?;
-        } else if verify_ids && !check.is_empty() {
+        } else if findings.verify_build && !check.is_empty() {
             // FileIds verifies the original face and edge attributes, even
             // when step-io kept the record. A productless file is still valid.
             build_any(&parsed, Scope::Placed)?;

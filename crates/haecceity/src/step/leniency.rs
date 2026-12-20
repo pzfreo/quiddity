@@ -19,6 +19,7 @@ pub(super) fn mapped_faces(bytes: &[u8]) -> Result<Option<Vec<u8>>, StepError> {
         };
         let mut leaves: Vec<_> = parts
             .iter()
+            .filter(|p| p.name != "GEOMETRIC_REPRESENTATION_ITEM" || !p.attributes.is_empty())
             .map(|p| (p.name.as_str(), p.attributes.as_slice()))
             .collect();
         leaves.sort_unstable_by_key(|p| p.0);

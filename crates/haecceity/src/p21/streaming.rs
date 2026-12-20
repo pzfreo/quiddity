@@ -251,7 +251,8 @@ fn scan_inner<R: Read>(
                     section = Section::Data;
                     data_start = start;
                 }
-                "ANCHOR" | "REFERENCE" => section = Section::Ed3,
+                // Edition 3 anchors and external references precede DATA.
+                "ANCHOR" | "REFERENCE" if data_start == 0 => section = Section::Ed3,
                 "END-ISO-10303-21" => section = Section::End,
                 "SIGNATURE" => return Err(error(line, "SIGNATURE sections are not supported")),
                 _ => return Err(error(line, "expected a section")),
