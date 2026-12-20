@@ -136,9 +136,7 @@ fn same_refusal(b: &[u8]) -> String {
         .err()
         .expect("whole read accepted")
         .to_string();
-    let scanned = scan(Cursor::new(b), &ScanOptions::default())
-        .err()
-        .expect("scan accepted");
+    let scanned = scan(Cursor::new(b), &ScanOptions::default()).expect_err("scan accepted");
     assert_eq!(scanned.to_string(), whole);
     whole
 }
