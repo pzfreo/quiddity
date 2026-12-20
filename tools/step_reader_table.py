@@ -48,6 +48,31 @@ def targets(ids, names):
     return "&" + str(ids)
 
 
+resolved = {}
+
+
+def resolved_targets(attr):
+    # Nested aggregates bypass ref_slots. The generated resolver calls
+    # <leaf>Ref::from_any for each element, accepting its EntityKey arms.
+    leaf = re.search(r"(\w+Ref)::from_any\(", attr)[1]
+    symbol = "RESOLVED_" + leaf.upper()
+    if symbol in resolved:
+        return symbol
+    body = model.split(f"impl {leaf} {{")[1].split("\n}")[0]
+    keys = read.split("pub fn key_of(")[1].split("\n}")[0]
+    codes = {key: int(i) for i, key in re.findall(r"(\d+) =>\s*\{?\s*EntityKey::(\w+)", keys)}
+    arms = set(re.findall(r"EntityKey::(\w+)\(i\) =>", body))
+    # The ComplexEntity arm accepts any part here. The additional AP242
+    # restriction is applied by the scan, just as in the whole reader.
+    complex_ok = "ComplexEntity" in arms
+    ids = sorted(codes[a] for a in arms - {"ComplexEntity"})
+    if complex_ok:
+        ids.extend(range(base, base + len(parts)))
+    assert ids, leaf
+    resolved[symbol] = ids
+    return symbol
+
+
 def enum(body):
     name = re.search(r"(\w+)::parse\(s\)", body)[1]
     return "Enum(&" + json.dumps(enums[name]) + ")"
@@ -124,6 +149,8 @@ def extract(complex_part):
             elif k == "Vec":
                 kind = scalar(attr)
                 depth = attr.count("Attribute::List(")
+                if kind == "Ref":
+                    allowed = resolved_targets(attr)
             elif k == "Enum":
                 kind = enum(attr)
             elif k == "Log":
@@ -153,7 +180,10 @@ def extract(complex_part):
 out.append("#[rustfmt::skip]\npub(super) static ENTITIES: &[Entity] = &[")
 extract(False)
 extract(True)
-out.append("];\n#[rustfmt::skip]\npub(super) static NARROW: &[(u16, usize, u16, &[u16])] = &[")
+out.append("];")
+for symbol, ids in resolved.items():
+    out.append(f"#[rustfmt::skip]\nconst {symbol}: &[u16] = &{ids};")
+out.append("#[rustfmt::skip]\npub(super) static NARROW: &[(u16, usize, u16, &[u16])] = &[")
 narrow = read.split("const COMPLEX_NARROWINGS:")[1].split("];")[0]
 for block in narrow.split("ComplexNarrowing {")[1:]:
     owner, idx, by, ids, names = re.search(

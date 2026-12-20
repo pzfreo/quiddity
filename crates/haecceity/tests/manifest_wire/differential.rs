@@ -155,7 +155,9 @@ fn exhaustive_reader_contract() {
                 }
                 b.push(&[owner], &row(owner, &args));
             }
-            if !s.4.is_empty() {
+            // An omitted target list is itself a bug. Choose cases by the
+            // leaf kind so even empty tables face every candidate target.
+            if matches!(s.0, Ref | BareMeasure | BareEnum) {
                 for target in 1..=ENTITIES.len() {
                     args[i] = format!("#{target}");
                     for _ in 0..s.1 {
