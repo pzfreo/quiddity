@@ -1304,17 +1304,10 @@ pub(super) fn foot(
     )
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum FoldRisk {
-    Regular,
-    IllConditioned,
-    Ambiguous,
-}
-
 thread_local! {
     // A departure from a two-sided fold needs an independent check of
     // the whole walk before we publish its integral (#815).
-    static FOLD_RISK: std::cell::Cell<FoldRisk> = const { std::cell::Cell::new(FoldRisk::Regular) };
+    static CHECK_RIM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn foot_by(
@@ -1393,14 +1386,7 @@ fn foot_by(
             return Some((u, v));
         }
         let normal = geom::cross(su, sv);
-        // Even a converged inversion can leave the fold on the wrong
-        // sheet. Flag the walk as soon as cancellation in the Gram
-        // determinant can cost the requested nine digits.
-        let det = geom::dot(normal, normal);
-        if det <= (f64::EPSILON / 1e-9) * a * b && FOLD_RISK.get() == FoldRisk::Regular {
-            FOLD_RISK.set(FoldRisk::IllConditioned);
-        }
-        if det > 4. * f64::EPSILON * a * b {
+        if geom::dot(normal, normal) > 4. * f64::EPSILON * a * b {
             return Some((u, v));
         }
         let at = if (u, v) == inverted { q } else { s.value(u, v) };
@@ -1491,7 +1477,7 @@ fn foot_by(
             )
             .min_by(|a, b| distance(a).total_cmp(&distance(b)))?;
         if regular_normal(best).is_some() {
-            FOLD_RISK.set(FoldRisk::Ambiguous);
+            CHECK_RIM.set(true);
         }
         Some(best)
     };
@@ -2450,68 +2436,44 @@ impl Part {
             .terms
     }
 
-    /// Independent area vector for one closed polynomial wire. Stokes gives
-    /// 1/2 ∮ (p - origin) × dp on the original curves, without any surface
-    /// inversion. On a degree d span the integrand has degree at most 2d-1.
-    /// Only use whole spans meeting exactly: a gap between edge copies or an
-    /// approximate trim would introduce an error unrelated to quadrature.
+    /// Stokes' area vector 1/2 ∮ (p - origin) × dp for a single closed
+    /// polynomial trim. Use the original curve without any surface inversion.
+    /// A wire of separate projected edges can have different copies of a
+    /// shared vertex, and need not bound the original spatial wire.
     fn polynomial_rim(&self, face: usize) -> Option<V3> {
-        let fc = &self.faces[face];
-        let [wire] = fc.loops.as_slice() else {
+        let [wire] = self.faces[face].loops.as_slice() else {
             return None;
         };
-        let &(first, forward) = wire.edges.first()?;
-        let edge = &self.edges[first];
-        let origin = if forward { edge.start } else { edge.end };
-        let mut last = origin;
+        let &[(e, _)] = wire.edges.as_slice() else {
+            return None;
+        };
+        let edge = &self.edges[e];
+        let Curve::Nurbs(c) = &edge.curve else {
+            return None;
+        };
+        // A closed edge traverses the whole curve. On each polynomial span
+        // of degree d, p × p' has degree at most 2d-1, exact for d Gauss nodes.
+        let (lo, hi) = c.domain();
+        let origin = c.value(lo);
+        if !edge.is_closed()
+            || c.value(hi) != origin
+            || c.degree() > gauss_nodes().len()
+            || c.weights().iter().any(|&w| w != c.weights()[0])
+        {
+            return None;
+        }
+        let mut local = c.clone();
+        local.transform_points(|p| geom::sub(p, origin));
         let mut rim = [0.; 3];
-        for &(e, forward) in &wire.edges {
-            let edge = &self.edges[e];
-            let (start, end) = if forward {
-                (edge.start, edge.end)
-            } else {
-                (edge.end, edge.start)
-            };
-            if start != last {
-                return None;
-            }
-            last = end;
-            match &edge.curve {
-                Curve::Line { .. } => {
-                    rim = geom::add(
-                        rim,
-                        geom::cross(geom::sub(start, origin), geom::sub(end, origin)),
-                    );
-                }
-                Curve::Nurbs(c)
-                    if c.degree() <= gauss_nodes().len()
-                        && c.weights().iter().all(|&w| w == c.weights()[0]) =>
-                {
-                    let (a, b) = c.domain();
-                    let sign = if forward == edge.same_sense { 1. } else { -1. };
-                    let ends = if sign > 0. {
-                        (start, end)
-                    } else {
-                        (end, start)
-                    };
-                    if (c.value(a), c.value(b)) != ends {
-                        return None;
-                    }
-                    let mut local = c.clone();
-                    local.transform_points(|p| geom::sub(p, origin));
-                    for pair in local.breaks().windows(2) {
-                        let half = 0.5 * (pair[1] - pair[0]);
-                        for &(x, weight) in gauss_nodes() {
-                            let t = pair[0] + (1. + x) * half;
-                            let n = geom::cross(local.value(t), local.derivative(t));
-                            rim = geom::add(rim, geom::scale(n, sign * weight * half));
-                        }
-                    }
-                }
-                _ => return None,
+        for pair in local.breaks().windows(2) {
+            let half = 0.5 * (pair[1] - pair[0]);
+            for &(x, weight) in gauss_nodes() {
+                let t = pair[0] + (1. + x) * half;
+                let n = geom::cross(local.value(t), local.derivative(t));
+                rim = geom::add(rim, geom::scale(n, weight * half));
             }
         }
-        (last == origin).then(|| geom::scale(rim, 0.5))
+        Some(geom::scale(rim, 0.5))
     }
 
     /// The face's mass as `integrate` publishes it, keeping the directions its loops took
@@ -2519,31 +2481,24 @@ impl Part {
     fn publish_face_mass(&self, face: usize, integrate: impl FnOnce() -> FaceMass) -> FaceMass {
         // Like net::recording, scope the flag to this publication, including
         // when integrating a neighbour publishes another face.
-        struct Restore(FoldRisk);
+        struct Restore(bool);
         impl Drop for Restore {
             fn drop(&mut self) {
-                FOLD_RISK.set(self.0);
+                CHECK_RIM.set(self.0);
             }
         }
-        let _restore = Restore(FOLD_RISK.replace(FoldRisk::Regular));
+        let _restore = Restore(CHECK_RIM.replace(false));
         let (mut mass, recorded) = net::recording(face, integrate);
         if mass.method == BoundaryMethod::Projected
             && let Some([area, _, x, y, z]) = mass.terms
-            && let Some(s) = self.faces[face].surface.chart()
-            // A regular projected trim can intentionally clip an off-surface
-            // wire. Only compare the spatial wire at a singularity or when
-            // rounding the control net can consume the face's precision.
-            && (FOLD_RISK.get() != FoldRisk::Regular || {
-                let (lo, hi) = s.control_bounds();
-                f64::EPSILON * geom::dist(lo, hi) > 1e-11 * area.sqrt()
-            })
+            && self.faces[face].surface.chart().is_some()
         {
             // Check even if Newton never stalled: a regular step from a
             // nearly singular hint can also land on the mirror. The wire
             // and the surface may use opposite orientations.
             let n = [x, y, z];
             let rim = self.polynomial_rim(face);
-            if !rim.map_or(FOLD_RISK.get() != FoldRisk::Ambiguous, |r| {
+            if !rim.map_or(!CHECK_RIM.get(), |r| {
                 geom::dist(n, r).min(geom::norm(geom::add(n, r))) <= 1e-9 * area
             }) {
                 mass.terms = None;
