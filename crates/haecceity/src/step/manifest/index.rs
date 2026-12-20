@@ -28,6 +28,7 @@ pub(super) enum Kind {
     Relation,
     Edge,
     Topology,
+    FacelessShell,
 }
 impl Kind {
     pub fn geometry(self) -> bool {
@@ -45,6 +46,7 @@ impl Kind {
                 | Self::Relation
                 | Self::Edge
                 | Self::Topology
+                | Self::FacelessShell
         )
     }
     pub fn retained(self) -> bool {
@@ -90,6 +92,7 @@ impl Kind {
                 "SHELL_BASED_SURFACE_MODEL" => Self::SurfaceModel,
                 "CLOSED_SHELL" | "OPEN_SHELL" => Self::Shell,
                 "ORIENTED_CLOSED_SHELL" => Self::OrientedShell,
+                "WIRE_SHELL" | "VERTEX_SHELL" => Self::FacelessShell,
                 "SHAPE_REPRESENTATION_RELATIONSHIP" => {
                     relationship = true;
                     Self::Geometry
@@ -157,6 +160,7 @@ impl Entry {
             15 => Kind::Relation,
             16 => Kind::Edge,
             17 => Kind::Topology,
+            18 => Kind::FacelessShell,
             _ => Kind::Unknown,
         }
     }
@@ -356,6 +360,10 @@ impl Index {
         let e = self.entries.get(i);
         let start = e.offset & OFFSET_MASK;
         [start, start + u64::from(e.length)]
+    }
+    pub fn faceless_shell(&self, id: u64) -> bool {
+        self.lookup(id)
+            .is_some_and(|s| self.kind(s) == Kind::FacelessShell)
     }
     pub fn lookup(&self, id: u64) -> Option<u32> {
         usize::try_from(id)

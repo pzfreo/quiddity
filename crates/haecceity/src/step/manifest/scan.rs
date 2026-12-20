@@ -331,7 +331,7 @@ fn plans(
                 "part #{pd}: not exactly one represented product definition shape"
             )));
         };
-        let (faces, plain_void) = match face_list(graph, &solids) {
+        let (faces, plain_void) = match face_list(graph, index, &solids) {
             // Let the reader diagnose the invalid shell reference before
             // treating its target as a missing topology root.
             Err(_)
@@ -467,6 +467,7 @@ fn plans(
 }
 fn face_list(
     graph: &BTreeMap<u64, RawEntity>,
+    index: &Index,
     solids: &[u64],
 ) -> Result<(Vec<u64>, bool), StepError> {
     let get = |id| {
@@ -480,7 +481,11 @@ fn face_list(
         let e = get(id)?;
         let a = attributes(e);
         if name(e) == "SHELL_BASED_SURFACE_MODEL" {
-            shells.extend(list(a.get(1)));
+            shells.extend(
+                list(a.get(1))
+                    .into_iter()
+                    .filter(|&id| !index.faceless_shell(id)),
+            );
         } else {
             if let Some(shell) = reference(a.get(1)) {
                 shells.push(shell);
@@ -496,16 +501,14 @@ fn face_list(
     let mut faces = Vec::new();
     for shell in shells {
         let mut record = get(shell)?;
-        // Match step-io's resolve_oriented_closed_shell, including the
-        // private SHELL_WRAP_DEPTH bound. Sense doesn't affect face ids.
-        for _ in 0..8 {
+        for _ in 0..limits::SHELL_WRAPPERS {
             if name(record) != "ORIENTED_CLOSED_SHELL" {
                 break;
             }
             record = get(reference(attributes(record).get(2)).ok_or_else(dangling)?)?;
         }
         if name(record) == "ORIENTED_CLOSED_SHELL" {
-            return Err(StepError::Incomplete(super::super::NO_FACES.into()));
+            return Err(unresolved_shell());
         }
         faces.extend(list(attributes(record).get(1)));
     }
@@ -999,7 +1002,12 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
                 full |= plans[p].plain_void;
             });
         }
-        if full && matches!(kind, Kind::Shell | Kind::Representation) {
+        if full
+            && matches!(
+                kind,
+                Kind::Shell | Kind::SurfaceModel | Kind::Representation
+            )
+        {
             keep_items.insert(slot);
         }
         let for_assembly = !kind.retained() && (full || fetch_set.contains(&slot));
@@ -1046,7 +1054,11 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
         products,
         instances,
         renumber: old_to_new,
-    } = if plain_void || !check.is_empty() || !report.dropped.is_empty() {
+    } = if plain_void
+        || !check.is_empty()
+        || !report.dropped.is_empty()
+        || (!products.is_empty() && products.iter().all(|p| p.faces.is_empty()))
+    {
         // A dropped placement frame can silently turn into identity. Share the
         // whole reader's retry, reserving ids even for records omitted here.
         let parsed = Parsed::from_model(

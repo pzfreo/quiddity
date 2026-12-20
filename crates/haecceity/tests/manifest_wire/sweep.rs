@@ -73,31 +73,84 @@ fn surface() -> String {
 #[test]
 fn shell_wrappers() {
     for n in [1, 2, 8, 9] {
-        let mut chain = String::new();
-        let mut prev = 34;
-        for i in 900..900 + n {
-            chain.push_str(&format!("#{i}=ORIENTED_CLOSED_SHELL('',*,#{prev},.T.);\n"));
-            prev = i;
-        }
-        let s = add(
-            &change("BREP('',#34)", &format!("BREP('',#{prev})")),
-            &chain,
-        );
+        let s = wrapped(BASE, "BREP('',#34)", "BREP('',ROOT)", n);
         if n > 8 {
-            refused(&s);
+            same_refusal(s.as_bytes());
         } else {
             accepted(&s, 10);
         }
-        if n == 2 {
-            let s = add(
-                &change(
-                    "MANIFOLD_SOLID_BREP('',#34)",
-                    &format!("BREP_WITH_VOIDS('',#34,(#{prev}))"),
-                ),
-                &chain,
-            );
+    }
+}
+
+fn wrapped(s: &str, base: &str, replacement: &str, depth: usize) -> String {
+    let mut chain = String::new();
+    let mut prev = 34;
+    for i in 900..900 + depth {
+        chain.push_str(&format!("#{i}=ORIENTED_CLOSED_SHELL('',*,#{prev},.T.);\n"));
+        prev = i;
+    }
+    add(
+        &s.replace(base, &replacement.replace("ROOT", &format!("#{prev}"))),
+        &chain,
+    )
+}
+
+#[test]
+fn oriented_surface_shells() {
+    check_surface("ROOT", 10);
+}
+
+#[test]
+fn mixed_surface_shells() {
+    check_surface("#34,ROOT", 20);
+}
+
+fn check_surface(items: &str, faces: usize) {
+    for depth in [1, 7, 8, 9] {
+        let s = wrapped(
+            &surface(),
+            "MODEL('',(#34))",
+            &format!("MODEL('',({items}))"),
+            depth,
+        );
+        if depth == 9 {
+            same_refusal(s.as_bytes());
+        } else {
+            accepted(&s, faces);
+        }
+    }
+}
+
+#[test]
+fn unresolved_cavity() {
+    for depth in [2, 7, 8, 9, 10] {
+        let s = wrapped(
+            BASE,
+            "MANIFOLD_SOLID_BREP('',#34)",
+            "BREP_WITH_VOIDS('',#34,(ROOT))",
+            depth,
+        );
+        if depth > 8 {
+            assert!(same_refusal(s.as_bytes()).contains("shell"));
+        } else {
             accepted(&s, 20);
         }
+    }
+}
+
+#[test]
+fn wire_shell_in_surface() {
+    let wire_only = surface().replace("MODEL('',(#34))", "MODEL('',(#950))");
+    refused(&add(
+        &wire_only,
+        "#950=WIRE_SHELL('',(#951));\n#951=VERTEX_LOOP('',#40);",
+    ));
+    let s = surface().replace("MODEL('',(#34))", "MODEL('',(#34,#950))");
+    for bound in ["VERTEX_LOOP('',#40)", "EDGE_LOOP('',(#38,#73,#101,#129))"] {
+        accepted(
+            &add(&s, &format!("#950=WIRE_SHELL('',(#951));\n#951={bound};")),
+            10,
+        );
     }
 }
 
@@ -248,6 +301,9 @@ fn wrapper_depth() {
         for i in 900..917 {
             chain.push_str(&format!("#{i}={kind}('',#{prev},(#49,#61),.PCURVE_S1.);\n"));
             prev = i;
+            if i == 915 {
+                accepted(&add(BASE, &chain), 10);
+            }
         }
         refused(&add(BASE, &chain));
         refused(&add(BASE, &chain.replace("#45,", "#916,")));
@@ -256,9 +312,17 @@ fn wrapper_depth() {
 
 #[test]
 fn placed_limits() {
-    let mut s = BASE.to_owned();
-    s.replace_range(s.find("#704 =").unwrap()..s.find("#709 =").unwrap(), "");
-    for outer in [251, 126] {
+    // Factor repeated occurrences through one subassembly. Checking
+    // the manifest avoids building up to half a million placed faces.
+    for (kind, outer, inner, extra) in [
+        ("definitions", 333, 299, 99),
+        ("solids", 125, 400, 0),
+        ("faces", 125, 400, 0),
+        ("instances", 251, 400, 0),
+        ("faces", 126, 400, 0),
+    ] {
+        let mut s = BASE.to_owned();
+        s.replace_range(s.find("#704 =").unwrap()..s.find("#709 =").unwrap(), "");
         let mut a = String::from(
             "#2005=PRODUCT_DEFINITION('design','',#2006,#9);
 #2006=PRODUCT_DEFINITION_FORMATION('','',#2007);
@@ -267,27 +331,74 @@ fn placed_limits() {
 #2004=PRODUCT_DEFINITION_SHAPE('','',#2005);
 #2010=SHAPE_REPRESENTATION('',(#11),#19);\n",
         );
-        for i in 0..outer + 400 {
-            let (p, c) = if i < outer { (5, 2005) } else { (2005, 27) };
+        let leaf = if kind == "definitions" {
+            a.push_str(
+                "#2105=PRODUCT_DEFINITION('design','',#2106,#9);
+#2106=PRODUCT_DEFINITION_FORMATION('','',#2107);
+#2107=PRODUCT('EMPTY','EMPTY','',(#8));\n",
+            );
+            2105
+        } else {
+            27
+        };
+        if kind == "solids" {
+            s = s.replace("(#11,#33)", "(#11,#33,#833)");
+            s.replace_range(s.find("#34 =").unwrap()..s.find("#35 =").unwrap(),
+                "#833=MANIFOLD_SOLID_BREP('',#834);\n#834=CLOSED_SHELL('',(#155));\n#34=CLOSED_SHELL('',(#35));\n");
+        }
+        for i in 0..outer + inner + extra {
+            let (p, c) = if i < outer {
+                (5, 2005)
+            } else if i < outer + inner {
+                (2005, leaf)
+            } else {
+                (5, 27)
+            };
             a.push_str(&format!(
                 "#{}=NEXT_ASSEMBLY_USAGE_OCCURRENCE('{i}','','',#{p},#{c},$);\n",
                 3000 + i
             ));
         }
-        // Don't allocate half a million built faces in the oracle.
         let file = add(&s, &a);
-        let e =
-            scan(Cursor::new(file.as_bytes()), &ScanOptions::default()).expect_err("placed limit");
+        let scan_file = |s: &str| scan(Cursor::new(s.as_bytes()), &ScanOptions::default());
+        let beyond = if outer == 125 || kind == "definitions" {
+            let m = scan_file(&file).unwrap();
+            assert_eq!(
+                m.instances.len(),
+                if kind == "definitions" { 99 } else { 50000 }
+            );
+            if kind == "definitions" {
+                add(
+                    &file,
+                    "#8500=NEXT_ASSEMBLY_USAGE_OCCURRENCE('one','','',#5,#27,$);",
+                )
+            } else {
+                // A single extra body on the root adds one solid and one face.
+                add(
+                    &file.replace("(#11,#15)", "(#11,#15,#8500)"),
+                    "#8500=MANIFOLD_SOLID_BREP('',#8501);\n#8501=CLOSED_SHELL('',(#355));",
+                )
+            }
+        } else {
+            file
+        };
+        let Err(e) = scan_file(&beyond) else {
+            panic!("missed {kind} limit")
+        };
         assert!(
             e.to_string()
-                .contains(if outer == 251 { "instance" } else { "faces" }),
-            "{e}"
+                .contains(if kind == "faces" { "faces" } else { "instance" }),
+            "{kind}: {e}"
         );
     }
 }
 
 #[test]
 fn loop_size() {
+    accepted(
+        &change("#38,#73,#101,#129", &vec!["#38"; 10000].join(",")),
+        10,
+    );
     refused(&change("#38,#73,#101,#129", &vec!["#38"; 10001].join(",")));
 }
 

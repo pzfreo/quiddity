@@ -397,6 +397,10 @@ fn placement_document(
                 if let Some(item) = a.get_mut(1) {
                     *item = Attribute::List(Vec::new());
                 }
+            } else if name == "SHELL_BASED_SURFACE_MODEL"
+                && let Some(Attribute::List(shells)) = a.get_mut(1)
+            {
+                shells.retain(|a| !reference(Some(a)).is_some_and(|id| index.faceless_shell(id)));
             } else if (name.ends_with("SHAPE_REPRESENTATION") || name == "REPRESENTATION")
                 && let Some(Attribute::List(items)) = a.get_mut(1)
             {

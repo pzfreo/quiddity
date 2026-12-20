@@ -103,6 +103,9 @@ pub mod limits {
     /// `SURFACE_CURVE`-like wrappers (surface, seam, bounded surface and intersection curves)
     /// between an edge and its 3D curve; a cyclic chain has no end and is refused here.
     pub const CURVE_WRAPPERS: usize = 16;
+    /// Match step-io's private SHELL_WRAP_DEPTH in resolve_oriented_closed_shell.
+    /// manifest_oracle checks all three uses at this depth and one beyond.
+    pub const SHELL_WRAPPERS: usize = 8;
 }
 
 /// Refuse a model whose curve wrappers nest deeper than [`limits::CURVE_WRAPPERS`] (or cycle):
@@ -2767,6 +2770,10 @@ fn no_faces(graph: &impl RecordGraph) -> StepError {
     })
 }
 
+fn unresolved_shell() -> StepError {
+    StepError::Incomplete("unresolved oriented closed shell".into())
+}
+
 const NO_FACES: &str = "no solid or shell with faces";
 
 /// The file's semantic PMI items, counted as instances of a dimension (`dimensional_size`,
@@ -2825,17 +2832,6 @@ fn build_any(
         placement: IDENTITY,
     };
 
-    let faces_by_key: HashMap<m::EntityKey, StepFace<'_>> =
-        scene.all_faces().map(|f| (f.key(), f)).collect();
-    let face_of = |r: &m::FaceRef| -> Option<StepFace<'_>> {
-        let key = match r {
-            m::FaceRef::AdvancedFace(i) => m::EntityKey::AdvancedFace(*i),
-            m::FaceRef::FaceSurface(i) => m::EntityKey::FaceSurface(*i),
-            _ => return None,
-        };
-        faces_by_key.get(&key).copied()
-    };
-
     // Shells in the order OpenCascade's explorer meets them: placed solid instances, then open
     // shells. Each is read as one instance (a placed solid, or a placement of a surface model),
     // with the placed definition it belongs to.
@@ -2863,13 +2859,21 @@ fn build_any(
     }
     for (solid, placement, def) in instances {
         // The outer shell, then each void shell (whose faces face inward, hence the flip).
-        let mut faces: Vec<(StepFace<'_>, bool)> = solid.faces().map(|f| (f, false)).collect();
+        let (outer, _) = solid.outer().ok_or_else(unresolved_shell)?;
+        let mut faces: Vec<_> = outer.faces().map(|f| (f, false)).collect();
         let mut voids = Vec::new();
         for (shell, orientation) in solid.voids() {
             let flip = orientation == step_io::Orientation::Reversed;
             let before = faces.len();
             faces.extend(shell.faces().map(|f| (f, flip)));
             voids.push(faces.len() - before);
+        }
+        // voids() filters out wrappers it cannot resolve. Never report
+        // just the outer material when the solid declares a cavity.
+        if let m::EntityKey::BrepWithVoids(id) = solid.key()
+            && model.get(id).ok_or_else(dangling)?.voids.len() != voids.len()
+        {
+            return Err(unresolved_shell());
         }
         if !plain_voids.is_empty()
             && matches!(solid.key(), m::EntityKey::BrepWithVoids(_))
@@ -2892,11 +2896,27 @@ fn build_any(
         declared_voids.push(voids);
     }
     let rg = model.ref_graph();
-    for (index, sbsm) in model.all::<m::ShellBasedSurfaceModel>() {
+    for surface in scene.all_surface_models() {
+        let m::EntityKey::ShellBasedSurfaceModel(index) = surface.key() else {
+            return Err(dangling());
+        };
         // Placed like the assembly instances of the product that owns it, once per instance.
         let Some(owners) = surface_model_owners(model, &rg, index) else {
             continue;
         };
+        // The scene composes the orientations of nested shells. Its
+        // iterator deliberately omits wires and vertices, which have no faces.
+        let resolved: Vec<_> = surface.shells().collect();
+        let declared = model
+            .get(index)
+            .ok_or_else(dangling)?
+            .sbsm_boundary
+            .iter()
+            .filter(|s| !matches!(s, m::ShellRef::WireShell(_) | m::ShellRef::VertexShell(_)))
+            .count();
+        if resolved.len() != declared {
+            return Err(unresolved_shell());
+        }
         let mut placements: Vec<(Placement, Option<usize>)> = placed
             .iter()
             .enumerate()
@@ -2910,30 +2930,12 @@ fn build_any(
             let instance = instance_of.len();
             instance_of.push(def);
             declared_voids.push(Vec::new());
-            for shell in &sbsm.sbsm_boundary {
-                let faces = match shell {
-                    m::ShellRef::OpenShell(i) => {
-                        &model
-                            .get(m::OpenShellId(i.0))
-                            .ok_or_else(dangling)?
-                            .cfs_faces
-                    }
-                    m::ShellRef::ClosedShell(i) => {
-                        &model
-                            .get(m::ClosedShellId(i.0))
-                            .ok_or_else(dangling)?
-                            .cfs_faces
-                    }
-                    _ => continue,
-                };
+            for (shell, orientation) in &resolved {
+                let flip = *orientation == step_io::Orientation::Reversed;
                 shells.push((
                     false,
                     placement,
-                    faces
-                        .iter()
-                        .filter_map(&face_of)
-                        .map(|f| (f, false))
-                        .collect(),
+                    shell.faces().map(|f| (f, flip)).collect(),
                     instance,
                 ));
             }
