@@ -529,6 +529,22 @@ fn ordinary_coordinates(bytes: &[u8]) -> bool {
     })
 }
 
+#[test]
+fn quoted_coordinate_labels_stay_on_fast_path() {
+    assert!(ordinary_coordinates(
+        b"#41=CARTESIAN_POINT('a,b',(-20.,-13.,10.));"
+    ));
+    assert!(ordinary_coordinates(
+        b"#42=DIRECTION( 'a'',b''c' , (0.,0.,1.) );"
+    ));
+    assert!(!ordinary_coordinates(
+        b"#43=CARTESIAN_POINT('a,b',(0.,'x',1.));"
+    ));
+    assert!(!ordinary_coordinates(
+        b"#44=CARTESIAN_POINT('a,b,(0.,0.,1.));"
+    ));
+}
+
 // A representation need not belong to a product (e.g. an assembly frame).
 // Find the geometry components that might depend on a suspect record. Within
 // geometry the index already joins dependencies. Across its boundary follow

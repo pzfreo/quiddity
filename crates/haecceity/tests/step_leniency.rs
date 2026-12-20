@@ -133,6 +133,50 @@ mod manifest {
     }
 
     #[test]
+    fn dangling_assembly_references_match_whole_read() {
+        let add = |records: &str| {
+            TRANSLATED.replace("ENDSEC;\nEND-ISO", &format!("{records}\nENDSEC;\nEND-ISO"))
+        };
+        let occurrence = "#720 = NEXT_ASSEMBLY_USAGE_OCCURRENCE('4','x','',#5,#27,$);";
+        assert_eq!(check_scan(&add(occurrence)).instances.len(), 2);
+
+        let child = occurrence.replace("#27", "#795");
+        let parent = occurrence.replace("#5", "#795");
+        let placement = "#721 = PRODUCT_DEFINITION_SHAPE('Placement','',#720);
+#722 = CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#705,#721);";
+        let mut accepted = Vec::new();
+        for (case, records) in [
+            ("child with CDSR", format!("{child}\n{placement}")),
+            ("missing occurrence", placement.replace("#720", "#795")),
+            ("bare child", child),
+            ("bare parent", parent),
+            (
+                "shape definition",
+                "#721 = PRODUCT_DEFINITION_SHAPE('Placement','',#795);".into(),
+            ),
+            (
+                "representation link",
+                "#721 = SHAPE_REPRESENTATION_RELATIONSHIP('','',#32,#795);".into(),
+            ),
+        ] {
+            let source = add(&records);
+            let bytes = source.as_bytes();
+            let whole = StepFile::read(bytes).err();
+            let scanned = scan(Cursor::new(bytes), &ScanOptions::default()).err();
+            if let (Some(a), Some(b)) = (&whole, &scanned) {
+                assert!(a.to_string().contains("#795"), "{case}: {a}");
+                assert_eq!(a.to_string(), b.to_string(), "{case}");
+            } else {
+                accepted.push((case, whole.is_none(), scanned.is_none()));
+            }
+        }
+        assert!(
+            accepted.is_empty(),
+            "(case, whole accepted, scan accepted): {accepted:?}"
+        );
+    }
+
+    #[test]
     fn integer_placement_point() {
         let source = TRANSLATED.replace(
             "#16 = CARTESIAN_POINT('',(13.,-7.,5.))",
