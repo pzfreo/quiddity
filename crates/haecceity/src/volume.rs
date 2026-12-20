@@ -3978,6 +3978,127 @@ pub(crate) mod tests {
     // The probe covers t in [2, 4]. Its line must still resolve out to t = 16.
     const ALONG_Y: V3 = [0., 1., 0.];
 
+    // Join the swept cylinder's two rim loops with a seam, as on a
+    // periodic wall represented by a single rectangular trim.
+    fn seamed_wall() -> crate::Part {
+        let mut part = cylinder_part(2., 0., 2.);
+        let wall = part
+            .faces
+            .iter_mut()
+            .find(|f| matches!(f.surface, Surface::Cylinder { .. }))
+            .unwrap();
+        let [top, bottom] = [0, 1].map(|k| wall.loops[k].edges[0]);
+        let [a, b] = [bottom, top].map(|(e, _)| &part.edges[e]);
+        let seam = part.edges.len();
+        part.edges
+            .push(line_edge(a.start, b.start, (a.vertices.0, b.vertices.0)));
+        wall.loops = vec![crate::brep::Loop::new(vec![
+            bottom,
+            (seam, true),
+            top,
+            (seam, false),
+        ])];
+        crate::Part::new(part.faces, part.edges, part.solids)
+    }
+
+    fn probe_box(origin: V3) -> Bounds {
+        let [x, y, z] = origin;
+        Bounds {
+            min: [x - 0.01, y + 2., z - 0.01],
+            max: [x + 0.01, y + 4., z + 0.01],
+        }
+    }
+
+    // Compare the entire result on refusal, including endpoints outside
+    // the probe that a blind choice of start parity would discard.
+    fn check_refusal(rays: &RayCaster<'_>, origin: V3) {
+        let range = rays.ranged_hits(probe_box(origin), ALONG_Y, origin[1], 16.);
+        let full = intervals_on(rays, origin, ALONG_Y, 16., None);
+        assert_eq!(
+            probe_intervals_on(rays, origin, ALONG_Y, 16., None, range.as_ref()),
+            full
+        );
+        assert!(range.is_none_or(|cast| cast(origin).is_none()));
+    }
+
+    fn boundary_start(x: f64, z: f64) {
+        let part = compound([box_part([-1., -8., 0.5], [1., 5., 1.5]), seamed_wall()]);
+        let rays = RayCaster::for_faces(&part, (0..part.faces.len()).collect());
+        for dy in [-0.5 * COORD_FLOOR, 0., 0.5 * COORD_FLOOR] {
+            let origin = [x, -10. + dy, z];
+            // The distant pair is skippable. The start itself must veto it.
+            assert!(
+                rays.ranged_hits(probe_box(origin), ALONG_Y, origin[1], 16.)
+                    .is_some()
+            );
+            check_refusal(&rays, origin);
+        }
+    }
+
+    #[test]
+    fn probe_start_on_face() {
+        boundary_start(0., 1.)
+    }
+
+    #[test]
+    fn probe_start_on_edge() {
+        boundary_start(1., 1.)
+    }
+
+    #[test]
+    fn probe_start_on_vertex() {
+        boundary_start(1., 1.5)
+    }
+
+    #[test]
+    fn probe_line_skips_pairs_before_or_after_an_inside_start() {
+        let part = compound([box_part([-4., -9., 0.], [4., 9., 2.]), seamed_wall()]);
+        let rays = RayCaster::for_faces(&part, (0..part.faces.len()).collect());
+        for dir in [ALONG_Y, [0., -1., 0.]] {
+            let origin = [0.5, -10. * dir[1], 1.];
+            for y in [-8., 6.] {
+                let b = Bounds {
+                    min: [-1., y, 0.8],
+                    max: [1., y + 2., 1.2],
+                };
+                let range = rays.ranged_hits(b, dir, -10., 20.).unwrap();
+                let full = intervals_on(&rays, origin, dir, 20., None).unwrap();
+                assert_eq!(full.len(), 2);
+                assert_eq!(range(origin).unwrap().len(), 2);
+                let reduced =
+                    probe_intervals_on(&rays, origin, dir, 20., None, Some(&range)).unwrap();
+                let probe = Probe::Box(b).intervals(origin, dir, 20.).unwrap();
+                let clip = |spans: &[Span]| {
+                    let mut inside = Vec::new();
+                    overlap_length(spans, &probe, Some(&mut inside), 0.);
+                    inside
+                };
+                assert_eq!(clip(&full), probe);
+                assert_eq!(clip(&reduced), clip(&full));
+            }
+        }
+    }
+
+    #[test]
+    fn probe_line_odd_distant_crossing_still_refuses() {
+        let part = compound([box_part([-1., -9., 0.], [1., 5., 2.]), seamed_wall()]);
+        let origin = [0., -10., 1.];
+        let exit = RayCaster::for_solid(&part, 0)
+            .hits(origin, ALONG_Y, 16.)
+            .unwrap()[1]
+            .face;
+        let rays = RayCaster::for_faces(
+            &part,
+            (0..part.faces.len()).filter(|&f| f != exit).collect(),
+        );
+        assert!(
+            rays.ranged_hits(probe_box(origin), ALONG_Y, -10., 16.)
+                .is_some()
+        );
+        assert_eq!(intervals_on(&rays, origin, ALONG_Y, 16., None), None);
+        check_refusal(&rays, origin);
+    }
+
     #[test]
     fn probe_line_keeps_both_bore_roots_without_projecting_the_rims() {
         let part = compound([
@@ -4010,6 +4131,7 @@ pub(crate) mod tests {
         ]);
         let rays = RayCaster::for_faces(&part, (0..part.faces.len()).collect());
         let origin = [-2., -10., 1.];
+        check_refusal(&rays, origin);
         let hits = rays.trimmed_hits(origin, ALONG_Y, 16.).unwrap();
         assert_eq!(hits.iter().map(|h| h.t).collect::<Vec<_>>(), [1., 10., 15.]);
         let spans = intervals_on(&rays, origin, ALONG_Y, 16., None).unwrap();
@@ -4027,6 +4149,7 @@ pub(crate) mod tests {
             .face;
         part.faces[far].surface = Surface::Other { kind: "TEST" };
         let rays = RayCaster::for_solid(&part, 0);
+        check_refusal(&rays, [0.; 3]);
         assert_eq!(intervals_on(&rays, [0.; 3], ALONG_Y, 16., None), None);
     }
 
@@ -4047,6 +4170,13 @@ pub(crate) mod tests {
             Some(vec![(2.5, a), (b, 7.)])
         );
         assert!(state.altered.get());
+        let cut = CutState::default();
+        let range = rays.ranged_hits(probe_box([0.; 3]), ALONG_Y, 0., 16.);
+        assert_eq!(
+            probe_intervals_on(&rays, [0.; 3], ALONG_Y, 16., Some(&cut), range.as_ref()),
+            intervals_on(&rays, [0.; 3], ALONG_Y, 16., Some(&state))
+        );
+        assert_eq!(cut.altered.get(), state.altered.get());
     }
 
     #[test]
@@ -4055,6 +4185,7 @@ pub(crate) mod tests {
         let rays = RayCaster::for_solid(&part, 0);
         let spans = intervals_on(&rays, [0.; 3], ALONG_Y, 16., None).unwrap();
         assert_eq!(spans, [(1., 15.)]);
+        check_refusal(&rays, [0.; 3]);
         assert_eq!(overlap_length(&spans, &[(2., 4.)], None, 1e-9), 2.);
     }
 
