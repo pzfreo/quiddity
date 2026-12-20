@@ -915,7 +915,7 @@ pub fn correspond_with(
     th: &Thresholds,
 ) -> Result<Correspondence, CorrespondError> {
     let merged = |f: &Fingerprints| {
-        (f.fingerprint_version == FINGERPRINT_VERSION
+        (f.can_merge_legacy_families()
             && f.features.iter().any(|feature| {
                 matches!(
                     feature.family.as_str(),
@@ -1937,9 +1937,9 @@ mod tests {
             ("re-fingerprint the part", |f| {
                 f.fingerprint_version = "quiddity-rust/fingerprint/3".into()
             }),
-            // /4 is read (cross-version tolerances); a later, unknown one is not.
-            ("fingerprint/6", |f| {
-                f.fingerprint_version = "quiddity-rust/fingerprint/6".into()
+            // /4 and /5 are read (cross-version tolerances); a later, unknown one is not.
+            ("fingerprint/7", |f| {
+                f.fingerprint_version = "quiddity-rust/fingerprint/7".into()
             }),
         ];
         for (expected, mutate) in bad {

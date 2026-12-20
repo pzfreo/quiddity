@@ -56,6 +56,11 @@ pub struct FreeformSurface {
     pub construction_kind: Option<&'static str>,
     pub construction_axis: Option<&'static str>,
     pub construction_vector: Option<V3>,
+    /// Smallest face in the connected component, including faces claimed by other families.
+    pub continuity_group_id: usize,
+    /// Sorted members, stored only on the first retained face of the component.
+    /// Serialized once in the document's continuity_groups table.
+    #[serde(skip)]
     pub continuity_group: Vec<usize>,
     pub continuity_links: Vec<SurfaceContinuityLink>,
     pub offset_partner: Option<usize>,
@@ -235,9 +240,14 @@ fn construction(support: &BSplineSurfaceSupport) -> Construction {
     (None, None, None)
 }
 
-/// `_records`: every native B-spline face of a valid solid, with its continuity links and
-/// group and its thin-wall offset partner.
-fn records(part: &Part, walls: &[ThinWallBody]) -> Vec<FreeformSurface> {
+type Groups = BTreeMap<usize, Vec<usize>>;
+
+/// Discover all native faces before claims by more specific features are applied.
+pub(crate) fn discover_with_groups(
+    ctx: &Context<'_>,
+    walls: &[ThinWallBody],
+) -> (Vec<Occurrence<FreeformSurface>>, Groups) {
+    let part = ctx.part;
     let surfaces: BTreeMap<usize, BSplineSurfaceSupport> = (0..part.faces.len())
         .filter(|&f| common_valid_solid(part, &[f]).is_some())
         .filter_map(|f| native(part, f).map(|s| (f, support(s))))
@@ -279,20 +289,22 @@ fn records(part: &Part, walls: &[ThinWallBody]) -> Vec<FreeformSurface> {
     }
 
     let mut remaining: BTreeSet<usize> = surfaces.keys().copied().collect();
-    let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    let mut group_ids = BTreeMap::new();
+    let mut groups = BTreeMap::new();
     while let Some(seed) = remaining.pop_first() {
-        let mut component = BTreeSet::from([seed]);
+        let mut component = Vec::new();
         let mut pending = vec![seed];
         while let Some(face) = pending.pop() {
+            group_ids.insert(face, seed);
+            component.push(face);
             for link in &links[&face] {
                 if remaining.remove(&link.other_face) {
-                    component.insert(link.other_face);
                     pending.push(link.other_face);
                 }
             }
         }
-        let group: Vec<usize> = component.iter().copied().collect();
-        groups.extend(component.into_iter().map(|f| (f, group.clone())));
+        component.sort_unstable();
+        groups.insert(seed, component);
     }
 
     let mut offsets: BTreeMap<usize, (usize, f64)> = BTreeMap::new();
@@ -306,7 +318,7 @@ fn records(part: &Part, walls: &[ThinWallBody]) -> Vec<FreeformSurface> {
         }
     }
 
-    surfaces
+    let records = surfaces
         .into_iter()
         .map(|(index, support)| {
             let (construction_kind, construction_axis, construction_vector) =
@@ -314,21 +326,41 @@ fn records(part: &Part, walls: &[ThinWallBody]) -> Vec<FreeformSurface> {
             let mut own_links = links.remove(&index).expect("a native face");
             own_links.sort_by_key(|link| link.other_face);
             let offset = offsets.get(&index);
-            FreeformSurface {
+            let record = FreeformSurface {
                 face: index,
                 support_kind: "bspline",
                 support,
                 construction_kind,
                 construction_axis,
                 construction_vector,
-                continuity_group: groups[&index].clone(),
+                continuity_group_id: group_ids[&index],
+                continuity_group: Vec::new(),
                 continuity_links: own_links,
                 offset_partner: offset.map(|o| o.0),
                 offset_distance: offset.map(|o| o.1),
                 offset_basis: offset.map(|_| "reciprocal_material_rays"),
+            };
+            Occurrence {
+                defining: vec![index],
+                context: Vec::new(),
+                record,
             }
         })
-        .collect()
+        .collect();
+    (records, groups)
+}
+
+/// Attach membership after filtering. The lowest face can itself have been claimed
+/// by a thread or spring, but its id and the original links must survive.
+pub(crate) fn attach_groups<'a>(
+    records: impl IntoIterator<Item = &'a mut FreeformSurface>,
+    mut groups: Groups,
+) {
+    for record in records {
+        if let Some(faces) = groups.remove(&record.continuity_group_id) {
+            record.continuity_group = faces;
+        }
+    }
 }
 
 internal_entry! {
@@ -346,14 +378,9 @@ pub fn recognise_freeform_surfaces(part: &Part) -> Vec<FreeformSurface> {
 internal_entry! {
 /// `_discover`: each record defined by its own face, offsets read from the run's thin walls.
 pub fn discover(ctx: &Context<'_>, walls: &[ThinWallBody]) -> Vec<Occurrence<FreeformSurface>> {
-    records(ctx.part, walls)
-        .into_iter()
-        .map(|record| Occurrence {
-            defining: vec![record.face],
-            context: Vec::new(),
-            record,
-        })
-        .collect()
+    let (mut found, groups) = discover_with_groups(ctx, walls);
+    attach_groups(found.iter_mut().map(|o| &mut o.record), groups);
+    found
 }
 }
 

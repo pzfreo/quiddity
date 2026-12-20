@@ -1229,17 +1229,13 @@ fn inventory_in_with(
             thread_analysis.threads.clone(),
         )
     };
-    let freeform_surfaces = kept_shared(
-        &mut defining,
+    let (mut surfaces, groups) = discover!(
         "freeform_surfaces",
-        discover!(
-            "freeform_surfaces",
-            freeform_surfaces::discover(ctx, &thin_wall_bodies)
-                .into_iter()
-                .filter(|o| !claimed.contains(&o.record.face))
-                .collect()
-        ),
+        freeform_surfaces::discover_with_groups(ctx, &thin_wall_bodies)
     );
+    surfaces.retain(|o| !claimed.contains(&o.record.face));
+    let mut freeform_surfaces = kept_shared(&mut defining, "freeform_surfaces", surfaces);
+    freeform_surfaces::attach_groups(&mut freeform_surfaces, groups);
     // A degraded run's risers carry the step levels it kept, that run's completed levels
     // (`levels::proved` skips only in a degraded run).
     let step_level_occurrences: Vec<_> = discover!(

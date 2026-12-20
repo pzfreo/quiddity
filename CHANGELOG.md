@@ -6,6 +6,10 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ## Unreleased
 
+### Changed
+
+- **Format change. Freeform faces now share one continuity group list (#736).** Recognition/7 and evidence/2 write each group once in `continuity_groups`. Each face gives its `continuity_group_id` instead of a `continuity_group` list. Direct links are unchanged. For 1,024 connected faces the two documents together write 2,048 member indices, down from 3,145,728. Fingerprints move to /6 so earlier readers refuse the new recognition output. `correspond` still reads /4 and /5. In Rust, `FreeformSurface::continuity_group` is now filled only on the first retained face of each group and is empty on the others; look a face's group up by `continuity_group_id` in the document's `continuity_groups`, or with `RecognitionDocument::continuity_group`.
+
 ### Fixed
 
 - **haecceity: recovering one B-spline face of a closed solid no longer integrates the solid's planes (#697).** Working out the recovery tolerance needs the face's area, and checking the face's sense counted the other open faces' sides by integrating them. A single-loop, straight-edged plane's side is now read exactly from its projected polygon, and that read can only rule an opposing side out. On a 261-face block with one bilinear strip, recovering that strip takes 2.7 ms instead of 7.5. Every result is unchanged.
