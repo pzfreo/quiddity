@@ -682,7 +682,19 @@ impl Part {
                 .get_or_init(|| self.faces.iter().map(|_| OnceLock::new()).collect());
             *possible[f].get_or_init(|| self.polygon_side(f)) == Some(side)
         };
-        if self.integral_origin.is_none() && open.iter().all(unopposed) {
+        // A face not yet integrated that no polygon can read vetoes the pre-check: look for one
+        // first, before reading any plane's projected loop.
+        let unreadable = |&f: &usize| {
+            self.cache[f].mass.get().is_none()
+                && !matches!(
+                    (&self.faces[f].surface, self.faces[f].loops.len()),
+                    (Surface::Plane { .. }, 1)
+                )
+        };
+        if self.integral_origin.is_none()
+            && !open.iter().any(unreadable)
+            && open.iter().all(unopposed)
+        {
             return false;
         }
         open.sort_by_key(|&f| {
