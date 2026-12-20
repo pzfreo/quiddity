@@ -2508,11 +2508,16 @@ impl Part {
         }
         let origin = self.face_mass_origin(face)?;
         let round_off = geom::norm(origin) * f64::EPSILON;
+        // Beside a fold, the projected edge can have a poorly determined dv even
+        // after translation. On a ruled face we can integrate along the ruling
+        // and weight by -du instead. Unlike the cheaper trial, this uses the
+        // full inner refinement and charges its split errors to the face (#769).
+        let mut swapped = self.retry_along_ruling(face);
         if computing_mass {
-            let mass = self
-                .integrate_boundary_from(
+            let integrate = |swapped| {
+                self.integrate_boundary_from(
                     (face, None, None),
-                    Some(origin),
+                    Some((origin, swapped)),
                     mass_density,
                     IntegralRule {
                         components: Components::Prefix(5),
@@ -2521,21 +2526,43 @@ impl Part {
                     &mut None,
                     None,
                 )
-                .and_then(valid_mass)?;
+            };
+            let mass = integrate(swapped).and_then(valid_mass).or_else(|| {
+                if !swapped {
+                    return None;
+                }
+                swapped = false;
+                integrate(false).and_then(valid_mass)
+            })?;
             let perimeter = self.edge_perimeter(face);
             if !perimeter.is_finite() || round_off * perimeter > 1e-9 * mass[0] {
                 return None;
             }
+            // For a standalone mass query this is already the requested
+            // integral. Only the shared moment query needs the extra fields.
+            if N == 5 && rule.observe_mass.is_none() {
+                let _ = self.cache[face].recentred.set(round_off);
+                return Some(std::array::from_fn(|k| mass[k]));
+            }
         }
         let mut retried = None;
-        let result = self.integrate_boundary_from(
-            (face, None, None),
-            Some(origin),
-            f,
-            rule,
-            &mut retried,
-            None,
-        );
+        let mut integrate = |swapped| {
+            self.integrate_boundary_from(
+                (face, None, None),
+                Some((origin, swapped)),
+                &f,
+                rule,
+                &mut retried,
+                None,
+            )
+        };
+        let result = integrate(swapped).or_else(|| {
+            if swapped && !computing_mass {
+                integrate(false)
+            } else {
+                None
+            }
+        });
         let rescued = matches!(retried, Some(FaceMass { terms: Some(_), .. }));
         if retried.is_some() {
             *observed = retried;
@@ -2544,6 +2571,45 @@ impl Part {
             let _ = self.cache[face].recentred.set(round_off);
         }
         result
+    }
+
+    /// An open patch with one loop reaching a nearly singular corner.
+    /// Only change primitives where the original integral extends across
+    /// the patch, amplifying errors in the projected velocity.
+    /// Compare partials over the whole parameter ranges so reparameterising
+    /// either axis leaves the choice unchanged. This selects a trial only.
+    fn retry_along_ruling(&self, face: usize) -> bool {
+        let fc = &self.faces[face];
+        let Surface::Freeform { surface: s, .. } = &fc.surface else {
+            return false;
+        };
+        if fc.loops.len() != 1
+            || s.degree_v != 1
+            || !s
+                .weights
+                .iter()
+                .all(|row| row.len() == 2 && row[0] == row[1])
+            || clustered_linear(s.degree_u, &s.knots_u)
+            || self.face_closed_spans(face) != (f64::INFINITY, f64::INFINITY)
+            || self.face_collapsed_sides(face) != (None, None)
+        {
+            return false;
+        }
+        let (u0, u1, v0, v1) = s.domain();
+        self.uv_loops(face).is_some_and(|loops| {
+            let points = &loops[0].points;
+            points.iter().any(|&(u, v)| {
+                if (u - points[0].0).abs() < (1. - 1e-4) * (u1 - u0)
+                    || (v - v0).min(v1 - v) > 0.01 * (v1 - v0)
+                {
+                    return false;
+                }
+                let (_, su, sv) = s.value_and_partials(u, v);
+                let a = geom::scale(su, u1 - u0);
+                let b = geom::scale(sv, v1 - v0);
+                geom::norm(geom::cross(a, b)) <= 1e-5 * geom::dot(a, a).max(geom::dot(b, b))
+            })
+        })
     }
 
     /// The length of the face's edges (a seam counted at each use), each as eight chords.
@@ -2628,11 +2694,12 @@ impl Part {
     }
 
     /// [`Self::integrate_boundary_in`], inverting the projected edges' points against the
-    /// carrier and edges translated to `recentre` where given ([`Self::integrate_boundary`]).
+    /// carrier and edges translated to the given origin. The flag requests
+    /// the other primitive on a ruled face ([`Self::integrate_boundary`]).
     fn integrate_boundary_from<const N: usize>(
         &self,
         (face, boundary, local_surface): (usize, Option<&DeclaredBoundary>, Option<&Surface>),
-        recentre: Option<V3>,
+        recentre: Option<(V3, bool)>,
         f: impl Fn(V3, V3, V3) -> [f64; N],
         rule: IntegralRule,
         observed: &mut Option<FaceMass>,
@@ -2725,6 +2792,11 @@ impl Part {
         if cheaper.is_some() && uv.iter().any(|lp| winds_round(lp, spans.0)) {
             return None;
         }
+        let swapped = recentre.is_some_and(|(_, swapped)| swapped);
+        let recentre = recentre.map(|(origin, _)| origin);
+        if swapped && along_v {
+            return None;
+        }
         let evaluation_surface = local_surface.unwrap_or(surface);
         // A complete exterior loop can be integrated independently. Keep the
         // original boundary walk, reference and orientation checks for holes.
@@ -2742,6 +2814,10 @@ impl Part {
         } else {
             None
         };
+        // Changing the primitive does not change the loop's winding or
+        // the swept area used to read its direction.
+        let winding_u = along_v;
+        let along_v = along_v || swapped;
         let evaluator = match evaluation_surface {
             Surface::Freeform { surface, .. } => Some(std::cell::RefCell::new(
                 crate::nurbs::SurfaceEvaluation::for_integral(
@@ -2866,6 +2942,9 @@ impl Part {
         // along it adds nothing (from elsewhere, that step carried the whole face, and left its
         // panels unresolved at round-off, 561f's face 5).
         let lines = collapsed_lines(surface);
+        if swapped && !lines.is_empty() {
+            return None;
+        }
         let inner_line = |along_u: bool, (lo, hi): (f64, f64)| {
             lines
                 .iter()
@@ -2901,9 +2980,9 @@ impl Part {
             .collect::<Option<_>>()?;
         // (The swept area, read only where the loops do not run round u, is measured from the
         // same reference.)
-        let u_ref = if along_v {
+        let u_ref = if winding_u {
             0.0
-        } else if cheaper.is_some() {
+        } else if cheaper.is_some() || swapped {
             start.0
         } else {
             reference
@@ -3146,7 +3225,7 @@ impl Part {
                 } else {
                     (panel.0, panel.3)
                 };
-                let winding = along_v || winds_v(&uv[i]);
+                let winding = winding_u || winds_v(&uv[i]);
                 let direction = direction(i, winding, swept)?;
                 net::record_direction(face, i, direction);
                 for k in 0..5 {
@@ -3209,7 +3288,7 @@ impl Part {
                 swept = refined.3;
             }
             // A loop that winds round either parameter has no signed area to read.
-            let winding = along_v || winds_v(&uv[i]);
+            let winding = winding_u || winds_v(&uv[i]);
             let direction = direction(i, winding, swept)?;
             net::record_direction(face, i, direction);
             for k in 0..N {
