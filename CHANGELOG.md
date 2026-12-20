@@ -12,6 +12,8 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- **haecceity now measures seven more faces of a swept torus (For #790).** Near a fold, many small errors in the inner integral could add up to more than the face allows. The retry now splits those panels further and checks their combined error against the same limit. One other face still prevents a volume measurement.
+- **haecceity now measures a ring pushed past its fold and a gear cut by its pinion (For #790).** Near a fold, projecting an edge onto a ruled B-spline face can make its speed along the ruling unreliable. A retry can integrate along the straight rulings instead, checking the inner panels on both halves. The ring cut measures 1907.00212 mm³ and 1164.56867 mm² in both files.
 - **haecceity now measures a whole B-spline ellipsoid with knots beyond the seam.** A face bounded only by a vertex can use the whole surface when its end rows still meet and the other two sides collapse to poles. For #790.
 - **haecceity now measures lemons and spindle tori made by revolving a circular arc.** When the seam runs between the two poles and back, its arc identifies the sheet to measure. For #790.
 - **haecceity now measures B-spline caps with a closed rim and a seam to a pole.** The rim and control points establish which part of the surface to measure, even when a cone continues past its tip. This recovers half an ellipsoid, hollow cones and the thin gap between two cones. For #790.
