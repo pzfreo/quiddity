@@ -341,7 +341,9 @@ impl NurbsCurve {
     /// times and `b` repeated `j` times, for each `j`.
     pub(crate) fn bezier_on(&self, a: f64, b: f64) -> Bezier {
         let p = self.degree;
-        let span = find_span(&self.knots, p, self.control_points.len(), 0.5 * (a + b));
+        // The midpoint can round up to the next span at adjacent knots.
+        // find_span takes the right-hand limit at an interior knot.
+        let span = find_span(&self.knots, p, self.control_points.len(), a.min(b));
         let mut out = Bezier {
             points: [[0.0; 4]; MAX_DEGREE + 1],
             len: p + 1,
