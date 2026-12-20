@@ -3876,6 +3876,105 @@ pub(crate) mod tests {
         }
     }
 
+    // The two sample X coordinates of an unsplit panel can each graze a
+    // hole on *both* sides of the window. Even crossing parity is no guard.
+    fn window_plate(dx: f64, slot: [f64; 2], holes: &[(f64, f64, Option<f64>)]) -> crate::Part {
+        use crate::brep::Loop;
+        let mut edges = Vec::new();
+        let mut loops = Vec::new();
+        let rectangle = |edges: &mut Vec<Edge>, x0, y0, x1, y1| {
+            let points = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(|[x, y]| [dx + x, y, 0.]);
+            let base = edges.len();
+            for i in 0..4 {
+                let j = (i + 1) % 4;
+                edges.push(line_edge(points[i], points[j], (base + i, base + j)));
+            }
+            Loop::new((base..base + 4).map(|e| (e, true)).collect())
+        };
+        loops.push(rectangle(&mut edges, 0., -10., 40., 25.));
+        loops.push(rectangle(&mut edges, 5., slot[1], 35., slot[0]));
+        for &(x, y, seam) in holes {
+            if let Some(angle) = seam {
+                let (s, c) = angle.sin_cos();
+                let frame = Frame::new([dx + x, y, 0.], [c, s, 0.], [-s, c, 0.], [0., 0., 1.]);
+                let curve = Curve::Circle { frame, radius: 2. };
+                let start = curve.value(0.);
+                let samples = crate::sampling::sample_edge(&curve, start, start, true, true);
+                let e = edges.len();
+                edges.push(Edge::new(curve, start, start, (e, e), true, samples));
+                loops.push(Loop::new(vec![(e, false)]));
+            } else {
+                loops.push(rectangle(&mut edges, x - 2., y + 2., x + 2., y - 2.));
+            }
+        }
+        let axes = ([1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
+        extruded_sheet(axes, edges, loops, [0., 0., 2.])
+    }
+
+    fn window_probes(dx: f64) -> [Probe<'static>; 2] {
+        let (min, max) = ([dx + 10., 5., -0.000004], [dx + 30., 10., 2.000004]);
+        [
+            Probe::Box(Bounds { min, max }),
+            Probe::Prism(box_prism(min, max)),
+        ]
+    }
+
+    #[test]
+    fn distant_paired_grazes_do_not_invert_a_window_721() {
+        for dx in [0., 1e12] {
+            for seam in [Some(PI / 2.), None] {
+                let holes = [-1., 1.]
+                    .into_iter()
+                    .flat_map(|sign| [0., 15.].map(|y| (18. + sign * 10. / 3f64.sqrt(), y, seam)))
+                    .collect::<Vec<_>>();
+                let part = window_plate(dx, [6., 9.], &holes);
+                let c = Classifier::for_solid(&part, 0);
+                for probe in window_probes(dx) {
+                    let volume = common_volume(&c, &probe).unwrap();
+                    assert!((volume - 80.).abs() < 1e-12, "{dx} {seam:?}: {volume}");
+                    assert!(!fills_at_most(&c, &probe, 1e-9));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn distant_paired_grazes_on_inset_samples_leave_a_window_empty_721() {
+        let holes = [-1., 1.]
+            .into_iter()
+            .flat_map(|sign| {
+                [0., 15.].map(|y| (18. + sign * (10. - 1e-6) / 3f64.sqrt(), y, Some(PI / 2.)))
+            })
+            .collect::<Vec<_>>();
+        let part = window_plate(0., [4., 11.], &holes);
+        let c = Classifier::for_solid(&part, 0);
+        for probe in window_probes(0.) {
+            assert_eq!(common_volume(&c, &probe), Some(0.));
+            assert!(fills_at_most(&c, &probe, 1e-9));
+        }
+    }
+
+    #[test]
+    fn inset_wedge_keeps_the_break_at_the_distant_vertex_721() {
+        let part = flat_prism_part(
+            &[
+                [10., -5.],
+                [20., -6.],
+                [30., -5.],
+                [30., 5.],
+                [10., 5.0000012],
+            ],
+            0.,
+            2.,
+        );
+        let c = Classifier::for_solid(&part, 0);
+        for probe in window_probes(0.) {
+            let volume = common_volume(&c, &probe).unwrap();
+            assert!((volume - 0.000024).abs() < 1e-12, "{volume}");
+            assert!(!fills_at_most(&c, &probe, 1e-9));
+        }
+    }
+
     fn box_part(min: V3, max: V3) -> crate::Part {
         let z = min[2];
         let pts = [
