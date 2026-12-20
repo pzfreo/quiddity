@@ -541,6 +541,7 @@ fn suspect_shapes(
     let mut incoming: Vec<_> = index
         .boundary
         .iter()
+        .chain(&index.presentation)
         .filter(|&&(from, to)| !index.kind(from).geometry() || !index.kind(to).geometry())
         // Representation contexts are already in the placement document.
         // A bad unit shared by every representation must not fetch every body.
@@ -856,6 +857,12 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
     // Fetch the boundary dependencies of suspect components, just as for
     // placement frames. Only the whole reader decides whether a loss matters.
     if !check.is_empty() {
+        // Ownership is complete. Include presentation in the reader's
+        // dependency closure without assigning it to any product.
+        if !index.presentation.is_empty() {
+            index.boundary.append(&mut index.presentation);
+            index.boundary.sort_unstable();
+        }
         for &(from, to) in &index.boundary {
             if !index.kind(to).geometry()
                 && check.contains(&index.root_read(from))
@@ -917,6 +924,7 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
     drop(owners);
     drop(queue);
     index.boundary = Vec::new();
+    index.presentation = Vec::new();
     reader.seek(SeekFrom::Start(0)).map_err(io)?;
     let Fetched {
         placement_bytes: extra,

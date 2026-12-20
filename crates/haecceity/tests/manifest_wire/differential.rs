@@ -95,7 +95,12 @@ impl Batch {
         write!(self.body, "{record};").unwrap();
         let expected = Lex::new(&self.body.as_bytes()[at..])
             .record::<false>(parts, |reference, id| {
-                id <= ENTITIES.len() as u64 && admits(parts, reference, &[(id - 1) as u16])
+                let target = match id {
+                    999998 => return false, // absent
+                    999999 => u16::MAX,     // present but unimplemented
+                    _ => u16::try_from(id - 1).unwrap(),
+                };
+                admits(parts, reference, &[target])
             })
             .unwrap_or_else(|| panic!("failed to lex {record}"));
         self.want.push((at, expected));

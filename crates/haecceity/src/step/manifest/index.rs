@@ -284,6 +284,9 @@ pub(super) struct Index {
     links: Vec<Link>,
     free: u32,
     pub boundary: Vec<(u32, u32)>,
+    // Presentation doesn't convey ownership, but the reader still cascades
+    // drops along these references when geometry depends on presentation.
+    pub presentation: Vec<(u32, u32)>,
 }
 pub(super) enum Slots<'a> {
     Explicit(std::iter::Copied<std::slice::Iter<'a, u32>>),
@@ -322,6 +325,7 @@ impl Index {
             links: Vec::new(),
             free: NONE,
             boundary: Vec::new(),
+            presentation: Vec::new(),
         })
     }
     pub fn len(&self) -> usize {
@@ -455,7 +459,9 @@ impl Index {
                 self.boundary.push((source, target));
             }
             self.union(source, target);
-        } else if k != Kind::Presentation {
+        } else if k == Kind::Presentation {
+            self.presentation.push((source, target));
+        } else {
             self.boundary.push((source, target));
         }
     }
@@ -517,10 +523,14 @@ impl Index {
                     self.waiting(target, slot);
                 }
             }
-        } else if kind != Kind::Presentation {
+        } else {
             for &id in i.references {
                 let target = self.slot(id)?;
-                self.boundary.push((slot, target));
+                if kind == Kind::Presentation {
+                    self.presentation.push((slot, target));
+                } else {
+                    self.boundary.push((slot, target));
+                }
             }
         }
         Ok(slot)
@@ -538,6 +548,8 @@ impl Index {
                 }
             }
             self.sparse.retain(|_, slot| entries.get(*slot).present());
+            self.presentation
+                .retain(|&(_, to)| entries.get(to).present());
             self.boundary
                 .retain(|&(_, target)| entries.get(target).present());
         }
@@ -741,7 +753,7 @@ mod external_budget_tests {
                 _ => unreachable!(),
             };
             let arrays = entries + index.dense.len() * 4;
-            let boundaries = index.boundary.capacity() * 8;
+            let boundaries = (index.boundary.capacity() + index.presentation.capacity()) * 8;
             // Two phase peaks: first-pass growth (including a boundary reallocation and
             // recycled forward links), or ownership labels, bit queue and a conservative
             // queue slot reservation. Assembly/topology records and fixed I/O buffers are

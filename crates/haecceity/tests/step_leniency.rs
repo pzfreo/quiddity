@@ -159,6 +159,13 @@ mod manifest {
             "#99999 is referenced but not in the file"
         );
 
+        refused!(
+            face_extra_cascades_through_presentation,
+            FACE,
+            "#35 = ADVANCED_FACE('',(#36),#50,.F.,#90000);\n#90000 = STYLED_ITEM('',(),#99999);",
+            "#99999 is referenced but not in the file"
+        );
+
         #[test]
         fn w_face_extra_valid() {
             check_translation(
