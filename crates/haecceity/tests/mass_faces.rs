@@ -2535,7 +2535,7 @@ fn closed_spline_rims_bound_a_whole_chamfer() {
         .join("tests/fixtures/chamfer_sweep_caps.step.gz");
     let part = read_step_file(&path).unwrap();
     // Independent de Boor integration of the STEP trim, Gauss orders 8 and 12
-    // on each of 604 spans. The solid reference is springrep 2.4.0's.
+    // on each of 604 spans. The solid reference is springrep 2.3.0's.
     let [area, flux] = part.face_mass(3).unwrap();
     relative(area, 6.147_996_493_270_569, 1e-11);
     relative(flux, -4.123_412_722_177_31, 1e-11);
@@ -2552,7 +2552,7 @@ fn fitted_rims_need_not_project_into_the_corner_rectangle() {
     let part = read_step_file(&path).unwrap();
     // The corner-tangent projection puts the first vertex at u = 1.026...
     // De Boor on the file's actual pcurves and all 390 surface spans,
-    // Gauss orders 8 and 12. Solid V and A from springrep 2.4.0.
+    // Gauss orders 8 and 12. Solid V and A from springrep 2.3.0.
     let [area, flux] = part.face_mass(6).unwrap();
     relative(area, 31.276_317_089_326_78, 1e-11);
     relative(flux, -84.892_451_073_891_13, 1e-11);
@@ -2581,7 +2581,7 @@ fn fitted_rims_on_a_rational_strip_without_an_affine_chart() {
         .join("tests/fixtures/fillet_repeated_knot.step.gz");
     let part = read_step_file(&path).unwrap();
     // Rational de Boor, Gauss orders 12 and 16 on each of 262 spans
-    // with the end trims integrated separately. Solid from springrep 2.4.0.
+    // with the end trims integrated separately. Solid from springrep 2.3.0.
     let [area, flux] = part.face_mass(6).unwrap();
     relative(area, 27.358_017_731_646_7, 1e-11);
     relative(flux, -79.659_784_018_919_26, 1e-11);
