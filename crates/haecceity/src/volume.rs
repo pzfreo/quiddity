@@ -3942,6 +3942,118 @@ pub(crate) mod tests {
         part
     }
 
+    fn drilled_plate(min: V3, max: V3, bores: &[(f64, f64, f64, f64)]) -> crate::Part {
+        use crate::brep::Loop;
+        let base = box_part(min, max);
+        let mut face = base.faces[0].clone();
+        let mut edges = base.edges[..4].to_vec();
+        for &(x, y, radius, angle) in bores {
+            let (s, c) = angle.sin_cos();
+            let frame = Frame::new([x, y, min[2]], [c, s, 0.], [-s, c, 0.], [0., 0., 1.]);
+            let curve = Curve::Circle { frame, radius };
+            let p = geom::add(frame.origin, geom::scale(frame.x, radius));
+            let samples = crate::sampling::sample_edge(&curve, p, p, true, true);
+            let i = edges.len();
+            edges.push(Edge::new(curve, p, p, (i, i), true, samples));
+            // The base cap faces down, so a hole walks counterclockwise.
+            face.loops.push(Loop::new(vec![(i, true)]));
+        }
+        let sheet = crate::Part::new(vec![face], edges, vec![]);
+        let plate =
+            crate::sweep::extrude_face(&sheet, 0, [0.; 3], [0., 0., max[2] - min[2]]).unwrap();
+        assert!(plate.solid_is_geometrically_valid(0));
+        plate
+    }
+
+    #[test]
+    fn floor_probe_keeps_the_tip_between_a_box_and_a_seamed_bore() {
+        let plate = seam_walls(drilled_plate(
+            [-10., -30., 0.],
+            [50., 80., 2.],
+            &[
+                (18., -6.2, 20., PI / 129.),
+                (18., 50., 20., 39. * PI / 129.),
+            ],
+        ));
+        let solid = Classifier::for_solid(&plate, 0);
+        let b = Bounds {
+            min: [10., 5., -0.000004],
+            max: [30., 10., 2.000004],
+        };
+        // Twice the integral of 16.2 - sqrt(400 - x²) up to x = 12,
+        // starting where the bore crosses the box's upper side.
+        let exact = 0.05396116729355;
+        for probe in [Probe::Box(b), Probe::Prism(box_prism(b.min, b.max))] {
+            let v = common_volume(&solid, &probe).unwrap();
+            eprintln!("seam {v:.14}");
+            assert!((v - exact).abs() < 1e-8, "{v}");
+            assert!(!fills_at_most(&solid, &probe, 1e-9));
+        }
+    }
+
+    #[test]
+    fn floor_probe_keeps_a_seamless_hole_in_a_tilted_slice() {
+        let a = std::f64::consts::FRAC_1_SQRT_2;
+        let tilt = [[1., 0., 0., 0.], [0., a, -a, 0.], [0., a, a, 0.]];
+        let plate = drilled_plate([-15., -15., -1.], [15., 15., 1.], &[(0., 0., 5., 0.)])
+            .transformed(&tilt)
+            .unwrap();
+        let block = box_part([-20., -20., -5.], [20., 20., 0.])
+            .transformed(&tilt)
+            .unwrap();
+        let solid = Classifier::for_solid(&block, 0);
+        let probe = Probe::Solid(RayCaster::for_solid(&plate, 0));
+        let v = common_volume(&solid, &probe).unwrap();
+        eprintln!("hole {v:.14}");
+        assert!((v - (900. - 25. * PI)).abs() < 1e-7, "{v}");
+        assert!(fills_at_most(&solid, &probe, 0.51));
+        assert!(!fills_at_most(&solid, &probe, 0.49));
+    }
+
+    #[test]
+    fn floor_probe_keeps_the_oblique_cut_at_a_cylinder_end() {
+        let tip = cylinder_part(1., 0., 10.)
+            .transformed(&[[0.6, 0., 0.8, 0.], [0., 1., 0., 0.], [-0.8, 0., 0.6, 0.]])
+            .unwrap();
+        let block = box_part([8.58, -5., -5.], [12., 5., 10.]);
+        let v = common_volume(
+            &Classifier::for_solid(&block, 0),
+            &Probe::Solid(RayCaster::for_solid(&tip, 0)),
+        )
+        .unwrap();
+        eprintln!("tip {v:.14}");
+        // Integral of the unit disk chord times the remaining axial length.
+        assert!((v - 0.00011434426883224).abs() < 1e-10, "{v}");
+    }
+
+    #[test]
+    fn floor_probe_counts_both_uses_of_a_slit_on_the_cap() {
+        let mut tool = flat_prism_part(
+            &[[0., 0.], [10., 0.], [10., 12.], [5., 12.], [0., 12.]],
+            0.,
+            20.,
+        );
+        let slit = tool.edges.len();
+        tool.edges
+            .push(line_edge([5., 12., 0.], [5., 6., 0.], (3, 10)));
+        let walk = &mut tool.faces[0].loops[0].edges;
+        let at = walk.iter().position(|&e| e == (2, false)).unwrap();
+        walk.splice(at..at, [(slit, true), (slit, false)]);
+        let tool = crate::Part::new(tool.faces, tool.edges, tool.solids);
+        let part = flat_prism_part(
+            &[[1., 7.], [3., 7.], [3., 8.], [1.2, 8.], [1.2, 9.], [1., 9.]],
+            2.,
+            18.,
+        );
+        let v = common_volume(
+            &Classifier::for_solid(&part, 0),
+            &Probe::Solid(RayCaster::for_solid(&tool, 0)),
+        )
+        .unwrap();
+        eprintln!("slit {v:.14}");
+        assert!((v - 35.2).abs() < 1e-10, "{v}");
+    }
+
     fn box_prism(min: V3, max: V3) -> Prism {
         let pts = [
             [min[0], min[1], 0.0],
