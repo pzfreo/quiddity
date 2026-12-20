@@ -459,6 +459,15 @@ For the ball of radius 0.0006159787654459 centred at
 1.9863612464155267e−17 comes from 50-digit mpmath integration normal to the parsed
 torus axis, subtracting the inner circular lens area from the outer one at each height.
 
+## Folded B-spline faces (#791)
+
+Both STEP fixtures are gzip-compressed Open CASCADE 8.0 builds of the
+[bmander/brep-bench](https://github.com/bmander/brep-bench) cases at
+`d75971ae`. The case definitions supply the reference integrals.
+
+- `folded-patch-notched-at-its-rim.step.gz` from `bmander/brep-bench`, case `nurbs/folded-patch-notched-at-its-rim`, MIT OR Apache-2.0.
+- `patch-over-a-near-layer-pierced.step.gz` from `bmander/brep-bench`, case `nurbs/patch-over-a-near-layer-pierced`, MIT OR Apache-2.0.
+
 ## Full turns of conics (#787)
 
 All 13 STEP files in `revolved/` are original Quiddity fixtures under Apache-2.0.
