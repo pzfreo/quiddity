@@ -2675,6 +2675,12 @@ impl Parsed {
             }
             return Err(reason);
         }
+        if graph.complex_face && let Some(fixed) = leniency::mapped_faces(bytes)? {
+            drop((model, graph, report));
+            let (model, report) = step_io::read(fixed.as_slice())
+                .map_err(|e| StepError::Parse(crate::p21::parse_message(&fixed, &e)))?;
+            return Self::from_model(&fixed, model, report, retry, manifest_source_max);
+        }
         let declared_units = crate::pmi::declared_length_units(&graph, &graph.header, bytes);
         let angle_uncertainty = angle_uncertainty(&model, &graph, &graph.header, bytes);
         check_curve_wrappers(&model)?;

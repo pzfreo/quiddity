@@ -16,6 +16,7 @@ const BLOCK: usize = 1024 * 1024;
 
 #[derive(Debug, Default)]
 pub(crate) struct PackedGraph {
+    pub(super) complex_face: bool,
     pub(super) header: Vec<RawEntity>,
     records: BTreeMap<u64, usize>,
     symbols: Vec<String>,
@@ -67,6 +68,7 @@ impl PackedGraph {
                     writer.byte(1);
                     writer.length(parts.len());
                     for part in parts {
+                        graph.complex_face |= part.name == "FACE_SURFACE";
                         writer.symbol(&part.name);
                         writer.attributes(&part.attributes);
                     }

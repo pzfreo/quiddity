@@ -7,6 +7,41 @@ use std::collections::{HashMap, HashSet};
 /// BREP_WITH_VOIDS id -> original plain shell id at each void position, if any.
 pub(super) type PlainVoids = HashMap<u64, Vec<Option<u64>>>;
 
+/// step-io's scene silently skips complex face references. Rewrite only the
+/// exact external mapping, keeping the instance number and all four values.
+pub(super) fn mapped_faces(bytes: &[u8]) -> Result<Option<Vec<u8>>, StepError> {
+    let error = |e: crate::p21::P21Error| StepError::Parse(e.to_string());
+    let doc = Document::parse(bytes.to_vec()).map_err(error)?;
+    let mut edit = Edit::new();
+    for (id, record) in doc.iter() {
+        let RawEntity::Complex { parts, .. } = record else {
+            continue;
+        };
+        let mut leaves: Vec<_> = parts
+            .iter()
+            .map(|p| (p.name.as_str(), p.attributes.as_slice()))
+            .collect();
+        leaves.sort_unstable_by_key(|p| p.0);
+        let (kind, rest) = match leaves.as_slice() {
+            [("ADVANCED_FACE", []), rest @ ..] => ("ADVANCED_FACE", rest),
+            rest => ("FACE_SURFACE", rest),
+        };
+        if let [
+            ("FACE", [bounds]),
+            ("FACE_SURFACE", [surface, sense]),
+            ("REPRESENTATION_ITEM", [name]),
+            ("TOPOLOGICAL_REPRESENTATION_ITEM", []),
+        ] = rest
+        {
+            let attrs = vec![name.clone(), bounds.clone(), surface.clone(), sense.clone()];
+            edit.replace(id, simple(kind, attrs));
+        }
+    }
+    (!edit.is_empty())
+        .then(|| doc.apply(&edit).map(|w| w.bytes).map_err(error))
+        .transpose()
+}
+
 /// A candidate only. The assembled shell still has to pass `orient`.
 pub(super) fn plain_shell(graph: &impl RecordGraph, target: u64) -> bool {
     graph.kind(target) == Some("CLOSED_SHELL")
