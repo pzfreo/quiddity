@@ -540,8 +540,10 @@ impl Part {
     /// [`Polarity::Mixed`] with a majority other than `side` ([`Part::solid_polarity`]). That
     /// depends only on how many open faces take each side, so the count stops once the rest
     /// cannot change the answer. Faces already integrated are counted first, then planes, so
-    /// a face's verdict rarely integrates the whole solid (#668); the order changes only the
-    /// work, never the answer.
+    /// a face's verdict rarely integrates the whole solid (#668). Before any of that, a solid
+    /// none of whose open faces can oppose `side` is not outvoted: a single-loop straight-edged
+    /// plane not yet integrated is read from its projected polygon ([`Part::polygon_side`]),
+    /// which can only rule a vote out (#697). The order changes only the work, never the answer.
     fn outvoted(&self, face: usize, side: FaceSide) -> bool {
         let Some(solid) = self.faces[face].solid.filter(|&s| s < self.solids.len()) else {
             return false;
@@ -1308,6 +1310,18 @@ mod tests {
         assert!(matches!(part.recovered(0), Some(Surface::Plane { .. })));
         let integrated = part.cache.iter().filter(|c| c.mass.get().is_some()).count();
         assert_eq!(integrated, 1);
+        // The polygon's vote, where it gives one, is the side the integration publishes.
+        let agrees = |part: &Part| {
+            let polygons: Vec<_> = (0..part.faces.len())
+                .map(|f| part.polygon_side(f))
+                .collect();
+            assert_eq!(polygons.iter().filter(|p| p.is_some()).count(), 5);
+            (0..part.faces.len()).all(|f| {
+                part.face_mass(f);
+                polygons[f].is_none() || polygons[f] == part.published_side(f)
+            })
+        };
+        assert!(agrees(&part));
 
         // Reversing the spline and two planes ties the vote. The shortcut must
         // leave this to the same count as a full polarity check.
@@ -1319,6 +1333,7 @@ mod tests {
         assert_eq!(mixed.net_refusal(0), Some("sense"));
         assert_eq!(mixed.solid_polarity(0), Polarity::Mixed(None));
         assert!(mixed.recovered(0).is_none());
+        assert!(agrees(&mixed));
     }
 
     #[test]
