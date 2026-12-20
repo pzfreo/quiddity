@@ -159,7 +159,7 @@ impl<'a> RayCaster<'a> {
                                 (c, d)
                             }
                         };
-                        let (min, max) = part.domain(i).map_or_else(
+                        let (min, max) = part.classification_domain(i).map_or_else(
                             || surface.control_bounds(),
                             |d| {
                                 surface.control_bounds_over(
@@ -687,7 +687,7 @@ impl<'a> RayCaster<'a> {
         let part = self.part;
         let surface = &part.faces[i].surface;
         let exact = surface.chart().is_none();
-        let domain = part.domain(i);
+        let domain = part.classification_domain(i);
         let uv = uv.or_else(|| surface.parameters(q, None));
         let mut inside = domain.is_some_and(|d| uv.is_some_and(|(u, v)| d.contains(u, v)));
         let (mut on_edge, mut in_band) = (false, None);

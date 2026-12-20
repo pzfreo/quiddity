@@ -214,7 +214,9 @@ impl<'a> Classifier<'a> {
                     return false;
                 };
                 geom::dist(face.surface.value(u, v), p) <= ON_TOLERANCE
-                    && part.domain(i).is_some_and(|d| d.contains(u, v))
+                    && part
+                        .classification_domain(i)
+                        .is_some_and(|d| d.contains(u, v))
             })
     }
 
