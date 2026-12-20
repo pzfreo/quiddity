@@ -106,6 +106,110 @@ mod manifest {
         ));
     }
 
+    mod record {
+        use super::*;
+
+        macro_rules! refused {
+            ($test:ident, $old:expr, $new:expr, $cause:literal) => {
+                #[test]
+                fn $test() {
+                    let source = TRANSLATED.replacen($old, $new, 1);
+                    assert_ne!(source, TRANSLATED);
+                    check_refusal(&source, $cause);
+                }
+            };
+        }
+
+        refused!(shell_string, "(#35,#155,", "('f',#155,", "#34 CLOSED_SHELL");
+        refused!(
+            circle_radius,
+            "CIRCLE('',#165,2.)",
+            "CIRCLE('',#165,'r')",
+            "#164 CIRCLE"
+        );
+        refused!(
+            cyl_radius,
+            "CYLINDRICAL_SURFACE('',#91,2.)",
+            "CYLINDRICAL_SURFACE('',#91,'r')",
+            "#90 CYLINDRICAL_SURFACE"
+        );
+        refused!(
+            vector_mag,
+            "VECTOR('',#48,1.)",
+            "VECTOR('',#48,'m')",
+            "#47 VECTOR"
+        );
+        const LINE: &str = "LINE('',#46,#47)";
+        const SPLINE: &str = "B_SPLINE_CURVE_WITH_KNOTS('',1,(#41,#43),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.)";
+        refused!(
+            bspline_knots,
+            LINE,
+            &SPLINE.replace("(2,2)", "(2,'a')"),
+            "#45 B_SPLINE_CURVE_WITH_KNOTS"
+        );
+        #[test]
+        fn bspline_ok() {
+            check_translation(&TRANSLATED.replace(LINE, SPLINE));
+        }
+        refused!(line_arity, LINE, "LINE('',#46)", "#45 LINE");
+        refused!(
+            plane_axis_arity,
+            "#52,#53,#54",
+            "#52,#53",
+            "#51 AXIS2_PLACEMENT_3D"
+        );
+        refused!(
+            vertex_string,
+            "VERTEX_POINT('',#41)",
+            "VERTEX_POINT('','x')",
+            "#40 VERTEX_POINT"
+        );
+        refused!(
+            edge_string,
+            "#40,#42,#44,",
+            "#40,#42,'c',",
+            "#39 EDGE_CURVE"
+        );
+        refused!(face_string, "(#36),#50,", "(#36),'s',", "#35 ADVANCED_FACE");
+        refused!(
+            surfcurve_string,
+            "(#49,#61)",
+            "(#49,'p')",
+            "#44 SURFACE_CURVE"
+        );
+        refused!(
+            plane_axis_string,
+            "#52,#53,#54",
+            "#52,'d',#54",
+            "#51 AXIS2_PLACEMENT_3D"
+        );
+        refused!(
+            pcurve_ctx_string,
+            "(#56),#60)",
+            "(#56),'c')",
+            "#55 DEFINITIONAL_REPRESENTATION"
+        );
+        refused!(
+            unknown_entity_surface,
+            "CYLINDRICAL_SURFACE('',#91",
+            "FOO_SURFACE('',#91",
+            "#90 FOO_SURFACE"
+        );
+        refused!(lex_enum, ".PCURVE_S1.", ".PCURVE_S1", "lex error");
+        refused!(
+            lex_unrelated,
+            "ENDSEC;\nEND-ISO",
+            "#720 = PROPERTY_DEFINITION('x','',.BAD);\nENDSEC;\nEND-ISO",
+            "lex error"
+        );
+        refused!(
+            dangle_sdr,
+            "ENDSEC;\nEND-ISO",
+            "#720 = SHAPE_DEFINITION_REPRESENTATION(#26,#795);\nENDSEC;\nEND-ISO",
+            "#795"
+        );
+    }
+
     #[test]
     fn unrelated_dangling_reference_matches_whole_read() {
         let source = TRANSLATED.replace(
