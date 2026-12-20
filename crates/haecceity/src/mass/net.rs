@@ -670,7 +670,11 @@ impl Part {
         // without promising a vote: if its integration fails it simply abstains.
         let unopposed = |&f: &usize| {
             if self.cache[f].mass.get().is_some() {
-                return self.published_side(f) == Some(side);
+                // As in the count below: only the other decided side opposes.
+                return !matches!(
+                    self.published_side(f),
+                    Some(s @ (FaceSide::Agree | FaceSide::Oppose)) if s != side
+                );
             }
             let possible = self
                 .net
@@ -1711,6 +1715,30 @@ mod tests {
         let (volume, area) = part.solid_mass(0).unwrap();
         assert!((volume - 1000.).abs() < 1e-10 * 1000.);
         assert!((area - 600.).abs() < 1e-10 * 600.);
+    }
+
+    #[test]
+    fn the_polygon_pre_check_agrees_with_full_polarity_beside_a_sliver() {
+        // Negligible (no vote once integrated) and over budget (an opposing vote).
+        for width in [1e-6, 1e-4] {
+            let (full, _) = block_with_opposing_corner(width);
+            let polarity = full.solid_polarity(0);
+            for integrate_sliver_first in [false, true] {
+                let (part, f) = block_with_opposing_corner(width);
+                if integrate_sliver_first {
+                    part.raw_face_terms(f);
+                }
+                assert!(part.net.polarity.get().is_none_or(|p| p[0].get().is_none()));
+                for side in [FaceSide::Agree, FaceSide::Oppose] {
+                    let mixed_against = matches!(polarity, Polarity::Mixed(m) if m != Some(side));
+                    assert_eq!(
+                        part.outvoted(0, side),
+                        mixed_against,
+                        "width {width}, sliver first {integrate_sliver_first}, {side:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
