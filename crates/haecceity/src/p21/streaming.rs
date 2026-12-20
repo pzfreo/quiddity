@@ -297,6 +297,31 @@ fn scan_inner<R: Read>(
         previous_end = input.at;
     }
 }
+/// Read the decimal digits after '#', returning the ID and number of bytes
+/// consumed. Both the structural index and the wire lexer need this token.
+#[inline]
+pub(crate) fn reference_id(bytes: &[u8]) -> Option<(u64, usize)> {
+    let mut id = 0u64;
+    let mut n = 0;
+    for &c in bytes {
+        if !c.is_ascii_digit() {
+            break;
+        }
+        id = id.checked_mul(10)?.checked_add(u64::from(c - b'0'))?;
+        n += 1;
+    }
+    (n != 0).then_some((id, n))
+}
+
+#[test]
+fn reference_id_checks_the_entire_digit_run() {
+    assert_eq!(reference_id(b"00042,#7"), Some((42, 5)));
+    assert_eq!(reference_id(b"18446744073709551615)"), Some((u64::MAX, 20)));
+    assert_eq!(reference_id(b"18446744073709551616"), None);
+    assert_eq!(reference_id(b"+42"), None);
+    assert_eq!(reference_id(b""), None);
+}
+
 fn structure(
     b: &[u8],
     from: usize,
@@ -341,17 +366,10 @@ fn structure(
                 pos += 1;
             }
             b'#' => {
-                pos += 1;
-                let start = pos;
-                while b.get(pos).is_some_and(u8::is_ascii_digit) {
-                    pos += 1;
-                }
-                refs.push(
-                    std::str::from_utf8(&b[start..pos])
-                        .ok()
-                        .and_then(|s| s.parse().ok())
-                        .ok_or_else(|| P21Error::Parse("malformed reference".into()))?,
-                );
+                let (id, n) = reference_id(&b[pos + 1..])
+                    .ok_or_else(|| P21Error::Parse("malformed reference".into()))?;
+                refs.push(id);
+                pos += n + 1;
             }
             c if c.is_ascii_alphabetic() || c == b'_' => {
                 let start = pos;

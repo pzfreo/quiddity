@@ -106,6 +106,10 @@ impl<'a> Lex<'a> {
         }
     }
     fn peek(&mut self) -> Option<u8> {
+        let first = *self.bytes.first()?;
+        if first > b' ' && first != b'/' {
+            return Some(first);
+        }
         self.bytes = &self.bytes[p21::skip_blank(self.bytes, 0)?..];
         self.bytes.first().copied()
     }
@@ -248,11 +252,8 @@ impl<'a> Lex<'a> {
         }
         let valid = match c {
             b'#' => {
-                self.bytes = &self.bytes[1..];
-                let id = std::str::from_utf8(self.take(u8::is_ascii_digit))
-                    .ok()?
-                    .parse()
-                    .ok()?;
+                let (id, n) = streaming::reference_id(&self.bytes[1..])?;
+                self.bytes = &self.bytes[n + 1..];
                 let leaf = if let TypedRef(set) = k { set } else { &[][..] };
                 return Some(
                     levels == 0
@@ -317,12 +318,22 @@ impl<'a> Lex<'a> {
         let mut ok = true;
         for &part in parts {
             self.peek()?;
-            let name = self.word()?;
             let entity = ENTITIES.get(part as usize);
-            ok &= entity.is_some_and(|e| e.0.eq_ignore_ascii_case(name));
+            // The index already identified the keyword. Match its complete
+            // spelling and '(' together on the ordinary path.
+            if let Some(args) = entity
+                .and_then(|e| self.bytes.strip_prefix(e.0.as_bytes()))
+                .and_then(|rest| rest.strip_prefix(b"("))
+            {
+                self.bytes = args;
+            } else {
+                let name = self.word()?;
+                ok &= entity.is_some_and(|e| e.0.eq_ignore_ascii_case(name));
+                self.peek()?;
+                self.eat(b'(').then_some(())?;
+            }
             let slots = entity.map_or(&[][..], |e| e.1);
-            self.peek()?;
-            self.eat(b'(').then_some(())?;
+            let direction = REPAIR && entity.is_some_and(|e| e.0 == "DIRECTION");
             let mut i = 0;
             let mut repair_arity = None;
             self.peek()?;
@@ -330,12 +341,7 @@ impl<'a> Lex<'a> {
                 loop {
                     let slot = slots.get(i).copied().unwrap_or(EXTRA);
                     // Reader::raw_direction uses only the first three components.
-                    self.ratios_left = if REPAIR && i == 1 && name.eq_ignore_ascii_case("DIRECTION")
-                    {
-                        3
-                    } else {
-                        0
-                    };
+                    self.ratios_left = if direction && i == 1 { 3 } else { 0 };
                     // step-io accepts any value for BOOLEAN. FileIds also
                     // compares the written sense of edges and faces to the model.
                     if REPAIR && i < slots.len() && matches!(slot.0, Any) {
