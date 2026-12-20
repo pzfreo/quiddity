@@ -114,3 +114,43 @@ fn ed3_missing_terminator() {
         accepted(&change("DATA;", &format!("{entry}\nENDSEC;\nDATA;")), 10);
     }
 }
+
+#[test]
+fn scene_topology() {
+    for (old, new) in [
+        ("EDGE_CURVE('',#40,#42,#44,.T.)", "EDGE('',#40,#42)"),
+        (
+            "#39,.F.);",
+            "#861,.F.);\n#861=ORIENTED_EDGE('',*,*,#39,.T.);",
+        ),
+        (
+            "EDGE_LOOP('',(#38,#73,#101,#129))",
+            "POLY_LOOP('',(#41,#43,#76))",
+        ),
+        ("EDGE_LOOP('',(#38,#73,#101,#129))", "LOOP('')"),
+        (
+            "EDGE_LOOP('',(#38,#73,#101,#129))",
+            "VERTEX_LOOP('',#852);\n#852=VERTEX('')",
+        ),
+        ("VERTEX_POINT('',#41)", "VERTEX('')"),
+        ("CARTESIAN_POINT('',(-20.,-13.,10.))", "POINT('')"),
+        (
+            "PLANE('',#51)",
+            "SURFACE_OF_REVOLUTION('',#45,#960);\n#960=( AXIS1_PLACEMENT(#53) GEOMETRIC_REPRESENTATION_ITEM() PLACEMENT(#52) REPRESENTATION_ITEM('') )",
+        ),
+    ] {
+        refused(&change(old, new));
+    }
+}
+
+#[test]
+fn unplaced_surface() {
+    refused(&add(
+        BASE,
+        "#820=SHELL_BASED_SURFACE_MODEL('',(#821));
+#821=OPEN_SHELL('',(#35));
+#822=SHAPE_REPRESENTATION('',(#820),#699);
+#823=SHAPE_DEFINITION_REPRESENTATION(#824,#822);
+#824=PROPERTY_DEFINITION('','',#5);",
+    ));
+}

@@ -215,8 +215,13 @@ struct Chains {
 fn plans(
     graph: &BTreeMap<u64, RawEntity>,
     index: &Index,
-    check: &HashSet<u32>,
+    check: &mut HashSet<u32>,
+    verify_build: &mut bool,
 ) -> Result<(Vec<Plan>, Chains), StepError> {
+    let mut unowned: HashSet<_> = graph
+        .iter()
+        .filter_map(|(&id, e)| (name(e) == "SHELL_BASED_SURFACE_MODEL").then_some(id))
+        .collect();
     let mut pd_to_pds: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
     let mut pds_to_sdr: HashMap<u64, Vec<(u64, u64)>> = HashMap::new();
     let mut bridges: HashMap<u64, Vec<(u64, u64)>> = HashMap::new();
@@ -308,6 +313,9 @@ fn plans(
             .collect();
         surfaces.sort_unstable();
         surfaces.dedup();
+        for id in &surfaces {
+            unowned.remove(id);
+        }
         solids.extend(surfaces);
         if solids.is_empty() {
             assembly_chain.extend(visited);
@@ -373,6 +381,22 @@ fn plans(
             skeleton,
         });
     }
+    // An SDR may be for a property rather than a product. The scene
+    // distinguishes unplaced surface models from unrelated ones.
+    if !unowned.is_empty() {
+        *verify_build = true;
+        check.extend(
+            ids_of_kind(index, pds_to_sdr.keys().copied(), Kind::geometry)
+                .into_iter()
+                .map(|s| index.root_read(s)),
+        );
+    }
+    check.extend(
+        unowned
+            .into_iter()
+            .filter_map(|id| index.lookup(id))
+            .map(|s| index.root_read(s)),
+    );
     // A lone product has nothing to be shared with: its contexts stay in common, as for any
     // single-part file, and the assembly chain sees all its representations.
     let mut common_reps = HashSet::new();
@@ -649,7 +673,7 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
         }
     }
     let mut check = suspect_shapes(&index, &graph, findings.suspect);
-    let (plans, chains) = plans(&graph, &index, &check)?;
+    let (plans, chains) = plans(&graph, &index, &mut check, &mut findings.verify_build)?;
     // Without placed shapes the scene falls back to standalone solids. Let
     // part_definitions distinguish an orphan body from genuinely empty data.
     if plans.is_empty() {
@@ -1027,16 +1051,38 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
             Some((index.max_id, index.first_reserved)),
         )?;
         drop(bytes);
-        if products.is_empty() && !check.is_empty() {
-            if let Some(read) = build_any(&parsed, Scope::Placed)? {
-                part_definitions(read, &assemblies, &parsed.declared_units)?;
-            }
-        } else if plain_void || products.iter().any(|p| p.faces.is_empty()) {
+        if plain_void || products.iter().any(|p| p.faces.is_empty()) {
             build(&parsed, Scope::Placed)?;
-        } else if findings.verify_build && !check.is_empty() {
-            // FileIds verifies the original face and edge attributes, even
-            // when step-io kept the record. A productless file is still valid.
-            build_any(&parsed, Scope::Placed)?;
+        } else if (products.is_empty() || findings.verify_build)
+            && !check.is_empty()
+            && let Some(read) = build_any(&parsed, Scope::Placed)?
+        {
+            // Only checked shells retain their face lists. Use the scene's
+            // ownership checks and compare just those faces, never replacing
+            // a complete product with the partial placement document.
+            let parts = part_definitions(read, &assemblies, &parsed.declared_units)?;
+            for part in parts {
+                if let Some(product) = products
+                    .binary_search_by_key(&part.product_definition, |p| p.product_definition)
+                    .ok()
+                    .map(|i| &products[i])
+                    && !product
+                        .faces
+                        .iter()
+                        .copied()
+                        .filter(|&id| {
+                            index
+                                .lookup(id)
+                                .is_some_and(|s| check.contains(&index.root_read(s)))
+                        })
+                        .eq(part.faces)
+                {
+                    return Err(StepError::Incomplete(format!(
+                        "face list disagrees for product #{}",
+                        part.product_definition
+                    )));
+                }
+            }
         }
         place_products(
             &parsed.model,

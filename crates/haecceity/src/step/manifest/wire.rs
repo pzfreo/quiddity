@@ -587,10 +587,13 @@ impl Checks {
                     Kind::Frame => complex,
                     Kind::Shell => lex.empty_list,
                     Kind::Geometry => {
-                        owner[0] == code(false, "FACE")
-                            || complex
-                                && (owner.contains(&code(true, "VERTEX_POINT"))
-                                    || owner.contains(&code(true, "FACE")))
+                        matches!(
+                            ENTITIES.get(owner[0] as usize).map(|e| e.0),
+                            Some("FACE" | "EDGE" | "LOOP" | "POLY_LOOP" | "POINT" | "VERTEX")
+                        ) || complex
+                            && (owner.contains(&code(true, "VERTEX_POINT"))
+                                || owner.contains(&code(true, "FACE"))
+                                || owner.contains(&code(true, "AXIS1_PLACEMENT")))
                     }
                     _ => false,
                 };
@@ -691,6 +694,14 @@ impl Checks {
             let pos = i + 1;
             let detail = format!("{name} attribute {pos} references incompatible #{id} ({target})");
             found.defect = Some((from, detail));
+        }
+        // step-io's scene resolves only one ORIENTED_EDGE layer.
+        let oriented = code(false, "ORIENTED_EDGE");
+        for &(from, to) in &index.boundary {
+            if self.codes[from as usize] == oriented && self.codes[to as usize] == oriented {
+                found.suspect.push(from);
+                found.verify_build = true;
+            }
         }
         for &(edge, curve) in &self.closed {
             match self.closed_curve(index, curve, &found.weak_directions) {
