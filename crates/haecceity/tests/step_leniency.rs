@@ -120,6 +120,75 @@ mod manifest {
             };
         }
 
+        const FACE: &str = "#35 = ADVANCED_FACE('',(#36),#50,.F.);";
+        const EDGE: &str = "#39 = EDGE_CURVE('',#40,#42,#44,.T.);";
+        refused!(
+            w_face_extra_dangle,
+            FACE,
+            "#35 = ADVANCED_FACE('',(#36),#50,.F.,#99999);",
+            "dropped"
+        );
+        refused!(
+            w_face_extra_unknown,
+            FACE,
+            "#35 = ADVANCED_FACE('',(#36),#50,.F.,#90000);\n#90000 = FOO_BAR('x');",
+            "dropped"
+        );
+        refused!(
+            w_face_extra_broken,
+            FACE,
+            "#35 = ADVANCED_FACE('',(#36),#50,.F.,#90001);\n#90001 = CARTESIAN_POINT('',(1.,'x',2.));",
+            "dropped"
+        );
+        refused!(
+            w_edge_bool_dangle,
+            EDGE,
+            "#39 = EDGE_CURVE('',#40,#42,#44,#99999);",
+            "dropped"
+        );
+        refused!(
+            w_edge_bool_unknown,
+            EDGE,
+            "#39 = EDGE_CURVE('',#40,#42,#44,#90000);\n#90000 = FOO_BAR('x');",
+            "dropped"
+        );
+        refused!(
+            w_bound_extra_dangle_list,
+            "#36 = FACE_BOUND('',#37,.F.);",
+            "#36 = FACE_BOUND('',#37,.F.,(#99999));",
+            "dropped"
+        );
+
+        #[test]
+        fn w_face_extra_valid() {
+            check_translation(
+                &TRANSLATED.replace(FACE, "#35 = ADVANCED_FACE('',(#36),#50,.F.,#12);"),
+            );
+        }
+
+        fn styled_defect(value: &str) {
+            let valid = include_str!("../../../tests/fixtures/ap242/rules/valid.stp");
+            let source = valid.replace(
+                "#963=STYLED_ITEM('',(#962),#961);",
+                &format!("#963=STYLED_ITEM('',(#962),{value});"),
+            );
+            assert_ne!(source, valid);
+            let reason = scan(Cursor::new(source.as_bytes()), &ScanOptions::default())
+                .unwrap_err()
+                .to_string();
+            assert!(reason.contains("#963 STYLED_ITEM"), "{reason}");
+        }
+
+        #[test]
+        fn y_nop_styled_extra_dangle() {
+            styled_defect("#961,#99999");
+        }
+
+        #[test]
+        fn y_nop_styled_set_rep() {
+            styled_defect("SET_REPRESENTATION_ITEM((#12))");
+        }
+
         #[test]
         fn zero_products() {
             let header = TRANSLATED.split_once("DATA;").unwrap().0;

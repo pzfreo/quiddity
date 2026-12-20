@@ -80,7 +80,9 @@ impl Batch {
         let at = self.body.len();
         write!(self.body, "{record};").unwrap();
         let expected = Lex(&self.body.as_bytes()[at..])
-            .record(parts, |p, i, id| admits(parts, p, i, &[(id - 1) as u16]))
+            .record(parts, |p, i, id| {
+                id <= ENTITIES.len() as u64 && admits(parts, p, i, &[(id - 1) as u16])
+            })
             .unwrap_or_else(|| panic!("failed to lex {record}"));
         self.want.push((at, expected));
         self.total += 1;
@@ -92,7 +94,12 @@ impl Batch {
         let file = format!("{}{}ENDSEC;END-ISO-10303-21;", self.prefix, self.body);
         let (_, report) = step_io::read(file.as_bytes()).unwrap();
         let mut actual = vec![None; self.want.len()];
+        let mut extension_dropped = false;
         for (id, reason) in report.dropped {
+            if id == 999999 {
+                extension_dropped = true;
+                continue;
+            }
             assert!(
                 id as usize > ENTITIES.len(),
                 "witness {} #{}: {:?}",
@@ -102,6 +109,7 @@ impl Batch {
             );
             actual[id as usize - 1 - ENTITIES.len()] = Some(reason);
         }
+        assert!(extension_dropped);
         for ((at, expected), drop) in self.want.drain(..).zip(actual) {
             if expected != drop.is_none() {
                 if self.mismatches < 20 {
@@ -127,6 +135,7 @@ fn exhaustive_reader_contract() {
         writeln!(b.prefix, "#{}={};", n + 1, row(n as u16, &args)).unwrap();
         examples.push(args);
     }
+    b.prefix.push_str("#999999=UNSUPPORTED_TEST_RECORD();");
     b.flush();
     for (n, e) in ENTITIES.iter().enumerate() {
         let owner = n as u16;
@@ -134,9 +143,17 @@ fn exhaustive_reader_contract() {
         for len in 0..=args.len() {
             b.push(&[owner], &row(owner, &args[..len]));
         }
-        args.push("#1".into());
-        b.push(&[owner], &row(owner, &args));
-        args.pop();
+        for value in [
+            "#1",
+            "#999998",
+            "#999999",
+            "(#999998)",
+            "WRAPPED((#999999))",
+        ] {
+            args.push(value.into());
+            b.push(&[owner], &row(owner, &args));
+            args.pop();
+        }
         for (i, s) in e.1.iter().enumerate() {
             for value in [
                 "$",
@@ -148,6 +165,9 @@ fn exhaustive_reader_contract() {
                 ".F.",
                 ".BAD.",
                 "#1",
+                "#999998",
+                "#999999",
+                "WRAPPED((#999998))",
                 "()",
                 "(1)",
                 "(1.)",
@@ -169,6 +189,19 @@ fn exhaustive_reader_contract() {
                     Value::Ref => "()".to_string(),
                     _ => unreachable!(),
                 };
+                for target in (1..=ENTITIES.len()).chain([999998, 999999]) {
+                    let id = format!("#{target}");
+                    let inner = if matches!(kind, Value::Ref) {
+                        format!("({id})")
+                    } else {
+                        id
+                    };
+                    args[i] = format!("{tag}({inner})");
+                    for _ in 0..s.1 {
+                        args[i] = format!("({})", args[i]);
+                    }
+                    b.push(&[owner], &row(owner, &args));
+                }
                 for inner in [valid.as_str(), "$", "*", ".BAD."] {
                     args[i] = format!("{tag}({inner})");
                     for _ in 0..s.1 {
