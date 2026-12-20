@@ -3947,6 +3947,67 @@ pub(crate) mod tests {
         part
     }
 
+    // The probe covers t in [2, 4]. Its line must still resolve out to t = 16.
+    const ALONG_Y: V3 = [0., 1., 0.];
+
+    #[test]
+    fn probe_line_grazes_a_distant_bore() {
+        // Cast through the outer wall and the bore as one shell. The tangent
+        // at t = 10 leaves odd parity until a nudge moves the ray into the bore.
+        let part = compound([
+            box_part([-4., -9., 0.], [4., 5., 2.]),
+            cylinder_part(2., 0., 2.),
+        ]);
+        let rays = RayCaster::for_faces(&part, (0..part.faces.len()).collect());
+        let origin = [-2., -10., 1.];
+        let hits = rays.trimmed_hits(origin, ALONG_Y, 16.).unwrap();
+        assert_eq!(hits.iter().map(|h| h.t).collect::<Vec<_>>(), [1., 10., 15.]);
+        let spans = intervals_on(&rays, origin, ALONG_Y, 16., None).unwrap();
+        assert_eq!(spans.len(), 2);
+        assert!(spans[0].1 < 10. && spans[1].0 > 10.);
+        assert_eq!(overlap_length(&spans, &[(2., 4.)], None, 1e-9), 2.);
+    }
+
+    #[test]
+    fn probe_line_reaches_an_unintersectable_distant_face() {
+        let mut part = box_part([-1., 8., -1.], [1., 12., 1.]);
+        let far = RayCaster::for_solid(&part, 0)
+            .hits([0.; 3], ALONG_Y, 16.)
+            .unwrap()[1]
+            .face;
+        part.faces[far].surface = Surface::Other { kind: "TEST" };
+        let rays = RayCaster::for_solid(&part, 0);
+        assert_eq!(intervals_on(&rays, [0.; 3], ALONG_Y, 16., None), None);
+    }
+
+    #[test]
+    fn probe_line_merges_crossings_straddling_the_end() {
+        let (a, b) = (4. - 2e-10, 4. + 2e-10);
+        let part = compound([
+            box_part([-1., 2.5, -1.], [1., a, 1.]),
+            box_part([-1., b, -1.], [1., 7., 1.]),
+        ]);
+        let rays = RayCaster::for_faces(&part, (0..part.faces.len()).collect());
+        // Three distinct distances even after nudging. Planar cuts keep both
+        // senses at the narrow gap and record the alteration.
+        assert_eq!(intervals_on(&rays, [0.; 3], ALONG_Y, 16., None), None);
+        let state = CutState::default();
+        assert_eq!(
+            intervals_on(&rays, [0.; 3], ALONG_Y, 16., Some(&state)),
+            Some(vec![(2.5, a), (b, 7.)])
+        );
+        assert!(state.altered.get());
+    }
+
+    #[test]
+    fn probe_line_has_odd_parity_on_either_side() {
+        let part = box_part([-1., 1., -1.], [1., 15., 1.]);
+        let rays = RayCaster::for_solid(&part, 0);
+        let spans = intervals_on(&rays, [0.; 3], ALONG_Y, 16., None).unwrap();
+        assert_eq!(spans, [(1., 15.)]);
+        assert_eq!(overlap_length(&spans, &[(2., 4.)], None, 1e-9), 2.);
+    }
+
     #[test]
     fn tilted_cylinder_tip_between_sampling_lines_771() {
         let tilt = [
