@@ -2865,6 +2865,24 @@ impl Part {
                 };
                 return travel.abs() > span / 2.;
             }
+            // On an open spline the two ends of a loop can be far
+            // apart in u only because the shared vertex is a whole
+            // collapsed side. Closing along it adds no dv. In particular
+            // two meridians through both poles enclose a finite strip,
+            // not a turn about either pole.
+            if along_u
+                && !spans.1.is_finite()
+                && let [Some(lo), Some(hi)] = ends.1
+                && let (Some(a), Some(b)) = (lp.points.first(), lp.points.last())
+                && [lo, hi]
+                    .iter()
+                    .any(|&v| (a.1 - v).abs() <= 1e-9 && (b.1 - v).abs() <= 1e-9)
+                && [lo, hi]
+                    .iter()
+                    .all(|&v| lp.points.iter().any(|p| (p.1 - v).abs() <= 1e-9))
+            {
+                return false;
+            }
             lp.points
                 .first()
                 .zip(lp.points.last())
