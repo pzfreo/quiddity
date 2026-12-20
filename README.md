@@ -122,7 +122,7 @@ For a part with a counterbored hole, `quiddity part.step` includes:
 ```
 
 That record is one entry of the output's `document`, the versioned form to build on
-(`quiddity-rust/recognition/6`; the identifier keeps its original name):
+(`quiddity-rust/recognition/7`; the identifier keeps its original name):
 
 - **`records`**: one entry per feature. Each gives its family, the STEP faces it is made of,
   its measured parameters, and whether its evidence is `verified` or `unproved`.
@@ -133,7 +133,7 @@ That record is one entry of the output's `document`, the versioned form to build
 Every coordinate and direction is in the file's own coordinates. quiddity finds the part's
 natural orientation itself, so a part rotated in its file is recognised the same way.
 
-What each field means: [schema 6](docs/recognition-6.md), [face accounting](docs/face-accounting.md),
+What each field means: [schema 7](docs/recognition-7.md), [face accounting](docs/face-accounting.md),
 and [the trust contract](docs/recognition-trust.md), which says what `verified` does and
 doesn't promise.
 
@@ -276,6 +276,6 @@ how the test suite and regression snapshots work. Contributions are taken under
 ## History
 
 This repository was called quiddity-rust until 2026-11-03; identifiers such as
-`quiddity-rust/recognition/6` keep that name. It began as a port of the Python quiddity
+`quiddity-rust/recognition/7` keep that name. It began as a port of the Python quiddity
 library (now [pzfreo/quiddity-python](https://github.com/pzfreo/quiddity-python)), which it no
 longer depends on; the archived comparison is in [docs/history](docs/history/python-parity.md).

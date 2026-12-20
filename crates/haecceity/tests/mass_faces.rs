@@ -2125,6 +2125,243 @@ fn coincident_rational_control_rows_can_enclose_area() {
     relative(part.face_mass(0).unwrap()[0], area, 1e-11);
 }
 
+/// The cone continues past its tip at v = 3/4. The seam, used twice,
+/// identifies which end of the rim's parameter strip closes at a point.
+#[test]
+fn a_seam_to_an_interior_apex_orients_the_rim() {
+    use haecceity::brep::{Edge, Face, Loop};
+    use haecceity::nurbs::NurbsSurface;
+    use std::f64::consts::{FRAC_1_SQRT_2, PI};
+    let ring = [
+        (1., 0.),
+        (1., 1.),
+        (0., 1.),
+        (-1., 1.),
+        (-1., 0.),
+        (-1., -1.),
+        (0., -1.),
+        (1., -1.),
+        (1., 0.),
+    ];
+    let net = ring
+        .map(|(x, y)| vec![[3. * x, 3. * y, 0.], [-x, -y, 4.]])
+        .to_vec();
+    let weights = (0..9)
+        .map(|i| vec![if i % 2 == 0 { 1. } else { FRAC_1_SQRT_2 }; 2])
+        .collect();
+    let surface = NurbsSurface::new(
+        2,
+        1,
+        net,
+        weights,
+        vec![0., 0., 0., 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1., 1., 1.],
+        vec![0., 0., 1., 1.],
+    )
+    .unwrap();
+    let rim = geom::Curve::Circle {
+        frame: geom::Frame::new([0.; 3], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]),
+        radius: 3.,
+    };
+    let a = [3., 0., 0.];
+    let tip = [0., 0., 3.];
+    let samples = haecceity::sampling::sample_edge(&rim, a, a, true, true);
+    let edges = vec![
+        Edge::new(
+            geom::Curve::Line {
+                origin: tip,
+                dir: geom::unit(geom::sub(a, tip)).unwrap(),
+            },
+            tip,
+            a,
+            (0, 1),
+            true,
+            vec![tip, a],
+        ),
+        Edge::new(rim, a, a, (1, 1), true, samples),
+    ];
+    let mut uses = vec![(0, true), (1, true), (0, false)];
+    for _ in 0..3 {
+        let face = Face::new(
+            geom::Surface::Freeform {
+                kind: "BSPLINE",
+                surface: Box::new(surface.clone()),
+            },
+            vec![Loop::new(uses.clone())],
+        );
+        let part = haecceity::Part::new(vec![face], edges.clone(), vec![]);
+        let [area, flux] = part.face_mass(0).unwrap();
+        relative(area, 9. * PI * 2_f64.sqrt(), 1e-11);
+        relative(flux, 27. * PI, 1e-11);
+        relative(part.face_moments(0).unwrap().area, area, 1e-11);
+        uses.rotate_left(1);
+    }
+}
+
+/// A quadratic hemisphere and the actual boundary curves of its control net.
+/// The seam's two uses coincide in space but are one turn apart in u.
+#[test]
+fn a_spline_rim_with_a_doubled_seam_reaches_the_pole() {
+    use haecceity::brep::{Edge, Face, Loop};
+    use haecceity::nurbs::{NurbsCurve, NurbsSurface};
+    use std::f64::consts::{FRAC_1_SQRT_2 as W, PI};
+    let a = [1., 0., 0.];
+    let pole = [0., 0., 1.];
+    let circle = vec![
+        a,
+        [1., 1., 0.],
+        [0., 1., 0.],
+        [-1., 1., 0.],
+        [-1., 0., 0.],
+        [-1., -1., 0.],
+        [0., -1., 0.],
+        [1., -1., 0.],
+        a,
+    ];
+    let u = vec![0., 0., 0., 1., 1., 2., 2., 3., 3., 4., 4., 4.];
+    let v = vec![0., 0., 0., 1., 1., 1.];
+    let w = vec![1., W, 1., W, 1., W, 1., W, 1.];
+    let surface = NurbsSurface::new(
+        2,
+        2,
+        circle
+            .iter()
+            .map(|&p| vec![p, geom::add(p, pole), pole])
+            .collect(),
+        w.iter().map(|&x| vec![x, x * W, x]).collect(),
+        u.clone(),
+        v.clone(),
+    )
+    .unwrap();
+    let edge = |curve, end, j| {
+        let curve = geom::Curve::Nurbs(curve);
+        let samples = haecceity::sampling::sample_edge(&curve, a, end, true, j == 0);
+        Edge::new(curve, a, end, (0, j), true, samples)
+    };
+    let rim = edge(NurbsCurve::new(2, circle, w, u).unwrap(), a, 0);
+    let seam = edge(
+        NurbsCurve::new(2, vec![a, [1., 0., 1.], pole], vec![1., W, 1.], v).unwrap(),
+        pole,
+        1,
+    );
+    let face = Face::new(
+        geom::Surface::Freeform {
+            kind: "BSPLINE",
+            surface: Box::new(surface),
+        },
+        vec![Loop::new(vec![(1, false), (0, true), (1, true)])],
+    );
+    let part = haecceity::Part::new(vec![face], vec![rim, seam], vec![]);
+    let [area, flux] = part.face_mass(0).unwrap();
+    relative(area, 2. * PI, 1e-11);
+    relative(flux, 2. * PI, 1e-11);
+    relative(part.face_moments(0).unwrap().area, area, 1e-11);
+}
+
+/// Rotate the two complementary circular segments about their chord.
+/// The same carrier can produce either the lemon or the spindle.
+#[test]
+fn a_doubled_meridian_selects_one_sheet_of_a_revolved_circle() {
+    use std::f64::consts::PI;
+    let (header, _) = INNER_BAND.split_once("#19=").unwrap();
+    let (r, h) = (5_f64, 3_f64);
+    for d in [-4_f64, 4.] {
+        let text = format!(
+            "{header}
+#19=AXIS1_PLACEMENT('',#15,#16);
+#20=CARTESIAN_POINT('',({d:?},0.,0.));
+#21=DIRECTION('',(0.,-1.,0.));
+#22=DIRECTION('',({x:?},0.,-0.6));
+#23=AXIS2_PLACEMENT_3D('',#20,#21,#22);
+#24=CIRCLE('',#23,{r:?});
+#25=SURFACE_OF_REVOLUTION('',#24,#19);
+#26=CARTESIAN_POINT('',(0.,0.,-{h:?}));
+#27=CARTESIAN_POINT('',(0.,0.,{h:?}));
+#28=VERTEX_POINT('',#26);
+#29=VERTEX_POINT('',#27);
+#30=EDGE_CURVE('',#28,#29,#24,.T.);
+#31=ORIENTED_EDGE('',*,*,#30,.F.);
+#32=ORIENTED_EDGE('',*,*,#30,.T.);
+#33=EDGE_LOOP('',(#31,#32));
+#34=FACE_OUTER_BOUND('',#33,.T.);
+#35=ADVANCED_FACE('',(#34),#25,.T.);
+#36=CLOSED_SHELL('',(#35));
+#37=MANIFOLD_SOLID_BREP('',#36);
+#38=ADVANCED_BREP_SHAPE_REPRESENTATION('',(#18,#37),#14);
+#39=SHAPE_DEFINITION_REPRESENTATION(#9,#38);
+ENDSEC;
+END-ISO-10303-21;",
+            x = -d / r
+        );
+        let part = haecceity::read_step(text.as_bytes()).unwrap();
+        let angle = (-d / r).acos();
+        let area = 4. * PI * r * (h + d * angle);
+        let volume = 2. * PI * (2. * h.powi(3) / 3. + d * (r * r * angle + d * h));
+        let (v, a) = part.solid_mass(0).unwrap();
+        relative(v, volume, 1e-11);
+        relative(a, area, 1e-11);
+        relative(part.face_moments(0).unwrap().area, area, 1e-11);
+    }
+}
+
+/// A unit sphere in rational quadrants. The two outer u knots are
+/// outside the active range. Its end basis functions still interpolate.
+#[test]
+fn a_closed_spline_can_have_knots_beyond_its_seam() {
+    use haecceity::brep::{Face, Loop, Solid};
+    use haecceity::nurbs::NurbsSurface;
+    use std::f64::consts::{FRAC_1_SQRT_2 as W, PI};
+    let ring = [
+        (1., 0.),
+        (1., 1.),
+        (0., 1.),
+        (-1., 1.),
+        (-1., 0.),
+        (-1., -1.),
+        (0., -1.),
+        (1., -1.),
+        (1., 0.),
+    ];
+    let net = ring
+        .map(|(x, y)| {
+            vec![
+                [0., 0., -1.],
+                [x, y, -1.],
+                [x, y, 0.],
+                [x, y, 1.],
+                [0., 0., 1.],
+            ]
+        })
+        .to_vec();
+    let weights = (0..9)
+        .map(|i| {
+            let w = if i % 2 == 0 { 1. } else { W };
+            vec![w, w * W, w, w * W, w]
+        })
+        .collect();
+    let surface = NurbsSurface::new(
+        2,
+        2,
+        net,
+        weights,
+        vec![-1., 0., 0., 1., 1., 2., 2., 3., 3., 4., 4., 5.],
+        vec![-1., -1., -1., 0., 0., 1., 1., 1.],
+    )
+    .unwrap();
+    let mut pole = Loop::new(vec![]);
+    pole.vertex = Some([0., 0., -1.]);
+    let face = Face::new(
+        geom::Surface::Freeform {
+            kind: "BSPLINE",
+            surface: Box::new(surface),
+        },
+        vec![pole],
+    );
+    let part = haecceity::Part::new(vec![face], vec![], vec![Solid::new(vec![0])]);
+    let (volume, area) = part.solid_mass(0).unwrap();
+    relative(area, 4. * PI, 1e-11);
+    relative(volume, 4. * PI / 3., 1e-11);
+}
+
 /// #791. Both top faces are graphs over rectangles with a rectangular
 /// cutout. The case integrals use z = 1/2 + 3x²/10 + y/10, plus x^(3/2)/1000
 /// on the pierced block. The carrier continues onto a second sheet.

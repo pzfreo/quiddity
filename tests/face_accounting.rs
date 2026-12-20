@@ -228,7 +228,7 @@ fn ctc01_e1_accounting_records_and_main_correspondence() {
         .join("tests/fixtures/ap242/nist/nist_ctc_01_asme1_ap242-e1.stp.gz");
     let (output, _) = quiddity::serve::recognise_file(path.to_str().unwrap()).unwrap();
     let doc = &output.document;
-    assert_eq!(doc.schema_version, "quiddity-rust/recognition/6");
+    assert_eq!(doc.schema_version, "quiddity-rust/recognition/7");
     use quiddity::recognition::BodyReason;
     assert_eq!(check(doc), [97, 20, 0, 0, 20, 0]);
     // Main had 90 feature faces; the V-notch flanks (11, 13, 15, 17), the through-notch
@@ -392,9 +392,9 @@ fn ctc01_e1_accounting_records_and_main_correspondence() {
     // checks, so retag it to serve as the old revision for the matcher; real callers
     // re-fingerprint stored /3 data from its geometry instead (#254).
     assert_eq!(old.fingerprint_version, "quiddity-rust/fingerprint/3");
-    old.fingerprint_version = "quiddity-rust/fingerprint/5".into();
+    old.fingerprint_version = "quiddity-rust/fingerprint/6".into();
     let new = &output.recognition.fingerprints;
-    assert_eq!(new.fingerprint_version, "quiddity-rust/fingerprint/5");
+    assert_eq!(new.fingerprint_version, "quiddity-rust/fingerprint/6");
     let by_id = |id: &str| new.features.iter().find(|f| f.id == id);
     // For #127, every old blend is an audited, fully proved concave-fillet move,
     // not an ordinal shift. Pin the exact old/new ids, face and radius against the

@@ -2418,6 +2418,7 @@ fn freeform_surface(out: &mut Out, r: FreeformSurface) -> FreeformSurface {
         construction_kind,
         construction_axis,
         construction_vector,
+        continuity_group_id,
         continuity_group,
         continuity_links,
         offset_partner,
@@ -2443,6 +2444,7 @@ fn freeform_surface(out: &mut Out, r: FreeformSurface) -> FreeformSurface {
         // A parameter direction (`u` or `v`), not a direction in space.
         construction_axis,
         construction_vector: construction_vector.map(|d| out.direction(d)),
+        continuity_group_id,
         continuity_group,
         continuity_links: continuity_links.into_iter().map(continuity_link).collect(),
         offset_partner,

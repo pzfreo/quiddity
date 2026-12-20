@@ -12,20 +12,24 @@ use crate::kernel::brep::{Arc, Part};
 use crate::kernel::geom::{self, Surface, V3};
 use crate::kernel::py;
 
-/// Fingerprint format version. It changes only when the *format* changes (a field added,
-/// removed or given another meaning); a change that only moves measured values (a face's area,
+/// Format version for fingerprints and the recognition result read by correspondence.
+/// A change that only moves measured values (a face's area,
 /// centroid or normal) does not bump it. `correspond` reads every format in
 /// [`READABLE_VERSIONS`] and compares measured fields across versions at the looser
 /// `Thresholds::cross_version_rel`; a version outside the list is refused, and its fingerprints
 /// are re-made from the geometry, never migrated (#254).
-pub const FINGERPRINT_VERSION: &str = "quiddity-rust/fingerprint/5";
+///
+/// Version 6 makes older readers refuse recognition/7 without changing any measurements.
+/// They read only the fingerprints of a saved recognition result.
+pub const FINGERPRINT_VERSION: &str = "quiddity-rust/fingerprint/6";
+const VERSION_5: &str = "quiddity-rust/fingerprint/5";
 
 /// What [`Fingerprints::producer`] is set to: this quiddity.
 pub const PRODUCER: &str = concat!("quiddity ", env!("CARGO_PKG_VERSION"));
 
 /// The earlier formats `correspond` still reads, besides [`FINGERPRINT_VERSION`]. `/4` differs
 /// from `/5` only in some measured values (0.5.6 measured faces on the STEP-selected boundary).
-pub const READABLE_VERSIONS: &[&str] = &["quiddity-rust/fingerprint/4"];
+pub const READABLE_VERSIONS: &[&str] = &[VERSION_5, "quiddity-rust/fingerprint/4"];
 
 /// The fingerprints of one recognition result.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -68,6 +72,13 @@ impl Fingerprints {
             }
         }
         out
+    }
+
+    pub(super) fn can_merge_legacy_families(&self) -> bool {
+        matches!(
+            self.fingerprint_version.as_str(),
+            FINGERPRINT_VERSION | VERSION_5
+        )
     }
 
     pub fn new(scale: f64) -> Self {
@@ -1035,7 +1046,7 @@ pub const FAMILIES: &[FamilyFingerprint] = &[
             ("offset_basis", Trait),
             // Face indices, which a revision renumbers.
             ("face", Ignored),
-            ("continuity_group", Ignored),
+            ("continuity_group_id", Ignored),
             ("continuity_links[].other_face", Ignored),
             ("offset_partner", Ignored),
         ],
@@ -1444,7 +1455,7 @@ pub(crate) fn merge_fingerprint(f: &mut FeatureFingerprint) {
 /// Match the oriented namespaces of raw (unpublished) fingerprints against the merged families.
 /// Keep old IDs so saved references can follow the resulting correspondence pairs.
 pub(crate) fn merge_legacy_families(fingerprints: &mut Fingerprints) {
-    if fingerprints.fingerprint_version == FINGERPRINT_VERSION {
+    if fingerprints.can_merge_legacy_families() {
         for f in &mut fingerprints.features {
             merge_fingerprint(f);
         }
