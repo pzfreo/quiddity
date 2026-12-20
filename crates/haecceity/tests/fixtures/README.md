@@ -389,6 +389,15 @@ spherical cap of radius 60 mm (centre (0, 0, −54), rim radius 36 mm at z = −
 area 1440π = 4523.89342117) closed by a seam meridian edge used twice in face 0's loop, and its
 planar base disc (face 1, area 1296π = 4071.50407905).
 
+## Folded B-spline faces (#791)
+
+Both STEP fixtures are gzip-compressed Open CASCADE 8.0 builds of the
+[bmander/brep-bench](https://github.com/bmander/brep-bench) cases at
+`d75971ae`. The case definitions supply the reference integrals.
+
+- `folded-patch-notched-at-its-rim.step.gz` from `bmander/brep-bench`, case `nurbs/folded-patch-notched-at-its-rim`, MIT OR Apache-2.0.
+- `patch-over-a-near-layer-pierced.step.gz` from `bmander/brep-bench`, case `nurbs/patch-over-a-near-layer-pierced`, MIT OR Apache-2.0.
+
 ## Full turns of conics (#787)
 
 All 13 STEP files in `revolved/` are original Quiddity fixtures under Apache-2.0.
