@@ -61,6 +61,14 @@ struct Crossing {
     uv: Option<(f64, f64)>,
 }
 
+/// Exact signed coordinate axes, in local frame order.
+fn axes(frame: &geom::Frame) -> Option<[usize; 3]> {
+    let [x, y, z] = [frame.x, frame.y, frame.z].map(|v| v.map(f64::abs));
+    let [i, j, k] = [x, y, z].map(geom::dominant_axis);
+    let unit = |a| [0, 1, 2].map(|b| if a == b { 1. } else { 0. });
+    (i != j && j != k && k != i && [x, y, z] == [i, j, k].map(unit)).then_some([i, j, k])
+}
+
 enum Node {
     Leaf(Vec<usize>),
     Split(Box<Bounds>, Box<Node>, Box<Bounds>, Box<Node>),
@@ -73,6 +81,14 @@ pub(super) struct RayEdges {
     boxes: Vec<Bounds>,
     runs: Vec<Vec<Bounds>>,
     cracks: Vec<std::sync::OnceLock<f64>>,
+    /// Geometry-only cylinder trim checks, shared across probe passes.
+    walls: std::sync::OnceLock<Box<[WallChecks]>>,
+}
+
+#[derive(Debug, Default)]
+struct WallChecks {
+    full: std::sync::OnceLock<bool>,
+    clearance: std::sync::OnceLock<Option<f64>>,
 }
 
 /// The boxes of the faces rays meet, indexed by part face number.
@@ -208,6 +224,7 @@ impl<'a> RayCaster<'a> {
                 })
                 .collect(),
             runs: part.edges.iter().map(|e| runs(&e.samples)).collect(),
+            walls: std::sync::OnceLock::new(),
             cracks: (0..part.edges.len())
                 .map(|_| std::sync::OnceLock::new())
                 .collect(),
@@ -399,6 +416,73 @@ impl<'a> RayCaster<'a> {
         false
     }
 
+    fn wall_checks(&self, i: usize) -> Option<&WallChecks> {
+        let edges = self.part.ray_edges.get()?;
+        edges
+            .walls
+            .get_or_init(|| {
+                (0..self.part.faces.len())
+                    .map(|_| WallChecks::default())
+                    .collect()
+            })
+            .get(i)
+    }
+
+    // The run boxes bound the sampled deviations without projecting
+    // the rims. Cache the maximum over the wall: only edge_tol and the
+    // two root positions vary between casters or lines.
+    fn wall_clearance(&self, i: usize, frame: &geom::Frame, radius: f64) -> Option<f64> {
+        let [x, y, _] = axes(frame)?;
+        let mut clearance = 0_f64;
+        let edges = self.part.faces[i].loops.iter().flat_map(|lp| &lp.edges);
+        for &(e, _) in edges {
+            let b = &self.edge_boxes[e];
+            let runs = &self.edge_runs[e];
+            if runs.is_empty() {
+                return None;
+            }
+            // Nearest and farthest squared radii of every run. Keep ample
+            // slack for projecting to the surface and back, and refuse
+            // coordinates large enough to risk overflow in squared distances.
+            let mut near = f64::INFINITY;
+            let mut far = 0.0_f64;
+            for r in runs {
+                let range = |k: usize| {
+                    let a = r.min[k] - frame.origin[k];
+                    let b = frame.origin[k] - r.max[k];
+                    (a.max(b).max(0.).powi(2), a.min(b).powi(2))
+                };
+                let (u, v) = (range(x), range(y));
+                near = near.min(u.0 + v.0);
+                far = far.max(u.1 + v.1);
+            }
+            let slack = |p: V3| run_slack(b) + run_slack(&Bounds { min: p, max: p });
+            // Include the radius in the rounding allowance even when the
+            // samples themselves are much closer to the axis.
+            let deviation = (radius - near.sqrt()).max(far.sqrt() - radius)
+                + slack(frame.origin)
+                + 1e-9 * radius;
+            let mut crack = deviation;
+            for &f in &self.part.edge_faces()[e] {
+                if f == i {
+                    continue;
+                }
+                let Surface::Plane { frame: p } = &self.part.faces[f].surface else {
+                    return None;
+                };
+                let [_, _, k] = axes(p)?;
+                let offset = (b.max[k] - p.origin[k]).max(p.origin[k] - b.min[k]);
+                crack = crack.max(offset + slack(p.origin));
+            }
+            let pad = crack.max(OVERSHOOT_BANDS * (COORD_FLOOR + deviation));
+            if !(0.0..=1e100).contains(&pad) {
+                return None;
+            }
+            clearance = clearance.max(pad);
+        }
+        Some(clearance)
+    }
+
     /// The hits that lie on their faces' trimmed regions themselves, not merely within the
     /// tolerance of an edge: the crossings that bound material along a line. A line passing an
     /// edge at a distance sees one face or the other there, never both and never neither. A
@@ -406,7 +490,6 @@ impl<'a> RayCaster<'a> {
     /// circle where a blend meets a face tangentially) meets it at that one point and does not
     /// pass through it: whatever the line crosses there belongs to the faces across the edge.
     pub fn trimmed_hits(&self, origin: V3, dir: V3, t_max: f64) -> Option<Vec<Hit>> {
-        let (crossings, _) = self.crossings(origin, dir, t_max)?;
         let on_trim = |c: &Crossing| match c.contact {
             Contact::Edge { inside } => {
                 let q = geom::add(origin, geom::scale(dir, c.hit.t));
@@ -414,6 +497,65 @@ impl<'a> RayCaster<'a> {
             }
             _ => true,
         };
+        let clear = |i: usize, qs: [V3; 2], frame: &geom::Frame, radius: f64| {
+            let Some(checks) = self.wall_checks(i) else {
+                return false;
+            };
+            let Some(bound) = *checks
+                .clearance
+                .get_or_init(|| self.wall_clearance(i, frame, radius))
+            else {
+                return false;
+            };
+            let pad = bound + self.edge_tol;
+            self.part.faces[i]
+                .loops
+                .iter()
+                .flat_map(|lp| &lp.edges)
+                .all(|&(e, _)| qs.iter().all(|&q| !self.edge_boxes[e].contains(q, pad)))
+        };
+        // On a single split the extra traversal costs more than it saves.
+        if self.faces.len() > 2 * LEAF && self.intersectable {
+            let mut hits = Vec::new();
+            let mut ordinary = Vec::new();
+            let fallback = self.near_first(origin, dir, t_max, |i| {
+                let surface = &self.part.faces[i].surface;
+                if let Surface::Cylinder { frame, radius } = surface
+                    && self.part.cache[i].edge_deviation.get().is_none()
+                    && *radius > 0.
+                    && let Some((ts, false)) = surface.ray_hits(origin, dir, t_max)
+                    && let [a, b] = ts[..]
+                    && let qs = [a, b].map(|t| geom::add(origin, geom::scale(dir, t)))
+                    && clear(i, qs, frame, *radius)
+                {
+                    let domain = self.part.domain(i);
+                    for (q, t) in qs.into_iter().zip([a, b]) {
+                        if let Some((u, v)) = surface.parameters(q, None)
+                            && domain.is_some_and(|d| d.contains(u, v))
+                        {
+                            hits.push(Hit { t, face: i });
+                        }
+                    }
+                    return false;
+                }
+                !matches!(surface, Surface::Cylinder { .. } | Surface::Plane { .. })
+                    || self
+                        .face_crossings(i, (origin, dir, t_max), &mut ordinary, &mut false)
+                        .is_none()
+            });
+            // A band can yield to a crossing on another face. Resolve those
+            // together in the original traversal, before filtering edge touches.
+            if !fallback
+                && !ordinary
+                    .iter()
+                    .any(|c| matches!(c.contact, Contact::Band(..)))
+            {
+                hits.extend(ordinary.into_iter().filter(on_trim).map(|c| c.hit));
+                hits.sort_unstable_by(crossing_order);
+                return Some(hits);
+            }
+        }
+        let (crossings, _) = self.crossings(origin, dir, t_max)?;
         Some(
             crossings
                 .into_iter()
@@ -421,6 +563,217 @@ impl<'a> RayCaster<'a> {
                 .map(|c| c.hit)
                 .collect(),
         )
+    }
+
+    /// Prepare parallel box probes. Outside the box we need parity, not the
+    /// individual endpoints of isolated pairs. Keep all other faces, including
+    /// the end walls: their actual crossings give the parity at the box start.
+    pub(super) fn ranged_hits(
+        &self,
+        probe: Bounds,
+        dir: V3,
+        start: f64,
+        reach: f64,
+    ) -> Option<impl Fn(V3) -> Option<Vec<Hit>> + '_> {
+        let y = geom::dominant_axis(dir.map(f64::abs));
+        if !self.intersectable
+            || dir.map(f64::abs) != [0, 1, 2].map(|k| if k == y { 1. } else { 0. })
+        {
+            return None;
+        }
+        let misses = |b: &Bounds, pad: f64| {
+            (0..3)
+                .any(|k| k != y && (probe.max[k] < b.min[k] - pad || probe.min[k] > b.max[k] + pad))
+        };
+        let mut kept = Vec::new();
+        let mut pairs = Vec::new();
+        let at = |v: f64| v * dir[y] - start;
+        let (a, b) = (at(probe.min[y]), at(probe.max[y]));
+        let (lo, hi) = (a.min(b), a.max(b));
+        for &i in &self.faces {
+            if misses(&self.face_boxes[i], self.edge_tol) {
+                continue;
+            }
+            if let Surface::Cylinder { frame, radius: r } = self.part.faces[i].surface {
+                let t = at(frame.origin[y]);
+                let (l, h) = (t - 1.1 * r, t + 1.1 * r);
+                if h < lo || l > hi {
+                    // In this scale range, the quadratic has a=1, |b| <=
+                    // 2e4 r and discriminant >= .76 r². Even cancellation
+                    // costs < 1e-5 r², far from the 1e-12 relative graze
+                    // test. Both roots lie strictly inside [l,h].
+                    let [x, j, z] = axes(&frame)?;
+                    let (bottom, top) = self.part.domain(i)?.v_range();
+                    if !(l > 0.
+                        && h < reach
+                        && reach < 1e4 * r
+                        && r > 64. * self.edge_tol
+                        && r < 1e50
+                        && frame.origin.iter().all(|v| v.abs() < 1e5 * r)
+                        && j == y
+                        && [probe.min, probe.max].iter().all(|&p| {
+                            let v = frame.to_local(p)[2];
+                            (p[x] - frame.origin[x]).abs() < 0.9 * r && bottom < v && v < top
+                        })
+                        && self.part.faces[i]
+                            .loops
+                            .iter()
+                            .flat_map(|lp| &lp.edges)
+                            .all(|&(e, _)| misses(&self.edge_boxes[e], r / 16.)))
+                    {
+                        return None;
+                    }
+                    if !self
+                        .wall_checks(i)?
+                        .full
+                        .get_or_init(|| self.full_wall(i, [x, y, z]))
+                    {
+                        return None;
+                    }
+                    pairs.push((l, h));
+                    continue;
+                }
+            }
+            kept.push(i);
+        }
+        pairs.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        if pairs.is_empty() || pairs.windows(2).any(|w| w[1].0 - w[0].1 <= self.edge_tol) {
+            return None;
+        }
+        // One exclusion range on each side. No per-line walk of the pairs.
+        let split = pairs.partition_point(|p| p.1 < lo);
+        let omitted = [&pairs[..split], &pairs[split..]].map(|side| {
+            Some((
+                side.first()?.0 - self.edge_tol,
+                side.last()?.1 + self.edge_tol,
+            ))
+        });
+        Some(move |origin: V3| {
+            if origin[y] != start * dir[y]
+                || !(0..3).all(|k| k == y || (probe.min[k]..=probe.max[k]).contains(&origin[k]))
+            {
+                return None;
+            }
+            let p = geom::add(origin, geom::scale(dir, lo));
+            // In particular, a flush planar face vetoes every line.
+            // Find it before intersecting any of the other kept faces.
+            for &i in &kept {
+                if self.face_boxes[i].contains(p, self.edge_tol) {
+                    let Surface::Cylinder { frame, radius } = self.part.faces[i].surface else {
+                        return None;
+                    };
+                    let q = frame.to_local(p);
+                    if (q[0].hypot(q[1]) - radius).abs() <= self.edge_tol
+                        || self.part.faces[i]
+                            .loops
+                            .iter()
+                            .flat_map(|lp| &lp.edges)
+                            .any(|&(e, _)| self.edge_boxes[e].contains(p, self.edge_tol))
+                    {
+                        return None;
+                    }
+                }
+            }
+            let mut out = Vec::new();
+            let mut along = false;
+            for &i in &kept {
+                if ray_meets_box(origin, dir, reach, &self.face_boxes[i], self.edge_tol) {
+                    self.face_crossings(i, (origin, dir, reach), &mut out, &mut along)?;
+                }
+            }
+            // A band might yield to an omitted crossing. A coincidence
+            // could turn two crossings into one. Let the full line decide.
+            if along
+                || !out.len().is_multiple_of(2)
+                || out.iter().any(|c| {
+                    c.tangent
+                        || c.contact != Contact::Interior
+                        || (c.hit.t - hi).abs() <= self.edge_tol
+                        || omitted
+                            .iter()
+                            .flatten()
+                            .any(|&(a, b)| a <= c.hit.t && c.hit.t <= b)
+                })
+            {
+                return None;
+            }
+            out.sort_unstable_by(|a, b| crossing_order(&a.hit, &b.hit));
+            if out
+                .windows(2)
+                .any(|w| w[1].hit.t - w[0].hit.t <= self.edge_tol)
+            {
+                return None;
+            }
+            Some(out.into_iter().map(|c| c.hit).collect())
+        })
+    }
+
+    /// Both transverse roots are inside the actual UV trim and clear of
+    /// every contact and overshoot band. Check once for the whole bundle.
+    fn full_wall(&self, i: usize, [x, y, z]: [usize; 3]) -> bool {
+        let Surface::Cylinder { frame, radius: r } = self.part.faces[i].surface else {
+            return false;
+        };
+        let Some([lp]) = self.part.uv_loops(i) else {
+            return false;
+        };
+        let Some(d) = self.part.domain(i) else {
+            return false;
+        };
+        let (bottom, top) = d.v_range();
+        // We rely on FaceDomain::contains being constant in the open
+        // rim-to-rim rectangle, away from the seam. Its +v ray can only
+        // cross the top rim: every segment below is on a rim or the seam.
+        // Short steps wrap shared endpoints identically. Both roots are
+        // > .4 rad from the seam. Check the centre and just inside both
+        // ends of each rim as a guard against changes to containment.
+        let seam = |u: f64| u == 0. || u.abs() == std::f64::consts::TAU;
+        if lp.points.first() != lp.points.last()
+            || !d.contains(std::f64::consts::PI, 0.5 * (top + bottom))
+            || ![0.4, std::f64::consts::TAU - 0.4]
+                .iter()
+                .all(|&u| d.contains(u, bottom.next_up()) && d.contains(u, top.next_down()))
+            || !lp.points.windows(2).fold(true, |ok, w| {
+                let [(u, v), (a, b)] = [w[0], w[1]];
+                ok & (u.abs() <= 7.)
+                    & ((u - a).abs() < 1.)
+                    & (((v == b) & ((v == bottom) | (v == top))) | ((u == a) & seam(u)))
+            })
+        {
+            return false;
+        }
+        // Bound the sampled radial error by r/128 and require planar
+        // neighbours equally close. r/16 covers both edge_tol + crack
+        // and four times (COORD_FLOOR + deviation), including rounding.
+        for e in self.part.face_edges(i) {
+            let b = &self.edge_boxes[e];
+            if b.min[z].abs().max(b.max[z].abs()) > 1e5 * r
+                || !self.part.edges[e].samples.iter().fold(true, |ok, p| {
+                    let d = (p[x] - frame.origin[x]).powi(2) + (p[y] - frame.origin[y]).powi(2);
+                    ok & ((d - r * r).abs() < 0.01 * r * r)
+                })
+            {
+                return false;
+            }
+            for &f in &self.part.edge_faces()[e] {
+                if f == i {
+                    continue;
+                }
+                let Surface::Plane { frame: p } = self.part.faces[f].surface else {
+                    return false;
+                };
+                if axes(&p).is_none_or(|a| a[2] != z)
+                    || !p.origin.iter().all(|v| v.abs() < 1e5 * r)
+                    || (b.min[z] - p.origin[z])
+                        .abs()
+                        .max((b.max[z] - p.origin[z]).abs())
+                        > r / 128.
+                {
+                    return false;
+                }
+            }
+        }
+        true
     }
 
     /// Whether a ray along *dir* only touches face *i*'s surface at *q* (at parameters *uv*,
