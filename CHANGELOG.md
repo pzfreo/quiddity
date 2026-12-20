@@ -12,6 +12,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- **haecceity no longer undercounts a freeform face when an edge leaves a fold.** If the projected point stops moving while the edge continues, `face_mass` and `face_moments` retry the projection and refuse the face if they cannot verify it. On a tumbling cube, one face now measures 0.000586783 mm² and another is refused instead of reporting 0.759314 mm². For #815.
 - **haecceity now measures an elbow and two swept balls whose B-spline faces reach both poles.** On an open surface, the two sides of a loop can meet at a pole even when their parameters are far apart. Measuring these faces takes more work than refusing them. For #790.
 - **haecceity now measures seven more faces of a swept torus (For #790).** Near a fold, many small errors in the inner integral could add up to more than the face allows. The retry now splits those panels further and checks their combined error against the same limit. One other face still prevents a volume measurement.
 - **haecceity now measures a ring pushed past its fold and a gear cut by its pinion (For #790).** Near a fold, projecting an edge onto a ruled B-spline face can make its speed along the ruling unreliable. A retry can integrate along the straight rulings instead, checking the inner panels on both halves. The ring cut measures 1907.00212 mm³ and 1164.56867 mm² in both files.
