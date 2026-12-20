@@ -12,6 +12,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- **haecceity: a volume probe no longer slows down with each distant bore in line with it (#739).** Each integration line paired every crossing along the solid's whole reach, so probing a box in line with N distant bores cost O(N) per line. A box probe on a curved solid now leaves out distant seamed cylinder walls whose two crossings are proven to lie outside the probe interval, with roots inside their trims and clear of edges. Such a pair adds nothing to the parity. Any doubt falls back to the full line, and every answer is unchanged.
 - **haecceity now measures a whole B-spline ellipsoid with knots beyond the seam.** A face bounded only by a vertex can use the whole surface when its end rows still meet and the other two sides collapse to poles. For #790.
 - **haecceity now measures lemons and spindle tori made by revolving a circular arc.** When the seam runs between the two poles and back, its arc identifies the sheet to measure. For #790.
 - **haecceity now measures B-spline caps with a closed rim and a seam to a pole.** The rim and control points establish which part of the surface to measure, even when a cone continues past its tip. This recovers half an ellipsoid, hollow cones and the thin gap between two cones. For #790.
