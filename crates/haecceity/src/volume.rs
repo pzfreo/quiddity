@@ -1377,8 +1377,31 @@ fn measured_in_frame(
         pairs.retain(|&(i, j, ..)| i < j && owner(i) != owner(j));
         pairs
     });
+    // The projected world box of a tilted sweep can extend far beyond
+    // both caps (#738). Keep the original breaks, inset and Gauss nodes.
+    // A slice outside the probe's full support contributes neither
+    // material nor air. Use all trims, including those outside region.
+    let support = match probe {
+        Probe::Solid(p)
+            if members.is_empty()
+                && !theirs.curved_faces.is_empty()
+                && frame.z.iter().all(|c| c.abs() < 1.)
+                && p.part.unresolved_edges().is_empty()
+                && p.part.unresolved_faces().is_empty()
+                && p.faces.iter().all(|&f| {
+                    matches!(
+                        p.part.faces[f].surface,
+                        Surface::Plane { .. } | Surface::Cylinder { .. }
+                    )
+                }) =>
+        {
+            let edges = p.faces.iter().flat_map(|&f| p.part.face_edges(f));
+            boundary_span(p, edges, frame.z)
+        }
+        _ => None,
+    };
     let area = |h: f64| {
-        if bad() {
+        if bad() || support.is_some_and(|(lo, hi)| h < lo || h > hi) {
             return [0.0, 0.0];
         }
         let mut ss = widths.clone();
@@ -1773,7 +1796,10 @@ fn three_planes(n1: V3, d1: f64, n2: V3, d2: f64, n3: V3, d3: f64) -> Option<V3>
 /// neither sampling nor deciding whether an extremum is on a trim can
 /// undercut the span. A recess or a hole can only make this test looser.
 fn material_span(s: &Classifier<'_>, n: V3) -> Option<Span> {
-    let rays = s.rays();
+    boundary_span(s.rays(), s.edge_ids().iter().copied(), n)
+}
+
+fn boundary_span(rays: &RayCaster<'_>, edges: impl Iterator<Item = usize>, n: V3) -> Option<Span> {
     let part = rays.part;
     let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
     let mut include = |p: V3, r: f64, scale: f64| {
@@ -1787,7 +1813,7 @@ fn material_span(s: &Classifier<'_>, n: V3) -> Option<Span> {
         Some(())
     };
     let radial = |frame: Frame| geom::dot(n, frame.x).hypot(geom::dot(n, frame.y));
-    for &e in s.edge_ids() {
+    for e in edges {
         let edge = &part.edges[e];
         match edge.curve {
             Curve::Line { .. } => {
@@ -4230,6 +4256,45 @@ pub(crate) mod tests {
             SHARED_LINES.get()
         });
         assert!(work[1] <= 2 * work[0], "{work:?}");
+    }
+
+    #[test]
+    fn floor_probe_skips_empty_slices_beyond_a_tilted_rounded_corner() {
+        // Sweep a 20 x 10 rectangle with one R2 corner. The block
+        // covers the half containing that corner at every height.
+        let axes = ([1., 0., 0.], ALONG_Y, [0., 0., 1.]);
+        let points = [
+            [-10., -5., 0.],
+            [8., -5., 0.],
+            [10., -3., 0.],
+            [10., 5., 0.],
+            [-10., 5., 0.],
+        ];
+        let mut edges: Vec<_> = (0..5)
+            .map(|i| line_edge(points[i], points[(i + 1) % 5], (i, (i + 1) % 5)))
+            .collect();
+        let arc = Curve::Circle {
+            frame: Frame::new([8., -3., 0.], axes.0, axes.1, axes.2),
+            radius: 2.,
+        };
+        let samples = crate::sampling::sample_edge(&arc, points[1], points[2], true, false);
+        edges[1] = Edge::new(arc, points[1], points[2], (1, 2), true, samples);
+        let lp = crate::brep::Loop::new((0..5).map(|e| (e, true)).collect());
+        let tool = extruded_sheet(axes, edges, vec![lp], [0., 0., 1.]);
+        let block = box_part([-20., -20., -10.], [20., 0., 10.]);
+        let work = [0_f64, 23., 45.].map(|angle| {
+            let (s, c) = angle.to_radians().sin_cos();
+            let tilt = [[c, 0., s, 0.], [0., 1., 0., 0.], [-s, 0., c, 0.]];
+            let part = block.transformed(&tilt).unwrap();
+            let moved = tool.transformed(&tilt).unwrap();
+            let solid = Classifier::for_solid(&part, 0);
+            let probe = Probe::Solid(RayCaster::for_solid(&moved, 0));
+            SHARED_LINES.set(0);
+            let v = common_volume(&solid, &probe).unwrap();
+            assert!((v - (96. + PI)).abs() < 1e-7, "{angle}: {v}");
+            SHARED_LINES.get()
+        });
+        assert!(work[1] <= 2 * work[0] && work[2] <= 2 * work[0], "{work:?}");
     }
 
     fn box_prism(min: V3, max: V3) -> Prism {
