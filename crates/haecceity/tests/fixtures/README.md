@@ -595,3 +595,4 @@ These gzip-compressed STEP files come from
 [bmander/brep-bench](https://github.com/bmander/brep-bench) (MIT OR Apache-2.0).
 
 - `coin-turned-about-a-line-through-its-rim.step.gz` is the step-next.BREP export of `swept/coin-turned-about-a-line-through-its-rim`.
+- `round-cornered-pipe.step.gz` is the Open CASCADE 8.0 export of `sweep/round-cornered-pipe`.

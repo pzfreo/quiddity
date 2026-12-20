@@ -921,6 +921,23 @@ impl Part {
         // Invert each sample once for both periodic coordinates. Only seed from the
         // last sample where the meridian is unique, and check the fit even there.
         let meridian = self.circular_meridian(face);
+        // A diameter revolution covers the sphere twice. Start both walks
+        // on the meridian proved for this edge, or two equally good inverse
+        // fits can give the exact arc and its samples different turn counts.
+        let sector_seed = match self.cache[face].mass.get().map(|m| m.method) {
+            Some(super::BoundaryMethod::Rectangle(super::Rectangle::MeridianSector(bounds))) => {
+                let fc = &self.faces[face];
+                fc.loops[0]
+                    .edges
+                    .iter()
+                    .find(|&&(id, _)| id == e)
+                    .map(|&(_, forward)| {
+                        let right = forward != fc.reversed;
+                        (f64::from(bounds[usize::from(right)]), 1.)
+                    })
+            }
+            _ => None,
+        };
         let walk = |points: &[V3]| -> Option<[f64; 2]> {
             let (mut previous, mut total) = (None::<[f64; 2]>, [0.; 2]);
             for &p in points {
@@ -930,7 +947,10 @@ impl Part {
                         kind: "REVOLUTION",
                         surface: s,
                     } if periods[0].is_some() => {
-                        let hint = previous.filter(|_| meridian).map(|[u, v]| (u, v));
+                        let hint = previous
+                            .filter(|_| meridian || sector_seed.is_some())
+                            .map(|[u, v]| (u, v))
+                            .or(sector_seed);
                         revolution_sample(s, p, hint)
                     }
                     _ => {
