@@ -165,7 +165,7 @@ pub(super) fn repair(
     if edit.is_empty() {
         return None;
     }
-    let doc = Document::parse(bytes.to_vec()).ok()?;
+    let doc = Document::for_repair(bytes.to_vec()).ok()?;
     let written = doc.apply_above(&edit, source_max).ok()?;
     // An added wrapper must not accidentally resolve an existing dangling reference.
     let free = written

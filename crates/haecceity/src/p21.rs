@@ -601,11 +601,21 @@ impl Document {
     /// Reads a file: step-io's records, this module's extents, and the check that both see the
     /// same instances.
     pub fn parse(bytes: Vec<u8>) -> Result<Document, P21Error> {
+        Self::parse_inner(bytes, false)
+    }
+
+    // Reader-only repairs never touch the header. Accept step-io's repaired
+    // header, but still require exact agreement on every DATA extent.
+    pub(crate) fn for_repair(bytes: Vec<u8>) -> Result<Document, P21Error> {
+        Self::parse_inner(bytes, true)
+    }
+
+    fn parse_inner(bytes: Vec<u8>, repair: bool) -> Result<Document, P21Error> {
         let graph = step_io::parser::parse(bytes.as_slice())
             .map_err(|e| P21Error::Parse(parse_message(&bytes, &e)))?;
-        let scan = scan(&bytes)?;
+        let scan = scan_inner(&bytes, repair)?;
 
-        if scan.header.len() != graph.header.len() {
+        if !repair && scan.header.len() != graph.header.len() {
             return Err(P21Error::Mismatch(format!(
                 "{} header entities scanned, step-io has {}",
                 scan.header.len(),
@@ -613,7 +623,8 @@ impl Document {
             )));
         }
         for ((name, _), h) in scan.header.iter().zip(&graph.header) {
-            if let step_io::parser::RawEntity::Simple { name: n, .. } = h
+            if !repair
+                && let step_io::parser::RawEntity::Simple { name: n, .. } = h
                 && n != name
             {
                 return Err(P21Error::Mismatch(format!(
@@ -671,7 +682,7 @@ impl Document {
             .chain(external_references.iter().copied())
             .max()
             .unwrap_or(0);
-        if max_id >= PROVISIONAL {
+        if !repair && max_id >= PROVISIONAL {
             return Err(P21Error::Parse(format!(
                 "instance id #{max_id} is in the range reserved for provisional ids"
             )));
@@ -801,7 +812,7 @@ impl Document {
 
     /// When editing a subset, reserve the omitted instances' ids too.
     pub(crate) fn apply_above(&self, edit: &Edit, source_max: u64) -> Result<Written, P21Error> {
-        if source_max >= PROVISIONAL {
+        if self.max_id.max(source_max) >= PROVISIONAL && !edit.adds.is_empty() {
             return Err(P21Error::Parse(format!(
                 "instance id #{source_max} is in the range reserved for provisional ids"
             )));
@@ -853,7 +864,7 @@ impl Document {
             }
         }
 
-        let first_new = self.max_id.max(source_max) + 1;
+        let first_new = self.max_id.max(source_max).saturating_add(1);
         let ids: BTreeMap<NewId, u64> = (0..edit.adds.len() as u64)
             .map(|i| (NewId(i), first_new + i))
             .collect();
@@ -862,7 +873,7 @@ impl Document {
             let mut err = None;
             visit_attributes_mut(&mut out.entity, &mut |a| {
                 let Attribute::EntityRef(t) = a else { return };
-                let provisional = *t >= PROVISIONAL;
+                let provisional = *t >= PROVISIONAL && self.max_id < PROVISIONAL;
                 let target = if provisional {
                     match ids.get(&NewId(*t - PROVISIONAL)) {
                         Some(&n) => n,
@@ -1108,6 +1119,9 @@ enum Section {
 /// Splits the file into statements (each ending at a `;` outside strings, binaries and
 /// comments) and records the header entities, the DATA sections and each instance's extent.
 fn scan(b: &[u8]) -> Result<Scan, P21Error> {
+    scan_inner(b, false)
+}
+fn scan_inner(b: &[u8], repair: bool) -> Result<Scan, P21Error> {
     let err = |at: usize, what: &str| {
         let line = b[..at.min(b.len())].iter().filter(|&&c| c == b'\n').count() + 1;
         P21Error::Parse(format!("line {line}: {what}"))
@@ -1140,7 +1154,9 @@ fn scan(b: &[u8]) -> Result<Scan, P21Error> {
                 .and_then(|s| s.parse::<u64>().ok())
                 .ok_or_else(|| err(start, "malformed instance id"))?;
             Statement::Instance(id)
-        } else if b[pos] == b'<' && section == Section::Ed3 {
+        } else if (b[pos] == b'<' || repair && matches!(b[pos], b'\'' | b'"'))
+            && section == Section::Ed3
+        {
             // An ANCHOR entry, `<name> = #N;` (or another value): checked by step-io.
             Statement::Anchor
         } else {
@@ -1169,6 +1185,7 @@ fn scan(b: &[u8]) -> Result<Scan, P21Error> {
                 }
                 "ANCHOR" | "REFERENCE" => section = Section::Ed3,
                 "END-ISO-10303-21" => section = Section::End,
+                "SIGNATURE" if repair && data_start == 0 => section = Section::Ed3,
                 "SIGNATURE" => return Err(err(start, "SIGNATURE sections are not supported")),
                 _ => return Err(err(start, "expected a section")),
             },
@@ -1178,7 +1195,12 @@ fn scan(b: &[u8]) -> Result<Scan, P21Error> {
                 }
                 section = Section::Top;
             }
-            (Section::Header, Statement::Word(w)) => out.header.push((w.clone(), start..end)),
+            (Section::Header, Statement::Word(w)) => {
+                out.header.push((w.clone(), start..end));
+                if ends_section(&b[start..end]) {
+                    section = Section::Top;
+                }
+            }
             (Section::Data, Statement::Instance(id)) => out.instances.push((*id, start..end)),
             (Section::Ed3, _) if ends_section(&b[start..end]) => section = Section::Top,
             (Section::Ed3, _) => {}

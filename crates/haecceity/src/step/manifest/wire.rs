@@ -134,6 +134,13 @@ impl<'a> Lex<'a> {
         w.first()?;
         std::str::from_utf8(w).ok()
     }
+    fn keyword(&mut self) -> Option<&'a str> {
+        let w = self.word()?;
+        (!["DATA", "HEADER", "ENDSEC"]
+            .iter()
+            .any(|s| w.eq_ignore_ascii_case(s)))
+        .then_some(w)
+    }
     fn number(&mut self, kind: Value, top: bool) -> Option<bool> {
         let start = self.bytes;
         if !self.eat(b'-') {
@@ -209,7 +216,7 @@ impl<'a> Lex<'a> {
         depth: u8,
         check: &mut impl FnMut(u64, &'static [u16]) -> bool,
     ) -> Option<bool> {
-        if depth > 64 {
+        if usize::from(depth) >= step_io::parser::MAX_NESTING_DEPTH {
             return None;
         }
         let Slot(k, levels, unset, limit, _, tags) = slot;
@@ -228,6 +235,7 @@ impl<'a> Lex<'a> {
                     // Numeric arrays dominate tessellations. Consume their
                     // leaves directly, retaining the normal path for other tokens.
                     ok &= if levels == 1
+                        && usize::from(depth) + 1 < step_io::parser::MAX_NESTING_DEPTH
                         && matches!(k, Int | Real)
                         && matches!(self.peek()?, b'+' | b'-' | b'0'..=b'9')
                     {
@@ -285,7 +293,7 @@ impl<'a> Lex<'a> {
             }
             b'+' | b'-' | b'0'..=b'9' => self.number(k, top)?,
             _ => {
-                let name = self.word()?;
+                let name = self.keyword()?;
                 self.peek()?;
                 self.eat(b'(').then_some(())?;
                 let inner = match k {
@@ -327,7 +335,7 @@ impl<'a> Lex<'a> {
             {
                 self.bytes = args;
             } else {
-                let name = self.word()?;
+                let name = self.keyword()?;
                 ok &= entity.is_some_and(|e| e.0.eq_ignore_ascii_case(name));
                 self.peek()?;
                 self.eat(b'(').then_some(())?;
@@ -407,6 +415,7 @@ pub(super) struct Findings {
     weak_directions: HashSet<u32>,
     pub unresolved: HashMap<u32, &'static str>,
     pub verify_build: bool,
+    pub deep_curves: HashSet<u32>,
     pub suspect: Vec<u32>,
     pub defect: Option<(u32, String)>,
 }
@@ -516,7 +525,14 @@ impl Checks {
                     let start = self.bytes.len();
                     self.splines.insert(i.id, (start..start + b.len(), None));
                 }
-                ("SURFACE_CURVE" | "SEAM_CURVE", &[curve, ..]) => {
+                ("EDGE_LOOP", refs) if refs.len() > limits::LOOP_EDGES => {
+                    self.findings.verify_build = true;
+                    self.findings.suspect.push(slot);
+                }
+                (
+                    "SURFACE_CURVE" | "SEAM_CURVE" | "BOUNDED_SURFACE_CURVE" | "INTERSECTION_CURVE",
+                    &[curve, ..],
+                ) => {
                     self.wrappers.insert(i.id, curve);
                 }
                 _ => {}
@@ -694,6 +710,17 @@ impl Checks {
             let pos = i + 1;
             let detail = format!("{name} attribute {pos} references incompatible #{id} ({target})");
             found.defect = Some((from, detail));
+        }
+        // Even unused chains are subject to the reader's depth limit.
+        // A dropped wrapper breaks a chain, so let the model decide at the bound.
+        for (&start, &inner) in &self.wrappers {
+            if std::iter::successors(Some(inner), |id| self.wrappers.get(id).copied())
+                .nth(limits::CURVE_WRAPPERS)
+                .is_some()
+                && let Some(slot) = index.lookup(start)
+            {
+                found.deep_curves.insert(index.root_read(slot));
+            }
         }
         // step-io's scene resolves only one ORIENTED_EDGE layer.
         let oriented = code(false, "ORIENTED_EDGE");

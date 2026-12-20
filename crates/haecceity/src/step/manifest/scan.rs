@@ -224,6 +224,11 @@ fn plans(
         .collect();
     let mut pd_to_pds: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
     let mut pds_to_sdr: HashMap<u64, Vec<(u64, u64)>> = HashMap::new();
+    let dependent: HashSet<_> = graph
+        .values()
+        .filter(|e| name(e) == "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION")
+        .filter_map(|e| reference(attributes(e).first()))
+        .collect();
     let mut bridges: HashMap<u64, Vec<(u64, u64)>> = HashMap::new();
     for (&id, e) in graph {
         let a = attributes(e);
@@ -238,7 +243,7 @@ fn plans(
                     pds_to_sdr.entry(pds).or_default().push((id, rep));
                 }
             }
-            "SHAPE_REPRESENTATION_RELATIONSHIP" => {
+            "SHAPE_REPRESENTATION_RELATIONSHIP" if !dependent.contains(&id) => {
                 if let (Some(left), Some(right)) = (reference(a.get(2)), reference(a.get(3))) {
                     bridges.entry(left).or_default().push((id, right));
                     bridges.entry(right).or_default().push((id, left));
@@ -673,6 +678,7 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
         }
     }
     let mut check = suspect_shapes(&index, &graph, findings.suspect);
+    check.extend(findings.deep_curves);
     let (plans, chains) = plans(&graph, &index, &mut check, &mut findings.verify_build)?;
     // Without placed shapes the scene falls back to standalone solids. Let
     // part_definitions distinguish an orphan body from genuinely empty data.
@@ -1032,7 +1038,7 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
         &index,
         options.no_product_hashes,
     )?;
-    let assemblies = super::super::assemblies(&graph);
+    let assemblies = super::super::assemblies(&graph)?;
     let bytes = placement_document(&graph, &index, &extra, &fetch_set, &keep_items)?;
     drop(extra);
     let (model, report) = step_io::read(bytes.as_slice()).map_err(failure)?;
@@ -1201,8 +1207,10 @@ fn second_pass(
         hashes[0].update(&header);
     }
     let mut tail = reader.by_ref().take(prelude_end - header_end);
-    step_io::parser::stream(header.as_slice().chain(&mut tail))
+    let prelude = step_io::parser::stream(header.as_slice().chain(&mut tail))
         .map_err(|e| StepError::Parse(e.to_string()))?;
+    check_prelude(prelude.warnings())?;
+    drop(prelude);
     std::io::copy(&mut tail, &mut std::io::sink()).map_err(io)?;
     let mut at = prelude_end;
     let mut buffer = vec![0; CHUNK];
@@ -1282,11 +1290,13 @@ fn second_pass(
 
 struct PlacementWalk<'a, 'b, G: RecordGraph> {
     ids: &'a FileIds<'b, G>,
-    product_index: HashMap<u64, usize>,
+    product_index: HashMap<u64, (usize, usize)>,
     seen: Vec<bool>,
     order: Vec<usize>,
     instances: Vec<Instance>,
     visited: usize,
+    solids: usize,
+    faces: usize,
     limit: usize,
     to_mm: f64,
 }
@@ -1303,16 +1313,17 @@ impl<G: RecordGraph> PlacementWalk<'_, '_, G> {
             ));
         }
         self.visited += 1;
-        if self.visited > self.limit {
+        let solids = def.solids().count();
+        self.solids += solids;
+        if self.visited > self.limit || self.solids > self.limit {
             return Err(StepError::Limit(format!(
                 "manifest instance limit {}",
                 self.limit
             )));
         }
         let definition = self.ids.id(def.key())?;
-        let bodies = def.solids().count() + def.surface_models().count();
-        if bodies > 0 {
-            let &p = self
+        if solids > 0 || def.surface_models().next().is_some() {
+            let &(p, faces) = self
                 .product_index
                 .get(&definition)
                 .ok_or_else(|| failure(format!("product #{definition} has no topology roots")))?;
@@ -1320,12 +1331,7 @@ impl<G: RecordGraph> PlacementWalk<'_, '_, G> {
                 self.seen[p] = true;
                 self.order.push(p);
             }
-            if self.instances.len() >= self.limit {
-                return Err(StepError::Limit(format!(
-                    "manifest instance limit {}",
-                    self.limit
-                )));
-            }
+            self.faces += faces;
             self.instances.push(Instance {
                 product: format!("p{p}"),
                 path: path.clone(),
@@ -1379,17 +1385,25 @@ fn place_products(
         product_index: products
             .iter()
             .enumerate()
-            .map(|(i, p)| (p.product_definition, i))
+            .map(|(i, p)| (p.product_definition, (i, p.faces.len())))
             .collect(),
         seen: vec![false; products.len()],
         order: Vec::new(),
         instances: Vec::new(),
         visited: 0,
-        limit: options.instance_limit,
+        limit: options.instance_limit.min(INSTANCE_LIMIT),
+        solids: 0,
+        faces: 0,
         to_mm: units.length.as_ref().map_or(1.0, |u| u.to_si * 1000.0),
     };
     for root in scene.root_definitions() {
         walk.visit(root, IDENTITY, &mut Vec::new())?;
+    }
+    if walk.faces > limits::FACES {
+        return Err(StepError::Limit(format!(
+            "more than {} faces across the placed instances",
+            limits::FACES
+        )));
     }
     if walk.order.len() != products.len() {
         let missing = walk.seen.iter().position(|seen| !*seen).unwrap_or_default();
@@ -1398,7 +1412,7 @@ fn place_products(
             products[missing].product_definition
         )));
     }
-    let assemblies = super::super::assemblies(graph);
+    let assemblies = super::super::assemblies(graph)?;
     let mut wrapper_names = HashMap::new();
     for a in assemblies {
         if let [c] = a.components.as_slice()

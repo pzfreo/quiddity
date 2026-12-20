@@ -112,6 +112,7 @@ fn scan_inner<R: Read>(
     };
     let mut section = Section::Start;
     let mut data_start = 0;
+    let mut header_seen = false;
     let mut previous_end = 0;
     let mut text = Vec::with_capacity(1024);
     let mut type_spans = Vec::new();
@@ -154,7 +155,7 @@ fn scan_inner<R: Read>(
                 .and_then(|s| s.parse().ok())
                 .ok_or_else(|| error(line, "malformed instance id"))?;
             Statement::Instance(id)
-        } else if first == b'<' && section == Section::Ed3 {
+        } else if matches!(first, b'<' | b'\'' | b'"') && section == Section::Ed3 {
             Statement::Anchor
         } else {
             if !first.is_ascii_alphanumeric() && !b"_-".contains(&first) {
@@ -173,10 +174,14 @@ fn scan_inner<R: Read>(
         let parameters = text.len();
         let unfinished = "statement without its terminating ';'";
         if matches!(first, Statement::Anchor) {
+            let delimiter = match text[0] {
+                b'<' => b'>',
+                quote => quote,
+            };
             loop {
                 let b = input.next()?.ok_or_else(|| error(line, unfinished))?;
                 text.push(b);
-                if b == b'>' {
+                if b == delimiter {
                     break;
                 }
             }
@@ -246,14 +251,18 @@ fn scan_inner<R: Read>(
             (Section::Start, _) if word == "ISO-10303-21" => section = Section::Top,
             (Section::Start, _) => return Err(error(line, "expected ISO-10303-21;")),
             (Section::Top, _) => match word {
-                "HEADER" => section = Section::Header,
-                "DATA" => {
+                "HEADER" if data_start == 0 && !header_seen => {
+                    header_seen = true;
+                    section = Section::Header;
+                }
+                "DATA" if data_start == 0 => {
                     section = Section::Data;
                     data_start = start;
                 }
                 // Edition 3 anchors and external references precede DATA.
                 "ANCHOR" | "REFERENCE" if data_start == 0 => section = Section::Ed3,
                 "END-ISO-10303-21" => section = Section::End,
+                "SIGNATURE" if header_seen && data_start == 0 => section = Section::Ed3,
                 "SIGNATURE" => return Err(error(line, "SIGNATURE sections are not supported")),
                 _ => return Err(error(line, "expected a section")),
             },
@@ -266,7 +275,13 @@ fn scan_inner<R: Read>(
                 }
                 section = Section::Top;
             }
-            (Section::Header, Statement::Word(w)) => visit(Event::Header(w, start, &text))?,
+            (Section::Header, Statement::Word(w)) => {
+                visit(Event::Header(w, start, &text))?;
+                if super::ends_section(&text) {
+                    visit(Event::HeaderEnd(input.at))?;
+                    section = Section::Top;
+                }
+            }
             (Section::Data, Statement::Instance(id)) => {
                 type_spans.clear();
                 refs.clear();

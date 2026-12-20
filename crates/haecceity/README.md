@@ -276,9 +276,9 @@ needed only for unordered/sparse IDs. Ownership uses inline product tags and poo
 links. Retained structure contains assembly records, shape/solid roots and shell face lists,
 not faces, bounds, loops or oriented edges; neither index stores entity text. The lexer keeps its
 current statement and chunk buffers. There is no automatic RAM/disk threshold.
-The independent `instance_limit` defaults to 1,000,000, counting visited definitions and emitted
-assembly occurrences with bodies separately (one placement for all bodies of the product); hierarchy depth remains bounded at 64. Per-product
-reads retain the existing reader's limits.
+The scan shares the reader's limits of 100,000 visited definitions and 100,000 solid
+instances, counted separately. Callers can lower these bounds with `instance_limit`.
+The scan counts faces across placements and limits assembly depth to 64.
 
 Classification uses type names, including every leaf of complex entities, in this order:
 

@@ -21,9 +21,8 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 
 pub const FORMAT: &str = "quiddity-manifest/2";
-/// Independent of the per-product geometry limits. Counts definitions visited and assembly
-/// occurrences with bodies emitted; callers may raise it for large assembly manifests.
-pub const INSTANCE_LIMIT: usize = 1_000_000;
+/// The same bound as the whole reader. Callers may impose a lower limit.
+pub const INSTANCE_LIMIT: usize = limits::INSTANCES;
 const CHUNK: usize = 8 * 1024 * 1024;
 /// Bound a manifest-controlled allocation before reading a source header.
 pub const MAX_HEADER_BYTES: u64 = 16 * 1024 * 1024;

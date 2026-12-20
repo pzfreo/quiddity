@@ -148,6 +148,20 @@ fn check_curve_wrappers(model: &m::StepModel) -> Result<(), StepError> {
     Ok(())
 }
 
+// Never silently discard an external binding. ANCHOR also permits
+// non-entity values. Geometry reads ignore signatures, as step-io does.
+fn check_prelude(warnings: &[step_io::ParseWarning]) -> Result<(), StepError> {
+    use step_io::ParseWarning::{Ed3LinesSkipped, Ed3SectionDiscarded};
+    for warning in warnings {
+        if let Ed3SectionDiscarded { section, .. } | Ed3LinesSkipped { section, .. } = warning
+            && section == "REFERENCE"
+        {
+            return Err(StepError::Parse(format!("malformed {section} section")));
+        }
+    }
+    Ok(())
+}
+
 /// A rigid placement, rows of `[R | t]` with `t` in millimetres.
 pub type Placement = [[f64; 4]; 3];
 
@@ -1845,61 +1859,37 @@ fn rep_key(r: &m::RepresentationOrRepresentationReferenceRef) -> Option<m::Entit
 /// Surface models OpenCascade transfers: those listed by a representation that a product shape
 /// uses, directly or through a plain `SHAPE_REPRESENTATION_RELATIONSHIP`. An unreferenced model
 /// is construction geometry the importer never reaches.
-fn reachable_surface_models(
-    model: &m::StepModel,
-    rg: &step_io::RefGraph,
-) -> Vec<m::ShellBasedSurfaceModelId> {
-    let used_directly = |rep: m::EntityKey| {
-        rg.referrers(rep)
-            .iter()
-            .any(|r| matches!(r, m::EntityKey::ShapeDefinitionRepresentation(_)))
-    };
-    let used = |rep: m::EntityKey| {
-        used_directly(rep)
-            || rg.referrers(rep).iter().any(|r| {
-                let m::EntityKey::ShapeRepresentationRelationship(i) = r else {
-                    return false;
-                };
-                let srr = model.resolved(m::ShapeRepresentationRelationshipId(i.0));
-                [&srr.rep_1, &srr.rep_2]
-                    .into_iter()
-                    .filter_map(rep_key)
-                    .any(|k| k != rep && used_directly(k))
-            })
-    };
-    model
-        .all::<m::ShellBasedSurfaceModel>()
-        .map(|(id, _)| id)
-        .filter(|&id| {
-            let key = m::EntityKey::ShellBasedSurfaceModel(id);
-            rg.referrers(key).iter().any(|&rep| used(rep))
-        })
-        .collect()
-}
-
-/// The product definitions whose shape lists surface model *index*, directly or through a
-/// plain `SHAPE_REPRESENTATION_RELATIONSHIP`.
 fn surface_model_owners(
     model: &m::StepModel,
     rg: &step_io::RefGraph,
     index: m::ShellBasedSurfaceModelId,
-) -> Vec<m::EntityKey> {
+) -> Option<Vec<m::EntityKey>> {
     let key = m::EntityKey::ShellBasedSurfaceModel(index);
-    let mut reps: Vec<m::EntityKey> = rg.referrers(key).to_vec();
-    for rep in reps.clone() {
+    let mut reps = rg.referrers(key).to_vec();
+    let mut seen = std::collections::HashSet::new();
+    let mut owners = None;
+    while let Some(rep) = reps.pop() {
+        if !seen.insert(rep) {
+            continue;
+        }
+        // Follow shape equivalence transitively, as ProductDef does.
+        // An occurrence relationship is not an equivalence.
         for r in rg.referrers(rep) {
-            if let m::EntityKey::ShapeRepresentationRelationship(i) = r {
+            if let m::EntityKey::ShapeRepresentationRelationship(i) = r
+                && !rg
+                    .referrers(*r)
+                    .iter()
+                    .any(|c| matches!(c, m::EntityKey::ContextDependentShapeRepresentation(_)))
+            {
                 let srr = model.resolved(m::ShapeRepresentationRelationshipId(i.0));
                 reps.extend([&srr.rep_1, &srr.rep_2].into_iter().filter_map(rep_key));
             }
         }
-    }
-    let mut owners = Vec::new();
-    for rep in reps {
         for r in rg.referrers(rep) {
             let m::EntityKey::ShapeDefinitionRepresentation(i) = r else {
                 continue;
             };
+            let owners = owners.get_or_insert_with(Vec::new);
             let sdr = model.resolved(m::ShapeDefinitionRepresentationId(i.0));
             let m::RepresentedDefinitionRef::ProductDefinitionShape(pds) = &sdr.definition else {
                 continue;
@@ -2650,6 +2640,7 @@ impl Parsed {
     ) -> Result<Parsed, StepError> {
         let parse_error = |e| StepError::Parse(crate::p21::parse_message(bytes, &e));
         let mut stream = step_io::parser::stream(bytes).map_err(parse_error)?;
+        check_prelude(stream.warnings())?;
         let graph = PackedGraph::from_stream(&mut stream).map_err(parse_error)?;
         drop(stream);
         // The scan checks against its original index before pruning. A retry
@@ -2691,7 +2682,7 @@ impl Parsed {
         }
         if !graph.face_edits.is_empty() {
             drop((model, report));
-            let fixed = crate::p21::Document::parse(bytes.to_vec())
+            let fixed = crate::p21::Document::for_repair(bytes.to_vec())
                 .and_then(|doc| doc.apply(&graph.face_edits))
                 .map_err(|e| StepError::Parse(e.to_string()))?
                 .bytes;
@@ -2901,10 +2892,11 @@ fn build_any(
         declared_voids.push(voids);
     }
     let rg = model.ref_graph();
-    for index in reachable_surface_models(model, &rg) {
-        let sbsm = model.get(index).ok_or_else(dangling)?;
+    for (index, sbsm) in model.all::<m::ShellBasedSurfaceModel>() {
         // Placed like the assembly instances of the product that owns it, once per instance.
-        let owners = surface_model_owners(model, &rg, index);
+        let Some(owners) = surface_model_owners(model, &rg, index) else {
+            continue;
+        };
         let mut placements: Vec<(Placement, Option<usize>)> = placed
             .iter()
             .enumerate()
@@ -3446,7 +3438,7 @@ impl StepFile {
     /// Reads `bytes`; refused as [`read_part_definitions`] refuses.
     pub fn read(bytes: &[u8]) -> Result<StepFile, StepError> {
         let parsed = Parsed::new(bytes)?;
-        let assemblies = assemblies(&parsed.graph);
+        let assemblies = assemblies(&parsed.graph)?;
         let parts = part_definitions(
             build(&parsed, Scope::Placed)?,
             &assemblies,
@@ -3814,7 +3806,7 @@ fn check_assembly_links(
 }
 
 /// The file's assemblies (see [`StepFile::assemblies`]).
-fn assemblies(graph: &impl RecordGraph) -> Vec<Assembly> {
+fn assemblies(graph: &impl RecordGraph) -> Result<Vec<Assembly>, StepError> {
     use std::collections::{BTreeMap, HashSet};
     let reference = |a: Option<&Attribute>| match a {
         Some(Attribute::EntityRef(n)) => Some(*n),
@@ -3864,7 +3856,14 @@ fn assemblies(graph: &impl RecordGraph) -> Vec<Assembly> {
             components: children.clone(),
         });
     }
-    out
+    // A component unreachable from every root belongs to, or descends
+    // from, a cycle of product-definition usages.
+    if seen.len() != components.len() {
+        return Err(StepError::Unsupported(
+            "assembly cycle unreachable from any root".into(),
+        ));
+    }
+    Ok(out)
 }
 
 /// The distinct parts of a STEP file, in specify-core's order (depth first through the assembly
@@ -3885,7 +3884,7 @@ pub fn read_part_definitions(bytes: &[u8]) -> Result<Vec<PartDefinition>, StepEr
 /// with neither is refused as [`read_part_definitions`] refuses it.
 pub fn read_pmi_part_definitions(bytes: &[u8]) -> Result<Vec<PartDefinition>, StepError> {
     let parsed = Parsed::new(bytes)?;
-    let assemblies = assemblies(&parsed.graph);
+    let assemblies = assemblies(&parsed.graph)?;
     match build_any(&parsed, Scope::Placed)? {
         Some(read) => part_definitions(read, &assemblies, &parsed.declared_units),
         None if semantic_pmi_items(&parsed.graph) > 0 => {
