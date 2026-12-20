@@ -41,9 +41,7 @@ impl Part {
 }
 
 fn recover(part: &Part, face: usize) -> Option<Surface> {
-    let Surface::Freeform { surface, .. } = &part.faces[face].surface else {
-        return None;
-    };
+    let surface = part.faces[face].surface.chart()?;
     let tolerance = tolerance(part, face)?;
     let (u0, u1, v0, v1) = part.uv_bounds(face)?;
     let domain = part.domain(face)?;

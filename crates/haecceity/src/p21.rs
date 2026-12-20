@@ -796,6 +796,16 @@ impl Document {
     /// last DATA section, numbered from [`Self::max_id`] + 1 in the order added. Refused, with
     /// nothing written, when a reference would dangle or a removed instance is still referenced.
     pub fn apply(&self, edit: &Edit) -> Result<Written, P21Error> {
+        self.apply_above(edit, self.max_id)
+    }
+
+    /// When editing a subset, reserve the omitted instances' ids too.
+    pub(crate) fn apply_above(&self, edit: &Edit, source_max: u64) -> Result<Written, P21Error> {
+        if source_max >= PROVISIONAL {
+            return Err(P21Error::Parse(format!(
+                "instance id #{source_max} is in the range reserved for provisional ids"
+            )));
+        }
         let mut replaced: BTreeMap<u64, &Record> = BTreeMap::new();
         let mut renamed = BTreeMap::new();
         let mut removed: BTreeSet<u64> = BTreeSet::new();
@@ -843,7 +853,7 @@ impl Document {
             }
         }
 
-        let first_new = self.max_id + 1;
+        let first_new = self.max_id.max(source_max) + 1;
         let ids: BTreeMap<NewId, u64> = (0..edit.adds.len() as u64)
             .map(|i| (NewId(i), first_new + i))
             .collect();

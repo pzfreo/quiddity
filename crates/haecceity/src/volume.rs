@@ -12,6 +12,8 @@
 //! linear and the area quadratic, so two-point Gauss is exact; curved faces refine adaptively.
 //! Two exact shortcuts come first.
 
+mod curved;
+
 use std::cell::Cell;
 use std::f64::consts::{PI, TAU};
 
@@ -165,11 +167,13 @@ impl Prism {
 }
 
 /// Halvings allowed within one interval between breaks, where curved faces bend the length.
-const MAX_DEPTH: usize = 5;
+const MAX_DEPTH: usize = 10;
 /// Bound the cubic plane intersections and the work of nested quadrature
 /// when the probe can see overlapping solids. Exhaustion refuses the pass.
 const MAX_UNION_PLANES: usize = 32;
 const MAX_UNION_LINES: usize = 65_536;
+/// A single curved solid can expose many separate bores in each slice.
+const MAX_CURVED_LINES: usize = 2_000_000;
 const MAX_INTERVAL_CUTS: usize = 512;
 const MAX_QUERY_CUTS: usize = 16_384;
 
@@ -255,6 +259,35 @@ fn inset_in(s: &Classifier<'_>, p: &Probe<'_>, stop: Stop<'_>, w: bool, c: CutRe
     Some(res)
 }
 
+// Drawing in the two endpoints of every chord removes a sharp cone
+// tip much farther back than the coordinate tolerance. Check a complete
+// pointed probe on its true intervals before certifying absence.
+fn empty_volume_with(s: &Classifier<'_>, p: &Probe<'_>, c: CutRef<'_>) -> Option<f64> {
+    if let Probe::Solid(r) = p
+        && r.faces.len() == 2
+        && let Some(frame) = r.faces.iter().find_map(|&i| match r.part.faces[i].surface {
+            Surface::Cone { frame, .. } => Some(frame),
+            _ => None,
+        })
+        && let Some(curved::Section::Cone { ends, .. }) =
+            curved::Section::of(&Side::of_solid(r, &r.bounds(), None), frame)
+    {
+        if let Some(region) = overlap(&s.rays().bounds(), &r.bounds()) {
+            let (_, hi) = span(&[region], frame.z);
+            // The apex is computed from radius / tan(angle). Subtraction
+            // there loses absolute precision on the scale of the cone,
+            // and a relative depth error triples in the cap volume.
+            // Retain the inset's empty result only within COORD_FLOOR.
+            let uncertainty = 16. * f64::EPSILON * (ends.1 - ends.0).max(ends.0.abs()) / 1e-6;
+            if hi - ends.0 <= uncertainty.min(COORD_FLOOR) {
+                return Some(0.);
+            }
+        }
+        return Some(shared_in(s, p, 0., &|_| false, false, c)?.0[0]);
+    }
+    Some(0.)
+}
+
 /// The volume *probe* shares with the material classified by *solid*.
 /// Where solids overlap, their common material counts once. Ambiguous solid
 /// ownership or a solid probe spanning several solids gives `None`.
@@ -263,9 +296,17 @@ fn inset_in(s: &Classifier<'_>, p: &Probe<'_>, stop: Stop<'_>, w: bool, c: CutRe
 /// their mass. For the union integral, curved faces must be coaxial cylinders
 /// on one side, parallel to a sampling axis. Overlapping solid boxes also
 /// require at most 32 local planes. The extra integration work is bounded
-/// by 65,536 lines per pass for overlaps or curved faces.
+/// by 65,536 lines per pass for these unions. A single curved solid
+/// allows up to two million lines and requires resolved surface extrema
+/// and converged quadrature.
 ///
-/// Emptiness and fullness are decided exactly, on the probe drawn in by `COORD_FLOOR`: if no
+/// A ball against a ring sector is measured directly in meridian planes when
+/// its disks are nested. A pointed cone probe also checks an apparently empty
+/// tip on the original chords. On single curved parts the draw-in is
+/// limited to one millionth of the smaller bounding diagonal and a
+/// quarter of the narrowest planar probe slab. Across crossed barrels
+/// it also preserves the middle half of the overlap on the common normal.
+/// Otherwise the probe is drawn in by `COORD_FLOOR`. If no
 /// material reaches that interior the probe is empty, and if no air does it is full, the part of
 /// it outside the solid's box counting as air. Material
 /// or air that reaches no deeper than the coordinate tolerance is where the probe's boundary
@@ -277,10 +318,13 @@ fn inset_in(s: &Classifier<'_>, p: &Probe<'_>, stop: Stop<'_>, w: bool, c: CutRe
 /// centre the classifier cannot place, or a solid probe whose own volume is unknown. An
 /// unanswered line is never read as air.
 pub fn common_volume(solid: &Classifier<'_>, probe: &Probe<'_>) -> Option<f64> {
+    if let Some(pair) = curved::BallSector::of(solid, probe) {
+        return pair.volume();
+    }
     let run = |c: CutRef<'_>| {
         let ([material, air], _) = inset_in(solid, probe, &|_| false, false, c)?;
         if material == 0.0 {
-            Some(0.0)
+            empty_volume_with(solid, probe, c)
         } else if air == 0.0 {
             airless_volume_with(solid, probe, c)
         } else {
@@ -300,6 +344,11 @@ pub fn common_volume(solid: &Classifier<'_>, probe: &Probe<'_>) -> Option<f64> {
 /// left the volume unanswered:
 /// the first pass is finished before an at-most answer stands on it.
 pub fn fills_at_most(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> bool {
+    if let Some(pair) = curved::BallSector::of(solid, probe) {
+        return pair
+            .volume()
+            .is_some_and(|v| v / pair.probe_volume <= limit);
+    }
     let Some(whole) = probe_volume(probe).filter(|&v| v > 0.0) else {
         return false;
     };
@@ -322,7 +371,7 @@ pub fn fills_at_most(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> b
             return false;
         };
         if material == 0.0 {
-            return at_most(Some(0.0));
+            return at_most(empty_volume_with(solid, probe, c));
         }
         if air == 0.0 && !short {
             return at_most(airless_volume_with(solid, probe, c));
@@ -332,7 +381,7 @@ pub fn fills_at_most(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> b
             Some(([m, _], false)) if at_most(Some(m)) => {
                 !short
                     || match inset_in(solid, probe, &|_| false, false, c) {
-                        Some(([0.0, _], _)) => at_most(Some(0.0)),
+                        Some(([0.0, _], _)) => at_most(empty_volume_with(solid, probe, c)),
                         Some(([_, 0.0], _)) => at_most(airless_volume_with(solid, probe, c)),
                         Some(_) => true,
                         None => false,
@@ -438,6 +487,7 @@ impl<'a> Side<'a> {
     /// one of them: a face clear of a slab cannot bend a length inside the probe.
     fn of_solid(rays: &'a RayCaster<'a>, region: &Bounds, slabs: Option<&[Slab]>) -> Self {
         let mut faces = faces_meeting(rays, region);
+        faces.retain(|&f| !matches!(&rays.part.faces[f].surface, Surface::Freeform{surface,..} if curved::misses(surface,region)));
         if let Some(slabs) = slabs {
             faces.retain(|&f| !box_misses_slabs(&rays.face_boxes[f], slabs));
         }
@@ -532,6 +582,27 @@ impl Side<'_> {
                 .iter()
                 .all(|&f| matches!(r.part.faces[f].surface, Surface::Cylinder { .. }))
         })
+    }
+
+    // Two patches of the same barrel may also share an elliptical
+    // trim. Slicing normal to the barrel keeps its circular section
+    // intact even where the trim is nearly tangent to a thin probe.
+    fn elliptic_joint(&self) -> bool {
+        let Some(rays) = self.rays else { return false };
+        let part = rays.part;
+        self.curved_faces.len() >= 2
+            && self
+                .edges
+                .iter()
+                .any(|e| matches!(e.curve, Some(Curve::Ellipse { .. })))
+            && self.curved_faces.iter().any(|&i| {
+                part.face_edges(i).iter().any(|&e| {
+                    matches!(part.edges[e].curve, Curve::Ellipse { .. })
+                        && part.edge_faces()[e]
+                            .iter()
+                            .any(|&j| j != i && self.curved_faces.contains(&j))
+                })
+            })
     }
 
     // A cylinder's two tangent generators bound the projection seen along a line.
@@ -636,26 +707,29 @@ impl Side<'_> {
         ];
         let mut curved = false;
         for e in prism.loops.iter().flatten() {
-            let (Some(&first), Some(&last)) = (e.points.first(), e.points.last()) else {
-                continue;
-            };
-            for x in [prism.lo, prism.hi] {
-                let points: Vec<V3> = e.points.iter().map(|&p| at(p, x)).collect();
+            // Prism::intervals uses every chord. Each corner of a sampled
+            // edge therefore generates a real edge of the swept probe.
+            curved |= !e.straight;
+            let size = if e.straight { e.points.len().max(1) } else { 2 };
+            for segment in e.points.windows(size) {
+                let (first, last) = (segment[0], segment[size - 1]);
+                for x in [prism.lo, prism.hi] {
+                    let points: Vec<V3> = segment.iter().map(|&p| at(p, x)).collect();
+                    edges.push(Polyline {
+                        points: points.into(),
+                        curve: None,
+                        straight: true,
+                    });
+                }
                 edges.push(Polyline {
-                    points: points.into(),
+                    points: vec![at(first, prism.lo), at(first, prism.hi)].into(),
                     curve: None,
-                    straight: e.straight,
+                    straight: true,
                 });
-            }
-            edges.push(Polyline {
-                points: vec![at(first, prism.lo), at(first, prism.hi)].into(),
-                curve: None,
-                straight: true,
-            });
-            if !e.straight {
-                curved = true;
-            } else if let Some(n) = geom::unit(geom::cross(geom::sub(last, first), unit_axis)) {
-                planes.push((n, geom::dot(n, at(first, prism.lo)), b, None));
+
+                if let Some(n) = geom::unit(geom::cross(geom::sub(last, first), unit_axis)) {
+                    planes.push((n, geom::dot(n, at(first, prism.lo)), b, None));
+                }
             }
         }
         Side {
@@ -671,11 +745,8 @@ impl Side<'_> {
 
 impl<'a> Polyline<'a> {
     fn of(edge: &'a Edge) -> Self {
-        // Conics invert in closed form; other curves keep their samples' crossing, within the
-        // chordal error, and the adaptive rule absorbs the difference.
-        let conic = matches!(edge.curve, Curve::Circle { .. } | Curve::Ellipse { .. });
-        let curve = conic.then_some(&edge.curve);
         let straight = matches!(edge.curve, Curve::Line { .. });
+        let curve = (!straight).then_some(&edge.curve);
         Polyline {
             points: edge.samples.as_slice().into(),
             curve,
@@ -711,6 +782,19 @@ fn measured_in(
     witness: bool,
     cut: CutRef<'_>,
 ) -> Option<(Pair, bool)> {
+    measured_in_frame(solid, probe, (region, inset), stop, witness, cut, None)
+}
+
+fn measured_in_frame(
+    solid: &Classifier<'_>,
+    probe: &Probe<'_>,
+    (region, inset): (Bounds, f64),
+    stop: Stop<'_>,
+    witness: bool,
+    cut: CutRef<'_>,
+    remaining: Option<usize>,
+) -> Option<(Pair, bool)> {
+    let retry = remaining.is_some();
     let rays = solid.rays();
     let members = solid.members.as_deref()?;
     let (sb, pb) = (rays.bounds(), probe.bounds());
@@ -734,6 +818,19 @@ fn measured_in(
         Probe::Box(b) => Side::of_box(b),
         Probe::Solid(p) => Side::of_solid(p, &region, None),
         Probe::Prism(p) => Side::of_prism(p),
+    };
+    // A fixed draw-in can consume a whole small body or a thin slab.
+    // Keep it within both the local scale and the probe's calipers.
+    let inset = if inset > 0. && members.is_empty() && (mine.curved || theirs.curved) {
+        let narrow = slabs
+            .iter()
+            .flatten()
+            .map(|&(_, a, b)| b - a)
+            .fold(f64::INFINITY, f64::min);
+        let size = sb.diagonal().min(pb.diagonal());
+        inset.min(narrow * 0.25).min(size * 1e-6)
+    } else {
+        inset
     };
     // Broad phase for scheduling extra cuts only. Where solids overlap,
     // their faces also cut one another. Their common line
@@ -802,6 +899,68 @@ fn measured_in(
             )
         }
     };
+    // With oblique barrels and a planar counterpart, slice along the
+    // common normal. Preserve the middle half of even a very thin slab.
+    let strips = match (members.is_empty(), mine.curved, theirs.curved) {
+        (true, true, false) => curved::strips(retry, &mine, &theirs),
+        (true, false, true) => curved::strips(retry, &theirs, &mine),
+        _ => None,
+    };
+    if retry && strips.is_none() {
+        return None;
+    }
+    // Prefer circular sections on a single solid. Project the whole overlap
+    // box onto the new axes, including both solids along the ray direction.
+    let curved = mine.curved || theirs.curved;
+    let (frame, (h0, h1), across, start, reach) = if let Some((f, _)) = &strips {
+        let (mut lo, mut hi) = span(&[region], f.z);
+        let flat = if mine.curved { &theirs } else { &mine };
+        // The projected world box can dwarf a tilted slab. Bound the
+        // integral by the actual vertices, but keep the air beyond the
+        // solid when checking a curved probe for full containment.
+        if (mine.curved || inset == 0.)
+            && let Some(r) = flat.rays
+            && r.faces
+                .iter()
+                .all(|&i| matches!(r.part.faces[i].surface, Surface::Plane { .. }))
+            && let Some((a, b)) = points_span(r, f.z)
+        {
+            lo = lo.max(a);
+            hi = hi.min(b);
+        }
+        let pad = inset.min(0.25 * (hi - lo));
+        let (a, b) = span(&[region], f.x);
+        let (l, r) = span(&[sb, pb], f.y);
+        (
+            *f,
+            (lo + pad, hi - pad),
+            (a + inset, b - inset),
+            l - 1.,
+            r - l + 2.,
+        )
+    } else if members.is_empty()
+        && let Some(f) = curved::axes(&mine, &theirs, probe, inset)
+        && !(theirs.curved_faces.is_empty()
+            && mine.cylinder_outlines_suffice()
+            && theirs.cylinder_outlines_suffice()
+            // Crossed barrels need rays normal to both axes. Along
+            // either barrel the approximate spline trim can disagree
+            // with the circular chord at their junction.
+            && curved::Section::cross(&mine, f).is_none()
+            && !mine.elliptic_joint()
+            && [frame.x, frame.y, frame.z]
+                .iter()
+                .any(|&n| geom::norm(geom::cross(n, f.z)) < 1e-12))
+    {
+        let range = |n| {
+            let (lo, hi) = span(&[region], n);
+            (lo + inset, hi - inset)
+        };
+        let (lo, hi) = span(&[sb, pb], f.y);
+        (f, range(f.z), range(f.x), lo - 1., hi - lo + 2.)
+    } else {
+        (frame, (h0, h1), across, start, reach)
+    };
     if h1 <= h0 || across.1 <= across.0 {
         return Some(([0.0, 0.0], false));
     }
@@ -840,15 +999,66 @@ fn measured_in(
     let unres = active.map_or(&local_unres, |s| &s.unres);
     let bad = || unres.get() || active.is_some_and(|s| s.doubt.get());
     let lines = Cell::new(0);
-    let length = |h: f64, s: f64| {
+    let bounded = internal || curved;
+    let linear = strips.is_some();
+    let (section, tool_section) = match strips {
+        Some((_, pair)) if mine.curved => (pair, None),
+        Some((_, pair)) => (None, pair),
+        None => (
+            members
+                .is_empty()
+                .then(|| curved::Section::of(&mine, frame))
+                .flatten(),
+            curved::Section::of(&theirs, frame),
+        ),
+    };
+    // A closed surface's meridian seam is not a trim. Intersecting it with
+    // every chord plane would create a separate slab for each chord.
+    if matches!(section, Some(curved::Section::Round { ref planes,.. }) if planes.is_empty()) {
+        mine.edges.clear();
+    }
+    if matches!(tool_section, Some(curved::Section::Round { ref planes,.. }) if planes.is_empty()) {
+        theirs.edges.clear();
+    }
+    // A thin slab can be narrower than two insets along the common
+    // normal. Keep its middle half for the presence pass; the volume
+    // pass still takes the full interval.
+    let ray_inset = if matches!(
+        section.as_ref().or(tool_section.as_ref()),
+        Some(curved::Section::Cross { .. })
+    ) {
+        let (lo, hi) = span(&[region], frame.y);
+        inset.min((hi - lo) * 0.25)
+    } else {
+        inset
+    };
+    // Traced coincident faces can leave a spurious nanometre of
+    // material. Analytic chords at an apex or between two round
+    // sections can genuinely be that short, even well inside a chip.
+    let short_chords = inset == 0.
+        && section
+            .iter()
+            .chain(&tool_section)
+            .any(|shape| match shape {
+                curved::Section::Cone { slope, .. } => *slope != 0.,
+                curved::Section::Round { major, planes, .. } => *major > 0. && planes.is_empty(),
+                _ => false,
+            });
+    let chord_floor = if short_chords { 0. } else { 1e-9 };
+    let length = |h: f64, s: f64, spans: Option<&mut Vec<Span>>| {
         // One unanswered line already refuses this whole pass. Later samples
         // cannot restore an answer, and the accumulated numbers will be discarded:
         // these placeholder zeros must never become a published air/material result.
         if bad() {
             return [0.0, 0.0];
         }
-        if internal || curved_union {
-            if lines.get() == MAX_UNION_LINES {
+        if bounded {
+            let budget = if internal || curved_union {
+                MAX_UNION_LINES
+            } else {
+                remaining.unwrap_or(MAX_CURVED_LINES)
+            };
+            if lines.get() == budget {
                 unres.set(true);
                 return [0.0, 0.0];
             }
@@ -860,11 +1070,20 @@ fn measured_in(
             geom::add(geom::scale(frame.z, h), geom::scale(frame.x, s)),
             geom::scale(frame.y, start),
         );
-        let probed = match (probe, active) {
-            (Probe::Solid(p), Some(st)) => intervals_on(p, origin, frame.y, reach, Some(st)),
+        let probed = match (probe, active, &tool_section) {
+            (_, _, Some(c)) => Some(c.intervals(h, s, start)),
+            (Probe::Solid(p), Some(st), _) => intervals_on(p, origin, frame.y, reach, Some(st)),
             _ => probe.intervals(origin, frame.y, reach),
         };
-        let material = if members.is_empty() {
+        // A supporting circle can put a break well outside the trimmed
+        // probe. Without an interval in the probe neither material nor
+        // air can contribute, whatever the line meets elsewhere.
+        if curved && probed.as_ref().is_some_and(|spans| spans.is_empty()) {
+            return [0.; 2];
+        }
+        let material = if let Some(c) = &section {
+            Some(c.intervals(h, s, start))
+        } else if members.is_empty() {
             intervals_on(rays, origin, frame.y, reach, active)
         } else {
             union_on(members, origin, frame.y, reach, active)
@@ -878,13 +1097,16 @@ fn measured_in(
         };
         let inside: Vec<(f64, f64)> = probed
             .into_iter()
-            .map(|(a, b)| (a + inset, b - inset))
+            .map(|(a, b)| (a + ray_inset, b - ray_inset))
             .filter(|(a, b)| a < b)
             .collect();
-        [
-            overlap_length(&material, &inside),
-            overlap_length(&gaps(&material, reach), &inside),
-        ]
+        let shared = overlap_length(&material, &inside, spans, chord_floor);
+        let air = if curved && inset == 0.0 {
+            0.0
+        } else {
+            overlap_length(&gaps(&material, reach), &inside, None, 1e-9)
+        };
+        [shared, air]
     };
     // FlatCuts requires one closed solid. On a compound, keep projected
     // edges even beyond the region on both sides (#760). If the entire
@@ -920,15 +1142,36 @@ fn measured_in(
     } else {
         false
     };
-    // Chord lengths have square-root ends at a tangent. Allow two more
-    // halvings there and scale the tolerance to the overlap, even for a long probe.
-    let rule = if split {
-        let [a, b, c] = geom::sub(region.max, region.min);
-        Rule::Adaptive(1e-10 * whole.min(a * b * c), MAX_DEPTH + 2)
-    } else if mine.curved || theirs.curved {
-        // Resolve the square-root ends of exposed circular sections even where
-        // the other solid fills the rest of the slice.
-        Rule::Adaptive(1e-10 * whole, if curved_union { 16 } else { MAX_DEPTH })
+    if members.is_empty() && !mine.curved_faces.is_empty() && !theirs.curved_faces.is_empty() {
+        curved::contacts(&mine, &theirs, frame, &mut hs, &mut widths)?;
+    }
+    let mut splines = curved::Splines::default();
+    if curved {
+        splines.add(&mine, &theirs, frame.z, &mut hs, section.as_ref(), &region)?;
+        splines.add(
+            &theirs,
+            &mine,
+            frame.z,
+            &mut hs,
+            tool_section.as_ref(),
+            &region,
+        )?;
+    }
+    let supported = !curved
+        || !members.is_empty()
+        || (curved::heights(&mine, &theirs, frame.z, &mut hs).is_some()
+            && curved::heights(&theirs, &mine, frame.z, &mut hs).is_some());
+    // The inset needs only presence or absence on the open panels.
+    // A sampled prism keeps every plane pair, but its chords are straight
+    // in the ray query. Only a curved surface needs adaptive integration.
+    let round = !mine.curved_faces.is_empty() || !theirs.curved_faces.is_empty();
+    let rule = if round && inset == 0. {
+        // Scale the absolute error allowance with the volume of the
+        // overlap box, so a change of length units rescales it cubically.
+        Rule::Adaptive(
+            2e-12 * geom::sub(region.max, region.min).iter().product::<f64>(),
+            unres,
+        )
     } else {
         Rule::Exact
     };
@@ -1005,7 +1248,28 @@ fn measured_in(
             return [0.0, 0.0];
         }
         let mut ss = widths.clone();
+        if linear {
+            curved::line_breaks(&mine, &theirs, frame, h, &mut ss);
+        }
+        splines.widths(frame, h, &mut ss);
+        for shape in section.iter().chain(&tool_section) {
+            shape.junction(h, &mut ss);
+        }
+        let mut circles = Vec::new();
+        let circular = curved && members.is_empty() && {
+            let left = curved::widths(&mine, frame, h, start, &mut ss, &mut circles);
+            let split = circles.len();
+            let right = curved::widths(&theirs, frame, h, start, &mut ss, &mut circles);
+            curved::Circle::split_at_contacts(&circles, split, &mut ss);
+            left && right
+        };
         for e in mine.edges.iter().chain(&theirs.edges) {
+            if curved && let Some(c) = e.curve {
+                if let Some(ps) = curved::intersections(c, frame.z, h) {
+                    ss.extend(ps.map(|p| at(p, frame.x)));
+                }
+                continue;
+            }
             ss.extend(crossings(e, frame.z, h).map(|p| at(p, frame.x)));
         }
         ss.extend(
@@ -1044,12 +1308,32 @@ fn measured_in(
             (Some(c), Some(l)) => Rule::Cut(c, Some((h, l))),
             _ => rule.per(h1 - h0),
         };
-        integrate(&|s| length(h, s), across, ss, s_rule)
+        if circular && let Rule::Adaptive(tol, failed) = s_rule {
+            return curved::section(
+                &|x, spans| length(h, x, spans),
+                across,
+                ss,
+                tol,
+                failed,
+                &circles,
+                short_chords,
+            );
+        }
+        integrate(&|s| length(h, s, None), across, ss, s_rule)
     };
+
+    if linear {
+        // Corners of a tilted slab project to its end height with a few
+        // ulps of scatter. Sampling between those copies puts rays on
+        // the face itself, where the parity is indeterminate.
+        let noise = 64. * f64::EPSILON * reach.max(h0.abs()).max(h1.abs());
+        hs.retain(|&h| h > h0 + noise && h < h1 - noise);
+    }
     let h_rule = fc.as_ref().map_or(rule, |c| Rule::Cut(c, None));
+    let panel_count = hs.len() + 1;
     let total = if witness {
         let slab = |lo, hi| {
-            let value = h_rule.interval(&area, lo, hi, h1 - h0);
+            let value = h_rule.interval(&area, lo, hi, panel_count);
             (!bad()).then_some(value)
         };
         integrate_witness_slabs(&slab, (h0, h1), hs, stop)
@@ -1061,7 +1345,32 @@ fn measured_in(
     // What was left out may be all there is: an answer of nothing at all needs the uncut pass.
     let nothing = active.is_some_and(|s| s.thin.iter().any(|w| w.get() > 0.0))
         && matches!(total, Some(([0.0, air], false)) if inset == 0.0 || air == 0.0);
-    if bad() || total.is_none() || nothing {
+    let uncertain = splines.unresolved_contact && matches!(total, Some(([0., _], false)));
+    if !supported || bad() || total.is_none() || nothing || uncertain {
+        // A trimmed barrel can have an unresolved ray through an end
+        // disk or a noisy length near a grazing ray. Discard the pass
+        // and try a different transverse direction with the unused
+        // line budget. All break and convergence checks still apply.
+        if !retry
+            && supported
+            && bad()
+            && lines.get() < MAX_CURVED_LINES
+            && members.is_empty()
+            && active.is_none()
+            && mine.curved != theirs.curved
+            && mine.curved_faces.len() + theirs.curved_faces.len() >= 2
+            && (!linear || (section.is_none() && tool_section.is_none()))
+        {
+            return measured_in_frame(
+                solid,
+                probe,
+                (region, inset),
+                stop,
+                witness,
+                cut,
+                Some(MAX_CURVED_LINES - lines.get()),
+            );
+        }
         if let Some(s) = active {
             s.fallback.set(true);
         }
@@ -1709,16 +2018,17 @@ fn intervals_on(
     None
 }
 
-/// The total length the two sets of intervals share. A shared stretch shorter than a nanometre
-/// is two coincident ends (a probe face lying on a solid face) seen through rounding, and shares
-/// nothing.
-fn overlap_length(a: &[(f64, f64)], b: &[(f64, f64)]) -> f64 {
+/// Total shared length, treating endpoints within `tol` as coincident.
+fn overlap_length(a: &[Span], b: &[Span], mut spans: Option<&mut Vec<Span>>, tol: f64) -> f64 {
     let mut total = 0.0;
     for &(a0, a1) in a {
         for &(b0, b1) in b {
             let shared = a1.min(b1) - a0.max(b0);
-            if shared > 1e-9 {
+            if shared > tol {
                 total += shared;
+                if let Some(out) = &mut spans {
+                    out.push((a0.max(b0), a1.min(b1)));
+                }
             }
         }
     }
@@ -1767,7 +2077,7 @@ fn crossings(edge: &Polyline<'_>, axis: V3, x: f64) -> impl Iterator<Item = V3> 
         }
         let linear = geom::add(p, geom::scale(geom::sub(q, p), dp / (dp - dq)));
         let at = match edge.curve {
-            None => linear,
+            None | Some(Curve::Nurbs(_)) => linear,
             Some(curve) => on_curve(curve, p, q, axis, x).unwrap_or(linear),
         };
         Some(at)
@@ -1799,28 +2109,59 @@ fn on_curve(curve: &Curve, p: V3, q: V3, axis: V3, x: f64) -> Option<V3> {
 }
 
 /// How an interval between breaks is integrated: exactly by two-point Gauss (planar faces and a
-/// straight outline), or by four-point Gauss halved until the halves agree.
+/// straight outline), or adaptively with a separate check on the halves.
 #[derive(Clone, Copy)]
 enum Rule<'a> {
     Exact,
     Cut(&'a FlatCuts<'a>, SliceRef<'a>),
-    Adaptive(f64, usize),
+    Adaptive(f64, &'a Cell<bool>),
 }
 
 impl Rule<'_> {
     /// One original interval, retaining its tolerance share and arithmetic.
-    fn interval(self, f: &dyn Fn(f64) -> Pair, lo: f64, hi: f64, extent: f64) -> Pair {
+    fn interval(self, f: &dyn Fn(f64) -> Pair, lo: f64, hi: f64, count: usize) -> Pair {
         match self {
             Rule::Exact => gauss2(f, lo, hi),
             Rule::Cut(ctx, slice) => cut_gauss(f, ctx, slice, (lo, hi)),
-            Rule::Adaptive(tol, depth) => {
-                let share = tol * (hi - lo) / extent;
-                let (coarse, fine) = (gauss2(f, lo, hi), gauss4(f, lo, hi));
-                if (0..2).all(|i| (fine[i] - coarse[i]).abs() <= share) {
-                    fine
-                } else {
-                    adapt(f, lo, hi, fine, share, depth)
+            Rule::Adaptive(tol, failed) => {
+                if failed.get() {
+                    return [0.; 2];
                 }
+                // Share the absolute allowance by panel count. A narrow
+                // panel at a tangent is the most sensitive to roundoff.
+                let share = tol / count as f64;
+                let coarse = gauss2(f, lo, hi);
+                let fine = gauss4(f, lo, hi);
+                // A whole tip can fit inside the absolute allowance. Only
+                // take the shortcut on relative agreement, leaving the
+                // absolute allowance for the endpoint-smoothed integral.
+                if agrees(coarse, fine) {
+                    let mid = 0.5 * (lo + hi);
+                    let check = add(gauss2(f, lo, mid), gauss2(f, mid, hi));
+                    if agrees(fine, check) {
+                        return fine;
+                    }
+                }
+                // x(t) has zero derivative at both ends. A square-root
+                // chord at either tangent becomes smooth in t.
+                let mid = 0.5 * (hi + lo);
+                let half = 0.5 * (hi - lo);
+                let smooth = |t: f64| {
+                    scaled(
+                        f(mid + half * t * (1.5 - 0.5 * t * t)),
+                        1.5 * half * (1. - t * t),
+                    )
+                };
+                let whole = gauss8(&smooth, -1., 1.);
+                adapt(
+                    &smooth,
+                    -1.,
+                    1.,
+                    whole,
+                    share + 5e-8 * whole[0],
+                    MAX_DEPTH,
+                    failed,
+                )
             }
         }
     }
@@ -1829,7 +2170,7 @@ impl Rule<'_> {
     fn per(self, extent: f64) -> Self {
         match self {
             Rule::Exact | Rule::Cut(..) => Rule::Exact,
-            Rule::Adaptive(tol, depth) => Rule::Adaptive(tol / extent, depth),
+            Rule::Adaptive(tol, failed) => Rule::Adaptive(tol / extent, failed),
         }
     }
 }
@@ -1876,10 +2217,11 @@ fn integrate_until(
     if hi <= lo {
         return ([0.0, 0.0], false);
     }
+    let panel_count = breaks.len() + 1;
     let breaks = integration_breaks((lo, hi), breaks);
     let mut total = [0.0, 0.0];
     for (at, w) in breaks.windows(2).enumerate() {
-        let part = rule.interval(f, w[0], w[1], hi - lo);
+        let part = rule.interval(f, w[0], w[1], panel_count);
         total = add(total, part);
         if at + 2 < breaks.len() && stop(total) {
             return (total, true);
@@ -1890,10 +2232,14 @@ fn integrate_until(
 
 /// The same geometric intervals used by the complete and prefix integrators.
 fn integration_breaks((lo, hi): (f64, f64), breaks: Vec<f64>) -> Vec<f64> {
+    sorted_breaks((lo, hi), breaks, 1e-9 * (hi - lo))
+}
+
+fn sorted_breaks((lo, hi): Span, breaks: Vec<f64>, tolerance: f64) -> Vec<f64> {
     let mut breaks: Vec<f64> = breaks.into_iter().filter(|&x| lo < x && x < hi).collect();
     breaks.extend([lo, hi]);
     breaks.sort_by(f64::total_cmp);
-    breaks.dedup_by(|x, y| *x - *y <= 1e-9 * (hi - lo));
+    breaks.dedup_by(|x, y| *x - *y <= tolerance);
     breaks
 }
 
@@ -1990,18 +2336,74 @@ fn gauss4(f: &dyn Fn(f64) -> Pair, x0: f64, x1: f64) -> Pair {
     scaled(sum, h)
 }
 
-fn adapt(f: &dyn Fn(f64) -> Pair, x0: f64, x1: f64, whole: Pair, tol: f64, depth: usize) -> Pair {
-    let xm = 0.5 * (x0 + x1);
-    let (l, r) = (gauss4(f, x0, xm), gauss4(f, xm, x1));
-    let both = add(l, r);
-    let settled = (0..2).all(|i| (both[i] - whole[i]).abs() <= tol);
-    if settled || depth == 0 {
-        return both;
+// Only material is read from the uninset pass. Scale its error to
+// material, not to the volume of a possibly enormous empty probe.
+fn agrees(a: Pair, b: Pair) -> bool {
+    (a[0] - b[0]).abs() <= 2e-8 * b[0].abs()
+}
+
+fn gauss8(f: &dyn Fn(f64) -> Pair, l: f64, r: f64) -> Pair {
+    let (h, c) = (0.5 * (r - l), 0.5 * (l + r));
+    let mut sum = [0.; 2];
+    for (t, w) in [
+        (0.1834346424956498, 0.362683783378362),
+        (0.525532409916329, 0.3137066458778873),
+        (0.7966664774136267, 0.2223810344533745),
+        (0.9602898564975363, 0.1012285362903763),
+    ] {
+        sum = add(sum, scaled(add(f(c - h * t), f(c + h * t)), w));
     }
-    add(
-        adapt(f, x0, xm, l, tol / 2.0, depth - 1),
-        adapt(f, xm, x1, r, tol / 2.0, depth - 1),
-    )
+    scaled(sum, h)
+}
+
+fn adapt(
+    f: &dyn Fn(f64) -> Pair,
+    x0: f64,
+    x1: f64,
+    whole: Pair,
+    tol: f64,
+    depth: usize,
+    failed: &Cell<bool>,
+) -> Pair {
+    if failed.get() {
+        return [0.; 2];
+    }
+    // Keep half the allowance for panels with very uneven errors. A
+    // tangent at one end can need nearly the entire budget. Charge the
+    // absolute discrepancies, so errors on opposite sides cannot cancel.
+    let mut reserve = tol * 0.5;
+    let result = refine(f, (x0, x1), whole, reserve, depth, &mut reserve);
+    if let Some(value) = result {
+        return value;
+    }
+    failed.set(true);
+    [0.; 2]
+}
+
+fn refine(
+    f: &dyn Fn(f64) -> Pair,
+    (x0, x1): Span,
+    whole: Pair,
+    share: f64,
+    depth: usize,
+    reserve: &mut f64,
+) -> Option<Pair> {
+    let xm = 0.5 * (x0 + x1);
+    let (l, r) = (gauss8(f, x0, xm), gauss8(f, xm, x1));
+    let both = add(l, r);
+    let error = (whole[0] - both[0]).abs();
+    let allowed = share + 2e-8 * both[0].abs();
+    if error <= allowed {
+        return Some(both);
+    }
+    if depth == 0 {
+        *reserve -= error - allowed;
+        return (*reserve >= 0.).then_some(both);
+    }
+    Some(add(
+        refine(f, (x0, xm), l, share / 2., depth - 1, reserve)?,
+        refine(f, (xm, x1), r, share / 2., depth - 1, reserve)?,
+    ))
 }
 
 type FlatEdge = (V3, V3, f64);
@@ -2382,6 +2784,410 @@ fn cut_gauss(f: &dyn Fn(f64) -> Pair, c: &FlatCuts<'_>, sl: SliceRef<'_>, (l, r)
 
 #[cfg(test)]
 pub(crate) mod tests {
+    fn test_ball(origin: V3, radius: f64) -> crate::Part {
+        use crate::brep::{Face, Loop, Solid};
+        let frame = Frame::new(origin, [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
+        let mut pole = Loop::new(Vec::new());
+        pole.vertex = Some(geom::add(origin, [0., 0., -radius]));
+        let mut face = Face::new(Surface::Sphere { frame, radius }, vec![pole]);
+        face.solid = Some(0);
+        crate::Part::new(vec![face], vec![], vec![Solid::new(vec![0])])
+    }
+
+    fn quarter_torus(r: f64) -> crate::Part {
+        use crate::brep::{Face, Loop, Solid};
+        let (x, y, z) = ([1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
+        let frame = Frame::new([0.; 3], x, y, z);
+        let a = Frame::new([3. * r, 0., 0.], x, z, [0., -1., 0.]);
+        let b = Frame::new([0., 3. * r, 0.], y, z, x);
+        let vertices = [[4. * r, 0., 0.], [0., 4. * r, 0.]];
+        let arc = |frame, radius, i: usize, j: usize| {
+            let curve = Curve::Circle { frame, radius };
+            let (u, v) = (vertices[i], vertices[j]);
+            let samples = crate::sampling::sample_edge(&curve, u, v, true, i == j);
+            Edge::new(curve, u, v, (i, j), true, samples)
+        };
+        let edges = vec![arc(a, r, 0, 0), arc(frame, 4. * r, 0, 1), arc(b, r, 1, 1)];
+        let mut faces = vec![
+            Face::new(
+                Surface::Torus {
+                    frame,
+                    major: 3. * r,
+                    minor: r,
+                },
+                vec![Loop::new(vec![
+                    (0, false),
+                    (1, true),
+                    (2, true),
+                    (1, false),
+                ])],
+            ),
+            Face::new(
+                Surface::Plane { frame: a },
+                vec![Loop::new(vec![(0, true)])],
+            ),
+            Face::new(
+                Surface::Plane { frame: b },
+                vec![Loop::new(vec![(2, false)])],
+            ),
+        ];
+        faces[2].reversed = true;
+        for f in &mut faces {
+            f.solid = Some(0);
+        }
+        crate::Part::new(faces, edges, vec![Solid::new(vec![0, 1, 2])])
+    }
+
+    #[test]
+    fn a_dome_can_continue_below_the_ball() {
+        // Box [-1,1]² × [-3,2] with its top clipped by the upper
+        // hemisphere of radius 2. The lower four corners lie outside it.
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/domed_box.step");
+        let part = crate::step::read_step_file(&path).unwrap();
+        let body = Classifier::for_solid(&part, 0);
+        let p = Probe::Box(Bounds {
+            min: [-5., -5., -2.9],
+            max: [5., 5., 1.95],
+        });
+        // Integrate 2.9 + min(1.95, sqrt(4 - x² - y²)) over the square.
+        let v = common_volume(&body, &p).unwrap();
+        assert!((v / 18.8721497126 - 1.).abs() < 1e-6, "{v}");
+    }
+
+    #[test]
+    fn thin_slabs_through_equal_barrels() {
+        // Two length-10 cylinders of radius 1 along x and z. Their
+        // intersection edges are ellipses, not spline approximations.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/equal_cross.step");
+        let part = crate::step::read_step_file(&path).unwrap();
+        let body = Classifier::for_solid(&part, 0);
+        // Each y section is the union of two strips of width 2 sqrt(1-y²).
+        let primitive =
+            |y: f64| 20. * (y.asin() + y * (1. - y * y).sqrt()) - 4. * y + 4. * y.powi(3) / 3.;
+        for (lo, hi) in [(-0.001, 0.001), (0., 0.001), (-5e-7, 5e-7)] {
+            let min = [-5., lo, -5.];
+            let max = [5., hi, 5.];
+            let expected = primitive(hi) - primitive(lo);
+            for probe in [
+                Probe::Box(Bounds { min, max }),
+                Probe::Prism(box_prism(min, max)),
+            ] {
+                let v = common_volume(&body, &probe).unwrap();
+                assert!((v / expected - 1.).abs() < 1e-6, "{lo} {hi} {v}");
+                assert!(!fills_at_most(&body, &probe, 0.));
+            }
+        }
+    }
+
+    #[test]
+    fn thin_slabs_through_oblique_barrels() {
+        // Equal unit cylinders at 89.9 degrees. In the square [-3,3]²,
+        // a strip of half-width w has area 12w, the tilted one 12w/c,
+        // and their common parallelogram 4w²/c, where c = cos(0.1°).
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/oblique_cross.step");
+        let part = crate::step::read_step_file(&path).unwrap();
+        let body = Classifier::for_solid(&part, 0);
+        let c = 0.1_f64.to_radians().cos();
+        let primitive = |y: f64| {
+            (6. + 6. / c) * (y.asin() + y * (1. - y * y).sqrt()) - 4. / c * (y - y.powi(3) / 3.)
+        };
+        for (lo, hi) in [(-5e-5, 5e-5), (0., 1e-4), (1. - 3e-6, 1.)] {
+            let probe = Probe::Box(Bounds {
+                min: [-3., lo, -3.],
+                max: [3., hi, 3.],
+            });
+            let v = common_volume(&body, &probe).unwrap();
+            let expected = primitive(hi) - primitive(lo);
+            assert!((v / expected - 1.).abs() < 1e-6, "{lo} {hi} {v}");
+            assert!(!fills_at_most(&body, &probe, 0.));
+        }
+    }
+
+    #[test]
+    fn a_rotated_slab_keeps_its_projected_thickness() {
+        // Both placements are rounded independently in STEP. The slab
+        // is [-3,3]² by [0,1e-6] along the common normal of unit barrels
+        // at 30 degrees. Integrate their clipped strip union over height.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let cross = crate::step::read_step_file(&dir.join("rotated_cross.step")).unwrap();
+        let slab = crate::step::read_step_file(&dir.join("rotated_slab.step")).unwrap();
+        for (solid, tool) in [(&cross, &slab), (&slab, &cross)] {
+            let body = Classifier::for_solid(solid, 0);
+            let probe = Probe::Solid(RayCaster::for_solid(tool, 0));
+            let v = common_volume(&body, &probe).unwrap();
+            assert!((v / 1.816_580_753_730_735e-5 - 1.).abs() < 1e-6, "{v}");
+            assert!(!fills_at_most(&body, &probe, 0.));
+        }
+    }
+
+    #[test]
+    fn unequal_barrels_have_straight_sides_in_a_common_normal_slice() {
+        // The junction of cylinders of radii 1 and 0.7 at 30 degrees is
+        // a spline in STEP. The reference integrates the clipped polygon
+        // union with half-widths sqrt(1-y²) and sqrt(0.49-y²).
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/unequal_cross.step");
+        let part = crate::step::read_step_file(&path).unwrap();
+        let body = Classifier::for_solid(&part, 0);
+        let probe = Probe::Box(Bounds {
+            min: [-3., -0.15, -3.],
+            max: [3., 0.15, 3.],
+        });
+        let v = common_volume(&body, &probe).unwrap();
+        assert!((v / 4.815377158882874 - 1.).abs() < 1e-6, "{v}");
+    }
+
+    #[test]
+    fn short_curved_chords_keep_their_relative_volume() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let cone = crate::read_step_file(&dir.join("pointed_cone.step")).unwrap();
+        let slab = box_part([-2000., -2000., 1999.99999], [2000., 2000., 3000.]);
+        let ring = crate::read_step_file(&dir.join("chip_ring.step")).unwrap();
+        let ball = test_ball(
+            [0.0006441933633608, 0.0005794083188243, 0.004450209043011],
+            0.0006159787654459,
+        );
+        // Compute the apex from the STEP semi-angle, not the seam vertex.
+        // The second reference integrates circular lenses in planes
+        // normal to the ring axis at 50 decimal digits.
+        let slope = 0.463647609001_f64.tan();
+        let depth = 1000. / slope - 1999.99999;
+        let cap = PI * slope.powi(2) * depth.powi(3) / 3.;
+        for (part, tool, expected) in [(&cone, &slab, cap), (&ring, &ball, 1.9863612464155267e-17)]
+        {
+            for (s, p) in [(part, tool), (tool, part)] {
+                let body = Classifier::for_solid(s, 0);
+                let probe = Probe::Solid(RayCaster::for_solid(p, 0));
+                let v = common_volume(&body, &probe).unwrap();
+                assert!((v / expected - 1.).abs() < 1e-6, "{v}");
+                assert!(!fills_at_most(&body, &probe, 0.));
+            }
+        }
+    }
+
+    #[test]
+    fn a_miter_cut_through_a_cross_keeps_the_end_disk_tip() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/miter_cross.step");
+        let part = crate::read_step_file(&path).unwrap();
+        let body = Classifier::for_solid(&part, 0);
+        let probe = Probe::Box(Bounds {
+            min: [-4., 0.95, -4.],
+            max: [4., 1., 4.],
+        });
+        // Integrate the union of the two rectangular sections clipped
+        // by the miter plane at each height.
+        let v = common_volume(&body, &probe).unwrap();
+        assert!((v / 0.16301630321160332 - 1.).abs() < 1e-6, "{v}");
+    }
+
+    #[test]
+    fn a_narrow_box_through_offset_barrels() {
+        // Union of perpendicular cylinders of length 10, radius 1 along
+        // x and radius 0.8 along z with its axis offset by 0.5 along y.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/offset_cross.step");
+        let part = crate::step::read_step_file(&path).unwrap();
+        let body = Classifier::for_solid(&part, 0);
+        let p = Probe::Box(Bounds {
+            min: [-0.85, 0.3, -1.2],
+            max: [0.85, 0.6, 1.2],
+        });
+        // At fixed y, the union of two strips has area 1.7 h + 2.4 w - h w,
+        // with h = 2 sqrt(1 - y²) and w = 2 sqrt(0.64 - (y - 0.5)²).
+        let v = common_volume(&body, &p).unwrap();
+        assert!((v / 1.2031657691822553 - 1.).abs() < 1e-6, "{v}");
+    }
+
+    #[test]
+    fn a_sphere_just_entering_a_torus_end_disk_is_not_empty() {
+        let bend = quarter_torus(100.);
+        let ball = test_ball([-2.928235510167, 392.32398565577, 58.83751387057], 10.);
+        for (s, p) in [(&bend, &ball), (&ball, &bend)] {
+            let body = Classifier::for_solid(s, 0);
+            let probe = Probe::Solid(RayCaster::for_solid(p, 0));
+            // Integrate the radial first moment of the two overlapping
+            // meridian disks over the sweep angle.
+            let v = common_volume(&body, &probe).unwrap();
+            assert!((v / 0.0140254282267 - 1.).abs() < 1e-6, "{v}");
+            assert!(!fills_at_most(&body, &probe, 0.));
+        }
+    }
+
+    #[test]
+    fn sphere_chords_clip_at_both_planar_rims() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/quarter_sphere_small.step");
+        let quarter = crate::step::read_step_file(&path).unwrap();
+        let ball = test_ball(
+            geom::scale([-0.02258175200313, -0.02258175200313, 0.955000412251], 0.5),
+            0.025,
+        );
+        // Integral of the vertical chord shared by the balls for x,y >= 0.
+        for (s, p) in [(&quarter, &ball), (&ball, &quarter)] {
+            let v = common_volume(
+                &Classifier::for_solid(s, 0),
+                &Probe::Solid(RayCaster::for_solid(p, 0)),
+            )
+            .unwrap();
+            assert!((v * 8. / 1.29410062446e-5 - 1.).abs() < 1e-6, "{v}");
+        }
+    }
+
+    #[test]
+    fn a_small_overlap_scales_as_the_cube_of_the_length_unit() {
+        let (s, c) = 140_f64.to_radians().sin_cos();
+        for k in [1., 10., 100.] {
+            let bend = quarter_torus(k);
+            let ball = test_ball(geom::scale([3. + 1.01 * c, -0.016, 1.01 * s], k), 0.02 * k);
+            let v = common_volume(
+                &Classifier::for_solid(&bend, 0),
+                &Probe::Solid(RayCaster::for_solid(&ball, 0)),
+            )
+            .unwrap();
+            // Same independent disk moment integral as the end-disk test.
+            assert!(
+                (v / (k.powi(3) * 9.82275626355e-9) - 1.).abs() < 1e-6,
+                "{k} {v}"
+            );
+        }
+    }
+
+    #[test]
+    fn spherical_contact_circle_separates_the_two_caps() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/seam_ball.step");
+        let ball = crate::step::read_step_file(&path).unwrap();
+        let Surface::Sphere { radius: r, .. } = ball.faces[0].surface else {
+            panic!()
+        };
+        let direction = geom::unit([0.3, -0.5, 0.8]).unwrap();
+        for distance in [0., r, 2. * r - 1e-3, 2. * r] {
+            let [x, y, z] = geom::scale(direction, distance);
+            let other = ball
+                .transformed(&[[1., 0., 0., x], [0., 1., 0., y], [0., 0., 1., z]])
+                .unwrap();
+            let s = Classifier::for_solid(&ball, 0);
+            let p = Probe::Solid(RayCaster::for_solid(&other, 0));
+            let h = r - 0.5 * distance;
+            let expected = 2. * PI * h * h * (3. * r - h) / 3.;
+            let v = common_volume(&s, &p).unwrap();
+            assert!(
+                (v - expected).abs() <= 1e-9_f64.max(expected * 1e-6),
+                "{distance}: {v}"
+            );
+            assert_eq!(fills_at_most(&s, &p, 0.), h == 0.);
+        }
+    }
+
+    #[test]
+    fn sampled_prism_through_a_tilted_sphere() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/seam_ball.step");
+        let ball = crate::step::read_step_file(&path).unwrap();
+        let Surface::Sphere { frame, radius: r } = ball.faces[0].surface else {
+            panic!()
+        };
+        let [x, y, z] = frame.origin;
+        let points = (0..=200)
+            .map(|i| {
+                let (s, c) = (TAU * i as f64 / 200.).sin_cos();
+                [x + 0.6 * r * c, y + 0.6 * r * s, 0.]
+            })
+            .collect();
+        let p = Probe::Prism(Prism {
+            axis: 2,
+            lo: z - 2. * r,
+            hi: z + 2. * r,
+            loops: vec![vec![PrismEdge {
+                points,
+                straight: false,
+            }]],
+        });
+        // Integrate the sphere chord over each of 200 triangular fans,
+        // with radial limit 0.6 r cos(π/200) / cos(theta).
+        let expected = 173.4074940513852;
+        let v = common_volume(&Classifier::for_solid(&ball, 0), &p).unwrap();
+        assert!((v / expected - 1.).abs() < 1e-6, "{v}");
+    }
+
+    #[test]
+    fn shallow_cut_at_the_spline_between_two_cylinders() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/cylinder_intersection.step");
+        let part = crate::step::read_step_file(&path).unwrap();
+        assert!(
+            part.edges
+                .iter()
+                .any(|e| matches!(e.curve, Curve::Nurbs(_)))
+        );
+        let s = Classifier::for_solid(&part, 0);
+        let p = Probe::Box(Bounds {
+            min: [-5., -5., 2.3108894757874063],
+            max: [5.; 3],
+        });
+        // Integrate triangular sections normal to the original y axis.
+        let v = common_volume(&s, &p).unwrap();
+        assert!((v - 6.638976414059689e-8).abs() < 1e-9, "{v}");
+        assert!(!fills_at_most(&s, &p, 0.));
+    }
+
+    #[test]
+    fn sphere_caps_between_sampling_lines() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/seam_ball.step");
+        let part = crate::step::read_step_file(&path).unwrap();
+        let Surface::Sphere { frame, radius: r } = part.faces[0].surface else {
+            panic!()
+        };
+        let body = Classifier::for_solid(&part, 0);
+        for h in [0.01, 0.001, 0.0001] {
+            let mut min = geom::sub(frame.origin, [5.; 3]);
+            min[0] = frame.origin[0] + r - h;
+            let max = geom::add(frame.origin, [5.; 3]);
+            let block = box_part(min, max);
+            let expected = PI * h * h * (3. * r - h) / 3.;
+            let check = |s: &Classifier<'_>, p: Probe<'_>| {
+                let v = common_volume(s, &p).unwrap();
+                assert!((v / expected - 1.).abs() < 1e-6, "{h}: {v} vs {expected}");
+                assert!(!fills_at_most(s, &p, 0.));
+            };
+            check(&body, Probe::Box(Bounds { min, max }));
+            check(&body, Probe::Prism(box_prism(min, max)));
+            check(&body, Probe::Solid(RayCaster::for_solid(&block, 0)));
+            check(
+                &Classifier::for_solid(&block, 0),
+                Probe::Solid(RayCaster::for_solid(&part, 0)),
+            );
+        }
+    }
+
+    #[test]
+    fn agreeing_gauss_rules_can_share_an_error() {
+        // Cancel the difference between the fourth and eighth moments
+        // of the two rules. Both give the same wrong integral.
+        let k = (1. / 9. - 64. / 11025. - 1. / 81.) / (1. / 5. - 1. / 9.);
+        let f = |t: f64| [1. + t.powi(8) - k * t.powi(4), 0.];
+        let exact = 2. * (1. + 1. / 9. - k / 5.);
+        let a = gauss2(&f, -1., 1.)[0];
+        let b = gauss4(&f, -1., 1.)[0];
+        assert!((a - b).abs() < 1e-14 && (a - exact).abs() > 0.01);
+        let failed = Cell::new(false);
+        let v = Rule::Adaptive(1e-10, &failed).interval(&f, -1., 1., 1);
+        assert!(!failed.get() && (v[0] - exact).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_unsettled_last_split_refuses_the_integral() {
+        let failed = Cell::new(false);
+        let f = |t: f64| [t.sqrt(), 0.];
+        adapt(&f, 0., 1., gauss8(&f, 0., 1.), 1e-12, 0, &failed);
+        assert!(failed.get());
+    }
+
     use super::*;
 
     thread_local! {
@@ -3228,6 +4034,18 @@ pub(crate) mod tests {
             }
         }
 
+        // Below the absolute tolerance, the ordinary cap primitive loses
+        // digits. Integrate 1.5 (d-w) sqrt(2w-w²) for w = 1-u in [0,d]
+        // using the first two terms of sqrt(1-w/2), accurate to O(d²).
+        let d = 0.0001_f64 / 0.6;
+        let expected = 0.4 * 2_f64.sqrt() * d.powf(2.5) * (1. - 3. * d / 28.);
+        let probe = Probe::Box(Bounds {
+            min: [8.5999, -5., -5.],
+            max: [12., 5., 10.],
+        });
+        let v = common_volume(&Classifier::for_solid(&tip, 0), &probe).unwrap();
+        assert!((v / expected - 1.).abs() <= 1e-6, "{v} vs {expected}");
+
         // The long side stays on X, so the cutting plane is oblique to
         // both axes of a slice. At z >= 6.3, integrate the axial length
         // 4/3 (u - k) against 2 sqrt(1 - u²) from k to 1, with u reversed.
@@ -3287,9 +4105,8 @@ pub(crate) mod tests {
             Probe::Solid(RayCaster::for_solid(&block, 0)),
         ] {
             let v = common_volume(&solid, &probe).unwrap();
-            // Independent integral and OpenCascade agree. Preserve the accuracy
-            // of the original unsplit slab (relative error 6.98311e-4).
-            assert!((v / 0.002731555761759458 - 1.).abs() <= 6.98311e-4, "{v}");
+            // Independent integral and OpenCascade agree.
+            assert!((v / 0.002731555761759458 - 1.).abs() <= 1e-6, "{v}");
         }
     }
 
@@ -3374,14 +4191,9 @@ pub(crate) mod tests {
         let block = block.transformed(&rot).unwrap();
         let probe = Probe::Solid(RayCaster::for_solid(&block, 0));
         let v = common_volume(&Classifier::for_solid(&boss, 0), &probe).unwrap();
-        // OpenCascade reference. Do not lose any more of the rounded cap
-        // than the original slab rule did in this orientation.
+        // OpenCascade reference for the rounded cap in the rotated frame.
         let reference = 0.10549931249977089;
-        let original = 0.05532927270854771;
-        assert!(
-            (v - reference).abs() <= reference - original + 1e-6 * reference,
-            "{v}"
-        );
+        assert!((v - reference).abs() <= 1e-6 * reference, "{v}");
     }
 
     #[test]

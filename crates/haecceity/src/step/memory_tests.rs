@@ -19,6 +19,7 @@ fn ordinary(bytes: &[u8]) -> Parsed<step_io::parser::Graph> {
     Parsed {
         model,
         report,
+        plain_voids: Default::default(),
         graph,
         declared_units: declared_units.into(),
         angle_uncertainty,
