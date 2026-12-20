@@ -389,6 +389,76 @@ spherical cap of radius 60 mm (centre (0, 0, −54), rim radius 36 mm at z = −
 area 1440π = 4523.89342117) closed by a seam meridian edge used twice in face 0's loop, and its
 planar base disc (face 1, area 1296π = 4071.50407905).
 
+## Tilted intersection of perpendicular cylinders (#779)
+
+`cylinder_intersection.step` is a synthetic part created for this repository (Apache-2.0)
+with Open CASCADE 7.9. Intersect two length-12 cylinders centred at the origin, radius 2
+along Z and radius 1.5 along X. Rotate the unit direction of (1, b, 1) onto Z, where
+b = y₀ (1/√(4 − y₀²) + 1/√(2.25 − y₀²)) and y₀ = 0.643. The highest point is then
+inside a B-spline trim at the original y = y₀. For a shallow cut above rotated height H,
+the original constant-y sections are right triangles with legs equal to the positive part
+of √(4 − y²) + √(2.25 − y²) + by − H√(2 + b²). The test reference integrates half the
+square of that length from −1.5 to 1.5.
+
+## Common volumes of curved parts (#779)
+
+These synthetic parts were made with build123d and exported to STEP by Open CASCADE 7.9.
+Lengths are in mm. The references below are common volumes in mm³ for the tests in
+`src/volume.rs`.
+
+`domed_box.step` starts with B = [−1, 1]² × [−3, 2]. Fuse B intersected with a ball of
+radius 2 at the origin and B intersected with [−5, 5]² × [−10, 0].
+`a_dome_can_continue_below_the_ball` uses 18.8721497126, the integral of
+2.9 + min(1.95, √(4 − x² − y²)) over [−1, 1]².
+
+Each cross fuses two cylinders, length 10 and centred at the origin unless stated
+otherwise. The first has radius 1 along X. Rotations of the second are about Y from Z.
+The slab references integrate the union of the two rectangular sections at fixed y,
+clipped to the probe's XZ rectangle.
+
+`equal_cross.step` has a second unit cylinder along Z. For the square [−5, 5]²,
+`thin_slabs_through_equal_barrels` uses F(hi) − F(lo) on [−0.001, 0.001], [0, 0.001]
+and [−5e−7, 5e−7], where F(y) = 20(asin y + y√(1 − y²)) − 4(y − y³/3).
+
+`oblique_cross.step` rotates the second unit cylinder by 90° − 89.9°.
+`thin_slabs_through_oblique_barrels` uses [−3, 3]² and the same endpoint difference on
+[−5e−5, 5e−5], [0, 1e−4] and [1 − 3e−6, 1], now with c = cos(0.1°) and
+F(y) = (6 + 6/c)(asin y + y√(1 − y²)) − 4(y − y³/3)/c.
+
+`offset_cross.step` translates the radius-0.8 Z cylinder by 0.5 along Y before fusion.
+`a_narrow_box_through_offset_barrels` uses 1.2031657691822553, the integral from 0.3
+to 0.6 of 1.7h + 2.4w − hw, with h = 2√(1 − y²) and w = 2√(0.64 − (y − 0.5)²).
+
+`unequal_cross.step` rotates the radius-0.7 cylinder by 60°.
+`unequal_barrels_have_straight_sides_in_a_common_normal_slice` uses 4.815377158882874
+from independent polygon clipping and mpmath integration over [−0.15, 0.15] in y
+with XZ square [−3, 3]².
+
+`rotated_cross.step` rotates the second unit cylinder by 60° before fusion.
+`rotated_slab.step` is the box [−3, 3] × [0, 1e−6] × [−3, 3]. Apply build123d
+`Rotation(13, -29, 41)` to each solid separately. In both roles,
+`a_rotated_slab_keeps_its_projected_thickness` uses 1.816580753730735e−5 from the
+same clipped polygon integral before the common rotation.
+
+`miter_cross.step` fuses two length-8 unit cylinders, the second along
+(cos 89.9°, 0, sin 89.9°). Clean the union, then split it and keep the side
+(x − 0.3) cos 45° + 0.2y + z sin 45° ≤ 0.
+`a_miter_cut_through_a_cross_keeps_the_end_disk_tip` uses 0.16301630321160332 from
+independent integration of the sections clipped by this plane and [−4, 4]² in XZ
+for 0.95 ≤ y ≤ 1.
+
+`short_curved_chords_keep_their_relative_volume` uses both of the following in both roles.
+`pointed_cone.step` is a cone along +Z with base radius 1000 at z = 0 and height 2000.
+For the tip above z = 1999.99999 the reference is πt²(1000/t − 1999.99999)³/3,
+where t = tan(0.463647609001) uses the STEP semi-angle in radians.
+
+`chip_ring.step` is `Torus(0.003, 0.001)` at the origin with build123d
+`Rotation(-80.99817077895966, 142.9177644874913, -106.54525873829195)`.
+For the ball of radius 0.0006159787654459 centred at
+(0.0006441933633608, 0.0005794083188243, 0.004450209043011), the reference
+1.9863612464155267e−17 comes from 50-digit mpmath integration normal to the parsed
+torus axis, subtracting the inner circular lens area from the outer one at each height.
+
 ## Folded B-spline faces (#791)
 
 Both STEP fixtures are gzip-compressed Open CASCADE 8.0 builds of the
