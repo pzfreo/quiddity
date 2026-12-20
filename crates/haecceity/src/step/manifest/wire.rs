@@ -384,8 +384,8 @@ impl<'a> Lex<'a> {
 pub(super) struct Checks {
     closed: Vec<(u32, u64)>,
     batch_closed: usize,
-    splines: HashMap<u64, std::ops::Range<usize>>,
-    wrappers: HashMap<u32, u64>,
+    splines: HashMap<u64, (std::ops::Range<usize>, Option<bool>)>,
+    wrappers: HashMap<u64, u64>,
     codes: Vec<u16>,
     complex: HashMap<u32, Vec<u16>>,
     bytes: Vec<u8>,
@@ -508,10 +508,10 @@ impl Checks {
                 }
                 ("B_SPLINE_CURVE_WITH_KNOTS", _) => {
                     let start = self.bytes.len();
-                    self.splines.insert(i.id, start..start + b.len());
+                    self.splines.insert(i.id, (start..start + b.len(), None));
                 }
                 ("SURFACE_CURVE" | "SEAM_CURVE", &[curve, ..]) => {
-                    self.wrappers.insert(slot, curve);
+                    self.wrappers.insert(i.id, curve);
                 }
                 _ => {}
             }
@@ -621,13 +621,25 @@ impl Checks {
         }
         // Only parse splines actually used by closed edges in this batch.
         // Cross-batch cases still go through the component check.
-        self.closed
-            .extract_if(self.batch_closed.., |&mut (_, id)| {
-                self.splines.remove(&id).is_some_and(|range| {
-                    spline_resolves(index, id, &self.bytes[range]) == Some(true)
+        if !self.splines.is_empty() {
+            self.closed
+                .extract_if(self.batch_closed.., |&mut (_, mut id)| {
+                    // The edge may name a surface/seam wrapper. Check its 3D
+                    // basis once, even when multiple edges share that spline.
+                    for _ in 0..limits::CURVE_WRAPPERS {
+                        let Some(&basis) = self.wrappers.get(&id) else {
+                            break;
+                        };
+                        id = basis;
+                    }
+                    self.splines.get_mut(&id).is_some_and(|(range, resolved)| {
+                        *resolved.get_or_insert_with(|| {
+                            spline_resolves(index, id, &self.bytes[range.clone()]) == Some(true)
+                        })
+                    })
                 })
-            })
-            .for_each(drop);
+                .for_each(drop);
+        }
         self.splines.clear();
         self.batch_closed = self.closed.len();
         self.rows.clear();
@@ -702,7 +714,7 @@ impl Checks {
                             "SeamCurve"
                         });
                     }
-                    curve = *self.wrappers.get(&slot)?;
+                    curve = *self.wrappers.get(&curve)?;
                     continue;
                 }
                 "HYPERBOLA" => "Hyperbola",
