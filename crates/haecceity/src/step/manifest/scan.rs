@@ -457,18 +457,28 @@ fn face_list(
                 shells.push(shell);
             }
             for void in list(a.get(2)) {
+                shells.push(void);
                 if name(e) == "BREP_WITH_VOIDS" && leniency::plain_shell(graph, void) {
-                    shells.push(void);
                     plain_void = true;
-                } else if let Some(shell) = reference(attributes(get(void)?).get(2)) {
-                    shells.push(shell);
                 }
             }
         }
     }
     let mut faces = Vec::new();
     for shell in shells {
-        faces.extend(list(attributes(get(shell)?).get(1)));
+        let mut record = get(shell)?;
+        // Match step-io's resolve_oriented_closed_shell, including the
+        // private SHELL_WRAP_DEPTH bound. Sense doesn't affect face ids.
+        for _ in 0..8 {
+            if name(record) != "ORIENTED_CLOSED_SHELL" {
+                break;
+            }
+            record = get(reference(attributes(record).get(2)).ok_or_else(dangling)?)?;
+        }
+        if name(record) == "ORIENTED_CLOSED_SHELL" {
+            return Err(StepError::Incomplete(super::super::NO_FACES.into()));
+        }
+        faces.extend(list(attributes(record).get(1)));
     }
     Ok((faces, plain_void))
 }

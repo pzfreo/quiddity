@@ -61,6 +61,9 @@ impl PackedGraph {
                 step_io::parser::RawEntity::Simple {
                     name, attributes, ..
                 } => {
+                    if name == "FACE" {
+                        graph.unmapped_faces.push(id);
+                    }
                     writer.byte(0);
                     writer.symbol(&name);
                     writer.attributes(&attributes);

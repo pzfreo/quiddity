@@ -2667,7 +2667,11 @@ impl Parsed {
         complex_drops.extend(graph.unmapped_faces.iter().map(|&id| {
             (
                 id,
-                "invalid complex face mapping: missing, repeated or malformed parts".into(),
+                if graph.kind(id) == Some("FACE") {
+                    "bare FACE has no surface".into()
+                } else {
+                    "invalid complex face mapping: missing, repeated or malformed parts".into()
+                },
             )
         }));
         if let Err(reason) = refuse_dropped_shapes(&graph, &report, &complex_drops) {

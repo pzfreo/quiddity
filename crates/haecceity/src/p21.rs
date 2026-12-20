@@ -1180,6 +1180,7 @@ fn scan(b: &[u8]) -> Result<Scan, P21Error> {
             }
             (Section::Header, Statement::Word(w)) => out.header.push((w.clone(), start..end)),
             (Section::Data, Statement::Instance(id)) => out.instances.push((*id, start..end)),
+            (Section::Ed3, _) if ends_section(&b[start..end]) => section = Section::Top,
             (Section::Ed3, _) => {}
             _ => return Err(err(start, "unexpected statement")),
         }
@@ -1195,6 +1196,15 @@ enum Statement {
     Instance(u64),
     Anchor,
     Word(String),
+}
+
+// step-io tolerates a missing final record terminator before ENDSEC.
+// Nothing inside a string, URI or comment can be followed by just blanks
+// and the semicolon, since its closing delimiter would intervene.
+fn ends_section(text: &[u8]) -> bool {
+    text.windows(6).enumerate().rev().any(|(i, w)| {
+        w.eq_ignore_ascii_case(b"ENDSEC") && skip_blank(text, i + 6) == Some(text.len() - 1)
+    })
 }
 
 // Match step-io's lexer. Form feed is a token error outside strings/comments.

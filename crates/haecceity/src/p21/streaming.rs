@@ -291,6 +291,7 @@ fn scan_inner<R: Read>(
                     &text,
                 ))?;
             }
+            (Section::Ed3, _) if super::ends_section(&text) => section = Section::Top,
             (Section::Ed3, _) => {}
             _ => return Err(error(line, "unexpected statement")),
         }
