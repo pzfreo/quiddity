@@ -396,6 +396,7 @@ pub(super) struct FaceCache {
     pub(super) domain: OnceLock<Option<FaceDomain>>,
     pub(super) bounds: OnceLock<Bounds>,
     pub(super) mass: OnceLock<super::mass::FaceMass>,
+    pub(super) offset_gap: OnceLock<bool>,
     /// The loop directions the integration publishing `mass` applied (#591).
     pub(super) sides: OnceLock<super::mass::Recorded>,
     /// The side net's verdict on the published mass ([`Part::net_refusal`]).
@@ -1009,6 +1010,7 @@ impl Part {
                 | Surface::Sphere { frame: f, .. }
                 | Surface::Torus { frame: f, .. } => frame(&at, f),
                 Surface::Freeform { surface, .. } => surface.transform_points(point),
+                Surface::Offset(s) => s.transform_points(point),
                 Surface::Other { .. } => {}
             }
             for bound in &mut face.loops {
@@ -1736,7 +1738,7 @@ impl Part {
                 }
             }
             // Sampled: a grid over the surface's parameter domain.
-            Surface::Freeform { surface, .. } => {
+            _ if let Some(surface) = f.surface.chart() => {
                 let (u0, u1, v0, v1) = surface.domain();
                 let n = 12;
                 let h = (1e-6 * (u1 - u0), 1e-6 * (v1 - v0));
@@ -2268,15 +2270,8 @@ fn same_surface(a: &Surface, b: &Surface) -> bool {
                 kind: bk,
                 surface: b,
             },
-        ) => {
-            ak == bk
-                && a.degree_u == b.degree_u
-                && a.degree_v == b.degree_v
-                && a.control_points == b.control_points
-                && a.weights == b.weights
-                && a.knots_u == b.knots_u
-                && a.knots_v == b.knots_v
-        }
+        ) => ak == bk && a.same_net(b),
+        (Offset(a), Offset(b)) => a.same_surface(b),
         _ => false,
     }
 }

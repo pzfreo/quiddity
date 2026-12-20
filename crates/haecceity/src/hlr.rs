@@ -578,7 +578,7 @@ fn draw(
     let groups: Vec<RayCaster> = {
         let (freeform, closed): (Vec<usize>, Vec<usize>) = faces
             .iter()
-            .partition(|&&f| matches!(part.faces[f].surface, Surface::Freeform { .. }));
+            .partition(|&&f| part.faces[f].surface.chart().is_some());
         [closed, freeform]
             .into_iter()
             .filter(|g| !g.is_empty())

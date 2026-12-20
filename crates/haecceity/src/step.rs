@@ -799,7 +799,11 @@ impl Reader<'_> {
     }
 
     /// The face's surface, or `None` when no form of it resolves.
-    fn surface(&self, face: &StepFace<'_>) -> Result<Option<Surface>, StepError> {
+    fn surface(
+        &self,
+        face: &StepFace<'_>,
+        heights: Option<(f64, f64)>,
+    ) -> Result<Option<Surface>, StepError> {
         let mm = self.to_mm;
         match face.surface().kind() {
             SurfaceKind::Plane(p) => Ok(self
@@ -855,9 +859,7 @@ impl Reader<'_> {
                     minor: t.minor_radius * mm,
                 }))
             }
-            // step-io 0.3 adds this conversion independently of conic support.
-            // Preserve haecceity's existing unresolved-surface behaviour for it.
-            SurfaceKind::Offset(_) => Ok(None),
+            SurfaceKind::Offset(o) => Ok(self.offset_surface(face, o, heights)),
             _ => self.freeform(face, "OTHER"),
         }
     }
@@ -900,7 +902,9 @@ impl Reader<'_> {
             // STEP's cone v is axial height; OpenCascade's runs along the slant.
             Surface::Cone { semi_angle, .. } => (self.to_rad, self.to_mm / semi_angle.cos()),
             Surface::Sphere { .. } | Surface::Torus { .. } => (self.to_rad, self.to_rad),
-            Surface::Freeform { .. } | Surface::Other { .. } => return (Vec::new(), Vec::new()),
+            Surface::Freeform { .. } | Surface::Offset(_) | Surface::Other { .. } => {
+                return (Vec::new(), Vec::new());
+            }
         };
         let scale = |(u, v): (f64, f64)| (u * su, v * sv);
         let mut out = Vec::new();
@@ -1120,6 +1124,120 @@ impl Reader<'_> {
                 Some((*c.first()?, *c.get(1)?))
             })
             .collect()
+    }
+
+    // A closed rim can have just one vertex, anywhere between its height
+    // extremes. Cover the whole trim, including the sag between samples.
+    fn offset_heights(
+        &self,
+        face: &StepFace<'_>,
+        loops: &[Loop],
+        edges: &[Edge],
+    ) -> Option<(f64, f64)> {
+        let basis = face.surface().basis_surface()?;
+        let SurfaceKind::LinearExtrusion(s) = basis.kind() else {
+            return None;
+        };
+        let Curve::Ellipse { frame, .. } = self.curve(&s.swept_curve)? else {
+            return None;
+        };
+        let z = geom::unit(self.place_direction(self.raw_vector(&s.extrusion_axis)?.0))?;
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        for &(e, _) in loops.iter().flat_map(|lp| &lp.edges) {
+            for &p in &edges[e].samples {
+                let h = geom::dot(geom::sub(p, frame.origin), z);
+                if !h.is_finite() {
+                    return None;
+                }
+                lo = lo.min(h);
+                hi = hi.max(h);
+            }
+        }
+        let margin = crate::sampling::CHORD_TOLERANCE;
+        (lo < hi).then_some((lo - margin, hi + margin))
+    }
+
+    fn offset_surface(
+        &self,
+        face: &StepFace<'_>,
+        o: &m::OffsetSurface,
+        heights: Option<(f64, f64)>,
+    ) -> Option<Surface> {
+        let d = o.distance * self.to_mm;
+        if !d.is_finite() || !matches!(o.self_intersect, m::Logical::False) {
+            return None;
+        }
+        let basis = face.surface().basis_surface()?;
+        let surface = match basis.kind() {
+            SurfaceKind::LinearExtrusion(s) => self.ellipse_extrusion(heights?, s, d)?,
+            SurfaceKind::Revolution(_)
+            | SurfaceKind::BSplineWithKnots(_)
+            | SurfaceKind::Bezier(_)
+            | SurfaceKind::Uniform(_)
+            | SurfaceKind::QuasiUniform(_)
+            | SurfaceKind::Other("COMPLEX") => {
+                let net = self.placed_net(basis.to_nurbs()?)?;
+                net.regular_offset(d, matches!(basis.kind(), SurfaceKind::Revolution(_)))?;
+                net
+            }
+            _ => return None,
+        };
+        Some(Surface::Offset(Box::new(crate::nurbs::OffsetSurface::new(
+            surface, d,
+        ))))
+    }
+
+    // An unbounded extrusion has no standalone step-io patch. The profile
+    // has four exact rational quadrants. Its parallel curve generally doesn't.
+    fn ellipse_extrusion(
+        &self,
+        (lo, hi): (f64, f64),
+        s: &m::SurfaceOfLinearExtrusion,
+        d: f64,
+    ) -> Option<NurbsSurface> {
+        let Curve::Ellipse {
+            frame,
+            major,
+            minor,
+        } = self.curve(&s.swept_curve)?
+        else {
+            return None;
+        };
+        let (axis, magnitude) = self.raw_vector(&s.extrusion_axis)?;
+        let z = geom::unit(self.place_direction(axis))?;
+        let sense = geom::dot(z, frame.z);
+        // Only right cylinders. Growing is regular even past the smallest
+        // radius of curvature. Shrinking first folds at a major-axis tip.
+        if !(magnitude > 0.
+            && major >= minor
+            && minor > 0.
+            && geom::norm(geom::cross(z, frame.z)) < 1e-12
+            && -d * sense < minor * minor / major * (1. - 1e-12))
+        {
+            return None;
+        }
+        let x = [1., 1., 0., -1., -1., -1., 0., 1., 1.];
+        let y = [0., 1., 1., 1., 0., -1., -1., -1., 0.];
+        let points = x
+            .into_iter()
+            .zip(y)
+            .map(|(x, y)| {
+                let p = frame.to_world([x * major, y * minor, 0.]);
+                [lo, hi].map(|h| geom::add(p, geom::scale(z, h))).to_vec()
+            })
+            .collect();
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        let weights = [1., w, 1., w, 1., w, 1., w, 1.]
+            .map(|w| vec![w; 2])
+            .to_vec();
+        NurbsSurface::new(
+            2,
+            1,
+            points,
+            weights,
+            vec![0., 0., 0., 1., 1., 2., 2., 3., 3., 4., 4., 4.],
+            vec![lo, lo, hi, hi],
+        )
     }
 
     /// Coincident endpoints alone do not prove the seam is the swept curve.
@@ -1466,25 +1584,26 @@ impl Reader<'_> {
                 }
             }
         }
+        Ok(self.placed_net(n).map(|surface| Surface::Freeform {
+            kind,
+            surface: Box::new(surface),
+        }))
+    }
+
+    fn placed_net(&self, n: step_io::scene::NurbsSurface) -> Option<NurbsSurface> {
         let place = |row: &Vec<[f64; 3]>| -> Vec<V3> {
             row.iter()
                 .map(|p| self.place_point(geom::scale(*p, self.to_mm)))
                 .collect()
         };
-        let Some(surface) = NurbsSurface::new(
+        NurbsSurface::new(
             n.degree_u,
             n.degree_v,
             n.control_points.iter().map(place).collect(),
             n.weights,
             n.knots_u,
             n.knots_v,
-        ) else {
-            return Ok(None);
-        };
-        Ok(Some(Surface::Freeform {
-            kind,
-            surface: Box::new(surface),
-        }))
+        )
     }
 
     // Retain a LINE's original direction ratios and placement: normalising before rotating
@@ -3000,7 +3119,10 @@ fn build_any(
             }
             members.push(out_faces.len());
             // A surface no form resolves stays in the part, unevaluable, and is recorded.
-            let read = reader.surface(&face)?;
+            // Heights along the extrusion are invariant under the instance's
+            // rigid placement. Reuse them for the unsampled native geometry.
+            let heights = reader.offset_heights(&face, &loops, &edges_out);
+            let read = reader.surface(&face, heights)?;
             let off_sheet = off_selected_sheet(&face, &read, &loops, &edges_out);
             let surface = read.filter(|_| !off_sheet).unwrap_or_else(|| {
                 unresolved_faces.push(out_faces.len());
@@ -3012,7 +3134,7 @@ fn build_any(
             if let Some(frame) = reader.surface_raw_frame(&face)? {
                 face_frames.insert(out_faces.len(), frame);
             }
-            if matches!(surface, Surface::Freeform { .. })
+            if surface.chart().is_some()
                 && let Some(source) = reader.swept_source(&face)?
             {
                 swept.insert(out_faces.len(), source);
@@ -3042,7 +3164,7 @@ fn build_any(
                 };
                 let mut native = placed_face.clone();
                 native.surface = native_reader
-                    .surface(&face)?
+                    .surface(&face, heights)?
                     .filter(|_| !off_sheet)
                     .unwrap_or(Surface::Other { kind: "UNRESOLVED" });
                 let bounds: Vec<_> = face.bounds().collect();
