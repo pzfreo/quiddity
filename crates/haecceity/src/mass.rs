@@ -1304,6 +1304,27 @@ pub(super) fn foot(
     )
 }
 
+thread_local! {
+    // A failed foot can be an optional end probe, or part of a trial
+    // that the walk abandons. Keep its decision across all such trials.
+    static REFUSE_FOOT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn watch_feet(integrate: impl FnOnce() -> FaceMass) -> FaceMass {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            REFUSE_FOOT.set(self.0);
+        }
+    }
+    let _restore = Restore(REFUSE_FOOT.replace(false));
+    let mut mass = integrate();
+    if REFUSE_FOOT.get() {
+        mass.terms = None;
+    }
+    mass
+}
+
 fn foot_by(
     surface: &Surface,
     spans: (f64, f64),
@@ -1365,8 +1386,27 @@ fn foot_by(
             (u, on_u) = (inverted.0, false);
         }
     }
+
+    // Test rank at Newton's return, and the residual after any refinement
+    // along a held side. A vanishing partial uses the existing pole path.
+    let checked = |u, v| {
+        let (q, su, sv) = partials(inverted.0, inverted.1);
+        let (a, b) = (geom::dot(su, su), geom::dot(sv, sv));
+        if a > 1e-24 * b && b > 1e-24 * a {
+            let n = geom::cross(su, sv);
+            if geom::dot(n, n) <= 4. * f64::EPSILON * a * b {
+                let at = if (u, v) == inverted { q } else { s.value(u, v) };
+                let (lo, hi) = s.control_bounds();
+                let tolerance = (1e-11 * geom::dist(lo, hi)).min(1e-9);
+                if geom::dist(at, p) > tolerance {
+                    REFUSE_FOOT.set(true);
+                }
+            }
+        }
+        Some((u, v))
+    };
     if on_u == on_v {
-        return Some((u, v));
+        return checked(u, v);
     }
     for _ in 0..50 {
         let (q, su, sv) = partials(u, v);
@@ -1382,7 +1422,7 @@ fn foot_by(
             break;
         }
     }
-    Some((u, v))
+    checked(u, v)
 }
 
 /// The inversion `(u, v)` of a boundary point `p` whose edge runs along `tangent`, or the one
@@ -2323,7 +2363,7 @@ impl Part {
     /// The face's mass as `integrate` publishes it, keeping the directions its loops took
     /// for the side net ([`Part::net_refusal`]).
     fn publish_face_mass(&self, face: usize, integrate: impl FnOnce() -> FaceMass) -> FaceMass {
-        let (mass, recorded) = net::recording(face, integrate);
+        let (mass, recorded) = net::recording(face, || watch_feet(integrate));
         let _ = self.cache[face].sides.set(recorded);
         mass
     }
