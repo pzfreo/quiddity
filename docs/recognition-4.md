@@ -1,6 +1,6 @@
 # Recognition document 4
 
-Historical contract. Newly produced documents use [recognition 6](recognition-6.md),
+Historical contract. Newly produced documents use [recognition 7](recognition-7.md),
 including [version 5 face accounting](face-accounting.md).
 
 `quiddity-rust/recognition/4` adds measured `modelled_threads` (`ModelledThread`)

@@ -880,6 +880,9 @@ fn axial_hosts(
         .collect())
 }
 
+/// The evidence format with document-level freeform continuity groups.
+pub const SCHEMA_VERSION: &str = "quiddity-rust/evidence/2";
+
 /// Versioned, owned JSON boundary for an evidence run. Face indices always refer to the
 /// input STEP part, including when the geometry was transformed to a local frame.
 #[derive(Clone, Debug, Serialize)]
@@ -898,6 +901,9 @@ pub struct EvidenceDocument {
     /// Edge index → original STEP entity (its `EDGE_CURVE`) and placed instance, as for faces.
     pub edge_sources: Vec<Option<EvidenceEdgeSource>>,
     pub features: Vec<EvidenceRecord>,
+    /// Freeform components in this evidence run, by ascending id.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub continuity_groups: Vec<crate::recognition::ContinuityGroup>,
     pub candidates: Vec<EvidenceCandidate>,
     pub rejected_candidates: Vec<usize>,
     /// Present only when the caller set a per-face integration budget ([`evidence_with`]).
@@ -934,7 +940,7 @@ pub struct EvidenceRecord {
 
 /// Project caller-space evidence, or infer a part frame and project in its local coordinates.
 /// Framed requests refuse explicitly when a frame cannot be inferred. Neither mode renumbers
-/// faces. This is additive to the recognition/6 publication contract.
+/// faces.
 pub fn document(part: &Part, framed: bool) -> Result<EvidenceDocument, EvidenceViewError> {
     document_with_k_factor(part, framed, Default::default())
 }
@@ -1018,7 +1024,8 @@ pub(crate) fn document_from_view(
     EvidenceDocument {
         complete: (!view.result.failures.is_empty()).then_some(false),
         failures: view.result.failures.clone(),
-        schema_version: "quiddity-rust/evidence/1",
+        schema_version: SCHEMA_VERSION,
+        continuity_groups: crate::recognition::continuity_groups(&view.result),
         coordinate_space: if frame.is_some() { "part" } else { "file" },
         frame,
         face_count: part.faces.len(),
