@@ -1743,10 +1743,27 @@ fn uv_velocity(surface: &Surface, spans: (f64, f64), u: f64, v: f64, p: V3, c: V
         // discontinuous there (a knot of full multiplicity) is still this piece's.
         let (ua, ub) = ((u - hu).max(piece.0), (u + hu).min(piece.1 - 1e-3 * hu));
         let (va, vb) = ((v - hv).max(piece.2), (v + hv).min(piece.3 - 1e-3 * hv));
-        let (_, su_a, _) = point_and_partials(surface, ua, v);
-        let (_, su_b, _) = point_and_partials(surface, ub, v);
-        let (_, su_c, sv_c) = point_and_partials(surface, u, va);
-        let (_, su_d, sv_d) = point_and_partials(surface, u, vb);
+        // A rotated trim often leaves a nonzero foot-point residual.
+        // Plane partials are constant and cylinder partials depend only on u.
+        // Reuse them, keeping the differences and divisions even for a
+        // collapsed stencil (large parameters can round both ends together).
+        let invariant_v = matches!(surface, Surface::Plane { .. } | Surface::Cylinder { .. });
+        #[cfg(test)]
+        let invariant_v = invariant_v && !tests::GENERIC_NODES.get();
+        let (su_a, su_b, su_c, sv_c, su_d, sv_d) = if invariant_v {
+            let (a, b) = if matches!(surface, Surface::Plane { .. }) {
+                (su, su)
+            } else {
+                (surface.partials(ua, v).0, surface.partials(ub, v).0)
+            };
+            (a, b, su, sv, su, sv)
+        } else {
+            let (_, su_a, _) = point_and_partials(surface, ua, v);
+            let (_, su_b, _) = point_and_partials(surface, ub, v);
+            let (_, su_c, sv_c) = point_and_partials(surface, u, va);
+            let (_, su_d, sv_d) = point_and_partials(surface, u, vb);
+            (su_a, su_b, su_c, sv_c, su_d, sv_d)
+        };
         let along = |x: V3, y: V3, h: f64| geom::dot(r, geom::sub(y, x)) / h;
         a -= along(su_a, su_b, ub - ua);
         b -= along(su_c, su_d, vb - va);
