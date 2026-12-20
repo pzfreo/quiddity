@@ -146,9 +146,16 @@ struct Extrusion {
 }
 
 impl Extrusion {
-    // For coordinates within 1000 mm even the closest Gauss node (over
-    // 6% in) clears the ray edge band (0.0008 mm), both 1e-6 insets,
-    // and the relative 1e-9 break merge. Smaller gaps take the full probe.
+    /// Keep the crossing and its samples clear of the probe ends and nearby edges.
+    /// With coordinates within ±1000 mm, rays.rs `RayCaster::with_geometry` sets
+    /// `edge_tol` to max(4 × sampling.rs `CHORD_TOLERANCE`, diagonal × 1e-9)
+    /// = 0.0008 mm. Its separate `OVERSHOOT_BANDS` check needs an edge deviation
+    /// above geom.rs `COORD_FLOOR` (1e-6 mm), absent on these Cartesian planes.
+    /// Both volume_probe.rs `inset_prism` and volume.rs `inset_in` draw in by
+    /// `COORD_FLOOR` per end. Even after both insets the nearest sample in
+    /// volume.rs `cut_gauss` (`GAUSS4`, over 6% in) clears 0.0011 mm.
+    /// `integration_breaks` passes `sorted_breaks` 1e-9 times the span, at
+    /// most 0.000002 mm here, so it cannot merge away a gap this wide.
     const MIN_GAP: f64 = 0.02;
 
     fn new(scan: &Scan<'_, '_>) -> Option<Self> {
@@ -239,13 +246,13 @@ impl Extrusion {
             .then_some(Self { depth: d, planes })
     }
 
-    /// Within one strip between consecutive run coordinates, a unique
-    /// interior side toggles the cap polygon's parity across the whole strip.
-    /// For volume::slice_axes the run is longest. Rays along width therefore
-    /// cross this isolated side and have material on one side of it. For rays
-    /// along depth the side's long edges split the quadrature there, so one
-    /// adjacent panel hits both caps. Neither pass can lose that chord to
-    /// rounding, cuts or the 1e-9 chord floor. An unresolved probe also rejects.
+    /// A unique side spanning the strip puts material on one side of the
+    /// crossing throughout the run. The run is longest, so volume.rs
+    /// `slice_axes` casts rays along width or depth. Width rays cross the
+    /// side directly. For depth rays the side's long edges split the strip
+    /// at the crossing and rays on one side hit both caps. `MIN_GAP` keeps
+    /// that split through `sorted_breaks` and the chord above the 1e-9 mm
+    /// floor in `measured_in_frame`. Either way the probe cannot report empty.
     fn blocks(&self, spans: Spans, long: usize) -> bool {
         let d = self.depth;
         if long == d || spans[d] != (self.planes[d][0].min[d], self.planes[d][1].min[d]) {
@@ -1416,7 +1423,9 @@ mod void_tests {
     use crate::features::support_patches::{polygon_part, ruled_prism};
     use crate::kernel::brep::Solid;
 
-    fn check(part: &Part, depth: f64, empty: bool) {
+    // None means the solid failed validation. Otherwise check blocks itself,
+    // and use the fresh context's cache to tell whether the full probe ran.
+    fn compare(part: &Part, spans: Spans, long: usize, blocks: Option<bool>) -> bool {
         let ctx = Context::new(part);
         let scan = Scan::new(&ctx, 0);
         let wall = |x| {
@@ -1429,38 +1438,122 @@ mod void_tests {
         };
         let (left, right) = (wall(0.), wall(4.));
         assert!(left.face.normal[0] > 0. && right.face.normal[0] < 0.);
-        let spans = [(0., 4.), (0., 12.), (0., depth)];
         let measured = prism_is_empty(&Context::new(part), 0, &spans, COORD_FLOOR);
-        assert_eq!(measured, empty);
-        assert_eq!(scan.has_void_evidence(spans, 1, &left, &right), measured);
+        assert_eq!(scan.has_void_evidence(spans, long, &left, &right), measured);
         assert_eq!(
             scan.extrusion
                 .get()
                 .unwrap()
                 .as_ref()
-                .is_some_and(|e| e.blocks(spans, 1)),
-            !empty
+                .map(|e| e.blocks(spans, long)),
+            blocks,
+            "{spans:?}"
+        );
+        let key = (
+            0,
+            spans.map(|(a, b)| [a.to_bits(), b.to_bits()]),
+            COORD_FLOOR.to_bits(),
+        );
+        assert_eq!(
+            ctx.empty_prisms.lock().unwrap().get(&key).copied(),
+            (blocks != Some(true)).then_some(measured)
+        );
+        measured
+    }
+
+    fn prism(depth: f64) -> Spans {
+        [(0., 4.), (0., 12.), (0., depth)]
+    }
+
+    fn check(part: &Part, depth: f64, empty: bool) {
+        assert_eq!(
+            compare(part, prism(depth), 1, (!empty).then_some(true)),
+            empty
         );
     }
 
-    fn comb(thickness: f64, depth: f64) -> Part {
-        let x = 1. + thickness;
-        let base = [
+    fn profile([left, right]: [f64; 2]) -> Vec<[f64; 2]> {
+        vec![
             [-2., -3.],
             [6., -3.],
             [6., 12.],
             [4., 12.],
             [4., 0.],
-            [x, 0.],
-            [x, 12.],
-            [1., 12.],
-            [1., 0.],
+            [right, 0.],
+            [right, 12.],
+            [left, 12.],
+            [left, 0.],
             [0., 0.],
             [0., 12.],
             [-2., 12.],
-        ];
-        let ring = |z| base.map(|[x, y]| [x, y, z]);
+        ]
+    }
+
+    fn extrude(base: &[[f64; 2]], depth: f64) -> Part {
+        let ring = |z| base.iter().map(|&[x, y]| [x, y, z]).collect::<Vec<_>>();
         ruled_prism(&ring(0.), &ring(depth)).unwrap()
+    }
+
+    fn comb(thickness: f64, depth: f64) -> Part {
+        extrude(&profile([1., 1. + thickness]), depth)
+    }
+
+    #[test]
+    fn minimum_gap_keeps_a_material_sample_in_both_ray_directions() {
+        let g = Extrusion::MIN_GAP;
+        // Subtraction is exact for both the first opening and the tooth.
+        for depth in [2., 6.] {
+            let part = extrude(&profile([g, 2. * g]), depth);
+            assert!(!compare(&part, prism(depth), 1, Some(true)));
+        }
+    }
+
+    #[test]
+    fn each_probe_end_needs_clearance_from_the_crossing() {
+        let g = Extrusion::MIN_GAP;
+        let part = extrude(&profile([g, 2. * g]), 6.);
+        let mut spans = prism(6.);
+        spans[0] = (0., 2. * g);
+        assert!(!compare(&part, spans, 1, Some(true)));
+        for width in [(g / 2., 2. * g), (0., 1.5 * g)] {
+            spans[0] = width;
+            compare(&part, spans, 1, Some(false));
+        }
+    }
+
+    #[test]
+    fn the_run_must_be_strictly_longest() {
+        compare(&comb(1., 12.), prism(12.), 1, Some(false));
+    }
+
+    #[test]
+    fn a_second_side_in_the_crossing_plane_prevents_rejection() {
+        let mut base = profile([1., 2.]);
+        // A notch in the back shares x = 1 with the tooth, outside its run.
+        base.splice(1..1, [[1., -3.], [1., -1.], [2., -1.], [2., -3.]]);
+        compare(&extrude(&base, 6.), prism(6.), 1, Some(false));
+    }
+
+    #[test]
+    fn the_crossing_must_span_one_complete_strip() {
+        let mut base = profile([1., 2.]);
+        // The tooth still spans the probe, but another end now falls at y = 4.
+        base.splice(2..2, [[6., 4.], [5., 4.], [5., 8.], [6., 8.]]);
+        compare(&extrude(&base, 6.), prism(6.), 1, Some(false));
+        // Conversely the next end is right but the run starts inside the side.
+        let mut spans = prism(6.);
+        spans[1].0 = 1.;
+        compare(&comb(1., 6.), spans, 1, Some(false));
+    }
+
+    #[test]
+    fn a_partial_depth_wrong_axis_or_missing_side_needs_a_probe() {
+        let part = comb(1., 6.);
+        compare(&part, prism(5.), 1, Some(false));
+        compare(&part, prism(6.), 2, Some(false));
+        let mut spans = prism(6.);
+        spans[0] = (6., 7.);
+        compare(&part, spans, 1, Some(false));
     }
 
     #[test]
@@ -1469,6 +1562,88 @@ mod void_tests {
             check(&comb(1., depth), depth, false);
         }
         check(&comb(5e-12, 6.), 6., true);
+    }
+
+    // Inspect the tooth before the caps: changing the number of faces also
+    // changes the expected cap edge count, an independent reason to decline.
+    fn rebuild(mut part: Part, first: usize) -> Part {
+        part.faces.swap(0, first);
+        let solid = Solid::new((0..part.faces.len()).collect());
+        let part = Part::new(part.faces, part.edges, vec![solid]);
+        let caps: Vec<_> = part
+            .faces
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.loops[0].edges.len() > 4)
+            .map(|(i, _)| part.face_bounds(i).min[2])
+            .collect();
+        assert_eq!(caps.len(), 2);
+        assert!(caps.contains(&0.) && caps.contains(&6.));
+        part
+    }
+
+    fn tooth_side(part: &Part, x: f64) -> usize {
+        (0..part.faces.len())
+            .find(|&i| {
+                let b = part.face_bounds(i);
+                b.min[0] == x && b.max[0] == x
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn a_window_in_a_comb_tooth_fails_the_single_loop_check() {
+        let mut part = comb(1., 6.);
+        let sides = [1., 2.].map(|x| tooth_side(&part, x));
+        let rim = |x| [[x, 3., 1.], [x, 8., 1.], [x, 8., 5.], [x, 3., 5.]];
+        let mut tunnel = ruled_prism(&rim(1.), &rim(2.)).unwrap();
+        let offset = part.edges.len();
+        let vertices = 2 * part.faces[0].loops[0].edges.len();
+        for e in &mut tunnel.edges {
+            e.vertices.0 += vertices;
+            e.vertices.1 += vertices;
+        }
+        part.edges.extend(tunnel.edges);
+        // Turn the cutter inside out. Its caps become holes in the tooth.
+        for (i, mut f) in tunnel.faces.into_iter().enumerate() {
+            let edges = &mut f.loops[0].edges;
+            edges.reverse();
+            for (id, forward) in edges {
+                *id += offset;
+                *forward = !*forward;
+            }
+            if let Some(&side) = sides.get(i) {
+                part.faces[side].loops.extend(f.loops);
+            } else {
+                f.reversed = true;
+                part.faces.push(f);
+            }
+        }
+        let part = rebuild(part, sides[0]);
+        assert!(part.solid_is_geometrically_valid(0));
+        assert_eq!(part.faces[0].loops.len(), 2);
+        assert!(!compare(&part, prism(6.), 1, None));
+    }
+
+    #[test]
+    fn a_missing_tooth_end_leaves_an_unpaired_edge() {
+        let mut part = comb(1., 6.);
+        let side = tooth_side(&part, 1.);
+        let end = (0..part.faces.len())
+            .find(|&i| {
+                let b = part.face_bounds(i);
+                b.min == [1., 12., 0.] && b.max == [2., 12., 6.]
+            })
+            .unwrap();
+        part.faces.remove(end);
+        let part = rebuild(part, side - usize::from(end < side));
+        assert!(!part.solid_is_valid(0));
+        assert!(
+            part.face_edges(0)
+                .iter()
+                .any(|&e| part.edge_faces()[e].len() == 1)
+        );
+        compare(&part, prism(6.), 1, None);
     }
 
     // Two facing end blocks and, between them, either a single sheet or
