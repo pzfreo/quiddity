@@ -114,14 +114,14 @@ const REFUSAL_FIXTURES: &[(&str, &str)] = &[
         "#105 is referenced but not in the file",
     ),
     (
-        "tests/fixtures/broken/unresolved_closed_curve.step",
-        "closed edge's curve (Hyperbola) does not resolve",
-    ),
-    (
         "tests/fixtures/occt_trimmed_parabola.step",
         "no solid or shell with faces",
     ),
 ];
+const SHARED_REFUSALS: &[(&str, &str)] = &[(
+    "tests/fixtures/broken/unresolved_closed_curve.step",
+    "closed edge's curve (Hyperbola) does not resolve",
+)];
 fn expected_fixture_refusal(path: &Path) -> Option<&'static str> {
     let relative = path
         .strip_prefix(env!("CARGO_MANIFEST_DIR"))
@@ -129,17 +129,22 @@ fn expected_fixture_refusal(path: &Path) -> Option<&'static str> {
         .to_str()?;
     REFUSAL_FIXTURES
         .iter()
+        .chain(SHARED_REFUSALS)
         .find_map(|&(file, reason)| (file == relative).then_some(reason))
 }
 #[test]
 fn whole_file_refusals_are_explicit_negative_fixture_contracts() {
-    for &(file, reason) in REFUSAL_FIXTURES {
+    for &(file, reason) in REFUSAL_FIXTURES.iter().chain(SHARED_REFUSALS) {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
         let b = bytes(&path);
         let error = StepFile::read(&b)
             .err()
             .unwrap_or_else(|| panic!("expected whole-file refusal for {file}"));
         assert!(error.to_string().contains(reason), "{file}: {error}");
+        if SHARED_REFUSALS.contains(&(file, reason)) {
+            let scan = manifest::scan(Cursor::new(&b), &ScanOptions::default()).unwrap_err();
+            assert_eq!(scan.to_string(), error.to_string(), "{file}");
+        }
     }
 }
 // These six have no bodies. The whole-read refusals above still apply, while

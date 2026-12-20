@@ -12,6 +12,84 @@ use haecceity::{
 use std::{collections::HashSet, io::Cursor};
 
 const BASE: &str = include_str!("../../../tests/fixtures/prismatic_translated.step");
+const CLOSED: &str = include_str!("../../../tests/fixtures/broken/unresolved_closed_curve.step");
+const HYPERBOLA: &str = "HYPERBOLA('',#81,10.,5.)";
+
+#[test]
+fn unresolved_closed_curve() {
+    let reason = StepFile::read(CLOSED.as_bytes()).err().unwrap().to_string();
+    assert!(reason.contains("a closed edge's curve (Hyperbola) does not resolve"));
+    assert_eq!(
+        scan(Cursor::new(CLOSED), &ScanOptions::default())
+            .unwrap_err()
+            .to_string(),
+        reason
+    );
+}
+
+#[test]
+fn closed_circle_resolution() {
+    let circle = CLOSED.replace(HYPERBOLA, "CIRCLE('',#81,10.)");
+    for radius in ["10.", "5."] {
+        let source = circle.replace("#81,10.)", &format!("#81,{radius})"));
+        assert_eq!(
+            compare(&source).unwrap().unwrap().products[0].faces,
+            [17, 105, 109]
+        );
+    }
+    let zero = circle.replace(
+        "#83 = DIRECTION('',(0.,0.,1.))",
+        "#83 = DIRECTION('',(0.,0.,0.))",
+    );
+    assert!(compare(&zero).unwrap().is_none());
+}
+
+#[test]
+fn closed_edge_contract() {
+    let mut failures = Vec::new();
+    for curve in [
+        HYPERBOLA,
+        "PARABOLA('',#81,5.)",
+        "LINE('',#57,#61)",
+        "CIRCLE('',#81,10.)",
+        "CIRCLE('',#81,5.)",
+        "CIRCLE('',#50,10.)",
+        "ELLIPSE('',#81,10.,5.)",
+        "ELLIPSE('',#81,6.,5.)",
+        "POLYLINE('',(#57,#82,#57))",
+        "POLYLINE('',(#57))",
+        "B_SPLINE_CURVE('',1,(#57,#82),.UNSPECIFIED.,.F.,.F.)",
+        "B_SPLINE_CURVE_WITH_KNOTS('',1,(#57,#82),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.)",
+        "B_SPLINE_CURVE_WITH_KNOTS('',1,(#57,#82),.UNSPECIFIED.,.F.,.F.,(2,1),(0.,1.),.UNSPECIFIED.)",
+        "BEZIER_CURVE('',1,(#57,#82),.UNSPECIFIED.,.F.,.F.)",
+        "UNIFORM_CURVE('',1,(#57,#82),.UNSPECIFIED.,.F.,.F.)",
+        "QUASI_UNIFORM_CURVE('',1,(#57,#82),.UNSPECIFIED.,.F.,.F.)",
+        "TRIMMED_CURVE('',#59,(PARAMETER_VALUE(0.)),(PARAMETER_VALUE(1.)),.T.,.PARAMETER.)",
+        "OFFSET_CURVE_3D('',#59,1.,.F.,#84)",
+        "COMPOSITE_CURVE('',(),.F.)",
+        "PCURVE('',#31,#86)",
+        "SEAM_CURVE('',#59,(#85,#92),.PCURVE_S1.)",
+    ] {
+        for wrapper in [
+            "SURFACE_CURVE",
+            "SEAM_CURVE",
+            "BOUNDED_SURFACE_CURVE",
+            "INTERSECTION_CURVE",
+            "direct",
+        ] {
+            let mut source = CLOSED.replace(HYPERBOLA, curve);
+            if wrapper == "direct" {
+                source = source.replace("#56,#56,#79", "#56,#56,#80");
+            } else {
+                source = source.replace("#79 = SURFACE_CURVE", &format!("#79 = {wrapper}"));
+            }
+            if let Err(error) = compare(&source) {
+                failures.push(format!("{wrapper} {curve} {error}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
 
 fn compare(source: &str) -> Result<Option<Manifest>, String> {
     let whole = StepFile::read(source.as_bytes());
