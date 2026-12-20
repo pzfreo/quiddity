@@ -1,6 +1,72 @@
 use super::*;
 use std::fmt::Write;
 
+// Observe the actual input to suspect_shapes. Even a single suspect can
+// pull the entire connected plate into the reader.
+fn wire_suspects(file: &[u8], split_records: bool) -> (usize, Vec<u64>) {
+    let mut index = Index::new(&ScanOptions::default()).unwrap();
+    let mut checks = Checks::default();
+    let mut closed = 0;
+    streaming::scan_structure(file, if split_records { 7 } else { 4096 }, |event| {
+        if let streaming::Event::Instance(i, bytes) = event {
+            let slot = index.add(i).unwrap();
+            if index.kind(slot) == Kind::Edge && matches!(i.references, [a,b,..] if a == b) {
+                closed += 1;
+            }
+            checks.push(&index, slot, i, bytes).unwrap();
+            if split_records {
+                checks.flush(&index).unwrap(); // include cross-batch forward references
+            }
+        }
+        Ok(())
+    })
+    .unwrap();
+    index.finish().unwrap();
+    let result = checks.finish(&index).unwrap();
+    (
+        closed,
+        result
+            .suspect
+            .iter()
+            .map(|&s| index.id(s).unwrap())
+            .collect(),
+    )
+}
+
+#[test]
+fn wrapped_closed_curves_stay_on_the_wire_path() {
+    let source = include_str!("../../../../tests/fixtures/broken/unresolved_closed_curve.step");
+    let curve = "HYPERBOLA('',#81,10.,5.)";
+    let circle = source.replace(curve, "CIRCLE('',#81,10.)");
+    assert_eq!(wire_suspects(circle.as_bytes(), false), (2, vec![]));
+    let spline = source.replace(curve, "B_SPLINE_CURVE_WITH_KNOTS('',1,(#57,#82,#57),.UNSPECIFIED.,.T.,.F.,(2,1,2),(0.,1.,2.),.UNSPECIFIED.)");
+    for wrapper in ["SURFACE_CURVE", "SEAM_CURVE"] {
+        let file = spline.replace("#79 = SURFACE_CURVE", &format!("#79 = {wrapper}"));
+        assert_eq!(wire_suspects(file.as_bytes(), false), (2, vec![]));
+        let bad = file.replace("(2,1,2)", "(2,1,1)");
+        assert_eq!(wire_suspects(bad.as_bytes(), false), (2, vec![78]));
+    }
+}
+
+#[test]
+fn generated_plate_stays_on_the_wire_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("plate.step");
+    let status = std::process::Command::new("python3")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tools/make_holes_plate.py"
+        ))
+        .arg(&path)
+        .status()
+        .expect("Cannot run python3 to generate the holes plate. Install Python 3 and check PATH");
+    assert!(status.success());
+    assert_eq!(
+        wire_suspects(&std::fs::read(path).unwrap(), false),
+        (4000, vec![])
+    );
+}
+
 #[test]
 fn big_int_coordinates_stay_on_the_wire_path() {
     assert!(ordinary_coordinates(b"#1=CARTESIAN_POINT('',(0,0,1));"));
@@ -15,24 +81,7 @@ fn big_int_coordinates_stay_on_the_wire_path() {
 
 fn suspects(records: &str) -> Vec<u64> {
     let file = format!("ISO-10303-21;DATA;{records}ENDSEC;END-ISO-10303-21;");
-    let mut index = Index::new(&ScanOptions::default()).unwrap();
-    let mut checks = Checks::default();
-    streaming::scan_structure(file.as_bytes(), 7, |event| {
-        if let streaming::Event::Instance(i, bytes) = event {
-            let slot = index.add(i).unwrap();
-            checks.push(&index, slot, i, bytes).unwrap();
-            checks.flush(&index).unwrap(); // include cross-batch forward references
-        }
-        Ok(())
-    })
-    .unwrap();
-    index.finish().unwrap();
-    let result = checks.finish(&index).unwrap();
-    result
-        .suspect
-        .into_iter()
-        .map(|s| index.id(s).unwrap())
-        .collect::<Vec<_>>()
+    wire_suspects(file.as_bytes(), true).1
 }
 
 #[test]
