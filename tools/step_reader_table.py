@@ -11,8 +11,9 @@ home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
 version = re.search(r'name = "step-io"\nversion = "(.*?)"', (ROOT / "Cargo.lock").read_text())[1]
 assert version == "0.4.0", "review the extractor against the new step-io"
 src = next((home / "registry/src").glob(f"*/step-io-{version}/src/generated"), None)
-if src is None and "--check" in sys.argv:
-    sys.exit(0)
+if src is None:
+    sys.exit(f"Missing step-io-{version} source under {home / 'registry/src'}. "
+             "Run cargo fetch --locked or set CARGO_HOME to the populated registry.")
 read = (src / "read.rs").read_text()
 norm = (src / "generic_normalize.rs").read_text()
 model = (src / "model.rs").read_text()

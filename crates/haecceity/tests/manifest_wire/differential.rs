@@ -31,15 +31,17 @@ fn unsupported_metadata_only_matters_as_a_dependency() {
 }
 
 #[test]
-fn generated_reader_is_current() {
+fn generated_reader_is_current() -> Result<(), String> {
+    let status = std::process::Command::new("python3")
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+        .args(["tools/step_reader_table.py", "--check"])
+        .status()
+        .map_err(|e| format!("Cannot run python3 to verify the generated step-io table. Install Python 3 and check PATH ({e})"))?;
     assert!(
-        std::process::Command::new("python3")
-            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-            .args(["tools/step_reader_table.py", "--check"])
-            .status()
-            .unwrap()
-            .success()
+        status.success(),
+        "step-io table verification failed ({status})"
     );
+    Ok(())
 }
 
 fn sample(s: Slot) -> String {
