@@ -126,6 +126,8 @@ pub(crate) struct NetCache {
     polarity: OnceLock<Vec<OnceLock<Polarity>>>,
     /// Each face's [`Part::published_side`], for the counts [`Part::outvoted`] repeats.
     sides: OnceLock<Vec<OnceLock<Option<FaceSide>>>>,
+    /// Possible votes only, never counted as published sides.
+    polygon_sides: OnceLock<Vec<OnceLock<Option<FaceSide>>>>,
     sliver_budgets: OnceLock<Vec<OnceLock<Option<SliverBudget>>>>,
 }
 
@@ -647,8 +649,10 @@ impl Part {
     /// [`Polarity::Mixed`] with a majority other than `side` ([`Part::solid_polarity`]). That
     /// depends only on how many open faces take each side, so the count stops once the rest
     /// cannot change the answer. Faces already integrated are counted first, then planes, so
-    /// a face's verdict rarely integrates the whole solid (#668); the order changes only the
-    /// work, never the answer.
+    /// a face's verdict rarely integrates the whole solid (#668). Before any of that, a solid
+    /// none of whose open faces can oppose `side` is not outvoted: a single-loop straight-edged
+    /// plane not yet integrated is read from its projected polygon ([`Part::polygon_side`]),
+    /// which can only rule a vote out (#697). The order changes only the work, never the answer.
     fn outvoted(&self, face: usize, side: FaceSide) -> bool {
         let Some(solid) = self.faces[face].solid.filter(|&s| s < self.solids.len()) else {
             return false;
@@ -662,6 +666,37 @@ impl Part {
             .copied()
             .filter(|&f| !self.surface_closed(f))
             .collect();
+        // A mixed polarity needs an opposing vote. A projected polygon can rule one out
+        // without promising a vote: if its integration fails it simply abstains.
+        let unopposed = |&f: &usize| {
+            if self.cache[f].mass.get().is_some() {
+                // As in the count below: only the other decided side opposes.
+                return !matches!(
+                    self.published_side(f),
+                    Some(s @ (FaceSide::Agree | FaceSide::Oppose)) if s != side
+                );
+            }
+            let possible = self
+                .net
+                .polygon_sides
+                .get_or_init(|| self.faces.iter().map(|_| OnceLock::new()).collect());
+            *possible[f].get_or_init(|| self.polygon_side(f)) == Some(side)
+        };
+        // A face not yet integrated that no polygon can read vetoes the pre-check: look for one
+        // first, before reading any plane's projected loop.
+        let unreadable = |&f: &usize| {
+            self.cache[f].mass.get().is_none()
+                && !matches!(
+                    (&self.faces[f].surface, self.faces[f].loops.len()),
+                    (Surface::Plane { .. }, 1)
+                )
+        };
+        if self.integral_origin.is_none()
+            && !open.iter().any(unreadable)
+            && open.iter().all(unopposed)
+        {
+            return false;
+        }
         open.sort_by_key(|&f| {
             (
                 self.cache[f].mass.get().is_none(),
@@ -685,6 +720,74 @@ impl Part {
             }
         }
         same > 0 && other > 0 && other >= same
+    }
+
+    /// The only vote a single projected planar polygon can cast. Use the integrator's
+    /// signed sweep ∮ (u − u_ref) dv. On a straight edge u is affine and dv constant,
+    /// so the midpoint gives the sweep exactly in real arithmetic. Leave uncertain
+    /// signs, other trims and winding loops to the published integration.
+    fn polygon_side(&self, face: usize) -> Option<FaceSide> {
+        let fc = &self.faces[face];
+        let (Surface::Plane { frame }, [lp]) = (&fc.surface, fc.loops.as_slice()) else {
+            return None;
+        };
+        if lp.vertex.is_some()
+            || self.declared_boundary(face).is_some()
+            || (geom::dot(frame.x, frame.x) - 1.).abs() > 1e-9
+            || (geom::dot(frame.y, frame.y) - 1.).abs() > 1e-9
+            || geom::dot(frame.x, frame.y).abs() > 1e-9
+        {
+            return None;
+        }
+        let uv = &self.uv_loops(face)?[0];
+        let &(u_ref, _) = uv.points.first()?;
+        if uv.points.last() != uv.points.first() || uv.winds_v {
+            return None;
+        }
+        let mut swept = 0.;
+        let mut scale =
+            geom::norm(frame.origin) + geom::norm(self.face_mass_origin(face)?) + u_ref.abs();
+        for &(e, forward) in &lp.edges {
+            let curve = &self.edges[e].curve;
+            let (a, b) = self.edge_interval(e);
+            let extent = match curve {
+                geom::Curve::Line { origin, dir } => {
+                    geom::norm(*origin) + a.abs().max(b.abs()) * geom::norm(*dir)
+                }
+                geom::Curve::Nurbs(c) if c.degree() == 1 && c.weights() == [1., 1.] => {
+                    let (lo, hi) = c.domain();
+                    if curve.period().is_some()
+                        || a.min(b) < lo
+                        || a.max(b) > hi
+                        || lo.abs().max(hi.abs()) > 2. * (hi - lo)
+                    {
+                        return None;
+                    }
+                    geom::norm(c.control_points()[0]) + geom::norm(c.control_points()[1])
+                }
+                _ => return None,
+            };
+            scale = scale.max(extent);
+            let t = 0.5 * (a + b);
+            let p = curve.value(t);
+            let [u, v, _] = frame.to_local(p);
+            let spans = (f64::INFINITY, f64::INFINITY);
+            let (_, dv) = super::uv_velocity(&fc.surface, spans, u, v, p, curve.derivative(t));
+            swept += (u - u_ref) * dv * if forward { b - a } else { a - b };
+        }
+        // Allow for rounding of world coordinates (also on a recentred retry), up to
+        // four panels of 21 nodes per edge at maximum refinement, and the loop sum.
+        let n = lp.edges.len() as f64;
+        let nodes = (4 * 21 * (1 << super::MAX_DEPTH)) as f64;
+        let roundoff = 32. * f64::EPSILON * (nodes + n) * n * scale.max(1.).powi(2);
+        if !(swept.is_finite() && swept.abs() > roundoff) {
+            return None;
+        }
+        let recorded = Recorded {
+            directions: vec![(0, swept.signum())],
+            geometric: false,
+        };
+        Some(self.face_side(face, &recorded))
     }
 
     /// Whether every bounding loop of the face was integrated over the side its own sense
@@ -1466,6 +1569,52 @@ mod tests {
     }
 
     #[test]
+    fn recovering_one_block_face_integrates_only_that_face() {
+        let axes = ([1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
+        let p = [[0., 0., 0.], [4., 0., 0.], [4., 1., 0.], [0., 1., 0.]];
+        let edges = (0..4)
+            .map(|i| line_edge(p[i], p[(i + 1) % 4], (i, (i + 1) % 4)))
+            .collect();
+        let lp = Loop::new((0..4).map(|i| (i, true)).collect());
+        let mut block = extruded_sheet(axes, edges, vec![lp], [0., 0., 2.]);
+        let poles = vec![vec![p[0], p[3]], vec![p[1], p[2]]];
+        let knots = vec![0., 0., 1., 1.];
+        let patch = NurbsSurface::new(1, 1, poles, vec![vec![1.; 2]; 2], knots.clone(), knots);
+        block.faces[0].surface = Surface::Freeform {
+            kind: "BSPLINE",
+            surface: Box::new(patch.unwrap()),
+        };
+        let part = Part::new(block.faces, block.edges, block.solids);
+        assert!(matches!(part.recovered(0), Some(Surface::Plane { .. })));
+        let integrated = part.cache.iter().filter(|c| c.mass.get().is_some()).count();
+        assert_eq!(integrated, 1);
+        // The polygon's vote, where it gives one, is the side the integration publishes.
+        let agrees = |part: &Part| {
+            let polygons: Vec<_> = (0..part.faces.len())
+                .map(|f| part.polygon_side(f))
+                .collect();
+            assert_eq!(polygons.iter().filter(|p| p.is_some()).count(), 5);
+            (0..part.faces.len()).all(|f| {
+                part.face_mass(f);
+                polygons[f].is_none() || polygons[f] == part.published_side(f)
+            })
+        };
+        assert!(agrees(&part));
+
+        // Reversing the spline and two planes ties the vote. The shortcut must
+        // leave this to the same count as a full polarity check.
+        let mut faces = part.faces;
+        for f in &mut faces[..3] {
+            f.reversed = !f.reversed;
+        }
+        let mixed = Part::new(faces, part.edges, part.solids);
+        assert_eq!(mixed.net_refusal(0), Some("sense"));
+        assert_eq!(mixed.solid_polarity(0), Polarity::Mixed(None));
+        assert!(mixed.recovered(0).is_none());
+        assert!(agrees(&mixed));
+    }
+
+    #[test]
     fn bspline_face_mass_stops_once_majority_is_decided_and_matches_full_polarity() {
         let (n, ax) = (259, ([1., 0., 0.], [0., 1., 0.], [0., 0., 1.]));
         let p = polygon_ring(n, [0.0; 2], 10.0, 0.0);
@@ -1578,6 +1727,30 @@ mod tests {
         let (volume, area) = part.solid_mass(0).unwrap();
         assert!((volume - 1000.).abs() < 1e-10 * 1000.);
         assert!((area - 600.).abs() < 1e-10 * 600.);
+    }
+
+    #[test]
+    fn the_polygon_pre_check_agrees_with_full_polarity_beside_a_sliver() {
+        // Negligible (no vote once integrated) and over budget (an opposing vote).
+        for width in [1e-6, 1e-4] {
+            let (full, _) = block_with_opposing_corner(width);
+            let polarity = full.solid_polarity(0);
+            for integrate_sliver_first in [false, true] {
+                let (part, f) = block_with_opposing_corner(width);
+                if integrate_sliver_first {
+                    part.raw_face_terms(f);
+                }
+                assert!(part.net.polarity.get().is_none_or(|p| p[0].get().is_none()));
+                for side in [FaceSide::Agree, FaceSide::Oppose] {
+                    let mixed_against = matches!(polarity, Polarity::Mixed(m) if m != Some(side));
+                    assert_eq!(
+                        part.outvoted(0, side),
+                        mixed_against,
+                        "width {width}, sliver first {integrate_sliver_first}, {side:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
