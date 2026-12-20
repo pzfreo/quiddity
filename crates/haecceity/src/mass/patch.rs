@@ -7,6 +7,16 @@ use super::*;
 use crate::brep::Edge;
 use crate::nurbs::{NurbsSurface, SurfaceEvaluation};
 
+// Keep trim's grid implementation private. The Green reference only needs
+// the chart verdict and the coordinates used to check a bilinear lift.
+pub(super) fn has_affine_chart(s: &NurbsSurface) -> bool {
+    trim::spatial_grid(s, false).is_some()
+}
+
+pub(super) fn greville(k: &[f64], p: usize, i: usize) -> f64 {
+    trim::greville(k, p, i)
+}
+
 fn clamped(k: &[f64], p: usize) -> bool {
     let n = k.len() - p - 1;
     p > 0 && k[0] == k[p] && k[n] == k[n + p] && (1..n).all(|i| k[i] < k[i + p])

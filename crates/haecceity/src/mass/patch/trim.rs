@@ -59,7 +59,7 @@ pub(in crate::mass) struct Grid {
     rim: Option<rim::Rim>,
 }
 
-fn greville(k: &[f64], p: usize, i: usize) -> f64 {
+pub(super) fn greville(k: &[f64], p: usize, i: usize) -> f64 {
     let extent = k[k.len() - p - 1] - k[p];
     k[i + 1..=i + p]
         .iter()
@@ -68,7 +68,7 @@ fn greville(k: &[f64], p: usize, i: usize) -> f64 {
         / p as f64
 }
 
-fn spatial_grid(s: &NurbsSurface, spatial_only: bool) -> Option<Grid> {
+pub(super) fn spatial_grid(s: &NurbsSurface, spatial_only: bool) -> Option<Grid> {
     let rows = &s.control_points;
     let (n, m) = (rows.len() - 1, rows[0].len() - 1);
     let o = rows[0][0];
