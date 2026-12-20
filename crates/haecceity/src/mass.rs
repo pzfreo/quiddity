@@ -6648,7 +6648,7 @@ mod tests {
         let (mass, count) = evaluations_of(|| {
             p.integrate_boundary_from(
                 (0, b, None),
-                None,
+                Projection::Stock(&std::cell::Cell::new(false)),
                 mass_density,
                 IntegralRule {
                     components: Components::Prefix(5),
