@@ -416,13 +416,16 @@ impl<'a> RayCaster<'a> {
         false
     }
 
-    fn wall_checks(&self, i: usize) -> &WallChecks {
-        let edges = self.part.ray_edges.get().expect("caster has edge geometry");
-        &edges.walls.get_or_init(|| {
-            (0..self.part.faces.len())
-                .map(|_| WallChecks::default())
-                .collect()
-        })[i]
+    fn wall_checks(&self, i: usize) -> Option<&WallChecks> {
+        let edges = self.part.ray_edges.get()?;
+        edges
+            .walls
+            .get_or_init(|| {
+                (0..self.part.faces.len())
+                    .map(|_| WallChecks::default())
+                    .collect()
+            })
+            .get(i)
     }
 
     // The run boxes bound the sampled deviations without projecting
@@ -495,8 +498,10 @@ impl<'a> RayCaster<'a> {
             _ => true,
         };
         let clear = |i: usize, qs: [V3; 2], frame: &geom::Frame, radius: f64| {
-            let Some(bound) = *self
-                .wall_checks(i)
+            let Some(checks) = self.wall_checks(i) else {
+                return false;
+            };
+            let Some(bound) = *checks
                 .clearance
                 .get_or_init(|| self.wall_clearance(i, frame, radius))
             else {
@@ -619,7 +624,7 @@ impl<'a> RayCaster<'a> {
                         return None;
                     }
                     if !self
-                        .wall_checks(i)
+                        .wall_checks(i)?
                         .full
                         .get_or_init(|| self.full_wall(i, [x, y, z]))
                     {
