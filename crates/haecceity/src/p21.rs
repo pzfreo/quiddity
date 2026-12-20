@@ -1197,10 +1197,15 @@ enum Statement {
     Word(String),
 }
 
+// Match step-io's lexer. Form feed is a token error outside strings/comments.
+fn blank(c: u8) -> bool {
+    matches!(c, b' ' | b'\t' | b'\r' | b'\n')
+}
+
 /// Past whitespace and comments from `pos`; `None` for an unterminated comment.
 pub(crate) fn skip_blank(b: &[u8], mut pos: usize) -> Option<usize> {
     loop {
-        while pos < b.len() && b[pos].is_ascii_whitespace() {
+        while pos < b.len() && blank(b[pos]) {
             pos += 1;
         }
         if b[pos..].starts_with(b"/*") {

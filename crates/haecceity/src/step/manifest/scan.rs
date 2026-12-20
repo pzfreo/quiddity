@@ -476,10 +476,14 @@ struct Hashed<R> {
     inner: R,
     hash: Sha256,
     size: u64,
+    prelude: Option<Vec<u8>>,
 }
 impl<R: Read> Read for Hashed<R> {
     fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
         let n = self.inner.read(b)?;
+        if let Some(prefix) = &mut self.prelude {
+            prefix.extend_from_slice(&b[..n]);
+        }
         self.hash.update(&b[..n]);
         self.size += n as u64;
         Ok(n)
@@ -581,8 +585,15 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
             inner: decoded(&mut reader, gzip),
             hash: Sha256::new(),
             size: 0,
+            prelude: Some(Vec::new()),
         };
-        let result = streaming::scan_structure(&mut source, options.chunk_size, |event| {
+        // Opening step-io's stream checks the original HEADER through DATA;.
+        // Replay its bounded read-ahead without seeking, decoding or hashing twice.
+        step_io::parser::stream(source.by_ref().take(MAX_HEADER_BYTES + 1))
+            .map_err(|e| StepError::Parse(e.to_string()))?;
+        let prefix = source.prelude.take().unwrap_or_default();
+        let input = prefix.as_slice().chain(&mut source);
+        let result = streaming::scan_structure(input, options.chunk_size, |event| {
             match event {
                 streaming::Event::Instance(i, b) => {
                     let parse_error = |e: StepError| p21::P21Error::Parse(e.to_string());
@@ -838,7 +849,12 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
             }
             if index.kind(slot) == Kind::Edge {
                 if let Some(kind) = findings.unresolved.get(&slot) {
-                    return Err(unresolved_closed_curve(kind));
+                    if !check.contains(&index.root_read(slot)) {
+                        return Err(unresolved_closed_curve(kind));
+                    }
+                    // A malformed wrapper may have no 3D reference. Let the
+                    // component read diagnose dropped records before curves.
+                    findings.verify_build = true;
                 }
                 p.edge_count += 1;
             } else if index.kind(slot) == Kind::Topology {

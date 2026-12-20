@@ -586,7 +586,11 @@ impl Checks {
                     }
                     Kind::Frame => complex,
                     Kind::Shell => lex.empty_list,
-                    Kind::Geometry => complex && owner.contains(&code(true, "VERTEX_POINT")),
+                    Kind::Geometry => {
+                        complex
+                            && (owner.contains(&code(true, "VERTEX_POINT"))
+                                || owner.contains(&code(true, "FACE")))
+                    }
                     _ => false,
                 };
                 if valid == Some(true) && !verify || owner.contains(&u16::MAX) {

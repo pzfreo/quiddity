@@ -2661,7 +2661,15 @@ impl Parsed {
                 }
             }
         }
-        let complex_drops = crate::express::complex_reference_drops(&graph);
+        let mut complex_drops = crate::express::complex_reference_drops(&graph);
+        // The scene skips complex faces. Treat an unmappable one as a loss
+        // only if a shape actually depends on it.
+        complex_drops.extend(graph.unmapped_faces.iter().map(|&id| {
+            (
+                id,
+                "invalid complex face mapping: missing, repeated or malformed parts".into(),
+            )
+        }));
         if let Err(reason) = refuse_dropped_shapes(&graph, &report, &complex_drops) {
             drop(model);
             if retry.is_none()

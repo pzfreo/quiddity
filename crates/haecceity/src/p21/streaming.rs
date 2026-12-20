@@ -128,7 +128,7 @@ fn scan_inner<R: Read>(
                     Err(error(input.line, "missing END-ISO-10303-21;"))
                 };
             };
-            if b.is_ascii_whitespace() {
+            if super::blank(b) {
                 continue;
             }
             if b == b'/' && input.peek()? == Some(b'*') {

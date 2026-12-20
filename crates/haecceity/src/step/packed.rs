@@ -17,6 +17,7 @@ const BLOCK: usize = 1024 * 1024;
 #[derive(Debug, Default)]
 pub(crate) struct PackedGraph {
     pub(super) face_edits: crate::p21::Edit,
+    pub(super) unmapped_faces: Vec<u64>,
     pub(super) header: Vec<RawEntity>,
     records: BTreeMap<u64, usize>,
     symbols: Vec<String>,
@@ -67,6 +68,10 @@ impl PackedGraph {
                 step_io::parser::RawEntity::Complex { parts, .. } => {
                     if let Some(face) = super::leniency::mapped_face(&parts) {
                         graph.face_edits.replace(id, face);
+                    } else if parts.iter().any(|p| {
+                        matches!(p.name.as_str(), "FACE" | "FACE_SURFACE" | "ADVANCED_FACE")
+                    }) {
+                        graph.unmapped_faces.push(id);
                     }
                     writer.byte(1);
                     writer.length(parts.len());
