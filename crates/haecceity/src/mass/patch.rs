@@ -117,7 +117,9 @@ fn spatial_side(s: &NurbsSurface, side: usize, edge: &Edge, ascending: bool, gap
                 c.control_points()[i] == point(i) && c.weights()[i] == s.weights[u][v]
             })
         {
-            return true;
+            // Outside the narrow-band guard, preserve the established
+            // closed-boundary walk and its rounding (e.g. string_post).
+            return !c.is_closed() || trim::has_narrow_band(s);
         }
     }
     if start != a || end != b || !straight((0..count).map(point), a, b) {

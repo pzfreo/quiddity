@@ -46,7 +46,7 @@ first two moments of area in both parameters. Sum absolute discrepancies
 across cells so errors in separate spans cannot cancel. Exhaustion of the
 work or refinement limit refuses the cell integral.
 
-A closed spline rim can match a whole side when its vertices, knots,
+On a guarded patch a closed spline rim can match a whole side when its vertices, knots,
 degree, weights and controls match and the topological edge makes a
 full turn. Use the edge sense to resolve direction at coincident ends.
 A closed piecewise linear direction allows a strip of consecutive rows to

@@ -265,6 +265,13 @@ fn terminal_band(s: &NurbsSurface, along_u: bool) -> bool {
     false
 }
 
+pub(super) fn has_narrow_band(s: &NurbsSurface) -> bool {
+    isolated_band(&s.knots_u, s.degree_u)
+        || isolated_band(&s.knots_v, s.degree_v)
+        || terminal_band(s, true)
+        || terminal_band(s, false)
+}
+
 // The interior may move sideways even when every edge still has an
 // affine projection onto its true UV curve. Use the corner tangents to
 // propose that projection, with a separate lift check in add_strip.
@@ -361,11 +368,7 @@ impl Part {
             return None;
         }
         let guarded = || {
-            (isolated_band(&s.knots_u, s.degree_u)
-                || isolated_band(&s.knots_v, s.degree_v)
-                || terminal_band(s, true)
-                || terminal_band(s, false))
-            .then(|| Grid {
+            has_narrow_band(s).then(|| Grid {
                 rim: if boundary.is_none() {
                     rim::Rim::checked(self, face, s)
                 } else {
