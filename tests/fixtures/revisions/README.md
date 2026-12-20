@@ -31,3 +31,10 @@ the bore's line. Their recipes are the `block_end_moved` and `block_end_rounded`
 `tools/make_revision_fixtures.py`; like `symplate`, their files were written alone (build123d
 0.13.0) and their `expected.json` cases added from the recipe, so the other pairs' files are
 unchanged.
+
+The `generated_holes_plate` manifest test uses
+[`tools/make_holes_plate.py`](../../../tools/make_holes_plate.py) to turn
+`block_end_moved.old.step.gz` into a 100 × 60 × 10 mm plate with 2,000 Ø1 mm through
+holes. Its 4,000 closed circular edges and the seam on each bore exercise the manifest
+scan. The plate is covered by the project's Apache-2.0 licence. The test generates the
+STEP file in a temporary directory and the file is never committed.

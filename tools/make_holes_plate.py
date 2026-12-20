@@ -1,10 +1,14 @@
-"""Build target/holes_plate.step from the exported one-hole 100 x 60 x 10 block."""
+"""Build a 2,000-hole plate from the exported one-hole 100 x 60 x 10 block."""
+import argparse
 import gzip
 import math
 from pathlib import Path
 import re
 
 root = Path(__file__).resolve().parents[1]
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("output", type=Path, nargs="?", default=root / "target/holes_plate.step")
+out = parser.parse_args().output
 source = root / "tests/fixtures/revisions/block_end_moved.old.step.gz"
 with gzip.open(source, "rt") as f:
     header, data = f.read().split("DATA;\n")
@@ -40,7 +44,6 @@ for row in range(40):
 
 for owner, item in [(213, 262), (342, 369), (16, 402)]:
     records[owner] = records[owner].replace(f"#{item}", ",".join(bounds[item]))
-out = root / "target/holes_plate.step"
 out.parent.mkdir(exist_ok=True)
 with out.open("w") as f:
     f.write(header + "DATA;\n")
