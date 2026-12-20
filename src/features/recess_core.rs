@@ -8,7 +8,7 @@
 #[path = "recess_floor_blends.rs"]
 mod floor_blends;
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
@@ -138,6 +138,146 @@ fn slot_axes(axes: [usize; 2], overlaps: [f64; 2], envelope: [f64; 3]) -> Option
     Some(if score > 0.0 { (a, b) } else { (b, a) })
 }
 
+/// An orthogonal polygon extruded between two caps. Keep the actual side
+/// rectangles in plane order so finding a crossing takes a binary search.
+struct Extrusion {
+    depth: usize,
+    planes: [Vec<Bounds>; 3],
+}
+
+impl Extrusion {
+    /// Keep the crossing and its samples clear of the probe ends and nearby edges.
+    /// With coordinates within ±1000 mm, rays.rs `RayCaster::with_geometry` sets
+    /// `edge_tol` to max(4 × sampling.rs `CHORD_TOLERANCE`, diagonal × 1e-9)
+    /// = 0.0008 mm. Its separate `OVERSHOOT_BANDS` check needs an edge deviation
+    /// above geom.rs `COORD_FLOOR` (1e-6 mm), absent on these Cartesian planes.
+    /// Both volume_probe.rs `inset_prism` and volume.rs `inset_in` draw in by
+    /// `COORD_FLOOR` per end. Even after both insets the nearest sample in
+    /// volume.rs `cut_gauss` (`GAUSS4`, over 6% in) clears 0.0011 mm.
+    /// `integration_breaks` passes `sorted_breaks` 1e-9 times the span, at
+    /// most 0.000002 mm here, so it cannot merge away a gap this wide.
+    const MIN_GAP: f64 = 0.02;
+
+    fn new(scan: &Scan<'_, '_>) -> Option<Self> {
+        use crate::kernel::geom::{Curve, Surface};
+        let part = scan.ctx.part;
+        if scan.faces.len() != part.solids[scan.solid].faces.len() {
+            return None;
+        }
+        let mut caps = scan.faces.iter().filter(|f| {
+            part.faces[f.node]
+                .loops
+                .first()
+                .is_some_and(|lp| lp.edges.len() > 4)
+        });
+        let (a, b) = (caps.next()?, caps.next()?);
+        let d = a.axis?;
+        if b.axis != Some(d) || caps.next().is_some() || a.bb.min[d] == b.bb.min[d] {
+            return None;
+        }
+        let mut planes: [Vec<Bounds>; 3] = Default::default();
+        let axial = |v: [f64; 3]| {
+            v.iter().filter(|&&x| x != 0.).count() == 1 && v.iter().any(|x| x.abs() == 1.)
+        };
+        for f in &scan.faces {
+            let k = f.axis?;
+            let face = &part.faces[f.node];
+            let (Surface::Plane { frame }, [lp]) = (&face.surface, &face.loops[..]) else {
+                return None;
+            };
+            // Exact Cartesian frames and closed, alternating straight runs.
+            // Each quad must join corresponding edges of the two caps.
+            let edge_count = if k == d { scan.faces.len() - 2 } else { 4 };
+            if lp.vertex.is_some()
+                || lp.edges.len() != edge_count
+                || ![frame.x, frame.y, frame.z].into_iter().all(axial)
+                || crate::kernel::geom::cross(frame.x, frame.y) != frame.z
+                || !frame.origin.iter().all(|x| x.abs() <= 1000.)
+            {
+                return None;
+            }
+            let mut bounds = Bounds::empty();
+            for (i, &(id, forward)) in lp.edges.iter().enumerate() {
+                let e = &part.edges[id];
+                let (next, sense) = lp.edges[(i + 1) % lp.edges.len()];
+                let next = &part.edges[next];
+                let p = if forward { e.end } else { e.start };
+                let axis = (0..3).find(|&j| e.start[j] != e.end[j])?;
+                let Curve::Line { origin, dir } = e.curve else {
+                    return None;
+                };
+                let start = if sense { next.start } else { next.end };
+                let neighbours = &part.edge_faces()[id];
+                if p != start
+                    || next.start[axis] != next.end[axis]
+                    || p[k] != frame.origin[k]
+                    || !p.iter().all(|x| x.abs() <= 1000.)
+                    || e.samples != [e.start, e.end]
+                    || !(dir[axis].is_normal() && origin[axis].is_finite())
+                    || (0..3).any(|j| {
+                        j != axis && (e.start[j] != e.end[j] || origin[j] != p[j] || dir[j] != 0.)
+                    })
+                    || neighbours.len() != 2
+                    || (k != d
+                        && axis != d
+                        && !neighbours.contains(&a.node)
+                        && !neighbours.contains(&b.node))
+                {
+                    return None;
+                }
+                bounds.add(p);
+            }
+            if bounds != f.bb || part.domain(f.node).is_none() {
+                return None;
+            }
+            planes[k].push(bounds);
+        }
+        // The alternating corners put every vertex on three face planes.
+        for (k, ps) in planes.iter_mut().enumerate() {
+            ps.sort_by(|a, b| a.min[k].total_cmp(&b.min[k]));
+            if ps
+                .windows(2)
+                .any(|w| w[0].min[k] != w[1].min[k] && w[1].min[k] - w[0].min[k] < Self::MIN_GAP)
+            {
+                return None;
+            }
+        }
+        part.solid_is_geometrically_valid(scan.solid)
+            .then_some(Self { depth: d, planes })
+    }
+
+    /// A unique side spanning the strip puts material on one side of the
+    /// crossing throughout the run. The run is longest, so volume.rs
+    /// `slice_axes` casts rays along width or depth. Width rays cross the
+    /// side directly. For depth rays the side's long edges split the strip
+    /// at the crossing and rays on one side hit both caps. `MIN_GAP` keeps
+    /// that split through `sorted_breaks` and the chord above the 1e-9 mm
+    /// floor in `measured_in_frame`. Either way the probe cannot report empty.
+    fn blocks(&self, spans: Spans, long: usize) -> bool {
+        let d = self.depth;
+        if long == d || spans[d] != (self.planes[d][0].min[d], self.planes[d][1].min[d]) {
+            return false;
+        }
+        let w = 3 - long - d;
+        let (lo, hi) = spans[w];
+        let run = spans[long];
+        let length = run.1 - run.0;
+        let sides = &self.planes[w];
+        let i = sides.partition_point(|s| s.min[w] <= lo);
+        let Some(side) = sides.get(i) else {
+            return false;
+        };
+        let ends = &self.planes[long];
+        let j = ends.partition_point(|s| s.min[long] <= run.0);
+        length > (hi - lo).max(spans[d].1 - spans[d].0) + COORD_FLOOR
+            && side.min[w] - lo >= Self::MIN_GAP
+            && hi - side.min[w] >= Self::MIN_GAP
+            && sides.get(i + 1).is_none_or(|s| s.min[w] != side.min[w])
+            && (side.min[long], side.max[long]) == run
+            && ends.get(j).is_some_and(|s| s.min[long] == run.1)
+    }
+}
+
 /// One solid's scan: its faces, cylinders, envelope and graph.
 struct Scan<'c, 'a> {
     ctx: &'c Context<'a>,
@@ -147,6 +287,7 @@ struct Scan<'c, 'a> {
     envelope: Bounds,
     part_ext: [f64; 3],
     graph: Graph<'a>,
+    extrusion: OnceCell<Option<Extrusion>>,
 }
 
 impl<'c, 'a> Scan<'c, 'a> {
@@ -161,6 +302,7 @@ impl<'c, 'a> Scan<'c, 'a> {
             envelope,
             part_ext: [0, 1, 2].map(|k| envelope.max[k] - envelope.min[k]),
             graph: Graph::new(part),
+            extrusion: OnceCell::new(),
         }
     }
 
@@ -357,6 +499,14 @@ impl<'c, 'a> Scan<'c, 'a> {
         };
         let mut probe = spans;
         probe[long_axis] = long_span;
+        if self
+            .extrusion
+            .get_or_init(|| Extrusion::new(self))
+            .as_ref()
+            .is_some_and(|e| e.blocks(probe, long_axis))
+        {
+            return false;
+        }
         prism_is_empty(self.ctx, self.solid, &probe, COORD_FLOOR)
     }
 
@@ -1265,6 +1415,299 @@ fn corner_notch_proposals(faces: &[Face], pbb: &Bounds) -> Vec<Proposal<Pocket>>
         out.push(group.swap_remove(0).1);
     }
     out
+}
+
+#[cfg(test)]
+mod void_tests {
+    use super::*;
+    use crate::features::support_patches::{polygon_part, ruled_prism};
+    use crate::kernel::brep::Solid;
+
+    // None means the solid failed validation. Otherwise check blocks itself,
+    // and use the fresh context's cache to tell whether the full probe ran.
+    fn compare(part: &Part, spans: Spans, long: usize, blocks: Option<bool>) -> bool {
+        let ctx = Context::new(part);
+        let scan = Scan::new(&ctx, 0);
+        let wall = |x| {
+            let f = scan
+                .faces
+                .iter()
+                .find(|f| f.axis == Some(0) && f.bb.min[0] == x)
+                .unwrap();
+            scan.wall_of(f, 0)
+        };
+        let (left, right) = (wall(0.), wall(4.));
+        assert!(left.face.normal[0] > 0. && right.face.normal[0] < 0.);
+        let measured = prism_is_empty(&Context::new(part), 0, &spans, COORD_FLOOR);
+        assert_eq!(scan.has_void_evidence(spans, long, &left, &right), measured);
+        assert_eq!(
+            scan.extrusion
+                .get()
+                .unwrap()
+                .as_ref()
+                .map(|e| e.blocks(spans, long)),
+            blocks,
+            "{spans:?}"
+        );
+        let key = (
+            0,
+            spans.map(|(a, b)| [a.to_bits(), b.to_bits()]),
+            COORD_FLOOR.to_bits(),
+        );
+        assert_eq!(
+            ctx.empty_prisms.lock().unwrap().get(&key).copied(),
+            (blocks != Some(true)).then_some(measured)
+        );
+        measured
+    }
+
+    fn prism(depth: f64) -> Spans {
+        [(0., 4.), (0., 12.), (0., depth)]
+    }
+
+    fn check(part: &Part, depth: f64, empty: bool) {
+        assert_eq!(
+            compare(part, prism(depth), 1, (!empty).then_some(true)),
+            empty
+        );
+    }
+
+    fn profile([left, right]: [f64; 2]) -> Vec<[f64; 2]> {
+        vec![
+            [-2., -3.],
+            [6., -3.],
+            [6., 12.],
+            [4., 12.],
+            [4., 0.],
+            [right, 0.],
+            [right, 12.],
+            [left, 12.],
+            [left, 0.],
+            [0., 0.],
+            [0., 12.],
+            [-2., 12.],
+        ]
+    }
+
+    fn extrude(base: &[[f64; 2]], depth: f64) -> Part {
+        let ring = |z| base.iter().map(|&[x, y]| [x, y, z]).collect::<Vec<_>>();
+        ruled_prism(&ring(0.), &ring(depth)).unwrap()
+    }
+
+    fn comb(thickness: f64, depth: f64) -> Part {
+        extrude(&profile([1., 1. + thickness]), depth)
+    }
+
+    #[test]
+    fn minimum_gap_keeps_a_material_sample_in_both_ray_directions() {
+        let g = Extrusion::MIN_GAP;
+        // Subtraction is exact for both the first opening and the tooth.
+        for depth in [2., 6.] {
+            let part = extrude(&profile([g, 2. * g]), depth);
+            assert!(!compare(&part, prism(depth), 1, Some(true)));
+        }
+    }
+
+    #[test]
+    fn each_probe_end_needs_clearance_from_the_crossing() {
+        let g = Extrusion::MIN_GAP;
+        let part = extrude(&profile([g, 2. * g]), 6.);
+        let mut spans = prism(6.);
+        spans[0] = (0., 2. * g);
+        assert!(!compare(&part, spans, 1, Some(true)));
+        for width in [(g / 2., 2. * g), (0., 1.5 * g)] {
+            spans[0] = width;
+            compare(&part, spans, 1, Some(false));
+        }
+    }
+
+    #[test]
+    fn the_run_must_be_strictly_longest() {
+        compare(&comb(1., 12.), prism(12.), 1, Some(false));
+    }
+
+    #[test]
+    fn a_second_side_in_the_crossing_plane_prevents_rejection() {
+        let mut base = profile([1., 2.]);
+        // A notch in the back shares x = 1 with the tooth, outside its run.
+        base.splice(1..1, [[1., -3.], [1., -1.], [2., -1.], [2., -3.]]);
+        compare(&extrude(&base, 6.), prism(6.), 1, Some(false));
+    }
+
+    #[test]
+    fn the_crossing_must_span_one_complete_strip() {
+        let mut base = profile([1., 2.]);
+        // The tooth still spans the probe, but another end now falls at y = 4.
+        base.splice(2..2, [[6., 4.], [5., 4.], [5., 8.], [6., 8.]]);
+        compare(&extrude(&base, 6.), prism(6.), 1, Some(false));
+        // Conversely the next end is right but the run starts inside the side.
+        let mut spans = prism(6.);
+        spans[1].0 = 1.;
+        compare(&comb(1., 6.), spans, 1, Some(false));
+    }
+
+    #[test]
+    fn a_partial_depth_wrong_axis_or_missing_side_needs_a_probe() {
+        let part = comb(1., 6.);
+        compare(&part, prism(5.), 1, Some(false));
+        compare(&part, prism(6.), 2, Some(false));
+        let mut spans = prism(6.);
+        spans[0] = (6., 7.);
+        compare(&part, spans, 1, Some(false));
+    }
+
+    #[test]
+    fn a_tooth_blocks_both_ray_directions_but_a_sliver_can_measure_empty() {
+        for depth in [2., 6.] {
+            check(&comb(1., depth), depth, false);
+        }
+        check(&comb(5e-12, 6.), 6., true);
+    }
+
+    // Inspect the tooth before the caps: changing the number of faces also
+    // changes the expected cap edge count, an independent reason to decline.
+    fn rebuild(mut part: Part, first: usize) -> Part {
+        part.faces.swap(0, first);
+        let solid = Solid::new((0..part.faces.len()).collect());
+        let part = Part::new(part.faces, part.edges, vec![solid]);
+        let caps: Vec<_> = part
+            .faces
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.loops[0].edges.len() > 4)
+            .map(|(i, _)| part.face_bounds(i).min[2])
+            .collect();
+        assert_eq!(caps.len(), 2);
+        assert!(caps.contains(&0.) && caps.contains(&6.));
+        part
+    }
+
+    fn tooth_side(part: &Part, x: f64) -> usize {
+        (0..part.faces.len())
+            .find(|&i| {
+                let b = part.face_bounds(i);
+                b.min[0] == x && b.max[0] == x
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn a_window_in_a_comb_tooth_fails_the_single_loop_check() {
+        let mut part = comb(1., 6.);
+        let sides = [1., 2.].map(|x| tooth_side(&part, x));
+        let rim = |x| [[x, 3., 1.], [x, 8., 1.], [x, 8., 5.], [x, 3., 5.]];
+        let mut tunnel = ruled_prism(&rim(1.), &rim(2.)).unwrap();
+        let offset = part.edges.len();
+        let vertices = 2 * part.faces[0].loops[0].edges.len();
+        for e in &mut tunnel.edges {
+            e.vertices.0 += vertices;
+            e.vertices.1 += vertices;
+        }
+        part.edges.extend(tunnel.edges);
+        // Turn the cutter inside out. Its caps become holes in the tooth.
+        for (i, mut f) in tunnel.faces.into_iter().enumerate() {
+            let edges = &mut f.loops[0].edges;
+            edges.reverse();
+            for (id, forward) in edges {
+                *id += offset;
+                *forward = !*forward;
+            }
+            if let Some(&side) = sides.get(i) {
+                part.faces[side].loops.extend(f.loops);
+            } else {
+                f.reversed = true;
+                part.faces.push(f);
+            }
+        }
+        let part = rebuild(part, sides[0]);
+        assert!(part.solid_is_geometrically_valid(0));
+        assert_eq!(part.faces[0].loops.len(), 2);
+        assert!(!compare(&part, prism(6.), 1, None));
+    }
+
+    #[test]
+    fn a_missing_tooth_end_leaves_an_unpaired_edge() {
+        let mut part = comb(1., 6.);
+        let side = tooth_side(&part, 1.);
+        let end = (0..part.faces.len())
+            .find(|&i| {
+                let b = part.face_bounds(i);
+                b.min == [1., 12., 0.] && b.max == [2., 12., 6.]
+            })
+            .unwrap();
+        part.faces.remove(end);
+        let part = rebuild(part, side - usize::from(end < side));
+        assert!(!part.solid_is_valid(0));
+        assert!(
+            part.face_edges(0)
+                .iter()
+                .any(|&e| part.edge_faces()[e].len() == 1)
+        );
+        compare(&part, prism(6.), 1, None);
+    }
+
+    // Two facing end blocks and, between them, either a single sheet or
+    // a thick wall whose window passes the entire inset prism.
+    fn between_blocks(window: bool) -> Part {
+        let mut points = Vec::new();
+        let mut faces = Vec::new();
+        let mut block = |xs: [f64; 2], margin: f64, inside: bool| {
+            let n = points.len();
+            for x in xs {
+                let m = margin;
+                points.extend([
+                    [x, -m, -m],
+                    [x, 12. + m, -m],
+                    [x, 12. + m, 6. + m],
+                    [x, -m, 6. + m],
+                ]);
+            }
+            for mut face in [
+                [3, 2, 1, 0],
+                [4, 5, 6, 7],
+                [0, 1, 5, 4],
+                [1, 2, 6, 5],
+                [2, 3, 7, 6],
+                [3, 0, 4, 7],
+            ] {
+                if inside {
+                    face.reverse();
+                }
+                faces.push(face.map(|i| n + i).to_vec());
+            }
+        };
+        block([-2., 0.], 0., false);
+        block([4., 6.], 0., false);
+        block([1., 3.], if window { 2. } else { 0. }, false);
+        if window {
+            block([1., 3.], 1., true);
+        } else {
+            faces.truncate(13);
+        }
+        let mut part = polygon_part(&points, &faces, true).unwrap();
+        if window {
+            for i in 0..2 {
+                let hole = part.faces.remove(18).loops.remove(0);
+                part.faces[12 + i].loops.push(hole);
+            }
+        }
+        let solid = Solid::new((0..part.faces.len()).collect());
+        Part::new(part.faces, part.edges, vec![solid])
+    }
+
+    #[test]
+    fn the_probe_fits_through_a_window() {
+        let part = between_blocks(true);
+        assert!(part.solid_is_geometrically_valid(0));
+        check(&part, 6., true);
+    }
+
+    #[test]
+    fn an_open_sheet_does_not_fill_the_probe() {
+        let part = between_blocks(false);
+        assert!(!part.solid_is_valid(0));
+        check(&part, 6., true);
+    }
 }
 
 #[cfg(test)]
