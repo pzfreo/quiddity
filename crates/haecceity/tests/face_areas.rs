@@ -29,6 +29,85 @@ fn motion() -> Placement {
     ]
 }
 
+/// #769. On (u, v, z(u)), z' = P8(2u-1) P16(2u-1) vanishes at every
+/// 16-point Gauss node, so the sampled area density looks constant.
+#[test]
+fn projected_spline_cannot_hide_slope_at_gauss_nodes() {
+    use haecceity::brep::{Edge, Face, Loop};
+    use haecceity::geom::{Curve, Surface};
+    use haecceity::nurbs::{NurbsCurve, NurbsSurface};
+
+    // Bernstein ordinates of the integral from 0 to u, antisymmetric about 1/2.
+    // Multiply the shifted Legendre ordinates (-1)^(n-i) binom(n,i) in
+    // degree 24, then take prefix sums divided by 25.
+    let half = [
+        0.,
+        245157.,
+        -3023603.,
+        25016673.,
+        -149287047.,
+        669289915.,
+        -2349325965.,
+        6642968535.,
+        -15430839905.,
+        29861339670.,
+        -48619746810.,
+        67054824606.,
+        -78667903314.,
+    ];
+    let row = |v| {
+        half.into_iter()
+            .chain(half.into_iter().rev().map(|z| -z))
+            .enumerate()
+            .map(|(i, z)| [i as f64 / 25., v, z / 6128925.])
+            .collect::<Vec<_>>()
+    };
+    let knots = [vec![0.; 26], vec![1.; 26]].concat();
+    let net = row(0.)
+        .into_iter()
+        .zip(row(1.))
+        .map(|(a, b)| vec![a, b])
+        .collect();
+    let spline = NurbsSurface::new(
+        25,
+        1,
+        net,
+        vec![vec![1.; 2]; 26],
+        knots.clone(),
+        vec![0., 0., 1., 1.],
+    )
+    .unwrap();
+    let surface = Surface::Freeform {
+        kind: "BSPLINE",
+        surface: Box::new(spline),
+    };
+    let side = |v| Curve::Nurbs(NurbsCurve::new(25, row(v), vec![1.; 26], knots.clone()).unwrap());
+    let line = |u| Curve::Line {
+        origin: [u, 0., 0.],
+        dir: [0., 1., 0.],
+    };
+    let edges = [
+        (side(0.), (0, 1)),
+        (line(1.), (1, 2)),
+        (side(1.), (3, 2)),
+        (line(0.), (0, 3)),
+    ]
+    .into_iter()
+    .map(|(curve, vertices)| {
+        let samples = (0..=64)
+            .map(|i| curve.value(i as f64 / 64.))
+            .collect::<Vec<_>>();
+        Edge::new(curve, samples[0], samples[64], vertices, true, samples)
+    })
+    .collect();
+    let boundary = Loop::new(vec![(0, true), (1, true), (2, false), (3, false)]);
+    let part = haecceity::Part::new(vec![Face::new(surface, vec![boundary])], edges, vec![]);
+    // Independent high-precision integration of sqrt(1 + z'²).
+    if let Some([area, _]) = part.face_mass(0) {
+        assert!((area - 1.001908614809).abs() < 1e-11, "{area}");
+    }
+}
+
 /// A solid whose faces do not quite close (as most files' do not: edges stray from their
 /// surfaces within tolerance) has the same volume wherever it is placed. The cylinder's top cap
 /// is tilted by 0.01 rad off its rim circle, so the cap's area is the rim's foot points' ellipse

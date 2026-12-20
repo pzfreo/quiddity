@@ -34,6 +34,7 @@ use super::placed::{Grid, Placed};
 use super::plane_envelope_passages::{PlaneEnvelopePassageProof, plane_envelope_passage_proofs};
 use super::policy::length_tol;
 use super::recess_obround::END_RADIUS_FRAC;
+use super::run_precision::{Domain, RunCheck};
 use super::section_passages::{end_slab, line_section, probe_prism};
 use super::section_recess::{
     ClosedSectionProfile, EndSurface, OpenSectionProfile, PlanarEndSurface, PlanarEndTerm,
@@ -419,7 +420,11 @@ pub fn project_section_recess_geometry(
     let condition = |capped: bool| if capped { "capped" } else { "open" };
     SectionRecessGeometry::new(
         "section_recess",
-        PassageFrame::new(projected.placed_origin, f.run, f.u, f.v)?,
+        {
+            let mut frame = PassageFrame::new(projected.placed_origin, f.run, f.u, f.v)?;
+            frame.check = Some(projected.check);
+            frame
+        },
         projected.placed_run_interval,
         SectionProfile::Closed(ClosedSectionProfile::new("closed", boundary)?),
         SectionRecessEnds::new(
@@ -1205,19 +1210,6 @@ pub fn plane_envelope_geometry(
     let mut ends = [end("open")?, end("open")?];
     ends[proof.envelope_end] = SectionEnd::new("open", EndSurface::PlanarEnvelope(surface))?;
     let [low_end, high_end] = ends;
-    let geometry = SectionRecessGeometry::new(
-        "section_recess",
-        public_frame.clone(),
-        Placed::new((interval[0], interval[1]), Grid::CleanDecimals(3)),
-        SectionProfile::Closed(ClosedSectionProfile::new(
-            "closed",
-            public_points
-                .iter()
-                .map(|&p| PassageSectionVertex::new(p, 0.0))
-                .collect::<Result<_, _>>()?,
-        )?),
-        SectionRecessEnds::new(low_end, high_end)?,
-    )?;
     // Corresponding vertices induce an affine map on a common triangulation of the convex
     // profiles. Each term's error is affine there; min/max is 1-Lipschitz in those values,
     // including at a moving crease.
@@ -1245,17 +1237,35 @@ pub fn plane_envelope_geometry(
     let dx = largest(&mut pairs().map(|(a, b)| (a[0] - b[0]).abs()));
     let dy = largest(&mut pairs().map(|(a, b)| (a[1] - b[1]).abs()));
     let pf = &public_frame;
-    let mut displacement = py::dist(&frame.origin, &pf.origin[..]);
-    displacement += largest(&mut raw_points.iter().map(|p| p[0].abs())) * py::dist(&frame.u, &pf.u);
-    displacement += largest(&mut raw_points.iter().map(|p| p[1].abs())) * py::dist(&frame.v, &pf.v);
-    displacement += height_bound * py::dist(&frame.run, &pf.run);
-    displacement += dx * dot(pf.u, pf.u).sqrt();
-    displacement += dy * dot(pf.v, pf.v).sqrt();
-    displacement += height_error * dot(pf.run, pf.run).sqrt();
-    if displacement > 0.002 {
-        return refuse("plane envelope projection exceeds whole-occurrence displacement bound");
-    }
-    Ok(geometry)
+    let transverse = largest(&mut raw_points.iter().map(|p| p[0].abs())) * py::dist(&frame.u, &pf.u)
+        + largest(&mut raw_points.iter().map(|p| p[1].abs())) * py::dist(&frame.v, &pf.v)
+        + dx * dot(pf.u, pf.u).sqrt() + dy * dot(pf.v, pf.v).sqrt();
+    let check = RunCheck {
+        raw: *frame,
+        interval: (interval[0], interval[1]),
+        domain: Domain::Sweep {
+            span: (-height_bound, height_bound),
+            transverse,
+            surface_error: Some(height_error),
+        },
+    };
+    let interval = Placed::new(check.interval, Grid::CleanDecimals(3));
+    let public_frame = PassageFrame::projected(
+        check, *interval, "plane envelope projection exceeds whole-occurrence displacement bound",
+    )?;
+    SectionRecessGeometry::new(
+        "section_recess",
+        public_frame,
+        interval,
+        SectionProfile::Closed(ClosedSectionProfile::new(
+            "closed",
+            public_points
+                .iter()
+                .map(|&p| PassageSectionVertex::new(p, 0.0))
+                .collect::<Result<_, _>>()?,
+        )?),
+        SectionRecessEnds::new(low_end, high_end)?,
+    )
 }
 }
 
@@ -1459,20 +1469,13 @@ pub fn cylindrical_geometry(
     height_error += source_tilt_error;
     let floor_error = (floor_at - py::round_to(floor_at, 3)).abs();
     let pf = projected.frame();
-    let mut displacement = py::dist(&frame.origin, &pf.origin[..]);
     let (uu, vv, uv) = (dot(pf.u, pf.u), dot(pf.v, pf.v), dot(pf.u, pf.v));
     // Largest singular value of the two serialized basis columns. This preserves their
     // near-orthogonality instead of adding perpendicular errors linearly.
     let in_plane_stretch = ((uu + vv + ((uu - vv).powi(2) + 4.0 * uv * uv).sqrt()) / 2.0).sqrt();
-    displacement += in_plane_stretch * py::hypot(&[dx, dy]);
-    displacement += py::dist(&frame.u, &pf.u) * largest(&mut raw_points.iter().map(|p| p[0].abs()));
-    displacement += py::dist(&frame.v, &pf.v) * largest(&mut raw_points.iter().map(|p| p[1].abs()));
-    displacement += py::dist(&frame.run, &pf.run)
-        * (envelope.0.abs().max(envelope.1.abs()) + source_tilt_error);
-    displacement += dot(pf.run, pf.run).sqrt() * height_error.max(floor_error);
-    if displacement > 0.002 {
-        return refuse("serialized cylindrical pocket exceeds whole-occurrence displacement limit");
-    }
+    let transverse = in_plane_stretch * py::hypot(&[dx, dy])
+        + py::dist(&frame.u, &pf.u) * largest(&mut raw_points.iter().map(|p| p[0].abs()))
+        + py::dist(&frame.v, &pf.v) * largest(&mut raw_points.iter().map(|p| p[1].abs()));
     let profile = match opening_edge {
         None => projected.profile().clone(),
         Some(opening) => {
@@ -1504,10 +1507,21 @@ pub fn cylindrical_geometry(
     } else {
         ((centroid_end, floor_at), (curved_end, flat_end))
     };
+    let check = RunCheck {
+        raw: *frame,
+        interval,
+        domain: Domain::Sweep {
+            span: (envelope.0 - source_tilt_error, envelope.1 + source_tilt_error),
+            transverse,
+            surface_error: Some(height_error.max(floor_error)),
+        },
+    };
     let interval = Placed::new(interval, Grid::CleanDecimals(3));
+    let frame = PassageFrame::projected(check, *interval,
+        "serialized cylindrical pocket exceeds whole-occurrence displacement limit")?;
     SectionRecessGeometry::new(
         "section_recess",
-        projected.frame().clone(),
+        frame,
         interval,
         profile,
         SectionRecessEnds::new(ends.0, ends.1)?,
@@ -1561,15 +1575,15 @@ pub fn seat_geometry(seat: &CylindricalSeatProof) -> Checked<SectionRecessGeomet
     let placed_interval = Placed::new((t0, t1), Grid::CleanDecimals(3));
     let interval = *placed_interval;
     let extent = py::hypot(&original.centre) + original.radius;
-    let mut displacement = py::dist(&raw.origin, &frame.origin[..]);
-    displacement += t0.abs().max(t1.abs()) * py::dist(&raw.run, &frame.run);
-    displacement +=
-        (t0 - interval.0).abs().max((t1 - interval.1).abs()) * dot(frame.run, frame.run).sqrt();
-    displacement += extent * (py::dist(&raw.u, &frame.u) + py::dist(&raw.v, &frame.v));
-    displacement += arc_error * (1.0 + 3e-6);
-    if displacement > 0.002 {
-        return refuse("serialized seat exceeds whole-occurrence displacement limit");
-    }
+    let transverse = extent * (py::dist(&raw.u, &frame.u) + py::dist(&raw.v, &frame.v))
+        + arc_error * (1.0 + 3e-6);
+    let check = RunCheck {
+        raw: *raw,
+        interval: (t0, t1),
+        domain: Domain::Sweep { span: (t0, t1), transverse, surface_error: None },
+    };
+    let frame = PassageFrame::projected(check, interval,
+        "serialized seat exceeds whole-occurrence displacement limit")?;
     let forward = vec![first.clone(), last.clone()];
     let backward = vec![
         PassageSectionVertex {

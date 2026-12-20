@@ -416,7 +416,23 @@ impl Reader<'_> {
                 let Some(axis) = self.model.get(m::Axis1PlacementId(i.0)) else {
                     return Ok(None);
                 };
-                let Some(profile) = self.raw_profile(&s.swept_curve) else {
+                let profile = if matches!(s.swept_curve, m::CurveRef::Parabola(_)) {
+                    // Keep the bounded quadratic in the file's length parameter.
+                    // A master pcurve at constant v then gives an exact circle
+                    // on both faces, even when its 3D spline is approximate.
+                    let Some((arc, _, _)) = self.conic_meridian(face, s) else {
+                        return Ok(None);
+                    };
+                    RawProfile::BSpline {
+                        degree: 2,
+                        points: arc.control_points,
+                        multiplicities: vec![3, 3],
+                        knots: vec![arc.knots[0], arc.knots[3]],
+                        weights: None,
+                    }
+                } else if let Some(profile) = self.raw_profile(&s.swept_curve) {
+                    profile
+                } else {
                     return Ok(None);
                 };
                 let Some(location) = self.raw_point(&axis.location) else {
@@ -674,6 +690,25 @@ impl Reader<'_> {
                         && trim.owners.last() != Some(&face_index)
                     {
                         trim.owners.push(face_index);
+                        // A seam line has no finite domain of its own. Give it
+                        // the same [0,1] parameter as the spatial quadratic:
+                        // inverting its pole cannot determine a unique u.
+                        if let RawCurve2d::Line {
+                            point,
+                            direction,
+                            magnitude,
+                        } = &mut trim.curve
+                            && direction[0] == 0.
+                            && direction[1] > 0.
+                            && *magnitude > 0.
+                            && let SurfaceKind::Revolution(s) = face.surface().kind()
+                            && matches!(s.swept_curve, m::CurveRef::Parabola(_))
+                            && edge.start().map(|v| v.key()) != edge.end().map(|v| v.key())
+                            && let Some((arc, _, _)) = self.conic_meridian(face, s)
+                        {
+                            point[1] = arc.knots[0];
+                            *magnitude = arc.knots[3] - arc.knots[0];
+                        }
                     }
                 }
                 for (slot, g) in associated.iter().enumerate() {
@@ -1086,6 +1121,241 @@ impl Reader<'_> {
             .collect()
     }
 
+    /// Coincident endpoints alone do not prove the seam is the swept curve.
+    fn meridian_frame(&self, profile: &m::CurveRef, seam: &StepEdge<'_>) -> Option<Frame> {
+        use step_io::scene::CurveKind;
+
+        let mut curve = seam.curve();
+        while let Some(basis) = curve.curve_3d() {
+            curve = basis;
+        }
+        let same = |a: f64, b: f64| a > 0. && a == b;
+        let (profile, edge) = match (profile, curve.kind()) {
+            (m::CurveRef::Hyperbola(i), CurveKind::Hyperbola(e)) => {
+                let h = self.model.get(m::HyperbolaId(i.0))?;
+                if !same(h.semi_axis, e.semi_axis) || !same(h.semi_imag_axis, e.semi_imag_axis) {
+                    return None;
+                }
+                (&h.position, &e.position)
+            }
+            (m::CurveRef::Parabola(i), CurveKind::Parabola(e)) => {
+                let p = self.model.get(m::ParabolaId(i.0))?;
+                if !same(p.focal_dist, e.focal_dist) {
+                    return None;
+                }
+                (&p.position, &e.position)
+            }
+            (m::CurveRef::Ellipse(i), CurveKind::Ellipse(e)) => {
+                let p = self.model.get(m::EllipseId(i.0))?;
+                if !same(p.semi_axis_1, e.semi_axis_1) || !same(p.semi_axis_2, e.semi_axis_2) {
+                    return None;
+                }
+                (&p.position, &e.position)
+            }
+            _ => return None,
+        };
+        let frame = |p: &m::Axis2PlacementRef| {
+            let m::Axis2PlacementRef::Axis2Placement3d(id) = p else {
+                return None;
+            };
+            self.frame3(*id)
+        };
+        let f = frame(profile)?;
+        (f == frame(edge)?).then_some(f)
+    }
+
+    /// A full turn bounded by a meridian used both ways and a closed rim at
+    /// each non-pole end. The edge, unlike the whole swept curve, has a finite
+    /// exact NURBS form and selects just one half of a pole-to-pole ellipse.
+    fn conic_meridian(
+        &self,
+        face: &StepFace<'_>,
+        s: &m::SurfaceOfRevolution,
+    ) -> Option<(step_io::scene::NurbsCurve, V3, V3)> {
+        use geom::{cross, dist, norm, sub};
+
+        let mut bounds = face.bounds();
+        let edges: Vec<_> = bounds.next()?.oriented_edges().take(5).collect();
+        if bounds.next().is_some() || edges.len() > 4 {
+            return None;
+        }
+        let mut meridians = edges
+            .iter()
+            .filter(|(e, _)| e.start().map(|v| v.key()) != e.end().map(|v| v.key()));
+        let (seam, sense) = meridians.next()?;
+        let (back, reverse) = meridians.next()?;
+        if seam.key() != back.key() || sense == reverse || meridians.next().is_some() {
+            return None;
+        }
+        let (a, b) = (seam.start()?, seam.end()?);
+        let ellipse = matches!(s.swept_curve, m::CurveRef::Ellipse(_));
+        let parabola = matches!(s.swept_curve, m::CurveRef::Parabola(_));
+        let raw = Reader {
+            placement: IDENTITY,
+            to_mm: 1.0,
+            ..*self
+        };
+        let f = raw.meridian_frame(&s.swept_curve, seam)?;
+        let m::Axis1PlacementRef::Axis1Placement(i) = &s.axis_position else {
+            return None;
+        };
+        let axis = self.model.get(m::Axis1PlacementId(i.0))?;
+        let origin = self.raw_point(&axis.location)?;
+        let z = match &axis.axis {
+            Some(d) => self.raw_direction(d)?,
+            None => [0., 0., 1.],
+        };
+        let keys = [a.key(), b.key()];
+        let (a, b) = (a.point()?.xyz(), b.point()?.xyz());
+        let tol = 1e-11 * dist(a, b);
+        let radial = |p| norm(cross(sub(p, origin), z));
+        let mut rims = [false; 2];
+        for (edge, _) in &edges {
+            if edge.key() == seam.key() {
+                continue;
+            }
+            let key = edge.start()?.key();
+            let i = keys.iter().position(|&k| k == key)?;
+            if rims[i] {
+                return None;
+            }
+            let p = [a, b][i];
+            let r = raw_edge_curve(self.model, edge);
+            if let Some(Curve::Circle { frame, radius }) = raw.curve(&r) {
+                if norm(cross(frame.z, z)) > 1e-12
+                    || radial(frame.origin) > tol
+                    || geom::dot(sub(p, frame.origin), z).abs() > tol
+                    || (radius - radial(p)).abs() > tol
+                {
+                    return None;
+                }
+            } else if !parabola || !self.parabola_rim(face, &r, f.to_local(p)[1], tol)? {
+                return None;
+            }
+            rims[i] = true;
+        }
+        if radial(f.origin) > tol || rims != [radial(a) > tol, radial(b) > tol] {
+            return None;
+        }
+        // About local x both signs of y sweep the same sheet. About y
+        // the positive hyperbola branch never crosses the axis.
+        if norm(cross(f.x, z)) <= 1e-12 {
+            if !ellipse && f.to_local(a)[1] * f.to_local(b)[1] < 0.0 {
+                return None;
+            }
+        } else if norm(cross(f.y, z)) > 1e-12 || parabola {
+            return None;
+        }
+        let mut arc = seam.to_nurbs()?;
+        if dist(*arc.control_points.first()?, a) > tol || dist(*arc.control_points.last()?, b) > tol
+        {
+            return None;
+        }
+        if !seam.same_sense() {
+            arc.control_points.reverse();
+            arc.weights.reverse();
+        }
+        let lo = f.to_local(*arc.control_points.first()?)[1];
+        let hi = f.to_local(*arc.control_points.last()?)[1];
+        if !ellipse && lo >= hi {
+            return None;
+        }
+        if parabola {
+            if arc.degree != 2 || arc.control_points.len() != 3 {
+                return None;
+            }
+            arc.knots = vec![lo, lo, lo, hi, hi, hi];
+        }
+        Some((arc, origin, z))
+    }
+
+    /// A closed spline alone does not prove a rim. OpenCascade also gives
+    /// its pcurve on the paraboloid, a full turn at constant ordinate.
+    fn parabola_rim(&self, face: &StepFace<'_>, r: &m::CurveRef, v: f64, tol: f64) -> Option<bool> {
+        let m::CurveRef::SurfaceCurve(i) = r else {
+            return None;
+        };
+        let curve = self.model.get(m::SurfaceCurveId(i.0))?;
+        for g in &curve.associated_geometry {
+            let m::PcurveOrSurfaceRef::Pcurve(i) = g else {
+                continue;
+            };
+            let pc = self.model.get(m::PcurveId(i.0))?;
+            if pc.basis_surface.entity_key() != face.surface().key() {
+                continue;
+            }
+            let m::DefinitionalRepresentationRef::DefinitionalRepresentation(d) =
+                &pc.reference_to_curve
+            else {
+                return None;
+            };
+            let def = self.model.get(m::DefinitionalRepresentationId(d.0))?;
+            let [item] = def.items.as_slice() else {
+                return None;
+            };
+            let poles = self.bspline_poles_2d(item)?;
+            let span = poles.last()?.0 - poles.first()?.0;
+            return Some(
+                (span.abs() * self.to_rad - std::f64::consts::TAU).abs() < 1e-11
+                    && poles.iter().all(|&(_, y)| (y - v).abs() <= tol)
+                    && poles.windows(2).all(|w| (w[1].0 - w[0].0) * span >= 0.),
+            );
+        }
+        None
+    }
+
+    fn conic_revolution(
+        &self,
+        face: &StepFace<'_>,
+        s: &m::SurfaceOfRevolution,
+    ) -> Option<step_io::scene::NurbsSurface> {
+        use geom::{add, cross, dot, scale, sub};
+
+        // Distinct meridians (e.g. a partial spheroid) still need the original
+        // parameter domain. Only a lone doubled seam denotes the whole spheroid.
+        if matches!(s.swept_curve, m::CurveRef::Ellipse(_)) {
+            let edges: Vec<_> = face.bounds().next()?.edges().take(3).collect();
+            if !matches!(&edges[..], [a, b] if a.key() == b.key()) {
+                return face.to_nurbs();
+            }
+        }
+        let (arc, origin, z) = self.conic_meridian(face, s)?;
+
+        // Tensor product with four rational quarter circles. Odd rows are
+        // intersections of neighbouring tangents, at unchanged axial height.
+        let mut control_points = vec![Vec::new(); 9];
+        for p in arc.control_points {
+            let d = sub(p, origin);
+            let centre = add(origin, scale(z, dot(d, z)));
+            let x = sub(p, centre);
+            let y = cross(z, x);
+            let quarters = [x, y, scale(x, -1.), scale(y, -1.), x];
+            for (i, pair) in quarters.windows(2).enumerate() {
+                control_points[2 * i].push(add(centre, pair[0]));
+                control_points[2 * i + 1].push(add(centre, add(pair[0], pair[1])));
+            }
+            control_points[8].push(add(centre, x));
+        }
+        let weights = (0..9)
+            .map(|i| {
+                let w = if i % 2 == 0 {
+                    1.0
+                } else {
+                    std::f64::consts::FRAC_1_SQRT_2
+                };
+                arc.weights.iter().map(|v| v * w).collect()
+            })
+            .collect();
+        Some(step_io::scene::NurbsSurface {
+            degree_u: 2,
+            degree_v: arc.degree,
+            control_points,
+            weights,
+            knots_u: vec![0., 0., 0., 1., 1., 2., 2., 3., 3., 4., 4., 4.],
+            knots_v: arc.knots,
+        })
+    }
+
     fn freeform(
         &self,
         face: &StepFace<'_>,
@@ -1098,7 +1368,18 @@ impl Reader<'_> {
                 "complex AXIS1_PLACEMENT is not supported".into(),
             ));
         }
-        let Some(mut n) = face.to_nurbs() else {
+        let nurbs = match face.surface().kind() {
+            SurfaceKind::Revolution(s)
+                if matches!(
+                    s.swept_curve,
+                    m::CurveRef::Hyperbola(_) | m::CurveRef::Parabola(_) | m::CurveRef::Ellipse(_)
+                ) =>
+            {
+                self.conic_revolution(face, s)
+            }
+            _ => face.to_nurbs(),
+        };
+        let Some(mut n) = nurbs else {
             return Ok(None);
         };
         // An unbounded radial LINE has two preimages for every radius. step-io's

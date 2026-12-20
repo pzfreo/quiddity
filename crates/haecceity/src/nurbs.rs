@@ -1472,14 +1472,16 @@ struct PreparedAxis {
 }
 
 /// Integral-local reuse of exact operands; nodes, arithmetic order and refusal stay unchanged.
-/// Each axis retains only its last basis and derivative, keyed by the clamped parameter's
-/// exact bits; non-finite parameters use the uncached evaluator. Homogeneous controls are
+/// Each axis retains its last basis and derivative, or a bounded set for repeated inner
+/// quadrature nodes, keyed by the clamped parameter's exact bits. Non-finite parameters
+/// use the uncached evaluator. Homogeneous controls are
 /// rebuilt when the span pair changes. All slots belong to this one immutable surface and
 /// end with the integral; accumulation must keep the u/v/component order below.
 pub(crate) struct SurfaceEvaluation<'a> {
     surface: &'a NurbsSurface,
     u: Option<PreparedAxis>,
     v: Option<PreparedAxis>,
+    inner: Option<(bool, Vec<Option<PreparedAxis>>)>,
     spans: Option<(usize, usize)>,
     controls: Vec<[f64; 4]>,
 }
@@ -1526,17 +1528,28 @@ impl<'a> SurfaceEvaluation<'a> {
             surface,
             u: None,
             v: None,
+            inner: None,
             spans: None,
             controls: Vec::with_capacity((surface.degree_u + 1) * (surface.degree_v + 1)),
         }
     }
 
+    pub(crate) fn for_integral(surface: &'a NurbsSurface, along_v: bool) -> Self {
+        let mut evaluation = Self::new(surface);
+        evaluation.inner = Some((along_v, (0..256).map(|_| None).collect()));
+        evaluation
+    }
+
     pub(crate) fn value_and_partials(&mut self, u: f64, v: f64) -> (V3, V3, V3) {
+        self.weighted_partials(u, v).0
+    }
+
+    pub(crate) fn weighted_partials(&mut self, u: f64, v: f64) -> ((V3, V3, V3), f64) {
         let surface = self.surface;
         let (u0, u1, v0, v1) = surface.domain();
         let (u, v) = (u.clamp(u0, u1), v.clamp(v0, v1));
         if !(u.is_finite() && v.is_finite()) {
-            return surface.value_and_partials(u, v);
+            return (surface.value_and_partials(u, v), f64::NAN);
         }
         let prepare = |slot: &mut Option<PreparedAxis>, t: f64, knots: &[f64], degree, count| {
             if slot
@@ -1553,22 +1566,35 @@ impl<'a> SurfaceEvaluation<'a> {
                 });
             }
         };
+        let (slot_u, slot_v) = match &mut self.inner {
+            Some((along_v, slots)) => {
+                let parameter = if *along_v { v } else { u };
+                let hash = parameter.to_bits().wrapping_mul(0x9e37_79b9_7f4a_7c15);
+                let slot = &mut slots[(hash >> 56) as usize];
+                if *along_v {
+                    (&mut self.u, slot)
+                } else {
+                    (slot, &mut self.v)
+                }
+            }
+            None => (&mut self.u, &mut self.v),
+        };
         prepare(
-            &mut self.u,
+            slot_u,
             u,
             &surface.knots_u,
             surface.degree_u,
             surface.control_points.len(),
         );
         prepare(
-            &mut self.v,
+            slot_v,
             v,
             &surface.knots_v,
             surface.degree_v,
             surface.control_points[0].len(),
         );
-        let (Some(pu), Some(pv)) = (self.u.as_ref(), self.v.as_ref()) else {
-            return surface.value_and_partials(u, v);
+        let (Some(pu), Some(pv)) = (slot_u.as_ref(), slot_v.as_ref()) else {
+            return (surface.value_and_partials(u, v), f64::NAN);
         };
         if self.spans != Some((pu.span, pv.span)) {
             self.controls.clear();
@@ -1600,7 +1626,7 @@ impl<'a> SurfaceEvaluation<'a> {
         }
         let point = [a[0] / a[3], a[1] / a[3], a[2] / a[3]];
         let derive = |d: [f64; 4]| [0, 1, 2].map(|k| (d[k] - d[3] * point[k]) / a[3]);
-        (point, derive(a_u), derive(a_v))
+        ((point, derive(a_u), derive(a_v)), a[3])
     }
 }
 

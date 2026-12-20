@@ -16,6 +16,7 @@
 //! parts, and this family's check of the flag is reached on none of them (`tests/local_degradation.rs`).
 
 use std::fmt;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -27,13 +28,12 @@ use super::passage_compat::{
 };
 use super::placed::{Grid, Placed};
 use super::rings::{centroid, rings};
+use super::run_precision::{Corner, Domain, MAX_DIGITS, RunCheck, runs};
 use super::section_passages::{SectionRingProposal, section_ring_proposals};
-use super::sections::{PlanarSection, SectionError, SectionVertex, V2};
+use super::sections::{LocalFrame, PlanarSection, SectionError, SectionVertex, V2};
 use crate::kernel::brep::Part;
 use crate::kernel::geom::{V3, cross};
 use crate::kernel::py;
-
-const SECTION_SERIALIZATION_LIMIT: f64 = 0.002;
 
 /// A refusal, with its message.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,14 +73,27 @@ pub struct Passage {
     pub section: Vec<V2>,
 }
 
-/// A section passage's placement frame (`PassageFrame`): origin to 3 decimals, directions to 6.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// A section passage's placement frame (`PassageFrame`): origin to 3 decimals, u and v to 6.
+/// The run uses 6 to 12 places as needed to keep positions within 0.002 mm.
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct PassageFrame {
     pub origin: Placed<V3>,
     pub run: V3,
     pub u: V3,
     pub v: V3,
+    /// Like Placed's raw values, the publication proof is not part of record identity.
+    #[serde(skip)]
+    pub(crate) check: Option<Arc<RunCheck>>,
+}
+
+impl PartialEq for PassageFrame {
+    fn eq(&self, other: &Self) -> bool {
+        self.origin == other.origin
+            && self.run == other.run
+            && self.u == other.u
+            && self.v == other.v
+    }
 }
 
 /// One section vertex (`PassageSectionVertex`): its point to 4 decimals and the bulge of the
@@ -154,7 +167,7 @@ impl PassageFrame {
         let u = numbers(u, "u must contain finite numbers")?;
         let v = numbers(v, "v must contain finite numbers")?;
         serialized(&*origin, 3, "origin must use at most 3 decimal places")?;
-        serialized(&run, 6, "run must use at most 6 decimal places")?;
+        serialized(&run, MAX_DIGITS, "run must use at most 12 decimal places")?;
         serialized(&u, 6, "u must use at most 6 decimal places")?;
         serialized(&v, 6, "v must use at most 6 decimal places")?;
         for d in [run, u, v] {
@@ -195,7 +208,43 @@ impl PassageFrame {
         if dot(*origin, run).abs() > super::sections::perpendicular_tolerance(*origin) {
             return refuse("frame origin must be perpendicular to its run");
         }
-        Ok(PassageFrame { origin, run, u, v })
+        Ok(PassageFrame {
+            origin,
+            run,
+            u,
+            v,
+            check: None,
+        })
+    }
+
+    pub(crate) fn local(&self) -> LocalFrame {
+        LocalFrame {
+            origin: *self.origin,
+            run: self.run,
+            u: self.u,
+            v: self.v,
+        }
+    }
+
+    pub(super) fn projected(
+        check: RunCheck,
+        interval: (f64, f64),
+        message: &'static str,
+    ) -> Checked<Self> {
+        let raw = check.raw;
+        let six = |d: V3| d.map(|c| py::round_to(c, 6));
+        let origin = Placed::new(raw.origin, Grid::CleanDecimals(3));
+        for run in runs(raw.run) {
+            let mut frame = Self::new(origin, run, six(raw.u), six(raw.v))?;
+            if check.holds(&frame.local(), interval, None, 0.) {
+                frame.check = Some(Arc::new(check));
+                return Ok(frame);
+            }
+            if run == raw.run {
+                break;
+            }
+        }
+        refuse(message)
     }
 }
 
@@ -447,68 +496,46 @@ pub(crate) fn section_passage_record(proposal: &SectionRingProposal) -> Checked<
     let o = &proposal.occurrence;
     let f = o.frame();
     let (lo, hi) = o.run_interval();
-    let record = SectionPassage::new(
-        PassageFrame::new(
-            Placed::new(f.origin, Grid::CleanDecimals(3)),
-            f.run.map(|c| py::round_to(c, 6)),
-            f.u.map(|c| py::round_to(c, 6)),
-            f.v.map(|c| py::round_to(c, 6)),
-        )?,
-        Placed::new((lo, hi), Grid::CleanDecimals(3)),
-        serialized_passage_section(o.section())?,
-        PassageEnds::new(
-            false,
-            false,
-            proposal.low_gradient.map(|c| py::round_to(c, 6)),
-            proposal.high_gradient.map(|c| py::round_to(c, 6)),
-        )?,
+    let interval = Placed::new((lo, hi), Grid::CleanDecimals(3));
+    let section = serialized_passage_section(o.section())?;
+    let ends = PassageEnds::new(
+        false,
+        false,
+        proposal.low_gradient.map(|c| py::round_to(c, 6)),
+        proposal.high_gradient.map(|c| py::round_to(c, 6)),
     )?;
-    if section_projection_displacement(proposal, &record) > SECTION_SERIALIZATION_LIMIT {
-        return refuse("section passage serialization exceeds the displacement bound");
-    }
-    Ok(record)
-}
-
-/// The largest source-to-serialized movement of any section vertex at either end
-/// (`_section_projection_displacement`); infinite when the rounded vertices do not pair with
-/// the source's one to one.
-fn section_projection_displacement(proposal: &SectionRingProposal, record: &SectionPassage) -> f64 {
-    let o = &proposal.occurrence;
-    let (f, interval) = (o.frame(), o.run_interval());
+    // Canonicalisation can rotate the boundary. Pair vertices by their published points
+    // and refuse ambiguous correspondences before trying any direction precision.
     let source = o.section().boundary();
     let projected: Vec<V2> = source
         .iter()
         .map(|v| v.point.map(|c| py::round_to(c, 4)))
         .collect();
+    const MESSAGE: &str = "section passage serialization exceeds the displacement bound";
     if (0..projected.len()).any(|i| projected[..i].contains(&projected[i])) {
-        return f64::INFINITY;
+        return refuse(MESSAGE);
     }
-    let (rf, rends) = (&record.frame, &record.ends);
-    let mut maximum: f64 = 0.0;
-    for vertex in &record.section.boundary {
-        let Some(at) = projected.iter().position(|p| *p == vertex.point) else {
-            return f64::INFINITY;
-        };
-        let [sx, sy] = source[at].point;
-        let [px, py_] = vertex.point;
-        let source_ts = [
-            interval.0 + proposal.low_gradient[0] * sx + proposal.low_gradient[1] * sy,
-            interval.1 + proposal.high_gradient[0] * sx + proposal.high_gradient[1] * sy,
+    let mut corners = Vec::with_capacity(section.boundary.len());
+    for vertex in &section.boundary {
+        let at = projected
+            .iter()
+            .position(|p| *p == vertex.point)
+            .ok_or(PassageError(MESSAGE))?;
+        let [x, y] = source[at].point;
+        let stations = [
+            lo + proposal.low_gradient[0] * x + proposal.low_gradient[1] * y,
+            hi + proposal.high_gradient[0] * x + proposal.high_gradient[1] * y,
         ];
-        let serialized_ts = [
-            record.run_interval.0 + rends.low_gradient[0] * px + rends.low_gradient[1] * py_,
-            record.run_interval.1 + rends.high_gradient[0] * px + rends.high_gradient[1] * py_,
-        ];
-        for (st, rt) in source_ts.into_iter().zip(serialized_ts) {
-            let from: V3 =
-                [0, 1, 2].map(|i| f.origin[i] + st * f.run[i] + sx * f.u[i] + sy * f.v[i]);
-            let to: V3 =
-                [0, 1, 2].map(|i| rf.origin[i] + rt * rf.run[i] + px * rf.u[i] + py_ * rf.v[i]);
-            let squares = py::sum((0..3).map(|i| (from[i] - to[i]).powi(2)));
-            maximum = maximum.max(squares.sqrt());
-        }
+        let offsets = [ends.low_gradient, ends.high_gradient].map(|g| py::dot(&g, &vertex.point));
+        corners.push(Corner::new(f, [x, y], stations, vertex.point, offsets));
     }
-    maximum
+    let check = RunCheck {
+        raw: *f,
+        interval: (lo, hi),
+        domain: Domain::Polygon(corners),
+    };
+    let frame = PassageFrame::projected(check, *interval, MESSAGE)?;
+    SectionPassage::new(frame, interval, section, ends)
 }
 
 /// The principal compatibility fact of a full-precision occurrence

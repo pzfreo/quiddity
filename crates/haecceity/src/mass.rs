@@ -21,6 +21,7 @@ mod closed;
 mod declared;
 mod inertia;
 mod net;
+mod patch;
 mod preferred;
 mod ribbon;
 mod sphere;
@@ -98,31 +99,32 @@ impl CutCache {
 /// Gauss–Legendre nodes and weights on [-1, 1], in ascending order.
 fn gauss_nodes() -> &'static [(f64, f64)] {
     static NODES: OnceLock<Vec<(f64, f64)>> = OnceLock::new();
-    NODES.get_or_init(|| {
-        let n = 16;
-        (0..n)
-            .map(|i| {
-                // Newton on the Legendre polynomial from Chebyshev's estimate of the root.
-                let mut x = (std::f64::consts::PI * (i as f64 + 0.75) / (n as f64 + 0.5)).cos();
-                let mut derivative = 0.0;
-                for _ in 0..100 {
-                    let (mut p0, mut p1) = (1.0, x);
-                    for k in 2..=n {
-                        let k = k as f64;
-                        (p0, p1) = (p1, ((2.0 * k - 1.0) * x * p1 - (k - 1.0) * p0) / k);
-                    }
-                    derivative = n as f64 * (x * p1 - p0) / (x * x - 1.0);
-                    let step = p1 / derivative;
-                    x -= step;
-                    if step.abs() < 1e-16 {
-                        break;
-                    }
+    NODES.get_or_init(|| gauss_legendre(16))
+}
+
+fn gauss_legendre(order: usize) -> Vec<(f64, f64)> {
+    (0..order)
+        .map(|i| {
+            // Newton on the Legendre polynomial from Chebyshev's estimate of the root.
+            let mut x = (std::f64::consts::PI * (i as f64 + 0.75) / (order as f64 + 0.5)).cos();
+            let mut derivative = 0.0;
+            for _ in 0..100 {
+                let (mut p0, mut p1) = (1.0, x);
+                for k in 2..=order {
+                    let k = k as f64;
+                    (p0, p1) = (p1, ((2.0 * k - 1.0) * x * p1 - (k - 1.0) * p0) / k);
                 }
-                (x, 2.0 / ((1.0 - x * x) * derivative * derivative))
-            })
-            .rev() // ascending, so a panel's nodes are visited in walking order
-            .collect()
-    })
+                derivative = order as f64 * (x * p1 - p0) / (x * x - 1.0);
+                let step = p1 / derivative;
+                x -= step;
+                if step.abs() < 1e-16 {
+                    break;
+                }
+            }
+            (x, 2.0 / ((1.0 - x * x) * derivative * derivative))
+        })
+        .rev() // ascending, so a panel's nodes are visited in walking order
+        .collect()
 }
 
 /// ∫ f over the interval running through `cuts` in order, one Gauss panel between each
@@ -174,7 +176,7 @@ fn gauss_tail() -> &'static [[f64; 2]] {
 /// tail of 1e-6 leaves an error near 1e-13 of the panel's integral.
 const GAUSS_TAIL: f64 = 1e-6;
 
-/// How often [`integrate_resolved`] may halve a panel.
+/// How often the Legendre tail alone may halve a panel.
 const MAX_TAIL_DEPTH: usize = 10;
 
 /// How often [`integrate_resolved`] halves an unresolved panel before it asks each halving to
@@ -190,52 +192,196 @@ const FREE_TAIL_DEPTH: usize = 4;
 /// to the deepest level for nothing (cadgenbench cgb207: +89% integration cost).
 const TAIL_GAIN: f64 = 2.0;
 
-/// [`integrate`] over a spline's knot spans, halving a panel (up to [`MAX_TAIL_DEPTH`] times)
-/// while component `index`, the area density, is not resolved by its rule: its Legendre tail
-/// ([`gauss_tail`]) exceeds [`GAUSS_TAIL`] of its mean magnitude, and past
-/// [`FREE_TAIL_DEPTH`] the last halving shrank that by [`TAIL_GAIN`]. The flux and moment
-/// densities of a polynomial patch are polynomials the rule integrates exactly, the area
-/// density |S_u × S_v| is not: where its nearest complex singularity is close to the span (a
-/// steep patch, a parabolic cylinder), one rule per span leaves 1e-6 of the area (#601). An
-/// integral no panel of which is halved is summed exactly as by [`integrate`], same nodes and
-/// order; a halved panel's rule is taken back out of the sum and its halves' added.
+const MAX_CHECK_SPLITS: usize = 256;
+const MAX_CHECK_DEPTH: usize = 2 * MAX_DEPTH;
+
+#[derive(Clone, Copy, Default)]
+struct PanelMoments([f64; 3]);
+
+impl PanelMoments {
+    fn add(&mut self, node: f64, term: f64) {
+        self.0[0] += term;
+        self.0[1] += node * term;
+        self.0[2] += node * node * term;
+    }
+}
+
+fn check_nodes() -> &'static [(f64, f64)] {
+    static CHECK_NODES: OnceLock<Vec<(f64, f64)>> = OnceLock::new();
+    CHECK_NODES.get_or_init(|| {
+        let rule = gauss_legendre(14);
+        [-1., 1.]
+            .into_iter()
+            .flat_map(|side| {
+                rule.iter()
+                    .map(move |&(node, weight)| (0.5 * (node + side), 0.5 * weight))
+            })
+            .collect()
+    })
+}
+
+fn split_error<const N: usize>(
+    a: f64,
+    b: f64,
+    whole: PanelMoments,
+    index: usize,
+    density: &impl Fn(f64) -> Option<[f64; N]>,
+) -> Option<f64> {
+    let mut split = PanelMoments::default();
+    let half = 0.5 * (b - a);
+    let centre = 0.5 * (a + b);
+    for &(node, weight) in check_nodes() {
+        let value = density(centre + half * node)?[index];
+        split.add(node, weight * half * value);
+    }
+    discrepancy(whole, split)
+}
+
+fn discrepancy(whole: PanelMoments, split: PanelMoments) -> Option<f64> {
+    let mut error = 0.0_f64;
+    for (left, right) in whole.0.into_iter().zip(split.0) {
+        let difference = (left - right).abs();
+        if !difference.is_finite() {
+            return None;
+        }
+        error = error.max(difference);
+    }
+    Some(error)
+}
+
+fn interpolation<const COUNT: usize>(indices: [usize; COUNT]) -> Vec<[f64; COUNT]> {
+    let nodes = indices.map(|index| gauss_nodes()[index].0);
+    check_nodes()
+        .iter()
+        .map(|&(at, _)| {
+            nodes.map(|base| {
+                nodes
+                    .iter()
+                    .filter(|&&node| node != base)
+                    .map(|&node| (at - node) / (base - node))
+                    .product()
+            })
+        })
+        .collect()
+}
+
+fn reconstructed_error<const COUNT: usize>(
+    matrix: &[[f64; COUNT]],
+    samples: &[[f64; 4]; COUNT],
+    half: f64,
+    whole: PanelMoments,
+) -> Option<f64> {
+    let mut split = PanelMoments::default();
+    let reference = samples[0][3];
+    for (row, &(node, weight)) in matrix.iter().zip(check_nodes()) {
+        let mut value = [0.; 4];
+        for (&coefficient, sample) in row.iter().zip(samples) {
+            for axis in 0..4 {
+                value[axis] += coefficient * sample[axis];
+            }
+        }
+        let [x, y, z, denominator] = value;
+        if !(denominator >= 0.5 * reference && denominator <= 2. * reference) {
+            return None;
+        }
+        let density = geom::norm([x, y, z]) / denominator.powi(3);
+        split.add(node, weight * half * density);
+    }
+    discrepancy(whole, split).filter(|&error| error <= 1e-13 * whole.0[0].abs())
+}
+
+fn split_tolerance(area: f64) -> f64 {
+    let round_off = (f64::EPSILON.sqrt() * area).min(geom::COORD_FLOOR.powi(2));
+    (1e-11 * area).max(round_off)
+}
+
+/// [`integrate`] over a spline's knot spans. The Legendre tail of component `index` asks
+/// for refinement on steep patches (#601), but a small tail need not mean convergence
+/// (#769). Check the area and its first two moments about the panel centre on fresh nodes
+/// on both halves. Extra splits are bounded; every remaining discrepancy, including at the
+/// depth limit, is charged in absolute value to the face. Unsplit panels keep the original
+/// summation order. A split panel's rule is taken back out of the sum and its halves' added.
+///
+/// Within one knot span write the homogeneous surface as H = (W S, W), degree p along
+/// the inner parameter. The components of W³ (S_u × S_v) are signed 3-row minors of
+/// (H, H_u, H_v). Their degree is at most 3p−2: the leading terms of H and its inner
+/// derivative are proportional. Eight nodes through cubic, or sixteen through quintic,
+/// therefore determine both this vector and W exactly. Interpolate those polynomials,
+/// not the norm: take the norm and divide by W³ at the same 28 fresh check nodes.
+/// Use direct evaluation for poorly spaced or ill-conditioned samples and on disagreement.
 fn integrate_resolved<const N: usize>(
     cuts: &[f64],
-    f: impl Fn(f64) -> Option<[f64; N]>,
+    f: impl Fn(f64) -> Option<([f64; N], V3, f64)>,
     index: usize,
-) -> Option<[f64; N]> {
+    outer_weight: f64,
+    degree: usize,
+) -> Option<([f64; N], f64)> {
     let index = index.min(N - 1);
     // One rule over (a, b), each node's term added to `into` as [`integrate`] adds it: the
     // panel's sum and its tail relative to its mean |density|.
-    let rule = |a: f64, b: f64, into: &mut [f64; N]| -> Option<([f64; N], f64)> {
+    let mut error = 0.;
+    let mut extra_splits = 0;
+    let mut rule = |a: f64, b: f64, into: &mut [f64; N], depth: usize, parent: f64| {
         let (half, centre) = (0.5 * (b - a), 0.5 * (b + a));
         let mut sum = [0.0; N];
+        let mut moments = PanelMoments::default();
         let (mut tail, mut size) = ([0.0; 2], 0.0);
-        for (&(x, weight), t) in gauss_nodes().iter().zip(gauss_tail()) {
-            let y = f(centre + half * x)?;
+        let mut reconstruct = N != 4 && degree <= 5 && half.abs() > 1e-4 * centre.abs();
+        let mut samples = [[0.; 4]; 16];
+        for ((&(x, weight), t), sample) in gauss_nodes().iter().zip(gauss_tail()).zip(&mut samples)
+        {
+            let (y, normal, denominator) = f(centre + half * x)?;
+            reconstruct &= y[index] == geom::norm(normal) && denominator > 0.;
+            let [nx, ny, nz] = geom::scale(normal, denominator.powi(3));
+            *sample = [nx, ny, nz, denominator];
             for k in 0..N {
                 into[k] += weight * half * y[k];
                 sum[k] += weight * half * y[k];
             }
+            moments.add(x, weight * half * y[index]);
             tail[0] += t[0] * y[index];
             tail[1] += t[1] * y[index];
             size += weight * y[index].abs();
         }
         // `size` is twice the mean magnitude; the coefficients are on the same scale.
-        Some((sum, (tail[0].abs() + tail[1].abs()) / (0.5 * size)))
-    };
-    // Whether a panel at `depth` with relative tail `ratio`, its parent's `parent`, is halved.
-    let halve = |(a, b): (f64, f64), ratio: f64, depth: usize, parent: f64| {
-        let m = 0.5 * (a + b);
-        ratio > GAUSS_TAIL
+        let ratio = (tail[0].abs() + tail[1].abs()) / (0.5 * size);
+        let can_split = centre != a && centre != b;
+        if can_split
+            && depth < MAX_TAIL_DEPTH
+            && ratio > GAUSS_TAIL
             && (depth < FREE_TAIL_DEPTH || ratio * TAIL_GAIN <= parent)
-            && m != a
-            && m != b
+        {
+            return Some((sum, Some(ratio)));
+        }
+        let estimate = if !reconstruct {
+            None
+        } else if degree <= 3 {
+            const SUBSET: [usize; 8] = [0, 2, 4, 6, 9, 11, 13, 15];
+            static CUBIC: OnceLock<Vec<[f64; 8]>> = OnceLock::new();
+            let matrix = CUBIC.get_or_init(|| interpolation(SUBSET));
+            reconstructed_error(matrix, &SUBSET.map(|slot| samples[slot]), half, moments)
+        } else {
+            static QUINTIC: OnceLock<Vec<[f64; 16]>> = OnceLock::new();
+            let matrix = QUINTIC.get_or_init(|| interpolation(std::array::from_fn(|slot| slot)));
+            reconstructed_error(matrix, &samples, half, moments)
+        };
+        let difference =
+            estimate.or_else(|| split_error(a, b, moments, index, &|at| Some(f(at)?.0)))?;
+        if can_split
+            && depth < MAX_CHECK_DEPTH
+            && difference > 1e-9 * sum[index].abs()
+            && difference * outer_weight > geom::COORD_FLOOR.powi(2) * 0.01
+            && extra_splits < MAX_CHECK_SPLITS
+        {
+            extra_splits += 1;
+            return Some((sum, Some(ratio)));
+        }
+        error += difference;
+        Some((sum, None))
     };
     // (a, b) by its halves, each halved in turn while it asks for it.
     fn halves<const N: usize>(
-        rule: &impl Fn(f64, f64, &mut [f64; N]) -> Option<([f64; N], f64)>,
-        halve: &impl Fn((f64, f64), f64, usize, f64) -> bool,
+        rule: &mut impl FnMut(f64, f64, &mut [f64; N], usize, f64) -> Option<([f64; N], Option<f64>)>,
         (a, b): (f64, f64),
         depth: usize,
         parent: f64,
@@ -243,9 +389,9 @@ fn integrate_resolved<const N: usize>(
         let m = 0.5 * (a + b);
         let mut out = [0.0; N];
         for (a, b) in [(a, m), (m, b)] {
-            let (sum, ratio) = rule(a, b, &mut [0.0; N])?;
-            let part = if depth < MAX_TAIL_DEPTH && halve((a, b), ratio, depth, parent) {
-                halves(rule, halve, (a, b), depth + 1, ratio)?
+            let (sum, split) = rule(a, b, &mut [0.0; N], depth, parent)?;
+            let part = if let Some(ratio) = split {
+                halves(rule, (a, b), depth + 1, ratio)?
             } else {
                 sum
             };
@@ -257,15 +403,15 @@ fn integrate_resolved<const N: usize>(
     }
     let mut total = [0.0; N];
     for w in cuts.windows(2) {
-        let (sum, ratio) = rule(w[0], w[1], &mut total)?;
-        if halve((w[0], w[1]), ratio, 0, f64::INFINITY) {
-            let refined = halves(&rule, &halve, (w[0], w[1]), 1, ratio)?;
+        let (sum, split) = rule(w[0], w[1], &mut total, 0, f64::INFINITY)?;
+        if let Some(ratio) = split {
+            let refined = halves(&mut rule, (w[0], w[1]), 1, ratio)?;
             for k in 0..N {
                 total[k] += refined[k] - sum[k];
             }
         }
     }
-    Some(total)
+    Some((total, error))
 }
 
 /// The face's shared moment integration, one result per consumer (`Part::face_raw_moments`).
@@ -564,6 +710,46 @@ fn knots_on_interval(knots: Vec<f64>, period: Option<f64>, a: f64, b: f64) -> Op
         (first..=last)
             .flat_map(|turn| knots.iter().map(move |k| k + turn as f64 * span))
             .collect(),
+    )
+}
+
+fn clustered_linear(degree: usize, knots: &[f64]) -> bool {
+    degree == 1
+        && knots.windows(2).any(|pair| {
+            pair[1] > pair[0] && pair[1] - pair[0] < f64::EPSILON.sqrt() * pair[0].abs()
+        })
+}
+
+/// Clustered knots can leave very few representable abscissae on a whole span.
+/// For degree one the homogeneous basis on each span is exactly (1−t,t) in its
+/// local fraction t. Giving each distinct interval unit width preserves that
+/// basis and the normal times the integration element, even for rational nets.
+/// Keep multiplicities, and use the new coordinates only between exact knots.
+fn uniform_linear_spans(surface: &Surface, along_v: bool) -> Option<crate::nurbs::NurbsSurface> {
+    let Surface::Freeform { surface, .. } = surface else {
+        return None;
+    };
+    let (degree, knots) = if along_v {
+        (surface.degree_v, &surface.knots_v)
+    } else {
+        (surface.degree_u, &surface.knots_u)
+    };
+    if !clustered_linear(degree, knots) {
+        return None;
+    }
+    let (mut ku, mut kv) = (surface.knots_u.clone(), surface.knots_v.clone());
+    let uniform = if along_v { &mut kv } else { &mut ku };
+    uniform[0] = 0.;
+    for (index, pair) in knots.windows(2).enumerate() {
+        uniform[index + 1] = uniform[index] + f64::from(pair[1] > pair[0]);
+    }
+    crate::nurbs::NurbsSurface::new(
+        surface.degree_u,
+        surface.degree_v,
+        surface.control_points.clone(),
+        surface.weights.clone(),
+        ku,
+        kv,
     )
 }
 
@@ -941,13 +1127,13 @@ fn kronrod<S, const N: usize>(
     state: S,
     a: f64,
     b: f64,
-    term: impl FnMut(&mut S, f64) -> Option<[f64; N]>,
+    mut term: impl FnMut(&mut S, f64) -> Option<[f64; N]>,
 ) -> Option<Panel<S, N>> {
     kronrod_rule(
         state,
         a,
         b,
-        term,
+        |state, at, _, _| term(state, at),
         IntegralRule {
             components: Components::Prefix(N),
             observe_mass: None,
@@ -962,13 +1148,13 @@ fn kronrod_rule<S, const N: usize>(
     mut state: S,
     a: f64,
     b: f64,
-    mut term: impl FnMut(&mut S, f64) -> Option<[f64; N]>,
+    mut term: impl FnMut(&mut S, f64, f64, f64) -> Option<[f64; N]>,
     rule: IntegralRule,
 ) -> Option<(Panel<S, N>, Estimate)> {
     let (half, centre) = (0.5 * (b - a), 0.5 * (b + a));
     let (mut sum, mut gauss, mut size) = ([0.0; N], [0.0; N], [0.0; N]);
     for &(x, wk, wg) in kronrod_nodes() {
-        let y = term(&mut state, centre + half * x)?;
+        let y = term(&mut state, centre + half * x, x, wk * half)?;
         if y.iter().any(|x| !x.is_finite()) {
             return None;
         }
@@ -2240,6 +2426,34 @@ impl Part {
                 rule.components,
             );
         }
+        if self.faces[face].loops.len() == 1
+            && let Some(dir) = self.patch_direction(face, 0, boundary, None)
+        {
+            net::restart_directions(face);
+            net::record_direction(face, 0, dir);
+            return patch::integrate(local_surface.unwrap_or(&self.faces[face].surface), f);
+        }
+        if self.faces[face].loops.len() == 1
+            && boundary.is_none()
+            && let Some((strip, dir)) = self.seam_patch(face, local_surface)
+        {
+            net::restart_directions(face);
+            net::record_direction(face, 0, dir);
+            return patch::integrate(&strip, f);
+        }
+        if self.faces[face].loops.len() == 1
+            && boundary.is_none()
+            && let Some((cap, dir)) = self.graph_cap(face)
+        {
+            net::restart_directions(face);
+            net::record_direction(face, 0, dir);
+            return patch::integrate_cells(
+                local_surface.unwrap_or(&self.faces[face].surface),
+                Some(&cap),
+                f,
+            );
+        }
+
         let key = (N, rule.observe_mass.is_some(), boundary.is_some());
         let remembered = remember && self.cache[face].trial_refused(key);
         if self.cheaper_inner_form(face) && !remembered {
@@ -2349,7 +2563,8 @@ impl Part {
 
     /// Whether the face's inner integral should try running along v. An open, unpinched spline
     /// can have a rational u and affine v or at least [`LARGE_NET_SPANS`] spans in u and eight
-    /// times those in v. A cylinder or cone (one panel
+    /// times those in v. Keep clustered linear spans on the inside: moving them to
+    /// the boundary loses the precision of their local parameter. A cylinder or cone (one panel
     /// along v) whose loops, closed in the lifted parameters, run through at least
     /// [`LARGE_NET_SPANS`] radians of u (a thread's helical edge, which along u costs a panel
     /// per radian at every boundary node).
@@ -2357,7 +2572,8 @@ impl Part {
         let surface = &self.faces[face].surface;
         match surface {
             Surface::Freeform { surface: s, .. } => {
-                if surface.periodic() != (false, false) {
+                if surface.periodic() != (false, false) || clustered_linear(s.degree_u, &s.knots_u)
+                {
                     return false;
                 }
                 // Closed in u is allowed (the integrand wraps the lifted parameters across the
@@ -2433,7 +2649,7 @@ impl Part {
         let (pu, pv) = surface.periodic();
         let uv = self.loops_on(face, boundary)?;
         let domain = self.domain_on(face, boundary)?;
-        let (_, shifts) = self.place_loops(face, boundary)?;
+        let (outer, shifts) = self.place_loops(face, boundary)?;
         let spans = closed_spans(surface);
         // On a closed spline, inversion may give a seam vertex the very same
         // parameter at both ends of a loop that goes all the way around.
@@ -2512,23 +2728,53 @@ impl Part {
             return None;
         }
         let evaluation_surface = local_surface.unwrap_or(surface);
+        // A complete exterior loop can be integrated independently. Keep the
+        // original boundary walk, reference and orientation checks for holes.
+        let exterior = if fc.loops.len() > 1
+            && cheaper.is_none()
+            && !along_v
+            && spans == (f64::INFINITY, f64::INFINITY)
+        {
+            if let Some(dir) = self.patch_direction(face, outer, boundary, None) {
+                let sum = patch::integrate(evaluation_surface, &f)?;
+                Some((outer, dir, sum))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let evaluator = match evaluation_surface {
             Surface::Freeform { surface, .. } => Some(std::cell::RefCell::new(
-                crate::nurbs::SurfaceEvaluation::new(surface),
+                crate::nurbs::SurfaceEvaluation::for_integral(
+                    surface,
+                    along_v || cheaper.is_some(),
+                ),
             )),
             _ => None,
         };
-        let f = |u: f64, v: f64| {
+        let inner_period = if along_v { spans.1 } else { spans.0 };
+        let uniform = if boundary.is_none() && cheaper.is_none() && !inner_period.is_finite() {
+            uniform_linear_spans(evaluation_surface, along_v)
+        } else {
+            None
+        };
+        let uniform_evaluator = uniform
+            .as_ref()
+            .map(|s| RefCell::new(crate::nurbs::SurfaceEvaluation::new(s)));
+        type Evaluator<'a> = Option<RefCell<crate::nurbs::SurfaceEvaluation<'a>>>;
+        let evaluate = |u: f64, v: f64, active: &Evaluator<'_>| {
             #[cfg(test)]
             INTEGRAND_EVALUATIONS.with(|n| n.set(n.get() + 1));
             spend_work()?;
             let (u, v) = wrap_closed(surface, spans, (u, v));
-            let (p, su, sv) = match &evaluator {
-                Some(evaluator) => evaluator.borrow_mut().value_and_partials(u, v),
-                None => point_and_partials(evaluation_surface, u, v),
+            let ((p, su, sv), denominator) = match active {
+                Some(evaluator) => evaluator.borrow_mut().weighted_partials(u, v),
+                None => (point_and_partials(evaluation_surface, u, v), 1.),
             };
-            Some(f(p, su, sv))
+            Some((f(p, su, sv), geom::cross(su, sv), denominator))
         };
+        let f = |u, v| Some(evaluate(u, v, &evaluator)?.0);
         let first = (0..fc.loops.len()).find(|&i| fc.loops[i].vertex.is_none())?;
         let start = uv[first].points.first().copied()?;
         let start = (start.0 + shifts[first].0, start.1 + shifts[first].1);
@@ -2706,7 +2952,8 @@ impl Part {
             spans > LARGE_NET_SPANS
                 && weight.abs() * other_extent <= NEGLIGIBLE_MOTION * other.abs() * weight_extent
         };
-        let term = |u: f64, v: f64, du: f64, dv: f64| {
+        let split_errors = std::cell::Cell::new(0.);
+        let term = |u: f64, v: f64, du: f64, dv: f64, outer_weight: f64| {
             if let Some((unresolved, split)) = cheaper {
                 if negligible(du, dv, cheap_spans, true) {
                     return Some([0.0; N]);
@@ -2752,9 +2999,69 @@ impl Part {
             }
             let cuts = surface_cuts(surface, span, along_v, reference, end)?;
             let y = if let Some(budget) = inner_budget.get() {
-                preferred::integrate_inner(&cuts, budget / weight.abs(), primitive, rule)?.0
-            } else if matches!(surface, Surface::Freeform { .. }) {
-                integrate_resolved(&cuts, primitive, area_index)?
+                preferred::integrate_inner_on(
+                    &cuts,
+                    budget / weight.abs(),
+                    primitive,
+                    rule,
+                    Some(surface),
+                )?
+                .0
+            } else if let Surface::Freeform { surface, .. } = surface {
+                let scale = (outer_weight * weight).abs();
+                let degree = if along_v {
+                    surface.degree_v
+                } else {
+                    surface.degree_u
+                };
+                let integrate_line = |range: &[f64], active: &Evaluator<'_>| {
+                    let sample = |at| {
+                        if along_v {
+                            evaluate(u, at, active)
+                        } else {
+                            evaluate(at, v, active)
+                        }
+                    };
+                    integrate_resolved(range, sample, area_index, scale, degree)
+                };
+                let (sum, error) = if let Some(unit) = &uniform {
+                    let (original, regular) = if along_v {
+                        (&surface.knots_v, &unit.knots_v)
+                    } else {
+                        (&surface.knots_u, &unit.knots_u)
+                    };
+                    let map = |at: f64| {
+                        original
+                            .binary_search_by(|item| item.total_cmp(&at))
+                            .ok()
+                            .map(|pos| regular[pos])
+                    };
+                    let mut sum = [0.; N];
+                    let mut error = 0.;
+                    for pair in cuts.windows(2) {
+                        let (part, residual) = match (map(pair[0]), map(pair[1])) {
+                            (Some(start), Some(end))
+                                if (start - end).abs() == 1.
+                                    && (pair[1] - pair[0]).abs()
+                                        < f64::EPSILON.sqrt() * pair[0].abs() =>
+                            {
+                                integrate_line(&[start, end], &uniform_evaluator)?
+                            }
+                            _ => integrate_line(pair, &evaluator)?,
+                        };
+                        for k in 0..N {
+                            sum[k] += part[k];
+                        }
+                        error += residual;
+                    }
+                    (sum, error)
+                } else {
+                    integrate_line(&cuts, &evaluator)?
+                };
+                if boundary.is_none() {
+                    split_errors.set(split_errors.get() + scale * error);
+                }
+                sum
             } else {
                 integrate(&cuts, primitive)?
             };
@@ -2777,6 +3084,13 @@ impl Part {
         // unresolved at the scale of the whole face's terms.
         let mut passes = Vec::with_capacity(loops.len());
         for &i in &loops {
+            if let Some((outer, dir, sum)) = exterior
+                && i == outer
+            {
+                let size = sum[area_index].abs();
+                passes.push(((sum.map(|y| dir * y), 0., size, dir), (0., size)));
+                continue;
+            }
             passes.push(self.boundary_integral(
                 (face, boundary, recentre),
                 (i, shifts[i]),
@@ -2841,7 +3155,10 @@ impl Part {
                     mass[k] += direction * sum[indices[k]];
                 }
             }
-            let mass = (mass[0] > 0.0 && mass.iter().all(|x| x.is_finite())).then_some(mass);
+            let mass = (mass[0] > 0.0
+                && mass.iter().all(|x| x.is_finite())
+                && split_errors.get() <= split_tolerance(mass[0]))
+            .then_some(mass);
             *observed = Some(FaceMass::legacy(mass));
             mass?;
         }
@@ -2867,7 +3184,9 @@ impl Part {
         }
         let mut total = [0.0; N];
         for (&i, ((mut sum, excess, _, mut swept), _)) in loops.iter().zip(passes) {
-            if boundary.is_some() || excess > floor {
+            if (boundary.is_some() && !exterior.is_some_and(|(outer, _, _)| outer == i))
+                || excess > floor
+            {
                 let (refined, _) = self.boundary_integral(
                     (face, boundary, recentre),
                     (i, shifts[i]),
@@ -2899,7 +3218,7 @@ impl Part {
                 total[k] += direction * sum[k];
             }
         }
-        Some(total)
+        (split_errors.get() <= split_tolerance(total[area_index].abs())).then_some(total)
     }
 
     /// How precisely a point beside a pole is placed: the file's uncertainty, kept within
@@ -3159,7 +3478,7 @@ impl Part {
         (face, boundary, recentre): (usize, Option<&DeclaredBoundary>, Option<V3>),
         (i, shift): (usize, (f64, f64)),
         (lines, steps): (&[(bool, f64)], &[Option<PoleStep>]),
-        term: &dyn Fn(f64, f64, f64, f64) -> Option<[f64; N]>,
+        term: &dyn Fn(f64, f64, f64, f64, f64) -> Option<[f64; N]>,
         (floor, rule, cut_cache): (Option<f64>, IntegralRule, Option<&RefCell<CutCache>>),
         (u_ref, inner_v): (f64, bool),
     ) -> Option<(Panel<f64, N>, Estimate)> {
@@ -3654,18 +3973,17 @@ impl Part {
             let mut eval = |walk: Walk, a: f64, b: f64, locate_kinks: bool| {
                 let mut met: Vec<(f64, (f64, f64))> =
                     Vec::with_capacity(if locate_kinks { 21 } else { 0 });
-                let mut weights = kronrod_nodes().iter().map(|n| 0.5 * (b - a) * n.1);
                 let (panel, mass) = kronrod_rule(
                     walk,
                     a,
                     b,
-                    |walk, t| {
+                    |walk, t, _, weight| {
                         let ((u, v), (du, dv)) = node(walk, t)?;
-                        walk.swept += weights.next().unwrap_or(0.0) * (u - u_ref) * dv;
+                        walk.swept += weight * (u - u_ref) * dv;
                         if locate_kinks {
                             met.push((t, (u, v)));
                         }
-                        term(u, v, du, dv)
+                        term(u, v, du, dv, weight)
                     },
                     rule,
                 )?;
@@ -3958,7 +4276,7 @@ impl Part {
                     (),
                     a,
                     b,
-                    |(), s| term(from.0 + gu * s, from.1 + gv * s, gu, gv),
+                    |(), s, _, weight| term(from.0 + gu * s, from.1 + gv * s, gu, gv, weight),
                     rule,
                 )?;
                 gap_mass.0 = gap_mass.0.max(mass.0);
@@ -5229,7 +5547,7 @@ mod tests {
             (),
             0.0,
             1.0,
-            |(), t| Some([1.0, 1.0, (100.0 * t).sin(), 0.0, 0.0, 0.0]),
+            |(), t, _, _| Some([1.0, 1.0, (100.0 * t).sin(), 0.0, 0.0, 0.0]),
             IntegralRule {
                 components: Components::Prefix(2),
                 observe_mass: Some([0, 2, 3, 4, 5]),
@@ -6426,6 +6744,17 @@ mod tests {
         assert!(!part.cache[0].trial_refused((5, false, false)));
         let exact = steep_exact(degree, height);
         assert!((stock - exact).abs() < 1e-9 * exact, "{stock} vs {exact}");
+    }
+
+    #[test]
+    fn projected_cubic_area_survives_a_cancelled_gauss_tail() {
+        let density = |u: f64| {
+            let slope = 5.605642708936553 - 20. * (2. * u - 1.).powi(2);
+            Some(([slope.hypot(1.)], [-slope, 0., 1.], 1.))
+        };
+        let ([area], error) = integrate_resolved(&[0., 1.], density, 0, 1., 3).unwrap();
+        assert!(error <= 1e-11 * area, "{error}");
+        assert!((area - 5.193035280858131).abs() < 1e-11, "{area}");
     }
 
     /// A parabolic cylinder z = 1.5x², x in [−1, 1] and y in [0, 1], one Bézier span each way:
