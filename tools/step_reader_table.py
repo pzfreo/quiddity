@@ -135,13 +135,16 @@ def extract(complex_part):
             unset = "Attribute::Unset => None" in (attr or "") or (
                 "req: true" in slot and k in ("Str", "Vec"))
             if "der: true" in slot:
-                kind = "Any"
+                kind = "Ignored"
             elif allowed is not None:
                 kind = "Ref"
                 depth = attr.split("Attribute::Typed")[0].count("Attribute::List(")
                 arms = re.split(r'type_name\s*==\s*"(\w+)"', attr)
                 for tag, arm in zip(arms[1::2], arms[2::2]):
-                    typed.append(f'("{tag}", {scalar(arm)})')
+                    value = scalar(arm)
+                    if value == "Ref":
+                        value = f"TypedRef({resolved_targets(arm)})"
+                    typed.append(f'("{tag}", {value})')
                 if "swire: Some" in slot:
                     kind = "BareMeasure"
                 if not complex_part and name in styles:
@@ -163,7 +166,7 @@ def extract(complex_part):
                 kind = k
             if not complex_part and name in render:
                 if i == 0:
-                    kind = "Any"
+                    kind = "Ignored"
                 elif i == 1:
                     unset = True
             if attr is None:
@@ -171,8 +174,12 @@ def extract(complex_part):
             limit = "r3: 0" not in slot
             row.append(f"Slot({kind}, {depth}, {int(unset) + 2*derived}, {str(limit).lower()}, "
                        f"{allowed or '&[]'}, &[{', '.join(typed)}])")
-        while row and (name, len(row)-1) not in bodies:
-            row.pop()
+        # Trailing derived attributes have no req() binding. They can be
+        # absent, but normalization still overwrites them when supplied.
+        for i in reversed(range(len(row))):
+            if (name, i) in bodies:
+                break
+            row[i] = row[i].replace("Ignored", "OptionalDerived")
         out.append(f'    Entity("{name}", &[{", ".join(row)}]),')
     assert not refs
 

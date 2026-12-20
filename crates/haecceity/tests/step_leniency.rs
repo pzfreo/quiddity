@@ -126,7 +126,7 @@ mod manifest {
             w_face_extra_dangle,
             FACE,
             "#35 = ADVANCED_FACE('',(#36),#50,.F.,#99999);",
-            "dropped"
+            "#99999 is referenced but not in the file"
         );
         refused!(
             w_face_extra_unknown,
@@ -144,7 +144,7 @@ mod manifest {
             w_edge_bool_dangle,
             EDGE,
             "#39 = EDGE_CURVE('',#40,#42,#44,#99999);",
-            "dropped"
+            "#99999 is referenced but not in the file"
         );
         refused!(
             w_edge_bool_unknown,
@@ -156,7 +156,7 @@ mod manifest {
             w_bound_extra_dangle_list,
             "#36 = FACE_BOUND('',#37,.F.);",
             "#36 = FACE_BOUND('',#37,.F.,(#99999));",
-            "dropped"
+            "#99999 is referenced but not in the file"
         );
 
         #[test]

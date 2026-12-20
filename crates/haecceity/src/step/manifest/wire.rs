@@ -9,6 +9,9 @@ use table::*;
 #[derive(Clone, Copy)]
 enum Value {
     Any,
+    Ignored,
+    OptionalDerived,
+    TypedRef(&'static [u16]),
     Text,
     Real,
     Int,
@@ -33,9 +36,29 @@ struct Slot(
 struct Entity(&'static str, &'static [Slot]);
 const EXTRA: Slot = Slot(Any, 0, 3, false, &[], &[]);
 
-fn admits(owner: &[u16], part: u16, i: usize, target: &[u16]) -> bool {
+#[derive(Clone, Copy)]
+struct Reference {
+    part: u16,
+    i: usize,
+    leaf: &'static [u16],
+}
+
+fn admits(owner: &[u16], Reference { part, i, leaf }: Reference, target: &[u16]) -> bool {
+    let Some(entity) = ENTITIES.get(part as usize) else {
+        return false;
+    };
+    // Bool and extra arguments have no ref_slots constraint. Their targets
+    // must still survive the reader's drop pass, even inside lists or tags.
+    let slot = entity.1.get(i).unwrap_or(&EXTRA);
+    if target.contains(&u16::MAX) {
+        return false;
+    }
+    if matches!(slot.0, Any) {
+        return true;
+    }
     let fits = |set: &[u16]| target.iter().any(|t| set.binary_search(t).is_ok());
-    fits(ENTITIES[part as usize].1[i].4)
+    fits(slot.4)
+        && (leaf.is_empty() || fits(leaf))
         && (part < BASE
             || NARROW
                 .iter()
@@ -126,7 +149,7 @@ impl<'a> Lex<'a> {
         slot: Slot,
         top: bool,
         depth: u8,
-        check: &mut impl FnMut(u64) -> bool,
+        check: &mut impl FnMut(u64, &'static [u16]) -> bool,
     ) -> Option<bool> {
         if depth > 64 {
             return None;
@@ -175,7 +198,12 @@ impl<'a> Lex<'a> {
                     .ok()?
                     .parse()
                     .ok()?;
-                any || matches!(k, Ref | BareEnum | BareMeasure) && check(id)
+                let leaf = if let TypedRef(set) = k { set } else { &[][..] };
+                return Some(
+                    levels == 0
+                        && matches!(k, Any | Ref | BareEnum | BareMeasure | TypedRef(_))
+                        && check(id, leaf),
+                );
             }
             b'\'' => {
                 self.0 = &self.0[p21::string_end(self.0, 0)?..];
@@ -214,11 +242,11 @@ impl<'a> Lex<'a> {
                     Some(Measure) => Number,
                     other => other.unwrap_or(Any),
                 };
-                arg.1 = u8::from(matches!(inner, Some(Ref)));
+                arg.1 = u8::from(matches!(inner, Some(TypedRef(_))));
                 let ok = self.value(arg, false, depth + 1, check)?;
                 self.peek()?;
                 self.eat(b')').then_some(())?;
-                inner.is_some() && ok
+                return Some(levels == 0 && (any || inner.is_some()) && ok);
             }
         };
         Some(levels == 0 && (any || valid))
@@ -227,7 +255,7 @@ impl<'a> Lex<'a> {
     fn record(
         &mut self,
         parts: &[u16],
-        mut check: impl FnMut(u16, usize, u64) -> bool,
+        mut check: impl FnMut(Reference, u64) -> bool,
     ) -> Option<bool> {
         self.peek()?;
         let complex = self.eat(b'(');
@@ -245,7 +273,15 @@ impl<'a> Lex<'a> {
             if !self.eat(b')') {
                 loop {
                     let slot = slots.get(i).copied().unwrap_or(EXTRA);
-                    ok &= self.value(slot, true, 0, &mut |id| check(part, i, id))?;
+                    // Generic derived slots and the rendering-method default
+                    // are overwritten before step-io retains any references.
+                    if matches!(slot.0, Ignored | OptionalDerived) {
+                        self.value(EXTRA, true, 0, &mut |_, _| true)?;
+                    } else {
+                        ok &= self.value(slot, true, 0, &mut |id, leaf| {
+                            check(Reference { part, i, leaf }, id)
+                        })?;
+                    }
                     i += 1;
                     self.peek()?;
                     if self.eat(b')') {
@@ -254,7 +290,7 @@ impl<'a> Lex<'a> {
                     self.eat(b',').then_some(())?;
                 }
             }
-            ok &= i >= slots.len();
+            ok &= i >= slots.len() || matches!(slots[i].0, OptionalDerived);
         }
         self.peek()?;
         if complex {
@@ -273,7 +309,7 @@ pub(super) struct Checks {
     complex: HashMap<u32, Vec<u16>>,
     bytes: Vec<u8>,
     rows: Vec<(u32, u32, usize)>,
-    pending: Vec<(u32, u64, u16, u16)>,
+    pending: Vec<(u32, u64, Reference)>,
     findings: Findings,
 }
 
@@ -297,14 +333,20 @@ impl Checks {
 
     // The whole reader additionally checks AP242 redeclarations on complex
     // targets. Cache by type sequence, never by record or parameter text.
-    fn validator(&self) -> impl FnMut(u32, u32, u16, usize) -> bool + '_ {
+    fn validator(&self) -> impl FnMut(u32, u32, Reference) -> bool + '_ {
         let mut cache = HashMap::new();
-        move |from, to, p, i| {
+        move |from, to, reference: Reference| {
+            let Reference { part: p, i, .. } = reference;
             let (owner, target) = (self.types(from), self.types(to));
-            if !admits(owner, p, i, target) {
+            if !admits(owner, reference, target) {
                 return false;
             }
-            if target[0] < BASE {
+            if target[0] < BASE
+                || ENTITIES[p as usize]
+                    .1
+                    .get(i)
+                    .is_none_or(|s| matches!(s.0, Any))
+            {
                 return true;
             }
             if target.contains(&u16::MAX) || owner.contains(&u16::MAX) {
@@ -376,14 +418,14 @@ impl Checks {
                 let r = index.range(from);
                 let bytes = &self.bytes[start..start + (r[1] - r[0]) as usize];
                 let owner = self.types(from);
-                let valid = Lex(&bytes[offset as usize..]).record(owner, |part, i, id| {
+                let valid = Lex(&bytes[offset as usize..]).record(owner, |reference, id| {
                     // Classify failed and forward references together once all
                     // target types are known. Check value kinds independently.
                     if !index
                         .lookup(id)
-                        .is_some_and(|to| index.present(to) && validate(from, to, part, i))
+                        .is_some_and(|to| index.present(to) && validate(from, to, reference))
                     {
-                        pending.push((from, id, part, i as u16));
+                        pending.push((from, id, reference));
                     }
                     true
                 });
@@ -440,9 +482,10 @@ impl Checks {
         self.flush(index)?;
         let mut found = std::mem::take(&mut self.findings);
         let mut validate = self.validator();
-        for &(from, id, part, i) in &self.pending {
+        for &(from, id, reference) in &self.pending {
+            let Reference { part, i, .. } = reference;
             let to = index.lookup(id).filter(|&s| index.present(s));
-            if to.is_some_and(|s| validate(from, s, part, i as usize)) {
+            if to.is_some_and(|s| validate(from, s, reference)) {
                 continue;
             }
             if self.types(from).contains(&u16::MAX) {
@@ -475,7 +518,7 @@ pub(super) fn ordinary_coordinates(bytes: &[u8]) -> bool {
     bytes.splitn(2, |&c| c == b'=').nth(1).and_then(|b| {
         let b = b.trim_ascii_start();
         let ty = code(false, Lex(b).word()?);
-        Lex(b).record(&[ty], |_, _, _| false)
+        Lex(b).record(&[ty], |_, _| false)
     }) == Some(true)
 }
 

@@ -51,7 +51,7 @@ fn sample(s: Slot) -> String {
         Int => "1".into(),
         Enum(names) => format!(".{}.", names[0]),
         Text | TextSelect => "''".into(),
-        Any => "*".into(),
+        Any | Ignored | OptionalDerived => "*".into(),
         _ => format!("#{}", s.4[0] + 1),
     }
 }
@@ -80,8 +80,8 @@ impl Batch {
         let at = self.body.len();
         write!(self.body, "{record};").unwrap();
         let expected = Lex(&self.body.as_bytes()[at..])
-            .record(parts, |p, i, id| {
-                id <= ENTITIES.len() as u64 && admits(parts, p, i, &[(id - 1) as u16])
+            .record(parts, |reference, id| {
+                id <= ENTITIES.len() as u64 && admits(parts, reference, &[(id - 1) as u16])
             })
             .unwrap_or_else(|| panic!("failed to lex {record}"));
         self.want.push((at, expected));
@@ -186,12 +186,12 @@ fn exhaustive_reader_contract() {
                     Value::Enum(v) => format!(".{}.", v[0]),
                     Value::Measure => "1.".to_string(),
                     Value::TextSelect => "'x'".to_string(),
-                    Value::Ref => "()".to_string(),
+                    Value::TypedRef(_) => "()".to_string(),
                     _ => unreachable!(),
                 };
                 for target in (1..=ENTITIES.len()).chain([999998, 999999]) {
                     let id = format!("#{target}");
-                    let inner = if matches!(kind, Value::Ref) {
+                    let inner = if matches!(kind, Value::TypedRef(_)) {
                         format!("({id})")
                     } else {
                         id
