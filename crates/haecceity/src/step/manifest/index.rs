@@ -525,42 +525,21 @@ impl Index {
         }
         Ok(slot)
     }
-    pub fn finish(&mut self) -> Result<Vec<u32>, StepError> {
-        let mut suspect = Vec::new();
-        if self.count != self.len() {
-            // A waiter identifies the referrer, not whether a shape needs it. Save
-            // those sources for validation after ownership is known. Remove the
-            // placeholders from lookup and file order: they have no byte range.
+    pub fn finish(&mut self) -> Result<bool, StepError> {
+        let unresolved = self.count != self.len();
+        if unresolved {
+            // The wire pass checks dangling references in actual reader slots.
+            // Remove placeholders, without promoting every raw reference in
+            // unsupported metadata to a suspect shape dependency.
             let entries = &self.entries;
-            let mut missing = |slot| {
-                let e = entries.get(slot);
-                if e.present() {
-                    return false;
-                }
-                if e.length != 0 {
-                    suspect.push(e.length - 1);
-                }
-                let mut link = e.parent;
-                while link != 0 {
-                    let waiter = &self.links[(link - 1) as usize];
-                    suspect.push(waiter.source);
-                    link = waiter.next;
-                }
-                true
-            };
             for slot in self.dense.pages.iter_mut().flatten() {
-                if *slot != NONE && missing(*slot) {
+                if *slot != NONE && !entries.get(*slot).present() {
                     *slot = NONE;
                 }
             }
-            self.sparse.retain(|_, slot| !missing(*slot));
-            self.boundary.retain(|&(source, target)| {
-                let present = entries.get(target).present();
-                if !present {
-                    suspect.push(source);
-                }
-                present
-            });
+            self.sparse.retain(|_, slot| entries.get(*slot).present());
+            self.boundary
+                .retain(|&(_, target)| entries.get(target).present());
         }
         self.links = Vec::new();
         self.free = NONE;
@@ -584,7 +563,7 @@ impl Index {
         }
         self.boundary.sort_unstable();
         self.boundary.dedup();
-        Ok(suspect)
+        Ok(unresolved)
     }
 }
 

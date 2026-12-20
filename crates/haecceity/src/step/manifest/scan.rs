@@ -623,12 +623,10 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
             "manifest header exceeds {MAX_HEADER_BYTES} bytes"
         )));
     }
-    let unresolved = index.finish()?;
-    if !unresolved.is_empty() {
+    if index.finish()? {
         for record in graph.values() {
             check_assembly_links(record, |id| index.lookup(id).is_some())?;
         }
-        findings.suspect.extend(unresolved);
     }
     let check = suspect_shapes(&index, &graph, findings.suspect);
     let (plans, chains) = plans(&graph, &index, &check)?;

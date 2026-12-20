@@ -7,7 +7,8 @@ use std::ops::Range;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Types<'a> {
-    bytes: &'a [u8],
+    /// The right-hand side of the assignment when capturing structure.
+    pub(crate) bytes: &'a [u8],
     spans: &'a [Range<usize>],
 }
 impl Types<'_> {
@@ -181,8 +182,30 @@ fn scan_inner<R: Read>(
             }
         }
         loop {
-            let b = input.next()?.ok_or_else(|| error(line, unfinished))?;
-            text.push(b);
+            // Copy runs of ordinary parameter bytes directly from the input
+            // buffer. Only delimiters need lookahead across chunk boundaries.
+            let buf = input
+                .reader
+                .fill_buf()
+                .map_err(|e| error(input.line, &e.to_string()))?;
+            if buf.is_empty() {
+                return Err(error(line, unfinished));
+            }
+            let mut n = 0;
+            for &c in buf {
+                n += 1;
+                input.line += u64::from(c == b'\n');
+                if matches!(c, b';' | b'\'' | b'"' | b'/' | b'<') {
+                    break;
+                }
+            }
+            let b = buf[n - 1];
+            if text.len().saturating_add(n) > u32::MAX as usize {
+                return Err(error(line, "statement exceeds u32 byte length"));
+            }
+            text.extend_from_slice(&buf[..n]);
+            input.reader.consume(n);
+            input.at += n as u64;
             match b {
                 b';' => break,
                 b'\'' | b'"' => loop {
@@ -246,10 +269,12 @@ fn scan_inner<R: Read>(
             (Section::Data, Statement::Instance(id)) => {
                 type_spans.clear();
                 refs.clear();
-                if capture {
+                let rhs = if capture {
                     structure(&text, parameters, &mut type_spans, &mut refs)
-                        .map_err(|e| error(line, &e.to_string()))?;
-                }
+                        .map_err(|e| error(line, &e.to_string()))?
+                } else {
+                    parameters
+                };
                 visit(Event::Instance(
                     Instance {
                         id: *id,
@@ -257,7 +282,7 @@ fn scan_inner<R: Read>(
                         length: text.len() as u32,
                         gap_start: previous_end,
                         types: Types {
-                            bytes: &text,
+                            bytes: &text[rhs..],
                             spans: &type_spans,
                         },
                         references: &refs,
@@ -276,13 +301,14 @@ fn structure(
     from: usize,
     types: &mut Vec<Range<usize>>,
     refs: &mut Vec<u64>,
-) -> Result<(), P21Error> {
+) -> Result<usize, P21Error> {
     let mut pos = super::skip_blank(b, from).ok_or_else(|| error(1, "comment"))?;
     if b.get(pos) != Some(&b'=') {
         return Err(P21Error::Parse("instance without '='".into()));
     }
     pos = super::skip_blank(b, pos + 1).ok_or_else(|| error(1, "comment"))?;
     let complex = b.get(pos) == Some(&b'(');
+    let rhs = pos;
     let mut depth = 0usize;
     while pos < b.len() {
         match b[pos] {
@@ -336,11 +362,11 @@ fn structure(
                     pos += 1;
                 }
                 if depth == usize::from(complex) {
-                    types.push(start..pos);
+                    types.push(start - rhs..pos - rhs);
                 }
             }
             _ => pos += 1,
         }
     }
-    Ok(())
+    Ok(rhs)
 }

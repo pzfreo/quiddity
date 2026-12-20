@@ -144,12 +144,21 @@ impl<'a> Lex<'a> {
             if !self.eat(b')') {
                 loop {
                     n += 1;
-                    ok &= self.value(
-                        Slot(k, levels.saturating_sub(1), 0, limit, slot.4, tags),
-                        false,
-                        depth + 1,
-                        check,
-                    )?;
+                    // Numeric arrays dominate tessellations. Consume their
+                    // leaves directly, retaining the normal path for other tokens.
+                    ok &= if levels == 1
+                        && matches!(k, Int | Real)
+                        && matches!(self.peek()?, b'+' | b'-' | b'0'..=b'9')
+                    {
+                        self.number(k, false)?
+                    } else {
+                        self.value(
+                            Slot(k, levels.saturating_sub(1), 0, limit, slot.4, tags),
+                            false,
+                            depth + 1,
+                            check,
+                        )?
+                    };
                     self.peek()?;
                     if self.eat(b')') {
                         break;
@@ -263,7 +272,7 @@ pub(super) struct Checks {
     codes: Vec<u16>,
     complex: HashMap<u32, Vec<u16>>,
     bytes: Vec<u8>,
-    rows: Vec<(u32, usize)>,
+    rows: Vec<(u32, u32, usize)>,
     pending: Vec<(u32, u64, u16, u16)>,
     findings: Findings,
 }
@@ -274,14 +283,6 @@ pub(super) struct Checks {
 pub(super) struct Findings {
     pub suspect: Vec<u32>,
     pub defect: Option<(u32, String)>,
-}
-
-fn rhs(b: &[u8]) -> Option<&[u8]> {
-    let mut l = Lex(b);
-    l.eat(b'#').then_some(())?;
-    l.take(u8::is_ascii_digit);
-    l.peek()?;
-    l.eat(b'=').then_some(l.0.trim_ascii_start())
 }
 
 impl Checks {
@@ -328,23 +329,28 @@ impl Checks {
         i: streaming::Instance<'_>,
         b: &[u8],
     ) -> Result<(), StepError> {
-        let mut l = Lex(rhs(b).ok_or_else(dangling)?);
-        let complex = l.peek() == Some(b'(');
+        let complex = i.types.bytes.first() == Some(&b'(');
         let mut names = i.types.iter().map(|n| {
-            if n.bytes().any(|c| c.is_ascii_lowercase()) {
+            let ty = code(complex, n);
+            if ty == u16::MAX && n.bytes().any(|c| c.is_ascii_lowercase()) {
                 code(complex, &n.to_ascii_uppercase())
             } else {
-                code(complex, n)
+                ty
             }
         });
         self.codes.resize(index.len(), u16::MAX);
         let first = names.next().ok_or_else(dangling)?;
-        self.codes[slot as usize] = first;
+        // Complex instances use the side table even for an unknown first part.
+        self.codes[slot as usize] = if complex { BASE } else { first };
         if complex {
             self.complex
                 .insert(slot, std::iter::once(first).chain(names).collect());
         }
-        self.rows.push((slot, self.bytes.len()));
+        self.rows.push((
+            slot,
+            (b.len() - i.types.bytes.len()) as u32,
+            self.bytes.len(),
+        ));
         self.bytes.extend_from_slice(b);
         if self.bytes.len() >= 2 * 1024 * 1024 {
             self.flush(index)?;
@@ -362,15 +368,15 @@ impl Checks {
             .and_then(|x| x.parse::<std::num::NonZeroUsize>().ok())
             .or_else(|| thread::available_parallelism().ok())
             .map_or(1, |x| x.get());
-        let run = |rows: &[(u32, usize)]| {
+        let run = |rows: &[(u32, u32, usize)]| {
             let mut validate = self.validator();
             let mut pending = Vec::new();
             let mut found = Findings::default();
-            for &(from, start) in rows {
+            for &(from, offset, start) in rows {
                 let r = index.range(from);
                 let bytes = &self.bytes[start..start + (r[1] - r[0]) as usize];
                 let owner = self.types(from);
-                let valid = Lex(rhs(bytes).ok_or_else(dangling)?).record(owner, |part, i, id| {
+                let valid = Lex(&bytes[offset as usize..]).record(owner, |part, i, id| {
                     // Classify failed and forward references together once all
                     // target types are known. Check value kinds independently.
                     if !index
@@ -389,10 +395,14 @@ impl Checks {
                         .and_then(|s| s.parse().ok());
                     record(bytes, id.ok_or_else(dangling)?)?;
                 }
-                if valid != Some(true) {
-                    found.suspect.push(from);
+                // An extension can point into a shape without the shape
+                // depending on it. Check references *to* unsupported types in
+                // finish; their outgoing edges alone do not imply shape loss.
+                if valid == Some(true) || owner.contains(&u16::MAX) {
+                    continue;
                 }
-                if valid == Some(false) && !owner.contains(&u16::MAX) {
+                found.suspect.push(from);
+                if valid == Some(false) {
                     let name = ENTITIES[owner[0] as usize].0;
                     found
                         .defect
@@ -435,8 +445,11 @@ impl Checks {
             if to.is_some_and(|s| validate(from, s, part, i as usize)) {
                 continue;
             }
+            if self.types(from).contains(&u16::MAX) {
+                continue;
+            }
             found.suspect.push(from);
-            if found.defect.is_some() || self.types(from).contains(&u16::MAX) {
+            if found.defect.is_some() {
                 continue;
             }
             let name = ENTITIES[part as usize].0;
@@ -459,7 +472,8 @@ impl Checks {
 
 #[cfg(test)]
 pub(super) fn ordinary_coordinates(bytes: &[u8]) -> bool {
-    rhs(bytes).and_then(|b| {
+    bytes.splitn(2, |&c| c == b'=').nth(1).and_then(|b| {
+        let b = b.trim_ascii_start();
         let ty = code(false, Lex(b).word()?);
         Lex(b).record(&[ty], |_, _, _| false)
     }) == Some(true)

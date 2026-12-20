@@ -2,6 +2,35 @@ use super::*;
 use std::fmt::Write;
 
 #[test]
+fn unsupported_metadata_only_matters_as_a_dependency() {
+    let suspects = |records: &str| {
+        let file = format!("ISO-10303-21;DATA;{records}ENDSEC;END-ISO-10303-21;");
+        let mut index = Index::new(&ScanOptions::default()).unwrap();
+        let mut checks = Checks::default();
+        streaming::scan_structure(file.as_bytes(), 7, |event| {
+            if let streaming::Event::Instance(i, bytes) = event {
+                let slot = index.add(i).unwrap();
+                checks.push(&index, slot, i, bytes).unwrap();
+                checks.flush(&index).unwrap(); // include cross-batch forward references
+            }
+            Ok(())
+        })
+        .unwrap();
+        let result = checks.finish(&index).unwrap();
+        index.finish().unwrap();
+        result
+            .suspect
+            .into_iter()
+            .map(|s| index.id(s).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let metadata = "#1=EXPORTER_NOTE(#2,#99);#2=CARTESIAN_POINT('',(1.,2.,3.));";
+    assert!(suspects(metadata).is_empty());
+    assert_eq!(suspects(&format!("#3=VERTEX_POINT('',#1);{metadata}")), [3]);
+    assert_eq!(suspects("#3=VERTEX_POINT('',#99);"), [3]);
+}
+
+#[test]
 fn generated_reader_is_current() {
     assert!(
         std::process::Command::new("python3")
