@@ -2912,9 +2912,10 @@ impl Part {
         // v interval in opposite directions. Require native, gapless UV lines
         // (including a line stored as a spline). One missing native curve
         // leaves the original reference, even on a mixed trim.
-        // A dense side can see detail missed by its opposite. Limit the net
-        // to an affine patch plus a single bilinear twist term (within STEP
-        // rounding), with |twist| <= |x cross y| / (4 max(|x|, |y|)).
+        // A dense side can see detail missed by its opposite. Exactly zero
+        // twist and exact coplanarity require an affine chart. Otherwise
+        // check every pole against the bilinear net to 1e-12 of scale.
+        // In both cases |twist| <= |x cross y| / (4 max(|x|, |y|)).
         let cheaper_u = || -> Result<f64, &'static str> {
             let boundary = boundary.ok_or("spatial trim")?;
             let Surface::Freeform {
@@ -6219,7 +6220,8 @@ mod tests {
         Compensating,
         Uneven,
         Sideways,
-        Native(usize),
+        Native(usize, f64),
+        SlowLift,
     }
 
     // The two #744 reviews. The physical right edge is straight in every
@@ -6230,12 +6232,13 @@ mod tests {
         use Review::*;
         let (d, c, b) = (1. / 2048., 49. / 128., 7. / 8.);
         let (g, w) = (2f64.powi(-24), 2f64.powi(-40));
-        let z = if matches!(case, Ramp | Slow | Ridge) {
-            0.
-        } else {
-            1.
+        let z = f64::from(!matches!(case, Ramp | Slow | Ridge));
+        let twist = match case {
+            Native(_, t) => t,
+            SlowLift => 2f64.powi(-15),
+            _ => 0.,
         };
-        let a = 17. * g / 64.;
+        let (a, r) = (17. * g / 64., 0.7666015625);
         let vks = match case {
             Uneven => vec![0., 17. / 64. - d, 17. / 64., 17. / 64. + d, 1.],
             Ramp => vec![0., 17. / 64. - d, 17. / 64. + d, 1.],
@@ -6243,13 +6246,7 @@ mod tests {
             Turn(_) => vec![0., b - g, b + g, 1.],
             Gap => vec![0., a, a + g / 1024., 1.],
             Distant => vec![0., 1e-12, 1.],
-            Compensating => vec![
-                0.,
-                2f64.powi(-54),
-                0.7666015625,
-                0.7666015625 + 1. / 4096.,
-                1.,
-            ],
+            Compensating => vec![0., 2f64.powi(-54), r, r + 1. / 4096., 1.],
             _ => vec![0., 1.],
         };
         let mut uks: Vec<f64> = (0..=8).map(|i| i as f64 / 8.).collect();
@@ -6262,8 +6259,11 @@ mod tests {
             uks.extend([c, c + sign as f64 / 4096.]);
             uks.sort_by(f64::total_cmp);
         }
-        let pu = 1 + usize::from(case == Rational);
-        let pv = 1 + usize::from(matches!(case, Slow | Rational | Uneven | Sideways));
+        let (pu, pv) = match case {
+            Rational => (2, 2),
+            Slow | SlowLift | Uneven | Sideways => (1, 2),
+            _ => (1, 1),
+        };
         let ramp = |v: f64, i: usize| ((v - vks[i]) / (vks[i + 1] - vks[i])).clamp(0., 1.);
         let clamped = |p: usize, k: &[f64]| [vec![0.; p], k.to_vec(), vec![1.; p]].concat();
         let (ku, kv) = (clamped(pu, &uks), clamped(pv, &vks));
@@ -6277,6 +6277,11 @@ mod tests {
             let y = match case {
                 Ramp => v + u / 4. * (ramp(v, 1) - v),
                 Slow if j == 1 => (1. + 127. * u) / 256.,
+                // Slow quadratic up to u=1/2, then blend to constant speed.
+                SlowLift if j == 1 => {
+                    let f = (2. * u - 1.).max(0.);
+                    (f + (1. - f) * 2f64.powi(-24)) * 0.5
+                }
                 Ridge if v == 0.5 => return [u, v, u.min(1. - u) / 512.],
                 Rational if j == 1 => ((1. - a) * w + a) / (1. + w),
                 Turn(_) => v + 0.25 * (2. * u - 1.).max(0.) * ramp(v, 1),
@@ -6291,12 +6296,11 @@ mod tests {
                 }
                 _ => v,
             };
-            [u, y, z]
+            [u, y, z + twist * u * v]
         };
-        let mut rows = Vec::<Vec<V3>>::new();
-        for i in 0..ku.len() - pu - 1 {
-            rows.push((0..kv.len() - pv - 1).map(|j| pole(i, j)).collect());
-        }
+        let rows: Vec<Vec<_>> = (0..ku.len() - pu - 1)
+            .map(|i| (0..kv.len() - pv - 1).map(|j| pole(i, j)).collect())
+            .collect();
         let weights = if case == Rational {
             vec![w, (1. + w) / 2., 1.]
         } else {
@@ -6308,35 +6312,37 @@ mod tests {
             surface: Box::new(s),
             kind: "BSPLINE",
         };
-        let top = |u: f64| {
-            if matches!(case, Turn(_)) {
-                b - (u - c).powi(2)
-            } else {
-                1.
-            }
+        let top = |u: f64| match case {
+            Turn(_) => b - (u - c).powi(2),
+            _ => 1.,
         };
         let n = match case {
             Rational | Gap => 64,
-            Uneven | Sideways => 256,
+            SlowLift | Uneven | Sideways => 256,
             Turn(_) => 128,
             Distant | Compensating => 32,
-            Native(n) => n,
+            Native(n, _) => n,
             _ => 16,
         };
-        let mut vs: Vec<_> = (0..=n).map(|i| top(1.) * i as f64 / n as f64).collect();
+        let uniform = |n: usize, end| {
+            (0..=n)
+                .map(|i| end * i as f64 / n as f64)
+                .collect::<Vec<_>>()
+        };
+        let mut vs = uniform(n, top(1.));
         vs.extend(vks.iter().copied().filter(|&v| v < top(1.)));
         if case == Rational {
             vs.extend((1..=44).map(|j| 2f64.powi(-j)));
         }
         vs.sort_by(f64::total_cmp);
         vs.dedup();
-        let spline = |degree: i64, points, knots: Vec<f64>, weights| {
+        let vertical = |u, degree, poles: &[f64], knots: Vec<f64>, weights| {
             let mut multiplicities = vec![1; knots.len()];
             multiplicities[0] = degree + 1;
             *multiplicities.last_mut().unwrap() = degree + 1;
             RawCurve2d::BSpline {
                 degree,
-                points,
+                points: poles.iter().map(|&v| [u, v]).collect(),
                 multiplicities,
                 knots,
                 weights,
@@ -6346,20 +6352,14 @@ mod tests {
             let weights = vec![1.; pts.len()];
             Curve::Nurbs(NurbsCurve::new(degree, pts, weights, knots).unwrap())
         };
-        let vertical = |u, vs: &[f64], ts, weights| {
-            let points = vs.iter().map(|&v| [u, v]).collect();
-            spline(1, points, ts, weights)
-        };
         let mut edges = Vec::new();
         let mut trims = std::collections::BTreeMap::new();
         let mut rect = |x: f64, y: f64, right: f64, high: f64, inner: bool| {
             let base = edges.len();
-            let corners = [
-                [x, y, z],
-                [right, y, z],
-                [right, high, z],
-                [x, if inner { high } else { top(x) }, z],
-            ];
+            let left = if inner { high } else { top(x) };
+            let corners = [[x, y], [right, y], [right, high], [x, left]]
+                .map(|[u, v]| [u, v, z + twist * u * v]);
+            let mut uses = Vec::new();
             for (k, (i, j)) in [(0, 1), (1, 2), (3, 2), (0, 3)].into_iter().enumerate() {
                 let (p, q) = (corners[i], corners[j]);
                 let [u, mut v, _] = p;
@@ -6367,22 +6367,17 @@ mod tests {
                 let (curve, uv) = if !inner && k == 1 {
                     let pts = vs.iter().map(|&v| surface.value(1., v)).collect();
                     let c = xyz(1, pts, [vec![0.], vs.clone(), vec![top(1.)]].concat());
-                    // The positive control has the reporter's straight cubic.
-                    let uv = if matches!(case, Native(_)) {
-                        let mut poles = vs.clone();
-                        let h = 1. / (3 * n) as f64;
-                        poles.insert(1, h);
-                        poles.insert(poles.len() - 1, 1. - h);
-                        let points = poles.into_iter().map(|v| [1., v]).collect();
-                        spline(3, points, vs.clone(), None)
+                    // The reporter's straight cubic reproduces v at Greville poles.
+                    let uv = if matches!(case, Native(..) | SlowLift) {
+                        let knots = clamped(3, &vs);
+                        let poles: Vec<_> =
+                            (0..n + 3).map(|i| patch::greville(&knots, 3, i)).collect();
+                        vertical(1., 3, &poles, vs.clone(), None)
                     } else if matches!(case, Rational | Distant | Gap | Compensating) {
                         // Give even very small UV spans finite parameter intervals.
-                        let ts = (0..vs.len())
-                            .map(|i| i as f64 / (vs.len() - 1) as f64)
-                            .collect();
-                        vertical(1., &vs, ts, None)
+                        vertical(1., 1, &vs, uniform(vs.len() - 1, 1.), None)
                     } else {
-                        vertical(1., &vs, vs.clone(), None)
+                        vertical(1., 1, &vs, vs.clone(), None)
                     };
                     (c, uv)
                 } else if !inner && k == 2 && matches!(case, Turn(_)) {
@@ -6404,25 +6399,25 @@ mod tests {
                     (arc, uv)
                 } else if !inner && k == 3 && case == Gap {
                     let left = xyz(1, vec![[0., g, z], q], clamped(1, &[0., 1.]));
-                    (left, spline(1, vec![[0., g], [0., 1.]], vec![0., 1.], None))
+                    (left, vertical(0., 1, &[g, 1.], vec![0., 1.], None))
                 } else {
                     if !inner && k == 3 && case == Distant {
                         v = 10000.;
                     }
                     let line = Curve::Line {
                         origin: [u, v, z],
-                        dir: [dir[0], dir[1], 0.],
+                        dir: geom::unit(geom::sub(q, p)).unwrap(),
                     };
                     let uv = match (inner, k, case) {
                         // Rational speed along the same straight left side:
                         // a native line would remove Slow's inverse stretch.
                         (false, 3, Slow | Ridge) => {
-                            vertical(0., &[0., 1.], vec![0., 1.], Some(vec![1e-4, 1.]))
+                            vertical(0., 1, &[0., 1.], vec![0., 1.], Some(vec![1e-4, 1.]))
                         }
                         (false, 3, Compensating) => {
                             // The sparse side resolves only the second ramp.
                             let cuts = [0., vks[2], vks[3], 1.];
-                            vertical(0., &cuts, cuts.to_vec(), None)
+                            vertical(0., 1, &cuts, cuts.to_vec(), None)
                         }
                         _ => RawCurve2d::Line {
                             point: [u, v],
@@ -6438,12 +6433,10 @@ mod tests {
                         .collect(),
                     _ => vec![p, q],
                 };
+                uses.push((base + k, (k < 2) != inner));
                 trims.insert(base + k, Some((TrimCarrier::Faces(vec![0]), uv)));
                 edges.push(Edge::new(curve, p, q, (base + i, base + j), true, samples));
             }
-            let mut uses = (0..4)
-                .map(|i| (base + i, (i < 2) != inner))
-                .collect::<Vec<_>>();
             if inner {
                 uses.reverse();
             } else {
@@ -6616,7 +6609,7 @@ mod tests {
     #[test]
     fn reference_moves_only_for_a_dominant_native_side() {
         let measure = |n, start, expected| {
-            let p = review_part(Review::Native(n), start, true);
+            let p = review_part(Review::Native(n, 0.), start, true);
             let [a, f] = p.face_mass(0).unwrap();
             assert!((a - 0.875).abs() < 1e-12 && (f - 0.875).abs() < 1e-12);
             let (mass, calls) = walk(&p, None);
@@ -6628,6 +6621,33 @@ mod tests {
         let near = measure(256, 1, Err("cost"));
         let far = measure(256, 0, Ok(1.));
         assert!(near > 0 && far <= near * 2);
+    }
+
+    #[test]
+    fn reference_accepts_a_bounded_twist() {
+        // z = 1 + uv/8. Integrate sqrt(1 + (u²+v²)/64) by its binomial
+        // series on the unit square. The flux density is 1 - uv/8.
+        let p = review_part(Review::Native(256, 0.125), 0, false);
+        let [a, f] = walk(&p, None).0.unwrap();
+        assert_eq!(DECISION.with(|r| r.get()), Some(Ok(1.)));
+        assert!((a - 1.0051895061700595).abs() < 1e-12 && (f - 0.96875).abs() < 1e-12);
+
+        let p = review_part(Review::Native(256, 0.5), 0, false);
+        assert!(walk(&p, None).0.is_some());
+        assert_eq!(DECISION.with(|r| r.get()), Some(Err("twist")));
+    }
+
+    #[test]
+    fn reference_rejects_a_slow_nonbilinear_lift() {
+        // The native left line misses a narrow area contribution near v=0.
+        // Reference area from integrating |Su x Sv| on dyadically split
+        // intervals at v=0 and u=1/2. Flux is 1 - (5 + 7 * 2^-24) / (48 * 2^15).
+        let p = review_part(Review::SlowLift, 0, false);
+        let [a, f] = walk(&p, None).0.unwrap();
+        assert_eq!(DECISION.with(|r| r.get()), Some(Err("bilinear lift")));
+        assert!((a - 1.000000000458052).abs() < 1e-12 && (f - 0.9999968210853467).abs() < 1e-12);
+        let [forced, _] = walk(&p, Some(1.)).0.unwrap();
+        assert!((forced - a).abs() > 1e-12);
     }
 
     fn fixture_part(name: &str) -> Part {
