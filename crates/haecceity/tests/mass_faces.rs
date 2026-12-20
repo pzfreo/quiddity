@@ -2591,6 +2591,17 @@ fn fitted_rims_on_a_rational_strip_without_an_affine_chart() {
     relative(a, 1_286.029_735_486_653_2, 1e-9);
 }
 
+fn changed_trim_refuses(name: &str, face: usize, from: &str, to: &str) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("tests/fixtures/{name}.step.gz"));
+    let bytes =
+        haecceity::step::decode_step_file_bytes(&path, std::fs::read(&path).unwrap()).unwrap();
+    let step = String::from_utf8(bytes).unwrap();
+    assert_eq!(step.matches(from).count(), 1);
+    let part = haecceity::read_step(step.replace(from, to).as_bytes()).unwrap();
+    assert!(part.face_mass(face).is_none());
+}
+
 fn bench_trim(name: &str, faces: &[(usize, f64, f64)], solid: (f64, f64), tolerance: f64) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join(format!("tests/fixtures/{name}.step.gz"));
@@ -2615,6 +2626,13 @@ fn split_spline_rims_and_a_repeated_seam() {
         (4786.206_212_384_999, 1906.169_728_39),
         1e-10,
     );
+    // Bow one spatial segment while keeping the vertices and all pcurves.
+    changed_trim_refuses(
+        "nb-tee",
+        5,
+        "#680=CARTESIAN_POINT('',(0.122",
+        "#680=CARTESIAN_POINT('',(0.132",
+    );
 }
 
 #[test]
@@ -2631,6 +2649,14 @@ fn transferred_spherical_trims_cut_into_the_fillet() {
         (199_664.851_452_732_75, 68_173.026_853_174_33),
         1e-9,
     );
+    // A small change on the other patch leaves the transverse endpoints
+    // intact but breaks equality of the shared rational control nets.
+    changed_trim_refuses(
+        "oc-vane",
+        3,
+        "#1442 = CARTESIAN_POINT('',(87.781811",
+        "#1442 = CARTESIAN_POINT('',(87.781812",
+    );
 }
 
 #[test]
@@ -2642,5 +2668,12 @@ fn spatial_lens_trim_is_separated_from_the_terminal_span() {
         &[(0, 62.831_853_047_940_616, 163.362_817_910_332_46)],
         (108.908_545_324_446_17, 125.663_706_143_591_72),
         5e-10,
+    );
+    // Pull the terminal control hull into the plane of the trim.
+    changed_trim_refuses(
+        "sr-lens",
+        0,
+        "#53=CARTESIAN_POINT('',(-8.0,",
+        "#53=CARTESIAN_POINT('',(0.0,",
     );
 }
