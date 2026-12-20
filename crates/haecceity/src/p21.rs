@@ -1198,7 +1198,7 @@ enum Statement {
 }
 
 /// Past whitespace and comments from `pos`; `None` for an unterminated comment.
-fn skip_blank(b: &[u8], mut pos: usize) -> Option<usize> {
+pub(crate) fn skip_blank(b: &[u8], mut pos: usize) -> Option<usize> {
     loop {
         while pos < b.len() && b[pos].is_ascii_whitespace() {
             pos += 1;

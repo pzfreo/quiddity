@@ -1,0 +1,183 @@
+use super::*;
+use std::fmt::Write;
+
+#[test]
+fn generated_reader_is_current() {
+    assert!(
+        std::process::Command::new("python3")
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+            .args(["tools/step_reader_table.py", "--check"])
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+fn sample(s: Slot) -> String {
+    if s.1 > 0 {
+        return "()".into();
+    }
+    match s.0 {
+        Real | Measure => "1.".into(),
+        Int => "1".into(),
+        Enum(names) => format!(".{}.", names[0]),
+        Text | TextSelect => "''".into(),
+        Any => "*".into(),
+        _ => format!("#{}", s.4[0] + 1),
+    }
+}
+
+fn row(t: u16, args: &[String]) -> String {
+    let value = format!("{}({})", ENTITIES[t as usize].0, args.join(","));
+    if t < BASE {
+        value
+    } else {
+        format!("({value})")
+    }
+}
+
+// Every type has its own live witness in the common prefix. Each independent
+// mutation references only those witnesses, never another test case.
+struct Batch {
+    prefix: String,
+    body: String,
+    want: Vec<(usize, bool)>,
+    total: usize,
+    mismatches: usize,
+}
+impl Batch {
+    fn push(&mut self, parts: &[u16], record: &str) {
+        write!(self.body, "#{}=", self.want.len() + ENTITIES.len() + 1).unwrap();
+        let at = self.body.len();
+        write!(self.body, "{record};").unwrap();
+        let expected = Lex(&self.body.as_bytes()[at..])
+            .record(parts, |p, i, id| admits(parts, p, i, &[(id - 1) as u16]))
+            .unwrap_or_else(|| panic!("failed to lex {record}"));
+        self.want.push((at, expected));
+        self.total += 1;
+        if self.want.len() == 16384 {
+            self.flush();
+        }
+    }
+    fn flush(&mut self) {
+        let file = format!("{}{}ENDSEC;END-ISO-10303-21;", self.prefix, self.body);
+        let (_, report) = step_io::read(file.as_bytes()).unwrap();
+        let mut actual = vec![None; self.want.len()];
+        for (id, reason) in report.dropped {
+            assert!(
+                id as usize > ENTITIES.len(),
+                "witness {} #{}: {:?}",
+                ENTITIES[id as usize - 1].0,
+                id,
+                reason
+            );
+            actual[id as usize - 1 - ENTITIES.len()] = Some(reason);
+        }
+        for ((at, expected), drop) in self.want.drain(..).zip(actual) {
+            if expected != drop.is_none() {
+                if self.mismatches < 20 {
+                    eprintln!("{} {drop:?}", self.body[at..].split(';').next().unwrap());
+                }
+                self.mismatches += 1;
+            }
+        }
+        self.body.clear();
+    }
+}
+
+#[test]
+fn exhaustive_reader_contract() {
+    let mut b = Batch {
+        prefix: "ISO-10303-21;HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));ENDSEC;DATA;".into(),
+        body: String::new(), want: vec![], total: 0, mismatches: 0,
+    };
+    let mut examples = Vec::new();
+    for (n, e) in ENTITIES.iter().enumerate() {
+        assert_eq!(code(n >= BASE as usize, e.0), n as u16);
+        let args = e.1.iter().copied().map(sample).collect::<Vec<_>>();
+        writeln!(b.prefix, "#{}={};", n + 1, row(n as u16, &args)).unwrap();
+        examples.push(args);
+    }
+    b.flush();
+    for (n, e) in ENTITIES.iter().enumerate() {
+        let owner = n as u16;
+        let mut args = examples[n].clone();
+        for len in 0..=args.len() {
+            b.push(&[owner], &row(owner, &args[..len]));
+        }
+        args.push("#1".into());
+        b.push(&[owner], &row(owner, &args));
+        args.pop();
+        for (i, s) in e.1.iter().enumerate() {
+            for value in [
+                "$",
+                "*",
+                "''",
+                "1",
+                "1.",
+                "1.5",
+                ".F.",
+                ".BAD.",
+                "#1",
+                "()",
+                "(1)",
+                "(1.)",
+                "LENGTH_MEASURE(1.)",
+                "LABEL('a')",
+            ] {
+                args[i] = value.into();
+                b.push(&[owner], &row(owner, &args));
+                for _ in 0..s.1 {
+                    args[i] = format!("({})", args[i]);
+                    b.push(&[owner], &row(owner, &args));
+                }
+            }
+            for &(tag, kind) in s.5 {
+                let valid = match kind {
+                    Value::Enum(v) => format!(".{}.", v[0]),
+                    Value::Measure => "1.".to_string(),
+                    Value::TextSelect => "'x'".to_string(),
+                    Value::Ref => "()".to_string(),
+                    _ => unreachable!(),
+                };
+                for inner in [valid.as_str(), "$", "*", ".BAD."] {
+                    args[i] = format!("{tag}({inner})");
+                    for _ in 0..s.1 {
+                        args[i] = format!("({})", args[i]);
+                    }
+                    b.push(&[owner], &row(owner, &args));
+                }
+            }
+            if s.3 {
+                args[i] = "(1.,2.,3.,4.)".into();
+                if s.1 == 2 {
+                    args[i] = format!("({})", args[i]);
+                }
+                b.push(&[owner], &row(owner, &args));
+            }
+            if !s.4.is_empty() {
+                for target in 1..=ENTITIES.len() {
+                    args[i] = format!("#{target}");
+                    for _ in 0..s.1 {
+                        args[i] = format!("({})", args[i]);
+                    }
+                    b.push(&[owner], &row(owner, &args));
+                    for &(p, j, by, _) in NARROW {
+                        if p == owner && i == j {
+                            let other = row(by, &examples[by as usize]);
+                            let own = row(owner, &args);
+                            b.push(
+                                &[owner, by],
+                                &format!("{}{}", &own[..own.len() - 1], &other[1..]),
+                            );
+                        }
+                    }
+                }
+            }
+            args[i].clone_from(&examples[n][i]);
+        }
+    }
+    b.flush();
+    eprintln!("{} reader cases across {} types", b.total, ENTITIES.len());
+    assert_eq!(b.mismatches, 0);
+}
