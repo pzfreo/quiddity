@@ -9,7 +9,7 @@ for crates.io); its Python distribution and import name are both `quiddity`.
 import quiddity
 
 result = quiddity.recognise("part.step")  # a dict
-document = result["document"]  # quiddity-rust/recognition/6
+document = result["document"]  # quiddity-rust/recognition/7
 for feature in document["records"]:
     print(feature["family"], feature["parameters"], feature["faces"])
 
@@ -307,7 +307,7 @@ New commands include `evidence <step> [--framed]`, `fingerprints <step>` and
 - Recognition coordinates are in file space, rather than a local working frame.
   Axes can be unit vectors as well as principal-axis names. A record's own
   origin/basis fields define its measurements. The top-level frame is provenance.
-  Explicitly framed evidence is the exception described in [evidence/1](evidence.md).
+  Explicitly framed evidence is the exception described in [evidence/2](evidence.md).
 - Recognition/6 merges oriented families into plain ones (including slots,
   chamfers and slot patterns), publishes hole patterns as records, and adds
   families such as modelled threads and turned bodies. `derived`, `association`

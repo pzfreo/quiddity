@@ -402,7 +402,7 @@ fn pattern_publication_claims_the_member_faces() {
         let part = quiddity::read_step_file(&common::fixtures().join("parts").join(file)).unwrap();
         let rec = correspondence::caller_space_recognise(&part);
         let doc = recognition::document(&rec, part.faces.len());
-        assert_eq!(doc.schema_version, "quiddity-rust/recognition/6");
+        assert_eq!(doc.schema_version, "quiddity-rust/recognition/7");
         let patterns: Vec<Value> = doc
             .records
             .iter()
