@@ -46,6 +46,9 @@ first two moments of area in both parameters. Sum absolute discrepancies
 across cells so errors in separate spans cannot cancel. Exhaustion of the
 work or refinement limit refuses the cell integral.
 
+On a guarded patch a closed spline rim can match a whole side when its vertices, knots,
+degree, weights and controls match and the topological edge makes a
+full turn. Use the edge sense to resolve direction at coincident ends.
 A closed piecewise linear direction allows a strip of consecutive rows to
 cross the seam when only one of the two strips matches the edges. A pair
 of opposite collapsed sides can leave just two bounding curves.
@@ -67,6 +70,18 @@ If only the boundary projects affinely, the corner tangents can supply
 a candidate parameter curve. Require disjoint cones for the projected
 control differences in u and v so that the surface has a single sheet
 over the projection. Check all three components of the lift.
+
+On a guarded open strip, the file may also supply a unique local
+pcurve for each of four spatial spline masters. Require disjoint
+forward cones in both directions, combining the symmetric basis
+products for rational rows. Check that the spatial curves cover their
+domains, that the pcurves join exactly, and that their lifts follow
+the masters within file uncertainty and a relative distance limit.
+Cut the longitudinal lines at every surface break. Require the
+transverse splines to stay in the terminal cells and test on the union
+of spatial and parameter knots. Charge each span's peak sampled
+deviation times its control polygon length against the measured area.
+Integrate the pcurves themselves, including their sideways motion.
 
 Express each curve segment as a positive-weight rational Bézier piece.
 A knot line's signed distances from the homogeneous controls give its
