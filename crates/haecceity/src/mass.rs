@@ -1938,7 +1938,9 @@ impl Part {
     /// (#619, `sense_contradicts_edges`), whatever its volume.
     /// A solid that declares voids (`BREP_WITH_VOIDS`) is refused when its volume cannot be
     /// honoured (#607):
-    /// - a declared void shell does not measure negative by more than 1e-6·A^{3/2}, A its area
+    /// - shared edges between declared shells do not resolve into an unambiguous
+    ///   outer shell and cavity (see `volume_shells`);
+    /// - a void shell does not measure negative by more than 1e-6·A^{3/2}, A its area
     ///   (about 1e-5 of the volume of a sphere of that area): a `wrongly_oriented_void` the
     ///   import could not prove and repair, or a void of mixed face senses, whose signed volume
     ///   means nothing;
@@ -2005,47 +2007,103 @@ impl Part {
         if round_off > 0.0 && round_off * area > 1e-9 * volume.abs() {
             return true;
         }
-        let voids = self.declared_void_faces(solid);
-        if voids.is_empty() {
+        if self.declared_void_shells(solid) == 0 {
             return false;
         }
+        let Some((outer, voids)) = self.volume_shells(solid) else {
+            return true;
+        };
         let tolerance = |area: f64| 1e-6 * area.powf(1.5);
-        let mut sum = match self.shell_mass(self.declared_outer_faces(solid)) {
+        let mut sum = match self.shell_mass(&outer) {
             Some((v, _)) => v,
             None => return true,
         };
-        for faces in voids {
+        for faces in &voids {
             match self.shell_mass(faces) {
                 Some((v, a)) if v < -tolerance(a) => sum += v,
                 _ => return true,
             }
         }
-        !(volume >= 0.0 && (volume - sum).abs() <= tolerance(area)) || self.void_misplaced(solid)
+        !(volume >= 0.0 && (volume - sum).abs() <= tolerance(area))
+            || self.void_misplaced(&outer, &voids)
+    }
+
+    /// Some writers list patches closing holes in the outer shell among the
+    /// void faces (#786). Only regroup when shared edge identities force it:
+    /// one declared void, two connected shells, every edge paired oppositely,
+    /// and all declared outer faces in the same component. The signed volume
+    /// and placement checks then use these same two shells.
+    fn volume_shells(&self, solid: usize) -> Option<(Vec<usize>, Vec<Vec<usize>>)> {
+        let outer = self.declared_outer_faces(solid);
+        let voids = self.declared_void_faces(solid);
+        let outside: std::collections::HashSet<_> = outer.iter().copied().collect();
+        let shared = voids
+            .iter()
+            .flat_map(|v| v.iter())
+            .any(|&f| self.neighbours(f).iter().any(|n| outside.contains(n)));
+        if !shared {
+            return Some((
+                outer.to_vec(),
+                voids.into_iter().map(<[_]>::to_vec).collect(),
+            ));
+        }
+        if voids.len() != 1 || !self.solid_is_valid(solid) || self.shell_count(solid) != 2 {
+            return None;
+        }
+        let faces = &self.solids[solid].faces;
+        let mut uses = std::collections::HashSet::new();
+        for &f in faces {
+            for &(e, forward) in self.faces[f].loops.iter().flat_map(|lp| &lp.edges) {
+                if !uses.insert((e, forward)) {
+                    return None;
+                }
+            }
+        }
+        let mut stack = vec![*outer.first()?];
+        let mut connected = std::collections::HashSet::new();
+        while let Some(f) = stack.pop() {
+            if connected.insert(f) {
+                stack.extend(
+                    self.neighbours(f)
+                        .into_iter()
+                        .filter(|&n| self.faces[n].solid == Some(solid)),
+                );
+            }
+        }
+        if !outside.is_subset(&connected) {
+            return None;
+        }
+        let (outer, inner) = faces.iter().copied().partition(|f| connected.contains(f));
+        Some((outer, vec![inner]))
     }
 
     /// Whether a declared void of solid *solid* is not inside its outer shell (ISO 10303-42
     /// `wrongly_placed_void` or `intersecting_shells_in_solid`, #609): ray parity against the
-    /// outer shell's faces finds a point of a void face outside it. The points are the void's
+    /// outer shell's faces finds a point of a void face outside it. Also true if shared
+    /// edges leave the shell assignment ambiguous. The points are the void's
     /// vertices, edge samples and a [`PLACEMENT_GRID`]² grid over each face's parameter domain
     /// (points on the face only), so a crossing narrower than that sampling is not seen. Only a
     /// clean `Out` counts: a point on the outer shell, within the classifier's on-tolerance, or
     /// one the rays cannot settle decides nothing, so a void touching its solid's wall, or
     /// within 1e-6 of it, keeps its volume.
     pub fn solid_void_misplaced(&self, solid: usize) -> bool {
-        self.void_misplaced(solid)
+        self.declared_void_shells(solid) != 0
+            && self
+                .volume_shells(solid)
+                .is_none_or(|(outer, voids)| self.void_misplaced(&outer, &voids))
     }
 
     /// The check behind [`Self::solid_void_misplaced`] (cached per void face).
-    fn void_misplaced(&self, solid: usize) -> bool {
+    fn void_misplaced(&self, outer: &[usize], voids: &[Vec<usize>]) -> bool {
         use crate::classify::{Classifier, State};
         let around = std::cell::OnceCell::new();
-        self.declared_void_faces(solid)
-            .into_iter()
+        voids
+            .iter()
+            // All cavities are tested against the same complete outer shell.
             .flatten()
             .any(|&face| {
                 *self.cache[face].outside_outer.get_or_init(|| {
                     let (around, directions) = around.get_or_init(|| {
-                        let outer = self.declared_outer_faces(solid);
                         // The axes and each outer plane's normal: a void face's extremes along
                         // them are where it would first pass a wall.
                         let mut directions: Vec<V3> =
@@ -2065,7 +2123,7 @@ impl Part {
                     // a cylinder's or cone's axis, a sphere's centre, a torus's core circle.
                     let centre = self.face_bounds(face).centre();
                     let mut directions = directions.clone();
-                    for &o in self.declared_outer_faces(solid) {
+                    for &o in outer {
                         let d = match &self.faces[o].surface {
                             Surface::Cylinder { frame, .. } | Surface::Cone { frame, .. } => {
                                 let d = geom::sub(centre, frame.origin);
@@ -2095,7 +2153,7 @@ impl Part {
                     // The boxes the classifier prunes by (none known: no room).
                     let boxes = self.ray_face_boxes.get();
                     let clearance = |p: V3| {
-                        self.declared_outer_faces(solid)
+                        outer
                             .iter()
                             .map(|&o| {
                                 boxes.map_or(0.0, |b| clearance(&self.faces[o].surface, &b[o], p))
@@ -2106,7 +2164,8 @@ impl Part {
                     let mut edges = self.face_edges(face);
                     edges.sort_unstable();
                     edges.dedup();
-                    let grid = self.domain(face).map(|domain| {
+                    let domain = self.classification_domain(face);
+                    let grid = domain.map(|domain| {
                         let ((u0, u1), (v0, v1)) = (domain.u_range(), domain.v_range());
                         let at = |i: usize| (i as f64 + 0.5) / PLACEMENT_GRID as f64;
                         (0..PLACEMENT_GRID * PLACEMENT_GRID).filter_map(move |k| {
@@ -2127,7 +2186,7 @@ impl Part {
                                 .flat_map(|&e| self.edges[e].samples.iter().copied()),
                         )
                         .chain(grid.into_iter().flatten())
-                        .chain(self.face_extreme_points(face, directions));
+                        .chain(self.face_extreme_points(face, directions, domain));
                     // A point nearer a point inside than any outer face's surface (or box) is
                     // inside, as is one joined to it by a segment that cleanly crosses no outer
                     // face; only the others are classified.
