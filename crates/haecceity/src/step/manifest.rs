@@ -384,17 +384,33 @@ fn list(a: Option<&Attribute>) -> Vec<u64> {
         _ => Vec::new(),
     }
 }
-fn placement_model(
+fn placement_document(
     graph: &BTreeMap<u64, RawEntity>,
     index: &Index,
     extra: &[u8],
     placement_nodes: &HashSet<u32>,
-) -> Result<(m::StepModel, step_io::parser::Graph, step_io::Report), StepError> {
+    keep_shells: &HashSet<u32>,
+) -> Result<Vec<u8>, StepError> {
     let mut b = PRELUDE.to_vec();
     for (&id, e) in graph {
+        // Unused representations can have deliberately unfetched contexts.
+        // Omit both together so the retry sees only genuine shape drops.
+        if index
+            .lookup(id)
+            .is_some_and(|s| index.kind(s) == Kind::Representation)
+            && let Some(context) = reference(attributes(e).get(2)).and_then(|n| index.lookup(n))
+            && index.kind(context).context()
+            && !placement_nodes.contains(&context)
+        {
+            continue;
+        }
         let mut e = e.clone();
         let prune = |name: &str, a: &mut Vec<Attribute>| {
-            if matches!(name, "CLOSED_SHELL" | "OPEN_SHELL") {
+            if matches!(name, "CLOSED_SHELL" | "OPEN_SHELL")
+                && !index
+                    .lookup(id)
+                    .is_some_and(|slot| keep_shells.contains(&slot))
+            {
                 if let Some(item) = a.get_mut(1) {
                     *item = Attribute::List(Vec::new());
                 }
@@ -434,11 +450,9 @@ fn placement_model(
     }
     b.extend_from_slice(extra);
     b.extend_from_slice(END);
-    let graph = step_io::parser::parse(b.as_slice()).map_err(failure)?;
-    let (model, report) = step_io::read(b.as_slice()).map_err(failure)?;
-    Ok((model, graph, report))
+    Ok(b)
 }
-fn key_id(ids: &FileIds<'_>, key: m::EntityKey) -> Result<u64, StepError> {
+fn key_id(ids: &FileIds<'_, impl RecordGraph>, key: m::EntityKey) -> Result<u64, StepError> {
     let (kind, index) = match key {
         m::EntityKey::ManifoldSolidBrep(i) => ("MANIFOLD_SOLID_BREP", i.0),
         m::EntityKey::BrepWithVoids(i) => ("BREP_WITH_VOIDS", i.0),

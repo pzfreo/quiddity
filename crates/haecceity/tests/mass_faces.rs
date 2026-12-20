@@ -1738,6 +1738,213 @@ fn unit_line(a: geom::V3, b: geom::V3) -> (geom::Curve, bool) {
     )
 }
 
+/// Positive, non-separable weights change the parameterization of this
+/// planar unit square. The triangle still has determinant 0.6 and z = 1.
+#[test]
+fn a_spatial_triangle_on_a_rational_bilinear_band() {
+    let xs = [0., 0.5, 1.];
+    let ys = [0., 0.25, 0.251, 1.];
+    let net = xs
+        .iter()
+        .map(|&x| ys.iter().map(|&y| [x, y, 1.]).collect())
+        .collect();
+    let knots = |k: &[f64]| [vec![0.], k.to_vec(), vec![1.]].concat();
+    let surface = haecceity::nurbs::NurbsSurface::new(
+        1,
+        1,
+        net,
+        vec![vec![1.; 4], vec![1., 2., 3., 1.], vec![1.; 4]],
+        knots(&xs),
+        knots(&ys),
+    )
+    .unwrap();
+    let [a, b, c] = [[0.1, 0.1, 1.], [0.9, 0.2, 1.], [0.5, 0.9, 1.]];
+    let part = spline_with_edges(
+        surface,
+        vec![unit_line(a, b), unit_line(b, c), unit_line(c, a)],
+    );
+    let [area, flux] = part.face_mass(0).unwrap();
+    for value in [area, flux, part.face_moments(0).unwrap().area] {
+        assert!((value - 0.3).abs() < 1e-12);
+    }
+}
+
+/// #764. The first vertex is above the valley at x=1/4 but below the
+/// neighbouring peaks at y=0.01. The whole triangle is on the patch.
+#[test]
+fn a_rational_trim_can_leave_the_rectangle_common_to_all_columns() {
+    let d = 1_f64 / 2048.;
+    let u: Vec<_> = (0..=8).map(|i| i as f64 / 8.).collect();
+    let a = 17. / 64. - d;
+    let v = [0., a, a + 2. * d, 1.];
+    let mut net = Vec::new();
+    let mut weights = Vec::new();
+    for (i, &x) in u.iter().enumerate() {
+        let bottom = 0.01 * (i % 2) as f64;
+        let heights = [bottom, a * (1. - x / 4.), v[2] + x * (1. - v[2]) / 4., 1.];
+        net.push(heights.map(|y| [x, y, 1.]).to_vec());
+        weights.push(
+            (0..4)
+                .map(|j| 1. + 0.3 * ((7 * i + 3 * j) % 5) as f64)
+                .collect(),
+        );
+    }
+    let knots = |k: &[f64]| [vec![0.], k.to_vec(), vec![1.]].concat();
+    let s = haecceity::nurbs::NurbsSurface::new(1, 1, net, weights, knots(&u), knots(&v)).unwrap();
+    let [p, q, r] = [[0.25, 0.005, 1.], [0.9, 0.5, 1.], [0.5, 0.9, 1.]];
+    let mut edges = vec![unit_line(p, q), unit_line(q, r), unit_line(r, p)];
+    for _ in 0..3 {
+        let part = spline_with_edges(s.clone(), edges.clone());
+        // Half the determinant of (0.65,0.495) and (0.25,0.895).
+        // The flux equals the area since z=1 and the normal is +z.
+        let [area, flux] = part.face_mass(0).unwrap();
+        for value in [area, flux, part.face_moments(0).unwrap().area] {
+            assert!((value - 0.229).abs() < 1e-12);
+        }
+        edges.rotate_left(1);
+    }
+}
+
+/// #764. Cut a 1/5 square from the flat corner of the tent constructed
+/// above. This removes exactly 1/25 of area and zero position flux.
+/// Starting on the right or the short horizontal edge used to miss both
+/// flanks altogether.
+#[test]
+fn a_notch_keeps_the_interior_ridge_from_every_start() {
+    use haecceity::nurbs::NurbsSurface;
+    let d = 1_f64 / 2048.;
+    let u: Vec<_> = (0..=8).map(|i| i as f64 / 8.).collect();
+    let v = [0., 0.5 - d, 0.5, 0.5 + d, 1.];
+    let knots = |x: &[f64]| [vec![0.], x.to_vec(), vec![1.]].concat();
+    let net = u
+        .iter()
+        .map(|&x| {
+            let h = (1. - (2. * x - 1.).abs()) / 1024.;
+            v.iter()
+                .map(|&y| [x, y, if y == 0.5 { h } else { 0. }])
+                .collect()
+        })
+        .collect();
+    let surface = NurbsSurface::new(
+        1,
+        1,
+        net,
+        vec![vec![1.; v.len()]; u.len()],
+        knots(&u),
+        knots(&v),
+    )
+    .unwrap();
+    let points = [
+        [0.8, 1., 0.],
+        [0., 1., 0.],
+        [0., 0., 0.],
+        [1., 0., 0.],
+        [1., 0.8, 0.],
+        [0.8, 0.8, 0.],
+    ];
+    for start in 0..points.len() {
+        let boundary = (start..start + points.len())
+            .map(|i| unit_line(points[i % points.len()], points[(i + 1) % points.len()]))
+            .collect();
+        let part = spline_with_edges(surface.clone(), boundary);
+        let [area, flux] = part.face_mass(0).unwrap();
+        relative(area, 0.9604677180824841, 1e-12);
+        assert!((flux - 3. / 4194304.).abs() < 1e-15);
+        relative(
+            part.face_moments(0).unwrap().area,
+            0.9604677180824841,
+            1e-12,
+        );
+    }
+}
+
+/// A circle cuts through both flanks between quadrature nodes. Construct
+/// the carrier directly from z = 4 (d - |y|)₊ (R² - x² - y²), where x
+/// and y are measured from the centre of the unit square. The entire
+/// spatial circle is at z = 0.
+#[test]
+fn a_circular_trim_crosses_both_flanks_of_a_narrow_band() {
+    use haecceity::brep::{Edge, Face, Loop};
+    use haecceity::nurbs::NurbsSurface;
+    use std::f64::consts::FRAC_PI_2;
+
+    let d = 1_f64 / 2048.;
+    let radius = 3. / 8.;
+    let low = 0.5 - d;
+    let high = 0.5 + d;
+    let mut net = Vec::new();
+    // Quadratic Bernstein coefficients of -(u - 1/2)². Form each
+    // cubic flank from its end values and one-sided derivatives.
+    for (i, a) in [-0.25, 0.25, -0.25].into_iter().enumerate() {
+        let x = i as f64 / 2.;
+        let q = radius * radius + a;
+        let foot = 4. * d * (q - d * d) / 3.;
+        let peak = 4. * d * q;
+        net.push(vec![
+            [x, 0., 0.],
+            [x, low / 3., 0.],
+            [x, 2. * low / 3., 0.],
+            [x, low, 0.],
+            [x, low + d / 3., foot],
+            [x, 0.5 - d / 3., 2. * peak / 3.],
+            [x, 0.5, peak],
+            [x, 0.5 + d / 3., 2. * peak / 3.],
+            [x, high - d / 3., foot],
+            [x, high, 0.],
+            [x, high + low / 3., 0.],
+            [x, 1. - low / 3., 0.],
+            [x, 1., 0.],
+        ]);
+    }
+    let s = NurbsSurface::new(
+        2,
+        3,
+        net,
+        vec![vec![1.; 13]; 3],
+        vec![0., 0., 0., 1., 1., 1.],
+        [
+            vec![0.; 4],
+            vec![low; 3],
+            vec![0.5; 3],
+            vec![high; 3],
+            vec![1.; 4],
+        ]
+        .concat(),
+    )
+    .unwrap();
+    let circle = geom::Curve::Circle {
+        frame: geom::Frame::new([0.5, 0.5, 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]),
+        radius,
+    };
+    let mut edges = Vec::new();
+    for i in 0..4 {
+        let samples: Vec<_> = (0..=16)
+            .map(|j| circle.value(0.117 + FRAC_PI_2 * (i as f64 + j as f64 / 16.)))
+            .collect();
+        edges.push(Edge::new(
+            circle.clone(),
+            samples[0],
+            samples[16],
+            (i, (i + 1) % 4),
+            true,
+            samples,
+        ));
+    }
+    let surface = geom::Surface::Freeform {
+        kind: "BSPLINE",
+        surface: Box::new(s),
+    };
+    let outer = Loop::new((0..4).map(|i| (i, true)).collect());
+    let part = haecceity::Part::new(vec![Face::new(surface, vec![outer])], edges, vec![]);
+    let [area, flux] = part.face_mass(0).unwrap();
+    // Integrate the analytic graph on horizontal chords with y=R sin θ,
+    // splitting at -d, 0 and d. The flux is three times the volume
+    // under the graph, 32 ∫₀ᵈ (d-y)(R²-y²)^(3/2) dy.
+    relative(area, 0.4418449633302063, 1e-12);
+    assert!((flux - 2.011655908517512e-7).abs() < 1e-15);
+    relative(part.face_moments(0).unwrap().area, area, 1e-12);
+}
+
 /// The two arms of the parabola cross both high knots between samples.
 /// The whole boundary is at z=1, but the enclosed surface rises above it.
 #[test]
@@ -1792,6 +1999,53 @@ fn a_quadratic_trim_returns_through_a_narrow_ridge() {
     // equals the projected area plus three times the volume above z=1.
     relative(area, 0.9033892653190516, 1e-11);
     relative(flux, 710453. / 786432. + 1. / (35. * 268435456.), 1e-11);
+
+    // Move the interior sideways by x(z-1)/100, keeping every boundary
+    // point fixed. Only the trim now projects affinely. Elevating to
+    // degree three in x gives the controls of the product x(z-1).
+    let geom::Surface::Freeform { surface, .. } = &part.faces[0].surface else {
+        unreachable!()
+    };
+    let mut net = Vec::new();
+    for i in 0_usize..=3 {
+        let t = i as f64 / 3.;
+        let left = &surface.control_points[i.saturating_sub(1)];
+        let right = &surface.control_points[i.min(2)];
+        net.push(
+            left.iter()
+                .zip(right)
+                .map(|(a, b)| {
+                    [
+                        t * (1. + (a[2] - 1.) / 100.),
+                        a[1],
+                        t * a[2] + (1. - t) * b[2],
+                    ]
+                })
+                .collect(),
+        );
+    }
+    let warped = NurbsSurface::new(
+        3,
+        2,
+        net,
+        vec![vec![1.; 6]; 4],
+        vec![0., 0., 0., 0., 1., 1., 1., 1.],
+        surface.knots_v.clone(),
+    )
+    .unwrap();
+    let face = haecceity::brep::Face::new(
+        geom::Surface::Freeform {
+            kind: "BSPLINE",
+            surface: Box::new(warped),
+        },
+        part.faces[0].loops.clone(),
+    );
+    let warped = haecceity::Part::new(vec![face], part.edges.clone(), vec![]);
+    let [area, flux] = warped.face_mass(0).unwrap();
+    // Orders 64 and 96 on the analytic graph above v. For h=z-1
+    // and a=1+h/100 the normal is (-h_x, -a h_y, a+x h_x/100).
+    relative(area, 0.9033892653199346, 1e-12);
+    relative(flux, 0.9033877055914629, 1e-12);
 }
 
 /// A strip of a closed surface runs from x=0 to x=1 across the join
@@ -2142,5 +2396,35 @@ fn open_longitudes_between_two_poles_do_not_wind() {
         relative(area, 2. / 3., 1e-11);
         relative(flux, area, 1e-11);
         edges.rotate_left(1);
+    }
+}
+
+/// #791. Both top faces are graphs over rectangles with a rectangular
+/// cutout. The case integrals use z = 1/2 + 3x²/10 + y/10, plus x^(3/2)/1000
+/// on the pierced block. The carrier continues onto a second sheet.
+#[test]
+fn local_pcurves_choose_the_trimmed_sheet_of_a_folded_patch() {
+    for (name, face, volume, area) in [
+        (
+            "folded-patch-notched-at-its-rim",
+            7,
+            0.48658855,
+            4.126_738_556_694_416,
+        ),
+        (
+            "patch-over-a-near-layer-pierced",
+            9,
+            0.543_369_075_536_654_8,
+            5.070253321350833,
+        ),
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("tests/fixtures/{name}.step.gz"));
+        let part = read_step_file(&path).unwrap();
+        let moments = part.face_moments(face).unwrap();
+        relative(part.face_mass(face).unwrap()[0], moments.area, 1e-12);
+        let (v, a) = part.solid_mass(0).unwrap();
+        relative(v, volume, 1e-11);
+        relative(a, area, 1e-10);
     }
 }

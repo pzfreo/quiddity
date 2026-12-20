@@ -12,6 +12,28 @@ fn plane() -> String {
 }
 
 #[test]
+fn knot_cells_keep_the_selected_bow_and_its_short_closing_segments() {
+    // Insert an uneven knot without changing the identity surface. Shorten
+    // both ends of the selected quadratic by 0.0001, inside the file's
+    // 0.001 uncertainty. The 3D chord has no bow at all.
+    let input = entity(
+        SQUARE,
+        108,
+        "B_SPLINE_SURFACE_WITH_KNOTS('',1,1,((#100,#103),(#160,#161),(#101,#102)),\
+         .UNSPECIFIED.,.F.,.F.,.F.,(2,1,2),(2,2),(0.,0.2,1.),(0.,1.),.UNSPECIFIED.);\n\
+         #160=CARTESIAN_POINT('',(0.2,0.,0.));\n#161=CARTESIAN_POINT('',(0.2,1.,0.))",
+    );
+    let input = entity(&input, 112, "CARTESIAN_POINT('',(0.0001,0.))");
+    let input = entity(&input, 114, "CARTESIAN_POINT('',(0.9999,0.))");
+    let part = crate::step::read_step(input.as_bytes()).unwrap();
+    // Integrate 2 h t (1-t) over the shortened base.
+    let area = 1. - 0.9998 * 0.0004 / 3.;
+    assert!((part.face_mass(0).unwrap()[0] - area).abs() < 1e-12);
+    assert!((part.face_moments(0).unwrap().area - area).abs() < 1e-12);
+    assert!((part.projected_face_mass(0).terms.unwrap()[0] - 1.).abs() < 1e-12);
+}
+
+#[test]
 fn a_certified_trim_has_opposite_projections_from_opposite_sides() {
     let part = crate::step::read_step(SQUARE.as_bytes()).unwrap();
     let (up, centre) = part.face_projected_moments(0, [0., 0., 1.]).unwrap();

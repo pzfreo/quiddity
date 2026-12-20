@@ -2083,3 +2083,64 @@ fn ftc11_pocket_beside_bowed_arc_is_recognised() {
         [Some(0.61), Some(1.78), Some(0.1)]
     );
 }
+
+#[test]
+fn freeform_membership_is_shared_across_records_and_readable_inline() {
+    let path = fixture("truck_master_shaft_hole.step.gz");
+    let output = serve::recognise_file(path.to_str().unwrap()).unwrap().0;
+    let result = serde_json::to_value(&output).unwrap();
+    let evidence =
+        quiddity::evidence_view::document(&quiddity::read_step_file(&path).unwrap(), false)
+            .unwrap();
+    let faces = [15, 16, 21, 22];
+    let table = serde_json::json!([{"id": 15, "faces": faces}]);
+    assert_eq!(result["document"]["continuity_groups"], table);
+    assert_eq!(
+        serde_json::to_value(&evidence.continuity_groups).unwrap(),
+        table
+    );
+    let doc = &output.document;
+    let records: Vec<_> = doc
+        .records
+        .iter()
+        .filter(|r| r.family == "freeform_surfaces")
+        .collect();
+    let physical: Vec<_> = evidence
+        .features
+        .iter()
+        .filter(|r| r.family == "freeform_surfaces")
+        .collect();
+    let family = result["freeform_surfaces"].as_array().unwrap();
+    assert_eq!((records.len(), physical.len(), family.len()), (4, 4, 4));
+    for (i, face) in faces.iter().enumerate() {
+        assert_eq!(doc.continuity_group(records[i]).unwrap().as_ref(), faces);
+        assert_eq!(family[i].as_object().unwrap(), &records[i].parameters);
+        for record in [&family[i], &physical[i].record] {
+            assert_eq!(record["face"], *face);
+            assert_eq!(record["continuity_group_id"], 15);
+            assert!(record.get("continuity_group").is_none());
+            assert_eq!(record["continuity_links"].as_array().unwrap().len(), 2);
+        }
+    }
+
+    let mut old = result["document"].clone();
+    old["schema_version"] = "quiddity-rust/recognition/6".into();
+    old.as_object_mut().unwrap().remove("continuity_groups");
+    for r in old["records"].as_array_mut().unwrap() {
+        if r["family"] == "freeform_surfaces" {
+            r["parameters"]
+                .as_object_mut()
+                .unwrap()
+                .remove("continuity_group_id");
+            r["parameters"]["continuity_group"] = serde_json::json!(faces);
+        }
+    }
+    let old: RecognitionDocument = serde_json::from_value(old).unwrap();
+    for record in old
+        .records
+        .iter()
+        .filter(|r| r.family == "freeform_surfaces")
+    {
+        assert_eq!(old.continuity_group(record).unwrap().as_ref(), faces);
+    }
+}

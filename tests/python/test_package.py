@@ -32,7 +32,7 @@ def test_recognise_matches_cli(fixture):
     assert data == json.loads(run.stdout)
     assert quiddity.recognise(path.read_bytes()) == data
     document = data["document"]
-    assert document["schema_version"] == "quiddity-rust/recognition/6"
+    assert document["schema_version"] == "quiddity-rust/recognition/7"
     assert document["coordinate_space"] == "file"
     assert document["source_sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
     assert document["records"]
@@ -46,7 +46,7 @@ def test_recognise_matches_cli(fixture):
 def test_evidence(framed):
     data = quiddity.evidence(PLATE.read_bytes(), framed=framed)
     assert data == quiddity.evidence(str(PLATE), framed=framed)
-    assert data["schema_version"] == "quiddity-rust/evidence/1"
+    assert data["schema_version"] == "quiddity-rust/evidence/2"
     assert data["coordinate_space"] == ("part" if framed else "file")
     assert (data["frame"] is not None) == framed
     assert len(data["face_sources"]) == data["face_count"]
@@ -168,7 +168,7 @@ def test_anchor_and_fingerprints():
     assert anchor["face"] == 0
     assert len(anchor["point"]) == 3 and len(anchor["uv"]) == 2
     fp = quiddity.fingerprints(str(PLATE))
-    assert fp["fingerprint_version"] == "quiddity-rust/fingerprint/5"
+    assert fp["fingerprint_version"] == "quiddity-rust/fingerprint/6"
     assert fp == quiddity.fingerprints(PLATE.read_bytes())
     assert fp == quiddity.recognise(str(PLATE))["fingerprints"]
     assert fp == json.loads(cli("fingerprints", PLATE).stdout)
@@ -252,6 +252,11 @@ def test_correspond_takes_fingerprints_json_or_a_recognition_result():
     assert quiddity.correspond(json.dumps(stored), str(new)) == expected
     assert quiddity.correspond(json.dumps(stored).encode(), recognition) == expected
     assert quiddity.correspond(json.dumps(stored).encode(), json.dumps(recognition)) == expected
+    # Saved recognition/6 results carry /5 fingerprints.
+    previous = quiddity.recognise(str(old))
+    previous["document"]["schema_version"] = "quiddity-rust/recognition/6"
+    previous["fingerprints"]["fingerprint_version"] = "quiddity-rust/fingerprint/5"
+    assert quiddity.correspond(previous, recognition)["verdict"] == "changed"
     same = quiddity.correspond(stored, stored)
     assert same["verdict"] == "unchanged"
 
@@ -261,8 +266,8 @@ def test_capabilities_version_and_console_script():
     assert not importlib.metadata.requires("quiddity")
     assert importlib.metadata.metadata("quiddity")["Requires-Python"] == ">=3.11"
     caps = quiddity.capabilities()
-    assert caps["evidence"] == "quiddity-rust/evidence/1"
-    assert caps["fingerprints"] == "quiddity-rust/fingerprint/5"
+    assert caps["evidence"] == "quiddity-rust/evidence/2"
+    assert caps["fingerprints"] == "quiddity-rust/fingerprint/6"
     assert caps["pmi_json_import"] is True
     assert caps == json.loads(cli("capabilities").stdout)
     executable = Path(sys.executable).parent / ("quiddity.exe" if os.name == "nt" else "quiddity")
@@ -289,16 +294,41 @@ def test_nist_ctc_counts():
         if os.environ.get("QUIDDITY_CORPUS_REQUIRED"):
             pytest.fail("QUIDDITY_CORPUS_REQUIRED requires QUIDDITY_CORPUS")
         pytest.skip("set QUIDDITY_CORPUS for NIST CTC counts")
-    # Counts frozen from the existing Rust caller-space evidence snapshot, independently
-    # of this binding. This also checks every feature's face evidence on the five CTC parts.
-    snapshot = json.loads(gzip.decompress((FIXTURES / "rust-snapshot/recognition_evidence.json.gz").read_bytes()))
-    cases = [item for item in snapshot if item["file"].startswith("nist/nist_ctc_")]
+    # The caller-space family counts from recognition_evidence.json.gz at ce7ed62a,
+    # before the full replay snapshots were retired in d3e9cc30. The corpus summary
+    # counts published records, which merge some of these families.
+    cases = {
+        "nist/nist_ctc_01_asme1_rd.stp": {
+            "blends": 3, "chamfers": 3, "fillet_chains": 36, "fillet_groups": 5, "fillets": 36,
+            "hole_patterns": 2, "holes": 10, "oriented_chamfers": 4, "plates": 1,
+            "polygonal_bosses": 1, "section_recesses": 4, "slots": 2, "step_levels": 5,
+        },
+        "nist/nist_ctc_02_asme1_rc.stp": {
+            "blends": 3, "fillet_chains": 65, "fillet_groups": 8, "fillets": 113,
+            "freeform_surfaces": 34, "hole_patterns": 13, "holes": 85, "section_recesses": 8,
+            "step_levels": 21,
+        },
+        "nist/nist_ctc_03_asme1_rc.stp": {
+            "blends": 8, "chamfers": 6, "fillet_chains": 19, "fillet_groups": 5, "fillets": 19,
+            "hole_patterns": 3, "holes": 15, "risers": 2, "section_recesses": 4, "slots": 2,
+            "step_levels": 3, "thin_wall_bodies": 1,
+        },
+        "nist/nist_ctc_04_asme1_rd.stp": {
+            "blends": 3, "chamfers": 8, "fillet_chains": 42, "fillet_groups": 10, "fillets": 130,
+            "hole_patterns": 12, "holes": 56, "oriented_chamfers": 4, "risers": 2,
+            "section_recesses": 4, "slots": 6, "step_levels": 24,
+        },
+        "nist/nist_ctc_05_asme1_rd.stp": {
+            "blends": 3, "chamfers": 4, "fillet_chains": 14, "fillet_groups": 2, "fillets": 20,
+            "flats": 4, "freeform_surfaces": 9, "hole_patterns": 2, "holes": 21,
+            "section_recesses": 6, "step_levels": 13, "turned_steps": 3,
+        },
+    }
     assert len(cases) == 5
-    for item in cases:
-        expected = Counter(feature["family"] for feature in item["view"]["Ok"]["features"])
-        actual = quiddity.evidence(str(Path(corpus) / item["file"]))
-        assert Counter(feature["family"] for feature in actual["features"]) == expected, item["file"]
-        recognised = quiddity.recognise(str(Path(corpus) / item["file"]))
+    for file, expected in cases.items():
+        actual = quiddity.evidence(str(Path(corpus) / file))
+        assert Counter(feature["family"] for feature in actual["features"]) == expected, file
+        recognised = quiddity.recognise(str(Path(corpus) / file))
         assert recognised["document"]["face_count"] == actual["face_count"]
 
 

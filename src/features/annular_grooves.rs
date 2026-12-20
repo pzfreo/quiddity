@@ -485,7 +485,7 @@ mod tests {
             assert_eq!(records.len(), 1);
             assert_eq!(records[0].faces, [2, 3, 4]);
             assert_eq!(records[0].evidence_status, EvidenceStatus::Verified);
-            assert_eq!(doc.schema_version, "quiddity-rust/recognition/6");
+            assert_eq!(doc.schema_version, "quiddity-rust/recognition/7");
             for (family, wall) in [("holes", 2), ("bosses", 4)] {
                 let legacy: Vec<_> = doc
                     .records
