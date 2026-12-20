@@ -120,6 +120,178 @@ mod manifest {
             };
         }
 
+        #[test]
+        fn zero_products() {
+            let header = TRANSLATED.split_once("DATA;").unwrap().0;
+            check_refusal(
+                &format!("{header}DATA;#1=CARTESIAN_POINT('',(0.,0.,0.));ENDSEC;END-ISO-10303-21;"),
+                "no solid or shell with faces",
+            );
+        }
+
+        refused!(
+            w_asm_frame_pt_dir,
+            "#15 = AXIS2_PLACEMENT_3D('',#16,#17,#18);",
+            "#15 = AXIS2_PLACEMENT_3D('',#17,#17,#18);",
+            "was dropped"
+        );
+        refused!(
+            w_axis_dir_point,
+            "#51 = AXIS2_PLACEMENT_3D('',#52,#53,#54);",
+            "#51 = AXIS2_PLACEMENT_3D('',#52,#52,#54);",
+            "was dropped"
+        );
+        refused!(
+            w_axis_loc_dir,
+            "#51 = AXIS2_PLACEMENT_3D('',#52,#53,#54);",
+            "#51 = AXIS2_PLACEMENT_3D('',#53,#53,#54);",
+            "was dropped"
+        );
+        refused!(
+            w_brep_face,
+            "#33 = MANIFOLD_SOLID_BREP('',#34);",
+            "#33 = MANIFOLD_SOLID_BREP('',#35);",
+            "was dropped"
+        );
+        refused!(
+            w_cyl_frame_point,
+            "#90 = CYLINDRICAL_SURFACE('',#91,2.);",
+            "#90 = CYLINDRICAL_SURFACE('',#92,2.);",
+            "was dropped"
+        );
+        refused!(
+            w_edge_curve_vertex,
+            "#39 = EDGE_CURVE('',#40,#42,#44,.T.);",
+            "#39 = EDGE_CURVE('',#40,#42,#40,.T.);",
+            "was dropped"
+        );
+        refused!(
+            w_edge_vertex_point,
+            "#39 = EDGE_CURVE('',#40,#42,#44,.T.);",
+            "#39 = EDGE_CURVE('',#41,#42,#44,.T.);",
+            "was dropped"
+        );
+        refused!(
+            w_face_bound_edge,
+            "#36 = FACE_BOUND('',#37,.F.);",
+            "#36 = FACE_BOUND('',#38,.F.);",
+            "was dropped"
+        );
+        refused!(
+            w_face_surface_curve,
+            "#35 = ADVANCED_FACE('',(#36),#50,.F.);",
+            "#35 = ADVANCED_FACE('',(#36),#45,.F.);",
+            "was dropped"
+        );
+        refused!(
+            w_line_dir_point,
+            "#45 = LINE('',#46,#47);",
+            "#45 = LINE('',#46,#46);",
+            "was dropped"
+        );
+        refused!(
+            w_line_dir_unit,
+            "#45 = LINE('',#46,#47);",
+            "#45 = LINE('',#46,#20);",
+            "was dropped"
+        );
+        refused!(
+            w_line_pnt_dir,
+            "#45 = LINE('',#46,#47);",
+            "#45 = LINE('',#48,#47);",
+            "was dropped"
+        );
+        refused!(
+            w_oriented_edge_loop,
+            "#38 = ORIENTED_EDGE('',*,*,#39,.F.);",
+            "#38 = ORIENTED_EDGE('',*,*,#37,.F.);",
+            "was dropped"
+        );
+        refused!(
+            w_pcurve_rep_surface,
+            "#49 = PCURVE('',#50,#55);",
+            "#49 = PCURVE('',#50,#50);",
+            "was dropped"
+        );
+        refused!(
+            w_plane_point,
+            "#50 = PLANE('',#51);",
+            "#50 = PLANE('',#52);",
+            "was dropped"
+        );
+        refused!(
+            w_rep_item_ctx,
+            "#32 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#11,#33),#699);",
+            "#32 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#11,#33),#20);",
+            "was dropped"
+        );
+        refused!(
+            w_shell_face_bound,
+            "#34 = CLOSED_SHELL('',(#35,#155,#355,#405,#459,#584,#611,#638,#665,#692)",
+            "#34 = CLOSED_SHELL('',(#36,#155,#355,#405,#459,#584,#611,#638,#665,#692)",
+            "was dropped"
+        );
+        refused!(
+            w_surfcurve_pcurve_line,
+            "#44 = SURFACE_CURVE('',#45,(#49,#61),.PCURVE_S1.);",
+            "#44 = SURFACE_CURVE('',#45,(#45,#61),.PCURVE_S1.);",
+            "was dropped"
+        );
+        refused!(
+            w_vector_dir_point,
+            "#47 = VECTOR('',#48,1.);",
+            "#47 = VECTOR('',#46,1.);",
+            "was dropped"
+        );
+        refused!(
+            w_vertex_ctx,
+            "#40 = VERTEX_POINT('',#41);",
+            "#40 = VERTEX_POINT('',#19);",
+            "was dropped"
+        );
+        refused!(
+            w_vertex_dir,
+            "#40 = VERTEX_POINT('',#41);",
+            "#40 = VERTEX_POINT('',#48);",
+            "was dropped"
+        );
+        refused!(
+            w_vertex_frame,
+            "#40 = VERTEX_POINT('',#41);",
+            "#40 = VERTEX_POINT('',#51);",
+            "was dropped"
+        );
+        refused!(
+            w_vertex_product_def,
+            "#40 = VERTEX_POINT('',#41);",
+            "#40 = VERTEX_POINT('',#5);",
+            "was dropped"
+        );
+        refused!(
+            n_axis_to_ctx,
+            "#51 = AXIS2_PLACEMENT_3D('',#52,#53,#54);",
+            "#51 = AXIS2_PLACEMENT_3D('',#52,#19,#54);",
+            "was dropped"
+        );
+        refused!(
+            n_line_to_ctx,
+            "#45 = LINE('',#46,#47);",
+            "#45 = LINE('',#46,#19);",
+            "was dropped"
+        );
+        refused!(
+            n_pcurve_ctx_unit,
+            "#55 = DEFINITIONAL_REPRESENTATION('',(#56),#60);",
+            "#55 = DEFINITIONAL_REPRESENTATION('',(#56),#20);",
+            "was dropped"
+        );
+        refused!(
+            n_vertex_to_product,
+            "#40 = VERTEX_POINT('',#41);",
+            "#40 = VERTEX_POINT('',#7);",
+            "was dropped"
+        );
+
         refused!(shell_string, "(#35,#155,", "('f',#155,", "#34 CLOSED_SHELL");
         refused!(
             circle_radius,
