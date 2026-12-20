@@ -191,7 +191,8 @@ impl Batch {
         let (_, mut report) = step_io::read(file.as_bytes()).unwrap();
         if self.repair {
             let graph = step_io::parser::parse(file.as_bytes()).unwrap();
-            if let Some((fixed, _)) = leniency::repair(file.as_bytes(), &graph, &report, 0) {
+            if let Some((fixed, _)) = leniency::repair(file.as_bytes(), &graph, &report, (0, None))
+            {
                 report = step_io::read(fixed.as_slice()).unwrap().1;
             }
         }

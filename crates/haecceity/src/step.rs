@@ -2646,7 +2646,7 @@ impl Parsed {
         model: m::StepModel,
         report: step_io::Report,
         retry: Option<leniency::PlainVoids>,
-        manifest_source_max: Option<u64>,
+        manifest_source_max: Option<(u64, Option<u64>)>,
     ) -> Result<Parsed, StepError> {
         let parse_error = |e| StepError::Parse(crate::p21::parse_message(bytes, &e));
         let mut stream = step_io::parser::stream(bytes).map_err(parse_error)?;

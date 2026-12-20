@@ -476,14 +476,10 @@ struct Hashed<R> {
     inner: R,
     hash: Sha256,
     size: u64,
-    prelude: Option<Vec<u8>>,
 }
 impl<R: Read> Read for Hashed<R> {
     fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
         let n = self.inner.read(b)?;
-        if let Some(prefix) = &mut self.prelude {
-            prefix.extend_from_slice(&b[..n]);
-        }
         self.hash.update(&b[..n]);
         self.size += n as u64;
         Ok(n)
@@ -578,6 +574,7 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
     let mut findings = wire::Findings::default();
     let mut unresolved = false;
     let mut header_end = 0;
+    let mut prelude_end = None;
     let mut data = Vec::new();
     let (size, sha256, first_pass) = {
         let mut checks = wire::Checks::default();
@@ -585,18 +582,12 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
             inner: decoded(&mut reader, gzip),
             hash: Sha256::new(),
             size: 0,
-            prelude: Some(Vec::new()),
         };
-        // Opening step-io's stream checks the original HEADER through DATA;.
-        // Replay its bounded read-ahead without seeking, decoding or hashing twice.
-        step_io::parser::stream(source.by_ref().take(MAX_HEADER_BYTES + 1))
-            .map_err(|e| StepError::Parse(e.to_string()))?;
-        let prefix = source.prelude.take().unwrap_or_default();
-        let input = prefix.as_slice().chain(&mut source);
-        let result = streaming::scan_structure(input, options.chunk_size, |event| {
+        let result = streaming::scan_structure(&mut source, options.chunk_size, |event| {
             match event {
                 streaming::Event::Instance(i, b) => {
                     let parse_error = |e: StepError| p21::P21Error::Parse(e.to_string());
+                    prelude_end.get_or_insert(i.gap_start);
                     let slot = index.add(i).map_err(parse_error)?;
                     let kind = index.kind(slot);
                     let retained = kind
@@ -610,7 +601,10 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
                     }
                 }
                 streaming::Event::HeaderEnd(end) => header_end = end,
-                streaming::Event::Data(start, end) => data.push([start, end]),
+                streaming::Event::Data(start, end) => {
+                    prelude_end.get_or_insert(end);
+                    data.push([start, end]);
+                }
                 streaming::Event::Header(..) => {}
             }
             Ok(())
@@ -683,7 +677,7 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
                 && index
                     .lookup(id)
                     .is_some_and(|slot| index.kind(slot) == Kind::Assembly));
-        if !lone && !assembly {
+        if !lone && !assembly && !name(e).ends_with("SHAPE_REPRESENTATION") {
             continue;
         }
         for slot in ids_of_kind(&index, references(e), Kind::context) {
@@ -994,7 +988,10 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
         shared_edges,
     } = second_pass(
         decoded(&mut reader, gzip),
-        header_end,
+        [
+            header_end,
+            prelude_end.ok_or_else(|| failure("missing DATA section"))?,
+        ],
         &mut common,
         &mut products,
         &fetches,
@@ -1012,7 +1009,13 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
     } = if plain_void || !check.is_empty() || !report.dropped.is_empty() {
         // A dropped placement frame can silently turn into identity. Share the
         // whole reader's retry, reserving ids even for records omitted here.
-        let parsed = Parsed::from_model(&bytes, model, report, None, Some(index.max_id))?;
+        let parsed = Parsed::from_model(
+            &bytes,
+            model,
+            report,
+            None,
+            Some((index.max_id, index.first_reserved)),
+        )?;
         drop(bytes);
         if products.is_empty() && !check.is_empty() {
             if let Some(read) = build_any(&parsed, Scope::Placed)? {
@@ -1099,7 +1102,7 @@ struct Fetched {
 }
 fn second_pass(
     mut reader: impl Read,
-    header_end: u64,
+    [header_end, prelude_end]: [u64; 2],
     common: &mut Common,
     products: &mut [Product],
     fetches: &[Fetch],
@@ -1108,7 +1111,7 @@ fn second_pass(
 ) -> Result<Fetched, StepError> {
     let mut events = Vec::new();
     if !no_hashes {
-        for r in std::iter::once(&[0, header_end]).chain(common.ranges.iter()) {
+        for r in &common.ranges {
             events.push((r[0], Action::Hash(0, true)));
             events.push((r[1], Action::Hash(0, false)));
         }
@@ -1134,7 +1137,18 @@ fn second_pass(
     let mut text = Vec::new();
     let mut extra = Vec::new();
     let mut edges = Vec::new();
-    let mut at = 0;
+    // Validate the original prelude through DATA; without retaining ed3 sections.
+    // Only the header participates in the common hash and its byte budget.
+    let mut header = vec![0; header_end as usize];
+    reader.read_exact(&mut header).map_err(io)?;
+    if !no_hashes {
+        hashes[0].update(&header);
+    }
+    let mut tail = reader.by_ref().take(prelude_end - header_end);
+    step_io::parser::stream(header.as_slice().chain(&mut tail))
+        .map_err(|e| StepError::Parse(e.to_string()))?;
+    std::io::copy(&mut tail, &mut std::io::sink()).map_err(io)?;
+    let mut at = prelude_end;
     let mut buffer = vec![0; CHUNK];
     for (end, action) in events {
         let mut left = end - at;

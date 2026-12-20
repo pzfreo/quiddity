@@ -1,6 +1,9 @@
 //! End-to-end oracle for the checks and repairs above step-io's wire contract.
 #![cfg(feature = "manifest")]
 
+#[path = "manifest_wire/sweep.rs"]
+mod sweep;
+
 use haecceity::{
     express::TARGET,
     p21::{self, Attribute, Complex, Document, RawEntity},

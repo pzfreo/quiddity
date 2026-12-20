@@ -280,6 +280,7 @@ pub(super) struct Index {
     order: Option<Vec<u32>>,
     count: usize,
     pub(super) max_id: u64,
+    pub(super) first_reserved: Option<u64>,
     last_slot: Option<u32>,
     links: Vec<Link>,
     free: u32,
@@ -321,6 +322,7 @@ impl Index {
             order: None,
             count: 0,
             max_id: 0,
+            first_reserved: None,
             last_slot: None,
             links: Vec::new(),
             free: NONE,
@@ -542,8 +544,20 @@ impl Index {
             // Remove placeholders, without promoting every raw reference in
             // unsupported metadata to a suspect shape dependency.
             let entries = &self.entries;
-            for slot in self.dense.pages.iter_mut().flatten() {
+            // A plain void repair allocates consecutive ids above max_id.
+            // Even metadata omitted from the placement file can reserve one.
+            self.first_reserved = self
+                .sparse
+                .keys()
+                .copied()
+                .filter(|&id| id > self.max_id)
+                .min();
+            for (id, slot) in self.dense.pages.iter_mut().flatten().enumerate() {
                 if *slot != NONE && !entries.get(*slot).present() {
+                    if id as u64 > self.max_id {
+                        self.first_reserved =
+                            Some(self.first_reserved.unwrap_or(u64::MAX).min(id as u64));
+                    }
                     *slot = NONE;
                 }
             }

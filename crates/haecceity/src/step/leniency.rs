@@ -107,7 +107,7 @@ pub(super) fn repair(
     bytes: &[u8],
     graph: &impl RecordGraph,
     report: &step_io::Report,
-    source_max: u64,
+    (source_max, reserved): (u64, Option<u64>),
 ) -> Option<(Vec<u8>, PlainVoids)> {
     let mut edit = Edit::new();
     let mut plain = PlainVoids::new();
@@ -168,7 +168,10 @@ pub(super) fn repair(
     let doc = Document::parse(bytes.to_vec()).ok()?;
     let written = doc.apply_above(&edit, source_max).ok()?;
     // An added wrapper must not accidentally resolve an existing dangling reference.
-    let free = written.ids.values().all(|&id| doc.referrers(id).is_empty());
+    let free = written
+        .ids
+        .values()
+        .all(|&id| Some(id) != reserved && doc.referrers(id).is_empty());
     free.then_some((written.bytes, plain))
 }
 
