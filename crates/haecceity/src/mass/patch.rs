@@ -104,11 +104,16 @@ fn spatial_side(s: &NurbsSurface, side: usize, edge: &Edge, ascending: bool, gap
     } else {
         (edge.end, edge.start)
     };
-    if a == b {
-        return false;
-    }
     if let Curve::Nurbs(c) = &edge.curve {
-        if !clamped(c.knots(), c.degree()) || c.is_closed() {
+        // Coincident ends do not determine the direction of a rim. Only a
+        // whole turn in the matching sense can cover a closed spline side.
+        if !clamped(c.knots(), c.degree())
+            || c.is_closed() != (a == b)
+            || c.is_closed()
+                && (!edge.is_closed()
+                    || ascending != edge.same_sense
+                    || c.control_points().iter().all(|&q| q == a))
+        {
             return false;
         }
         // A rational endpoint evaluated as (w P)/w can differ from P by an ulp.
@@ -122,7 +127,9 @@ fn spatial_side(s: &NurbsSurface, side: usize, edge: &Edge, ascending: bool, gap
                 c.control_points()[i] == point(i) && c.weights()[i] == s.weights[u][v]
             })
         {
-            return true;
+            // Outside the narrow-band guard, preserve the established
+            // closed-boundary walk and its rounding (e.g. string_post).
+            return !c.is_closed() || trim::has_narrow_band(s);
         }
     }
     if start != a || end != b || !straight((0..count).map(point), a, b) {

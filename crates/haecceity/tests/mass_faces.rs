@@ -2526,3 +2526,67 @@ fn small_split_errors_at_a_bend_accumulate_across_the_boundary() {
         relative(part.face_moments(0).unwrap().area, exact, 1e-11);
     }
 }
+
+/// Both closed rims reproduce the spline's full knot vectors, poles and
+/// weights. The two uses of the seam run in opposite directions.
+#[test]
+fn closed_spline_rims_bound_a_whole_chamfer() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/chamfer_sweep_caps.step.gz");
+    let part = read_step_file(&path).unwrap();
+    // Independent de Boor integration of the STEP trim, Gauss orders 8 and 12
+    // on each of 604 spans. The solid reference is springrep 2.3.0's.
+    let [area, flux] = part.face_mass(3).unwrap();
+    relative(area, 6.147_996_493_270_569, 1e-11);
+    relative(flux, -4.123_412_722_177_31, 1e-11);
+    relative(part.face_moments(3).unwrap().area, area, 1e-11);
+    let (v, a) = part.solid_mass(0).unwrap();
+    relative(v, 178.645_241_507_200_2, 1e-9);
+    relative(a, 202.006_420_150_561_4, 1e-9);
+}
+
+#[test]
+fn fitted_rims_need_not_project_into_the_corner_rectangle() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/chamfer_repeated_knot.step.gz");
+    let part = read_step_file(&path).unwrap();
+    // The corner-tangent projection puts the first vertex at u = 1.026...
+    // De Boor on the file's actual pcurves and all 390 surface spans,
+    // Gauss orders 8 and 12. Solid V and A from springrep 2.3.0.
+    let [area, flux] = part.face_mass(6).unwrap();
+    relative(area, 31.276_317_089_326_78, 1e-11);
+    relative(flux, -84.892_451_073_891_13, 1e-11);
+    relative(part.face_moments(6).unwrap().area, area, 1e-11);
+    let (v, a) = part.solid_mass(0).unwrap();
+    relative(v, 2_560.159_285_020_757, 1e-9);
+    relative(a, 1_281.519_283_947_129_7, 1e-9);
+
+    // Keep the same vertices and pcurves but bow a 3D master away from
+    // the patch. A local pcurve alone cannot authorize the answer.
+    let bytes =
+        haecceity::step::decode_step_file_bytes(&path, std::fs::read(&path).unwrap()).unwrap();
+    let step = String::from_utf8(bytes).unwrap();
+    let changed = step.replace(
+        "#1953=CARTESIAN_POINT('',(0.0,",
+        "#1953=CARTESIAN_POINT('',(0.01,",
+    );
+    assert_ne!(step, changed);
+    let part = haecceity::read_step(changed.as_bytes()).unwrap();
+    assert!(part.face_mass(6).is_none());
+}
+
+#[test]
+fn fitted_rims_on_a_rational_strip_without_an_affine_chart() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/fillet_repeated_knot.step.gz");
+    let part = read_step_file(&path).unwrap();
+    // Rational de Boor, Gauss orders 12 and 16 on each of 262 spans
+    // with the end trims integrated separately. Solid from springrep 2.3.0.
+    let [area, flux] = part.face_mass(6).unwrap();
+    relative(area, 27.358_017_731_646_7, 1e-11);
+    relative(flux, -79.659_784_018_919_26, 1e-11);
+    relative(part.face_moments(6).unwrap().area, area, 1e-11);
+    let (v, a) = part.solid_mass(0).unwrap();
+    relative(v, 2_567.428_547_668_121, 1e-9);
+    relative(a, 1_286.029_735_486_653_2, 1e-9);
+}
