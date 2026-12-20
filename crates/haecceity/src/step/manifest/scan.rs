@@ -493,6 +493,11 @@ fn decoded<'a, R: Read + 'a>(reader: &'a mut R, gzip: bool) -> Box<dyn Read + 'a
     }
 }
 
+// Rust also accepts .5 and -.5, but STEP requires a digit before the dot.
+fn ordinary_real(v: &str) -> bool {
+    !v.trim_start_matches(['+', '-']).starts_with('.') && v.parse::<f64>().is_ok_and(f64::is_finite)
+}
+
 // A fast path for the many points and directions that would otherwise be
 // omitted with their shells. Only skip integers the reader can promote
 // exactly. Unusual spellings go through step-io and the usual repair.
@@ -525,7 +530,7 @@ fn ordinary_coordinates(bytes: &[u8]) -> bool {
         i < 3
             && std::str::from_utf8(v.trim_ascii()).is_ok_and(|v| {
                 if v.contains('.') {
-                    v.parse::<f64>().is_ok_and(f64::is_finite)
+                    ordinary_real(v)
                 } else {
                     v.parse::<i64>().is_ok_and(leniency::exact_real)
                 }
@@ -547,6 +552,82 @@ fn quoted_coordinate_labels_stay_on_fast_path() {
     assert!(!ordinary_coordinates(
         b"#44=CARTESIAN_POINT('a,b,(0.,0.,1.));"
     ));
+}
+
+// Repeated records differ mostly in labels, reference ids and measures. Cache
+// the EXPRESS check by syntax, retaining list lengths, enum names and numeric
+// kinds. A violation only selects the component for the reader's drop check.
+#[derive(Default)]
+struct RecordChecks {
+    key: Vec<u8>,
+    cache: HashMap<Vec<u8>, bool>,
+}
+
+impl RecordChecks {
+    fn suspect(
+        &mut self,
+        mut b: &[u8],
+        id: u64,
+        retained: Option<&RawEntity>,
+    ) -> Result<bool, StepError> {
+        let original = b;
+        let key = &mut self.key;
+        key.clear();
+        while let Some((&c, rest)) = b.split_first() {
+            match c {
+                b'#' => {
+                    // The structure scanner already parsed every id as u64.
+                    key.push(c);
+                    b = rest;
+                    while b.first().is_some_and(u8::is_ascii_digit) {
+                        b = &b[1..];
+                    }
+                }
+                b'\'' => {
+                    key.extend_from_slice(b"''");
+                    b = &b[p21::string_end(b, 0).unwrap_or(b.len())..];
+                }
+                b'/' | b'"' => {
+                    key.extend_from_slice(b);
+                    break;
+                }
+                b'+' | b'-' | b'0'..=b'9' if matches!(key.last(), Some(b'(' | b',')) => {
+                    let end = b
+                        .iter()
+                        .position(|c| matches!(c, b',' | b')'))
+                        .unwrap_or(b.len());
+                    let value = &b[..end];
+                    if value.contains(&b'.') && std::str::from_utf8(value).is_ok_and(ordinary_real)
+                    {
+                        key.extend_from_slice(b"0.");
+                    } else {
+                        key.extend_from_slice(value);
+                    }
+                    b = &b[end..];
+                }
+                _ => {
+                    key.push(c);
+                    b = rest;
+                }
+            }
+        }
+        if let Some(&suspect) = self.cache.get(key) {
+            return Ok(suspect);
+        }
+        let parsed;
+        let entity = if let Some(e) = retained {
+            e
+        } else {
+            parsed = record(original, id)?;
+            &parsed
+        };
+        // References are resolved by the index, not by this local value check.
+        let suspect = !crate::express::validate(entity, &|_| Some(Vec::new())).is_empty();
+        if key.len() <= 512 && self.cache.len() < 1024 {
+            self.cache.insert(key.clone(), suspect);
+        }
+        Ok(suspect)
+    }
 }
 
 // A representation need not belong to a product (e.g. an assembly frame).
@@ -591,28 +672,33 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
     let mut suspect = Vec::new();
     let mut header_end = 0;
     let mut data = Vec::new();
-    let (size, sha256) = {
+    let (size, sha256, first_pass) = {
+        let mut checks = RecordChecks::default();
         let mut source = Hashed {
             inner: decoded(&mut reader, gzip),
             hash: Sha256::new(),
             size: 0,
         };
-        streaming::scan_structure(&mut source, options.chunk_size, |event| {
+        let result = streaming::scan_structure(&mut source, options.chunk_size, |event| {
             match event {
                 streaming::Event::Instance(i, b) => {
-                    let slot = index
-                        .add(i)
-                        .map_err(|e| p21::P21Error::Parse(e.to_string()))?;
+                    let parse_error = |e: StepError| p21::P21Error::Parse(e.to_string());
+                    let slot = index.add(i).map_err(parse_error)?;
                     let kind = index.kind(slot);
-                    if kind.retained() {
-                        graph.insert(
-                            i.id,
-                            record(b, i.id).map_err(|e| p21::P21Error::Parse(e.to_string()))?,
-                        );
-                    } else if matches!(kind, Kind::Point | Kind::Direction)
-                        && !ordinary_coordinates(b)
+                    let retained = kind
+                        .retained()
+                        .then(|| record(b, i.id))
+                        .transpose()
+                        .map_err(parse_error)?;
+                    if !(matches!(kind, Kind::Point | Kind::Direction) && ordinary_coordinates(b))
+                        && checks
+                            .suspect(b, i.id, retained.as_ref())
+                            .map_err(parse_error)?
                     {
                         suspect.push(slot);
+                    }
+                    if let Some(e) = retained {
+                        graph.insert(i.id, e);
                     }
                 }
                 streaming::Event::HeaderEnd(end) => header_end = end,
@@ -620,10 +706,17 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
                 streaming::Event::Header(..) => {}
             }
             Ok(())
-        })
-        .map_err(|e| StepError::Parse(e.to_string()))?;
-        (source.size, digest(source.hash))
+        });
+        (source.size, digest(source.hash), result)
     };
+    if let Err(e) = first_pass {
+        // Get the original line, column and snippet, even for an unowned record.
+        reader.seek(SeekFrom::Start(0)).map_err(io)?;
+        step_io::parser::stream(decoded(&mut reader, gzip))
+            .and_then(|mut s| s.try_for_each(|r| r.map(drop)))
+            .map_err(|e| StepError::Parse(e.to_string()))?;
+        return Err(StepError::Parse(e.to_string()));
+    }
     if header_end > MAX_HEADER_BYTES {
         return Err(StepError::Limit(format!(
             "manifest header exceeds {MAX_HEADER_BYTES} bytes"
