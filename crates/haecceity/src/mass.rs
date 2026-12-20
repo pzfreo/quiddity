@@ -2907,6 +2907,145 @@ impl Part {
                 .map(|line| line.1)
                 .find(|&c| (lo - c).abs() < 1e-6 || (hi - c).abs() < 1e-6)
         };
+        // Changing the lower limit adds a function of v alone to G. On a
+        // closed rectangle the two vertical sides traverse exactly the same
+        // v interval in opposite directions. Require native, gapless UV lines
+        // (including a line stored as a spline). One missing native curve
+        // leaves the original reference, even on a mixed trim.
+        // A dense edge may resolve detail its opposite misses (#744). Only
+        // move that work on a gently warped bilinear patch: verify the whole
+        // polynomial control net before trusting the opposite side's rule.
+        let cheaper_u = || {
+            let boundary = boundary?;
+            let Surface::Freeform {
+                surface: s,
+                kind: "BSPLINE",
+            } = surface
+            else {
+                return None;
+            };
+            if first != outer
+                || exterior.is_some()
+                || !lines.is_empty()
+                || spans != (f64::INFINITY, f64::INFINITY)
+                || pu
+                || pv
+                || s.degree_u.max(s.degree_v) > 5
+            {
+                return None;
+            }
+            let mut dense = None;
+            let mut other = 0;
+            for (i, lp) in fc.loops.iter().enumerate() {
+                let mut last = None;
+                let mut begin = None;
+                let mut previous_axis = None;
+                if lp.edges.len() != 4 {
+                    return None;
+                }
+                for &(edge, forward) in &lp.edges {
+                    let trim = boundary.edges.get(&edge)?;
+                    let curve = trim.native_curve()?;
+                    let (a, b) = trim.interval;
+                    let (a, b) = if forward { (a, b) } else { (b, a) };
+                    let (p, q) = (curve.value(a), curve.value(b));
+                    let fixed = usize::from(p[0] != q[0]);
+                    if last.is_some_and(|end| end != p)
+                        || previous_axis == Some(fixed)
+                        || p[fixed] != q[fixed]
+                        || p[1 - fixed] == q[1 - fixed]
+                        || f64::EPSILON * a.abs().max(b.abs()) > 1e-12 * (b - a).abs()
+                    {
+                        return None;
+                    }
+                    begin.get_or_insert(p);
+                    last = Some(q);
+                    previous_axis = Some(fixed);
+                    match curve {
+                        Curve::Line { dir, .. } if dir[fixed] == 0. => {
+                            if fixed == 0 {
+                                other += trim.nodes()?.len() - 1;
+                            }
+                        }
+                        Curve::Nurbs(c) if i == outer && fixed == 0 && dense.is_none() => {
+                            let pts = c.control_points();
+                            let k = c.knots();
+                            let d = c.degree();
+                            if d > 3
+                                || !c.weights().iter().all(|&w| w == c.weights()[0])
+                                || !pts.iter().all(|x| x[0] == p[0])
+                            {
+                                return None;
+                            }
+                            // Every derivative control must have the chord's velocity.
+                            let speed = (q[1] - p[1]) / (b - a);
+                            for (j, pair) in pts.windows(2).enumerate() {
+                                let rate = d as f64 * (pair[1][1] - pair[0][1])
+                                    / (k[j + d + 1] - k[j + 1]);
+                                if !(1. - 1e-12..=1. + 1e-12).contains(&(rate / speed)) {
+                                    return None;
+                                }
+                            }
+                            dense = Some((p[0], trim.nodes()?.len() - 1));
+                        }
+                        _ => return None,
+                    }
+                }
+                if last != begin {
+                    return None;
+                }
+            }
+            let (u, panels) = dense?;
+            // At fixed u the primitive vanishes there. Require that one
+            // side to cost at least four times all other dv panels together.
+            if u == start.0
+                || panels < 4 * other
+                || !s.weights.iter().flatten().all(|&w| w == s.weights[0][0])
+            {
+                return None;
+            }
+            // Greville coordinates reproduce a bilinear map. Exclude short
+            // spans that could amplify control rounding into a sharp ridge.
+            let coordinates = |k: &[f64], d: usize| {
+                let n = k.len() - d - 1;
+                let spans = &k[d..=n];
+                let largest = spans.windows(2).map(|w| w[1] - w[0]).fold(0., f64::max);
+                if d == 0
+                    || k[0] != k[d]
+                    || k[n] != k[n + d]
+                    || !spans.windows(2).all(|w| w[1] - w[0] >= 0.5 * largest)
+                {
+                    return None;
+                }
+                let unit = |x: &f64| (x - k[d]) / (k[n] - k[d]);
+                let mean = |w: &[f64]| w.iter().map(unit).sum::<f64>() / d as f64;
+                Some(k[1..n + d].windows(d).map(mean).collect::<Vec<_>>())
+            };
+            let us = coordinates(&s.knots_u, s.degree_u)?;
+            let vs = coordinates(&s.knots_v, s.degree_v)?;
+            let rows = &s.control_points;
+            let (a, b) = (&rows[0], rows.last()?);
+            let x = geom::sub(b[0], a[0]);
+            let y = geom::sub(*a.last()?, a[0]);
+            let twist = geom::sub(geom::sub(*b.last()?, b[0]), y);
+            // For S = a + r x + v y + rv twist the normal differs from
+            // x cross y by at most (|x| + |y|) |twist|. Keep at least half
+            // the corner Jacobian everywhere, away from a cusp in its norm.
+            let scale = geom::norm(geom::cross(x, y)) / geom::norm(x).max(geom::norm(y));
+            if !(scale > 0. && geom::norm(twist) <= 0.25 * scale) {
+                return None;
+            }
+            for (row, r) in rows.iter().zip(us) {
+                let base = geom::add(a[0], geom::scale(x, r));
+                let delta = geom::add(y, geom::scale(twist, r));
+                for (&point, &v) in row.iter().zip(&vs) {
+                    if geom::dist(point, geom::add(base, geom::scale(delta, v))) > 1e-12 * scale {
+                        return None;
+                    }
+                }
+            }
+            Some(u)
+        };
         let reference = if along_v {
             let (lo, hi) = domain.v_range();
             [lo, hi]
@@ -2921,8 +3060,11 @@ impl Part {
         } else {
             pole.or(collapsed.0)
                 .or_else(|| inner_line(false, domain.u_range()))
+                .or_else(cheaper_u)
                 .unwrap_or(start.0)
         };
+        #[cfg(test)]
+        tests::REFERENCE.with(|r| r.set(Some(reference)));
         // Every other loop of such a face bounds a hole in it: in parameter space the face lies
         // outside it, so the loop runs clockwise (negative swept area) for a forward face. A
         // hole running the other way contradicts the face's sense, and is refused.
@@ -6043,6 +6185,407 @@ mod tests {
         INTEGRAND_EVALUATIONS.with(|n| n.set(0));
         let value = run();
         (value, INTEGRAND_EVALUATIONS.with(|n| n.get()))
+    }
+
+    thread_local! {
+        pub(super) static REFERENCE: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Review {
+        Ramp,
+        Slow,
+        Ridge,
+        Rational,
+        Turn(i8),
+        Gap,
+        Distant,
+        Compensating,
+        Uneven,
+        Native(usize),
+    }
+
+    // The two #744 reviews. The physical right edge is straight in every
+    // case. Its knots, unlike those of the opposite line, resolve the band.
+    fn review_part(case: Review, start: usize, pc: bool, hole: bool) -> Part {
+        use Review::*;
+        let mut e = Entities::new();
+        let (d, c, b, g, w) = (
+            1. / 2048.,
+            49. / 128.,
+            7. / 8.,
+            2f64.powi(-24),
+            2f64.powi(-40),
+        );
+        let z = if matches!(case, Ramp | Slow | Ridge) {
+            0.
+        } else {
+            1.
+        };
+        let a = 17. * g / 64.;
+        let vks = match case {
+            Ramp => vec![0., 17. / 64. - d, 17. / 64. + d, 1.],
+            Ridge => vec![0., 0.5 - d, 0.5, 0.5 + d, 1.],
+            Turn(_) => vec![0., b - g, b + g, 1.],
+            Gap => vec![0., a, a + g / 1024., 1.],
+            Distant => vec![0., 1e-12, 1.],
+            Compensating => vec![
+                0.,
+                2f64.powi(-54),
+                0.7666015625,
+                0.7666015625 + 1. / 4096.,
+                1.,
+            ],
+            _ => vec![0., 1.],
+        };
+        let mut uks: Vec<f64> = (0..=8).map(|i| i as f64 / 8.).collect();
+        if case == Uneven {
+            uks[1] = 1. / 32.;
+        }
+        if let Turn(sign) = case
+            && sign != 0
+        {
+            uks.extend([c, c + sign as f64 / 4096.]);
+            uks.sort_by(f64::total_cmp);
+        }
+        let pu = if case == Rational { 2 } else { 1 };
+        let pv = if matches!(case, Slow | Rational | Uneven) {
+            2
+        } else {
+            1
+        };
+        let ramp = |v: f64, i: usize| ((v - vks[i]) / (vks[i + 1] - vks[i])).clamp(0., 1.);
+        let point = |u: f64, v: f64| {
+            let r = match case {
+                Ramp => v + u / 4. * (ramp(v, 1) - v),
+                Ridge => {
+                    return [
+                        u,
+                        v,
+                        (1. - (2. * u - 1.).abs()) * (1. - 2048. * (v - 0.5).abs()).max(0.) / 1024.,
+                    ];
+                }
+                Turn(_) => v + 0.25 * (2. * u - 1.).max(0.) * ramp(v, 1),
+                Gap => v + 0.5 * u.min(1. - u) * (ramp(v, 1) - v),
+                Distant => v + u / 4. * (ramp(v, 0) - v),
+                Compensating => v + u.min(1. - u) / 4096. * (ramp(v, 0) - ramp(v, 2)),
+                _ => v,
+            };
+            [u, r, z]
+        };
+        let mut rows = Vec::new();
+        for i in 0..uks.len() + pu - 1 {
+            let l = uks[i.saturating_sub(1)];
+            let r = uks[i.min(uks.len() - 1)];
+            let u = if pu == 1 { r } else { (l + r) / 2. };
+            let pts = if case == Uneven {
+                // A planar bijection with a sideways interior control.
+                let x = if i == 1 { u + 1. / 128. } else { u };
+                vec![[u, 0., z], [x, 0.5, z], [u, 1., z]]
+            } else if pv == 2 {
+                // Blossom of u(1-u) at the two Greville knots. Elevate
+                // w+(1-w)v to quadratic weights before dividing the controls.
+                let alpha = u - l * r;
+                let y = if case == Slow {
+                    (1. + 127. * u) / 256.
+                } else {
+                    ((1. - alpha) * w + alpha) / (1. + w)
+                };
+                vec![[u, 0., z], [u, y, z], [u, 1., z]]
+            } else {
+                vks.iter().map(|&v| point(u, v)).collect()
+            };
+            let ids: Vec<_> = pts
+                .into_iter()
+                .map(|p| format!("#{}", e.point(p)))
+                .collect();
+            rows.push(format!("({})", ids.join(",")));
+        }
+        let numbers = |ks: &[f64]| {
+            ks.iter()
+                .map(|v| format!("{v:?}"))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let mult = |p: usize, n: usize| {
+            (0..n)
+                .map(|i| if i == 0 || i == n - 1 { p + 1 } else { 1 })
+                .map(|m| m.to_string())
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let net = format!("{pu},{pv},({}),.UNSPECIFIED.,.F.,.F.,.F.", rows.join(","));
+        let knots = format!(
+            "({}),({}),({}),({}),.UNSPECIFIED.",
+            mult(pu, uks.len()),
+            mult(pv, vks.len()),
+            numbers(&uks),
+            numbers(&vks)
+        );
+        let surf = if case == Rational {
+            let weights = vec![format!("({w:?},{:?},1.)", (1. + w) / 2.); rows.len()].join(",");
+            e.add(format!("(BOUNDED_SURFACE() B_SPLINE_SURFACE({net}) B_SPLINE_SURFACE_WITH_KNOTS({knots}) GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_SURFACE(({weights})) REPRESENTATION_ITEM('') SURFACE())"))
+        } else {
+            e.add(format!("B_SPLINE_SURFACE_WITH_KNOTS('',{net},{knots})"))
+        };
+        let top = |u: f64| {
+            if matches!(case, Turn(_)) {
+                b - (u - c).powi(2)
+            } else {
+                1.
+            }
+        };
+        let n = match case {
+            Rational | Gap => 64,
+            Uneven => 256,
+            Turn(_) => 128,
+            Distant | Compensating => 32,
+            Native(n) => n,
+            _ => 16,
+        };
+        let mut vs: Vec<_> = (0..=n).map(|i| top(1.) * i as f64 / n as f64).collect();
+        vs.extend(vks.iter().copied().filter(|&v| v < top(1.)));
+        if case == Rational {
+            vs.extend((1..=44).map(|j| 2f64.powi(-j)));
+        }
+        vs.sort_by(f64::total_cmp);
+        vs.dedup();
+        let spline = |e: &mut Entities, degree: usize, ids: Vec<usize>| {
+            let points = ids
+                .iter()
+                .map(|id| format!("#{id}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            let (ms, ks) = (mult(degree, vs.len()), numbers(&vs));
+            e.add(format!("B_SPLINE_CURVE_WITH_KNOTS('',{degree},({points}),.UNSPECIFIED.,.F.,.F.,({ms}),({ks}),.UNSPECIFIED.)"))
+        };
+        let pts = vs.iter().map(|&v| e.point(point(1., v))).collect();
+        let mut right = spline(&mut e, 1, pts);
+        let native = matches!(case, Native(_));
+        let ctx = e.add("( GEOMETRIC_REPRESENTATION_CONTEXT(2) PARAMETRIC_REPRESENTATION_CONTEXT() REPRESENTATION_CONTEXT('2D','') )".into());
+        let declare = |e: &mut Entities, spatial, uv| {
+            let def = e.add(format!("DEFINITIONAL_REPRESENTATION('',(#{uv}),#{ctx})"));
+            let p = e.add(format!("PCURVE('',#{surf},#{def})"));
+            e.add(format!("SURFACE_CURVE('',#{spatial},(#{p}),.PCURVE_S1.)"))
+        };
+        if pc || native {
+            // Give the positive control the reporter's straight cubic pcurve.
+            let degree = if native { 3 } else { 1 };
+            let mut poles = vs.clone();
+            if native {
+                poles.insert(1, 1. / (3 * n) as f64);
+                poles.insert(poles.len() - 1, 1. - 1. / (3 * n) as f64);
+            }
+            let ids = poles
+                .iter()
+                .map(|v| e.add(format!("CARTESIAN_POINT('',(1.,{v:?}))")))
+                .collect();
+            let uv = spline(&mut e, degree, ids);
+            right = declare(&mut e, right, uv);
+        }
+        let line = |e: &mut Entities, x: f64, y: f64, vertical: bool| {
+            let (dx, dy) = if vertical { (0., 1.) } else { (1., 0.) };
+            let spatial = e.line([x, y, z], [dx, dy, 0.]);
+            if !native {
+                return spatial;
+            }
+            let p = e.add(format!("CARTESIAN_POINT('',({x:?},{y:?}))"));
+            let dir = e.add(format!("DIRECTION('',({dx:?},{dy:?}))"));
+            let v = e.add(format!("VECTOR('',#{dir},1.)"));
+            let uv = e.add(format!("LINE('',#{p},#{v})"));
+            declare(e, spatial, uv)
+        };
+        let left = if case == Gap {
+            let pts = [e.point([0., g, z]), e.point([0., 1., z])];
+            e.polyline(&pts)
+        } else {
+            line(&mut e, 0., if case == Distant { 10000. } else { 0. }, true)
+        };
+        let upper = if matches!(case, Turn(_)) {
+            let [i, j, k] =
+                [[0., top(0.), z], [0.5, top(0.) + c, z], [1., top(1.), z]].map(|p| e.point(p));
+            e.add(format!("B_SPLINE_CURVE_WITH_KNOTS('',2,(#{i},#{j},#{k}),.UNSPECIFIED.,.F.,.F.,(3,3),(0.,1.),.UNSPECIFIED.)"))
+        } else {
+            line(&mut e, 0., 1., false)
+        };
+        let bottom = line(&mut e, 0., 0., false);
+        let rect = |e: &mut Entities, points: [[f64; 2]; 4], curves: [usize; 4], inner: bool| {
+            let v = points.map(|[x, y]| e.vertex([x, y, z]));
+            let mut edges = [
+                e.edge(v[0], v[1], curves[0], true),
+                e.edge(v[1], v[2], curves[1], true),
+                e.edge(v[3], v[2], curves[2], false),
+                e.edge(v[0], v[3], curves[3], false),
+            ];
+            if !inner {
+                edges.rotate_left(start);
+            }
+            let [p, q, r, s] = edges;
+            let lp = e.add(format!("EDGE_LOOP('',(#{p},#{q},#{r},#{s}))"));
+            if inner {
+                e.add(format!("FACE_BOUND('',#{lp},.F.)"))
+            } else {
+                e.add(format!("FACE_OUTER_BOUND('',#{lp},.T.)"))
+            }
+        };
+        let outer = rect(
+            &mut e,
+            [[0., 0.], [1., 0.], [1., top(1.)], [0., top(0.)]],
+            [bottom, right, upper, left],
+            false,
+        );
+        let mut bounds = format!("#{outer}");
+        if hole {
+            let curves = [
+                line(&mut e, 0.25, 0.625, false),
+                line(&mut e, 0.75, 0.625, true),
+                line(&mut e, 0.25, 0.875, false),
+                line(&mut e, 0.25, 0.625, true),
+            ];
+            let inner = rect(
+                &mut e,
+                [[0.25, 0.625], [0.75, 0.625], [0.75, 0.875], [0.25, 0.875]],
+                curves,
+                true,
+            );
+            bounds += &format!(",#{inner}");
+        }
+        let face = e.add(format!("ADVANCED_FACE('',({bounds}),#{surf},.T.)"));
+        let mm = e.add("( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) )".into());
+        let uncertainty=e.add(format!("UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-7),#{mm},'distance_accuracy_value','')"));
+        let file = e.finish(face).replace(
+            "GLOBAL_UNIT_ASSIGNED_CONTEXT",
+            &format!(
+                "GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#{uncertainty})) GLOBAL_UNIT_ASSIGNED_CONTEXT"
+            ),
+        );
+        // STEP real exponents need a decimal point and a capital E.
+        crate::step::read_step_owned(
+            file.replace("1e-12", "1.E-12")
+                .replace("e-", "E-")
+                .into_bytes(),
+        )
+        .unwrap()
+    }
+
+    // The public path can finish in patch or grid integration. Also run
+    // the actual Green walk and observe its choice before any refusal.
+    fn review_reference(p: &Part, expected: f64) -> usize {
+        REFERENCE.with(|r| r.set(None));
+        let b = p.declared_boundary(0);
+        let (_, calls) = evaluations_of(|| {
+            p.integrate_boundary_from(
+                (0, b, None),
+                None,
+                mass_density,
+                IntegralRule {
+                    components: Components::Prefix(5),
+                    observe_mass: None,
+                },
+                &mut None,
+                None,
+            )
+        });
+        assert_eq!(REFERENCE.with(|r| r.get()), Some(expected));
+        calls
+    }
+
+    fn check_review(case: Review, pc: bool, hole: bool, area: f64, flux: f64) {
+        for start in 0..2 {
+            let p = review_part(case, start, pc, hole);
+            let [a, f] = p.face_mass(0).unwrap();
+            assert!(
+                (a - area).abs() < 1e-12 && (f - flux).abs() < 1e-15,
+                "{case:?} {start}: {a} {f}"
+            );
+            review_reference(&p, start as f64);
+        }
+    }
+
+    #[test]
+    fn reference_keeps_an_unverified_spatial_trim() {
+        let part = review_part(Review::Uneven, 0, false, true);
+        assert!(part.trim_grid(0, None, false).is_none());
+        check_review(Review::Uneven, false, true, 0.875, 0.875);
+    }
+
+    #[test]
+    fn reference_preserves_the_ramp() {
+        check_review(Review::Ramp, false, false, 1., 0.);
+        check_review(Review::Ramp, true, false, 1., 0.);
+        check_review(Review::Ramp, false, true, 0.875, 0.);
+    }
+
+    #[test]
+    fn reference_preserves_the_nonlinear_inverse() {
+        for pc in [false, true] {
+            check_review(Review::Slow, pc, false, 1., 0.);
+        }
+    }
+
+    #[test]
+    fn reference_preserves_the_ridge() {
+        check_review(
+            Review::Ridge,
+            false,
+            false,
+            1.0004677180824841,
+            3. / 4194304.,
+        );
+    }
+
+    #[test]
+    fn reference_preserves_the_rational_square() {
+        check_review(Review::Rational, false, false, 1., 1.);
+    }
+
+    #[test]
+    fn reference_preserves_the_turning_edge() {
+        for sign in [-1, 0, 1] {
+            let area = 38237. / 49152.;
+            check_review(Review::Turn(sign), false, false, area, area);
+        }
+    }
+
+    #[test]
+    fn reference_preserves_the_closing_gap() {
+        check_review(Review::Gap, false, false, 1., 1.);
+        check_review(Review::Gap, false, true, 0.875, 0.875);
+    }
+
+    #[test]
+    fn reference_preserves_the_distant_line() {
+        check_review(Review::Distant, false, false, 1., 1.);
+        check_review(Review::Compensating, false, false, 1., 1.);
+    }
+
+    #[test]
+    fn reference_preserves_the_integration_budget() {
+        for start in 0..2 {
+            let p = review_part(Review::Slow, start, false, false).into_recognition_part();
+            let expected = p.face_mass(0).unwrap();
+            assert!((expected[0] - 1.).abs() < 1e-12 && expected[1] == 0.);
+            for limit in [43008, 100000, 112895, 112896] {
+                let bounded = p.with_integration_budget(limit);
+                assert_eq!(bounded.face_mass(0), Some(expected));
+                assert!(bounded.integration_budget().unwrap().refused.is_empty());
+            }
+            review_reference(&p, start as f64);
+        }
+    }
+
+    #[test]
+    fn reference_moves_only_for_a_dominant_native_side() {
+        let measure = |n, start, expected| {
+            let p = review_part(Review::Native(n), start, true, true);
+            let [a, f] = p.face_mass(0).unwrap();
+            assert!((a - 0.875).abs() < 1e-12 && (f - 0.875).abs() < 1e-12);
+            review_reference(&p, expected)
+        };
+        measure(16, 0, 0.);
+        let near = measure(256, 1, 1.);
+        let far = measure(256, 0, 1.);
+        assert!(near > 0 && far <= near * 2);
     }
 
     fn fixture_part(name: &str) -> Part {
