@@ -2675,8 +2675,13 @@ impl Parsed {
             }
             return Err(reason);
         }
-        if graph.complex_face && let Some(fixed) = leniency::mapped_faces(bytes)? {
-            drop((model, graph, report));
+        if !graph.face_edits.is_empty() {
+            drop((model, report));
+            let fixed = crate::p21::Document::parse(bytes.to_vec())
+                .and_then(|doc| doc.apply(&graph.face_edits))
+                .map_err(|e| StepError::Parse(e.to_string()))?
+                .bytes;
+            drop(graph);
             let (model, report) = step_io::read(fixed.as_slice())
                 .map_err(|e| StepError::Parse(crate::p21::parse_message(&fixed, &e)))?;
             return Self::from_model(&fixed, model, report, retry, manifest_source_max);

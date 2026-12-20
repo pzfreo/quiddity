@@ -9,38 +9,31 @@ pub(super) type PlainVoids = HashMap<u64, Vec<Option<u64>>>;
 
 /// step-io's scene silently skips complex face references. Rewrite only the
 /// exact external mapping, keeping the instance number and all four values.
-pub(super) fn mapped_faces(bytes: &[u8]) -> Result<Option<Vec<u8>>, StepError> {
-    let error = |e: crate::p21::P21Error| StepError::Parse(e.to_string());
-    let doc = Document::parse(bytes.to_vec()).map_err(error)?;
-    let mut edit = Edit::new();
-    for (id, record) in doc.iter() {
-        let RawEntity::Complex { parts, .. } = record else {
-            continue;
-        };
-        let mut leaves: Vec<_> = parts
-            .iter()
-            .filter(|p| p.name != "GEOMETRIC_REPRESENTATION_ITEM" || !p.attributes.is_empty())
-            .map(|p| (p.name.as_str(), p.attributes.as_slice()))
-            .collect();
-        leaves.sort_unstable_by_key(|p| p.0);
-        let (kind, rest) = match leaves.as_slice() {
-            [("ADVANCED_FACE", []), rest @ ..] => ("ADVANCED_FACE", rest),
-            rest => ("FACE_SURFACE", rest),
-        };
-        if let [
-            ("FACE", [bounds]),
-            ("FACE_SURFACE", [surface, sense]),
-            ("REPRESENTATION_ITEM", [name]),
-            ("TOPOLOGICAL_REPRESENTATION_ITEM", []),
-        ] = rest
-        {
-            let attrs = vec![name.clone(), bounds.clone(), surface.clone(), sense.clone()];
-            edit.replace(id, simple(kind, attrs));
-        }
+pub(super) fn mapped_face(parts: &[step_io::parser::RawEntityPart]) -> Option<RawEntity> {
+    if !parts.iter().any(|p| p.name == "FACE_SURFACE") {
+        return None;
     }
-    (!edit.is_empty())
-        .then(|| doc.apply(&edit).map(|w| w.bytes).map_err(error))
-        .transpose()
+    let mut leaves: Vec<_> = parts
+        .iter()
+        .filter(|p| p.name != "GEOMETRIC_REPRESENTATION_ITEM" || !p.attributes.is_empty())
+        .map(|p| (p.name.as_str(), p.attributes.as_slice()))
+        .collect();
+    leaves.sort_unstable_by_key(|p| p.0);
+    let (kind, rest) = match leaves.as_slice() {
+        [("ADVANCED_FACE", []), rest @ ..] => ("ADVANCED_FACE", rest),
+        rest => ("FACE_SURFACE", rest),
+    };
+    let [
+        ("FACE", [bounds]),
+        ("FACE_SURFACE", [surface, sense]),
+        ("REPRESENTATION_ITEM", [name]),
+        ("TOPOLOGICAL_REPRESENTATION_ITEM", []),
+    ] = rest
+    else {
+        return None;
+    };
+    let attrs = [name, bounds, surface, sense].map(crate::p21::attribute_from_step_io_ref);
+    Some(simple(kind, attrs.into()))
 }
 
 /// A candidate only. The assembled shell still has to pass `orient`.
