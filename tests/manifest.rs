@@ -149,6 +149,9 @@ fn whole_file_refusals_are_explicit_negative_fixture_contracts() {
 }
 // These six have no bodies. The whole-read refusals above still apply, while
 // an empty manifest is correct unless the scan finds a wire defect.
+// occt_trimmed_parabola.step has a PRODUCT, but its shape is wireframe only. By
+// decision it is in the same exception as the PMI-only files: there is nothing
+// to measure, so the scan gives an empty manifest and does not refuse.
 #[test]
 fn productless_manifest_contracts() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
