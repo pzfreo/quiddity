@@ -523,6 +523,10 @@ fn clear_of_probe(probe: &RayCaster<'_>, frame: Frame, radius: f64) -> bool {
 /// integral can depend on the extra subdivision. Keep the ray caster,
 /// slicing frame, plane pairs and cylinder silhouettes unchanged.
 fn remote_edges(rays: &RayCaster<'_>, faces: &[usize], probe: &RayCaster<'_>) -> Option<Vec<bool>> {
+    #[cfg(test)]
+    if tests::NO_FLOOR_CULLING.get() {
+        return None;
+    }
     let part = rays.part;
     if faces.is_empty()
         || part.solids.len() != 1
@@ -589,6 +593,8 @@ fn remote_edges(rays: &RayCaster<'_>, faces: &[usize], probe: &RayCaster<'_>) ->
                 * f64::EPSILON
                 * (geom::norm(frame.origin) + geom::norm(b.min) + geom::norm(b.max));
         if !clear_of_probe(probe, frame, radius + pad) {
+            #[cfg(test)]
+            tests::BORE_CONTACTS.set(tests::BORE_CONTACTS.get() + 1);
             return None;
         }
     }
@@ -630,6 +636,8 @@ impl<'a> Side<'a> {
         if let Some((probe, _)) = planar
             && let Some(remote) = remote_edges(rays, &curved_faces, probe)
         {
+            #[cfg(test)]
+            tests::REMOTE_SETS.set(tests::REMOTE_SETS.get() + 1);
             ids.retain(|&e| !remote[e]);
         }
         let edges = ids
@@ -1395,11 +1403,14 @@ fn measured_in_frame(
                     )
                 }) =>
         {
-            let edges = p.faces.iter().flat_map(|&f| p.part.face_edges(f));
-            boundary_span(p, edges, frame.z)
+            probe_support(p, frame.z)
         }
         _ => None,
     };
+    #[cfg(test)]
+    if support.is_some() {
+        tests::SUPPORTS.set(tests::SUPPORTS.get() + 1);
+    }
     let area = |h: f64| {
         if bad() || support.is_some_and(|(lo, hi)| h < lo || h > hi) {
             return [0.0, 0.0];
@@ -1797,6 +1808,57 @@ fn three_planes(n1: V3, d1: f64, n2: V3, d2: f64, n3: V3, d3: f64) -> Option<V3>
 /// undercut the span. A recess or a hole can only make this test looser.
 fn material_span(s: &Classifier<'_>, n: V3) -> Option<Span> {
     boundary_span(s.rays(), s.edge_ids().iter().copied(), n)
+}
+
+// Include the caster’s tolerance around the trims. On a cylinder the
+// surface can reach farther than its rim circles. Enclose the cylinder
+// over the entire axial span of the trims, as well as the trims themselves.
+fn probe_support(p: &RayCaster<'_>, n: V3) -> Option<Span> {
+    #[cfg(test)]
+    if tests::NO_FLOOR_CULLING.get() {
+        return None;
+    }
+    let edges = p.faces.iter().flat_map(|&f| p.part.face_edges(f));
+    let (mut lo, mut hi) = boundary_span(p, edges, n)?;
+    for &f in &p.faces {
+        let Surface::Cylinder { frame, mut radius } = p.part.faces[f].surface else {
+            continue;
+        };
+        let mut axial = (f64::INFINITY, f64::NEG_INFINITY);
+        let mut end = |point, extent| {
+            let t = geom::dot(geom::sub(point, frame.origin), frame.z);
+            axial.0 = axial.0.min(t - extent);
+            axial.1 = axial.1.max(t + extent);
+        };
+        for e in p.part.face_edges(f) {
+            let edge = &p.part.edges[e];
+            end(edge.start, 0.);
+            end(edge.end, 0.);
+            if let Curve::Circle {
+                frame: c,
+                radius: r,
+            } = edge.curve
+            {
+                radius = radius.max(r);
+                end(
+                    c.origin,
+                    r * geom::dot(c.x, frame.z).hypot(geom::dot(c.y, frame.z)),
+                );
+            }
+        }
+        if axial.0 > axial.1 {
+            return None;
+        }
+        let extent = radius * geom::dot(frame.x, n).hypot(geom::dot(frame.y, n));
+        for t in [axial.0, axial.1] {
+            let h = geom::dot(frame.origin, n) + t * geom::dot(frame.z, n);
+            let pad =
+                COORD_FLOOR + 32. * f64::EPSILON * (geom::norm(frame.origin) + t.abs() + radius);
+            lo = lo.min(h - extent - pad);
+            hi = hi.max(h + extent + pad);
+        }
+    }
+    Some((lo - p.edge_tol, hi + p.edge_tol))
 }
 
 fn boundary_span(rays: &RayCaster<'_>, edges: impl Iterator<Item = usize>, n: V3) -> Option<Span> {
@@ -3375,6 +3437,10 @@ pub(crate) mod tests {
     use super::*;
 
     thread_local! {
+        pub(super) static NO_FLOOR_CULLING: Cell<bool> = const { Cell::new(false) };
+        pub(super) static REMOTE_SETS: Cell<usize> = const { Cell::new(0) };
+        pub(super) static BORE_CONTACTS: Cell<usize> = const { Cell::new(0) };
+        pub(super) static SUPPORTS: Cell<usize> = const { Cell::new(0) };
         pub(super) static FORCE_FULL: Cell<bool> = const { Cell::new(false) };
         pub(super) static RANGED_LINES: Cell<usize> = const { Cell::new(0) };
         pub(super) static SHARED_LINES: std::cell::Cell<usize> =
@@ -4113,6 +4179,13 @@ pub(crate) mod tests {
         plate
     }
 
+    fn without_floor_culling(solid: &Classifier<'_>, probe: &Probe<'_>) -> Option<f64> {
+        NO_FLOOR_CULLING.set(true);
+        let v = common_volume(solid, probe);
+        NO_FLOOR_CULLING.set(false);
+        v
+    }
+
     #[test]
     fn floor_probe_keeps_the_tip_between_a_box_and_a_seamed_bore() {
         let plate = seam_walls(drilled_plate(
@@ -4136,6 +4209,15 @@ pub(crate) mod tests {
             assert!((v - exact).abs() < 1e-8, "{v}");
             assert!(!fills_at_most(&solid, &probe, 1e-9));
         }
+        let tool = box_part(b.min, b.max);
+        let probe = Probe::Solid(RayCaster::for_solid(&tool, 0));
+        BORE_CONTACTS.set(0);
+        REMOTE_SETS.set(0);
+        let v = common_volume(&solid, &probe).unwrap();
+        assert!(BORE_CONTACTS.get() > 0);
+        assert_eq!(REMOTE_SETS.get(), 0);
+        assert!((v - exact).abs() < 1e-8, "{v}");
+        assert!(!fills_at_most(&solid, &probe, 1e-9));
     }
 
     #[test]
@@ -4251,9 +4333,13 @@ pub(crate) mod tests {
             assert!(plate.solid_is_geometrically_valid(0));
             let solid = Classifier::for_solid(&plate, 0);
             SHARED_LINES.set(0);
+            REMOTE_SETS.set(0);
             let v = common_volume(&solid, &probe).unwrap();
+            assert!(REMOTE_SETS.get() > 0);
             assert!((v - 864.).abs() < 1e-8, "{v}");
-            SHARED_LINES.get()
+            let lines = SHARED_LINES.get();
+            assert_eq!(without_floor_culling(&solid, &probe), Some(v));
+            lines
         });
         assert!(work[1] <= 2 * work[0], "{work:?}");
     }
@@ -4290,11 +4376,52 @@ pub(crate) mod tests {
             let solid = Classifier::for_solid(&part, 0);
             let probe = Probe::Solid(RayCaster::for_solid(&moved, 0));
             SHARED_LINES.set(0);
+            SUPPORTS.set(0);
             let v = common_volume(&solid, &probe).unwrap();
+            assert_eq!(SUPPORTS.get() > 0, angle != 0.);
             assert!((v - (96. + PI)).abs() < 1e-7, "{angle}: {v}");
-            SHARED_LINES.get()
+            let lines = SHARED_LINES.get();
+            assert_eq!(without_floor_culling(&solid, &probe), Some(v));
+            lines
         });
         assert!(work[1] <= 2 * work[0] && work[2] <= 2 * work[0], "{work:?}");
+    }
+
+    #[test]
+    fn floor_probe_keeps_material_beyond_an_undersized_rim() {
+        // The oblique internal cavity makes the integrator slice normal
+        // to both axes, across the outer cylinder rather than along it.
+        let mut outer = cylinder_part(1., -3., 3.);
+        let gap = 0.99 * RayCaster::for_solid(&outer, 0).edge_tol;
+        let Surface::Cylinder { radius, .. } = &mut outer.faces[2].surface else {
+            unreachable!()
+        };
+        *radius += gap;
+        let mut inner = cylinder_part(0.2, -0.4, 0.4)
+            .transformed(&[[0.8, 0., 0.6, 0.], [0., 1., 0., 0.], [-0.6, 0., 0.8, 0.]])
+            .unwrap();
+        inner.reverse_faces(&inner.solids[0].faces.clone(), true);
+        let mut tool = compound([outer, inner]);
+        for f in &mut tool.faces {
+            f.solid = Some(0);
+        }
+        let shell = crate::brep::Solid::new((0..tool.faces.len()).collect());
+        let tool = crate::Part::new(tool.faces, tool.edges, vec![shell]);
+        let tilt = [[1., 0., 0., 0.], [0., 0.8, -0.6, 0.], [0., 0.6, 0.8, 0.]];
+        let tool = tool.transformed(&tilt).unwrap();
+        let block = box_part([-0.25, 1. + gap * 0.25, -1.], [0.25, 1. + gap * 0.75, 1.])
+            .transformed(&tilt)
+            .unwrap();
+        let solid = Classifier::for_solid(&block, 0);
+        let p = RayCaster::for_solid(&tool, 0);
+        let (_, hi) = probe_support(&p, [0., 0.8, 0.6]).unwrap();
+        assert!(hi >= 1. + gap + p.edge_tol);
+        let probe = Probe::Solid(p);
+        let expected = without_floor_culling(&solid, &probe).unwrap();
+        assert!(expected > 0., "{expected}");
+        SUPPORTS.set(0);
+        assert_eq!(common_volume(&solid, &probe), Some(expected));
+        assert!(SUPPORTS.get() > 0);
     }
 
     fn box_prism(min: V3, max: V3) -> Prism {
