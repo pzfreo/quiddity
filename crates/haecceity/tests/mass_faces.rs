@@ -2600,3 +2600,55 @@ fn a_projected_edge_leaves_a_fold_with_parallel_partials() {
         relative(moments.area, 1. / 24., 1e-9);
     }
 }
+
+/// #815. The original unsplit edge on S(u,v) = (u+v, u², 0) used to
+/// return 0.0379398867 when projection stalled on the fold at u = 0.
+#[test]
+fn an_unsplit_edge_leaving_a_fold_is_refused() {
+    use haecceity::brep::{Edge, Face, Loop};
+    use haecceity::nurbs::{NurbsCurve, NurbsSurface};
+
+    let net = [(0., 0.), (0.5, 0.), (1., 1.)]
+        .map(|(x, y)| vec![[x, y, 0.], [x + 1., y, 0.]])
+        .to_vec();
+    let surface = NurbsSurface::new(
+        2,
+        1,
+        net,
+        vec![vec![1.; 2]; 3],
+        vec![0., 0., 0., 1., 1., 1.],
+        vec![0., 0., 1., 1.],
+    )
+    .unwrap();
+    let a = [0.25, 0., 0.];
+    let mid = [0.5, 0., 0.];
+    let rim = NurbsCurve::new(
+        2,
+        vec![
+            a,
+            mid,
+            [0.75, 0., 0.],
+            [0.75, 0.125, 0.],
+            [0.75, 0.25, 0.],
+            mid,
+            a,
+        ],
+        vec![1.; 7],
+        vec![0., 0., 0., 1., 1., 2., 2., 3., 3., 3.],
+    )
+    .unwrap();
+    let curve = geom::Curve::Nurbs(rim);
+    let samples = haecceity::sampling::sample_edge(&curve, a, a, true, true);
+    let edge = Edge::new(curve, a, a, (0, 0), true, samples);
+    let mut face = Face::new(
+        geom::Surface::Freeform {
+            kind: "BSPLINE",
+            surface: Box::new(surface),
+        },
+        vec![Loop::new(vec![(0, true)])],
+    );
+    face.reversed = true;
+    let part = haecceity::Part::new(vec![face], vec![edge], vec![]);
+    // Once the panel next to the fold is split, expect the exact area 1/24 here.
+    assert!(part.face_mass(0).is_none());
+}
