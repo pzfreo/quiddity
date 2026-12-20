@@ -37,8 +37,8 @@ jobs:
       # The archived freshness test needs the same registry source as the build.
       - name: Package the locked step-io reader for test shards
         run: |
-          cd "${CARGO_HOME:-$HOME/.cargo}"
-          tar -czf "$GITHUB_WORKSPACE/reader.tar.gz" registry/src/*/step-io-0.4.0/src
+          reader=$(python3 tools/step_reader_table.py --registry-source)
+          tar -czf reader.tar.gz -C "${CARGO_HOME:-$HOME/.cargo}" "$reader"
       - name: Assert PR and main tiers cover the full nextest inventory
         id: plan
         if: inputs.os == 'ubuntu-latest'
