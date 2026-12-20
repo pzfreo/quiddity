@@ -1055,6 +1055,8 @@ fn measured_in_frame(
     } else {
         None
     };
+    #[cfg(test)]
+    let ranged = ranged.filter(|_| !tests::FORCE_FULL.get());
     let length = |h: f64, s: f64, spans: Option<&mut Vec<Span>>| {
         // One unanswered line already refuses this whole pass. Later samples
         // cannot restore an answer, and the accumulated numbers will be discarded:
@@ -1962,13 +1964,13 @@ fn probe_intervals_on(
     if state.is_none()
         && let Some(hits) = ranged.and_then(|cast| cast(origin))
     {
-        return Some(
-            hits.as_chunks::<2>()
-                .0
-                .iter()
-                .map(|[a, b]| (a.t, b.t))
-                .collect(),
-        );
+        let (pairs, remainder) = hits.as_chunks::<2>();
+        if !remainder.is_empty() {
+            return None;
+        }
+        #[cfg(test)]
+        tests::RANGED_LINES.set(tests::RANGED_LINES.get() + 1);
+        return Some(pairs.iter().map(|[a, b]| (a.t, b.t)).collect());
     }
     intervals_on(rays, origin, dir, reach, state)
 }
@@ -3225,6 +3227,8 @@ pub(crate) mod tests {
     use super::*;
 
     thread_local! {
+        pub(super) static FORCE_FULL: Cell<bool> = const { Cell::new(false) };
+        pub(super) static RANGED_LINES: Cell<usize> = const { Cell::new(0) };
         pub(super) static SHARED_LINES: std::cell::Cell<usize> =
             const { std::cell::Cell::new(0) };
         pub(super) static THREE_PLANES: std::cell::Cell<usize> =
@@ -3987,24 +3991,33 @@ pub(crate) mod tests {
     // Join the swept cylinder's two rim loops with a seam, as on a
     // periodic wall represented by a single rectangular trim.
     fn seamed_wall() -> crate::Part {
-        let mut part = cylinder_part(2., 0., 2.);
-        let wall = part
-            .faces
-            .iter_mut()
-            .find(|f| matches!(f.surface, Surface::Cylinder { .. }))
-            .unwrap();
-        let [top, bottom] = [0, 1].map(|k| wall.loops[k].edges[0]);
-        let [a, b] = [bottom, top].map(|(e, _)| &part.edges[e]);
-        let seam = part.edges.len();
-        part.edges
-            .push(line_edge(a.start, b.start, (a.vertices.0, b.vertices.0)));
-        wall.loops = vec![crate::brep::Loop::new(vec![
-            bottom,
-            (seam, true),
-            top,
-            (seam, false),
-        ])];
+        seam_walls(cylinder_part(2., 0., 2.))
+    }
+
+    fn seam_walls(mut part: crate::Part) -> crate::Part {
+        for wall in &mut part.faces {
+            if !matches!(wall.surface, Surface::Cylinder { .. }) {
+                continue;
+            }
+            let [top, bottom] = [0, 1].map(|k| wall.loops[k].edges[0]);
+            let [a, b] = [bottom, top].map(|(e, _)| &part.edges[e]);
+            let seam = part.edges.len();
+            part.edges
+                .push(line_edge(a.start, b.start, (a.vertices.0, b.vertices.0)));
+            wall.loops = vec![crate::brep::Loop::new(vec![
+                bottom,
+                (seam, true),
+                top,
+                (seam, false),
+            ])];
+        }
         crate::Part::new(part.faces, part.edges, part.solids)
+    }
+
+    fn wall_at(x: f64, y: f64) -> crate::Part {
+        seamed_wall()
+            .transformed(&[[1., 0., 0., x], [0., 1., 0., y], [0., 0., 1., 0.]])
+            .unwrap()
     }
 
     fn probe_box(origin: V3) -> Bounds {
@@ -4057,6 +4070,27 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn probe_flush_start_precedes_kept_wall_intersections() {
+        let part = compound([
+            wall_at(0., 3.),
+            box_part([-1., 2., 0.], [1., 7., 2.]),
+            wall_at(0., 10.),
+        ]);
+        let wall = part
+            .faces
+            .iter()
+            .position(|f| matches!(f.surface, Surface::Cylinder { .. }))
+            .unwrap();
+        let rays = RayCaster::for_faces(&part, (0..part.faces.len()).collect());
+        let origin = [0., 0., 1.];
+        let range = rays
+            .ranged_hits(probe_box(origin), ALONG_Y, 0., 16.)
+            .unwrap();
+        assert!(range(origin).is_none());
+        assert!(part.cache[wall].edge_deviation.get().is_none());
+    }
+
+    #[test]
     fn probe_line_skips_pairs_before_or_after_an_inside_start() {
         let part = compound([box_part([-4., -9., 0.], [4., 9., 2.]), seamed_wall()]);
         let rays = RayCaster::for_faces(&part, (0..part.faces.len()).collect());
@@ -4087,11 +4121,7 @@ pub(crate) mod tests {
 
     #[test]
     fn probe_line_between_two_rows_keeps_local_roots() {
-        let at = |y| {
-            seamed_wall()
-                .transformed(&[[1., 0., 0., 0.], [0., 1., 0., y], [0., 0., 1., 0.]])
-                .unwrap()
-        };
+        let at = |y| wall_at(0., y);
         let part = compound([at(-6.), at(0.), at(6.)]);
         let rays = RayCaster::for_faces(&part, (0..part.faces.len()).collect());
         let b = Bounds {
@@ -4113,6 +4143,83 @@ pub(crate) mod tests {
         let part = compound([at(4.), at(8.)]);
         let rays = RayCaster::for_faces(&part, (0..part.faces.len()).collect());
         assert!(rays.ranged_hits(b, ALONG_Y, -10., 22.).is_none());
+    }
+
+    #[test]
+    fn probe_line_abstains_at_a_bore_within_tolerance_of_the_end() {
+        let origin = [0., -10., 1.];
+        let probe = Bounds {
+            min: [-0.1, -1., 0.8],
+            max: [0.1, 1., 1.2],
+        };
+        let part = compound([wall_at(0., -3.21), wall_at(0., 3.21)]);
+        let rays = RayCaster::for_faces(&part, (0..part.faces.len()).collect());
+        let range = rays.ranged_hits(probe, ALONG_Y, -10., 20.).unwrap();
+        assert!(range(origin).unwrap().is_empty());
+        assert_eq!(
+            intervals_on(&rays, origin, ALONG_Y, 20., None)
+                .unwrap()
+                .len(),
+            2
+        );
+        let tol = rays.edge_tol;
+        for gap in [-0.5 * tol, 0., 0.5 * tol, 2. * tol] {
+            // The two outer pairs are clear. The middle bore starts at
+            // y = 1 + gap, and its other root is clear of both pairs.
+            let part = compound([wall_at(0., -3.21), wall_at(0., 3. + gap), wall_at(0., 7.3)]);
+            let rays = RayCaster::for_faces(&part, (0..part.faces.len()).collect());
+            let range = rays.ranged_hits(probe, ALONG_Y, -10., 20.).unwrap();
+            let full = intervals_on(&rays, origin, ALONG_Y, 20., None).unwrap();
+            assert_eq!(full.len(), 3);
+            let spans =
+                probe_intervals_on(&rays, origin, ALONG_Y, 20., None, Some(&range)).unwrap();
+            if gap.abs() <= rays.edge_tol {
+                assert!(range(origin).is_none());
+                assert_eq!(spans, full);
+            } else {
+                assert_eq!(range(origin).unwrap().len(), 2);
+                assert_eq!(spans, [full[1]]);
+            }
+        }
+    }
+
+    #[test]
+    fn probe_fills_on_a_seamed_plate_matches_forced_full_lines() {
+        use crate::brep::Loop;
+        let axes = ([1., 0., 0.], ALONG_Y, [0., 0., 1.]);
+        let corners = [[-5., -5., 0.], [5., -5., 0.], [5., 20., 0.], [-5., 20., 0.]];
+        let mut edges: Vec<_> = (0..4)
+            .map(|i| line_edge(corners[i], corners[(i + 1) % 4], (i, (i + 1) % 4)))
+            .collect();
+        let mut loops = vec![Loop::new((0..4).map(|i| (i, true)).collect())];
+        for y in [0., 5., 10., 15.] {
+            let frame = Frame::new([0., y, 0.], axes.0, axes.1, axes.2);
+            let curve = Curve::Circle { frame, radius: 2. };
+            let p = [2., y, 0.];
+            let samples = crate::sampling::sample_edge(&curve, p, p, true, true);
+            let i = edges.len();
+            edges.push(Edge::new(curve, p, p, (i, i), true, samples));
+            loops.push(Loop::new(vec![(i, false)]));
+        }
+        let part = seam_walls(extruded_sheet(axes, edges, loops, [0., 0., 2.]));
+        assert!(part.solid_is_geometrically_valid(0));
+        let classifier = Classifier::for_solid(&part, 0);
+        for (y, empty) in [(0., true), (1.5, false)] {
+            let probe = Probe::Box(Bounds {
+                min: [-1.5, y - 1., 0.8],
+                max: [1.5, y + 1., 1.2],
+            });
+            RANGED_LINES.set(0);
+            let fast = fills_at_most(&classifier, &probe, 0.);
+            assert!(RANGED_LINES.get() > 0);
+            FORCE_FULL.set(true);
+            RANGED_LINES.set(0);
+            let full = fills_at_most(&classifier, &probe, 0.);
+            FORCE_FULL.set(false);
+            assert_eq!(RANGED_LINES.get(), 0);
+            assert_eq!(fast, full);
+            assert_eq!(full, empty);
+        }
     }
 
     #[test]
@@ -4161,12 +4268,18 @@ pub(crate) mod tests {
     fn probe_line_grazes_a_distant_bore() {
         // Cast through the outer wall and the bore as one shell. The tangent
         // at t = 10 leaves odd parity until a nudge moves the ray into the bore.
-        let part = compound([
-            box_part([-4., -9., 0.], [4., 5., 2.]),
-            cylinder_part(2., 0., 2.),
-        ]);
+        let part = compound([box_part([-4., -9., 0.], [4., 5., 2.]), seamed_wall()]);
         let rays = RayCaster::for_faces(&part, (0..part.faces.len()).collect());
         let origin = [-2., -10., 1.];
+        let clear = [0., -10., 1.];
+        assert!(
+            rays.ranged_hits(probe_box(clear), ALONG_Y, -10., 16.)
+                .is_some()
+        );
+        assert!(
+            rays.ranged_hits(probe_box(origin), ALONG_Y, -10., 16.)
+                .is_none()
+        );
         check_refusal(&rays, origin);
         let hits = rays.trimmed_hits(origin, ALONG_Y, 16.).unwrap();
         assert_eq!(hits.iter().map(|h| h.t).collect::<Vec<_>>(), [1., 10., 15.]);
@@ -4177,52 +4290,165 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn probe_line_keeps_a_tangent_in_the_probe() {
+        // Keep a plane and one interior double root. Even parity alone
+        // would accept the pair. The bore at t=10 is safe to omit.
+        let origin = [0., 0., 1.];
+        let part = compound([
+            box_part([-1., 1., 0.], [1., 15., 2.]),
+            wall_at(2., 3.),
+            wall_at(0., 10.),
+        ]);
+        let exit = RayCaster::for_solid(&part, 0)
+            .hits(origin, ALONG_Y, 16.)
+            .unwrap()[1]
+            .face;
+        let rays = RayCaster::for_faces(
+            &part,
+            (0..part.faces.len()).filter(|&i| i != exit).collect(),
+        );
+        let range = rays
+            .ranged_hits(probe_box(origin), ALONG_Y, 0., 16.)
+            .unwrap();
+        assert!(range(origin).is_none());
+        assert_eq!(
+            intervals_on(&rays, origin, ALONG_Y, 16., None),
+            Some(vec![(1., 3.), (8., 12.)])
+        );
+        check_refusal(&rays, origin);
+    }
+
+    #[test]
     fn probe_line_reaches_an_unintersectable_distant_face() {
-        let mut part = box_part([-1., 8., -1.], [1., 12., 1.]);
+        let origin = [0., 0., 1.];
+        let mut part = compound([box_part([-1., 13., 0.], [1., 15., 2.]), wall_at(0., 10.)]);
+        let all = (0..part.faces.len()).collect::<Vec<_>>();
+        assert!(
+            RayCaster::for_faces(&part, all.clone())
+                .ranged_hits(probe_box(origin), ALONG_Y, 0., 16.)
+                .is_some()
+        );
         let far = RayCaster::for_solid(&part, 0)
-            .hits([0.; 3], ALONG_Y, 16.)
+            .hits(origin, ALONG_Y, 16.)
             .unwrap()[1]
             .face;
         part.faces[far].surface = Surface::Other { kind: "TEST" };
-        let rays = RayCaster::for_solid(&part, 0);
-        check_refusal(&rays, [0.; 3]);
-        assert_eq!(intervals_on(&rays, [0.; 3], ALONG_Y, 16., None), None);
+        let rays = RayCaster::for_faces(&part, all);
+        assert!(
+            rays.ranged_hits(probe_box(origin), ALONG_Y, 0., 16.)
+                .is_none()
+        );
+        check_refusal(&rays, origin);
+        assert_eq!(intervals_on(&rays, origin, ALONG_Y, 16., None), None);
     }
 
     #[test]
     fn probe_line_merges_crossings_straddling_the_end() {
+        let origin = [0., 0., 1.];
         let (a, b) = (4. - 2e-10, 4. + 2e-10);
         let part = compound([
-            box_part([-1., 2.5, -1.], [1., a, 1.]),
-            box_part([-1., b, -1.], [1., 7., 1.]),
+            box_part([-1., 2.5, 0.], [1., a, 2.]),
+            box_part([-1., b, 0.], [1., 7., 2.]),
+            wall_at(0., 11.),
         ]);
         let rays = RayCaster::for_faces(&part, (0..part.faces.len()).collect());
+        // Move the end clear too, to isolate the coincidence check from
+        // the check for a hit within tolerance of the probe end.
+        for end in [4., 5.] {
+            let mut probe = probe_box(origin);
+            probe.max[1] = end;
+            let range = rays.ranged_hits(probe, ALONG_Y, 0., 16.).unwrap();
+            assert!(range(origin).is_none());
+            assert_eq!(
+                probe_intervals_on(&rays, origin, ALONG_Y, 16., None, Some(&range)),
+                None
+            );
+        }
+        let cut = CutState::default();
+        let range = rays
+            .ranged_hits(probe_box(origin), ALONG_Y, 0., 16.)
+            .unwrap();
+        let attempted = Cell::new(false);
+        let watched = |p| {
+            attempted.set(true);
+            range(p)
+        };
+        // The two senses alter the cut before it reaches the cylinder.
+        let full = CutState::default();
+        assert_eq!(
+            probe_intervals_on(&rays, origin, ALONG_Y, 16., Some(&cut), Some(&watched)),
+            intervals_on(&rays, origin, ALONG_Y, 16., Some(&full))
+        );
+        assert!(cut.altered.get() && full.altered.get());
+        let planes = RayCaster::for_faces(
+            &part,
+            part.solids[..2]
+                .iter()
+                .flat_map(|s| s.faces.iter().copied())
+                .collect(),
+        );
         // Three distinct distances even after nudging. Planar cuts keep both
         // senses at the narrow gap and record the alteration.
-        assert_eq!(intervals_on(&rays, [0.; 3], ALONG_Y, 16., None), None);
+        assert_eq!(intervals_on(&planes, origin, ALONG_Y, 16., None), None);
         let state = CutState::default();
         assert_eq!(
-            intervals_on(&rays, [0.; 3], ALONG_Y, 16., Some(&state)),
+            intervals_on(&planes, origin, ALONG_Y, 16., Some(&state)),
             Some(vec![(2.5, a), (b, 7.)])
         );
         assert!(state.altered.get());
         let cut = CutState::default();
-        let range = rays.ranged_hits(probe_box([0.; 3]), ALONG_Y, 0., 16.);
         assert_eq!(
-            probe_intervals_on(&rays, [0.; 3], ALONG_Y, 16., Some(&cut), range.as_ref()),
-            intervals_on(&rays, [0.; 3], ALONG_Y, 16., Some(&state))
+            probe_intervals_on(&planes, origin, ALONG_Y, 16., Some(&cut), Some(&watched)),
+            intervals_on(&planes, origin, ALONG_Y, 16., Some(&state))
         );
         assert_eq!(cut.altered.get(), state.altered.get());
+        assert!(
+            !attempted.get(),
+            "a planar cut must never try a ranged cast"
+        );
     }
 
     #[test]
     fn probe_line_has_odd_parity_on_either_side() {
-        let part = box_part([-1., 1., -1.], [1., 15., 1.]);
-        let rays = RayCaster::for_solid(&part, 0);
-        let spans = intervals_on(&rays, [0.; 3], ALONG_Y, 16., None).unwrap();
+        let origin = [0., 0., 1.];
+        let part = compound([box_part([-1., 1., 0.], [1., 15., 2.]), wall_at(0., 10.)]);
+        let rays = RayCaster::for_faces(&part, (0..part.faces.len()).collect());
+        let range = rays
+            .ranged_hits(probe_box(origin), ALONG_Y, 0., 16.)
+            .unwrap();
+        assert_eq!(range(origin).unwrap().len(), 2);
+        let full = intervals_on(&rays, origin, ALONG_Y, 16., None).unwrap();
+        assert_eq!(full, [(1., 8.), (12., 15.)]);
+        let spans = probe_intervals_on(&rays, origin, ALONG_Y, 16., None, Some(&range)).unwrap();
         assert_eq!(spans, [(1., 15.)]);
-        check_refusal(&rays, [0.; 3]);
+        assert_eq!(overlap_length(&full, &[(2., 4.)], None, 1e-9), 2.);
         assert_eq!(overlap_length(&spans, &[(2., 4.)], None, 1e-9), 2.);
+        // Lose either distant plane: only one side is now odd. The
+        // producer must abstain before the caller checks the remainder.
+        for h in RayCaster::for_solid(&part, 0)
+            .hits(origin, ALONG_Y, 16.)
+            .unwrap()
+        {
+            let open = RayCaster::for_faces(
+                &part,
+                (0..part.faces.len()).filter(|&i| i != h.face).collect(),
+            );
+            let cast = open
+                .ranged_hits(probe_box(origin), ALONG_Y, 0., 16.)
+                .unwrap();
+            assert!(cast(origin).is_none());
+            check_refusal(&open, origin);
+        }
+        // Simulate a broken producer. Never silently discard a last hit.
+        let odd = |p| {
+            let mut hits = range(p)?;
+            hits.pop();
+            Some(hits)
+        };
+        assert_eq!(
+            probe_intervals_on(&rays, origin, ALONG_Y, 16., None, Some(&odd)),
+            None
+        );
     }
 
     #[test]
