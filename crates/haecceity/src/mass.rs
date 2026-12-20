@@ -295,6 +295,38 @@ fn split_tolerance(area: f64) -> f64 {
     (1e-11 * area).max(round_off)
 }
 
+/// The translated retry can also refine small inner discrepancies if
+/// their sum exceeded the face allowance on the first pass.
+enum Projection<'a> {
+    Stock(&'a std::cell::Cell<bool>),
+    Recentred {
+        origin: V3,
+        swapped: bool,
+        refine: bool,
+    },
+}
+
+impl Projection<'_> {
+    fn resolved(&self, error: f64, area: f64) -> bool {
+        let resolved = error <= split_tolerance(area);
+        if !resolved && let Self::Stock(failed) = self {
+            failed.set(true);
+        }
+        resolved
+    }
+
+    fn refinement_weight(&self, weight: f64) -> f64 {
+        // Normally a single panel must cost 1% of the absolute face floor
+        // to justify another split. Near a fold tens of thousands of small
+        // discrepancies can add up. Allow for 100,000 such contributions
+        // on retry. Only the split trigger changes, never the error charge.
+        match self {
+            Self::Recentred { refine: true, .. } => weight * 1000.,
+            _ => weight,
+        }
+    }
+}
+
 /// [`integrate`] over a spline's knot spans. The Legendre tail of component `index` asks
 /// for refinement on steep patches (#601), but a small tail need not mean convergence
 /// (#769). Check the area and its first two moments about the panel centre on fresh nodes
@@ -314,7 +346,7 @@ fn integrate_resolved<const N: usize>(
     cuts: &[f64],
     f: impl Fn(f64) -> Option<([f64; N], V3, f64)>,
     index: usize,
-    outer_weight: f64,
+    refinement_weight: f64,
     rational_degree: Option<usize>,
 ) -> Option<([f64; N], f64)> {
     let index = index.min(N - 1);
@@ -372,7 +404,7 @@ fn integrate_resolved<const N: usize>(
         if can_split
             && depth < MAX_CHECK_DEPTH
             && difference > 1e-9 * sum[index].abs()
-            && difference * outer_weight > geom::COORD_FLOOR.powi(2) * 0.01
+            && difference * refinement_weight > geom::COORD_FLOOR.powi(2) * 0.01
             && extra_splits < MAX_CHECK_SPLITS
         {
             extra_splits += 1;
@@ -1906,7 +1938,9 @@ impl Part {
     /// (#619, `sense_contradicts_edges`), whatever its volume.
     /// A solid that declares voids (`BREP_WITH_VOIDS`) is refused when its volume cannot be
     /// honoured (#607):
-    /// - a declared void shell does not measure negative by more than 1e-6·A^{3/2}, A its area
+    /// - shared edges between declared shells do not resolve into an unambiguous
+    ///   outer shell and cavity (see `volume_shells`);
+    /// - a void shell does not measure negative by more than 1e-6·A^{3/2}, A its area
     ///   (about 1e-5 of the volume of a sphere of that area): a `wrongly_oriented_void` the
     ///   import could not prove and repair, or a void of mixed face senses, whose signed volume
     ///   means nothing;
@@ -1973,47 +2007,103 @@ impl Part {
         if round_off > 0.0 && round_off * area > 1e-9 * volume.abs() {
             return true;
         }
-        let voids = self.declared_void_faces(solid);
-        if voids.is_empty() {
+        if self.declared_void_shells(solid) == 0 {
             return false;
         }
+        let Some((outer, voids)) = self.volume_shells(solid) else {
+            return true;
+        };
         let tolerance = |area: f64| 1e-6 * area.powf(1.5);
-        let mut sum = match self.shell_mass(self.declared_outer_faces(solid)) {
+        let mut sum = match self.shell_mass(&outer) {
             Some((v, _)) => v,
             None => return true,
         };
-        for faces in voids {
+        for faces in &voids {
             match self.shell_mass(faces) {
                 Some((v, a)) if v < -tolerance(a) => sum += v,
                 _ => return true,
             }
         }
-        !(volume >= 0.0 && (volume - sum).abs() <= tolerance(area)) || self.void_misplaced(solid)
+        !(volume >= 0.0 && (volume - sum).abs() <= tolerance(area))
+            || self.void_misplaced(&outer, &voids)
+    }
+
+    /// Some writers list patches closing holes in the outer shell among the
+    /// void faces (#786). Only regroup when shared edge identities force it:
+    /// one declared void, two connected shells, every edge paired oppositely,
+    /// and all declared outer faces in the same component. The signed volume
+    /// and placement checks then use these same two shells.
+    fn volume_shells(&self, solid: usize) -> Option<(Vec<usize>, Vec<Vec<usize>>)> {
+        let outer = self.declared_outer_faces(solid);
+        let voids = self.declared_void_faces(solid);
+        let outside: std::collections::HashSet<_> = outer.iter().copied().collect();
+        let shared = voids
+            .iter()
+            .flat_map(|v| v.iter())
+            .any(|&f| self.neighbours(f).iter().any(|n| outside.contains(n)));
+        if !shared {
+            return Some((
+                outer.to_vec(),
+                voids.into_iter().map(<[_]>::to_vec).collect(),
+            ));
+        }
+        if voids.len() != 1 || !self.solid_is_valid(solid) || self.shell_count(solid) != 2 {
+            return None;
+        }
+        let faces = &self.solids[solid].faces;
+        let mut uses = std::collections::HashSet::new();
+        for &f in faces {
+            for &(e, forward) in self.faces[f].loops.iter().flat_map(|lp| &lp.edges) {
+                if !uses.insert((e, forward)) {
+                    return None;
+                }
+            }
+        }
+        let mut stack = vec![*outer.first()?];
+        let mut connected = std::collections::HashSet::new();
+        while let Some(f) = stack.pop() {
+            if connected.insert(f) {
+                stack.extend(
+                    self.neighbours(f)
+                        .into_iter()
+                        .filter(|&n| self.faces[n].solid == Some(solid)),
+                );
+            }
+        }
+        if !outside.is_subset(&connected) {
+            return None;
+        }
+        let (outer, inner) = faces.iter().copied().partition(|f| connected.contains(f));
+        Some((outer, vec![inner]))
     }
 
     /// Whether a declared void of solid *solid* is not inside its outer shell (ISO 10303-42
     /// `wrongly_placed_void` or `intersecting_shells_in_solid`, #609): ray parity against the
-    /// outer shell's faces finds a point of a void face outside it. The points are the void's
+    /// outer shell's faces finds a point of a void face outside it. Also true if shared
+    /// edges leave the shell assignment ambiguous. The points are the void's
     /// vertices, edge samples and a [`PLACEMENT_GRID`]² grid over each face's parameter domain
     /// (points on the face only), so a crossing narrower than that sampling is not seen. Only a
     /// clean `Out` counts: a point on the outer shell, within the classifier's on-tolerance, or
     /// one the rays cannot settle decides nothing, so a void touching its solid's wall, or
     /// within 1e-6 of it, keeps its volume.
     pub fn solid_void_misplaced(&self, solid: usize) -> bool {
-        self.void_misplaced(solid)
+        self.declared_void_shells(solid) != 0
+            && self
+                .volume_shells(solid)
+                .is_none_or(|(outer, voids)| self.void_misplaced(&outer, &voids))
     }
 
     /// The check behind [`Self::solid_void_misplaced`] (cached per void face).
-    fn void_misplaced(&self, solid: usize) -> bool {
+    fn void_misplaced(&self, outer: &[usize], voids: &[Vec<usize>]) -> bool {
         use crate::classify::{Classifier, State};
         let around = std::cell::OnceCell::new();
-        self.declared_void_faces(solid)
-            .into_iter()
+        voids
+            .iter()
+            // All cavities are tested against the same complete outer shell.
             .flatten()
             .any(|&face| {
                 *self.cache[face].outside_outer.get_or_init(|| {
                     let (around, directions) = around.get_or_init(|| {
-                        let outer = self.declared_outer_faces(solid);
                         // The axes and each outer plane's normal: a void face's extremes along
                         // them are where it would first pass a wall.
                         let mut directions: Vec<V3> =
@@ -2033,7 +2123,7 @@ impl Part {
                     // a cylinder's or cone's axis, a sphere's centre, a torus's core circle.
                     let centre = self.face_bounds(face).centre();
                     let mut directions = directions.clone();
-                    for &o in self.declared_outer_faces(solid) {
+                    for &o in outer {
                         let d = match &self.faces[o].surface {
                             Surface::Cylinder { frame, .. } | Surface::Cone { frame, .. } => {
                                 let d = geom::sub(centre, frame.origin);
@@ -2063,7 +2153,7 @@ impl Part {
                     // The boxes the classifier prunes by (none known: no room).
                     let boxes = self.ray_face_boxes.get();
                     let clearance = |p: V3| {
-                        self.declared_outer_faces(solid)
+                        outer
                             .iter()
                             .map(|&o| {
                                 boxes.map_or(0.0, |b| clearance(&self.faces[o].surface, &b[o], p))
@@ -2074,7 +2164,8 @@ impl Part {
                     let mut edges = self.face_edges(face);
                     edges.sort_unstable();
                     edges.dedup();
-                    let grid = self.domain(face).map(|domain| {
+                    let domain = self.classification_domain(face);
+                    let grid = domain.map(|domain| {
                         let ((u0, u1), (v0, v1)) = (domain.u_range(), domain.v_range());
                         let at = |i: usize| (i as f64 + 0.5) / PLACEMENT_GRID as f64;
                         (0..PLACEMENT_GRID * PLACEMENT_GRID).filter_map(move |k| {
@@ -2095,7 +2186,7 @@ impl Part {
                                 .flat_map(|&e| self.edges[e].samples.iter().copied()),
                         )
                         .chain(grid.into_iter().flatten())
-                        .chain(self.face_extreme_points(face, directions));
+                        .chain(self.face_extreme_points(face, directions, domain));
                     // A point nearer a point inside than any outer face's surface (or box) is
                     // inside, as is one joined to it by a segment that cleanly crosses no outer
                     // face; only the others are classified.
@@ -2524,8 +2615,15 @@ impl Part {
                 self.cache[face].refuse_trial(key);
             }
         }
-        let stock =
-            self.integrate_boundary_in((face, boundary, local_surface), &f, rule, observed, None);
+        let split_failed = std::cell::Cell::new(false);
+        let stock = self.integrate_boundary_from(
+            (face, boundary, local_surface),
+            Projection::Stock(&split_failed),
+            &f,
+            rule,
+            observed,
+            None,
+        );
         if stock.is_some() || boundary.is_some() || local_surface.is_some() {
             return stock;
         }
@@ -2551,11 +2649,21 @@ impl Part {
         }
         let origin = self.face_mass_origin(face)?;
         let round_off = geom::norm(origin) * f64::EPSILON;
+        // Beside a fold, the projected edge can have a poorly determined dv even
+        // after translation. On a ruled face we can integrate along the ruling
+        // and weight by -du instead. Unlike the cheaper trial, this uses the
+        // full inner refinement and charges its split errors to the face (#769).
+        let retry = |swapped| Projection::Recentred {
+            origin,
+            swapped,
+            refine: split_failed.get(),
+        };
+        let mut swapped = self.retry_along_ruling(face);
         if computing_mass {
-            let mass = self
-                .integrate_boundary_from(
+            let integrate = |swapped| {
+                self.integrate_boundary_from(
                     (face, None, None),
-                    Some(origin),
+                    retry(swapped),
                     mass_density,
                     IntegralRule {
                         components: Components::Prefix(5),
@@ -2564,21 +2672,48 @@ impl Part {
                     &mut None,
                     None,
                 )
-                .and_then(valid_mass)?;
+            };
+            let mass = integrate(swapped).and_then(valid_mass).or_else(|| {
+                if !swapped {
+                    return None;
+                }
+                swapped = false;
+                integrate(false).and_then(valid_mass)
+            })?;
             let perimeter = self.edge_perimeter(face);
             if !perimeter.is_finite() || round_off * perimeter > 1e-9 * mass[0] {
                 return None;
             }
+            // For a standalone mass query this is already the requested
+            // integral. Only the shared moment query needs the extra fields.
+            if N == 5 && rule.observe_mass.is_none() {
+                let _ = self.cache[face].recentred.set(round_off);
+                return Some(std::array::from_fn(|k| mass[k]));
+            }
         }
         let mut retried = None;
-        let result = self.integrate_boundary_from(
-            (face, None, None),
-            Some(origin),
-            f,
-            rule,
-            &mut retried,
-            None,
-        );
+        let trial = if swapped && !computing_mass {
+            self.integrate_boundary_from(
+                (face, None, None),
+                retry(true),
+                &f,
+                rule,
+                &mut retried,
+                None,
+            )
+        } else {
+            None
+        };
+        let result = trial.or_else(|| {
+            self.integrate_boundary_from(
+                (face, None, None),
+                retry(swapped && computing_mass),
+                f,
+                rule,
+                &mut retried,
+                None,
+            )
+        });
         let rescued = matches!(retried, Some(FaceMass { terms: Some(_), .. }));
         if retried.is_some() {
             *observed = retried;
@@ -2587,6 +2722,45 @@ impl Part {
             let _ = self.cache[face].recentred.set(round_off);
         }
         result
+    }
+
+    /// An open patch with one loop reaching a nearly singular corner.
+    /// Only change primitives where the original integral extends across
+    /// the patch, amplifying errors in the projected velocity.
+    /// Compare partials over the whole parameter ranges so reparameterising
+    /// either axis leaves the choice unchanged. This selects a trial only.
+    fn retry_along_ruling(&self, face: usize) -> bool {
+        let fc = &self.faces[face];
+        let Surface::Freeform { surface: s, .. } = &fc.surface else {
+            return false;
+        };
+        if fc.loops.len() != 1
+            || s.degree_v != 1
+            || !s
+                .weights
+                .iter()
+                .all(|row| row.len() == 2 && row[0] == row[1])
+            || clustered_linear(s.degree_u, &s.knots_u)
+            || self.face_closed_spans(face) != (f64::INFINITY, f64::INFINITY)
+            || self.face_collapsed_sides(face) != (None, None)
+        {
+            return false;
+        }
+        let (u0, u1, v0, v1) = s.domain();
+        self.uv_loops(face).is_some_and(|loops| {
+            let points = &loops[0].points;
+            points.iter().any(|&(u, v)| {
+                if (u - points[0].0).abs() < (1. - 1e-4) * (u1 - u0)
+                    || (v - v0).min(v1 - v) > 0.01 * (v1 - v0)
+                {
+                    return false;
+                }
+                let (_, su, sv) = s.value_and_partials(u, v);
+                let a = geom::scale(su, u1 - u0);
+                let b = geom::scale(sv, v1 - v0);
+                geom::norm(geom::cross(a, b)) <= 1e-5 * geom::dot(a, a).max(geom::dot(b, b))
+            })
+        })
     }
 
     /// The length of the face's edges (a seam counted at each use), each as eight chords.
@@ -2667,15 +2841,23 @@ impl Part {
         observed: &mut Option<FaceMass>,
         cheaper: Option<(&std::cell::Cell<bool>, usize)>,
     ) -> Option<[f64; N]> {
-        self.integrate_boundary_from(spec, None, f, rule, observed, cheaper)
+        self.integrate_boundary_from(
+            spec,
+            Projection::Stock(&std::cell::Cell::new(false)),
+            f,
+            rule,
+            observed,
+            cheaper,
+        )
     }
 
     /// [`Self::integrate_boundary_in`], inverting the projected edges' points against the
-    /// carrier and edges translated to `recentre` where given ([`Self::integrate_boundary`]).
+    /// carrier and edges translated to the given origin. The flag requests
+    /// the other primitive on a ruled face ([`Self::integrate_boundary`]).
     fn integrate_boundary_from<const N: usize>(
         &self,
         (face, boundary, local_surface): (usize, Option<&DeclaredBoundary>, Option<&Surface>),
-        recentre: Option<V3>,
+        projection: Projection<'_>,
         f: impl Fn(V3, V3, V3) -> [f64; N],
         rule: IntegralRule,
         observed: &mut Option<FaceMass>,
@@ -2742,6 +2924,24 @@ impl Part {
                 };
                 return travel.abs() > span / 2.;
             }
+            // On an open spline the two ends of a loop can be far
+            // apart in u only because the shared vertex is a whole
+            // collapsed side. Closing along it adds no dv. In particular
+            // two meridians through both poles enclose a finite strip,
+            // not a turn about either pole.
+            if along_u
+                && !spans.1.is_finite()
+                && let [Some(lo), Some(hi)] = ends.1
+                && let (Some(a), Some(b)) = (lp.points.first(), lp.points.last())
+                && [lo, hi]
+                    .iter()
+                    .any(|&v| (a.1 - v).abs() <= 1e-9 && (b.1 - v).abs() <= 1e-9)
+                && [lo, hi]
+                    .iter()
+                    .all(|&v| lp.points.iter().any(|p| (p.1 - v).abs() <= 1e-9))
+            {
+                return false;
+            }
             lp.points
                 .first()
                 .zip(lp.points.last())
@@ -2768,6 +2968,15 @@ impl Part {
         if cheaper.is_some() && uv.iter().any(|lp| winds_round(lp, spans.0)) {
             return None;
         }
+        let (recentre, swapped) = match projection {
+            Projection::Stock(_) => (None, false),
+            Projection::Recentred {
+                origin, swapped, ..
+            } => (Some(origin), swapped),
+        };
+        if swapped && along_v {
+            return None;
+        }
         let evaluation_surface = local_surface.unwrap_or(surface);
         // A complete exterior loop can be integrated independently. Keep the
         // original boundary walk, reference and orientation checks for holes.
@@ -2785,6 +2994,10 @@ impl Part {
         } else {
             None
         };
+        // Changing the primitive does not change the loop's winding or
+        // the swept area used to read its direction.
+        let winding_u = along_v;
+        let along_v = along_v || swapped;
         let evaluator = match evaluation_surface {
             Surface::Freeform { surface, .. } => Some(std::cell::RefCell::new(
                 crate::nurbs::SurfaceEvaluation::for_integral(
@@ -2804,11 +3017,18 @@ impl Part {
             .as_ref()
             .map(|s| RefCell::new(crate::nurbs::SurfaceEvaluation::new(s)));
         type Evaluator<'a> = Option<RefCell<crate::nurbs::SurfaceEvaluation<'a>>>;
+        // On an open patch there is no need to recover the domain and
+        // check for wrapping at every inner Gauss node.
+        let wrap = spans.0.is_finite() || spans.1.is_finite();
         let evaluate = |u: f64, v: f64, active: &Evaluator<'_>| {
             #[cfg(test)]
             INTEGRAND_EVALUATIONS.with(|n| n.set(n.get() + 1));
             spend_work()?;
-            let (u, v) = wrap_closed(surface, spans, (u, v));
+            let (u, v) = if wrap {
+                wrap_closed(surface, spans, (u, v))
+            } else {
+                (u, v)
+            };
             let ((p, su, sv), denominator) = match active {
                 Some(evaluator) => evaluator.borrow_mut().weighted_partials(u, v),
                 None => (point_and_partials(evaluation_surface, u, v), 1.),
@@ -2909,6 +3129,9 @@ impl Part {
         // along it adds nothing (from elsewhere, that step carried the whole face, and left its
         // panels unresolved at round-off, 561f's face 5).
         let lines = collapsed_lines(surface);
+        if swapped && !lines.is_empty() {
+            return None;
+        }
         let inner_line = |along_u: bool, (lo, hi): (f64, f64)| {
             lines
                 .iter()
@@ -2944,9 +3167,9 @@ impl Part {
             .collect::<Option<_>>()?;
         // (The swept area, read only where the loops do not run round u, is measured from the
         // same reference.)
-        let u_ref = if along_v {
+        let u_ref = if winding_u {
             0.0
-        } else if cheaper.is_some() {
+        } else if cheaper.is_some() || swapped {
             start.0
         } else {
             reference
@@ -3064,7 +3287,13 @@ impl Part {
                             evaluate(at, v, active)
                         }
                     };
-                    integrate_resolved(range, sample, area_index, scale, degree)
+                    integrate_resolved(
+                        range,
+                        sample,
+                        area_index,
+                        projection.refinement_weight(scale),
+                        degree,
+                    )
                 };
                 let (sum, error) = if let Some(unit) = &uniform {
                     let (original, regular) = if along_v {
@@ -3190,7 +3419,7 @@ impl Part {
                 } else {
                     (panel.0, panel.3)
                 };
-                let winding = along_v || winds_v(&uv[i]);
+                let winding = winding_u || winds_v(&uv[i]);
                 let direction = direction(i, winding, swept)?;
                 net::record_direction(face, i, direction);
                 for k in 0..5 {
@@ -3199,7 +3428,7 @@ impl Part {
             }
             let mass = (mass[0] > 0.0
                 && mass.iter().all(|x| x.is_finite())
-                && split_errors.get() <= split_tolerance(mass[0]))
+                && projection.resolved(split_errors.get(), mass[0]))
             .then_some(mass);
             *observed = Some(FaceMass::legacy(mass));
             mass?;
@@ -3253,14 +3482,16 @@ impl Part {
                 swept = refined.3;
             }
             // A loop that winds round either parameter has no signed area to read.
-            let winding = along_v || winds_v(&uv[i]);
+            let winding = winding_u || winds_v(&uv[i]);
             let direction = direction(i, winding, swept)?;
             net::record_direction(face, i, direction);
             for k in 0..N {
                 total[k] += direction * sum[k];
             }
         }
-        (split_errors.get() <= split_tolerance(total[area_index].abs())).then_some(total)
+        projection
+            .resolved(split_errors.get(), total[area_index].abs())
+            .then_some(total)
     }
 
     /// How precisely a point beside a pole is placed: the file's uncertainty, kept within
