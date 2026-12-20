@@ -61,6 +61,7 @@ struct Crossing {
     uv: Option<(f64, f64)>,
 }
 
+/// Exact signed coordinate axes, in local frame order.
 fn axes(frame: &geom::Frame) -> Option<[usize; 3]> {
     let [x, y, z] = [frame.x, frame.y, frame.z].map(|v| v.map(f64::abs));
     let [i, j, k] = [x, y, z].map(geom::dominant_axis);
@@ -482,6 +483,7 @@ impl<'a> RayCaster<'a> {
             }
             true
         };
+        // On a single split the extra traversal costs more than it saves.
         if self.faces.len() > 2 * LEAF && self.intersectable {
             let mut hits = Vec::new();
             let mut ordinary = Vec::new();
@@ -543,17 +545,14 @@ impl<'a> RayCaster<'a> {
         reach: f64,
     ) -> Option<impl Fn(V3) -> Option<Vec<Hit>> + '_> {
         let y = geom::dominant_axis(dir.map(f64::abs));
-        let across = |k: usize| k != y;
         if !self.intersectable
-            || dir[y].abs() != 1.
-            || (0..3).filter(|&k| across(k)).any(|k| dir[k] != 0.)
+            || dir.map(f64::abs) != [0, 1, 2].map(|k| if k == y { 1. } else { 0. })
         {
             return None;
         }
         let misses = |b: &Bounds, pad: f64| {
-            (0..3).any(|k| {
-                across(k) && (probe.max[k] < b.min[k] - pad || probe.min[k] > b.max[k] + pad)
-            })
+            (0..3)
+                .any(|k| k != y && (probe.max[k] < b.min[k] - pad || probe.min[k] > b.max[k] + pad))
         };
         let mut kept = Vec::new();
         let mut pairs = Vec::new();
@@ -608,10 +607,17 @@ impl<'a> RayCaster<'a> {
             kept.push(i);
         }
         pairs.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-        let omitted = (pairs.first()?.0, pairs.last()?.1);
-        if pairs.windows(2).any(|w| w[1].0 - w[0].1 <= self.edge_tol) {
+        if pairs.is_empty() || pairs.windows(2).any(|w| w[1].0 - w[0].1 <= self.edge_tol) {
             return None;
         }
+        // One exclusion range on each side. No per-line walk of the pairs.
+        let split = pairs.partition_point(|p| p.1 < lo);
+        let omitted = [&pairs[..split], &pairs[split..]].map(|side| {
+            Some((
+                side.first()?.0 - self.edge_tol,
+                side.last()?.1 + self.edge_tol,
+            ))
+        });
         Some(move |origin: V3| {
             if origin[y] != start * dir[y]
                 || !(0..3).all(|k| k == y || (probe.min[k]..=probe.max[k]).contains(&origin[k]))
@@ -650,8 +656,10 @@ impl<'a> RayCaster<'a> {
                 || out.iter().any(|c| {
                     c.tangent
                         || c.contact != Contact::Interior
-                        || (c.hit.t >= omitted.0 - self.edge_tol
-                            && c.hit.t <= omitted.1 + self.edge_tol)
+                        || omitted
+                            .iter()
+                            .flatten()
+                            .any(|&(a, b)| a <= c.hit.t && c.hit.t <= b)
                 })
             {
                 return None;
@@ -702,10 +710,12 @@ impl<'a> RayCaster<'a> {
         // and four times (COORD_FLOOR + deviation), including rounding.
         for e in self.part.face_edges(i) {
             let b = &self.edge_boxes[e];
-            if !self.part.edges[e].samples.iter().fold(true, |ok, p| {
-                let d = (p[x] - frame.origin[x]).powi(2) + (p[y] - frame.origin[y]).powi(2);
-                ok & ((d - r * r).abs() < 0.01 * r * r)
-            }) {
+            if b.min[z].abs().max(b.max[z].abs()) > 1e5 * r
+                || !self.part.edges[e].samples.iter().fold(true, |ok, p| {
+                    let d = (p[x] - frame.origin[x]).powi(2) + (p[y] - frame.origin[y]).powi(2);
+                    ok & ((d - r * r).abs() < 0.01 * r * r)
+                })
+            {
                 return false;
             }
             for &f in &self.part.edge_faces()[e] {

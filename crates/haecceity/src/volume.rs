@@ -4080,6 +4080,36 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn probe_line_between_two_rows_keeps_local_roots() {
+        let at = |y| {
+            seamed_wall()
+                .transformed(&[[1., 0., 0., 0.], [0., 1., 0., y], [0., 0., 1., 0.]])
+                .unwrap()
+        };
+        let part = compound([at(-6.), at(0.), at(6.)]);
+        let rays = RayCaster::for_faces(&part, (0..part.faces.len()).collect());
+        let b = Bounds {
+            min: [-1., -1., 0.8],
+            max: [1., 1., 1.2],
+        };
+        let origin = [0.5, -10., 1.];
+        let range = rays.ranged_hits(b, ALONG_Y, -10., 20.).unwrap();
+        let full = intervals_on(&rays, origin, ALONG_Y, 20., None).unwrap();
+        assert_eq!(full.len(), 3);
+        assert_eq!(range(origin).unwrap().len(), 2);
+        assert_eq!(
+            probe_intervals_on(&rays, origin, ALONG_Y, 20., None, Some(&range)).unwrap(),
+            [full[1]]
+        );
+
+        // Even two complete cylinders can merge to an odd number of
+        // distinct crossings when their roots coincide.
+        let part = compound([at(4.), at(8.)]);
+        let rays = RayCaster::for_faces(&part, (0..part.faces.len()).collect());
+        assert!(rays.ranged_hits(b, ALONG_Y, -10., 22.).is_none());
+    }
+
+    #[test]
     fn probe_line_odd_distant_crossing_still_refuses() {
         let part = compound([box_part([-1., -9., 0.], [1., 5., 2.]), seamed_wall()]);
         let origin = [0., -10., 1.];
