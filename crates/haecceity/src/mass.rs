@@ -1304,6 +1304,19 @@ pub(super) fn foot(
     )
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FoldRisk {
+    Regular,
+    IllConditioned,
+    Ambiguous,
+}
+
+thread_local! {
+    // A departure from a two-sided fold needs an independent check of
+    // the whole walk before we publish its integral (#815).
+    static FOLD_RISK: std::cell::Cell<FoldRisk> = const { std::cell::Cell::new(FoldRisk::Regular) };
+}
+
 fn foot_by(
     surface: &Surface,
     spans: (f64, f64),
@@ -1380,7 +1393,14 @@ fn foot_by(
             return Some((u, v));
         }
         let normal = geom::cross(su, sv);
-        if geom::dot(normal, normal) > 4. * f64::EPSILON * a * b {
+        // Even a converged inversion can leave the fold on the wrong
+        // sheet. Flag the walk as soon as cancellation in the Gram
+        // determinant can cost the requested nine digits.
+        let det = geom::dot(normal, normal);
+        if det <= (f64::EPSILON / 1e-9) * a * b && FOLD_RISK.get() == FoldRisk::Regular {
+            FOLD_RISK.set(FoldRisk::IllConditioned);
+        }
+        if det > 4. * f64::EPSILON * a * b {
             return Some((u, v));
         }
         let at = if (u, v) == inverted { q } else { s.value(u, v) };
@@ -1439,23 +1459,41 @@ fn foot_by(
             }
             uv
         };
-        std::iter::once(fresh)
+        let fits = |&(u, v): &(f64, f64)| geom::dist(s.value(u, v), p) <= tolerance;
+        let mut candidates = std::iter::once(fresh)
             .chain([true, false].into_iter().map(|axis| along(fresh, axis)))
             .chain(
                 [(a, fresh.1), (fresh.0, b), (a, b)]
                     .into_iter()
                     .filter_map(|seed| parameters(p, Some(seed))),
             )
-            .find(|&(u, v)| {
-                // A point on the fold can still follow it. To leave a
-                // two-sided fold we need a regular hint on the same sheet.
-                geom::dist(s.value(u, v), p) <= tolerance
-                    && (!two_sided
-                        || regular_normal((u, v)).is_none_or(|n| {
-                            hint.and_then(regular_normal)
-                                .is_some_and(|h| geom::dot(h, n) > 0.)
-                        }))
-            })
+            .filter(fits);
+        if !two_sided {
+            return candidates.next();
+        }
+        // Try both sides and follow the nearest lift provisionally. Even a
+        // verified point on the fold can be nearer the wrong sheet (or the
+        // edge can cross the fold between nodes). Its normal proves nothing.
+        let h = hint?;
+        let seed = |d: f64| {
+            (
+                (inverted.0 + d).clamp(u0, u1),
+                (inverted.1 + slope * d).clamp(v0, v1),
+            )
+        };
+        let distance = |&(u, v): &(f64, f64)| (u - h.0).hypot(v - h.1);
+        let best = candidates
+            .chain(
+                [step, -step]
+                    .into_iter()
+                    .filter_map(|d| parameters(p, Some(seed(d))))
+                    .filter(fits),
+            )
+            .min_by(|a, b| distance(a).total_cmp(&distance(b)))?;
+        if regular_normal(best).is_some() {
+            FOLD_RISK.set(FoldRisk::Ambiguous);
+        }
+        Some(best)
     };
     if on_u == on_v {
         return checked(u, v);
@@ -2412,10 +2450,105 @@ impl Part {
             .terms
     }
 
+    /// Independent area vector for one closed polynomial wire. Stokes gives
+    /// 1/2 ∮ (p - origin) × dp on the original curves, without any surface
+    /// inversion. On a degree d span the integrand has degree at most 2d-1.
+    /// Only use whole spans meeting exactly: a gap between edge copies or an
+    /// approximate trim would introduce an error unrelated to quadrature.
+    fn polynomial_rim(&self, face: usize) -> Option<V3> {
+        let fc = &self.faces[face];
+        let [wire] = fc.loops.as_slice() else {
+            return None;
+        };
+        let &(first, forward) = wire.edges.first()?;
+        let edge = &self.edges[first];
+        let origin = if forward { edge.start } else { edge.end };
+        let mut last = origin;
+        let mut rim = [0.; 3];
+        for &(e, forward) in &wire.edges {
+            let edge = &self.edges[e];
+            let (start, end) = if forward {
+                (edge.start, edge.end)
+            } else {
+                (edge.end, edge.start)
+            };
+            if start != last {
+                return None;
+            }
+            last = end;
+            match &edge.curve {
+                Curve::Line { .. } => {
+                    rim = geom::add(
+                        rim,
+                        geom::cross(geom::sub(start, origin), geom::sub(end, origin)),
+                    );
+                }
+                Curve::Nurbs(c)
+                    if c.degree() <= gauss_nodes().len()
+                        && c.weights().iter().all(|&w| w == c.weights()[0]) =>
+                {
+                    let (a, b) = c.domain();
+                    let sign = if forward == edge.same_sense { 1. } else { -1. };
+                    let ends = if sign > 0. {
+                        (start, end)
+                    } else {
+                        (end, start)
+                    };
+                    if (c.value(a), c.value(b)) != ends {
+                        return None;
+                    }
+                    let mut local = c.clone();
+                    local.transform_points(|p| geom::sub(p, origin));
+                    for pair in local.breaks().windows(2) {
+                        let half = 0.5 * (pair[1] - pair[0]);
+                        for &(x, weight) in gauss_nodes() {
+                            let t = pair[0] + (1. + x) * half;
+                            let n = geom::cross(local.value(t), local.derivative(t));
+                            rim = geom::add(rim, geom::scale(n, sign * weight * half));
+                        }
+                    }
+                }
+                _ => return None,
+            }
+        }
+        (last == origin).then(|| geom::scale(rim, 0.5))
+    }
+
     /// The face's mass as `integrate` publishes it, keeping the directions its loops took
     /// for the side net ([`Part::net_refusal`]).
     fn publish_face_mass(&self, face: usize, integrate: impl FnOnce() -> FaceMass) -> FaceMass {
-        let (mass, recorded) = net::recording(face, integrate);
+        // Like net::recording, scope the flag to this publication, including
+        // when integrating a neighbour publishes another face.
+        struct Restore(FoldRisk);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                FOLD_RISK.set(self.0);
+            }
+        }
+        let _restore = Restore(FOLD_RISK.replace(FoldRisk::Regular));
+        let (mut mass, recorded) = net::recording(face, integrate);
+        if mass.method == BoundaryMethod::Projected
+            && let Some([area, _, x, y, z]) = mass.terms
+            && let Some(s) = self.faces[face].surface.chart()
+            // A regular projected trim can intentionally clip an off-surface
+            // wire. Only compare the spatial wire at a singularity or when
+            // rounding the control net can consume the face's precision.
+            && (FOLD_RISK.get() != FoldRisk::Regular || {
+                let (lo, hi) = s.control_bounds();
+                f64::EPSILON * geom::dist(lo, hi) > 1e-11 * area.sqrt()
+            })
+        {
+            // Check even if Newton never stalled: a regular step from a
+            // nearly singular hint can also land on the mirror. The wire
+            // and the surface may use opposite orientations.
+            let n = [x, y, z];
+            let rim = self.polynomial_rim(face);
+            if !rim.map_or(FOLD_RISK.get() != FoldRisk::Ambiguous, |r| {
+                geom::dist(n, r).min(geom::norm(geom::add(n, r))) <= 1e-9 * area
+            }) {
+                mass.terms = None;
+            }
+        }
         let _ = self.cache[face].sides.set(recorded);
         mass
     }
