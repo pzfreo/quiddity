@@ -414,3 +414,31 @@ The three refusal cases use concentric capped cylinders of radius 4 mm and lengt
 - `void_repeat_rim.step` puts the outer base in the void and runs its circular edge
   in the same direction on the base and wall.
 - `void_two_shared.step` puts one outer lid in each of two declared voids.
+
+## Full turns of conics (#787)
+
+All 13 STEP files in `revolved/` are original Quiddity fixtures under Apache-2.0.
+Each is generated from dimensions by the script beside it. Run `python NAME.py NAME.step`
+in the corresponding directory. The generators take no input files.
+
+* `occt/` uses build123d 0.11.1 and OCCT 7.9. Each `SURFACE_OF_REVOLUTION`
+  has a `SEAM_CURVE` with pcurves at 0 and 2π. The parabola parameter is a length.
+* `spatial/` uses only the Python standard library and the adjacent `brep.py`.
+  Each face of revolution uses one 3D meridian edge in both directions and a
+  circular edge at each non-pole end, without pcurves. The seam and swept
+  conic are separate entities so their agreement can be tested.
+
+Both directories cover the following six solids. Dimensions are in millimetres.
+
+| Script and STEP stem | Construct |
+| --- | --- |
+| `waist` | Hyperbola about its conjugate axis, two rims at z = ±6 and a waist of radius 4. |
+| `cap` | Hyperbola about its transverse axis, one pole at z = 3 and a disk at z = 6. |
+| `bowl` | Parabola r² = 8z from its pole to a circular rim of radius 8. |
+| `cup` | Parabola r² = 10z sharing a planar annulus with a radius-5 hemisphere. |
+| `tip` | Parabola r² = 8z cut at z = 0.0001. The OCCT spline rim has a full-turn pcurve at constant v = √0.0008. |
+| `block` | Parabolic band on a square block, with no pole. The OCCT lower rim is a spline at v = √80 and the upper rim is a circle of radius 10. |
+
+`spatial/oblate` revolves an ellipse with semi-axes 6 and 3 about its short axis.
+The pole-to-pole seam is the entire boundary. `revolved_conics.rs` also changes
+just the seam's equatorial radius to 7 to test refusal despite matching poles.
