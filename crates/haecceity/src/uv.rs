@@ -555,6 +555,25 @@ impl Part {
         self.domain_on(face, None)
     }
 
+    /// Opposite uses of a seam can project to the same line. For crossings
+    /// and placement use the whole rectangle proved by mass (#786), without
+    /// changing the loop ranges used to size a mesh.
+    pub(crate) fn classification_domain(&self, face: usize) -> Option<&FaceDomain> {
+        self.cache[face]
+            .closed_domain
+            .get_or_init(|| {
+                let (u0, u1, v0, v1) = self.closed_spline(face)?.domain();
+                Some(Box::new(FaceDomain {
+                    u_range: (u0, u1),
+                    v_range: (v0, v1),
+                    whole: true,
+                    ..FaceDomain::new(&[], (false, false))
+                }))
+            })
+            .as_deref()
+            .or_else(|| self.domain(face))
+    }
+
     pub(super) fn domain_on<'a>(
         &'a self,
         face: usize,

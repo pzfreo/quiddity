@@ -389,6 +389,32 @@ spherical cap of radius 60 mm (centre (0, 0, −54), rim radius 36 mm at z = −
 area 1440π = 4523.89342117) closed by a seam meridian edge used twice in face 0's loop, and its
 planar base disc (face 1, area 1296π = 4071.50407905).
 
+## Closed spline skins and shared shell edges (#786)
+
+These eight STEP files are original Apache-2.0 fixtures. Regenerate each with
+`python3 NAME.py NAME.step` here. The scripts use only the standard library and the
+helpers beside them in `void_step.py` and `spheroid_wall.py`.
+
+Each spheroid has a single pole-to-pole seam used in both directions. The oblate
+and prolate radii (equatorial, polar) are (6, 3) and (3, 6) mm. The cavity profile
+interpolates the meridian moved 1 mm inward along its unit normals. The tests use
+the closed forms for the parallel body.
+
+- `revolved_oblate_wall.step` and `revolved_prolate_wall.step` revolve spline profiles.
+  An `ORIENTED_CLOSED_SHELL` with orientation false reverses the cavity.
+- `spline_oblate_wall.step` and `spline_prolate_wall.step` use rational B-spline
+  surfaces with two pcurves per seam. The cavity face itself is reversed.
+- `grown_box_void.step` lists the eight spherical corners of a 20 mm cube grown by
+  1 mm with the oblate cavity. Shared edges uniquely attach them to the outside.
+
+The three refusal cases use concentric capped cylinders of radius 4 mm and length
+24 mm outside, radius 1 mm and length 6 mm inside. Each has two edge-connected components.
+
+- `void_split_outer.step` puts a cavity lid in the declared outer shell.
+- `void_repeat_rim.step` puts the outer base in the void and runs its circular edge
+  in the same direction on the base and wall.
+- `void_two_shared.step` puts one outer lid in each of two declared voids.
+
 ## Void shells and lenient records (#789)
 
 The files in `q789/` are copied unchanged from
