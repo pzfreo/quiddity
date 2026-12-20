@@ -49,6 +49,82 @@ mod manifest {
         m
     }
 
+    // Duplicate this fixture's DATA records with disjoint IDs. Its only
+    // '#' characters in DATA are instance numbers and references.
+    fn cross_style(change: (&str, &str), reverse: bool, mdgpr: bool) {
+        use std::fmt::Write;
+        let (header, rest) = TRANSLATED.split_once("DATA;").unwrap();
+        let (first, end) = rest.split_once("ENDSEC;").unwrap();
+        let mut pieces = first.split('#');
+        let mut second = pieces.next().unwrap().to_owned();
+        for piece in pieces {
+            let n = piece.bytes().take_while(u8::is_ascii_digit).count();
+            let id = piece[..n].parse::<u32>().unwrap();
+            write!(second, "#{}{}", id + 1000, &piece[n..]).unwrap();
+        }
+        let mut data = format!("{first}{second}");
+        let (items, styled, face) = if reverse {
+            ("(#1011,#1033)", "(#1011,#1033,#901)", 35)
+        } else {
+            ("(#11,#33)", "(#11,#33,#901)", 1035)
+        };
+        assert!(data.contains(items) && data.contains(change.0));
+        data = data.replace(items, styled).replace(change.0, change.1);
+        let drawing = if mdgpr {
+            "#909 = MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',(#901),#699);"
+        } else {
+            ""
+        };
+        let m = check_scan(&format!(
+            "{header}DATA;{data}
+#901 = STYLED_ITEM('',(#902),#{face});
+{drawing}
+#902 = PRESENTATION_STYLE_ASSIGNMENT((#903));
+#903 = SURFACE_STYLE_USAGE(.BOTH.,#904);
+#904 = SURFACE_SIDE_STYLE('',(#905));
+#905 = SURFACE_STYLE_FILL_AREA(#906);
+#906 = FILL_AREA_STYLE('',(#907));
+#907 = FILL_AREA_STYLE_COLOUR('',#908);
+#908 = COLOUR_RGB('',0.5,0.5,0.5);
+ENDSEC;{end}"
+        ));
+        assert_eq!(m.products.len(), 2);
+        assert!(m.products.iter().all(|p| p.faces.len() == 10));
+    }
+
+    const UNKNOWN_BOUND: (&str, &str) = ("FACE_BOUND('',#37,.F.)", "FACE_BOUND('',#37,.U.)");
+
+    #[test]
+    fn cross_style_u() {
+        cross_style(UNKNOWN_BOUND, false, false);
+    }
+
+    #[test]
+    fn cross_style_u_rev() {
+        cross_style(
+            ("FACE_BOUND('',#1037,.F.)", "FACE_BOUND('',#1037,.U.)"),
+            true,
+            false,
+        );
+    }
+
+    #[test]
+    fn cross_style_u_mdgpr() {
+        cross_style(UNKNOWN_BOUND, false, true);
+    }
+
+    #[test]
+    fn cross_style_blank() {
+        cross_style(
+            (
+                "ORIENTED_EDGE('',*,*,#39,.F.)",
+                "ORIENTED_EDGE('',,*,#39,.F.)",
+            ),
+            false,
+            false,
+        );
+    }
+
     #[test]
     fn plain_void_manifest_matches_whole_file() {
         let m = check_scan(BOX);
