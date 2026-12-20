@@ -1962,7 +1962,13 @@ fn probe_intervals_on(
     if state.is_none()
         && let Some(hits) = ranged.and_then(|cast| cast(origin))
     {
-        return Some(hits.chunks_exact(2).map(|c| (c[0].t, c[1].t)).collect());
+        return Some(
+            hits.as_chunks::<2>()
+                .0
+                .iter()
+                .map(|[a, b]| (a.t, b.t))
+                .collect(),
+        );
     }
     intervals_on(rays, origin, dir, reach, state)
 }

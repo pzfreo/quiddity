@@ -81,6 +81,8 @@ pub(super) struct RayEdges {
     boxes: Vec<Bounds>,
     runs: Vec<Vec<Bounds>>,
     cracks: Vec<std::sync::OnceLock<f64>>,
+    /// Geometry-only cylinder trim checks, shared across probe passes.
+    full_walls: std::sync::OnceLock<Box<[std::sync::OnceLock<bool>]>>,
 }
 
 /// The boxes of the faces rays meet, indexed by part face number.
@@ -133,8 +135,6 @@ pub struct RayCaster<'a> {
     member: Vec<usize>,
     /// Whether every face rays meet can be intersected, so that [`Self::hits`] never gives up.
     intersectable: bool,
-    /// Ranged probes share the proof about a cylinder trim across passes.
-    full_walls: std::sync::OnceLock<Box<[std::sync::OnceLock<bool>]>>,
     /// Whole-solid straight edges and box hierarchy for flat range cutting, once asked.
     pub(super) flat: std::sync::OnceLock<Option<Box<super::volume::FlatSolid>>>,
 }
@@ -218,6 +218,7 @@ impl<'a> RayCaster<'a> {
                 })
                 .collect(),
             runs: part.edges.iter().map(|e| runs(&e.samples)).collect(),
+            full_walls: std::sync::OnceLock::new(),
             cracks: (0..part.edges.len())
                 .map(|_| std::sync::OnceLock::new())
                 .collect(),
@@ -246,7 +247,6 @@ impl<'a> RayCaster<'a> {
             cracks: &edges.cracks,
             member,
             intersectable,
-            full_walls: std::sync::OnceLock::new(),
             flat: std::sync::OnceLock::new(),
         }
     }
@@ -559,7 +559,7 @@ impl<'a> RayCaster<'a> {
         let at = |v: f64| v * dir[y] - start;
         let (a, b) = (at(probe.min[y]), at(probe.max[y]));
         let (lo, hi) = (a.min(b), a.max(b));
-        for (index, &i) in self.faces.iter().enumerate() {
+        for &i in &self.faces {
             if misses(&self.face_boxes[i], self.edge_tol) {
                 continue;
             }
@@ -592,12 +592,12 @@ impl<'a> RayCaster<'a> {
                     {
                         return None;
                     }
-                    let checks = self.full_walls.get_or_init(|| {
-                        (0..self.faces.len())
+                    let checks = self.part.ray_edges.get()?.full_walls.get_or_init(|| {
+                        (0..self.part.faces.len())
                             .map(|_| std::sync::OnceLock::new())
                             .collect()
                     });
-                    if !checks[index].get_or_init(|| self.full_wall(i, [x, y, z])) {
+                    if !checks[i].get_or_init(|| self.full_wall(i, [x, y, z])) {
                         return None;
                     }
                     pairs.push((l, h));
