@@ -12,6 +12,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ### Fixed
 
+- **haecceity: a trimmed B-spline face costs the same from whichever edge its loop starts (#744).** Green's-theorem area integration measures u from the starting edge, so a dense straight side far from that edge refined deeply: one 1,024-span face took 35.5M integrand calls from one start and 1.9M from the other. On a native rectangular trim over a polynomial patch whose net is affine plus a bounded twist, u is now measured from the dense side. Every other face keeps its reference. Results are unchanged on every corpus face.
 - **haecceity now measures a whole B-spline ellipsoid with knots beyond the seam.** A face bounded only by a vertex can use the whole surface when its end rows still meet and the other two sides collapse to poles. For #790.
 - **haecceity now measures lemons and spindle tori made by revolving a circular arc.** When the seam runs between the two poles and back, its arc identifies the sheet to measure. For #790.
 - **haecceity now measures B-spline caps with a closed rim and a seam to a pole.** The rim and control points establish which part of the surface to measure, even when a cone continues past its tip. This recovers half an ellipsoid, hollow cones and the thin gap between two cones. For #790.
