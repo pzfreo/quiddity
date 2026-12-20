@@ -99,7 +99,10 @@ fn spatial_side(s: &NurbsSurface, side: usize, edge: &Edge, ascending: bool, gap
         // whole turn in the matching sense can cover a closed spline side.
         if !clamped(c.knots(), c.degree())
             || c.is_closed() != (a == b)
-            || c.is_closed() && (!edge.is_closed() || ascending != edge.same_sense)
+            || c.is_closed()
+                && (!edge.is_closed()
+                    || ascending != edge.same_sense
+                    || c.control_points().iter().all(|&q| q == a))
         {
             return false;
         }

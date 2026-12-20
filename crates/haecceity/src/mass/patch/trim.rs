@@ -9,6 +9,7 @@
 use super::*;
 
 mod curve;
+mod rim;
 use curve::{Line, Piece, pieces, point, split_at_lines};
 
 #[derive(Clone, Copy)]
@@ -55,6 +56,7 @@ pub(in crate::mass) struct Grid {
     // Physical knot vertices for a bilinear graph with vertical columns.
     columns: Option<Vec<Vec<V3>>>,
     transpose: bool,
+    rim: Option<rim::Rim>,
 }
 
 fn greville(k: &[f64], p: usize, i: usize) -> f64 {
@@ -161,6 +163,7 @@ fn spatial_grid(s: &NurbsSurface, spatial_only: bool) -> Option<Grid> {
                     plane: None,
                     columns: Some(columns),
                     transpose,
+                    rim: None,
                 });
             }
         }
@@ -363,6 +366,11 @@ impl Part {
                 || terminal_band(s, true)
                 || terminal_band(s, false))
             .then(|| Grid {
+                rim: if boundary.is_none() {
+                    rim::Rim::checked(self, face, s)
+                } else {
+                    None
+                },
                 projection: boundary_projection(s),
                 ..Grid::default()
             })
@@ -454,7 +462,8 @@ impl Grid {
         let (u0, u1, v0, v1) = s.domain();
         let uv = |q: V3| [(q[0] - u0) / (u1 - u0), (q[1] - v0) / (v1 - v0), 0.];
         let mut result = Vec::new();
-        if let Some(paths) = paths {
+        if let Some(paths) = paths.or_else(|| self.rim.as_ref().map(|r| r.paths.as_slice())) {
+            // A checked rim closes exactly. For selected trims,
             // prepare_preferred_paths already checked the physical length
             // of each gap and appended its closing segment. Integrate all
             // of them, even when a short segment spans a large UV distance.
@@ -632,7 +641,8 @@ impl Grid {
                 total[k] += dir * terms[k];
             }
         }
-        (total.iter().all(|v| v.is_finite())
+        (self.rim.as_ref().is_none_or(|r| r.agrees(total[0]))
+            && total.iter().all(|v| v.is_finite())
             && strips.error + f64::EPSILON * strips.swept_area <= 1e-11 * total[0].abs())
         .then_some(total)
     }
