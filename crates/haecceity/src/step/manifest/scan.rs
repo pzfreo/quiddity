@@ -633,7 +633,7 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
         .suspect
         .iter()
         .any(|&s| matches!(index.kind(s), Kind::Topology | Kind::Edge));
-    let check = suspect_shapes(&index, &graph, findings.suspect);
+    let mut check = suspect_shapes(&index, &graph, findings.suspect);
     let (plans, chains) = plans(&graph, &index, &check)?;
     if plans.len() >= (MULTI - 2) as usize {
         return Err(StepError::Limit(
@@ -876,13 +876,42 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
             }
         }
     }
+    // A style can point into another product. Its item must survive the
+    // reader's drop pass, and the topology links alone omit surfaces and
+    // vertices. Fetch the entire component and follow its boundary too.
+    let mut component_links = None;
     while let Some(slot) = queue.pop_front() {
-        for &(_, to) in outgoing(&index.boundary, slot) {
+        let mut enqueue = |to| {
             if fetch_set.insert(to) {
                 queue.push_back(to);
             }
+        };
+        for &(_, to) in outgoing(&index.boundary, slot) {
+            if index.kind(slot) != Kind::Presentation || !index.kind(to).geometry() {
+                enqueue(to);
+                continue;
+            }
+            let root = index.root_read(to);
+            if check.insert(root) {
+                // Index once, only if presentation crosses a component.
+                let links = component_links.get_or_insert_with(|| {
+                    let mut links: Vec<_> = index
+                        .boundary
+                        .iter()
+                        .filter(|&&(a, b)| index.kind(a).geometry() && !index.kind(b).geometry())
+                        .map(|&(a, b)| (index.root_read(a), b))
+                        .collect();
+                    links.sort_unstable();
+                    links.dedup();
+                    links
+                });
+                for &(_, dependency) in outgoing(links, root) {
+                    enqueue(dependency);
+                }
+            }
         }
     }
+    drop(component_links);
     // A protocol declaration follows the application context the placement document reads.
     for &(from, to) in &index.boundary {
         if index.kind(from) == Kind::Protocol && fetch_set.contains(&to) {
