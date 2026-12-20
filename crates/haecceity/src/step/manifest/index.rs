@@ -279,7 +279,7 @@ pub(super) struct Index {
     sparse: HashMap<u64, u32>,
     order: Option<Vec<u32>>,
     count: usize,
-    last_id: u64,
+    pub(super) max_id: u64,
     last_slot: Option<u32>,
     links: Vec<Link>,
     free: u32,
@@ -317,7 +317,7 @@ impl Index {
             sparse: HashMap::new(),
             order: None,
             count: 0,
-            last_id: 0,
+            max_id: 0,
             last_slot: None,
             links: Vec::new(),
             free: NONE,
@@ -474,7 +474,7 @@ impl Index {
         let adjacent = self
             .last_slot
             .is_some_and(|p| self.range(p)[1] == i.gap_start);
-        if self.order.is_none() && self.count > 0 && i.id < self.last_id {
+        if self.order.is_none() && self.count > 0 && i.id < self.max_id {
             let mut previous: Vec<_> = (0..self.len() as u32)
                 .filter(|&s| self.present(s))
                 .collect();
@@ -494,7 +494,7 @@ impl Index {
             order.push(slot);
         }
         self.count += 1;
-        self.last_id = i.id;
+        self.max_id = self.max_id.max(i.id);
         self.last_slot = Some(slot);
         if old.length != 0 {
             self.connect(old.length - 1, slot);

@@ -389,6 +389,29 @@ spherical cap of radius 60 mm (centre (0, 0, −54), rim radius 36 mm at z = −
 area 1440π = 4523.89342117) closed by a seam meridian edge used twice in face 0's loop, and its
 planar base disc (face 1, area 1296π = 4071.50407905).
 
+## Void shells and lenient records (#789)
+
+The files in `q789/` are copied unchanged from
+[bmander/brep-bench](https://github.com/bmander/brep-bench), whose harness, cases and
+implementations are MIT OR Apache-2.0 at the user's option. Each is the brep-bench case of the same
+name, as written by the named writer:
+
+| File | brep-bench case | Writer |
+|---|---|---|
+| `box-hollowed.step` | `shell/box-hollowed` | kentron adapter (MIT) |
+| `cube-spun-on-its-diagonal-inside-a-block.step` | `swept/cube-spun-on-its-diagonal-inside-a-block` | kentron adapter (MIT) |
+| `drum-leaning-across-a-turn.step` | `swept/drum-leaning-across-a-turn` | kentron adapter (MIT) |
+| `nested-shells.step` | `boolean/nested-shells` | kentron adapter (MIT) |
+| `post-up-to-dome.step` | `feature/post-up-to-dome` | kentron adapter (MIT) |
+| `sphere-hollowed.step` | `shell/sphere-hollowed` | kentron adapter (MIT) |
+| `sphere-skin.step` | `thicken/sphere-skin` | kentron adapter (MIT) |
+| `torus-hollowed.step` | `shell/torus-hollowed` | kentron adapter (MIT) |
+| `ctc-03-metric-enclosure.step` | `integration/ctc-03-metric-enclosure` | the case's reference file: a metric re-authoring of NIST PMI Complex Test Case 3, reconstructed in Firmament by Aetheris (brep-bench, MIT OR Apache-2.0). NIST's own CTC-03 file is not included. |
+
+`plain-void-assembly.step` is the #789 review case `mixed3_int.step` with trailing blanks removed.
+It combines `q789/box-hollowed.step` with the repository's `tests/fixtures/prismatic_translated.step`,
+offsetting the assembly ids by 100000 and writing the translation at #100016 as integers.
+
 ## STEP offset surfaces (#788)
 
 The six `offset/*.step` files are original fixtures under Apache-2.0. Each was

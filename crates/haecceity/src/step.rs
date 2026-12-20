@@ -3,6 +3,7 @@
 //! Mirrors `quiddity.import_step_geometry`: geometry only, assemblies flattened, lengths in
 //! millimetres (OpenCascade's default import unit).
 
+mod leniency;
 #[cfg(feature = "manifest")]
 pub mod manifest;
 mod trim_carrier;
@@ -2039,7 +2040,7 @@ fn raw_edge_curve(model: &m::StepModel, edge: &StepEdge<'_>) -> m::CurveRef {
     model.resolved(m::EdgeCurveId(id.0)).edge_geometry.clone()
 }
 
-/// The file instance (`#N`) behind each face, edge and product definition step-io read.
+/// The file instance (`#N`) behind each face, edge, BREP with voids and product definition.
 ///
 /// step-io keeps no instance ids: it fills each arena of a simple entity type in ascending id
 /// order over the instances it keeps, so arena index *k* of a type is the *k*-th kept instance
@@ -2058,8 +2059,9 @@ struct FileIds<'a, G: RecordGraph = step_io::parser::Graph> {
 }
 
 /// The entity types whose instance ids the reader gives out.
-const ID_TYPES: [&str; 6] = [
+const ID_TYPES: [&str; 7] = [
     "ADVANCED_FACE",
+    "BREP_WITH_VOIDS",
     "FACE_SURFACE",
     "EDGE_CURVE",
     "PRODUCT_DEFINITION",
@@ -2088,10 +2090,11 @@ impl<'a, G: RecordGraph> FileIds<'a, G> {
         }
     }
 
-    /// The `#N` of a face, edge, product definition or product definition shape.
+    /// The `#N` of an instance of one of the tracked types.
     fn id(&self, key: m::EntityKey) -> Result<u64, StepError> {
         let (kind, index) = match key {
             m::EntityKey::AdvancedFace(i) => ("ADVANCED_FACE", i.0),
+            m::EntityKey::BrepWithVoids(i) => ("BREP_WITH_VOIDS", i.0),
             m::EntityKey::FaceSurface(i) => ("FACE_SURFACE", i.0),
             m::EntityKey::EdgeCurve(i) => ("EDGE_CURVE", i.0),
             m::EntityKey::ProductDefinition(i) => ("PRODUCT_DEFINITION", i.0),
@@ -2606,6 +2609,7 @@ fn build_placed(parsed: &Parsed<impl RecordGraph>, outer: &Placement) -> Result<
 struct Parsed<G = PackedGraph> {
     model: m::StepModel,
     report: step_io::Report,
+    plain_voids: leniency::PlainVoids,
     graph: G,
     declared_units: std::sync::Arc<crate::pmi::DeclaredUnits>,
     angle_uncertainty: Option<f64>,
@@ -2626,19 +2630,44 @@ impl Parsed {
     fn new(bytes: &[u8]) -> Result<Parsed, StepError> {
         #[cfg(test)]
         GEOMETRY_PARSES.with(|n| n.set(n.get() + 1));
+        Self::read(bytes, None)
+    }
+
+    fn read(bytes: &[u8], retry: Option<leniency::PlainVoids>) -> Result<Parsed, StepError> {
+        let (model, report) = step_io::read(bytes)
+            .map_err(|e| StepError::Parse(crate::p21::parse_message(bytes, &e)))?;
+        Self::from_model(bytes, model, report, retry, 0)
+    }
+
+    fn from_model(
+        bytes: &[u8],
+        model: m::StepModel,
+        report: step_io::Report,
+        retry: Option<leniency::PlainVoids>,
+        source_max: u64,
+    ) -> Result<Parsed, StepError> {
         let parse_error = |e| StepError::Parse(crate::p21::parse_message(bytes, &e));
-        let (model, report) = step_io::read(bytes).map_err(parse_error)?;
         let mut stream = step_io::parser::stream(bytes).map_err(parse_error)?;
         let graph = PackedGraph::from_stream(&mut stream).map_err(parse_error)?;
         drop(stream);
+        let complex_drops = crate::express::complex_reference_drops(&graph);
+        if let Err(reason) = refuse_dropped_shapes(&graph, &report, &complex_drops) {
+            drop(model);
+            if retry.is_none()
+                && let Some((fixed, plain)) = leniency::repair(bytes, &graph, &report, source_max)
+            {
+                drop(graph);
+                return Self::read(&fixed, Some(plain));
+            }
+            return Err(reason);
+        }
         let declared_units = crate::pmi::declared_length_units(&graph, &graph.header, bytes);
         let angle_uncertainty = angle_uncertainty(&model, &graph, &graph.header, bytes);
-        let complex_drops = crate::express::complex_reference_drops(&graph);
-        refuse_dropped_shapes(&graph, &report, &complex_drops)?;
         check_curve_wrappers(&model)?;
         Ok(Parsed {
             model,
             report,
+            plain_voids: retry.unwrap_or_default(),
             graph,
             declared_units: declared_units.into(),
             angle_uncertainty,
@@ -2750,6 +2779,7 @@ fn build_any(
     let Parsed {
         model,
         report,
+        plain_voids,
         graph,
         declared_units,
         angle_uncertainty,
@@ -2784,6 +2814,7 @@ fn build_any(
     // Face counts of the void shells each instance declares (`BREP_WITH_VOIDS`), in order after
     // its outer shell's faces, indexed like `instance_of`.
     let mut declared_voids: Vec<Vec<usize>> = Vec::new();
+    let mut plain_instances = HashMap::new();
     let (mut instances, mut placed) = (Vec::new(), Vec::new());
     let mut placement_paths = PlacementPaths::default();
     for root in scene.root_definitions() {
@@ -2809,6 +2840,22 @@ fn build_any(
             let before = faces.len();
             faces.extend(shell.faces().map(|f| (f, flip)));
             voids.push(faces.len() - before);
+        }
+        if !plain_voids.is_empty()
+            && matches!(solid.key(), m::EntityKey::BrepWithVoids(_))
+            && let Some(shells) = plain_voids.get(&ids.id(solid.key())?)
+        {
+            if shells.len() != voids.len() {
+                return Err(StepError::Incomplete("missing void shell".into()));
+            }
+            for (&shell, &count) in shells.iter().zip(&voids) {
+                if let Some(id) = shell
+                    && !matches!(graph.attribute_at(id, None, &[1]), Some(Attribute::List(fs)) if fs.len() == count)
+                {
+                    return Err(StepError::Incomplete(format!("missing face of void #{id}")));
+                }
+            }
+            plain_instances.insert(instance_of.len(), shells);
         }
         shells.push((true, placement, faces, instance_of.len()));
         instance_of.push(def);
@@ -2909,6 +2956,7 @@ fn build_any(
     let (mut unresolved_faces, mut unresolved_edges) = (Vec::new(), Vec::new());
     let (mut face_sources, mut edge_sources) = (Vec::new(), Vec::new());
     let mut solid_voids: Vec<Vec<usize>> = Vec::new();
+    let mut plain_solids = Vec::new();
     let mut line_directions = std::collections::BTreeMap::new();
     let mut conics = std::collections::BTreeMap::new();
     let mut pcurve_splines = Vec::new();
@@ -3148,6 +3196,9 @@ fn build_any(
         drop(vertex_id);
         vertex_count += vertex_index.len();
         if is_solid {
+            if let Some(shells) = plain_instances.get(&instance) {
+                plain_solids.push((solids.len(), *shells));
+            }
             solids.push(Solid { faces: members });
             solid_voids.push(declared_voids[instance].clone());
         }
@@ -3232,6 +3283,9 @@ fn build_any(
             ))
         })
         .collect();
+    for (solid, shells) in plain_solids {
+        leniency::orient(&mut part, solid, shells)?;
+    }
     let part = part.repair_import_orientation();
     Ok(Some(Read {
         part,
@@ -3451,6 +3505,7 @@ impl StepFile {
         Some(Parsed {
             model,
             report,
+            plain_voids: self.parsed.plain_voids.clone(),
             graph,
             declared_units: self.parsed.declared_units.clone(),
             angle_uncertainty: self.parsed.angle_uncertainty,
