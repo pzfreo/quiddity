@@ -94,7 +94,8 @@ pub(super) enum FaceSide {
     Mixed,
     /// A loop was integrated with both directions.
     BothWays,
-    /// No loop decided: no non-seam loop, ambiguous readings or nothing recorded.
+    /// No loop decided because there is no non-seam loop, readings are ambiguous or no
+    /// direction was recorded. `published_side` also returns this for a negligible sliver.
     #[default]
     Undecided,
 }
@@ -125,6 +126,14 @@ pub(crate) struct NetCache {
     polarity: OnceLock<Vec<OnceLock<Polarity>>>,
     /// Each face's [`Part::published_side`], for the counts [`Part::outvoted`] repeats.
     sides: OnceLock<Vec<OnceLock<Option<FaceSide>>>>,
+    sliver_budgets: OnceLock<Vec<OnceLock<Option<SliverBudget>>>>,
+}
+
+#[derive(Debug)]
+struct SliverBudget {
+    centre: V3,
+    volume: f64,
+    area: f64,
 }
 
 impl Part {
@@ -251,7 +260,7 @@ impl Part {
     pub(super) fn surface_closed(&self, face: usize) -> bool {
         match &self.faces[face].surface {
             Surface::Sphere { .. } | Surface::Torus { .. } => true,
-            Surface::Freeform { surface, .. } => {
+            s if let Some(surface) = s.chart() => {
                 let spans = self.face_closed_spans(face);
                 let (u0, u1, v0, v1) = surface.domain();
                 let (lo, hi) = surface.control_bounds();
@@ -405,7 +414,105 @@ impl Part {
             .net
             .sides
             .get_or_init(|| self.faces.iter().map(|_| OnceLock::new()).collect());
-        *cache[face].get_or_init(|| Some(self.face_side(face, self.recorded(face)?)))
+        *cache[face].get_or_init(|| {
+            let side = self.face_side(face, self.recorded(face)?);
+            // Abstain in both the early count and the full polarity. An
+            // undecided open face keeps its integral, still subject to contract.
+            Some(match side {
+                FaceSide::Agree | FaceSide::Oppose if self.negligible_sliver(face) => {
+                    FaceSide::Undecided
+                }
+                _ => side,
+            })
+        })
+    }
+
+    /// A single loop on an open surface can be too thin to tell which way it
+    /// runs (#791). Require a resolved chord, with the whole sampled boundary
+    /// within one chord tolerance of it. Keep both copies close to the chord:
+    /// a small integral alone says nothing about where the trim landed.
+    fn negligible_sliver(&self, face: usize) -> bool {
+        let fc = &self.faces[face];
+        let [lp] = fc.loops.as_slice() else {
+            return false;
+        };
+        let Some(solid) = fc.solid.filter(|&s| s < self.solids.len()) else {
+            return false;
+        };
+        let Some([area, flux, nx, ny, nz]) = self.raw_face_terms(face) else {
+            return false;
+        };
+        let Some((length, a, b)) = lp
+            .edges
+            .iter()
+            .map(|&(e, _)| {
+                let edge = &self.edges[e];
+                (geom::dist(edge.start, edge.end), edge.start, edge.end)
+            })
+            .max_by(|x, y| x.0.total_cmp(&y.0))
+        else {
+            return false;
+        };
+        if !(length > 4.0 * CHORD_TOLERANCE && area <= length * CHORD_TOLERANCE)
+            || self.surface_closed(face)
+            || self.domain_reaches_free_side(face)
+        {
+            return false;
+        }
+        let boundary = self.measured_boundary(face);
+        let near = |p| segment_distance(p, a, b) <= CHORD_TOLERANCE;
+        for &(e, _) in &lp.edges {
+            let edge = &self.edges[e];
+            if edge.samples.len() < 2
+                || !matches!(self.edge_faces()[e].as_slice(), [i, j]
+                if self.faces[*i].solid == Some(solid) && self.faces[*j].solid == Some(solid))
+                || !edge.samples.iter().copied().all(near)
+            {
+                return false;
+            }
+            if let Some(trim) = boundary.and_then(|b| b.edges.get(&e)) {
+                if !trim
+                    .samples(&fc.surface, edge)
+                    .is_some_and(|s| s.points.iter().copied().all(near))
+                {
+                    return false;
+                }
+            } else if !edge.samples.iter().all(|&p| {
+                fc.surface
+                    .parameters(p, None)
+                    .is_some_and(|(u, v)| near(fc.surface.value(u, v)))
+            }) {
+                return false;
+            }
+        }
+
+        // The volume term is the flux about the vertex-use mean divided by
+        // three. Allow for reversing it, and charge at least area times the
+        // reach of the chord even if the measured flux cancels. Split 1e-10
+        // (a tenth of #616's relative limit) across ALL faces so even many
+        // slivers share one budget. Only a candidate needs the raw shell sum.
+        let budgets = self
+            .net
+            .sliver_budgets
+            .get_or_init(|| self.solids.iter().map(|_| OnceLock::new()).collect());
+        let Some(budget) = budgets[solid].get_or_init(|| {
+            let faces = &self.solids[solid].faces;
+            let (v, a) = self.raw_solid_mass(solid)?;
+            let share = 1e-10 / faces.len() as f64;
+            (v.is_finite() && a.is_finite() && v > 0.0 && a > 0.0).then(|| SliverBudget {
+                centre: self.vertex_use_mean(faces),
+                volume: share * v,
+                area: share * a,
+            })
+        }) else {
+            return false;
+        };
+        let reach =
+            geom::dist(a, budget.centre).max(geom::dist(b, budget.centre)) + CHORD_TOLERANCE;
+        let centred = flux - geom::dot(budget.centre, [nx, ny, nz]);
+        area <= budget.area
+            && centred.is_finite()
+            && 2.0 * centred.abs().max(area * reach) / 3.0 <= budget.volume
     }
 
     /// How the solid's file writes its senses, from its faces on open surfaces: their loops
@@ -455,6 +562,8 @@ impl Part {
     ///   when it takes the file's side in a solid whose open faces do too (or decide nothing).
     ///   Where the open faces oppose, the senses contradict a closed face's: turning its sense
     ///   alone turns its region to the complement, so no reading of the file makes it whole;
+    /// - a negligible sliver on an open surface keeps its integral without voting
+    ///   on any sense ([`Part::negligible_sliver`]);
     /// - `sense`: open faces sharing edges take opposite sides, so some senses contradict the
     ///   shell; those on the side fewer of them take (all of them on a tie) are refused;
     /// - `anchor`: a face anchored by a seam gives its loops their readings, so it takes their
@@ -625,12 +734,40 @@ impl Part {
         match &self.faces[face].surface {
             Surface::Cylinder { .. } | Surface::Cone { .. } => [Some(TAU), None],
             Surface::Torus { .. } => [Some(TAU), Some(TAU)],
-            Surface::Freeform { .. } => {
+            Surface::Freeform { .. } | Surface::Offset(_) => {
                 let (u, v) = self.face_closed_spans(face);
                 [u.is_finite().then_some(u), v.is_finite().then_some(v)]
             }
             _ => [None, None],
         }
+    }
+
+    /// A circle swept about an axis in its plane, with its centre off that axis.
+    /// Away from the poles a point determines its meridian uniquely: the two
+    /// candidate radii r and -r cannot both lie on the circle at the same height.
+    pub(super) fn circular_meridian(&self, face: usize) -> bool {
+        use crate::brep::{RawProfile, SweptSource};
+        let Some(SweptSource::Revolution {
+            profile:
+                RawProfile::Circle {
+                    origin,
+                    frame,
+                    radius,
+                },
+            location,
+            axis: Some(axis),
+            ..
+        }) = self.face_swept(face)
+        else {
+            return false;
+        };
+        let (Some(n), Some(z)) = (frame.axis.and_then(geom::unit), geom::unit(*axis)) else {
+            return false;
+        };
+        let centre = geom::sub(*origin, *location);
+        geom::dot(n, z).abs() <= 1e-12
+            && geom::dot(n, centre).abs() <= 1e-12 * radius
+            && geom::norm(geom::cross(centre, z)) > 1e-7 * radius
     }
 
     /// Whether `line`, the polyline standing for edge `e` on the face's surface, and the
@@ -678,33 +815,50 @@ impl Part {
             }
         };
         let exact: Vec<V3> = steps.iter().map(|&t| ed.curve.value(t)).collect();
-        let walk = |points: &[V3], k: usize, period: f64| -> Option<f64> {
-            let (mut previous, mut total) = (None::<f64>, 0.0);
+        // Invert each sample once for both periodic coordinates. Only seed from the
+        // last sample where the meridian is unique, and check the fit even there.
+        let meridian = self.circular_meridian(face);
+        let walk = |points: &[V3]| -> Option<[f64; 2]> {
+            let (mut previous, mut total) = (None::<[f64; 2]>, [0.; 2]);
             for &p in points {
-                let (u, v) = surface.parameters(p, None)?;
-                let (su, sv) = surface.partials(u, v);
                 let scale = 1.0 + geom::norm(p);
+                let (uv, su, sv) = match surface {
+                    Surface::Freeform {
+                        kind: "REVOLUTION",
+                        surface: s,
+                    } if periods[0].is_some() => {
+                        let hint = previous.filter(|_| meridian).map(|[u, v]| (u, v));
+                        revolution_sample(s, p, hint)
+                    }
+                    _ => {
+                        let (u, v) = surface.parameters(p, None)?;
+                        let (su, sv) = surface.partials(u, v);
+                        ([u, v], su, sv)
+                    }
+                };
                 if geom::norm(su) <= 1e-7 * scale || geom::norm(sv) <= 1e-7 * scale {
                     previous = None;
                     continue;
                 }
-                let x = if k == 0 { u } else { v };
                 if let Some(q) = previous {
-                    let d = x - q;
-                    total += d - period * (d / period).round();
+                    for (k, period) in periods.iter().enumerate() {
+                        if let Some(period) = period {
+                            let d = uv[k] - q[k];
+                            total[k] += d - period * (d / period).round();
+                        }
+                    }
                 }
-                previous = Some(x);
+                previous = Some(uv);
             }
             Some(total)
         };
-        periods.iter().enumerate().any(|(k, period)| {
-            period.is_some_and(|period| {
-                matches!(
-                    (walk(&exact, k, period), walk(line, k, period)),
-                    (Some(e), Some(p)) if (e - p).abs() > 0.5 * period
-                )
-            })
-        })
+        let (Some(e), Some(p)) = (walk(&exact), walk(line)) else {
+            return false;
+        };
+        periods
+            .iter()
+            .enumerate()
+            .any(|(k, period)| period.is_some_and(|period| (e[k] - p[k]).abs() > 0.5 * period))
     }
 
     /// Whether the face's measured region reaches a free side of its surface (a side of the
@@ -741,7 +895,7 @@ impl Part {
                     })
                 })
             }
-            Surface::Freeform { surface: ref s, .. } => {
+            _ if let Some(s) = surface.chart() => {
                 let spans = self.face_closed_spans(face);
                 let (u0, u1, v0, v1) = s.domain();
                 let (lo, hi) = s.control_bounds();
@@ -1119,6 +1273,41 @@ impl Part {
     }
 }
 
+/// Beside a pole Newton can settle on the opposite meridian (#791). A change
+/// of branch then looks like half a turn, with rounding deciding which way.
+/// Retry a clear miss half a turn away, keeping only a fit to the spatial
+/// sample. A real half turn still counts.
+pub(super) fn revolution_sample(
+    s: &crate::nurbs::NurbsSurface,
+    p: V3,
+    hint: Option<(f64, f64)>,
+) -> ([f64; 2], V3, V3) {
+    let scale = 1.0 + geom::norm(p);
+    let sample = |seed| {
+        let (u, v) = s.invert(p, seed);
+        let (q, su, sv) = s.value_and_partials(u, v);
+        (([u, v], su, sv), geom::dist(q, p))
+    };
+    if hint.is_some() {
+        let (near, error) = sample(hint);
+        if error <= 1e-12 * scale {
+            return near;
+        }
+    }
+    let (first, error) = sample(None);
+    if error > 1e-7 * scale {
+        let [u, v] = first.0;
+        let (lo, hi, _, _) = s.domain();
+        let half = 0.5 * (hi - lo);
+        let opposite = if u < lo + half { u + half } else { u - half };
+        let (other, error) = sample(Some((opposite, v)));
+        if error <= 1e-12 * scale {
+            return other;
+        }
+    }
+    first
+}
+
 fn segment_distance(p: V3, a: V3, b: V3) -> f64 {
     let ab = geom::sub(b, a);
     let length = geom::dot(ab, ab);
@@ -1137,6 +1326,79 @@ mod tests {
     use crate::brep::{Face, Loop};
     use crate::nurbs::NurbsSurface;
     use crate::volume::tests::{extruded_sheet, line_edge, polygon_ring};
+
+    /// A circular profile crossing its axis gives a spindle. On the meridian from
+    /// the equator to a pole the azimuth is constant, even beside the pole (#791).
+    #[test]
+    fn a_meridian_ending_at_a_pole_does_not_turn() {
+        let circle = [
+            (1., 0.),
+            (1., 1.),
+            (0., 1.),
+            (-1., 1.),
+            (-1., 0.),
+            (-1., -1.),
+            (0., -1.),
+            (1., -1.),
+            (1., 0.),
+        ];
+        let knots = vec![0., 0., 0., 1., 1., 2., 2., 3., 3., 4., 4., 4.];
+        let weight = |i: usize| {
+            if i.is_multiple_of(2) {
+                1.0
+            } else {
+                std::f64::consts::FRAC_1_SQRT_2
+            }
+        };
+        let (major, minor) = (18.0_f64, 20.0_f64);
+        let grid = circle
+            .iter()
+            .map(|&(c, s)| {
+                circle
+                    .iter()
+                    .map(|&(x, y)| {
+                        let r = major + minor * x;
+                        [r * c, r * s, minor * y]
+                    })
+                    .collect()
+            })
+            .collect();
+        let weights = (0..9)
+            .map(|i| (0..9).map(|j| weight(i) * weight(j)).collect())
+            .collect();
+        let surface = Surface::Freeform {
+            kind: "REVOLUTION",
+            surface: Box::new(
+                NurbsSurface::new(2, 2, grid, weights, knots.clone(), knots).unwrap(),
+            ),
+        };
+        let curve = geom::Curve::Circle {
+            frame: geom::Frame::new([major, 0., 0.], [1., 0., 0.], [0., 0., 1.], [0., -1., 0.]),
+            radius: minor,
+        };
+        let pole = (-major / minor).acos();
+        for sign in [1., -1.] {
+            let (a, b) = (curve.value(0.), curve.value(sign * pole));
+            let line = crate::sampling::sample_edge(&curve, a, b, sign > 0., false);
+            let edge = crate::brep::Edge::new(curve.clone(), a, b, (0, 1), sign > 0., line);
+            let face = Face::new(surface.clone(), vec![Loop::new(vec![(0, true)])]);
+            let part = Part::new(vec![face], vec![edge], vec![]);
+            assert!(!part.boundary_breaks_contract(0), "sign {sign}");
+        }
+
+        // On a parallel, a genuine half-turn followed by two quarter-turns
+        // unwraps to zero instead of one turn. Dropping the half-turn would
+        // leave only half a turn of disagreement and miss the alias.
+        let parallel = geom::Curve::Circle {
+            frame: geom::Frame::new([0.; 3], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]),
+            radius: major + minor,
+        };
+        let line = [0., 2., 3., 4.].map(|u| surface.value(u, 0.));
+        let edge = crate::brep::Edge::new(parallel, line[0], line[3], (0, 0), true, line.to_vec());
+        let face = Face::new(surface, vec![Loop::new(vec![(0, true)])]);
+        let part = Part::new(vec![face], vec![edge], vec![]);
+        assert!(part.boundary_breaks_contract(0));
+    }
 
     /// Turn contract: the torus rims of a ring elbow, sampled densely, turn as their circles do;
     /// stepped by 4π/3 (more than half a turn between points, as a helix seeded at whole turns
@@ -1262,5 +1524,149 @@ mod tests {
         mixed[f0].surface = patch(geom::sub(a, d), geom::add(b, d), -5.0, 15.0, nrm);
         mixed[f0].reversed ^= true;
         check(&mixed, &[f0]);
+    }
+
+    /// Split a thin triangle off the lid of a 10 mm cube. Keep its shared edges
+    /// running opposite their neighbours, but turn just the triangle's sense.
+    fn block_with_opposing_corner(width: f64) -> (Part, usize) {
+        let points = [
+            [0., width, 0.],
+            [0., 0., 0.],
+            [0.002, 0., 0.],
+            [10., 0., 0.],
+            [10., 10., 0.],
+            [0., 10., 0.],
+        ];
+        let n = points.len();
+        let edges = (0..n)
+            .map(|i| {
+                let j = (i + 1) % n;
+                line_edge(points[i], points[j], (i, j))
+            })
+            .collect();
+        let axes = ([1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
+        let lp = Loop::new((0..n).map(|i| (i, true)).collect());
+        let block = extruded_sheet(axes, edges, vec![lp], [0., 0., 10.]);
+        let (mut faces, mut edges, mut solids) = (block.faces, block.edges, block.solids);
+        let lid = &mut faces[1].loops[0].edges;
+        let (a, b) = (&edges[lid[0].0], &edges[lid[1].0]);
+        let diagonal = edges.len();
+        edges.push(line_edge(a.start, b.end, (a.vertices.0, b.vertices.1)));
+        let mut rim: Vec<_> = lid.splice(..2, [(diagonal, true)]).collect();
+        rim.push((diagonal, false));
+        let mut corner = faces[1].clone();
+        corner.loops = vec![Loop::new(rim)];
+        corner.reversed = !corner.reversed;
+        let f = faces.len();
+        faces.push(corner);
+        solids[0].faces.push(f);
+        let part = Part::new(faces, edges, solids);
+        assert!(part.solid_is_valid(0));
+        assert_eq!(
+            part.face_side(f, part.recorded(f).unwrap()),
+            FaceSide::Oppose
+        );
+        (part, f)
+    }
+
+    #[test]
+    fn a_negligible_opposing_sliver_keeps_its_integral_without_a_vote() {
+        let (part, f) = block_with_opposing_corner(1e-6);
+        assert_eq!(part.net_refusal(f), None);
+        assert!((part.face_mass(f).unwrap()[0] - 1e-9).abs() < 1e-18);
+        assert_eq!(part.solid_polarity(0), Polarity::Normal);
+        let (volume, area) = part.solid_mass(0).unwrap();
+        assert!((volume - 1000.).abs() < 1e-10 * 1000.);
+        assert!((area - 600.).abs() < 1e-10 * 600.);
+    }
+
+    #[test]
+    fn an_opposing_sliver_over_budget_still_refuses_the_block() {
+        // Still thinner than the chord tolerance.
+        let (part, f) = block_with_opposing_corner(1e-4);
+        assert!(!part.negligible_sliver(f));
+        assert_eq!(part.net_refusal(f), Some("sense"));
+        assert_eq!(
+            part.solid_polarity(0),
+            Polarity::Mixed(Some(FaceSide::Agree))
+        );
+        assert_eq!(part.solid_mass(0), None);
+    }
+
+    #[test]
+    fn an_opposing_sliver_over_volume_budget_still_refuses_the_thin_block() {
+        let (block, f) = block_with_opposing_corner(1e-6);
+        // Compress only the height from 10 mm to 0.01 mm. The lid's corner
+        // keeps its chord and area while the solid loses almost all its volume.
+        let compress = |mut p: V3| {
+            p[2] *= 1e-3;
+            p
+        };
+        let (mut faces, mut edges) = (block.faces, block.edges);
+        for face in &mut faces {
+            let Surface::Plane { frame } = &mut face.surface else {
+                panic!("the block has only axis-aligned planes");
+            };
+            frame.origin = compress(frame.origin);
+        }
+        for edge in &mut edges {
+            let geom::Curve::Line { origin, dir } = &mut edge.curve else {
+                panic!("the block has only lines");
+            };
+            *origin = compress(*origin);
+            *dir = compress(*dir);
+            edge.start = compress(edge.start);
+            edge.end = compress(edge.end);
+            for p in &mut edge.samples {
+                *p = compress(*p);
+            }
+        }
+        let part = Part::new(faces, edges, block.solids);
+        assert!(part.solid_is_valid(0));
+        let (a, b) = ([0., 1e-6, 0.01], [0.002, 0., 0.01]);
+        let length = geom::dist(a, b);
+        let [area, flux, nx, ny, nz] = part.raw_face_terms(f).unwrap();
+        assert!(length > 4.0 * CHORD_TOLERANCE);
+        assert!(area <= length * CHORD_TOLERANCE);
+        for &(e, _) in &part.faces[f].loops[0].edges {
+            assert!(
+                part.edges[e]
+                    .samples
+                    .iter()
+                    .all(|&p| { segment_distance(p, a, b) <= CHORD_TOLERANCE })
+            );
+        }
+        assert!(!part.negligible_sliver(f));
+        let budget = part.net.sliver_budgets.get().unwrap()[0]
+            .get()
+            .unwrap()
+            .as_ref()
+            .unwrap();
+        let reach =
+            geom::dist(a, budget.centre).max(geom::dist(b, budget.centre)) + CHORD_TOLERANCE;
+        let centred = flux - geom::dot(budget.centre, [nx, ny, nz]);
+        assert!(area <= budget.area);
+        assert!(centred.is_finite());
+        assert!(2.0 * centred.abs().max(area * reach) / 3.0 > budget.volume);
+        assert_eq!(part.net_refusal(f), Some("sense"));
+        assert_eq!(
+            part.solid_polarity(0),
+            Polarity::Mixed(Some(FaceSide::Agree))
+        );
+        assert_eq!(part.solid_mass(0), None);
+    }
+
+    #[test]
+    fn a_negligible_opposing_sliver_on_a_displaced_plane_still_refuses() {
+        let (part, f) = block_with_opposing_corner(1e-6);
+        let mut faces = part.faces;
+        let Surface::Plane { frame } = &mut faces[f].surface else {
+            panic!("the corner is planar");
+        };
+        frame.origin[2] += 1.;
+        let part = Part::new(faces, part.edges, part.solids);
+        assert!(!part.negligible_sliver(f));
+        assert_eq!(part.net_refusal(f), Some("sense"));
+        assert_eq!(part.solid_mass(0), None);
     }
 }

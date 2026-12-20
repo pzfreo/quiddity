@@ -995,7 +995,7 @@ impl<'a> Sheet<'a> {
             period: [pu.then_some(TAU), pv.then_some(TAU)],
             wrap: [None, None],
         };
-        if let Surface::Freeform { surface: nurbs, .. } = surface {
+        if let Some(nurbs) = surface.chart() {
             let (u0, u1, v0, v1) = nurbs.domain();
             // The two sides of the range meet if they are the same points in space.
             let meets = |side: &dyn Fn(f64) -> (V3, V3)| {
@@ -1314,7 +1314,7 @@ impl<'a> PartMesher<'a> {
         lp: &UvLoop,
         points: &mut [(f64, f64)],
     ) {
-        let Surface::Freeform { surface: nurbs, .. } = sheet.surface else {
+        let Some(nurbs) = sheet.surface.chart() else {
             return;
         };
         if sheet.wrap.iter().all(Option::is_none) {
@@ -2188,8 +2188,8 @@ fn triangulate_face(
     // Points sampled on sides along parameter lines, each one vertex wherever it recurs.
     let mut side_points: Vec<V3> = Vec::new();
     // A B-spline surface's parameter spans, each its period where it closes.
-    let spans = match surface {
-        Surface::Freeform { surface: nurbs, .. } => {
+    let spans = match surface.chart() {
+        Some(nurbs) => {
             let (u0, u1, v0, v1) = nurbs.domain();
             Some((
                 [period[0].unwrap_or(u1 - u0), period[1].unwrap_or(v1 - v0)],
@@ -3283,7 +3283,7 @@ fn between_uvs(
         .iter()
         .map(|&(_, t)| (from.0 + t * (to.0 - from.0), from.1 + t * (to.1 - from.1)))
         .collect();
-    let Surface::Freeform { surface: nurbs, .. } = surface else {
+    let Some(nurbs) = surface.chart() else {
         return seeds;
     };
     let on = |uv: (f64, f64), p: V3| {
@@ -3368,7 +3368,7 @@ fn parameter_strip_bound(view: &OnSurface<'_>, points: &[V3], deflection: f64) -
         || view.sheet.wrap != [None, None]
         || matches!(
             view.sheet.surface,
-            Surface::Freeform { .. } | Surface::Other { .. }
+            Surface::Freeform { .. } | Surface::Offset(_) | Surface::Other { .. }
         )
     {
         return false;
@@ -4981,7 +4981,7 @@ impl<'a> Mesher<'a> {
     fn refine(&mut self, deflection: f64, angular: f64) -> Refined {
         let angle_test = AngularTest::new(angular, true);
         let lean_limit = angular.min(1.5).tan();
-        let freeform = matches!(self.surface.surface, Surface::Freeform { .. });
+        let freeform = self.surface.surface.chart().is_some();
         let mut edge_values: HashMap<_, _, FxBuild> = HashMap::default();
         let mut face_values = Vec::new();
         let mut settled = Vec::new();
@@ -5062,7 +5062,7 @@ impl<'a> Mesher<'a> {
                 // splitting it only cascades. It is settled; `finish` leaves it out, counted.
                 let normals = [a.normal, b.normal, c.normal];
                 if let [Some(na), Some(nb), Some(nc)] = normals
-                    && matches!(self.surface.surface, Surface::Freeform { .. })
+                    && self.surface.surface.chart().is_some()
                     && size <= deflection
                     && [na, nb, nc].iter().all(|&n| geom::dot(doubled, n) < 0.0)
                     && !angle_test.exceeded(na, nb)
