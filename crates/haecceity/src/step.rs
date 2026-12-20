@@ -2741,7 +2741,11 @@ fn build(parsed: &Parsed<impl RecordGraph>, scope: Scope<'_>) -> Result<Read, St
 /// no semantic PMI, else with the count of its PMI items ([`semantic_pmi_items`]) and that a
 /// PMI read reads them without geometry ([`read_pmi_part_definitions`]).
 fn no_faces(graph: &impl RecordGraph) -> StepError {
-    StepError::Incomplete(match semantic_pmi_items(graph) {
+    no_faces_with_pmi(semantic_pmi_items(graph))
+}
+
+fn no_faces_with_pmi(items: usize) -> StepError {
+    StepError::Incomplete(match items {
         0 => NO_FACES.into(),
         n => format!(
             "{NO_FACES}; the file carries PMI ({n} item{}), which `pmi read` can read without \
@@ -2758,31 +2762,34 @@ const NO_FACES: &str = "no solid or shell with faces";
 /// its subtypes) or a `datum`, simple or as a complex instance's part. One pass over the
 /// file's records, made only when a read is refused.
 fn semantic_pmi_items(graph: &impl RecordGraph) -> usize {
+    graph
+        .ids()
+        .filter(|&id| match graph.kind(id) {
+            Some("COMPLEX") => graph.record(id).is_some_and(|r| match r.as_ref() {
+                crate::p21::RawEntity::Complex { parts, .. } => {
+                    parts.iter().any(|p| pmi_item(&p.name))
+                }
+                crate::p21::RawEntity::Simple { name, .. } => pmi_item(name),
+            }),
+            Some(name) => pmi_item(name),
+            None => false,
+        })
+        .count()
+}
+
+fn pmi_item(name: &str) -> bool {
     const ITEMS: [&str; 4] = [
         "dimensional_size",
         "dimensional_location",
         "geometric_tolerance",
         "datum",
     ];
-    let item = |name: &str| {
-        let name = name.to_ascii_lowercase();
-        ITEMS.iter().any(|a| {
-            crate::express::TARGET.is_a(&name, a)
-                || (!crate::express::TARGET.is_declared(&name)
-                    && crate::express::AP242_ED1.is_a(&name, a))
-        })
-    };
-    graph
-        .ids()
-        .filter(|&id| match graph.kind(id) {
-            Some("COMPLEX") => graph.record(id).is_some_and(|r| match r.as_ref() {
-                crate::p21::RawEntity::Complex { parts, .. } => parts.iter().any(|p| item(&p.name)),
-                crate::p21::RawEntity::Simple { name, .. } => item(name),
-            }),
-            Some(name) => item(name),
-            None => false,
-        })
-        .count()
+    let name = name.to_ascii_lowercase();
+    ITEMS.iter().any(|a| {
+        crate::express::TARGET.is_a(&name, a)
+            || (!crate::express::TARGET.is_declared(&name)
+                && crate::express::AP242_ED1.is_a(&name, a))
+    })
 }
 
 /// Reads `parsed`'s shapes in `scope`; `None` when no face is read (no solid or shell).

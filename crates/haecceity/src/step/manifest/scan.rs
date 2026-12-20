@@ -215,6 +215,7 @@ struct Chains {
 fn plans(
     graph: &BTreeMap<u64, RawEntity>,
     index: &Index,
+    check: &HashSet<u32>,
 ) -> Result<(Vec<Plan>, Chains), StepError> {
     let mut pd_to_pds: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
     let mut pds_to_sdr: HashMap<u64, Vec<(u64, u64)>> = HashMap::new();
@@ -317,7 +318,20 @@ fn plans(
                 "part #{pd}: not exactly one represented product definition shape"
             )));
         };
-        let (faces, plain_void) = face_list(graph, &solids)?;
+        let (faces, plain_void) = match face_list(graph, &solids) {
+            // Let the reader diagnose the invalid shell reference before
+            // treating its target as a missing topology root.
+            Err(_)
+                if solids.iter().any(|id| {
+                    index
+                        .lookup(*id)
+                        .is_some_and(|s| check.contains(&index.root_read(s)))
+                }) =>
+            {
+                (Vec::new(), false)
+            }
+            other => other?,
+        };
         let mut visited: Vec<_> = visited.into_iter().collect();
         visited.sort_unstable();
         let mut skeleton = HashSet::new();
@@ -493,50 +507,8 @@ fn decoded<'a, R: Read + 'a>(reader: &'a mut R, gzip: bool) -> Box<dyn Read + 'a
     }
 }
 
-// Rust also accepts .5 and -.5, but STEP requires a digit before the dot.
-fn ordinary_real(v: &str) -> bool {
-    !v.trim_start_matches(['+', '-']).starts_with('.') && v.parse::<f64>().is_ok_and(f64::is_finite)
-}
-
-// A fast path for the many points and directions that would otherwise be
-// omitted with their shells. Only skip integers the reader can promote
-// exactly. Unusual spellings go through step-io and the usual repair.
-fn ordinary_coordinates(bytes: &[u8]) -> bool {
-    let Some(start) = bytes.iter().position(|&b| b == b'(') else {
-        return false;
-    };
-    let args = bytes[start + 1..].trim_ascii_start();
-    let end = match args.first() {
-        Some(b'$') => 1,
-        Some(b'\'') => match p21::string_end(args, 0) {
-            Some(end) => end,
-            None => return false,
-        },
-        _ => return false,
-    };
-    let Some(coords) = args[end..].trim_ascii_start().strip_prefix(b",") else {
-        return false;
-    };
-    let Some(values) = coords
-        .trim_ascii_start()
-        .strip_prefix(b"(")
-        .and_then(|s| s.strip_suffix(b";"))
-        .and_then(|s| s.trim_ascii_end().strip_suffix(b")"))
-        .and_then(|s| s.trim_ascii_end().strip_suffix(b")"))
-    else {
-        return false;
-    };
-    values.split(|&b| b == b',').enumerate().all(|(i, v)| {
-        i < 3
-            && std::str::from_utf8(v.trim_ascii()).is_ok_and(|v| {
-                if v.contains('.') {
-                    ordinary_real(v)
-                } else {
-                    v.parse::<i64>().is_ok_and(leniency::exact_real)
-                }
-            })
-    })
-}
+#[cfg(test)]
+use super::wire::ordinary_coordinates;
 
 #[test]
 fn quoted_coordinate_labels_stay_on_fast_path() {
@@ -552,82 +524,6 @@ fn quoted_coordinate_labels_stay_on_fast_path() {
     assert!(!ordinary_coordinates(
         b"#44=CARTESIAN_POINT('a,b,(0.,0.,1.));"
     ));
-}
-
-// Repeated records differ mostly in labels, reference ids and measures. Cache
-// the EXPRESS check by syntax, retaining list lengths, enum names and numeric
-// kinds. A violation only selects the component for the reader's drop check.
-#[derive(Default)]
-struct RecordChecks {
-    key: Vec<u8>,
-    cache: HashMap<Vec<u8>, bool>,
-}
-
-impl RecordChecks {
-    fn suspect(
-        &mut self,
-        mut b: &[u8],
-        id: u64,
-        retained: Option<&RawEntity>,
-    ) -> Result<bool, StepError> {
-        let original = b;
-        let key = &mut self.key;
-        key.clear();
-        while let Some((&c, rest)) = b.split_first() {
-            match c {
-                b'#' => {
-                    // The structure scanner already parsed every id as u64.
-                    key.push(c);
-                    b = rest;
-                    while b.first().is_some_and(u8::is_ascii_digit) {
-                        b = &b[1..];
-                    }
-                }
-                b'\'' => {
-                    key.extend_from_slice(b"''");
-                    b = &b[p21::string_end(b, 0).unwrap_or(b.len())..];
-                }
-                b'/' | b'"' => {
-                    key.extend_from_slice(b);
-                    break;
-                }
-                b'+' | b'-' | b'0'..=b'9' if matches!(key.last(), Some(b'(' | b',')) => {
-                    let end = b
-                        .iter()
-                        .position(|c| matches!(c, b',' | b')'))
-                        .unwrap_or(b.len());
-                    let value = &b[..end];
-                    if value.contains(&b'.') && std::str::from_utf8(value).is_ok_and(ordinary_real)
-                    {
-                        key.extend_from_slice(b"0.");
-                    } else {
-                        key.extend_from_slice(value);
-                    }
-                    b = &b[end..];
-                }
-                _ => {
-                    key.push(c);
-                    b = rest;
-                }
-            }
-        }
-        if let Some(&suspect) = self.cache.get(key) {
-            return Ok(suspect);
-        }
-        let parsed;
-        let entity = if let Some(e) = retained {
-            e
-        } else {
-            parsed = record(original, id)?;
-            &parsed
-        };
-        // References are resolved by the index, not by this local value check.
-        let suspect = !crate::express::validate(entity, &|_| Some(Vec::new())).is_empty();
-        if key.len() <= 512 && self.cache.len() < 1024 {
-            self.cache.insert(key.clone(), suspect);
-        }
-        Ok(suspect)
-    }
 }
 
 // A representation need not belong to a product (e.g. an assembly frame).
@@ -646,6 +542,11 @@ fn suspect_shapes(
         .boundary
         .iter()
         .filter(|&&(from, to)| !index.kind(from).geometry() || !index.kind(to).geometry())
+        // Representation contexts are already in the placement document.
+        // A bad unit shared by every representation must not fetch every body.
+        .filter(|&&(from, to)| {
+            !(index.kind(from) == Kind::Representation && index.kind(to).context())
+        })
         .map(|&(from, to)| (index.root_read(to), index.root_read(from)))
         .collect();
     incoming.sort_unstable();
@@ -669,11 +570,12 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
     let gzip = compressed(&mut reader)?;
     let mut index = Index::new(options)?;
     let mut graph = BTreeMap::new();
+    let mut pmi = 0;
     let mut suspect = Vec::new();
     let mut header_end = 0;
     let mut data = Vec::new();
     let (size, sha256, first_pass) = {
-        let mut checks = RecordChecks::default();
+        let mut checks = wire::Checks::default();
         let mut source = Hashed {
             inner: decoded(&mut reader, gzip),
             hash: Sha256::new(),
@@ -690,13 +592,7 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
                         .then(|| record(b, i.id))
                         .transpose()
                         .map_err(parse_error)?;
-                    if !(matches!(kind, Kind::Point | Kind::Direction) && ordinary_coordinates(b))
-                        && checks
-                            .suspect(b, i.id, retained.as_ref())
-                            .map_err(parse_error)?
-                    {
-                        suspect.push(slot);
-                    }
+                    checks.push(&index, slot, i, b).map_err(parse_error)?;
                     if let Some(e) = retained {
                         graph.insert(i.id, e);
                     }
@@ -705,6 +601,13 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
                 streaming::Event::Data(start, end) => data.push([start, end]),
                 streaming::Event::Header(..) => {}
             }
+            Ok(())
+        });
+        let result = result.and_then(|_| {
+            pmi = checks.pmi;
+            suspect = checks
+                .finish(&index)
+                .map_err(|e| p21::P21Error::Parse(e.to_string()))?;
             Ok(())
         });
         (source.size, digest(source.hash), result)
@@ -729,7 +632,8 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
         }
         suspect.extend(unresolved);
     }
-    let (plans, chains) = plans(&graph, &index)?;
+    let check = suspect_shapes(&index, &graph, suspect);
+    let (plans, chains) = plans(&graph, &index, &check)?;
     if plans.len() >= (MULTI - 2) as usize {
         return Err(StepError::Limit(
             "manifest has too many distinct products".into(),
@@ -845,21 +749,6 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
     // Every geometry-to-boundary dependency is one flat pair. Copying a frame's point does
     // not claim the geometry component that might also happen to use that point.
     for &(from, to) in &index.boundary {
-        // A syntactically valid #N in a topology slot must still name geometry.
-        // The index sees both types here, including forward references.
-        if matches!(
-            index.kind(from),
-            Kind::Topology
-                | Kind::Edge
-                | Kind::Shell
-                | Kind::OrientedShell
-                | Kind::Solid
-                | Kind::Voids
-                | Kind::SurfaceModel
-        ) && !index.kind(to).geometry()
-        {
-            suspect.push(from);
-        }
         let tag = owners.labels[from as usize];
         if tag != NONE && owners.add(to, tag) {
             queue.push_back(to);
@@ -970,7 +859,6 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
     }
     // Fetch the boundary dependencies of suspect components, just as for
     // placement frames. Only the whole reader decides whether a loss matters.
-    let check = suspect_shapes(&index, &graph, suspect);
     if !check.is_empty() {
         for &(from, to) in &index.boundary {
             if !index.kind(to).geometry()
@@ -1073,6 +961,9 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
         let graph = step_io::parser::parse(bytes.as_slice()).map_err(failure)?;
         place_products(&model, &graph, &report, products, options)?
     };
+    if products.iter().all(|p| p.faces.is_empty()) {
+        return Err(super::super::no_faces_with_pmi(pmi));
+    }
     let refusals = refusals(&mut index, &plans, &shared_sets, &shared_edges, &old_to_new)?;
     let mut manifest = Manifest {
         product_index: HashMap::new(),

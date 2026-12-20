@@ -13,6 +13,7 @@ enum Value {
     Real,
     Int,
     Measure,
+    Number,
     TextSelect,
     Enum(&'static [&'static str]),
     Ref,
@@ -61,8 +62,12 @@ impl<'a> Lex<'a> {
         v
     }
     fn word(&mut self) -> Option<&'a str> {
+        if self.0.first()?.is_ascii_digit() {
+            return None;
+        }
         let w = self.take(|c| c.is_ascii_alphanumeric() || *c == b'_');
-        (!w.is_empty()).then(|| std::str::from_utf8(w).unwrap())
+        w.first()?;
+        std::str::from_utf8(w).ok()
     }
     fn number(&mut self, kind: Value, top: bool) -> Option<bool> {
         let start = self.0;
@@ -79,7 +84,8 @@ impl<'a> Lex<'a> {
                     .ok()?;
             }
             return Some(
-                matches!(kind, Int | Measure | BareMeasure | Any) || top && matches!(kind, Real),
+                matches!(kind, Int | Measure | Number | BareMeasure | Any)
+                    || top && matches!(kind, Real),
             );
         }
         let frac = self.take(u8::is_ascii_digit);
@@ -110,7 +116,7 @@ impl<'a> Lex<'a> {
                 .all(|&b| b == b'0')
         };
         Some(
-            matches!(kind, Real | Measure | BareMeasure | Any)
+            matches!(kind, Real | Measure | Number | BareMeasure | Any)
                 || top && matches!(kind, Int) && integral(),
         )
     }
@@ -182,7 +188,7 @@ impl<'a> Lex<'a> {
                     },
                     _ => &[],
                 };
-                choices.iter().any(|v| v.eq_ignore_ascii_case(s))
+                choices.contains(&s)
             }
             b'+' | b'-' | b'0'..=b'9' => self.number(k, top)?,
             _ => {
@@ -190,15 +196,15 @@ impl<'a> Lex<'a> {
                 self.peek()?;
                 self.eat(b'(').then_some(())?;
                 let inner = match k {
-                    Measure => Some(Measure),
+                    Measure => Some(Number),
                     TextSelect => Some(Text),
-                    _ => tags
-                        .iter()
-                        .find(|t| t.0.eq_ignore_ascii_case(name))
-                        .map(|t| t.1),
+                    _ => tags.iter().find(|t| t.0 == name).map(|t| t.1),
                 };
                 let mut arg = EXTRA;
-                arg.0 = inner.unwrap_or(Any);
+                arg.0 = match inner {
+                    Some(Measure) => Number,
+                    other => other.unwrap_or(Any),
+                };
                 arg.1 = u8::from(matches!(inner, Some(Ref)));
                 let ok = self.value(arg, false, depth + 1, check)?;
                 self.peek()?;
@@ -248,6 +254,200 @@ impl<'a> Lex<'a> {
         self.peek()?;
         self.eat(b';').then_some(ok)
     }
+}
+
+// Type codes share the extent index's slots. Keep only one bounded batch of
+// wire text and references crossing a forward batch boundary.
+#[derive(Default)]
+pub(super) struct Checks {
+    codes: Vec<u16>,
+    complex: HashMap<u32, Vec<u16>>,
+    bytes: Vec<u8>,
+    rows: Vec<(u32, usize)>,
+    pending: Vec<(u32, u32, u16, u16)>,
+    bad: Vec<u32>,
+    pub(super) pmi: usize,
+    pmi_types: Vec<Option<bool>>,
+}
+
+fn rhs(b: &[u8]) -> Option<&[u8]> {
+    let mut l = Lex(b);
+    l.eat(b'#').then_some(())?;
+    l.take(u8::is_ascii_digit);
+    l.peek()?;
+    l.eat(b'=').then_some(l.0.trim_ascii_start())
+}
+
+impl Checks {
+    fn types(&self, slot: u32) -> &[u16] {
+        let ty = &self.codes[slot as usize];
+        if *ty < BASE || *ty == u16::MAX {
+            std::slice::from_ref(ty)
+        } else {
+            &self.complex[&slot]
+        }
+    }
+
+    // The whole reader additionally checks AP242 redeclarations on complex
+    // targets. Cache by type sequence, never by record or parameter text.
+    fn validator(&self) -> impl FnMut(u32, u32, u16, usize) -> bool + '_ {
+        let mut cache = HashMap::new();
+        move |from, to, p, i| {
+            let (owner, target) = (self.types(from), self.types(to));
+            if !admits(owner, p, i, target) {
+                return false;
+            }
+            if target[0] < BASE {
+                return true;
+            }
+            if target.contains(&u16::MAX) || owner.contains(&u16::MAX) {
+                return false;
+            }
+            *cache.entry((owner, p, i, target)).or_insert_with(|| {
+                let name = |&n: &u16| ENTITIES[n as usize].0;
+                crate::express::complex_slot_fits(
+                    (p >= BASE).then(|| owner.iter().map(name).collect()),
+                    name(&p),
+                    i,
+                    target.iter().map(name).map(str::to_owned).collect(),
+                )
+            })
+        }
+    }
+
+    pub(super) fn push(
+        &mut self,
+        index: &Index,
+        slot: u32,
+        i: streaming::Instance<'_>,
+        b: &[u8],
+    ) -> Result<(), StepError> {
+        let mut l = Lex(rhs(b).ok_or_else(dangling)?);
+        let complex = l.peek() == Some(b'(');
+        if self.pmi_types.is_empty() {
+            self.pmi_types.resize(ENTITIES.len(), None);
+        }
+        let mut pmi = false;
+        let mut names = i.types.iter().map(|n| {
+            let t = if n.bytes().any(|c| c.is_ascii_lowercase()) {
+                code(complex, &n.to_ascii_uppercase())
+            } else {
+                code(complex, n)
+            };
+            pmi |= match self.pmi_types.get_mut(t as usize) {
+                Some(item) => *item.get_or_insert_with(|| super::super::pmi_item(n)),
+                None => super::super::pmi_item(n),
+            };
+            t
+        });
+        self.codes.resize(index.len(), u16::MAX);
+        let first = names.next().ok_or_else(dangling)?;
+        self.codes[slot as usize] = first;
+        if complex {
+            self.complex
+                .insert(slot, std::iter::once(first).chain(names).collect());
+        }
+        self.pmi += usize::from(pmi);
+        self.rows.push((slot, self.bytes.len()));
+        self.bytes.extend_from_slice(b);
+        if self.bytes.len() >= 2 * 1024 * 1024 {
+            self.flush(index)?;
+        }
+        Ok(())
+    }
+
+    fn flush(&mut self, index: &Index) -> Result<(), StepError> {
+        use std::thread;
+        if self.rows.is_empty() {
+            return Ok(());
+        }
+        let threads = std::env::var("HAECCEITY_THREADS")
+            .ok()
+            .and_then(|x| x.parse::<std::num::NonZeroUsize>().ok())
+            .or_else(|| thread::available_parallelism().ok())
+            .map_or(1, |x| x.get());
+        let run = |rows: &[(u32, usize)]| {
+            let mut validate = self.validator();
+            let mut pending = Vec::new();
+            let mut bad = Vec::new();
+            for &(from, start) in rows {
+                let r = index.range(from);
+                let bytes = &self.bytes[start..start + (r[1] - r[0]) as usize];
+                let owner = self.types(from);
+                let valid = Lex(rhs(bytes).ok_or_else(dangling)?).record(owner, |part, i, id| {
+                    let Some(to) = index.lookup(id) else {
+                        return false;
+                    };
+                    if !index.present(to) {
+                        pending.push((from, to, part, i as u16));
+                        true
+                    } else {
+                        validate(from, to, part, i)
+                    }
+                });
+                if valid.is_none() {
+                    // Recover the parser's diagnostic, including in unowned records.
+                    let id = Lex(&bytes[1..]).take(u8::is_ascii_digit);
+                    record(
+                        bytes,
+                        std::str::from_utf8(id)
+                            .map_err(|_| dangling())?
+                            .parse()
+                            .map_err(|_| dangling())?,
+                    )?;
+                }
+                if valid != Some(true) {
+                    bad.push(from);
+                }
+            }
+            Ok::<_, StepError>((pending, bad))
+        };
+        let results = thread::scope(|scope| {
+            let mut chunks = self
+                .rows
+                .chunks(self.rows.len().div_ceil(threads).max(1024));
+            let first = chunks.next().ok_or_else(dangling)?;
+            let jobs: Vec<_> = chunks
+                .map(|chunk| scope.spawn(move || run(chunk)))
+                .collect();
+            std::iter::once(run(first))
+                .chain(
+                    jobs.into_iter()
+                        .map(|j| j.join().unwrap_or_else(|e| std::panic::resume_unwind(e))),
+                )
+                .collect::<Result<Vec<_>, _>>()
+        })?;
+        for (pending, bad) in results {
+            self.pending.extend(pending);
+            self.bad.extend(bad);
+        }
+        self.rows.clear();
+        self.bytes.clear();
+        Ok(())
+    }
+
+    pub(super) fn finish(mut self, index: &Index) -> Result<Vec<u32>, StepError> {
+        self.flush(index)?;
+        let mut bad = std::mem::take(&mut self.bad);
+        let mut validate = self.validator();
+        for &(from, to, part, i) in &self.pending {
+            if !validate(from, to, part, i as usize) {
+                bad.push(from);
+            }
+        }
+        Ok(bad)
+    }
+}
+
+#[cfg(test)]
+pub(super) fn ordinary_coordinates(bytes: &[u8]) -> bool {
+    let Some(b) = rhs(bytes) else {
+        return false;
+    };
+    let Some(name) = Lex(b).word() else {
+        return false;
+    };
+    Lex(b).record(&[code(false, name)], |_, _, _| false) == Some(true)
 }
 
 #[cfg(test)]

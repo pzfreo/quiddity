@@ -11,9 +11,9 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
 
 mod index;
-mod wire;
 mod scan;
 mod selected;
+mod wire;
 use index::{Index, Kind};
 pub use scan::scan;
 use std::fs::File;
