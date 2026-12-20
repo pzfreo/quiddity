@@ -17,14 +17,8 @@ const HYPERBOLA: &str = "HYPERBOLA('',#81,10.,5.)";
 
 #[test]
 fn unresolved_closed_curve() {
-    let reason = StepFile::read(CLOSED.as_bytes()).err().unwrap().to_string();
+    let reason = same_refusal(CLOSED.as_bytes());
     assert!(reason.contains("a closed edge's curve (Hyperbola) does not resolve"));
-    assert_eq!(
-        scan(Cursor::new(CLOSED), &ScanOptions::default())
-            .unwrap_err()
-            .to_string(),
-        reason
-    );
 }
 
 #[test]
@@ -137,6 +131,122 @@ fn compare(source: &str) -> Result<Option<Manifest>, String> {
     }
 }
 
+fn same_refusal(b: &[u8]) -> String {
+    let whole = StepFile::read(b)
+        .err()
+        .expect("whole read accepted")
+        .to_string();
+    let scanned = scan(Cursor::new(b), &ScanOptions::default())
+        .err()
+        .expect("scan accepted");
+    assert_eq!(scanned.to_string(), whole);
+    whole
+}
+
+#[test]
+fn unmapped_complex_faces() {
+    let parts = [
+        "ADVANCED_FACE()",
+        "FACE((#36))",
+        "FACE_SURFACE(#50,.F.)",
+        "GEOMETRIC_REPRESENTATION_ITEM()",
+        "REPRESENTATION_ITEM('')",
+        "TOPOLOGICAL_REPRESENTATION_ITEM()",
+    ];
+    let mut cases = vec![vec![parts[1], parts[4], parts[5]]];
+    for i in [1, 4, 5] {
+        let mut v = parts.to_vec();
+        v.remove(i);
+        cases.push(v);
+    }
+    for i in [0, 1, 4] {
+        let mut v = parts.to_vec();
+        v.insert(i, parts[i]);
+        cases.push(v);
+    }
+    for (i, extra) in [
+        "ADVANCED_FACE(1)",
+        "FACE((#36),1)",
+        "FACE_SURFACE(#50,.F.,1)",
+        "GEOMETRIC_REPRESENTATION_ITEM(1)",
+        "REPRESENTATION_ITEM('','')",
+        "TOPOLOGICAL_REPRESENTATION_ITEM(1)",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut v = parts.to_vec();
+        v[i] = extra;
+        cases.push(v);
+    }
+    for case in cases {
+        let file = change(
+            "ADVANCED_FACE('',(#36),#50,.F.)",
+            &format!("( {} )", case.join(" ")),
+        );
+        let doc = Document::parse(file.as_bytes().to_vec()).unwrap();
+        assert!(
+            !TARGET
+                .validate(doc.get(35).unwrap(), &|_| Some(vec![]))
+                .is_empty(),
+            "{case:?}"
+        );
+        let error = same_refusal(file.as_bytes());
+        assert!(
+            error.contains("#35") && error.contains("complex face"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn header_contract() {
+    let schema = BASE.lines().find(|s| s.starts_with("FILE_SCHEMA")).unwrap();
+    let desc = BASE.lines().find(|s| s.starts_with("FILE_DESC")).unwrap();
+    let header = &BASE[BASE.find(desc).unwrap()..BASE.find("ENDSEC;").unwrap()];
+    for bad in [
+        change(desc, ""),
+        change(schema, ""),
+        change(header, ""),
+        change(schema, "FILE_SCHEMA(('x');"),
+        change(schema, "FILE_SCHEMA((#5));"),
+        change(schema, "FILE_SCHEMA((@));"),
+    ] {
+        same_refusal(bad.as_bytes());
+    }
+    for b in [0, 11, 12, 127, 160] {
+        let mut file = BASE.as_bytes().to_vec();
+        file.insert(BASE.find(schema).unwrap() + 13, b);
+        same_refusal(&file);
+    }
+}
+
+#[test]
+fn token_separators() {
+    for token in [
+        "#35 =",
+        "ADVANCED_FACE(",
+        "(#36)",
+        "'part',$",
+        "DATA;\n",
+        "END-ISO-10303-21;",
+    ] {
+        for blank in ["\x0c", "\x0b", "\0", "\x7f", "\u{a0}"] {
+            same_refusal(change(token, &format!("{blank}{token}")).as_bytes());
+        }
+    }
+    for blank in [" ", "\t", "\r", "\n", "/*\x0c\x0b*/"] {
+        let file = change("ADVANCED_FACE(", &format!("advanced_face{blank}("));
+        assert!(compare(&file).unwrap().is_some());
+    }
+}
+
+#[test]
+fn missing_curve_in_wrapper() {
+    let file = CLOSED.replace("SURFACE_CURVE('',#80,", "SURFACE_CURVE('',$,");
+    assert!(same_refusal(file.as_bytes()).contains("#79 SURFACE_CURVE was dropped"));
+}
+
 fn change(old: &str, new: &str) -> String {
     assert!(BASE.contains(old), "{old}");
     BASE.replacen(old, new, 1)
@@ -146,17 +256,7 @@ macro_rules! refused {
     ($test:ident,$old:expr,$new:expr) => {
         #[test]
         fn $test() {
-            let source = change($old, $new);
-            let reason = StepFile::read(source.as_bytes())
-                .err()
-                .expect("whole read accepted")
-                .to_string();
-            assert_eq!(
-                scan(Cursor::new(source.as_bytes()), &ScanOptions::default())
-                    .unwrap_err()
-                    .to_string(),
-                reason
-            );
+            same_refusal(change($old, $new).as_bytes());
         }
     };
 }

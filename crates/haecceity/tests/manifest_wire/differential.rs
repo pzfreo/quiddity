@@ -153,6 +153,7 @@ fn row(t: u16, args: &[String]) -> String {
 // Every type has its own live witness in the common prefix. Each independent
 // mutation references only those witnesses, never another test case.
 struct Batch {
+    repair: bool,
     prefix: String,
     body: String,
     want: Vec<(usize, bool)>,
@@ -164,16 +165,21 @@ impl Batch {
         write!(self.body, "#{}=", self.want.len() + ENTITIES.len() + 1).unwrap();
         let at = self.body.len();
         write!(self.body, "{record};").unwrap();
-        let expected = Lex::new(&self.body.as_bytes()[at..])
-            .record::<false>(parts, |reference, id| {
-                let target = match id {
-                    999998 => return false, // absent
-                    999999 => u16::MAX,     // present but unimplemented
-                    _ => u16::try_from(id - 1).unwrap(),
-                };
-                admits(parts, reference, &[target])
-            })
-            .unwrap_or_else(|| panic!("failed to lex {record}"));
+        let mut lex = Lex::new(&self.body.as_bytes()[at..]);
+        let check = |reference, id| {
+            let target = match id {
+                999998 => return false, // absent
+                999999 => u16::MAX,     // present but unimplemented
+                _ => u16::try_from(id - 1).unwrap(),
+            };
+            admits(parts, reference, &[target])
+        };
+        let expected = if self.repair {
+            lex.record::<true>(parts, check)
+        } else {
+            lex.record::<false>(parts, check)
+        }
+        .unwrap_or_else(|| panic!("failed to lex {record}"));
         self.want.push((at, expected));
         self.total += 1;
         if self.want.len() == 16384 {
@@ -182,7 +188,13 @@ impl Batch {
     }
     fn flush(&mut self) {
         let file = format!("{}{}ENDSEC;END-ISO-10303-21;", self.prefix, self.body);
-        let (_, report) = step_io::read(file.as_bytes()).unwrap();
+        let (_, mut report) = step_io::read(file.as_bytes()).unwrap();
+        if self.repair {
+            let graph = step_io::parser::parse(file.as_bytes()).unwrap();
+            if let Some((fixed, _)) = leniency::repair(file.as_bytes(), &graph, &report, 0) {
+                report = step_io::read(fixed.as_slice()).unwrap().1;
+            }
+        }
         let mut actual = vec![None; self.want.len()];
         let mut extension_dropped = false;
         for (id, reason) in report.dropped {
@@ -212,9 +224,9 @@ impl Batch {
     }
 }
 
-#[test]
-fn exhaustive_reader_contract() {
+fn witnesses(repair: bool) -> (Batch, Vec<Vec<String>>) {
     let mut b = Batch {
+        repair,
         prefix: "ISO-10303-21;HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));ENDSEC;DATA;".into(),
         body: String::new(), want: vec![], total: 0, mismatches: 0,
     };
@@ -226,6 +238,45 @@ fn exhaustive_reader_contract() {
         examples.push(args);
     }
     b.prefix.push_str("#999999=UNSUPPORTED_TEST_RECORD();");
+    (b, examples)
+}
+
+#[test]
+fn production_repairs_and_spelling() {
+    let (mut b, examples) = witnesses(true);
+    for (n, e) in ENTITIES.iter().enumerate() {
+        for (i, slot) in e.1.iter().enumerate() {
+            if slot.1 == 0 || !matches!(slot.0, Real) {
+                continue;
+            }
+            for number in ["1", "9007199254740993", "9007199254740994", "-2,1."] {
+                let mut args = examples[n].clone();
+                args[i] = (0..slot.1).fold(number.to_owned(), |s, _| format!("({s})"));
+                b.push(&[n as u16], &row(n as u16, &args));
+            }
+        }
+    }
+    b.flush();
+    assert!(b.total > 0);
+    assert_eq!(b.mismatches, 0);
+    for sep in [
+        " ", "\t", "\n", "/*x*/", "\x0b", "\0", "\x7f", "\u{a0}", "\x0c",
+    ] {
+        let rhs = format!("cartesian_point('',{sep}(0,1.,2));");
+        let ok = Lex::new(rhs.as_bytes())
+            .record::<true>(&[code(false, "CARTESIAN_POINT")], |_, _| false);
+        let file = [PRELUDE, b"#1=", rhs.as_bytes(), END].concat();
+        assert_eq!(
+            ok.is_some(),
+            step_io::read(file.as_slice()).is_ok(),
+            "{sep:?}"
+        );
+    }
+}
+
+#[test]
+fn exhaustive_reader_contract() {
+    let (mut b, examples) = witnesses(false);
     b.flush();
     for (n, e) in ENTITIES.iter().enumerate() {
         let owner = n as u16;
