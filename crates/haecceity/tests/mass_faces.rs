@@ -2362,6 +2362,43 @@ fn a_closed_spline_can_have_knots_beyond_its_seam() {
     relative(volume, 4. * PI / 3., 1e-11);
 }
 
+/// A planar lens with sides x = ±2y(1−y) between the two poles.
+/// Write the meridians one degree higher than the carrier.
+#[test]
+fn open_longitudes_between_two_poles_do_not_wind() {
+    use haecceity::nurbs::{NurbsCurve, NurbsSurface};
+    let a = [0., 0., 1.];
+    let b = [0., 1., 1.];
+    let surface = NurbsSurface::new(
+        1,
+        2,
+        [-1., 1.].map(|x| vec![a, [x, 0.5, 1.], b]).to_vec(),
+        vec![vec![1.; 3]; 2],
+        vec![0., 0., 1., 1.],
+        vec![0., 0., 0., 1., 1., 1.],
+    )
+    .unwrap();
+    let edge = |x| {
+        geom::Curve::Nurbs(
+            NurbsCurve::new(
+                3,
+                vec![a, [x, 1. / 3., 1.], [x, 2. / 3., 1.], b],
+                vec![1.; 4],
+                vec![0., 0., 0., 0., 1., 1., 1., 1.],
+            )
+            .unwrap(),
+        )
+    };
+    let mut edges = vec![(edge(2. / 3.), true), (edge(-2. / 3.), false)];
+    for _ in 0..2 {
+        let part = spline_with_edges(surface.clone(), edges.clone());
+        let [area, flux] = part.face_mass(0).unwrap();
+        relative(area, 2. / 3., 1e-11);
+        relative(flux, area, 1e-11);
+        edges.rotate_left(1);
+    }
+}
+
 /// #791. Both top faces are graphs over rectangles with a rectangular
 /// cutout. The case integrals use z = 1/2 + 3x²/10 + y/10, plus x^(3/2)/1000
 /// on the pierced block. The carrier continues onto a second sheet.
@@ -2389,5 +2426,103 @@ fn local_pcurves_choose_the_trimmed_sheet_of_a_folded_patch() {
         let (v, a) = part.solid_mass(0).unwrap();
         relative(v, volume, 1e-11);
         relative(a, area, 1e-10);
+    }
+}
+
+/// #790. S(u,v) = (u²/4, v + u/128, 1). At the left vertex the two
+/// partials are parallel. Along each straight edge meeting it, dv/dx has
+/// a square-root singularity. With v on the inside, u du/2 = dx.
+#[test]
+fn a_triangle_ending_at_the_fold_of_a_ruled_patch() {
+    let net = [0., 0., 0.25]
+        .into_iter()
+        .enumerate()
+        .map(|(i, x)| [0., 1.].map(|v| [x, v + i as f64 / 256., 1.]).to_vec())
+        .collect();
+    let surface = haecceity::nurbs::NurbsSurface::new(
+        2,
+        1,
+        net,
+        vec![vec![1.; 2]; 3],
+        vec![0., 0., 0., 1., 1., 1.],
+        vec![0., 0., 1., 1.],
+    )
+    .unwrap();
+    let [a, b, c] = [[0.25, 0.25, 1.], [0.25, 0.75, 1.], [0., 1. / 128., 1.]];
+    for moments_first in [false, true] {
+        let part = spline_with_edges(
+            surface.clone(),
+            vec![unit_line(a, b), unit_line(b, c), unit_line(c, a)],
+        );
+        if moments_first {
+            relative(part.face_moments(0).unwrap().area, 1. / 16., 1e-10);
+        }
+        let [area, flux] = part.face_mass(0).unwrap();
+        for value in [area, flux, part.face_moments(0).unwrap().area] {
+            relative(value, 1. / 16., 1e-10);
+        }
+    }
+}
+
+/// #790. A strip of S = (d u, v, (u-a)²) with 1/4 <= v <= 3/4.
+/// The many spans along u = 1 put little weight on any one inner line.
+/// Their combined split discrepancy at the sharp bend used to refuse the face.
+#[test]
+fn small_split_errors_at_a_bend_accumulate_across_the_boundary() {
+    use haecceity::nurbs::{NurbsCurve, NurbsSurface};
+
+    let (a, d) = (0.37, 1e-4);
+    let knots = vec![0., 0., 0., 1., 1., 1.];
+    let point = |u: f64, v| [d * u, v, (u - a).powi(2)];
+    let rim = |v, lo, hi| {
+        let middle = [0.5 * (lo + hi) * d, v, (lo - a) * (hi - a)];
+        vec![point(lo, v), middle, point(hi, v)]
+    };
+    let net = rim(0., 0., 1.)
+        .into_iter()
+        .zip(rim(1., 0., 1.))
+        .map(|(p, q)| vec![p, q])
+        .collect();
+    let surface = NurbsSurface::new(
+        2,
+        1,
+        net,
+        vec![vec![1.; 2]; 3],
+        knots.clone(),
+        vec![0., 0., 1., 1.],
+    )
+    .unwrap();
+    // Give the projection a vertex at the turn and one on each side of it.
+    let arc = |v, w: &[f64]| {
+        geom::Curve::Nurbs(
+            NurbsCurve::new(2, rim(v, w[0], w[1]), vec![1.; 3], knots.clone()).unwrap(),
+        )
+    };
+    let cuts = [0., a - d, a, a + d, 1.];
+    let mut edges: Vec<_> = cuts.windows(2).map(|w| (arc(0.25, w), true)).collect();
+    let spans: Vec<_> = (0..=64).map(|i| f64::from(i) / 64.).collect();
+    let side = NurbsCurve::new(
+        1,
+        spans.iter().map(|t| point(1., 0.25 + 0.5 * t)).collect(),
+        vec![1.; 65],
+        [vec![0.], spans, vec![1.]].concat(),
+    )
+    .unwrap();
+    edges.push((geom::Curve::Nurbs(side), true));
+    edges.extend(cuts.windows(2).rev().map(|w| (arc(0.75, w), false)));
+    edges.push(unit_line(point(0., 0.75), point(0., 0.25)));
+
+    // The normal is (-2(u-a), 0, d), with position flux d(a²-u²).
+    let g = |t: f64| 0.25 * (t * t.hypot(d) + d * d * (t / d).asinh());
+    let exact = 0.5 * (g(2. * a) + g(2. * (1. - a)));
+    for moments_first in [false, true] {
+        let part = spline_with_edges(surface.clone(), edges.clone());
+        if moments_first {
+            relative(part.face_moments(0).unwrap().area, exact, 1e-11);
+        }
+        let [area, flux] = part.face_mass(0).unwrap();
+        relative(area, exact, 1e-11);
+        relative(flux, 0.5 * d * (a * a - 1. / 3.), 1e-11);
+        relative(part.face_moments(0).unwrap().area, exact, 1e-11);
     }
 }
