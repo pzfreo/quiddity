@@ -1390,7 +1390,7 @@ fn foot_by(
     // Include ordinary Newton returns and held sides, leaving poles
     // to their existing recovery. Do not alter the walk's choice of UV.
     let checked = |u, v| {
-        const DELTA: f64 = 1e-6;
+        const DELTA: f64 = 1e-3;
         let (_, su, sv) = partials(u, v);
         let (a, b) = (geom::dot(su, su), geom::dot(sv, sv));
         if a > 1e-24 * b && b > 1e-24 * a {
