@@ -2723,41 +2723,138 @@ fn fold_edge_part(
 
 #[test]
 fn fold_edge_sweep_never_measures_the_mirror_sheet() {
+    let mut exact = [0, 0];
     let mut wrong = Vec::new();
-    for (fold, lower) in [
-        (0., 0.),
-        (0.001, 0.),
-        (0.125, 0.),
-        (0.25, 0.),
-        (0.375, 0.),
-        (0.5, 0.),
-        (0.625, 0.),
-        (0.75, 0.),
-        (0.999, 0.),
-        (0.25, 0.125), // The trim stops short of the fold.
-    ] {
-        for transpose in [false, true] {
-            for reverse in [false, true] {
-                let part = fold_edge_part(fold, lower, transpose, reverse, 1., 0.);
-                // Integral of x² - lower² from lower to 1/2.
-                let exact = (0.5 - lower).powi(2) * (0.5 + 2. * lower) / 3.;
-                if let Some([area, _]) = part.face_mass(0)
-                    && !(area.is_finite() && (area / exact - 1.).abs() <= 1e-9)
-                {
-                    wrong.push((fold, lower, transpose, reverse, area));
+    for i in 0..400 {
+        let fold = f64::from(i) / 400.;
+        for (row, lower) in [0., 0.125].into_iter().enumerate() {
+            for transpose in [false, true] {
+                for reverse in [false, true] {
+                    let part = fold_edge_part(fold, lower, transpose, reverse, 1., 0.);
+                    // Integral of x² - lower² from lower to 1/2.
+                    let want = (0.5 - lower).powi(2) * (0.5 + 2. * lower) / 3.;
+                    if let Some([area, _]) = part.face_mass(0) {
+                        if (area / want - 1.).abs() <= 1e-9 {
+                            exact[row] += 1;
+                        } else {
+                            wrong.push((fold, lower, transpose, reverse, area));
+                        }
+                    }
                 }
             }
         }
     }
     assert!(wrong.is_empty(), "wrong fold areas: {wrong:?}");
+    // 798 exact at the fold. Allow 23 for platform differences in the
+    // nearly singular inversions. All trims clear of the fold must resolve.
+    assert!(exact[0] >= 775, "exact areas by lower bound: {exact:?}");
+    assert_eq!(exact[1], 1600);
 }
 
 #[test]
-fn fold_edge_interior_has_two_spatially_identical_feet() {
+fn fold_edge_at_0_5_has_two_spatially_identical_feet() {
     // (3/4, 1/64, 0) lifts to (5/8, 5/8) and (3/8, 7/8).
     let part = fold_edge_part(0.5, 0., false, false, 1., 0.);
-    if let Some([area, _]) = part.face_mass(0) {
+    relative(part.face_mass(0).unwrap()[0], 1. / 24., 1e-9);
+}
+
+#[test]
+fn fold_edge_at_0_535_can_leave_the_fold_on_the_wrong_sheet() {
+    // A retry *on* the fold can seed a regular inversion on the mirror.
+    let part = fold_edge_part(0.535, 0., false, false, 1., 0.);
+    relative(part.face_mass(0).unwrap()[0], 1. / 24., 1e-9);
+}
+
+/// A bicubic chart of (x + v, x^m, 0), x = s(u - fold) + beta(v - 1/2).
+/// The quadratic fold runs obliquely. The cubic loses rank without folding.
+fn cubic_edge_part(fold: f64, beta: f64, cubic: bool) -> haecceity::Part {
+    use haecceity::brep::{Edge, Face, Loop};
+    use haecceity::nurbs::{NurbsCurve, NurbsSurface};
+
+    let s = ((0.5 + beta / 4.) / (1. - fold) * 1.001).max(1.);
+    let a = -s * fold - beta / 2.;
+    // Bernstein coefficients of 1, t, t², t³ at control index i, degree 3.
+    let mut net = vec![vec![[0.; 3]; 4]; 4];
+    for (i, row) in net.iter_mut().enumerate() {
+        for (j, p) in row.iter_mut().enumerate() {
+            let (i, j) = if cubic { (j, i) } else { (i, j) };
+            let (u, v) = (i as f64, j as f64);
+            let x = a + (beta + 1.) * v / 3. + s * u / 3.;
+            let square = |k: f64| k * (k - 1.) / 2.;
+            let y = if cubic {
+                // Here beta = 0 and the axes are exchanged.
+                a * a * a
+                    + 3. * a * a * s * u / 3.
+                    + 3. * a * s * s * square(u) / 3.
+                    + if i == 3 { s * s * s } else { 0. }
+            } else {
+                a * a
+                    + 2. * a * beta * v / 3.
+                    + beta * beta * square(v) / 3.
+                    + 2. * a * s * u / 3.
+                    + 2. * s * beta * u / 3. * v / 3.
+                    + s * s * square(u) / 3.
+            };
+            *p = [x, y, 0.];
+        }
+    }
+    let knots = vec![0., 0., 0., 0., 1., 1., 1., 1.];
+    let surface = NurbsSurface::new(3, 3, net, vec![vec![1.; 4]; 4], knots.clone(), knots).unwrap();
+    // Piecewise linear in (x, v), cubic in space. The second side of the
+    // cubic example has a knot 1/16 of the way along it.
+    let mut corners = vec![(0., 0.25), (0., 0.75)];
+    if cubic {
+        corners.push((1. / 32., 0.75 - 1. / 32.));
+    }
+    corners.extend([(0.5, 0.25), (0., 0.25)]);
+    let start = [0.25, 0., 0.];
+    let mut poles = vec![start];
+    let mut knots = vec![0.; 4];
+    for (i, pair) in corners.windows(2).enumerate() {
+        let (x, v) = pair[0];
+        let (dx, dv) = (pair[1].0 - x, pair[1].1 - v);
+        let (a, b, c, d) = if cubic {
+            (x * x * x, 3. * x * x * dx, 3. * x * dx * dx, dx * dx * dx)
+        } else {
+            (x * x, 2. * x * dx, dx * dx, 0.)
+        };
+        for j in 1..=3 {
+            let k = f64::from(j);
+            let y = a + b * k / 3. + c * k * (k - 1.) / 6. + if j == 3 { d } else { 0. };
+            poles.push([x + v + (dx + dv) * k / 3., y, 0.]);
+        }
+        knots.extend([i as f64 + 1.; 3]);
+    }
+    knots.push((corners.len() - 1) as f64);
+    *poles.last_mut().unwrap() = start;
+    let weights = vec![1.; poles.len()];
+    let curve = geom::Curve::Nurbs(NurbsCurve::new(3, poles, weights, knots).unwrap());
+    let samples = haecceity::sampling::sample_edge(&curve, start, start, true, true);
+    let edge = Edge::new(curve, start, start, (0, 0), true, samples);
+    let mut face = Face::new(
+        geom::Surface::Freeform {
+            kind: "BSPLINE",
+            surface: Box::new(surface),
+        },
+        vec![Loop::new(vec![(0, true)])],
+    );
+    face.reversed = !cubic;
+    haecceity::Part::new(vec![face], vec![edge], vec![])
+}
+
+#[test]
+fn fold_edge_oblique_to_both_parameter_axes() {
+    if let Some([area, _]) = cubic_edge_part(0.75, 0.3, false).face_mass(0) {
         relative(area, 1. / 24., 1e-9);
+    }
+}
+
+#[test]
+fn fold_edge_parallel_partials_without_a_fold() {
+    for fold in [0., 0.25] {
+        if let Some([area, _]) = cubic_edge_part(fold, 0., true).face_mass(0) {
+            relative(area, 1. / 64., 1e-9);
+        }
     }
 }
 
