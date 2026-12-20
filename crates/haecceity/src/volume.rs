@@ -1045,6 +1045,16 @@ fn measured_in_frame(
                 _ => false,
             });
     let chord_floor = if short_chords { 0. } else { 1e-9 };
+    let ranged = if matches!(probe, Probe::Box(_))
+        && members.is_empty()
+        && section.is_none()
+        && active.is_none()
+        && mine.curved
+    {
+        rays.ranged_hits(pb, frame.y, start, reach)
+    } else {
+        None
+    };
     let length = |h: f64, s: f64, spans: Option<&mut Vec<Span>>| {
         // One unanswered line already refuses this whole pass. Later samples
         // cannot restore an answer, and the accumulated numbers will be discarded:
@@ -1084,7 +1094,7 @@ fn measured_in_frame(
         let material = if let Some(c) = &section {
             Some(c.intervals(h, s, start))
         } else if members.is_empty() {
-            intervals_on(rays, origin, frame.y, reach, active)
+            probe_intervals_on(rays, origin, frame.y, reach, active, ranged.as_ref())
         } else {
             union_on(members, origin, frame.y, reach, active)
         };
@@ -1937,6 +1947,24 @@ fn union_on(
         true
     });
     Some(spans)
+}
+
+/// The retained endpoints give exactly the same intervals inside the
+/// probe. Never shorten a planar cut: even distant senses affect altered.
+fn probe_intervals_on(
+    rays: &RayCaster<'_>,
+    origin: V3,
+    dir: V3,
+    reach: f64,
+    state: CutRef<'_>,
+    ranged: Option<&impl Fn(V3) -> Option<Vec<super::rays::Hit>>>,
+) -> Option<Vec<Span>> {
+    if state.is_none()
+        && let Some(hits) = ranged.and_then(|cast| cast(origin))
+    {
+        return Some(hits.chunks_exact(2).map(|c| (c[0].t, c[1].t)).collect());
+    }
+    intervals_on(rays, origin, dir, reach, state)
 }
 
 /// The material intervals along a ray that starts outside the solid, by the parity of its

@@ -61,6 +61,13 @@ struct Crossing {
     uv: Option<(f64, f64)>,
 }
 
+fn axes(frame: &geom::Frame) -> Option<[usize; 3]> {
+    let [x, y, z] = [frame.x, frame.y, frame.z].map(|v| v.map(f64::abs));
+    let [i, j, k] = [x, y, z].map(geom::dominant_axis);
+    let unit = |a| [0, 1, 2].map(|b| if a == b { 1. } else { 0. });
+    (i != j && j != k && k != i && [x, y, z] == [i, j, k].map(unit)).then_some([i, j, k])
+}
+
 enum Node {
     Leaf(Vec<usize>),
     Split(Box<Bounds>, Box<Node>, Box<Bounds>, Box<Node>),
@@ -125,6 +132,8 @@ pub struct RayCaster<'a> {
     member: Vec<usize>,
     /// Whether every face rays meet can be intersected, so that [`Self::hits`] never gives up.
     intersectable: bool,
+    /// Ranged probes share the proof about a cylinder trim across passes.
+    full_walls: std::sync::OnceLock<Box<[std::sync::OnceLock<bool>]>>,
     /// Whole-solid straight edges and box hierarchy for flat range cutting, once asked.
     pub(super) flat: std::sync::OnceLock<Option<Box<super::volume::FlatSolid>>>,
 }
@@ -236,6 +245,7 @@ impl<'a> RayCaster<'a> {
             cracks: &edges.cracks,
             member,
             intersectable,
+            full_walls: std::sync::OnceLock::new(),
             flat: std::sync::OnceLock::new(),
         }
     }
@@ -417,12 +427,6 @@ impl<'a> RayCaster<'a> {
         // neither root is near an edge. Bound those deviations by the existing
         // boxes of short polyline runs. Only use coordinate-aligned frames, so
         // plane distance and distance to the cylinder axis use the boxes directly.
-        let axes = |frame: &geom::Frame| {
-            let [x, y, z] = [frame.x, frame.y, frame.z].map(|v| v.map(f64::abs));
-            let [i, j, k] = [x, y, z].map(geom::dominant_axis);
-            let unit = |a| [0, 1, 2].map(|b| if a == b { 1. } else { 0. });
-            (i != j && j != k && k != i && [x, y, z] == [i, j, k].map(unit)).then_some([i, j, k])
-        };
         let clear = |i: usize, qs: [V3; 2], frame: &geom::Frame, radius: f64| {
             let Some([x, y, _]) = axes(frame) else {
                 return false;
@@ -478,7 +482,7 @@ impl<'a> RayCaster<'a> {
             }
             true
         };
-        if self.faces.len() > LEAF && self.intersectable {
+        if self.faces.len() > 2 * LEAF && self.intersectable {
             let mut hits = Vec::new();
             let mut ordinary = Vec::new();
             let fallback = self.near_first(origin, dir, t_max, |i| {
@@ -526,6 +530,203 @@ impl<'a> RayCaster<'a> {
                 .map(|c| c.hit)
                 .collect(),
         )
+    }
+
+    /// Prepare parallel box probes. Outside the box we need parity, not the
+    /// individual endpoints of isolated pairs. Keep all other faces, including
+    /// the end walls: their actual crossings give the parity at the box start.
+    pub(super) fn ranged_hits(
+        &self,
+        probe: Bounds,
+        dir: V3,
+        start: f64,
+        reach: f64,
+    ) -> Option<impl Fn(V3) -> Option<Vec<Hit>> + '_> {
+        let y = geom::dominant_axis(dir.map(f64::abs));
+        let across = |k: usize| k != y;
+        if !self.intersectable
+            || dir[y].abs() != 1.
+            || (0..3).filter(|&k| across(k)).any(|k| dir[k] != 0.)
+        {
+            return None;
+        }
+        let misses = |b: &Bounds, pad: f64| {
+            (0..3).any(|k| {
+                across(k) && (probe.max[k] < b.min[k] - pad || probe.min[k] > b.max[k] + pad)
+            })
+        };
+        let mut kept = Vec::new();
+        let mut pairs = Vec::new();
+        let at = |v: f64| v * dir[y] - start;
+        let (a, b) = (at(probe.min[y]), at(probe.max[y]));
+        let (lo, hi) = (a.min(b), a.max(b));
+        for (index, &i) in self.faces.iter().enumerate() {
+            if misses(&self.face_boxes[i], self.edge_tol) {
+                continue;
+            }
+            if let Surface::Cylinder { frame, radius: r } = self.part.faces[i].surface {
+                let t = at(frame.origin[y]);
+                let (l, h) = (t - 1.1 * r, t + 1.1 * r);
+                if h < lo || l > hi {
+                    // In this scale range, the quadratic has a=1, |b| <=
+                    // 2e4 r and discriminant >= .76 r². Even cancellation
+                    // costs < 1e-5 r², far from the 1e-12 relative graze
+                    // test. Both roots lie strictly inside [l,h].
+                    let [x, j, z] = axes(&frame)?;
+                    let (bottom, top) = self.part.domain(i)?.v_range();
+                    if !(l > 0.
+                        && h < reach
+                        && reach < 1e4 * r
+                        && r > 64. * self.edge_tol
+                        && r < 1e50
+                        && frame.origin.iter().all(|v| v.abs() < 1e5 * r)
+                        && j == y
+                        && [probe.min, probe.max].iter().all(|&p| {
+                            let v = frame.to_local(p)[2];
+                            (p[x] - frame.origin[x]).abs() < 0.9 * r && bottom < v && v < top
+                        })
+                        && self.part.faces[i]
+                            .loops
+                            .iter()
+                            .flat_map(|lp| &lp.edges)
+                            .all(|&(e, _)| misses(&self.edge_boxes[e], r / 16.)))
+                    {
+                        return None;
+                    }
+                    let checks = self.full_walls.get_or_init(|| {
+                        (0..self.faces.len())
+                            .map(|_| std::sync::OnceLock::new())
+                            .collect()
+                    });
+                    if !checks[index].get_or_init(|| self.full_wall(i, [x, y, z])) {
+                        return None;
+                    }
+                    pairs.push((l, h));
+                    continue;
+                }
+            }
+            kept.push(i);
+        }
+        pairs.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let omitted = (pairs.first()?.0, pairs.last()?.1);
+        if pairs.windows(2).any(|w| w[1].0 - w[0].1 <= self.edge_tol) {
+            return None;
+        }
+        Some(move |origin: V3| {
+            if origin[y] != start * dir[y]
+                || !(0..3).all(|k| k == y || (probe.min[k]..=probe.max[k]).contains(&origin[k]))
+            {
+                return None;
+            }
+            let p = geom::add(origin, geom::scale(dir, lo));
+            let mut out = Vec::new();
+            let mut along = false;
+            for &i in &kept {
+                let b = &self.face_boxes[i];
+                if !ray_meets_box(origin, dir, reach, b, self.edge_tol) {
+                    continue;
+                }
+                if b.contains(p, self.edge_tol) {
+                    let Surface::Cylinder { frame, radius } = self.part.faces[i].surface else {
+                        return None;
+                    };
+                    let q = frame.to_local(p);
+                    if (q[0].hypot(q[1]) - radius).abs() <= self.edge_tol
+                        || self.part.faces[i]
+                            .loops
+                            .iter()
+                            .flat_map(|lp| &lp.edges)
+                            .any(|&(e, _)| self.edge_boxes[e].contains(p, self.edge_tol))
+                    {
+                        return None;
+                    }
+                }
+                self.face_crossings(i, (origin, dir, reach), &mut out, &mut along)?;
+            }
+            // A band might yield to an omitted crossing. A coincidence
+            // could turn two crossings into one. Let the full line decide.
+            if along
+                || !out.len().is_multiple_of(2)
+                || out.iter().any(|c| {
+                    c.tangent
+                        || c.contact != Contact::Interior
+                        || (c.hit.t >= omitted.0 - self.edge_tol
+                            && c.hit.t <= omitted.1 + self.edge_tol)
+                })
+            {
+                return None;
+            }
+            out.sort_unstable_by(|a, b| crossing_order(&a.hit, &b.hit));
+            if out
+                .windows(2)
+                .any(|w| w[1].hit.t - w[0].hit.t <= self.edge_tol)
+            {
+                return None;
+            }
+            Some(out.into_iter().map(|c| c.hit).collect())
+        })
+    }
+
+    /// Both transverse roots are inside the actual UV trim and clear of
+    /// every contact and overshoot band. Check once for the whole bundle.
+    fn full_wall(&self, i: usize, [x, y, z]: [usize; 3]) -> bool {
+        let Surface::Cylinder { frame, radius: r } = self.part.faces[i].surface else {
+            return false;
+        };
+        let Some([lp]) = self.part.uv_loops(i) else {
+            return false;
+        };
+        let Some(d) = self.part.domain(i) else {
+            return false;
+        };
+        let (bottom, top) = d.v_range();
+        // Containment casts towards +v. Between the rims the only
+        // possible boundary is the seam. Both roots are > .4 rad from
+        // it. Check one point in this connected open rectangle. Short
+        // steps ensure that the periodic crossing test wraps shared
+        // endpoints identically, even on a sample longitude.
+        let seam = |u: f64| u == 0. || u.abs() == std::f64::consts::TAU;
+        if lp.points.first() != lp.points.last()
+            || !d.contains(std::f64::consts::PI, 0.5 * (top + bottom))
+            || !lp.points.windows(2).fold(true, |ok, w| {
+                let [(u, v), (a, b)] = [w[0], w[1]];
+                ok & (u.abs() <= 7.)
+                    & ((u - a).abs() < 1.)
+                    & (((v == b) & ((v == bottom) | (v == top))) | ((u == a) & seam(u)))
+            })
+        {
+            return false;
+        }
+        // Bound the sampled radial error by r/128 and require planar
+        // neighbours equally close. r/16 covers both edge_tol + crack
+        // and four times (COORD_FLOOR + deviation), including rounding.
+        for e in self.part.face_edges(i) {
+            let b = &self.edge_boxes[e];
+            if !self.part.edges[e].samples.iter().fold(true, |ok, p| {
+                let d = (p[x] - frame.origin[x]).powi(2) + (p[y] - frame.origin[y]).powi(2);
+                ok & ((d - r * r).abs() < 0.01 * r * r)
+            }) {
+                return false;
+            }
+            for &f in &self.part.edge_faces()[e] {
+                if f == i {
+                    continue;
+                }
+                let Surface::Plane { frame: p } = self.part.faces[f].surface else {
+                    return false;
+                };
+                if axes(&p).is_none_or(|a| a[2] != z)
+                    || !p.origin.iter().all(|v| v.abs() < 1e5 * r)
+                    || (b.min[z] - p.origin[z])
+                        .abs()
+                        .max((b.max[z] - p.origin[z]).abs())
+                        > r / 128.
+                {
+                    return false;
+                }
+            }
+        }
+        true
     }
 
     /// Whether a ray along *dir* only touches face *i*'s surface at *q* (at parameters *uv*,
