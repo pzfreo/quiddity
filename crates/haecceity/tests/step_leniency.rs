@@ -166,6 +166,25 @@ mod manifest {
             "#99999 is referenced but not in the file"
         );
 
+        refused!(
+            edge_bool_live_reference,
+            EDGE,
+            "#39 = EDGE_CURVE('',#40,#42,#44,#12);",
+            "same_sense"
+        );
+        refused!(
+            edge_bool_blank,
+            EDGE,
+            "#39 = EDGE_CURVE('',#40,#42,#44,,.T.);",
+            "same_sense"
+        );
+        refused!(
+            edge_bool_binary,
+            EDGE,
+            "#39 = EDGE_CURVE('',#40,#42,#44,\"0AB\");",
+            "same_sense"
+        );
+
         #[test]
         fn w_face_extra_valid() {
             check_translation(

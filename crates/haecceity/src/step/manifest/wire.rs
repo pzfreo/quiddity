@@ -78,12 +78,14 @@ static REAL_LISTS: std::sync::LazyLock<Vec<Vec<Option<usize>>>> = std::sync::Laz
 struct Lex<'a> {
     bytes: &'a [u8],
     promoted: bool,
+    unusual_bool: bool,
 }
 impl<'a> Lex<'a> {
     fn new(bytes: &'a [u8]) -> Self {
         Self {
             bytes,
             promoted: false,
+            unusual_bool: false,
         }
     }
     fn peek(&mut self) -> Option<u8> {
@@ -298,6 +300,12 @@ impl<'a> Lex<'a> {
             if !self.eat(b')') {
                 loop {
                     let slot = slots.get(i).copied().unwrap_or(EXTRA);
+                    // step-io accepts any value for BOOLEAN. FileIds also
+                    // compares the written sense of edges and faces to the model.
+                    if REPAIR && i < slots.len() && matches!(slot.0, Any) {
+                        self.peek()?;
+                        self.unusual_bool |= !matches!(self.bytes.get(..3), Some(b".T." | b".F."));
+                    }
                     // Generic derived slots and the rendering-method default
                     // are overwritten before step-io retains any references.
                     if matches!(slot.0, Ignored | OptionalDerived) {
@@ -453,18 +461,18 @@ impl Checks {
                 let r = index.range(from);
                 let bytes = &self.bytes[start..start + (r[1] - r[0]) as usize];
                 let owner = self.types(from);
-                let valid =
-                    Lex::new(&bytes[offset as usize..]).record::<true>(owner, |reference, id| {
-                        // Classify failed and forward references together once all
-                        // target types are known. Check value kinds independently.
-                        if !index
-                            .lookup(id)
-                            .is_some_and(|to| index.present(to) && validate(from, to, reference))
-                        {
-                            pending.push((from, id, reference));
-                        }
-                        true
-                    });
+                let mut lex = Lex::new(&bytes[offset as usize..]);
+                let valid = lex.record::<true>(owner, |reference, id| {
+                    // Classify failed and forward references together once all
+                    // target types are known. Check value kinds independently.
+                    if !index
+                        .lookup(id)
+                        .is_some_and(|to| index.present(to) && validate(from, to, reference))
+                    {
+                        pending.push((from, id, reference));
+                    }
+                    true
+                });
                 if valid.is_none() {
                     // Recover the parser's diagnostic, including in unowned records.
                     let digits = Lex::new(&bytes[1..]).take(u8::is_ascii_digit);
@@ -476,7 +484,9 @@ impl Checks {
                 // An extension can point into a shape without the shape
                 // depending on it. Check references *to* unsupported types in
                 // finish; their outgoing edges alone do not imply shape loss.
-                if valid == Some(true) || owner.contains(&u16::MAX) {
+                let check_sense =
+                    lex.unusual_bool && matches!(index.kind(from), Kind::Topology | Kind::Edge);
+                if valid == Some(true) && !check_sense || owner.contains(&u16::MAX) {
                     continue;
                 }
                 found.suspect.push(from);

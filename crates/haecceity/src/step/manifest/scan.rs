@@ -629,6 +629,10 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
             check_assembly_links(record, |id| index.lookup(id).is_some())?;
         }
     }
+    let verify_ids = findings
+        .suspect
+        .iter()
+        .any(|&s| matches!(index.kind(s), Kind::Topology | Kind::Edge));
     let check = suspect_shapes(&index, &graph, findings.suspect);
     let (plans, chains) = plans(&graph, &index, &check)?;
     if plans.len() >= (MULTI - 2) as usize {
@@ -953,6 +957,10 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
         drop(bytes);
         if plain_void {
             build(&parsed, Scope::Placed)?;
+        } else if verify_ids && !check.is_empty() {
+            // FileIds verifies the original face and edge attributes, even
+            // when step-io kept the record. A productless file is still valid.
+            build_any(&parsed, Scope::Placed)?;
         }
         place_products(
             &parsed.model,
