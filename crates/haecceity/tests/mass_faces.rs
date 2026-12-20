@@ -2526,3 +2526,77 @@ fn small_split_errors_at_a_bend_accumulate_across_the_boundary() {
         relative(part.face_moments(0).unwrap().area, exact, 1e-11);
     }
 }
+
+/// #815. On S(u,v) = (u+v, u², 0), the two partials coincide on u = 0.
+/// The loop follows that fold, leaves it along x = 3/4, then returns on
+/// v = 1/4. The area under y = (x-1/4)² from x = 1/4 to 3/4 is 1/24.
+#[test]
+fn a_projected_edge_leaves_a_fold_with_parallel_partials() {
+    use haecceity::brep::{Edge, Face, Loop};
+    use haecceity::nurbs::{NurbsCurve, NurbsSurface};
+
+    let net = [(0., 0.), (0.5, 0.), (1., 1.)]
+        .map(|(x, y)| vec![[x, y, 0.], [x + 1., y, 0.]])
+        .to_vec();
+    let surface = NurbsSurface::new(
+        2,
+        1,
+        net,
+        vec![vec![1.; 2]; 3],
+        vec![0., 0., 0., 1., 1., 1.],
+        vec![0., 0., 1., 1.],
+    )
+    .unwrap();
+    let a = [0.25, 0., 0.];
+    let mid = [0.5, 0., 0.];
+    let mut face = Face::new(
+        geom::Surface::Freeform {
+            kind: "BSPLINE",
+            surface: Box::new(surface),
+        },
+        vec![Loop::new(vec![(0, true)])],
+    );
+    face.reversed = true;
+    let part = |refine: bool| {
+        let mut poles = vec![
+            a,
+            mid,
+            [0.75, 0., 0.],
+            [0.75, 0.125, 0.],
+            [0.75, 0.25, 0.],
+            mid,
+            a,
+        ];
+        let mut knots = vec![0., 0., 0., 1., 1., 2., 2., 3., 3., 3.];
+        if refine {
+            // Simple knot insertion leaves the curve and its speed unchanged.
+            // The shorter first panel lets the outer rule resolve the square
+            // root at t = 1 within its depth limit.
+            knots.insert(5, 1. + 1. / 16.);
+            poles.splice(3..4, [[0.75, 1. / 128., 0.], [0.75, 17. / 128., 0.]]);
+        }
+        let weights = vec![1.; poles.len()];
+        let rim = NurbsCurve::new(2, poles, weights, knots).unwrap();
+        let curve = geom::Curve::Nurbs(rim);
+        let samples = haecceity::sampling::sample_edge(&curve, a, a, true, true);
+        let edge = Edge::new(curve, a, a, (0, 0), true, samples);
+        haecceity::Part::new(vec![face.clone()], vec![edge], vec![])
+    };
+    for moments_first in [false, true] {
+        let refined = part(true);
+        if moments_first {
+            relative(refined.face_moments(0).unwrap().area, 1. / 24., 1e-9);
+        }
+        relative(refined.face_mass(0).unwrap()[0], 1. / 24., 1e-9);
+        relative(refined.face_moments(0).unwrap().area, 1. / 24., 1e-9);
+    }
+    // The original, unsplit edge can exhaust the outer rule. Even then
+    // neither query may return a value from a stalled projection.
+    let original = part(false);
+    if let Some(mass) = original.face_mass(0) {
+        relative(mass[0], 1. / 24., 1e-9);
+    }
+    if let Some(moments) = original.face_moments(0) {
+        relative(moments.area, 1. / 24., 1e-9);
+    }
+}

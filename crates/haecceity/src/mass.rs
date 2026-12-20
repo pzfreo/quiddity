@@ -1365,8 +1365,59 @@ fn foot_by(
             (u, on_u) = (inverted.0, false);
         }
     }
+    // At a fold the two partials can be parallel even when neither vanishes.
+    // Newton's determinant can then round to zero and the walk keeps its
+    // previous point while uv_velocity reports motion (#815). Check the rank
+    // at inversion, but the distance after refining a held side: that step
+    // alone can recover a point moving along the fold.
+    let checked = |u, v| {
+        let (q, su, sv) = partials(inverted.0, inverted.1);
+        let normal = geom::cross(su, sv);
+        let metric = geom::dot(su, su) * geom::dot(sv, sv);
+        if geom::dot(normal, normal) > 4. * f64::EPSILON * metric {
+            return Some((u, v));
+        }
+        let at = if (u, v) == inverted { q } else { s.value(u, v) };
+        if geom::dist(at, p) <= 1e-9 {
+            return Some((u, v));
+        }
+        // The nearest grid point can itself be on the fold. Try just
+        // inside it too, accepting only a verified point on the edge.
+        let fresh = parameters(p, None)?;
+        let inside = |x: f64, lo: f64, hi: f64| {
+            x + 1e-3 * (hi - lo) * if x - lo < hi - x { 1. } else { -1. }
+        };
+        let a = inside(fresh.0, u0, u1);
+        let b = inside(fresh.1, v0, v1);
+        // If the edge follows the fold, one partial alone can track it.
+        // In particular the grid search may have stopped at a corner.
+        let along = |mut uv: (f64, f64), along_u: bool| {
+            for _ in 0..8 {
+                let (q, su, sv) = partials(uv.0, uv.1);
+                let (x, d, lo, hi) = if along_u {
+                    (&mut uv.0, su, u0, u1)
+                } else {
+                    (&mut uv.1, sv, v0, v1)
+                };
+                let dd = geom::dot(d, d);
+                if dd == 0.0 {
+                    break;
+                }
+                *x = (*x + geom::dot(geom::sub(p, q), d) / dd).clamp(lo, hi);
+            }
+            uv
+        };
+        std::iter::once(fresh)
+            .chain([true, false].into_iter().map(|axis| along(fresh, axis)))
+            .chain(
+                [(a, fresh.1), (fresh.0, b), (a, b)]
+                    .into_iter()
+                    .filter_map(|seed| parameters(p, Some(seed))),
+            )
+            .find(|&(u, v)| geom::dist(s.value(u, v), p) <= 1e-9)
+    };
     if on_u == on_v {
-        return Some((u, v));
+        return checked(u, v);
     }
     for _ in 0..50 {
         let (q, su, sv) = partials(u, v);
@@ -1382,7 +1433,7 @@ fn foot_by(
             break;
         }
     }
-    Some((u, v))
+    checked(u, v)
 }
 
 /// The inversion `(u, v)` of a boundary point `p` whose edge runs along `tangent`, or the one
