@@ -1372,9 +1372,15 @@ fn foot_by(
     // alone can recover a point moving along the fold.
     let checked = |u, v| {
         let (q, su, sv) = partials(inverted.0, inverted.1);
+        // A vanishing partial belongs to the existing pole recovery in
+        // boundary_integral. It tries seeds across the collapsed side and
+        // can project a trim that lies slightly off the surface.
+        let (a, b) = (geom::dot(su, su), geom::dot(sv, sv));
+        if a <= 1e-24 * b || b <= 1e-24 * a {
+            return Some((u, v));
+        }
         let normal = geom::cross(su, sv);
-        let metric = geom::dot(su, su) * geom::dot(sv, sv);
-        if geom::dot(normal, normal) > 4. * f64::EPSILON * metric {
+        if geom::dot(normal, normal) > 4. * f64::EPSILON * a * b {
             return Some((u, v));
         }
         let at = if (u, v) == inverted { q } else { s.value(u, v) };
