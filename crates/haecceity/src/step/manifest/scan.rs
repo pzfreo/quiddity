@@ -501,14 +501,18 @@ fn ordinary_coordinates(bytes: &[u8]) -> bool {
         return false;
     };
     let args = bytes[start + 1..].trim_ascii_start();
-    let Some(comma) = args.iter().position(|&b| b == b',') else {
+    let end = match args.first() {
+        Some(b'$') => 1,
+        Some(b'\'') => match p21::string_end(args, 0) {
+            Some(end) => end,
+            None => return false,
+        },
+        _ => return false,
+    };
+    let Some(coords) = args[end..].trim_ascii_start().strip_prefix(b",") else {
         return false;
     };
-    let label = args[..comma].trim_ascii_end();
-    if label != b"$" && !(label.starts_with(b"'") && label.ends_with(b"'")) {
-        return false;
-    }
-    let Some(values) = args[comma + 1..]
+    let Some(values) = coords
         .trim_ascii_start()
         .strip_prefix(b"(")
         .and_then(|s| s.strip_suffix(b";"))
@@ -625,7 +629,13 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
             "manifest header exceeds {MAX_HEADER_BYTES} bytes"
         )));
     }
-    suspect.extend(index.finish()?);
+    let unresolved = index.finish()?;
+    if !unresolved.is_empty() {
+        for record in graph.values() {
+            check_assembly_links(record, |id| index.lookup(id).is_some())?;
+        }
+        suspect.extend(unresolved);
+    }
     let (plans, chains) = plans(&graph, &index)?;
     if plans.len() >= (MULTI - 2) as usize {
         return Err(StepError::Limit(
@@ -939,7 +949,7 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
     } = if plain_void || !check.is_empty() || !report.dropped.is_empty() {
         // A dropped placement frame can silently turn into identity. Share the
         // whole reader's retry, reserving ids even for records omitted here.
-        let parsed = Parsed::from_model(&bytes, model, report, None, index.max_id)?;
+        let parsed = Parsed::from_model(&bytes, model, report, None, Some(index.max_id))?;
         drop(bytes);
         if plain_void {
             build(&parsed, Scope::Placed)?;

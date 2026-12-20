@@ -1218,23 +1218,24 @@ fn comment_end(b: &[u8], from: usize) -> Option<usize> {
         .map(|i| from + i + 2)
 }
 
+/// Just past a quoted string starting at `pos`, skipping doubled quotes.
+pub(crate) fn string_end(b: &[u8], mut pos: usize) -> Option<usize> {
+    pos += 1;
+    loop {
+        let q = pos + b[pos..].iter().position(|&c| c == b'\'')?;
+        if b.get(q + 1) != Some(&b'\'') {
+            return Some(q + 1);
+        }
+        pos = q + 2;
+    }
+}
+
 /// The position just past the `;` ending the statement that continues at `pos`.
 fn statement_end(b: &[u8], mut pos: usize, anchors: bool) -> Option<usize> {
     while pos < b.len() {
         match b[pos] {
             b';' => return Some(pos + 1),
-            b'\'' => {
-                pos += 1;
-                loop {
-                    let q = pos + b[pos..].iter().position(|&c| c == b'\'')?;
-                    if b.get(q + 1) == Some(&b'\'') {
-                        pos = q + 2;
-                    } else {
-                        pos = q + 1;
-                        break;
-                    }
-                }
-            }
+            b'\'' => pos = string_end(b, pos)?,
             b'"' => pos += 1 + b[pos + 1..].iter().position(|&c| c == b'"')? + 1,
             b'<' if anchors => pos += 1 + b[pos + 1..].iter().position(|&c| c == b'>')? + 1,
             b'/' if b.get(pos + 1) == Some(&b'*') => pos = comment_end(b, pos + 2)?,

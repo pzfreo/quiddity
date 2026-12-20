@@ -2636,7 +2636,7 @@ impl Parsed {
     fn read(bytes: &[u8], retry: Option<leniency::PlainVoids>) -> Result<Parsed, StepError> {
         let (model, report) = step_io::read(bytes)
             .map_err(|e| StepError::Parse(crate::p21::parse_message(bytes, &e)))?;
-        Self::from_model(bytes, model, report, retry, 0)
+        Self::from_model(bytes, model, report, retry, None)
     }
 
     fn from_model(
@@ -2644,17 +2644,31 @@ impl Parsed {
         model: m::StepModel,
         report: step_io::Report,
         retry: Option<leniency::PlainVoids>,
-        source_max: u64,
+        manifest_source_max: Option<u64>,
     ) -> Result<Parsed, StepError> {
         let parse_error = |e| StepError::Parse(crate::p21::parse_message(bytes, &e));
         let mut stream = step_io::parser::stream(bytes).map_err(parse_error)?;
         let graph = PackedGraph::from_stream(&mut stream).map_err(parse_error)?;
         drop(stream);
+        // The scan checks against its original index before pruning. A retry
+        // likewise need not recheck links already checked in the source.
+        if manifest_source_max.is_none() && retry.is_none() {
+            for &(id, _) in &report.dropped {
+                if let Some(record) = graph.record(id) {
+                    check_assembly_links(&record, |target| graph.kind(target).is_some())?;
+                }
+            }
+        }
         let complex_drops = crate::express::complex_reference_drops(&graph);
         if let Err(reason) = refuse_dropped_shapes(&graph, &report, &complex_drops) {
             drop(model);
             if retry.is_none()
-                && let Some((fixed, plain)) = leniency::repair(bytes, &graph, &report, source_max)
+                && let Some((fixed, plain)) = leniency::repair(
+                    bytes,
+                    &graph,
+                    &report,
+                    manifest_source_max.unwrap_or_default(),
+                )
             {
                 drop(graph);
                 return Self::read(&fixed, Some(plain));
@@ -3728,6 +3742,50 @@ fn product_texts(graph: &impl RecordGraph, definition: u64) -> [String; 2] {
         _ => String::new(),
     };
     [text(0), text(1)]
+}
+
+// The assembly skeleton retained by the manifest. A placement frame is
+// geometry: only frames reached from the assembly or a shape matter.
+fn is_assembly(n: &str) -> bool {
+    matches!(
+        n,
+        "PRODUCT"
+            | "PRODUCT_DEFINITION"
+            | "PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS"
+            | "PRODUCT_DEFINITION_FORMATION"
+            | "PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE"
+            | "PRODUCT_DEFINITION_SHAPE"
+            | "SHAPE_DEFINITION_REPRESENTATION"
+            | "NEXT_ASSEMBLY_USAGE_OCCURRENCE"
+            | "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION"
+            | "ITEM_DEFINED_TRANSFORMATION"
+            | "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION"
+            | "REPRESENTATION_RELATIONSHIP"
+            | "SHAPE_REPRESENTATION_RELATIONSHIP"
+    )
+}
+
+// An occurrence can place a part without a context-dependent representation.
+// Losing either end silently changes the number of instances in the scene.
+fn check_assembly_links(
+    record: &RawEntity,
+    present: impl Fn(u64) -> bool,
+) -> Result<(), StepError> {
+    let structural = match record {
+        RawEntity::Simple { name, .. } => is_assembly(name),
+        RawEntity::Complex { parts, .. } => parts.iter().any(|p| is_assembly(&p.name)),
+    };
+    if structural {
+        let mut refs = Vec::new();
+        raw_references(record, &mut refs);
+        if let Some(target) = refs.into_iter().find(|&id| !present(id)) {
+            return Err(StepError::Incomplete(format!(
+                "assembly record #{} references missing entity #{target}",
+                record.id()
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// The file's assemblies (see [`StepFile::assemblies`]).

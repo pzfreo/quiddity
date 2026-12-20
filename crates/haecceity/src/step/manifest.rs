@@ -251,25 +251,6 @@ fn is_common(n: &str) -> bool {
         || n == "UNCERTAINTY_MEASURE_WITH_UNIT"
         || n == "APPLICATION_PROTOCOL_DEFINITION"
 }
-fn is_assembly(n: &str) -> bool {
-    matches!(
-        n,
-        "AXIS2_PLACEMENT_3D"
-            | "AXIS2_PLACEMENT_2D"
-            | "PRODUCT"
-            | "PRODUCT_DEFINITION"
-            | "PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS"
-            | "PRODUCT_DEFINITION_FORMATION"
-            | "PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE"
-            | "PRODUCT_DEFINITION_SHAPE"
-            | "SHAPE_DEFINITION_REPRESENTATION"
-            | "NEXT_ASSEMBLY_USAGE_OCCURRENCE"
-            | "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION"
-            | "ITEM_DEFINED_TRANSFORMATION"
-            | "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION"
-            | "REPRESENTATION_RELATIONSHIP"
-    )
-}
 fn is_presentation(n: &str) -> bool {
     [
         "STYLED_",
