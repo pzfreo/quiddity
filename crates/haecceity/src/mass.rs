@@ -295,6 +295,38 @@ fn split_tolerance(area: f64) -> f64 {
     (1e-11 * area).max(round_off)
 }
 
+/// The translated retry can also refine small inner discrepancies if
+/// their sum exceeded the face allowance on the first pass.
+enum Projection<'a> {
+    Stock(&'a std::cell::Cell<bool>),
+    Recentred {
+        origin: V3,
+        swapped: bool,
+        refine: bool,
+    },
+}
+
+impl Projection<'_> {
+    fn resolved(&self, error: f64, area: f64) -> bool {
+        let resolved = error <= split_tolerance(area);
+        if !resolved && let Self::Stock(failed) = self {
+            failed.set(true);
+        }
+        resolved
+    }
+
+    fn refinement_weight(&self, weight: f64) -> f64 {
+        // Normally a single panel must cost 1% of the absolute face floor
+        // to justify another split. Near a fold tens of thousands of small
+        // discrepancies can add up. Allow for 100,000 such contributions
+        // on retry. Only the split trigger changes, never the error charge.
+        match self {
+            Self::Recentred { refine: true, .. } => weight * 1000.,
+            _ => weight,
+        }
+    }
+}
+
 /// [`integrate`] over a spline's knot spans. The Legendre tail of component `index` asks
 /// for refinement on steep patches (#601), but a small tail need not mean convergence
 /// (#769). Check the area and its first two moments about the panel centre on fresh nodes
@@ -313,7 +345,7 @@ fn integrate_resolved<const N: usize>(
     cuts: &[f64],
     f: impl Fn(f64) -> Option<([f64; N], V3, f64)>,
     index: usize,
-    outer_weight: f64,
+    refinement_weight: f64,
     degree: usize,
 ) -> Option<([f64; N], f64)> {
     let index = index.min(N - 1);
@@ -370,7 +402,7 @@ fn integrate_resolved<const N: usize>(
         if can_split
             && depth < MAX_CHECK_DEPTH
             && difference > 1e-9 * sum[index].abs()
-            && difference * outer_weight > geom::COORD_FLOOR.powi(2) * 0.01
+            && difference * refinement_weight > geom::COORD_FLOOR.powi(2) * 0.01
             && extra_splits < MAX_CHECK_SPLITS
         {
             extra_splits += 1;
@@ -2481,8 +2513,15 @@ impl Part {
                 self.cache[face].refuse_trial(key);
             }
         }
-        let stock =
-            self.integrate_boundary_in((face, boundary, local_surface), &f, rule, observed, None);
+        let split_failed = std::cell::Cell::new(false);
+        let stock = self.integrate_boundary_from(
+            (face, boundary, local_surface),
+            Projection::Stock(&split_failed),
+            &f,
+            rule,
+            observed,
+            None,
+        );
         if stock.is_some() || boundary.is_some() || local_surface.is_some() {
             return stock;
         }
@@ -2512,12 +2551,17 @@ impl Part {
         // after translation. On a ruled face we can integrate along the ruling
         // and weight by -du instead. Unlike the cheaper trial, this uses the
         // full inner refinement and charges its split errors to the face (#769).
+        let retry = |swapped| Projection::Recentred {
+            origin,
+            swapped,
+            refine: split_failed.get(),
+        };
         let mut swapped = self.retry_along_ruling(face);
         if computing_mass {
             let integrate = |swapped| {
                 self.integrate_boundary_from(
                     (face, None, None),
-                    Some((origin, swapped)),
+                    retry(swapped),
                     mass_density,
                     IntegralRule {
                         components: Components::Prefix(5),
@@ -2546,22 +2590,27 @@ impl Part {
             }
         }
         let mut retried = None;
-        let mut integrate = |swapped| {
+        let trial = if swapped && !computing_mass {
             self.integrate_boundary_from(
                 (face, None, None),
-                Some((origin, swapped)),
+                retry(true),
                 &f,
                 rule,
                 &mut retried,
                 None,
             )
+        } else {
+            None
         };
-        let result = integrate(swapped).or_else(|| {
-            if swapped && !computing_mass {
-                integrate(false)
-            } else {
-                None
-            }
+        let result = trial.or_else(|| {
+            self.integrate_boundary_from(
+                (face, None, None),
+                retry(swapped && computing_mass),
+                f,
+                rule,
+                &mut retried,
+                None,
+            )
         });
         let rescued = matches!(retried, Some(FaceMass { terms: Some(_), .. }));
         if retried.is_some() {
@@ -2690,7 +2739,14 @@ impl Part {
         observed: &mut Option<FaceMass>,
         cheaper: Option<(&std::cell::Cell<bool>, usize)>,
     ) -> Option<[f64; N]> {
-        self.integrate_boundary_from(spec, None, f, rule, observed, cheaper)
+        self.integrate_boundary_from(
+            spec,
+            Projection::Stock(&std::cell::Cell::new(false)),
+            f,
+            rule,
+            observed,
+            cheaper,
+        )
     }
 
     /// [`Self::integrate_boundary_in`], inverting the projected edges' points against the
@@ -2699,7 +2755,7 @@ impl Part {
     fn integrate_boundary_from<const N: usize>(
         &self,
         (face, boundary, local_surface): (usize, Option<&DeclaredBoundary>, Option<&Surface>),
-        recentre: Option<(V3, bool)>,
+        projection: Projection<'_>,
         f: impl Fn(V3, V3, V3) -> [f64; N],
         rule: IntegralRule,
         observed: &mut Option<FaceMass>,
@@ -2792,8 +2848,12 @@ impl Part {
         if cheaper.is_some() && uv.iter().any(|lp| winds_round(lp, spans.0)) {
             return None;
         }
-        let swapped = recentre.is_some_and(|(_, swapped)| swapped);
-        let recentre = recentre.map(|(origin, _)| origin);
+        let (recentre, swapped) = match projection {
+            Projection::Stock(_) => (None, false),
+            Projection::Recentred {
+                origin, swapped, ..
+            } => (Some(origin), swapped),
+        };
         if swapped && along_v {
             return None;
         }
@@ -2837,11 +2897,18 @@ impl Part {
             .as_ref()
             .map(|s| RefCell::new(crate::nurbs::SurfaceEvaluation::new(s)));
         type Evaluator<'a> = Option<RefCell<crate::nurbs::SurfaceEvaluation<'a>>>;
+        // On an open patch there is no need to recover the domain and
+        // check for wrapping at every inner Gauss node.
+        let wrap = spans.0.is_finite() || spans.1.is_finite();
         let evaluate = |u: f64, v: f64, active: &Evaluator<'_>| {
             #[cfg(test)]
             INTEGRAND_EVALUATIONS.with(|n| n.set(n.get() + 1));
             spend_work()?;
-            let (u, v) = wrap_closed(surface, spans, (u, v));
+            let (u, v) = if wrap {
+                wrap_closed(surface, spans, (u, v))
+            } else {
+                (u, v)
+            };
             let ((p, su, sv), denominator) = match active {
                 Some(evaluator) => evaluator.borrow_mut().weighted_partials(u, v),
                 None => (point_and_partials(evaluation_surface, u, v), 1.),
@@ -3099,7 +3166,13 @@ impl Part {
                             evaluate(at, v, active)
                         }
                     };
-                    integrate_resolved(range, sample, area_index, scale, degree)
+                    integrate_resolved(
+                        range,
+                        sample,
+                        area_index,
+                        projection.refinement_weight(scale),
+                        degree,
+                    )
                 };
                 let (sum, error) = if let Some(unit) = &uniform {
                     let (original, regular) = if along_v {
@@ -3234,7 +3307,7 @@ impl Part {
             }
             let mass = (mass[0] > 0.0
                 && mass.iter().all(|x| x.is_finite())
-                && split_errors.get() <= split_tolerance(mass[0]))
+                && projection.resolved(split_errors.get(), mass[0]))
             .then_some(mass);
             *observed = Some(FaceMass::legacy(mass));
             mass?;
@@ -3295,7 +3368,9 @@ impl Part {
                 total[k] += direction * sum[k];
             }
         }
-        (split_errors.get() <= split_tolerance(total[area_index].abs())).then_some(total)
+        projection
+            .resolved(split_errors.get(), total[area_index].abs())
+            .then_some(total)
     }
 
     /// How precisely a point beside a pole is placed: the file's uncertainty, kept within
