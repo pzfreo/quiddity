@@ -264,10 +264,16 @@ pub(super) struct Checks {
     complex: HashMap<u32, Vec<u16>>,
     bytes: Vec<u8>,
     rows: Vec<(u32, usize)>,
-    pending: Vec<(u32, u32, u16, u16)>,
-    bad: Vec<u32>,
-    pub(super) pmi: usize,
-    pmi_types: Vec<Option<bool>>,
+    pending: Vec<(u32, u64, u16, u16)>,
+    findings: Findings,
+}
+
+// An unimplemented extension (and a reference to one) needs a dependency
+// check if it touches a shape, but does not prove the file is malformed.
+#[derive(Default)]
+pub(super) struct Findings {
+    pub suspect: Vec<u32>,
+    pub defect: Option<(u32, String)>,
 }
 
 fn rhs(b: &[u8]) -> Option<&[u8]> {
@@ -324,21 +330,12 @@ impl Checks {
     ) -> Result<(), StepError> {
         let mut l = Lex(rhs(b).ok_or_else(dangling)?);
         let complex = l.peek() == Some(b'(');
-        if self.pmi_types.is_empty() {
-            self.pmi_types.resize(ENTITIES.len(), None);
-        }
-        let mut pmi = false;
         let mut names = i.types.iter().map(|n| {
-            let t = if n.bytes().any(|c| c.is_ascii_lowercase()) {
+            if n.bytes().any(|c| c.is_ascii_lowercase()) {
                 code(complex, &n.to_ascii_uppercase())
             } else {
                 code(complex, n)
-            };
-            pmi |= match self.pmi_types.get_mut(t as usize) {
-                Some(item) => *item.get_or_insert_with(|| super::super::pmi_item(n)),
-                None => super::super::pmi_item(n),
-            };
-            t
+            }
         });
         self.codes.resize(index.len(), u16::MAX);
         let first = names.next().ok_or_else(dangling)?;
@@ -347,7 +344,6 @@ impl Checks {
             self.complex
                 .insert(slot, std::iter::once(first).chain(names).collect());
         }
-        self.pmi += usize::from(pmi);
         self.rows.push((slot, self.bytes.len()));
         self.bytes.extend_from_slice(b);
         if self.bytes.len() >= 2 * 1024 * 1024 {
@@ -369,38 +365,41 @@ impl Checks {
         let run = |rows: &[(u32, usize)]| {
             let mut validate = self.validator();
             let mut pending = Vec::new();
-            let mut bad = Vec::new();
+            let mut found = Findings::default();
             for &(from, start) in rows {
                 let r = index.range(from);
                 let bytes = &self.bytes[start..start + (r[1] - r[0]) as usize];
                 let owner = self.types(from);
                 let valid = Lex(rhs(bytes).ok_or_else(dangling)?).record(owner, |part, i, id| {
-                    let Some(to) = index.lookup(id) else {
-                        return false;
-                    };
-                    if !index.present(to) {
-                        pending.push((from, to, part, i as u16));
-                        true
-                    } else {
-                        validate(from, to, part, i)
+                    // Classify failed and forward references together once all
+                    // target types are known. Check value kinds independently.
+                    if !index
+                        .lookup(id)
+                        .is_some_and(|to| index.present(to) && validate(from, to, part, i))
+                    {
+                        pending.push((from, id, part, i as u16));
                     }
+                    true
                 });
                 if valid.is_none() {
                     // Recover the parser's diagnostic, including in unowned records.
-                    let id = Lex(&bytes[1..]).take(u8::is_ascii_digit);
-                    record(
-                        bytes,
-                        std::str::from_utf8(id)
-                            .map_err(|_| dangling())?
-                            .parse()
-                            .map_err(|_| dangling())?,
-                    )?;
+                    let digits = Lex(&bytes[1..]).take(u8::is_ascii_digit);
+                    let id = std::str::from_utf8(digits)
+                        .ok()
+                        .and_then(|s| s.parse().ok());
+                    record(bytes, id.ok_or_else(dangling)?)?;
                 }
                 if valid != Some(true) {
-                    bad.push(from);
+                    found.suspect.push(from);
+                }
+                if valid == Some(false) && !owner.contains(&u16::MAX) {
+                    let name = ENTITIES[owner[0] as usize].0;
+                    found
+                        .defect
+                        .get_or_insert_with(|| (from, format!("{name} has invalid attributes")));
                 }
             }
-            Ok::<_, StepError>((pending, bad))
+            Ok::<_, StepError>((pending, found))
         };
         let results = thread::scope(|scope| {
             let mut chunks = self
@@ -417,37 +416,53 @@ impl Checks {
                 )
                 .collect::<Result<Vec<_>, _>>()
         })?;
-        for (pending, bad) in results {
+        for (pending, found) in results {
             self.pending.extend(pending);
-            self.bad.extend(bad);
+            self.findings.suspect.extend(found.suspect);
+            self.findings.defect = self.findings.defect.take().or(found.defect);
         }
         self.rows.clear();
         self.bytes.clear();
         Ok(())
     }
 
-    pub(super) fn finish(mut self, index: &Index) -> Result<Vec<u32>, StepError> {
+    pub(super) fn finish(mut self, index: &Index) -> Result<Findings, StepError> {
         self.flush(index)?;
-        let mut bad = std::mem::take(&mut self.bad);
+        let mut found = std::mem::take(&mut self.findings);
         let mut validate = self.validator();
-        for &(from, to, part, i) in &self.pending {
-            if !validate(from, to, part, i as usize) {
-                bad.push(from);
+        for &(from, id, part, i) in &self.pending {
+            let to = index.lookup(id).filter(|&s| index.present(s));
+            if to.is_some_and(|s| validate(from, s, part, i as usize)) {
+                continue;
             }
+            found.suspect.push(from);
+            if found.defect.is_some() || self.types(from).contains(&u16::MAX) {
+                continue;
+            }
+            let name = ENTITIES[part as usize].0;
+            let target = match to.map(|s| self.types(s)) {
+                Some(types) if types.contains(&u16::MAX) => continue,
+                Some(types) => types
+                    .iter()
+                    .map(|t| ENTITIES[*t as usize].0)
+                    .collect::<Vec<_>>()
+                    .join("+"),
+                None => "missing entity".into(),
+            };
+            let pos = i + 1;
+            let detail = format!("{name} attribute {pos} references incompatible #{id} ({target})");
+            found.defect = Some((from, detail));
         }
-        Ok(bad)
+        Ok(found)
     }
 }
 
 #[cfg(test)]
 pub(super) fn ordinary_coordinates(bytes: &[u8]) -> bool {
-    let Some(b) = rhs(bytes) else {
-        return false;
-    };
-    let Some(name) = Lex(b).word() else {
-        return false;
-    };
-    Lex(b).record(&[code(false, name)], |_, _, _| false) == Some(true)
+    rhs(bytes).and_then(|b| {
+        let ty = code(false, Lex(b).word()?);
+        Lex(b).record(&[ty], |_, _, _| false)
+    }) == Some(true)
 }
 
 #[cfg(test)]

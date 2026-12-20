@@ -570,8 +570,7 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
     let gzip = compressed(&mut reader)?;
     let mut index = Index::new(options)?;
     let mut graph = BTreeMap::new();
-    let mut pmi = 0;
-    let mut suspect = Vec::new();
+    let mut findings = wire::Findings::default();
     let mut header_end = 0;
     let mut data = Vec::new();
     let (size, sha256, first_pass) = {
@@ -604,8 +603,7 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
             Ok(())
         });
         let result = result.and_then(|_| {
-            pmi = checks.pmi;
-            suspect = checks
+            findings = checks
                 .finish(&index)
                 .map_err(|e| p21::P21Error::Parse(e.to_string()))?;
             Ok(())
@@ -630,9 +628,9 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
         for record in graph.values() {
             check_assembly_links(record, |id| index.lookup(id).is_some())?;
         }
-        suspect.extend(unresolved);
+        findings.suspect.extend(unresolved);
     }
-    let check = suspect_shapes(&index, &graph, suspect);
+    let check = suspect_shapes(&index, &graph, findings.suspect);
     let (plans, chains) = plans(&graph, &index, &check)?;
     if plans.len() >= (MULTI - 2) as usize {
         return Err(StepError::Limit(
@@ -961,8 +959,11 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
         let graph = step_io::parser::parse(bytes.as_slice()).map_err(failure)?;
         place_products(&model, &graph, &report, products, options)?
     };
-    if products.iter().all(|p| p.faces.is_empty()) {
-        return Err(super::super::no_faces_with_pmi(pmi));
+    if products.is_empty()
+        && let Some((slot, detail)) = findings.defect
+    {
+        let id = index.id(slot).ok_or_else(dangling)?;
+        return Err(StepError::Incomplete(format!("#{id} {detail}")));
     }
     let refusals = refusals(&mut index, &plans, &shared_sets, &shared_edges, &old_to_new)?;
     let mut manifest = Manifest {

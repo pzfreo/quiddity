@@ -154,7 +154,7 @@ fn productless_manifest_contracts() {
         "broken/empty_data.step",
         "occt_trimmed_parabola.step",
     ] {
-        let m = scan(
+        let m = manifest::scan(
             Cursor::new(bytes(&root.join(file))),
             &ScanOptions::default(),
         )
@@ -165,7 +165,7 @@ fn productless_manifest_contracts() {
         );
     }
     let invalid = bytes(&root.join("ap242/rules/invalid.stp"));
-    let error = scan(Cursor::new(invalid), &ScanOptions::default())
+    let error = manifest::scan(Cursor::new(invalid), &ScanOptions::default())
         .unwrap_err()
         .to_string();
     assert!(
