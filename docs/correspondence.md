@@ -1,7 +1,7 @@
 # Correspondence between revisions
 
 **Status:** design accepted with draftwright-rust's ADR R3 (2026-10-07); implemented in
-`src/correspondence/` (fingerprint version `quiddity-rust/fingerprint/5`). See
+`src/correspondence/` (fingerprint version `quiddity-rust/fingerprint/6`). See
 [Implementation](#implementation) for what was built, the thresholds and how they were tuned, and
 what is not done.
 
@@ -376,7 +376,7 @@ discovery and inventory are implementation details; tests exercise them internal
 snapshots own the regression record; see [development](development.md#regression-snapshots) for regeneration and review.
 
 
-### Fingerprints (`fingerprint.rs`, version `quiddity-rust/fingerprint/5`)
+### Fingerprints (`fingerprint.rs`, version `quiddity-rust/fingerprint/6`)
 
 Version 5 fingerprints use recognition's boundary policy: a face uses its STEP master trims
 when a selected pcurve deviates from the 3D edge beyond the face's STEP uncertainty, and uses
@@ -465,9 +465,15 @@ Version 5 (quiddity 0.5.6, #317) has the same fields as version 4. Face and soli
 are taken on the STEP-selected boundary, so some faces' area, centroid and normal (and what is
 derived from them) moved.
 
-**Rule.** The version changes only when the *format* changes: a field added, removed or given
-another meaning. A change that only moves measured values does not bump it. `correspond` reads
-every format in `READABLE_VERSIONS` (now `/4`, besides the current `/5`), so fingerprints stored
+Version 6 accompanies [recognition 7](recognition-7.md). A reader of a saved recognition
+result extracts only its fingerprints. This version change makes older readers refuse the
+new result. The measurements are unchanged. Group ids and neighbour face
+indices are ignored. Link kinds remain traits.
+
+**Rule.** The version changes when the format of the fingerprints or their enclosing
+recognition result requires older correspondence readers to refuse it. A change that only moves
+measured values does not bump it. `correspond` reads
+every format in `READABLE_VERSIONS` (now `/4` and `/5`, besides the current `/6`), so fingerprints stored
 by an older quiddity compare without being made again. Fingerprints also record their
 `producer` (`quiddity <version>`, absent in sets stored before it was added), because a fix that
 keeps the format still moves measured values. The looser comparison below applies when the two
