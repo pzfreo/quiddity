@@ -571,3 +571,10 @@ Both directories cover the following six solids. Dimensions are in millimetres.
 `spatial/oblate` revolves an ellipse with semi-axes 6 and 3 about its short axis.
 The pole-to-pole seam is the entire boundary. `revolved_conics.rs` also changes
 just the seam's equatorial radius to 7 to test refusal despite matching poles.
+
+## Spline rims across narrow knot bands
+
+`chamfer_sweep_caps.step.gz` is brep-conformance 3.1.0 (Apache-2.0, synthetic) case
+`chamfers/loft-and-sweep-caps`, file
+`chamfer-sweep-path-caps-0ab92278b69f219f.600c55fd95ec2d31.step`, written by springrep 2.4.0,
+unchanged before compression (SHA-256 `e54c41c43f6dc02d362ff34ab9185565413e5340b5ca52227d47448bb838b4c6`).

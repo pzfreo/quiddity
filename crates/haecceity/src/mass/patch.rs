@@ -94,11 +94,13 @@ fn spatial_side(s: &NurbsSurface, side: usize, edge: &Edge, ascending: bool, gap
     } else {
         (edge.end, edge.start)
     };
-    if a == b {
-        return false;
-    }
     if let Curve::Nurbs(c) = &edge.curve {
-        if !clamped(c.knots(), c.degree()) || c.is_closed() {
+        // Coincident ends do not determine the direction of a rim. Only a
+        // whole turn in the matching sense can cover a closed spline side.
+        if !clamped(c.knots(), c.degree())
+            || c.is_closed() != (a == b)
+            || c.is_closed() && (!edge.is_closed() || ascending != edge.same_sense)
+        {
             return false;
         }
         // A rational endpoint evaluated as (w P)/w can differ from P by an ulp.

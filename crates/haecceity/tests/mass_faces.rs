@@ -2526,3 +2526,21 @@ fn small_split_errors_at_a_bend_accumulate_across_the_boundary() {
         relative(part.face_moments(0).unwrap().area, exact, 1e-11);
     }
 }
+
+/// Both closed rims reproduce the spline's full knot vectors, poles and
+/// weights. The two uses of the seam run in opposite directions.
+#[test]
+fn closed_spline_rims_bound_a_whole_chamfer() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/chamfer_sweep_caps.step.gz");
+    let part = read_step_file(&path).unwrap();
+    // Independent de Boor integration of the STEP trim, Gauss orders 8 and 12
+    // on each of 604 spans. The solid reference is springrep 2.4.0's.
+    let [area, flux] = part.face_mass(3).unwrap();
+    relative(area, 6.147_996_493_270_569, 1e-11);
+    relative(flux, -4.123_412_722_177_31, 1e-11);
+    relative(part.face_moments(3).unwrap().area, area, 1e-11);
+    let (v, a) = part.solid_mass(0).unwrap();
+    relative(v, 178.645_241_507_200_2, 1e-9);
+    relative(a, 202.006_420_150_561_4, 1e-9);
+}
