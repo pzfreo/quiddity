@@ -397,6 +397,7 @@ pub(super) struct FaceCache {
     pub(super) closed_domain: OnceLock<Option<Box<FaceDomain>>>,
     pub(super) bounds: OnceLock<Bounds>,
     pub(super) mass: OnceLock<super::mass::FaceMass>,
+    pub(super) offset_gap: OnceLock<bool>,
     /// The loop directions the integration publishing `mass` applied (#591).
     pub(super) sides: OnceLock<super::mass::Recorded>,
     /// The side net's verdict on the published mass ([`Part::net_refusal`]).
@@ -1010,6 +1011,7 @@ impl Part {
                 | Surface::Sphere { frame: f, .. }
                 | Surface::Torus { frame: f, .. } => frame(&at, f),
                 Surface::Freeform { surface, .. } => surface.transform_points(point),
+                Surface::Offset(s) => s.transform_points(point),
                 Surface::Other { .. } => {}
             }
             for bound in &mut face.loops {
@@ -1742,7 +1744,7 @@ impl Part {
                 }
             }
             // Sampled: a grid over the surface's parameter domain.
-            Surface::Freeform { surface, .. } => {
+            _ if let Some(surface) = f.surface.chart() => {
                 let (u0, u1, v0, v1) = surface.domain();
                 let n = 12;
                 let h = (1e-6 * (u1 - u0), 1e-6 * (v1 - v0));
@@ -2047,7 +2049,7 @@ impl Part {
     pub fn solid_is_valid(&self, solid: usize) -> bool {
         self.valid_solids.get_or_init(|| {
             (0..self.solids.len())
-                .map(|s| self.check_solid(s))
+                .map(|s| self.check_shell(&self.solids[s].faces))
                 .collect()
         })[solid]
     }
@@ -2073,8 +2075,69 @@ impl Part {
         self.solid_is_valid(solid) && self.bad_faces(solid).is_empty()
     }
 
-    fn check_solid(&self, solid: usize) -> bool {
-        let faces = &self.solids[solid].faces;
+    /// A cone placed at its apex may bound a face on its far nappe (v < 0),
+    /// which ISO 10303-42 allows but the sense checks misread. Re-express it
+    /// with the axis reversed, an exact change of parameters, only when the
+    /// entire 3D trim lies on that nappe and no parameter-space trim
+    /// contradicts it (#789). The same cone outside a plain void still refuses.
+    pub(super) fn align_void_cone(&mut self, i: usize) {
+        let face = &self.faces[i];
+        let Surface::Cone {
+            frame,
+            radius,
+            semi_angle,
+        } = face.surface
+        else {
+            return;
+        };
+        if semi_angle <= 0. || !face.pcurves.is_empty() || !self.file_pcurves(i).is_empty() {
+            return;
+        }
+        let mut rim = false;
+        for &(e, _) in face.loops.iter().flat_map(|l| &l.edges) {
+            let edge = &self.edges[e];
+            match edge.curve {
+                Curve::Circle {
+                    frame: c,
+                    radius: r,
+                } if r > 0.
+                    && radius <= r * 1e-14
+                    && geom::norm(geom::cross(c.z, frame.z)) < 1e-12 =>
+                {
+                    let [x, y, z] = frame.to_local(c.origin);
+                    if x.hypot(y) + (r + z * semi_angle.tan()).abs() > r * 1e-12 {
+                        return;
+                    }
+                    rim = true;
+                }
+                Curve::Line { .. } => (),
+                _ => return,
+            }
+            for &p in &edge.samples {
+                let [x, y, z] = frame.to_local(p);
+                if (x.hypot(y) + z * semi_angle.tan()).abs()
+                    > 1e-12 * geom::norm(geom::sub(edge.start, edge.end)).max(z.abs())
+                {
+                    return;
+                }
+            }
+        }
+        if rim {
+            let turn = |face: &mut Face| {
+                if let Surface::Cone { frame, .. } = &mut face.surface {
+                    frame.y = geom::scale(frame.y, -1.);
+                    frame.z = geom::scale(frame.z, -1.);
+                }
+            };
+            turn(&mut self.faces[i]);
+            if let Some(native) = &mut self.native_faces[i].0 {
+                turn(std::sync::Arc::make_mut(native));
+            }
+            self.face_frames.remove(&i);
+        }
+    }
+
+    pub(super) fn check_shell(&self, faces: &[usize]) -> bool {
         if faces
             .iter()
             .any(|f| self.unresolved_faces.binary_search(f).is_ok())
@@ -2213,15 +2276,8 @@ fn same_surface(a: &Surface, b: &Surface) -> bool {
                 kind: bk,
                 surface: b,
             },
-        ) => {
-            ak == bk
-                && a.degree_u == b.degree_u
-                && a.degree_v == b.degree_v
-                && a.control_points == b.control_points
-                && a.weights == b.weights
-                && a.knots_u == b.knots_u
-                && a.knots_v == b.knots_v
-        }
+        ) => ak == bk && a.same_net(b),
+        (Offset(a), Offset(b)) => a.same_surface(b),
         _ => false,
     }
 }

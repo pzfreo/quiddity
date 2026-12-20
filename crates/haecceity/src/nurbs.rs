@@ -5,6 +5,9 @@
 
 use super::geom::{self, COORD_FLOOR, V3};
 
+mod offset;
+pub use offset::OffsetSurface;
+
 fn find_span(knots: &[f64], degree: usize, n: usize, t: f64) -> usize {
     // n = number of control points; valid spans are degree..n-1: the last whose knot is <= t.
     degree + knots[degree + 1..n.max(degree + 1)].partition_point(|&k| k <= t)
@@ -139,12 +142,16 @@ fn basis_and_lower_in<const N: usize>(
 /// The basis functions and their first derivatives at *t* in *span*.
 fn basis_and_derivative(knots: &[f64], degree: usize, span: usize, t: f64) -> (Basis, Basis) {
     let (n, lower) = basis_and_lower(knots, degree, span, t);
+    (n, differentiate(knots, degree, span, &lower))
+}
+
+fn differentiate(knots: &[f64], degree: usize, span: usize, lower: &Basis) -> Basis {
     let mut d = Basis {
         values: [0.0; MAX_DEGREE + 1],
         len: degree + 1,
     };
     if degree == 0 {
-        return (n, d);
+        return d;
     }
     // dN(i,p) = p (N(i,p-1) / (k[i+p]-k[i]) - N(i+1,p-1) / (k[i+p+1]-k[i+1])), N(·,p-1) from
     // the same pass.
@@ -158,7 +165,7 @@ fn basis_and_derivative(knots: &[f64], degree: usize, span: usize, t: f64) -> (B
             * (ratio(left, knots[i + degree] - knots[i])
                 - ratio(right, knots[i + degree + 1] - knots[i + 1]));
     }
-    (n, d)
+    d
 }
 
 /// Up to `MAX_DEGREE + 1` homogeneous Bézier control points, read as a slice.
@@ -334,7 +341,9 @@ impl NurbsCurve {
     /// times and `b` repeated `j` times, for each `j`.
     pub(crate) fn bezier_on(&self, a: f64, b: f64) -> Bezier {
         let p = self.degree;
-        let span = find_span(&self.knots, p, self.control_points.len(), 0.5 * (a + b));
+        // The midpoint can round up to the next span at adjacent knots.
+        // find_span takes the right-hand limit at an interior knot.
+        let span = find_span(&self.knots, p, self.control_points.len(), a.min(b));
         let mut out = Bezier {
             points: [[0.0; 4]; MAX_DEGREE + 1],
             len: p + 1,
@@ -808,14 +817,106 @@ impl NurbsSurface {
         (lo, hi)
     }
 
-    fn grid(&self) -> &Grid {
-        self.grid.get_or_init(|| {
+    pub(crate) fn same_net(&self, other: &Self) -> bool {
+        self.degree_u == other.degree_u
+            && self.degree_v == other.degree_v
+            && self.control_points == other.control_points
+            && self.weights == other.weights
+            && self.knots_u == other.knots_u
+            && self.knots_v == other.knots_v
+    }
+
+    fn chart(&self) -> Chart<'_> {
+        Chart::new(self, None)
+    }
+
+    pub fn invert(&self, p: V3, hint: Option<(f64, f64)>) -> (f64, f64) {
+        self.chart().invert(p, hint)
+    }
+
+    pub fn ray_hits(&self, origin: V3, dir: V3, t_max: f64) -> (Vec<(f64, f64, f64)>, bool) {
+        self.chart().ray_hits(origin, dir, t_max)
+    }
+
+    pub fn extreme_near(&self, uv: (f64, f64), step: (f64, f64), d: V3) -> (f64, f64) {
+        self.chart().extreme_near(uv, step, d)
+    }
+}
+
+/// Common parameter space and evaluation, without access to the control net.
+/// Only a plain Freeform may be subdivided or integrated as a rational spline.
+#[derive(Clone, Copy)]
+pub(crate) struct Chart<'a> {
+    net: &'a NurbsSurface,
+    offset: Option<&'a OffsetSurface>,
+    pub degree_u: usize,
+    pub degree_v: usize,
+    pub knots_u: &'a [f64],
+    pub knots_v: &'a [f64],
+}
+
+impl geom::Surface {
+    pub(crate) fn chart(&self) -> Option<Chart<'_>> {
+        match self {
+            Self::Freeform { surface, .. } => Some(surface.chart()),
+            Self::Offset(s) => Some(s.chart()),
+            _ => None,
+        }
+    }
+}
+
+impl<'a> Chart<'a> {
+    fn new(net: &'a NurbsSurface, offset: Option<&'a OffsetSurface>) -> Self {
+        Self {
+            net,
+            offset,
+            degree_u: net.degree_u,
+            degree_v: net.degree_v,
+            knots_u: &net.knots_u,
+            knots_v: &net.knots_v,
+        }
+    }
+
+    pub fn domain(&self) -> (f64, f64, f64, f64) {
+        self.net.domain()
+    }
+
+    pub fn value(&self, u: f64, v: f64) -> V3 {
+        match self.offset {
+            Some(s) => s.value_and_partials(u, v).0,
+            None => self.net.value(u, v),
+        }
+    }
+
+    pub fn value_and_partials(&self, u: f64, v: f64) -> (V3, V3, V3) {
+        match self.offset {
+            Some(s) => s.value_and_partials(u, v),
+            None => self.net.value_and_partials(u, v),
+        }
+    }
+
+    pub(crate) fn has_positive_weights(&self) -> bool {
+        self.net.weights.iter().flatten().all(|&w| w > 0.0)
+    }
+
+    pub fn control_bounds(&self) -> (V3, V3) {
+        let (lo, hi) = self.net.control_bounds();
+        let Some(s) = self.offset else {
+            return (lo, hi);
+        };
+        let pad = [s.distance().abs(); 3];
+        (geom::sub(lo, pad), geom::add(hi, pad))
+    }
+
+    fn grid(&self) -> &'a Grid {
+        let grid = self.offset.map_or(&self.net.grid, |s| &s.grid);
+        grid.get_or_init(|| {
             // Halve the cells in each direction whose triangles stray further than
             // GRID_DEVIATION of the surface's size, so that a seed's pad stays small.
             let mut per_span = [GRID_PER_SPAN; 2];
             loop {
-                let us = grid_params(&self.knots_u, self.degree_u, per_span[0]);
-                let vs = grid_params(&self.knots_v, self.degree_v, per_span[1]);
+                let us = grid_params(self.knots_u, self.degree_u, per_span[0]);
+                let vs = grid_params(self.knots_v, self.degree_v, per_span[1]);
                 let points: Vec<Vec<V3>> = us
                     .iter()
                     .map(|&u| vs.iter().map(|&v| self.value(u, v)).collect())
@@ -878,7 +979,9 @@ impl NurbsSurface {
             off(um, vm, mid(quad[0], quad[2])),
         ]
     }
+}
 
+impl NurbsSurface {
     pub fn domain(&self) -> (f64, f64, f64, f64) {
         let (pu, pv) = (self.degree_u, self.degree_v);
         (
@@ -915,7 +1018,9 @@ impl NurbsSurface {
         }
         [acc[0] / acc[3], acc[1] / acc[3], acc[2] / acc[3]]
     }
+}
 
+impl Chart<'_> {
     /// Where the surface is furthest along *d* within *reach* = (du, dv) of (u, v), inside its
     /// domain: alternate golden-section searches along u and v from the start, which should be
     /// the best of a grid of that spacing. Never worse than the start.
@@ -948,9 +1053,17 @@ impl NurbsSurface {
         }
         (bu, bv)
     }
+}
 
+impl NurbsSurface {
     /// The point and its exact first partial derivatives (quotient rule on the homogeneous form).
     pub fn value_and_partials(&self, u: f64, v: f64) -> (V3, V3, V3) {
+        self.partials::<false>(u, v).0
+    }
+
+    // For the second fundamental form only the normal components matter.
+    // The omitted second-order quotient-rule terms are tangent.
+    fn partials<const SECOND: bool>(&self, u: f64, v: f64) -> ((V3, V3, V3), [V3; 3]) {
         let (u0, u1, v0, v1) = self.domain();
         let (u, v) = (u.clamp(u0, u1), v.clamp(v0, v1));
         let nu = self.control_points.len();
@@ -959,6 +1072,17 @@ impl NurbsSurface {
         let sv = find_span(&self.knots_v, self.degree_v, nv, v);
         let (bu, du) = basis_and_derivative(&self.knots_u, self.degree_u, su, u);
         let (bv, dv) = basis_and_derivative(&self.knots_v, self.degree_v, sv, v);
+        let second = |knots: &[f64], degree, span, t| {
+            let lower = basis_and_derivative(knots, degree - 1, span, t).1;
+            differentiate(knots, degree, span, &lower)
+        };
+        let dd = SECOND.then(|| {
+            (
+                second(&self.knots_u, self.degree_u, su, u),
+                second(&self.knots_v, self.degree_v, sv, v),
+            )
+        });
+        let (mut uu, mut uv, mut vv) = ([0.; 4], [0.; 4], [0.; 4]);
         let (mut a, mut a_u, mut a_v) = ([0.0; 4], [0.0; 4], [0.0; 4]);
         for i in 0..bu.len() {
             let ci = su - self.degree_u + i;
@@ -971,14 +1095,21 @@ impl NurbsSurface {
                     a[k] += bu[i] * bv[j] * h[k];
                     a_u[k] += du[i] * bv[j] * h[k];
                     a_v[k] += bu[i] * dv[j] * h[k];
+                    if let Some((duu, dvv)) = &dd {
+                        uu[k] += duu[i] * bv[j] * h[k];
+                        uv[k] += du[i] * dv[j] * h[k];
+                        vv[k] += bu[i] * dvv[j] * h[k];
+                    }
                 }
             }
         }
         let point = [a[0] / a[3], a[1] / a[3], a[2] / a[3]];
         let derive = |d: [f64; 4]| [0, 1, 2].map(|k| (d[k] - d[3] * point[k]) / a[3]);
-        (point, derive(a_u), derive(a_v))
+        ((point, derive(a_u), derive(a_v)), [uu, uv, vv].map(derive))
     }
+}
 
+impl Chart<'_> {
     pub fn invert(&self, p: V3, hint: Option<(f64, f64)>) -> (f64, f64) {
         self.invert_with(p, hint, &mut |u, v| self.value_and_partials(u, v))
     }
@@ -1521,6 +1652,7 @@ impl<'a> SurfaceEvaluation<'a> {
 
     pub(crate) fn invert(&mut self, p: V3, hint: Option<(f64, f64)>) -> (f64, f64) {
         self.surface
+            .chart()
             .invert_with(p, hint, &mut |u, v| self.value_and_partials(u, v))
     }
     pub(crate) fn new(surface: &'a NurbsSurface) -> Self {
@@ -2052,6 +2184,7 @@ mod tests {
                 continue;
             };
             surfaces += 1;
+            let s = s.chart();
             let g = s.grid();
             let size = g.us.len() * g.vs.len();
             let (lo, hi) = s.control_bounds();

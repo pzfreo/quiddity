@@ -170,6 +170,10 @@ impl<'a> RayCaster<'a> {
                         );
                         Bounds { min, max }
                     }
+                    Surface::Offset(s) => {
+                        let (min, max) = s.chart().control_bounds();
+                        Bounds { min, max }
+                    }
                     _ => part.face_bounds(i),
                 })
                 .collect()
@@ -682,7 +686,7 @@ impl<'a> RayCaster<'a> {
     fn contact(&self, i: usize, q: V3, uv: Option<(f64, f64)>, across: bool) -> Option<Contact> {
         let part = self.part;
         let surface = &part.faces[i].surface;
-        let exact = !matches!(surface, Surface::Freeform { .. });
+        let exact = surface.chart().is_none();
         let domain = part.classification_domain(i);
         let uv = uv.or_else(|| surface.parameters(q, None));
         let mut inside = domain.is_some_and(|d| uv.is_some_and(|(u, v)| d.contains(u, v)));
@@ -832,9 +836,9 @@ type SurfaceHit = (f64, Option<(f64, f64)>);
 /// settle on a boundary 1.3 to 1.5 mm from the point, and the trim test then misses a crossing
 /// well inside the face.
 fn surface_hits(surface: &Surface, origin: V3, dir: V3, t_max: f64) -> Option<(SurfaceHits, bool)> {
-    if let Surface::Freeform { surface, .. } = surface {
+    if let Some(chart) = surface.chart() {
         let solve = || {
-            let (mut hits, grazing) = surface.ray_hits(origin, dir, t_max);
+            let (mut hits, grazing) = chart.ray_hits(origin, dir, t_max);
             hits.retain(|&(t, _, _)| t > 1e-12 && t <= t_max);
             (hits, grazing)
         };
@@ -879,7 +883,7 @@ pub(super) fn remembering<R>(f: impl FnOnce() -> R) -> R {
 
 /// *solve*'s hits of *surface* along *ray*, remembered while [`remembering`].
 fn remembered(
-    surface: &super::nurbs::NurbsSurface,
+    surface: &Surface,
     (origin, dir, t_max): (V3, V3, f64),
     solve: impl FnOnce() -> FreeformHits,
 ) -> FreeformHits {
@@ -949,7 +953,10 @@ impl SurfaceHits {
 
 /// Whether a surface is analytic (exact), not a B-spline that may approximate a neighbour.
 fn exact(surface: &Surface) -> bool {
-    !matches!(surface, Surface::Freeform { .. } | Surface::Other { .. })
+    !matches!(
+        surface,
+        Surface::Freeform { .. } | Surface::Offset(_) | Surface::Other { .. }
+    )
 }
 
 /// The point of an edge nearest *q*, and whether it lies between the edge's ends (else it is

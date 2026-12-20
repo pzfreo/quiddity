@@ -611,7 +611,7 @@ impl Part {
                 }
                 let loops = self.loops_on(face, boundary)?;
                 let spans = self.face_closed_spans(face);
-                let Surface::Freeform { surface, .. } = &f.surface else {
+                let Some(surface) = f.surface.chart() else {
                     let (pu, pv) = f.surface.periodic();
                     if pu && pv && loops.iter().any(|lp| lp.winds_u || lp.winds_v) {
                         // Containment and Green's theorem must read the same side of a
@@ -827,7 +827,7 @@ impl Part {
         let mesh_spans = mesh
             .is_some()
             .then_some(())
-            .filter(|_| matches!(&f.surface, Surface::Freeform { .. }))
+            .filter(|_| f.surface.chart().is_some())
             .map(|_| self.face_closed_spans(face))
             .filter(|(u, v)| u.is_finite() || v.is_finite());
         for (li, lp) in f.loops.iter().enumerate() {
@@ -853,7 +853,10 @@ impl Part {
             let mut raw: Vec<(f64, f64)> = Vec::with_capacity(capacity);
             // Only freeform charts need spatial samples for seam retries or
             // collapsed-side routing. Analytic inverses ignore their hints.
-            let mut points = matches!(&f.surface, Surface::Freeform { .. })
+            let mut points = f
+                .surface
+                .chart()
+                .is_some()
                 .then(|| Vec::with_capacity(capacity));
             let mut firsts = Vec::with_capacity(lp.edges.len());
             let mut origin: Vec<Option<(usize, usize)>> = Vec::with_capacity(capacity);
@@ -1363,7 +1366,7 @@ impl Part {
         };
         // A closed B-spline surface (not marked periodic) gives a seam point two parameter
         // values: follow on from the last point.
-        let follow = matches!(f.surface, Surface::Freeform { .. });
+        let follow = f.surface.chart().is_some();
         let mut pts = Vec::with_capacity(n);
         let mut partial = Vec::new();
         for k in ordered {
@@ -1597,7 +1600,7 @@ fn closed_side(
     placed: (f64, f64),
     centre: (f64, f64),
 ) -> (f64, f64) {
-    let Surface::Freeform { surface, .. } = &f.surface else {
+    let Some(surface) = f.surface.chart() else {
         return placed;
     };
     let (su, sv) = crate::mass::closed_spans(&f.surface);
@@ -1900,7 +1903,7 @@ pub(crate) fn beside_collapsed_by(
     parameters: &impl Fn(V3, Option<(f64, f64)>) -> Option<(f64, f64)>,
 ) -> Option<(f64, f64)> {
     let mut best = parameters(p, None)?;
-    let Surface::Freeform { surface: nurbs, .. } = surface else {
+    let Some(nurbs) = surface.chart() else {
         return Some(best);
     };
     let (u0, u1, v0, v1) = nurbs.domain();
@@ -1974,7 +1977,7 @@ fn close_through_collapsed_side(
     reversed: bool,
     loops: &mut [UvLoop],
 ) {
-    let Surface::Freeform { surface: nurbs, .. } = surface else {
+    let Some(nurbs) = surface.chart() else {
         return;
     };
     if !closed.0 || closed.1 {

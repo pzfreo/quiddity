@@ -3,6 +3,7 @@
 //! Mirrors `quiddity.import_step_geometry`: geometry only, assemblies flattened, lengths in
 //! millimetres (OpenCascade's default import unit).
 
+mod leniency;
 #[cfg(feature = "manifest")]
 pub mod manifest;
 mod trim_carrier;
@@ -798,7 +799,11 @@ impl Reader<'_> {
     }
 
     /// The face's surface, or `None` when no form of it resolves.
-    fn surface(&self, face: &StepFace<'_>) -> Result<Option<Surface>, StepError> {
+    fn surface(
+        &self,
+        face: &StepFace<'_>,
+        heights: Option<(f64, f64)>,
+    ) -> Result<Option<Surface>, StepError> {
         let mm = self.to_mm;
         match face.surface().kind() {
             SurfaceKind::Plane(p) => Ok(self
@@ -854,9 +859,7 @@ impl Reader<'_> {
                     minor: t.minor_radius * mm,
                 }))
             }
-            // step-io 0.3 adds this conversion independently of conic support.
-            // Preserve haecceity's existing unresolved-surface behaviour for it.
-            SurfaceKind::Offset(_) => Ok(None),
+            SurfaceKind::Offset(o) => Ok(self.offset_surface(face, o, heights)),
             _ => self.freeform(face, "OTHER"),
         }
     }
@@ -899,7 +902,9 @@ impl Reader<'_> {
             // STEP's cone v is axial height; OpenCascade's runs along the slant.
             Surface::Cone { semi_angle, .. } => (self.to_rad, self.to_mm / semi_angle.cos()),
             Surface::Sphere { .. } | Surface::Torus { .. } => (self.to_rad, self.to_rad),
-            Surface::Freeform { .. } | Surface::Other { .. } => return (Vec::new(), Vec::new()),
+            Surface::Freeform { .. } | Surface::Offset(_) | Surface::Other { .. } => {
+                return (Vec::new(), Vec::new());
+            }
         };
         let scale = |(u, v): (f64, f64)| (u * su, v * sv);
         let mut out = Vec::new();
@@ -1119,6 +1124,120 @@ impl Reader<'_> {
                 Some((*c.first()?, *c.get(1)?))
             })
             .collect()
+    }
+
+    // A closed rim can have just one vertex, anywhere between its height
+    // extremes. Cover the whole trim, including the sag between samples.
+    fn offset_heights(
+        &self,
+        face: &StepFace<'_>,
+        loops: &[Loop],
+        edges: &[Edge],
+    ) -> Option<(f64, f64)> {
+        let basis = face.surface().basis_surface()?;
+        let SurfaceKind::LinearExtrusion(s) = basis.kind() else {
+            return None;
+        };
+        let Curve::Ellipse { frame, .. } = self.curve(&s.swept_curve)? else {
+            return None;
+        };
+        let z = geom::unit(self.place_direction(self.raw_vector(&s.extrusion_axis)?.0))?;
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        for &(e, _) in loops.iter().flat_map(|lp| &lp.edges) {
+            for &p in &edges[e].samples {
+                let h = geom::dot(geom::sub(p, frame.origin), z);
+                if !h.is_finite() {
+                    return None;
+                }
+                lo = lo.min(h);
+                hi = hi.max(h);
+            }
+        }
+        let margin = crate::sampling::CHORD_TOLERANCE;
+        (lo < hi).then_some((lo - margin, hi + margin))
+    }
+
+    fn offset_surface(
+        &self,
+        face: &StepFace<'_>,
+        o: &m::OffsetSurface,
+        heights: Option<(f64, f64)>,
+    ) -> Option<Surface> {
+        let d = o.distance * self.to_mm;
+        if !d.is_finite() || !matches!(o.self_intersect, m::Logical::False) {
+            return None;
+        }
+        let basis = face.surface().basis_surface()?;
+        let surface = match basis.kind() {
+            SurfaceKind::LinearExtrusion(s) => self.ellipse_extrusion(heights?, s, d)?,
+            SurfaceKind::Revolution(_)
+            | SurfaceKind::BSplineWithKnots(_)
+            | SurfaceKind::Bezier(_)
+            | SurfaceKind::Uniform(_)
+            | SurfaceKind::QuasiUniform(_)
+            | SurfaceKind::Other("COMPLEX") => {
+                let net = self.placed_net(basis.to_nurbs()?)?;
+                net.regular_offset(d, matches!(basis.kind(), SurfaceKind::Revolution(_)))?;
+                net
+            }
+            _ => return None,
+        };
+        Some(Surface::Offset(Box::new(crate::nurbs::OffsetSurface::new(
+            surface, d,
+        ))))
+    }
+
+    // An unbounded extrusion has no standalone step-io patch. The profile
+    // has four exact rational quadrants. Its parallel curve generally doesn't.
+    fn ellipse_extrusion(
+        &self,
+        (lo, hi): (f64, f64),
+        s: &m::SurfaceOfLinearExtrusion,
+        d: f64,
+    ) -> Option<NurbsSurface> {
+        let Curve::Ellipse {
+            frame,
+            major,
+            minor,
+        } = self.curve(&s.swept_curve)?
+        else {
+            return None;
+        };
+        let (axis, magnitude) = self.raw_vector(&s.extrusion_axis)?;
+        let z = geom::unit(self.place_direction(axis))?;
+        let sense = geom::dot(z, frame.z);
+        // Only right cylinders. Growing is regular even past the smallest
+        // radius of curvature. Shrinking first folds at a major-axis tip.
+        if !(magnitude > 0.
+            && major >= minor
+            && minor > 0.
+            && geom::norm(geom::cross(z, frame.z)) < 1e-12
+            && -d * sense < minor * minor / major * (1. - 1e-12))
+        {
+            return None;
+        }
+        let x = [1., 1., 0., -1., -1., -1., 0., 1., 1.];
+        let y = [0., 1., 1., 1., 0., -1., -1., -1., 0.];
+        let points = x
+            .into_iter()
+            .zip(y)
+            .map(|(x, y)| {
+                let p = frame.to_world([x * major, y * minor, 0.]);
+                [lo, hi].map(|h| geom::add(p, geom::scale(z, h))).to_vec()
+            })
+            .collect();
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        let weights = [1., w, 1., w, 1., w, 1., w, 1.]
+            .map(|w| vec![w; 2])
+            .to_vec();
+        NurbsSurface::new(
+            2,
+            1,
+            points,
+            weights,
+            vec![0., 0., 0., 1., 1., 2., 2., 3., 3., 4., 4., 4.],
+            vec![lo, lo, hi, hi],
+        )
     }
 
     /// Coincident endpoints alone do not prove the seam is the swept curve.
@@ -1465,25 +1584,26 @@ impl Reader<'_> {
                 }
             }
         }
+        Ok(self.placed_net(n).map(|surface| Surface::Freeform {
+            kind,
+            surface: Box::new(surface),
+        }))
+    }
+
+    fn placed_net(&self, n: step_io::scene::NurbsSurface) -> Option<NurbsSurface> {
         let place = |row: &Vec<[f64; 3]>| -> Vec<V3> {
             row.iter()
                 .map(|p| self.place_point(geom::scale(*p, self.to_mm)))
                 .collect()
         };
-        let Some(surface) = NurbsSurface::new(
+        NurbsSurface::new(
             n.degree_u,
             n.degree_v,
             n.control_points.iter().map(place).collect(),
             n.weights,
             n.knots_u,
             n.knots_v,
-        ) else {
-            return Ok(None);
-        };
-        Ok(Some(Surface::Freeform {
-            kind,
-            surface: Box::new(surface),
-        }))
+        )
     }
 
     // Retain a LINE's original direction ratios and placement: normalising before rotating
@@ -1920,7 +2040,7 @@ fn raw_edge_curve(model: &m::StepModel, edge: &StepEdge<'_>) -> m::CurveRef {
     model.resolved(m::EdgeCurveId(id.0)).edge_geometry.clone()
 }
 
-/// The file instance (`#N`) behind each face, edge and product definition step-io read.
+/// The file instance (`#N`) behind each face, edge, BREP with voids and product definition.
 ///
 /// step-io keeps no instance ids: it fills each arena of a simple entity type in ascending id
 /// order over the instances it keeps, so arena index *k* of a type is the *k*-th kept instance
@@ -1939,8 +2059,9 @@ struct FileIds<'a, G: RecordGraph = step_io::parser::Graph> {
 }
 
 /// The entity types whose instance ids the reader gives out.
-const ID_TYPES: [&str; 6] = [
+const ID_TYPES: [&str; 7] = [
     "ADVANCED_FACE",
+    "BREP_WITH_VOIDS",
     "FACE_SURFACE",
     "EDGE_CURVE",
     "PRODUCT_DEFINITION",
@@ -1969,10 +2090,11 @@ impl<'a, G: RecordGraph> FileIds<'a, G> {
         }
     }
 
-    /// The `#N` of a face, edge, product definition or product definition shape.
+    /// The `#N` of an instance of one of the tracked types.
     fn id(&self, key: m::EntityKey) -> Result<u64, StepError> {
         let (kind, index) = match key {
             m::EntityKey::AdvancedFace(i) => ("ADVANCED_FACE", i.0),
+            m::EntityKey::BrepWithVoids(i) => ("BREP_WITH_VOIDS", i.0),
             m::EntityKey::FaceSurface(i) => ("FACE_SURFACE", i.0),
             m::EntityKey::EdgeCurve(i) => ("EDGE_CURVE", i.0),
             m::EntityKey::ProductDefinition(i) => ("PRODUCT_DEFINITION", i.0),
@@ -2487,6 +2609,7 @@ fn build_placed(parsed: &Parsed<impl RecordGraph>, outer: &Placement) -> Result<
 struct Parsed<G = PackedGraph> {
     model: m::StepModel,
     report: step_io::Report,
+    plain_voids: leniency::PlainVoids,
     graph: G,
     declared_units: std::sync::Arc<crate::pmi::DeclaredUnits>,
     angle_uncertainty: Option<f64>,
@@ -2507,19 +2630,44 @@ impl Parsed {
     fn new(bytes: &[u8]) -> Result<Parsed, StepError> {
         #[cfg(test)]
         GEOMETRY_PARSES.with(|n| n.set(n.get() + 1));
+        Self::read(bytes, None)
+    }
+
+    fn read(bytes: &[u8], retry: Option<leniency::PlainVoids>) -> Result<Parsed, StepError> {
+        let (model, report) = step_io::read(bytes)
+            .map_err(|e| StepError::Parse(crate::p21::parse_message(bytes, &e)))?;
+        Self::from_model(bytes, model, report, retry, 0)
+    }
+
+    fn from_model(
+        bytes: &[u8],
+        model: m::StepModel,
+        report: step_io::Report,
+        retry: Option<leniency::PlainVoids>,
+        source_max: u64,
+    ) -> Result<Parsed, StepError> {
         let parse_error = |e| StepError::Parse(crate::p21::parse_message(bytes, &e));
-        let (model, report) = step_io::read(bytes).map_err(parse_error)?;
         let mut stream = step_io::parser::stream(bytes).map_err(parse_error)?;
         let graph = PackedGraph::from_stream(&mut stream).map_err(parse_error)?;
         drop(stream);
+        let complex_drops = crate::express::complex_reference_drops(&graph);
+        if let Err(reason) = refuse_dropped_shapes(&graph, &report, &complex_drops) {
+            drop(model);
+            if retry.is_none()
+                && let Some((fixed, plain)) = leniency::repair(bytes, &graph, &report, source_max)
+            {
+                drop(graph);
+                return Self::read(&fixed, Some(plain));
+            }
+            return Err(reason);
+        }
         let declared_units = crate::pmi::declared_length_units(&graph, &graph.header, bytes);
         let angle_uncertainty = angle_uncertainty(&model, &graph, &graph.header, bytes);
-        let complex_drops = crate::express::complex_reference_drops(&graph);
-        refuse_dropped_shapes(&graph, &report, &complex_drops)?;
         check_curve_wrappers(&model)?;
         Ok(Parsed {
             model,
             report,
+            plain_voids: retry.unwrap_or_default(),
             graph,
             declared_units: declared_units.into(),
             angle_uncertainty,
@@ -2631,6 +2779,7 @@ fn build_any(
     let Parsed {
         model,
         report,
+        plain_voids,
         graph,
         declared_units,
         angle_uncertainty,
@@ -2665,6 +2814,7 @@ fn build_any(
     // Face counts of the void shells each instance declares (`BREP_WITH_VOIDS`), in order after
     // its outer shell's faces, indexed like `instance_of`.
     let mut declared_voids: Vec<Vec<usize>> = Vec::new();
+    let mut plain_instances = HashMap::new();
     let (mut instances, mut placed) = (Vec::new(), Vec::new());
     let mut placement_paths = PlacementPaths::default();
     for root in scene.root_definitions() {
@@ -2690,6 +2840,22 @@ fn build_any(
             let before = faces.len();
             faces.extend(shell.faces().map(|f| (f, flip)));
             voids.push(faces.len() - before);
+        }
+        if !plain_voids.is_empty()
+            && matches!(solid.key(), m::EntityKey::BrepWithVoids(_))
+            && let Some(shells) = plain_voids.get(&ids.id(solid.key())?)
+        {
+            if shells.len() != voids.len() {
+                return Err(StepError::Incomplete("missing void shell".into()));
+            }
+            for (&shell, &count) in shells.iter().zip(&voids) {
+                if let Some(id) = shell
+                    && !matches!(graph.attribute_at(id, None, &[1]), Some(Attribute::List(fs)) if fs.len() == count)
+                {
+                    return Err(StepError::Incomplete(format!("missing face of void #{id}")));
+                }
+            }
+            plain_instances.insert(instance_of.len(), shells);
         }
         shells.push((true, placement, faces, instance_of.len()));
         instance_of.push(def);
@@ -2790,6 +2956,7 @@ fn build_any(
     let (mut unresolved_faces, mut unresolved_edges) = (Vec::new(), Vec::new());
     let (mut face_sources, mut edge_sources) = (Vec::new(), Vec::new());
     let mut solid_voids: Vec<Vec<usize>> = Vec::new();
+    let mut plain_solids = Vec::new();
     let mut line_directions = std::collections::BTreeMap::new();
     let mut conics = std::collections::BTreeMap::new();
     let mut pcurve_splines = Vec::new();
@@ -2952,7 +3119,10 @@ fn build_any(
             }
             members.push(out_faces.len());
             // A surface no form resolves stays in the part, unevaluable, and is recorded.
-            let read = reader.surface(&face)?;
+            // Heights along the extrusion are invariant under the instance's
+            // rigid placement. Reuse them for the unsampled native geometry.
+            let heights = reader.offset_heights(&face, &loops, &edges_out);
+            let read = reader.surface(&face, heights)?;
             let off_sheet = off_selected_sheet(&face, &read, &loops, &edges_out);
             let surface = read.filter(|_| !off_sheet).unwrap_or_else(|| {
                 unresolved_faces.push(out_faces.len());
@@ -2964,7 +3134,7 @@ fn build_any(
             if let Some(frame) = reader.surface_raw_frame(&face)? {
                 face_frames.insert(out_faces.len(), frame);
             }
-            if matches!(surface, Surface::Freeform { .. })
+            if surface.chart().is_some()
                 && let Some(source) = reader.swept_source(&face)?
             {
                 swept.insert(out_faces.len(), source);
@@ -2994,7 +3164,7 @@ fn build_any(
                 };
                 let mut native = placed_face.clone();
                 native.surface = native_reader
-                    .surface(&face)?
+                    .surface(&face, heights)?
                     .filter(|_| !off_sheet)
                     .unwrap_or(Surface::Other { kind: "UNRESOLVED" });
                 let bounds: Vec<_> = face.bounds().collect();
@@ -3026,6 +3196,9 @@ fn build_any(
         drop(vertex_id);
         vertex_count += vertex_index.len();
         if is_solid {
+            if let Some(shells) = plain_instances.get(&instance) {
+                plain_solids.push((solids.len(), *shells));
+            }
             solids.push(Solid { faces: members });
             solid_voids.push(declared_voids[instance].clone());
         }
@@ -3110,6 +3283,9 @@ fn build_any(
             ))
         })
         .collect();
+    for (solid, shells) in plain_solids {
+        leniency::orient(&mut part, solid, shells)?;
+    }
     let part = part.repair_import_orientation();
     Ok(Some(Read {
         part,
@@ -3329,6 +3505,7 @@ impl StepFile {
         Some(Parsed {
             model,
             report,
+            plain_voids: self.parsed.plain_voids.clone(),
             graph,
             declared_units: self.parsed.declared_units.clone(),
             angle_uncertainty: self.parsed.angle_uncertainty,
