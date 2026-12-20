@@ -3951,6 +3951,28 @@ pub(crate) mod tests {
     const ALONG_Y: V3 = [0., 1., 0.];
 
     #[test]
+    fn probe_line_keeps_both_bore_roots_without_projecting_the_rims() {
+        let part = compound([
+            box_part([-4., -9., 0.], [4., 5., 2.]),
+            cylinder_part(2., 0., 2.),
+        ]);
+        let wall = part
+            .faces
+            .iter()
+            .position(|f| matches!(f.surface, Surface::Cylinder { .. }))
+            .unwrap();
+        let rays = RayCaster::for_faces(&part, (0..part.faces.len()).collect());
+        let origin = [0.5, -10., 1.];
+        let hits = rays.trimmed_hits(origin, ALONG_Y, 16.).unwrap();
+        assert_eq!(hits.len(), 4);
+        assert!(part.cache[wall].edge_deviation.get().is_none());
+        // Every crossing is interior. The ordinary full ray projects the rims.
+        assert_eq!(rays.hits(origin, ALONG_Y, 16.).unwrap(), hits);
+        assert!(part.cache[wall].edge_deviation.get().is_some());
+        assert_eq!(rays.trimmed_hits(origin, ALONG_Y, 16.).unwrap(), hits);
+    }
+
+    #[test]
     fn probe_line_grazes_a_distant_bore() {
         // Cast through the outer wall and the bore as one shell. The tangent
         // at t = 10 leaves odd parity until a nudge moves the ray into the bore.

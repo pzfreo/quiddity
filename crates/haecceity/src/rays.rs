@@ -406,7 +406,6 @@ impl<'a> RayCaster<'a> {
     /// circle where a blend meets a face tangentially) meets it at that one point and does not
     /// pass through it: whatever the line crosses there belongs to the faces across the edge.
     pub fn trimmed_hits(&self, origin: V3, dir: V3, t_max: f64) -> Option<Vec<Hit>> {
-        let (crossings, _) = self.crossings(origin, dir, t_max)?;
         let on_trim = |c: &Crossing| match c.contact {
             Contact::Edge { inside } => {
                 let q = geom::add(origin, geom::scale(dir, c.hit.t));
@@ -414,6 +413,112 @@ impl<'a> RayCaster<'a> {
             }
             _ => true,
         };
+        // A bore can cost hundreds of sample projections just to establish that
+        // neither root is near an edge. Bound those deviations by the existing
+        // boxes of short polyline runs. Only use coordinate-aligned frames, so
+        // plane distance and distance to the cylinder axis use the boxes directly.
+        let axes = |frame: &geom::Frame| {
+            let [x, y, z] = [frame.x, frame.y, frame.z].map(|v| v.map(f64::abs));
+            let [i, j, k] = [x, y, z].map(geom::dominant_axis);
+            let unit = |a| [0, 1, 2].map(|b| if a == b { 1. } else { 0. });
+            (i != j && j != k && k != i && [x, y, z] == [i, j, k].map(unit)).then_some([i, j, k])
+        };
+        let clear = |i: usize, qs: [V3; 2], frame: &geom::Frame, radius: f64| {
+            let Some([x, y, _]) = axes(frame) else {
+                return false;
+            };
+            let edges = self.part.faces[i].loops.iter().flat_map(|lp| &lp.edges);
+            for &(e, _) in edges {
+                let b = &self.edge_boxes[e];
+                let runs = &self.edge_runs[e];
+                if runs.is_empty() {
+                    return false;
+                }
+                // Nearest and farthest squared radii of every run. Keep ample
+                // slack for projecting to the surface and back, and refuse
+                // coordinates large enough to risk overflow in squared distances.
+                let mut near = f64::INFINITY;
+                let mut far = 0.0_f64;
+                for r in runs {
+                    let range = |k: usize| {
+                        let a = r.min[k] - frame.origin[k];
+                        let b = frame.origin[k] - r.max[k];
+                        (a.max(b).max(0.).powi(2), a.min(b).powi(2))
+                    };
+                    let (u, v) = (range(x), range(y));
+                    near = near.min(u.0 + v.0);
+                    far = far.max(u.1 + v.1);
+                }
+                let slack = |p: V3| run_slack(b) + run_slack(&Bounds { min: p, max: p });
+                // Include the radius in the rounding allowance even when the
+                // samples themselves are much closer to the axis.
+                let deviation = (radius - near.sqrt()).max(far.sqrt() - radius)
+                    + slack(frame.origin)
+                    + 1e-9 * radius;
+                let mut crack = deviation;
+                for &f in &self.part.edge_faces()[e] {
+                    if f == i {
+                        continue;
+                    }
+                    let Surface::Plane { frame: p } = &self.part.faces[f].surface else {
+                        return false;
+                    };
+                    let Some([_, _, k]) = axes(p) else {
+                        return false;
+                    };
+                    let offset = (b.max[k] - p.origin[k]).max(p.origin[k] - b.min[k]);
+                    crack = crack.max(offset + slack(p.origin));
+                }
+                // These are the two box tests in contact and overshoots. No
+                // edge, band or neighbour can change either root outside both.
+                let pad = (self.edge_tol + crack).max(OVERSHOOT_BANDS * (COORD_FLOOR + deviation));
+                if !(0.0..=1e100).contains(&pad) || qs.iter().any(|&q| b.contains(q, pad)) {
+                    return false;
+                }
+            }
+            true
+        };
+        if self.faces.len() > LEAF && self.intersectable {
+            let mut hits = Vec::new();
+            let mut ordinary = Vec::new();
+            let fallback = self.near_first(origin, dir, t_max, |i| {
+                let surface = &self.part.faces[i].surface;
+                if let Surface::Cylinder { frame, radius } = surface
+                    && self.part.cache[i].edge_deviation.get().is_none()
+                    && *radius > 0.
+                    && let Some((ts, false)) = surface.ray_hits(origin, dir, t_max)
+                    && let [a, b] = ts[..]
+                    && let qs = [a, b].map(|t| geom::add(origin, geom::scale(dir, t)))
+                    && clear(i, qs, frame, *radius)
+                {
+                    let domain = self.part.domain(i);
+                    for (q, t) in qs.into_iter().zip([a, b]) {
+                        if let Some((u, v)) = surface.parameters(q, None)
+                            && domain.is_some_and(|d| d.contains(u, v))
+                        {
+                            hits.push(Hit { t, face: i });
+                        }
+                    }
+                    return false;
+                }
+                !matches!(surface, Surface::Cylinder { .. } | Surface::Plane { .. })
+                    || self
+                        .face_crossings(i, (origin, dir, t_max), &mut ordinary, &mut false)
+                        .is_none()
+            });
+            // A band can yield to a crossing on another face. Resolve those
+            // together in the original traversal, before filtering edge touches.
+            if !fallback
+                && !ordinary
+                    .iter()
+                    .any(|c| matches!(c.contact, Contact::Band(..)))
+            {
+                hits.extend(ordinary.into_iter().filter(on_trim).map(|c| c.hit));
+                hits.sort_unstable_by(crossing_order);
+                return Some(hits);
+            }
+        }
+        let (crossings, _) = self.crossings(origin, dir, t_max)?;
         Some(
             crossings
                 .into_iter()
