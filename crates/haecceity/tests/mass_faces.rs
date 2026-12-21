@@ -2503,6 +2503,35 @@ fn a_stalled_side_probe_within_reach_of_another_side_refuses_the_face() {
     assert_eq!(fold_triangle(1. / 1024.).face_mass(0), None);
 }
 
+/// The declared limit of the #815 refusal. The #790 triangle with every vertex
+/// 1e-7 mm off the surface: Newton reaches the fold and main measures 1/16, but
+/// a stall short of the target at a fold leaves the same residual, so the face
+/// is refused. (Checked on main: 0.0625.)
+#[test]
+fn a_foot_at_a_fold_with_the_edge_off_the_surface_is_refused() {
+    let net = [0., 0., 0.25]
+        .into_iter()
+        .enumerate()
+        .map(|(i, x)| [0., 1.].map(|v| [x, v + i as f64 / 256., 1.]).to_vec())
+        .collect();
+    let surface = haecceity::nurbs::NurbsSurface::new(
+        2,
+        1,
+        net,
+        vec![vec![1.; 2]; 3],
+        vec![0., 0., 0., 1., 1., 1.],
+        vec![0., 0., 1., 1.],
+    )
+    .unwrap();
+    let z = 1. + 1e-7;
+    let [a, b, c] = [[0.25, 0.25, z], [0.25, 0.75, z], [0., 1. / 128., z]];
+    let part = spline_with_edges(
+        surface,
+        vec![unit_line(a, b), unit_line(b, c), unit_line(c, a)],
+    );
+    assert_eq!(part.face_mass(0), None);
+}
+
 /// #815. The closed quadratic runs along y = 0, up x = 3/4 and back
 /// along y = (x − 1/4)². Its area is (1/2)³ / 3 = 1/24.
 fn parabolic_trim(middle_y: f64) -> haecceity::Part {
