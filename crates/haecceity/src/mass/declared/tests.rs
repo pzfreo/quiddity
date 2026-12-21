@@ -12,6 +12,36 @@ fn plane() -> String {
 }
 
 #[test]
+fn planar_review_gap_keeps_the_spatial_fallback() {
+    // Both pcurve ends are within the file uncertainty of their vertex,
+    // but the gap between them is too long for a declared integral.
+    let text = entity(&plane(), 114, "CARTESIAN_POINT('',(0.9992,0.))");
+    let text = entity(&text, 124, "CARTESIAN_POINT('',(1.0008,0.))");
+    let text = entity(
+        &text,
+        159,
+        "ADVANCED_FACE('',(#158,#209),#108,.T.);
+#201=CARTESIAN_POINT('',(0.5,0.5,0.));
+#202=AXIS2_PLACEMENT_3D('',#201,#13,#14);
+#203=CIRCLE('',#202,0.2);
+#204=CARTESIAN_POINT('',(0.7,0.5,0.));
+#205=VERTEX_POINT('',#204);
+#206=EDGE_CURVE('',#205,#205,#203,.T.);
+#207=ORIENTED_EDGE('',*,*,#206,.F.);
+#208=EDGE_LOOP('',(#207));
+#209=FACE_BOUND('',#208,.T.)",
+    );
+    let part = crate::step::read_step(text.as_bytes()).unwrap();
+    let boundary = part.declared_boundary(0).unwrap();
+    assert_eq!(boundary.edges.len(), 4);
+    assert!(part.planar_holes(0, Some(boundary), &[0, 1]).is_some());
+    let mass = part.projected_face_mass(0).terms.unwrap();
+    assert!((mass[0] - (1. - 0.04 * std::f64::consts::PI)).abs() < 1e-12);
+    assert_eq!(part.face_mass(0), Some([mass[0], mass[1]]));
+    assert!(part.measured_boundary(0).is_none());
+}
+
+#[test]
 fn a_bowed_master_trim_excludes_the_full_spatial_square() {
     // All four 3D chords bound the whole patch. Only the selected lower
     // pcurve cuts into it, by 2 * 0.0004 * u * (1 - u).

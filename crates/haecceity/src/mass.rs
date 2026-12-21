@@ -6580,6 +6580,80 @@ mod tests {
         }
     }
 
+    fn review_square(inner: &str, first: bool) -> Part {
+        let mut e = Entities::new();
+        let corner = [-9., -9., 5.];
+        let v = e.vertex(corner);
+        let mut polygon = |points: &[V3]| {
+            let vertices: Vec<_> = points
+                .iter()
+                .map(|&p| if p == corner { v } else { e.vertex(p) })
+                .collect();
+            let edges = (0..points.len())
+                .map(|i| {
+                    let j = (i + 1) % points.len();
+                    let line = e.line(points[i], geom::sub(points[j], points[i]));
+                    let edge = e.edge(vertices[i], vertices[j], line, true);
+                    format!("#{edge}")
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            e.add(format!("EDGE_LOOP('',({edges}))"))
+        };
+        let square = polygon(&[corner, [9., -9., 5.], [9., 9., 5.], [-9., 9., 5.]]);
+        let other = match inner {
+            "corner" => polygon(&[corner, [-6., 0., 5.], [0., -6., 5.]]),
+            "cross" => polygon(&[corner, [-6., 0., 5.], [10., -6., 5.]]),
+            "overlap" => polygon(&[corner, [-9., 0., 5.], [0., -6., 5.]]),
+            _ => {
+                let p = [2., 1., 5.];
+                let v = e.vertex(p);
+                let a = e.point(p);
+                let b = if inner == "point" {
+                    a
+                } else {
+                    e.point([3., 1., 5.])
+                };
+                let c = e.add(format!("(BOUNDED_CURVE() B_SPLINE_CURVE(2,(#{a},#{a},#{a},#{a},#{b},#{a},#{a},#{a},#{a}),.UNSPECIFIED.,.T.,.F.) B_SPLINE_CURVE_WITH_KNOTS((3,2,2,2,3),(0.,0.25,0.5,0.75,1.),.UNSPECIFIED.) CURVE() GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_CURVE((1.,0.707106781186548,1.,0.707106781186548,1.,0.707106781186548,1.,0.707106781186548,1.)) REPRESENTATION_ITEM(''))"));
+                let edge = e.edge(v, v, c, true);
+                e.add(format!("EDGE_LOOP('',(#{edge}))"))
+            }
+        };
+        let loops = if first {
+            [other, square]
+        } else {
+            [square, other]
+        };
+        let p = e.point([0., 0., 5.]);
+        let frame = e.add(format!("AXIS2_PLACEMENT_3D('',#{p},$,$)"));
+        let plane = e.add(format!("PLANE('',#{frame})"));
+        let [a, b] = loops.map(|lp| e.add(format!("FACE_BOUND('',#{lp},.T.)")));
+        let f = e.add(format!("ADVANCED_FACE('',(#{a},#{b}),#{plane},.T.)"));
+        crate::step::read_step(e.finish(f).as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn planar_review_square_ignores_only_proven_points() {
+        for first in [true, false] {
+            let part = review_square("point", first);
+            let [area, flux] = part.face_mass(0).unwrap();
+            assert!((area - 324.).abs() < 1e-11 && (flux - 1620.).abs() < 1e-10);
+            assert!((part.face_moments(0).unwrap().area - 324.).abs() < 1e-11);
+            assert_eq!(review_square("return", first).face_mass(0), None);
+        }
+    }
+
+    #[test]
+    fn planar_review_square_with_one_shared_corner() {
+        for first in [false, true] {
+            let [area, flux] = review_square("corner", first).face_mass(0).unwrap();
+            assert!((area - 288.).abs() < 1e-11 && (flux - 1440.).abs() < 1e-10);
+            for invalid in ["cross", "overlap"] {
+                assert_eq!(review_square(invalid, first).face_mass(0), None);
+            }
+        }
+    }
+
     /// STEP text of one open face S(u, v) = (u, v, u²) on the unit square: `spans` quadratic
     /// Bézier spans in u (a net of 2·`spans` + 1 rows), one linear span in v, as a writer that
     /// emits dense B-spline surfaces produces (#302). Its area is √5/2 + asinh(2)/4.

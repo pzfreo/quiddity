@@ -18,6 +18,13 @@ and varies its middle control point, with line and vertex-loop controls.
 bore position and winding to test nesting, crossing and tangency. Only the
 topologies come from the issue description. No brep-bench data is included.
 
+The review probes in `review_square` generate an 18 mm square with either
+a constant rational quadratic spline at (2, 1, 5) or a triangular hole of
+area 36 sharing its lower left vertex. The triangle coordinates and the
+crossing, overlapping and out-and-back controls are original. The declared
+gap test adds a circular hole to the synthetic `master-trim-square.step`
+and separates two pcurve ends within the vertex uncertainty.
+
 ## Legacy PMI plate
 
 `xcaf/plate-legacy-datum-location.step.gz` reuses the committed plate geometry,
