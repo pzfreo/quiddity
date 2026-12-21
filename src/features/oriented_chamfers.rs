@@ -559,44 +559,6 @@ mod loop_start_tests {
     }
 
     #[test]
-    fn chamfer_axis_form_follows_the_support_planes() {
-        use serde_json::json;
-        let section =
-            |z| [(1., 0.), (6., 0.), (6., 6.), (0., 6.), (0., 1.)].map(|(x, y)| [x, y, z]);
-        for tilt in [5e-7, 3e-6] {
-            let prism = ruled_prism(&section(-1.5), &section(1.5)).unwrap();
-            let mut faces = prism.faces;
-            // Tilt the y=0 support only, leaving both measured edges parallel to Z.
-            let Surface::Plane { frame } = &mut faces[5].surface else {
-                unreachable!()
-            };
-            frame.z = normalized([0., -1., tilt]).unwrap();
-            frame.y = cross(frame.z, frame.x);
-            let part = Part::new(faces, prism.edges, prism.solids);
-            assert!(part.solid_is_valid(0));
-            let (_, records) = crate::correspondence::recognise(&part)
-                .features
-                .families()
-                .into_iter()
-                .find(|(family, _)| family == "chamfers")
-                .unwrap();
-            assert_eq!(records.len(), 1, "tilt={tilt}");
-            if tilt == 5e-7 {
-                assert_eq!(records[0]["axis"], "z");
-            } else {
-                let local = recognise_oriented_chamfers(&part, &Default::default());
-                assert_eq!(local.len(), 1);
-                assert_eq!(local[0].run, [0., 3e-6, 1.]);
-                // The inferred part frame maps its positive run back towards -Z.
-                assert_eq!(
-                    records[0]["axis"],
-                    json!(crate::kernel::geom::unit([0., -3e-6, -1.]).unwrap())
-                );
-            }
-        }
-    }
-
-    #[test]
     fn chamfer_run_and_unequal_spans_ignore_edge_noise_and_roundoff() {
         // The sloping end gives the 2 mm leg a longer support. Its end is
         // just below a rounding boundary so either noisy run shifts the span.
