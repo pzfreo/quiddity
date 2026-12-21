@@ -551,3 +551,34 @@ fn recess_only_record_has_no_source_reference() {
             .all(|r| r.faces != recess.faces)
     );
 }
+
+#[test]
+fn rounded_pocket_survives_every_start_of_its_floor_loop() {
+    use std::io::Read;
+
+    let bytes = include_bytes!("../fixtures/multi_solid/rounded_pocket.stp.gz");
+    let mut step = String::new();
+    flate2::read::GzDecoder::new(&bytes[..])
+        .read_to_string(&mut step)
+        .unwrap();
+
+    // Only the first edge of loop #1016 on face #1014 changes (#823).
+    let mut edges = [
+        "#1017", "#1018", "#1019", "#1020", "#1021", "#1022", "#1023", "#1024",
+    ];
+    let original = edges.join(",");
+    assert_eq!(step.matches(&original).count(), 1);
+    for _ in 0..edges.len() {
+        let input = step.replace(&original, &edges.join(","));
+        let json = quiddity::file_api::recognise_bytes(input.into_bytes()).unwrap();
+        let output: Value = serde_json::from_str(&json).unwrap();
+        let pockets = output["section_recesses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["classification"]["feature_kind"] == "pocket")
+            .count();
+        assert_eq!(pockets, 1, "first edge {}", edges[0]);
+        edges.rotate_left(1);
+    }
+}
