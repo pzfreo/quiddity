@@ -143,7 +143,7 @@ ENDSEC;\nEND-ISO-10303-21;\n",
 fn revolution_area_is_independent_of_the_first_edge_at_a_pole() {
     for (name, expected) in [
         ("lemon_tip.step", 0.000_694_470_011_731_561_8),
-        ("bow_apple_noisy.step", 334.356_322_838_788_16),
+        ("bow_apple_noisy.step", 334.356_322_838_788_2),
     ] {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures")
