@@ -596,3 +596,11 @@ These gzip-compressed STEP files come from
 
 - `coin-turned-about-a-line-through-its-rim.step.gz` is the step-next.BREP export of `swept/coin-turned-about-a-line-through-its-rim`.
 - `round-cornered-pipe.step.gz` is the Open CASCADE 8.0 export of `sweep/round-cornered-pipe`.
+
+## brep-bench spline trims
+
+The following STEP files are unchanged before compression.
+
+- `nb-tee.step.gz` — bmander/brep-bench 53325bee (MIT OR Apache-2.0), `fillet/tee-of-two-cylinders`, next.BREP.
+- `oc-vane.step.gz` — bmander/brep-bench 53325bee (MIT OR Apache-2.0), `fillet/vane-on-a-spherical-crown`, Open CASCADE 8.0.
+- `sr-lens.step.gz` — bmander/brep-bench 53325bee (MIT OR Apache-2.0), `nurbs/lens-of-two-nurbs-balls`, springrep 2.5.0.

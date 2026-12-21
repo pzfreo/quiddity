@@ -2630,3 +2630,90 @@ fn round_pipe_meridians_bound_one_quarter_of_the_sphere() {
     relative(v, 549. * PI - 36., 1e-12);
     relative(a, 387. * PI - 36., 1e-12);
 }
+
+fn changed_trim_refuses(name: &str, face: usize, from: &str, to: &str) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("tests/fixtures/{name}.step.gz"));
+    let bytes =
+        haecceity::step::decode_step_file_bytes(&path, std::fs::read(&path).unwrap()).unwrap();
+    let step = String::from_utf8(bytes).unwrap();
+    assert_eq!(step.matches(from).count(), 1);
+    let part = haecceity::read_step(step.replace(from, to).as_bytes()).unwrap();
+    assert!(part.face_mass(face).is_none());
+}
+
+fn bench_trim(name: &str, faces: &[(usize, f64, f64)], solid: (f64, f64), tolerance: f64) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("tests/fixtures/{name}.step.gz"));
+    let part = read_step_file(&path).unwrap();
+    for &(face, area, flux) in faces {
+        let [a, f] = part.face_mass(face).unwrap();
+        relative(a, area, 1e-10);
+        relative(f, flux, 1e-10);
+        relative(part.face_moments(face).unwrap().area, area, 1e-10);
+    }
+    let (v, a) = part.solid_mass(0).unwrap();
+    relative(v, solid.0, tolerance);
+    relative(a, solid.1, tolerance);
+}
+
+#[test]
+fn split_spline_rims_and_a_repeated_seam() {
+    // Rational de Boor on the full strip, orders 12 and 16 per knot span.
+    bench_trim(
+        "nb-tee",
+        &[(5, 26.503_809_871_364_77, 146.440_019_180_099_17)],
+        (4_786.206_212_384_999, 1_906.169_728_39),
+        1e-10,
+    );
+    // Bow one spatial segment while keeping the vertices and all pcurves.
+    changed_trim_refuses(
+        "nb-tee",
+        5,
+        "#680=CARTESIAN_POINT('',(0.122",
+        "#680=CARTESIAN_POINT('',(0.132",
+    );
+}
+
+#[test]
+fn transferred_spherical_trims_cut_into_the_fillet() {
+    // De Boor on each knot cell minus the projected spherical pcurve's
+    // strip, split at contacts with u0, Gauss orders 14 and 20.
+    // Solid reference from OCCT GProp on this particular export.
+    bench_trim(
+        "oc-vane",
+        &[
+            (3, 207.164_511_995_294_4, -1_872.666_376_078_372_2),
+            (6, 207.034_629_879_948_03, -1_871.520_070_381_162),
+        ],
+        (199_664.851_452_732_75, 68_173.026_853_174_33),
+        1e-9,
+    );
+    // A small change on the other patch leaves the transverse endpoints
+    // intact but breaks equality of the shared rational control nets.
+    changed_trim_refuses(
+        "oc-vane",
+        3,
+        "#1442 = CARTESIAN_POINT('',(87.781811",
+        "#1442 = CARTESIAN_POINT('',(87.781812",
+    );
+}
+
+#[test]
+fn spatial_lens_trim_is_separated_from_the_terminal_span() {
+    // De Boor on both cubic edges and the rational sphere, projecting
+    // radially. Outer/inner orders 6/10 and 9/14 per span.
+    bench_trim(
+        "sr-lens",
+        &[(0, 62.831_853_047_940_62, 163.362_817_910_332_46)],
+        (108.908_545_324_446_17, 125.663_706_143_591_72),
+        5e-10,
+    );
+    // Pull the terminal control hull into the plane of the trim.
+    changed_trim_refuses(
+        "sr-lens",
+        0,
+        "#53=CARTESIAN_POINT('',(-8.0,",
+        "#53=CARTESIAN_POINT('',(0.0,",
+    );
+}
