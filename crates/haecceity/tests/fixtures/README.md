@@ -9,6 +9,27 @@ It is an encoder-generated 10 × 10 × 10 mm cube, distributed under Apache-2.0
 
 No user designs or Fusion Gallery files are included.
 
+## Planar mass regressions (#792)
+
+The unit tests in `src/mass.rs` generate original STEP entities in memory.
+`planar_point_loop_has_zero_mass` closes one quadratic spline at (2, 1, 5)
+and varies its middle control point, with line and vertex-loop controls.
+`planar_bands` places two squares and two circles on z = 5, varying the
+bore position and winding to test nesting, crossing and tangency. Only the
+topologies come from the issue description. No brep-bench data is included.
+
+The review probes in `review_square` generate an 18 mm square with either
+a constant rational quadratic spline at (2, 1, 5) or a triangular hole of
+area 36 sharing its lower left vertex. The triangle coordinates and the
+crossing, overlapping and out-and-back controls are original. The declared
+gap test adds a circular hole to the synthetic `master-trim-square.step`
+and separates two pcurve ends within the vertex uncertainty.
+
+`planar_spool_holes_share_vertices_with_the_central_bore` builds an original
+STEP face on z = 5. Six unit holes touch the radius-6 bore at shared
+vertices inside a radius-12 rim. It reproduces the loop and arc counts of
+the reported spool face with independent dimensions and geometry.
+
 ## Legacy PMI plate
 
 `xcaf/plate-legacy-datum-location.step.gz` reuses the committed plate geometry,
