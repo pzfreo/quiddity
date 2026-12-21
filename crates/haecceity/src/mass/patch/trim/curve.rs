@@ -23,7 +23,18 @@ impl Piece {
             let [x, y, _] = geom::sub(p.last(), p.first());
             [-y, x]
         };
-        for [x, y] in [[1., 0.], [0., 1.], normal(self), normal(b)] {
+        // Nonparallel straight segments sharing an endpoint meet only
+        // there. Subdivision points on curved pieces are never vertices.
+        let [u, v] = normal(self);
+        let [s, t] = normal(b);
+        let corner = depth == 0
+            && self.0.len() == 2
+            && b.0.len() == 2
+            && (u * t - v * s).abs() > tol * (u.abs() + v.abs() + s.abs() + t.abs())
+            && [self.first(), self.last()]
+                .iter()
+                .any(|&p| p == b.first() || p == b.last());
+        for [x, y] in [[1., 0.], [0., 1.], [u, v], [s, t]] {
             let range = |piece: &Self| {
                 let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
                 for &h in &piece.0 {
@@ -40,7 +51,7 @@ impl Piece {
             };
             let (lo, hi) = range(self)?;
             let (l, r) = range(b)?;
-            if hi < l || r < lo {
+            if corner || hi < l || r < lo {
                 let crosses = |[u, v, _]: V3, p: &Self| {
                     let [x, y, _] = p.first();
                     let [s, t, _] = p.last();

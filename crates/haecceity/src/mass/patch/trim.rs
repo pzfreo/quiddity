@@ -538,16 +538,11 @@ impl Part {
         loops: &[usize],
     ) -> Option<Vec<bool>> {
         let fc = &self.faces[face];
-        let Surface::Plane { frame } = fc.surface else {
+        let Surface::Plane { frame: f } = fc.surface else {
             return None;
         };
         let grid = Grid {
-            projection: Some(Projection {
-                origin: frame.origin,
-                x: frame.x,
-                y: frame.y,
-                normal: frame.z,
-            }),
+            projection: Projection::new(f.origin, f.x, f.y, f.z),
             ..Grid::default()
         };
         // Keep the round-off allowance at the original scale even when
@@ -555,26 +550,41 @@ impl Part {
         let domain = self.domain_on(face, boundary)?;
         let ((u, v), (s, t)) = (domain.u_range(), domain.v_range());
         let tol =
-            64. * f64::EPSILON * (u.abs() + v.abs() + s.abs() + t.abs() + geom::norm(frame.origin));
+            64. * f64::EPSILON * (u.abs() + v.abs() + s.abs() + t.abs() + geom::norm(f.origin));
         let mut holes = vec![false; fc.loops.len()];
         let mut paths: Vec<(usize, Vec<(Piece, bool)>)> = Vec::new();
         for &i in loops {
             let path = grid.boundary(self, (face, i), boundary, None)?;
-            path.first()?;
+            // A non-point path confined to a line can give a tiny nonzero
+            // sweep by round-off. It cannot decide a side.
+            let start = path.first()?.0.first();
+            let poles = path.iter().flat_map(|(p, _)| &p.0);
+            let mut offsets = poles.map(|&h| geom::sub(point(h), start));
+            let d = offsets.find(|q| q[0] != 0. || q[1] != 0.)?;
+            if offsets.all(|q| d[0] * q[1] == d[1] * q[0]) {
+                return None;
+            }
             for (j, other) in &paths {
+                // Removing a single common vertex leaves each loop connected.
+                // Both rays must start elsewhere. Refuse repeated contacts.
+                let mut common = None;
+                let (mut left, mut right) = ([false; 2], [false; 2]);
                 for (a, (p, _)) in path.iter().enumerate() {
                     for (b, (q, _)) in other.iter().enumerate() {
-                        // Check every pair for contact. One ray per loop
-                        // suffices to count the loops enclosing its start.
-                        let (in_j, in_i) = p.parity(q, tol, 0)?;
-                        if a == 0 {
-                            holes[i] ^= in_j;
+                        if p.first() == q.first() && common.replace((a, b)).is_some() {
+                            return None;
                         }
-                        if b == 0 {
-                            holes[*j] ^= in_i;
+                        let (in_j, in_i) = p.parity(q, tol, 0)?;
+                        if a < 2 {
+                            left[a] ^= in_j;
+                        }
+                        if b < 2 {
+                            right[b] ^= in_i;
                         }
                     }
                 }
+                holes[i] ^= left[usize::from(matches!(common, Some((0, _))))];
+                holes[*j] ^= right[usize::from(matches!(common, Some((_, 0))))];
             }
             paths.push((i, path));
         }

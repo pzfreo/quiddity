@@ -2347,30 +2347,32 @@ impl Part {
             .terms
     }
 
+    // Coincident ends or zero signed area alone do not prove a point.
+    fn point_loop(&self, lp: &crate::brep::Loop, trim: Option<&DeclaredBoundary>) -> bool {
+        let Some(&(first, _)) = lp.edges.first() else {
+            return lp.vertex.is_some();
+        };
+        let p = self.edges[first].start;
+        lp.edges.iter().all(|&(e, _)| {
+            let edge = &self.edges[e];
+            if edge.start != p || edge.end != p || trim.is_some_and(|b| b.edges.contains_key(&e)) {
+                return false;
+            }
+            match &edge.curve {
+                Curve::Line { .. } => true,
+                Curve::Nurbs(c) => c.control_points().iter().all(|&q| q == p),
+                _ => false,
+            }
+        })
+    }
+
     /// The face's mass as `integrate` publishes it, keeping the directions its loops took
     /// for the side net ([`Part::net_refusal`]).
     fn publish_face_mass(&self, face: usize, integrate: impl FnOnce() -> FaceMass) -> FaceMass {
-        // A point on a plane encloses nothing. Prove that from the entire
-        // curve, never from coincident ends, samples or a cancelling integral.
         let fc = &self.faces[face];
         if matches!(fc.surface, Surface::Plane { .. })
             && !fc.loops.is_empty()
-            && fc.loops.iter().all(|lp| {
-                let Some(&(first, _)) = lp.edges.first() else {
-                    return lp.vertex.is_some();
-                };
-                let p = self.edges[first].start;
-                lp.edges.iter().all(|&(e, _)| {
-                    let edge = &self.edges[e];
-                    edge.start == p
-                        && edge.end == p
-                        && match &edge.curve {
-                            Curve::Line { .. } => true,
-                            Curve::Nurbs(c) => c.control_points().iter().all(|&q| q == p),
-                            _ => false,
-                        }
-                })
-            })
+            && fc.loops.iter().all(|lp| self.point_loop(lp, None))
             && self.declared_boundary(face).is_none()
         {
             return FaceMass::legacy(Some([0.; 5]));
@@ -2429,6 +2431,7 @@ impl Part {
         // the position flux. Integrate about a boundary vertex so a change of
         // placement cannot dominate the error test for the selected trim.
         let origin = self.face_mass_origin(face)?;
+        let mut nesting_refusal = None;
         let terms = self
             .integrate_boundary(
                 face,
@@ -2439,7 +2442,7 @@ impl Part {
                     components: Components::Prefix(5),
                     observe_mass: None,
                 },
-                &mut None,
+                &mut nesting_refusal,
                 true,
             )
             .and_then(|mut terms| {
@@ -2448,11 +2451,7 @@ impl Part {
             });
         // Neither a refused cell integral nor ambiguous planar nesting
         // authorizes a different projected boundary.
-        let fc = &self.faces[face];
-        let native_plane = fc.loops.len() > 1
-            && matches!(fc.surface, Surface::Plane { .. })
-            && boundary.edges.values().all(|t| t.native_curve().is_some());
-        if terms.is_none() && !native_plane {
+        if terms.is_none() && nesting_refusal.is_none() {
             self.trim_grid(face, Some(boundary), false)?;
         }
         Some(FaceMass {
@@ -2627,17 +2626,13 @@ impl Part {
     ) -> Option<[f64; N]> {
         // A moment query can arrive first, or request a translated carrier.
         // Reuse a proven point boundary or rectangle selected by canonical mass.
-        if self.cache[face]
-            .mass
-            .get()
-            .is_some_and(|m| m.terms == Some([0.; 5]))
-        {
-            return Some([0.; N]);
-        }
-        if let Some(BoundaryMethod::Rectangle(region)) =
-            self.cache[face].mass.get().map(|m| m.method)
-        {
-            return region.integrate(local_surface.unwrap_or(&self.faces[face].surface), f);
+        if let Some(mass) = self.cache[face].mass.get() {
+            if mass.terms == Some([0.; 5]) {
+                return Some([0.; N]);
+            }
+            if let BoundaryMethod::Rectangle(region) = mass.method {
+                return region.integrate(local_surface.unwrap_or(&self.faces[face].surface), f);
+            }
         }
         if let Some(surface) = self.closed_spline(face) {
             net::record_geometric(face);
@@ -3134,7 +3129,12 @@ impl Part {
             Some((f(p, su, sv), geom::cross(su, sv), denominator))
         };
         let f = |u, v| Some(evaluate(u, v, &evaluator)?.0);
-        let first = (0..fc.loops.len()).find(|&i| fc.loops[i].vertex.is_none())?;
+        let plane = matches!(surface, Surface::Plane { .. });
+        let loops: Vec<_> = (0..fc.loops.len())
+            .filter(|&i| fc.loops[i].vertex.is_none())
+            .filter(|&i| !plane || !self.point_loop(&fc.loops[i], boundary))
+            .collect();
+        let first = *loops.first()?;
         let start = uv[first].points.first().copied()?;
         let start = (start.0 + shifts[first].0, start.1 + shifts[first].1);
         // Where a B-spline side collapses to a point, the parameter along it is undetermined
@@ -3594,9 +3594,6 @@ impl Part {
             };
             Some(y.map(|y| weight * y))
         };
-        let loops: Vec<usize> = (0..fc.loops.len())
-            .filter(|&i| fc.loops[i].vertex.is_none())
-            .collect();
         let cut_cache = (matches!(
             surface,
             Surface::Freeform {
@@ -3631,8 +3628,14 @@ impl Part {
             .iter()
             .map(|steps| steps.iter().flatten().any(|step| step.sided))
             .collect();
-        let holes = if loops.len() > 1 && matches!(surface, Surface::Plane { .. }) {
-            Some(self.planar_holes(face, boundary, &loops)?)
+        let holes = if plane && fc.loops.len() > 1 {
+            let holes = self.planar_holes(face, boundary, &loops);
+            if holes.is_none()
+                && boundary.is_some_and(|b| b.edges.values().all(|t| t.native_curve().is_some()))
+            {
+                *observed = Some(FaceMass::legacy(None));
+            }
+            Some(holes?)
         } else {
             None
         };
