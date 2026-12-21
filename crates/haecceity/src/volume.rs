@@ -10,7 +10,8 @@
 //! (one from each shape) share crosses it, and where a planar face of one shape cuts a curved
 //! face of the other within it. Between those breaks, with planar faces only, the length is
 //! linear and the area quadratic, so two-point Gauss is exact; curved faces refine adaptively.
-//! Two exact shortcuts come first.
+//! Two exact shortcuts come first. A full-depth box through a locally rectilinear plate
+//! can also use [`plate_panels`].
 
 mod curved;
 
@@ -766,10 +767,179 @@ fn shared_in(
     w: bool,
     c: CutRef<'_>,
 ) -> Option<(Pair, bool)> {
+    if let Probe::Box(b) = p
+        && (inset > 0. || w)
+        && let Some(result) = plate_panels(s, b, inset, w.then_some(stop))
+    {
+        #[cfg(test)]
+        tests::PLATE_ANSWERS.set(tests::PLATE_ANSWERS.get() + 1);
+        return Some(result);
+    }
     match overlap(&s.rays().bounds(), &p.bounds()) {
         Some(r) => measured_in(s, p, r, inset, stop, w, c),
         None => Some(([0.0, probe_volume(p)?], false)),
     }
+}
+
+/// Material and air volumes for a box through the full thickness of a
+/// plate, with whether a partial volume proved rejection. Returns `None`
+/// to leave the measurement to the ordinary integral. Casting through the
+/// thickness keeps distant holes clear of the whole line, avoiding even
+/// paired grazes (#721).
+///
+/// Only the two caps and coordinate walls may reach the footprint. The
+/// walls' coordinates partition it into open rectangles, each wholly
+/// material or wholly air over the full depth: a boundary inside one
+/// would require another face there. One clean line per rectangle is
+/// therefore exact. In particular, drawing in the box moves only the
+/// outer limits, never a wall. Decline even slightly sloping walls.
+fn plate_panels(
+    solid: &Classifier<'_>,
+    b: &Bounds,
+    inset: f64,
+    reject: Option<Stop<'_>>,
+) -> Shared {
+    #[cfg(test)]
+    if tests::PLATE_DISABLED.get() {
+        return None;
+    }
+    let rays = solid.rays();
+    let sb = rays.bounds();
+    let [h, t, w] = slice_axes(geom::sub(b.max, b.min));
+    // The ordinary pass draws in the overlap along h and t, but the
+    // probe along its ray w. Keep those same limits after changing axes.
+    if b.min[t] > sb.min[t]
+        || b.max[t] < sb.max[t]
+        || [h, w]
+            .iter()
+            .any(|&k| b.min[k] < sb.min[k] || b.max[k] > sb.max[k])
+    {
+        return None;
+    }
+    let part = rays.part;
+    let id = part.faces[*rays.faces.first()?].solid?;
+    // The face boxes include the exact extrema of lines and circles. Don't
+    // infer separation from samples of a spline, or from an open shell.
+    if !solid.members.as_deref()?.is_empty()
+        || rays.faces != part.solids.get(id)?.faces
+        || !solid.edge_ids().iter().all(|&e| {
+            matches!(
+                part.edges[e].curve,
+                Curve::Line { .. } | Curve::Circle { .. }
+            )
+        })
+        || !part.solid_is_valid(id)
+    {
+        return None;
+    }
+    let footprint = [h, w].map(|k| (b.min[k] + inset, b.max[k] - inset));
+    let depth = (sb.max[t] - inset) - (sb.min[t] + inset);
+    if depth <= rays.edge_tol || footprint.iter().any(|&(a, b)| b <= a) {
+        return None;
+    }
+    let mut cuts = footprint.map(|(a, b)| vec![a, b]);
+    let clear =
+        |k: usize, lo: f64, hi: f64| hi < b.min[k] - rays.edge_tol || lo > b.max[k] + rays.edge_tol;
+    for &f in &rays.faces {
+        let surface = &part.faces[f].surface;
+        if part.faces[f].solid != Some(id)
+            || !matches!(surface, Surface::Plane { .. } | Surface::Cylinder { .. })
+        {
+            return None;
+        }
+        // Check before culling: stray trims can put a wall's box
+        // outside the footprint even when its plane cuts a panel.
+        if part.edge_deviation(f).iter().any(|&(_, d)| d > COORD_FLOOR) {
+            // At large translations a rounded rim sample can stray by
+            // more than the floor. A cylinder with no axial component
+            // along k is bounded there by its radius, regardless of trim.
+            let Surface::Cylinder { frame, radius } = surface else {
+                return None;
+            };
+            if ![h, w].iter().any(|&k| {
+                frame.z[k] == 0. && clear(k, frame.origin[k] - radius, frame.origin[k] + radius)
+            }) {
+                return None;
+            }
+        }
+        let bounds = &rays.face_boxes[f];
+        if [h, w]
+            .iter()
+            .any(|&k| clear(k, bounds.min[k], bounds.max[k]))
+        {
+            continue;
+        }
+        let Surface::Plane { frame } = surface else {
+            return None;
+        };
+        let axis = geom::dominant_axis(frame.z.map(f64::abs));
+        if (0..3).any(|k| k != axis && frame.z[k] != 0.) {
+            return None;
+        }
+        let at = frame.origin[axis];
+        if axis == t {
+            if at != sb.min[t] && at != sb.max[t] {
+                return None;
+            }
+        } else {
+            let i = usize::from(axis == w);
+            let (lo, hi) = footprint[i];
+            if b.min[axis] < at && at < b.max[axis] {
+                // A wall swallowed by the draw-in can be within a
+                // rounding error of the inset boundary. Keep its breaks.
+                if !(lo < at && at < hi) {
+                    return None;
+                }
+                cuts[i].push(at);
+            }
+        }
+    }
+    for xs in &mut cuts {
+        xs.sort_by(f64::total_cmp);
+        xs.dedup();
+        if xs.windows(2).any(|p| p[1] - p[0] <= 2. * rays.edge_tol) {
+            return None;
+        }
+    }
+    let [hs, ws] = cuts;
+    // Extending short walls across the footprint can make a large grid.
+    if (hs.len() - 1).checked_mul(ws.len() - 1)? > solid.edge_ids().len() {
+        return None;
+    }
+    let mut origin = sb.min;
+    origin[t] -= 1.;
+    let mut dir = [0.; 3];
+    dir[t] = 1.;
+    let reach = sb.max[t] - origin[t] + 1.;
+    if origin[t] >= sb.min[t] {
+        return None;
+    }
+    for x in hs.windows(2) {
+        for y in ws.windows(2) {
+            for (k, p) in [(h, x), (w, y)] {
+                origin[k] = p[0] + (p[1] - p[0]) * 0.5;
+                if origin[k] <= p[0] || origin[k] >= p[1] {
+                    return None;
+                }
+            }
+            #[cfg(test)]
+            tests::SHARED_LINES.with(|count| count.set(count.get() + 1));
+            let hits = rays.clean_hits(origin, dir, reach)?;
+            match hits.as_slice() {
+                [] => continue,
+                [a, b] if a.t == sb.min[t] - origin[t] && b.t == sb.max[t] - origin[t] => {
+                    // A half-panel suffices for a conservative rejection.
+                    // Never publish a re-summed nonzero volume or settle
+                    // a close threshold with a different addition order.
+                    let witness = [0.5 * (x[1] - x[0]) * (y[1] - y[0]) * depth, 0.];
+                    return reject?(witness).then_some((witness, true));
+                }
+                _ => return None,
+            }
+        }
+    }
+    let [(x0, x1), (y0, y1)] = footprint;
+    Some(([0., (x1 - x0) * (y1 - y0) * depth], false))
 }
 
 /// As [`shared_in`], over the part of the probe within *region*.
@@ -3227,6 +3397,8 @@ pub(crate) mod tests {
     use super::*;
 
     thread_local! {
+        pub(super) static PLATE_DISABLED: Cell<bool> = const { Cell::new(false) };
+        pub(super) static PLATE_ANSWERS: Cell<usize> = const { Cell::new(0) };
         pub(super) static FORCE_FULL: Cell<bool> = const { Cell::new(false) };
         pub(super) static RANGED_LINES: Cell<usize> = const { Cell::new(0) };
         pub(super) static SHARED_LINES: std::cell::Cell<usize> =
@@ -3911,6 +4083,215 @@ pub(crate) mod tests {
         // of the part without them (it took over eleven times as many before).
         for (control, bored) in lines[0].iter().zip(&lines[1]) {
             assert!(*bored <= 2 * control, "{lines:?}");
+        }
+    }
+
+    fn window_plate(dx: f64, slot: [f64; 4], holes: &[(f64, f64, Option<f64>)]) -> crate::Part {
+        use crate::brep::Loop;
+        let mut edges = Vec::new();
+        let mut loops = Vec::new();
+        let rectangle = |edges: &mut Vec<Edge>, x0, y0, x1, y1| {
+            let points = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(|[x, y]| [dx + x, y, 0.]);
+            let base = edges.len();
+            for i in 0..4 {
+                let j = (i + 1) % 4;
+                edges.push(line_edge(points[i], points[j], (base + i, base + j)));
+            }
+            Loop::new((base..base + 4).map(|e| (e, true)).collect())
+        };
+        loops.push(rectangle(&mut edges, 0., -10., 40., 25.));
+        let [left, bottom, right, top] = slot;
+        loops.push(rectangle(&mut edges, left, top, right, bottom));
+        for &(x, y, seam) in holes {
+            if let Some(angle) = seam {
+                let (s, c) = angle.sin_cos();
+                let frame = Frame::new([dx + x, y, 0.], [c, s, 0.], [-s, c, 0.], [0., 0., 1.]);
+                let curve = Curve::Circle { frame, radius: 2. };
+                let start = curve.value(0.);
+                let samples = crate::sampling::sample_edge(&curve, start, start, true, true);
+                let e = edges.len();
+                edges.push(Edge::new(curve, start, start, (e, e), true, samples));
+                loops.push(Loop::new(vec![(e, false)]));
+            } else {
+                loops.push(rectangle(&mut edges, x - 2., y + 2., x + 2., y - 2.));
+            }
+        }
+        let axes = ([1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
+        extruded_sheet(axes, edges, loops, [0., 0., 2.])
+    }
+
+    fn window_probes(dx: f64) -> [Probe<'static>; 2] {
+        let (min, max) = ([dx + 10., 5., -0.000004], [dx + 30., 10., 2.000004]);
+        [
+            Probe::Box(Bounds { min, max }),
+            Probe::Prism(box_prism(min, max)),
+        ]
+    }
+
+    // Successful passes for common_volume and fills_at_most respectively.
+    // Nonzero volumes keep the original summation. Prisms always use it.
+    #[track_caller]
+    fn check_window(
+        c: &Classifier<'_>,
+        probe: &Probe<'_>,
+        exact: f64,
+        box_passes: [usize; 2],
+    ) -> (f64, usize) {
+        let run = || {
+            PLATE_ANSWERS.set(0);
+            let volume = common_volume(c, probe);
+            let full = PLATE_ANSWERS.replace(0);
+            SHARED_LINES.set(0);
+            let empty = fills_at_most(c, probe, 1e-9);
+            (
+                (volume, empty),
+                [full, PLATE_ANSWERS.get()],
+                SHARED_LINES.get(),
+            )
+        };
+        let (answer, passes, lines) = run();
+        PLATE_DISABLED.set(true);
+        let (original, disabled, _) = run();
+        PLATE_DISABLED.set(false);
+        assert_eq!(disabled, [0, 0]);
+        assert_eq!(answer, original);
+        let (volume, empty) = (answer.0.unwrap(), answer.1);
+        if exact == 0. {
+            assert_eq!(volume, 0.);
+        } else {
+            assert!((volume - exact).abs() < 1e-12, "{volume} vs {exact}");
+        }
+        assert_eq!(empty, exact == 0.);
+        assert_eq!(
+            passes,
+            if matches!(probe, Probe::Box(_)) {
+                box_passes
+            } else {
+                [0, 0]
+            }
+        );
+        assert!(lines > 0);
+        (volume, lines)
+    }
+
+    #[test]
+    fn stray_wall_trims_outside_the_window_refuse_plate_panels_721() {
+        // The slot's lower wall is at y = 5.01 but all four trims stray
+        // to y = 4.99. Supply the trim boxes explicitly: face_bounds
+        // would normally project the strays back onto the plane.
+        let mut part = window_plate(0., [5., 4.99, 35., 11.], &[]);
+        let faces = part.solids[0].faces.clone();
+        let boxes: Vec<_> = faces.iter().map(|&f| part.face_bounds(f)).collect();
+        let wall = faces
+            .iter()
+            .find_map(|&f| {
+                if let Surface::Plane { frame } = &mut part.faces[f].surface
+                    && frame.z[1].abs() == 1.
+                    && frame.origin[1] == 4.99
+                {
+                    frame.origin[1] = 5.01;
+                    return Some(f);
+                }
+                None
+            })
+            .unwrap();
+        let part = crate::Part::new(part.faces, part.edges, part.solids);
+        let c = Classifier::with_face_boxes(&part, faces, boxes);
+        let [probe, _] = window_probes(0.);
+        let b = probe.bounds();
+        assert!(
+            part.edge_deviation(wall)
+                .iter()
+                .any(|&(_, d)| d > c.rays().edge_tol)
+        );
+        assert!(c.rays().face_boxes[wall].max[1] < b.min[1] - c.rays().edge_tol);
+        for inset in [0., COORD_FLOOR] {
+            assert!(plate_panels(&c, &b, inset, Some(&|_| true)).is_none());
+        }
+        // The original rays run along Y and still meet the wall. Its
+        // 0.01 mm intrusion spans 20 mm of width and 2 mm of depth.
+        check_window(&c, &probe, 0.4, [0, 0]);
+    }
+
+    #[test]
+    fn distant_seams_and_shifted_square_holes_do_not_split_window_probes_721() {
+        for square in [false, true] {
+            for shift in [false, true] {
+                let holes = (0..6)
+                    .map(|i| {
+                        let spacing = if shift && square { 5.3 } else { 5. };
+                        let x = 7. + spacing * f64::from(i);
+                        let angle = if shift { 0.37 * f64::from(i) } else { 0. };
+                        (x, 15., (!square).then_some(angle))
+                    })
+                    .collect::<Vec<_>>();
+                let part = window_plate(0., [10., 5., 30., 10.], &holes);
+                let c = Classifier::for_solid(&part, 0);
+                let [window, _] = window_probes(0.);
+                let (_, lines) = check_window(&c, &window, 0., [1, 1]);
+                assert_eq!(lines, 1);
+
+                // Shift the box one mm past the left wall of the opening.
+                let [moved, _] = window_probes(-1.);
+                let (volume, lines) = check_window(&c, &moved, 10., [0, 2]);
+                assert_eq!(lines, 2);
+                let fraction = volume / probe_volume(&moved).unwrap();
+                assert!(fills_at_most(&c, &moved, fraction));
+                assert!(!fills_at_most(&c, &moved, fraction.next_down()));
+            }
+        }
+    }
+
+    // Both Gauss samples of an unsplit panel graze holes on both sides
+    // of the window. Even crossing parity is no guard.
+    #[test]
+    fn distant_paired_grazes_do_not_invert_a_window_721() {
+        for dx in [0., 1e12] {
+            for seam in [Some(PI / 2.), None] {
+                let holes = [-1., 1.]
+                    .into_iter()
+                    .flat_map(|sign| [0., 15.].map(|y| (18. + sign * 10. / 3f64.sqrt(), y, seam)))
+                    .collect::<Vec<_>>();
+                let part = window_plate(dx, [5., 6., 35., 9.], &holes);
+                let c = Classifier::for_solid(&part, 0);
+                for probe in window_probes(dx) {
+                    check_window(&c, &probe, 80., [0, 2]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn distant_paired_grazes_on_inset_samples_leave_a_window_empty_721() {
+        let holes = [-1., 1.]
+            .into_iter()
+            .flat_map(|sign| {
+                [0., 15.].map(|y| (18. + sign * (10. - 1e-6) / 3f64.sqrt(), y, Some(PI / 2.)))
+            })
+            .collect::<Vec<_>>();
+        let part = window_plate(0., [5., 4., 35., 11.], &holes);
+        let c = Classifier::for_solid(&part, 0);
+        for probe in window_probes(0.) {
+            check_window(&c, &probe, 0., [1, 1]);
+        }
+    }
+
+    #[test]
+    fn inset_wedge_keeps_the_break_at_the_distant_vertex_721() {
+        let part = flat_prism_part(
+            &[
+                [10., -5.],
+                [20., -6.],
+                [30., -5.],
+                [30., 5.],
+                [10., 5.0000012],
+            ],
+            0.,
+            2.,
+        );
+        let c = Classifier::for_solid(&part, 0);
+        for probe in window_probes(0.) {
+            check_window(&c, &probe, 0.000024, [0, 0]);
         }
     }
 
