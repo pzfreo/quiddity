@@ -620,6 +620,7 @@ These gzip-compressed STEP files come from
 
 - `coin-turned-about-a-line-through-its-rim.step.gz` is the step-next.BREP export of `swept/coin-turned-about-a-line-through-its-rim`.
 - `round-cornered-pipe.step.gz` is the Open CASCADE 8.0 export of `sweep/round-cornered-pipe`.
+- `pin-swung-through-ring-sector.step.gz` is `swept/pin-swung-through-ring-sector` at brep-bench 53325bee, written by Open CASCADE 8.0.
 
 ## brep-bench spline trims
 
