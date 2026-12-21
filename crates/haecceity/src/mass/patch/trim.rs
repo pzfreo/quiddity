@@ -555,36 +555,21 @@ impl Part {
         let mut paths: Vec<(usize, Vec<(Piece, bool)>)> = Vec::new();
         for &i in loops {
             let path = grid.boundary(self, (face, i), boundary, None)?;
-            // A non-point path confined to a line can give a tiny nonzero
-            // sweep by round-off. It cannot decide a side.
-            let start = path.first()?.0.first();
-            let poles = path.iter().flat_map(|(p, _)| &p.0);
-            let mut offsets = poles.map(|&h| geom::sub(point(h), start));
-            let d = offsets.find(|q| q[0] != 0. || q[1] != 0.)?;
-            if offsets.all(|q| d[0] * q[1] == d[1] * q[0]) {
-                return None;
-            }
+            path.first()?;
             for (j, other) in &paths {
-                // Removing a single common vertex leaves each loop connected.
-                // Both rays must start elsewhere. Refuse repeated contacts.
-                let mut common = None;
-                let (mut left, mut right) = ([false; 2], [false; 2]);
+                // Check every pair for separation. One ray per loop
+                // then suffices to count the loops enclosing its start.
                 for (a, (p, _)) in path.iter().enumerate() {
                     for (b, (q, _)) in other.iter().enumerate() {
-                        if p.first() == q.first() && common.replace((a, b)).is_some() {
-                            return None;
-                        }
                         let (in_j, in_i) = p.parity(q, tol, 0)?;
-                        if a < 2 {
-                            left[a] ^= in_j;
+                        if a == 0 {
+                            holes[i] ^= in_j;
                         }
-                        if b < 2 {
-                            right[b] ^= in_i;
+                        if b == 0 {
+                            holes[*j] ^= in_i;
                         }
                     }
                 }
-                holes[i] ^= left[usize::from(matches!(common, Some((0, _))))];
-                holes[*j] ^= right[usize::from(matches!(common, Some((_, 0))))];
             }
             paths.push((i, path));
         }

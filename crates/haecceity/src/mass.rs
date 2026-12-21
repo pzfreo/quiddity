@@ -2431,7 +2431,6 @@ impl Part {
         // the position flux. Integrate about a boundary vertex so a change of
         // placement cannot dominate the error test for the selected trim.
         let origin = self.face_mass_origin(face)?;
-        let mut nesting_refusal = None;
         let terms = self
             .integrate_boundary(
                 face,
@@ -2442,16 +2441,16 @@ impl Part {
                     components: Components::Prefix(5),
                     observe_mass: None,
                 },
-                &mut nesting_refusal,
+                &mut None,
                 true,
             )
             .and_then(|mut terms| {
                 terms[1] += geom::dot(origin, [terms[2], terms[3], terms[4]]);
                 valid_mass(terms)
             });
-        // Neither a refused cell integral nor ambiguous planar nesting
-        // authorizes a different projected boundary.
-        if terms.is_none() && nesting_refusal.is_none() {
+        // Once the selected trim requires cell integration, a numerical
+        // refusal cannot authorize a different projected boundary.
+        if terms.is_none() {
             self.trim_grid(face, Some(boundary), false)?;
         }
         Some(FaceMass {
@@ -3628,21 +3627,19 @@ impl Part {
             .iter()
             .map(|steps| steps.iter().flatten().any(|step| step.sided))
             .collect();
-        let holes = if plane && fc.loops.len() > 1 {
-            let holes = self.planar_holes(face, boundary, &loops);
-            if holes.is_none()
-                && boundary.is_some_and(|b| b.edges.values().all(|t| t.native_curve().is_some()))
-            {
-                *observed = Some(FaceMass::legacy(None));
-            }
-            Some(holes?)
+        // Keep the usual outer-minus-holes reading unless it fails and
+        // strictly separated loops prove a different nesting (#792).
+        let sweeps = || loops.iter().zip(&passes).map(|(&i, (p, _))| (i, p.3));
+        let holes = if plane && loops.len() >= 3 && self.needs_parity(face, outer, sweeps()) {
+            self.planar_holes(face, boundary, &loops)
+                .filter(|h| !h[outer] && loops.iter().any(|&i| i != outer && !h[i]))
         } else {
             None
         };
         let direction = |i: usize, winding: bool, swept: f64| {
             if let Some(holes) = &holes {
                 let sign = if holes[i] { -1. } else { 1. };
-                (swept != 0.).then_some(sign * swept.signum())
+                Some(sign * swept.signum())
             } else if round_loop == Some(i) {
                 Some(sense)
             } else if round_loop.is_some() {
@@ -6570,17 +6567,21 @@ mod tests {
     }
 
     #[test]
-    fn planar_bands_refuse_crossing_and_touching_loops() {
-        // Internal tangency away from either circle's sample vertices.
+    fn planar_bands_preserve_the_original_reading_at_contact() {
+        // Compatibility with cb1985c0, including its algebraic result for
+        // crossing holes. Opposing loop senses still fail the side net.
+        let old = 180. - 10. * std::f64::consts::PI;
         for offset in [[2.5, 0.], [1.2, 1.6], [5., 0.], [5.5, 0.]] {
-            for hole in [true, false] {
-                assert_eq!(
-                    planar_bands(offset, false, hole).face_mass(0),
-                    None,
-                    "{offset:?}"
-                );
-            }
+            let [area, flux] = planar_bands(offset, false, true).face_mass(0).unwrap();
+            assert!((area - old).abs() < 1e-11 && (flux - 5. * old).abs() < 1e-10);
+            assert_eq!(
+                planar_bands(offset, false, false).face_mass(0),
+                None,
+                "{offset:?}"
+            );
         }
+        // Even a strictly nested alternative cannot replace an accepted face.
+        assert!((planar_bands([0., 0.], false, true).face_mass(0).unwrap()[0] - old).abs() < 1e-11);
     }
 
     #[test]
@@ -6684,7 +6685,11 @@ mod tests {
             let [area, flux] = part.face_mass(0).unwrap();
             assert!((area - 324.).abs() < 1e-11 && (flux - 1620.).abs() < 1e-10);
             assert!((part.face_moments(0).unwrap().area - 324.).abs() < 1e-11);
-            assert_eq!(review_square("return", first).face_mass(0), None);
+            // The out-and-back spline is not a point. Main integrates it
+            // with zero net contribution alongside the real square.
+            let retraced = review_square("return", first);
+            assert!(!retraced.point_loop(&retraced.faces[0].loops[usize::from(!first)], None));
+            assert!((retraced.face_mass(0).unwrap()[0] - 324.).abs() < 1e-11);
         }
     }
 
@@ -6693,8 +6698,15 @@ mod tests {
         for first in [false, true] {
             let [area, flux] = review_square("corner", first).face_mass(0).unwrap();
             assert!((area - 288.).abs() < 1e-11 && (flux - 1440.).abs() < 1e-10);
-            for invalid in ["cross", "overlap"] {
-                assert_eq!(review_square(invalid, first).face_mass(0), None);
+            // Preserve the original outer-loop selection for ambiguous trims.
+            assert!(
+                (review_square("overlap", first).face_mass(0).unwrap()[0] - 283.5).abs() < 1e-11
+            );
+            let cross = review_square("cross", first).face_mass(0);
+            if first {
+                assert_eq!(cross, None);
+            } else {
+                assert!((cross.unwrap()[0] - 243.).abs() < 1e-11);
             }
         }
     }

@@ -16,25 +16,14 @@ pub(super) struct Piece(pub(super) Vec<Pole>);
 impl Piece {
     /// Ray parity from each piece's start against the other. Once the
     /// control hulls separate, each curve can deform to its chord without
-    /// crossing the other start. Unresolved contact refuses the face.
+    /// crossing the other start. Contact leaves the original loop rule in force.
     pub(super) fn parity(&self, b: &Self, tol: f64, depth: usize) -> Option<(bool, bool)> {
         spend_work()?;
         let normal = |p: &Self| {
             let [x, y, _] = geom::sub(p.last(), p.first());
             [-y, x]
         };
-        // Nonparallel straight segments sharing an endpoint meet only
-        // there. Subdivision points on curved pieces are never vertices.
-        let [u, v] = normal(self);
-        let [s, t] = normal(b);
-        let corner = depth == 0
-            && self.0.len() == 2
-            && b.0.len() == 2
-            && (u * t - v * s).abs() > tol * (u.abs() + v.abs() + s.abs() + t.abs())
-            && [self.first(), self.last()]
-                .iter()
-                .any(|&p| p == b.first() || p == b.last());
-        for [x, y] in [[1., 0.], [0., 1.], [u, v], [s, t]] {
+        for [x, y] in [[1., 0.], [0., 1.], normal(self), normal(b)] {
             let range = |piece: &Self| {
                 let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
                 for &h in &piece.0 {
@@ -51,7 +40,7 @@ impl Piece {
             };
             let (lo, hi) = range(self)?;
             let (l, r) = range(b)?;
-            if corner || hi < l || r < lo {
+            if hi < l || r < lo {
                 let crosses = |[u, v, _]: V3, p: &Self| {
                     let [x, y, _] = p.first();
                     let [s, t, _] = p.last();
