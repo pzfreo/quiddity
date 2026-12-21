@@ -13,7 +13,8 @@ use super::policy::{INTERIOR_PROBE_FRAC, smooth_arc_chord};
 use crate::kernel::brep::{Arc, Part};
 use crate::kernel::classify::{Classifier, material_at};
 use crate::kernel::geom::{
-    Bounds, COORD_FLOOR, Curve, SMOOTH_ARC_GAP, Surface, V3, add, cross, dot, norm, scale, sub,
+    Bounds, COORD_FLOOR, Curve, SMOOTH_ARC_GAP, Surface, V3, add, cross, dominant_axis, dot, norm,
+    scale, sub,
 };
 use crate::kernel::py;
 
@@ -103,14 +104,15 @@ fn edge_info(part: &Part, bevel: usize, neighbour: usize) -> Option<(usize, V3)>
     Some((edge, unit_plane_normal(part, neighbour)?))
 }
 
-/// Whether a unit run is parallel to a principal axis, to the 1e-6 (sine) `chamfers` uses for a
-/// parallel run.
+/// Sine of the angle between a unit run and the closest principal axis.
+fn principal_sine(mut run: V3) -> f64 {
+    run[dominant_axis(run.map(f64::abs))] = 0.;
+    norm(run)
+}
+
+/// Parallel to a principal axis to the tolerance used by `chamfers` (#664).
 fn principal_run(run: V3) -> bool {
-    (0..3).any(|i| {
-        let mut axis = [0.0; 3];
-        axis[i] = 1.0;
-        norm(cross(run, axis)) <= 1e-6
-    })
+    principal_sine(run) <= 1e-6
 }
 
 /// The run the probes and limits of one solid share.
@@ -133,11 +135,19 @@ fn pair(
     // Sorting only fixes the rounding order of the projections and corner calculation.
     supports.sort_by(|a, b| py::tuple_order(&a.1, &b.1));
     let [(edge1, normal1), (edge2, normal2)] = supports;
-    if dot(normal1, normal2).abs() > smooth_arc_chord() {
+    let d = dot(normal1, normal2);
+    if d.abs() > smooth_arc_chord() {
         return None;
     }
     // The planes define the run. Either edge can carry endpoint noise (#829).
     let mut run = normalized(cross(normal1, normal2))?;
+    // The axis-letter detector already reports near-principal bevels. Require
+    // strict agreement on the tilt from both supports and both edges before
+    // a vector record can take its place, regardless of loop start.
+    let near_axis = principal_sine(run) <= smooth_arc_chord();
+    if principal_run(run) || (near_axis && d.abs() > SMOOTH_ARC_GAP) {
+        return None;
+    }
     if run
         .iter()
         .find(|c| c.abs() > COORD_FLOOR)
@@ -148,21 +158,23 @@ fn pair(
     let ends = |e: usize| {
         let edge = &part.edges[e];
         let span = sub(edge.end, edge.start);
-        if edge.is_closed()
-            || norm(span) <= COORD_FLOOR
-            || dot(run, normalized(span)?).abs() < 1.0 - SMOOTH_ARC_GAP
+        if edge.is_closed() || norm(span) <= COORD_FLOOR {
+            return None;
+        }
+        let direction = normalized(span)?;
+        if dot(run, direction).abs() < 1.0 - SMOOTH_ARC_GAP {
+            return None;
+        }
+        if near_axis
+            && (principal_run(direction)
+                || dot(normal1, direction).abs() > SMOOTH_ARC_GAP
+                || dot(normal2, direction).abs() > SMOOTH_ARC_GAP)
         {
             return None;
         }
         Some([edge.start, edge.end])
     };
     let (ends1, ends2) = (ends(edge1)?, ends(edge2)?);
-    // Only a principal run is left to the axis-letter `chamfers` records: their box legs are
-    // right for no other, and their bevel test gives out near 4 degrees, so the former
-    // 8-degree gate here left tilts between unfound (#664).
-    if principal_run(run) {
-        return None;
-    }
     // The two support edges must be opposite, not two sides of one triangular end.
     let closest = ends1
         .iter()
@@ -220,7 +232,6 @@ fn pair(
         add(m, scale(run, station - dot(sub(m, origin), run)))
     };
     let (mid1, mid2) = (mid(&ends1), mid(&ends2));
-    let d = dot(normal1, normal2);
     let denominator = 1.0 - d * d;
     let offset1 = dot(sub(mid1, cross), normal1);
     let offset2 = dot(sub(mid2, cross), normal2);
