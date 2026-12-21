@@ -2491,6 +2491,23 @@ fn a_placed_triangle_ending_at_the_fold_keeps_its_area() {
     }
 }
 
+/// Declared limit of #815 (found by review): a foot at a fold that Newton does
+/// not bring within the stall tolerance is refused whatever the cause, here
+/// round-off of a rotated copy placed 1e4 mm from the origin (the recentred
+/// retry still leaves residuals of 1e-10 to 3e-8 at the fold, above even the
+/// 1e-9 cap). Main measures this triangle (0.0625 to 1e-11).
+#[test]
+fn a_rotated_triangle_far_from_the_origin_is_refused() {
+    let part = ruled_fold_triangle();
+    let mut at = haecceity::step::IDENTITY;
+    at[0] = [0.6, -0.8, 0., 1e4];
+    at[1] = [0.8, 0.6, 0., -7e3];
+    at[2][3] = 3e3;
+    let moved = part.transformed(&at).unwrap();
+    assert_eq!(moved.face_mass(0), None);
+    assert_eq!(moved.face_moments(0), None);
+}
+
 /// S = (u²/4, v + u/256, 1). Moving the left vertex along the fold
 /// changes the probe's clearance to v = 0 without changing the area.
 fn fold_triangle(height: f64) -> haecceity::Part {
