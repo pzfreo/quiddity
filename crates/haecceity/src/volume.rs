@@ -2001,22 +2001,48 @@ fn probe_support(p: &RayCaster<'_>, n: V3) -> Option<Span> {
     if tests::NO_FLOOR_CULLING.get() {
         return None;
     }
+    // Check before min/max, which silently discard a NaN operand.
+    let include = |span: &mut Span, a: f64, b: f64| {
+        if !(a.is_finite() && b.is_finite()) {
+            return None;
+        }
+        span.0 = span.0.min(a);
+        span.1 = span.1.max(b);
+        Some(())
+    };
+    let finite_frame = |f: Frame| {
+        [f.origin, f.x, f.y, f.z]
+            .into_iter()
+            .flatten()
+            .all(f64::is_finite)
+    };
     let edges = p.faces.iter().flat_map(|&f| p.part.face_edges(f));
-    let (mut lo, mut hi) = boundary_span(p, edges, n)?;
+    let mut support = boundary_span(p, edges, n)?;
     for &f in &p.faces {
-        let Surface::Cylinder { frame, mut radius } = p.part.faces[f].surface else {
-            continue;
+        let face = &p.part.faces[f];
+        for &(e, _) in face.loops.iter().flat_map(|lp| &lp.edges) {
+            if let Curve::Circle { frame, radius } = p.part.edges[e].curve
+                && !(finite_frame(frame) && radius.is_finite())
+            {
+                return None;
+            }
+        }
+        let (frame, mut radius) = match face.surface {
+            Surface::Plane { frame } if finite_frame(frame) => continue,
+            Surface::Cylinder { frame, radius } if finite_frame(frame) && radius.is_finite() => {
+                (frame, radius)
+            }
+            _ => return None,
         };
         let mut axial = (f64::INFINITY, f64::NEG_INFINITY);
-        let mut end = |point, extent| {
+        let mut end = |point, extent: f64| {
             let t = geom::dot(geom::sub(point, frame.origin), frame.z);
-            axial.0 = axial.0.min(t - extent);
-            axial.1 = axial.1.max(t + extent);
+            include(&mut axial, t - extent, t + extent)
         };
         for e in p.part.face_edges(f) {
             let edge = &p.part.edges[e];
-            end(edge.start, 0.);
-            end(edge.end, 0.);
+            end(edge.start, 0.)?;
+            end(edge.end, 0.)?;
             if let Curve::Circle {
                 frame: c,
                 radius: r,
@@ -2026,7 +2052,7 @@ fn probe_support(p: &RayCaster<'_>, n: V3) -> Option<Span> {
                 end(
                     c.origin,
                     r * geom::dot(c.x, frame.z).hypot(geom::dot(c.y, frame.z)),
-                );
+                )?;
             }
         }
         if axial.0 > axial.1 {
@@ -2037,11 +2063,11 @@ fn probe_support(p: &RayCaster<'_>, n: V3) -> Option<Span> {
             let h = geom::dot(frame.origin, n) + t * geom::dot(frame.z, n);
             let pad =
                 COORD_FLOOR + 32. * f64::EPSILON * (geom::norm(frame.origin) + t.abs() + radius);
-            lo = lo.min(h - extent - pad);
-            hi = hi.max(h + extent + pad);
+            include(&mut support, h - extent - pad, h + extent + pad)?;
         }
     }
-    Some((lo - p.edge_tol, hi + p.edge_tol))
+    let (lo, hi) = (support.0 - p.edge_tol, support.1 + p.edge_tol);
+    (lo.is_finite() && hi.is_finite()).then_some((lo, hi))
 }
 
 fn boundary_span(rays: &RayCaster<'_>, edges: impl Iterator<Item = usize>, n: V3) -> Option<Span> {
@@ -4785,10 +4811,8 @@ pub(crate) mod tests {
         assert!(work[1] <= 2 * work[0], "{work:?}");
     }
 
-    #[test]
-    fn floor_probe_skips_empty_slices_beyond_a_tilted_rounded_corner() {
-        // Sweep a 20 x 10 rectangle with one R2 corner. The block
-        // covers the half containing that corner at every height.
+    // Sweep a 20 x 10 rectangle with one R2 corner.
+    pub(crate) fn rounded_corner_tool() -> crate::Part {
         let axes = ([1., 0., 0.], ALONG_Y, [0., 0., 1.]);
         let points = [
             [-10., -5., 0.],
@@ -4807,7 +4831,13 @@ pub(crate) mod tests {
         let samples = crate::sampling::sample_edge(&arc, points[1], points[2], true, false);
         edges[1] = Edge::new(arc, points[1], points[2], (1, 2), true, samples);
         let lp = crate::brep::Loop::new((0..5).map(|e| (e, true)).collect());
-        let tool = extruded_sheet(axes, edges, vec![lp], [0., 0., 1.]);
+        extruded_sheet(axes, edges, vec![lp], [0., 0., 1.])
+    }
+
+    #[test]
+    fn floor_probe_skips_empty_slices_beyond_a_tilted_rounded_corner() {
+        let tool = rounded_corner_tool();
+        // The block covers the half containing that corner at every height.
         let block = box_part([-20., -20., -10.], [20., 0., 10.]);
         let work = [0_f64, 23., 45.].map(|angle| {
             let (s, c) = angle.to_radians().sin_cos();
@@ -4828,6 +4858,91 @@ pub(crate) mod tests {
         assert!(work[1] <= 2 * work[0] && work[2] <= 2 * work[0], "{work:?}");
     }
 
+    fn tilted_with_cavity(outer: crate::Part, mut inner: crate::Part) -> crate::Part {
+        inner.reverse_faces(&inner.solids[0].faces.clone(), true);
+        let mut tool = compound([outer, inner]);
+        for f in &mut tool.faces {
+            f.solid = Some(0);
+        }
+        let shell = crate::brep::Solid::new((0..tool.faces.len()).collect());
+        crate::Part::new(tool.faces, tool.edges, vec![shell])
+            .transformed(&CAVITY_TILT)
+            .unwrap()
+    }
+
+    const CAVITY_TILT: [[f64; 4]; 3] = [[1., 0., 0., 0.], [0., 0.8, -0.6, 0.], [0., 0.6, 0.8, 0.]];
+
+    fn check_nonfinite_probe(corrupt: impl FnOnce(&mut Surface, &mut Edge)) {
+        let outer = cylinder_part(1., -3., 3.);
+        let inner = cylinder_part(0.2, -0.4, 0.4)
+            .transformed(&[[0.8, 0., 0.6, 0.], [0., 1., 0., 0.], [-0.6, 0., 0.8, 0.]])
+            .unwrap();
+        let mut tool = tilted_with_cavity(outer, inner);
+        // Keep the measurement and its rays clear of the damaged cavity.
+        let block = box_part([-0.25, 0.8, 1.25], [0.25, 0.9, 1.75])
+            .transformed(&CAVITY_TILT)
+            .unwrap();
+        let solid = Classifier::for_solid(&block, 0);
+        // Exercise support and cache finite face boxes and mass before
+        // corruption, so neither an infinite tolerance nor a refused mass
+        // can mask which guard declines the damaged probe.
+        SUPPORTS.set(0);
+        let clean = common_volume(&solid, &Probe::Solid(RayCaster::for_solid(&tool, 0))).unwrap();
+        assert!(SUPPORTS.get() > 0);
+
+        let rim = tool.face_edges(5)[0];
+        corrupt(&mut tool.faces[5].surface, &mut tool.edges[rim]);
+        let p = RayCaster::for_solid(&tool, 0);
+        assert!(p.edge_tol.is_finite());
+        assert_eq!(probe_support(&p, [0., -0.6, 0.8]), None);
+        let probe = Probe::Solid(p);
+        let expected = without_floor_culling(&solid, &probe).unwrap();
+        assert!(expected > 0.);
+        assert_eq!(expected, clean);
+        SUPPORTS.set(0);
+        assert_eq!(common_volume(&solid, &probe), Some(expected));
+        assert_eq!(SUPPORTS.get(), 0);
+    }
+
+    #[test]
+    fn floor_probe_declines_a_nonfinite_cylinder() {
+        check_nonfinite_probe(|wall, _| {
+            let Surface::Cylinder { frame, .. } = wall else {
+                unreachable!()
+            };
+            frame.x[0] = f64::NAN;
+        });
+    }
+
+    #[test]
+    fn floor_probe_declines_a_nonfinite_radius() {
+        check_nonfinite_probe(|wall, _| {
+            let Surface::Cylinder { radius, .. } = wall else {
+                unreachable!()
+            };
+            // Without the guard, max would replace this NaN with the rim radius.
+            *radius = f64::NAN;
+        });
+    }
+
+    #[test]
+    fn floor_probe_declines_a_nonfinite_circle_frame() {
+        check_nonfinite_probe(|_, rim| {
+            let Curve::Circle { frame, .. } = &mut rim.curve else {
+                unreachable!()
+            };
+            // The circle's projected extent uses only its x and y axes.
+            frame.z[0] = f64::NAN;
+        });
+    }
+
+    #[test]
+    fn floor_probe_declines_a_nonfinite_axial_endpoint() {
+        // The circle still has a finite projection, but its start poisons
+        // one axial candidate before the other endpoint can mask it.
+        check_nonfinite_probe(|_, rim| rim.start[0] = f64::NAN);
+    }
+
     #[test]
     fn floor_probe_keeps_material_beyond_an_undersized_rim() {
         // The oblique internal cavity makes the integrator slice normal
@@ -4838,26 +4953,50 @@ pub(crate) mod tests {
             unreachable!()
         };
         *radius += gap;
-        let mut inner = cylinder_part(0.2, -0.4, 0.4)
+        let inner = cylinder_part(0.2, -0.4, 0.4)
             .transformed(&[[0.8, 0., 0.6, 0.], [0., 1., 0., 0.], [-0.6, 0., 0.8, 0.]])
             .unwrap();
-        inner.reverse_faces(&inner.solids[0].faces.clone(), true);
-        let mut tool = compound([outer, inner]);
-        for f in &mut tool.faces {
-            f.solid = Some(0);
-        }
-        let shell = crate::brep::Solid::new((0..tool.faces.len()).collect());
-        let tool = crate::Part::new(tool.faces, tool.edges, vec![shell]);
-        let tilt = [[1., 0., 0., 0.], [0., 0.8, -0.6, 0.], [0., 0.6, 0.8, 0.]];
-        let tool = tool.transformed(&tilt).unwrap();
+        let tool = tilted_with_cavity(outer, inner);
         let block = box_part([-0.25, 1. + gap * 0.25, -1.], [0.25, 1. + gap * 0.75, 1.])
-            .transformed(&tilt)
+            .transformed(&CAVITY_TILT)
             .unwrap();
         let solid = Classifier::for_solid(&block, 0);
         let p = RayCaster::for_solid(&tool, 0);
         let (_, hi) = probe_support(&p, [0., 0.8, 0.6]).unwrap();
         assert!(hi >= 1. + gap + p.edge_tol);
         let probe = Probe::Solid(p);
+        let expected = without_floor_culling(&solid, &probe).unwrap();
+        assert!(expected > 0., "{expected}");
+        SUPPORTS.set(0);
+        assert_eq!(common_volume(&solid, &probe), Some(expected));
+        assert!(SUPPORTS.get() > 0);
+    }
+
+    #[test]
+    fn floor_probe_keeps_the_cap_band_beyond_the_cylinder() {
+        // The wall falls half a tolerance short of both rims. In the
+        // matching band outside each rim the caster still accepts a cap
+        // crossing. An oblique cavity makes the slices transverse.
+        let mut outer = cylinder_part(10., -0.006, 0.006);
+        let tol = RayCaster::for_solid(&outer, 0).edge_tol;
+        let Surface::Cylinder { radius, .. } = &mut outer.faces[2].surface else {
+            unreachable!()
+        };
+        *radius -= 0.5 * tol;
+        let inner = cylinder_part(0.002, -0.004, 0.004)
+            .transformed(&[[0.8, 0., 0.6, 0.], [0., 1., 0., 9.997], [-0.6, 0., 0.8, 0.]])
+            .unwrap();
+        let tool = tilted_with_cavity(outer, inner);
+        // The entire block lies 0.6 to 0.7 tolerances above the wall's
+        // highest slice, beyond even the full trim circles.
+        let block = box_part(
+            [-0.002, 10. + 0.1 * tol, -0.00005],
+            [0.002, 10. + 0.2 * tol, 0.00005],
+        )
+        .transformed(&CAVITY_TILT)
+        .unwrap();
+        let solid = Classifier::for_solid(&block, 0);
+        let probe = Probe::Solid(RayCaster::for_solid(&tool, 0));
         let expected = without_floor_culling(&solid, &probe).unwrap();
         assert!(expected > 0., "{expected}");
         SUPPORTS.set(0);
