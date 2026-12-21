@@ -882,6 +882,111 @@ impl Part {
             .as_deref()
     }
 
+    /// A full circle revolved about a diameter covers the sphere twice.
+    /// Inverting a meridian can switch sheets anywhere, even with zero
+    /// residual. Require both local pcurves to name the same half-profile
+    /// and check their semicircles against the spatial and selected curves.
+    pub(super) fn meridian_sector(&self, face: usize) -> Option<([u8; 2], f64)> {
+        use crate::brep::{RawProfile, SweptSource};
+        use std::f64::consts::PI;
+
+        let fc = &self.faces[face];
+        let Surface::Freeform {
+            kind: "REVOLUTION",
+            surface: s,
+        } = &fc.surface
+        else {
+            return None;
+        };
+        let SweptSource::Revolution {
+            profile: RawProfile::Circle { .. },
+            ..
+        } = self.face_swept(face)?
+        else {
+            return None;
+        };
+        let [lp] = fc.loops.as_slice() else {
+            return None;
+        };
+        let &[(e, forward), (other, back)] = lp.edges.as_slice() else {
+            return None;
+        };
+        if e == other
+            || forward == back
+            || s.domain() != (0., 4., 0., 4.)
+            || !self.loop_corroborated(face, 0)
+        {
+            return None;
+        }
+        let axes = parameters::swept_axes(self, face)?;
+        let boundary = self.declared_boundary(face);
+        let meridian = |e: usize| {
+            let edge = &self.edges[e];
+            let Curve::Circle { radius, .. } = edge.curve else {
+                return None;
+            };
+            let mut own = self.file_pcurves(face).iter().filter(|(id, _)| *id == e);
+            let (_, raw) = own.next()?;
+            let Curve::Nurbs(c) = scaled_pcurve(raw, 1., 1.)? else {
+                return None;
+            };
+            let &[a, b] = c.control_points() else {
+                return None;
+            };
+            let u = axes[0].at(a[0]).0;
+            let (start, end) = self.edge_interval(e);
+            // Limit this proof to meridians at quadrant boundaries. The
+            // angular STEP coordinates can be rounded in the last decimal.
+            if own.next().is_some()
+                || c.degree() != 1
+                || a[0] != b[0]
+                || !((u - u.round()).abs() <= 1e-12
+                    && (0.0..=4.0).contains(&u.round())
+                    && axes[1].at(a[1]).0.abs() <= 1e-12
+                    && (axes[1].at(b[1]).0 - 2.).abs() <= 1e-12
+                    && ((end - start).abs() - PI).abs() <= 1e-12)
+            {
+                return None;
+            }
+            let u = u.round();
+            let trim = boundary.and_then(|d| d.edges.get(&e));
+            if let Some(trim) = trim {
+                let transfer = trim.curve.transfer.as_ref()?;
+                let Curve::Line { dir, .. } = &*trim.curve.source else {
+                    return None;
+                };
+                let (x, y) = trim.interval;
+                if !matches!(&*transfer.carrier, Surface::Cylinder { .. })
+                    || dir[1] != 0.
+                    || (((y - x) * dir[0]).abs() - PI).abs() > 1e-12
+                {
+                    return None;
+                }
+            }
+            // Endpoints and midpoint determine an oriented semicircle.
+            // Both poles must be fixed by a quarter rotation.
+            let near = |p, q| geom::dist(p, q) <= 1e-12 * radius;
+            for v in [0., 1., 2.] {
+                spend_work()?;
+                let p = s.value(u, v);
+                let at = |(a, b): (f64, f64)| a + (b - a) * v * 0.5;
+                if !near(p, edge.curve.value(at((start, end))))
+                    || (v != 1. && !near(p, s.value((u + 1.) % 4., v)))
+                    || trim.is_some_and(|t| !near(p, t.point(&fc.surface, at(t.interval))))
+                {
+                    return None;
+                }
+            }
+            Some(u as u8)
+        };
+        let (a, b) = (meridian(e)?, meridian(other)?);
+        // Increasing v is anticlockwise on the right. Reject the complement
+        // across the seam unless the written sense selects this interval.
+        let dir = if forward == (a > b) { 1. } else { -1. };
+        (a != b && a.abs_diff(b) < 4 && (dir < 0.) == fc.reversed)
+            .then_some(([a.min(b), a.max(b)], dir))
+    }
+
     /// A folded patch can give two feet with opposite normals, even
     /// with zero residual (#791). Only change sheets as a whole. Require
     /// a unique local pcurve for every edge, with its lift following the
