@@ -2452,7 +2452,11 @@ fn traced_intervals(
         }
         Some(ts)
     };
-    let pairs = |ts: &[f64]| ts.chunks_exact(2).map(|c| (c[0], c[1])).collect::<Vec<_>>();
+    let pairs = |ts: &[f64]| {
+        let (pairs, rest) = ts.as_chunks::<2>();
+        rest.is_empty()
+            .then(|| pairs.iter().map(|&[a, b]| (a, b)).collect::<Vec<_>>())
+    };
     const NUDGES: [f64; 7] = [0.0, 1e-9, 2e-9, 3e-9, 1e-7, 3e-7, COORD_FLOOR];
     let mut original: Option<Vec<Span>> = None;
     for nudge in NUDGES {
@@ -2463,11 +2467,9 @@ fn traced_intervals(
                 continue;
             }
             let o = geom::add(origin, geom::scale(side, offset));
-            let ts = crossings(probe, o)?;
-            if !ts.len().is_multiple_of(2) {
+            let Some(probed) = pairs(&crossings(probe, o)?) else {
                 continue;
-            }
-            let probed = pairs(&ts);
+            };
             let Some(rays) = solid else {
                 return Some((probed, Vec::new()));
             };
@@ -2483,9 +2485,8 @@ fn traced_intervals(
             if probed.is_empty() {
                 return Some((probed, Vec::new()));
             }
-            let ts = crossings(rays, o)?;
-            if ts.len().is_multiple_of(2) {
-                return Some((probed, pairs(&ts)));
+            if let Some(material) = pairs(&crossings(rays, o)?) {
+                return Some((probed, material));
             }
             original.get_or_insert(probed);
         }
