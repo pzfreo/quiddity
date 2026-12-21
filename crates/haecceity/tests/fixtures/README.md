@@ -588,3 +588,11 @@ unchanged before compression (SHA-256 `8d4ef8211cfaf1729dc0c37fd4fba6943ccf10657
 `fillets/across-a-repeated-knot`, file
 `fillet-across-a-repeated-knot-0d4415b821c9336f.17d64fb8275be87b.step`, written by springrep 2.3.0,
 unchanged before compression (SHA-256 `1401ca9532394ab1778fda8005ccdd5bf0219355027c009f7a71181800580d4f`).
+
+## brep-bench spline trims
+
+The following STEP files are unchanged before compression.
+
+- `nb-tee.step.gz` — bmander/brep-bench 53325bee (MIT OR Apache-2.0), `fillet/tee-of-two-cylinders`, next.BREP.
+- `oc-vane.step.gz` — bmander/brep-bench 53325bee (MIT OR Apache-2.0), `fillet/vane-on-a-spherical-crown`, Open CASCADE 8.0.
+- `sr-lens.step.gz` — bmander/brep-bench 53325bee (MIT OR Apache-2.0), `nurbs/lens-of-two-nurbs-balls`, springrep 2.5.0.
