@@ -371,3 +371,122 @@ fn a_proved_corner_chamfer_preserves_the_seven_corner_step_floor() {
         assert!(all.defining["chamfers"].iter().any(|faces| faces == &[12]));
     }
 }
+
+/// A 3-4-5 slanted seam across a block. A second cut in the stock edge
+/// gives the floor six corners instead of four, with the same oblique wall.
+/// As in STEP the plane frames and edge coordinates are supplied separately.
+fn noisy_step(polygonal: bool, size: f64, tilt: f64, dx: f64, dy: f64) -> Part {
+    use quiddity::kernel::geom::{Surface, cross, scale, unit};
+    let left = if polygonal { 1. } else { 0. };
+    let mut faces = vec![
+        vec![5, 4, 3, 2, 1, 0],
+        vec![6, 7, 8, 9, 10, 11],
+        vec![1, 2, 8, 7],
+        vec![2, 3, 9, 8],
+        vec![3, 4, 10, 9],
+    ];
+    if polygonal {
+        faces.extend([
+            vec![4, 5, 14, 13, 11, 10],
+            vec![0, 1, 7, 6, 12, 15],
+            vec![5, 0, 15, 14],
+            vec![13, 12, 6, 11],
+            vec![14, 15, 12, 13],
+        ]);
+    } else {
+        faces.extend([vec![4, 5, 11, 10], vec![0, 1, 7, 6], vec![5, 0, 6, 11]]);
+    }
+    let build = |x, y| {
+        let points = [
+            [left, 0., 0.],
+            [9., 0., 0.],
+            [9., 5., 0.],
+            [3., 5., 0.],
+            [3., 3., 0.],
+            [left, 3., 0.],
+            [0., 0., 4.],
+            [9., 0., 4.],
+            [9., 5., 4.],
+            [x, 5., 4.],
+            [x, y, 4.],
+            [0., 3., 4.],
+            [0., 0., 2.],
+            [0., 3., 2.],
+            [1., 3., 2.],
+            [1., 0., 2.],
+        ]
+        .map(|p| scale(p, size));
+        features::support_patches::polygon_part(&points, &faces, true).unwrap()
+    };
+    let mut planes = build(6., 3.).faces;
+    let Surface::Plane { frame } = &mut planes[4].surface else {
+        unreachable!()
+    };
+    frame.z = unit([-0.8, tilt, 0.6]).unwrap();
+    frame.x = unit(cross(frame.y, frame.z)).unwrap();
+    frame.y = cross(frame.z, frame.x);
+    // The seam is five units long. X projects onto the wall normal with factor 0.8.
+    let edges = build(6. + 5. * dx / 0.8, 3. + 5. * dy);
+    let part = Part::new(planes, edges.edges, edges.solids);
+    assert!(part.solid_is_geometrically_valid(0));
+    part
+}
+
+#[test]
+fn oblique_step_angular_limits() {
+    for polygonal in [false, true] {
+        // With the short seam even the outside angles displace a vertex
+        // by less than COORD_FLOOR. This isolates angle from distance.
+        for (size, error, count) in [
+            (1., 0., 1),
+            (1., 3e-9, 1),
+            (0.002, 3e-5, 1),
+            (0.002, 6e-5, 0),
+        ] {
+            for [tilt, dx, dy] in [[error, 0., 0.], [0., error, 0.], [0., 0., error]] {
+                let part = noisy_step(polygonal, size, tilt, dx, dy);
+                let ctx = Context::new(&part);
+                let found: Vec<_> = if polygonal {
+                    polygonal_oblique_through_steps::discover(&ctx)
+                        .into_iter()
+                        .map(|o| {
+                            let r = o.record;
+                            (r.length, r.depth, r.run, r.across_direction)
+                        })
+                        .collect()
+                } else {
+                    oblique_through_steps::discover(&ctx)
+                        .into_iter()
+                        .map(|o| {
+                            let r = o.record;
+                            (r.length, r.depth, r.run, r.across_direction)
+                        })
+                        .collect()
+                };
+                assert_eq!(
+                    found.len(),
+                    count,
+                    "polygonal={polygonal}, tilt={tilt}, dx={dx}, dy={dy}"
+                );
+                if count == 1 {
+                    let (length, depth, run, across) = found[0];
+                    assert_eq!((length, depth), (5. * size, 2. * size));
+                    assert_eq!(across[1], 0.);
+                    assert!(quiddity::kernel::geom::dot(run, across).abs() < 1e-6);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn oblique_step_angle_does_not_override_the_wall_distance_limit() {
+    // Even well inside the angular tolerance, 1.5e-6 mm of drift over
+    // a 5 mm seam puts the endpoint beyond the wall or off the floor.
+    for (dx, dy) in [(3e-7, 0.), (0., 3e-7)] {
+        let quad = noisy_step(false, 1., 0., dx, dy);
+        let polygon = noisy_step(true, 1., 0., dx, dy);
+        assert!(oblique_through_steps::discover(&Context::new(&quad)).is_empty());
+        assert!(polygonal_oblique_through_steps::discover(&Context::new(&polygon)).is_empty());
+    }
+}

@@ -7,11 +7,11 @@ use super::Context;
 use super::body::BodyKey;
 use super::evidence::{self, EvidenceError, Occurrence};
 use super::oblique_through_steps::{
-    linear_outer_quad, outer_vertices, principal_plane, seam_endpoints,
+    linear_outer_quad, outer_vertices, principal_plane, seam_across, seam_endpoints,
 };
 use super::placed::{Grid, Placed};
 use super::planes::{coordinates, normalized, unit_plane_normal};
-use super::policy::length_tol;
+use super::policy::{length_tol, smooth_arc_chord};
 use crate::kernel::brep::{Arc, Part};
 use crate::kernel::geom::{
     Bounds, COORD_FLOOR, Curve, SMOOTH_ARC_GAP, Surface, V3, add, cross, dot, norm, scale, sub,
@@ -209,16 +209,14 @@ fn one_pair(
     }
     let wall = linear_outer_quad(part, oblique)?;
     let normal = unit_plane_normal(part, principal)?;
-    let across = unit_plane_normal(part, oblique)?;
-    if dot(normal, across).abs() > SMOOTH_ARC_GAP {
+    let wall_normal = unit_plane_normal(part, oblique)?;
+    if dot(normal, wall_normal).abs() > smooth_arc_chord() {
         return None;
     }
     let (start, end) = seam_endpoints(part, principal, oblique)?;
     let length = norm(sub(end, start));
     let run = normalized(sub(end, start))?;
-    if dot(run, normal).abs() > SMOOTH_ARC_GAP || dot(run, across).abs() > SMOOTH_ARC_GAP {
-        return None;
-    }
+    let across = seam_across(run, normal, wall_normal)?;
     // Through runs cross opposite sides of the same stock axis. Adjacent stock
     // sides bound a triangular blind-step wedge, even when another cut adds corners.
     let end_axes: Vec<_> = (0..3)
@@ -332,10 +330,10 @@ fn one_pair(
     }
     if vertices
         .iter()
-        .any(|&v| dot(sub(v, start), across) < -COORD_FLOOR)
+        .any(|&v| dot(sub(v, start), wall_normal) < -COORD_FLOOR)
         || !vertices
             .iter()
-            .any(|&v| dot(sub(v, start), across) > COORD_FLOOR)
+            .any(|&v| dot(sub(v, start), wall_normal) > COORD_FLOOR)
     {
         return None;
     }

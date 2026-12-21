@@ -10,7 +10,7 @@ use super::body::BodyKey;
 use super::evidence::{self, EvidenceError, Occurrence};
 use super::placed::{Grid, Placed};
 use super::planes::{axis_aligned_axis, coordinates, normalized, unit_plane_normal};
-use super::policy::length_tol;
+use super::policy::{length_tol, smooth_arc_chord};
 use crate::kernel::brep::{Arc, Part};
 use crate::kernel::geom::{
     Bounds, COORD_FLOOR, Curve, SMOOTH_ARC_GAP, Surface, V3, add, cross, dot, norm, scale, sub,
@@ -252,6 +252,21 @@ pub(super) fn seam_endpoints(part: &Part, a: usize, b: usize) -> Option<(V3, V3)
     (length > COORD_FLOOR && (covered - length).abs() <= COORD_FLOOR).then_some((start, end))
 }
 
+/// Keep the measured seam and its Euclidean length. The transverse direction
+/// used for floor coordinates must lie in the floor and be perpendicular to
+/// the seam even when the wall normal is slightly off square.
+pub(super) fn seam_across(run: V3, floor: V3, wall: V3) -> Option<V3> {
+    if dot(run, floor).abs() > smooth_arc_chord() || dot(run, wall).abs() > smooth_arc_chord() {
+        return None;
+    }
+    let across = normalized(cross(run, floor))?;
+    Some(if dot(across, wall) < 0. {
+        scale(across, -1.)
+    } else {
+        across
+    })
+}
+
 /// The record for one principal wall and its oblique neighbour, or `None` (`_one_pair`).
 fn one_pair(
     ctx: &Context<'_>,
@@ -275,7 +290,7 @@ fn one_pair(
     let oblique_vertices = linear_outer_quad(part, oblique)?;
     let principal_normal = unit_plane_normal(part, principal)?;
     let oblique_normal = unit_plane_normal(part, oblique)?;
-    if dot(principal_normal, oblique_normal).abs() > SMOOTH_ARC_GAP {
+    if dot(principal_normal, oblique_normal).abs() > smooth_arc_chord() {
         return None;
     }
     let (start, end) = seam_endpoints(part, principal, oblique)?;
@@ -284,11 +299,7 @@ fn one_pair(
         return None;
     }
     let run = normalized(sub(end, start))?;
-    if dot(run, principal_normal).abs() > SMOOTH_ARC_GAP
-        || dot(run, oblique_normal).abs() > SMOOTH_ARC_GAP
-    {
-        return None;
-    }
+    let transverse = seam_across(run, principal_normal, oblique_normal)?;
     if !endpoint_on_envelope(start, bounds, axis) || !endpoint_on_envelope(end, bounds, axis) {
         return None;
     }
@@ -370,9 +381,9 @@ fn one_pair(
         return None;
     }
     let across = if hi > END_EPS {
-        oblique_normal
+        transverse
     } else {
-        scale(oblique_normal, -1.0)
+        scale(transverse, -1.0)
     };
     let outline: Vec<[f64; 2]> = principal_vertices
         .iter()
