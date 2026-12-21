@@ -1988,22 +1988,48 @@ fn probe_support(p: &RayCaster<'_>, n: V3) -> Option<Span> {
     if tests::NO_FLOOR_CULLING.get() {
         return None;
     }
+    // Check before min/max, which silently discard a NaN operand.
+    let include = |span: &mut Span, a: f64, b: f64| {
+        if !(a.is_finite() && b.is_finite()) {
+            return None;
+        }
+        span.0 = span.0.min(a);
+        span.1 = span.1.max(b);
+        Some(())
+    };
+    let finite_frame = |f: Frame| {
+        [f.origin, f.x, f.y, f.z]
+            .into_iter()
+            .flatten()
+            .all(f64::is_finite)
+    };
     let edges = p.faces.iter().flat_map(|&f| p.part.face_edges(f));
-    let (mut lo, mut hi) = boundary_span(p, edges, n)?;
+    let mut support = boundary_span(p, edges, n)?;
     for &f in &p.faces {
-        let Surface::Cylinder { frame, mut radius } = p.part.faces[f].surface else {
-            continue;
+        let face = &p.part.faces[f];
+        for &(e, _) in face.loops.iter().flat_map(|lp| &lp.edges) {
+            if let Curve::Circle { frame, radius } = p.part.edges[e].curve
+                && !(finite_frame(frame) && radius.is_finite())
+            {
+                return None;
+            }
+        }
+        let (frame, mut radius) = match face.surface {
+            Surface::Plane { frame } if finite_frame(frame) => continue,
+            Surface::Cylinder { frame, radius } if finite_frame(frame) && radius.is_finite() => {
+                (frame, radius)
+            }
+            _ => return None,
         };
         let mut axial = (f64::INFINITY, f64::NEG_INFINITY);
-        let mut end = |point, extent| {
+        let mut end = |point, extent: f64| {
             let t = geom::dot(geom::sub(point, frame.origin), frame.z);
-            axial.0 = axial.0.min(t - extent);
-            axial.1 = axial.1.max(t + extent);
+            include(&mut axial, t - extent, t + extent)
         };
         for e in p.part.face_edges(f) {
             let edge = &p.part.edges[e];
-            end(edge.start, 0.);
-            end(edge.end, 0.);
+            end(edge.start, 0.)?;
+            end(edge.end, 0.)?;
             if let Curve::Circle {
                 frame: c,
                 radius: r,
@@ -2013,7 +2039,7 @@ fn probe_support(p: &RayCaster<'_>, n: V3) -> Option<Span> {
                 end(
                     c.origin,
                     r * geom::dot(c.x, frame.z).hypot(geom::dot(c.y, frame.z)),
-                );
+                )?;
             }
         }
         if axial.0 > axial.1 {
@@ -2024,11 +2050,11 @@ fn probe_support(p: &RayCaster<'_>, n: V3) -> Option<Span> {
             let h = geom::dot(frame.origin, n) + t * geom::dot(frame.z, n);
             let pad =
                 COORD_FLOOR + 32. * f64::EPSILON * (geom::norm(frame.origin) + t.abs() + radius);
-            lo = lo.min(h - extent - pad);
-            hi = hi.max(h + extent + pad);
+            include(&mut support, h - extent - pad, h + extent + pad)?;
         }
     }
-    Some((lo - p.edge_tol, hi + p.edge_tol))
+    let (lo, hi) = (support.0 - p.edge_tol, support.1 + p.edge_tol);
+    (lo.is_finite() && hi.is_finite()).then_some((lo, hi))
 }
 
 fn boundary_span(rays: &RayCaster<'_>, edges: impl Iterator<Item = usize>, n: V3) -> Option<Span> {
@@ -4772,6 +4798,48 @@ pub(crate) mod tests {
         assert!(work[1] <= 2 * work[0] && work[2] <= 2 * work[0], "{work:?}");
     }
 
+    fn tilted_with_cavity(outer: crate::Part, mut inner: crate::Part) -> crate::Part {
+        inner.reverse_faces(&inner.solids[0].faces.clone(), true);
+        let mut tool = compound([outer, inner]);
+        for f in &mut tool.faces {
+            f.solid = Some(0);
+        }
+        let shell = crate::brep::Solid::new((0..tool.faces.len()).collect());
+        crate::Part::new(tool.faces, tool.edges, vec![shell])
+            .transformed(&CAVITY_TILT)
+            .unwrap()
+    }
+
+    const CAVITY_TILT: [[f64; 4]; 3] = [[1., 0., 0., 0.], [0., 0.8, -0.6, 0.], [0., 0.6, 0.8, 0.]];
+
+    #[test]
+    fn floor_probe_declines_a_nonfinite_cylinder() {
+        let outer = cylinder_part(1., -3., 3.);
+        let inner = cylinder_part(0.2, -0.4, 0.4)
+            .transformed(&[[0.8, 0., 0.6, 0.], [0., 1., 0., 0.], [-0.6, 0., 0.8, 0.]])
+            .unwrap();
+        let mut tool = tilted_with_cavity(outer, inner);
+        // Prime the mass so the invalid cavity frame does not prevent
+        // integration over a block that stays clear of the cavity.
+        tool.solid_mass(0).unwrap();
+        let Surface::Cylinder { frame, .. } = &mut tool.faces[5].surface else {
+            unreachable!()
+        };
+        frame.x[0] = f64::NAN;
+        let p = RayCaster::for_solid(&tool, 0);
+        assert_eq!(probe_support(&p, [0., 0.8, 0.6]), None);
+        let probe = Probe::Solid(p);
+        let block = box_part([-0.25, 0.8, -1.], [0.25, 0.9, 1.])
+            .transformed(&CAVITY_TILT)
+            .unwrap();
+        let solid = Classifier::for_solid(&block, 0);
+        let expected = without_floor_culling(&solid, &probe).unwrap();
+        assert!(expected > 0.);
+        SUPPORTS.set(0);
+        assert_eq!(common_volume(&solid, &probe), Some(expected));
+        assert_eq!(SUPPORTS.get(), 0);
+    }
+
     #[test]
     fn floor_probe_keeps_material_beyond_an_undersized_rim() {
         // The oblique internal cavity makes the integrator slice normal
@@ -4782,20 +4850,12 @@ pub(crate) mod tests {
             unreachable!()
         };
         *radius += gap;
-        let mut inner = cylinder_part(0.2, -0.4, 0.4)
+        let inner = cylinder_part(0.2, -0.4, 0.4)
             .transformed(&[[0.8, 0., 0.6, 0.], [0., 1., 0., 0.], [-0.6, 0., 0.8, 0.]])
             .unwrap();
-        inner.reverse_faces(&inner.solids[0].faces.clone(), true);
-        let mut tool = compound([outer, inner]);
-        for f in &mut tool.faces {
-            f.solid = Some(0);
-        }
-        let shell = crate::brep::Solid::new((0..tool.faces.len()).collect());
-        let tool = crate::Part::new(tool.faces, tool.edges, vec![shell]);
-        let tilt = [[1., 0., 0., 0.], [0., 0.8, -0.6, 0.], [0., 0.6, 0.8, 0.]];
-        let tool = tool.transformed(&tilt).unwrap();
+        let tool = tilted_with_cavity(outer, inner);
         let block = box_part([-0.25, 1. + gap * 0.25, -1.], [0.25, 1. + gap * 0.75, 1.])
-            .transformed(&tilt)
+            .transformed(&CAVITY_TILT)
             .unwrap();
         let solid = Classifier::for_solid(&block, 0);
         let p = RayCaster::for_solid(&tool, 0);
