@@ -530,6 +530,58 @@ fn lines(spans: &[Span]) -> Vec<Line> {
         .collect()
 }
 
+impl Part {
+    pub(in crate::mass) fn planar_holes(
+        &self,
+        face: usize,
+        boundary: Option<&DeclaredBoundary>,
+        loops: &[usize],
+    ) -> Option<Vec<bool>> {
+        let fc = &self.faces[face];
+        let Surface::Plane { frame } = fc.surface else {
+            return None;
+        };
+        let grid = Grid {
+            projection: Some(Projection {
+                origin: frame.origin,
+                x: frame.x,
+                y: frame.y,
+                normal: frame.z,
+            }),
+            ..Grid::default()
+        };
+        // Keep the round-off allowance at the original scale even when
+        // repeated subdivision approaches a contact at the chart origin.
+        let domain = self.domain_on(face, boundary)?;
+        let ((u, v), (s, t)) = (domain.u_range(), domain.v_range());
+        let tol =
+            64. * f64::EPSILON * (u.abs() + v.abs() + s.abs() + t.abs() + geom::norm(frame.origin));
+        let mut holes = vec![false; fc.loops.len()];
+        let mut paths: Vec<(usize, Vec<(Piece, bool)>)> = Vec::new();
+        for &i in loops {
+            let path = grid.boundary(self, (face, i), boundary, None)?;
+            path.first()?;
+            for (j, other) in &paths {
+                for (a, (p, _)) in path.iter().enumerate() {
+                    for (b, (q, _)) in other.iter().enumerate() {
+                        // Check every pair for contact. One ray per loop
+                        // suffices to count the loops enclosing its start.
+                        let (in_j, in_i) = p.parity(q, tol, 0)?;
+                        if a == 0 {
+                            holes[i] ^= in_j;
+                        }
+                        if b == 0 {
+                            holes[*j] ^= in_i;
+                        }
+                    }
+                }
+            }
+            paths.push((i, path));
+        }
+        Some(holes)
+    }
+}
+
 impl Grid {
     fn boundary(
         &self,
@@ -540,10 +592,11 @@ impl Grid {
     ) -> Option<Vec<(Piece, bool)>> {
         let (face, i) = spec;
         let fc = &part.faces[face];
-        let Surface::Freeform { surface: s, .. } = &fc.surface else {
-            return None;
+        let (u0, u1, v0, v1) = match &fc.surface {
+            Surface::Freeform { surface, .. } => surface.domain(),
+            Surface::Plane { .. } => (0., 1., 0., 1.),
+            _ => return None,
         };
-        let (u0, u1, v0, v1) = s.domain();
         let uv = |q: V3| [(q[0] - u0) / (u1 - u0), (q[1] - v0) / (v1 - v0), 0.];
         let mut result = Vec::new();
         if let Some(paths) = paths.or_else(|| self.rim.as_ref().map(|r| r.paths.as_slice())) {
@@ -560,7 +613,9 @@ impl Grid {
         let mut first = None;
         let connect = |start: V3, end: V3| {
             let d = (end[0] - start[0]).hypot(end[1] - start[1]);
-            if d > 1e-6 {
+            if d > 1e-6
+                && let Surface::Freeform { surface: s, .. } = &fc.surface
+            {
                 // Multiple loops do not go through prepare_preferred_paths.
                 // Apply its physical check to gaps between native pcurves.
                 if self.projection.is_some() || boundary.is_none() {

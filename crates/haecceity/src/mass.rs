@@ -2446,9 +2446,13 @@ impl Part {
                 terms[1] += geom::dot(origin, [terms[2], terms[3], terms[4]]);
                 valid_mass(terms)
             });
-        // Once the selected trim requires cell integration, a numerical
-        // refusal cannot authorize a different projected boundary.
-        if terms.is_none() {
+        // Neither a refused cell integral nor ambiguous planar nesting
+        // authorizes a different projected boundary.
+        let fc = &self.faces[face];
+        let native_plane = fc.loops.len() > 1
+            && matches!(fc.surface, Surface::Plane { .. })
+            && boundary.edges.values().all(|t| t.native_curve().is_some());
+        if terms.is_none() && !native_plane {
             self.trim_grid(face, Some(boundary), false)?;
         }
         Some(FaceMass {
@@ -3627,8 +3631,16 @@ impl Part {
             .iter()
             .map(|steps| steps.iter().flatten().any(|step| step.sided))
             .collect();
+        let holes = if loops.len() > 1 && matches!(surface, Surface::Plane { .. }) {
+            Some(self.planar_holes(face, boundary, &loops)?)
+        } else {
+            None
+        };
         let direction = |i: usize, winding: bool, swept: f64| {
-            if round_loop == Some(i) {
+            if let Some(holes) = &holes {
+                let sign = if holes[i] { -1. } else { 1. };
+                (swept != 0.).then_some(sign * swept.signum())
+            } else if round_loop == Some(i) {
                 Some(sense)
             } else if round_loop.is_some() {
                 (swept != 0.0 && -swept.signum() == sense).then_some(sense)
@@ -6455,7 +6467,8 @@ mod tests {
     }
 
     fn plane_face(mut e: Entities, loops: &[usize]) -> Part {
-        let p = e.point([0., 0., 5.]);
+        // Put the non-axial circle tangency at the chart origin.
+        let p = e.point([1.8, 2.4, 5.]);
         let frame = e.add(format!("AXIS2_PLACEMENT_3D('',#{p},$,$)"));
         let plane = e.add(format!("PLANE('',#{frame})"));
         let bounds = loops
@@ -6548,6 +6561,9 @@ mod tests {
             assert!((a - area).abs() < 1e-11, "{a} vs {area}");
             assert!((flux - 5. * area).abs() < 1e-10);
         }
+        // A gap much smaller than the sampling tolerance is still a gap.
+        let near = planar_bands([1.2, 1.6 - 1e-7], false, false);
+        assert!((near.face_mass(0).unwrap()[0] - area).abs() < 1e-11);
     }
 
     #[test]

@@ -14,6 +14,54 @@ fn mix(a: Pole, b: Pole, t: f64) -> Pole {
 pub(super) struct Piece(pub(super) Vec<Pole>);
 
 impl Piece {
+    /// Ray parity from each piece's start against the other. Once the
+    /// control hulls separate, each curve can deform to its chord without
+    /// crossing the other start. Unresolved contact refuses the face.
+    pub(super) fn parity(&self, b: &Self, tol: f64, depth: usize) -> Option<(bool, bool)> {
+        spend_work()?;
+        let normal = |p: &Self| {
+            let [x, y, _] = geom::sub(p.last(), p.first());
+            [-y, x]
+        };
+        for [x, y] in [[1., 0.], [0., 1.], normal(self), normal(b)] {
+            let range = |piece: &Self| {
+                let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+                for &h in &piece.0 {
+                    let [u, v, _] = point(h);
+                    let d = x * u + y * v;
+                    let pad = tol * (x.abs() + y.abs());
+                    if h[3] <= 0. || !d.is_finite() || !pad.is_finite() {
+                        return None;
+                    }
+                    lo = lo.min(d - pad);
+                    hi = hi.max(d + pad);
+                }
+                Some((lo, hi))
+            };
+            let (lo, hi) = range(self)?;
+            let (l, r) = range(b)?;
+            if hi < l || r < lo {
+                let crosses = |[u, v, _]: V3, p: &Self| {
+                    let [x, y, _] = p.first();
+                    let [s, t, _] = p.last();
+                    (y > v) != (t > v) && u < x + (s - x) * ((v - y) / (t - y))
+                };
+                return Some((crosses(self.first(), b), crosses(b.first(), self)));
+            }
+        }
+        if depth >= 96 || self.0.len() == 2 && b.0.len() == 2 {
+            return None;
+        }
+        if self.0.len() == 2 {
+            return b.parity(self, tol, depth + 1).map(|(x, y)| (y, x));
+        }
+        let (left, right) = self.split(0.5);
+        // Only the left half retains our start. The ray from b crosses both halves.
+        let (x, y) = b.parity(&left, tol, depth + 1)?;
+        let (z, _) = b.parity(&right, tol, depth + 1)?;
+        Some((y, x ^ z))
+    }
+
     pub(super) fn line(a: V3, b: V3) -> Self {
         Self([a, b].map(|[x, y, z]| [x, y, z, 1.]).to_vec())
     }
