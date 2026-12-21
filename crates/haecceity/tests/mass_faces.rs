@@ -2464,6 +2464,45 @@ fn a_triangle_ending_at_the_fold_of_a_ruled_patch() {
     }
 }
 
+/// S = (u²/4, v + u/256, 1). Moving the left vertex along the fold
+/// changes the probe's clearance to v = 0 without changing the area.
+fn fold_triangle(height: f64) -> haecceity::Part {
+    let net = [0., 0., 0.25]
+        .into_iter()
+        .enumerate()
+        .map(|(i, x)| [0., 1.].map(|v| [x, v + i as f64 / 512., 1.]).to_vec())
+        .collect();
+    let surface = haecceity::nurbs::NurbsSurface::new(
+        2,
+        1,
+        net,
+        vec![vec![1.; 2]; 3],
+        vec![0., 0., 0., 1., 1., 1.],
+        vec![0., 0., 1., 1.],
+    )
+    .unwrap();
+    let [a, b, c] = [[0.25, 0.25, 1.], [0.25, 0.75, 1.], [0., height, 1.]];
+    spline_with_edges(
+        surface,
+        vec![unit_line(a, b), unit_line(b, c), unit_line(c, a)],
+    )
+}
+
+#[test]
+fn a_stalled_side_probe_clear_of_the_other_sides_keeps_the_area() {
+    // The lower side's control polygon is at least 0.00195 mm away.
+    // The larger of the two probe residuals is about 0.00171 mm.
+    let [area, flux] = fold_triangle(1. / 256.).face_mass(0).unwrap();
+    relative(area, 1. / 16., 1e-10);
+    relative(flux, 1. / 16., 1e-10);
+}
+
+#[test]
+fn a_stalled_side_probe_within_reach_of_another_side_refuses_the_face() {
+    // The corner itself is less than 0.001 mm from the stalled foot.
+    assert_eq!(fold_triangle(1. / 1024.).face_mass(0), None);
+}
+
 /// #815. The closed quadratic runs along y = 0, up x = 3/4 and back
 /// along y = (x − 1/4)². Its area is (1/2)³ / 3 = 1/24.
 fn parabolic_trim(middle_y: f64) -> haecceity::Part {

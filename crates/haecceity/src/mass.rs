@@ -1309,9 +1309,9 @@ thread_local! {
     static STALLED_FOOT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Refuse the whole face even if the stalled foot was an optional end probe
-/// or part of a trial the walk abandoned. Returning `None` from [`foot`] alone
-/// would lose those refusals. A nested publication has its own decision.
+/// Refuse the whole face on a stall, even in an abandoned trial. The one
+/// exception is a side probe proved harmless in [`Part::boundary_integral`].
+/// A nested publication has its own decision.
 fn watch_feet(integrate: impl FnOnce() -> FaceMass) -> FaceMass {
     struct Restore(bool);
     impl Drop for Restore {
@@ -1325,6 +1325,10 @@ fn watch_feet(integrate: impl FnOnce() -> FaceMass) -> FaceMass {
         mass.terms = None;
     }
     mass
+}
+
+fn stall_tolerance((lo, hi): (V3, V3)) -> f64 {
+    (1e-11 * geom::dist(lo, hi)).min(1e-9)
 }
 
 fn foot_by(
@@ -1402,9 +1406,7 @@ fn foot_by(
             let normal = geom::cross(su, sv);
             if geom::dot(normal, normal) <= 4. * f64::EPSILON * uu * vv {
                 let at = if (u, v) == inverted { q } else { s.value(u, v) };
-                let (lo, hi) = s.control_bounds();
-                let tolerance = (1e-11 * geom::dist(lo, hi)).min(1e-9);
-                if geom::dist(at, p) > tolerance {
+                if geom::dist(at, p) > stall_tolerance(s.control_bounds()) {
                     STALLED_FOOT.set(true);
                 }
             }
@@ -1429,6 +1431,61 @@ fn foot_by(
         }
     }
     checked_foot(u, v)
+}
+
+/// A straight edge leaves a fold but the probe stayed at the endpoint (#790).
+/// On a single Bézier patch there are no interior knot lines to cross. Exclude
+/// the straight side the edge leaves into the patch, then bound the distance
+/// to each competing side from below by projecting its entire control polygon
+/// onto a unit normal to its chord. A residual-sized ball must miss all three.
+fn clear_of_other_sides(surface: &Surface, uv: (f64, f64), start: V3, target: V3) -> bool {
+    let Surface::Freeform { surface: s, .. } = surface else {
+        return false;
+    };
+    let (u, v) = (s.degree_u, s.degree_v);
+    let bezier = |k: &[f64], d| k.len() == 2 * (d + 1) && k[0] == k[d] && k[d + 1] == k[2 * d + 1];
+    if !bezier(&s.knots_u, u) || !bezier(&s.knots_v, v) {
+        return false;
+    }
+    let p = s.value(uv.0, uv.1);
+    let tolerance = stall_tolerance(s.control_bounds());
+    if geom::dist(p, start) > tolerance {
+        return false;
+    }
+    let margin = geom::dist(p, target) + tolerance;
+    let net = &s.control_points;
+    let mut leaving = false;
+    for (row, side, opposite, degree) in [
+        (true, 0, u, v),
+        (true, u, 0, v),
+        (false, 0, v, u),
+        (false, v, 0, u),
+    ] {
+        let control = |j: usize, i: usize| if row { net[j][i] } else { net[i][j] };
+        let at = |i| control(side, i);
+        let chord = geom::sub(at(degree), at(0));
+        let to = geom::sub(target, at(0));
+        let Some(axis) = geom::unit(geom::cross(chord, geom::cross(to, chord))) else {
+            return false;
+        };
+        let gap = |q| geom::dot(geom::sub(p, q), axis);
+        if (0..=degree).all(|i| gap(at(i)) > margin) {
+            continue;
+        }
+        // The line goes inward from this ruling, with the opposite ruling
+        // beyond the residual even in the direction of departure.
+        if leaving
+            || degree != 1
+            || geom::norm(geom::cross(geom::sub(p, at(0)), chord)) > tolerance * geom::norm(chord)
+            || gap(target) >= -tolerance
+            || net.iter().flatten().any(|&q| gap(q) > tolerance)
+            || !(0..=degree).all(|i| gap(control(opposite, i)) < -margin)
+        {
+            return false;
+        }
+        leaving = true;
+    }
+    leaving
 }
 
 /// The inversion `(u, v)` of a boundary point `p` whose edge runs along `tangent`, or the one
@@ -4555,14 +4612,30 @@ impl Part {
                     let sides = [k.checked_sub(1), (k + 1 < cuts.len()).then_some(k + 1)];
                     for j in sides.into_iter().flatten() {
                         let inner = cuts[k] + x * (cuts[j] - cuts[k]);
-                        if let Some(i) = at(inner, here.1)
-                            && held(here.1) != held(i.1)
-                        {
+                        let already_stalled = STALLED_FOOT.get();
+                        let Some(i) = at(inner, here.1) else { continue };
+                        if held(here.1) != held(i.1) {
                             let t = corner(i, cuts[k]);
                             // (A turn within round-off of the cut is the cut's own.)
                             if (t - cuts[k]).abs() > 1e-7 * (cuts[j] - cuts[k]).abs() {
                                 more.push(t);
                             }
+                        } else if !already_stalled
+                            && STALLED_FOOT.get()
+                            && trim.is_none()
+                            && matches!(curve, Curve::Line { .. })
+                            && i.1 == here.1
+                            && matches!(held(i.1), (false, false, _, _))
+                            && clear_of_other_sides(
+                                surface,
+                                i.1,
+                                curve.value(here.0),
+                                curve.value(inner),
+                            )
+                        {
+                            // Only this probe stalled. It supplied neither a node
+                            // nor a cut, and the no-turn decision is robust.
+                            STALLED_FOOT.set(false);
                         }
                     }
                 }
