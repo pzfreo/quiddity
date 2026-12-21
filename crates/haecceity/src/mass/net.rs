@@ -344,6 +344,29 @@ impl Part {
         Some(self.cache[face].sides.get().unwrap_or(&NONE))
     }
 
+    /// A positive outer-minus-holes integral with consistent sides must
+    /// keep its answer, even if a different reading looks plausible.
+    pub(super) fn needs_parity(
+        &self,
+        face: usize,
+        outer: usize,
+        sweeps: impl Iterator<Item = (usize, f64)>,
+    ) -> bool {
+        let mut area = 0.;
+        let mut old = Recorded::default();
+        for (i, sweep) in sweeps {
+            if sweep == 0. || !sweep.is_finite() {
+                return false;
+            }
+            let dir = sweep.signum() * if i == outer { 1. } else { -1. };
+            area += dir * sweep;
+            old.directions.push((i, dir));
+        }
+        area <= 0.
+            || old.directions.windows(2).any(|w| w[0].1 != w[1].1)
+                && self.face_side(face, &old) == FaceSide::Mixed
+    }
+
     /// The face's side as the integration that published its mass took it.
     fn face_side(&self, face: usize, recorded: &Recorded) -> FaceSide {
         let fc = &self.faces[face];

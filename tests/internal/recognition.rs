@@ -2084,6 +2084,35 @@ fn ftc11_pocket_beside_bowed_arc_is_recognised() {
     );
 }
 
+#[path = "../common/shaft_loops.rs"]
+mod shaft_loops;
+
+#[test]
+fn shaft_bosses_and_face_senses_survive_loop_rotation() {
+    for (file, bosses, freeforms) in [
+        ("truck_master_shaft_only.step.gz", 2, 0),
+        ("truck_master_shaft_hole.step.gz", 1, 4),
+    ] {
+        let [original, one, half] = shaft_loops::reads(&fixture(file));
+        let expected = correspondence::recognise(&original);
+        assert_eq!(expected.features.bosses.len(), bosses);
+        assert!(expected.features.holes.is_empty());
+        assert_eq!(expected.features.freeform_surfaces.len(), freeforms);
+        for part in [one, half] {
+            let got = correspondence::recognise(&part);
+            assert_eq!(got.features.bosses, expected.features.bosses, "{file}");
+            assert_eq!(got.features.holes, expected.features.holes, "{file}");
+            assert_eq!(got.features.freeform_surfaces.len(), freeforms, "{file}");
+            assert_eq!(got.frame, expected.frame, "{file}");
+            assert_eq!(
+                shaft_loops::senses(&part),
+                shaft_loops::senses(&original),
+                "{file}"
+            );
+        }
+    }
+}
+
 #[test]
 fn freeform_membership_is_shared_across_records_and_readable_inline() {
     let path = fixture("truck_master_shaft_hole.step.gz");
