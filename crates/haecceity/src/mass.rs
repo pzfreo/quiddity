@@ -2350,6 +2350,31 @@ impl Part {
     /// The face's mass as `integrate` publishes it, keeping the directions its loops took
     /// for the side net ([`Part::net_refusal`]).
     fn publish_face_mass(&self, face: usize, integrate: impl FnOnce() -> FaceMass) -> FaceMass {
+        // A point on a plane encloses nothing. Prove that from the entire
+        // curve, never from coincident ends, samples or a cancelling integral.
+        let fc = &self.faces[face];
+        if matches!(fc.surface, Surface::Plane { .. })
+            && !fc.loops.is_empty()
+            && fc.loops.iter().all(|lp| {
+                let Some(&(first, _)) = lp.edges.first() else {
+                    return lp.vertex.is_some();
+                };
+                let p = self.edges[first].start;
+                lp.edges.iter().all(|&(e, _)| {
+                    let edge = &self.edges[e];
+                    edge.start == p
+                        && edge.end == p
+                        && match &edge.curve {
+                            Curve::Line { .. } => true,
+                            Curve::Nurbs(c) => c.control_points().iter().all(|&q| q == p),
+                            _ => false,
+                        }
+                })
+            })
+            && self.declared_boundary(face).is_none()
+        {
+            return FaceMass::legacy(Some([0.; 5]));
+        }
         // Both standalone and shared moment queries finish all ordinary mass
         // attempts here. Only a refusal can select the rectangle fallback.
         let (mass, recorded) = net::recording(face, || {
@@ -2597,7 +2622,14 @@ impl Part {
         remember: bool,
     ) -> Option<[f64; N]> {
         // A moment query can arrive first, or request a translated carrier.
-        // In both cases reuse the rectangle selected by canonical mass.
+        // Reuse a proven point boundary or rectangle selected by canonical mass.
+        if self.cache[face]
+            .mass
+            .get()
+            .is_some_and(|m| m.terms == Some([0.; 5]))
+        {
+            return Some([0.; N]);
+        }
         if let Some(BoundaryMethod::Rectangle(region)) =
             self.cache[face].mass.get().map(|m| m.method)
         {
