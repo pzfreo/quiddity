@@ -2591,6 +2591,46 @@ fn fitted_rims_on_a_rational_strip_without_an_affine_chart() {
     relative(a, 1_286.029_735_486_653_2, 1e-9);
 }
 
+/// #790. At height z the original rectangle occupies one angular interval
+/// per radius. Turning it adds π/2 to each interval. Integrate that union
+/// and its exposed surfaces, including the two flat sectors at z = ±2.
+#[test]
+fn a_turned_coin_has_a_complete_patch_tangent_at_its_rim() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/coin-turned-about-a-line-through-its-rim.step.gz");
+    let part = read_step_file(&path).unwrap();
+    // Face #2127 is the planar ruled patch at z = -2. Integrating the
+    // STEP quintic rows span by span gives this area (55-digit arithmetic).
+    let area = 0.196_349_540_829_770_62;
+    relative(part.face_moments(6).unwrap().area, area, 1e-12);
+    let [a, flux] = part.face_mass(6).unwrap();
+    relative(a, area, 1e-12);
+    relative(flux, 2. * area, 1e-12);
+    let (v, a) = part.solid_mass(0).unwrap();
+    // Other faces already measured on the base approximate the circular sweep with polynomials.
+    relative(v, 46.547_001_074_934_47, 1e-9);
+    relative(a, 71.455_057_153_901_05, 1e-9);
+}
+
+/// #790. A quarter sphere of radius 3 joins two straight runs. Its
+/// generating circle covers the sphere twice, with opposite normals.
+#[test]
+fn round_pipe_meridians_bound_one_quarter_of_the_sphere() {
+    use std::f64::consts::PI;
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/round-cornered-pipe.step.gz");
+    let part = read_step_file(&path).unwrap();
+    let [a, flux] = part.face_mass(2).unwrap();
+    relative(a, 9. * PI, 1e-12);
+    relative(flux, -27. * PI, 1e-12);
+    relative(part.face_moments(2).unwrap().area, 9. * PI, 1e-12);
+    // Subtract one quarter of the cylinders' Steinmetz overlap and
+    // the two covered strips, then add the outer ball quadrant.
+    let (v, a) = part.solid_mass(0).unwrap();
+    relative(v, 549. * PI - 36., 1e-12);
+    relative(a, 387. * PI - 36., 1e-12);
+}
+
 fn changed_trim_refuses(name: &str, face: usize, from: &str, to: &str) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join(format!("tests/fixtures/{name}.step.gz"));

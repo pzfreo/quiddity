@@ -240,6 +240,32 @@ impl Part {
         self.match_sides(s, edges, boundary, paths)
     }
 
+    /// Uniform spans can still have singular inverses. Keep clamping as a
+    /// geometric requirement even when bypassing the quadrature preference.
+    pub(super) fn fallback_patch_direction(&self, face: usize) -> Option<f64> {
+        let fc = &self.faces[face];
+        let Surface::Freeform {
+            surface: s,
+            kind: "BSPLINE" | "BEZIER",
+        } = &fc.surface
+        else {
+            return None;
+        };
+        let [lp] = fc.loops.as_slice() else {
+            return None;
+        };
+        let paths = self.certified_paths(face);
+        if lp.edges.len() != 4
+            || paths.is_some_and(|p| p.len() < 4)
+            || !clamped(&s.knots_u, s.degree_u)
+            || !clamped(&s.knots_v, s.degree_v)
+            || eligible(s)
+        {
+            return None;
+        }
+        self.match_sides(s, &lp.edges, self.declared_boundary(face), paths)
+    }
+
     fn match_sides(
         &self,
         s: &NurbsSurface,
@@ -628,5 +654,127 @@ impl Part {
             }
         }
         found
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::brep::{Face, Loop};
+    use crate::nurbs::NurbsCurve;
+    use crate::volume::tests::line_edge;
+
+    fn trimmed_square(top: [f64; 2], bow: f64) -> Part {
+        let knots = vec![0., 0., 1., 1.];
+        let surface = NurbsSurface::new(
+            1,
+            1,
+            [0., 1.].map(|x| vec![[x, 0., 1.], [x, 1., 1.]]).to_vec(),
+            vec![vec![1.; 2]; 2],
+            knots.clone(),
+            knots,
+        )
+        .unwrap();
+        assert!(!eligible(&surface));
+        let corners = [
+            [0., 0., 1.],
+            [1., 0., 1.],
+            [1., top[0], 1.],
+            [0., top[1], 1.],
+        ];
+        let mut edges: Vec<_> = (0..4)
+            .map(|i| {
+                let next = (i + 1) % 4;
+                line_edge(corners[i], corners[next], (i, next))
+            })
+            .collect();
+        if bow != 0. {
+            let curve = Curve::Nurbs(
+                NurbsCurve::new(
+                    2,
+                    vec![corners[0], [0.5, bow, 1.], corners[1]],
+                    vec![1.; 3],
+                    vec![0., 0., 0., 1., 1., 1.],
+                )
+                .unwrap(),
+            );
+            let samples = crate::sampling::sample_edge(&curve, corners[0], corners[1], true, false);
+            edges[0] = Edge::new(curve, corners[0], corners[1], (0, 1), true, samples);
+        }
+        let face = Face::new(
+            Surface::Freeform {
+                surface: Box::new(surface),
+                kind: "BSPLINE",
+            },
+            vec![Loop::new((0..4).map(|i| (i, true)).collect())],
+        );
+        Part::new(vec![face], edges, vec![])
+    }
+
+    // Exercise the proof directly even if the general integration succeeds.
+    fn check_trim(top: [f64; 2], bow: f64, area: f64) {
+        let part = trimmed_square(top, bow);
+        assert_eq!(part.fallback_patch_direction(0), None);
+        let [a, flux] = part.face_mass(0).unwrap();
+        assert!((a - area).abs() < 1e-12 && (flux - area).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_line_on_its_side_stops_short_of_the_corner() {
+        let mut part = trimmed_square([1., 1.], 0.);
+        assert_eq!(part.fallback_patch_direction(0), Some(1.));
+        // Leave the other three sides untouched, including the next start.
+        part.edges[0] = line_edge([0., 0., 1.], [0.75, 0., 1.], (0, 1));
+        assert_eq!(part.fallback_patch_direction(0), None);
+    }
+
+    #[test]
+    fn a_trim_uses_only_part_of_the_exact_side_spline() {
+        let mut part = trimmed_square([1., 1.], 0.375);
+        let edge = &part.edges[0];
+        let Curve::Nurbs(c) = &edge.curve else {
+            unreachable!()
+        };
+        // Give the patch the edge's own curved control row. Only the
+        // exact-spline branch can match this side, even before shortening.
+        let rows = c
+            .control_points()
+            .iter()
+            .map(|&p| vec![p, [p[0], 1., 1.]])
+            .collect();
+        part.faces[0].surface = Surface::Freeform {
+            kind: "BSPLINE",
+            surface: Box::new(
+                NurbsSurface::new(
+                    2,
+                    1,
+                    rows,
+                    vec![vec![1.; 2]; 3],
+                    c.knots().to_vec(),
+                    vec![0., 0., 1., 1.],
+                )
+                .unwrap(),
+            ),
+        };
+        assert_eq!(part.fallback_patch_direction(0), Some(1.));
+        let edge = &mut part.edges[0];
+        edge.end = edge.curve.value(0.75);
+        edge.samples = crate::sampling::sample_edge(&edge.curve, edge.start, edge.end, true, false);
+        assert_eq!(part.fallback_patch_direction(0), None);
+    }
+
+    #[test]
+    fn a_short_rectangle_is_not_a_whole_patch() {
+        check_trim([0.75, 0.75], 0., 0.75);
+    }
+
+    #[test]
+    fn a_diagonal_cuts_off_a_corner() {
+        check_trim([0.5, 1.], 0., 0.75);
+    }
+
+    #[test]
+    fn a_bowed_edge_visits_both_corners_but_leaves_the_side() {
+        check_trim([1., 1.], 0.375, 0.875);
     }
 }

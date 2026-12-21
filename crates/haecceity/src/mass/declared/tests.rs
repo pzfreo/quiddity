@@ -12,6 +12,39 @@ fn plane() -> String {
 }
 
 #[test]
+fn a_bowed_master_trim_excludes_the_full_spatial_square() {
+    // All four 3D chords bound the whole patch. Only the selected lower
+    // pcurve cuts into it, by 2 * 0.0004 * u * (1 - u).
+    let spatial = SQUARE.replace(".PCURVE_S1.", ".CURVE_3D.");
+    let whole = crate::step::read_step(spatial.as_bytes()).unwrap();
+    assert_eq!(whole.fallback_patch_direction(0), Some(1.));
+
+    let part = crate::step::read_step(SQUARE.as_bytes()).unwrap();
+    assert_eq!(part.declared_boundary(0).unwrap().edges.len(), 4);
+    assert!(part.certified_paths(0).is_none());
+    assert_eq!(part.fallback_patch_direction(0), None);
+    let area = part.face_mass(0).unwrap()[0];
+    assert!((area - (1. - 0.0004 / 3.)).abs() < 1e-12);
+    assert_eq!(part.certified_paths(0).unwrap().len(), 4);
+    assert_eq!(part.fallback_patch_direction(0), None);
+}
+
+#[test]
+fn the_pipe_meridians_refuse_the_complement() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/round-cornered-pipe.step.gz");
+    let part = crate::step::read_step_file(&path).unwrap();
+    assert_eq!(part.meridian_sector(2), Some(([0, 1], -1.)));
+
+    // Keep the loop and its corroborating neighbours. With the opposite
+    // face sense the same traversal selects the other three quadrants.
+    let mut complement = part.fresh_copy();
+    complement.faces[2].reversed = !part.faces[2].reversed;
+    assert_eq!(complement.meridian_sector(2), None);
+    assert_eq!(complement.face_mass(2), None);
+}
+
+#[test]
 fn knot_cells_keep_the_selected_bow_and_its_short_closing_segments() {
     // Insert an uneven knot without changing the identity surface. Shorten
     // both ends of the selected quadratic by 0.0001, inside the file's
