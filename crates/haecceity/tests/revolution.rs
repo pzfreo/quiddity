@@ -135,6 +135,51 @@ ENDSEC;\nEND-ISO-10303-21;\n",
     }
 }
 
+/// #830. Both profiles are radius-5 arcs with centre 3 from the axis. For the lemon,
+/// integrate 2π(5 cos θ − 3) 5 dθ from the rim (#73) to the pole at sin θ = 4/5.
+/// The bow covers π radians of the apple, so its curved area is
+/// 5π(8 + 6 acos(−3/5)), excluding the four plane faces.
+#[test]
+fn revolution_area_is_independent_of_the_first_edge_at_a_pole() {
+    for (name, expected) in [
+        ("lemon_tip.step", 0.000_694_470_011_731_561_8),
+        ("bow_apple_noisy.step", 334.356_322_838_788_16),
+    ] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name);
+        let source = std::fs::read_to_string(path).unwrap();
+        // These fixtures have one EDGE_LOOP per line. Include the last start too,
+        // so all three starts of the cap and all four of the bow are exercised.
+        for start in ["original", "one", "half", "last"] {
+            let mut text = String::new();
+            for line in source.lines() {
+                if let Some((prefix, list)) = line.split_once("EDGE_LOOP('',(") {
+                    let mut edges: Vec<_> = list.strip_suffix("));").unwrap().split(',').collect();
+                    let n = edges.len();
+                    if n >= 3 {
+                        edges.rotate_left(match start {
+                            "one" => 1,
+                            "half" => n / 2,
+                            "last" => n - 1,
+                            _ => 0,
+                        });
+                    }
+                    text.push_str(&format!("{prefix}EDGE_LOOP('',({}));", edges.join(",")));
+                } else {
+                    text.push_str(line);
+                }
+                text.push('\n');
+            }
+            let part = haecceity::read_step(text.as_bytes()).unwrap();
+            let [area, _] = part
+                .face_mass(0)
+                .unwrap_or_else(|| panic!("{name} {start}: refused"));
+            close(&format!("{name} {start}"), area, expected);
+        }
+    }
+}
+
 #[test]
 fn revolution_shafts_and_cone_have_analytic_mass_and_moments() {
     for (name, volume, area, centroid) in [
