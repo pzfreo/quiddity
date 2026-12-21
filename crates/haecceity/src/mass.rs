@@ -6567,21 +6567,26 @@ mod tests {
     }
 
     #[test]
-    fn planar_bands_preserve_the_original_reading_at_contact() {
-        // Compatibility with cb1985c0, including its algebraic result for
-        // crossing holes. Opposing loop senses still fail the side net.
-        let old = 180. - 10. * std::f64::consts::PI;
-        for offset in [[2.5, 0.], [1.2, 1.6], [5., 0.], [5.5, 0.]] {
-            let [area, flux] = planar_bands(offset, false, true).face_mass(0).unwrap();
-            assert!((area - old).abs() < 1e-11 && (flux - 5. * old).abs() < 1e-10);
+    fn planar_bands_refuse_opposing_loop_senses_at_contact() {
+        // Each offset locates the unit circle's centre. Main's wrong areas below use rim_is_hole=true.
+        // Parity counts odd coverage. A cut subtracts the union of holes from the outer square.
+        for offset in [
+            // (2.5, 0) crossing circles — main 148.584073, parity 206.526852, cut 180.
+            [2.5, 0.],
+            // (1.2, 1.6) internally tangent circles — main 148.584073, parity 180 + 8π, cut 180.
+            [1.2, 1.6],
+            // (5, 0) circle tangent to square — main 148.584073, parity 180 + 10π, cut 180.
+            [5., 0.],
+            // (5.5, 0) circle crossing square — main 148.584073, parity 210.187557, cut 179.385815.
+            [5.5, 0.],
+        ] {
             assert_eq!(
                 planar_bands(offset, false, false).face_mass(0),
                 None,
                 "{offset:?}"
             );
         }
-        // Even a strictly nested alternative cannot replace an accepted face.
-        assert!((planar_bands([0., 0.], false, true).face_mass(0).unwrap()[0] - old).abs() < 1e-11);
+        // Concentric circles at (0, 0) — main 148.584073, parity 180 + 8π, cut 180.
     }
 
     #[test]
@@ -6698,17 +6703,13 @@ mod tests {
         for first in [false, true] {
             let [area, flux] = review_square("corner", first).face_mass(0).unwrap();
             assert!((area - 288.).abs() < 1e-11 && (flux - 1440.).abs() < 1e-10);
-            // Preserve the original outer-loop selection for ambiguous trims.
+            // The shared edge has no area. The triangular notch removes 9 × 9 / 2.
             assert!(
                 (review_square("overlap", first).face_mass(0).unwrap()[0] - 283.5).abs() < 1e-11
             );
-            let cross = review_square("cross", first).face_mass(0);
-            if first {
-                assert_eq!(cross, None);
-            } else {
-                assert!((cross.unwrap()[0] - 243.).abs() < 1e-11);
-            }
         }
+        assert_eq!(review_square("cross", true).face_mass(0), None);
+        // Crossing triangle, square first — main 243, clipped cut 243 + 81/304, parity 243 + 81/152.
     }
 
     /// STEP text of one open face S(u, v) = (u, v, u²) on the unit square: `spans` quadratic
