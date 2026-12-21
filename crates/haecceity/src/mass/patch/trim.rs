@@ -549,6 +549,18 @@ impl Part {
         Some((grid, tol))
     }
 
+    // A possible island or an inconclusive check may require a separate
+    // recognition view. Only the actual subtraction can refuse public mass.
+    pub(crate) fn projected_overlap(&self, face: usize) -> Option<bool> {
+        *self.cache[face].projected_overlap.get_or_init(|| {
+            let outer = self.outer_loop(face)?;
+            let holes: Vec<_> = (0..self.faces[face].loops.len())
+                .filter(|&i| i != outer)
+                .collect();
+            self.planar_overlap(face, None, outer, &holes)
+        })
+    }
+
     pub(in crate::mass) fn planar_overlap(
         &self,
         face: usize,
@@ -611,6 +623,7 @@ impl Part {
             }
             paths.push((bounds, path));
         }
+        charge()?;
         Some(false)
     }
 

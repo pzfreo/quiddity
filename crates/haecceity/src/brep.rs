@@ -397,6 +397,8 @@ pub(super) struct FaceCache {
     pub(super) closed_domain: OnceLock<Option<Box<FaceDomain>>>,
     pub(super) bounds: OnceLock<Bounds>,
     pub(super) mass: OnceLock<super::mass::FaceMass>,
+    // Projected loops, treating every non-outer loop as a potential hole.
+    pub(super) projected_overlap: OnceLock<Option<bool>>,
     pub(super) offset_gap: OnceLock<bool>,
     /// The loop directions the integration publishing `mass` applied (#591).
     pub(super) sides: OnceLock<super::mass::Recorded>,
@@ -722,13 +724,21 @@ impl Part {
         part
     }
 
+    fn needs_recognition_view(&self) -> bool {
+        self.boundary_policy == super::mass::BoundaryPolicy::Master
+            && (!self.measure_trims.is_empty()
+                || self.faces.iter().enumerate().any(|(i, face)| {
+                    matches!(face.surface, Surface::Plane { .. })
+                        && face.loops.len() > 1
+                        && self.projected_overlap(i) != Some(false)
+                }))
+    }
+
     /// Geometry with its own recognition caches, for quiddity's inventory and frame.
     /// Public mass queries on the original part keep their STEP boundary.
     #[doc(hidden)]
     pub fn recognition_part(&self) -> &Self {
-        if self.boundary_policy != super::mass::BoundaryPolicy::Master
-            || self.measure_trims.is_empty()
-        {
+        if !self.needs_recognition_view() {
             return self;
         }
         self.recognition_view.get_or_init(|| {
@@ -751,9 +761,7 @@ impl Part {
     /// Use the recognition caches for a newly loaded STEP part without cloning its geometry.
     #[doc(hidden)]
     pub fn into_recognition_part(mut self) -> Self {
-        if self.boundary_policy != super::mass::BoundaryPolicy::Master
-            || self.measure_trims.is_empty()
-        {
+        if !self.needs_recognition_view() {
             return self;
         }
         self.cache = self.faces.iter().map(|_| FaceCache::default()).collect();

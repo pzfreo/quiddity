@@ -3864,7 +3864,11 @@ impl Part {
                 self.direction_on(face, boundary, i, (!winding).then_some(swept))
             }
         };
-        let mut check = plane && loops.len() > 1 && holes.is_none();
+        // Recognition uses the algebraic integral as an internal gauge.
+        let mut check = plane
+            && loops.len() > 1
+            && holes.is_none()
+            && self.boundary_policy == BoundaryPolicy::Master;
         let mut subtracted = Vec::new();
         let mut record = |i, dir, area| {
             net::record_direction(face, i, dir);
@@ -3874,7 +3878,12 @@ impl Part {
             // Check once, before publishing either observed or standalone mass.
             if check && Some(&i) == loops.last() {
                 check = false;
-                if self.planar_overlap(face, boundary, outer, &subtracted) == Some(true) {
+                let overlap = if boundary.is_none() && subtracted.len() + 1 == fc.loops.len() {
+                    self.projected_overlap(face)
+                } else {
+                    self.planar_overlap(face, boundary, outer, &subtracted)
+                };
+                if overlap == Some(true) {
                     return None;
                 }
             }
@@ -6874,6 +6883,18 @@ mod tests {
         for (x, uncertainty) in [(2., None), (4., None), (1.9995, Some(0.001))] {
             assert!(measure(x, uncertainty) <= separated + separated / 100);
         }
+    }
+
+    #[test]
+    fn planar_overlap_only_separates_recognition_when_needed() {
+        let clear = circular_plate(5., &[[0., 0.], [3., 0.]]);
+        assert!(std::ptr::eq(clear.recognition_part(), &clear));
+        let part = circular_plate(5., &[[0., 0.], [1.5, 0.]]);
+        assert!(part.measure_trims.is_empty());
+        assert!(part.face_mass(0).is_none());
+        let gauge = part.recognition_part().face_mass(0).unwrap()[0];
+        assert!((gauge - 23. * std::f64::consts::PI).abs() < 1e-11);
+        assert!(part.into_recognition_part().face_mass(0).is_some());
     }
 
     #[test]
