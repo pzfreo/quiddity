@@ -4812,32 +4812,75 @@ pub(crate) mod tests {
 
     const CAVITY_TILT: [[f64; 4]; 3] = [[1., 0., 0., 0.], [0., 0.8, -0.6, 0.], [0., 0.6, 0.8, 0.]];
 
-    #[test]
-    fn floor_probe_declines_a_nonfinite_cylinder() {
+    fn check_nonfinite_probe(corrupt: impl FnOnce(&mut Surface, &mut Edge)) {
         let outer = cylinder_part(1., -3., 3.);
         let inner = cylinder_part(0.2, -0.4, 0.4)
             .transformed(&[[0.8, 0., 0.6, 0.], [0., 1., 0., 0.], [-0.6, 0., 0.8, 0.]])
             .unwrap();
         let mut tool = tilted_with_cavity(outer, inner);
-        // Prime the mass so the invalid cavity frame does not prevent
-        // integration over a block that stays clear of the cavity.
-        tool.solid_mass(0).unwrap();
-        let Surface::Cylinder { frame, .. } = &mut tool.faces[5].surface else {
-            unreachable!()
-        };
-        frame.x[0] = f64::NAN;
-        let p = RayCaster::for_solid(&tool, 0);
-        assert_eq!(probe_support(&p, [0., 0.8, 0.6]), None);
-        let probe = Probe::Solid(p);
-        let block = box_part([-0.25, 0.8, -1.], [0.25, 0.9, 1.])
+        // Keep the measurement and its rays clear of the damaged cavity.
+        let block = box_part([-0.25, 0.8, 1.25], [0.25, 0.9, 1.75])
             .transformed(&CAVITY_TILT)
             .unwrap();
         let solid = Classifier::for_solid(&block, 0);
+        // Exercise support and cache finite face boxes and mass before
+        // corruption, so neither an infinite tolerance nor a refused mass
+        // can mask which guard declines the damaged probe.
+        SUPPORTS.set(0);
+        let clean = common_volume(&solid, &Probe::Solid(RayCaster::for_solid(&tool, 0))).unwrap();
+        assert!(SUPPORTS.get() > 0);
+
+        let rim = tool.face_edges(5)[0];
+        corrupt(&mut tool.faces[5].surface, &mut tool.edges[rim]);
+        let p = RayCaster::for_solid(&tool, 0);
+        assert!(p.edge_tol.is_finite());
+        assert_eq!(probe_support(&p, [0., -0.6, 0.8]), None);
+        let probe = Probe::Solid(p);
         let expected = without_floor_culling(&solid, &probe).unwrap();
         assert!(expected > 0.);
+        assert_eq!(expected, clean);
         SUPPORTS.set(0);
         assert_eq!(common_volume(&solid, &probe), Some(expected));
         assert_eq!(SUPPORTS.get(), 0);
+    }
+
+    #[test]
+    fn floor_probe_declines_a_nonfinite_cylinder() {
+        check_nonfinite_probe(|wall, _| {
+            let Surface::Cylinder { frame, .. } = wall else {
+                unreachable!()
+            };
+            frame.x[0] = f64::NAN;
+        });
+    }
+
+    #[test]
+    fn floor_probe_declines_a_nonfinite_radius() {
+        check_nonfinite_probe(|wall, _| {
+            let Surface::Cylinder { radius, .. } = wall else {
+                unreachable!()
+            };
+            // Without the guard, max would replace this NaN with the rim radius.
+            *radius = f64::NAN;
+        });
+    }
+
+    #[test]
+    fn floor_probe_declines_a_nonfinite_circle_frame() {
+        check_nonfinite_probe(|_, rim| {
+            let Curve::Circle { frame, .. } = &mut rim.curve else {
+                unreachable!()
+            };
+            // The circle's projected extent uses only its x and y axes.
+            frame.z[0] = f64::NAN;
+        });
+    }
+
+    #[test]
+    fn floor_probe_declines_a_nonfinite_axial_endpoint() {
+        // The circle still has a finite projection, but its start poisons
+        // one axial candidate before the other endpoint can mask it.
+        check_nonfinite_probe(|_, rim| rim.start[0] = f64::NAN);
     }
 
     #[test]
