@@ -520,8 +520,9 @@
     "tests/fixtures/motion_breakdown_limits.json": "ff710ec36f451de771a5b8e08afc67015bee3a4731bdb0d7e9b073f9dbd4c1d0",
     "tests/fixtures/multi_axis_steps.README.md": "db6c65bbffcc6856fbd8650a7245a142a37b6a4e38fa63caaa200b87cbc97dcd",
     "tests/fixtures/multi_axis_steps.step.gz": "c7de94cad245db4d6ebf9741bcd53838c6adb13aef39b9d58fd66ff5de79b5da",
-    "tests/fixtures/multi_solid/README.md": "6971e2efe9ddeab45b7b882abf54e34181b08189866297f3d0f563feacf89c9c",
+    "tests/fixtures/multi_solid/README.md": "d1624af123b08ee25da690b3c6f8476af5ce8e299eb4f582d3e9dc4027dfa67e",
     "tests/fixtures/multi_solid/brep_with_voids.step.gz": "bfb7db5fe113555daa50d2752d3eb8cdf8ba2fbc734a2bea8994c98e913a39ce",
+    "tests/fixtures/multi_solid/rounded_pocket.stp.gz": "b9fb3dff9de96b02a707ced50766055b4fc603d20f5619fbbc8777dad0417e00",
     "tests/fixtures/multi_solid/sphere_and_box.step.gz": "a1de70a1596008b30f71776fd3146f2ed349aa215924988d43d021acf7b509a1",
     "tests/fixtures/multi_solid/two_boxes.step.gz": "1883a75d8f8965f09ac22d64e21329c30a66389e7eedaffddbaaa870b8d9568e",
     "tests/fixtures/nist_ctc_02_asme1_ap242-e2.stp.gz": "07d46072b0c80ea1545392b3c23a33ca50b9c6be76da3a87f8f53c3ecdf59aee",
@@ -978,5 +979,5 @@
     "planner_parity.json.gz": "bce05835c46cdd6229baa68c19a59c90a11a8618de06b9eccfb83c8ed0e4b653",
     "pmi.json.gz": "ca2db5a080cf3dede9162cd0d948578b28e5fa1757f739aa853536727a10132b"
   },
-  "source_commit": "81ce208c2e3bd841e348e49d2ad6efdb1bf85f48"
+  "source_commit": "d14baebf7396f9af583ad74c19ca35eb77519eee"
 }

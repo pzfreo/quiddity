@@ -67,3 +67,34 @@ fn the_swept_floor_measured_against_the_part_holds_the_material_below_it() {
     let want = probe_volume(&probe).unwrap() / 2.0;
     assert!((got - want).abs() <= 1e-5 * want, "{got} vs {want}");
 }
+
+#[test]
+fn a_grazing_ray_must_stay_in_the_swept_pocket() {
+    use haecceity::volume::fills_at_most;
+
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/multi_solid/rounded_pocket.stp.gz");
+    let part = read_step_file(&path)
+        .unwrap()
+        .transformed(&[[-1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., -1., 0.]])
+        .unwrap();
+    let solid = Classifier::for_solid(&part, 0);
+    // #823. Sweep back from just inside the mouth of the 0.5 mm pocket.
+    // The first sweep stops clear of the floor, the second cuts into it.
+    let offset = 0.5 - 1e-6;
+    for depth in [-1e-6, 1e-5] {
+        let tool = prism(&part, offset, -(offset + depth));
+        let probe = Probe::Solid(RayCaster::for_solid(&tool, 0));
+        let volume = common_volume(&solid, &probe).unwrap();
+        if depth < 0. {
+            assert_eq!(volume, 0.);
+        } else {
+            let expected = part.face_moments(14).unwrap().area * depth;
+            assert!(
+                (volume / expected - 1.).abs() < 1e-4,
+                "{volume} vs {expected}"
+            );
+        }
+        assert_eq!(fills_at_most(&solid, &probe, 0.), depth < 0.);
+    }
+}
