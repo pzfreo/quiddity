@@ -569,6 +569,103 @@ mod loop_start_tests {
         }
     }
 
+    // The y=6 wall stays upright. Give the two bevel edges independent
+    // endpoint errors in their own supports, leaving the supplied planes fixed.
+    fn near_axis_bevel(tilt: f64, noise: [f64; 2]) -> Part {
+        let section = |z: f64, [dx, dy]: [f64; 2]| {
+            let y = z * tilt;
+            [
+                [1. + dx * z, y, z],
+                [6., y, z],
+                [6., 6., z],
+                [0., 6., z],
+                [0., 1. + y + dy * z, z],
+            ]
+        };
+        let prism = |n| ruled_prism(&section(-1.5, n), &section(1.5, n)).unwrap();
+        let measured = prism(noise);
+        Part::new(prism([0.; 2]).faces, measured.edges, measured.solids)
+    }
+
+    fn published_chamfers(prism: &Part) -> [serde_json::Value; 4] {
+        [0, 1, 2, 3].map(|start| {
+            let mut faces = prism.faces.clone();
+            faces.last_mut().unwrap().loops[0].edges.rotate_left(start);
+            let part = Part::new(faces, prism.edges.clone(), prism.solids.clone());
+            assert!(part.solid_is_valid(0));
+            let (_, mut records) = crate::correspondence::recognise(&part)
+                .features
+                .families()
+                .into_iter()
+                .find(|(family, _)| family == "chamfers")
+                .unwrap();
+            assert_eq!(records.len(), 1, "start={start}");
+            records.pop().unwrap()
+        })
+    }
+
+    fn check_axis(prism: &Part, axis: serde_json::Value) {
+        let records = published_chamfers(prism);
+        for record in &records {
+            assert_eq!(record["axis"], axis);
+            assert_eq!(record, &records[0]);
+        }
+    }
+
+    #[test]
+    fn a_tilt_in_one_support_plane_keeps_the_chamfer_axis_letter() {
+        for tilt in [5e-7, 3e-6, 3e-5, 6e-5] {
+            let mut prism = near_axis_bevel(0., [0.; 2]);
+            // Tilt the y=0 support only. Both edges still run along Z.
+            let Surface::Plane { frame } = &mut prism.faces[5].surface else {
+                unreachable!()
+            };
+            frame.z = normalized([0., -1., tilt]).unwrap();
+            frame.y = cross(frame.z, frame.x);
+            check_axis(&prism, "z".into());
+        }
+    }
+
+    #[test]
+    fn consistent_near_axis_chamfer_keeps_its_vector() {
+        use crate::kernel::geom::unit;
+        // The inferred frames map the two runs back with opposite signs.
+        for (tilt, sign) in [(3e-6, -1.), (3e-5, 1.)] {
+            let axis = unit([0., sign * tilt, sign]).unwrap();
+            for noise in [0., -8e-10] {
+                check_axis(&near_axis_bevel(tilt, [0., noise]), serde_json::json!(axis));
+            }
+        }
+    }
+
+    #[test]
+    fn outside_the_near_axis_band_a_noisy_chamfer_keeps_its_vector() {
+        let axis = crate::kernel::geom::unit([0., 6e-5, 1.]).unwrap();
+        check_axis(&near_axis_bevel(6e-5, [0., 3e-9]), serde_json::json!(axis));
+    }
+
+    #[test]
+    fn one_noisy_edge_keeps_the_near_axis_chamfer_letter_from_every_start() {
+        for tilt in [3e-6, 3e-5] {
+            for noise in [[3e-9, 0.], [0., 3e-9]] {
+                check_axis(&near_axis_bevel(tilt, noise), "z".into());
+            }
+        }
+        // The directions agree within 1e-9 but one edge is principal.
+        check_axis(&near_axis_bevel(1.0004e-6, [0., -8e-10]), "z".into());
+    }
+
+    #[test]
+    fn near_axis_chamfer_requires_square_supports_even_when_both_edges_agree() {
+        let mut prism = near_axis_bevel(3e-5, [0.; 2]);
+        let Surface::Plane { frame } = &mut prism.faces[5].surface else {
+            unreachable!()
+        };
+        frame.z = normalized([3e-9, -1., 3e-5]).unwrap();
+        frame.x = normalized(cross(frame.y, frame.z)).unwrap();
+        check_axis(&prism, "z".into());
+    }
+
     #[test]
     fn chamfer_run_and_unequal_spans_ignore_edge_noise_and_roundoff() {
         // The sloping end gives the 2 mm leg a longer support. Its end is
