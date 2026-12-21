@@ -129,6 +129,9 @@ does not hold its seam). `cylsphband_1.5_two_T.step`, `cylsphband_1.5_two_F.step
 `cylsphband_1.5_seam_F.step` (#619, from that review's `gen3.py`) cap it with the sphere zone
 0 ≤ z ≤ 1.5 (two circles, unseamed or seamed) and a disk, volume 102.375π; in the `_F` files
 the zone's sense alone is flipped (read naively 208.52, as the two caps outside the zone).
+For #786, `band_with_pole_seams` in `tests/side_net.rs` generates both senses from those
+synthetic `cylsphband_1.5_two_*` files. It adds a meridian traversed both ways from each
+rim to the north pole at z = 3. The seams overlap above the band. No benchmark data is used.
 `cyltorband_1.5_two_T.step` and `cyltorband_1.5_two_F.step` (#619, same `gen3.py`) cap it with
 the band 0 ≤ z ≤ 1.5 of the spindle torus (R = 1, r = 2) between two circles and a disk, volume
 90π + π∫₀^1.5 (1 + √(4 − z²))² dz = 319.662; in `_F` the band's sense alone is flipped (read

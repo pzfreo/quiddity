@@ -1304,6 +1304,58 @@ pub(super) fn foot(
     )
 }
 
+thread_local! {
+    /// Whether the current face encountered an unresolved projection at a fold.
+    static STALLED_FOOT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Isolate a nested publication or a declared-boundary trial from its caller.
+fn track_feet<T>(run: impl FnOnce() -> T) -> (T, bool) {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            STALLED_FOOT.set(self.0);
+        }
+    }
+    let _restore = Restore(STALLED_FOOT.replace(false));
+    (run(), STALLED_FOOT.get())
+}
+
+/// Refuse the whole face on a stall, except for a rejected declared boundary
+/// or a side probe proved harmless in [`Part::boundary_integral`].
+fn watch_feet(integrate: impl FnOnce() -> FaceMass) -> FaceMass {
+    let (mut mass, stalled) = track_feet(integrate);
+    if stalled {
+        mass.terms = None;
+    }
+    mass
+}
+
+/// Refuse an integration whose projections stall at a fold, wherever it runs:
+/// a moment integral after the mass is cached publishes numbers too. The stall
+/// stays recorded for an enclosing [`watch_feet`], which then refuses its face.
+fn refuse_on_stall<T>(integrate: impl FnOnce() -> Option<T>) -> Option<T> {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            STALLED_FOOT.set(self.0 || STALLED_FOOT.get());
+        }
+    }
+    let _restore = Restore(STALLED_FOOT.replace(false));
+    let result = integrate();
+    if STALLED_FOOT.get() { None } else { result }
+}
+
+fn stall_tolerance((lo, hi): (V3, V3)) -> f64 {
+    // A converged foot can lose precision when the patch is far from the origin.
+    let scale = lo
+        .into_iter()
+        .chain(hi)
+        .map(f64::abs)
+        .fold(geom::dist(lo, hi), f64::max);
+    (1e-11 * scale).min(1e-9)
+}
+
 fn foot_by(
     surface: &Surface,
     spans: (f64, f64),
@@ -1365,8 +1417,29 @@ fn foot_by(
             (u, on_u) = (inverted.0, false);
         }
     }
+
+    // At a fold two sheets meet. Newton's determinant can round to zero
+    // with both partials nonzero, leaving the foot on either sheet or only
+    // halfway there. A smooth integrand can then give a wrong area (#815).
+    // Test rank before snapping, but allow refinement along a held side
+    // to bring the residual within tolerance.
+    let checked_foot = |u, v| {
+        let (q, su, sv) = partials(inverted.0, inverted.1);
+        let (uu, vv) = (geom::dot(su, su), geom::dot(sv, sv));
+        // Leave vanishing partials to the pole recovery in boundary_integral.
+        if uu > 1e-24 * vv && vv > 1e-24 * uu {
+            let normal = geom::cross(su, sv);
+            if geom::dot(normal, normal) <= 4. * f64::EPSILON * uu * vv {
+                let at = if (u, v) == inverted { q } else { s.value(u, v) };
+                if geom::dist(at, p) > stall_tolerance(s.control_bounds()) {
+                    STALLED_FOOT.set(true);
+                }
+            }
+        }
+        Some((u, v))
+    };
     if on_u == on_v {
-        return Some((u, v));
+        return checked_foot(u, v);
     }
     for _ in 0..50 {
         let (q, su, sv) = partials(u, v);
@@ -1382,7 +1455,62 @@ fn foot_by(
             break;
         }
     }
-    Some((u, v))
+    checked_foot(u, v)
+}
+
+/// A straight edge leaves a fold but the probe stayed at the endpoint or slid along its side (#790).
+/// On a single Bézier patch there are no interior knot lines to cross. Exclude
+/// the straight side the edge leaves into the patch, then bound the distance
+/// to each competing side from below by projecting its entire control polygon
+/// onto a unit normal to its chord. A residual-sized ball must miss all three.
+fn clear_of_other_sides(surface: &Surface, uv: (f64, f64), start: V3, target: V3) -> bool {
+    let Surface::Freeform { surface: s, .. } = surface else {
+        return false;
+    };
+    let (u, v) = (s.degree_u, s.degree_v);
+    let bezier = |k: &[f64], d| k.len() == 2 * (d + 1) && k[0] == k[d] && k[d + 1] == k[2 * d + 1];
+    if !bezier(&s.knots_u, u) || !bezier(&s.knots_v, v) {
+        return false;
+    }
+    let p = s.value(uv.0, uv.1);
+    let tolerance = stall_tolerance(s.control_bounds());
+    if geom::dist(p, start) > tolerance {
+        return false;
+    }
+    let margin = geom::dist(p, target) + tolerance;
+    let net = &s.control_points;
+    let mut leaving = false;
+    for (row, side, opposite, degree) in [
+        (true, 0, u, v),
+        (true, u, 0, v),
+        (false, 0, v, u),
+        (false, v, 0, u),
+    ] {
+        let control = |j: usize, i: usize| if row { net[j][i] } else { net[i][j] };
+        let at = |i| control(side, i);
+        let chord = geom::sub(at(degree), at(0));
+        let to = geom::sub(target, at(0));
+        let Some(axis) = geom::unit(geom::cross(chord, geom::cross(to, chord))) else {
+            return false;
+        };
+        let gap = |q| geom::dot(geom::sub(p, q), axis);
+        if (0..=degree).all(|i| gap(at(i)) > margin) {
+            continue;
+        }
+        // The line goes inward from this ruling, with the opposite ruling
+        // beyond the residual even in the direction of departure.
+        if leaving
+            || degree != 1
+            || geom::norm(geom::cross(geom::sub(p, at(0)), chord)) > tolerance * geom::norm(chord)
+            || gap(target) >= -tolerance
+            || net.iter().flatten().any(|&q| gap(q) > tolerance)
+            || !(0..=degree).all(|i| gap(control(opposite, i)) < -margin)
+        {
+            return false;
+        }
+        leaving = true;
+    }
+    leaving
 }
 
 /// The inversion `(u, v)` of a boundary point `p` whose edge runs along `tangent`, or the one
@@ -2380,7 +2508,7 @@ impl Part {
         // Both standalone and shared moment queries finish all ordinary mass
         // attempts here. Only a refusal can select the rectangle fallback.
         let (mass, recorded) = net::recording(face, || {
-            let mass = integrate();
+            let mass = watch_feet(integrate);
             if mass.terms.is_none()
                 && !work_exhausted()
                 && let Some((region, dir)) = self
@@ -2545,16 +2673,18 @@ impl Part {
         });
         choice.terms?;
         if choice.method == BoundaryMethod::CertifiedPatch
-            && let Some(sum) = self.integrate_preferred_face(
-                face,
-                |p, su, sv| {
-                    let y = f(p, su, sv);
-                    std::array::from_fn(|k| y[k])
-                },
-                Components::Prefix(M),
-                false,
-                None,
-            )
+            && let Some(sum) = refuse_on_stall(|| {
+                self.integrate_preferred_face(
+                    face,
+                    |p, su, sv| {
+                        let y = f(p, su, sv);
+                        std::array::from_fn(|k| y[k])
+                    },
+                    Components::Prefix(M),
+                    false,
+                    None,
+                )
+            })
         {
             return Some(sum);
         }
@@ -2614,6 +2744,30 @@ impl Part {
     /// nothing about the other's.
     #[allow(clippy::too_many_arguments)]
     fn integrate_boundary<const N: usize>(
+        &self,
+        face: usize,
+        boundary: Option<&DeclaredBoundary>,
+        local_surface: Option<&Surface>,
+        f: impl Fn(V3, V3, V3) -> [f64; N],
+        rule: IntegralRule,
+        observed: &mut Option<FaceMass>,
+        remember: bool,
+    ) -> Option<[f64; N]> {
+        refuse_on_stall(|| {
+            self.integrate_boundary_watched(
+                face,
+                boundary,
+                local_surface,
+                f,
+                rule,
+                observed,
+                remember,
+            )
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn integrate_boundary_watched<const N: usize>(
         &self,
         face: usize,
         boundary: Option<&DeclaredBoundary>,
@@ -4615,14 +4769,37 @@ impl Part {
                     let sides = [k.checked_sub(1), (k + 1 < cuts.len()).then_some(k + 1)];
                     for j in sides.into_iter().flatten() {
                         let inner = cuts[k] + x * (cuts[j] - cuts[k]);
-                        if let Some(i) = at(inner, here.1)
-                            && held(here.1) != held(i.1)
-                        {
+                        let already_stalled = STALLED_FOOT.get();
+                        let Some(i) = at(inner, here.1) else { continue };
+                        if held(here.1) != held(i.1) {
                             let t = corner(i, cuts[k]);
                             // (A turn within round-off of the cut is the cut's own.)
                             if (t - cuts[k]).abs() > 1e-7 * (cuts[j] - cuts[k]).abs() {
                                 more.push(t);
                             }
+                        } else if !already_stalled
+                            && STALLED_FOOT.get()
+                            && trim.is_none()
+                            && matches!(curve, Curve::Line { .. })
+                            // The inversion can stay at the endpoint, or slide
+                            // along its straight side during held-side refinement.
+                            // In both cases prove clearance from the endpoint.
+                            && match held(i.1) {
+                                (false, false, _, _) => i.1 == here.1,
+                                (true, false, _, _) => i.1.0 == here.1.0,
+                                (false, true, _, _) => i.1.1 == here.1.1,
+                                _ => false,
+                            }
+                            && clear_of_other_sides(
+                                surface,
+                                here.1,
+                                curve.value(here.0),
+                                curve.value(inner),
+                            )
+                        {
+                            // Only this probe stalled. It supplied neither a node
+                            // nor a cut, and the no-turn decision is robust.
+                            STALLED_FOOT.set(false);
                         }
                     }
                 }
@@ -5635,8 +5812,9 @@ impl Part {
         let components = Components::Prefix(N);
         let method = self.cache[face].mass.get()?.method;
         if method == BoundaryMethod::CertifiedPatch
-            && let Some(sum) =
+            && let Some(sum) = refuse_on_stall(|| {
                 self.integrate_preferred_face(face, &density, components, false, local_surface)
+            })
         {
             return Some(sum);
         }
@@ -7641,6 +7819,105 @@ mod tests {
             let (_, cost) = evaluations_of(|| integrate_all(&cold));
             assert!(cost > 0, "{what} recomputes");
         }
+    }
+
+    mod transferred_fold {
+        include!("../tests/common/transferred_fold.rs");
+    }
+
+    #[test]
+    fn a_rejected_transfer_does_not_stall_an_enclosing_watch() {
+        let step = transferred_fold::step(-0.157, 1e-6);
+        let part = crate::read_step(step.as_bytes()).unwrap();
+        let outer = watch_feet(|| {
+            assert!(part.declared_boundary(0).is_none());
+            FaceMass::legacy(part.raw_face_terms(0))
+        });
+        assert_eq!(outer.terms.map(|m| m[0]), Some(0.08453333333333336));
+        assert!(!STALLED_FOOT.get());
+        assert_eq!(part.face_moments(0).unwrap().area, 0.08453333333333336);
+        assert_eq!(
+            part.measured_boundary_length(0, |e| 1000. * (e + 1) as f64),
+            Some(3000.)
+        );
+        assert!(part.face_projected_moments(0, [0., 0., 1.]).is_some());
+
+        // The discarded trial must also preserve an earlier, unrelated stall.
+        let other = crate::read_step(step.as_bytes()).unwrap();
+        let stalled = watch_feet(|| {
+            STALLED_FOOT.set(true);
+            assert!(other.declared_boundary(0).is_none());
+            FaceMass::legacy(other.raw_face_terms(0))
+        });
+        assert!(stalled.terms.is_none());
+        assert_eq!(other.face_mass(0).unwrap()[0], 0.08453333333333336);
+    }
+
+    #[test]
+    fn an_accepted_transfer_replays_a_stall_on_every_read() {
+        // The parabola touches the fold. A loose STEP uncertainty admits the
+        // transfer despite the stalled foot. Check the read itself, since a
+        // later integration can also encounter the stall independently.
+        let step = transferred_fold::step(-0.16, 0.1);
+        for warm in [false, true] {
+            let part = crate::read_step(step.as_bytes()).unwrap();
+            let mut at = crate::step::IDENTITY;
+            at[0][3] = 5.;
+            let moved = part.transformed(&at).unwrap();
+            for p in [&part, &moved] {
+                for mesh in [false, true] {
+                    let read = || {
+                        if mesh {
+                            p.mesh_declared_boundary(0)
+                        } else {
+                            p.declared_boundary(0)
+                        }
+                    };
+                    if warm {
+                        assert!(read().is_some());
+                        assert!(STALLED_FOOT.replace(false));
+                    }
+                    let result = watch_feet(|| {
+                        assert!(read().is_some());
+                        FaceMass::legacy(Some([1.; 5]))
+                    });
+                    assert_eq!(result.terms, None, "warm={warm}, mesh={mesh}");
+                }
+                assert_eq!(p.face_mass(0), None);
+            }
+        }
+    }
+
+    /// A moment integral that runs after the mass is cached is refused by a stall too,
+    /// and the stall stays recorded for an enclosing publication (#815).
+    #[test]
+    fn a_stall_during_a_later_moment_integral_refuses_it_and_stays_recorded() {
+        STALLED_FOOT.set(false);
+        assert_eq!(refuse_on_stall(|| Some(3.0)), Some(3.0));
+        assert!(!STALLED_FOOT.get());
+        assert_eq!(
+            refuse_on_stall(|| {
+                STALLED_FOOT.set(true);
+                Some(3.0)
+            }),
+            None
+        );
+        assert!(STALLED_FOOT.get(), "the enclosing publication must see it");
+        // A stall already recorded outside is not erased by a clean call.
+        assert_eq!(refuse_on_stall(|| Some(4.0)), Some(4.0));
+        assert!(STALLED_FOOT.get());
+        STALLED_FOOT.set(false);
+        // Nested: an inner refusal reaches the outer one, which refuses too.
+        let outer = refuse_on_stall(|| {
+            let inner = refuse_on_stall(|| {
+                STALLED_FOOT.set(true);
+                Some(1.0)
+            });
+            assert_eq!(inner, None);
+            Some(2.0)
+        });
+        assert_eq!(outer, None);
+        STALLED_FOOT.set(false);
     }
 
     /// Face moments and the solid's centroid read one integration per face: whichever is
