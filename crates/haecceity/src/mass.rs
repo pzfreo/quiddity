@@ -1403,6 +1403,23 @@ fn stall_tolerance((lo, hi): (V3, V3)) -> f64 {
     (1e-11 * scale).min(1e-9)
 }
 
+/// The other end of the seam from (*u*, *v*), if it stands on one: a side where the surface
+/// closes (`spans`).
+fn across_seam(
+    (u0, u1, v0, v1): (f64, f64, f64, f64),
+    spans: (f64, f64),
+    (u, v): (f64, f64),
+) -> Option<(f64, f64)> {
+    let across = |x: f64, lo: f64, hi: f64, span: f64| {
+        (span.is_finite() && (x == lo || x == hi)).then_some(if x == lo { hi } else { lo })
+    };
+    match (across(u, u0, u1, spans.0), across(v, v0, v1, spans.1)) {
+        (Some(u), _) => Some((u, v)),
+        (None, Some(v)) => Some((u, v)),
+        (None, None) => None,
+    }
+}
+
 fn foot_by(
     surface: &Surface,
     spans: (f64, f64),
@@ -1420,15 +1437,7 @@ fn foot_by(
         (u, v) = across_crease(kinks, p, tangent, (u, v), parameters, partials);
     }
     let (u0, u1, v0, v1) = s.domain();
-    let across = |x: f64, lo: f64, hi: f64, span: f64| {
-        (span.is_finite() && (x == lo || x == hi)).then_some(if x == lo { hi } else { lo })
-    };
-    let other = match (across(u, u0, u1, spans.0), across(v, v0, v1, spans.1)) {
-        (Some(u), _) => Some((u, v)),
-        (None, Some(v)) => Some((u, v)),
-        (None, None) => None,
-    };
-    if let Some(retry) = other.and_then(|q| parameters(p, Some(q)))
+    if let Some(retry) = across_seam(s.domain(), spans, (u, v)).and_then(|q| parameters(p, Some(q)))
         && geom::dist(s.value(retry.0, retry.1), p) < geom::dist(s.value(u, v), p)
     {
         (u, v) = retry;
@@ -1794,6 +1803,30 @@ impl<'a> SurfaceInversion<'a> {
             Some(evaluator) => Some(evaluator.borrow_mut().invert(p, hint)),
             None => self.surface.parameters(p, hint),
         }
+    }
+
+    /// [`Self::parameters`], tried again from the other end of the seam (`spans`) when it stops
+    /// there: the search clamps at the end of the chart, short of a point beyond it. The other
+    /// end is kept only when it is nearer by more than a converged foot's own error
+    /// (`stall_tolerance`). A point on the seam is as near from either end, and round-off must
+    /// not choose between them: that scattered a whole ellipsoid's seam over both (#830).
+    pub(crate) fn past_seam(
+        &self,
+        spans: (f64, f64),
+        p: V3,
+        hint: Option<(f64, f64)>,
+    ) -> Option<(f64, f64)> {
+        let q = self.parameters(p, hint)?;
+        let Some(s) = self.surface.chart() else {
+            return Some(q);
+        };
+        let gap = |q: (f64, f64)| geom::dist(s.value(q.0, q.1), p);
+        Some(
+            across_seam(s.domain(), spans, q)
+                .and_then(|other| self.parameters(p, Some(other)))
+                .filter(|&retry| gap(q) - gap(retry) > stall_tolerance(s.control_bounds()))
+                .unwrap_or(q),
+        )
     }
 
     pub(crate) fn foot(

@@ -897,7 +897,10 @@ impl Part {
             };
             let invert = |p: V3, hint: Option<(f64, f64)>| match hint {
                 Some(q) if on_collapsed(q) => inverse.beside(p, collapsed),
-                _ if let Some(spans) = seam_spans => inverse.foot(spans, p, hint),
+                _ if let Some(spans) = seam_spans => match mesh {
+                    Some(_) => inverse.foot(spans, p, hint),
+                    None => inverse.past_seam(spans, p, hint),
+                },
                 _ => inverse.parameters(p, hint),
             };
             let in_chart = |e, edge: &'a crate::mesh::MeshEdge<'a>| {

@@ -180,6 +180,49 @@ fn revolution_area_is_independent_of_the_first_edge_at_a_pole() {
     }
 }
 
+/// #830. A point on a seam is as near from either end of the chart, so round-off must not move
+/// it across: `stretched_sphere` is a whole ellipsoid bounded by its seam used both ways, and a
+/// retry kept on any smaller distance scattered the seam over both ends and read the face as a
+/// plane. No start may do so, and none of these faces is a plane, cylinder, cone or sphere. (The
+/// lemon's rim, 0.01 mm off, must cross: see the areas above.)
+#[test]
+fn round_off_does_not_move_a_seam_or_relabel_its_face() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let ellipsoid = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/brep-conformance/stretched_sphere.step.gz");
+    let mut source = String::new();
+    std::io::Read::read_to_string(
+        &mut flate2::read::GzDecoder::new(std::fs::File::open(ellipsoid).unwrap()),
+        &mut source,
+    )
+    .unwrap();
+    let turned = source.replace("EDGE_LOOP('',(#272,#273))", "EDGE_LOOP('',(#273,#272))");
+    assert_ne!(turned, source);
+    for (start, text) in [("original", &source), ("turned", &turned)] {
+        let part = haecceity::read_step(text.as_bytes()).unwrap();
+        let [seam] = part.uv_loops(0).unwrap() else {
+            panic!("{start}: one loop")
+        };
+        // The chart's u runs from 0 to 1.
+        assert!(
+            seam.points
+                .windows(2)
+                .all(|w| (w[1].0 - w[0].0).abs() < 0.5),
+            "{start}: the seam jumps across the chart"
+        );
+        // Right, but for now by luck: both uses of the seam stand at one end (#604).
+        assert!(part.recovered(0).is_none(), "{start}");
+    }
+    for name in [
+        "lemon_tip.step",
+        "bow_apple_noisy.step",
+        "spheroid_cap_rim.step",
+    ] {
+        let part = haecceity::read_step_file(&fixtures.join(name)).unwrap();
+        assert!(part.recovered(0).is_none(), "{name}");
+    }
+}
+
 #[test]
 fn revolution_shafts_and_cone_have_analytic_mass_and_moments() {
     for (name, volume, area, centroid) in [
