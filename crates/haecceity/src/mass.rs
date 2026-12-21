@@ -1780,6 +1780,18 @@ impl<'a> SurfaceInversion<'a> {
     }
 }
 
+// Share the two trigonometric evaluations between the point and tangent.
+// Preserve the multiplication order and the frame's own coordinate sums.
+#[inline]
+fn cylinder_node(frame: &geom::Frame, radius: f64, u: f64, v: f64) -> (V3, V3, V3) {
+    let (c, s) = (u.cos(), u.sin());
+    (
+        frame.to_world([radius * c, radius * s, v]),
+        frame.dir_to_world([-radius * s, radius * c, 0.]),
+        frame.z,
+    )
+}
+
 /// The surface's point and first partials at (u, v).
 fn point_and_partials(surface: &Surface, u: f64, v: f64) -> (V3, V3, V3) {
     match surface {
@@ -1859,10 +1871,27 @@ fn uv_velocity(surface: &Surface, spans: (f64, f64), u: f64, v: f64, p: V3, c: V
         // discontinuous there (a knot of full multiplicity) is still this piece's.
         let (ua, ub) = ((u - hu).max(piece.0), (u + hu).min(piece.1 - 1e-3 * hu));
         let (va, vb) = ((v - hv).max(piece.2), (v + hv).min(piece.3 - 1e-3 * hv));
-        let (_, su_a, _) = point_and_partials(surface, ua, v);
-        let (_, su_b, _) = point_and_partials(surface, ub, v);
-        let (_, su_c, sv_c) = point_and_partials(surface, u, va);
-        let (_, su_d, sv_d) = point_and_partials(surface, u, vb);
+        // A rotated trim often leaves a nonzero foot-point residual.
+        // Plane partials are constant and cylinder partials depend only on u.
+        // Reuse them, keeping the differences and divisions even for a
+        // collapsed stencil (large parameters can round both ends together).
+        let invariant_v = matches!(surface, Surface::Plane { .. } | Surface::Cylinder { .. });
+        #[cfg(test)]
+        let invariant_v = invariant_v && !tests::GENERIC_NODES.get();
+        let (su_a, su_b, su_c, sv_c, su_d, sv_d) = if invariant_v {
+            let (a, b) = if matches!(surface, Surface::Plane { .. }) {
+                (su, su)
+            } else {
+                (surface.partials(ua, v).0, surface.partials(ub, v).0)
+            };
+            (a, b, su, sv, su, sv)
+        } else {
+            let (_, su_a, _) = point_and_partials(surface, ua, v);
+            let (_, su_b, _) = point_and_partials(surface, ub, v);
+            let (_, su_c, sv_c) = point_and_partials(surface, u, va);
+            let (_, su_d, sv_d) = point_and_partials(surface, u, vb);
+            (su_a, su_b, su_c, sv_c, su_d, sv_d)
+        };
         let along = |x: V3, y: V3, h: f64| geom::dot(r, geom::sub(y, x)) / h;
         a -= along(su_a, su_b, ub - ua);
         b -= along(su_c, su_d, vb - va);
@@ -3236,10 +3265,14 @@ impl Part {
         // On an open patch there is no need to recover the domain and
         // check for wrapping at every inner Gauss node.
         let wrap = spans.0.is_finite() || spans.1.is_finite();
-        let evaluate = |u: f64, v: f64, active: &Evaluator<'_>| {
+        let charge = || {
             #[cfg(test)]
             INTEGRAND_EVALUATIONS.with(|n| n.set(n.get() + 1));
-            spend_work()?;
+            spend_work()
+        };
+        let density = &f;
+        let evaluate = |u: f64, v: f64, active: &Evaluator<'_>| {
+            charge()?;
             let (u, v) = if wrap {
                 wrap_closed(surface, spans, (u, v))
             } else {
@@ -3591,6 +3624,9 @@ impl Part {
                 && weight.abs() * other_extent <= NEGLIGIBLE_MOTION * other.abs() * weight_extent
         };
         let split_errors = std::cell::Cell::new(0.);
+        let fixed_v = !along_v;
+        #[cfg(test)]
+        let fixed_v = fixed_v && !tests::GENERIC_NODES.get();
         let term = |u: f64, v: f64, du: f64, dv: f64, outer_weight: f64| {
             if let Some((unresolved, split)) = cheaper {
                 if negligible(du, dv, cheap_spans, true) {
@@ -3707,6 +3743,24 @@ impl Part {
                     split_errors.set(split_errors.get() + scale * error);
                 }
                 sum
+            } else if fixed_v && let Surface::Plane { frame } = evaluation_surface {
+                // Rotation can leave a tiny nonzero dv on a horizontal trim.
+                // Keep every weighted node. Resolve the surface once per line
+                // and use exactly the operations of Surface::value and partials.
+                #[cfg(test)]
+                tests::ANALYTIC_LINES.set(tests::ANALYTIC_LINES.get() + 1);
+                integrate(&cuts, |s| {
+                    charge()?;
+                    Some(density(frame.to_world([s, v, 0.]), frame.x, frame.y))
+                })?
+            } else if fixed_v && let Surface::Cylinder { frame, radius } = evaluation_surface {
+                #[cfg(test)]
+                tests::ANALYTIC_LINES.set(tests::ANALYTIC_LINES.get() + 1);
+                integrate(&cuts, |s| {
+                    charge()?;
+                    let (p, su, sv) = cylinder_node(frame, *radius, s, v);
+                    Some(density(p, su, sv))
+                })?
             } else {
                 integrate(&cuts, primitive)?
             };
@@ -6672,6 +6726,29 @@ mod tests {
         (area, INTEGRAND_EVALUATIONS.with(|n| n.get()))
     }
 
+    #[test]
+    fn tilted_probe_mass_keeps_the_generic_nodes_and_sums() {
+        let tool = crate::volume::tests::rounded_corner_tool();
+        for angle in [0_f64, 23., 45.] {
+            let (s, c) = angle.to_radians().sin_cos();
+            let tilt = [[c, 0., s, 3.], [0., 1., 0., -1.], [-s, 0., c, 2.]];
+            let run = |generic| {
+                let moved = tool.transformed(&tilt).unwrap();
+                GENERIC_NODES.set(generic);
+                ANALYTIC_LINES.set(0);
+                let result = evaluations_of(|| {
+                    (0..moved.faces.len())
+                        .map(|i| moved.face_terms(i).unwrap().map(f64::to_bits))
+                        .collect::<Vec<_>>()
+                });
+                assert_eq!(ANALYTIC_LINES.get() > 0, !generic);
+                GENERIC_NODES.set(false);
+                result
+            };
+            assert_eq!(run(false), run(true), "{angle}");
+        }
+    }
+
     fn grooved_solid() -> Part {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/fixtures/annular_face_groove.step");
@@ -6685,6 +6762,8 @@ mod tests {
     }
 
     thread_local! {
+        pub(super) static GENERIC_NODES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        pub(super) static ANALYTIC_LINES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         pub(super) static FORCE_U: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
         pub(super) static DECISION: std::cell::Cell<Option<Result<f64,&'static str>>> = const { std::cell::Cell::new(None) };
     }
