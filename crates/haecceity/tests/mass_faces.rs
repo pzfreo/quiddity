@@ -2429,11 +2429,7 @@ fn local_pcurves_choose_the_trimmed_sheet_of_a_folded_patch() {
     }
 }
 
-/// #790. S(u,v) = (u²/4, v + u/128, 1). At the left vertex the two
-/// partials are parallel. Along each straight edge meeting it, dv/dx has
-/// a square-root singularity. With v on the inside, u du/2 = dx.
-#[test]
-fn a_triangle_ending_at_the_fold_of_a_ruled_patch() {
+fn ruled_fold_triangle() -> haecceity::Part {
     let net = [0., 0., 0.25]
         .into_iter()
         .enumerate()
@@ -2449,17 +2445,48 @@ fn a_triangle_ending_at_the_fold_of_a_ruled_patch() {
     )
     .unwrap();
     let [a, b, c] = [[0.25, 0.25, 1.], [0.25, 0.75, 1.], [0., 1. / 128., 1.]];
+    spline_with_edges(
+        surface,
+        vec![unit_line(a, b), unit_line(b, c), unit_line(c, a)],
+    )
+}
+
+/// #790. S(u,v) = (u²/4, v + u/128, 1). At the left vertex the two
+/// partials are parallel. Along each straight edge meeting it, dv/dx has
+/// a square-root singularity. With v on the inside, u du/2 = dx.
+#[test]
+fn a_triangle_ending_at_the_fold_of_a_ruled_patch() {
     for moments_first in [false, true] {
-        let part = spline_with_edges(
-            surface.clone(),
-            vec![unit_line(a, b), unit_line(b, c), unit_line(c, a)],
-        );
+        let part = ruled_fold_triangle();
         if moments_first {
             relative(part.face_moments(0).unwrap().area, 1. / 16., 1e-10);
         }
         let [area, flux] = part.face_mass(0).unwrap();
         for value in [area, flux, part.face_moments(0).unwrap().area] {
             relative(value, 1. / 16., 1e-10);
+        }
+    }
+}
+
+/// #815. Round-off at the converged fold vertex grows with the coordinates.
+#[test]
+fn a_placed_triangle_ending_at_the_fold_keeps_its_area() {
+    let part = ruled_fold_triangle();
+    for scale in [1., 10., 100., 1000.] {
+        for rotate in [false, true] {
+            let mut at = haecceity::step::IDENTITY;
+            if rotate {
+                // A quarter turn about z.
+                at[0] = [0., -1., 0., 0.];
+                at[1] = [1., 0., 0., 0.];
+            }
+            for (row, shift) in at.iter_mut().zip([10., 7., 3.]) {
+                row[3] = shift * scale;
+            }
+            let moved = part.transformed(&at).unwrap();
+            let [area, _] = moved.face_mass(0).unwrap();
+            relative(area, 1. / 16., 1e-10);
+            relative(moved.face_moments(0).unwrap().area, 1. / 16., 1e-10);
         }
     }
 }

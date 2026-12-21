@@ -1347,7 +1347,13 @@ fn refuse_on_stall<T>(integrate: impl FnOnce() -> Option<T>) -> Option<T> {
 }
 
 fn stall_tolerance((lo, hi): (V3, V3)) -> f64 {
-    (1e-11 * geom::dist(lo, hi)).min(1e-9)
+    // A converged foot can lose precision when the patch is far from the origin.
+    let scale = lo
+        .into_iter()
+        .chain(hi)
+        .map(f64::abs)
+        .fold(geom::dist(lo, hi), f64::max);
+    (1e-11 * scale).min(1e-9)
 }
 
 fn foot_by(
@@ -1452,7 +1458,7 @@ fn foot_by(
     checked_foot(u, v)
 }
 
-/// A straight edge leaves a fold but the probe stayed at the endpoint (#790).
+/// A straight edge leaves a fold but the probe stayed at the endpoint or slid along its side (#790).
 /// On a single Bézier patch there are no interior knot lines to cross. Exclude
 /// the straight side the edge leaves into the patch, then bound the distance
 /// to each competing side from below by projecting its entire control polygon
@@ -4731,11 +4737,18 @@ impl Part {
                             && STALLED_FOOT.get()
                             && trim.is_none()
                             && matches!(curve, Curve::Line { .. })
-                            && i.1 == here.1
-                            && matches!(held(i.1), (false, false, _, _))
+                            // The inversion can stay at the endpoint, or slide
+                            // along its straight side during held-side refinement.
+                            // In both cases prove clearance from the endpoint.
+                            && match held(i.1) {
+                                (false, false, _, _) => i.1 == here.1,
+                                (true, false, _, _) => i.1.0 == here.1.0,
+                                (false, true, _, _) => i.1.1 == here.1.1,
+                                _ => false,
+                            }
                             && clear_of_other_sides(
                                 surface,
-                                i.1,
+                                here.1,
                                 curve.value(here.0),
                                 curve.value(inner),
                             )
