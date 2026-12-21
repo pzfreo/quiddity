@@ -1,6 +1,6 @@
-//! On an open strip with independently fitted spatial edges, the file's
+//! On a strip with independently fitted spatial edges, the file's
 //! local pcurves can supply the inverse that a corner projection cannot.
-//! Require one sheet and check the entire loop against the 3D masters.
+//! Check the rim lifts against the 3D masters on every span.
 use super::*;
 use crate::nurbs::NurbsCurve;
 
@@ -16,7 +16,7 @@ pub(super) struct Rim {
 // N_j(v) N_k(v). Combine the (j,k) and (k,j) terms. Only overlapping bases
 // contribute. Repeat with u fixed. Each rational curve is then monotone
 // in its cone (positive weights preserve the order of scalar controls).
-fn single_sheet(s: &NurbsSurface) -> Option<()> {
+pub(super) fn single_sheet(s: &NurbsSurface) -> Option<()> {
     let rows = &s.control_points;
     let (n, m) = (rows.len(), rows[0].len());
     let o = rows[0][0];
@@ -118,6 +118,18 @@ fn check_lift(s: &NurbsSurface, pc: &Curve, c: &NurbsCurve, tolerance: f64) -> O
         }
         _ => return None,
     };
+    lift_error(s, pc, c, tolerance, knots, degree)
+}
+
+fn lift_error(
+    s: &NurbsSurface,
+    pc: &Curve,
+    c: &NurbsCurve,
+    tolerance: f64,
+    mut knots: Vec<f64>,
+    degree: usize,
+) -> Option<f64> {
+    let (a, b) = c.domain();
     knots.retain(|&x| x >= a && x <= b);
     knots.sort_by(f64::total_cmp);
     knots.dedup();
@@ -155,15 +167,120 @@ impl Rim {
         4. * self.discrepancy <= 1e-10 * area.abs()
     }
 
+    // Two closed rims may each be split at unrelated vertices. The seam
+    // occurs twice with opposite senses, so its spatial path cancels.
+    // Require identical end columns and one uninterrupted traversal of
+    // each rim, checking every segment against its own spatial master.
+    fn segmented(part: &Part, face: usize, s: &NurbsSurface, tolerance: f64) -> Option<Self> {
+        let edges = &part.faces[face].loops[0].edges;
+        let rows = &s.control_points;
+        if rows.first() != rows.last() || s.weights.first() != s.weights.last() {
+            return None;
+        }
+        let (u0, u1, v0, v1) = s.domain();
+        let mut uses = std::collections::BTreeSet::new();
+        let &(seam, _) = edges.iter().find(|&&(e, _)| !uses.insert(e))?;
+        if !edges.contains(&(seam, true)) || !edges.contains(&(seam, false)) {
+            return None;
+        }
+        let mut rim = Self::default();
+        let mut direction = None;
+        let mut joins = 0;
+        for &(e, forward) in edges {
+            let edge = &part.edges[e];
+            if part.measure_trims.contains_key(&e) || edge.is_closed() {
+                return None;
+            }
+            if e == seam {
+                joins += 1;
+                // Fill in the cut in parameter space after reading the rim direction.
+                continue;
+            }
+            let Curve::Nurbs(c) = &edge.curve else {
+                return None;
+            };
+            let mut choices = part.file_pcurves(face).iter().filter(|(id, _)| *id == e);
+            let pc = preferred::raw_param_curve(&choices.next()?.1)?;
+            let Curve::Line { origin, dir } = pc else {
+                return None;
+            };
+            let (a, b) = c.domain();
+            let order = |sense| if sense { (a, b) } else { (b, a) };
+            let (x, y) = order(edge.same_sense);
+            if choices.next().is_some()
+                || !polynomial(c)
+                || part.edge_interval(e) != (x, y)
+                || dir != [1., 0., 0.]
+                || origin[0] != 0.
+                || (origin[1] != v0 && origin[1] != v1)
+                || a < u0
+                || b > u1
+                || geom::dist(c.value(x), edge.start) > tolerance
+                || geom::dist(c.value(y), edge.end) > tolerance
+            {
+                return None;
+            }
+            let (a, b) = order(forward == edge.same_sense);
+            let positive = (a < b) == (origin[1] == v0);
+            if *direction.get_or_insert(positive) != positive {
+                return None;
+            }
+            let mut knots = c.breaks();
+            knots.extend(breaks(&s.knots_u, s.degree_u));
+            rim.discrepancy += lift_error(s, &pc, c, tolerance, knots, s.degree_u)?;
+            rim.paths.push((pc, a, b));
+        }
+        if joins != 2 {
+            return None;
+        }
+        for (i, &(e, forward)) in edges.iter().enumerate() {
+            if e == seam {
+                let edge = &part.edges[e];
+                let (p, q) = if forward {
+                    (edge.start, edge.end)
+                } else {
+                    (edge.end, edge.start)
+                };
+                let ends = (rows[0][0], rows[0][s.degree_v]);
+                let up = (p, q) == ends;
+                if !up && (q, p) != ends {
+                    return None;
+                }
+                let u = if up == direction? { u1 } else { u0 };
+                let (a, b) = if up { (v0, v1) } else { (v1, v0) };
+                rim.paths.insert(
+                    i,
+                    (
+                        Curve::Line {
+                            origin: [u, 0., 0.],
+                            dir: [0., 1., 0.],
+                        },
+                        a,
+                        b,
+                    ),
+                );
+            }
+        }
+        rim.joined()
+    }
+
+    fn joined(self) -> Option<Self> {
+        for i in 0..self.paths.len() {
+            let (c, _, b) = &self.paths[i];
+            let (d, a, _) = &self.paths[(i + 1) % self.paths.len()];
+            if c.value(*b) != d.value(*a) {
+                return None;
+            }
+        }
+        Some(self)
+    }
+
     pub(super) fn checked(part: &Part, face: usize, s: &NurbsSurface) -> Option<Self> {
         let fc = &part.faces[face];
         if fc.loops.len() != 1
-            || fc.loops[0].edges.len() != 4
-            || part.file_pcurves(face).len() != 4
             || s.control_points[0].len() != s.degree_v + 1
             || s.degree_u > 3
             || s.degree_v > 3
-            || closed_spans(&fc.surface) != (f64::INFINITY, f64::INFINITY)
         {
             return None;
         }
@@ -171,9 +288,19 @@ impl Rim {
         if !(min > 0. && s.weights.iter().flatten().all(|&w| w <= 2. * min)) {
             return None;
         }
-        single_sheet(s)?;
         let (lo, hi) = s.control_bounds();
         let tolerance = part.file_uncertainty()?.min(1e-10 * geom::dist(lo, hi));
+        let (u, v) = closed_spans(&fc.surface);
+        if v.is_finite() {
+            return None;
+        }
+        if u.is_finite() {
+            return Self::segmented(part, face, s, tolerance);
+        }
+        if fc.loops[0].edges.len() != 4 || part.file_pcurves(face).len() != 4 {
+            return None;
+        }
+        single_sheet(s)?;
         let mut rim = Self::default();
         let edges = &fc.loops[0].edges;
         for (i, &(e, forward)) in edges.iter().enumerate() {
@@ -211,13 +338,6 @@ impl Rim {
             };
             rim.paths.push((pc, a, b));
         }
-        for i in 0..4 {
-            let (c, _, b) = &rim.paths[i];
-            let (d, a, _) = &rim.paths[(i + 1) % 4];
-            if c.value(*b) != d.value(*a) {
-                return None;
-            }
-        }
-        Some(rim)
+        rim.joined()
     }
 }
