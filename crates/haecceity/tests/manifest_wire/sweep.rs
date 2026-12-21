@@ -385,14 +385,22 @@ fn placed_limits() {
         } else {
             file
         };
+        if kind == "faces" {
+            // Deliberately not the whole read's limit (#810): a selected read
+            // of one product stays small, as in assembly_layout::scale_200mb.
+            let m = scan_file(&beyond).unwrap();
+            let placed: usize = m
+                .instances
+                .iter()
+                .map(|i| m.product(&i.product).unwrap().faces.len())
+                .sum();
+            assert!(placed > haecceity::step::limits::FACES, "{placed}");
+            continue;
+        }
         let Err(e) = scan_file(&beyond) else {
             panic!("missed {kind} limit")
         };
-        assert!(
-            e.to_string()
-                .contains(if kind == "faces" { "faces" } else { "instance" }),
-            "{kind}: {e}"
-        );
+        assert!(e.to_string().contains("instance"), "{kind}: {e}");
     }
 }
 

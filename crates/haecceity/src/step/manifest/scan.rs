@@ -1303,13 +1303,12 @@ fn second_pass(
 
 struct PlacementWalk<'a, 'b, G: RecordGraph> {
     ids: &'a FileIds<'b, G>,
-    product_index: HashMap<u64, (usize, usize)>,
+    product_index: HashMap<u64, usize>,
     seen: Vec<bool>,
     order: Vec<usize>,
     instances: Vec<Instance>,
     visited: usize,
     solids: usize,
-    faces: usize,
     limit: usize,
     to_mm: f64,
 }
@@ -1336,7 +1335,7 @@ impl<G: RecordGraph> PlacementWalk<'_, '_, G> {
         }
         let definition = self.ids.id(def.key())?;
         if solids > 0 || def.surface_models().next().is_some() {
-            let &(p, faces) = self
+            let &p = self
                 .product_index
                 .get(&definition)
                 .ok_or_else(|| failure(format!("product #{definition} has no topology roots")))?;
@@ -1344,7 +1343,6 @@ impl<G: RecordGraph> PlacementWalk<'_, '_, G> {
                 self.seen[p] = true;
                 self.order.push(p);
             }
-            self.faces += faces;
             self.instances.push(Instance {
                 product: format!("p{p}"),
                 path: path.clone(),
@@ -1398,7 +1396,7 @@ fn place_products(
         product_index: products
             .iter()
             .enumerate()
-            .map(|(i, p)| (p.product_definition, (i, p.faces.len())))
+            .map(|(i, p)| (p.product_definition, i))
             .collect(),
         seen: vec![false; products.len()],
         order: Vec::new(),
@@ -1406,17 +1404,10 @@ fn place_products(
         visited: 0,
         limit: options.instance_limit.min(INSTANCE_LIMIT),
         solids: 0,
-        faces: 0,
         to_mm: units.length.as_ref().map_or(1.0, |u| u.to_si * 1000.0),
     };
     for root in scene.root_definitions() {
         walk.visit(root, IDENTITY, &mut Vec::new())?;
-    }
-    if walk.faces > limits::FACES {
-        return Err(StepError::Limit(format!(
-            "more than {} faces across the placed instances",
-            limits::FACES
-        )));
     }
     if walk.order.len() != products.len() {
         let missing = walk.seen.iter().position(|seen| !*seen).unwrap_or_default();
