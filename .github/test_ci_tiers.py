@@ -58,6 +58,23 @@ class CiTiersTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, r"src/cli\.rs:1: uncovered"):
                 check_source_aliases(root, ["src/cli.rs"])
 
+    def test_a_library_test_module_under_tests_selects_the_library(self):
+        lib = ("haecceity", "step::manifest::wire::differential::agrees")
+        helper = ("haecceity::manifest_oracle", "a_long_test")
+        other = ("haecceity", "volume::tests::slow")
+        differential = "crates/haecceity/tests/manifest_wire/differential.rs"
+        self.assertEqual(touched_tests({lib, helper, other}, [differential]), {lib, helper})
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            owner = root / "crates/haecceity/src/step/manifest/wire.rs"
+            owner.parent.mkdir(parents=True)
+            attr = '#[path = "../../../tests/manifest_wire/differential.rs"]\n'
+            owner.write_text(attr + "mod differential;\n")
+            check_source_aliases(root, ["crates/haecceity/src/step/manifest/wire.rs"])
+            owner.write_text(attr + "mod renamed;\n")
+            with self.assertRaisesRegex(ValueError, r"wire\.rs:1: uncovered"):
+                check_source_aliases(root, ["crates/haecceity/src/step/manifest/wire.rs"])
+
     def test_coverage_rejects_a_gap_in_either_inventory(self):
         fast = ("quiddity", "fast")
         slow = ("quiddity", "slow")

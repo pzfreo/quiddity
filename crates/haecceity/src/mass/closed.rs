@@ -434,7 +434,7 @@ pub(super) fn integrate_spindle<const N: usize>(
     )
 }
 
-fn integrate_rectangle<const N: usize>(
+pub(super) fn integrate_rectangle<const N: usize>(
     u_knots: &[f64],
     v_knots: &[f64],
     affine_cone: bool,

@@ -1844,7 +1844,34 @@ pub(super) struct FaceMass {
 enum BoundaryMethod {
     Projected,
     CertifiedPatch,
+    Rectangle(Rectangle),
     Declared,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rectangle {
+    FullPatch,
+    MeridianSector([u8; 2]),
+}
+
+impl Rectangle {
+    fn integrate<const N: usize>(
+        self,
+        surface: &Surface,
+        f: impl Fn(V3, V3, V3) -> [f64; N],
+    ) -> Option<[f64; N]> {
+        match self {
+            Self::FullPatch => patch::integrate(surface, f),
+            Self::MeridianSector([lo, hi]) => closed::integrate_rectangle(
+                &[0., 1., 2., 3., 4.][lo as usize..=hi as usize],
+                &[0., 1., 2.],
+                false,
+                |u, v| point_and_partials(surface, u, v),
+                f,
+                Components::Prefix(N),
+            ),
+        }
+    }
 }
 
 impl FaceMass {
@@ -2352,7 +2379,32 @@ impl Part {
     /// The face's mass as `integrate` publishes it, keeping the directions its loops took
     /// for the side net ([`Part::net_refusal`]).
     fn publish_face_mass(&self, face: usize, integrate: impl FnOnce() -> FaceMass) -> FaceMass {
-        let (mass, recorded) = net::recording(face, integrate);
+        // Both standalone and shared moment queries finish all ordinary mass
+        // attempts here. Only a refusal can select the rectangle fallback.
+        let (mass, recorded) = net::recording(face, || {
+            let mass = integrate();
+            if mass.terms.is_none()
+                && !work_exhausted()
+                && let Some((region, dir)) = self
+                    .fallback_patch_direction(face)
+                    .map(|dir| (Rectangle::FullPatch, dir))
+                    .or_else(|| {
+                        self.meridian_sector(face)
+                            .map(|(bounds, dir)| (Rectangle::MeridianSector(bounds), dir))
+                    })
+                && let Some(terms) = region
+                    .integrate(&self.faces[face].surface, mass_density)
+                    .and_then(valid_mass)
+            {
+                net::restart_directions(face);
+                net::record_direction(face, 0, dir);
+                return FaceMass {
+                    terms: Some(terms),
+                    method: BoundaryMethod::Rectangle(region),
+                };
+            }
+            mass
+        });
         let _ = self.cache[face].sides.set(recorded);
         mass
     }
@@ -2508,10 +2560,13 @@ impl Part {
         {
             return Some(sum);
         }
-        if attempted {
+        if attempted && !matches!(choice.method, BoundaryMethod::Rectangle(_)) {
             return shared.map(|y| std::array::from_fn(|k| y[k]));
         }
-        let boundary = if choice.method != BoundaryMethod::Projected {
+        let boundary = if matches!(
+            choice.method,
+            BoundaryMethod::Declared | BoundaryMethod::CertifiedPatch
+        ) {
             Some(self.declared_boundary(face)?)
         } else {
             None
@@ -2570,6 +2625,13 @@ impl Part {
         observed: &mut Option<FaceMass>,
         remember: bool,
     ) -> Option<[f64; N]> {
+        // A moment query can arrive first, or request a translated carrier.
+        // In both cases reuse the rectangle selected by canonical mass.
+        if let Some(BoundaryMethod::Rectangle(region)) =
+            self.cache[face].mass.get().map(|m| m.method)
+        {
+            return region.integrate(local_surface.unwrap_or(&self.faces[face].surface), f);
+        }
         if let Some(surface) = self.closed_spline(face) {
             net::record_geometric(face);
             let sheet = self.circular_sheet(face, surface);

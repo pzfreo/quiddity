@@ -52,6 +52,9 @@ SOURCE_ALIASES = {
     "crates/haecceity/src/pmi/notes_view.rs": "pmi::write::notes_view",
     "crates/haecceity/src/pmi/source_presentation.rs": "pmi::write::source_presentation",
     "crates/haecceity/src/pmi/upgrade.rs": "pmi::write::upgrade",
+    "crates/haecceity/src/step/manifest/reader_table.rs": "step::manifest::wire::table",
+    # A unit-test module of the library kept under tests/.
+    "crates/haecceity/tests/manifest_wire/differential.rs": "step::manifest::wire::differential",
     "crates/haecceity/src/volume_witness_tests.rs": "volume::witness_tests",
 }
 
@@ -199,6 +202,9 @@ def covered_path_module(owner, target, name):
     if not target.endswith(".rs"):
         return False
     crate, parts = workspace_path(owner)
+    if target in SOURCE_ALIASES and parts[0] == "src":
+        _, prefix = source_selector(owner, crate, parts[1:])
+        return source_selector(target, crate, ()) == (crate, prefix + name + "::")
     target_crate, target_parts = workspace_path(target)
     if crate != target_crate or len(target_parts) < 2 or parts[0] != target_parts[0]:
         return False
@@ -257,6 +263,8 @@ def touched_tests(tests, paths):
         if len(parts) < 2:
             continue
         directory, module = parts[0], parts[1:]
+        if directory == "tests" and filename in SOURCE_ALIASES:
+            prefixes.add(source_selector(filename, crate, module))
         if directory == "tests":
             if crate == "quiddity" and module[0] == "internal":
                 prefixes.add((crate, internal_prefix(module)))

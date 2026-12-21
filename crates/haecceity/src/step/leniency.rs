@@ -7,31 +7,99 @@ use std::collections::{HashMap, HashSet};
 /// BREP_WITH_VOIDS id -> original plain shell id at each void position, if any.
 pub(super) type PlainVoids = HashMap<u64, Vec<Option<u64>>>;
 
+/// step-io's scene silently skips complex face references. Rewrite only the
+/// exact external mapping, keeping the instance number and all four values.
+pub(super) fn mapped_face(parts: &[step_io::parser::RawEntityPart]) -> Option<RawEntity> {
+    if !parts.iter().any(|p| p.name == "FACE_SURFACE") {
+        return None;
+    }
+    let mut leaves: Vec<_> = parts
+        .iter()
+        .filter(|p| p.name != "GEOMETRIC_REPRESENTATION_ITEM" || !p.attributes.is_empty())
+        .map(|p| (p.name.as_str(), p.attributes.as_slice()))
+        .collect();
+    leaves.sort_unstable_by_key(|p| p.0);
+    let (kind, rest) = match leaves.as_slice() {
+        [("ADVANCED_FACE", []), rest @ ..] => ("ADVANCED_FACE", rest),
+        rest => ("FACE_SURFACE", rest),
+    };
+    let [
+        ("FACE", [bounds]),
+        ("FACE_SURFACE", [surface, sense]),
+        ("REPRESENTATION_ITEM", [name]),
+        ("TOPOLOGICAL_REPRESENTATION_ITEM", []),
+    ] = rest
+    else {
+        return None;
+    };
+    let attrs = [name, bounds, surface, sense].map(crate::p21::attribute_from_step_io_ref);
+    Some(simple(kind, attrs.into()))
+}
+
 /// A candidate only. The assembled shell still has to pass `orient`.
 pub(super) fn plain_shell(graph: &impl RecordGraph, target: u64) -> bool {
     graph.kind(target) == Some("CLOSED_SHELL")
 }
 
+pub(super) fn exact_real(n: i64) -> bool {
+    // Compare in i128 so a rounded i64::MAX cannot saturate back to itself.
+    (n as f64) as i128 == i128::from(n)
+}
+
 /// step-io already normalizes scalar REALs and missing required labels. Its
 /// list reader is strict. Follow only declared aggregate and defined types,
 /// never infer a type from a neighbour, a SELECT or the spelling of a value.
-fn real_members(value: &mut A, ty: Ty) {
-    match (&mut *value, ty) {
-        (A::List(items), Ty::Aggregate(list)) => {
-            for item in items {
-                real_members(item, list.of);
+pub(super) fn real_lists(name: &str, complex: bool) -> Vec<Option<usize>> {
+    fn depth(ty: Ty) -> Option<usize> {
+        match ty {
+            Ty::Real => Some(0),
+            Ty::Aggregate(list) => Some(1 + depth(list.of)?),
+            Ty::Named(name) => match &TARGET.type_decl(name)?.def {
+                TypeDef::Defined(base) => depth(*base),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+    if complex {
+        TARGET.entity(name).map_or_else(Vec::new, |e| {
+            e.attributes.iter().map(|a| depth(a.ty)).collect()
+        })
+    } else {
+        TARGET
+            .explicit_attributes(name)
+            .unwrap_or_default()
+            .iter()
+            .map(|s| {
+                if !s.derived && s.redeclared.is_empty() {
+                    depth(s.ty)
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+}
+
+fn repair_lists(name: &str, complex: bool, attributes: &mut [A]) {
+    fn promote(value: &mut A, depth: usize) {
+        match value {
+            A::List(items) if depth > 0 => {
+                for item in items {
+                    promote(item, depth - 1);
+                }
+            }
+            A::Integer(n) if depth == 0 && exact_real(*n) => *value = A::Real(*n as f64),
+            _ => {}
+        }
+    }
+    let depths = real_lists(name, complex);
+    if attributes.len() == depths.len() {
+        for (value, depth) in attributes.iter_mut().zip(depths) {
+            if let Some(n @ 1..) = depth {
+                promote(value, n);
             }
         }
-        (value, Ty::Named(name)) => {
-            if let Some(TypeDef::Defined(base)) = TARGET.type_decl(name).map(|d| &d.def) {
-                real_members(value, *base);
-            }
-        }
-        // Compare in i128 so a rounded i64::MAX cannot saturate back to itself.
-        (A::Integer(n), Ty::Real) if (*n as f64) as i128 == i128::from(*n) => {
-            *value = A::Real(*n as f64);
-        }
-        _ => {}
     }
 }
 
@@ -39,7 +107,7 @@ pub(super) fn repair(
     bytes: &[u8],
     graph: &impl RecordGraph,
     report: &step_io::Report,
-    source_max: u64,
+    (source_max, reserved): (u64, Option<u64>),
 ) -> Option<(Vec<u8>, PlainVoids)> {
     let mut edit = Edit::new();
     let mut plain = PlainVoids::new();
@@ -83,33 +151,10 @@ pub(super) fn repair(
             }
             RawEntity::Simple {
                 name, attributes, ..
-            } => {
-                let Some(slots) = TARGET.explicit_attributes(name) else {
-                    continue;
-                };
-                if slots.len() == attributes.len() {
-                    for (value, slot) in attributes.iter_mut().zip(slots) {
-                        if matches!(value, A::List(_))
-                            && !slot.derived
-                            && slot.redeclared.is_empty()
-                        {
-                            real_members(value, slot.ty);
-                        }
-                    }
-                }
-            }
+            } => repair_lists(name, false, attributes),
             RawEntity::Complex { parts, .. } => {
                 for part in parts {
-                    let Some(entity) = TARGET.entity(&part.name) else {
-                        continue;
-                    };
-                    if entity.attributes.len() == part.attributes.len() {
-                        for (value, attr) in part.attributes.iter_mut().zip(entity.attributes) {
-                            if matches!(value, A::List(_)) {
-                                real_members(value, attr.ty);
-                            }
-                        }
-                    }
+                    repair_lists(&part.name, true, &mut part.attributes);
                 }
             }
         }
@@ -120,10 +165,13 @@ pub(super) fn repair(
     if edit.is_empty() {
         return None;
     }
-    let doc = Document::parse(bytes.to_vec()).ok()?;
+    let doc = Document::for_repair(bytes.to_vec()).ok()?;
     let written = doc.apply_above(&edit, source_max).ok()?;
     // An added wrapper must not accidentally resolve an existing dangling reference.
-    let free = written.ids.values().all(|&id| doc.referrers(id).is_empty());
+    let free = written
+        .ids
+        .values()
+        .all(|&id| Some(id) != reserved && doc.referrers(id).is_empty());
     free.then_some((written.bytes, plain))
 }
 

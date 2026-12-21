@@ -478,6 +478,53 @@ pub fn validate_document(doc: &Document) -> Vec<Violation> {
     TARGET.validate_document(doc)
 }
 
+fn reference_leaf(mut ty: Ty) -> Ty {
+    loop {
+        match ty {
+            Ty::Aggregate(a) => ty = a.of,
+            Ty::Named(n)
+                if let Some(TypeDef::Defined(inner)) = TARGET.type_decl(n).map(|t| &t.def) =>
+            {
+                ty = *inner
+            }
+            _ => return ty,
+        }
+    }
+}
+
+/// Same extra AP242 test as complex_reference_drops, for one wire reference.
+#[cfg(feature = "manifest")]
+pub(crate) fn complex_slot_fits(
+    owner: Option<Vec<&str>>,
+    name: &str,
+    i: usize,
+    target: Vec<String>,
+) -> bool {
+    let slots = if let Some(parts) = owner {
+        let Some(e) = TARGET.entity(name) else {
+            return true;
+        };
+        let set = parts
+            .iter()
+            .filter_map(|n| TARGET.entity(n))
+            .flat_map(|e| TARGET.closure_of(e))
+            .collect();
+        TARGET.own_slots(e, &set)
+    } else {
+        TARGET.explicit_attributes(name).unwrap_or_default()
+    };
+    let Some(slot) = slots.get(i) else {
+        return true;
+    };
+    let lookup = |_| Some(target.clone());
+    let mut checker = Checker::new(TARGET, &lookup);
+    let mut errors = Vec::new();
+    for &ty in std::iter::once(&slot.ty).chain(&slot.redeclared) {
+        checker.value(&Param::EntityRef(0), reference_leaf(ty), "", &mut errors);
+    }
+    !errors.iter().any(|p| p.kind == Kind::Reference)
+}
+
 /// Fill step-io 0.3's slot-wide `complex_ok` gap without imposing full AP242
 /// conformance on legacy input. Only incompatible complex references are reported;
 /// simple references, normalization, and unsupported entities remain step-io's policy.
@@ -500,21 +547,11 @@ pub(crate) fn complex_reference_drops(graph: &impl crate::step::RecordGraph) -> 
     fn check_refs(
         checker: &mut Checker<'_>,
         value: &Param,
-        mut ty: Ty,
+        ty: Ty,
         ids: &HashSet<u64>,
         problems: &mut Vec<Problem>,
     ) {
-        loop {
-            match ty {
-                Ty::Aggregate(a) => ty = a.of,
-                Ty::Named(n)
-                    if let Some(TypeDef::Defined(inner)) = TARGET.type_decl(n).map(|t| &t.def) =>
-                {
-                    ty = *inner
-                }
-                _ => break,
-            }
-        }
+        let ty = reference_leaf(ty);
         match value {
             Param::EntityRef(id) if ids.contains(id) => checker.value(value, ty, "", problems),
             Param::List(items) => items
