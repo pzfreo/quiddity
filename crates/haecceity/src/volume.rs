@@ -1382,23 +1382,36 @@ fn measured_in_frame(
             geom::add(geom::scale(frame.z, h), geom::scale(frame.x, s)),
             geom::scale(frame.y, start),
         );
-        let probed = match (probe, active, &tool_section) {
-            (_, _, Some(c)) => Some(c.intervals(h, s, start)),
-            (Probe::Solid(p), Some(st), _) => intervals_on(p, origin, frame.y, reach, Some(st)),
-            _ => probe.intervals(origin, frame.y, reach),
-        };
-        // A supporting circle can put a break well outside the trimmed
-        // probe. Without an interval in the probe neither material nor
-        // air can contribute, whatever the line meets elsewhere.
-        if curved && probed.as_ref().is_some_and(|spans| spans.is_empty()) {
-            return [0.; 2];
-        }
-        let material = if let Some(c) = &section {
-            Some(c.intervals(h, s, start))
-        } else if members.is_empty() {
-            probe_intervals_on(rays, origin, frame.y, reach, active, ranged.as_ref())
+        let (probed, material) = if let Probe::Solid(p) = probe
+            && inset > 0.
+            && curved
+            && members.is_empty()
+            && section.is_none()
+            && tool_section.is_none()
+        {
+            // Along the run of a swept profile a sideways nudge can
+            // cross a wall and change the chord by the entire depth.
+            traced_intervals(p, Some(rays), origin, frame.y, reach).unzip()
         } else {
-            union_on(members, origin, frame.y, reach, active)
+            let probed = match (probe, active, &tool_section) {
+                (_, _, Some(c)) => Some(c.intervals(h, s, start)),
+                (Probe::Solid(p), Some(st), _) => intervals_on(p, origin, frame.y, reach, Some(st)),
+                _ => probe.intervals(origin, frame.y, reach),
+            };
+            // A supporting circle can put a break well outside the trimmed
+            // probe. Without an interval in the probe neither material nor
+            // air can contribute, whatever the line meets elsewhere.
+            if curved && probed.as_ref().is_some_and(|spans| spans.is_empty()) {
+                return [0.; 2];
+            }
+            let material = if let Some(c) = &section {
+                Some(c.intervals(h, s, start))
+            } else if members.is_empty() {
+                probe_intervals_on(rays, origin, frame.y, reach, active, ranged.as_ref())
+            } else {
+                union_on(members, origin, frame.y, reach, active)
+            };
+            (probed, material)
         };
         let (Some(material), Some(probed)) = (material, probed) else {
             if let Some(s) = active {
@@ -2390,9 +2403,8 @@ fn probe_intervals_on(
 /// the crossing outside their trims, or each claim it. Between breaks the length varies
 /// continuously, so a line that near stands for the one asked (breaks closer than the floor put
 /// Gauss points that near a corner: a probe inset 1e-6 from a face's plane has its vertices
-/// 1e-6 from the face's). The nudge is square to the line, so the hits keep their place along
-/// it and line up with the other shape's unnudged intervals. `None` when a face the line meets
-/// cannot be intersected, or the parity is still odd after the nudges.
+/// 1e-6 from the face's). `None` when a face the line meets cannot be intersected, or the parity
+/// is still odd after the nudges.
 fn intervals_on(
     rays: &RayCaster<'_>,
     origin: V3,
@@ -2435,6 +2447,19 @@ fn intervals_on(
         }
         return Some(kept.chunks(2).map(|c| (c[0].0, c[1].0)).collect());
     }
+    Some(traced_intervals(rays, None, origin, dir, reach)?.0)
+}
+
+/// For the inset of two traced solids, retry both on the same line (#823).
+/// If a retry steps out of a resolved probe chord, try the other side
+/// instead. Losing that chord cannot establish absence of material.
+fn traced_intervals(
+    probe: &RayCaster<'_>,
+    solid: Option<&RayCaster<'_>>,
+    origin: V3,
+    dir: V3,
+    reach: f64,
+) -> Option<(Vec<Span>, Vec<Span>)> {
     // A fixed skew direction with its part along the line removed; the second candidate
     // serves a line running along the first.
     let square = |v: V3| geom::sub(v, geom::scale(dir, geom::dot(v, dir)));
@@ -2443,9 +2468,7 @@ fn intervals_on(
         .into_iter()
         .max_by(|a, b| geom::norm(*a).total_cmp(&geom::norm(*b)))
         .and_then(geom::unit)?;
-    const NUDGES: [f64; 7] = [0.0, 1e-9, 2e-9, 3e-9, 1e-7, 3e-7, COORD_FLOOR];
-    for nudge in NUDGES {
-        let o = geom::add(origin, geom::scale(side, nudge));
+    let crossings = |rays: &RayCaster<'_>, o| {
         let hits = rays.trimmed_hits(o, dir, reach)?;
         let mut ts: Vec<f64> = Vec::with_capacity(hits.len());
         for h in hits {
@@ -2453,8 +2476,45 @@ fn intervals_on(
                 ts.push(h.t);
             }
         }
-        if ts.len().is_multiple_of(2) {
-            return Some(ts.chunks(2).map(|c| (c[0], c[1])).collect());
+        Some(ts)
+    };
+    let pairs = |ts: &[f64]| {
+        let (pairs, rest) = ts.as_chunks::<2>();
+        rest.is_empty()
+            .then(|| pairs.iter().map(|&[a, b]| (a, b)).collect::<Vec<_>>())
+    };
+    const NUDGES: [f64; 7] = [0.0, 1e-9, 2e-9, 3e-9, 1e-7, 3e-7, COORD_FLOOR];
+    let mut original: Option<Vec<Span>> = None;
+    for nudge in NUDGES {
+        let opposite = (solid.is_some() && nudge != 0.).then_some(-nudge);
+        for offset in std::iter::once(nudge).chain(opposite) {
+            // Keep the usual probe retry order until it has a chord.
+            if offset < 0. && original.is_none() {
+                continue;
+            }
+            let o = geom::add(origin, geom::scale(side, offset));
+            let Some(probed) = pairs(&crossings(probe, o)?) else {
+                continue;
+            };
+            let Some(rays) = solid else {
+                return Some((probed, Vec::new()));
+            };
+            if let Some(first) = &original
+                && (first.len() != probed.len()
+                    || first
+                        .iter()
+                        .zip(&probed)
+                        .any(|(&(a, b), &(c, d))| b <= c || d <= a))
+            {
+                continue;
+            }
+            if probed.is_empty() {
+                return Some((probed, Vec::new()));
+            }
+            if let Some(material) = pairs(&crossings(rays, o)?) {
+                return Some((probed, material));
+            }
+            original.get_or_insert(probed);
         }
     }
     None
