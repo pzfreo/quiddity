@@ -1827,6 +1827,18 @@ impl<'a> SurfaceInversion<'a> {
     }
 }
 
+// Share the two trigonometric evaluations between the point and tangent.
+// Preserve the multiplication order and the frame's own coordinate sums.
+#[inline]
+fn cylinder_node(frame: &geom::Frame, radius: f64, u: f64, v: f64) -> (V3, V3, V3) {
+    let (c, s) = (u.cos(), u.sin());
+    (
+        frame.to_world([radius * c, radius * s, v]),
+        frame.dir_to_world([-radius * s, radius * c, 0.]),
+        frame.z,
+    )
+}
+
 /// The surface's point and first partials at (u, v).
 fn point_and_partials(surface: &Surface, u: f64, v: f64) -> (V3, V3, V3) {
     match surface {
@@ -1906,10 +1918,27 @@ fn uv_velocity(surface: &Surface, spans: (f64, f64), u: f64, v: f64, p: V3, c: V
         // discontinuous there (a knot of full multiplicity) is still this piece's.
         let (ua, ub) = ((u - hu).max(piece.0), (u + hu).min(piece.1 - 1e-3 * hu));
         let (va, vb) = ((v - hv).max(piece.2), (v + hv).min(piece.3 - 1e-3 * hv));
-        let (_, su_a, _) = point_and_partials(surface, ua, v);
-        let (_, su_b, _) = point_and_partials(surface, ub, v);
-        let (_, su_c, sv_c) = point_and_partials(surface, u, va);
-        let (_, su_d, sv_d) = point_and_partials(surface, u, vb);
+        // A rotated trim often leaves a nonzero foot-point residual.
+        // Plane partials are constant and cylinder partials depend only on u.
+        // Reuse them, keeping the differences and divisions even for a
+        // collapsed stencil (large parameters can round both ends together).
+        let invariant_v = matches!(surface, Surface::Plane { .. } | Surface::Cylinder { .. });
+        #[cfg(test)]
+        let invariant_v = invariant_v && !tests::GENERIC_NODES.get();
+        let (su_a, su_b, su_c, sv_c, su_d, sv_d) = if invariant_v {
+            let (a, b) = if matches!(surface, Surface::Plane { .. }) {
+                (su, su)
+            } else {
+                (surface.partials(ua, v).0, surface.partials(ub, v).0)
+            };
+            (a, b, su, sv, su, sv)
+        } else {
+            let (_, su_a, _) = point_and_partials(surface, ua, v);
+            let (_, su_b, _) = point_and_partials(surface, ub, v);
+            let (_, su_c, sv_c) = point_and_partials(surface, u, va);
+            let (_, su_d, sv_d) = point_and_partials(surface, u, vb);
+            (su_a, su_b, su_c, sv_c, su_d, sv_d)
+        };
         let along = |x: V3, y: V3, h: f64| geom::dot(r, geom::sub(y, x)) / h;
         a -= along(su_a, su_b, ub - ua);
         b -= along(su_c, su_d, vb - va);
@@ -2522,9 +2551,36 @@ impl Part {
             .terms
     }
 
+    // Coincident ends or zero signed area alone do not prove a point.
+    fn point_loop(&self, lp: &crate::brep::Loop, trim: Option<&DeclaredBoundary>) -> bool {
+        let Some(&(first, _)) = lp.edges.first() else {
+            return lp.vertex.is_some();
+        };
+        let p = self.edges[first].start;
+        lp.edges.iter().all(|&(e, _)| {
+            let edge = &self.edges[e];
+            if edge.start != p || edge.end != p || trim.is_some_and(|b| b.edges.contains_key(&e)) {
+                return false;
+            }
+            match &edge.curve {
+                Curve::Line { .. } => true,
+                Curve::Nurbs(c) => c.control_points().iter().all(|&q| q == p),
+                _ => false,
+            }
+        })
+    }
+
     /// The face's mass as `integrate` publishes it, keeping the directions its loops took
     /// for the side net ([`Part::net_refusal`]).
     fn publish_face_mass(&self, face: usize, integrate: impl FnOnce() -> FaceMass) -> FaceMass {
+        let fc = &self.faces[face];
+        if matches!(fc.surface, Surface::Plane { .. })
+            && !fc.loops.is_empty()
+            && fc.loops.iter().all(|lp| self.point_loop(lp, None))
+            && self.declared_boundary(face).is_none()
+        {
+            return FaceMass::legacy(Some([0.; 5]));
+        }
         // Both standalone and shared moment queries finish all ordinary mass
         // attempts here. Only a refusal can select the rectangle fallback.
         let (mass, recorded) = net::recording(face, || {
@@ -2798,11 +2854,14 @@ impl Part {
         remember: bool,
     ) -> Option<[f64; N]> {
         // A moment query can arrive first, or request a translated carrier.
-        // In both cases reuse the rectangle selected by canonical mass.
-        if let Some(BoundaryMethod::Rectangle(region)) =
-            self.cache[face].mass.get().map(|m| m.method)
-        {
-            return region.integrate(local_surface.unwrap_or(&self.faces[face].surface), f);
+        // Reuse a proven point boundary or rectangle selected by canonical mass.
+        if let Some(mass) = self.cache[face].mass.get() {
+            if mass.terms == Some([0.; 5]) {
+                return Some([0.; N]);
+            }
+            if let BoundaryMethod::Rectangle(region) = mass.method {
+                return region.integrate(local_surface.unwrap_or(&self.faces[face].surface), f);
+            }
         }
         if let Some(surface) = self.closed_spline(face) {
             net::record_geometric(face);
@@ -3283,10 +3342,14 @@ impl Part {
         // On an open patch there is no need to recover the domain and
         // check for wrapping at every inner Gauss node.
         let wrap = spans.0.is_finite() || spans.1.is_finite();
-        let evaluate = |u: f64, v: f64, active: &Evaluator<'_>| {
+        let charge = || {
             #[cfg(test)]
             INTEGRAND_EVALUATIONS.with(|n| n.set(n.get() + 1));
-            spend_work()?;
+            spend_work()
+        };
+        let density = &f;
+        let evaluate = |u: f64, v: f64, active: &Evaluator<'_>| {
+            charge()?;
             let (u, v) = if wrap {
                 wrap_closed(surface, spans, (u, v))
             } else {
@@ -3299,7 +3362,12 @@ impl Part {
             Some((f(p, su, sv), geom::cross(su, sv), denominator))
         };
         let f = |u, v| Some(evaluate(u, v, &evaluator)?.0);
-        let first = (0..fc.loops.len()).find(|&i| fc.loops[i].vertex.is_none())?;
+        let plane = matches!(surface, Surface::Plane { .. });
+        let loops: Vec<_> = (0..fc.loops.len())
+            .filter(|&i| fc.loops[i].vertex.is_none())
+            .filter(|&i| !plane || !self.point_loop(&fc.loops[i], boundary))
+            .collect();
+        let first = *loops.first()?;
         let start = uv[first].points.first().copied()?;
         let start = (start.0 + shifts[first].0, start.1 + shifts[first].1);
         // Where a B-spline side collapses to a point, the parameter along it is undetermined
@@ -3638,6 +3706,9 @@ impl Part {
                 && weight.abs() * other_extent <= NEGLIGIBLE_MOTION * other.abs() * weight_extent
         };
         let split_errors = std::cell::Cell::new(0.);
+        let fixed_v = !along_v;
+        #[cfg(test)]
+        let fixed_v = fixed_v && !tests::GENERIC_NODES.get();
         let term = |u: f64, v: f64, du: f64, dv: f64, outer_weight: f64| {
             if let Some((unresolved, split)) = cheaper {
                 if negligible(du, dv, cheap_spans, true) {
@@ -3754,14 +3825,29 @@ impl Part {
                     split_errors.set(split_errors.get() + scale * error);
                 }
                 sum
+            } else if fixed_v && let Surface::Plane { frame } = evaluation_surface {
+                // Rotation can leave a tiny nonzero dv on a horizontal trim.
+                // Keep every weighted node. Resolve the surface once per line
+                // and use exactly the operations of Surface::value and partials.
+                #[cfg(test)]
+                tests::ANALYTIC_LINES.set(tests::ANALYTIC_LINES.get() + 1);
+                integrate(&cuts, |s| {
+                    charge()?;
+                    Some(density(frame.to_world([s, v, 0.]), frame.x, frame.y))
+                })?
+            } else if fixed_v && let Surface::Cylinder { frame, radius } = evaluation_surface {
+                #[cfg(test)]
+                tests::ANALYTIC_LINES.set(tests::ANALYTIC_LINES.get() + 1);
+                integrate(&cuts, |s| {
+                    charge()?;
+                    let (p, su, sv) = cylinder_node(frame, *radius, s, v);
+                    Some(density(p, su, sv))
+                })?
             } else {
                 integrate(&cuts, primitive)?
             };
             Some(y.map(|y| weight * y))
         };
-        let loops: Vec<usize> = (0..fc.loops.len())
-            .filter(|&i| fc.loops[i].vertex.is_none())
-            .collect();
         let cut_cache = (matches!(
             surface,
             Surface::Freeform {
@@ -3796,8 +3882,20 @@ impl Part {
             .iter()
             .map(|steps| steps.iter().flatten().any(|step| step.sided))
             .collect();
+        // Keep the usual outer-minus-holes reading unless it fails and
+        // strictly separated loops prove a different nesting (#792).
+        let sweeps = || loops.iter().zip(&passes).map(|(&i, (p, _))| (i, p.3));
+        let holes = if plane && loops.len() >= 3 && self.needs_parity(face, outer, sweeps()) {
+            self.planar_holes(face, boundary, &loops)
+                .filter(|h| !h[outer] && loops.iter().any(|&i| i != outer && !h[i]))
+        } else {
+            None
+        };
         let direction = |i: usize, winding: bool, swept: f64| {
-            if round_loop == Some(i) {
+            if let Some(holes) = &holes {
+                let sign = if holes[i] { -1. } else { 1. };
+                Some(sign * swept.signum())
+            } else if round_loop == Some(i) {
                 Some(sense)
             } else if round_loop.is_some() {
                 (swept != 0.0 && -swept.signum() == sense).then_some(sense)
@@ -6653,6 +6751,252 @@ mod tests {
         }
     }
 
+    fn plane_face(mut e: Entities, loops: &[usize]) -> Part {
+        // Put the non-axial circle tangency at the chart origin.
+        let p = e.point([1.8, 2.4, 5.]);
+        let frame = e.add(format!("AXIS2_PLACEMENT_3D('',#{p},$,$)"));
+        let plane = e.add(format!("PLANE('',#{frame})"));
+        let bounds = loops
+            .iter()
+            .map(|l| {
+                let b = e.add(format!("FACE_BOUND('',#{l},.T.)"));
+                format!("#{b}")
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let f = e.add(format!("ADVANCED_FACE('',({bounds}),#{plane},.T.)"));
+        crate::step::read_step(e.finish(f).as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn planar_point_loop_has_zero_mass() {
+        for kind in ["spline", "line", "vertex", "out and back"] {
+            let mut e = Entities::new();
+            let p = [2., 1., 5.];
+            let v = e.vertex(p);
+            let lp = if kind == "vertex" {
+                e.add(format!("VERTEX_LOOP('',#{v})"))
+            } else {
+                let c = if kind == "line" {
+                    e.line(p, [1., 0., 0.])
+                } else {
+                    let a = e.point(p);
+                    let b = if kind == "spline" {
+                        a
+                    } else {
+                        e.point([3., 1., 5.])
+                    };
+                    e.add(format!("B_SPLINE_CURVE_WITH_KNOTS('',2,(#{a},#{b},#{a}),.UNSPECIFIED.,.T.,.F.,(3,3),(0.,1.),.UNSPECIFIED.)"))
+                };
+                let edge = e.edge(v, v, c, true);
+                e.add(format!("EDGE_LOOP('',(#{edge}))"))
+            };
+            let part = plane_face(e, &[lp]);
+            if kind == "out and back" {
+                assert_eq!(part.face_mass(0), None);
+            } else {
+                assert_eq!(part.face_mass(0), Some([0., 0.]), "{kind}");
+            }
+        }
+    }
+
+    fn planar_bands(offset: [f64; 2], reverse: bool, rim_is_hole: bool) -> Part {
+        let mut e = Entities::new();
+        let mut square = |r: f64, hole: bool| {
+            let mut points = [[-r, -r, 5.], [r, -r, 5.], [r, r, 5.], [-r, r, 5.]];
+            if reverse != hole {
+                points.reverse();
+            }
+            let vertices = points.map(|p| e.vertex(p));
+            let edges = (0..4)
+                .map(|i| {
+                    let j = (i + 1) % 4;
+                    let line = e.line(points[i], geom::sub(points[j], points[i]));
+                    let edge = e.edge(vertices[i], vertices[j], line, true);
+                    format!("#{edge}")
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            e.add(format!("EDGE_LOOP('',({edges}))"))
+        };
+        let outer = square(9., false);
+        let inner = square(6., true);
+        let mut circle = |[x, y]: [f64; 2], r: f64, hole: bool| {
+            let p = e.point([x, y, 5.]);
+            let frame = e.add(format!("AXIS2_PLACEMENT_3D('',#{p},$,$)"));
+            let c = e.add(format!("CIRCLE('',#{frame},{r:?})"));
+            let v = e.vertex([x + r, y, 5.]);
+            let edge = e.edge(v, v, c, reverse == hole);
+            e.add(format!("EDGE_LOOP('',(#{edge}))"))
+        };
+        let bore = circle(offset, 1., true);
+        let rim = circle([0., 0.], 3., rim_is_hole);
+        plane_face(e, &[bore, outer, rim, inner])
+    }
+
+    #[test]
+    fn planar_bands_use_nesting_parity() {
+        let area = 18. * 18. - 12. * 12. + 8. * std::f64::consts::PI;
+        for reverse in [false, true] {
+            let part = planar_bands([0., 0.], reverse, false);
+            if reverse {
+                assert!((part.face_moments(0).unwrap().area - area).abs() < 1e-11);
+            }
+            let [a, flux] = part.face_mass(0).unwrap();
+            assert!((a - area).abs() < 1e-11, "{a} vs {area}");
+            assert!((flux - 5. * area).abs() < 1e-10);
+        }
+        // A gap much smaller than the sampling tolerance is still a gap.
+        let near = planar_bands([1.2, 1.6 - 1e-7], false, false);
+        assert!((near.face_mass(0).unwrap()[0] - area).abs() < 1e-11);
+    }
+
+    #[test]
+    fn planar_bands_refuse_opposing_loop_senses_at_contact() {
+        // Each offset locates the unit circle's centre. Main's wrong areas below use rim_is_hole=true.
+        // Parity counts odd coverage. A cut subtracts the union of holes from the outer square.
+        for offset in [
+            // (2.5, 0) crossing circles — main 148.584073, parity 206.526852, cut 180.
+            [2.5, 0.],
+            // (1.2, 1.6) internally tangent circles — main 148.584073, parity 180 + 8π, cut 180.
+            [1.2, 1.6],
+            // (5, 0) circle tangent to square — main 148.584073, parity 180 + 10π, cut 180.
+            [5., 0.],
+            // (5.5, 0) circle crossing square — main 148.584073, parity 210.187557, cut 179.385815.
+            [5.5, 0.],
+        ] {
+            assert_eq!(
+                planar_bands(offset, false, false).face_mass(0),
+                None,
+                "{offset:?}"
+            );
+        }
+        // Concentric circles at (0, 0) — main 148.584073, parity 180 + 8π, cut 180.
+    }
+
+    #[test]
+    fn planar_spool_holes_share_vertices_with_the_central_bore() {
+        use std::f64::consts::{PI, TAU};
+        let mut e = Entities::new();
+        let polar = |r: f64, i: usize, n: usize| {
+            let (s, c) = (TAU * i as f64 / n as f64).sin_cos();
+            [r * c, r * s, 5.]
+        };
+        let ring = |e: &mut Entities, centre, r: f64, vertices: &[usize], outer| {
+            let p = e.point(centre);
+            let frame = e.add(format!("AXIS2_PLACEMENT_3D('',#{p},$,$)"));
+            let circle = e.add(format!("CIRCLE('',#{frame},{r:?})"));
+            let mut edges = Vec::new();
+            for (i, &a) in vertices.iter().enumerate() {
+                let b = vertices[(i + 1) % vertices.len()];
+                let edge = e.edge(a, b, circle, outer);
+                edges.push(format!("#{edge}"));
+            }
+            if !outer {
+                edges.reverse();
+            }
+            e.add(format!("EDGE_LOOP('',({}))", edges.join(",")))
+        };
+        let rim: Vec<_> = (0..12).map(|i| e.vertex(polar(12., i, 12))).collect();
+        let bore: Vec<_> = (0..6).map(|i| e.vertex(polar(6., i, 6))).collect();
+        let mut loops = vec![ring(&mut e, [0., 0., 5.], 12., &rim, true)];
+        for (i, &shared) in bore.iter().enumerate() {
+            let mut ends = vec![shared];
+            if i != 2 {
+                ends.push(e.vertex(polar(8., i, 6)));
+            }
+            loops.push(ring(&mut e, polar(7., i, 6), 1., &ends, false));
+        }
+        loops.insert(5, ring(&mut e, [0., 0., 5.], 6., &bore, false));
+        let part = plane_face(e, &loops);
+        let moments = part.face_moments(0).expect("centroid at the common axis");
+        assert!(geom::dist(moments.centroid, [0., 0., 5.]) < 1e-11);
+        let [area, flux] = part.face_mass(0).unwrap();
+        assert!((area - 102. * PI).abs() < 1e-11);
+        assert!((flux - 510. * PI).abs() < 1e-10);
+    }
+
+    fn review_square(inner: &str, first: bool) -> Part {
+        let mut e = Entities::new();
+        let corner = [-9., -9., 5.];
+        let v = e.vertex(corner);
+        let mut polygon = |points: &[V3]| {
+            let vertices: Vec<_> = points
+                .iter()
+                .map(|&p| if p == corner { v } else { e.vertex(p) })
+                .collect();
+            let edges = (0..points.len())
+                .map(|i| {
+                    let j = (i + 1) % points.len();
+                    let line = e.line(points[i], geom::sub(points[j], points[i]));
+                    let edge = e.edge(vertices[i], vertices[j], line, true);
+                    format!("#{edge}")
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            e.add(format!("EDGE_LOOP('',({edges}))"))
+        };
+        let square = polygon(&[corner, [9., -9., 5.], [9., 9., 5.], [-9., 9., 5.]]);
+        let other = match inner {
+            "corner" => polygon(&[corner, [-6., 0., 5.], [0., -6., 5.]]),
+            "cross" => polygon(&[corner, [-6., 0., 5.], [10., -6., 5.]]),
+            "overlap" => polygon(&[corner, [-9., 0., 5.], [0., -6., 5.]]),
+            _ => {
+                let p = [2., 1., 5.];
+                let v = e.vertex(p);
+                let a = e.point(p);
+                let b = if inner == "point" {
+                    a
+                } else {
+                    e.point([3., 1., 5.])
+                };
+                let c = e.add(format!("(BOUNDED_CURVE() B_SPLINE_CURVE(2,(#{a},#{a},#{a},#{a},#{b},#{a},#{a},#{a},#{a}),.UNSPECIFIED.,.T.,.F.) B_SPLINE_CURVE_WITH_KNOTS((3,2,2,2,3),(0.,0.25,0.5,0.75,1.),.UNSPECIFIED.) CURVE() GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_CURVE((1.,0.707106781186548,1.,0.707106781186548,1.,0.707106781186548,1.,0.707106781186548,1.)) REPRESENTATION_ITEM(''))"));
+                let edge = e.edge(v, v, c, true);
+                e.add(format!("EDGE_LOOP('',(#{edge}))"))
+            }
+        };
+        let loops = if first {
+            [other, square]
+        } else {
+            [square, other]
+        };
+        let p = e.point([0., 0., 5.]);
+        let frame = e.add(format!("AXIS2_PLACEMENT_3D('',#{p},$,$)"));
+        let plane = e.add(format!("PLANE('',#{frame})"));
+        let [a, b] = loops.map(|lp| e.add(format!("FACE_BOUND('',#{lp},.T.)")));
+        let f = e.add(format!("ADVANCED_FACE('',(#{a},#{b}),#{plane},.T.)"));
+        crate::step::read_step(e.finish(f).as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn planar_review_square_ignores_only_proven_points() {
+        for first in [true, false] {
+            let part = review_square("point", first);
+            let [area, flux] = part.face_mass(0).unwrap();
+            assert!((area - 324.).abs() < 1e-11 && (flux - 1620.).abs() < 1e-10);
+            assert!((part.face_moments(0).unwrap().area - 324.).abs() < 1e-11);
+            // The out-and-back spline is not a point. Main integrates it
+            // with zero net contribution alongside the real square.
+            let retraced = review_square("return", first);
+            assert!(!retraced.point_loop(&retraced.faces[0].loops[usize::from(!first)], None));
+            assert!((retraced.face_mass(0).unwrap()[0] - 324.).abs() < 1e-11);
+        }
+    }
+
+    #[test]
+    fn planar_review_square_with_one_shared_corner() {
+        for first in [false, true] {
+            let [area, flux] = review_square("corner", first).face_mass(0).unwrap();
+            assert!((area - 288.).abs() < 1e-11 && (flux - 1440.).abs() < 1e-10);
+            // The shared edge has no area. The triangular notch removes 9 × 9 / 2.
+            assert!(
+                (review_square("overlap", first).face_mass(0).unwrap()[0] - 283.5).abs() < 1e-11
+            );
+        }
+        assert_eq!(review_square("cross", true).face_mass(0), None);
+        // Crossing triangle, square first — main 243, clipped cut 243 + 81/304, parity 243 + 81/152.
+    }
+
     /// STEP text of one open face S(u, v) = (u, v, u²) on the unit square: `spans` quadratic
     /// Bézier spans in u (a net of 2·`spans` + 1 rows), one linear span in v, as a writer that
     /// emits dense B-spline surfaces produces (#302). Its area is √5/2 + asinh(2)/4.
@@ -6725,6 +7069,29 @@ mod tests {
         (area, INTEGRAND_EVALUATIONS.with(|n| n.get()))
     }
 
+    #[test]
+    fn tilted_probe_mass_keeps_the_generic_nodes_and_sums() {
+        let tool = crate::volume::tests::rounded_corner_tool();
+        for angle in [0_f64, 23., 45.] {
+            let (s, c) = angle.to_radians().sin_cos();
+            let tilt = [[c, 0., s, 3.], [0., 1., 0., -1.], [-s, 0., c, 2.]];
+            let run = |generic| {
+                let moved = tool.transformed(&tilt).unwrap();
+                GENERIC_NODES.set(generic);
+                ANALYTIC_LINES.set(0);
+                let result = evaluations_of(|| {
+                    (0..moved.faces.len())
+                        .map(|i| moved.face_terms(i).unwrap().map(f64::to_bits))
+                        .collect::<Vec<_>>()
+                });
+                assert_eq!(ANALYTIC_LINES.get() > 0, !generic);
+                GENERIC_NODES.set(false);
+                result
+            };
+            assert_eq!(run(false), run(true), "{angle}");
+        }
+    }
+
     fn grooved_solid() -> Part {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/fixtures/annular_face_groove.step");
@@ -6738,6 +7105,8 @@ mod tests {
     }
 
     thread_local! {
+        pub(super) static GENERIC_NODES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        pub(super) static ANALYTIC_LINES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         pub(super) static FORCE_U: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
         pub(super) static DECISION: std::cell::Cell<Option<Result<f64,&'static str>>> = const { std::cell::Cell::new(None) };
     }
