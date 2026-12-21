@@ -4869,6 +4869,38 @@ pub(crate) mod tests {
         assert!(SUPPORTS.get() > 0);
     }
 
+    #[test]
+    fn floor_probe_keeps_the_cap_band_beyond_the_cylinder() {
+        // The wall falls half a tolerance short of both rims. In the
+        // matching band outside each rim the caster still accepts a cap
+        // crossing. An oblique cavity makes the slices transverse.
+        let mut outer = cylinder_part(10., -0.006, 0.006);
+        let tol = RayCaster::for_solid(&outer, 0).edge_tol;
+        let Surface::Cylinder { radius, .. } = &mut outer.faces[2].surface else {
+            unreachable!()
+        };
+        *radius -= 0.5 * tol;
+        let inner = cylinder_part(0.002, -0.004, 0.004)
+            .transformed(&[[0.8, 0., 0.6, 0.], [0., 1., 0., 9.997], [-0.6, 0., 0.8, 0.]])
+            .unwrap();
+        let tool = tilted_with_cavity(outer, inner);
+        // The entire block lies 0.6 to 0.7 tolerances above the wall's
+        // highest slice, beyond even the full trim circles.
+        let block = box_part(
+            [-0.002, 10. + 0.1 * tol, -0.00005],
+            [0.002, 10. + 0.2 * tol, 0.00005],
+        )
+        .transformed(&CAVITY_TILT)
+        .unwrap();
+        let solid = Classifier::for_solid(&block, 0);
+        let probe = Probe::Solid(RayCaster::for_solid(&tool, 0));
+        let expected = without_floor_culling(&solid, &probe).unwrap();
+        assert!(expected > 0., "{expected}");
+        SUPPORTS.set(0);
+        assert_eq!(common_volume(&solid, &probe), Some(expected));
+        assert!(SUPPORTS.get() > 0);
+    }
+
     fn box_prism(min: V3, max: V3) -> Prism {
         let pts = [
             [min[0], min[1], 0.0],
