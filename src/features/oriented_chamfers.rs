@@ -9,7 +9,7 @@ use super::body::BodyKey;
 use super::evidence::{self, EvidenceError, Occurrence};
 use super::placed::{Grid, Placed};
 use super::planes::{coordinates, linear_quad, normalized, unit_plane_normal};
-use super::policy::INTERIOR_PROBE_FRAC;
+use super::policy::{INTERIOR_PROBE_FRAC, smooth_arc_chord};
 use crate::kernel::brep::{Arc, Part};
 use crate::kernel::classify::{Classifier, material_at};
 use crate::kernel::geom::{
@@ -133,7 +133,7 @@ fn pair(
     // Keep the projection origin and the order of the corner calculation fixed too.
     supports.sort_by(|a, b| py::tuple_order(&a.1, &b.1));
     let [(edge1, normal1), (edge2, normal2)] = supports;
-    if dot(normal1, normal2).abs() > SMOOTH_ARC_GAP {
+    if dot(normal1, normal2).abs() > smooth_arc_chord() {
         return None;
     }
     // The planes define the run. Either edge can carry endpoint noise (#829).
@@ -242,7 +242,7 @@ fn pair(
     }) {
         return None;
     }
-    if dot(normalized(leg_vec1)?, normalized(leg_vec2)?).abs() > SMOOTH_ARC_GAP {
+    if dot(normalized(leg_vec1)?, normalized(leg_vec2)?).abs() > smooth_arc_chord() {
         return None;
     }
     // The corner-to-face side is removed material, and so must the far side of the virtual
@@ -275,20 +275,29 @@ fn pair(
         leg1_direction: coordinates(legs[0].1, 6),
         leg2_direction: coordinates(legs[1].1, 6),
         support_spans: [span(legs[0].2), span(legs[1].2)],
-        angle: py::round_to(legs[1].0.atan2(legs[0].0).to_degrees(), 2),
+        angle: leg_angle(&legs[0], &legs[1]),
         body_key: None, // filled in by `discover`
     })
 }
 
+type Leg = (f64, V3, [f64; 2]);
+
+/// Angle at the end of the first leg, measured on the actual supports.
+/// Even a small departure from square can change the rounded angle.
+fn leg_angle(a: &Leg, b: &Leg) -> f64 {
+    let opposite = b.0 * norm(cross(a.1, b.1));
+    let adjacent = a.0 - b.0 * dot(a.1, b.1);
+    py::round_to(opposite.atan2(adjacent).to_degrees(), 2)
+}
+
 /// Coordinate order is only a presentation tie when every published measurement is equal.
 /// The six-decimal comparison bucket must not swap unequal millimetre legs or angles.
-fn leg_order(a: &(f64, V3, [f64; 2]), b: &(f64, V3, [f64; 2])) -> std::cmp::Ordering {
+fn leg_order(a: &Leg, b: &Leg) -> std::cmp::Ordering {
     let primary = py::order(-py::round_to(a.0, 6), -py::round_to(b.0, 6));
     if primary.is_ne() {
         return primary;
     }
-    let angle = |x: f64, y: f64| py::round_to(y.atan2(x).to_degrees(), 2);
-    if py::round_to3(a.0) != py::round_to3(b.0) || angle(a.0, b.0) != angle(b.0, a.0) {
+    if py::round_to3(a.0) != py::round_to3(b.0) || leg_angle(a, b) != leg_angle(b, a) {
         return py::order(b.0, a.0);
     }
     py::tuple_order(&coordinates(a.1, 6), &coordinates(b.1, 6))
@@ -488,6 +497,62 @@ mod loop_start_tests {
                         "leg {leg}, start {start}, end {end}"
                     );
                 }
+            }
+        }
+    }
+
+    fn tilted_bevel(error: f64, start: usize) -> Vec<OrientedChamfer> {
+        // The angle between the two legs is pi/2 + error. Use unequal legs
+        // near an angle rounding boundary to check the actual support angle.
+        let (s, c) = error.sin_cos();
+        let section = |t: f64| {
+            [(1., 0.), (6., 0.), (6., 6.), (0., 6.), (0., 0.57747)]
+                .map(|(x, y)| [x - s * y, 0.8 * c * y + 0.6 * t, -0.6 * c * y + 0.8 * t])
+        };
+        let prism = ruled_prism(&section(-1.5), &section(1.5)).unwrap();
+        let mut faces = prism.faces;
+        faces.last_mut().unwrap().loops[0].edges.rotate_left(start);
+        let part = Part::new(faces, prism.edges, prism.solids);
+        assert!(part.solid_is_valid(0));
+        recognise_oriented_chamfers(&part, &OrientedChamferOptions::default())
+    }
+
+    #[test]
+    fn tilted_chamfer_support_angles() {
+        for (error, angle) in [(3e-9, 30.01), (3e-5, 30.)] {
+            let found = [0, 1, 2, 3].map(|start| tilted_bevel(error, start));
+            assert_eq!(found.each_ref().map(Vec::len), [1; 4], "error {error}");
+            for records in &found {
+                assert_eq!(records, &found[0]);
+                let r = &records[0];
+                assert_eq!((r.leg1, r.leg2, r.angle), (1., 0.577, angle));
+                assert_eq!(*r.at, [0.5, 0.231, -0.173]);
+                assert_eq!(*r.corner, [0.; 3]);
+                assert_eq!(r.run, [0., 0.6, 0.8]);
+                assert_eq!(r.length, 3.);
+            }
+        }
+    }
+
+    #[test]
+    fn tilted_chamfer_rejects_non_square_supports() {
+        use std::f64::consts::{FRAC_PI_2, FRAC_PI_6};
+        for error in [6e-5, FRAC_PI_6, FRAC_PI_2 - 1e-7] {
+            for start in 0..4 {
+                assert!(
+                    tilted_bevel(error, start).is_empty(),
+                    "error {error}, start {start}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn tilted_chamfer_edge_angle_limit() {
+        for leg in 0..2 {
+            for start in 0..4 {
+                assert_eq!(chamfers(leg, 3e-5, start, 1.5).len(), 1);
+                assert!(chamfers(leg, 6e-5, start, 1.5).is_empty());
             }
         }
     }
