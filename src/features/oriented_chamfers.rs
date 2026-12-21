@@ -130,7 +130,7 @@ fn pair(
     quad: bool,
     mut supports: [(usize, V3); 2],
 ) -> Option<OrientedChamfer> {
-    // Keep the projection origin and the order of the corner calculation fixed too.
+    // Sorting only fixes the rounding order of the projections and corner calculation.
     supports.sort_by(|a, b| py::tuple_order(&a.1, &b.1));
     let [(edge1, normal1), (edge2, normal2)] = supports;
     if dot(normal1, normal2).abs() > smooth_arc_chord() {
@@ -242,6 +242,7 @@ fn pair(
     }) {
         return None;
     }
+    // The support angle normally implies this. Guard against numerical error in the corner.
     if dot(normalized(leg_vec1)?, normalized(leg_vec2)?).abs() > smooth_arc_chord() {
         return None;
     }
@@ -591,6 +592,43 @@ mod loop_start_tests {
                     records[0]["axis"],
                     json!(crate::kernel::geom::unit([0., -3e-6, -1.]).unwrap())
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn chamfer_run_and_unequal_spans_ignore_edge_noise_and_roundoff() {
+        // The sloping end gives the 2 mm leg a longer support. Its end is
+        // just below a rounding boundary so either noisy run shifts the span.
+        let section = |high: bool, noise: f64| {
+            [(2., 0.), (6., 0.), (6., 6.), (0., 6.), (0., 1.)].map(|(x, y)| {
+                let t = if high { 3. + 0.5002495 * x } else { 0. };
+                let x = if x == 2. { x + t * noise } else { x };
+                let y = if y == 1. { y - t * noise } else { y };
+                [x, 0.8 * y + 0.6 * t, -0.6 * y + 0.8 * t]
+            })
+        };
+        let low = section(false, 0.);
+        let nominal = ruled_prism(&low, &section(true, 0.)).unwrap();
+        let noisy = ruled_prism(&low, &section(true, 3e-6)).unwrap();
+        for eps in [-1e-16, 1e-16] {
+            for start in 0..4 {
+                let mut faces = nominal.faces.clone();
+                // Tip the x=0 plane so the run is (eps, 0.6, 0.8).
+                let Surface::Plane { frame } = &mut faces[2].surface else {
+                    unreachable!()
+                };
+                frame.z = [-1., 0.6 * eps, 0.8 * eps];
+                frame.y = cross(frame.z, frame.x);
+                faces.last_mut().unwrap().loops[0].edges.rotate_left(start);
+                let part = Part::new(faces, noisy.edges.clone(), noisy.solids.clone());
+                assert!(part.solid_is_valid(0));
+                let found = recognise_oriented_chamfers(&part, &Default::default());
+                assert_eq!(found.len(), 1, "eps={eps}, start={start}");
+                let r = &found[0];
+                assert_eq!(r.run, [0., 0.6, 0.8]);
+                assert_eq!(r.length, 3.);
+                assert_eq!(r.support_spans, [[-1.5, 2.5], [-1.5, 1.5]]);
             }
         }
     }
