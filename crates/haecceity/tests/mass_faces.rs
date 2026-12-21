@@ -2611,6 +2611,46 @@ fn a_wire_running_along_the_fold_line_is_refused() {
     assert_eq!(part.face_moments(0), None);
 }
 
+/// The same fold surface S = (u + v, u², 0). The wire is the parabola
+/// y = (x − 1)² from x = 0.6 to 1.4, closed by the line y = 0.16, exactly on
+/// the surface; it touches the fold line y = 0 only at (1, 0). Its area is
+/// 0.16 × 0.8 − 2 × 0.4³ / 3 = 0.085333…, and main measures it. A foot at a
+/// single tangential touch of the fold is refused all the same (declared
+/// limit 1, found by review of #825).
+#[test]
+fn a_wire_touching_the_fold_line_is_refused() {
+    use haecceity::nurbs::NurbsCurve;
+
+    let net = [(0., 0.), (0.5, 0.), (1., 1.)]
+        .map(|(u, y)| vec![[u, y, 0.], [u + 1., y, 0.]])
+        .to_vec();
+    let surface = haecceity::nurbs::NurbsSurface::new(
+        2,
+        1,
+        net,
+        vec![vec![1.; 2]; 3],
+        vec![0., 0., 0., 1., 1., 1.],
+        vec![0., 0., 1., 1.],
+    )
+    .unwrap();
+    let parabola = NurbsCurve::new(
+        2,
+        vec![[0.6, 0.16, 0.], [1., -0.16, 0.], [1.4, 0.16, 0.]],
+        vec![1.; 3],
+        vec![0., 0., 0., 1., 1., 1.],
+    )
+    .unwrap();
+    let part = spline_with_edges(
+        surface,
+        vec![
+            (geom::Curve::Nurbs(parabola), true),
+            unit_line([1.4, 0.16, 0.], [0.6, 0.16, 0.]),
+        ],
+    );
+    assert_eq!(part.face_mass(0), None);
+    assert_eq!(part.face_moments(0), None);
+}
+
 #[test]
 fn a_stalled_projection_refuses_only_its_own_face() {
     // S = (u + v, u², 0). The walk stalls as it leaves the fold at u = 0.
