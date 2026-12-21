@@ -6809,6 +6809,45 @@ mod tests {
     }
 
     #[test]
+    fn planar_loop_directions_distinguish_islands_from_holes() {
+        use std::f64::consts::PI;
+        for reverse_face in [false, true] {
+            let area = |mut part: Part| {
+                if reverse_face {
+                    part.reverse_faces(&[0], true);
+                }
+                part.face_mass(0).map(|m| m[0])
+            };
+            // Only the radius-3 rim changes direction. It bounds either a
+            // material island around the bore or another subtracted hole.
+            let island = planar_bands([0., 0.], false, false);
+            let hole = planar_bands([0., 0.], false, true);
+            assert!((area(island).unwrap() - (180. + 8. * PI)).abs() < 1e-11);
+            assert!(area(hole).is_none());
+
+            // Neighbouring walls let the side net read the reversed outer
+            // wire. The two caps have opposite face senses and wire directions.
+            let flip_outer = |profile: Part| {
+                let mut plate =
+                    crate::sweep::extrude_face(&profile, 0, [0.; 3], [0., 0., 1.]).unwrap();
+                let cap = usize::from(!reverse_face);
+                let outer = plate.outer_loop(cap).unwrap();
+                let edges = &mut plate.faces[cap].loops[outer].edges;
+                edges.reverse();
+                for (_, forward) in edges {
+                    *forward = !*forward;
+                }
+                plate.fresh_copy().face_mass(cap).unwrap()[0]
+            };
+            let plate = circular_plate(5., &[[0., 0.], [3., 0.]]);
+            assert!((flip_outer(plate) - 23. * PI).abs() < 1e-11);
+            for first in [false, true] {
+                assert!((flip_outer(review_square("corner", first)) - 288.).abs() < 1e-11);
+            }
+        }
+    }
+
+    #[test]
     fn planar_bands_use_nesting_parity() {
         let area = 18. * 18. - 12. * 12. + 8. * std::f64::consts::PI;
         for reverse in [false, true] {
@@ -6897,6 +6936,20 @@ mod tests {
         assert!(part.into_recognition_part().face_mass(0).is_some());
     }
 
+    // Known misses, in mm. These are observations on 91117a10, not expected areas.
+    // * 64 splits per piece: cut a notch x=[.04,.06], y=[8,9] from the top
+    //   of [-9,9]². A rectangular hole [-8,8] × [7,9] shifted down 1e-6
+    //   crosses it. Near-contact along the top exhausts the splits before
+    //   a probe lands in the notch. Main gives 291.98.
+    // * Long coincident stretch: omit that shift. The shared edge hides the
+    //   same crossing between probes. Main again gives 291.98.
+    // * Overall allowance: concentric squares of sides 512 and 256, each
+    //   split into 256 lines per side, spend all 2^20 visits on two loops
+    //   alone (main 196608). Add [126,130] × [-2,2] last and its crossing
+    //   of the inner square goes unchecked. Main gives 196592.
+    // * Thin coincidence: in [-9,9]² subtract two identical Ls along the
+    //   left and bottom of [-3,3]², each 3e-6 wide. The box centre and
+    //   offset probes miss their shared interior. Main gives 323.999928000018.
     #[test]
     fn planar_plate_refuses_narrow_crossing() {
         // Two unit bores overlap by 0.01 at 11.25 degrees, between the
