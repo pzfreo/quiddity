@@ -2464,6 +2464,115 @@ fn a_triangle_ending_at_the_fold_of_a_ruled_patch() {
     }
 }
 
+/// #815. The closed quadratic runs along y = 0, up x = 3/4 and back
+/// along y = (x − 1/4)². Its area is (1/2)³ / 3 = 1/24.
+fn parabolic_trim(middle_y: f64) -> haecceity::Part {
+    use haecceity::nurbs::{NurbsCurve, NurbsSurface};
+
+    let net = [(0., 0.), (0.5, middle_y), (1., 1.)]
+        .map(|(u, y)| vec![[u, y, 0.], [u + 1., y, 0.]])
+        .to_vec();
+    let surface = NurbsSurface::new(
+        2,
+        1,
+        net,
+        vec![vec![1.; 2]; 3],
+        vec![0., 0., 0., 1., 1., 1.],
+        vec![0., 0., 1., 1.],
+    )
+    .unwrap();
+    let a = [0.25, 0., 0.];
+    let b = [0.5, 0., 0.];
+    let rim = NurbsCurve::new(
+        2,
+        vec![
+            a,
+            b,
+            [0.75, 0., 0.],
+            [0.75, 0.125, 0.],
+            [0.75, 0.25, 0.],
+            b,
+            a,
+        ],
+        vec![1.; 7],
+        vec![0., 0., 0., 0.25, 0.25, 0.75, 0.75, 1., 1., 1.],
+    )
+    .unwrap();
+    spline_with_edges(surface, vec![(geom::Curve::Nurbs(rim), true)])
+}
+
+#[test]
+fn a_stalled_projection_refuses_only_its_own_face() {
+    // S = (u + v, u², 0). The walk stalls as it leaves the fold at u = 0.
+    let stalled = parabolic_trim(0.).face_mass(0);
+    // Same thread and same trim on the regular S = (u + v, u, 0).
+    let [area, flux] = parabolic_trim(0.5).face_mass(0).unwrap();
+    relative(area, 1. / 24., 1e-11);
+    assert_eq!(flux, 0.);
+    assert_eq!(stalled, None);
+}
+
+#[test]
+fn moments_first_refuse_a_stalled_projection() {
+    let part = parabolic_trim(0.);
+    assert!(part.face_moments(0).is_none());
+    assert_eq!(part.face_mass(0), None);
+}
+
+/// S = (32u², 128v + u, 1). At the left vertex the partials are parallel.
+/// Newton stalls there, but the rim is only 1e-10 mm above the surface,
+/// inside the 1e-9 mm tolerance for this net.
+#[test]
+fn a_stalled_projection_within_tolerance_keeps_the_triangle() {
+    let surface = haecceity::nurbs::NurbsSurface::new(
+        2,
+        1,
+        vec![
+            vec![[0., 0., 1.], [0., 128., 1.]],
+            vec![[0., 0.5, 1.], [0., 128.5, 1.]],
+            vec![[32., 1., 1.], [32., 129., 1.]],
+        ],
+        vec![vec![1.; 2]; 3],
+        vec![0., 0., 0., 1., 1., 1.],
+        vec![0., 0., 1., 1.],
+    )
+    .unwrap();
+    let z = 1. + 1e-10;
+    let [a, b, c] = [[32., 32., z], [32., 96., z], [0., 1., z]];
+    let part = spline_with_edges(
+        surface,
+        vec![unit_line(a, b), unit_line(b, c), unit_line(c, a)],
+    );
+    let [area, flux] = part.face_mass(0).unwrap();
+    relative(area, 1024., 1e-11);
+    relative(flux, area, 1e-11);
+}
+
+/// The side u = 0 of S = (u, uv, 1) collapses to a pole. Its v partial
+/// vanishes, so a vertex just above it still uses the pole recovery.
+#[test]
+fn a_vanishing_partial_at_a_pole_keeps_the_triangle() {
+    let pole = [0., 0., 1.];
+    let surface = haecceity::nurbs::NurbsSurface::new(
+        1,
+        1,
+        vec![vec![pole, pole], vec![[1., 0., 1.], [1., 1., 1.]]],
+        vec![vec![1.; 2]; 2],
+        vec![0., 0., 1., 1.],
+        vec![0., 0., 1., 1.],
+    )
+    .unwrap();
+    let a = [0., 0., 1. + 1e-8];
+    let (b, c) = ([0.75, 0.125, 1.], [0.75, 0.625, 1.]);
+    let part = spline_with_edges(
+        surface,
+        vec![unit_line(a, b), unit_line(b, c), unit_line(c, a)],
+    );
+    let [area, flux] = part.face_mass(0).unwrap();
+    relative(area, 3. / 16., 1e-11);
+    relative(flux, area, 1e-11);
+}
+
 /// #790. A strip of S = (d u, v, (u-a)²) with 1/4 <= v <= 3/4.
 /// The many spans along u = 1 put little weight on any one inner line.
 /// Their combined split discrepancy at the sharp bend used to refuse the face.
