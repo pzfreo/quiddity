@@ -582,15 +582,51 @@ impl Part {
                 Some(odd ^ p.parity(q, tol, 0, charge)?.0)
             })
         };
-        // A separated piece stays on one side. At contact try individual
-        // points on the curve: an undecidable ray is never evidence.
-        let witness = |a: &Path, b: &Path, side| {
-            a.iter().any(|(p, _)| match inside(p, b) {
-                Some(hit) => hit == side,
-                None => [0., 0.25, 0.5, 0.75].into_iter().any(|t| {
-                    let x = p.sample(t).0;
-                    inside(&Piece::line(x, x), b) == Some(side)
-                }),
+        let shared = |x, a: &Path, b: &Path| {
+            let probe = Piece::line(x, x);
+            inside(&probe, b) == Some(true) && inside(&probe, a) == Some(true)
+        };
+        let witness = |a: &Path, b: &Path, side: bool| {
+            a.iter().any(|(p, _)| {
+                if let Some(hit) = inside(p, b) {
+                    return hit == side;
+                }
+                // Coincident boundaries have no strict boundary witness. Try
+                // both sides of the midpoint and require two interior proofs.
+                let [u, v, _] = geom::sub(p.last(), p.first());
+                if side && let Some(n) = geom::unit([-v, u, 0.]) {
+                    let m = p.sample(0.5).0;
+                    if [-4., 4.]
+                        .into_iter()
+                        .any(|d| shared(geom::add(m, geom::scale(n, d * tol)), a, b))
+                    {
+                        return true;
+                    }
+                }
+                let on_side = |x| inside(&Piece::line(x, x), b) == Some(side);
+                if on_side(p.first()) {
+                    return true;
+                }
+                // Bisect only spans still containing possible contacts. Test the
+                // split point between them. Bound the search on shared edges.
+                let mut spans = std::collections::VecDeque::from([p.split(0.5)]);
+                for _ in 0..64 {
+                    let Some((left, right)) = spans.pop_front() else {
+                        break;
+                    };
+                    if on_side(left.last()) {
+                        return true;
+                    }
+                    for half in [left, right] {
+                        match inside(&half, b) {
+                            Some(hit) if hit == side => return true,
+                            Some(_) => (),
+                            None if fuel.get() == 0 => return false,
+                            None => spans.push_back(half.split(0.5)),
+                        }
+                    }
+                }
+                false
             })
         };
         let rim = grid.boundary(self, (face, outer), boundary, None)?;
@@ -611,10 +647,7 @@ impl Part {
                     continue;
                 }
                 charge()?;
-                // A common interior point also proves overlap for coincident holes.
-                let c = bounds.centre();
-                let probe = Piece::line(c, c);
-                if inside(&probe, other) == Some(true) && inside(&probe, &path) == Some(true)
+                if shared(bounds.centre(), &path, other)
                     || witness(&path, other, true)
                     || witness(other, &path, true)
                 {

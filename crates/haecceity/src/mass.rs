@@ -6898,6 +6898,31 @@ mod tests {
     }
 
     #[test]
+    fn planar_plate_refuses_narrow_crossing() {
+        // Two unit bores overlap by 0.01 at 11.25 degrees, between the
+        // quarter-arc samples. Main gives 23π (72.25663103256522).
+        let (s, c) = (std::f64::consts::PI / 16.).sin_cos();
+        let part = circular_plate(5., &[[0., 0.], [1.99 * c, 1.99 * s]]);
+        assert_eq!(part.face_mass(0), None);
+        for d in [2., 1.9995] {
+            let near = circular_plate(5., &[[0., 0.], [d * c, d * s]]).with_file_pcurves(
+                Default::default(),
+                Default::default(),
+                (1., 1.),
+                Some(0.001),
+            );
+            assert!((near.face_mass(0).unwrap()[0] - 23. * std::f64::consts::PI).abs() < 1e-11);
+        }
+    }
+
+    #[test]
+    fn planar_square_refuses_coincident_notches() {
+        // The centre of the two identical L-shaped holes' box is outside
+        // both. Main subtracts both areas and gives 324 - 2 × 20 = 284.
+        assert_eq!(review_square("double_l", false).face_mass(0), None);
+    }
+
+    #[test]
     fn planar_plate_refuses_overlapping_holes() {
         // The diagonal crossing misses all four quarter-arc endpoints.
         for centre in [[1.5, 0.], [1.4, 1.4], [0., 0.]] {
@@ -6969,6 +6994,18 @@ mod tests {
             e.add(format!("EDGE_LOOP('',({edges}))"))
         };
         let square = polygon(&[corner, [9., -9., 5.], [9., 9., 5.], [-9., 9., 5.]]);
+        if inner == "double_l" {
+            let outline = [
+                [-3., -3., 5.],
+                [-3., 3., 5.],
+                [-1., 3., 5.],
+                [-1., -1., 5.],
+                [3., -1., 5.],
+                [3., -3., 5.],
+            ];
+            let holes = [polygon(&outline), polygon(&outline)];
+            return plane_face(e, &[square, holes[0], holes[1]]);
+        }
         let other = match inner {
             "corner" => polygon(&[corner, [-6., 0., 5.], [0., -6., 5.]]),
             "cross" => polygon(&[corner, [-6., 0., 5.], [10., -6., 5.]]),

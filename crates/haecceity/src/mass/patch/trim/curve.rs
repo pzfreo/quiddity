@@ -94,7 +94,7 @@ impl Piece {
         (p, n as f64 * ((b[0] - a[0]) - p[0] * (b[3] - a[3])) / h[3])
     }
 
-    fn split(&self, t: f64) -> (Self, Self) {
+    pub(super) fn split(&self, t: f64) -> (Self, Self) {
         let mut left = self.0.clone();
         let mut right = self.0.clone();
         for k in 1..left.len() {
