@@ -369,6 +369,72 @@ fn a_face_against_its_own_edges_is_refused() {
     }
 }
 
+/// Give each rim of the #619 sphere band a return trip to the north pole (#786).
+/// The two meridians coincide above z = 1.5, outside the band.
+fn band_with_pole_seams(step: &str) -> Part {
+    let step = step
+        .replace(
+            "#35=EDGE_LOOP('',(#34));",
+            "#100=CARTESIAN_POINT('',(0.,0.,3.));
+#101=VERTEX_POINT('',#100);
+#102=VERTEX_POINT('',#100);
+#103=DIRECTION('',(0.,-1.,0.));
+#104=AXIS2_PLACEMENT_3D('',#15,#103,#17);
+#105=CIRCLE('',#104,3.);
+#106=EDGE_CURVE('',#14,#101,#105,.T.);
+#107=EDGE_CURVE('',#27,#102,#105,.T.);
+#108=ORIENTED_EDGE('',*,*,#106,.T.);
+#109=ORIENTED_EDGE('',*,*,#106,.F.);
+#110=ORIENTED_EDGE('',*,*,#107,.T.);
+#111=ORIENTED_EDGE('',*,*,#107,.F.);
+#35=EDGE_LOOP('',(#34,#108,#109));",
+        )
+        .replace(
+            "#37=EDGE_LOOP('',(#36));",
+            "#37=EDGE_LOOP('',(#111,#36,#110));",
+        );
+    let part = haecceity::read_step(step.as_bytes()).unwrap();
+    let band = part
+        .faces
+        .iter()
+        .find(|f| matches!(f.surface, haecceity::geom::Surface::Sphere { .. }))
+        .unwrap();
+    assert_eq!(band.loops.len(), 2);
+    assert!(band.loops.iter().all(|lp| lp.edges.len() == 3));
+    part
+}
+
+#[test]
+fn sphere_band_with_overlapping_pole_seams() {
+    let step = include_str!("fixtures/side_net/cylsphband_1.5_two_T.step");
+    // Area in units of π: cylinder 60, base 9, sphere zone 9, top 6.75.
+    let exact = (102.375 * PI, 84.75 * PI);
+    assert_answers("band with pole seams", &band_with_pole_seams(step), exact);
+    // A rim can miss the sphere by more than the closed-form cap cutoff (128 ε R)
+    // while still well within file uncertainty. Perturb only the lower rim.
+    let rounded = step.replace("CIRCLE('',#18,3.0)", "CIRCLE('',#18,3.0000000000003)");
+    assert_ne!(step, rounded);
+    assert_answers("rounded lower rim", &band_with_pole_seams(&rounded), exact);
+}
+
+#[test]
+fn flipped_sphere_band_with_overlapping_pole_seams_is_refused() {
+    let step = include_str!("fixtures/side_net/cylsphband_1.5_two_F.step");
+    // A rounded sphere radius puts both rims outside the closed-form cap cutoff.
+    let rounded = step.replace(
+        "SPHERICAL_SURFACE('',#24,3.0)",
+        "SPHERICAL_SURFACE('',#24,3.0000000000003)",
+    );
+    assert_ne!(step, rounded);
+    for input in [step, &rounded] {
+        let flipped = band_with_pole_seams(input);
+        assert!(flipped.shell_mass(&flipped.solids[0].faces).unwrap().0 > 0.0);
+        assert!(flipped.solid_volume_refused(0));
+        assert_eq!(flipped.solid_mass(0), None);
+        assert_eq!(flipped.volume_centroid(), None);
+    }
+}
+
 /// Mixed senses: open faces sharing edges with opposite sides contradict each other. A box
 /// with one face's sense flipped (volume 4 for 6, read naively) refuses the odd face.
 #[test]

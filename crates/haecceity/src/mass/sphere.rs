@@ -332,7 +332,7 @@ impl Part {
         {
             (terms, BoundaryMethod::Declared)
         } else if let Some((cap, axis)) =
-            self.circular_cap(frame.origin, radius, &edges, orientation)
+            self.circular_cap(frame.origin, radius, &edges, orientation, 0.0)
         {
             // A thin cap's transverse second moments are much smaller than its
             // area. Use the closed forms to avoid subtracting comparable
@@ -392,12 +392,14 @@ impl Part {
 
     /// A circular rim, possibly split into arcs, and the axis of its projection
     /// on the sphere. Keep the original rim plane for measuring a closed solid.
+    /// Only a side check may allow a radial gap beyond round-off.
     fn circular_cap(
         &self,
         centre: V3,
         sphere_radius: f64,
         edges: &[(usize, bool)],
         orientation: f64,
+        radial_gap: f64,
     ) -> Option<(CircularCap, V3)> {
         let Curve::Circle { frame, radius } = self.edges[edges.first()?.0].curve else {
             return None;
@@ -417,7 +419,7 @@ impl Part {
         {
             return None;
         }
-        if (geom::norm(d).hypot(radius) - sphere_radius).abs() > tolerance {
+        if (geom::norm(d).hypot(radius) - sphere_radius).abs() > tolerance.max(radial_gap) {
             return None;
         }
         let mut sweep = 0.0;
@@ -478,10 +480,8 @@ impl Part {
     /// Whether a sphere face's sense contradicts its own edges (#619). A connected face lies on
     /// one side of each of its bounding loops, and the spatial patch takes the side its sense
     /// gives each loop. Where a run of bounding edges is a full circle, that side is a cap, and
-    /// every other edge of the face (a seam, another loop) must lie in it. One outside shows the
-    /// sense turned alone: a seamed cap measured as the region without its own seam, or a
-    /// two-circle band measured as two caps that are not one face. Runs that are not a full
-    /// circle are not tested.
+    /// every other material boundary must lie in it. A flipped band selects two disjoint
+    /// caps. For a single cap the seam itself distinguishes the cap from its complement.
     pub(super) fn sphere_loops_contradict(&self, face: usize) -> bool {
         let fc = &self.faces[face];
         let Surface::Sphere { frame, radius } = fc.surface else {
@@ -492,9 +492,33 @@ impl Part {
         }
         let sense = if frame.direct() { 1.0 } else { -1.0 };
         let orientation = if fc.reversed { -sense } else { sense };
-        let tolerance = 1e-6 * radius + self.file_uncertainty().unwrap_or(geom::COORD_FLOOR);
-        self.bounding_runs(face).iter().any(|(_, edges)| {
-            let Some((cap, _)) = self.circular_cap(frame.origin, radius, edges, orientation) else {
+        let uncertainty = self.file_uncertainty().unwrap_or(geom::COORD_FLOOR);
+        let tolerance = 1e-6 * radius + uncertainty;
+        let runs = self.bounding_runs(face);
+        let cap_for = |edges: &[(usize, bool)]| {
+            self.circular_cap(frame.origin, radius, edges, orientation, uncertainty)
+                .map(|(cap, _)| cap)
+        };
+        // Opposite uses of a seam cancel in the integral. They can extend past the band
+        // to a common pole (#786). Disregard them only if each oriented cap strictly
+        // contains the entire other rim. Along either axis the other circle varies from
+        // its centre by its radius times the sine of the angle between axes. Bound the
+        // rim radius by the sphere radius plus the allowed file gap.
+        if let [(_, a), (_, b)] = runs.as_slice()
+            && let (Some(a), Some(b)) = (cap_for(a), cap_for(b))
+        {
+            let delta = geom::sub(b.rim_centre, a.rim_centre);
+            let margin =
+                (radius + uncertainty) * geom::norm(geom::cross(a.axis, b.axis)) + tolerance;
+            if geom::dot(delta, a.axis) > margin
+                && geom::dot(delta, b.axis) < -margin
+                && self.material_boundary(face).is_some()
+            {
+                return false;
+            }
+        }
+        runs.iter().any(|(_, edges)| {
+            let Some(cap) = cap_for(edges) else {
                 return false;
             };
             let level = geom::dot(geom::sub(cap.rim_centre, frame.origin), cap.axis);

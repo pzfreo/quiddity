@@ -230,6 +230,7 @@ pub(crate) struct TrimSamples {
 
 #[derive(Debug, Default)]
 pub(crate) struct DeclaredBoundary {
+    stalled: bool,
     pub(crate) edges: BTreeMap<usize, EdgeTrim>,
     pub(crate) loops: OnceLock<Option<Vec<UvLoop>>>,
     pub(crate) domain: OnceLock<Option<crate::uv::FaceDomain>>,
@@ -817,6 +818,7 @@ impl DeclaredBoundary {
             .collect();
         Self {
             edges,
+            stalled: self.stalled,
             ..DeclaredBoundary::default()
         }
     }
@@ -866,7 +868,7 @@ impl Part {
         } else {
             &cache.declared
         };
-        selected
+        let boundary = selected
             .get_or_init(|| {
                 // Both modes qualify in file coordinates, including near the uncertainty limit.
                 let boundary = if let Some(origin) = &self.integral_origin {
@@ -875,11 +877,20 @@ impl Part {
                         .boundary_in_file_frame(face, mesh)?
                         .placed(&origin.placement)
                 } else {
-                    self.read_declared_boundary(face, mesh)?
+                    // A failed validation leaves projection to check its own feet.
+                    let (trial, stalled) = track_feet(|| self.read_declared_boundary(face, mesh));
+                    let mut boundary = trial?;
+                    boundary.stalled = stalled;
+                    boundary
                 };
                 Some(Box::new(boundary))
             })
-            .as_deref()
+            .as_deref()?;
+        // The first reader may have been outside the publication's watch.
+        if boundary.stalled {
+            STALLED_FOOT.set(true);
+        }
+        Some(boundary)
     }
 
     /// A full circle revolved about a diameter covers the sphere twice.
