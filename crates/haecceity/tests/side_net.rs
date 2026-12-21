@@ -406,18 +406,33 @@ fn band_with_pole_seams(step: &str) -> Part {
 
 #[test]
 fn sphere_band_with_overlapping_pole_seams() {
-    let band = band_with_pole_seams(include_str!("fixtures/side_net/cylsphband_1.5_two_T.step"));
+    let step = include_str!("fixtures/side_net/cylsphband_1.5_two_T.step");
     // Area in units of π: cylinder 60, base 9, sphere zone 9, top 6.75.
-    assert_answers("band with pole seams", &band, (102.375 * PI, 84.75 * PI));
+    let exact = (102.375 * PI, 84.75 * PI);
+    assert_answers("band with pole seams", &band_with_pole_seams(step), exact);
+    // A rim can miss the sphere by more than the closed-form cap cutoff (128 ε R)
+    // while still well within file uncertainty. Perturb only the lower rim.
+    let rounded = step.replace("CIRCLE('',#18,3.0)", "CIRCLE('',#18,3.0000000000003)");
+    assert_ne!(step, rounded);
+    assert_answers("rounded lower rim", &band_with_pole_seams(&rounded), exact);
 }
 
 #[test]
 fn flipped_sphere_band_with_overlapping_pole_seams_is_refused() {
-    let flipped = band_with_pole_seams(include_str!("fixtures/side_net/cylsphband_1.5_two_F.step"));
-    assert!(flipped.shell_mass(&flipped.solids[0].faces).unwrap().0 > 0.0);
-    assert!(flipped.solid_volume_refused(0));
-    assert_eq!(flipped.solid_mass(0), None);
-    assert_eq!(flipped.volume_centroid(), None);
+    let step = include_str!("fixtures/side_net/cylsphband_1.5_two_F.step");
+    // A rounded sphere radius puts both rims outside the closed-form cap cutoff.
+    let rounded = step.replace(
+        "SPHERICAL_SURFACE('',#24,3.0)",
+        "SPHERICAL_SURFACE('',#24,3.0000000000003)",
+    );
+    assert_ne!(step, rounded);
+    for input in [step, &rounded] {
+        let flipped = band_with_pole_seams(input);
+        assert!(flipped.shell_mass(&flipped.solids[0].faces).unwrap().0 > 0.0);
+        assert!(flipped.solid_volume_refused(0));
+        assert_eq!(flipped.solid_mass(0), None);
+        assert_eq!(flipped.volume_centroid(), None);
+    }
 }
 
 /// Mixed senses: open faces sharing edges with opposite sides contradict each other. A box
