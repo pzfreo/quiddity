@@ -152,15 +152,35 @@ fn terminal(part: &Part, principal: usize, oblique: usize, endpoint: V3, solid: 
     })
 }
 
-/// A principal support must have no transverse normal component. The shared coarse plane
-/// classifier also admits shallow ramps, which must remain oblique walls here.
-pub(super) fn principal_plane(part: &Part, face: usize) -> Option<(usize, f64)> {
-    let plane = axis_aligned_axis(part, face)?;
+pub(super) struct PrincipalPlane {
+    pub(super) axis: usize,
+    pub(super) normal: V3,
+    origin: V3,
+}
+
+impl PrincipalPlane {
+    // Evaluate at the seam. Even a tiny permitted tilt can move the plane's
+    // arbitrary origin more than END_EPS away in the principal direction.
+    pub(super) fn coordinate_at(&self, point: V3) -> f64 {
+        point[self.axis] + dot(sub(self.origin, point), self.normal) / self.normal[self.axis]
+    }
+}
+
+/// The shared coarse classifier admits shallow ramps. Only allow angular
+/// noise here, so a slanted wall remains eligible as the oblique side.
+pub(super) fn principal_plane(part: &Part, face: usize) -> Option<PrincipalPlane> {
+    let (axis, _) = axis_aligned_axis(part, face)?;
+    let Surface::Plane { frame } = &part.faces[face].surface else {
+        return None;
+    };
     let normal = unit_plane_normal(part, face)?;
-    (0..3)
-        .filter(|&axis| axis != plane.0)
-        .all(|axis| normal[axis].abs() <= SMOOTH_ARC_GAP)
-        .then_some(plane)
+    let mut transverse = normal;
+    transverse[axis] = 0.;
+    (norm(transverse) <= smooth_arc_chord()).then_some(PrincipalPlane {
+        axis,
+        normal,
+        origin: frame.origin,
+    })
 }
 
 /// The rectangular outer wall boundary is independent of holes drilled through the wall.
@@ -280,7 +300,8 @@ fn one_pair(
     if part.arc(principal, oblique) != Some(Arc::Concave) {
         return None;
     }
-    let (axis, coordinate) = principal_plane(part, principal)?;
+    let floor = principal_plane(part, principal)?;
+    let axis = floor.axis;
     if !matches!(part.faces[oblique].surface, Surface::Plane { .. })
         || principal_plane(part, oblique).is_some()
     {
@@ -288,7 +309,7 @@ fn one_pair(
     }
     let principal_vertices = linear_outer_quad(part, principal)?;
     let oblique_vertices = linear_outer_quad(part, oblique)?;
-    let principal_normal = unit_plane_normal(part, principal)?;
+    let principal_normal = floor.normal;
     let oblique_normal = unit_plane_normal(part, oblique)?;
     if dot(principal_normal, oblique_normal).abs() > smooth_arc_chord() {
         return None;
@@ -331,7 +352,7 @@ fn one_pair(
     if near.abs() > END_EPS || depth <= COORD_FLOOR {
         return None;
     }
-    let far = coordinate + depth * principal_normal[axis];
+    let far = floor.coordinate_at(start) + depth * principal_normal[axis];
     if (far - bounds.min[axis]).abs() > END_EPS && (far - bounds.max[axis]).abs() > END_EPS {
         return None;
     }
@@ -492,11 +513,12 @@ mod tests {
 
     #[test]
     fn shallow_slanted_walls_are_not_principal_supports() {
-        for slope in [0.001, 0.05, 0.2] {
+        for slope in [6e-5, 0.001, 0.05, 0.2] {
             let part = slanted_corner(slope);
             let found = discover(&Context::new(&part));
             assert_eq!(found.len(), 1, "slope {slope}");
             assert_eq!(found[0].defining.len(), 2);
+            assert!(principal_plane(&part, found[0].defining[1]).is_none());
             assert_eq!(found[0].record.depth, 20.0);
             assert_eq!(
                 found[0].record.length,

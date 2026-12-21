@@ -490,3 +490,44 @@ fn oblique_step_angle_does_not_override_the_wall_distance_limit() {
         assert!(polygonal_oblique_through_steps::discover(&Context::new(&polygon)).is_empty());
     }
 }
+
+#[test]
+fn oblique_step_support_plane_limits() {
+    use quiddity::kernel::geom::{Surface, add, cross, scale, unit};
+
+    // Rectangular floor, then polygonal floor, opposite lip and both ends.
+    let supports = [(false, 5), (true, 5), (true, 3), (true, 0), (true, 1)];
+    for (size, tilt, expected) in [(1., 3e-9, 1), (0.002, 3e-5, 1), (0.002, 6e-5, 0)] {
+        let counts = supports.map(|(polygonal, face)| {
+            let part = noisy_step(polygonal, size, 0., 0., 0.);
+            let mut faces = part.faces;
+            let Surface::Plane { frame } = &mut faces[face].surface else {
+                unreachable!()
+            };
+            frame.z = unit(add(frame.z, [tilt, 0., 0.])).unwrap();
+            frame.y = unit(cross(frame.z, [1., 0., 0.])).unwrap();
+            frame.x = cross(frame.y, frame.z);
+            // A plane's origin may lie far beyond the trimmed face.
+            frame.origin = add(frame.origin, scale(frame.x, 1000.));
+            let part = Part::new(faces, part.edges, part.solids);
+            assert!(part.solid_is_geometrically_valid(0));
+            let ctx = Context::new(&part);
+            let dimensions: Vec<_> = if polygonal {
+                polygonal_oblique_through_steps::discover(&ctx)
+                    .into_iter()
+                    .map(|o| (o.record.length, o.record.depth))
+                    .collect()
+            } else {
+                oblique_through_steps::discover(&ctx)
+                    .into_iter()
+                    .map(|o| (o.record.length, o.record.depth))
+                    .collect()
+            };
+            for dims in &dimensions {
+                assert_eq!(*dims, (5. * size, 2. * size));
+            }
+            dimensions.len()
+        });
+        assert_eq!(counts, [expected; 5], "tilt={tilt}");
+    }
+}

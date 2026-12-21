@@ -195,7 +195,8 @@ fn one_pair(
     {
         return None;
     }
-    let (axis, _) = principal_plane(part, principal)?;
+    let floor = principal_plane(part, principal)?;
+    let axis = floor.axis;
     let vertices = polygon(part, principal)?;
     if part.faces[oblique].loops.len() != 1 {
         return None;
@@ -208,7 +209,7 @@ fn one_pair(
         return None;
     }
     let wall = linear_outer_quad(part, oblique)?;
-    let normal = unit_plane_normal(part, principal)?;
+    let normal = floor.normal;
     let wall_normal = unit_plane_normal(part, oblique)?;
     if dot(normal, wall_normal).abs() > smooth_arc_chord() {
         return None;
@@ -270,7 +271,7 @@ fn one_pair(
         .filter(|&f| {
             matches!(part.faces[f].surface, Surface::Plane { .. })
                 && unit_plane_normal(part, f)
-                    .is_some_and(|n| norm(sub(n, normal)) <= SMOOTH_ARC_GAP)
+                    .is_some_and(|n| norm(sub(n, normal)) <= smooth_arc_chord())
                 && seam_endpoints(part, oblique, f).is_some_and(|(a, b)| {
                     norm(sub(a, add(start, scale(normal, depth)))) <= COORD_FLOOR
                         && norm(sub(b, add(end, scale(normal, depth)))) <= COORD_FLOOR
@@ -290,8 +291,10 @@ fn one_pair(
             .filter(|f| {
                 wall_supports.contains(f)
                     && *f != lip
-                    && principal_plane(part, *f)
-                        .is_some_and(|(a, c)| a == end_axis && near(c, endpoint[a]))
+                    && principal_plane(part, *f).is_some_and(|plane| {
+                        plane.axis == end_axis
+                            && near(plane.coordinate_at(endpoint), endpoint[end_axis])
+                    })
                     && part.shared_edges(oblique, *f).iter().any(|&e| {
                         let edge = &part.edges[e];
                         (norm(sub(edge.start, endpoint)) <= COORD_FLOOR
