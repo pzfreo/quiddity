@@ -1,4 +1,4 @@
-//! Reader-only #190 acceptance: no CLI, Python, layouts or recognition changes.
+//! Reader-only #190 acceptance. The holes plate fixture is generated with Python 3.
 #[path = "common/parallel.rs"]
 mod parallel;
 #[path = "common/torus_products.rs"]
@@ -114,14 +114,14 @@ const REFUSAL_FIXTURES: &[(&str, &str)] = &[
         "#105 is referenced but not in the file",
     ),
     (
-        "tests/fixtures/broken/unresolved_closed_curve.step",
-        "closed edge's curve (Hyperbola) does not resolve",
-    ),
-    (
         "tests/fixtures/occt_trimmed_parabola.step",
         "no solid or shell with faces",
     ),
 ];
+const SHARED_REFUSALS: &[(&str, &str)] = &[(
+    "tests/fixtures/broken/unresolved_closed_curve.step",
+    "closed edge's curve (Hyperbola) does not resolve",
+)];
 fn expected_fixture_refusal(path: &Path) -> Option<&'static str> {
     let relative = path
         .strip_prefix(env!("CARGO_MANIFEST_DIR"))
@@ -129,19 +129,60 @@ fn expected_fixture_refusal(path: &Path) -> Option<&'static str> {
         .to_str()?;
     REFUSAL_FIXTURES
         .iter()
+        .chain(SHARED_REFUSALS)
         .find_map(|&(file, reason)| (file == relative).then_some(reason))
 }
 #[test]
 fn whole_file_refusals_are_explicit_negative_fixture_contracts() {
-    for &(file, reason) in REFUSAL_FIXTURES {
+    for &(file, reason) in REFUSAL_FIXTURES.iter().chain(SHARED_REFUSALS) {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
         let b = bytes(&path);
         let error = StepFile::read(&b)
             .err()
             .unwrap_or_else(|| panic!("expected whole-file refusal for {file}"));
         assert!(error.to_string().contains(reason), "{file}: {error}");
+        if SHARED_REFUSALS.contains(&(file, reason)) {
+            let scan = manifest::scan(Cursor::new(&b), &ScanOptions::default()).unwrap_err();
+            assert_eq!(scan.to_string(), error.to_string(), "{file}");
+        }
     }
 }
+// These six have no bodies. The whole-read refusals above still apply, while
+// an empty manifest is correct unless the scan finds a wire defect.
+// occt_trimmed_parabola.step has a PRODUCT, but its shape is wireframe only. By
+// decision it is in the same exception as the PMI-only files: there is nothing
+// to measure, so the scan gives an empty manifest and does not refuse.
+#[test]
+fn productless_manifest_contracts() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    for file in [
+        "ap242/rules/valid.stp",
+        "ap242/no-solid/pmi_no_solid.stp",
+        "ap242/removal/handmade.stp",
+        "broken/empty_data.step",
+        "occt_trimmed_parabola.step",
+    ] {
+        let m = manifest::scan(
+            Cursor::new(bytes(&root.join(file))),
+            &ScanOptions::default(),
+        )
+        .unwrap_or_else(|err| panic!("{file}: {err}"));
+        assert!(
+            m.products.is_empty() && m.instances.is_empty() && m.refusals.is_empty(),
+            "{file}"
+        );
+    }
+    let invalid = bytes(&root.join("ap242/rules/invalid.stp"));
+    let error = manifest::scan(Cursor::new(invalid), &ScanOptions::default())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("#830 PERPENDICULARITY_TOLERANCE")
+            && error.contains("DATUM_REFERENCE_COMPARTMENT"),
+        "{error}"
+    );
+}
+
 fn inputs() -> Vec<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut out = Vec::new();
@@ -329,6 +370,55 @@ fn temp_source(b: &[u8]) -> File {
     file.write_all(b).unwrap();
     file
 }
+
+#[test]
+fn generated_holes_plate() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("holes_plate.step");
+    let output = std::process::Command::new("python3")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tools/make_holes_plate.py"
+        ))
+        .arg(&path)
+        .output()
+        .expect("Cannot run python3 to generate the holes plate. Install Python 3 and check PATH");
+    assert!(
+        output.status.success(),
+        "Plate generator failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let whole = StepFile::read(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(whole.parts.len(), 1);
+    let part = &whole.parts[0];
+    assert_eq!(part.placements.len(), 1);
+    let placement = &part.placements[0];
+    let plate = whole.placed(&placement.instances).unwrap();
+    assert_eq!(plate.faces.len(), 2006);
+    assert_eq!(plate.solids.len(), 1);
+    let volume = plate.solid_mass(0).unwrap().0;
+    let expected = (6000.0 - 500.0 * std::f64::consts::PI) * 10.0;
+    assert!(
+        (volume / expected - 1.0).abs() <= 1e-9,
+        "{volume} vs {expected}"
+    );
+
+    let scan = manifest::scan(File::open(&path).unwrap(), &ScanOptions::default()).unwrap();
+    assert!(scan.refusals.is_empty(), "{:?}", scan.refusals);
+    assert_eq!(scan.assemblies, whole.assemblies);
+    assert_eq!(scan.products.len(), 1);
+    let product = &scan.products[0];
+    assert_eq!(product.product_definition, part.product_definition);
+    assert_eq!(product.shape, part.shape);
+    assert_eq!(product.name, part.name);
+    assert_eq!(product.product_id, part.product_id);
+    assert_eq!(product.faces, part.faces);
+    assert_eq!(scan.instances.len(), 1);
+    assert_eq!(scan.instances[0].product, product.id);
+    assert_eq!(scan.instances[0].placement, placement.placement);
+}
+
 #[test]
 fn every_product_corpus_and_fixtures() {
     let paths = inputs();

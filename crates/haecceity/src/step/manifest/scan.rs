@@ -173,7 +173,7 @@ impl Queue {
         Some(n)
     }
 }
-fn outgoing(edges: &[(u32, u32)], slot: u32) -> &[(u32, u32)] {
+pub(super) fn outgoing(edges: &[(u32, u32)], slot: u32) -> &[(u32, u32)] {
     let a = edges.partition_point(|e| e.0 < slot);
     let b = edges.partition_point(|e| e.0 <= slot);
     &edges[a..b]
@@ -215,9 +215,20 @@ struct Chains {
 fn plans(
     graph: &BTreeMap<u64, RawEntity>,
     index: &Index,
+    check: &mut HashSet<u32>,
+    verify_build: &mut bool,
 ) -> Result<(Vec<Plan>, Chains), StepError> {
+    let mut unowned: HashSet<_> = graph
+        .iter()
+        .filter_map(|(&id, e)| (name(e) == "SHELL_BASED_SURFACE_MODEL").then_some(id))
+        .collect();
     let mut pd_to_pds: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
     let mut pds_to_sdr: HashMap<u64, Vec<(u64, u64)>> = HashMap::new();
+    let dependent: HashSet<_> = graph
+        .values()
+        .filter(|e| name(e) == "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION")
+        .filter_map(|e| reference(attributes(e).first()))
+        .collect();
     let mut bridges: HashMap<u64, Vec<(u64, u64)>> = HashMap::new();
     for (&id, e) in graph {
         let a = attributes(e);
@@ -232,7 +243,7 @@ fn plans(
                     pds_to_sdr.entry(pds).or_default().push((id, rep));
                 }
             }
-            "SHAPE_REPRESENTATION_RELATIONSHIP" => {
+            "SHAPE_REPRESENTATION_RELATIONSHIP" if !dependent.contains(&id) => {
                 if let (Some(left), Some(right)) = (reference(a.get(2)), reference(a.get(3))) {
                     bridges.entry(left).or_default().push((id, right));
                     bridges.entry(right).or_default().push((id, left));
@@ -307,6 +318,9 @@ fn plans(
             .collect();
         surfaces.sort_unstable();
         surfaces.dedup();
+        for id in &surfaces {
+            unowned.remove(id);
+        }
         solids.extend(surfaces);
         if solids.is_empty() {
             assembly_chain.extend(visited);
@@ -317,7 +331,20 @@ fn plans(
                 "part #{pd}: not exactly one represented product definition shape"
             )));
         };
-        let (faces, plain_void) = face_list(graph, &solids)?;
+        let (faces, plain_void) = match face_list(graph, index, &solids) {
+            // Let the reader diagnose the invalid shell reference before
+            // treating its target as a missing topology root.
+            Err(_)
+                if solids.iter().any(|id| {
+                    index
+                        .lookup(*id)
+                        .is_some_and(|s| check.contains(&index.root_read(s)))
+                }) =>
+            {
+                (Vec::new(), false)
+            }
+            other => other?,
+        };
         let mut visited: Vec<_> = visited.into_iter().collect();
         visited.sort_unstable();
         let mut skeleton = HashSet::new();
@@ -359,6 +386,22 @@ fn plans(
             skeleton,
         });
     }
+    // An SDR may be for a property rather than a product. The scene
+    // distinguishes unplaced surface models from unrelated ones.
+    if !unowned.is_empty() {
+        *verify_build = true;
+        check.extend(
+            ids_of_kind(index, pds_to_sdr.keys().copied(), Kind::geometry)
+                .into_iter()
+                .map(|s| index.root_read(s)),
+        );
+    }
+    check.extend(
+        unowned
+            .into_iter()
+            .filter_map(|id| index.lookup(id))
+            .map(|s| index.root_read(s)),
+    );
     // A lone product has nothing to be shared with: its contexts stay in common, as for any
     // single-part file, and the assembly chain sees all its representations.
     let mut common_reps = HashSet::new();
@@ -424,6 +467,7 @@ fn plans(
 }
 fn face_list(
     graph: &BTreeMap<u64, RawEntity>,
+    index: &Index,
     solids: &[u64],
 ) -> Result<(Vec<u64>, bool), StepError> {
     let get = |id| {
@@ -437,36 +481,50 @@ fn face_list(
         let e = get(id)?;
         let a = attributes(e);
         if name(e) == "SHELL_BASED_SURFACE_MODEL" {
-            shells.extend(list(a.get(1)));
+            shells.extend(
+                list(a.get(1))
+                    .into_iter()
+                    .filter(|&id| !index.faceless_shell(id)),
+            );
         } else {
             if let Some(shell) = reference(a.get(1)) {
                 shells.push(shell);
             }
             for void in list(a.get(2)) {
+                shells.push(void);
                 if name(e) == "BREP_WITH_VOIDS" && leniency::plain_shell(graph, void) {
-                    shells.push(void);
                     plain_void = true;
-                } else if let Some(shell) = reference(attributes(get(void)?).get(2)) {
-                    shells.push(shell);
                 }
             }
         }
     }
     let mut faces = Vec::new();
     for shell in shells {
-        faces.extend(list(attributes(get(shell)?).get(1)));
+        let mut record = get(shell)?;
+        for _ in 0..limits::SHELL_WRAPPERS {
+            if name(record) != "ORIENTED_CLOSED_SHELL" {
+                break;
+            }
+            record = get(reference(attributes(record).get(2)).ok_or_else(dangling)?)?;
+        }
+        if name(record) == "ORIENTED_CLOSED_SHELL" {
+            return Err(unresolved_shell());
+        }
+        faces.extend(list(attributes(record).get(1)));
     }
     Ok((faces, plain_void))
 }
 struct Hashed<R> {
     inner: R,
     hash: Sha256,
+    hash_end: u64,
     size: u64,
 }
 impl<R: Read> Read for Hashed<R> {
     fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
         let n = self.inner.read(b)?;
-        self.hash.update(&b[..n]);
+        let hashed = self.hash_end.saturating_sub(self.size).min(n as u64);
+        self.hash.update(&b[..hashed as usize]);
         self.size += n as u64;
         Ok(n)
     }
@@ -493,49 +551,147 @@ fn decoded<'a, R: Read + 'a>(reader: &'a mut R, gzip: bool) -> Box<dyn Read + 'a
     }
 }
 
+#[cfg(test)]
+use super::wire::ordinary_coordinates;
+
+#[test]
+fn quoted_coordinate_labels_stay_on_fast_path() {
+    assert!(ordinary_coordinates(
+        b"#41=CARTESIAN_POINT('a,b',(-20.,-13.,10.));"
+    ));
+    assert!(ordinary_coordinates(
+        b"#42=DIRECTION( 'a'',b''c' , (0.,0.,1.) );"
+    ));
+    assert!(!ordinary_coordinates(
+        b"#43=CARTESIAN_POINT('a,b',(0.,'x',1.));"
+    ));
+    assert!(!ordinary_coordinates(
+        b"#44=CARTESIAN_POINT('a,b,(0.,0.,1.));"
+    ));
+}
+
+// A representation need not belong to a product (e.g. an assembly frame).
+// Find the geometry components that might depend on a suspect record. Within
+// geometry the index already joins dependencies. Across its boundary follow
+// the directed links backwards, so sharing a frame doesn't join two products.
+fn suspect_shapes(
+    index: &Index,
+    graph: &BTreeMap<u64, RawEntity>,
+    mut suspect: Vec<u32>,
+) -> HashSet<u32> {
+    if suspect.is_empty() {
+        return HashSet::new();
+    }
+    let mut incoming: Vec<_> = index
+        .boundary
+        .iter()
+        .chain(&index.presentation)
+        .filter(|&&(from, to)| !index.kind(from).geometry() || !index.kind(to).geometry())
+        // Representation contexts are already in the placement document.
+        // A bad unit shared by every representation must not fetch every body.
+        .filter(|&&(from, to)| {
+            !(index.kind(from) == Kind::Representation && index.kind(to).context())
+        })
+        .map(|&(from, to)| (index.root_read(to), index.root_read(from)))
+        .collect();
+    incoming.sort_unstable();
+    let mut reached = HashSet::new();
+    while let Some(slot) = suspect.pop() {
+        let root = index.root_read(slot);
+        if reached.insert(root) {
+            suspect.extend(outgoing(&incoming, root).iter().map(|e| e.1));
+        }
+    }
+    ids_of_kind(index, graph.keys().copied(), |k| k == Kind::Representation)
+        .into_iter()
+        .map(|s| index.root_read(s))
+        .filter(|root| reached.contains(root))
+        .collect()
+}
+
 /// Two forward passes separated by one rewind. `Read + Seek` is needed only to replay the
 /// original source; gzip is decoded exactly once per pass, with no backwards decoded seeks.
 pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Manifest, StepError> {
     let gzip = compressed(&mut reader)?;
     let mut index = Index::new(options)?;
     let mut graph = BTreeMap::new();
+    let mut findings = wire::Findings::default();
+    let mut unresolved = false;
     let mut header_end = 0;
+    let mut prelude_end = None;
     let mut data = Vec::new();
-    let (size, sha256) = {
+    let (size, sha256, first_pass) = {
+        let mut checks = wire::Checks::default();
         let mut source = Hashed {
             inner: decoded(&mut reader, gzip),
             hash: Sha256::new(),
+            hash_end: u64::MAX,
             size: 0,
         };
-        streaming::scan_structure(&mut source, options.chunk_size, |event| {
+        let result = streaming::scan_structure(&mut source, options.chunk_size, |event| {
             match event {
                 streaming::Event::Instance(i, b) => {
-                    let slot = index
-                        .add(i)
-                        .map_err(|e| p21::P21Error::Parse(e.to_string()))?;
-                    if index.kind(slot).retained() {
-                        graph.insert(
-                            i.id,
-                            record(b, i.id).map_err(|e| p21::P21Error::Parse(e.to_string()))?,
-                        );
+                    let parse_error = |e: StepError| p21::P21Error::Parse(e.to_string());
+                    prelude_end.get_or_insert(i.gap_start);
+                    let slot = index.add(i).map_err(parse_error)?;
+                    let kind = index.kind(slot);
+                    let retained = kind
+                        .retained()
+                        .then(|| record(b, i.id))
+                        .transpose()
+                        .map_err(parse_error)?;
+                    checks.push(&index, slot, i, b).map_err(parse_error)?;
+                    if let Some(e) = retained {
+                        graph.insert(i.id, e);
                     }
                 }
                 streaming::Event::HeaderEnd(end) => header_end = end,
-                streaming::Event::Data(start, end) => data.push([start, end]),
+                streaming::Event::Data(start, end) => {
+                    prelude_end.get_or_insert(end);
+                    data.push([start, end]);
+                }
                 streaming::Event::Header(..) => {}
             }
             Ok(())
-        })
-        .map_err(|e| StepError::Parse(e.to_string()))?;
-        (source.size, digest(source.hash))
+        });
+        let result = result.and_then(|_| {
+            unresolved = index
+                .finish()
+                .map_err(|e| p21::P21Error::Parse(e.to_string()))?;
+            findings = checks
+                .finish(&index)
+                .map_err(|e| p21::P21Error::Parse(e.to_string()))?;
+            Ok(())
+        });
+        (source.size, digest(source.hash), result)
     };
-    if header_end > MAX_HEADER_BYTES {
-        return Err(StepError::Limit(format!(
-            "manifest header exceeds {MAX_HEADER_BYTES} bytes"
-        )));
+    if let Err(e) = first_pass {
+        // Get the original line, column and snippet, even for an unowned record.
+        reader.seek(SeekFrom::Start(0)).map_err(io)?;
+        step_io::parser::stream(decoded(&mut reader, gzip))
+            .and_then(|mut s| s.try_for_each(|r| r.map(drop)))
+            .map_err(|e| StepError::Parse(e.to_string()))?;
+        return Err(StepError::Parse(e.to_string()));
     }
-    index.finish()?;
-    let (plans, chains) = plans(&graph, &index)?;
+    if unresolved {
+        for record in graph.values() {
+            check_assembly_links(record, |id| index.lookup(id).is_some())?;
+        }
+    }
+    let mut check = suspect_shapes(&index, &graph, findings.suspect);
+    check.extend(findings.deep_curves);
+    let (plans, chains) = plans(&graph, &index, &mut check, &mut findings.verify_build)?;
+    // Without placed shapes the scene falls back to standalone solids. Let
+    // part_definitions distinguish an orphan body from genuinely empty data.
+    if plans.is_empty() {
+        check.extend(
+            ids_of_kind(&index, graph.keys().copied(), |k| {
+                matches!(k, Kind::Solid | Kind::Voids)
+            })
+            .into_iter()
+            .map(|s| index.root_read(s)),
+        );
+    }
     if plans.len() >= (MULTI - 2) as usize {
         return Err(StepError::Limit(
             "manifest has too many distinct products".into(),
@@ -562,7 +718,7 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
                 && index
                     .lookup(id)
                     .is_some_and(|slot| index.kind(slot) == Kind::Assembly));
-        if !lone && !assembly {
+        if !lone && !assembly && !name(e).ends_with("SHAPE_REPRESENTATION") {
             continue;
         }
         for slot in ids_of_kind(&index, references(e), Kind::context) {
@@ -727,6 +883,14 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
                 continue;
             }
             if index.kind(slot) == Kind::Edge {
+                if let Some(kind) = findings.unresolved.get(&slot) {
+                    if !check.contains(&index.root_read(slot)) {
+                        return Err(unresolved_closed_curve(kind));
+                    }
+                    // A malformed wrapper may have no 3D reference. Let the
+                    // component read diagnose dropped records before curves.
+                    findings.verify_build = true;
+                }
                 p.edge_count += 1;
             } else if index.kind(slot) == Kind::Topology {
                 stack.extend(outgoing(&index.boundary, slot).iter().map(|e| e.1));
@@ -759,13 +923,60 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
             }
         }
     }
-    while let Some(slot) = queue.pop_front() {
-        for &(_, to) in outgoing(&index.boundary, slot) {
-            if fetch_set.insert(to) {
+    // Fetch the boundary dependencies of suspect components, just as for
+    // placement frames. Only the whole reader decides whether a loss matters.
+    if !check.is_empty() {
+        // Ownership is complete. Include presentation in the reader's
+        // dependency closure without assigning it to any product.
+        if !index.presentation.is_empty() {
+            index.boundary.append(&mut index.presentation);
+            index.boundary.sort_unstable();
+        }
+        for &(from, to) in &index.boundary {
+            if !index.kind(to).geometry()
+                && check.contains(&index.root_read(from))
+                && fetch_set.insert(to)
+            {
                 queue.push_back(to);
             }
         }
     }
+    // A style can point into another product. Its item must survive the
+    // reader's drop pass, and the topology links alone omit surfaces and
+    // vertices. Fetch the entire component and follow its boundary too.
+    let mut component_links = None;
+    while let Some(slot) = queue.pop_front() {
+        let mut enqueue = |to| {
+            if fetch_set.insert(to) {
+                queue.push_back(to);
+            }
+        };
+        for &(_, to) in outgoing(&index.boundary, slot) {
+            if index.kind(slot) != Kind::Presentation || !index.kind(to).geometry() {
+                enqueue(to);
+                continue;
+            }
+            let root = index.root_read(to);
+            if check.insert(root) {
+                // Index once, only if presentation crosses a component.
+                let links = component_links.get_or_insert_with(|| {
+                    let mut links: Vec<_> = index
+                        .boundary
+                        .iter()
+                        .filter(|&&(a, b)| index.kind(a).geometry() && !index.kind(b).geometry())
+                        .map(|&(a, b)| (index.root_read(a), b))
+                        .collect();
+                    links.sort_unstable();
+                    links.dedup();
+                    links
+                });
+                for &(_, dependency) in outgoing(links, root) {
+                    enqueue(dependency);
+                }
+            }
+        }
+    }
+    drop(component_links);
     // A protocol declaration follows the application context the placement document reads.
     for &(from, to) in &index.boundary {
         if index.kind(from) == Kind::Protocol && fetch_set.contains(&to) {
@@ -778,25 +989,27 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
         .map(|(&root, &tag)| (root, tag))
         .collect();
     let mut fetches = Vec::new();
-    // The usual empty shells suffice for placement, but cannot prove closure
-    // or signed volume. Carry only affected products' geometry through the
-    // existing second pass, leaving source ranges and hashes untouched.
-    let validate = plans.iter().any(|p| p.plain_void);
-    let mut keep_shells = HashSet::new();
+    let plain_void = plans.iter().any(|p| p.plain_void);
+    let mut keep_items = HashSet::new();
     for slot in index.file_slots() {
-        let mut for_assembly = fetch_set.contains(&slot);
-        if validate {
+        let kind = index.kind(slot);
+        let mut full =
+            !check.is_empty() && kind.geometry() && check.contains(&index.root_read(slot));
+        if plain_void {
             owners.each(owners.labels[slot as usize], |p| {
-                if plans[p].plain_void {
-                    if index.kind(slot) == Kind::Shell {
-                        keep_shells.insert(slot);
-                    } else if !index.kind(slot).retained() {
-                        for_assembly = true;
-                    }
-                }
+                full |= plans[p].plain_void;
             });
         }
-        let for_shared = index.kind(slot).geometry() && shared.contains_key(&index.root_read(slot));
+        if full
+            && matches!(
+                kind,
+                Kind::Shell | Kind::SurfaceModel | Kind::Representation
+            )
+        {
+            keep_items.insert(slot);
+        }
+        let for_assembly = !kind.retained() && (full || fetch_set.contains(&slot));
+        let for_shared = kind.geometry() && shared.contains_key(&index.root_read(slot));
         if for_assembly || for_shared {
             fetches.push(Fetch {
                 range: index.range(slot),
@@ -814,34 +1027,78 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
     drop(owners);
     drop(queue);
     index.boundary = Vec::new();
+    index.presentation = Vec::new();
     reader.seek(SeekFrom::Start(0)).map_err(io)?;
     let Fetched {
         placement_bytes: extra,
         shared_edges,
     } = second_pass(
         decoded(&mut reader, gzip),
-        header_end,
+        [
+            header_end,
+            prelude_end.ok_or_else(|| failure("missing DATA section"))?,
+        ],
         &mut common,
         &mut products,
         &fetches,
         &index,
         options.no_product_hashes,
     )?;
-    let assemblies = super::super::assemblies(&graph);
-    let bytes = placement_document(&graph, &index, &extra, &fetch_set, &keep_shells)?;
+    let assemblies = super::super::assemblies(&graph)?;
+    let bytes = placement_document(&graph, &index, &extra, &fetch_set, &keep_items)?;
     drop(extra);
     let (model, report) = step_io::read(bytes.as_slice()).map_err(failure)?;
     let PlacedProducts {
         products,
         instances,
         renumber: old_to_new,
-    } = if validate || !report.dropped.is_empty() {
+    } = if plain_void
+        || !check.is_empty()
+        || !report.dropped.is_empty()
+        || (!products.is_empty() && products.iter().all(|p| p.faces.is_empty()))
+    {
         // A dropped placement frame can silently turn into identity. Share the
         // whole reader's retry, reserving ids even for records omitted here.
-        let parsed = Parsed::from_model(&bytes, model, report, None, index.max_id)?;
+        let parsed = Parsed::from_model(
+            &bytes,
+            model,
+            report,
+            None,
+            Some((index.max_id, index.first_reserved)),
+        )?;
         drop(bytes);
-        if validate {
+        if plain_void || products.iter().any(|p| p.faces.is_empty()) {
             build(&parsed, Scope::Placed)?;
+        } else if (products.is_empty() || findings.verify_build)
+            && !check.is_empty()
+            && let Some(read) = build_any(&parsed, Scope::Placed)?
+        {
+            // Only checked shells retain their face lists. Use the scene's
+            // ownership checks and compare just those faces, never replacing
+            // a complete product with the partial placement document.
+            let parts = part_definitions(read, &assemblies, &parsed.declared_units)?;
+            for part in parts {
+                if let Some(product) = products
+                    .binary_search_by_key(&part.product_definition, |p| p.product_definition)
+                    .ok()
+                    .map(|i| &products[i])
+                    && !product
+                        .faces
+                        .iter()
+                        .copied()
+                        .filter(|&id| {
+                            index
+                                .lookup(id)
+                                .is_some_and(|s| check.contains(&index.root_read(s)))
+                        })
+                        .eq(part.faces)
+                {
+                    return Err(StepError::Incomplete(format!(
+                        "face list disagrees for product #{}",
+                        part.product_definition
+                    )));
+                }
+            }
         }
         place_products(
             &parsed.model,
@@ -854,6 +1111,12 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
         let graph = step_io::parser::parse(bytes.as_slice()).map_err(failure)?;
         place_products(&model, &graph, &report, products, options)?
     };
+    if products.is_empty()
+        && let Some((slot, detail)) = findings.defect
+    {
+        let id = index.id(slot).ok_or_else(dangling)?;
+        return Err(StepError::Incomplete(format!("#{id} {detail}")));
+    }
     let refusals = refusals(&mut index, &plans, &shared_sets, &shared_edges, &old_to_new)?;
     let mut manifest = Manifest {
         product_index: HashMap::new(),
@@ -911,7 +1174,7 @@ struct Fetched {
 }
 fn second_pass(
     mut reader: impl Read,
-    header_end: u64,
+    [header_end, prelude_end]: [u64; 2],
     common: &mut Common,
     products: &mut [Product],
     fetches: &[Fetch],
@@ -920,7 +1183,7 @@ fn second_pass(
 ) -> Result<Fetched, StepError> {
     let mut events = Vec::new();
     if !no_hashes {
-        for r in std::iter::once(&[0, header_end]).chain(common.ranges.iter()) {
+        for r in &common.ranges {
             events.push((r[0], Action::Hash(0, true)));
             events.push((r[1], Action::Hash(0, false)));
         }
@@ -946,7 +1209,23 @@ fn second_pass(
     let mut text = Vec::new();
     let mut extra = Vec::new();
     let mut edges = Vec::new();
-    let mut at = 0;
+    // Stream through DATA, hashing only the header, even when the parser
+    // reads ahead into ANCHOR or REFERENCE.
+    let mut prefix = Hashed {
+        inner: reader.by_ref().take(prelude_end),
+        hash: Sha256::new(),
+        hash_end: if no_hashes { 0 } else { header_end },
+        size: 0,
+    };
+    let prelude =
+        step_io::parser::stream(&mut prefix).map_err(|e| StepError::Parse(e.to_string()))?;
+    check_prelude(prelude.warnings(), None)?;
+    drop(prelude);
+    std::io::copy(&mut prefix, &mut std::io::sink()).map_err(io)?;
+    if !no_hashes {
+        hashes[0] = prefix.hash;
+    }
+    let mut at = prelude_end;
     let mut buffer = vec![0; CHUNK];
     for (end, action) in events {
         let mut left = end - at;
@@ -1029,6 +1308,7 @@ struct PlacementWalk<'a, 'b, G: RecordGraph> {
     order: Vec<usize>,
     instances: Vec<Instance>,
     visited: usize,
+    solids: usize,
     limit: usize,
     to_mm: f64,
 }
@@ -1045,15 +1325,16 @@ impl<G: RecordGraph> PlacementWalk<'_, '_, G> {
             ));
         }
         self.visited += 1;
-        if self.visited > self.limit {
+        let solids = def.solids().count();
+        self.solids += solids;
+        if self.visited > self.limit || self.solids > self.limit {
             return Err(StepError::Limit(format!(
                 "manifest instance limit {}",
                 self.limit
             )));
         }
         let definition = self.ids.id(def.key())?;
-        let bodies = def.solids().count() + def.surface_models().count();
-        if bodies > 0 {
+        if solids > 0 || def.surface_models().next().is_some() {
             let &p = self
                 .product_index
                 .get(&definition)
@@ -1061,12 +1342,6 @@ impl<G: RecordGraph> PlacementWalk<'_, '_, G> {
             if !self.seen[p] {
                 self.seen[p] = true;
                 self.order.push(p);
-            }
-            if self.instances.len() >= self.limit {
-                return Err(StepError::Limit(format!(
-                    "manifest instance limit {}",
-                    self.limit
-                )));
             }
             self.instances.push(Instance {
                 product: format!("p{p}"),
@@ -1127,7 +1402,8 @@ fn place_products(
         order: Vec::new(),
         instances: Vec::new(),
         visited: 0,
-        limit: options.instance_limit,
+        limit: options.instance_limit.min(INSTANCE_LIMIT),
+        solids: 0,
         to_mm: units.length.as_ref().map_or(1.0, |u| u.to_si * 1000.0),
     };
     for root in scene.root_definitions() {
@@ -1140,7 +1416,7 @@ fn place_products(
             products[missing].product_definition
         )));
     }
-    let assemblies = super::super::assemblies(graph);
+    let assemblies = super::super::assemblies(graph)?;
     let mut wrapper_names = HashMap::new();
     for a in assemblies {
         if let [c] = a.components.as_slice()

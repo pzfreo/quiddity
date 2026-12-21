@@ -7,7 +7,8 @@ use std::ops::Range;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Types<'a> {
-    bytes: &'a [u8],
+    /// The right-hand side of the assignment when capturing structure.
+    pub(crate) bytes: &'a [u8],
     spans: &'a [Range<usize>],
 }
 impl Types<'_> {
@@ -84,7 +85,7 @@ pub fn scan<R: Read>(
     chunk_size: usize,
     visit: impl FnMut(Event<'_>) -> Result<(), P21Error>,
 ) -> Result<(), P21Error> {
-    scan_inner(reader, chunk_size, false, visit)
+    scan_inner(reader, chunk_size, false, false, visit)
 }
 /// Capture types and references outside strings, binaries and comments. Borrowed tokens are
 /// valid only during `visit`; the next statement reuses their buffers.
@@ -93,12 +94,19 @@ pub fn scan_structure<R: Read>(
     chunk_size: usize,
     visit: impl FnMut(Event<'_>) -> Result<(), P21Error>,
 ) -> Result<(), P21Error> {
-    scan_inner(reader, chunk_size, true, visit)
+    scan_inner(reader, chunk_size, true, false, visit)
 }
+// A skipped ANCHOR entry may simply bind a non-entity value. Recheck
+// the prelude only, using the same statement boundaries as the manifest.
+pub(crate) fn check_anchors(bytes: &[u8]) -> Result<(), P21Error> {
+    scan_inner(bytes, 8192, false, true, |_| Ok(()))
+}
+
 fn scan_inner<R: Read>(
     reader: R,
     chunk_size: usize,
     capture: bool,
+    prelude_only: bool,
     mut visit: impl FnMut(Event<'_>) -> Result<(), P21Error>,
 ) -> Result<(), P21Error> {
     if chunk_size == 0 {
@@ -111,6 +119,8 @@ fn scan_inner<R: Read>(
     };
     let mut section = Section::Start;
     let mut data_start = 0;
+    let mut header_seen = false;
+    let mut anchor = false;
     let mut previous_end = 0;
     let mut text = Vec::with_capacity(1024);
     let mut type_spans = Vec::new();
@@ -127,7 +137,7 @@ fn scan_inner<R: Read>(
                     Err(error(input.line, "missing END-ISO-10303-21;"))
                 };
             };
-            if b.is_ascii_whitespace() {
+            if super::blank(b) {
                 continue;
             }
             if b == b'/' && input.peek()? == Some(b'*') {
@@ -153,11 +163,18 @@ fn scan_inner<R: Read>(
                 .and_then(|s| s.parse().ok())
                 .ok_or_else(|| error(line, "malformed instance id"))?;
             Statement::Instance(id)
-        } else if first == b'<' && section == Section::Ed3 {
+        } else if matches!(first, b'<' | b'\'' | b'"') && section == Section::Ed3 {
             Statement::Anchor
         } else {
             if !first.is_ascii_alphanumeric() && !b"_-".contains(&first) {
-                return Err(error(line, "expected a keyword or #N"));
+                return Err(error(
+                    line,
+                    if anchor {
+                        "malformed ANCHOR entry"
+                    } else {
+                        "expected a keyword or #N"
+                    },
+                ));
             }
             while input
                 .peek()?
@@ -172,17 +189,43 @@ fn scan_inner<R: Read>(
         let parameters = text.len();
         let unfinished = "statement without its terminating ';'";
         if matches!(first, Statement::Anchor) {
+            let delimiter = match text[0] {
+                b'<' => b'>',
+                quote => quote,
+            };
             loop {
                 let b = input.next()?.ok_or_else(|| error(line, unfinished))?;
                 text.push(b);
-                if b == b'>' {
+                if b == delimiter {
                     break;
                 }
             }
         }
         loop {
-            let b = input.next()?.ok_or_else(|| error(line, unfinished))?;
-            text.push(b);
+            // Copy runs of ordinary parameter bytes directly from the input
+            // buffer. Only delimiters need lookahead across chunk boundaries.
+            let buf = input
+                .reader
+                .fill_buf()
+                .map_err(|e| error(input.line, &e.to_string()))?;
+            if buf.is_empty() {
+                return Err(error(line, unfinished));
+            }
+            let mut n = 0;
+            for &c in buf {
+                n += 1;
+                input.line += u64::from(c == b'\n');
+                if matches!(c, b';' | b'\'' | b'"' | b'/' | b'<') {
+                    break;
+                }
+            }
+            let b = buf[n - 1];
+            if text.len().saturating_add(n) > u32::MAX as usize {
+                return Err(error(line, "statement exceeds u32 byte length"));
+            }
+            text.extend_from_slice(&buf[..n]);
+            input.reader.consume(n);
+            input.at += n as u64;
             match b {
                 b';' => break,
                 b'\'' | b'"' => loop {
@@ -219,17 +262,36 @@ fn scan_inner<R: Read>(
             Statement::Word(w) => w.as_str(),
             _ => "",
         };
+        if anchor && word != "ENDSEC" {
+            let equals = text
+                .iter()
+                .position(|&c| c == b'>')
+                .and_then(|i| super::skip_blank(&text, i + 1))
+                .and_then(|i| text.get(i));
+            if text[0] != b'<' || equals != Some(&b'=') {
+                return Err(error(line, "malformed ANCHOR entry"));
+            }
+        }
         match (section, &first) {
             (Section::Start, _) if word == "ISO-10303-21" => section = Section::Top,
             (Section::Start, _) => return Err(error(line, "expected ISO-10303-21;")),
             (Section::Top, _) => match word {
-                "HEADER" => section = Section::Header,
-                "DATA" => {
+                "HEADER" if data_start == 0 && !header_seen => {
+                    header_seen = true;
+                    section = Section::Header;
+                }
+                "DATA" if prelude_only => return Ok(()),
+                "DATA" if data_start == 0 => {
                     section = Section::Data;
                     data_start = start;
                 }
-                "ANCHOR" | "REFERENCE" => section = Section::Ed3,
+                // Edition 3 anchors and external references precede DATA.
+                "ANCHOR" | "REFERENCE" if data_start == 0 => {
+                    anchor = word == "ANCHOR";
+                    section = Section::Ed3;
+                }
                 "END-ISO-10303-21" => section = Section::End,
+                "SIGNATURE" if header_seen && data_start == 0 => section = Section::Ed3,
                 "SIGNATURE" => return Err(error(line, "SIGNATURE sections are not supported")),
                 _ => return Err(error(line, "expected a section")),
             },
@@ -242,14 +304,22 @@ fn scan_inner<R: Read>(
                 }
                 section = Section::Top;
             }
-            (Section::Header, Statement::Word(w)) => visit(Event::Header(w, start, &text))?,
+            (Section::Header, Statement::Word(w)) => {
+                visit(Event::Header(w, start, &text))?;
+                if super::ends_section(&text) {
+                    visit(Event::HeaderEnd(input.at))?;
+                    section = Section::Top;
+                }
+            }
             (Section::Data, Statement::Instance(id)) => {
                 type_spans.clear();
                 refs.clear();
-                if capture {
+                let rhs = if capture {
                     structure(&text, parameters, &mut type_spans, &mut refs)
-                        .map_err(|e| error(line, &e.to_string()))?;
-                }
+                        .map_err(|e| error(line, &e.to_string()))?
+                } else {
+                    parameters
+                };
                 visit(Event::Instance(
                     Instance {
                         id: *id,
@@ -257,7 +327,7 @@ fn scan_inner<R: Read>(
                         length: text.len() as u32,
                         gap_start: previous_end,
                         types: Types {
-                            bytes: &text,
+                            bytes: &text[rhs..],
                             spans: &type_spans,
                         },
                         references: &refs,
@@ -265,24 +335,52 @@ fn scan_inner<R: Read>(
                     &text,
                 ))?;
             }
+            (Section::Ed3, _) if super::ends_section(&text) => section = Section::Top,
             (Section::Ed3, _) => {}
             _ => return Err(error(line, "unexpected statement")),
         }
+        anchor &= section == Section::Ed3;
         previous_end = input.at;
     }
 }
+/// Read the decimal digits after '#', returning the ID and number of bytes
+/// consumed. Both the structural index and the wire lexer need this token.
+#[inline]
+pub(crate) fn reference_id(bytes: &[u8]) -> Option<(u64, usize)> {
+    let mut id = 0u64;
+    let mut n = 0;
+    for &c in bytes {
+        if !c.is_ascii_digit() {
+            break;
+        }
+        id = id.checked_mul(10)?.checked_add(u64::from(c - b'0'))?;
+        n += 1;
+    }
+    (n != 0).then_some((id, n))
+}
+
+#[test]
+fn reference_id_checks_the_entire_digit_run() {
+    assert_eq!(reference_id(b"00042,#7"), Some((42, 5)));
+    assert_eq!(reference_id(b"18446744073709551615)"), Some((u64::MAX, 20)));
+    assert_eq!(reference_id(b"18446744073709551616"), None);
+    assert_eq!(reference_id(b"+42"), None);
+    assert_eq!(reference_id(b""), None);
+}
+
 fn structure(
     b: &[u8],
     from: usize,
     types: &mut Vec<Range<usize>>,
     refs: &mut Vec<u64>,
-) -> Result<(), P21Error> {
+) -> Result<usize, P21Error> {
     let mut pos = super::skip_blank(b, from).ok_or_else(|| error(1, "comment"))?;
     if b.get(pos) != Some(&b'=') {
         return Err(P21Error::Parse("instance without '='".into()));
     }
     pos = super::skip_blank(b, pos + 1).ok_or_else(|| error(1, "comment"))?;
     let complex = b.get(pos) == Some(&b'(');
+    let rhs = pos;
     let mut depth = 0usize;
     while pos < b.len() {
         match b[pos] {
@@ -314,17 +412,10 @@ fn structure(
                 pos += 1;
             }
             b'#' => {
-                pos += 1;
-                let start = pos;
-                while b.get(pos).is_some_and(u8::is_ascii_digit) {
-                    pos += 1;
-                }
-                refs.push(
-                    std::str::from_utf8(&b[start..pos])
-                        .ok()
-                        .and_then(|s| s.parse().ok())
-                        .ok_or_else(|| P21Error::Parse("malformed reference".into()))?,
-                );
+                let (id, n) = reference_id(&b[pos + 1..])
+                    .ok_or_else(|| P21Error::Parse("malformed reference".into()))?;
+                refs.push(id);
+                pos += n + 1;
             }
             c if c.is_ascii_alphabetic() || c == b'_' => {
                 let start = pos;
@@ -336,11 +427,11 @@ fn structure(
                     pos += 1;
                 }
                 if depth == usize::from(complex) {
-                    types.push(start..pos);
+                    types.push(start - rhs..pos - rhs);
                 }
             }
             _ => pos += 1,
         }
     }
-    Ok(())
+    Ok(rhs)
 }

@@ -103,6 +103,9 @@ pub mod limits {
     /// `SURFACE_CURVE`-like wrappers (surface, seam, bounded surface and intersection curves)
     /// between an edge and its 3D curve; a cyclic chain has no end and is refused here.
     pub const CURVE_WRAPPERS: usize = 16;
+    /// Match step-io's private SHELL_WRAP_DEPTH in resolve_oriented_closed_shell.
+    /// manifest_oracle checks all three uses at this depth and one beyond.
+    pub const SHELL_WRAPPERS: usize = 8;
 }
 
 /// Refuse a model whose curve wrappers nest deeper than [`limits::CURVE_WRAPPERS`] (or cycle):
@@ -143,6 +146,29 @@ fn check_curve_wrappers(model: &m::StepModel) -> Result<(), StepError> {
                 )));
             }
             r = next;
+        }
+    }
+    Ok(())
+}
+
+// Never silently discard an external binding. ANCHOR also permits
+// non-entity values. Geometry reads ignore signatures, as step-io does.
+fn check_prelude(
+    warnings: &[step_io::ParseWarning],
+    mut source: Option<&[u8]>,
+) -> Result<(), StepError> {
+    use step_io::ParseWarning::{Ed3LinesSkipped, Ed3SectionDiscarded};
+    for warning in warnings {
+        if let Ed3SectionDiscarded { section, .. } | Ed3LinesSkipped { section, .. } = warning {
+            if section == "REFERENCE" {
+                return Err(StepError::Parse(format!("malformed {section} section")));
+            }
+            if section == "ANCHOR"
+                && let Some(bytes) = source.take()
+            {
+                crate::p21::streaming::check_anchors(bytes)
+                    .map_err(|e| StepError::Parse(e.to_string()))?;
+            }
         }
     }
     Ok(())
@@ -1785,9 +1811,7 @@ impl Reader<'_> {
                 }
             );
             let kind = kind.split('(').next().unwrap_or_default();
-            return Err(StepError::Unsupported(format!(
-                "a closed edge's curve ({kind}) does not resolve"
-            )));
+            return Err(unresolved_closed_curve(kind));
         }
         // An open edge's curve no form resolves is replaced by its chord, which keeps the loop
         // closed where dropping the edge would open it; the part records the substitution.
@@ -1847,61 +1871,37 @@ fn rep_key(r: &m::RepresentationOrRepresentationReferenceRef) -> Option<m::Entit
 /// Surface models OpenCascade transfers: those listed by a representation that a product shape
 /// uses, directly or through a plain `SHAPE_REPRESENTATION_RELATIONSHIP`. An unreferenced model
 /// is construction geometry the importer never reaches.
-fn reachable_surface_models(
-    model: &m::StepModel,
-    rg: &step_io::RefGraph,
-) -> Vec<m::ShellBasedSurfaceModelId> {
-    let used_directly = |rep: m::EntityKey| {
-        rg.referrers(rep)
-            .iter()
-            .any(|r| matches!(r, m::EntityKey::ShapeDefinitionRepresentation(_)))
-    };
-    let used = |rep: m::EntityKey| {
-        used_directly(rep)
-            || rg.referrers(rep).iter().any(|r| {
-                let m::EntityKey::ShapeRepresentationRelationship(i) = r else {
-                    return false;
-                };
-                let srr = model.resolved(m::ShapeRepresentationRelationshipId(i.0));
-                [&srr.rep_1, &srr.rep_2]
-                    .into_iter()
-                    .filter_map(rep_key)
-                    .any(|k| k != rep && used_directly(k))
-            })
-    };
-    model
-        .all::<m::ShellBasedSurfaceModel>()
-        .map(|(id, _)| id)
-        .filter(|&id| {
-            let key = m::EntityKey::ShellBasedSurfaceModel(id);
-            rg.referrers(key).iter().any(|&rep| used(rep))
-        })
-        .collect()
-}
-
-/// The product definitions whose shape lists surface model *index*, directly or through a
-/// plain `SHAPE_REPRESENTATION_RELATIONSHIP`.
 fn surface_model_owners(
     model: &m::StepModel,
     rg: &step_io::RefGraph,
     index: m::ShellBasedSurfaceModelId,
-) -> Vec<m::EntityKey> {
+) -> Option<Vec<m::EntityKey>> {
     let key = m::EntityKey::ShellBasedSurfaceModel(index);
-    let mut reps: Vec<m::EntityKey> = rg.referrers(key).to_vec();
-    for rep in reps.clone() {
+    let mut reps = rg.referrers(key).to_vec();
+    let mut seen = std::collections::HashSet::new();
+    let mut owners = None;
+    while let Some(rep) = reps.pop() {
+        if !seen.insert(rep) {
+            continue;
+        }
+        // Follow shape equivalence transitively, as ProductDef does.
+        // An occurrence relationship is not an equivalence.
         for r in rg.referrers(rep) {
-            if let m::EntityKey::ShapeRepresentationRelationship(i) = r {
+            if let m::EntityKey::ShapeRepresentationRelationship(i) = r
+                && !rg
+                    .referrers(*r)
+                    .iter()
+                    .any(|c| matches!(c, m::EntityKey::ContextDependentShapeRepresentation(_)))
+            {
                 let srr = model.resolved(m::ShapeRepresentationRelationshipId(i.0));
                 reps.extend([&srr.rep_1, &srr.rep_2].into_iter().filter_map(rep_key));
             }
         }
-    }
-    let mut owners = Vec::new();
-    for rep in reps {
         for r in rg.referrers(rep) {
             let m::EntityKey::ShapeDefinitionRepresentation(i) = r else {
                 continue;
             };
+            let owners = owners.get_or_insert_with(Vec::new);
             let sdr = model.resolved(m::ShapeDefinitionRepresentationId(i.0));
             let m::RepresentedDefinitionRef::ProductDefinitionShape(pds) = &sdr.definition else {
                 continue;
@@ -2027,6 +2027,10 @@ fn collect_instances<'m>(
     }
     paths.current_products.pop();
     Ok(())
+}
+
+fn unresolved_closed_curve(kind: &str) -> StepError {
+    StepError::Unsupported(format!("a closed edge's curve ({kind}) does not resolve"))
 }
 
 #[allow(
@@ -2636,7 +2640,7 @@ impl Parsed {
     fn read(bytes: &[u8], retry: Option<leniency::PlainVoids>) -> Result<Parsed, StepError> {
         let (model, report) = step_io::read(bytes)
             .map_err(|e| StepError::Parse(crate::p21::parse_message(bytes, &e)))?;
-        Self::from_model(bytes, model, report, retry, 0)
+        Self::from_model(bytes, model, report, retry, None)
     }
 
     fn from_model(
@@ -2644,22 +2648,60 @@ impl Parsed {
         model: m::StepModel,
         report: step_io::Report,
         retry: Option<leniency::PlainVoids>,
-        source_max: u64,
+        manifest_source_max: Option<(u64, Option<u64>)>,
     ) -> Result<Parsed, StepError> {
         let parse_error = |e| StepError::Parse(crate::p21::parse_message(bytes, &e));
         let mut stream = step_io::parser::stream(bytes).map_err(parse_error)?;
+        check_prelude(stream.warnings(), Some(bytes))?;
         let graph = PackedGraph::from_stream(&mut stream).map_err(parse_error)?;
         drop(stream);
-        let complex_drops = crate::express::complex_reference_drops(&graph);
+        // The scan checks against its original index before pruning. A retry
+        // likewise need not recheck links already checked in the source.
+        if manifest_source_max.is_none() && retry.is_none() {
+            for &(id, _) in &report.dropped {
+                if let Some(record) = graph.record(id) {
+                    check_assembly_links(&record, |target| graph.kind(target).is_some())?;
+                }
+            }
+        }
+        let mut complex_drops = crate::express::complex_reference_drops(&graph);
+        // The scene skips complex faces. Treat an unmappable one as a loss
+        // only if a shape actually depends on it.
+        complex_drops.extend(graph.unmapped_faces.iter().map(|&id| {
+            (
+                id,
+                if graph.kind(id) == Some("FACE") {
+                    "bare FACE has no surface".into()
+                } else {
+                    "invalid complex face mapping: missing, repeated or malformed parts".into()
+                },
+            )
+        }));
         if let Err(reason) = refuse_dropped_shapes(&graph, &report, &complex_drops) {
             drop(model);
             if retry.is_none()
-                && let Some((fixed, plain)) = leniency::repair(bytes, &graph, &report, source_max)
+                && let Some((fixed, plain)) = leniency::repair(
+                    bytes,
+                    &graph,
+                    &report,
+                    manifest_source_max.unwrap_or_default(),
+                )
             {
                 drop(graph);
                 return Self::read(&fixed, Some(plain));
             }
             return Err(reason);
+        }
+        if !graph.face_edits.is_empty() {
+            drop((model, report));
+            let fixed = crate::p21::Document::for_repair(bytes.to_vec())
+                .and_then(|doc| doc.apply(&graph.face_edits))
+                .map_err(|e| StepError::Parse(e.to_string()))?
+                .bytes;
+            drop(graph);
+            let (model, report) = step_io::read(fixed.as_slice())
+                .map_err(|e| StepError::Parse(crate::p21::parse_message(&fixed, &e)))?;
+            return Self::from_model(&fixed, model, report, retry, manifest_source_max);
         }
         let declared_units = crate::pmi::declared_length_units(&graph, &graph.header, bytes);
         let angle_uncertainty = angle_uncertainty(&model, &graph, &graph.header, bytes);
@@ -2737,6 +2779,10 @@ fn no_faces(graph: &impl RecordGraph) -> StepError {
     })
 }
 
+fn unresolved_shell() -> StepError {
+    StepError::Incomplete("unresolved oriented closed shell".into())
+}
+
 const NO_FACES: &str = "no solid or shell with faces";
 
 /// The file's semantic PMI items, counted as instances of a dimension (`dimensional_size`,
@@ -2795,17 +2841,6 @@ fn build_any(
         placement: IDENTITY,
     };
 
-    let faces_by_key: HashMap<m::EntityKey, StepFace<'_>> =
-        scene.all_faces().map(|f| (f.key(), f)).collect();
-    let face_of = |r: &m::FaceRef| -> Option<StepFace<'_>> {
-        let key = match r {
-            m::FaceRef::AdvancedFace(i) => m::EntityKey::AdvancedFace(*i),
-            m::FaceRef::FaceSurface(i) => m::EntityKey::FaceSurface(*i),
-            _ => return None,
-        };
-        faces_by_key.get(&key).copied()
-    };
-
     // Shells in the order OpenCascade's explorer meets them: placed solid instances, then open
     // shells. Each is read as one instance (a placed solid, or a placement of a surface model),
     // with the placed definition it belongs to.
@@ -2833,13 +2868,21 @@ fn build_any(
     }
     for (solid, placement, def) in instances {
         // The outer shell, then each void shell (whose faces face inward, hence the flip).
-        let mut faces: Vec<(StepFace<'_>, bool)> = solid.faces().map(|f| (f, false)).collect();
+        let (outer, _) = solid.outer().ok_or_else(unresolved_shell)?;
+        let mut faces: Vec<_> = outer.faces().map(|f| (f, false)).collect();
         let mut voids = Vec::new();
         for (shell, orientation) in solid.voids() {
             let flip = orientation == step_io::Orientation::Reversed;
             let before = faces.len();
             faces.extend(shell.faces().map(|f| (f, flip)));
             voids.push(faces.len() - before);
+        }
+        // voids() filters out wrappers it cannot resolve. Never report
+        // just the outer material when the solid declares a cavity.
+        if let m::EntityKey::BrepWithVoids(id) = solid.key()
+            && model.get(id).ok_or_else(dangling)?.voids.len() != voids.len()
+        {
+            return Err(unresolved_shell());
         }
         if !plain_voids.is_empty()
             && matches!(solid.key(), m::EntityKey::BrepWithVoids(_))
@@ -2862,10 +2905,27 @@ fn build_any(
         declared_voids.push(voids);
     }
     let rg = model.ref_graph();
-    for index in reachable_surface_models(model, &rg) {
-        let sbsm = model.get(index).ok_or_else(dangling)?;
+    for surface in scene.all_surface_models() {
+        let m::EntityKey::ShellBasedSurfaceModel(index) = surface.key() else {
+            return Err(dangling());
+        };
         // Placed like the assembly instances of the product that owns it, once per instance.
-        let owners = surface_model_owners(model, &rg, index);
+        let Some(owners) = surface_model_owners(model, &rg, index) else {
+            continue;
+        };
+        // The scene composes the orientations of nested shells. Its
+        // iterator deliberately omits wires and vertices, which have no faces.
+        let resolved: Vec<_> = surface.shells().collect();
+        let declared = model
+            .get(index)
+            .ok_or_else(dangling)?
+            .sbsm_boundary
+            .iter()
+            .filter(|s| !matches!(s, m::ShellRef::WireShell(_) | m::ShellRef::VertexShell(_)))
+            .count();
+        if resolved.len() != declared {
+            return Err(unresolved_shell());
+        }
         let mut placements: Vec<(Placement, Option<usize>)> = placed
             .iter()
             .enumerate()
@@ -2879,30 +2939,12 @@ fn build_any(
             let instance = instance_of.len();
             instance_of.push(def);
             declared_voids.push(Vec::new());
-            for shell in &sbsm.sbsm_boundary {
-                let faces = match shell {
-                    m::ShellRef::OpenShell(i) => {
-                        &model
-                            .get(m::OpenShellId(i.0))
-                            .ok_or_else(dangling)?
-                            .cfs_faces
-                    }
-                    m::ShellRef::ClosedShell(i) => {
-                        &model
-                            .get(m::ClosedShellId(i.0))
-                            .ok_or_else(dangling)?
-                            .cfs_faces
-                    }
-                    _ => continue,
-                };
+            for (shell, orientation) in &resolved {
+                let flip = *orientation == step_io::Orientation::Reversed;
                 shells.push((
                     false,
                     placement,
-                    faces
-                        .iter()
-                        .filter_map(&face_of)
-                        .map(|f| (f, false))
-                        .collect(),
+                    shell.faces().map(|f| (f, flip)).collect(),
                     instance,
                 ));
             }
@@ -3407,7 +3449,7 @@ impl StepFile {
     /// Reads `bytes`; refused as [`read_part_definitions`] refuses.
     pub fn read(bytes: &[u8]) -> Result<StepFile, StepError> {
         let parsed = Parsed::new(bytes)?;
-        let assemblies = assemblies(&parsed.graph);
+        let assemblies = assemblies(&parsed.graph)?;
         let parts = part_definitions(
             build(&parsed, Scope::Placed)?,
             &assemblies,
@@ -3730,8 +3772,52 @@ fn product_texts(graph: &impl RecordGraph, definition: u64) -> [String; 2] {
     [text(0), text(1)]
 }
 
+// The assembly skeleton retained by the manifest. A placement frame is
+// geometry: only frames reached from the assembly or a shape matter.
+fn is_assembly(n: &str) -> bool {
+    matches!(
+        n,
+        "PRODUCT"
+            | "PRODUCT_DEFINITION"
+            | "PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS"
+            | "PRODUCT_DEFINITION_FORMATION"
+            | "PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE"
+            | "PRODUCT_DEFINITION_SHAPE"
+            | "SHAPE_DEFINITION_REPRESENTATION"
+            | "NEXT_ASSEMBLY_USAGE_OCCURRENCE"
+            | "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION"
+            | "ITEM_DEFINED_TRANSFORMATION"
+            | "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION"
+            | "REPRESENTATION_RELATIONSHIP"
+            | "SHAPE_REPRESENTATION_RELATIONSHIP"
+    )
+}
+
+// An occurrence can place a part without a context-dependent representation.
+// Losing either end silently changes the number of instances in the scene.
+fn check_assembly_links(
+    record: &RawEntity,
+    present: impl Fn(u64) -> bool,
+) -> Result<(), StepError> {
+    let structural = match record {
+        RawEntity::Simple { name, .. } => is_assembly(name),
+        RawEntity::Complex { parts, .. } => parts.iter().any(|p| is_assembly(&p.name)),
+    };
+    if structural {
+        let mut refs = Vec::new();
+        raw_references(record, &mut refs);
+        if let Some(target) = refs.into_iter().find(|&id| !present(id)) {
+            return Err(StepError::Incomplete(format!(
+                "assembly record #{} references missing entity #{target}",
+                record.id()
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// The file's assemblies (see [`StepFile::assemblies`]).
-fn assemblies(graph: &impl RecordGraph) -> Vec<Assembly> {
+fn assemblies(graph: &impl RecordGraph) -> Result<Vec<Assembly>, StepError> {
     use std::collections::{BTreeMap, HashSet};
     let reference = |a: Option<&Attribute>| match a {
         Some(Attribute::EntityRef(n)) => Some(*n),
@@ -3781,7 +3867,14 @@ fn assemblies(graph: &impl RecordGraph) -> Vec<Assembly> {
             components: children.clone(),
         });
     }
-    out
+    // A component unreachable from every root belongs to, or descends
+    // from, a cycle of product-definition usages.
+    if seen.len() != components.len() {
+        return Err(StepError::Unsupported(
+            "assembly cycle unreachable from any root".into(),
+        ));
+    }
+    Ok(out)
 }
 
 /// The distinct parts of a STEP file, in specify-core's order (depth first through the assembly
@@ -3802,7 +3895,7 @@ pub fn read_part_definitions(bytes: &[u8]) -> Result<Vec<PartDefinition>, StepEr
 /// with neither is refused as [`read_part_definitions`] refuses it.
 pub fn read_pmi_part_definitions(bytes: &[u8]) -> Result<Vec<PartDefinition>, StepError> {
     let parsed = Parsed::new(bytes)?;
-    let assemblies = assemblies(&parsed.graph);
+    let assemblies = assemblies(&parsed.graph)?;
     match build_any(&parsed, Scope::Placed)? {
         Some(read) => part_definitions(read, &assemblies, &parsed.declared_units),
         None if semantic_pmi_items(&parsed.graph) > 0 => {

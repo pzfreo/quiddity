@@ -28,6 +28,7 @@ pub(super) enum Kind {
     Relation,
     Edge,
     Topology,
+    FacelessShell,
 }
 impl Kind {
     pub fn geometry(self) -> bool {
@@ -45,6 +46,7 @@ impl Kind {
                 | Self::Relation
                 | Self::Edge
                 | Self::Topology
+                | Self::FacelessShell
         )
     }
     pub fn retained(self) -> bool {
@@ -90,6 +92,7 @@ impl Kind {
                 "SHELL_BASED_SURFACE_MODEL" => Self::SurfaceModel,
                 "CLOSED_SHELL" | "OPEN_SHELL" => Self::Shell,
                 "ORIENTED_CLOSED_SHELL" => Self::OrientedShell,
+                "WIRE_SHELL" | "VERTEX_SHELL" => Self::FacelessShell,
                 "SHAPE_REPRESENTATION_RELATIONSHIP" => {
                     relationship = true;
                     Self::Geometry
@@ -157,6 +160,7 @@ impl Entry {
             15 => Kind::Relation,
             16 => Kind::Edge,
             17 => Kind::Topology,
+            18 => Kind::FacelessShell,
             _ => Kind::Unknown,
         }
     }
@@ -280,10 +284,14 @@ pub(super) struct Index {
     order: Option<Vec<u32>>,
     count: usize,
     pub(super) max_id: u64,
+    pub(super) first_reserved: Option<u64>,
     last_slot: Option<u32>,
     links: Vec<Link>,
     free: u32,
     pub boundary: Vec<(u32, u32)>,
+    // Presentation doesn't convey ownership, but the reader still cascades
+    // drops along these references when geometry depends on presentation.
+    pub presentation: Vec<(u32, u32)>,
 }
 pub(super) enum Slots<'a> {
     Explicit(std::iter::Copied<std::slice::Iter<'a, u32>>),
@@ -318,10 +326,12 @@ impl Index {
             order: None,
             count: 0,
             max_id: 0,
+            first_reserved: None,
             last_slot: None,
             links: Vec::new(),
             free: NONE,
             boundary: Vec::new(),
+            presentation: Vec::new(),
         })
     }
     pub fn len(&self) -> usize {
@@ -350,6 +360,10 @@ impl Index {
         let e = self.entries.get(i);
         let start = e.offset & OFFSET_MASK;
         [start, start + u64::from(e.length)]
+    }
+    pub fn faceless_shell(&self, id: u64) -> bool {
+        self.lookup(id)
+            .is_some_and(|s| self.kind(s) == Kind::FacelessShell)
     }
     pub fn lookup(&self, id: u64) -> Option<u32> {
         usize::try_from(id)
@@ -455,7 +469,9 @@ impl Index {
                 self.boundary.push((source, target));
             }
             self.union(source, target);
-        } else if k != Kind::Presentation {
+        } else if k == Kind::Presentation {
+            self.presentation.push((source, target));
+        } else {
             self.boundary.push((source, target));
         }
     }
@@ -517,23 +533,47 @@ impl Index {
                     self.waiting(target, slot);
                 }
             }
-        } else if kind != Kind::Presentation {
+        } else {
             for &id in i.references {
                 let target = self.slot(id)?;
-                self.boundary.push((slot, target));
+                if kind == Kind::Presentation {
+                    self.presentation.push((slot, target));
+                } else {
+                    self.boundary.push((slot, target));
+                }
             }
         }
         Ok(slot)
     }
-    pub fn finish(&mut self) -> Result<(), StepError> {
-        // Unknown references in unowned metadata must not silently become geometry. They are
-        // rejected here, as missing dependencies cannot be copied into a product document.
-        if self.count != self.len() {
-            let missing = (0..self.len() as u32).find(|&s| !self.present(s));
-            return Err(failure(format!(
-                "missing referenced entity #{}",
-                missing.and_then(|s| self.id(s)).unwrap_or_default()
-            )));
+    pub fn finish(&mut self) -> Result<bool, StepError> {
+        let unresolved = self.count != self.len();
+        if unresolved {
+            // The wire pass checks dangling references in actual reader slots.
+            // Remove placeholders, without promoting every raw reference in
+            // unsupported metadata to a suspect shape dependency.
+            let entries = &self.entries;
+            // A plain void repair allocates consecutive ids above max_id.
+            // Even metadata omitted from the placement file can reserve one.
+            self.first_reserved = self
+                .sparse
+                .keys()
+                .copied()
+                .filter(|&id| id > self.max_id)
+                .min();
+            for (id, slot) in self.dense.pages.iter_mut().flatten().enumerate() {
+                if *slot != NONE && !entries.get(*slot).present() {
+                    if id as u64 > self.max_id {
+                        self.first_reserved =
+                            Some(self.first_reserved.unwrap_or(u64::MAX).min(id as u64));
+                    }
+                    *slot = NONE;
+                }
+            }
+            self.sparse.retain(|_, slot| entries.get(*slot).present());
+            self.presentation
+                .retain(|&(_, to)| entries.get(to).present());
+            self.boundary
+                .retain(|&(_, target)| entries.get(target).present());
         }
         self.links = Vec::new();
         self.free = NONE;
@@ -541,7 +581,9 @@ impl Index {
             self.sparse = HashMap::new();
         }
         if self.order.is_none() && !self.sparse.is_empty() {
-            let mut order: Vec<_> = (0..self.len() as u32).collect();
+            let mut order: Vec<_> = (0..self.len() as u32)
+                .filter(|&s| self.present(s))
+                .collect();
             order.sort_unstable_by_key(|&s| self.range(s)[0]);
             self.order = Some(order);
         }
@@ -555,7 +597,7 @@ impl Index {
         }
         self.boundary.sort_unstable();
         self.boundary.dedup();
-        Ok(())
+        Ok(unresolved)
     }
 }
 
@@ -733,7 +775,7 @@ mod external_budget_tests {
                 _ => unreachable!(),
             };
             let arrays = entries + index.dense.len() * 4;
-            let boundaries = index.boundary.capacity() * 8;
+            let boundaries = (index.boundary.capacity() + index.presentation.capacity()) * 8;
             // Two phase peaks: first-pass growth (including a boundary reallocation and
             // recycled forward links), or ownership labels, bit queue and a conservative
             // queue slot reservation. Assembly/topology records and fixed I/O buffers are

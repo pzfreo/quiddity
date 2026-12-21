@@ -215,7 +215,7 @@ pub struct NurbsCurve {
 
 /// Whether the arrays describe a well-formed B-spline: `knots = n + degree + 1`, positive
 /// weights, non-decreasing knots and a non-empty domain.
-fn well_formed(degree: usize, n: usize, weights: usize, knots: &[f64]) -> bool {
+pub(crate) fn well_formed(degree: usize, n: usize, weights: usize, knots: &[f64]) -> bool {
     degree <= MAX_DEGREE
         && n > degree
         && weights == n
