@@ -9,6 +9,15 @@ It is an encoder-generated 10 × 10 × 10 mm cube, distributed under Apache-2.0
 
 No user designs or Fusion Gallery files are included.
 
+## Planar mass regressions (#792)
+
+The unit tests in `src/mass.rs` generate original STEP entities in memory.
+`planar_point_loop_has_zero_mass` closes one quadratic spline at (2, 1, 5)
+and varies its middle control point, with line and vertex-loop controls.
+`planar_bands` places two squares and two circles on z = 5, varying the
+bore position and winding to test nesting, crossing and tangency. Only the
+topologies come from the issue description. No brep-bench data is included.
+
 ## Legacy PMI plate
 
 `xcaf/plate-legacy-datum-location.step.gz` reuses the committed plate geometry,

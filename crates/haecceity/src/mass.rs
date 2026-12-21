@@ -6422,6 +6422,116 @@ mod tests {
         }
     }
 
+    fn plane_face(mut e: Entities, loops: &[usize]) -> Part {
+        let p = e.point([0., 0., 5.]);
+        let frame = e.add(format!("AXIS2_PLACEMENT_3D('',#{p},$,$)"));
+        let plane = e.add(format!("PLANE('',#{frame})"));
+        let bounds = loops
+            .iter()
+            .map(|l| {
+                let b = e.add(format!("FACE_BOUND('',#{l},.T.)"));
+                format!("#{b}")
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let f = e.add(format!("ADVANCED_FACE('',({bounds}),#{plane},.T.)"));
+        crate::step::read_step(e.finish(f).as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn planar_point_loop_has_zero_mass() {
+        for kind in ["spline", "line", "vertex", "out and back"] {
+            let mut e = Entities::new();
+            let p = [2., 1., 5.];
+            let v = e.vertex(p);
+            let lp = if kind == "vertex" {
+                e.add(format!("VERTEX_LOOP('',#{v})"))
+            } else {
+                let c = if kind == "line" {
+                    e.line(p, [1., 0., 0.])
+                } else {
+                    let a = e.point(p);
+                    let b = if kind == "spline" {
+                        a
+                    } else {
+                        e.point([3., 1., 5.])
+                    };
+                    e.add(format!("B_SPLINE_CURVE_WITH_KNOTS('',2,(#{a},#{b},#{a}),.UNSPECIFIED.,.T.,.F.,(3,3),(0.,1.),.UNSPECIFIED.)"))
+                };
+                let edge = e.edge(v, v, c, true);
+                e.add(format!("EDGE_LOOP('',(#{edge}))"))
+            };
+            let part = plane_face(e, &[lp]);
+            if kind == "out and back" {
+                assert_eq!(part.face_mass(0), None);
+            } else {
+                assert_eq!(part.face_mass(0), Some([0., 0.]), "{kind}");
+            }
+        }
+    }
+
+    fn planar_bands(offset: [f64; 2], reverse: bool, rim_is_hole: bool) -> Part {
+        let mut e = Entities::new();
+        let mut square = |r: f64, hole: bool| {
+            let mut points = [[-r, -r, 5.], [r, -r, 5.], [r, r, 5.], [-r, r, 5.]];
+            if reverse != hole {
+                points.reverse();
+            }
+            let vertices = points.map(|p| e.vertex(p));
+            let edges = (0..4)
+                .map(|i| {
+                    let j = (i + 1) % 4;
+                    let line = e.line(points[i], geom::sub(points[j], points[i]));
+                    let edge = e.edge(vertices[i], vertices[j], line, true);
+                    format!("#{edge}")
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            e.add(format!("EDGE_LOOP('',({edges}))"))
+        };
+        let outer = square(9., false);
+        let inner = square(6., true);
+        let mut circle = |[x, y]: [f64; 2], r: f64, hole: bool| {
+            let p = e.point([x, y, 5.]);
+            let frame = e.add(format!("AXIS2_PLACEMENT_3D('',#{p},$,$)"));
+            let c = e.add(format!("CIRCLE('',#{frame},{r:?})"));
+            let v = e.vertex([x + r, y, 5.]);
+            let edge = e.edge(v, v, c, reverse == hole);
+            e.add(format!("EDGE_LOOP('',(#{edge}))"))
+        };
+        let bore = circle(offset, 1., true);
+        let rim = circle([0., 0.], 3., rim_is_hole);
+        plane_face(e, &[bore, outer, rim, inner])
+    }
+
+    #[test]
+    fn planar_bands_use_nesting_parity() {
+        let area = 18. * 18. - 12. * 12. + 8. * std::f64::consts::PI;
+        for reverse in [false, true] {
+            let part = planar_bands([0., 0.], reverse, false);
+            if reverse {
+                assert!((part.face_moments(0).unwrap().area - area).abs() < 1e-11);
+            }
+            let [a, flux] = part.face_mass(0).unwrap();
+            assert!((a - area).abs() < 1e-11, "{a} vs {area}");
+            assert!((flux - 5. * area).abs() < 1e-10);
+        }
+    }
+
+    #[test]
+    fn planar_bands_refuse_crossing_and_touching_loops() {
+        // Internal tangency away from either circle's sample vertices.
+        for offset in [[2.5, 0.], [1.2, 1.6], [5., 0.], [5.5, 0.]] {
+            for hole in [true, false] {
+                assert_eq!(
+                    planar_bands(offset, false, hole).face_mass(0),
+                    None,
+                    "{offset:?}"
+                );
+            }
+        }
+    }
+
     /// STEP text of one open face S(u, v) = (u, v, u²) on the unit square: `spans` quadratic
     /// Bézier spans in u (a net of 2·`spans` + 1 rows), one linear span in v, as a writer that
     /// emits dense B-spline surfaces produces (#302). Its area is √5/2 + asinh(2)/4.
