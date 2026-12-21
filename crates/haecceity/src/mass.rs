@@ -1304,6 +1304,29 @@ pub(super) fn foot(
     )
 }
 
+thread_local! {
+    /// Whether the current face encountered an unresolved projection at a fold.
+    static STALLED_FOOT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Refuse the whole face even if the stalled foot was an optional end probe
+/// or part of a trial the walk abandoned. Returning `None` from [`foot`] alone
+/// would lose those refusals. A nested publication has its own decision.
+fn watch_feet(integrate: impl FnOnce() -> FaceMass) -> FaceMass {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            STALLED_FOOT.set(self.0);
+        }
+    }
+    let _restore = Restore(STALLED_FOOT.replace(false));
+    let mut mass = integrate();
+    if STALLED_FOOT.get() {
+        mass.terms = None;
+    }
+    mass
+}
+
 fn foot_by(
     surface: &Surface,
     spans: (f64, f64),
@@ -1365,8 +1388,31 @@ fn foot_by(
             (u, on_u) = (inverted.0, false);
         }
     }
+
+    // At a fold two sheets meet. Newton's determinant can round to zero
+    // with both partials nonzero, leaving the foot on either sheet or only
+    // halfway there. A smooth integrand can then give a wrong area (#815).
+    // Test rank before snapping, but allow refinement along a held side
+    // to bring the residual within tolerance.
+    let checked_foot = |u, v| {
+        let (q, su, sv) = partials(inverted.0, inverted.1);
+        let (uu, vv) = (geom::dot(su, su), geom::dot(sv, sv));
+        // Leave vanishing partials to the pole recovery in boundary_integral.
+        if uu > 1e-24 * vv && vv > 1e-24 * uu {
+            let normal = geom::cross(su, sv);
+            if geom::dot(normal, normal) <= 4. * f64::EPSILON * uu * vv {
+                let at = if (u, v) == inverted { q } else { s.value(u, v) };
+                let (lo, hi) = s.control_bounds();
+                let tolerance = (1e-11 * geom::dist(lo, hi)).min(1e-9);
+                if geom::dist(at, p) > tolerance {
+                    STALLED_FOOT.set(true);
+                }
+            }
+        }
+        Some((u, v))
+    };
     if on_u == on_v {
-        return Some((u, v));
+        return checked_foot(u, v);
     }
     for _ in 0..50 {
         let (q, su, sv) = partials(u, v);
@@ -1382,7 +1428,7 @@ fn foot_by(
             break;
         }
     }
-    Some((u, v))
+    checked_foot(u, v)
 }
 
 /// The inversion `(u, v)` of a boundary point `p` whose edge runs along `tangent`, or the one
@@ -2323,7 +2369,7 @@ impl Part {
     /// The face's mass as `integrate` publishes it, keeping the directions its loops took
     /// for the side net ([`Part::net_refusal`]).
     fn publish_face_mass(&self, face: usize, integrate: impl FnOnce() -> FaceMass) -> FaceMass {
-        let (mass, recorded) = net::recording(face, integrate);
+        let (mass, recorded) = net::recording(face, || watch_feet(integrate));
         let _ = self.cache[face].sides.set(recorded);
         mass
     }
