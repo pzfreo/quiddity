@@ -2429,11 +2429,7 @@ fn local_pcurves_choose_the_trimmed_sheet_of_a_folded_patch() {
     }
 }
 
-/// #790. S(u,v) = (u²/4, v + u/128, 1). At the left vertex the two
-/// partials are parallel. Along each straight edge meeting it, dv/dx has
-/// a square-root singularity. With v on the inside, u du/2 = dx.
-#[test]
-fn a_triangle_ending_at_the_fold_of_a_ruled_patch() {
+fn ruled_fold_triangle() -> haecceity::Part {
     let net = [0., 0., 0.25]
         .into_iter()
         .enumerate()
@@ -2449,11 +2445,19 @@ fn a_triangle_ending_at_the_fold_of_a_ruled_patch() {
     )
     .unwrap();
     let [a, b, c] = [[0.25, 0.25, 1.], [0.25, 0.75, 1.], [0., 1. / 128., 1.]];
+    spline_with_edges(
+        surface,
+        vec![unit_line(a, b), unit_line(b, c), unit_line(c, a)],
+    )
+}
+
+/// #790. S(u,v) = (u²/4, v + u/128, 1). At the left vertex the two
+/// partials are parallel. Along each straight edge meeting it, dv/dx has
+/// a square-root singularity. With v on the inside, u du/2 = dx.
+#[test]
+fn a_triangle_ending_at_the_fold_of_a_ruled_patch() {
     for moments_first in [false, true] {
-        let part = spline_with_edges(
-            surface.clone(),
-            vec![unit_line(a, b), unit_line(b, c), unit_line(c, a)],
-        );
+        let part = ruled_fold_triangle();
         if moments_first {
             relative(part.face_moments(0).unwrap().area, 1. / 16., 1e-10);
         }
@@ -2462,6 +2466,354 @@ fn a_triangle_ending_at_the_fold_of_a_ruled_patch() {
             relative(value, 1. / 16., 1e-10);
         }
     }
+}
+
+/// #815. Round-off at the converged fold vertex grows with the coordinates.
+#[test]
+fn a_placed_triangle_ending_at_the_fold_keeps_its_area() {
+    let part = ruled_fold_triangle();
+    for scale in [1., 10., 100., 1000.] {
+        for rotate in [false, true] {
+            let mut at = haecceity::step::IDENTITY;
+            if rotate {
+                // A quarter turn about z.
+                at[0] = [0., -1., 0., 0.];
+                at[1] = [1., 0., 0., 0.];
+            }
+            for (row, shift) in at.iter_mut().zip([10., 7., 3.]) {
+                row[3] = shift * scale;
+            }
+            let moved = part.transformed(&at).unwrap();
+            let [area, _] = moved.face_mass(0).unwrap();
+            relative(area, 1. / 16., 1e-10);
+            relative(moved.face_moments(0).unwrap().area, 1. / 16., 1e-10);
+        }
+    }
+}
+
+/// Declared limit of #815 (found by review): a foot at a fold that Newton does
+/// not bring within the stall tolerance is refused whatever the cause, here
+/// round-off of a rotated copy placed 1e4 mm from the origin (the recentred
+/// retry still leaves residuals of 1e-10 to 3e-8 at the fold, above even the
+/// 1e-9 cap). Main measures this triangle (0.0625 to 1e-11).
+#[test]
+fn a_rotated_triangle_far_from_the_origin_is_refused() {
+    let part = ruled_fold_triangle();
+    let mut at = haecceity::step::IDENTITY;
+    at[0] = [0.6, -0.8, 0., 1e4];
+    at[1] = [0.8, 0.6, 0., -7e3];
+    at[2][3] = 3e3;
+    let moved = part.transformed(&at).unwrap();
+    assert_eq!(moved.face_mass(0), None);
+    assert_eq!(moved.face_moments(0), None);
+}
+
+/// S = (u²/4, v + u/256, 1). Moving the left vertex along the fold
+/// changes the probe's clearance to v = 0 without changing the area.
+fn fold_triangle(height: f64) -> haecceity::Part {
+    let net = [0., 0., 0.25]
+        .into_iter()
+        .enumerate()
+        .map(|(i, x)| [0., 1.].map(|v| [x, v + i as f64 / 512., 1.]).to_vec())
+        .collect();
+    let surface = haecceity::nurbs::NurbsSurface::new(
+        2,
+        1,
+        net,
+        vec![vec![1.; 2]; 3],
+        vec![0., 0., 0., 1., 1., 1.],
+        vec![0., 0., 1., 1.],
+    )
+    .unwrap();
+    let [a, b, c] = [[0.25, 0.25, 1.], [0.25, 0.75, 1.], [0., height, 1.]];
+    spline_with_edges(
+        surface,
+        vec![unit_line(a, b), unit_line(b, c), unit_line(c, a)],
+    )
+}
+
+#[test]
+fn a_stalled_side_probe_clear_of_the_other_sides_keeps_the_area() {
+    // The lower side's control polygon is at least 0.00195 mm away.
+    // The larger of the two probe residuals is about 0.00171 mm.
+    let [area, flux] = fold_triangle(1. / 256.).face_mass(0).unwrap();
+    relative(area, 1. / 16., 1e-10);
+    relative(flux, 1. / 16., 1e-10);
+}
+
+#[test]
+fn a_stalled_side_probe_within_reach_of_another_side_refuses_the_face() {
+    // The corner itself is less than 0.001 mm from the stalled foot.
+    assert_eq!(fold_triangle(1. / 1024.).face_mass(0), None);
+}
+
+/// The declared limit of the #815 refusal. The #790 triangle with every vertex
+/// 1e-7 mm off the surface: Newton reaches the fold and main measures 1/16, but
+/// a stall short of the target at a fold leaves the same residual, so the face
+/// is refused. (Checked on main: 0.0625.)
+#[test]
+fn a_foot_at_a_fold_with_the_edge_off_the_surface_is_refused() {
+    let net = [0., 0., 0.25]
+        .into_iter()
+        .enumerate()
+        .map(|(i, x)| [0., 1.].map(|v| [x, v + i as f64 / 256., 1.]).to_vec())
+        .collect();
+    let surface = haecceity::nurbs::NurbsSurface::new(
+        2,
+        1,
+        net,
+        vec![vec![1.; 2]; 3],
+        vec![0., 0., 0., 1., 1., 1.],
+        vec![0., 0., 1., 1.],
+    )
+    .unwrap();
+    let z = 1. + 1e-7;
+    let [a, b, c] = [[0.25, 0.25, z], [0.25, 0.75, z], [0., 1. / 128., z]];
+    let part = spline_with_edges(
+        surface,
+        vec![unit_line(a, b), unit_line(b, c), unit_line(c, a)],
+    );
+    assert_eq!(part.face_mass(0), None);
+}
+
+/// #815. The closed quadratic runs along y = 0, up x = 3/4 and back
+/// along y = (x − 1/4)². Its area is (1/2)³ / 3 = 1/24.
+fn parabolic_trim(middle_y: f64) -> haecceity::Part {
+    use haecceity::nurbs::{NurbsCurve, NurbsSurface};
+
+    let net = [(0., 0.), (0.5, middle_y), (1., 1.)]
+        .map(|(u, y)| vec![[u, y, 0.], [u + 1., y, 0.]])
+        .to_vec();
+    let surface = NurbsSurface::new(
+        2,
+        1,
+        net,
+        vec![vec![1.; 2]; 3],
+        vec![0., 0., 0., 1., 1., 1.],
+        vec![0., 0., 1., 1.],
+    )
+    .unwrap();
+    let a = [0.25, 0., 0.];
+    let b = [0.5, 0., 0.];
+    let rim = NurbsCurve::new(
+        2,
+        vec![
+            a,
+            b,
+            [0.75, 0., 0.],
+            [0.75, 0.125, 0.],
+            [0.75, 0.25, 0.],
+            b,
+            a,
+        ],
+        vec![1.; 7],
+        vec![0., 0., 0., 0.25, 0.25, 0.75, 0.75, 1., 1., 1.],
+    )
+    .unwrap();
+    spline_with_edges(surface, vec![(geom::Curve::Nurbs(rim), true)])
+}
+
+/// S = (u + v, u², 0) over the whole patch: the side u = 0 is the fold line
+/// y = 0, so every foot on it is a fold foot. The wire lies exactly on the
+/// surface and the area is 1; Newton converges only linearly there and stops
+/// short of the tolerance, so the face is refused although main measures it
+/// (declared limit 3, found by review of #825).
+#[test]
+fn a_wire_running_along_the_fold_line_is_refused() {
+    use haecceity::nurbs::NurbsCurve;
+
+    let net = [(0., 0.), (0.5, 0.), (1., 1.)]
+        .map(|(u, y)| vec![[u, y, 0.], [u + 1., y, 0.]])
+        .to_vec();
+    let surface = haecceity::nurbs::NurbsSurface::new(
+        2,
+        1,
+        net,
+        vec![vec![1.; 2]; 3],
+        vec![0., 0., 0., 1., 1., 1.],
+        vec![0., 0., 1., 1.],
+    )
+    .unwrap();
+    let parabola = |from: f64| {
+        NurbsCurve::new(
+            2,
+            vec![[from, 0., 0.], [from + 0.5, 0., 0.], [from + 1., 1., 0.]],
+            vec![1.; 3],
+            vec![0., 0., 0., 1., 1., 1.],
+        )
+        .unwrap()
+    };
+    let edges = vec![
+        (geom::Curve::Nurbs(parabola(0.)), true),
+        unit_line([1., 1., 0.], [2., 1., 0.]),
+        (geom::Curve::Nurbs(parabola(1.)), false),
+        unit_line([1., 0., 0.], [0.5, 0., 0.]),
+        unit_line([0.5, 0., 0.], [0., 0., 0.]),
+    ];
+    let part = spline_with_edges(surface, edges);
+    assert_eq!(part.face_mass(0), None);
+    assert_eq!(part.face_moments(0), None);
+}
+
+#[path = "common/transferred_fold.rs"]
+mod transferred_fold;
+
+/// #815. The parabola stays at least 0.0015 mm from the fold. A failed
+/// transfer must leave the spatial boundary available in every query order.
+#[test]
+fn a_rejected_transfer_keeps_the_projected_area_in_every_query_order() {
+    let step = transferred_fold::step(-0.157, 1e-6);
+    let mut reference = None;
+    for a in 0..4 {
+        for b in (0..4).filter(|&b| b != a) {
+            for c in (0..4).filter(|&c| c != a && c != b) {
+                let order = [a, b, c, 6 - a - b - c];
+                let part = haecceity::read_step(step.as_bytes()).unwrap();
+                let mut mass = None;
+                let mut moments = None;
+                let mut projected = None;
+                let mut length = None;
+                for query in order {
+                    match query {
+                        0 => mass = part.face_mass(0),
+                        1 => moments = part.face_moments(0),
+                        2 => projected = part.face_projected_moments(0, [0., 0., 1.]),
+                        // Distinct stand-ins verify that both spatial edges were used.
+                        _ => length = part.measured_boundary_length(0, |e| 1000. * (e + 1) as f64),
+                    }
+                }
+                assert_eq!(mass.map(|m| m[0]), Some(0.08453333333333336), "{order:?}");
+                let f = moments.unwrap();
+                let (area, centre) = projected.unwrap();
+                for value in [f.area, area] {
+                    relative(value, 0.8 * 0.317 / 3., 1e-12);
+                }
+                assert_eq!(length, Some(3000.));
+                let bits = (
+                    mass.unwrap().map(f64::to_bits),
+                    f.area.to_bits(),
+                    f.centroid.map(f64::to_bits),
+                    f.area_vector.map(f64::to_bits),
+                    f.second_moments.map(|row| row.map(f64::to_bits)),
+                    area.to_bits(),
+                    centre.map(f64::to_bits),
+                );
+                assert_eq!(*reference.get_or_insert(bits), bits, "{order:?}");
+            }
+        }
+    }
+}
+
+/// The same fold surface S = (u + v, u², 0). The wire is the parabola
+/// y = (x − 1)² from x = 0.6 to 1.4, closed by the line y = 0.16, exactly on
+/// the surface; it touches the fold line y = 0 only at (1, 0). Its area is
+/// 0.16 × 0.8 − 2 × 0.4³ / 3 = 0.085333…, and main measures it. A foot at a
+/// single tangential touch of the fold is refused all the same (declared
+/// limit 1, found by review of #825).
+#[test]
+fn a_wire_touching_the_fold_line_is_refused() {
+    use haecceity::nurbs::NurbsCurve;
+
+    let net = [(0., 0.), (0.5, 0.), (1., 1.)]
+        .map(|(u, y)| vec![[u, y, 0.], [u + 1., y, 0.]])
+        .to_vec();
+    let surface = haecceity::nurbs::NurbsSurface::new(
+        2,
+        1,
+        net,
+        vec![vec![1.; 2]; 3],
+        vec![0., 0., 0., 1., 1., 1.],
+        vec![0., 0., 1., 1.],
+    )
+    .unwrap();
+    let parabola = NurbsCurve::new(
+        2,
+        vec![[0.6, 0.16, 0.], [1., -0.16, 0.], [1.4, 0.16, 0.]],
+        vec![1.; 3],
+        vec![0., 0., 0., 1., 1., 1.],
+    )
+    .unwrap();
+    let part = spline_with_edges(
+        surface,
+        vec![
+            (geom::Curve::Nurbs(parabola), true),
+            unit_line([1.4, 0.16, 0.], [0.6, 0.16, 0.]),
+        ],
+    );
+    assert_eq!(part.face_mass(0), None);
+    assert_eq!(part.face_moments(0), None);
+}
+
+#[test]
+fn a_stalled_projection_refuses_only_its_own_face() {
+    // S = (u + v, u², 0). The walk stalls as it leaves the fold at u = 0.
+    let stalled = parabolic_trim(0.).face_mass(0);
+    // Same thread and same trim on the regular S = (u + v, u, 0).
+    let [area, flux] = parabolic_trim(0.5).face_mass(0).unwrap();
+    relative(area, 1. / 24., 1e-11);
+    assert_eq!(flux, 0.);
+    assert_eq!(stalled, None);
+}
+
+#[test]
+fn moments_first_refuse_a_stalled_projection() {
+    let part = parabolic_trim(0.);
+    assert!(part.face_moments(0).is_none());
+    assert_eq!(part.face_mass(0), None);
+}
+
+/// S = (32u², 128v + u, 1). At the left vertex the partials are parallel.
+/// Newton stalls there, but the rim is only 1e-10 mm above the surface,
+/// inside the 1e-9 mm tolerance for this net.
+#[test]
+fn a_stalled_projection_within_tolerance_keeps_the_triangle() {
+    let surface = haecceity::nurbs::NurbsSurface::new(
+        2,
+        1,
+        vec![
+            vec![[0., 0., 1.], [0., 128., 1.]],
+            vec![[0., 0.5, 1.], [0., 128.5, 1.]],
+            vec![[32., 1., 1.], [32., 129., 1.]],
+        ],
+        vec![vec![1.; 2]; 3],
+        vec![0., 0., 0., 1., 1., 1.],
+        vec![0., 0., 1., 1.],
+    )
+    .unwrap();
+    let z = 1. + 1e-10;
+    let [a, b, c] = [[32., 32., z], [32., 96., z], [0., 1., z]];
+    let part = spline_with_edges(
+        surface,
+        vec![unit_line(a, b), unit_line(b, c), unit_line(c, a)],
+    );
+    let [area, flux] = part.face_mass(0).unwrap();
+    relative(area, 1024., 1e-11);
+    relative(flux, area, 1e-11);
+}
+
+/// The side u = 0 of S = (u, uv, 1) collapses to a pole. Its v partial
+/// vanishes, so a vertex just above it still uses the pole recovery.
+#[test]
+fn a_vanishing_partial_at_a_pole_keeps_the_triangle() {
+    let pole = [0., 0., 1.];
+    let surface = haecceity::nurbs::NurbsSurface::new(
+        1,
+        1,
+        vec![vec![pole, pole], vec![[1., 0., 1.], [1., 1., 1.]]],
+        vec![vec![1.; 2]; 2],
+        vec![0., 0., 1., 1.],
+        vec![0., 0., 1., 1.],
+    )
+    .unwrap();
+    let a = [0., 0., 1. + 1e-8];
+    let (b, c) = ([0.75, 0.125, 1.], [0.75, 0.625, 1.]);
+    let part = spline_with_edges(
+        surface,
+        vec![unit_line(a, b), unit_line(b, c), unit_line(c, a)],
+    );
+    let [area, flux] = part.face_mass(0).unwrap();
+    relative(area, 3. / 16., 1e-11);
+    relative(flux, area, 1e-11);
 }
 
 /// #790. A strip of S = (d u, v, (u-a)²) with 1/4 <= v <= 3/4.
