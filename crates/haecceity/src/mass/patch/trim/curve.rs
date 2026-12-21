@@ -17,8 +17,14 @@ impl Piece {
     /// Ray parity from each piece's start against the other. Once the
     /// control hulls separate, each curve can deform to its chord without
     /// crossing the other start. Contact leaves the original loop rule in force.
-    pub(super) fn parity(&self, b: &Self, tol: f64, depth: usize) -> Option<(bool, bool)> {
-        spend_work()?;
+    pub(super) fn parity(
+        &self,
+        b: &Self,
+        tol: f64,
+        depth: usize,
+        charge: impl Fn() -> Option<()> + Copy,
+    ) -> Option<(bool, bool)> {
+        charge()?;
         let normal = |p: &Self| {
             let [x, y, _] = geom::sub(p.last(), p.first());
             [-y, x]
@@ -53,12 +59,12 @@ impl Piece {
             return None;
         }
         if self.0.len() == 2 {
-            return b.parity(self, tol, depth + 1).map(|(x, y)| (y, x));
+            return b.parity(self, tol, depth + 1, charge).map(|(x, y)| (y, x));
         }
         let (left, right) = self.split(0.5);
         // Only the left half retains our start. The ray from b crosses both halves.
-        let (x, y) = b.parity(&left, tol, depth + 1)?;
-        let (z, _) = b.parity(&right, tol, depth + 1)?;
+        let (x, y) = b.parity(&left, tol, depth + 1, charge)?;
+        let (z, _) = b.parity(&right, tol, depth + 1, charge)?;
         Some((y, x ^ z))
     }
 

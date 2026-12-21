@@ -531,12 +531,7 @@ fn lines(spans: &[Span]) -> Vec<Line> {
 }
 
 impl Part {
-    pub(in crate::mass) fn planar_holes(
-        &self,
-        face: usize,
-        boundary: Option<&DeclaredBoundary>,
-        loops: &[usize],
-    ) -> Option<Vec<bool>> {
+    fn planar_grid(&self, face: usize, boundary: Option<&DeclaredBoundary>) -> Option<(Grid, f64)> {
         let fc = &self.faces[face];
         let Surface::Plane { frame: f } = fc.surface else {
             return None;
@@ -551,7 +546,82 @@ impl Part {
         let ((u, v), (s, t)) = (domain.u_range(), domain.v_range());
         let tol =
             64. * f64::EPSILON * (u.abs() + v.abs() + s.abs() + t.abs() + geom::norm(f.origin));
-        let mut holes = vec![false; fc.loops.len()];
+        Some((grid, tol))
+    }
+
+    pub(in crate::mass) fn planar_overlap(
+        &self,
+        face: usize,
+        boundary: Option<&DeclaredBoundary>,
+        outer: usize,
+        holes: &[usize],
+    ) -> Option<bool> {
+        let (grid, roundoff) = self.planar_grid(face, boundary)?;
+        let tol = roundoff + geom::COORD_FLOOR + self.file_uncertainty().unwrap_or(0.).max(0.);
+        // This optional proof has its own allowance, independent of the face meter.
+        let fuel = std::cell::Cell::new(MAX_PANELS);
+        let charge = || {
+            fuel.set(fuel.get().checked_sub(1)?);
+            Some(())
+        };
+        type Path = Vec<(Piece, bool)>;
+        let inside = |p: &Piece, path: &Path| {
+            path.iter().try_fold(false, |odd, (q, _)| {
+                Some(odd ^ p.parity(q, tol, 0, charge)?.0)
+            })
+        };
+        // A separated piece stays on one side. At contact try individual
+        // points on the curve: an undecidable ray is never evidence.
+        let witness = |a: &Path, b: &Path, side| {
+            a.iter().any(|(p, _)| match inside(p, b) {
+                Some(hit) => hit == side,
+                None => [0., 0.25, 0.5, 0.75].into_iter().any(|t| {
+                    let x = p.sample(t).0;
+                    inside(&Piece::line(x, x), b) == Some(side)
+                }),
+            })
+        };
+        let rim = grid.boundary(self, (face, outer), boundary, None)?;
+        rim.first()?;
+        let mut paths: Vec<(geom::Bounds, Path)> = Vec::new();
+        for &i in holes {
+            charge()?;
+            let path = grid.boundary(self, (face, i), boundary, None)?;
+            if witness(&path, &rim, false) {
+                return Some(true);
+            }
+            let mut bounds = geom::Bounds::empty();
+            for &h in path.iter().flat_map(|(p, _)| &p.0) {
+                bounds.add(point(h));
+            }
+            for (b, other) in &paths {
+                if (0..2).any(|k| bounds.max[k] < b.min[k] || b.max[k] < bounds.min[k]) {
+                    continue;
+                }
+                charge()?;
+                // A common interior point also proves overlap for coincident holes.
+                let c = bounds.centre();
+                let probe = Piece::line(c, c);
+                if inside(&probe, other) == Some(true) && inside(&probe, &path) == Some(true)
+                    || witness(&path, other, true)
+                    || witness(other, &path, true)
+                {
+                    return Some(true);
+                }
+            }
+            paths.push((bounds, path));
+        }
+        Some(false)
+    }
+
+    pub(in crate::mass) fn planar_holes(
+        &self,
+        face: usize,
+        boundary: Option<&DeclaredBoundary>,
+        loops: &[usize],
+    ) -> Option<Vec<bool>> {
+        let (grid, tol) = self.planar_grid(face, boundary)?;
+        let mut holes = vec![false; self.faces[face].loops.len()];
         let mut paths: Vec<(usize, Vec<(Piece, bool)>)> = Vec::new();
         for &i in loops {
             let path = grid.boundary(self, (face, i), boundary, None)?;
@@ -561,7 +631,7 @@ impl Part {
                 // then suffices to count the loops enclosing its start.
                 for (a, (p, _)) in path.iter().enumerate() {
                     for (b, (q, _)) in other.iter().enumerate() {
-                        let (in_j, in_i) = p.parity(q, tol, 0)?;
+                        let (in_j, in_i) = p.parity(q, tol, 0, spend_work)?;
                         if a == 0 {
                             holes[i] ^= in_j;
                         }

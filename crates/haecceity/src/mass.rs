@@ -3857,9 +3857,28 @@ impl Part {
             } else if stepped[i] {
                 self.direction_on(face, boundary, i, Some(swept))
                     .filter(|&d| d == sense)
+            } else if plane && !winding {
+                // Reuse this placement instead of rebuilding all boxes for each bore.
+                Some(Self::swept_direction(i == outer, swept))
             } else {
                 self.direction_on(face, boundary, i, (!winding).then_some(swept))
             }
+        };
+        let mut check = plane && loops.len() > 1 && holes.is_none();
+        let mut subtracted = Vec::new();
+        let mut record = |i, dir, area| {
+            net::record_direction(face, i, dir);
+            if check && i != outer && dir * area < 0. {
+                subtracted.push(i);
+            }
+            // Check once, before publishing either observed or standalone mass.
+            if check && Some(&i) == loops.last() {
+                check = false;
+                if self.planar_overlap(face, boundary, outer, &subtracted) == Some(true) {
+                    return None;
+                }
+            }
+            Some(())
         };
         // Canonical mass validity uses its own errors, floor, refinement and loop sense,
         // irrespective of which additional components this caller needs.
@@ -3893,7 +3912,7 @@ impl Part {
                 };
                 let winding = winding_u || winds_v(&uv[i]);
                 let direction = direction(i, winding, swept)?;
-                net::record_direction(face, i, direction);
+                record(i, direction, sum[area_index])?;
                 for k in 0..5 {
                     mass[k] += direction * sum[indices[k]];
                 }
@@ -3956,7 +3975,7 @@ impl Part {
             // A loop that winds round either parameter has no signed area to read.
             let winding = winding_u || winds_v(&uv[i]);
             let direction = direction(i, winding, swept)?;
-            net::record_direction(face, i, direction);
+            record(i, direction, sum[area_index])?;
             for k in 0..N {
                 total[k] += direction * sum[k];
             }
@@ -5141,6 +5160,10 @@ impl Part {
         })
     }
 
+    fn swept_direction(outer: bool, swept: f64) -> f64 {
+        if outer == (swept > 0.) { 1. } else { -1. }
+    }
+
     fn direction_on(
         &self,
         face: usize,
@@ -5165,12 +5188,7 @@ impl Part {
     ) -> Option<f64> {
         if let Some(swept) = swept {
             let (outer, _) = self.place_loops(face, boundary)?;
-            let anticlockwise = if swept > 0.0 { 1.0 } else { -1.0 };
-            return Some(if i == outer {
-                anticlockwise
-            } else {
-                -anticlockwise
-            });
+            return Some(Self::swept_direction(i == outer, swept));
         }
         let fc = &self.faces[face];
         let surface = &fc.surface;
@@ -6800,25 +6818,69 @@ mod tests {
 
     #[test]
     fn planar_bands_refuse_opposing_loop_senses_at_contact() {
-        // Each offset locates the unit circle's centre. Main's wrong areas below use rim_is_hole=true.
-        // Parity counts odd coverage. A cut subtracts the union of holes from the outer square.
-        for offset in [
-            // (2.5, 0) crossing circles — main 148.584073, parity 206.526852, cut 180.
-            [2.5, 0.],
-            // (1.2, 1.6) internally tangent circles — main 148.584073, parity 180 + 8π, cut 180.
-            [1.2, 1.6],
-            // (5, 0) circle tangent to square — main 148.584073, parity 180 + 10π, cut 180.
-            [5., 0.],
-            // (5.5, 0) circle crossing square — main 148.584073, parity 210.187557, cut 179.385815.
-            [5.5, 0.],
-        ] {
+        // The unit circle crosses or touches the rim or the inner square.
+        for offset in [[2.5, 0.], [1.2, 1.6], [5., 0.], [5.5, 0.]] {
             assert_eq!(
                 planar_bands(offset, false, false).face_mass(0),
                 None,
                 "{offset:?}"
             );
         }
-        // Concentric circles at (0, 0) — main 148.584073, parity 180 + 8π, cut 180.
+    }
+
+    #[test]
+    fn planar_bands_refuse_overlapping_holes() {
+        // With the rim subtracted too, even concentric circles double-count holes.
+        let offsets = [[2.5, 0.], [1.2, 1.6], [5., 0.], [5.5, 0.], [0., 0.]];
+        for reverse in [false, true] {
+            assert_eq!(
+                offsets.map(|offset| planar_bands(offset, reverse, true).face_mass(0)),
+                [None; 5]
+            );
+        }
+    }
+
+    fn circular_plate(radius: f64, bores: &[[f64; 2]]) -> Part {
+        let mut e = Entities::new();
+        let mut circle = |[x, y]: [f64; 2], r: f64, outer| {
+            let p = e.point([x, y, 5.]);
+            let frame = e.add(format!("AXIS2_PLACEMENT_3D('',#{p},$,$)"));
+            let c = e.add(format!("CIRCLE('',#{frame},{r:?})"));
+            let v = e.vertex([x + r, y, 5.]);
+            let edge = e.edge(v, v, c, outer);
+            e.add(format!("EDGE_LOOP('',(#{edge}))"))
+        };
+        let mut loops = vec![circle([0., 0.], radius, true)];
+        loops.extend(bores.iter().map(|&p| circle(p, 1., false)));
+        plane_face(e, &loops)
+    }
+
+    #[test]
+    fn planar_plate_keeps_tangent_holes() {
+        // External tangency, internal tangency to the rim, then penetration
+        // smaller than the declared uncertainty.
+        for (x, uncertainty) in [(2., None), (4., None), (1.9995, Some(0.001))] {
+            let part = circular_plate(5., &[[0., 0.], [x, 0.]]).with_file_pcurves(
+                Default::default(),
+                Default::default(),
+                (1., 1.),
+                uncertainty,
+            );
+            let (mass, work) = count_integration_work(|| part.face_mass(0));
+            // The original integral of (25 - 1 - 1)π, including its rounding.
+            assert_eq!(mass.unwrap()[0], 72.25663103256522);
+            assert!((mass.unwrap()[0] - 23. * std::f64::consts::PI).abs() < 1e-11);
+            assert_eq!(work, 13104);
+        }
+    }
+
+    #[test]
+    fn planar_plate_refuses_overlapping_holes() {
+        // The diagonal crossing misses all four quarter-arc endpoints.
+        for centre in [[1.5, 0.], [1.4, 1.4], [0., 0.]] {
+            assert_eq!(circular_plate(5., &[[0., 0.], centre]).face_mass(0), None);
+        }
+        assert_eq!(circular_plate(5., &[[7., 0.]]).face_mass(0), None);
     }
 
     #[test]
@@ -6939,9 +7001,8 @@ mod tests {
             assert!(
                 (review_square("overlap", first).face_mass(0).unwrap()[0] - 283.5).abs() < 1e-11
             );
+            assert_eq!(review_square("cross", first).face_mass(0), None);
         }
-        assert_eq!(review_square("cross", true).face_mass(0), None);
-        // Crossing triangle, square first — main 243, clipped cut 243 + 81/304, parity 243 + 81/152.
     }
 
     /// STEP text of one open face S(u, v) = (u, v, u²) on the unit square: `spans` quadratic
