@@ -1861,9 +1861,10 @@ fn route_collapsed_sides(
     surface: &Surface,
     collapsed: (Option<f64>, Option<f64>),
     points: &[V3],
-    raw: &mut [(f64, f64)],
+    raw: &mut Vec<(f64, f64)>,
 ) {
     let n = raw.len();
+    let mut close = false;
     for (side, c) in [(0, collapsed.0), (1, collapsed.1)] {
         let Some(c) = c else { continue };
         let pick = |q: (f64, f64)| if side == 0 { q.0 } else { q.1 };
@@ -1878,6 +1879,7 @@ fn route_collapsed_sides(
         let Some(start) = on.iter().position(|o| !o) else {
             continue; // the whole loop on the side: nothing to route from
         };
+        close |= on[0] && on[n - 1];
         let mut k = 0;
         while k < n {
             let i = (start + k) % n;
@@ -1901,6 +1903,12 @@ fn route_collapsed_sides(
                 };
             }
         }
+    }
+    // When the run straddles the loop start, the two copies of the same spatial
+    // vertex now have distinct parameters. Include the segment along the side
+    // explicitly so the containment ray sees it just as it would mid-loop.
+    if close && raw[0] != raw[n - 1] {
+        raw.push(raw[0]);
     }
 }
 

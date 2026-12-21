@@ -257,6 +257,50 @@ fn radial_line_disk_and_far_side_annulus_have_analytic_signed_flux() {
     }
 }
 
+#[path = "../../../tests/common/shaft_loops.rs"]
+mod shaft_loops;
+
+/// The small end caps meet the axis at v = 1. Starting there must still close
+/// the parameter boundary across the centre, where every u is the same point.
+#[test]
+fn shaft_cap_domains_and_repairs_survive_loop_rotation() {
+    for (file, caps) in [
+        ("truck_master_shaft_only.step.gz", [4, 9, 14, 19]),
+        ("truck_master_shaft_hole.step.gz", [11, 12, 13, 18]),
+    ] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures")
+            .join(file);
+        let [original, one, half] = shaft_loops::reads(&path);
+        for part in [one, half] {
+            for face in caps {
+                assert!(
+                    part.domain(face).unwrap().contains(0.5, 0.5),
+                    "{file} face {face}"
+                );
+            }
+            assert_eq!(part.input_repairs(), original.input_repairs(), "{file}");
+            assert_eq!(
+                shaft_loops::senses(&part),
+                shaft_loops::senses(&original),
+                "{file}"
+            );
+            close(
+                file,
+                part.solid_mass(0).unwrap().0,
+                original.solid_mass(0).unwrap().0,
+            );
+            for face in 0..part.faces.len() {
+                close(
+                    file,
+                    part.face_mass(face).unwrap()[0],
+                    original.face_mass(face).unwrap()[0],
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn truck_master_inward_shell_is_repaired_and_reported() {
     for placement in [IDENTITY, motion()] {
