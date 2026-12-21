@@ -2611,6 +2611,55 @@ fn a_wire_running_along_the_fold_line_is_refused() {
     assert_eq!(part.face_moments(0), None);
 }
 
+#[path = "common/transferred_fold.rs"]
+mod transferred_fold;
+
+/// #815. The parabola stays at least 0.0015 mm from the fold. A failed
+/// transfer must leave the spatial boundary available in every query order.
+#[test]
+fn a_rejected_transfer_keeps_the_projected_area_in_every_query_order() {
+    let step = transferred_fold::step(-0.157, 1e-6);
+    let mut reference = None;
+    for a in 0..4 {
+        for b in (0..4).filter(|&b| b != a) {
+            for c in (0..4).filter(|&c| c != a && c != b) {
+                let order = [a, b, c, 6 - a - b - c];
+                let part = haecceity::read_step(step.as_bytes()).unwrap();
+                let mut mass = None;
+                let mut moments = None;
+                let mut projected = None;
+                let mut length = None;
+                for query in order {
+                    match query {
+                        0 => mass = part.face_mass(0),
+                        1 => moments = part.face_moments(0),
+                        2 => projected = part.face_projected_moments(0, [0., 0., 1.]),
+                        // Distinct stand-ins verify that both spatial edges were used.
+                        _ => length = part.measured_boundary_length(0, |e| 1000. * (e + 1) as f64),
+                    }
+                }
+                assert_eq!(mass.map(|m| m[0]), Some(0.08453333333333336), "{order:?}");
+                let f = moments.unwrap();
+                let (area, centre) = projected.unwrap();
+                for value in [f.area, area] {
+                    relative(value, 0.8 * 0.317 / 3., 1e-12);
+                }
+                assert_eq!(length, Some(3000.));
+                let bits = (
+                    mass.unwrap().map(f64::to_bits),
+                    f.area.to_bits(),
+                    f.centroid.map(f64::to_bits),
+                    f.area_vector.map(f64::to_bits),
+                    f.second_moments.map(|row| row.map(f64::to_bits)),
+                    area.to_bits(),
+                    centre.map(f64::to_bits),
+                );
+                assert_eq!(*reference.get_or_insert(bits), bits, "{order:?}");
+            }
+        }
+    }
+}
+
 /// The same fold surface S = (u + v, u², 0). The wire is the parabola
 /// y = (x − 1)² from x = 0.6 to 1.4, closed by the line y = 0.16, exactly on
 /// the surface; it touches the fold line y = 0 only at (1, 0). Its area is

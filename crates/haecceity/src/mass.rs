@@ -1309,10 +1309,8 @@ thread_local! {
     static STALLED_FOOT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Refuse the whole face on a stall, even in an abandoned trial. The one
-/// exception is a side probe proved harmless in [`Part::boundary_integral`].
-/// A nested publication has its own decision.
-fn watch_feet(integrate: impl FnOnce() -> FaceMass) -> FaceMass {
+/// Isolate a nested publication or a declared-boundary trial from its caller.
+fn track_feet<T>(run: impl FnOnce() -> T) -> (T, bool) {
     struct Restore(bool);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -1320,8 +1318,14 @@ fn watch_feet(integrate: impl FnOnce() -> FaceMass) -> FaceMass {
         }
     }
     let _restore = Restore(STALLED_FOOT.replace(false));
-    let mut mass = integrate();
-    if STALLED_FOOT.get() {
+    (run(), STALLED_FOOT.get())
+}
+
+/// Refuse the whole face on a stall, except for a rejected declared boundary
+/// or a side probe proved harmless in [`Part::boundary_integral`].
+fn watch_feet(integrate: impl FnOnce() -> FaceMass) -> FaceMass {
+    let (mut mass, stalled) = track_feet(integrate);
+    if stalled {
         mass.terms = None;
     }
     mass
@@ -7511,6 +7515,73 @@ mod tests {
             }
             let (_, cost) = evaluations_of(|| integrate_all(&cold));
             assert!(cost > 0, "{what} recomputes");
+        }
+    }
+
+    mod transferred_fold {
+        include!("../tests/common/transferred_fold.rs");
+    }
+
+    #[test]
+    fn a_rejected_transfer_does_not_stall_an_enclosing_watch() {
+        let step = transferred_fold::step(-0.157, 1e-6);
+        let part = crate::read_step(step.as_bytes()).unwrap();
+        let outer = watch_feet(|| {
+            assert!(part.declared_boundary(0).is_none());
+            FaceMass::legacy(part.raw_face_terms(0))
+        });
+        assert_eq!(outer.terms.map(|m| m[0]), Some(0.08453333333333336));
+        assert!(!STALLED_FOOT.get());
+        assert_eq!(part.face_moments(0).unwrap().area, 0.08453333333333336);
+        assert_eq!(
+            part.measured_boundary_length(0, |e| 1000. * (e + 1) as f64),
+            Some(3000.)
+        );
+        assert!(part.face_projected_moments(0, [0., 0., 1.]).is_some());
+
+        // The discarded trial must also preserve an earlier, unrelated stall.
+        let other = crate::read_step(step.as_bytes()).unwrap();
+        let stalled = watch_feet(|| {
+            STALLED_FOOT.set(true);
+            assert!(other.declared_boundary(0).is_none());
+            FaceMass::legacy(other.raw_face_terms(0))
+        });
+        assert!(stalled.terms.is_none());
+        assert_eq!(other.face_mass(0).unwrap()[0], 0.08453333333333336);
+    }
+
+    #[test]
+    fn an_accepted_transfer_replays_a_stall_on_every_read() {
+        // The parabola touches the fold. A loose STEP uncertainty admits the
+        // transfer despite the stalled foot. Check the read itself, since a
+        // later integration can also encounter the stall independently.
+        let step = transferred_fold::step(-0.16, 0.1);
+        for warm in [false, true] {
+            let part = crate::read_step(step.as_bytes()).unwrap();
+            let mut at = crate::step::IDENTITY;
+            at[0][3] = 5.;
+            let moved = part.transformed(&at).unwrap();
+            for p in [&part, &moved] {
+                for mesh in [false, true] {
+                    let read = || {
+                        if mesh {
+                            p.mesh_declared_boundary(0)
+                        } else {
+                            p.declared_boundary(0)
+                        }
+                    };
+                    if warm {
+                        assert!(read().is_some());
+                        assert!(STALLED_FOOT.replace(false));
+                    }
+                    let result = watch_feet(|| {
+                        assert!(read().is_some());
+                        FaceMass::legacy(Some([1.; 5]))
+                    });
+                    assert_eq!(result.terms, None, "warm={warm}, mesh={mesh}");
+                }
+                assert_eq!(p.face_mass(0), None);
+            }
         }
     }
 
