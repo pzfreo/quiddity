@@ -1024,7 +1024,8 @@ struct PoleStep {
     /// The span across which the surface closes in that parameter.
     span: f64,
     /// Whether the step is taken the face's way (`sense` holds). On a loop coming to the same
-    /// line twice (a bow) it is not: the step only takes the next edge up on its own parameter,
+    /// line twice (a bow) only the cut identified by [`Self::bow_cut`] is sided. The other
+    /// steps take the next edge up on its own parameter,
     /// on the turn nearest the walk, so that its first node's inversion is seeded there and a
     /// point beside the pole is held there (#659: seeded on the previous edge's parameter, a
     /// bow's first node beside the pole was inverted to a wrong point, 6e-6 of its volume).
@@ -1032,6 +1033,52 @@ struct PoleStep {
 }
 
 impl PoleStep {
+    /// A corroborated bow can visit its meridians in circular order, alternating
+    /// between two poles. If the short steps make one turn, the walk implicitly
+    /// drops that turn at the first edge. Dropping it at the other pole measures
+    /// the complement (#830). Close the lift across a gap between sectors instead:
+    /// there the short step runs against the face's sense. Choose the widest such
+    /// gap to keep the lifted range small. The walk still checks closure and sense.
+    fn bow_cut(steps: &[Option<(usize, Self)>]) -> Option<usize> {
+        let (a, first) = steps.first().copied().flatten()?;
+        let (b, _) = steps.get(1).copied().flatten()?;
+        if a == b || !steps.len().is_multiple_of(2) {
+            return None;
+        }
+        let short = |x: f64| {
+            let turns = x / first.span;
+            turns - turns.round()
+        };
+        let mut travel = 0.0_f64;
+        let mut widest = 0.0;
+        let mut cut = None;
+        for (k, &entry) in steps.iter().enumerate() {
+            let (line, step) = entry?;
+            let (_, next) = steps[(k + 1) % steps.len()]?;
+            // The readings near the two ends must identify the same meridian.
+            if line != [a, b][k % 2]
+                || step.along_u != first.along_u
+                || step.sense == next.sense
+                || short(next.before - step.after).abs() > 1e-7
+            {
+                return None;
+            }
+            let gap = short(step.after - step.before);
+            if gap.abs() <= 1e-7 || gap.abs() >= 0.5 - 1e-7 || gap * travel < 0. {
+                return None;
+            }
+            travel += gap;
+            if -step.sense * gap > widest {
+                widest = gap.abs();
+                cut = Some(k);
+            }
+        }
+        if (travel.abs() - 1.).abs() > 1e-7 {
+            return None;
+        }
+        cut
+    }
+
     /// The parameter after the step, lifted from `from` (the loop's lift of `before`): the step
     /// runs the loop's way along the line, a whole turn where it ends where it began (a seam).
     fn lift(&self, from: f64) -> f64 {
@@ -4082,7 +4129,7 @@ impl Part {
             .collect();
         // A loop that comes to the same line twice touches the pole in separate sectors (a
         // bow: two lunes of one face), and a step between them does not border the face: the
-        // rule above does not hold there, and the loop's turns are left to the walk.
+        // rule above does not hold for every step.
         let lines_stepped: Vec<usize> = steps.iter().flatten().map(|&(line, _)| line).collect();
         let twice =
             (1..lines_stepped.len()).any(|j| lines_stepped[..j].contains(&lines_stepped[j]));
@@ -4100,12 +4147,18 @@ impl Part {
                 return None;
             }
         }
+        let cut = if twice {
+            PoleStep::bow_cut(&steps)
+        } else {
+            None
+        };
         Some(
             steps
                 .into_iter()
-                .map(|step| {
+                .enumerate()
+                .map(|(k, step)| {
                     step.map(|(_, step)| PoleStep {
-                        sided: step.sided && !twice,
+                        sided: !twice || cut == Some(k),
                         ..step
                     })
                 })

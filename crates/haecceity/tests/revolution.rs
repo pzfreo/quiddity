@@ -1033,12 +1033,13 @@ fn a_paraboloid_tip_and_a_half_lemon_have_their_exact_mass() {
     // `bow_apple_noisy.step` (README): one apple face over two 90° sectors, its loop reaching
     // each pole twice, off by up to 1e-10. Its edge leaving a pole was inverted from the
     // previous edge's angle there, a quarter turn and more away, and its first node fell on a
-    // wrong point (6e-6 of the volume, #659): it must have its own mass, or none. (40-digit
-    // closed forms, README.)
-    if let Some((volume, area)) = at("bow_apple_noisy.step").solid_mass(0) {
-        close("bow apple: volume", volume, 768.870_163_820_388_1);
-        close("bow apple: area", area, 603.786_066_397_606_3);
-    }
+    // wrong point (6e-6 of the volume, #659). Closing the turn at the first edge instead
+    // of between sectors then refused this start (#830). See README for the closed forms.
+    let (volume, area) = at("bow_apple_noisy.step")
+        .solid_mass(0)
+        .expect("the bow apple has a mass");
+    close("bow apple: volume", volume, 768.870_163_820_388_1);
+    close("bow apple: area", area, 603.786_066_397_606_3);
     // `crescent_225.step` (README): the lemon's arc out from pole to pole and back on a second
     // arc, of radius ρ' = √(3.3² + 16) about a centre 3.3 from the axis, one face, revolved 225°
     // with no noise. A point half a millimetre from a pole on one sheet was inverted onto the
