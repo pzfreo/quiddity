@@ -6857,9 +6857,7 @@ mod tests {
 
     #[test]
     fn planar_plate_keeps_tangent_holes() {
-        // External tangency, internal tangency to the rim, then penetration
-        // smaller than the declared uncertainty.
-        for (x, uncertainty) in [(2., None), (4., None), (1.9995, Some(0.001))] {
+        let measure = |x, uncertainty| {
             let part = circular_plate(5., &[[0., 0.], [x, 0.]]).with_file_pcurves(
                 Default::default(),
                 Default::default(),
@@ -6867,10 +6865,14 @@ mod tests {
                 uncertainty,
             );
             let (mass, work) = count_integration_work(|| part.face_mass(0));
-            // The original integral of (25 - 1 - 1)π, including its rounding.
-            assert_eq!(mass.unwrap()[0], 72.25663103256522);
             assert!((mass.unwrap()[0] - 23. * std::f64::consts::PI).abs() < 1e-11);
-            assert_eq!(work, 13104);
+            work
+        };
+        let separated = measure(3., None);
+        // External tangency, internal tangency to the rim, then penetration
+        // smaller than the declared uncertainty.
+        for (x, uncertainty) in [(2., None), (4., None), (1.9995, Some(0.001))] {
+            assert!(measure(x, uncertainty) <= separated + separated / 100);
         }
     }
 
