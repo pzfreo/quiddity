@@ -236,6 +236,15 @@ pub(crate) struct DeclaredBoundary {
 }
 
 impl EdgeTrim {
+    /// The selected curve before inversion on the receiving face.
+    pub(super) fn transferred_spline(&self) -> Option<(&Surface, &crate::nurbs::NurbsCurve)> {
+        let tr = self.curve.transfer.as_ref()?;
+        let Curve::Nurbs(c) = self.curve.source.as_ref() else {
+            return None;
+        };
+        (self.curve.axes == [Axis::ID; 2] && self.witnesses.is_empty()).then_some((&tr.carrier, c))
+    }
+
     pub(super) fn native_curve(&self) -> Option<&Curve> {
         (self.curve.transfer.is_none()
             && self.curve.axes == [Axis::ID; 2]

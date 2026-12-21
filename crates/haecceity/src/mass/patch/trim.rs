@@ -10,6 +10,7 @@ use super::*;
 
 mod curve;
 mod rim;
+mod transfer;
 use curve::{Line, Piece, pieces, point, split_at_lines};
 
 #[derive(Clone, Copy)]
@@ -221,6 +222,10 @@ fn isolated_band(k: &[f64], degree: usize) -> bool {
     false
 }
 
+fn short_run(start: f64, end: f64, next: f64) -> bool {
+    end - start < (1. + kronrod_nodes()[0].0) * 0.5 * (next - end)
+}
+
 // At a clamped end even a single span can carry an independent pole.
 // A terminal run shorter than the distance to the first Kronrod node
 // can disappear from both rules. An affine extension does not change
@@ -232,12 +237,11 @@ fn terminal_band(s: &NurbsSurface, along_u: bool) -> bool {
         (&s.knots_v, s.degree_v, s.control_points.len())
     };
     let n = k.len() - p - 1;
-    let fraction = (1. + kronrod_nodes()[0].0) * 0.5;
     for reverse in [false, true] {
         let knot = |i: usize| if reverse { -k[k.len() - 1 - i] } else { k[i] };
         let g = |i: usize| (1..=p).map(|l| knot(i + l) - knot(p)).sum::<f64>() / p as f64;
         for j in p + 1..n {
-            if knot(j) - knot(p) >= fraction * (knot(j + 1) - knot(j)) {
+            if !short_run(knot(p), knot(j), knot(j + 1)) {
                 continue;
             }
             let h = j - p;
@@ -270,6 +274,73 @@ pub(super) fn has_narrow_band(s: &NurbsSurface) -> bool {
         || isolated_band(&s.knots_v, s.degree_v)
         || terminal_band(s, true)
         || terminal_band(s, false)
+}
+
+// On a closed carrier a local trim may be wholly on the other side
+// from the seam. Exclude every terminal run, including the seam itself,
+// from the nearest-point problem. For each edge span a single surface
+// point is a witness: the ball around it containing all active controls
+// contains the whole curve. It must miss the box of both terminal nets.
+fn remote_seam(part: &Part, face: usize, s: &NurbsSurface) -> Option<()> {
+    let fc = &part.faces[face];
+    let [lp] = fc.loops.as_slice() else {
+        return None;
+    };
+    let spans = closed_spans(&fc.surface);
+    if !spans.0.is_finite()
+        || spans.1.is_finite()
+        || isolated_band(&s.knots_u, s.degree_u)
+        || isolated_band(&s.knots_v, s.degree_v)
+        || terminal_band(s, false)
+    {
+        return None;
+    }
+    let (k, p) = (&s.knots_u, s.degree_u);
+    let n = s.control_points.len();
+    let end = |reverse: bool| {
+        let knot = |i: usize| if reverse { -k[k.len() - 1 - i] } else { k[i] };
+        let j = (p + 1..n)
+            .rev()
+            .find(|&j| short_run(knot(p), knot(j), knot(j + 1)))
+            .unwrap_or(p + 1);
+        (j, if reverse { -knot(j) } else { knot(j) })
+    };
+    let (left, a) = end(false);
+    let (right, b) = end(true);
+    let [uv] = part.uv_loops(face)? else {
+        return None;
+    };
+    if uv.winds_u || uv.winds_v || !uv.points.iter().all(|&(u, _)| a < u && u < b) {
+        return None;
+    }
+    let rows = &s.control_points;
+    let mut lo = rows[0][0];
+    let mut hi = lo;
+    for q in rows[..left].iter().chain(&rows[n - right..]).flatten() {
+        for i in 0..3 {
+            lo[i] = lo[i].min(q[i]);
+            hi[i] = hi[i].max(q[i]);
+        }
+    }
+    for &(e, _) in &lp.edges {
+        let Curve::Nurbs(c) = &part.edges[e].curve else {
+            return None;
+        };
+        for span in c.control_points().windows(c.degree() + 1) {
+            spend_work()?;
+            let (u, v) = s.invert(span[0], None);
+            let witness = s.value(u, v);
+            let radius = span
+                .iter()
+                .map(|&q| geom::dist(q, witness))
+                .fold(0., f64::max);
+            let closest = std::array::from_fn(|i| witness[i].clamp(lo[i], hi[i]));
+            if !(a < u && u < b && 2. * radius < geom::dist(witness, closest)) {
+                return None;
+            }
+        }
+    }
+    Some(())
 }
 
 // The interior may move sideways even when every edge still has an
@@ -405,7 +476,17 @@ impl Part {
         }
         // With no verified inverse chart, an isolated band needs an
         // explicit trim. Grid::boundary will refuse missing UV curves.
-        spatial_grid(s, !any).or_else(guarded)
+        spatial_grid(s, !any).or_else(|| {
+            let grid = guarded()?;
+            if boundary.is_none()
+                && grid.rim.is_none()
+                && grid.projection.is_none()
+                && remote_seam(self, face, s).is_some()
+            {
+                return None;
+            }
+            Some(grid)
+        })
     }
 }
 
@@ -540,6 +621,11 @@ impl Grid {
         let Surface::Freeform { surface: s, .. } = local.unwrap_or(&fc.surface) else {
             return None;
         };
+        if let Some(boundary) = boundary
+            && boundary.edges.values().any(|t| t.native_curve().is_none())
+        {
+            return transfer::integrate(part, face, boundary, local.unwrap_or(&fc.surface), f);
+        }
         let mapped;
         let surface = if self.plane.is_some() {
             let rows = &s.control_points;
