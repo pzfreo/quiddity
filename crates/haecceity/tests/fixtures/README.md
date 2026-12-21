@@ -25,6 +25,11 @@ crossing, overlapping and out-and-back controls are original. The declared
 gap test adds a circular hole to the synthetic `master-trim-square.step`
 and separates two pcurve ends within the vertex uncertainty.
 
+`planar_spool_holes_share_vertices_with_the_central_bore` builds an original
+STEP face on z = 5. Six unit holes touch the radius-6 bore at shared
+vertices inside a radius-12 rim. It reproduces the loop and arc counts of
+the reported spool face with independent dimensions and geometry.
+
 ## Legacy PMI plate
 
 `xcaf/plate-legacy-datum-location.step.gz` reuses the committed plate geometry,

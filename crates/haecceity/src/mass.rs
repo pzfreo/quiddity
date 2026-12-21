@@ -6583,6 +6583,48 @@ mod tests {
         }
     }
 
+    #[test]
+    fn planar_spool_holes_share_vertices_with_the_central_bore() {
+        use std::f64::consts::{PI, TAU};
+        let mut e = Entities::new();
+        let polar = |r: f64, i: usize, n: usize| {
+            let (s, c) = (TAU * i as f64 / n as f64).sin_cos();
+            [r * c, r * s, 5.]
+        };
+        let ring = |e: &mut Entities, centre, r: f64, vertices: &[usize], outer| {
+            let p = e.point(centre);
+            let frame = e.add(format!("AXIS2_PLACEMENT_3D('',#{p},$,$)"));
+            let circle = e.add(format!("CIRCLE('',#{frame},{r:?})"));
+            let mut edges = Vec::new();
+            for (i, &a) in vertices.iter().enumerate() {
+                let b = vertices[(i + 1) % vertices.len()];
+                let edge = e.edge(a, b, circle, outer);
+                edges.push(format!("#{edge}"));
+            }
+            if !outer {
+                edges.reverse();
+            }
+            e.add(format!("EDGE_LOOP('',({}))", edges.join(",")))
+        };
+        let rim: Vec<_> = (0..12).map(|i| e.vertex(polar(12., i, 12))).collect();
+        let bore: Vec<_> = (0..6).map(|i| e.vertex(polar(6., i, 6))).collect();
+        let mut loops = vec![ring(&mut e, [0., 0., 5.], 12., &rim, true)];
+        for (i, &shared) in bore.iter().enumerate() {
+            let mut ends = vec![shared];
+            if i != 2 {
+                ends.push(e.vertex(polar(8., i, 6)));
+            }
+            loops.push(ring(&mut e, polar(7., i, 6), 1., &ends, false));
+        }
+        loops.insert(5, ring(&mut e, [0., 0., 5.], 6., &bore, false));
+        let part = plane_face(e, &loops);
+        let moments = part.face_moments(0).expect("centroid at the common axis");
+        assert!(geom::dist(moments.centroid, [0., 0., 5.]) < 1e-11);
+        let [area, flux] = part.face_mass(0).unwrap();
+        assert!((area - 102. * PI).abs() < 1e-11);
+        assert!((flux - 510. * PI).abs() < 1e-10);
+    }
+
     fn review_square(inner: &str, first: bool) -> Part {
         let mut e = Entities::new();
         let corner = [-9., -9., 5.];
