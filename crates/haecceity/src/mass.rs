@@ -1327,6 +1327,21 @@ fn watch_feet(integrate: impl FnOnce() -> FaceMass) -> FaceMass {
     mass
 }
 
+/// Refuse an integration whose projections stall at a fold, wherever it runs:
+/// a moment integral after the mass is cached publishes numbers too. The stall
+/// stays recorded for an enclosing [`watch_feet`], which then refuses its face.
+fn refuse_on_stall<T>(integrate: impl FnOnce() -> Option<T>) -> Option<T> {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            STALLED_FOOT.set(self.0 || STALLED_FOOT.get());
+        }
+    }
+    let _restore = Restore(STALLED_FOOT.replace(false));
+    let result = integrate();
+    if STALLED_FOOT.get() { None } else { result }
+}
+
 fn stall_tolerance((lo, hi): (V3, V3)) -> f64 {
     (1e-11 * geom::dist(lo, hi)).min(1e-9)
 }
@@ -2621,16 +2636,18 @@ impl Part {
         });
         choice.terms?;
         if choice.method == BoundaryMethod::CertifiedPatch
-            && let Some(sum) = self.integrate_preferred_face(
-                face,
-                |p, su, sv| {
-                    let y = f(p, su, sv);
-                    std::array::from_fn(|k| y[k])
-                },
-                Components::Prefix(M),
-                false,
-                None,
-            )
+            && let Some(sum) = refuse_on_stall(|| {
+                self.integrate_preferred_face(
+                    face,
+                    |p, su, sv| {
+                        let y = f(p, su, sv);
+                        std::array::from_fn(|k| y[k])
+                    },
+                    Components::Prefix(M),
+                    false,
+                    None,
+                )
+            })
         {
             return Some(sum);
         }
@@ -2690,6 +2707,30 @@ impl Part {
     /// nothing about the other's.
     #[allow(clippy::too_many_arguments)]
     fn integrate_boundary<const N: usize>(
+        &self,
+        face: usize,
+        boundary: Option<&DeclaredBoundary>,
+        local_surface: Option<&Surface>,
+        f: impl Fn(V3, V3, V3) -> [f64; N],
+        rule: IntegralRule,
+        observed: &mut Option<FaceMass>,
+        remember: bool,
+    ) -> Option<[f64; N]> {
+        refuse_on_stall(|| {
+            self.integrate_boundary_watched(
+                face,
+                boundary,
+                local_surface,
+                f,
+                rule,
+                observed,
+                remember,
+            )
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn integrate_boundary_watched<const N: usize>(
         &self,
         face: usize,
         boundary: Option<&DeclaredBoundary>,
@@ -5710,8 +5751,9 @@ impl Part {
         let components = Components::Prefix(N);
         let method = self.cache[face].mass.get()?.method;
         if method == BoundaryMethod::CertifiedPatch
-            && let Some(sum) =
+            && let Some(sum) = refuse_on_stall(|| {
                 self.integrate_preferred_face(face, &density, components, false, local_surface)
+            })
         {
             return Some(sum);
         }
@@ -7470,6 +7512,38 @@ mod tests {
             let (_, cost) = evaluations_of(|| integrate_all(&cold));
             assert!(cost > 0, "{what} recomputes");
         }
+    }
+
+    /// A moment integral that runs after the mass is cached is refused by a stall too,
+    /// and the stall stays recorded for an enclosing publication (#815).
+    #[test]
+    fn a_stall_during_a_later_moment_integral_refuses_it_and_stays_recorded() {
+        STALLED_FOOT.set(false);
+        assert_eq!(refuse_on_stall(|| Some(3.0)), Some(3.0));
+        assert!(!STALLED_FOOT.get());
+        assert_eq!(
+            refuse_on_stall(|| {
+                STALLED_FOOT.set(true);
+                Some(3.0)
+            }),
+            None
+        );
+        assert!(STALLED_FOOT.get(), "the enclosing publication must see it");
+        // A stall already recorded outside is not erased by a clean call.
+        assert_eq!(refuse_on_stall(|| Some(4.0)), Some(4.0));
+        assert!(STALLED_FOOT.get());
+        STALLED_FOOT.set(false);
+        // Nested: an inner refusal reaches the outer one, which refuses too.
+        let outer = refuse_on_stall(|| {
+            let inner = refuse_on_stall(|| {
+                STALLED_FOOT.set(true);
+                Some(1.0)
+            });
+            assert_eq!(inner, None);
+            Some(2.0)
+        });
+        assert_eq!(outer, None);
+        STALLED_FOOT.set(false);
     }
 
     /// Face moments and the solid's centroid read one integration per face: whichever is

@@ -2569,6 +2569,48 @@ fn parabolic_trim(middle_y: f64) -> haecceity::Part {
     spline_with_edges(surface, vec![(geom::Curve::Nurbs(rim), true)])
 }
 
+/// S = (u + v, u², 0) over the whole patch: the side u = 0 is the fold line
+/// y = 0, so every foot on it is a fold foot. The wire lies exactly on the
+/// surface and the area is 1; Newton converges only linearly there and stops
+/// short of the tolerance, so the face is refused although main measures it
+/// (declared limit 3, found by review of #825).
+#[test]
+fn a_wire_running_along_the_fold_line_is_refused() {
+    use haecceity::nurbs::NurbsCurve;
+
+    let net = [(0., 0.), (0.5, 0.), (1., 1.)]
+        .map(|(u, y)| vec![[u, y, 0.], [u + 1., y, 0.]])
+        .to_vec();
+    let surface = haecceity::nurbs::NurbsSurface::new(
+        2,
+        1,
+        net,
+        vec![vec![1.; 2]; 3],
+        vec![0., 0., 0., 1., 1., 1.],
+        vec![0., 0., 1., 1.],
+    )
+    .unwrap();
+    let parabola = |from: f64| {
+        NurbsCurve::new(
+            2,
+            vec![[from, 0., 0.], [from + 0.5, 0., 0.], [from + 1., 1., 0.]],
+            vec![1.; 3],
+            vec![0., 0., 0., 1., 1., 1.],
+        )
+        .unwrap()
+    };
+    let edges = vec![
+        (geom::Curve::Nurbs(parabola(0.)), true),
+        unit_line([1., 1., 0.], [2., 1., 0.]),
+        (geom::Curve::Nurbs(parabola(1.)), false),
+        unit_line([1., 0., 0.], [0.5, 0., 0.]),
+        unit_line([0.5, 0., 0.], [0., 0., 0.]),
+    ];
+    let part = spline_with_edges(surface, edges);
+    assert_eq!(part.face_mass(0), None);
+    assert_eq!(part.face_moments(0), None);
+}
+
 #[test]
 fn a_stalled_projection_refuses_only_its_own_face() {
     // S = (u + v, u², 0). The walk stalls as it leaves the fold at u = 0.
