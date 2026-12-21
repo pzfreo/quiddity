@@ -24,7 +24,7 @@ pub const FORMAT: &str = "quiddity-manifest/2";
 /// The same bound as the whole reader. Callers may impose a lower limit.
 pub const INSTANCE_LIMIT: usize = limits::INSTANCES;
 const CHUNK: usize = 8 * 1024 * 1024;
-/// Bound a manifest-controlled allocation before reading a source header.
+/// Former header limit, retained for API compatibility. Headers may now span the prelude.
 pub const MAX_HEADER_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
@@ -560,8 +560,13 @@ impl Manifest {
         if file.metadata().map_err(io)?.len() != self.source.size {
             return Err(refuse("source size mismatch".into()));
         }
-        if self.source.header[1] > MAX_HEADER_BYTES {
-            return Err(refuse(format!("header exceeds {MAX_HEADER_BYTES} bytes")));
+        if self
+            .source
+            .data
+            .first()
+            .is_some_and(|data| self.source.header[1] > data[0])
+        {
+            return Err(refuse("header exceeds start of DATA".into()));
         }
         let mut ranges: Vec<_> = self
             .common
@@ -572,7 +577,7 @@ impl Manifest {
             .collect();
         ranges.sort_unstable();
         let mut end = self.source.header[1];
-        if self.source.header[0] != 0 || end > self.source.size {
+        if self.source.header[0] != 0 || end == 0 || end > self.source.size {
             return Err(refuse("invalid header range".into()));
         }
         for &(r, _) in &ranges {
@@ -584,18 +589,10 @@ impl Manifest {
         if p.bytes != p.ranges.iter().map(|r| r[1] - r[0]).sum::<u64>() {
             return Err(refuse("range byte count mismatch".into()));
         }
-        let header_len = usize::try_from(self.source.header[1])
-            .map_err(|_| refuse("header is too large".into()))?;
-        let mut bytes = vec![0; header_len];
-        read_exact_at(file, &mut bytes, 0).map_err(|e| refuse(e.to_string()))?;
-        if bytes.starts_with(&[31, 139]) {
-            return Err(refuse("compressed source cannot be read by ranges".into()));
-        }
-        bytes.extend_from_slice(b"\nDATA;\n");
+        let mut bytes = Vec::new();
         let mut hashes = [Sha256::new(), Sha256::new()];
-        hashes[0].update(&bytes[..header_len]);
         let mut buffer = vec![0; CHUNK];
-        for (r, group) in ranges {
+        for (r, group) in std::iter::once((self.source.header, 0)).chain(ranges) {
             let mut at = r[0];
             while at < r[1] {
                 let n = buffer.len().min((r[1] - at) as usize);
@@ -604,7 +601,14 @@ impl Manifest {
                 bytes.extend_from_slice(&buffer[..n]);
                 at += n as u64;
             }
-            bytes.push(b'\n');
+            if r[0] == 0 {
+                if bytes.starts_with(&[31, 139]) {
+                    return Err(refuse("compressed source cannot be read by ranges".into()));
+                }
+                bytes.extend_from_slice(b"\nDATA;\n");
+            } else {
+                bytes.push(b'\n');
+            }
         }
         let [common, product] = hashes;
         for (label, want, got) in [

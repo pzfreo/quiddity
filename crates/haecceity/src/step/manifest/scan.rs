@@ -517,12 +517,14 @@ fn face_list(
 struct Hashed<R> {
     inner: R,
     hash: Sha256,
+    hash_end: u64,
     size: u64,
 }
 impl<R: Read> Read for Hashed<R> {
     fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
         let n = self.inner.read(b)?;
-        self.hash.update(&b[..n]);
+        let hashed = self.hash_end.saturating_sub(self.size).min(n as u64);
+        self.hash.update(&b[..hashed as usize]);
         self.size += n as u64;
         Ok(n)
     }
@@ -623,6 +625,7 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
         let mut source = Hashed {
             inner: decoded(&mut reader, gzip),
             hash: Sha256::new(),
+            hash_end: u64::MAX,
             size: 0,
         };
         let result = streaming::scan_structure(&mut source, options.chunk_size, |event| {
@@ -669,11 +672,6 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
             .and_then(|mut s| s.try_for_each(|r| r.map(drop)))
             .map_err(|e| StepError::Parse(e.to_string()))?;
         return Err(StepError::Parse(e.to_string()));
-    }
-    if header_end > MAX_HEADER_BYTES {
-        return Err(StepError::Limit(format!(
-            "manifest header exceeds {MAX_HEADER_BYTES} bytes"
-        )));
     }
     if unresolved {
         for record in graph.values() {
@@ -1211,19 +1209,22 @@ fn second_pass(
     let mut text = Vec::new();
     let mut extra = Vec::new();
     let mut edges = Vec::new();
-    // Validate the original prelude through DATA; without retaining ed3 sections.
-    // Only the header participates in the common hash and its byte budget.
-    let mut header = vec![0; header_end as usize];
-    reader.read_exact(&mut header).map_err(io)?;
-    if !no_hashes {
-        hashes[0].update(&header);
-    }
-    let mut tail = reader.by_ref().take(prelude_end - header_end);
-    let prelude = step_io::parser::stream(header.as_slice().chain(&mut tail))
-        .map_err(|e| StepError::Parse(e.to_string()))?;
+    // Stream through DATA, hashing only the header, even when the parser
+    // reads ahead into ANCHOR or REFERENCE.
+    let mut prefix = Hashed {
+        inner: reader.by_ref().take(prelude_end),
+        hash: Sha256::new(),
+        hash_end: if no_hashes { 0 } else { header_end },
+        size: 0,
+    };
+    let prelude =
+        step_io::parser::stream(&mut prefix).map_err(|e| StepError::Parse(e.to_string()))?;
     check_prelude(prelude.warnings(), None)?;
     drop(prelude);
-    std::io::copy(&mut tail, &mut std::io::sink()).map_err(io)?;
+    std::io::copy(&mut prefix, &mut std::io::sink()).map_err(io)?;
+    if !no_hashes {
+        hashes[0] = prefix.hash;
+    }
     let mut at = prelude_end;
     let mut buffer = vec![0; CHUNK];
     for (end, action) in events {

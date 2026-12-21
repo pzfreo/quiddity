@@ -21,9 +21,12 @@ fn header_budget() {
         &format!("REFERENCE;\n#900 = <{padding}>;\nENDSEC;\nDATA;"),
     );
     accepted(&large, 10);
-    let big_header = change("Unknown", &padding);
-    let err = scan(Cursor::new(big_header.as_bytes()), &ScanOptions::default()).unwrap_err();
-    assert!(err.to_string().contains("manifest header exceeds"));
+    let big_header = change("Unknown", &"h".repeat(17 * 1024 * 1024));
+    let manifest = compare(&big_header).unwrap().unwrap();
+    assert_eq!(manifest.products[0].faces.len(), 10);
+    let mut file = tempfile::tempfile().unwrap();
+    std::io::Write::write_all(&mut file, big_header.as_bytes()).unwrap();
+    manifest.read_product(&file, "p0").unwrap();
 }
 
 #[test]
