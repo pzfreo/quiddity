@@ -428,3 +428,55 @@ mod leg_tie_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod loop_start_tests {
+    use super::*;
+    use crate::features::support_patches::ruled_prism;
+
+    // Extrude a square with a 1 mm corner clipped off along (0, 0.6, 0.8).
+    // Move one spring edge's ends oppositely within its support plane. On the
+    // x leg this also makes lexicographic endpoint order oppose the run.
+    fn chamfers(leg: usize, slope: f64, start: usize) -> Vec<OrientedChamfer> {
+        let section = |t: f64| {
+            let mut legs = [1., 1.];
+            legs[leg] -= t * slope;
+            [(legs[0], 0.), (6., 0.), (6., 6.), (0., 6.), (0., legs[1])]
+                .map(|(x, y)| [x, 0.8 * y + 0.6 * t, -0.6 * y + 0.8 * t])
+        };
+        let mut part = ruled_prism(&section(-1.5), &section(1.5)).unwrap();
+        // The last side joins the last and first vertices of the section.
+        part.faces.last_mut().unwrap().loops[0]
+            .edges
+            .rotate_left(start);
+        recognise_oriented_chamfers(&part, &OrientedChamferOptions::default())
+    }
+
+    #[test]
+    fn noisy_support_keeps_the_same_tilted_chamfer_from_every_start() {
+        let mut expected = None;
+        for leg in 0..2 {
+            for start in 0..4 {
+                let found = chamfers(leg, 3e-9, start);
+                assert_eq!(found.len(), 1, "leg {leg}, start {start}");
+                let record = &found[0];
+                assert_eq!(record.run, [0., 0.6, 0.8]);
+                assert_eq!((record.length, record.angle), (3., 45.));
+                assert_eq!(record.support_spans, [[-1.5, 1.5]; 2]);
+                assert_eq!(record, expected.get_or_insert_with(|| record.clone()));
+            }
+        }
+    }
+
+    #[test]
+    fn skew_support_refuses_the_tilted_chamfer_from_every_start() {
+        for leg in 0..2 {
+            for start in 0..4 {
+                assert!(
+                    chamfers(leg, 1e-3, start).is_empty(),
+                    "leg {leg}, start {start}"
+                );
+            }
+        }
+    }
+}
