@@ -14,6 +14,7 @@ use super::cylinders::CylinderEvidence;
 use super::evidence::{self, EvidenceError, Occurrence, common_valid_solid};
 use super::placed::{Grid, Placed};
 use super::planes::{axis_aligned_axis, unit_plane_normal};
+use super::policy::smooth_arc_chord;
 use crate::kernel::brep::{Arc, Part};
 use crate::kernel::geom::{self, COORD_FLOOR, SMOOTH_ARC_GAP, Surface};
 use crate::kernel::py;
@@ -126,10 +127,11 @@ fn complete_quarter_wall(
         let e = &part.edges[edge];
         match e.curve {
             geom::Curve::Line { dir, .. } => {
-                let Some(unit) = py::unit(dir) else {
+                let Some(mut across) = py::unit(dir) else {
                     return false;
                 };
-                if (0..3).any(|i| i != axis && unit[i].abs() > SMOOTH_ARC_GAP) {
+                across[axis] = 0.;
+                if geom::norm(across) > smooth_arc_chord() {
                     return false;
                 }
                 let mut transverse = e.start;
@@ -271,6 +273,7 @@ fn conical_entry(
     if neighbours.len() != 3 {
         return None;
     }
+    let axis_point = axis_point_at(evidence, station);
     let mut end = 0;
     let mut sides = Vec::new();
     for &face in &neighbours {
@@ -283,21 +286,55 @@ fn conical_entry(
         let n = unit_plane_normal(part, face)?;
         if n[axis] * direction >= PRINCIPAL_AXIS_COS && close(plane.origin[axis], outer) {
             end += 1;
-        } else if n[axis].abs() <= SMOOTH_ARC_GAP
-            && geom::dot(geom::sub(evidence.axis_point, plane.origin), n).abs() <= COORD_FLOOR
+        } else if n[axis].abs() <= smooth_arc_chord()
+            && geom::dot(geom::sub(axis_point, plane.origin), n).abs() <= COORD_FLOOR
         {
             sides.push(n);
         } else {
             return None;
         }
     }
-    if end != 1 || sides.len() != 2 || geom::dot(sides[0], sides[1]).abs() > SMOOTH_ARC_GAP {
+    if end != 1 || sides.len() != 2 || geom::dot(sides[0], sides[1]).abs() > smooth_arc_chord() {
         return None;
     }
     let mut members = neighbours;
     members.extend([cylinder, cone]);
     common_valid_solid(part, &members)?;
     Some(direction * (outer - station))
+}
+
+/// The cylinder axis at *station*. Side planes are compared with it here, beside the wall: even
+/// a tiny permitted tilt moves them off the axis at the cylinder's own, arbitrary origin.
+fn axis_point_at(evidence: &CylinderEvidence, station: f64) -> Point3 {
+    let (axis, d) = (evidence.axis, evidence.direction);
+    geom::add(
+        evidence.axis_point,
+        geom::scale(d, (station - evidence.axis_point[axis]) / d[axis]),
+    )
+}
+
+type CornerSupport = (geom::V3, Option<usize>);
+
+/// One support per direction, whatever the order of a split plane's parts. Each group must
+/// have a member within the angular tolerance of all the others, which then stands for it.
+fn distinct_supports(mut parts: Vec<CornerSupport>) -> Option<Vec<CornerSupport>> {
+    let near = |a: &CornerSupport, b: &CornerSupport| {
+        geom::norm(geom::sub(a.0, b.0)) <= smooth_arc_chord()
+    };
+    parts.sort_by(|a, b| py::tuple_order(&a.0, &b.0));
+    let mut out = Vec::new();
+    while !parts.is_empty() {
+        let mut group = vec![parts.remove(0)];
+        let mut next = 0;
+        while next < group.len() {
+            let (joined, rest) = parts.into_iter().partition(|p| near(&group[next], p));
+            group.extend::<Vec<_>>(joined);
+            parts = rest;
+            next += 1;
+        }
+        out.push(*group.iter().find(|a| group.iter().all(|b| near(a, b)))?);
+    }
+    Some(out)
 }
 
 /// The record for a quarter-cylinder wall closed by *terminal*, or `None` (`_candidate`).
@@ -345,7 +382,8 @@ fn candidate(
     let mut side_axes = Vec::new();
     let mut entry_depth = 0.;
     let mut entry_face = None;
-    let mut corner_supports: Vec<(geom::V3, Option<usize>)> = Vec::new();
+    let mut corner_supports: Vec<CornerSupport> = Vec::new();
+    let axis_point = axis_point_at(evidence, 0.5 * (low + high));
     for neighbour in part.neighbours(cylinder) {
         if neighbour == terminal {
             continue;
@@ -378,21 +416,12 @@ fn candidate(
             let aligned = axis_aligned_axis(part, neighbour);
             // Preserve the existing principal-plane admission; only newly admitted rolled
             // supports need the additional intrinsic perpendicularity and axis-incidence proof.
-            if (aligned.is_none() || !on_envelope)
-                && (geom::dot(normal, evidence.direction).abs() > SMOOTH_ARC_GAP
-                    || geom::dot(geom::sub(evidence.axis_point, frame.origin), normal).abs()
-                        > COORD_FLOOR)
-            {
-                return None;
-            }
-            if geom::dot(normal, evidence.direction).abs() <= SMOOTH_ARC_GAP
-                && geom::dot(geom::sub(evidence.axis_point, frame.origin), normal).abs()
-                    <= COORD_FLOOR
-                && !corner_supports
-                    .iter()
-                    .any(|(n, _)| geom::norm(geom::sub(*n, normal)) <= SMOOTH_ARC_GAP)
+            if geom::dot(normal, evidence.direction).abs() <= smooth_arc_chord()
+                && geom::dot(geom::sub(axis_point, frame.origin), normal).abs() <= COORD_FLOOR
             {
                 corner_supports.push((normal, aligned.map(|p| p.0)));
+            } else if aligned.is_none() || !on_envelope {
+                return None;
             }
             sides.push(normal);
             side_axes.push(aligned.map(|p| p.0));
@@ -408,6 +437,7 @@ fn candidate(
     // the entire wall; all neighbours have still passed the checks above.
     if sides.len() > 2
         && on_envelope
+        && let Some(corner_supports) = distinct_supports(corner_supports)
         && corner_supports.len() == 2
         && complete_quarter_wall(part, cylinder, evidence, low, high)
     {
@@ -419,7 +449,7 @@ fn candidate(
     }
     let perpendicular = match side_axes.as_slice() {
         [Some(a), Some(b)] => a != b,
-        _ => geom::dot(sides[0], sides[1]).abs() <= SMOOTH_ARC_GAP,
+        _ => geom::dot(sides[0], sides[1]).abs() <= smooth_arc_chord(),
     };
     if !perpendicular {
         return None;
@@ -436,9 +466,7 @@ fn candidate(
             .filter(|f| Some(*f) != entry_face)
         {
             let normal = unit_plane_normal(part, face)?;
-            if normal[axis] * direction < PRINCIPAL_AXIS_COS
-                || (0..3).any(|i| i != axis && normal[i].abs() > SMOOTH_ARC_GAP)
-            {
+            if normal[axis] * direction < PRINCIPAL_AXIS_COS {
                 return None;
             }
         }
@@ -1008,5 +1036,309 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].record.radius, 4.12346);
         assert_eq!(found[0].record.length, 23.);
+    }
+    /// The 40 x 30 x 20 stock with an R4 quarter-round corner cut from x=-5 to its x=20 end,
+    /// the side plane above the cut split at each x in *splits*. Faces: the cylinder, the
+    /// terminal, the other side, then the split side's parts.
+    fn corner(splits: &[f64]) -> Part {
+        use crate::features::support_patches::polygon_part;
+        use crate::kernel::geom::{Curve, Frame, V3};
+        let mut points = Vec::<V3>::new();
+        let mut face = |mut corners: Vec<V3>, outward: V3| -> Vec<usize> {
+            let area = (1..corners.len() - 1)
+                .map(|i| {
+                    let from = |j: usize| geom::sub(corners[j], corners[0]);
+                    geom::dot(geom::cross(from(i), from(i + 1)), outward)
+                })
+                .sum::<f64>();
+            if area < 0. {
+                corners.reverse();
+            }
+            corners
+                .into_iter()
+                .map(|p| {
+                    points.iter().position(|q| *q == p).unwrap_or_else(|| {
+                        points.push(p);
+                        points.len() - 1
+                    })
+                })
+                .collect()
+        };
+        let along = |y: f64, z: f64| splits.iter().map(move |&x| [x, y, z]);
+        let mut wall = vec![[-5., 11., 10.], [-5., 15., 6.]];
+        wall.extend(along(15., 6.));
+        wall.extend([[20., 15., 6.], [20., 11., 10.]]);
+        let mut bottom = vec![[-20., -15., -10.], [-20., 15., -10.]];
+        bottom.extend(along(15., -10.));
+        bottom.extend([[20., 15., -10.], [20., -15., -10.]]);
+        let mut polygons = vec![
+            face(wall, [0., 1., 1.]),
+            face(
+                vec![[-5., 15., 10.], [-5., 15., 6.], [-5., 11., 10.]],
+                [1., 0., 0.],
+            ),
+            face(
+                vec![
+                    [-20., -15., 10.],
+                    [20., -15., 10.],
+                    [20., 11., 10.],
+                    [-5., 11., 10.],
+                    [-5., 15., 10.],
+                    [-20., 15., 10.],
+                ],
+                [0., 0., 1.],
+            ),
+        ];
+        let first = splits.first().copied().unwrap_or(20.);
+        polygons.push(face(
+            vec![
+                [first, 15., -10.],
+                [-20., 15., -10.],
+                [-20., 15., 10.],
+                [-5., 15., 10.],
+                [-5., 15., 6.],
+                [first, 15., 6.],
+            ],
+            [0., 1., 0.],
+        ));
+        for (i, &low) in splits.iter().enumerate() {
+            let high = splits.get(i + 1).copied().unwrap_or(20.);
+            polygons.push(face(
+                vec![
+                    [high, 15., -10.],
+                    [low, 15., -10.],
+                    [low, 15., 6.],
+                    [high, 15., 6.],
+                ],
+                [0., 1., 0.],
+            ));
+        }
+        polygons.extend([
+            face(bottom, [0., 0., -1.]),
+            face(
+                vec![
+                    [-20., -15., -10.],
+                    [-20., -15., 10.],
+                    [-20., 15., 10.],
+                    [-20., 15., -10.],
+                ],
+                [-1., 0., 0.],
+            ),
+            face(
+                vec![
+                    [-20., -15., -10.],
+                    [20., -15., -10.],
+                    [20., -15., 10.],
+                    [-20., -15., 10.],
+                ],
+                [0., -1., 0.],
+            ),
+            face(
+                vec![
+                    [20., -15., -10.],
+                    [20., 15., -10.],
+                    [20., 15., 6.],
+                    [20., 11., 10.],
+                    [20., -15., 10.],
+                ],
+                [1., 0., 0.],
+            ),
+        ]);
+        let shell = polygon_part(&points, &polygons, true).unwrap();
+        let (mut faces, mut edges) = (shell.faces.clone(), shell.edges.clone());
+        let mut frame = Frame::new([0., 15., 10.], [0., 0., -1.], [0., 1., 0.], [1., 0., 0.]);
+        faces[0].surface = Surface::Cylinder { frame, radius: 4. };
+        faces[0].reversed = true;
+        for edge in &mut edges {
+            let rim = |p: V3| p[1..] == [11., 10.] || p[1..] == [15., 6.];
+            if edge.start[0] != edge.end[0] || !rim(edge.start) || !rim(edge.end) {
+                continue;
+            }
+            frame.origin[0] = edge.start[0];
+            edge.curve = Curve::Circle { frame, radius: 4. };
+            let start = edge.curve.parameter(edge.start);
+            let turn = if edge.end[1] == 15. { 1. } else { -1. } * FRAC_PI_2;
+            edge.same_sense = turn > 0.;
+            edge.samples = (0..=128)
+                .map(|i| edge.curve.value(start + turn * i as f64 / 128.))
+                .collect();
+        }
+        let part = Part::new(faces, edges, shell.solids);
+        assert!(part.solid_is_geometrically_valid(0));
+        part
+    }
+
+    fn scaled(part: &Part, size: f64) -> Part {
+        use crate::kernel::geom::Curve;
+        let point = |p: &mut Point3| *p = geom::scale(*p, size);
+        let (mut faces, mut edges) = (part.faces.clone(), part.edges.clone());
+        for face in &mut faces {
+            match &mut face.surface {
+                Surface::Plane { frame } => point(&mut frame.origin),
+                Surface::Cylinder { frame, radius } | Surface::Cone { frame, radius, .. } => {
+                    point(&mut frame.origin);
+                    *radius *= size;
+                }
+                _ => unreachable!(),
+            }
+        }
+        for edge in &mut edges {
+            point(&mut edge.start);
+            point(&mut edge.end);
+            edge.samples.iter_mut().for_each(point);
+            match &mut edge.curve {
+                Curve::Line { origin, dir } => {
+                    point(origin);
+                    point(dir);
+                }
+                Curve::Circle { frame, radius } => {
+                    point(&mut frame.origin);
+                    *radius *= size;
+                }
+                _ => unreachable!(),
+            }
+        }
+        Part::new(faces, edges, part.solids.clone())
+    }
+
+    /// Lean a plane's normal by *by* about the cut's axis point halfway along the wall, with
+    /// the plane's own origin 500 mm off, still in that plane.
+    fn lean(part: &Part, face: usize, by: Point3) -> Part {
+        use crate::kernel::geom::{cross, unit};
+        let mut faces = part.faces.clone();
+        let Surface::Plane { frame } = &mut faces[face].surface else {
+            unreachable!()
+        };
+        let pivot = [7.5, 15., 10.];
+        frame.z = unit(geom::add(frame.z, by)).unwrap();
+        frame.y = unit(cross(frame.z, [1., 0., 0.])).unwrap();
+        frame.x = cross(frame.y, frame.z);
+        frame.origin = geom::add(pivot, geom::scale(frame.x, 500.));
+        Part::new(faces, part.edges.clone(), part.solids.clone())
+    }
+
+    fn rolled(part: &Part, degrees: f64) -> Part {
+        let (s, c) = degrees.to_radians().sin_cos();
+        part.transformed(&[[1., 0., 0., 0.], [0., c, -s, 0.], [0., s, c, 0.]])
+            .unwrap()
+    }
+
+    /// The step found from every start of the cylinder's loop, all alike.
+    fn from_every_start(part: &Part, cylinder: usize, case: &str) -> usize {
+        let n = part.faces[cylinder].loops[0].edges.len();
+        let found: Vec<_> = (0..n)
+            .map(|start| {
+                let mut faces = part.faces.clone();
+                faces[cylinder].loops[0].edges.rotate_left(start);
+                let part = Part::new(faces, part.edges.clone(), part.solids.clone());
+                assert!(part.solid_is_geometrically_valid(0));
+                discover(&Context::new(&part))
+            })
+            .collect();
+        for (start, o) in found.iter().enumerate() {
+            assert_eq!(o.len(), found[0].len(), "{case}, start {start}");
+            for (a, b) in o.iter().zip(&found[0]) {
+                assert_eq!(a.record, b.record, "{case}, start {start}");
+                assert_eq!(a.defining, b.defining, "{case}, start {start}");
+            }
+        }
+        found[0].len()
+    }
+
+    /// At this size even the outside angles move nothing by a contact tolerance.
+    const SMALL: f64 = 0.002;
+    const LIMITS: [(f64, f64, usize); 5] = [
+        (1., 0., 1),
+        (1., 3e-9, 1),
+        (1., -3e-9, 1),
+        (SMALL, 3e-5, 1),
+        (SMALL, 6e-5, 0),
+    ];
+
+    #[test]
+    fn rolled_side_planes_allow_angular_noise() {
+        for (size, error, count) in LIMITS {
+            // Along the run, then away from a right angle between the two sides.
+            for (face, by) in [
+                (2, [error, 0., 0.]),
+                (3, [error, 0., 0.]),
+                (2, [0., error, 0.]),
+                (3, [0., 0., error]),
+            ] {
+                let part = rolled(&scaled(&lean(&corner(&[]), face, by), size), 30.);
+                let case = format!("size {size}, face {face}, {by:?}");
+                assert_eq!(from_every_start(&part, 0, &case), count, "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_split_side_plane_allows_angular_noise() {
+        let clean = discover(&Context::new(&corner(&[])));
+        assert_eq!(clean.len(), 1);
+        for (size, errors, count) in [
+            (1., [0.; 3], 1),
+            // Parts within 1e-9 of the first: which one that is once decided the answer.
+            (1., [7.5e-10, 0., -7.5e-10], 1),
+            (1., [3e-9, 0., -3e-9], 1),
+            (1., [3e-9; 3], 1),
+            (SMALL, [3e-5; 3], 1),
+            (SMALL, [3e-5, 0., -3e-5], 1),
+            (SMALL, [0., -3e-5, 3e-5], 1),
+            // No part is within the tolerance of both others, whichever comes first.
+            (SMALL, [3e-5, -3e-5, 3e-5], 0),
+            (SMALL, [6e-5; 3], 0),
+        ] {
+            let mut part = corner(&[3., 10.]);
+            for (i, by) in errors.into_iter().enumerate() {
+                part = lean(&part, 3 + i, [by, 0., 0.]);
+            }
+            let part = scaled(&part, size);
+            let case = format!("size {size}, {errors:?}");
+            assert_eq!(from_every_start(&part, 0, &case), count, "{case}");
+            if size == 1. {
+                let found = discover(&Context::new(&part));
+                assert_eq!(found[0].record, clean[0].record, "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_split_generator_allows_angular_noise() {
+        use crate::kernel::geom::Curve;
+        let part = corner(&[3., 10.]);
+        for (size, error, count) in LIMITS {
+            for generator in part.face_edges(0) {
+                let mut edges = part.edges.clone();
+                let p = edges[generator].start;
+                let Curve::Line { dir, .. } = &mut edges[generator].curve else {
+                    continue;
+                };
+                // Lean towards the axis: the wall still turns through exactly a quarter.
+                let radial = [0., 15. - p[1], 10. - p[2]];
+                *dir = geom::add(*dir, geom::scale(radial, error * geom::norm(*dir) / 4.));
+                let part = Part::new(part.faces.clone(), edges, part.solids.clone());
+                let case = format!("size {size}, edge {generator}, {error}");
+                let part = scaled(&part, size);
+                assert_eq!(from_every_start(&part, 0, &case), count, "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_conical_entry_allows_angular_noise() {
+        for (size, error, count) in LIMITS {
+            for (face, by) in [
+                (2, [error, 0., 0.]),
+                (3, [error, 0., 0.]),
+                (2, [0., error, 0.]),
+                (3, [0., 0., error]),
+            ] {
+                let part = lean(&corner_with_conical_entry(true), face, by);
+                let case = format!("size {size}, face {face}, {by:?}");
+                let part = scaled(&part, size);
+                assert_eq!(from_every_start(&part, 7, &case), count, "{case}");
+            }
+        }
     }
 }
