@@ -249,10 +249,15 @@ fn a_tilted_chamfer_ending_in_fillets_is_one_oriented_chamfer_with_its_own_legs(
 }
 
 /// A 100 x 70 plate with one corner cut off, `x` along one side and `y` along the other, and both
-/// rims broken by `rim` x 45 degrees. The side the cut takes `y` from leans in by `lean` per mm.
+/// rims broken by `rim` x 45 degrees. The side the cut takes `x` from leans in by `lean` per mm.
 fn cut_corner_plate(height: f64, [x, y]: [f64; 2], rim: f64, lean: f64) -> Part {
-    let far = lean * (70. - y);
-    let outline = [[x, 0.], [100., 0.], [100., 70.], [far, 70.], [0., y]];
+    let outline = [
+        [x, 0.],
+        [100., lean * (100. - x)],
+        [100., 70.],
+        [0., 70.],
+        [0., y],
+    ];
     // The outline moved inwards by the edge break: each corner where its two moved sides meet.
     let side = |i: usize| {
         let ([ax, ay], [bx, by]) = (outline[i % 5], outline[(i + 1) % 5]);
