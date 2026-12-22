@@ -610,7 +610,8 @@ pub(super) fn discover_with_planar(
             }
         }
     }
-    // A land between two bevel strips can imitate a bevel of the strips.
+    // Area alone cannot distinguish a real bevel beside a smaller one
+    // from a post's side wall between two corner bevels (#672).
     // Decide from the complete set, before dropping any of its members.
     // Keep the existing non-quad proof (#673) for strict readings. Only
     // newly admitted readings also have to rule out equal polygon flats
