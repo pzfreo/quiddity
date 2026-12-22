@@ -2,7 +2,7 @@ use super::super::shapes::*;
 use super::*;
 use crate::brep::{RawCurve2d, TrimCarrier};
 use crate::geom::Frame;
-use crate::nurbs::NurbsSurface;
+use crate::nurbs::{NurbsCurve, NurbsSurface};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 impl Shell {
@@ -157,6 +157,46 @@ fn slotted(gap: f64, start: usize) -> Part {
     uses.push(s.line(b[0], a[0], 0.));
     uses.rotate_left(start);
     s.face(skin([l, 0.], gap, base, [0., w]), vec![uses]);
+    s.closed()
+}
+
+/// A blade 50 long and `width` wide between the legs of one folded face, `gap` apart at its
+/// open end. One long edge strays 0.03 from the fold towards the other leg, in the plane of the
+/// blade's end, so it moves no volume.
+fn blade(gap: f64, width: f64, start: usize) -> Part {
+    let l = 100.;
+    let mut s = Shell::default();
+    // The fold as two quartics, one pole of the first lifted.
+    let half = |q: [V3; 3]| {
+        let mid = |a: V3, b: V3| geom::scale(geom::add(a, b), 0.5);
+        let sum = geom::add(geom::add(q[0], q[2]), geom::scale(q[1], 4.));
+        [
+            q[0],
+            mid(q[0], q[1]),
+            geom::scale(sum, 1. / 6.),
+            mid(q[1], q[2]),
+            q[2],
+        ]
+    };
+    let tip = [0.5 * l, 0., 0.5 * gap];
+    let mut first = half([[0.; 3], [0.5 * l, 0., 0.25 * gap], tip]);
+    first[2][2] += 0.03 / 0.375;
+    let second = half([tip, [0.5 * l, 0., 0.75 * gap], [0., 0., gap]]);
+    let knots = [vec![0.; 5], vec![0.5; 4], vec![1.; 5]].concat();
+    let poles = [&first[..], &second[1..]].concat();
+    let stray = NurbsCurve::new(4, poles, vec![1.; 9], knots).unwrap();
+    let near = s.edge(Curve::Nurbs(stray), 0., 1.);
+    let far = s.edge(spline(2, fold([l, 0.], gap, 0., width)), 0., 1.);
+    let [a, b] = [0., width].map(|y| [[0., y, 0.], [0., y, gap]]);
+    let mut uses = vec![s.line(a[0], b[0], 0.), (far, true)];
+    uses.extend([s.line(b[1], a[1], 0.), (near, false)]);
+    uses.rotate_left(start);
+    s.face(skin([l, 0.], gap, 0., [width, 0.]), vec![uses]);
+    s.polygon(&[a[0], a[1], b[1], b[0]], 0.);
+    let uses = vec![(near, true), s.line(a[1], a[0], 0.)];
+    s.flat([a[0], [1., 0., 0.], a[1]], uses);
+    let uses = vec![(far, false), s.line(b[0], b[1], 0.)];
+    s.flat([b[0], b[1], [1., width, 0.]], uses);
     s.closed()
 }
 
@@ -351,6 +391,32 @@ fn a_whole_rims_strips_count_with_their_true_area() {
     answered(&part, VOLUME, 1e-5);
 }
 
+/// The rims' strips would move the volume, but close nothing, so they are not applied. At one
+/// cap out and the other in, they cancel, and must count all the same.
+#[test]
+fn rejected_strips_may_not_be_worth_much() {
+    for (share, refuse) in [(0.9, false), (1.1, true)] {
+        // Each strip's flux is 2 pi 5^2 times its width.
+        let out = share * REJECTED_STRIPS * 3. * VOLUME / (100. * PI);
+        for caps in [[out, out], [out, -out]] {
+            let fault = Fault {
+                caps,
+                windows: &[(3., window(2. * LEFT_BY_INTEGRALS, AREA), 2)],
+                ..Default::default()
+            };
+            let part = cylinder(1., fault);
+            let shell = closing(&part);
+            assert!(!shell.closes && shell.strips.len() == 2);
+            assert!(shell.left < 1e-2 * OPEN_SHELL * shell.area);
+            if refuse {
+                refused(&part);
+            } else {
+                answered(&part, VOLUME, 10. * REJECTED_STRIPS);
+            }
+        }
+    }
+}
+
 /// Known misses. Two windows facing opposite ways have area vectors that cancel, in one
 /// connected shell, so the shell measures closed and keeps a volume that is wrong.
 ///
@@ -473,11 +539,16 @@ fn a_stored_trim_beside_a_projected_edge_is_closed_by_its_strips() {
 /// one still has that.
 #[test]
 fn open_shells_are_still_repaired() {
-    // Each is refused by one rule: the shell's opening, its strips' leftover.
+    // Each is refused by one rule: the shell's opening, its strips' leftover, its rejected
+    // strips' worth.
     let little = 0.5 * OPEN_SHELL;
     for (rule, sound) in [
         ("open", open_tetrahedron(10. * OPEN_SHELL)),
         ("leftover", loose_tetrahedron(little, 36. * little, 0.)),
+        (
+            "rejected",
+            loose_tetrahedron(0.2 * little, 0., 10. * REJECTED_STRIPS),
+        ),
     ] {
         let (left, strips) = shares(&sound);
         assert_eq!(left > OPEN_SHELL, rule == "open", "{rule}: {left}");
@@ -575,6 +646,19 @@ fn a_folded_slot_is_right_or_refused() {
             let skin = 20. * skin_area(100., gap);
             let area = 2400. + 2. * (1200. - 100. * gap / 3.) + 400. + 20. * (20. - gap) + skin;
             right_or_refused(&part, 24000. - 2000. * gap / 3., Some(area));
+        }
+    }
+}
+
+/// Every face is right, but the stray edge's strips were built onto the wrong leg and applied:
+/// the volumes were 16% and 21% wrong. At 1,000 wide the shell is left only 3e-6 open.
+#[test]
+fn a_blade_with_a_stray_edge_is_right_or_refused() {
+    for gap in [0.06, 0.07] {
+        for width in [20., 1000.] {
+            for start in [0, 2] {
+                right_or_refused(&blade(gap, width, start), width * gap * 100. / 3., None);
+            }
         }
     }
 }

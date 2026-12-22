@@ -65,6 +65,10 @@ const LEFT_BY_STRIPS: f64 = 0.03;
 /// The share of the shell's area below which that ratio means nothing. A well-closed part's
 /// leftover and its strips are both of the size of the integrals' 1e-9 relative target.
 const LEFT_BY_INTEGRALS: f64 = 1e-9;
+/// Strips that were built but do not close the shell are not applied. Where each alone would have
+/// moved the volume, by more than this share in all, the shell alone is not trusted either. Their
+/// signs are left out: a blade loose at both ends has strips that nearly cancel, 8.9e-4 off.
+pub(super) const REJECTED_STRIPS: f64 = 1e-4;
 
 /// One face's strips, per loop, per edge use in the loop's order; `None` where the copy the
 /// face integrated cannot be rebuilt.
@@ -500,7 +504,26 @@ impl Part {
             shells.map(|shell| shell.left).sum::<f64>() / area
         };
         let share = applied_share(&closings);
-        left(false) > OPEN_SHELL || left(true) > (LEFT_BY_STRIPS * share).max(LEFT_BY_INTEGRALS)
+        left(false) > OPEN_SHELL
+            || left(true) > (LEFT_BY_STRIPS * share).max(LEFT_BY_INTEGRALS)
+            || self.rejected_strips_matter(shells, &closings)
+    }
+
+    fn rejected_strips_matter<S: AsRef<[usize]>>(
+        &self,
+        shells: &[S],
+        closings: &[Closing<'_>],
+    ) -> bool {
+        let (mut worth, mut volume) = (0.0, 0.0);
+        for (faces, shell) in shells.iter().zip(closings) {
+            let faces = faces.as_ref();
+            let centre = self.vertex_use_mean(faces);
+            let rejected = shell.strips.iter().filter(|_| !shell.closes);
+            worth += rejected.map(|(_, s)| s.flux(centre).abs()).sum::<f64>() / 3.0;
+            let mass = self.shell_mass_by(faces, |face| self.net_face_terms(face));
+            volume += mass.map_or(0.0, |(volume, _)| volume);
+        }
+        worth > REJECTED_STRIPS * volume.abs()
     }
 
     /// The strips of the shell's edges, signed outward, whether or not they close it, and the

@@ -443,16 +443,19 @@ fn a_loose_edge_beside_a_second_leg_moves_no_volume() {
 /// from the other leg, and then the strips do not close the shell and are left out; before, the
 /// two caps' were equal and opposite, passed for its closure, and took up to a quarter of the
 /// volume. Without strips the volume lacks a third of the width times the
-/// 4/15·gap·l by which a cap's edge strays: 4/15 of the gap over `g`, and no more.
+/// 4/15·gap·l by which a cap's edge strays: 4/15 of the gap over `g`, and no more. The strips left
+/// out are worth far more than that, and nothing but the exact volume tells which is right, so
+/// none is published.
 #[test]
-fn a_blade_loose_at_both_ends_is_wrong_by_what_its_edges_stray() {
+fn a_blade_loose_at_both_ends_is_refused() {
     let mut check = Check::default();
     for (l, g) in [(100.0, 0.055), (200.0, 0.1)] {
         for gap in [1e-7, 1e-6, -1e-6] {
             let part = blade(l, g, 0, [gap; 2], 1e-7);
             let what = format!("blade {l} × {g} loose by {gap} at both ends");
-            let (volume, _) = part.solid_mass(0).expect("a volume");
+            let (volume, _) = part.solid_mass_open_ok(0).expect("a volume");
             check.relative(&what, volume, blade_volume(l, g).0, 0.27 * gap.abs() / g);
+            assert_eq!(part.solid_mass(0), None, "{what}");
         }
     }
 }
@@ -717,5 +720,212 @@ fn a_rim_off_a_cylinder_and_a_sphere_is_closed_to_both() {
             volume,
             1e-12,
         );
+    }
+}
+
+/// A Bézier arc of a profile in (x, z), each pole times its weight and then the weight.
+type Arc = Vec<P>;
+
+fn arc(poles: &[[f64; 2]], w: f64) -> Arc {
+    let weigh = |(i, [x, z]): (usize, &[f64; 2])| {
+        let w = w.powi(i as i32);
+        [x * w, z * w, w]
+    };
+    poles.iter().enumerate().map(weigh).collect()
+}
+
+fn mix(a: P, b: P, t: f64) -> P {
+    geom::add(geom::scale(a, 1.0 - t), geom::scale(b, t))
+}
+
+/// The same curve one degree higher and with a knot at each of `cuts`, its inner poles `off` to
+/// the left of the way it runs.
+fn stray(arc: &Arc, cuts: &[f64], off: f64) -> (Vec<[f64; 2]>, Vec<f64>) {
+    let n = arc.len();
+    let mut poles = vec![arc[0]];
+    poles.extend((1..n).map(|i| mix(arc[i], arc[i - 1], i as f64 / n as f64)));
+    poles.push(arc[n - 1]);
+    let mut knots = [vec![0.0; n + 1], vec![1.0; n + 1]].concat();
+    for &t in cuts {
+        let k = knots.iter().rposition(|&u| u <= t).unwrap();
+        let mut next = poles[..=k - n].to_vec();
+        for i in k - n + 1..=k {
+            let share = (t - knots[i]) / (knots[i + n] - knots[i]);
+            next.push(mix(poles[i - 1], poles[i], share));
+        }
+        next.extend_from_slice(&poles[k..]);
+        poles = next;
+        knots.insert(k + 1, t);
+    }
+    let weights = poles.iter().map(|p| p[2]).collect();
+    let mut points: Vec<_> = poles.iter().map(|p| [p[0] / p[2], p[1] / p[2]]).collect();
+    for k in 1..points.len() - 1 {
+        // Each from its moved neighbour to the next.
+        let (a, b) = (points[k - 1], points[k + 1]);
+        let (x, z) = (b[0] - a[0], b[1] - a[1]);
+        let length = x.hypot(z);
+        points[k][0] -= z / length * off;
+        points[k][1] += x / length * off;
+    }
+    (points, weights)
+}
+
+/// The closed `profile`, clockwise from −y, swept by `width` along y. The two caps' edges of the
+/// arc `i` stray from the swept faces by `off[i]` in the caps' planes, so that the volume of the
+/// solid is its profile's times `width` all the same.
+fn strayed(profile: &[Arc], width: f64, off: &[[f64; 2]], uncertainty: f64) -> Part {
+    const CUTS: [f64; 4] = [0.2, 0.4, 0.6, 0.8];
+    let mut s = Step::default();
+    let n = profile.len();
+    let sides = [0.0, width];
+    let corner = |i: usize, y: f64| {
+        let [x, z, w] = profile[i % n][0];
+        [x / w, y, z / w]
+    };
+    let vertices = sides.map(|y| (0..n).map(|i| s.vertex(corner(i, y))).collect::<Vec<_>>());
+    let rails: Vec<_> = (0..n)
+        .map(|i| {
+            let line = s.line(corner(i, 0.0), corner(i, width));
+            s.edge(&vertices[0][i], &vertices[1][i], &line)
+        })
+        .collect();
+    let mut caps = [Vec::new(), Vec::new()];
+    let mut faces = Vec::new();
+    for (i, arc) in profile.iter().enumerate() {
+        let (degree, j) = (arc.len() - 1, (i + 1) % n);
+        for (side, y) in sides.into_iter().enumerate() {
+            let curve = if degree == 1 {
+                s.line(corner(i, y), corner(j, y))
+            } else {
+                let (points, weights) = stray(arc, &CUTS, off[i][side]);
+                let points: Vec<_> = points.into_iter().map(|[x, z]| [x, y, z]).collect();
+                let mut knots = vec![(degree + 2, 0.0)];
+                knots.extend(CUTS.map(|t| (1, t)));
+                knots.push((degree + 2, 1.0));
+                s.spline(degree + 1, &points, &weights, &knots)
+            };
+            caps[side].push(s.edge(&vertices[side][i], &vertices[side][j], &curve));
+        }
+        let (a, b) = (corner(i, 0.0), corner(j, 0.0));
+        let surface = if degree == 1 {
+            let out = [b[2] - a[2], 0.0, a[0] - b[0]];
+            s.plane(a, out, [0.0, 1.0, 0.0])
+        } else {
+            let points: Vec<_> = arc
+                .iter()
+                .map(|p| [p[0] / p[2], 0.0, p[1] / p[2]])
+                .collect();
+            let weights: Vec<_> = arc.iter().map(|p| p[2]).collect();
+            let knots = [(degree + 1, 0.0), (degree + 1, 1.0)];
+            s.swept(degree, &points, &weights, &knots, [0.0, width, 0.0])
+        };
+        let round = [
+            (rails[i].as_str(), true),
+            (caps[1][i].as_str(), true),
+            (rails[j].as_str(), false),
+            (caps[0][i].as_str(), false),
+        ];
+        // Along the arc and then along y is into the solid.
+        faces.push(s.face(&surface, &[&round], degree == 1));
+    }
+    for (side, y) in sides.into_iter().enumerate() {
+        let out = [0.0, 2.0 * side as f64 - 1.0, 0.0];
+        let plane = s.plane([0.0, y, 0.0], out, [1.0, 0.0, 0.0]);
+        let mut round: Vec<_> = caps[side].iter().map(|e| (e.as_str(), side == 0)).collect();
+        if side == 1 {
+            round.reverse();
+        }
+        faces.push(s.face(&plane, &[&round], true));
+    }
+    s.solid(&faces, uncertainty)
+}
+
+/// ∮ x dz round the profile.
+fn profile_area(profile: &[Arc]) -> f64 {
+    let at = |arc: &Arc, t: f64| {
+        let mut poles = arc.clone();
+        while poles.len() > 1 {
+            poles = poles.windows(2).map(|p| mix(p[0], p[1], t)).collect();
+        }
+        [poles[0][0] / poles[0][2], poles[0][1] / poles[0][2]]
+    };
+    let mut area = 0.0;
+    for arc in profile {
+        for i in 0..20_000 {
+            let ([x0, z0], [x1, z1]) = (at(arc, i as f64 / 2e4), at(arc, (i + 1) as f64 / 2e4));
+            area += 0.5 * (x0 + x1) * (z1 - z0);
+        }
+    }
+    area
+}
+
+/// Three folds whose edges stray nearly as far as their legs are apart, after three of a review's
+/// thousands (x00474, x01654 and x00800). On such an edge a point of the other leg is as good, the
+/// strips do not close the shell, and the volume without them is 59%, 53% and 16% off: refused
+/// when this was written.
+#[test]
+fn folds_whose_edges_stray_as_far_as_their_legs_are_right_or_refused() {
+    let hairpin = |l: f64, g: f64, short: f64, w: f64| {
+        let ends = [[0.0, 0.0], [short, g]];
+        let bend = arc(&[ends[0], [l, 0.5 * g], ends[1]], w);
+        vec![bend, arc(&[ends[1], ends[0]], 1.0)]
+    };
+    let (l, g) = (9.03, 0.0455);
+    let tips = [[l, 1.4 * g], [l + 0.3 * g, 1.8 * g], [-0.5 * g, 0.35 * g]];
+    let double = vec![
+        arc(
+            &[[0.0, 0.0], [1.6 * l, 0.2 * g], [-0.6 * l, 1.2 * g], tips[0]],
+            1.0,
+        ),
+        arc(&[tips[0], tips[1]], 1.0),
+        arc(
+            &[tips[1], [-0.6 * l, 1.9 * g], [1.6 * l, 0.6 * g], tips[2]],
+            1.0,
+        ),
+        arc(&[tips[2], [0.0, 0.0]], 1.0),
+    ];
+    let still = [0.0; 2];
+    for (name, profile, width, off, uncertainty) in [
+        (
+            "x00474",
+            hairpin(88.1, 5.41, 18.9, 0.3),
+            0.529,
+            vec![[-4.3; 2], still],
+            1e-3,
+        ),
+        (
+            "x01654",
+            hairpin(11.1, 0.204, 3.19, 3.0),
+            18.1,
+            vec![[-0.16; 2], still],
+            0.02,
+        ),
+        (
+            "x00800",
+            double,
+            4.12,
+            vec![[0.023, -0.0115], still, [-0.0069, 0.0161], still],
+            0.02,
+        ),
+    ] {
+        let part = strayed(&profile, width, &off, uncertainty);
+        let volume = profile_area(&profile) * width;
+        let (open, _) = part.solid_mass_open_ok(0).expect("a volume");
+        println!(
+            "{name}: {open} against {volume}, {:.3e} off",
+            open / volume - 1.0
+        );
+        let mut check = Check::default();
+        let inertia = part.solid_inertia(0).map(|i| i.volume);
+        let centroid = part.volume_centroid().map(|c| c.0);
+        let mass = part.solid_mass(0).map(|m| m.0);
+        for published in [mass, centroid, inertia].into_iter().flatten() {
+            check.relative(name, published, volume, 1e-6);
+        }
+
+        // The same fold with its edges on it is measured.
+        let sound = strayed(&profile, width, &vec![still; profile.len()], uncertainty);
+        let (got, _) = sound.solid_mass(0).expect("a volume");
+        check.relative(name, got, volume, 1e-6);
     }
 }

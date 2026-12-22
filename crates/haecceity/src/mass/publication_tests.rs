@@ -194,12 +194,14 @@ fn a_refused_face_is_published_nowhere() {
 }
 
 /// Closed but for one fault, each seen by one rule of [`Part::left_open`], and the same without.
-fn left_open() -> [(&'static str, Part); 2] {
-    use super::ribbon::OPEN_SHELL;
+fn left_open() -> [(&'static str, Part); 3] {
+    use super::ribbon::{OPEN_SHELL, REJECTED_STRIPS};
     let little = 0.5 * OPEN_SHELL;
+    let lift = 10. * REJECTED_STRIPS;
     [
         ("open", open_tetrahedron(10. * OPEN_SHELL)),
         ("leftover", loose_tetrahedron(little, 36. * little, 0.)),
+        ("rejected", loose_tetrahedron(0.2 * little, 0., lift)),
     ]
 }
 
