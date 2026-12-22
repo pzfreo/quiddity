@@ -204,7 +204,10 @@ fn left_open() -> [(&'static str, Part); 4] {
     let lift = 10. * REJECTED_STRIPS;
     [
         ("open", open_tetrahedron(10. * OPEN_SHELL)),
-        ("leftover", loose_tetrahedron(little, 36. * little, 0.)),
+        (
+            "leftover",
+            loose_tetrahedron(1.6 * little, 160. * little, 0.),
+        ),
         ("rejected", loose_tetrahedron(0.2 * little, 0., lift)),
         ("wide", shifted_top(1., 6. * WIDE_STRIPS)),
     ]

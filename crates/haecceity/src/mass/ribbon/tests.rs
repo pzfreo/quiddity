@@ -348,47 +348,95 @@ fn applied_strips_may_not_leave_the_shell_open() {
     refused(&part);
 }
 
+/// What doubtful strips are worth of a [`flared`] cylinder's volume, by their share of its area and
+/// what they leave of them. The rims lie at 0 and 10, about 5 from the axis.
+fn worth(strips: f64, left: f64) -> f64 {
+    let part = flared(1e-6, 1e-7);
+    let centre = part.vertex_use_mean(&all(&part));
+    let far = [0., 10.].map(|z| geom::dist([5., 0., z], centre));
+    strips * (centre[2] + left * far[0].max(far[1])) * AREA / (3. * VOLUME)
+}
+
 #[test]
-fn applied_strips_must_close_all_but_a_share_of_themselves() {
-    for (share, open) in [(0.9, false), (1.1, true)] {
-        let strips = 5. * OPEN_SHELL;
-        let part = flared(strips, share * LEFT_BY_STRIPS * strips);
-        let (left, extent) = shares(&part);
-        // The shell's own limit would let either through.
-        assert!(left < OPEN_SHELL && left > LEFT_BY_INTEGRALS);
-        close(left / extent.unwrap(), share * LEFT_BY_STRIPS, 1e-2);
-        if open {
+fn applied_strips_that_leave_too_much_may_not_be_worth_much() {
+    // Below one of the two limits, and above both.
+    for (left, share, refuse) in [(0.9, 1.5, false), (1.1, 0.9, false), (1.1, 1.1, true)] {
+        let left = left * LEFT_BY_STRIPS;
+        let strips = share * REJECTED_STRIPS / worth(1., left);
+        let part = flared(strips, left * strips);
+        let (open, extent) = shares(&part);
+        // The shell's own limits would let each through.
+        assert!(open < OPEN_SHELL && extent.unwrap() < WIDE_STRIPS);
+        close(open / extent.unwrap(), left, 1e-2);
+        if refuse {
             refused(&part);
         } else {
             answered(&part, VOLUME, 10. * strips);
         }
     }
-    // The same share, all of it of the size of the integrals' own error, says nothing.
-    let strips = 5. * LEFT_BY_INTEGRALS;
-    let part = flared(strips, 5. * LEFT_BY_STRIPS * strips);
-    let (left, extent) = shares(&part);
-    assert!(left > 2. * LEFT_BY_STRIPS * extent.unwrap());
-    answered(&part, VOLUME, 10. * strips);
+}
+
+/// The wall between two shells holds little, and a cavity less than the solid it is in: doubtful
+/// strips are held against that, not against what the shells hold.
+#[test]
+fn doubtful_strips_are_held_against_the_volume_that_is_published() {
+    let left = 1.1 * LEFT_BY_STRIPS;
+    let shell = |share: f64| {
+        let strips = share * REJECTED_STRIPS / worth(1., left);
+        flared(strips, left * strips)
+    };
+    // A hundredth off the outer cylinder all round leaves 2.97% of it.
+    let wall = 1. - 0.99f64.powi(3);
+    for (share, refuse) in [(0.9, false), (1.1, true)] {
+        let lift = [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.05]];
+        let mut void = cylinder(0.99, Fault::default()).transformed(&lift).unwrap();
+        void.reverse_faces(&all(&void), true);
+        let outer = shell(share * wall);
+        answered(&outer, VOLUME, 1e-3);
+        let hollow = with_void(outer, void);
+        assert_eq!(hollow.solid_mass(0).is_none(), refuse, "{share}");
+        assert_eq!(hollow.solid_volume_refused(0), refuse, "{share}");
+        assert_eq!(hollow.volume_centroid().is_none(), refuse, "{share}");
+
+        let mut void = shell(share);
+        void.reverse_faces(&all(&void), true);
+        let cavity: Vec<_> = (6..6 + void.faces.len()).collect();
+        let part = with_void(polyhedron(&cube(50.), 0.), void);
+        assert_eq!(part.shell_mass(&cavity).is_none(), refuse, "{share}");
+        answered(&part, 1e6 - VOLUME, 1e-6);
+    }
+}
+
+/// Two edges stop short of the corner they meet at, by less than a file may leave. No strip
+/// closes that, and it is more than 3% of the strips there are, but it moves nothing.
+#[test]
+fn a_corner_left_open_keeps_its_volume() {
+    let part = loose_tetrahedron(1e-7, 1e-5, 0.);
+    let (left, strips) = shares(&part);
+    assert!(left > LEFT_BY_STRIPS * strips.unwrap());
+    answered(&part, 1., 1e-5);
 }
 
 /// The strip round a whole rim, between two parallel copies of it, has true area, but an area
 /// vector of nearly zero. Measured by vectors, these strips would leave a third of themselves.
 #[test]
 fn a_whole_rims_strips_count_with_their_true_area() {
-    let (flare, left) = (15. * LEFT_BY_INTEGRALS, 5. * LEFT_BY_INTEGRALS);
+    let (flare, left, off) = (1.5e-7, 5e-8, 1e-3);
     let part = cylinder(
         1.,
         Fault {
-            caps: [1e-5; 2],
+            caps: [off; 2],
             flare: flare * AREA / (10. * PI),
             windows: &[(3., window(0.5 * left, AREA), 2)],
         },
     );
     let shell = closing(&part);
-    assert!(shell.closes && shell.left > LEFT_BY_INTEGRALS * shell.area);
+    assert!(shell.closes);
     let vectors: f64 = shell.strips.iter().map(|(_, s)| geom::norm(s.area)).sum();
     assert!(shell.left > 5. * LEFT_BY_STRIPS * vectors);
-    answered(&part, VOLUME, 1e-5);
+    // By their vectors these would be doubtful, and they are worth too much for that.
+    assert!(2. * off * 10. * PI * 5. / 3. > REJECTED_STRIPS * VOLUME);
+    answered(&part, VOLUME + 2. * off * 25. * PI, 1e-6);
 }
 
 /// The rims' strips would move the volume, but close nothing, so they are not applied. At one
@@ -401,7 +449,7 @@ fn rejected_strips_may_not_be_worth_much() {
         for caps in [[out, out], [out, -out]] {
             let fault = Fault {
                 caps,
-                windows: &[(3., window(2. * LEFT_BY_INTEGRALS, AREA), 2)],
+                windows: &[(3., window(2e-9, AREA), 2)],
                 ..Default::default()
             };
             let part = cylinder(1., fault);
@@ -566,7 +614,10 @@ fn open_shells_are_still_repaired() {
     let little = 0.5 * OPEN_SHELL;
     for (rule, sound) in [
         ("open", open_tetrahedron(10. * OPEN_SHELL)),
-        ("leftover", loose_tetrahedron(little, 36. * little, 0.)),
+        (
+            "leftover",
+            loose_tetrahedron(1.6 * little, 160. * little, 0.),
+        ),
         (
             "rejected",
             loose_tetrahedron(0.2 * little, 0., 10. * REJECTED_STRIPS),

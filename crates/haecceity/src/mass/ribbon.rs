@@ -58,17 +58,18 @@ pub(crate) struct Strip {
 /// other candidate, and between the two sit `varying_pitch_sweep` at 1.4e-6, its volume 1.8e-6
 /// off, and one bench gear at 5.6e-6, with nothing to judge it by.
 pub(super) const OPEN_SHELL: f64 = 1e-5;
-/// Applied strips must close what they set out to close: they may leave at most this share of
-/// their own area. PROVISIONAL: right parts leave at most 2.3% (a loft from a square to a round,
-/// far below the next limit; others 0.4%), a fin 9e-6 off leaves 7%, and thin blades 0.1% or
-/// more off leave 16% and up. This does not dilute on a large solid.
+/// Applied strips must close what they set out to close. Where they leave more than this share of
+/// their own area some may be false, and they are judged as rejected ones are. PROVISIONAL: right
+/// parts leave at most 2.3% (a loft from a square to a round; others 0.4%), a fin 9e-6 off leaves
+/// 7%, and thin blades 0.1% or more off leave 16% and up. The opening they leave does not say how
+/// wrong the volume is, for false strips nearly cancel in it: a fold 2% off was open by what can
+/// move its volume by 0.6% at most. Nor does it say that they are false: no strip closes a corner
+/// that two edges stop short of.
 const LEFT_BY_STRIPS: f64 = 0.03;
-/// The share of the shell's area below which that ratio means nothing. A well-closed part's
-/// leftover and its strips are both of the size of the integrals' 1e-9 relative target.
-const LEFT_BY_INTEGRALS: f64 = 1e-9;
 /// Strips that were built but do not close the shell are not applied. Where each alone would have
 /// moved the volume, by more than this share in all, the shell alone is not trusted either. Their
-/// signs are left out: a blade loose at both ends has strips that nearly cancel, 8.9e-4 off.
+/// signs are left out: a blade loose at both ends has strips that nearly cancel, 8.9e-4 off. For
+/// applied strips that leave too much, what the opening can move is added.
 pub(super) const REJECTED_STRIPS: f64 = 1e-4;
 /// Strips close tolerance gaps. Applied ones may have at most this share of a solid's area, for a
 /// wider opening is a surface that is missing or misplaced, and strips that close it entirely
@@ -511,55 +512,72 @@ impl Part {
         match faces.first().and_then(|&f| self.faces[f].solid) {
             Some(solid) if whole(solid) => self.solid_left_open(solid),
             Some(solid) if faces.iter().all(|&f| self.faces[f].solid == Some(solid)) => {
-                self.shells_left_open(&[faces], WIDE_STRIPS_OF_A_SHELL)
+                self.shells_left_open(&[faces], faces, WIDE_STRIPS_OF_A_SHELL)
             }
-            _ => self.shells_left_open(&[faces], WIDE_STRIPS),
+            _ => self.shells_left_open(&[faces], faces, WIDE_STRIPS),
         }
     }
 
     /// The solid is measured as one shell, and what its declared shells leave open must not
     /// cancel in that. Shells it does not declare are not told apart, and can.
     pub(super) fn solid_left_open(&self, solid: usize) -> bool {
-        self.shells_left_open(&[&self.solids[solid].faces], WIDE_STRIPS)
+        let whole = &self.solids[solid].faces;
+        self.shells_left_open(&[whole], whole, WIDE_STRIPS)
             || self.declared_void_shells(solid) != 0
                 && self.volume_shells(solid).is_some_and(|(outer, voids)| {
                     let shells: Vec<_> = std::iter::once(&outer).chain(&voids).collect();
-                    self.shells_left_open(&shells, WIDE_STRIPS)
+                    self.shells_left_open(&shells, whole, WIDE_STRIPS)
                 })
     }
 
-    fn shells_left_open<S: AsRef<[usize]>>(&self, shells: &[S], wide: f64) -> bool {
+    /// Whether what `shells` leave open is too much for the volume of `faces`, all of them.
+    fn shells_left_open<S: AsRef<[usize]>>(
+        &self,
+        shells: &[S],
+        faces: &[usize],
+        wide: f64,
+    ) -> bool {
         let closings = shells.iter().map(|faces| self.closing(faces.as_ref()));
         let Some(closings) = closings.collect::<Option<Vec<_>>>() else {
             return false;
         };
         let area: f64 = closings.iter().map(|shell| shell.area).sum();
-        let left = |applied: bool| {
-            let shells = closings.iter().filter(|shell| shell.closes || !applied);
-            shells.map(|shell| shell.left).sum::<f64>() / area
-        };
-        let share = applied_share(&closings);
-        left(false) > OPEN_SHELL
-            || share > wide
-            || left(true) > (LEFT_BY_STRIPS * share).max(LEFT_BY_INTEGRALS)
-            || self.rejected_strips_matter(shells, &closings)
+        let left: f64 = closings.iter().map(|shell| shell.left).sum();
+        left > OPEN_SHELL * area
+            || applied_share(&closings) > wide
+            || self.doubtful_strips_matter(shells, &closings, faces)
     }
 
-    fn rejected_strips_matter<S: AsRef<[usize]>>(
+    /// Whether the strips that did not close their shell, applied or not, may have cost the volume
+    /// of `faces` more than [`REJECTED_STRIPS`] of it. That is the volume as published, small where
+    /// a wall is thin: what an outer shell and its voids hold each by themselves does not count.
+    fn doubtful_strips_matter<S: AsRef<[usize]>>(
         &self,
         shells: &[S],
         closings: &[Closing<'_>],
+        faces: &[usize],
     ) -> bool {
-        let (mut worth, mut volume) = (0.0, 0.0);
+        let mut worth = 0.0;
         for (faces, shell) in shells.iter().zip(closings) {
-            let faces = faces.as_ref();
-            let centre = self.vertex_use_mean(faces);
-            let rejected = shell.strips.iter().filter(|_| !shell.closes);
-            worth += rejected.map(|(_, s)| s.flux(centre).abs()).sum::<f64>() / 3.0;
-            let mass = self.shell_mass_by(faces, |face| self.net_face_terms(face));
-            volume += mass.map_or(0.0, |(volume, _)| volume);
+            let extent: f64 = shell.strips.iter().map(|(_, s)| s.extent).sum();
+            if shell.closes && shell.left <= LEFT_BY_STRIPS * extent {
+                continue;
+            }
+            let centre = self.vertex_use_mean(faces.as_ref());
+            let flux = |s: &Strip| s.flux(centre).abs();
+            worth += shell.strips.iter().map(|(_, s)| flux(s)).sum::<f64>() / 3.0;
+            if shell.closes {
+                let loops = faces.as_ref().iter().flat_map(|&f| &self.faces[f].loops);
+                let edges = loops.flat_map(|lp| &lp.edges);
+                let far = edges.map(|&(e, _)| geom::dist(self.edges[e].start, centre));
+                worth += shell.left * far.fold(0.0, f64::max) / 3.0;
+            }
         }
-        worth > REJECTED_STRIPS * volume.abs()
+        let volume = || {
+            self.shell_gauge(faces)
+                .map_or(0.0, |(volume, _)| volume.abs())
+        };
+        worth > 0.0 && worth > REJECTED_STRIPS * volume()
     }
 
     /// The strips of the shell's edges, signed outward, whether or not they close it, and the

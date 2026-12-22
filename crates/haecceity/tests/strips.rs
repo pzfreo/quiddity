@@ -995,20 +995,10 @@ fn profile_area(profile: &[Arc]) -> f64 {
     area
 }
 
-/// Three folds whose edges stray nearly as far as their legs are apart, after three of a review's
-/// thousands (x00474, x01654 and x00800). On such an edge a point of the other leg is as good, the
-/// strips do not close the shell, and the volume without them is 59%, 53% and 16% off: refused
-/// when this was written.
-#[test]
-fn folds_whose_edges_stray_as_far_as_their_legs_are_right_or_refused() {
-    let hairpin = |l: f64, g: f64, short: f64, w: f64| {
-        let ends = [[0.0, 0.0], [short, g]];
-        let bend = arc(&[ends[0], [l, 0.5 * g], ends[1]], w);
-        vec![bend, arc(&[ends[1], ends[0]], 1.0)]
-    };
-    let (l, g) = (9.03, 0.0455);
+/// A sheet bent twice, its legs `l` long and about `g` apart.
+fn double_fold(l: f64, g: f64) -> Vec<Arc> {
     let tips = [[l, 1.4 * g], [l + 0.3 * g, 1.8 * g], [-0.5 * g, 0.35 * g]];
-    let double = vec![
+    vec![
         arc(
             &[[0.0, 0.0], [1.6 * l, 0.2 * g], [-0.6 * l, 1.2 * g], tips[0]],
             1.0,
@@ -1019,7 +1009,25 @@ fn folds_whose_edges_stray_as_far_as_their_legs_are_right_or_refused() {
             1.0,
         ),
         arc(&[tips[2], [0.0, 0.0]], 1.0),
-    ];
+    ]
+}
+
+/// Three folds whose edges stray nearly as far as their legs are apart, after three of a review's
+/// thousands (x00474, x01654 and x00800). On such an edge a point of the other leg is as good, the
+/// strips do not close the shell, and the volume without them is 59%, 53% and 16% off: refused
+/// when this was written.
+///
+/// The fourth (after f00984) strays less, and its strips are applied: they leave 7e-6 of the
+/// solid's area open, no more than a sound solid may, but a tenth of their own. They nearly cancel
+/// in that, and the volume is 0.8% off.
+#[test]
+fn folds_whose_edges_stray_as_far_as_their_legs_are_right_or_refused() {
+    let hairpin = |l: f64, g: f64, short: f64, w: f64| {
+        let ends = [[0.0, 0.0], [short, g]];
+        let bend = arc(&[ends[0], [l, 0.5 * g], ends[1]], w);
+        vec![bend, arc(&[ends[1], ends[0]], 1.0)]
+    };
+    let double = double_fold(9.03, 0.0455);
     let still = [0.0; 2];
     for (name, profile, width, off, uncertainty) in [
         (
@@ -1042,6 +1050,13 @@ fn folds_whose_edges_stray_as_far_as_their_legs_are_right_or_refused() {
             4.12,
             vec![[0.023, -0.0115], still, [-0.0069, 0.0161], still],
             0.02,
+        ),
+        (
+            "f00984",
+            double_fold(10.0, 0.1),
+            100.0,
+            vec![[-0.015, 0.0], still, still, still],
+            1e-3,
         ),
     ] {
         let part = strayed(&profile, width, &off, uncertainty);
