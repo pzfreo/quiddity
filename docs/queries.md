@@ -63,6 +63,9 @@ candidate; nothing is filtered out by policy.
   (`faces`, `face_areas`, `normal` outward, `offset` along it, total `area`), largest total area
   first (areas equal as for `axes`). Groups are per body, a deliberate change from Specify's
   `coplanar_ids`, which grouped coplanar faces of different solids together.
+  A proven hole overlap leaves the face in its group and preserves the ranking.
+  Its entry in `face_areas` and the group's total `area` are `null` in JSON
+  (NaN in Rust). Other members keep their measured areas.
   - `recess_faces`: the planes of slots, channels, pockets, section recesses (with their
     constituent faces) and holes; a slot's or channel's closed end walls (on its end plane,
     facing back into it); and a flat blind hole's bottom. `recess` is true when every face is

@@ -51,7 +51,7 @@ fn arc_is(part: &Part, a: usize, b: usize, kinds: &[Arc]) -> bool {
 internal_entry! {
 /// The fraction of *probe*'s volume that *owner*'s material fills (`material_fraction`).
 pub fn material_fraction(ctx: &Context<'_>, owner: usize, probe: &Part) -> Option<f64> {
-    let probe = Probe::Solid(RayCaster::for_solid(probe, 0));
+    let probe = Probe::Solid(RayCaster::for_solid(probe.recognition_part(), 0));
     let whole = probe_volume(&probe).filter(|&v| v > 0.0)?;
     Some(common_volume(ctx.solid_classifier(owner), &probe)? / whole)
 }
@@ -77,7 +77,7 @@ pub fn material_at_most(ctx: &Context<'_>, owner: usize, probe: &Part, limit: f6
     #[cfg(test)]
     tests::EVALUATED.set(tests::EVALUATED.get() + 1);
     let answer = {
-        let probe = Probe::Solid(RayCaster::for_solid(probe, 0));
+        let probe = Probe::Solid(RayCaster::for_solid(probe.recognition_part(), 0));
         fills_at_most(ctx.solid_classifier(owner), &probe, limit)
     };
     cache().insert(key, answer);

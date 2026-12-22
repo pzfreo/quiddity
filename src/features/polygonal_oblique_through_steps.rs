@@ -7,7 +7,7 @@ use super::Context;
 use super::body::BodyKey;
 use super::evidence::{self, EvidenceError, Occurrence};
 use super::oblique_through_steps::{
-    linear_outer_quad, outer_vertices, principal_plane, seam_endpoints,
+    Squareness, linear_outer_quad, outer_vertices, principal_plane, seam_across, seam_endpoints,
 };
 use super::placed::{Grid, Placed};
 use super::planes::{coordinates, normalized, unit_plane_normal};
@@ -191,11 +191,12 @@ fn one_pair(
 ) -> Option<Occurrence<PolygonalObliqueThroughStep>> {
     let part = ctx.part;
     if part.arc(principal, oblique) != Some(Arc::Concave)
-        || principal_plane(part, oblique).is_some()
+        || principal_plane(part, oblique).is_some_and(|wall| wall.strict())
     {
         return None;
     }
-    let (axis, _) = principal_plane(part, principal)?;
+    let floor = principal_plane(part, principal)?;
+    let axis = floor.axis;
     let vertices = polygon(part, principal)?;
     if part.faces[oblique].loops.len() != 1 {
         return None;
@@ -208,17 +209,16 @@ fn one_pair(
         return None;
     }
     let wall = linear_outer_quad(part, oblique)?;
-    let normal = unit_plane_normal(part, principal)?;
-    let across = unit_plane_normal(part, oblique)?;
-    if dot(normal, across).abs() > SMOOTH_ARC_GAP {
-        return None;
-    }
+    let normal = floor.normal;
+    let wall_normal = unit_plane_normal(part, oblique)?;
     let (start, end) = seam_endpoints(part, principal, oblique)?;
     let length = norm(sub(end, start));
     let run = normalized(sub(end, start))?;
-    if dot(run, normal).abs() > SMOOTH_ARC_GAP || dot(run, across).abs() > SMOOTH_ARC_GAP {
+    let square = Squareness::of(run, wall_normal);
+    if !square.admits(&floor) || dot(normal, wall_normal).abs() > square.limit() {
         return None;
     }
+    let across = seam_across(run, normal, wall_normal, square.limit())?;
     // Through runs cross opposite sides of the same stock axis. Adjacent stock
     // sides bound a triangular blind-step wedge, even when another cut adds corners.
     let end_axes: Vec<_> = (0..3)
@@ -272,7 +272,7 @@ fn one_pair(
         .filter(|&f| {
             matches!(part.faces[f].surface, Surface::Plane { .. })
                 && unit_plane_normal(part, f)
-                    .is_some_and(|n| norm(sub(n, normal)) <= SMOOTH_ARC_GAP)
+                    .is_some_and(|n| norm(sub(n, normal)) <= square.limit())
                 && seam_endpoints(part, oblique, f).is_some_and(|(a, b)| {
                     norm(sub(a, add(start, scale(normal, depth)))) <= COORD_FLOOR
                         && norm(sub(b, add(end, scale(normal, depth)))) <= COORD_FLOOR
@@ -292,8 +292,11 @@ fn one_pair(
             .filter(|f| {
                 wall_supports.contains(f)
                     && *f != lip
-                    && principal_plane(part, *f)
-                        .is_some_and(|(a, c)| a == end_axis && near(c, endpoint[a]))
+                    && principal_plane(part, *f).is_some_and(|plane| {
+                        square.admits(&plane)
+                            && plane.axis == end_axis
+                            && near(plane.coordinate_at(endpoint), endpoint[end_axis])
+                    })
                     && part.shared_edges(oblique, *f).iter().any(|&e| {
                         let edge = &part.edges[e];
                         (norm(sub(edge.start, endpoint)) <= COORD_FLOOR
@@ -332,10 +335,10 @@ fn one_pair(
     }
     if vertices
         .iter()
-        .any(|&v| dot(sub(v, start), across) < -COORD_FLOOR)
+        .any(|&v| dot(sub(v, start), wall_normal) < -COORD_FLOOR)
         || !vertices
             .iter()
-            .any(|&v| dot(sub(v, start), across) > COORD_FLOOR)
+            .any(|&v| dot(sub(v, start), wall_normal) > COORD_FLOOR)
     {
         return None;
     }
@@ -351,11 +354,12 @@ fn one_pair(
         return None;
     }
     let inset = length_tol(depth, 1e-6).min(depth / 4.0);
+    let sweep = floor.sweep_direction(run, wall_normal, depth)?;
     if ctx.swept_face_volume(
         s,
         principal,
-        scale(normal, inset),
-        scale(normal, depth - 2.0 * inset),
+        scale(sweep, inset),
+        scale(sweep, depth - 2.0 * inset),
     )? != 0.0
     {
         return None;

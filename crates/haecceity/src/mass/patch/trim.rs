@@ -572,12 +572,7 @@ fn lines(spans: &[Span]) -> Vec<Line> {
 }
 
 impl Part {
-    pub(in crate::mass) fn planar_holes(
-        &self,
-        face: usize,
-        boundary: Option<&DeclaredBoundary>,
-        loops: &[usize],
-    ) -> Option<Vec<bool>> {
+    fn planar_grid(&self, face: usize, boundary: Option<&DeclaredBoundary>) -> Option<(Grid, f64)> {
         let fc = &self.faces[face];
         let Surface::Plane { frame: f } = fc.surface else {
             return None;
@@ -592,7 +587,142 @@ impl Part {
         let ((u, v), (s, t)) = (domain.u_range(), domain.v_range());
         let tol =
             64. * f64::EPSILON * (u.abs() + v.abs() + s.abs() + t.abs() + geom::norm(f.origin));
-        let mut holes = vec![false; fc.loops.len()];
+        Some((grid, tol))
+    }
+
+    // A possible island or an inconclusive check may require a separate
+    // recognition view. Only the actual subtraction can refuse public mass.
+    pub(crate) fn candidate_overlap(
+        &self,
+        face: usize,
+        boundary: Option<&DeclaredBoundary>,
+    ) -> Option<bool> {
+        *self.cache[face].candidate_overlap[usize::from(boundary.is_some())].get_or_init(|| {
+            let outer = self.place_loops(face, boundary)?.0;
+            let holes: Vec<_> = (0..self.faces[face].loops.len())
+                .filter(|&i| i != outer)
+                .collect();
+            self.planar_overlap(face, boundary, outer, &holes)
+        })
+    }
+
+    pub(in crate::mass) fn planar_overlap(
+        &self,
+        face: usize,
+        boundary: Option<&DeclaredBoundary>,
+        outer: usize,
+        holes: &[usize],
+    ) -> Option<bool> {
+        let (grid, roundoff) = self.planar_grid(face, boundary)?;
+        let tol = roundoff + geom::COORD_FLOOR + self.file_uncertainty().unwrap_or(0.).max(0.);
+        // This optional proof has its own allowance, independent of the face meter.
+        let fuel = std::cell::Cell::new(MAX_PANELS);
+        let charge = || {
+            fuel.set(fuel.get().checked_sub(1)?);
+            Some(())
+        };
+        type Path = Vec<(Piece, bool)>;
+        let inside = |p: &Piece, path: &Path| {
+            path.iter().try_fold(false, |odd, (q, _)| {
+                Some(odd ^ p.parity(q, tol, 0, charge)?.0)
+            })
+        };
+        let shared = |x, a: &Path, b: &Path| {
+            let probe = Piece::line(x, x);
+            inside(&probe, b) == Some(true) && inside(&probe, a) == Some(true)
+        };
+        let witness = |a: &Path, b: &Path, side: bool| {
+            a.iter().any(|(p, _)| {
+                if let Some(hit) = inside(p, b) {
+                    return hit == side;
+                }
+                // Coincident boundaries have no strict boundary witness. Try
+                // both sides of the midpoint and require two interior proofs.
+                let [u, v, _] = geom::sub(p.last(), p.first());
+                if side && let Some(n) = geom::unit([-v, u, 0.]) {
+                    let m = p.sample(0.5).0;
+                    if [-4., 4.]
+                        .into_iter()
+                        .any(|d| shared(geom::add(m, geom::scale(n, d * tol)), a, b))
+                    {
+                        return true;
+                    }
+                }
+                let on_side = |x| inside(&Piece::line(x, x), b) == Some(side);
+                if on_side(p.first()) {
+                    return true;
+                }
+                // Bisect only spans still containing possible contacts. Test the
+                // split point between them. Bound the search on shared edges.
+                let all: Vec<_> = b.iter().map(|(q, _)| q).collect();
+                let mut spans = std::collections::VecDeque::from([(p.split(0.5), all)]);
+                for _ in 0..64 {
+                    let Some(((left, right), candidates)) = spans.pop_front() else {
+                        break;
+                    };
+                    // Both half starts are now tested against the WHOLE loop.
+                    // A separated piece can still change its ray contribution
+                    // at the new start. Only contact tests inherit the pruning.
+                    if on_side(left.last()) {
+                        return true;
+                    }
+                    for half in [left, right] {
+                        let mut near = Vec::new();
+                        for &q in &candidates {
+                            if half.parity(q, tol, 0, charge).is_none() {
+                                if fuel.get() == 0 {
+                                    return false;
+                                }
+                                near.push(q);
+                            }
+                        }
+                        if !near.is_empty() {
+                            spans.push_back((half.split(0.5), near));
+                        }
+                    }
+                }
+                false
+            })
+        };
+        let rim = grid.boundary(self, (face, outer), boundary, None)?;
+        rim.first()?;
+        let mut paths: Vec<(geom::Bounds, Path)> = Vec::new();
+        for &i in holes {
+            charge()?;
+            let path = grid.boundary(self, (face, i), boundary, None)?;
+            if witness(&path, &rim, false) {
+                return Some(true);
+            }
+            let mut bounds = geom::Bounds::empty();
+            for &h in path.iter().flat_map(|(p, _)| &p.0) {
+                bounds.add(point(h));
+            }
+            for (b, other) in &paths {
+                if (0..2).any(|k| bounds.max[k] < b.min[k] || b.max[k] < bounds.min[k]) {
+                    continue;
+                }
+                charge()?;
+                if shared(bounds.centre(), &path, other)
+                    || witness(&path, other, true)
+                    || witness(other, &path, true)
+                {
+                    return Some(true);
+                }
+            }
+            paths.push((bounds, path));
+        }
+        charge()?;
+        Some(false)
+    }
+
+    pub(in crate::mass) fn planar_holes(
+        &self,
+        face: usize,
+        boundary: Option<&DeclaredBoundary>,
+        loops: &[usize],
+    ) -> Option<Vec<bool>> {
+        let (grid, tol) = self.planar_grid(face, boundary)?;
+        let mut holes = vec![false; self.faces[face].loops.len()];
         let mut paths: Vec<(usize, Vec<(Piece, bool)>)> = Vec::new();
         for &i in loops {
             let path = grid.boundary(self, (face, i), boundary, None)?;
@@ -602,7 +732,7 @@ impl Part {
                 // then suffices to count the loops enclosing its start.
                 for (a, (p, _)) in path.iter().enumerate() {
                     for (b, (q, _)) in other.iter().enumerate() {
-                        let (in_j, in_i) = p.parity(q, tol, 0)?;
+                        let (in_j, in_i) = p.parity(q, tol, 0, spend_work)?;
                         if a == 0 {
                             holes[i] ^= in_j;
                         }

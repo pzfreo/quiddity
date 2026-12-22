@@ -27,7 +27,7 @@ pub fn covered(patch: FaceRef<'_>, supports: &[FaceRef<'_>]) -> bool {
         Surface::Cylinder { radius, .. } => (radius, 2.0 * CHORD_TOLERANCE / radius),
         _ => return false,
     };
-    let Some(area) = part.face_mass(face).map(|m| m[0]) else {
+    let Some(area) = part.net_face_terms(face).map(|m| m[0]) else {
         return false;
     };
     let mine = loops_in(part, face, surface);

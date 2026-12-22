@@ -46,9 +46,11 @@ pub struct PlaneGroup {
     /// The plane's level along `normal`.
     pub offset: f64,
     /// The faces' total area, mm².
+    /// NaN (null in JSON): not measured, because the face's holes overlap.
     pub area: f64,
     /// Each face's area, mm², in the order of `faces`: a caller that chooses by the largest
     /// single face (Specify's default datum A and turned B) reads it here.
+    /// NaN (null in JSON): not measured, because the face's holes overlap.
     pub face_areas: Vec<f64>,
     /// Every face is a recess face ([`PlaneGroup::recess_faces`]).
     pub recess: bool,
@@ -61,6 +63,13 @@ pub struct PlaneGroup {
     /// Not recess faces; reported so a caller that treats a slot's end plane as a poor axial
     /// stop can.
     pub at_open_end: Vec<usize>,
+}
+
+impl PlaneGroup {
+    /// Whether every member has a measured area.
+    pub fn area_is_measured(&self) -> bool {
+        self.area.is_finite()
+    }
 }
 
 /// The principal axis of a turned part.
@@ -129,10 +138,20 @@ pub fn candidates(part: &Part, recognition: &Recognition) -> DatumCandidates {
             .collect(),
     });
     let all: Vec<&Flat> = flats.iter().collect();
+    // Finish grouping, ranking and the turned-axis test with the internal areas.
+    let mut planes = plane_groups(&all, &ends);
+    for group in &mut planes {
+        for (&face, area) in group.faces.iter().zip(&mut group.face_areas) {
+            if part.face_has_hole_overlap(face) {
+                *area = f64::NAN;
+                group.area = f64::NAN;
+            }
+        }
+    }
     DatumCandidates {
         turned,
         axes,
-        planes: plane_groups(&all, &ends),
+        planes,
     }
 }
 
@@ -156,8 +175,8 @@ pub fn coplanar_faces(part: &Part, face: usize) -> Vec<usize> {
         .collect()
 }
 
-/// The part's analytic planes with their areas, in face order. A face whose area the kernel
-/// does not give (its integration refused) is left out.
+/// Analytic planes in face order. Only a proven overlap permits substituting
+/// the recognition gauge for a refused public area.
 fn flats(part: &Part) -> Vec<Flat> {
     (0..part.faces.len())
         .filter_map(|face| {
@@ -165,7 +184,10 @@ fn flats(part: &Part) -> Vec<Flat> {
                 face,
                 solid: part.faces[face].solid,
                 plane: measure::plane(part, face)?,
-                area: part.face_mass(face)?[0],
+                area: part.face_mass(face).or_else(|| {
+                    part.face_has_hole_overlap(face)
+                        .then(|| part.recognition_part().face_mass(face))?
+                })?[0],
             })
         })
         .collect()
