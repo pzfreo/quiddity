@@ -1,13 +1,19 @@
 //! The recognisers' shared tolerances and thresholds (`quiddity._geometry`): recogniser policy,
 //! kept out of the kernel so changing one is not a kernel change.
 
-use crate::kernel::geom::COORD_FLOOR;
+use crate::kernel::geom::{COORD_FLOOR, SMOOTH_ARC_GAP};
 use crate::kernel::py;
 
 pub const AXIS_ALIGNED_COS: f64 = 0.99;
 /// A normal component at or below this is no component at all (`AXIS_ZERO_COS`).
 pub const AXIS_ZERO_COS: f64 = 0.01;
 pub const INTERIOR_PROBE_FRAC: f64 = 0.05;
+
+/// Unit chord for the smooth-arc cosine gap, also the small-angle tolerance
+/// for a sine (including the dot product of nearly perpendicular directions).
+pub(super) fn smooth_arc_chord() -> f64 {
+    (2.0 * SMOOTH_ARC_GAP).sqrt()
+}
 
 internal_entry! {
 /// `quiddity._geometry.clears_threshold`: above the threshold, an exact tie (to 1e-9) counting
