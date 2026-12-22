@@ -7070,6 +7070,63 @@ mod tests {
         assert!(!limited.recognition_part().face_has_hole_overlap(0));
     }
 
+    #[test]
+    fn planar_overlap_allowance_counts_spline_spans() {
+        // The same 37 spline edges on two concentric square loops, 1e-6 apart.
+        // The extra knots change only the work, not the shape.
+        for spans in [2, 64] {
+            let mut e = Entities::new();
+            let mut square = |r: f64, counts: [usize; 4]| {
+                let mut corners = [[-r, -r, 5.], [r, -r, 5.], [r, r, 5.], [-r, r, 5.]];
+                if r < 256. {
+                    corners.reverse();
+                }
+                let mut edges = Vec::new();
+                let start = e.vertex(corners[0]);
+                let mut from = start;
+                for (i, count) in counts.into_iter().enumerate() {
+                    let a = corners[i];
+                    let b = corners[(i + 1) % 4];
+                    let at = |k: usize| {
+                        geom::add(
+                            a,
+                            geom::scale(geom::sub(b, a), k as f64 / (count * spans) as f64),
+                        )
+                    };
+                    for j in 0..count {
+                        let to = if i == 3 && j + 1 == count {
+                            start
+                        } else {
+                            e.vertex(at((j + 1) * spans))
+                        };
+                        let poles: Vec<_> = (j * spans..=(j + 1) * spans)
+                            .map(|k| e.point(at(k)))
+                            .collect();
+                        let curve = e.polyline(&poles);
+                        edges.push(format!("#{}", e.edge(from, to, curve, true)));
+                        from = to;
+                    }
+                }
+                e.add(format!("EDGE_LOOP('',({}))", edges.join(",")))
+            };
+            let loops = [
+                square(256., [5, 5, 5, 4]),
+                square(256. - 1e-6, [5, 5, 4, 4]),
+            ];
+            let part = plane_face(e, &loops);
+            assert_eq!(
+                part.candidate_overlap(0, None),
+                (spans == 2).then_some(false)
+            );
+            assert!(!part.face_has_hole_overlap(0));
+            assert!(
+                part.face_mass(0).is_some(),
+                "{spans} {:?}",
+                part.net_refusal(0)
+            );
+        }
+    }
+
     // Known misses, in mm. These are observations on 91117a10, not expected areas.
     // * 64 splits per piece: cut a notch x=[.04,.06], y=[8,9] from the top
     //   of [-9,9]². A rectangular hole [-8,8] × [7,9] shifted down 1e-6
@@ -7081,6 +7138,8 @@ mod tests {
     //   split into 256 lines per side, spend all 2^20 visits on two loops
     //   alone (main 196608). Add [126,130] × [-2,2] last and its crossing
     //   of the inner square goes unchecked. Main gives 196592.
+    //   Even 37 spline edges can run out: the close square loops above
+    //   have 19 and 18 edges with 64 straight spans each.
     // * Thin coincidence: in [-9,9]² subtract two identical Ls along the
     //   left and bottom of [-3,3]², each 3e-6 wide. The box centre and
     //   offset probes miss their shared interior. Main gives 323.999928000018.

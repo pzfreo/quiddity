@@ -227,9 +227,18 @@ fn every_corpus_face_moves_its_moments_rigidly() {
                 }
             }
         }
-        errors
+        let overlaps: Vec<_> = (0..part.faces.len())
+            .filter(|&f| part.face_has_hole_overlap(f))
+            .map(|f| (file.to_owned(), f))
+            .collect();
+        (errors, overlaps)
     });
-    let errors: Vec<_> = problems.into_iter().flatten().collect();
+    let overlaps: Vec<_> = problems.iter().flat_map(|r| r.1.iter().cloned()).collect();
+    assert_eq!(
+        overlaps,
+        [("inventory_refusal/14052.step.gz".to_owned(), 1)]
+    );
+    let errors: Vec<_> = problems.into_iter().flat_map(|r| r.0).collect();
     assert!(
         errors.is_empty(),
         "{} failures:\n{}",

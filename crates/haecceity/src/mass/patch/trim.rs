@@ -613,20 +613,30 @@ impl Part {
                 }
                 // Bisect only spans still containing possible contacts. Test the
                 // split point between them. Bound the search on shared edges.
-                let mut spans = std::collections::VecDeque::from([p.split(0.5)]);
+                let all: Vec<_> = b.iter().map(|(q, _)| q).collect();
+                let mut spans = std::collections::VecDeque::from([(p.split(0.5), all)]);
                 for _ in 0..64 {
-                    let Some((left, right)) = spans.pop_front() else {
+                    let Some(((left, right), candidates)) = spans.pop_front() else {
                         break;
                     };
+                    // Both half starts are now tested against the WHOLE loop.
+                    // A separated piece can still change its ray contribution
+                    // at the new start. Only contact tests inherit the pruning.
                     if on_side(left.last()) {
                         return true;
                     }
                     for half in [left, right] {
-                        match inside(&half, b) {
-                            Some(hit) if hit == side => return true,
-                            Some(_) => (),
-                            None if fuel.get() == 0 => return false,
-                            None => spans.push_back(half.split(0.5)),
+                        let mut near = Vec::new();
+                        for &q in &candidates {
+                            if half.parity(q, tol, 0, charge).is_none() {
+                                if fuel.get() == 0 {
+                                    return false;
+                                }
+                                near.push(q);
+                            }
+                        }
+                        if !near.is_empty() {
+                            spans.push_back((half.split(0.5), near));
                         }
                     }
                 }
