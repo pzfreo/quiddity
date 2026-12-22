@@ -845,10 +845,13 @@ impl Part {
         let mut crossings = checked_boundary
             .and_then(|b| TrimCrossings::new(&f.surface, b, mesh.is_some(), sizes.iter().sum()));
         let inverse = crate::mass::SurfaceInversion::new(&f.surface, mesh.is_some());
+        let tolerance = self.file_uncertainty().unwrap_or(0.).max(0.) + geom::COORD_FLOOR;
         // A seed beside a closed spline's seam can clamp at the wrong end of
-        // the chart. Check the opposite end when mapping shared mesh points.
-        let mesh_spans = mesh
-            .is_some()
+        // the chart. Check the opposite end for shared mesh points and for
+        // loops beside a pole: a whole rim can otherwise slide up the seam
+        // to the pole, losing the turn that selects the cap's integral (#830).
+        let collapsed = self.face_collapsed_sides(face);
+        let seam_spans = (mesh.is_some() || collapsed != (None, None))
             .then_some(())
             .filter(|_| f.surface.chart().is_some())
             .map(|_| self.face_closed_spans(face))
@@ -889,14 +892,16 @@ impl Part {
             // vanishes and the search can stall on the side, far from the sample (cgb202 face
             // 1034's samples beside its apex stopped there 0.05 mm off). The next sample is
             // inverted from seeds beside the side instead (`beside_collapsed`).
-            let collapsed = self.face_collapsed_sides(face);
             let on_collapsed = |q: (f64, f64)| {
                 let on = |c: Option<f64>, x: f64| c.is_some_and(|c| (x - c).abs() <= 1e-9);
                 on(collapsed.0, q.0) || on(collapsed.1, q.1)
             };
             let invert = |p: V3, hint: Option<(f64, f64)>| match hint {
                 Some(q) if on_collapsed(q) => inverse.beside(p, collapsed),
-                _ if let Some(spans) = mesh_spans => inverse.foot(spans, p, hint),
+                _ if let Some(spans) = seam_spans => match mesh {
+                    Some(_) => inverse.foot(spans, p, hint),
+                    None => inverse.past_seam(spans, p, hint, tolerance),
+                },
                 _ => inverse.parameters(p, hint),
             };
             let in_chart = |e, edge: &'a crate::mesh::MeshEdge<'a>| {
@@ -1181,11 +1186,10 @@ impl Part {
                 sources,
             });
         }
-        if let (Some(check), Some(boundary)) = (crossings, checked_boundary) {
-            let tolerance = self.file_uncertainty().unwrap_or(0.).max(0.) + geom::COORD_FLOOR;
-            if check.crosses(boundary, self, &f.surface, tolerance, mesh) {
-                return None;
-            }
+        if let (Some(check), Some(boundary)) = (crossings, checked_boundary)
+            && check.crosses(boundary, self, &f.surface, tolerance, mesh)
+        {
+            return None;
         }
         Some(loops)
     }
