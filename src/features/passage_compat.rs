@@ -7,7 +7,7 @@
 
 use super::passages::{Passage, PassageError};
 use super::sections::V2;
-use crate::kernel::geom::V3;
+use crate::kernel::geom::{self, V3};
 use crate::kernel::py;
 
 /// The principal legacy geometry of an occurrence (`PrincipalProjection`): axis letter, side
@@ -95,8 +95,8 @@ impl PassageCompatibilityView {
 
 internal_entry! {
 /// The principal legacy view of an occurrence's primitives (`principal_projection`): `None`
-/// unless the run is a principal axis (to 1e-12, positive) and the rounded section is a
-/// polygon.
+/// unless the run is within *noise* (a chord) of a positive principal axis and the rounded
+/// section is a polygon.
 pub fn principal_projection(
     origin: V3,
     run: V3,
@@ -104,6 +104,7 @@ pub fn principal_projection(
     v: V3,
     interval: (f64, f64),
     boundary: &[V2],
+    noise: f64,
 ) -> Option<PrincipalProjection> {
     let axes: [(V3, &'static str, usize, usize); 3] = [
         ([1.0, 0.0, 0.0], "x", 1, 2),
@@ -111,9 +112,7 @@ pub fn principal_projection(
         ([0.0, 0.0, 1.0], "z", 0, 1),
     ];
     let &(_, axis, first, second) = axes.iter().find(|(expected, ..)| {
-        run.iter()
-            .zip(expected)
-            .all(|(value, target)| (value - target).abs() <= 1e-12)
+        geom::dist(run, *expected) <= noise
     })?;
     let (lo, hi) = interval;
     let mut centre = origin;
@@ -275,6 +274,7 @@ mod tests {
             [0.0, 1.0, 0.0],
             (0.0, 33.245),
             &boundary,
+            1e-12,
         )
         .unwrap();
         assert_eq!(z.axis, "z");
@@ -290,7 +290,111 @@ mod tests {
             [0.0, 0.8, -0.6],
             (0.0, 1.0),
             &boundary,
+            1e-12,
         );
         assert_eq!(tilted, None);
+    }
+    #[test]
+    fn a_principal_run_is_told_from_a_tilted_one() {
+        let square = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        for (tilt, principal) in [(0., true), (3e-9, true), (3e-5, true), (6e-5, false)] {
+            for run in [[0., tilt, 1.], [-tilt, 0., 1.]] {
+                let run = geom::unit(run).unwrap();
+                let u = geom::unit(geom::cross([0., 1., 0.], run)).unwrap();
+                let v = geom::cross(run, u);
+                let noise = crate::features::policy::smooth_arc_chord();
+                let found = principal_projection([0.; 3], run, u, v, (0., 2.), &square, noise);
+                assert_eq!(
+                    found.map(|p| (p.axis, p.sides)),
+                    principal.then_some(("z", 4))
+                );
+            }
+        }
+    }
+
+    /// An 80 x 40 x 6 plate with two 24 x 8 through slots turned out of its principal directions.
+    fn two_slots() -> crate::kernel::brep::Part {
+        use crate::kernel::brep::{Edge, Face, Loop, Part};
+        use crate::kernel::geom::{Curve, Frame, Surface};
+        let outline = [[0., 0.], [80., 0.], [80., 40.], [0., 40.]];
+        let slot = |x: f64| {
+            // 24 x 8, turned 3-4-5 out of the principal directions.
+            [[0., 0.], [-4.8, 6.4], [14.4, 20.8], [19.2, 14.4]].map(|[u, v]| [x + u, 10. + v])
+        };
+        let (mut edges, mut loops) = (Vec::new(), Vec::new());
+        for ring in [outline, slot(10.), slot(45.)] {
+            let first = edges.len();
+            for i in 0..4 {
+                let [start, end] = [ring[i], ring[(i + 1) % 4]].map(|[x, y]| [x, y, 0.]);
+                edges.push(Edge::new(
+                    Curve::Line {
+                        origin: start,
+                        dir: geom::sub(end, start),
+                    },
+                    start,
+                    end,
+                    (first + i, first + (i + 1) % 4),
+                    true,
+                    vec![start, end],
+                ));
+            }
+            loops.push(Loop::new((first..first + 4).map(|e| (e, true)).collect()));
+        }
+        let frame = Frame::new([0.; 3], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
+        let sheet = Part::new(
+            vec![Face::new(Surface::Plane { frame }, loops)],
+            edges,
+            vec![],
+        );
+        crate::kernel::sweep::extrude_face(&sheet, 0, [0.; 3], [0., 0., 6.]).unwrap()
+    }
+
+    /// One edge's supplied direction, a few 1e-9 rad off, once refused every passage and slot
+    /// of the part: the full-precision run was no longer principal, the legacy one was.
+    #[test]
+    fn one_noisy_edge_direction_keeps_every_passage() {
+        use crate::kernel::brep::Part;
+        use crate::kernel::geom::Curve;
+        let part = two_slots();
+        let clean = crate::features::recognise(&part);
+        assert_eq!(clean.oriented_slots.len(), 2);
+        // The body key holds unrounded solid properties, which do follow the noise.
+        let read = |found: &crate::features::Features| -> Vec<_> {
+            let slots = found.oriented_slots.iter();
+            slots
+                .map(|s| {
+                    (
+                        s.width,
+                        s.length,
+                        s.center,
+                        s.width_direction,
+                        s.long_direction,
+                    )
+                })
+                .collect()
+        };
+        let slots = read(&clean);
+        let risers = part
+            .edges
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.start[2] != e.end[2])
+            .map(|(i, _)| i);
+        for riser in risers {
+            for error in [3e-9, -3e-9] {
+                for lean in [[error, 0., 0.], [0., error, 0.]] {
+                    let mut edges = part.edges.clone();
+                    let Curve::Line { dir, .. } = &mut edges[riser].curve else {
+                        unreachable!()
+                    };
+                    *dir = geom::add(*dir, geom::scale(lean, geom::norm(*dir)));
+                    let noisy = Part::new(part.faces.clone(), edges, part.solids.clone());
+                    assert!(noisy.solid_is_geometrically_valid(0));
+                    let found = crate::features::recognise(&noisy);
+                    assert_eq!(read(&found), slots, "{riser}, {lean:?}");
+                    assert_eq!(found.defining, clean.defining, "{riser}, {lean:?}");
+                }
+            }
+        }
     }
 }

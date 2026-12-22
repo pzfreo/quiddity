@@ -27,6 +27,7 @@ use super::passage_compat::{
     principal_projection,
 };
 use super::placed::{Grid, Placed};
+use super::policy::smooth_arc_chord;
 use super::rings::{centroid, rings};
 use super::run_precision::{Corner, Domain, MAX_DIGITS, RunCheck, runs};
 use super::section_passages::{SectionRingProposal, section_ring_proposals};
@@ -539,9 +540,11 @@ pub(crate) fn section_passage_record(proposal: &SectionRingProposal) -> Checked<
 }
 
 /// The principal compatibility fact of a full-precision occurrence
-/// (`_proposal_legacy_projection`): only for flat ends and a line-only section.
+/// (`_proposal_legacy_projection`): only for flat ends, a line-only section and a run within
+/// *noise* of a principal axis.
 fn proposal_legacy_projection(
     proposal: &SectionRingProposal,
+    noise: f64,
 ) -> Option<super::passage_compat::PrincipalProjection> {
     let o = &proposal.occurrence;
     if proposal.low_gradient != [0.0, 0.0]
@@ -552,7 +555,7 @@ fn proposal_legacy_projection(
     }
     let f = o.frame();
     let points: Vec<V2> = o.section().boundary().iter().map(|v| v.point).collect();
-    principal_projection(f.origin, f.run, f.u, f.v, o.run_interval(), &points)
+    principal_projection(f.origin, f.run, f.u, f.v, o.run_interval(), &points, noise)
 }
 
 internal_entry! {
@@ -628,7 +631,8 @@ pub(super) fn find_section_passages(ctx: &Context<'_>) -> Checked<Vec<Found>> {
     }
     let mut found: Vec<Found> = Vec::new();
     for proposal in &proposals {
-        let projection = proposal_legacy_projection(proposal);
+        // The legacy finder admits angular noise, so its value must be reproducible with it.
+        let projection = proposal_legacy_projection(proposal, smooth_arc_chord());
         let full_precision = match &projection {
             Some(p) => Some(passage_from_view(&compatibility_view(
                 Some(p),
@@ -674,7 +678,13 @@ pub(super) fn find_section_passages(ctx: &Context<'_>) -> Checked<Vec<Found>> {
                     true,
                 )?
             }
-            None => compatibility_view(projection.as_ref(), false, None)?,
+            // Without a legacy value the projection only groups the passage with slots, whose
+            // walls it can then take: that needs an exactly principal run.
+            None => compatibility_view(
+                proposal_legacy_projection(proposal, 1e-12).as_ref(),
+                false,
+                None,
+            )?,
         };
         let mut duplicate = false;
         for other in &found {
