@@ -33,7 +33,9 @@ jobs:
       - uses: taiki-e/install-action@7623a79cdfecb99d681017af368ca353d9f49bb5 # v2.87.19
         with:
           tool: nextest@0.9.146
-      - run: cargo nextest archive --workspace --release --locked --archive-file tests-${{ inputs.os }}.tar.zst
+      # --tests leaves out the examples, several of which compile the whole engine again and none
+      # of which a test runs; the lint job's clippy --all-targets checks that they compile.
+      - run: cargo nextest archive --workspace --tests --release --locked --archive-file tests-${{ inputs.os }}.tar.zst
       # The archived freshness test needs the same registry source as the build.
       - name: Package the locked step-io reader for test shards
         run: |
