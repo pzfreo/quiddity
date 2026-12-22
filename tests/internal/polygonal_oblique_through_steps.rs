@@ -376,7 +376,24 @@ fn a_proved_corner_chamfer_preserves_the_seven_corner_step_floor() {
 /// gives the floor six corners instead of four, with the same oblique wall.
 /// As in STEP the plane frames and edge coordinates are supplied separately.
 fn noisy_step(polygonal: bool, size: f64, tilt: f64, dx: f64, dy: f64) -> Part {
-    use quiddity::kernel::geom::{Surface, cross, scale, unit};
+    use quiddity::kernel::geom::{Surface, cross, unit};
+    let build = |x, y| step_prism(polygonal, size, x, y);
+    let mut planes = build(6., 3.).faces;
+    let Surface::Plane { frame } = &mut planes[4].surface else {
+        unreachable!()
+    };
+    frame.z = unit([-0.8, tilt, 0.6]).unwrap();
+    frame.x = unit(cross(frame.y, frame.z)).unwrap();
+    frame.y = cross(frame.z, frame.x);
+    // The seam is five units long. X projects onto the wall normal with factor 0.8.
+    let edges = build(6. + 5. * dx / 0.8, 3. + 5. * dy);
+    let part = Part::new(planes, edges.edges, edges.solids);
+    assert!(part.solid_is_geometrically_valid(0));
+    part
+}
+
+fn step_prism(polygonal: bool, size: f64, x: f64, y: f64) -> Part {
+    use quiddity::kernel::geom::scale;
     let left = if polygonal { 1. } else { 0. };
     let mut faces = vec![
         vec![5, 4, 3, 2, 1, 0],
@@ -396,40 +413,76 @@ fn noisy_step(polygonal: bool, size: f64, tilt: f64, dx: f64, dy: f64) -> Part {
     } else {
         faces.extend([vec![4, 5, 11, 10], vec![0, 1, 7, 6], vec![5, 0, 6, 11]]);
     }
-    let build = |x, y| {
-        let points = [
-            [left, 0., 0.],
-            [9., 0., 0.],
-            [9., 5., 0.],
-            [3., 5., 0.],
-            [3., 3., 0.],
-            [left, 3., 0.],
-            [0., 0., 4.],
-            [9., 0., 4.],
-            [9., 5., 4.],
-            [x, 5., 4.],
-            [x, y, 4.],
-            [0., 3., 4.],
-            [0., 0., 2.],
-            [0., 3., 2.],
-            [1., 3., 2.],
-            [1., 0., 2.],
-        ]
-        .map(|p| scale(p, size));
-        features::support_patches::polygon_part(&points, &faces, true).unwrap()
-    };
-    let mut planes = build(6., 3.).faces;
-    let Surface::Plane { frame } = &mut planes[4].surface else {
-        unreachable!()
-    };
-    frame.z = unit([-0.8, tilt, 0.6]).unwrap();
-    frame.x = unit(cross(frame.y, frame.z)).unwrap();
-    frame.y = cross(frame.z, frame.x);
-    // The seam is five units long. X projects onto the wall normal with factor 0.8.
-    let edges = build(6. + 5. * dx / 0.8, 3. + 5. * dy);
-    let part = Part::new(planes, edges.edges, edges.solids);
-    assert!(part.solid_is_geometrically_valid(0));
-    part
+    let points = [
+        [left, 0., 0.],
+        [9., 0., 0.],
+        [9., 5., 0.],
+        [3., 5., 0.],
+        [3., 3., 0.],
+        [left, 3., 0.],
+        [0., 0., 4.],
+        [9., 0., 4.],
+        [9., 5., 4.],
+        [x, 5., 4.],
+        [x, y, 4.],
+        [0., 3., 4.],
+        [0., 0., 2.],
+        [0., 3., 2.],
+        [1., 3., 2.],
+        [1., 0., 2.],
+    ]
+    .map(|p| scale(p, size));
+    features::support_patches::polygon_part(&points, &faces, true).unwrap()
+}
+
+fn shallow_corner(polygonal: bool, shift: f64, wall: f64, floor: f64) -> Part {
+    use quiddity::kernel::geom::{Surface, cross, unit};
+    let mut part = step_prism(polygonal, 1., 3. + shift, 3.);
+    for (face, normal) in [(4, [-1., 0., wall]), (5, [floor, 1., 0.])] {
+        let Surface::Plane { frame } = &mut part.faces[face].surface else {
+            unreachable!()
+        };
+        frame.z = unit(normal).unwrap();
+        frame.y = unit(cross(frame.z, frame.x)).unwrap();
+        frame.x = cross(frame.y, frame.z);
+    }
+    let p = Part::new(part.faces, part.edges, part.solids);
+    assert!(p.solid_is_geometrically_valid(0));
+    p
+}
+
+/// The wall is tilted only in its supplied normal. The seam is still strictly
+/// principal, so the existing through step owns both defining faces. Moving
+/// the seam as well removes that claim and proves the oblique candidate.
+#[test]
+fn polygonal_oblique_step_defers_to_a_proved_principal_step() {
+    for (shift, principal) in [(0., true), (1.2e-8, false)] {
+        let p = shallow_corner(true, shift, 3e-9, 0.);
+        let ctx = Context::new(&p);
+        let straight = features::through_steps::discover(&ctx);
+        let oblique = polygonal_oblique_through_steps::discover(&ctx);
+        assert_eq!(straight.len(), usize::from(principal));
+        assert_eq!(oblique.len(), usize::from(!principal));
+        let faces = if principal {
+            &straight[0].defining
+        } else {
+            &oblique[0].defining
+        };
+        assert!(faces.contains(&4) && faces.contains(&5));
+    }
+}
+
+/// Both noisy planes can be the floor. Swapping the relative tilts must
+/// change the winning proof even when face indices stay in the same order.
+#[test]
+fn oblique_step_prefers_the_less_tilted_floor_in_either_order() {
+    for (wall, floor, winner, depth) in [(3e-9, 4e-9, 4, 3.), (4e-9, 3e-9, 5, 2.)] {
+        let p = shallow_corner(false, wall * 4., wall, floor);
+        let steps = oblique_through_steps::discover(&Context::new(&p));
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].defining[0], winner);
+        assert_eq!(steps[0].record.depth, depth);
+    }
 }
 
 #[test]
