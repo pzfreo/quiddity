@@ -13,7 +13,8 @@ use super::planes::{axis_aligned_axis, coordinates, normalized, unit_plane_norma
 use super::policy::{length_tol, smooth_arc_chord};
 use crate::kernel::brep::{Arc, Part};
 use crate::kernel::geom::{
-    Bounds, COORD_FLOOR, Curve, SMOOTH_ARC_GAP, Surface, V3, add, cross, dot, norm, scale, sub,
+    Bounds, COORD_FLOOR, Curve, SMOOTH_ARC_GAP, Surface, V3, add, cross, dominant_axis, dot, norm,
+    scale, sub,
 };
 use crate::kernel::py;
 
@@ -165,7 +166,7 @@ impl PrincipalPlane {
         point[self.axis] + dot(sub(self.origin, point), self.normal) / self.normal[self.axis]
     }
 
-    fn strict(&self) -> bool {
+    pub(super) fn strict(&self) -> bool {
         (0..3).all(|i| i == self.axis || self.normal[i].abs() <= SMOOTH_ARC_GAP)
     }
 
@@ -194,7 +195,7 @@ impl PrincipalPlane {
     }
 }
 
-/// The supporting floor and terminal planes allow angular noise.
+/// A plane facing along a principal axis, to within the wide angular tolerance.
 pub(super) fn principal_plane(part: &Part, face: usize) -> Option<PrincipalPlane> {
     let (axis, _) = axis_aligned_axis(part, face)?;
     let Surface::Plane { frame } = &part.faces[face].surface else {
@@ -208,19 +209,36 @@ pub(super) fn principal_plane(part: &Part, face: usize) -> Option<PrincipalPlane
     (plane.tilt() <= smooth_arc_chord()).then_some(plane)
 }
 
-/// Only an axis-parallel wall is ineligible as the oblique side. Applying
-/// the floor tolerance here would discard genuine shallow ramps.
-pub(super) fn principal_wall(part: &Part, face: usize) -> bool {
-    principal_plane(part, face).is_some_and(|plane| plane.strict())
+/// How far a step's planes and seam may be from square. Small errors are allowed only on a step
+/// that is clearly oblique. Within the same angle of an axis, a straight step with small errors
+/// and a slightly oblique one look alike, so the exact test stands and neither is guessed.
+#[derive(Clone, Copy)]
+pub(super) struct Squareness {
+    pub(super) wide: bool,
 }
 
-/// Close to an axis the same seam may already have a principal through step.
-/// Use the actual defining faces, since a principal-looking seam alone is insufficient.
-pub(super) fn principal_step(ctx: &Context<'_>, a: usize, b: usize) -> bool {
-    principal_plane(ctx.part, b).is_some()
-        && super::through_steps::discover(ctx)
-            .iter()
-            .any(|o| o.defining.contains(&a) && o.defining.contains(&b))
+impl Squareness {
+    pub(super) fn of(run: V3, wall: V3) -> Self {
+        let off_axis = |mut v: V3| {
+            v[dominant_axis(v.map(f64::abs))] = 0.;
+            norm(v) > smooth_arc_chord()
+        };
+        Self {
+            wide: off_axis(run) && off_axis(wall),
+        }
+    }
+
+    pub(super) fn limit(self) -> f64 {
+        if self.wide {
+            smooth_arc_chord()
+        } else {
+            SMOOTH_ARC_GAP
+        }
+    }
+
+    pub(super) fn admits(self, plane: &PrincipalPlane) -> bool {
+        self.wide || plane.strict()
+    }
 }
 
 /// The rectangular outer wall boundary is independent of holes drilled through the wall.
@@ -315,8 +333,8 @@ pub(super) fn seam_endpoints(part: &Part, a: usize, b: usize) -> Option<(V3, V3)
 /// Keep the measured seam and its Euclidean length. The transverse direction
 /// used for floor coordinates must lie in the floor and be perpendicular to
 /// the seam even when the wall normal is slightly off square.
-pub(super) fn seam_across(run: V3, floor: V3, wall: V3) -> Option<V3> {
-    if dot(run, floor).abs() > smooth_arc_chord() || dot(run, wall).abs() > smooth_arc_chord() {
+pub(super) fn seam_across(run: V3, floor: V3, wall: V3, limit: f64) -> Option<V3> {
+    if dot(run, floor).abs() > limit || dot(run, wall).abs() > limit {
         return None;
     }
     // Preserve the measured wall direction when it already forms a square
@@ -348,7 +366,7 @@ fn one_pair(
     let floor = principal_plane(part, principal)?;
     let axis = floor.axis;
     if !matches!(part.faces[oblique].surface, Surface::Plane { .. })
-        || principal_wall(part, oblique)
+        || principal_plane(part, oblique).is_some_and(|wall| wall.strict())
     {
         return None;
     }
@@ -356,16 +374,17 @@ fn one_pair(
     let oblique_vertices = linear_outer_quad(part, oblique)?;
     let principal_normal = floor.normal;
     let oblique_normal = unit_plane_normal(part, oblique)?;
-    if dot(principal_normal, oblique_normal).abs() > smooth_arc_chord() {
-        return None;
-    }
     let (start, end) = seam_endpoints(part, principal, oblique)?;
     let run_length = norm(sub(end, start));
     if run_length <= COORD_FLOOR {
         return None;
     }
     let run = normalized(sub(end, start))?;
-    let transverse = seam_across(run, principal_normal, oblique_normal)?;
+    let square = Squareness::of(run, oblique_normal);
+    if !square.admits(&floor) || dot(principal_normal, oblique_normal).abs() > square.limit() {
+        return None;
+    }
+    let transverse = seam_across(run, principal_normal, oblique_normal, square.limit())?;
     if !endpoint_on_envelope(start, bounds, axis) || !endpoint_on_envelope(end, bounds, axis) {
         return None;
     }
@@ -471,7 +490,7 @@ fn one_pair(
         scale(sweep, inset),
         scale(sweep, depth - 2.0 * inset),
     )?;
-    if volume != 0.0 || principal_step(ctx, principal, oblique) {
+    if volume != 0.0 {
         return None;
     }
     Some(ObliqueThroughStep {
@@ -500,25 +519,14 @@ pub fn discover(ctx: &Context<'_>) -> Vec<Occurrence<ObliqueThroughStep>> {
         let mut faces = solid.faces.clone();
         faces.sort_unstable();
         for principal in faces {
-            let Some(floor) = principal_plane(part, principal) else {
+            if principal_plane(part, principal).is_none() {
                 continue;
-            };
+            }
             for oblique in part.neighbours(principal) {
                 if !solid.faces.contains(&oblique) {
                     continue;
                 }
                 if let Some(record) = one_pair(ctx, s, principal, oblique, &bounds, &solid.faces) {
-                    // When both normals carry noise either walk can prove the
-                    // same seam. Prefer the more nearly principal floor.
-                    if principal > oblique && !floor.strict()
-                        && let Some(wall) = principal_plane(part, oblique)
-                        && let Some(previous) = found.iter_mut().find(|(_, _, a, b)| *a == oblique && *b == principal)
-                    {
-                        if floor.tilt() < wall.tilt() {
-                            *previous = (s, record, principal, oblique);
-                        }
-                        continue;
-                    }
                     found.push((s, record, principal, oblique));
                 }
             }
@@ -625,7 +633,10 @@ mod tests {
         let wall = [1., 0., 0.];
         for (slope, accepted) in [(3e-5, true), (6e-5, false)] {
             let run = normalized([0., slope, 1.]).unwrap();
-            assert_eq!(seam_across(run, floor, wall).is_some(), accepted);
+            assert_eq!(
+                seam_across(run, floor, wall, smooth_arc_chord()).is_some(),
+                accepted
+            );
         }
     }
 
@@ -633,31 +644,48 @@ mod tests {
     fn oblique_seam_roundoff_does_not_change_the_measured_wall_direction() {
         let wall = normalized([1., 0., -0.001]).unwrap();
         let run = normalized([0.001 + 8e-10, 0., 1.]).unwrap();
-        assert_eq!(seam_across(run, [0., 1., 0.], wall), Some(wall));
+        assert_eq!(
+            seam_across(run, [0., 1., 0.], wall, SMOOTH_ARC_GAP),
+            Some(wall)
+        );
     }
 
+    fn published_steps(part: &Part) -> Vec<(String, serde_json::Value)> {
+        assert!(part.solid_is_valid(0));
+        crate::correspondence::recognise(part)
+            .features
+            .families()
+            .into_iter()
+            .filter(|(f, _)| f.ends_with("through_steps"))
+            .flat_map(|(f, records)| {
+                let f = f.to_string();
+                records
+                    .iter()
+                    .map(|r| (f.clone(), serde_json::json!(r)))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    /// A straight step whose floor, wall or seam carries small errors, and a step whose slope is
+    /// no larger than the errors allowed, cannot be told apart: neither is called oblique.
     #[test]
-    fn oblique_step_with_two_noisy_planes_has_only_one_floor() {
-        let part = shallow_step(false, 4e-9, 3e-9);
-        let ctx = Context::new(&part);
-        let bounds = part.solid_bounds(0);
-        assert!(crate::features::through_steps::discover(&ctx).is_empty());
-        for (floor, wall) in [(2, 3), (3, 2)] {
-            assert!(
-                one_pair(&ctx, 0, floor, wall, &bounds, &part.solids[0].faces).is_some(),
-                "floor {floor}"
-            );
+    fn a_nearly_straight_step_with_small_errors_is_not_oblique() {
+        for polygonal in [false, true] {
+            for slope in [0., 3e-9, 2e-8, 1e-7, 1e-6, 1e-5, 3e-5, 4.4e-5] {
+                for floor in [3e-9, 2e-8] {
+                    let steps = published_steps(&shallow_step(polygonal, slope, floor));
+                    assert!(
+                        steps.iter().all(|(f, _)| f == "through_steps"),
+                        "polygonal={polygonal}, floor={floor}, slope={slope}: {steps:?}"
+                    );
+                }
+            }
         }
-        let steps = discover(&ctx);
-        assert_eq!(steps.len(), 1);
-        assert_eq!(steps[0].defining, [2, 3]);
     }
 
-    /// Both walls are principal to within noise, so either could be the floor. The tilted one
-    /// (y = 10) is not strictly principal and the exact one (x = 5) is: the exact plane is the
-    /// floor, so the depth is 5 from every loop start, never 20.
     #[test]
-    fn a_step_with_a_noisy_seam_uses_its_exact_wall_as_the_floor_from_every_start() {
+    fn a_straight_step_with_a_noisy_seam_is_not_oblique_from_any_start() {
         let nominal = shallow_step(false, 0., 3e-9);
         let [seam] = nominal.shared_edges(2, 3)[..] else {
             panic!("one seam");
@@ -672,89 +700,42 @@ mod tests {
                 origin: edge.start,
                 dir: sub(end, edge.start),
             };
-            for a in 0..4 {
-                for b in 0..4 {
-                    let mut faces = nominal.faces.clone();
-                    faces[2].loops[0].edges.rotate_left(a);
-                    faces[3].loops[0].edges.rotate_left(b);
-                    let part = Part::new(faces, edges.clone(), nominal.solids.clone());
-                    let families = crate::correspondence::recognise(&part).features.families();
-                    let steps: Vec<_> = families
-                        .iter()
-                        .filter(|(f, _)| f.ends_with("through_steps"))
-                        .flat_map(|(f, r)| r.iter().map(move |r| (f.as_str(), r)))
-                        .collect();
-                    assert_eq!(steps.len(), 1, "noise {noise:?} starts {a},{b}: {steps:?}");
-                    assert_eq!(steps[0].0, "oblique_through_steps");
-                    assert_eq!(steps[0].1["depth"], 5., "noise {noise:?} starts {a},{b}");
-                }
+            for start in 0..4 {
+                let mut faces = nominal.faces.clone();
+                faces[2].loops[0].edges.rotate_left(start);
+                let part = Part::new(faces, edges.clone(), nominal.solids.clone());
+                let steps = published_steps(&part);
+                assert!(
+                    steps.iter().all(|(f, _)| f == "through_steps"),
+                    "noise {noise:?} start {start}: {steps:?}"
+                );
             }
         }
     }
 
+    /// Past the angle at which errors are allowed the same step is found once, correctly
+    /// measured, with or without an error in its floor.
     #[test]
-    fn shallow_wall_steps_are_published_once_from_either_floor_shape() {
+    fn a_clearly_sloped_step_is_published_once_despite_small_errors() {
         for polygonal in [false, true] {
-            for floor in [0., 3e-9] {
-                for slope in [
-                    0., 3e-9, 5e-8, 1e-7, 1e-6, 1e-5, 3e-5, 4.4e-5, 4.6e-5, 6e-5, 1e-3,
-                ] {
-                    let part = shallow_step(polygonal, slope, floor);
-                    assert!(part.solid_is_valid(0));
-                    let families = crate::correspondence::recognise(&part).features.families();
-                    let steps: Vec<_> = families
-                        .iter()
-                        .filter(|(f, _)| {
-                            matches!(
-                                f.as_str(),
-                                "through_steps"
-                                    | "oblique_through_steps"
-                                    | "polygonal_oblique_through_steps"
-                            )
-                        })
-                        .flat_map(|(family, records)| {
-                            records.iter().map(move |r| (family.as_str(), r))
-                        })
-                        .collect();
-                    let expected = if polygonal && slope > 0. {
-                        "polygonal_oblique_through_steps"
-                    } else if slope <= 5e-8 {
-                        "through_steps"
-                    } else if slope >= 3e-5 {
-                        "oblique_through_steps"
-                    } else {
-                        // The inferred frame follows the wall. The opposite stock
-                        // face is now oblique and the step has only level records.
-                        assert!(steps.is_empty(), "{steps:?}");
-                        assert!(
-                            families
-                                .iter()
-                                .any(|(f, r)| f == "step_levels" && !r.is_empty())
-                        );
-                        continue;
+            for floor in [0., 3e-9, 2e-8] {
+                for slope in [4.6e-5, 6e-5, 1e-3] {
+                    let steps = published_steps(&shallow_step(polygonal, slope, floor));
+                    let [(family, record)] = &steps[..] else {
+                        panic!("polygonal={polygonal}, floor={floor}, slope={slope}: {steps:?}")
                     };
-                    assert_eq!(
-                        steps.len(),
-                        1,
-                        "polygonal={polygonal}, floor={floor}, slope={slope}: {steps:?}"
-                    );
-                    let (family, record) = steps[0];
-                    assert_eq!(
-                        family, expected,
-                        "polygonal={polygonal}, floor={floor}, slope={slope}"
-                    );
+                    assert_eq!(family.starts_with("polygonal"), polygonal);
+                    assert!(family.ends_with("oblique_through_steps"));
                     assert_eq!(record["length"], 40.);
-                    if family != "through_steps" {
-                        assert_eq!(record["depth"], 20.);
-                        assert_eq!(
-                            record["at"],
-                            serde_json::json!([py::round_to3(5. + 20. * slope), 10., 20.])
-                        );
-                        assert_eq!(
-                            record["run"],
-                            serde_json::json!([-py::round_to(slope, 6), 0., -1.])
-                        );
-                    }
+                    assert_eq!(record["depth"], 20.);
+                    assert_eq!(
+                        record["at"],
+                        serde_json::json!([py::round_to3(5. + 20. * slope), 10., 20.])
+                    );
+                    assert_eq!(
+                        record["run"],
+                        serde_json::json!([-py::round_to(slope, 6), 0., -1.])
+                    );
                 }
             }
         }

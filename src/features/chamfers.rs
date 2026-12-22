@@ -100,20 +100,6 @@ fn chamfer(
     }
 }
 
-/// Pruned planar bevels, before resolving overlap with oriented chamfers.
-/// The land test needs these faces without entering either reporting cache.
-pub(super) fn planar_records(ctx: &Context<'_>, opts: &ChamferOptions) -> Vec<Occurrence<Chamfer>> {
-    let tol = opts.tol.unwrap_or(0.);
-    let max_leg = opts.max_leg_frac * ctx.bounds().max_extent();
-    let mut out: Vec<_> = (0..ctx.part.faces.len())
-        .filter_map(|f| {
-            planar(ctx, f, tol, max_leg).or_else(|| rolled_planar(ctx, f, tol, max_leg))
-        })
-        .collect();
-    prune_polygon_sides(ctx.part, &mut out);
-    out
-}
-
 internal_entry! {
 pub fn discover(ctx: &Context<'_>, opts: &ChamferOptions) -> Vec<Occurrence<Chamfer>> {
     let part = ctx.part;
@@ -121,8 +107,11 @@ pub fn discover(ctx: &Context<'_>, opts: &ChamferOptions) -> Vec<Occurrence<Cham
     let max_leg = opts.max_leg_frac * ctx.bounds().max_extent();
     let mut out = Vec::new();
     if opts.include_planar {
-        out = planar_records(ctx, opts);
+        out.extend((0..part.faces.len()).filter_map(|f| {
+            planar(ctx, f, tol, max_leg).or_else(|| rolled_planar(ctx, f, tol, max_leg))
+        }));
     }
+    prune_polygon_sides(part, &mut out);
     // A bevel whose run is tilted off its axis letter is measured by `oriented_chamfers` on its
     // actual supports; the box legs here would be wrong, and it would be reported twice (#664).
     let oriented: Vec<usize> = ctx

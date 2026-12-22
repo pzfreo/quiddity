@@ -7,12 +7,11 @@ use super::Context;
 use super::body::BodyKey;
 use super::evidence::{self, EvidenceError, Occurrence};
 use super::oblique_through_steps::{
-    linear_outer_quad, outer_vertices, principal_plane, principal_step, principal_wall,
-    seam_across, seam_endpoints,
+    Squareness, linear_outer_quad, outer_vertices, principal_plane, seam_across, seam_endpoints,
 };
 use super::placed::{Grid, Placed};
 use super::planes::{coordinates, normalized, unit_plane_normal};
-use super::policy::{length_tol, smooth_arc_chord};
+use super::policy::length_tol;
 use crate::kernel::brep::{Arc, Part};
 use crate::kernel::geom::{
     Bounds, COORD_FLOOR, Curve, SMOOTH_ARC_GAP, Surface, V3, add, cross, dot, norm, scale, sub,
@@ -191,7 +190,9 @@ fn one_pair(
     solid: &[usize],
 ) -> Option<Occurrence<PolygonalObliqueThroughStep>> {
     let part = ctx.part;
-    if part.arc(principal, oblique) != Some(Arc::Concave) || principal_wall(part, oblique) {
+    if part.arc(principal, oblique) != Some(Arc::Concave)
+        || principal_plane(part, oblique).is_some_and(|wall| wall.strict())
+    {
         return None;
     }
     let floor = principal_plane(part, principal)?;
@@ -210,13 +211,14 @@ fn one_pair(
     let wall = linear_outer_quad(part, oblique)?;
     let normal = floor.normal;
     let wall_normal = unit_plane_normal(part, oblique)?;
-    if dot(normal, wall_normal).abs() > smooth_arc_chord() {
-        return None;
-    }
     let (start, end) = seam_endpoints(part, principal, oblique)?;
     let length = norm(sub(end, start));
     let run = normalized(sub(end, start))?;
-    let across = seam_across(run, normal, wall_normal)?;
+    let square = Squareness::of(run, wall_normal);
+    if !square.admits(&floor) || dot(normal, wall_normal).abs() > square.limit() {
+        return None;
+    }
+    let across = seam_across(run, normal, wall_normal, square.limit())?;
     // Through runs cross opposite sides of the same stock axis. Adjacent stock
     // sides bound a triangular blind-step wedge, even when another cut adds corners.
     let end_axes: Vec<_> = (0..3)
@@ -270,7 +272,7 @@ fn one_pair(
         .filter(|&f| {
             matches!(part.faces[f].surface, Surface::Plane { .. })
                 && unit_plane_normal(part, f)
-                    .is_some_and(|n| norm(sub(n, normal)) <= smooth_arc_chord())
+                    .is_some_and(|n| norm(sub(n, normal)) <= square.limit())
                 && seam_endpoints(part, oblique, f).is_some_and(|(a, b)| {
                     norm(sub(a, add(start, scale(normal, depth)))) <= COORD_FLOOR
                         && norm(sub(b, add(end, scale(normal, depth)))) <= COORD_FLOOR
@@ -291,7 +293,8 @@ fn one_pair(
                 wall_supports.contains(f)
                     && *f != lip
                     && principal_plane(part, *f).is_some_and(|plane| {
-                        plane.axis == end_axis
+                        square.admits(&plane)
+                            && plane.axis == end_axis
                             && near(plane.coordinate_at(endpoint), endpoint[end_axis])
                     })
                     && part.shared_edges(oblique, *f).iter().any(|&e| {
@@ -358,7 +361,6 @@ fn one_pair(
         scale(sweep, inset),
         scale(sweep, depth - 2.0 * inset),
     )? != 0.0
-        || principal_step(ctx, principal, oblique)
     {
         return None;
     }

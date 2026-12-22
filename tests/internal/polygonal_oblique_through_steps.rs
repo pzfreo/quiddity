@@ -435,56 +435,6 @@ fn step_prism(polygonal: bool, size: f64, x: f64, y: f64) -> Part {
     features::support_patches::polygon_part(&points, &faces, true).unwrap()
 }
 
-fn shallow_corner(polygonal: bool, shift: f64, wall: f64, floor: f64) -> Part {
-    use quiddity::kernel::geom::{Surface, cross, unit};
-    let mut part = step_prism(polygonal, 1., 3. + shift, 3.);
-    for (face, normal) in [(4, [-1., 0., wall]), (5, [floor, 1., 0.])] {
-        let Surface::Plane { frame } = &mut part.faces[face].surface else {
-            unreachable!()
-        };
-        frame.z = unit(normal).unwrap();
-        frame.y = unit(cross(frame.z, frame.x)).unwrap();
-        frame.x = cross(frame.y, frame.z);
-    }
-    let p = Part::new(part.faces, part.edges, part.solids);
-    assert!(p.solid_is_geometrically_valid(0));
-    p
-}
-
-/// The wall is tilted only in its supplied normal. The seam is still strictly
-/// principal, so the existing through step owns both defining faces. Moving
-/// the seam as well removes that claim and proves the oblique candidate.
-#[test]
-fn polygonal_oblique_step_defers_to_a_proved_principal_step() {
-    for (shift, principal) in [(0., true), (1.2e-8, false)] {
-        let p = shallow_corner(true, shift, 3e-9, 0.);
-        let ctx = Context::new(&p);
-        let straight = features::through_steps::discover(&ctx);
-        let oblique = polygonal_oblique_through_steps::discover(&ctx);
-        assert_eq!(straight.len(), usize::from(principal));
-        assert_eq!(oblique.len(), usize::from(!principal));
-        let faces = if principal {
-            &straight[0].defining
-        } else {
-            &oblique[0].defining
-        };
-        assert!(faces.contains(&4) && faces.contains(&5));
-    }
-}
-
-/// Both noisy planes can be the floor. Swapping the relative tilts must
-/// change the winning proof even when face indices stay in the same order.
-#[test]
-fn oblique_step_prefers_the_less_tilted_floor_in_either_order() {
-    for (wall, floor, winner, depth) in [(3e-9, 4e-9, 4, 3.), (4e-9, 3e-9, 5, 2.)] {
-        let p = shallow_corner(false, wall * 4., wall, floor);
-        let steps = oblique_through_steps::discover(&Context::new(&p));
-        assert_eq!(steps.len(), 1);
-        assert_eq!(steps[0].defining[0], winner);
-        assert_eq!(steps[0].record.depth, depth);
-    }
-}
-
 #[test]
 fn oblique_step_angular_limits() {
     for polygonal in [false, true] {
