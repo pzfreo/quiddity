@@ -414,7 +414,7 @@ pub fn probe_volume(probe: &Probe<'_>) -> Option<f64> {
             } else {
                 0
             };
-            part.solid_mass(id).map(|m| m.0)
+            part.solid_mass_open_ok(id).map(|m| m.0)
         }
         Probe::Prism(prism) => Some(prism.area() * (prism.hi - prism.lo)),
     }
@@ -2196,7 +2196,7 @@ fn separated_volume(s: &Classifier<'_>, probe: &Probe<'_>) -> Option<f64> {
             {
                 return None;
             }
-            sum += part.solid_mass(id).filter(|&(v, _)| v > 0.)?.0;
+            sum += part.solid_mass_open_ok(id).filter(|&(v, _)| v > 0.)?.0;
         }
     }
     (sum.is_finite() && sum >= 0. && sum <= probe_volume(probe)?).then_some(sum)

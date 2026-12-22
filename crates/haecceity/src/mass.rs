@@ -2421,7 +2421,15 @@ impl Part {
     ///
     /// `None` when the solid is refused ([`Part::solid_volume_refused`]).
     pub fn solid_mass(&self, solid: usize) -> Option<(f64, f64)> {
-        let mass = self.shell_mass(&self.solids[solid].faces)?;
+        self.solid_mass_open_ok(solid)
+            .filter(|_| !self.solid_left_open(solid))
+    }
+
+    /// [`Part::solid_mass`] even where the shell is left open, for probes and recognition. It can
+    /// be wrong: never publish it.
+    #[doc(hidden)]
+    pub fn solid_mass_open_ok(&self, solid: usize) -> Option<(f64, f64)> {
+        let mass = self.shell_mass_open_ok(&self.solids[solid].faces)?;
         (!self.volume_refused(solid, mass.0, mass.1)).then_some(mass)
     }
 
@@ -2448,6 +2456,9 @@ impl Part {
     /// the origin, #616) leaves its coordinates' round-off times the solid's area above 1e-9
     /// of its volume.
     ///
+    /// So is any solid whose shell is left open: its faces and the strips between them do not
+    /// close, so its flux is no volume.
+    ///
     /// `false` does not promise a volume: [`Part::solid_mass`] is also `None` where a face's mass
     /// is refused or cannot be computed.
     ///
@@ -2456,8 +2467,8 @@ impl Part {
     /// inside-out shell.
     pub fn solid_volume_refused(&self, solid: usize) -> bool {
         let faces = &self.solids[solid].faces;
-        match self.shell_mass(faces) {
-            Some((v, a)) => self.volume_refused(solid, v, a),
+        match self.shell_mass_open_ok(faces) {
+            Some((v, a)) => self.volume_refused(solid, v, a) || self.solid_left_open(solid),
             None => self.offset_gap(faces),
         }
     }
@@ -2716,8 +2727,16 @@ impl Part {
     ///
     /// The faces' fluxes are closed by the strips between each face's copy of an edge and the
     /// edge's 3D curve where the shell can be closed ([`Part::shell_closure`], #670), so that
-    /// the volume does not depend on that point.
+    /// the volume does not depend on that point. `None` where they leave the shell open.
     pub fn shell_mass(&self, faces: &[usize]) -> Option<(f64, f64)> {
+        self.shell_mass_open_ok(faces)
+            .filter(|_| !self.left_open(faces))
+    }
+
+    /// [`Part::shell_mass`] even where the shell is left open, like
+    /// [`Part::solid_mass_open_ok`].
+    #[doc(hidden)]
+    pub fn shell_mass_open_ok(&self, faces: &[usize]) -> Option<(f64, f64)> {
         let mass = self.shell_gauge(faces)?;
         (!faces.iter().any(|&f| self.withheld(f))).then_some(mass)
     }
@@ -6348,7 +6367,8 @@ impl Part {
             .solids
             .iter()
             .flat_map(|solid| &solid.faces)
-            .any(|&face| self.withheld(face)))
+            .any(|&face| self.withheld(face))
+            && !(0..self.solids.len()).any(|solid| self.solid_left_open(solid)))
         .then_some(centroid)
     }
 

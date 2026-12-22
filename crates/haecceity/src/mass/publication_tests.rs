@@ -124,7 +124,8 @@ const OF_A_FACE: [Publisher; 4] = [
         let along = geom::unit([1., 2., 3.]).unwrap();
         p.face_projected_moments(f, along).is_some()
     }),
-    ("shell mass", |p, f| p.shell_mass(&[f]).is_some()),
+    // One face closes nothing, and has no published volume.
+    ("flux", |p, f| p.shell_mass_open_ok(&[f]).is_some()),
 ];
 
 const OF_A_SOLID: [Publisher; 4] = [
@@ -136,10 +137,15 @@ const OF_A_SOLID: [Publisher; 4] = [
     ("inertia", |p, _| p.solid_inertia(0).is_some()),
 ];
 
+/// A turn and a shift.
+fn placement() -> Placement {
+    let (s, c) = 0.7f64.sin_cos();
+    [[c, -s, 0., 40.], [0., 0., -1., -70.], [s, c, 0., 20.]]
+}
+
 #[test]
 fn a_refused_face_is_published_nowhere() {
-    let (s, c) = 0.7f64.sin_cos();
-    let at: Placement = [[c, -s, 0., 40.], [0., 0., -1., -70.], [s, c, 0., 20.]];
+    let at = placement();
     for Case {
         reason: why,
         part,
@@ -187,6 +193,62 @@ fn a_refused_face_is_published_nowhere() {
     }
 }
 
+/// Closed but for one fault, each seen by one rule of [`Part::left_open`], and the same without.
+fn left_open() -> [(&'static str, Part); 2] {
+    use super::ribbon::OPEN_SHELL;
+    let little = 0.5 * OPEN_SHELL;
+    [
+        ("open", open_tetrahedron(10. * OPEN_SHELL)),
+        ("leftover", loose_tetrahedron(little, 36. * little, 0.)),
+    ]
+}
+
+/// No face is at fault where a shell is left open, so each keeps what is measured on it.
+#[test]
+fn a_shell_left_open_publishes_no_volume() {
+    let sound = [("sound", polyhedron(&tetrahedron(), 0.))];
+    for (rule, part) in left_open().into_iter().chain(sound) {
+        let moved = part.transformed(&placement()).unwrap();
+        let carried = part.transformed_carrying_integrals(&placement()).unwrap();
+        for (place, part) in [
+            ("as built", &part),
+            ("moved", &moved),
+            ("carried", &carried),
+        ] {
+            for (first, ask) in OF_A_FACE.iter().chain(&OF_A_SOLID) {
+                let part = part.fresh_copy();
+                ask(&part, 0);
+                for (publisher, answers) in OF_A_FACE {
+                    for face in 0..part.faces.len() {
+                        assert!(
+                            answers(&part, face),
+                            "{rule}, {place}, {first}: {publisher}"
+                        );
+                    }
+                }
+                for (publisher, answers) in OF_A_SOLID {
+                    let asked = format!("{rule}, {place}, {first} first: {publisher}");
+                    assert_eq!(answers(&part, 0), rule == "sound", "{asked}");
+                }
+                assert_eq!(
+                    part.solid_volume_refused(0),
+                    rule != "sound",
+                    "{rule}, {place}"
+                );
+                // Recognition, probes and the repairs.
+                let faces = &part.solids[0].faces;
+                assert!(part.solid_mass_open_ok(0).is_some(), "{rule}, {place}");
+                assert!(
+                    part.volume_centroid_for_frame().is_some(),
+                    "{rule}, {place}"
+                );
+                assert!(part.shell_gauge(faces).is_some(), "{rule}, {place}");
+                assert!(part.raw_solid_mass(0).is_some(), "{rule}, {place}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_refused_face_is_still_read_inside() {
     for Case { reason, part, .. } in cases() {
@@ -207,7 +269,7 @@ fn a_refused_face_is_still_read_inside() {
         let view = part.recognition_part();
         assert_eq!(part.net_face_terms(0).is_some(), overlap, "{reason}");
         assert_eq!(view.face_mass(0).is_some(), overlap, "{reason}");
-        assert_eq!(view.solid_mass(0).is_some(), overlap, "{reason}");
+        assert_eq!(view.solid_mass_open_ok(0).is_some(), overlap, "{reason}");
     }
 }
 

@@ -1,0 +1,580 @@
+use super::super::shapes::*;
+use super::*;
+use crate::brep::{RawCurve2d, TrimCarrier};
+use crate::geom::Frame;
+use crate::nurbs::NurbsSurface;
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
+
+impl Shell {
+    /// Round `z = height` at `radius`, from angle `a` to `b`.
+    fn round(&mut self, radius: f64, height: f64, a: f64, b: f64) -> usize {
+        let frame = upright([0., 0., height]);
+        self.edge(Curve::Circle { frame, radius }, a, b)
+    }
+}
+
+/// Clockwise about a patch whose sides are `[low, right, high, left]`.
+fn hole([low, right, high, left]: [usize; 4]) -> Uses {
+    vec![(left, true), (high, true), (right, false), (low, false)]
+}
+
+/// How [`cylinder`] departs from a plain one.
+#[derive(Clone, Copy, Default)]
+struct Fault<'a> {
+    /// The bottom and top cap planes are this far beyond their rims.
+    caps: [f64; 2],
+    /// The bottom rim is this much wider than the side.
+    flare: f64,
+    /// (angle, size, times): squares cut from the side as many times as given, and covered by
+    /// nothing. Cut twice, a square's edges are used twice, by one face, as a seam's are.
+    windows: &'a [(f64, f64, usize)],
+}
+
+/// A cylinder of radius 5 and height 10 times `k`.
+fn cylinder(k: f64, fault: Fault) -> Part {
+    let (r, h) = (5. * k, 10. * k);
+    let mut s = Shell::default();
+    let low = s.round(r + fault.flare, 0., 0., TAU);
+    let high = s.round(r, h, 0., TAU);
+    let line = |x: f64, a: f64| Curve::Line {
+        origin: [r * a.cos(), r * a.sin(), x],
+        dir: [0., 0., 1.],
+    };
+    let seam = s.edge(line(0., 0.), 0., h);
+    let side = [(low, true), (seam, true), (high, false), (seam, false)];
+    let mut loops = vec![side.to_vec()];
+    for &(angle, size, times) in fault.windows {
+        let (a, b, z) = (angle, angle + size / 5., 0.4 * h);
+        let w = [
+            s.round(r, z, a, b),
+            s.edge(line(z, b), 0., size * k),
+            s.round(r, z + size * k, a, b),
+            s.edge(line(z, a), 0., size * k),
+        ];
+        loops.extend(vec![hole(w); times]);
+    }
+    let frame = upright([0.; 3]);
+    s.face(Surface::Cylinder { frame, radius: r }, loops);
+    let frame = upright([0., 0., h + fault.caps[1]]);
+    s.face(Surface::Plane { frame }, vec![vec![(high, true)]]);
+    let down = [0., 0., -fault.caps[0]];
+    let frame = Frame::new(down, [1., 0., 0.], [0., -1., 0.], [0., 0., -1.]);
+    s.face(Surface::Plane { frame }, vec![vec![(low, false)]]);
+    s.build()
+}
+
+/// [`cylinder`]'s volume and area at `k = 1`.
+const VOLUME: f64 = 250. * PI;
+const AREA: f64 = 150. * PI;
+
+/// The side of a window that alone leaves a shell of `area` open by `share` of it.
+fn window(share: f64, area: f64) -> f64 {
+    (share * area).sqrt()
+}
+
+/// A torus split at its top and bottom circles: neither half's area vector shows which way
+/// its loops were taken. A window is cut twice from the outer half.
+fn torus(size: f64) -> Part {
+    let (major, minor) = (10., 3.);
+    let mut s = Shell::default();
+    let across = |u: f64| Curve::Circle {
+        frame: Frame::new(
+            [major * u.cos(), major * u.sin(), 0.],
+            [u.cos(), u.sin(), 0.],
+            [0., 0., 1.],
+            [u.sin(), -u.cos(), 0.],
+        ),
+        radius: minor,
+    };
+    let low = s.round(major, -minor, 0., TAU);
+    let high = s.round(major, minor, 0., TAU);
+    let outer = s.edge(across(0.), -FRAC_PI_2, FRAC_PI_2);
+    let inner = s.edge(across(0.), FRAC_PI_2, 3. * FRAC_PI_2);
+    let front = [(low, true), (outer, true), (high, false), (outer, false)];
+    let mut loops = vec![front.to_vec()];
+    if size > 0. {
+        let (a, b, v) = (2., 2. + size / (major + minor), size / minor);
+        let w = [
+            s.round(major + minor, 0., a, b),
+            s.edge(across(b), 0., v),
+            s.round(major + minor * v.cos(), minor * v.sin(), a, b),
+            s.edge(across(a), 0., v),
+        ];
+        loops.extend(vec![hole(w); 2]);
+    }
+    let surface = Surface::Torus {
+        frame: upright([0.; 3]),
+        major,
+        minor,
+    };
+    s.face(surface.clone(), loops);
+    let back = vec![(high, true), (inner, true), (low, false), (inner, false)];
+    s.face(surface, vec![back]);
+    s.build()
+}
+
+/// The face's area vector, out of the solid as its sense says.
+fn outward(part: &Part, face: usize) -> V3 {
+    let [_, _, x, y, z] = part.net_face_terms(face).unwrap();
+    let sense = if part.faces[face].reversed { -1. } else { 1. };
+    [x, y, z].map(|c| sense * c)
+}
+
+/// The area of a [`skin`] of width 1.
+fn skin_area(length: f64, gap: f64) -> f64 {
+    let a = 2. * length;
+    (a * a.hypot(gap) + gap * gap * (a / gap).asinh()) / (2. * a)
+}
+
+/// A block 60 x 20 x 20 with a slot 50 deep, `gap` wide at its mouth and running to nothing.
+/// The slot's one face starts its loop at edge `start`.
+fn slotted(gap: f64, start: usize) -> Part {
+    let (l, x, w, h) = (100., 60., 20., 20.);
+    let base = 0.5 * (h - gap);
+    let mut s = Shell::default();
+    let [near, far] = [0., w].map(|y| s.edge(spline(2, fold([l, 0.], gap, base, y)), 0., 1.));
+    let [a, b] = [0., w].map(|y| [[0., y, base], [0., y, base + gap]]);
+    let p = |x: f64, y: f64, z: f64| [x, y, z];
+    s.polygon(
+        &[p(0., 0., 0.), p(0., w, 0.), p(x, w, 0.), p(x, 0., 0.)],
+        0.,
+    );
+    s.polygon(&[p(0., 0., h), p(x, 0., h), p(x, w, h), p(0., w, h)], 0.);
+    s.polygon(&[p(x, 0., 0.), p(x, w, 0.), p(x, w, h), p(x, 0., h)], 0.);
+    s.polygon(&[p(0., 0., 0.), a[0], b[0], p(0., w, 0.)], 0.);
+    s.polygon(&[a[1], p(0., 0., h), p(0., w, h), b[1]], 0.);
+    let front = [p(0., 0., 0.), p(x, 0., 0.), p(x, 0., h), p(0., 0., h)];
+    let mut uses: Uses = (0..3).map(|i| s.line(front[i], front[i + 1], 0.)).collect();
+    uses.extend([s.line(front[3], a[1], 0.), (near, false)]);
+    uses.push(s.line(a[0], front[0], 0.));
+    s.flat([front[0], front[1], front[3]], uses);
+    let back = [p(x, w, 0.), p(0., w, 0.), p(0., w, h), p(x, w, h)];
+    let mut uses = vec![s.line(back[0], back[1], 0.), s.line(back[1], b[0], 0.)];
+    uses.extend([(far, true), s.line(b[1], back[2], 0.)]);
+    uses.extend([s.line(back[2], back[3], 0.), s.line(back[3], back[0], 0.)]);
+    s.flat([back[0], back[1], back[3]], uses);
+    let mut uses = vec![(near, true), s.line(a[1], b[1], 0.), (far, false)];
+    uses.push(s.line(b[0], a[0], 0.));
+    uses.rotate_left(start);
+    s.face(skin([l, 0.], gap, base, [0., w]), vec![uses]);
+    s.closed()
+}
+
+fn all(part: &Part) -> Vec<usize> {
+    (0..part.faces.len()).collect()
+}
+
+fn close(got: f64, want: f64, relative: f64) {
+    assert!((got - want).abs() <= relative * want.abs(), "{got} {want}");
+}
+
+/// How the shell closes.
+fn closing(part: &Part) -> Closing<'_> {
+    part.closing(&all(part)).unwrap()
+}
+
+/// What the shell is left open by, and its strips' area if they close it, as shares of its area.
+fn shares(part: &Part) -> (f64, Option<f64>) {
+    let shell = closing(part);
+    let extent: f64 = shell.strips.iter().map(|(_, s)| s.extent).sum();
+    let strips = shell.closes.then_some(extent / shell.area);
+    (shell.left / shell.area, strips)
+}
+
+/// Refused in public, and nowhere else.
+fn refused(part: &Part) {
+    assert_eq!(part.shell_mass(&all(part)), None);
+    refused_solid(part);
+    assert!(part.shell_mass_open_ok(&all(part)).is_some());
+    assert!(part.solid_mass_open_ok(0).is_some());
+    assert!(part.volume_centroid_for_frame().is_some());
+}
+
+fn refused_solid(part: &Part) {
+    assert_eq!(part.solid_mass(0), None);
+    assert_eq!(part.volume_centroid(), None);
+    assert_eq!(part.solid_inertia(0), None);
+    assert!(part.solid_volume_refused(0));
+}
+
+fn answered(part: &Part, volume: f64, relative: f64) {
+    close(part.shell_mass(&all(part)).unwrap().0, volume, relative);
+    close(part.solid_mass(0).unwrap().0, volume, relative);
+    close(part.volume_centroid().unwrap().0, volume, relative);
+    close(part.solid_inertia(0).unwrap().volume, volume, relative);
+    assert!(!part.solid_volume_refused(0));
+}
+
+/// For parts another fix may cure: a right answer is as good as none.
+fn right_or_refused(part: &Part, volume: f64, area: Option<f64>) {
+    let mass = part.solid_mass(0);
+    let centroid = part.volume_centroid().map(|c| c.0);
+    let inertia = part.solid_inertia(0).map(|i| i.volume);
+    let volumes = [mass.map(|m| m.0), centroid, inertia];
+    assert!(volumes.iter().all(|v| v.is_some() == mass.is_some()));
+    for got in volumes.into_iter().flatten() {
+        close(got, volume, 1e-6);
+    }
+    if let (Some((_, got)), Some(area)) = (mass, area) {
+        close(got, area, 1e-6);
+    }
+}
+
+#[test]
+fn an_open_shell_is_refused_on_every_path_without_strips() {
+    answered(&cylinder(1., Fault::default()), VOLUME, 1e-9);
+    answered(&torus(0.), 180. * PI * PI, 1e-9);
+    let size = window(20. * OPEN_SHELL, AREA);
+    let once = &[(3., size, 1)][..];
+    let twice = &[(3., size, 2)][..];
+    let cut = |caps: f64, windows| {
+        let fault = Fault {
+            caps: [caps; 2],
+            windows,
+            ..Default::default()
+        };
+        cylinder(1., fault)
+    };
+    for (path, part, strips) in [
+        // The window's edges are used once.
+        ("edge use", cut(0., once), 0),
+        // Every edge is paired, and each copy is its edge.
+        ("nothing to close", cut(0., twice), 0),
+        // The rims' strips are real, but the shell stays open at the window.
+        ("rejected", cut(1e-6, twice), 2),
+        // Neither half shows a direction.
+        (
+            "undecided",
+            torus(window(20. * OPEN_SHELL, 120. * PI * PI)),
+            0,
+        ),
+    ] {
+        let shell = closing(&part);
+        assert!(!shell.closes, "{path}");
+        assert_eq!(shell.strips.len(), strips, "{path}");
+        assert!(shell.left > 10. * OPEN_SHELL * shell.area, "{path}");
+        refused(&part);
+        for face in all(&part) {
+            assert!(part.face_mass(face).is_some(), "{path}");
+            assert!(part.face_moments(face).is_some(), "{path}");
+        }
+    }
+}
+
+#[test]
+fn the_openness_limit_is_free_of_scale_and_placement() {
+    let (s, c) = 0.7f64.sin_cos();
+    let far = [[c, -s, 0., 4e3], [0., 0., -1., -7e3], [s, c, 0., 2e3]];
+    for k in [1e-2, 1., 1e2] {
+        for (share, open) in [(0.9, false), (1.1, true)] {
+            let share = share * OPEN_SHELL;
+            let fault = Fault {
+                windows: &[(3., window(share, AREA), 1)],
+                ..Default::default()
+            };
+            let part = cylinder(k, fault);
+            let mut at = far;
+            at.iter_mut().for_each(|row| row[3] *= k);
+            for part in [part.transformed(&at).unwrap(), part] {
+                close(shares(&part).0, share, 1e-2);
+                if open {
+                    refused(&part);
+                } else {
+                    answered(&part, VOLUME * k.powi(3), 10. * OPEN_SHELL);
+                }
+            }
+        }
+    }
+}
+
+/// The bottom rim's strip closes the gap to the side, but a window stays open.
+fn flared(strips: f64, left: f64) -> Part {
+    cylinder(
+        1.,
+        Fault {
+            flare: strips * AREA / (10. * PI),
+            windows: &[(3., window(0.5 * left, AREA), 2)],
+            ..Default::default()
+        },
+    )
+}
+
+#[test]
+fn applied_strips_may_not_leave_the_shell_open() {
+    // They halve the opening and more, which is all that accepting them asks.
+    let part = flared(20. * OPEN_SHELL, 5. * OPEN_SHELL);
+    let (left, strips) = shares(&part);
+    assert!(left > OPEN_SHELL && left < 0.5 * strips.unwrap());
+    refused(&part);
+}
+
+#[test]
+fn applied_strips_must_close_all_but_a_share_of_themselves() {
+    for (share, open) in [(0.9, false), (1.1, true)] {
+        let strips = 5. * OPEN_SHELL;
+        let part = flared(strips, share * LEFT_BY_STRIPS * strips);
+        let (left, extent) = shares(&part);
+        // The shell's own limit would let either through.
+        assert!(left < OPEN_SHELL && left > LEFT_BY_INTEGRALS);
+        close(left / extent.unwrap(), share * LEFT_BY_STRIPS, 1e-2);
+        if open {
+            refused(&part);
+        } else {
+            answered(&part, VOLUME, 10. * strips);
+        }
+    }
+    // The same share, all of it of the size of the integrals' own error, says nothing.
+    let strips = 5. * LEFT_BY_INTEGRALS;
+    let part = flared(strips, 5. * LEFT_BY_STRIPS * strips);
+    let (left, extent) = shares(&part);
+    assert!(left > 2. * LEFT_BY_STRIPS * extent.unwrap());
+    answered(&part, VOLUME, 10. * strips);
+}
+
+/// The strip round a whole rim, between two parallel copies of it, has true area, but an area
+/// vector of nearly zero. Measured by vectors, these strips would leave a third of themselves.
+#[test]
+fn a_whole_rims_strips_count_with_their_true_area() {
+    let (flare, left) = (15. * LEFT_BY_INTEGRALS, 5. * LEFT_BY_INTEGRALS);
+    let part = cylinder(
+        1.,
+        Fault {
+            caps: [1e-5; 2],
+            flare: flare * AREA / (10. * PI),
+            windows: &[(3., window(0.5 * left, AREA), 2)],
+        },
+    );
+    let shell = closing(&part);
+    assert!(shell.closes && shell.left > LEFT_BY_INTEGRALS * shell.area);
+    let vectors: f64 = shell.strips.iter().map(|(_, s)| geom::norm(s.area)).sum();
+    assert!(shell.left > 5. * LEFT_BY_STRIPS * vectors);
+    answered(&part, VOLUME, 1e-5);
+}
+
+/// Known misses. Two windows facing opposite ways have area vectors that cancel, in one
+/// connected shell, so the shell measures closed and keeps a volume that is wrong.
+///
+/// Nor is a face seen that is off its edges, for its strips close it: the solid's area is then
+/// wrong by theirs.
+///
+/// And a slot's lost face leaves open only its mouth, gap x width, over the area of all other
+/// faces: [`slotted`] in a block 300 x 20 x 100 is 5.3e-6 open at a gap of 0.02 and 1.3e-6 at
+/// 0.005. The volumes are 7.4e-6 and 1.9e-6 too small, and the area 2.6%.
+#[test]
+fn openings_that_cancel_are_not_seen() {
+    let size = window(20. * OPEN_SHELL, AREA);
+    let fault = Fault {
+        windows: &[(3., size, 1), (3. + PI, size, 1)],
+        ..Default::default()
+    };
+    let part = cylinder(1., fault);
+    assert!(shares(&part).0 < 1e-3 * OPEN_SHELL);
+    let volume = part.solid_mass(0).unwrap().0;
+    assert!((volume - VOLUME).abs() > OPEN_SHELL * volume);
+}
+
+/// A 30 x 20 x 40 block with a slot 10 wide, 5 long and 20 deep, its back wall the last face.
+#[test]
+fn a_block_missing_its_slots_back_wall_is_refused() {
+    let y = |y: f64, l: &[[f64; 2]]| l.iter().map(|&[x, z]| [x, y, z]).collect();
+    let x = |x: f64, l: &[[f64; 2]]| l.iter().map(|&[y, z]| [x, y, z]).collect();
+    let z = |z: f64, l: &[[f64; 2]]| l.iter().map(|&[x, y]| [x, y, z]).collect();
+    #[rustfmt::skip]
+    let top = [[0., 0.], [10., 0.], [10., 5.], [20., 5.], [20., 0.], [30., 0.], [30., 20.], [0., 20.]];
+    #[rustfmt::skip]
+    let front = [[0., 0.], [30., 0.], [30., 40.], [20., 40.], [20., 20.], [10., 20.], [10., 40.], [0., 40.]];
+    let mut faces: Vec<Vec<V3>> = vec![
+        z(40., &top),
+        z(0., &[[0., 0.], [0., 20.], [30., 20.], [30., 0.]]),
+        y(0., &front),
+        y(20., &[[0., 0.], [0., 40.], [30., 40.], [30., 0.]]),
+        x(0., &[[0., 0.], [0., 40.], [20., 40.], [20., 0.]]),
+        x(30., &[[0., 0.], [20., 0.], [20., 40.], [0., 40.]]),
+        x(10., &[[0., 20.], [5., 20.], [5., 40.], [0., 40.]]),
+        x(20., &[[0., 20.], [0., 40.], [5., 40.], [5., 20.]]),
+        z(20., &[[10., 0.], [20., 0.], [20., 5.], [10., 5.]]),
+        y(5., &[[10., 20.], [20., 20.], [20., 40.], [10., 40.]]),
+    ];
+    answered(&polyhedron(&faces, 0.), 23000., 1e-12);
+    faces.pop();
+    let part = polyhedron(&faces, 0.);
+    refused(&part);
+    close(part.face_mass(0).unwrap()[0], 550., 1e-12);
+    // However the part is copied, moved (the second time far enough for inertia to rebase it),
+    // budgeted, reordered or viewed.
+    let by = |x: f64| [[1., 0., 0., x], [0., 1., 0., -7.], [0., 0., 1., 9.]];
+    let order: Vec<_> = (0..part.faces.len()).rev().collect();
+    for copy in [
+        part.fresh_copy(),
+        part.with_integration_budget(u64::MAX),
+        part.with_faces_in_order(&order).unwrap(),
+        part.transformed(&by(5.)).unwrap(),
+        part.transformed(&by(3e7)).unwrap(),
+        part.transformed_carrying_integrals(&by(5.)).unwrap(),
+        part.into_recognition_part(),
+    ] {
+        refused(&copy);
+        let open = copy.solid_mass_open_ok(0).unwrap().0;
+        close(open, 22909.090909, 1e-6);
+        refused(&copy.into_recognition_part());
+    }
+}
+
+/// Two neighbours bridge the corner the edges leave out each in its own plane, so a right
+/// solid measures open by the square of the gap, as its volume is out.
+#[test]
+fn edges_stopping_short_of_their_vertices_keep_their_volume() {
+    for gap in [1e-9, 1e-7, 1e-5, 1e-3] {
+        let part = polyhedron(&tetrahedron(), gap);
+        assert!(shares(&part).0 <= 0.2 * gap * gap + 1e-14, "{gap}");
+        answered(&part, 1., gap * gap + 1e-12);
+    }
+}
+
+/// A cube whose top is trimmed by the file's parameter curve, bowed off the edge that its
+/// front, projecting it, keeps. The two faces really are open, and the strips close them, so
+/// even far over the limit before them the volume stays.
+#[test]
+fn a_stored_trim_beside_a_projected_edge_is_closed_by_its_strips() {
+    let bow = 50. * OPEN_SHELL;
+    let mut faces = cube(0.5);
+    // The top's first edge runs along x.
+    faces.swap(0, 4);
+    let mut part = polyhedron(&faces, 0.).with_file_pcurves(
+        Default::default(),
+        Default::default(),
+        (1., 1.),
+        Some(2. * bow),
+    );
+    let row = |x: f64| vec![[x, -0.5, 0.5], [x, 0.5, 0.5]];
+    let knots = vec![0., 0., 1., 1.];
+    let poles = vec![row(-0.5), row(0.5)];
+    let top = NurbsSurface::new(1, 1, poles, vec![vec![1.; 2]; 2], knots.clone(), knots);
+    part.faces[0].surface = Surface::Freeform {
+        kind: "BSPLINE",
+        surface: Box::new(top.unwrap()),
+    };
+    let trim = RawCurve2d::BSpline {
+        degree: 2,
+        points: vec![[0., 0.], [0.5, bow], [1., 0.]],
+        multiplicities: vec![3, 3],
+        knots: vec![0., 1.],
+        weights: None,
+    };
+    part.measure_trims
+        .insert(0, Some((TrimCarrier::Faces(vec![0]), trim)));
+    close(part.face_mass(0).unwrap()[0], 1. - bow / 3., 1e-9);
+    // The cube has area 6.
+    assert!(bow / 18. > 2. * OPEN_SHELL && shares(&part).1.is_some());
+    answered(&part, 1., 1e-9);
+}
+
+/// The import turns an inside-out solid, or a void, round by the sign of its volume. An open
+/// one still has that.
+#[test]
+fn open_shells_are_still_repaired() {
+    // Each is refused by one rule: the shell's opening, its strips' leftover.
+    let little = 0.5 * OPEN_SHELL;
+    for (rule, sound) in [
+        ("open", open_tetrahedron(10. * OPEN_SHELL)),
+        ("leftover", loose_tetrahedron(little, 36. * little, 0.)),
+    ] {
+        let (left, strips) = shares(&sound);
+        assert_eq!(left > OPEN_SHELL, rule == "open", "{rule}: {left}");
+        assert_eq!(strips.is_some(), rule == "leftover", "{rule}");
+        assert_eq!(closing(&sound).strips.is_empty(), rule == "open", "{rule}");
+        refused(&sound);
+        for wires in [true, false] {
+            let mut part = sound.fresh_copy();
+            part.reverse_faces(&all(&sound), wires);
+            assert!(part.solid_mass_open_ok(0).unwrap().0 < 0., "{rule}");
+            let part = part.repair_inverted_shells();
+            assert_eq!(
+                part.input_repairs(),
+                ["solid 0: inverted closed shell repaired"],
+                "{rule} {wires}"
+            );
+            for face in all(&part) {
+                let (got, want) = (outward(&part, face), outward(&sound, face));
+                assert!(geom::dist(got, want) < 1e-9, "{rule} {wires} face {face}");
+            }
+            assert!(part.solid_mass_open_ok(0).unwrap().0 > 0., "{rule}");
+            refused(&part);
+        }
+    }
+
+    let block = polyhedron(&cube(40.), 0.);
+    let inner: Vec<_> = (6..10).collect();
+    let part = with_void(block, open_tetrahedron(10. * OPEN_SHELL));
+    assert!(part.shell_mass_open_ok(&inner).unwrap().0 > 0.);
+    let part = part.repair_inverted_shells();
+    let repaired = ["solid 0: wrongly oriented void shell reversed"];
+    assert_eq!(part.input_repairs(), repaired);
+    assert!(part.shell_mass_open_ok(&inner).unwrap().0 < 0.);
+    // The void is open and has no volume of its own, but the solid it is in hardly is.
+    assert!(shares(&part).0 < OPEN_SHELL);
+    assert_eq!(part.shell_mass(&inner), None);
+    answered(&part, 80f64.powi(3) - 1., 1e-7);
+}
+
+/// Two voids open opposite ways leave the solid, taken as one shell, closed.
+#[test]
+fn what_a_solids_shells_leave_open_does_not_cancel() {
+    for (share, refuse) in [(0.5, false), (2., true)] {
+        // Two of area 9 in a block of 2400.
+        let open = share * OPEN_SHELL * 2418. / 18.;
+        let gap = (10. * open).sqrt();
+        let void = |way: f64| {
+            let place = |p: &V3| geom::scale(geom::add(*p, [1.; 3]), way);
+            let faces = tetrahedron().map(|corners| {
+                let mut corners: Vec<_> = corners.iter().map(place).collect();
+                // Turned through the origin it looks inwards already.
+                if way > 0. {
+                    corners.reverse();
+                }
+                corners
+            });
+            polyhedron(&faces, gap)
+        };
+        let block = polyhedron(&cube(10.), 0.);
+        let part = with_void(with_void(block, void(1.)), void(-1.));
+        let part = part.with_declared_voids(vec![vec![4, 4]]);
+        let closing = |faces: std::ops::Range<usize>| {
+            let shell = part.closing(&faces.collect::<Vec<_>>()).unwrap();
+            shell.left / shell.area
+        };
+        assert!(closing(0..14) < 1e-12);
+        let each = 0.5 * share * OPEN_SHELL * 2418. / 9.;
+        for void in [closing(6..10), closing(10..14)] {
+            close(void, each, 0.3);
+        }
+        assert_eq!(part.solid_volume_refused(0), refuse);
+        assert_eq!(part.solid_mass(0).is_some(), !refuse);
+        assert_eq!(part.volume_centroid().is_some(), !refuse);
+    }
+}
+
+/// The swept faces cross their axis inside a knot span, and an edge beside it is projected
+/// onto the wrong sheet: the volume was 3.7e-5 too small, with every strip negligible.
+#[test]
+fn a_ball_swung_across_its_axis_is_right_or_refused() {
+    let step = include_bytes!("../../../tests/fixtures/ball_swung_across_axis.step");
+    let part = crate::step::read_step(step).unwrap();
+    // From ball_swung_across_axis.py's `exact`, independent of this kernel.
+    right_or_refused(&part, 119.4566835363, None);
+    assert!((0..5).all(|face| part.face_mass(face).is_some()));
+}
+
+/// The slot's face measured nearly nothing: its edges' second legs were projected onto the
+/// first, 0.05 or less away. The volume was up to 6.5e-4 too large, the area a quarter short.
+#[test]
+fn a_folded_slot_is_right_or_refused() {
+    for gap in [0.05, 0.02, 0.005] {
+        for start in [0, 1] {
+            let part = slotted(gap, start);
+            let skin = 20. * skin_area(100., gap);
+            let area = 2400. + 2. * (1200. - 100. * gap / 3.) + 400. + 20. * (20. - gap) + skin;
+            right_or_refused(&part, 24000. - 2000. * gap / 3., Some(area));
+        }
+    }
+}

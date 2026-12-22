@@ -44,10 +44,27 @@ pub(crate) struct Strip {
     /// Whether the copy's greatest distance from the edge's 3D curve is within the round-off of
     /// the strip's world coordinates: the copy is the edge, and its strip is noise.
     negligible: bool,
+    /// Its true area: `area` can cancel, as it does round a circular rim.
+    extent: f64,
     /// The round-off its world coordinates leave in its area vector: their round-off times the
     /// copy's length.
     slack: f64,
 }
+
+/// A published shell is refused where the area vector it is left with, after its strips if they
+/// were applied, is more than this share of its area. A closed one has none. Kept parts leave at
+/// most 4.2e-7; swept balls 7e-3 to 2e-5 wrong leave 4.8e-3 to 3.0e-5. PROVISIONAL: 1e-6 is the
+/// other candidate, and between the two sit `varying_pitch_sweep` at 1.4e-6, its volume 1.8e-6
+/// off, and one bench gear at 5.6e-6, with nothing to judge it by.
+pub(super) const OPEN_SHELL: f64 = 1e-5;
+/// Applied strips must close what they set out to close: they may leave at most this share of
+/// their own area. PROVISIONAL: right parts leave at most 2.3% (a loft from a square to a round,
+/// far below the next limit; others 0.4%), a fin 9e-6 off leaves 7%, and thin blades 0.1% or
+/// more off leave 16% and up. This does not dilute on a large solid.
+const LEFT_BY_STRIPS: f64 = 0.03;
+/// The share of the shell's area below which that ratio means nothing. A well-closed part's
+/// leftover and its strips are both of the size of the integrals' 1e-9 relative target.
+const LEFT_BY_INTEGRALS: f64 = 1e-9;
 
 /// One face's strips, per loop, per edge use in the loop's order; `None` where the copy the
 /// face integrated cannot be rebuilt.
@@ -56,6 +73,22 @@ pub(crate) struct FaceStrips(pub(crate) Vec<Vec<Option<Strip>>>);
 
 /// A shell's closing strips, each with the sign that orients it outward.
 pub(super) type Closure<'a> = Vec<(f64, &'a Strip)>;
+
+/// The strips a shell has, whether they close it, and what is left open of `area` as published.
+struct Closing<'a> {
+    strips: Closure<'a>,
+    closes: bool,
+    left: f64,
+    area: f64,
+}
+
+/// The area of the strips applied to the shells, as a share of their own.
+fn applied_share(shells: &[Closing<'_>]) -> f64 {
+    let applied = shells.iter().filter(|shell| shell.closes);
+    let strips = applied.flat_map(|shell| &shell.strips);
+    let area: f64 = shells.iter().map(|shell| shell.area).sum();
+    strips.map(|(_, strip)| strip.extent).sum::<f64>() / area
+}
 
 impl Strip {
     /// ∫ q·n, q the point less `reference`.
@@ -121,6 +154,7 @@ impl Strip {
         let (mut area, mut first) = ([0.0; 3], [[0.0; 3]; 3]);
         let (mut second, mut third) = ([[[0.0; 3]; 3]; 3], [[0.0; 3]; 3]);
         let mut reach = origin.iter().map(|x| x.abs()).fold(0.0, f64::max);
+        let mut extent = 0.0;
         for w in ts.windows(2) {
             let (half, centre) = (0.5 * (w[1] - w[0]), 0.5 * (w[1] + w[0]));
             // The embedded 10-point Gauss rule: the strip's flux is wanted to a few digits.
@@ -139,6 +173,7 @@ impl Strip {
                     let n = geom::scale(geom::cross(d, along), weight * ws);
                     let pn = geom::dot(p, n);
                     area = geom::add(area, n);
+                    extent += geom::norm(n);
                     for i in 0..3 {
                         for j in 0..3 {
                             first[i][j] += p[i] * n[j];
@@ -169,6 +204,7 @@ impl Strip {
             second,
             third,
             negligible: width <= ROUND_OFF * reach,
+            extent,
             slack: ROUND_OFF * reach * length,
         })
     }
@@ -427,6 +463,49 @@ impl Part {
     /// An edge whose two copies cannot both be rebuilt keeps its ribbon open, and the others
     /// close.
     pub(super) fn shell_closure(&self, faces: &[usize]) -> Option<Closure<'_>> {
+        let closing = self.closing(faces)?;
+        closing.closes.then_some(closing.strips)
+    }
+
+    /// Whether `faces` are too far from closed for their volume to be published: a solid's own by
+    /// its verdict, a single shell of it at its own scale.
+    pub(super) fn left_open(&self, faces: &[usize]) -> bool {
+        match faces.first().and_then(|&f| self.faces[f].solid) {
+            Some(solid) if self.solids[solid].faces.len() <= faces.len() => {
+                self.solid_left_open(solid)
+            }
+            _ => self.shells_left_open(&[faces]),
+        }
+    }
+
+    /// The solid is measured as one shell, and what its declared shells leave open must not
+    /// cancel in that.
+    pub(super) fn solid_left_open(&self, solid: usize) -> bool {
+        self.shells_left_open(&[&self.solids[solid].faces])
+            || self.declared_void_shells(solid) != 0
+                && self.volume_shells(solid).is_some_and(|(outer, voids)| {
+                    let shells: Vec<_> = std::iter::once(&outer).chain(&voids).collect();
+                    self.shells_left_open(&shells)
+                })
+    }
+
+    fn shells_left_open<S: AsRef<[usize]>>(&self, shells: &[S]) -> bool {
+        let closings = shells.iter().map(|faces| self.closing(faces.as_ref()));
+        let Some(closings) = closings.collect::<Option<Vec<_>>>() else {
+            return false;
+        };
+        let area: f64 = closings.iter().map(|shell| shell.area).sum();
+        let left = |applied: bool| {
+            let shells = closings.iter().filter(|shell| shell.closes || !applied);
+            shells.map(|shell| shell.left).sum::<f64>() / area
+        };
+        let share = applied_share(&closings);
+        left(false) > OPEN_SHELL || left(true) > (LEFT_BY_STRIPS * share).max(LEFT_BY_INTEGRALS)
+    }
+
+    /// The strips of the shell's edges, signed outward, whether or not they close it, and the
+    /// round-off in them all; `None` where the shell's structure or directions give no sign.
+    fn signed_strips(&self, faces: &[usize]) -> Option<(Closure<'_>, f64)> {
         let readings = self.loop_readings();
         // Ordered by edge, so the closure sums in the same order every time.
         let mut uses: std::collections::BTreeMap<usize, Vec<(usize, usize, usize, bool)>> =
@@ -512,6 +591,11 @@ impl Part {
             .filter(|(_, _, strip)| !strip.negligible)
             .map(|(_, sign, strip)| (way * sign, strip))
             .collect();
+        Some((closure, slack))
+    }
+
+    fn closing(&self, faces: &[usize]) -> Option<Closing<'_>> {
+        let (strips, slack) = self.signed_strips(faces).unwrap_or_default();
         // The strips must close the shell: its area vector, which a closed surface has zero,
         // at least halves, or ends within 1e-11 of the shell's area (where the faces' own
         // round-off is as large as the strips) or within the round-off the strips' world
@@ -526,11 +610,20 @@ impl Part {
             open = geom::add(open, geom::scale([nx, ny, nz], sense));
             total += area.abs();
         }
-        let closed = closure.iter().fold(open, |sum, &(sign, strip)| {
+        let closed = strips.iter().fold(open, |sum, &(sign, strip)| {
             geom::add(sum, geom::scale(strip.area, sign))
         });
         let (open, closed) = (geom::norm(open), geom::norm(closed));
-        let closes = closed <= 0.5 * open || closed <= 1e-11 * total || closed <= slack;
-        (!closure.is_empty() && closes).then_some(closure)
+        let closes = !strips.is_empty()
+            && (closed <= 0.5 * open || closed <= 1e-11 * total || closed <= slack);
+        Some(Closing {
+            strips,
+            closes,
+            left: if closes { closed } else { open },
+            area: total,
+        })
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -135,6 +135,44 @@ pub(super) fn cube(c: f64) -> Vec<Vec<V3>> {
         .collect()
 }
 
+/// Of volume 1. Its corner faces meet at the origin.
+pub(super) fn tetrahedron() -> [Vec<V3>; 4] {
+    let [o, a, b, c] = [[0.; 3], [3., 0., 0.], [0., 2., 0.], [0., 0., 1.]];
+    [vec![o, b, a], vec![o, a, c], vec![a, b, c], vec![b, o, c]]
+}
+
+/// [`tetrahedron`] whose edges stop so far short of its corners that it is open by about `open`
+/// of its area, though every edge is still paired.
+pub(super) fn open_tetrahedron(open: f64) -> Part {
+    polyhedron(&tetrahedron(), (10. * open).sqrt())
+}
+
+/// [`tetrahedron`] left open by `open` of its area, 9, because two edges stop short of the corner
+/// they meet at, on the side face. The front face keeps whole edges, to show the strips' way.
+/// The edge along x bows `bow` into the bottom face, off the front one, and the slanted face's
+/// plane is `lift` beyond its rim.
+pub(super) fn loose_tetrahedron(open: f64, bow: f64, lift: f64) -> Part {
+    let mut s = Shell::default();
+    let faces = tetrahedron();
+    if bow > 0. {
+        // Half its height is how far a parabola's middle pole takes it.
+        let (a, b) = (faces[1][0], faces[1][1]);
+        let edge = s.edge(spline(2, vec![a, [1.5, 2. * bow, 0.], b]), 0., 1.);
+        let ends = (s.vertex(a), s.vertex(b));
+        s.lines.push((ends.0, ends.1, edge));
+    }
+    // The side face loses a corner of sine 1/sqrt(5).
+    let gap = (18. * 5f64.sqrt() * open).sqrt();
+    let [corner, foot, top] = [faces[3][0], faces[3][1], faces[3][2]];
+    s.line(corner, foot, gap);
+    s.line(corner, top, gap);
+    faces.iter().for_each(|corners| s.polygon(corners, 0.));
+    if let Surface::Plane { frame } = &mut s.faces[2].surface {
+        frame.origin = geom::add(frame.origin, geom::scale(frame.z, lift));
+    }
+    s.build()
+}
+
 /// A parabola from x = 0 to a bend at about x = `length` / 2 and back to x = `short`, `gap`
 /// higher, at `y`: x = 2 length u(1 - u), z = gap u where `short` is 0.
 pub(super) fn fold([length, short]: [f64; 2], gap: f64, base: f64, y: f64) -> Vec<V3> {
