@@ -7,6 +7,7 @@ use serde::Serialize;
 use super::Context;
 use super::evidence::{self, EvidenceStatus, Occurrence};
 use super::graph::normal;
+use super::policy::smooth_arc_chord;
 use super::regions::length_tolerance;
 use crate::kernel::brep::{Arc, Part};
 use crate::kernel::geom::{self, Curve, Surface, V3};
@@ -184,9 +185,11 @@ fn from_round(part: &Part, face: usize) -> Option<Occurrence<VChannel>> {
         return None;
     }
     let edges = part.face_edges(face);
-    let (lines, ends): (Vec<usize>, Vec<usize>) = edges
+    let (mut lines, ends): (Vec<usize>, Vec<usize>) = edges
         .into_iter()
         .partition(|&e| matches!(part.edges[e].curve, Curve::Line { .. }));
+    // The run is measured on the first spring edge, whichever edge starts the loop.
+    lines.sort_unstable();
     let (&[la, lb], 2) = (&lines[..], ends.len()) else {
         return None;
     };
@@ -209,7 +212,7 @@ fn from_round(part: &Part, face: usize) -> Option<Occurrence<VChannel>> {
     let length = geom::norm(delta);
     let axis = geom::unit(delta)?;
     let tolerance = length_tolerance(&[length, radius]);
-    if geom::norm(geom::cross(axis, frame.z)) > 1e-9
+    if geom::norm(geom::cross(axis, frame.z)) > smooth_arc_chord()
         || (geom::dist(eb.start, eb.end) - length).abs() > tolerance
     {
         return None;
@@ -528,5 +531,154 @@ mod tests {
         let mut convex = Part::new(part.faces.clone(), part.edges.clone(), part.solids.clone());
         convex.faces[5].reversed = !convex.faces[5].reversed;
         assert!(discover(&Context::new(&convex), &[]).is_empty());
+    }
+
+    /// A 60 x 20 plate with a right-angled V notch whose trough is an R2 round, all times
+    /// *size*, extruded 4. The round's axis is tilted by *tilt* and the two spring edges'
+    /// far ends move across the round by *shift* of their length, as in a STEP file, where
+    /// surfaces and edges are supplied separately.
+    fn rounded_v(size: f64, tilt: [f64; 2], shift: [f64; 2], start: usize) -> Part {
+        use crate::kernel::brep::{Edge, Face, Loop};
+        use crate::kernel::geom::Frame;
+        use crate::kernel::sampling::sample_edge;
+        let r = 2_f64;
+        let half = r / 2_f64.sqrt();
+        let points = [
+            [0., 0.],
+            [60., 0.],
+            [60., 20.],
+            [40., 20.],
+            [30. + half, 10. + half],
+            [30. - half, 10. + half],
+            [20., 20.],
+            [0., 20.],
+        ]
+        .map(|[x, y]| [x * size, y * size, 0.]);
+        let centre = [30. * size, (10. + 2. * half) * size, 0.];
+        let up = [0., 0., 1.];
+        let edges = (0..points.len())
+            .map(|i| {
+                let j = (i + 1) % points.len();
+                let (start, end) = (points[i], points[j]);
+                let (curve, same_sense) = if i == 4 {
+                    let frame = Frame::new(centre, [1., 0., 0.], [0., 1., 0.], up);
+                    (
+                        Curve::Circle {
+                            frame,
+                            radius: r * size,
+                        },
+                        false,
+                    )
+                } else {
+                    (
+                        Curve::Line {
+                            origin: start,
+                            dir: geom::sub(end, start),
+                        },
+                        true,
+                    )
+                };
+                let samples = sample_edge(&curve, start, end, same_sense, false);
+                Edge::new(curve, start, end, (i, j), same_sense, samples)
+            })
+            .collect();
+        let plane = Frame::new([0.; 3], [1., 0., 0.], [0., 1., 0.], up);
+        let sheet = Face::new(
+            Surface::Plane { frame: plane },
+            vec![Loop::new((0..points.len()).map(|e| (e, true)).collect())],
+        );
+        let sheet = Part::new(vec![sheet], edges, vec![]);
+        let part =
+            crate::kernel::sweep::extrude_face(&sheet, 0, [0.; 3], [0., 0., 4. * size]).unwrap();
+        let (mut faces, mut edges) = (part.faces.clone(), part.edges.clone());
+        let round = (0..faces.len())
+            .find(|&f| matches!(faces[f].surface, Surface::Cylinder { .. }))
+            .unwrap();
+        let Surface::Cylinder { frame, .. } = &mut faces[round].surface else {
+            unreachable!()
+        };
+        let mut middle = centre;
+        middle[2] = 2. * size;
+        frame.z = geom::unit([tilt[0], tilt[1], 1.]).unwrap();
+        frame.y = geom::unit(geom::cross(frame.z, frame.x)).unwrap();
+        frame.x = geom::cross(frame.y, frame.z);
+        // Its origin is far from the part, on the tilted axis through the round's middle.
+        frame.origin = geom::add(middle, geom::scale(frame.z, 500.));
+        let rails: Vec<_> = part
+            .face_edges(round)
+            .into_iter()
+            .filter(|&e| matches!(edges[e].curve, Curve::Line { .. }))
+            .collect();
+        for (&rail, shift) in rails.iter().zip(shift) {
+            let edge = &edges[rail];
+            let (vertex, from) = if edge.end[2] > edge.start[2] {
+                (edge.vertices.1, edge.end)
+            } else {
+                (edge.vertices.0, edge.start)
+            };
+            let to = geom::add(from, [4. * size * shift, 0., 0.]);
+            for edge in &mut edges {
+                let last = edge.samples.len() - 1;
+                if edge.vertices.0 == vertex {
+                    (edge.start, edge.samples[0]) = (to, to);
+                }
+                if edge.vertices.1 == vertex {
+                    (edge.end, edge.samples[last]) = (to, to);
+                }
+                if let Curve::Line { origin, dir } = &mut edge.curve {
+                    (*origin, *dir) = (edge.start, geom::sub(edge.end, edge.start));
+                }
+            }
+        }
+        faces[round].loops[0].edges.rotate_left(start);
+        let part = Part::new(faces, edges, part.solids.clone());
+        assert!(part.solid_is_geometrically_valid(0));
+        part
+    }
+
+    #[test]
+    fn a_rounded_trough_allows_angular_noise_from_every_loop_start() {
+        // At the smallest size even the outside angles move nothing by a contact tolerance.
+        for (size, error, count) in [
+            (1., 0., 1),
+            (1., 3e-9, 1),
+            (1., -3e-9, 1),
+            (0.002, 3e-5, 1),
+            (0.002, 6e-5, 0),
+        ] {
+            for (tilt, shift) in [
+                ([error, 0.], [0.; 2]),
+                ([0., error], [0.; 2]),
+                ([0.; 2], [error; 2]),
+            ] {
+                let mut first = None;
+                for start in 0..4 {
+                    let part = rounded_v(size, tilt, shift, start);
+                    let found = discover(&Context::new(&part), &[]);
+                    let case =
+                        format!("size {size}, tilt {tilt:?}, shift {shift:?}, start {start}");
+                    assert_eq!(found.len(), count, "{case}");
+                    let Some(o) = found.first() else { continue };
+                    assert!((o.record.length - 4. * size).abs() < 1e-6, "{case}");
+                    assert!((o.record.depth - 10. * size).abs() < 1e-6, "{case}");
+                    assert!(
+                        (o.record.included_angle_degrees - 90.).abs() < 0.01,
+                        "{case}"
+                    );
+                    let first = first.get_or_insert_with(|| o.record.clone());
+                    assert_eq!(o.record, *first, "{case}");
+                }
+            }
+        }
+        // One noisy edge: whichever edge starts the loop.
+        for shift in [[3e-9, 0.], [0., 3e-9]] {
+            let found = [0, 1, 2, 3].map(|start| {
+                let part = rounded_v(1., [0.; 2], shift, start);
+                let found = discover(&Context::new(&part), &[]);
+                assert_eq!(found.len(), 1, "shift {shift:?}, start {start}");
+                found[0].record.clone()
+            });
+            assert!(found.iter().all(|r| *r == found[0]));
+        }
     }
 }
