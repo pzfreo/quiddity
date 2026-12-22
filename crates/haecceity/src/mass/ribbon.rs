@@ -76,16 +76,18 @@ pub(super) const REJECTED_STRIPS: f64 = 1e-4;
 /// Rejected strips that are worth more by the feet the faces' walks found are excused where those
 /// from the nearest feet, with what the false ones cost the faces, are not, and where the volume
 /// lacks no more than this share of itself by them. Their signs count in that: edges that stray
-/// opposite ways at two ends move the centre, and not the volume. A clean thin fold needs 6e-6.
+/// opposite ways at two ends move the centre, by up to 2.6e-5 of the width in a review's folds,
+/// and not the volume. A clean thin fold needs 6e-6.
 const EXCUSED_STRIPS: f64 = 1e-5;
 /// Strips close tolerance gaps. Applied ones may have at most this share of a solid's area, for a
 /// wider opening is a surface that is missing or misplaced, and strips that close it entirely
 /// leave nothing for the other rules to see: blades whose mouth is a plane off its own edges.
 ///
 /// The value was chosen by the owner, on 22 December 2026: a stricter one costs sound real parts
-/// their answer. Thin sheets that cross themselves lean on it alone, for their strips move no
-/// volume: of 68 made up, 12% to 60% wrong, 26 are published at 1/2,000, 42 at 1/1,000 and 52 at
-/// this. Do not loosen it without asking the owner and measuring those again.
+/// their answer, among 1,000 CAD models that are not public. Thin sheets that cross themselves
+/// lean on it alone, for their strips move no volume: of 68 made up, 12% to 60% wrong, 26 are
+/// published at 1/2,000, 42 at 1/1,000 and 52 at this. Do not loosen it without asking the owner
+/// and measuring those again.
 pub(super) const WIDE_STRIPS: f64 = 2e-3;
 /// The same for one shell of a solid, of its own area, and stricter: a cavity's volume is then
 /// open by up to 0.17%. A right part has a cavity of 27 mm³ at 6.7e-4.
