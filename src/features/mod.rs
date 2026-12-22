@@ -396,7 +396,7 @@ pub(crate) type RecessProjection = Option<
 
 /// `recognise` over one completed run.
 pub(crate) fn recognise_in(ctx: &Context<'_>, mut inventory: Inventory) -> Features {
-    let projection = project_recesses(ctx, &mut inventory);
+    let projection = published_recesses(ctx, &mut inventory);
     recognise_projected(ctx, inventory, projection)
 }
 
@@ -423,28 +423,6 @@ pub(crate) fn recognise_projected(
         Some(Ok(p)) => (p.section_recesses, p.refusals, p.patterns, None),
         Some(Err(e)) => (Vec::new(), Vec::new(), Vec::new(), Some(e)),
         None => (Vec::new(), Vec::new(), Vec::new(), None),
-    };
-    let unmeasured: BTreeSet<usize> = unmeasured_faces(ctx.part).into_iter().collect();
-    let (section_recesses, patterns) = if unmeasured.is_empty()
-        || !section_recesses.iter().any(|r| {
-            r.evidence()
-                .defining_faces()
-                .iter()
-                .any(|f| unmeasured.contains(f))
-        }) {
-        (section_recesses, patterns)
-    } else {
-        // Patterns name recesses by index; with a recess dropped they are dropped too.
-        let kept: Vec<_> = section_recesses
-            .into_iter()
-            .filter(|r| {
-                !r.evidence()
-                    .defining_faces()
-                    .iter()
-                    .any(|f| unmeasured.contains(f))
-            })
-            .collect();
-        (kept, Vec::new())
     };
     let defining = section_recesses
         .iter()
@@ -802,6 +780,25 @@ pub(crate) fn project_recesses(ctx: &Context<'_>, inventory: &mut Inventory) -> 
         _ => {}
     }
     inventory.physical.failures = failures;
+    projection
+}
+
+/// The projected section recesses to publish, in the recognition and in the evidence: those with
+/// every defining face measured.
+pub(crate) fn published_recesses(ctx: &Context<'_>, inventory: &mut Inventory) -> RecessProjection {
+    let mut projection = project_recesses(ctx, inventory);
+    if let Some(Ok(p)) = &mut projection {
+        let unmeasured: BTreeSet<usize> = unmeasured_faces(ctx.part).into_iter().collect();
+        let found = p.section_recesses.len();
+        p.section_recesses.retain(|r| {
+            let mut faces = r.evidence().defining_faces().iter();
+            !faces.any(|f| unmeasured.contains(f))
+        });
+        if p.section_recesses.len() < found {
+            // Patterns name recesses by index; with a recess dropped they are dropped too.
+            p.patterns.clear();
+        }
+    }
     projection
 }
 

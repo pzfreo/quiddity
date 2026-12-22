@@ -253,7 +253,7 @@ pub(crate) fn project_inventory<'p>(
 ) -> Result<RecognitionEvidence<'p>, EvidenceViewError> {
     // The shared boundary records returned errors as well as panics in the ledger.
     // A failed recess projection must not discard independent families' evidence.
-    let projection = features::project_recesses(ctx, &mut inventory);
+    let projection = features::published_recesses(ctx, &mut inventory);
     // Step levels and risers are completed after reconciliation (`other_axis_levels`): read
     // them from the same publication the recognition document makes.
     let recognised = features::recognise_projected(ctx, inventory.clone(), projection.clone());

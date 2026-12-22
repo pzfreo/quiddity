@@ -465,3 +465,31 @@ fn a_refused_plane_is_still_a_host() {
         "{kept:?} {measured:?}"
     );
 }
+
+/// A section recess that a refused face defines is in neither document. The evidence still had it,
+/// accepted, where the recognition left it out.
+#[test]
+fn a_refused_face_takes_its_recess_out_of_the_evidence_too() {
+    for (file, budget) in [
+        ("parts/d11127fa3f888a5a.step.gz", 1800),
+        ("parts/e1da410e93e1147c.step.gz", 2100),
+    ] {
+        let path = fixture(file);
+        let part = read_step_file(&path).unwrap();
+        let recesses = |budget: Option<u64>| {
+            let evidence = quiddity::evidence_with(&part, false, &options(budget)).unwrap();
+            let of = |family: &str| family == "section_recesses";
+            let features = evidence.features.into_iter().filter(|f| of(&f.family));
+            let records = document(&path, budget).records.into_iter();
+            let records = records.filter(|r| of(&r.family)).map(|r| r.faces);
+            let faces: Vec<_> = features.map(|f| f.defining_faces).collect();
+            (faces, records.collect::<Vec<_>>())
+        };
+        let (evidence, recognition) = recesses(None);
+        assert!(!evidence.is_empty(), "{file}");
+        assert_eq!(evidence, recognition, "{file}");
+        let (evidence, recognition) = recesses(Some(budget));
+        assert!(recognition.is_empty(), "{file}: {recognition:?}");
+        assert_eq!(evidence, recognition, "{file}");
+    }
+}
