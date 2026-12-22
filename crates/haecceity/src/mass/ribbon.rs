@@ -69,6 +69,17 @@ const LEFT_BY_INTEGRALS: f64 = 1e-9;
 /// moved the volume, by more than this share in all, the shell alone is not trusted either. Their
 /// signs are left out: a blade loose at both ends has strips that nearly cancel, 8.9e-4 off.
 pub(super) const REJECTED_STRIPS: f64 = 1e-4;
+/// Strips close tolerance gaps. Applied ones may have at most this share of a solid's area, for a
+/// wider opening is a surface that is missing or misplaced, and strips that close it entirely
+/// leave nothing for the other rules to see: blades whose mouth is a plane off its own edges.
+///
+/// The value was chosen by the owner. Strips that follow each edge along its own leg lean on it:
+/// of 4,482 made-up solids 30 are published wrong with it, at most 1.6e-5 off, and 70 without,
+/// up to 3.0e-5. Do not loosen it without measuring that again.
+pub(super) const WIDE_STRIPS: f64 = 5e-4;
+/// The same for one shell of a solid, of its own area: a cavity's volume is then open by up to
+/// 0.17%. A right part has a cavity of 27 mm³ at 6.7e-4.
+pub(super) const WIDE_STRIPS_OF_A_SHELL: f64 = 1e-3;
 
 /// One face's strips, per loop, per edge use in the loop's order; `None` where the copy the
 /// face integrated cannot be rebuilt.
@@ -478,22 +489,23 @@ impl Part {
             Some(solid) if self.solids[solid].faces.len() <= faces.len() => {
                 self.solid_left_open(solid)
             }
-            _ => self.shells_left_open(&[faces]),
+            Some(_) => self.shells_left_open(&[faces], WIDE_STRIPS_OF_A_SHELL),
+            None => self.shells_left_open(&[faces], WIDE_STRIPS),
         }
     }
 
     /// The solid is measured as one shell, and what its declared shells leave open must not
     /// cancel in that.
     pub(super) fn solid_left_open(&self, solid: usize) -> bool {
-        self.shells_left_open(&[&self.solids[solid].faces])
+        self.shells_left_open(&[&self.solids[solid].faces], WIDE_STRIPS)
             || self.declared_void_shells(solid) != 0
                 && self.volume_shells(solid).is_some_and(|(outer, voids)| {
                     let shells: Vec<_> = std::iter::once(&outer).chain(&voids).collect();
-                    self.shells_left_open(&shells)
+                    self.shells_left_open(&shells, WIDE_STRIPS)
                 })
     }
 
-    fn shells_left_open<S: AsRef<[usize]>>(&self, shells: &[S]) -> bool {
+    fn shells_left_open<S: AsRef<[usize]>>(&self, shells: &[S], wide: f64) -> bool {
         let closings = shells.iter().map(|faces| self.closing(faces.as_ref()));
         let Some(closings) = closings.collect::<Option<Vec<_>>>() else {
             return false;
@@ -505,6 +517,7 @@ impl Part {
         };
         let share = applied_share(&closings);
         left(false) > OPEN_SHELL
+            || share > wide
             || left(true) > (LEFT_BY_STRIPS * share).max(LEFT_BY_INTEGRALS)
             || self.rejected_strips_matter(shells, &closings)
     }

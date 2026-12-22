@@ -135,6 +135,15 @@ pub(super) fn cube(c: f64) -> Vec<Vec<V3>> {
         .collect()
 }
 
+/// [`cube`] whose first face's plane is `off` beyond the edges it is bounded by.
+pub(super) fn shifted_top(c: f64, off: f64) -> Part {
+    let mut part = polyhedron(&cube(c), 0.);
+    if let Surface::Plane { frame } = &mut part.faces[0].surface {
+        frame.origin = geom::add(frame.origin, geom::scale(frame.z, off));
+    }
+    part.fresh_copy()
+}
+
 /// Of volume 1. Its corner faces meet at the origin.
 pub(super) fn tetrahedron() -> [Vec<V3>; 4] {
     let [o, a, b, c] = [[0.; 3], [3., 0., 0.], [0., 2., 0.], [0., 0., 1.]];

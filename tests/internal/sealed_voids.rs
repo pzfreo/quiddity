@@ -353,3 +353,69 @@ fn a_refused_skin_costs_neither_the_frame_nor_the_body_keys() {
     assert!(records.iter().any(|r| r.0 == "step_levels"), "{records:?}");
     assert_eq!(found(&part.transformed(&turn).unwrap()).1, records);
 }
+
+/// The same with a fin 1 thick, whose skin is sound, and one plane moved off its edges: the
+/// solid's bottom, or an end of the cavity.
+#[test]
+fn a_cavity_is_found_where_a_shell_is_left_open() {
+    let path = common::fixtures().join("fin_beside_cavity.step");
+    let text = std::fs::read_to_string(path).unwrap();
+    // The fin lies within 0.025 of z = 25, and nothing else near it.
+    let thicker = |line: &str| {
+        let (start, z) = line.strip_suffix("));")?.rsplit_once(',')?;
+        let z: f64 = z.parse().ok()?;
+        let near = start.contains("CARTESIAN_POINT") && (z - 25.).abs() < 0.03;
+        near.then(|| format!("{start},{:?}));", 25. + 20. * (z - 25.)))
+    };
+    let lines = text
+        .lines()
+        .map(|line| thicker(line).unwrap_or(line.to_owned()));
+    let sound = lines.collect::<Vec<_>>().join("\n");
+    let cases = [
+        ("neither", "", "", true),
+        (
+            "bottom",
+            "#114 = CARTESIAN_POINT('',(0.,0.,0.));",
+            "#114 = CARTESIAN_POINT('',(0.,0.,-1.));",
+            true,
+        ),
+        (
+            "cavity",
+            "#261 = CARTESIAN_POINT('',(-25.,10.,30.));",
+            "#261 = CARTESIAN_POINT('',(-25.,10.,30.5));",
+            false,
+        ),
+    ];
+    for (moved, from, to, measured) in cases {
+        let text = sound.replace(from, to);
+        assert_eq!(text != sound, moved != "neither");
+        let part = quiddity::kernel::step::read_step(text.as_bytes()).unwrap();
+        assert!(
+            (0..part.faces.len()).all(|f| part.face_mass(f).is_some()),
+            "{moved}"
+        );
+        assert_eq!(part.solid_mass(0).is_some(), moved == "neither", "{moved}");
+        let document = recognition::document(
+            &quiddity::correspondence::recognise(&part),
+            part.faces.len(),
+        );
+        let voids: Vec<_> = document
+            .records
+            .iter()
+            .filter(|r| r.family == "interior_voids")
+            .collect();
+        assert_eq!(voids.len(), 1, "{moved}");
+        assert_eq!(voids[0].faces, [8, 9, 10], "{moved}");
+        assert_eq!(
+            voids[0].parameters["volume_method"], "closed_shell",
+            "{moved}"
+        );
+        // A number that cannot be trusted is not given.
+        let volume = voids[0].parameters["estimated_volume"].as_f64();
+        assert_eq!(volume.is_some(), measured, "{moved}");
+        assert!(
+            volume.is_none_or(|v| (v - 160. * std::f64::consts::PI).abs() < 1e-9),
+            "{moved}"
+        );
+    }
+}

@@ -417,11 +417,33 @@ fn rejected_strips_may_not_be_worth_much() {
     }
 }
 
+/// A face whose plane is off its edges is joined to them by strips that leave nothing open, but
+/// they are as good a guess as any at where the solid ends.
+#[test]
+fn strips_may_not_be_wide() {
+    let c = 20.;
+    for (share, refuse) in [(0.9, false), (1.1, true)] {
+        // The top's four strips, 2c long, against six sides of 4c^2.
+        let off = share * WIDE_STRIPS * 3. * c;
+        for off in [off, -off] {
+            let part = shifted_top(c, off);
+            let (left, strips) = shares(&part);
+            assert!(left < 1e-12, "{left}");
+            close(strips.unwrap(), share * WIDE_STRIPS, 1e-6);
+            if refuse {
+                refused(&part);
+            } else {
+                answered(&part, 4. * c * c * (2. * c + off), 1e-12);
+            }
+        }
+    }
+}
+
 /// Known misses. Two windows facing opposite ways have area vectors that cancel, in one
 /// connected shell, so the shell measures closed and keeps a volume that is wrong.
 ///
-/// Nor is a face seen that is off its edges, for its strips close it: the solid's area is then
-/// wrong by theirs.
+/// Nor is a face seen that is off its edges by less than [`WIDE_STRIPS`] allows: the solid's area
+/// may then be that share wrong.
 ///
 /// And a slot's lost face leaves open only its mouth, gap x width, over the area of all other
 /// faces: [`slotted`] in a block 300 x 20 x 100 is 5.3e-6 open at a gap of 0.02 and 1.3e-6 at
@@ -622,6 +644,20 @@ fn what_a_solids_shells_leave_open_does_not_cancel() {
         assert_eq!(part.solid_volume_refused(0), refuse);
         assert_eq!(part.solid_mass(0).is_some(), !refuse);
         assert_eq!(part.volume_centroid().is_some(), !refuse);
+    }
+}
+
+/// A cavity's own volume is held to its own area, and the solid's to the whole.
+#[test]
+fn a_cavitys_wide_strips_withhold_its_volume_and_not_the_solids() {
+    for (share, refuse) in [(0.9, false), (1.1, true)] {
+        let off = share * WIDE_STRIPS_OF_A_SHELL * 3.;
+        let mut void = shifted_top(1., off);
+        void.reverse_faces(&all(&void), true);
+        let part = with_void(polyhedron(&cube(10.), 0.), void);
+        let inner: Vec<_> = (6..12).collect();
+        assert_eq!(part.shell_mass(&inner).is_none(), refuse);
+        answered(&part, 8000. - 4. * (2. + off), 1e-9);
     }
 }
 

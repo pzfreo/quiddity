@@ -670,7 +670,8 @@ fn strips_with_no_second_sheet_nearby_do_not_move() {
 /// A peg of radius `r` from z = 0 to `h` under a cap of a sphere about the origin's axis, their
 /// common rim drawn `gap` wider. The cylinder's copy of the rim is its own circle at z = h, the
 /// sphere's the circle in line with the rim from the sphere's centre, and the solid's profile
-/// runs from one to the rim and on to the other.
+/// runs from one to the rim and on to the other. At a gap of 0.05 the strips are 5e-3 of the
+/// solid's area: they close it as exactly, but are too wide for its volume to be published.
 #[test]
 fn a_rim_off_a_cylinder_and_a_sphere_is_closed_to_both() {
     let (r, h, ball) = (5.0f64, 10.0, 8.0f64);
@@ -678,7 +679,7 @@ fn a_rim_off_a_cylinder_and_a_sphere_is_closed_to_both() {
     let centre = h - below;
     let pi = std::f64::consts::PI;
     let mut check = Check::default();
-    for gap in [1e-6, 1e-3, 0.05, -0.05] {
+    for gap in [1e-6, 1e-3, 4e-3, -4e-3, 0.05, -0.05] {
         let mut s = Step::default();
         let (x, up) = ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
         let circle = |s: &mut Step, radius: f64, z: f64| {
@@ -713,7 +714,8 @@ fn a_rim_off_a_cylinder_and_a_sphere_is_closed_to_both() {
         let frustum = pi * (z - h) * ((r + gap).powi(2) + (r + gap) * rho + rho * rho) / 3.0;
         let top = centre + ball - z;
         let volume = pi * r * r * h + frustum + pi * top * top * (3.0 * ball - top) / 3.0;
-        let (got, _) = part.solid_mass(0).expect("a volume");
+        let (got, _) = part.solid_mass_open_ok(0).expect("a volume");
+        assert_eq!(part.solid_mass(0).is_none(), gap.abs() > 0.01, "rim {gap}");
         check.relative(
             &format!("rim {gap} wide of a peg and its ball"),
             got,
