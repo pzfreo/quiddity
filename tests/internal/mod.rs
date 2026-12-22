@@ -14,6 +14,8 @@ mod corpus;
 mod correspondence;
 #[path = "cylindrical_profiles.rs"]
 mod cylindrical_profiles;
+#[path = "edge_walls.rs"]
+mod edge_walls;
 #[path = "effective_surfaces.rs"]
 mod effective_surfaces;
 #[path = "evidence.rs"]

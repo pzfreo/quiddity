@@ -187,7 +187,7 @@ fn closes_convexly(part: &Part, run: V3, start: usize, from: usize, via: usize) 
 
 /// The share of a wall's width that a bevel's leg along it must take before the wall's far end
 /// is asked to meet a perpendicular wall or another bevel.
-const POLYGON_SIDE_SHARE: f64 = 1. / 3.;
+pub(super) const POLYGON_SIDE_SHARE: f64 = 1. / 3.;
 
 /// A flat of a polygonal section is not a chamfer of its neighbours. Two walls and the bevel
 /// between them are read as a chamfered corner only when each wall's far end also meets a

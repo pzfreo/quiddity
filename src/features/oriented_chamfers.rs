@@ -389,6 +389,31 @@ pub fn discover(
             .iter()
             .any(|&f| bevels.contains(&f) && area(f) < area(bevel))
     });
+    // A plain wall between two edge breaks reads the same way (#676). It is dropped only when both
+    // its supports are bevels and each takes no more than the polygon rule's share of its width:
+    // nearer in size, the faces alone do not say which are the breaks.
+    // From the narrowest up, so that a wall already dropped is not another face's break. A bevel
+    // whose width is unknown is neither.
+    let mut widths: Vec<_> = found
+        .iter()
+        .filter_map(|(_, record, bevel, _, supports)| {
+            let across = cross(record.run, unit_plane_normal(part, *bevel)?);
+            let (lo, hi) = part.extent_along(&[*bevel], across);
+            Some((hi - lo, *bevel, *supports))
+        })
+        .collect();
+    widths.sort_by(|a, b| py::order(a.0, b.0));
+    let mut walls: Vec<usize> = vec![];
+    for &(width, bevel, supports) in &widths {
+        let limit = super::chamfers::POLYGON_SIDE_SHARE * width;
+        let edge_break = |support: usize| {
+            !walls.contains(&support) && widths.iter().any(|w| w.1 == support && w.0 <= limit)
+        };
+        if supports.into_iter().all(edge_break) {
+            walls.push(bevel);
+        }
+    }
+    found.retain(|f| !walls.contains(&f.2));
     // Body keys need every solid's exact mass, so they are only computed for parts with records.
     let keys = if found.is_empty() {
         vec![]
