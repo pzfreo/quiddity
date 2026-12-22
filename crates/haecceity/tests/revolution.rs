@@ -135,6 +135,143 @@ ENDSEC;\nEND-ISO-10303-21;\n",
     }
 }
 
+/// #830. Both profiles are radius-5 arcs with centre 3 from the axis. For the lemon,
+/// integrate 2π(5 cos θ − 3) 5 dθ from the rim (#73) to the pole at sin θ = 4/5.
+/// The bow covers π radians of the apple, so its curved area is
+/// 5π(8 + 6 acos(−3/5)), excluding the four plane faces.
+#[test]
+fn revolution_area_is_independent_of_the_first_edge_at_a_pole() {
+    for (name, expected) in [
+        ("lemon_tip.step", 0.000_694_470_011_731_561_8),
+        ("bow_apple_noisy.step", 334.356_322_838_788_2),
+    ] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name);
+        let source = std::fs::read_to_string(path).unwrap();
+        // These fixtures have one EDGE_LOOP per line. Include the last start too,
+        // so all three starts of the cap and all four of the bow are exercised.
+        for start in ["original", "one", "half", "last"] {
+            let mut text = String::new();
+            for line in source.lines() {
+                if let Some((prefix, list)) = line.split_once("EDGE_LOOP('',(") {
+                    let mut edges: Vec<_> = list.strip_suffix("));").unwrap().split(',').collect();
+                    let n = edges.len();
+                    if n >= 3 {
+                        edges.rotate_left(match start {
+                            "one" => 1,
+                            "half" => n / 2,
+                            "last" => n - 1,
+                            _ => 0,
+                        });
+                    }
+                    text.push_str(&format!("{prefix}EDGE_LOOP('',({}));", edges.join(",")));
+                } else {
+                    text.push_str(line);
+                }
+                text.push('\n');
+            }
+            let part = haecceity::read_step(text.as_bytes()).unwrap();
+            let [area, _] = part
+                .face_mass(0)
+                .unwrap_or_else(|| panic!("{name} {start}: refused"));
+            close(&format!("{name} {start}"), area, expected);
+        }
+    }
+}
+
+/// #830. A point on a seam is as near from either end of the chart, so neither round-off nor a
+/// seam drawn within the file's tolerance may move it across: `stretched_sphere` is a whole
+/// ellipsoid bounded by its seam used both ways, and a retry kept on any smaller distance
+/// scattered the seam over both ends and read the face as a plane. Its seam ellipse is also
+/// tilted here, always by less than the file declares; a tolerance capped at 1e-7 mm scatters
+/// the last. (Tilted by 3e-9 rad about its other axis the seam still jumps, and one start gets
+/// a wrong label, both as before #830: probably #604, the seam placed twice at one end.) None
+/// of these faces is a plane, cylinder, cone or sphere.
+#[test]
+fn round_off_does_not_move_a_seam_or_relabel_its_face() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let ellipsoid = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/brep-conformance/stretched_sphere.step.gz");
+    let mut source = String::new();
+    std::io::Read::read_to_string(
+        &mut flate2::read::GzDecoder::new(std::fs::File::open(ellipsoid).unwrap()),
+        &mut source,
+    )
+    .unwrap();
+    const DECLARED: &str = "LENGTH_MEASURE(1.E-7)";
+    let normal =
+        "#49=DIRECTION('',(0.050185389210593456,-0.09080856246789074,-0.9946030523240397));";
+    let tilted = |by: f64, [x, y, z]: [f64; 3]| {
+        let n = [
+            0.050185389210593456 + by * x,
+            -0.09080856246789074 + by * y,
+            -0.9946030523240397 + by * z,
+        ];
+        let [x, y, z] = n;
+        source.replace(normal, &format!("#49=DIRECTION('',({x:?},{y:?},{z:?}));"))
+    };
+    // About the ellipse's reference direction (#50).
+    let axis = [
+        0.9850022593803729,
+        0.16910560621945964,
+        0.034261391692537814,
+    ];
+    let mut cases = vec![source.clone()];
+    for (radians, declared) in [
+        (-3e-8, "1.E-7"),
+        (3e-9, "1.E-7"),
+        (3e-8, "1.E-7"),
+        (-3e-5, "1.E-4"),
+    ] {
+        let text = tilted(radians, axis);
+        assert_ne!(text, source);
+        assert!(text.contains(DECLARED));
+        cases.push(text.replace(DECLARED, &format!("LENGTH_MEASURE({declared})")));
+    }
+    for (case, text) in cases.iter().enumerate().flat_map(|(i, text)| {
+        let turned = text.replace("EDGE_LOOP('',(#272,#273))", "EDGE_LOOP('',(#273,#272))");
+        assert_ne!(&turned, text);
+        [
+            (format!("case {i}"), text.clone()),
+            (format!("case {i} turned"), turned),
+        ]
+    }) {
+        let part = haecceity::read_step(text.as_bytes()).unwrap();
+        let [seam] = part.uv_loops(0).unwrap() else {
+            panic!("{case}: one loop")
+        };
+        // The chart's u runs from 0 to 1.
+        assert!(
+            seam.points
+                .windows(2)
+                .all(|w| (w[1].0 - w[0].0).abs() < 0.5),
+            "{case}: the seam jumps across the chart"
+        );
+        // Right, but for now by luck: both uses of the seam stand at one end (#604).
+        assert!(part.recovered(0).is_none(), "{case}");
+    }
+    // A loose declaration must not stop the lemon's rim, 0.01 mm off, from crossing.
+    let lemon = std::fs::read_to_string(fixtures.join("lemon_tip.step")).unwrap();
+    assert!(lemon.contains(DECLARED) && lemon.contains("(#69,#88,#89)"));
+    for loop_edges in ["(#69,#88,#89)", "(#88,#89,#69)", "(#89,#69,#88)"] {
+        let text = lemon
+            .replace(DECLARED, "LENGTH_MEASURE(1.E-2)")
+            .replace("(#69,#88,#89)", loop_edges);
+        let part = haecceity::read_step(text.as_bytes()).unwrap();
+        let [area, _] = part.face_mass(0).expect("measured at 0.01 mm");
+        close(loop_edges, area, 0.000_694_470_011_731_561_8);
+    }
+    for name in [
+        "lemon_tip.step",
+        "bow_apple_noisy.step",
+        "spheroid_cap_rim.step",
+    ] {
+        let part = haecceity::read_step_file(&fixtures.join(name)).unwrap();
+        assert!(part.recovered(0).is_none(), "{name}");
+    }
+}
+
 #[test]
 fn revolution_shafts_and_cone_have_analytic_mass_and_moments() {
     for (name, volume, area, centroid) in [
@@ -1032,12 +1169,13 @@ fn a_paraboloid_tip_and_a_half_lemon_have_their_exact_mass() {
     // `bow_apple_noisy.step` (README): one apple face over two 90° sectors, its loop reaching
     // each pole twice, off by up to 1e-10. Its edge leaving a pole was inverted from the
     // previous edge's angle there, a quarter turn and more away, and its first node fell on a
-    // wrong point (6e-6 of the volume, #659): it must have its own mass, or none. (40-digit
-    // closed forms, README.)
-    if let Some((volume, area)) = at("bow_apple_noisy.step").solid_mass(0) {
-        close("bow apple: volume", volume, 768.870_163_820_388_1);
-        close("bow apple: area", area, 603.786_066_397_606_3);
-    }
+    // wrong point (6e-6 of the volume, #659). Closing the turn at the first edge instead
+    // of between sectors then refused this start (#830). See README for the closed forms.
+    let (volume, area) = at("bow_apple_noisy.step")
+        .solid_mass(0)
+        .expect("the bow apple has a mass");
+    close("bow apple: volume", volume, 768.870_163_820_388_1);
+    close("bow apple: area", area, 603.786_066_397_606_3);
     // `crescent_225.step` (README): the lemon's arc out from pole to pole and back on a second
     // arc, of radius ρ' = √(3.3² + 16) about a centre 3.3 from the axis, one face, revolved 225°
     // with no noise. A point half a millimetre from a pole on one sheet was inverted onto the
