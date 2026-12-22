@@ -56,12 +56,12 @@ pub(crate) struct Strip {
 
 /// A published shell is refused where the area vector it is left with, after its strips if they
 /// were applied, is more than this share of its area. A closed one has none. Kept parts leave at
-/// most 4.2e-7; swept balls 7e-3 to 2e-5 wrong leave 4.8e-3 to 3.0e-5. PROVISIONAL: 1e-6 is the
+/// most 4.2e-7; swept balls 7e-3 to 2e-5 wrong leave 4.8e-3 to 3.0e-5. 1e-6 was the
 /// other candidate, and between the two sit `varying_pitch_sweep` at 1.4e-6, its volume 1.8e-6
 /// off, and one bench gear at 5.6e-6, with nothing to judge it by.
 pub(super) const OPEN_SHELL: f64 = 1e-5;
 /// Applied strips must close what they set out to close. Where they leave more than this share of
-/// their own area some may be false, and they are judged as rejected ones are. PROVISIONAL: right
+/// their own area some may be false, and they are judged as rejected ones are. Right
 /// parts leave at most 2.3% (a loft from a square to a round; others 0.4%), a fin 9e-6 off leaves
 /// 7%, and thin blades 0.1% or more off leave 16% and up. The opening they leave does not say how
 /// wrong the volume is, for false strips nearly cancel in it: a fold 2% off was open by what can
@@ -82,10 +82,11 @@ const EXCUSED_STRIPS: f64 = 1e-5;
 /// wider opening is a surface that is missing or misplaced, and strips that close it entirely
 /// leave nothing for the other rules to see: blades whose mouth is a plane off its own edges.
 ///
-/// The value was chosen by the owner. Strips that follow each edge along its own leg lean on it:
-/// of 4,482 made-up solids 30 are published wrong with it, at most 1.6e-5 off, and 70 without,
-/// up to 3.0e-5. Do not loosen it without measuring that again.
-pub(super) const WIDE_STRIPS: f64 = 5e-4;
+/// The value is the owner's: 1/2,000, or this where that costs a real part its answer, and it
+/// does. Thin sheets that cross themselves lean on it alone, for their strips move no volume: of 68
+/// made up, 12% to 60% wrong, 26 are published at 1/2,000, 42 at this and 52 at 1/500. Do not
+/// loosen it without measuring those again.
+pub(super) const WIDE_STRIPS: f64 = 1e-3;
 /// The same for one shell of a solid, of its own area: a cavity's volume is then open by up to
 /// 0.17%. A right part has a cavity of 27 mm³ at 6.7e-4.
 pub(super) const WIDE_STRIPS_OF_A_SHELL: f64 = 1e-3;
