@@ -318,6 +318,14 @@ impl Part {
         let surface = translated_surface(world, origin)?;
         let curve = translated_curve(&ed.curve, origin);
         let spans = closed_spans(&surface);
+        // A walk that does not run from end to end is not the edge's. (A moved part keeps its
+        // walks, and its edges' ends are found again to round-off.)
+        let near = |a: f64, b: f64| (a - b).abs() <= 1e-9 * (t1 - t0).abs();
+        let walk = walk.filter(|panels| {
+            let joined = panels.windows(2).all(|w| w[0].ends.1 == w[1].ends.0);
+            let ends = panels.first().zip(panels.last());
+            joined && ends.is_some_and(|(a, b)| near(a.ends.0, t0) && near(b.ends.1, t1))
+        });
         let ts = match trim {
             _ if let Some(walk) = walk => std::iter::once(walk.first()?.ends.0)
                 .chain(walk.iter().map(|p| p.ends.1))
@@ -400,7 +408,11 @@ impl Part {
             // its false strips can cancel in the test of whether they close the shell. The walk
             // may have settled there too, so a point on the edge comes before either.
             let (found, motion) = match &mut walked {
-                Some(nodes) => nodes.next().map(|m| (m.1, Some(m.2)))?,
+                Some(nodes) => {
+                    let &(at, q, motion) = nodes.next()?;
+                    debug_assert!(near(at, t));
+                    (q, Some(motion))
+                }
                 None => (foot(&surface, spans, c, hint, None)?, None),
             };
             let at = on_edge(world, spans, ed.curve.value(t), found, tolerance);

@@ -5,9 +5,10 @@ use haecceity::{Part, geom, read_step};
 
 type P = [f64; 3];
 
-/// STEP text, one entity a line, and each edge's uses by the faces.
+/// STEP text, one entity a line, each edge's uses by the faces, and where the part's origin lies,
+/// if it is moved; then it is also [`turned`].
 #[derive(Default)]
-struct Step(Vec<String>, Vec<(String, bool)>);
+struct Step(Vec<String>, Vec<(String, bool)>, Option<P>);
 
 impl Step {
     fn add(&mut self, entity: String) -> String {
@@ -16,6 +17,7 @@ impl Step {
     }
 
     fn point(&mut self, p: P) -> String {
+        let p = self.2.map_or(p, |origin| geom::add(turned(p), origin));
         self.add(format!("CARTESIAN_POINT('',{})", list(&p)))
     }
 
@@ -25,6 +27,7 @@ impl Step {
     }
 
     fn direction(&mut self, d: P) -> String {
+        let d = self.2.map_or(d, |_| turned(d));
         self.add(format!("DIRECTION('',{})", list(&d)))
     }
 
@@ -147,6 +150,15 @@ impl Step {
         text += "ENDSEC;\nEND-ISO-10303-21;\n";
         read_step(text.as_bytes()).unwrap()
     }
+}
+
+/// `p` turned by 2 radians about (1, 2, 2).
+fn turned(p: P) -> P {
+    let axis = [1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0];
+    let (sin, cos) = 2.0f64.sin_cos();
+    let along = geom::scale(axis, geom::dot(axis, p) * (1.0 - cos));
+    let across = geom::scale(geom::cross(axis, p), sin);
+    geom::add(geom::add(geom::scale(p, cos), across), along)
 }
 
 /// A STEP real has a decimal point, which Rust leaves out of 1e-7.
@@ -460,6 +472,136 @@ fn a_blade_loose_at_both_ends_is_refused() {
     }
 }
 
+/// A closed profile in (x, z), a cubic spline out and one back with a straight line after each,
+/// swept by `width` along y, its origin at `place`. The edges of one cap leave the splines by up
+/// to `gap`. With weights 1, `w`, `w`², ... the surfaces are the same at another speed where a
+/// spline is a single cubic.
+fn prism([out, back]: [&[[f64; 2]]; 2], w: f64, width: f64, gap: f64, place: P) -> Part {
+    let mut s = Step(Vec::new(), Vec::new(), Some(place));
+    let at = |[x, z]: [f64; 2], y: f64| [x, y, z];
+    let corners = [out[0], *out.last().unwrap(), back[0], *back.last().unwrap()];
+    let knots = |points: &[[f64; 2]]| {
+        let spans = points.len() - 3;
+        let mult = |k: usize| if k == 0 || k == spans { 4 } else { 1 };
+        let knots = (0..=spans).map(|k| (mult(k), k as f64 / spans as f64));
+        knots.collect::<Vec<_>>()
+    };
+    let ends = [0.0, width].map(|y| corners.map(|c| s.vertex(at(c, y))));
+    let rails: Vec<_> = (0..4)
+        .map(|i| {
+            let line = s.line(at(corners[i], 0.0), at(corners[i], width));
+            s.edge(&ends[0][i], &ends[1][i], &line)
+        })
+        .collect();
+    let mut rims = [Vec::new(), Vec::new()];
+    for (side, y) in [0.0, width].into_iter().enumerate() {
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            let curve = if i % 2 == 0 {
+                let points = if i == 0 { out } else { back };
+                let last = points.len() - 1;
+                let off = |k: usize| {
+                    if side == 1 || k == 0 || k == last {
+                        0.0
+                    } else {
+                        gap
+                    }
+                };
+                let curve = points.iter().enumerate();
+                let curve: Vec<P> = curve.map(|(k, &[x, z])| at([x, z + off(k)], y)).collect();
+                s.spline(3, &curve, &vec![1.0; last + 1], &knots(points))
+            } else {
+                s.line(at(corners[i], y), at(corners[j], y))
+            };
+            let edge = s.edge(&ends[side][i], &ends[side][j], &curve);
+            rims[side].push(edge);
+        }
+    }
+    let mut faces = Vec::new();
+    for i in 0..4 {
+        let j = (i + 1) % 4;
+        // The profile runs with the material on its left in (x, z).
+        let round = [
+            (rims[0][i].as_str(), false),
+            (rails[i].as_str(), true),
+            (rims[1][i].as_str(), true),
+            (rails[j].as_str(), false),
+        ];
+        let (a, b) = (corners[i], corners[j]);
+        let (surface, same_sense) = if i % 2 == 0 {
+            let points = if i == 0 { out } else { back };
+            let weights: Vec<_> = (0..points.len()).map(|k| w.powi(k as i32)).collect();
+            let net: Vec<P> = points.iter().map(|&p| at(p, 0.0)).collect();
+            let across = [0.0, width, 0.0];
+            (s.swept(3, &net, &weights, &knots(points), across), false)
+        } else {
+            let normal = [b[1] - a[1], 0.0, a[0] - b[0]];
+            (s.plane(at(a, 0.0), normal, [0.0, 1.0, 0.0]), true)
+        };
+        faces.push(s.face(&surface, &[&round], same_sense));
+    }
+    for (side, y) in [0.0, width].into_iter().enumerate() {
+        let far = side == 1;
+        let mut round: Vec<_> = rims[side].iter().map(|e| (e.as_str(), !far)).collect();
+        if far {
+            round.reverse();
+        }
+        let normal = [0.0, if far { 1.0 } else { -1.0 }, 0.0];
+        let plane = s.plane([0.0, y, 0.0], normal, [1.0, 0.0, 0.0]);
+        faces.push(s.face(&plane, &[&round], true));
+    }
+    s.solid(&faces, 1e-5)
+}
+
+/// What a part answers does not depend on what it was asked first. Moments ask for a finer walk
+/// of a face's edges after its mass is settled, and far from the origin that walk may be given
+/// up halfway: the strips read it, and lost up to 6% of the volume.
+#[test]
+fn a_volume_does_not_depend_on_what_was_asked_first() {
+    let mut check = Check::default();
+    let mut noise = Noise(0x9e37_79b9_7f4a_7c15);
+    let mut between = |lo: f64, hi: f64| lo * (hi / lo).powf(0.5 * (noise.next() + 1.0));
+    let volume = |part: &Part| part.solid_mass(0).map_or(0.0, |(v, _)| v);
+    for k in 0..80 {
+        let l = between(15.0, 60.0);
+        let (g, width) = (l * between(0.005, 0.02), between(0.15, 0.5));
+        let gap = g * between(0.003, 0.05);
+        let place = [0; 3].map(|_| between(1e3, 6e3));
+        // A sheet folded like an S. Every fourth is a flat bar with a long wavy top instead, and
+        // every other sheet has uneven weights: both are integrated the other way round.
+        let mut out = vec![
+            [0.0, 0.0],
+            [1.6 * l, 0.2 * g],
+            [-0.6 * l, 1.2 * g],
+            [l, 1.4 * g],
+        ];
+        let mut back = [
+            [l + 0.3 * g, 1.8 * g],
+            [-0.6 * l, 1.9 * g],
+            [1.6 * l, 0.6 * g],
+            [-0.5 * g, 0.35 * g],
+        ];
+        if k % 4 == 3 {
+            let wave = |i: u32| [l * f64::from(i) / 79.0, 0.1 * g * f64::from(i % 3)];
+            out = (0..80).map(wave).collect();
+            back = [l, 0.7 * l, 0.3 * l, 0.0].map(|x| [x, 2.0 * g]);
+        }
+        let w = if k % 4 == 1 { 3.0 } else { 1.0 };
+        let build = || prism([&out, &back], w, width, gap, place);
+        let first = volume(&build());
+        let part = build();
+        part.volume_centroid();
+        for face in 0..part.faces.len() {
+            part.face_moments(face);
+        }
+        let then = volume(&part);
+        if first != 0.0 || then != 0.0 {
+            let what = format!("{k}: {l} long, {g} thick, {width} wide, {gap} loose, at {place:?}");
+            check.relative(&what, then, first, 1e-10);
+        }
+    }
+}
+
 /// Uniform on [−1, 1): xorshift64*.
 struct Noise(u64);
 
@@ -641,16 +783,8 @@ fn a_bore_with_wider_rims_keeps_its_strips() {
         for gap in [1e-5, 1e-3] {
             let part = widened_bore(gap, spline);
             let what = format!("spline {spline}, gap {gap}");
-            // (A strip takes the bore's own rim to run as fast as the edge, so its ring is π·gap²
-            // too large: a relative 3e-9 of this volume at the wider gap. Without strips the
-            // error is 3e-5.)
-            check.solid(
-                &what,
-                &part,
-                volume,
-                centre,
-                (1e-12 + 5e-3 * gap * gap, 1e-10),
-            );
+            // (Without strips the error is 3e-5.)
+            check.solid(&what, &part, volume, centre, (2e-11, 1e-10));
         }
     }
 }

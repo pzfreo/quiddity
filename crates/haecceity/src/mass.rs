@@ -4549,6 +4549,7 @@ impl Part {
             .then_some(mass);
             *observed = Some(FaceMass::legacy(mass));
             mass?;
+            net::settle_walks(face);
         }
         let mut floor = 1e-11 * passes.iter().map(|p| p.0.2).sum::<f64>();
         if let Some(boundary) = boundary {
@@ -5653,7 +5654,10 @@ impl Part {
                 }
                 WITNESS.with_borrow_mut(|all| all.as_mut().map(|all| all.insert((i, k), seen)));
             }
-            net::record_walk(face, i, k, panels);
+            // (A strip follows a trimmed edge's own curve.)
+            if trim.is_none() {
+                net::record_walk(face, i, k, panels);
+            }
             mass_estimate.0 = mass_estimate.0.max(edge_mass.0);
             mass_estimate.1 += edge_mass.1;
             add((sum, excess, size, walk.swept));
