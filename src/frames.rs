@@ -292,7 +292,7 @@ fn material_origin(part: &Part) -> Result<V3, FrameRefusal> {
     if part.solids.is_empty() {
         return Err(FrameRefusal::NoMaterial);
     }
-    let (mass, centre) = part.volume_centroid().ok_or_else(|| {
+    let (mass, centre) = part.volume_centroid_for_frame().ok_or_else(|| {
         // The volume needs every face of every solid.
         let refused = part
             .solids

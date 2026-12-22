@@ -3,7 +3,8 @@ use std::collections::BTreeSet;
 
 use super::common;
 use quiddity::features::{Context, hole_patterns, holes, interior_voids};
-use quiddity::kernel::geom::Surface;
+use quiddity::frames::RecordFrame;
+use quiddity::kernel::geom::{self, Surface};
 use quiddity::kernel::step::IDENTITY;
 use quiddity::recognition::{self, FaceAccounting};
 
@@ -309,4 +310,46 @@ fn a_cavity_is_found_beside_a_refused_skin() {
     assert!((round.diameter - 8.).abs() < 1e-12 && (round.length - 10.).abs() < 1e-12);
     // Its wall is no bore.
     assert!(holes::discover_verified(&ctx, &[]).unwrap().is_empty());
+}
+
+/// The part keeps its own frame and its bodies their keys, so its features do not depend on how
+/// it is placed, nor on a refused skin elsewhere.
+#[test]
+fn a_refused_skin_costs_neither_the_frame_nor_the_body_keys() {
+    let part = fin_beside_cavity();
+    let (s, c) = 0.7_f64.sin_cos();
+    let (t, d) = 0.4_f64.sin_cos();
+    let turn = [
+        [c, -s * d, s * t, 40.],
+        [s, c * d, -c * t, -70.],
+        [0., t, d, 20.],
+    ];
+    let found = |part: &quiddity::Part| {
+        let recognised = quiddity::correspondence::recognise(part);
+        let document = recognition::document(&recognised, part.faces.len());
+        let RecordFrame::Inferred(frame) = document.frame else {
+            panic!("{:?}", document.frame);
+        };
+        let records: Vec<_> = document
+            .records
+            .iter()
+            .map(|r| (r.family.to_string(), r.faces.clone()))
+            .collect();
+        let records_of = |r: &&recognition::Record| r.family != "unmeasured_face_refusals";
+        let mut features = document.records.iter().filter(records_of);
+        assert!(features.clone().count() > 1);
+        assert!(features.all(|r| !r.parameters["body_key"].is_null()));
+        (frame, records)
+    };
+    let (frame, records) = found(&part);
+    // Before the skin was refused; the middle of the block, but for the fin.
+    let origin = [-24.995580198109618, 10., 25.];
+    assert!(
+        geom::dist(frame.origin, origin) < 1e-6,
+        "{:?}",
+        frame.origin
+    );
+    assert_eq!(part.volume_centroid(), None);
+    assert!(records.iter().any(|r| r.0 == "step_levels"), "{records:?}");
+    assert_eq!(found(&part.transformed(&turn).unwrap()).1, records);
 }

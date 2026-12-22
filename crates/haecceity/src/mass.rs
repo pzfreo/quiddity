@@ -2448,6 +2448,9 @@ impl Part {
     /// the origin, #616) leaves its coordinates' round-off times the solid's area above 1e-9
     /// of its volume.
     ///
+    /// `false` does not promise a volume: [`Part::solid_mass`] is also `None` where a face's mass
+    /// is refused or cannot be computed.
+    ///
     /// None of these is ever a correct answer. A built solid without declared voids, or one
     /// whose senses were changed after import, keeps its signed volume, negative for an
     /// inside-out shell.
@@ -2509,12 +2512,12 @@ impl Part {
             return true;
         };
         let tolerance = |area: f64| 1e-6 * area.powf(1.5);
-        let mut sum = match self.shell_mass(&outer) {
+        let mut sum = match self.shell_gauge(&outer) {
             Some((v, _)) => v,
             None => return true,
         };
         for faces in &voids {
-            match self.shell_mass(faces) {
+            match self.shell_gauge(faces) {
                 Some((v, a)) if v < -tolerance(a) => sum += v,
                 _ => return true,
             }
@@ -2722,8 +2725,15 @@ impl Part {
     /// Whether the solid's faces look outwards, by the sign of a volume that may itself be refused.
     #[doc(hidden)]
     pub fn solid_looks_outward(&self, solid: usize) -> bool {
+        self.solid_mass_for_key(solid).is_some_and(|(v, _)| v > 0.0)
+    }
+
+    /// A solid's volume and area to tell it from others by. They can be wrong where
+    /// [`Part::solid_mass`] refuses: never publish them as measurements.
+    #[doc(hidden)]
+    pub fn solid_mass_for_key(&self, solid: usize) -> Option<(f64, f64)> {
         self.shell_gauge(&self.solids[solid].faces)
-            .is_some_and(|(v, a)| v > 0.0 && !self.volume_refused(solid, v, a))
+            .filter(|&(v, a)| !self.volume_refused(solid, v, a))
     }
 
     /// A shell's signed volume to tell which way it looks and which shell is the largest. It can
@@ -6333,17 +6343,26 @@ impl Part {
     /// of the part's size under a generic rotation (`tests/frames.rs`), where measured about a
     /// fixed point it moved by up to 0.08 mm on parts with such cracks.
     pub fn volume_centroid(&self) -> Option<(f64, V3)> {
-        // On refusal, recompute the whole result with the cached legacy moments.
-        let centroid = self
-            .chart_volume_centroid()
-            .or_else(|| self.part_volume_centroid(false))?;
+        let centroid = self.volume_centroid_for_frame()?;
         (!self
             .solids
             .iter()
             .flat_map(|solid| &solid.faces)
-            .any(|&face| self.withheld(face))
-            && !(0..self.solids.len()).any(|solid| self.solid_volume_refused(solid)))
+            .any(|&face| self.withheld(face)))
         .then_some(centroid)
+    }
+
+    /// [`Part::volume_centroid`] to place the part's own frame by. It can be wrong where that
+    /// one refuses: never publish it as a measurement.
+    #[doc(hidden)]
+    pub fn volume_centroid_for_frame(&self) -> Option<(f64, V3)> {
+        // On refusal, recompute the whole result with the cached legacy moments.
+        let centroid = self
+            .chart_volume_centroid()
+            .or_else(|| self.part_volume_centroid(false))?;
+        (0..self.solids.len())
+            .all(|solid| self.solid_mass_for_key(solid).is_some())
+            .then_some(centroid)
     }
 
     fn chart_volume_centroid(&self) -> Option<(f64, V3)> {
