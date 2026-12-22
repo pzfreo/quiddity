@@ -626,5 +626,6 @@ These gzip-compressed STEP files come from
 The following STEP files are unchanged before compression.
 
 - `nb-tee.step.gz` — bmander/brep-bench 53325bee (MIT OR Apache-2.0), `fillet/tee-of-two-cylinders`, next.BREP.
+- `nb-bull-nose.step.gz` — bmander/brep-bench 53325bee (MIT OR Apache-2.0), `swept/bull-nose-carried-along-a-spline`, next.BREP.
 - `oc-vane.step.gz` — bmander/brep-bench 53325bee (MIT OR Apache-2.0), `fillet/vane-on-a-spherical-crown`, Open CASCADE 8.0.
 - `sr-lens.step.gz` — bmander/brep-bench 53325bee (MIT OR Apache-2.0), `nurbs/lens-of-two-nurbs-balls`, springrep 2.5.0.

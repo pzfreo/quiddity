@@ -157,6 +157,8 @@ pub(super) struct Normals {
     weights: Option<(Net<f64>, f64)>,
     /// Whether the sides u = 0, u = 1, v = 0 and v = 1 are single points.
     poles: [bool; 4],
+    /// The panel of the cell that `net` covers.
+    frame: [f64; 4],
     /// The smallest weight cubed: |Su x Sv| <= |w^3 N| / light.
     light: f64,
 }
@@ -177,6 +179,7 @@ impl Normals {
             round_off: f64::INFINITY,
             weights: None,
             poles: [false; 4],
+            frame: [0., 0., 1., 1.],
             light: 0.,
         })
     }
@@ -286,6 +289,62 @@ impl Normals {
             light: light.powi(3),
             weights: rational.then_some((w, step * size_w)),
             poles: [u0, u1, v0, v1],
+            frame: [0., 0., 1., 1.],
+        })
+    }
+
+    /// The same for one panel of the cell alone, still addressed in units of
+    /// the cell. None if the weights or coefficients aren't finite.
+    pub(super) fn on_panel(cell: &NurbsSurface, panel: [f64; 4]) -> Option<Self> {
+        let [u, v, width, height] = panel;
+        let normals = if panel == [0., 0., 1., 1.] {
+            Self::new(cell)
+        } else {
+            let along = |net: Net<(V3, f64)>, p, knots: &[f64], start, size| {
+                net.into_iter()
+                    .map(|r| {
+                        let (points, weights) = r.into_iter().unzip();
+                        let c = NurbsCurve::new(p, points, weights, knots.to_vec())?;
+                        let b = c.bezier_on(start, start + size);
+                        Some(
+                            b.iter()
+                                .map(|&[x, y, z, w]| ([x / w, y / w, z / w], w))
+                                .collect(),
+                        )
+                    })
+                    .collect::<Option<Net<_>>>()
+            };
+            let net = cell
+                .control_points
+                .iter()
+                .zip(&cell.weights)
+                .map(|(r, w)| r.iter().copied().zip(w.iter().copied()).collect())
+                .collect();
+            let net = along(net, cell.degree_v, &cell.knots_v, v, height)?;
+            let net = along(transposed(&net), cell.degree_u, &cell.knots_u, u, width)?;
+            let origin = net[0][0].0;
+            let (points, weights) = transposed(&net)
+                .into_iter()
+                .map(|r| {
+                    r.into_iter()
+                        .map(|(p, w)| (geom::sub(p, origin), w))
+                        .unzip()
+                })
+                .unzip();
+            let knots = |p| [vec![0.; p + 1], vec![1.; p + 1]].concat();
+            let (p, q) = (cell.degree_u, cell.degree_v);
+            Self::new(&NurbsSurface::new(
+                p,
+                q,
+                points,
+                weights,
+                knots(p),
+                knots(q),
+            )?)
+        };
+        normals.round_off.is_finite().then_some(Self {
+            frame: panel,
+            ..normals
         })
     }
 
@@ -298,6 +357,8 @@ impl Normals {
         self.on(panel).map_or(Fold::Unknown, |p| self.judge(&p))
     }
 
+    // For the boundary route (#815), which doesn't call it yet.
+    #[allow(dead_code)]
     /// An upper bound on |Su x Sv| over a panel or line, per unit of the
     /// cell's own [0, 1] x [0, 1]; divide by both knot spans' widths for the
     /// surface's parameters. Infinite where `check` says `Unknown`. Unequal
@@ -316,6 +377,8 @@ impl Normals {
     }
 
     fn on(&self, [u, v, width, height]: [f64; 4]) -> Option<Panel> {
+        let [u0, v0, w, h] = self.frame;
+        let [u, v, width, height] = [(u - u0) / w, (v - v0) / h, width / w, height / h];
         // The ends may be a rounding past 1.
         let inside = |start: f64, size: f64| {
             start >= 0. && size >= 0. && start + size <= 1. + 4. * f64::EPSILON
@@ -358,6 +421,96 @@ impl Normals {
                 v1 && v + height >= 1.,
             ],
         })
+    }
+
+    /// Whether each part of the panel is proven, down to eighths of it.
+    pub(super) fn clear(&self, panel: [f64; 4]) -> bool {
+        self.check(panel) == Fold::Proven || self.on(panel).is_some_and(|p| self.parts_clear(&p, 3))
+    }
+
+    fn parts_clear(&self, p: &Panel, depth: usize) -> bool {
+        self.judge(p) == Fold::Proven
+            || depth > 0 && p.quarters().iter().all(|q| self.parts_clear(q, depth - 1))
+    }
+
+    /// The area error that two rules on the panel may share, the finer one
+    /// with these nodes on each quarter. In a part of it that isn't proven the
+    /// nodes either see the normal turn, and then the rules differ, or all
+    /// lie on one side of the turn. Then charge twice the coefficients that
+    /// point away from what the nodes see.
+    pub(super) fn blind(&self, panel: [f64; 4], nodes: &[(f64, f64)]) -> f64 {
+        let area = panel[2] * panel[3] / (self.frame[2] * self.frame[3]);
+        self.on(panel).map_or(f64::INFINITY, |p| {
+            area * self.unseen(&p, [0., 0., 1.], None, nodes)
+        })
+    }
+
+    fn unseen(
+        &self,
+        p: &Panel,
+        [u, v, size]: [f64; 3],
+        axis: Option<V3>,
+        nodes: &[(f64, f64)],
+    ) -> f64 {
+        if self.judge(p) == Fold::Proven {
+            return 0.;
+        }
+        let split_up = |axis| {
+            let h = 0.5 * size;
+            let corners = [[u, v], [u, v + h], [u + h, v], [u + h, v + h]];
+            p.quarters()
+                .iter()
+                .zip(corners)
+                .map(|(q, [u, v])| self.unseen(q, [u, v, h], axis, nodes))
+                .sum()
+        };
+        if size > 0.125 {
+            return split_up(None);
+        }
+        let mean = |n: &mut dyn Iterator<Item = V3>| geom::unit(n.fold([0.; 3], geom::add));
+        let within = |n: V3, axis: V3| {
+            geom::dot(n, axis) >= 0.5 * geom::norm(n) || geom::norm(n) <= self.round_off
+        };
+        let all = || p.net.iter().flatten().copied();
+        let largest = || all().map(geom::norm).fold(0., f64::max);
+        let lightest = p.weights.iter().flatten().flatten().map(|w| w[0]);
+        let light = lightest.fold(1., f64::min).powi(3);
+        // Inside the cone the rules shared at most 4e-11 of the panel.
+        let shared = || (1e-10 * largest() + self.round_off) / light * size * size;
+        if mean(&mut all()).is_some_and(|a| all().all(|n| within(n, a))) {
+            return shared();
+        }
+        let axis = axis.or_else(|| {
+            let inside = |from: f64| {
+                let both = nodes.iter().flat_map(|n| [n.0 - 1., n.0 + 1.]);
+                both.map(move |x| (0.25 * x + 0.5 - from) / size)
+                    .filter(|x| (0. ..=1.).contains(x))
+                    .collect::<Vec<_>>()
+            };
+            let vs = inside(v);
+            let mut seen = Vec::new();
+            for x in inside(u) {
+                let row = transposed(&vec![row_at(&p.net, x)]);
+                seen.extend(vs.iter().map(|&y| row_at(&row, y)[0]));
+            }
+            if seen.is_empty() {
+                // No node here: with no direction either, all of it counts.
+                return mean(&mut all()).or(Some([0.; 3]));
+            }
+            mean(&mut seen.iter().copied()).filter(|&a| seen.iter().all(|&n| within(n, a)))
+        });
+        // The nodes see it turn.
+        let Some(axis) = axis else {
+            return 0.;
+        };
+        let away = all()
+            .filter(|&n| !within(n, axis))
+            .map(geom::norm)
+            .fold(0., f64::max);
+        if away > 0. && size > 1. / 256. {
+            return split_up(Some(axis));
+        }
+        2. * away / light * size * size + shared()
     }
 
     fn judge(&self, p: &Panel) -> Fold {
@@ -426,6 +579,36 @@ struct Panel {
     /// In the first coordinate.
     weights: Option<Net<V3>>,
     poles: [bool; 4],
+}
+
+impl Panel {
+    fn quarters(&self) -> [Panel; 4] {
+        let halves = |net: &Net<V3>, across: bool| {
+            if across {
+                let (low, high) = split(&transposed(net), 0.5);
+                (transposed(&low), transposed(&high))
+            } else {
+                split(net, 0.5)
+            }
+        };
+        let cut = |p: &Panel, across: bool| {
+            let (a, b) = halves(&p.net, across);
+            let (c, d) = p.weights.as_ref().map(|w| halves(w, across)).unzip();
+            let side = 2 * usize::from(across);
+            let (mut low, mut high) = (p.poles, p.poles);
+            low[side + 1] = false;
+            high[side] = false;
+            let panel = |net, weights, poles| Panel {
+                net,
+                weights,
+                poles,
+            };
+            (panel(a, c, low), panel(b, d, high))
+        };
+        let (left, right) = cut(self, false);
+        let ((a, b), (c, d)) = (cut(&left, true), cut(&right, true));
+        [a, b, c, d]
+    }
 }
 
 /// Whether the first row that isn't zero at each of the four sides dominates

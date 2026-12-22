@@ -46,6 +46,13 @@ first two moments of area in both parameters. Sum absolute discrepancies
 across cells so errors in separate spans cannot cancel. Exhaustion of the
 work or refinement limit refuses the cell integral.
 
+A fold between a side and its first node is invisible to both orders, which
+then agree on the signed area (#815). `mass/fold.rs` checks the Bernstein
+coefficients of the normal on each cell. A cell proven free of folds and
+narrow dips keeps its panels. Otherwise strips an eighth wide are set apart
+along the side with the fold, and the part of the normal that points away
+from what the nodes see is charged as error.
+
 On a guarded patch a closed spline rim can match a whole side when its vertices, knots,
 degree, weights and controls match and the topological edge makes a
 full turn. Use the edge sense to resolve direction at coincident ends.

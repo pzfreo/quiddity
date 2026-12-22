@@ -998,6 +998,7 @@ impl<const N: usize> Strips<'_, N> {
             let (value, residual, size) = refine(
                 &mut sample,
                 [0., 0., 1., 1.],
+                None,
                 n,
                 0,
                 &mut self.remaining,

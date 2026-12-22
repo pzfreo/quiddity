@@ -3,6 +3,7 @@
 //! In particular, four corner vertices or samples on four sides aren't enough.
 mod trim;
 
+use super::fold::Normals;
 use super::*;
 use crate::brep::Edge;
 use crate::nurbs::{NurbsSurface, SurfaceEvaluation};
@@ -414,9 +415,14 @@ pub(super) fn integrate<const N: usize>(
             let v = graded(&cell.weights, false)?;
             for us in u.windows(2) {
                 for vs in v.windows(2) {
+                    let panel = [us[0], vs[0], us[1] - us[0], vs[1] - vs[0]];
+                    // On a graded panel the weights are nearly even, so its own
+                    // coefficients survive round-off.
+                    let normals = Normals::on_panel(&cell, panel)?;
                     let (value, residual, size) = refine(
                         &mut sample,
-                        [us[0], vs[0], us[1] - us[0], vs[1] - vs[0]],
+                        panel,
+                        Some(&normals).filter(|n| !n.clear(panel)),
                         order,
                         0,
                         &mut remaining,
@@ -483,6 +489,7 @@ fn nodes(order: usize) -> &'static [(f64, f64)] {
 fn refine<const N: usize>(
     sample: &mut impl FnMut(f64, f64) -> Option<([f64; N], f64)>,
     [u, v, width, height]: [f64; 4],
+    turning: Option<&Normals>,
     order: usize,
     depth: usize,
     remaining: &mut usize,
@@ -547,10 +554,13 @@ fn refine<const N: usize>(
         let relative = if x.abs() > area { area / x.abs() } else { 1. };
         error = error.max((x - y).abs() * relative);
     }
+    // Neither rule sees a fold between the side and its first node.
+    let blind = turning.map_or(0., |n| n.blind([u, v, width, height], nodes(order + 1)));
     // Below roundoff at the control net scale, stop subdividing, but
     // still charge every absolute discrepancy against the face.
-    if error <= (2e-12 * area).max(f64::EPSILON * scale) {
-        return Some((fine, error, area));
+    let enough = (2e-12 * area).max(f64::EPSILON * scale);
+    if error + blind <= enough || depth >= MAX_DEPTH && error <= enough {
+        return Some((fine, error + blind, area));
     }
     if depth >= MAX_DEPTH {
         return None;
@@ -560,8 +570,26 @@ fn refine<const N: usize>(
     // Order three suffices on a flat bilinear element. A nearly
     // reversing normal needs a higher order even on the children,
     // otherwise splitting in both directions exhausts the panel limit.
-    for sub in quarters {
-        let part = refine(sample, sub, order.max(10), depth + 1, remaining, scale)?;
+    // Set a fold along one side apart in a strip. Quarters would need a row
+    // of panels as small as its distance from the side.
+    let strip = turning.and_then(|n| {
+        let (a, b) = (0.125 * width, 0.125 * height);
+        [
+            [[u + a, v, width - a, height], [u, v, a, height]],
+            [[u, v, width - a, height], [u + width - a, v, a, height]],
+            [[u, v + b, width, height - b], [u, v, width, b]],
+            [[u, v, width, height - b], [u, v + height - b, width, b]],
+        ]
+        .into_iter()
+        .find(|&[rest, _]| n.clear(rest))
+    });
+    let (parts, depth) = match &strip {
+        Some(parts) => (&parts[..], depth),
+        None => (&quarters[..], depth + 1),
+    };
+    for &sub in parts {
+        let turning = turning.filter(|n| !n.clear(sub));
+        let part = refine(sample, sub, turning, order.max(10), depth, remaining, scale)?;
         for (x, y) in sum.iter_mut().zip(part.0) {
             *x += y;
         }
