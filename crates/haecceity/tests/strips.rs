@@ -1471,3 +1471,22 @@ fn moments_alone_may_be_withheld() {
         }
     }
 }
+
+/// The edges' corner lies 0.0001 mm off the skin's, at both ends of a blade 0.2 mm thick. The walk
+/// closes the shell from the second leg, and 0.6% of the volume is lost.
+/// By the nearest points they are worth next to nothing.
+#[test]
+fn a_blade_closed_from_its_second_leg_is_right_or_refused() {
+    let mut check = Check::default();
+    for (l, z) in [(140.0, -1e-4), (140.0, 1e-4), (100.0, -1e-4)] {
+        let profile = hairpin(l, 0.2, 10.0, 1.0);
+        let part = loosened(&profile, 200.0, &[[0.0; 2]; 2], [[0.0, z]; 2], 1e-7);
+        // The mouth's plane goes with the corner, and adds a triangle 10 high.
+        let volume = (profile_area(&profile) + 5.0 * z) * 200.0;
+        let mass = part.solid_mass(0).map(|m| m.0);
+        let centroid = part.volume_centroid().map(|c| c.0);
+        for published in [mass, centroid].into_iter().flatten() {
+            check.relative(&format!("{l} loose by {z}"), published, volume, 1e-4);
+        }
+    }
+}

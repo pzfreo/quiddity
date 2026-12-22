@@ -72,6 +72,12 @@ const LEFT_BY_STRIPS: f64 = 0.03;
 /// moved the volume, by more than this share in all, the shell alone is not trusted either. Their
 /// signs are left out: a blade loose at both ends has strips that nearly cancel, 8.9e-4 off. For
 /// applied strips that leave too much, what the opening can move is added.
+///
+/// Applied strips are asked the same: where they move the volume by more than this, it may be no
+/// other than with those from the nearest feet. A walk that found the other leg close by closes a
+/// thin sheet by it, on its wrong side: 1.4% off with edges within 1.2e-7 mm. This costs right
+/// volumes where an edge strays more than half the way to the other leg, for there the nearest
+/// foot is the wrong one.
 pub(super) const REJECTED_STRIPS: f64 = 1e-4;
 /// Rejected strips that are worth more by the feet the faces' walks found are excused where those
 /// from the nearest feet, with what the false ones cost the faces, are not, and where the volume
@@ -572,6 +578,7 @@ impl Part {
         left > OPEN_SHELL * area
             || applied_share(&closings) > wide
             || self.moved_by_strips(shells, &closings, faces) > MOVED_BY_STRIPS
+            || self.strips_miss_the_nearest(shells, &closings, faces)
             || self.doubtful_strips_matter(shells, &closings, faces)
     }
 
@@ -601,6 +608,34 @@ impl Part {
             / self
                 .shell_gauge(faces)
                 .map_or(0.0, |(volume, _)| volume.abs())
+    }
+
+    /// Whether the strips applied to `shells` move the volume of `faces` by more than
+    /// [`REJECTED_STRIPS`] of it, and it would be another by more than that with the nearest feet.
+    fn strips_miss_the_nearest<S: AsRef<[usize]>>(
+        &self,
+        shells: &[S],
+        closings: &[Closing<'_>],
+        faces: &[usize],
+    ) -> bool {
+        if self.moved_by_strips(shells, closings, faces) <= REJECTED_STRIPS {
+            return false;
+        }
+        let applied = shells
+            .iter()
+            .zip(closings)
+            .filter(|(_, shell)| shell.closes);
+        let change = applied.map(|(faces, shell)| {
+            let centre = self.vertex_use_mean(faces.as_ref());
+            // A false foot that the face and its strip share moves nothing: the signs count.
+            let changes = shell.strips.iter().filter_map(|&(sign, strip)| {
+                let (near, lost) = self.nearest_flux(strip, centre)?;
+                Some(sign * (near - strip.flux(centre)) + lost)
+            });
+            changes.sum::<f64>().abs() / 3.0
+        });
+        let volume = self.shell_gauge(faces).map_or(0.0, |(volume, _)| volume);
+        change.sum::<f64>() > REJECTED_STRIPS * volume.abs()
     }
 
     /// Whether the strips that did not close their shell, applied or not, may have cost the volume
@@ -660,8 +695,8 @@ impl Part {
     }
 
     /// The flux about `centre` of `strip` by the points of its face nearest the edge, and what the
-    /// face's own flux would change by with them; `None` where the face has a curve of its own for
-    /// the edge. The walk's feet may lie across a sharp edge or on another leg, which costs the
+    /// face's own flux out of its shell would change by with them; `None` where the face has a curve
+    /// of its own for the edge. The walk's feet may lie across a sharp edge or on another leg, which costs the
     /// face nothing where the edge runs along the surface's own lines, and else can cost all of it.
     fn nearest_flux(&self, strip: &Strip, centre: V3) -> Option<(f64, f64)> {
         let (face, i, k) = strip.place;
@@ -669,7 +704,8 @@ impl Part {
         if method != BoundaryMethod::Projected {
             return None;
         }
-        let walk = self.cache[face].sides.get()?.walk((i, k))?;
+        let sides = self.cache[face].sides.get()?;
+        let walk = sides.walk((i, k))?;
         let near = self.strip(strip.place, None, Some(&walk.panels), true)?;
         let surface = &self.faces[face].surface;
         let curve = &self.edges[self.faces[face].loops[i].edges[k].0].curve;
@@ -715,7 +751,8 @@ impl Part {
                 cost += weight * half * (adds(at, turning)? - adds(own, moves)?);
             }
         }
-        Some((near.flux(centre), cost))
+        let out = if self.faces[face].reversed { -1.0 } else { 1.0 };
+        Some((near.flux(centre), out * sides.direction(i)? * cost))
     }
 
     /// The strips of the shell's edges, signed outward, whether or not they close it, and the

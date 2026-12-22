@@ -28,6 +28,13 @@ pub(crate) struct Recorded {
 }
 
 impl Recorded {
+    /// The way the integration took the loop, where that was only one.
+    pub(super) fn direction(&self, i: usize) -> Option<f64> {
+        let mut ways = self.directions.iter().filter(|way| way.0 == i);
+        let first = ways.next()?.1;
+        ways.all(|way| way.1 == first).then_some(first)
+    }
+
     /// The walk of the edge at `place` (loop, place in it).
     pub(super) fn walk(&self, place: (usize, usize)) -> Option<&EdgeWalk> {
         let mut walks = self.walks.iter();

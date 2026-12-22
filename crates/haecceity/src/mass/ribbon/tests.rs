@@ -802,6 +802,26 @@ fn a_thin_fold_with_slanting_ends_is_right_or_refused() {
     right_or_refused(&part, 0.1942348699, None);
 }
 
+/// Two made-up thin sheets whose strips close them from the other leg, and leave nothing open: one
+/// 0.1 thick with its edges within 1.2e-7 of it, 1.4% short, and one with an edge that strays by
+/// up to 0.17, 2.5% short. Both strips are worth less than 1/50.
+#[test]
+fn thin_sheets_closed_from_the_other_leg_are_right_or_refused() {
+    let sheets = [
+        (
+            include_bytes!("../../../tests/fixtures/thin_sheet_true_edges.step").as_slice(),
+            307.1792,
+        ),
+        (
+            include_bytes!("../../../tests/fixtures/thin_fold_stray_edge.step").as_slice(),
+            93.18160015,
+        ),
+    ];
+    for (step, volume) in sheets {
+        right_or_refused(&crate::step::read_step(step).unwrap(), volume, None);
+    }
+}
+
 /// The swept faces cross their axis inside a knot span, and an edge beside it is projected
 /// onto the wrong sheet: the volume was 3.7e-5 too small, with every strip negligible.
 #[test]
