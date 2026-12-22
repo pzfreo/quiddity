@@ -236,7 +236,10 @@ impl Part {
                                 return self.certified_strip(face, e, pc, (*a, *b));
                             }
                             let trim = boundary.and_then(|b| b.edges.get(&e));
-                            self.strip(face, e, forward, trim)
+                            let sides = self.cache[face].sides.get();
+                            let walk = sides.filter(|_| trim.is_none());
+                            let walk = walk.and_then(|s| s.walk((i, k)));
+                            self.strip(face, e, forward, trim, walk)
                         })
                         .collect()
                 })
@@ -245,13 +248,14 @@ impl Part {
     }
 
     /// The strip of edge `e`, walked `forward` by `face`, whose copy is `trim` lifted onto the
-    /// face's surface, or the edge's foot points on it.
+    /// face's surface, or the edge's foot points on it: those of the face's own `walk`, if any.
     fn strip(
         &self,
         face: usize,
         e: usize,
         forward: bool,
         trim: Option<&EdgeTrim>,
+        walk: Option<&[net::WalkPanel]>,
     ) -> Option<Strip> {
         let ed = &self.edges[e];
         let (ea, eb) = edge_interval(&ed.curve, ed.start, ed.end, ed.same_sense, ed.is_closed());
@@ -263,6 +267,9 @@ impl Part {
         let curve = translated_curve(&ed.curve, origin);
         let spans = closed_spans(&surface);
         let ts = match trim {
+            _ if let Some(walk) = walk => std::iter::once(walk.first()?.ends.0)
+                .chain(walk.iter().map(|p| p.ends.1))
+                .collect(),
             Some(trim) => {
                 let mut ts = trim.nodes()?.to_vec();
                 if !forward {
@@ -276,6 +283,10 @@ impl Part {
         if !scale.is_finite() {
             return None;
         }
+        let mut walked = walk.map(|w| w.iter().flat_map(|p| &p.nodes));
+        let tolerance = world
+            .chart()
+            .map_or(0.0, |s| stall_tolerance(s.control_bounds()));
         // A certified perimeter spline is exactly the edge curve, including
         // its parameter. Its strip has zero width but its rim still votes.
         let mut hint = None;
@@ -314,7 +325,8 @@ impl Part {
             // A translated spline has no inversion grid. For a circular meridian
             // reuse the face's grid to seed the first node of each strip. Check
             // against the translated curve before letting it guide the local solve.
-            if hint.is_none()
+            if walked.is_none()
+                && hint.is_none()
                 && let Surface::Freeform {
                     kind: "REVOLUTION",
                     surface: s,
@@ -331,18 +343,28 @@ impl Part {
                     .filter(fits)
                     .or_else(|| foot(world, spans, p, None, None).filter(fits));
             }
-            let (u, v) = foot(&surface, spans, c, hint, None)?;
-            hint = Some((u, v));
-            let (u, v) = wrap_closed(&surface, spans, (u, v));
+            // The face's own point and its motion, where its integral walked the edge: a search
+            // of the strip's own can settle on the other leg of a sheet bent back on itself, and
+            // its false strips can cancel in the test of whether they close the shell. The walk
+            // may have settled there too, so a point on the edge comes before either.
+            let (found, motion) = match &mut walked {
+                Some(nodes) => nodes.next().map(|m| (m.1, Some(m.2)))?,
+                None => (foot(&surface, spans, c, hint, None)?, None),
+            };
+            let at = on_edge(world, spans, ed.curve.value(t), found, tolerance);
+            let motion = motion.filter(|_| at == found);
+            hint = Some(at);
+            let (u, v) = wrap_closed(&surface, spans, at);
             let (b, su, sv) = point_and_partials(&surface, u, v);
             let normal = geom::cross(su, sv);
             let nn = geom::dot(normal, normal);
-            if nn.is_nan() || nn <= 0.0 {
+            if motion.is_none() && (nn.is_nan() || nn <= 0.0) {
                 return None;
             }
-            // The foot's motion is the edge's, less its part along the normal (to first order in
-            // the strip's width).
-            let db = geom::sub(dc, geom::scale(normal, geom::dot(dc, normal) / nn));
+            // The exact motion of the foot: an edge that stands off its surface moves faster or
+            // slower than its foot, by the width over the surface's radius.
+            let (du, dv) = motion.unwrap_or_else(|| uv_velocity(&surface, spans, u, v, c, dc));
+            let db = geom::add(geom::scale(su, du), geom::scale(sv, dv));
             Some((b, db, c, dc))
         })
     }

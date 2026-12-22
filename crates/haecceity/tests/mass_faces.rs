@@ -562,10 +562,15 @@ fn truck_master_shaft_has_outward_mass_and_exact_caps() {
     // These pins specify this quadrature's convention, not that geometric uncertainty:
     // the faces' copies of those curves closed by the strips to the curves themselves (#670;
     // as an open shell, the volume read 46140.658 about the vertices' mean and 46140.380
-    // about the centroid, the centroid 1.3e-4 off the shaft's axis, now 3.5e-6).
+    // about the centroid, the centroid 1.3e-4 off the shaft's axis, now 7e-7).
+    // The strips took the feet's motion to first order in their width until they ran from the
+    // faces' own feet: the shell was 3.9e-3 mm² open, and its volume 46139.13366 about one point
+    // and 46139.13164 about the other. Now it is 7e-10 mm² open, and the two agree. The 16
+    // strips along those curves were checked from the file's own curves and surfaces, outside
+    // the kernel: 0.023 mm³ off in all before, 3e-10 mm³ since.
     let (volume, area) = part.solid_mass(0).unwrap();
     assert!(
-        (volume - 46139.133655855076).abs() <= 1e-6 * 5.187457999658829,
+        (volume - 46139.11558182846).abs() <= 1e-6 * 5.187457999658829,
         "{volume}"
     );
     assert!(
@@ -573,14 +578,14 @@ fn truck_master_shaft_has_outward_mass_and_exact_caps() {
         "{area}"
     );
     let (v, c) = part.volume_centroid().unwrap();
-    relative(v, 46139.13164257426, 1e-9);
+    relative(v, 46139.11558183138, 1e-9);
     assert!(
         geom::dist(
             c,
             [
-                39.3597010802026,
-                -4.2433348562490293e-7,
-                -3.444667557816548e-6
+                39.35969236166761,
+                4.9615482083765907e-8,
+                -7.294061888689856e-7
             ]
         ) < 1e-9
     );
@@ -589,7 +594,9 @@ fn truck_master_shaft_has_outward_mass_and_exact_caps() {
 /// Face moments and the solid's volume and centroid share one integration per face; neither
 /// depends on which is asked first, and both keep the values the two separate integrations
 /// gave (pinned from before they were shared, to round-off; the volume and centroid since with
-/// the strips closing the faces' copies of its edges, #670).
+/// the strips closing the faces' copies of its edges, #670, and running from the faces' own
+/// feet: the shell, 2.0e-5 mm² open before, is 2e-9 mm² open, and the volume moved by 1.4e-4 mm³,
+/// 8e-10 of it, to where [`Part::solid_mass`] has it too, 4.6e-5 mm³ away before).
 #[test]
 fn face_moments_and_volume_centroid_share_one_integration() {
     let path = common::fixtures().join("ap242/nist/nist_stc_10_asme1_ap242-e2.stp.gz");
@@ -605,10 +612,12 @@ fn face_moments_and_volume_centroid_share_one_integration() {
         assert_eq!(centroid_first.face_moments(face), *want, "face {face}");
     }
     let close = |a: f64, b: f64| (a - b).abs() <= 1e-12 * b.abs().max(1.0);
-    assert!(close(volume, 188312.87199199037));
+    assert!(close(volume, 188312.8721362536));
+    let (alone, _) = fresh().solid_mass(0).unwrap();
+    assert!((alone - volume).abs() <= 1e-6, "{alone} {volume}");
     for (a, b) in centre
         .iter()
-        .zip([84.00768953918595, 14.608748833649102, 37.49901333974308])
+        .zip([84.00768957460282, 14.608748837743839, 37.49901334208547])
     {
         assert!(close(*a, b), "{centre:?}");
     }

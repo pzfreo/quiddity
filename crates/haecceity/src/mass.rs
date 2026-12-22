@@ -5327,9 +5327,11 @@ impl Part {
             // Each panel's ends and its middle node, where the witness looks.
             let watched = trim.is_none() && WITNESS.with_borrow(Option::is_some);
             let middles = RefCell::new(Vec::new());
+            let mut panels: Vec<net::WalkPanel> = Vec::new();
             let mut eval = |walk: Walk, a: f64, b: f64, locate_kinks: bool| {
                 let mut met: Vec<(f64, (f64, f64))> =
                     Vec::with_capacity(if locate_kinks { 21 } else { 0 });
+                let mut nodes = Vec::with_capacity(21);
                 let (panel, mass) = kronrod_rule(
                     walk,
                     a,
@@ -5339,6 +5341,7 @@ impl Part {
                         if watched && x == 0. {
                             middles.borrow_mut().push(((a, b), t, (u, v), (du, dv)));
                         }
+                        nodes.push((t, (u, v), (du, dv)));
                         walk.swept += weight * (u - u_ref) * dv;
                         if locate_kinks {
                             met.push((t, (u, v)));
@@ -5347,6 +5350,13 @@ impl Part {
                     },
                     rule,
                 )?;
+                // A split panel's first part starts where it did, and takes its place. The
+                // rule's odd nodes are its Gauss nodes, which are the strip's.
+                panels.pop_if(|p| p.ends.0 == a);
+                panels.push(net::WalkPanel {
+                    ends: (a, b),
+                    nodes: nodes.into_iter().skip(1).step_by(2).collect(),
+                });
                 edge_mass.0 = edge_mass.0.max(mass.0);
                 edge_mass.1 += mass.1;
                 if !locate_kinks {
@@ -5599,6 +5609,7 @@ impl Part {
                 }
                 WITNESS.with_borrow_mut(|all| all.as_mut().map(|all| all.insert((i, k), seen)));
             }
+            net::record_walk(face, i, k, panels);
             mass_estimate.0 = mass_estimate.0.max(edge_mass.0);
             mass_estimate.1 += edge_mass.1;
             add((sum, excess, size, walk.swept));

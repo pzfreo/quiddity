@@ -23,6 +23,33 @@ pub(crate) struct Recorded {
     geometric: bool,
     // The outer loop and only the loops actually subtracted by this integral.
     pub(super) holes: Option<Box<(usize, Vec<usize>)>>,
+    /// (loop, place in it, panels) of each edge walked, for the strip that closes it.
+    walks: Vec<(usize, usize, Vec<WalkPanel>)>,
+}
+
+impl Recorded {
+    /// The walk of the edge at `place` (loop, place in it).
+    pub(super) fn walk(&self, place: (usize, usize)) -> Option<&[WalkPanel]> {
+        let mut walks = self.walks.iter();
+        Some(&walks.find(|w| (w.0, w.1) == place)?.2)
+    }
+}
+
+/// A panel of an edge's walk.
+#[derive(Debug, Clone)]
+pub(crate) struct WalkPanel {
+    /// Its ends, in walking order.
+    pub(super) ends: (f64, f64),
+    /// Its embedded Gauss nodes, in walking order.
+    pub(super) nodes: Vec<super::Met>,
+}
+
+/// The panels an edge's integration accepted, in place of an earlier pass over it.
+pub(super) fn record_walk(face: usize, i: usize, k: usize, walk: Vec<WalkPanel>) {
+    with_top(face, |r| {
+        r.walks.retain(|w| (w.0, w.1) != (i, k));
+        r.walks.push((i, k, walk));
+    });
 }
 
 thread_local! {
@@ -63,6 +90,7 @@ pub(super) fn record_geometric(face: usize) {
             directions: Vec::new(),
             geometric: true,
             holes: None,
+            walks: Vec::new(),
         }
     });
 }
@@ -347,6 +375,7 @@ impl Part {
             directions: Vec::new(),
             geometric: false,
             holes: None,
+            walks: Vec::new(),
         };
         self.raw_face_terms(face)?;
         Some(self.cache[face].sides.get().unwrap_or(&NONE))
@@ -818,6 +847,7 @@ impl Part {
             directions: vec![(0, swept.signum())],
             geometric: false,
             holes: None,
+            walks: Vec::new(),
         };
         Some(self.face_side(face, &recorded))
     }
