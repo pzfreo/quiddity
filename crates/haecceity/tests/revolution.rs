@@ -181,13 +181,13 @@ fn revolution_area_is_independent_of_the_first_edge_at_a_pole() {
 }
 
 /// #830. A point on a seam is as near from either end of the chart, so neither round-off nor a
-/// seam drawn within the file's tolerance (1e-7 mm) may move it across: `stretched_sphere` is a
-/// whole ellipsoid bounded by its seam used both ways, and a retry kept on any smaller distance
+/// seam drawn within the file's tolerance may move it across: `stretched_sphere` is a whole
+/// ellipsoid bounded by its seam used both ways, and a retry kept on any smaller distance
 /// scattered the seam over both ends and read the face as a plane. Its seam ellipse is also
-/// tilted here by up to 3e-8 mm. (Tilted by 3e-9 about its other axis it still jumps, as it did
-/// before #830, because the domain places the seam twice at one end: #604.) None of these
-/// faces is a plane, cylinder, cone or sphere. (The lemon's rim, 0.01 mm off, must
-/// cross: see the areas above.)
+/// tilted here, always by less than the file declares; a tolerance capped at 1e-7 mm scatters
+/// the last. (Tilted by 3e-9 rad about its other axis the seam still jumps, and one start gets
+/// a wrong label, both as before #830: probably #604, the seam placed twice at one end.) None
+/// of these faces is a plane, cylinder, cone or sphere.
 #[test]
 fn round_off_does_not_move_a_seam_or_relabel_its_face() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
@@ -199,6 +199,7 @@ fn round_off_does_not_move_a_seam_or_relabel_its_face() {
         &mut source,
     )
     .unwrap();
+    const DECLARED: &str = "LENGTH_MEASURE(1.E-7)";
     let normal =
         "#49=DIRECTION('',(0.050185389210593456,-0.09080856246789074,-0.9946030523240397));";
     let tilted = |by: f64, [x, y, z]: [f64; 3]| {
@@ -217,10 +218,16 @@ fn round_off_does_not_move_a_seam_or_relabel_its_face() {
         0.034261391692537814,
     ];
     let mut cases = vec![source.clone()];
-    for by in [-3e-8, 3e-9, 3e-8] {
-        let text = tilted(by, axis);
+    for (radians, declared) in [
+        (-3e-8, "1.E-7"),
+        (3e-9, "1.E-7"),
+        (3e-8, "1.E-7"),
+        (-3e-5, "1.E-4"),
+    ] {
+        let text = tilted(radians, axis);
         assert_ne!(text, source);
-        cases.push(text);
+        assert!(text.contains(DECLARED));
+        cases.push(text.replace(DECLARED, &format!("LENGTH_MEASURE({declared})")));
     }
     for (case, text) in cases.iter().enumerate().flat_map(|(i, text)| {
         let turned = text.replace("EDGE_LOOP('',(#272,#273))", "EDGE_LOOP('',(#273,#272))");
@@ -243,6 +250,17 @@ fn round_off_does_not_move_a_seam_or_relabel_its_face() {
         );
         // Right, but for now by luck: both uses of the seam stand at one end (#604).
         assert!(part.recovered(0).is_none(), "{case}");
+    }
+    // A loose declaration must not stop the lemon's rim, 0.01 mm off, from crossing.
+    let lemon = std::fs::read_to_string(fixtures.join("lemon_tip.step")).unwrap();
+    assert!(lemon.contains(DECLARED) && lemon.contains("(#69,#88,#89)"));
+    for loop_edges in ["(#69,#88,#89)", "(#88,#89,#69)", "(#89,#69,#88)"] {
+        let text = lemon
+            .replace(DECLARED, "LENGTH_MEASURE(1.E-2)")
+            .replace("(#69,#88,#89)", loop_edges);
+        let part = haecceity::read_step(text.as_bytes()).unwrap();
+        let [area, _] = part.face_mass(0).expect("measured at 0.01 mm");
+        close(loop_edges, area, 0.000_694_470_011_731_561_8);
     }
     for name in [
         "lemon_tip.step",
