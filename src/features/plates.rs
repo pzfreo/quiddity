@@ -38,7 +38,9 @@ pub struct Plate {
     pub axis: char,
     pub lo: Placed<f64>,
     pub hi: Placed<f64>,
+    /// Reference position along the first in-plane axis. It can use unmeasured skin areas.
     pub u: f64,
+    /// Reference position along the second in-plane axis. It can use unmeasured skin areas.
     pub v: f64,
     pub body_key: Option<BodyKey>,
 }

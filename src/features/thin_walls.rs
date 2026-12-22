@@ -59,9 +59,17 @@ pub struct ThinWallBody {
     pub face_pairs: Vec<WallFacePair>,
     pub unpaired_faces: Vec<usize>,
     pub rim_regions: Vec<Vec<usize>>,
+    /// NaN (null in JSON): not measured, because the face's holes overlap.
     pub paired_area_fraction: f64,
     pub history_hint: ShellHistoryHint,
     pub unpaired_face_classes: Vec<UnpairedWallFace>,
+}
+
+impl ThinWallBody {
+    /// Whether the paired fraction has a measured total surface area.
+    pub fn paired_area_fraction_is_measured(&self) -> bool {
+        self.paired_area_fraction.is_finite()
+    }
 }
 
 internal_entry! {
@@ -659,7 +667,12 @@ pub fn discover(ctx: &Context<'_>) -> Vec<Occurrence<ThinWallBody>> {
                 face_pairs: pairs,
                 unpaired_faces: unpaired,
                 rim_regions: rims,
-                paired_area_fraction: fraction,
+                // Every face contributes to the denominator, including unpaired rims.
+                paired_area_fraction: if faces.iter().any(|&f| part.face_has_hole_overlap(f)) {
+                    f64::NAN
+                } else {
+                    fraction
+                },
                 history_hint: hint,
                 unpaired_face_classes: classes,
             },

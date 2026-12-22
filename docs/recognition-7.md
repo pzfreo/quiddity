@@ -40,6 +40,27 @@ retain that face. Ids are local to the part's face numbering.
 Resolve `features[].record.continuity_group_id` there, including in the
 evidence half of a combined analysis.
 
+## Body keys
+
+Use `body_key` only as an identifier for matching bodies. Recognition can
+keep the key even when the kernel refuses to measure the solid. In a framed
+key `{origin, axes, bounds, volume, area}`, **`volume` and `area` are matching
+values**. They can be wrong when mass is refused. The same applies to the
+last two entries of an unconverted key. Never use them as measurements.
+
+For solid index `i` (starting at zero), use the public measurement for your
+interface. Volume is in mm³ and surface area is in mm².
+
+| Interface | Measurement | On refusal |
+| --- | --- | --- |
+| [CLI](brep-writer.md) | `solid_volumes[i]` in the `quiddity brep` report | The entry is `null` |
+| [Rust](rust-api.md) | `part.solid_mass(i)` on the original part returns `Some((volume, area))` | `None` |
+| [Python](python.md) | Read `result["volume"]` from `result = quiddity.solid_inertia(step, solid=i)` if available | The entire result is `None` |
+
+The Python volume uses the centroid as its reference, as does
+`solid_inertia_volumes[i]` in the CLI report with `--inertia`. These can
+differ from `solid_volumes[i]` on shells with small gaps.
+
 ## Reading saved results
 
 In recognition/6 and evidence/1, read `continuity_group` directly. In Rust,

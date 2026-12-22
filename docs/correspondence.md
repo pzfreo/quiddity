@@ -34,6 +34,11 @@ serialised, and versioned (`fingerprint_version`).
   outward normal, and its adjacency signature (the types of its neighbours, and whether each
   edge is convex or concave).
 
+When holes overlap, a face fingerprint keeps the internal area for matching even
+if the public face area is withheld. This value can be wrong. Use the public
+mass query for measurements. The part frame's origin is a reference point and
+can remain available when the volume centroid is withheld.
+
 A consumer stores the fingerprint beside each decision, so the old STEP file isn't needed to
 rebind.
 

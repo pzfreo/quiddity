@@ -44,6 +44,7 @@ pub struct FaceLevel {
     pub x_span: Option<(f64, f64)>,
     /// Its extent along the second axis across it (y for a z level).
     pub y_span: Option<(f64, f64)>,
+    /// Matching identifier only. It can remain present when public mass is refused.
     pub body_key: Option<BodyKey>,
     /// The frame axis the level is a height along; `'z'` (not serialised) for the original
     /// horizontal levels.
@@ -132,6 +133,7 @@ pub struct RiserEvidence {
     pub hi_at_envelope: bool,
     pub tol: f64,
     pub body_levels: Vec<FaceLevel>,
+    /// Matching identifier only. It can remain present when public mass is refused.
     pub body_key: Option<BodyKey>,
     /// The frame axis `z_lo`/`z_hi` and `vertical` refer to, as its levels'; `'z'` (not
     /// serialised) for the original risers.

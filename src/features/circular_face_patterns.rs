@@ -31,6 +31,7 @@ const AXIS_LINE_FRAC: f64 = 0.0001;
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct CircularFacePattern {
+    /// Reference position on the fitted axis. A planar trial may use unmeasured areas.
     pub axis_origin: Placed<V3>,
     pub axis_direction: V3,
     pub count: usize,

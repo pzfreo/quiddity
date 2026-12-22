@@ -40,6 +40,18 @@ fn malformed_part_faults_its_crossing_face() {
     assert!(part.solid_is_valid(0));
     assert_eq!(part.bad_faces(0), &[1]);
     assert!(!part.solid_is_geometrically_valid(0));
+    let recognition = part.recognition_part();
+    assert!(part.face_has_hole_overlap(1));
+    assert!(recognition.face_has_hole_overlap(1));
+    assert!(recognition.face_mass(1).is_some());
+    assert!(recognition.solid_mass(0).is_some());
+    assert_eq!(recognition.bad_faces(0), &[1]);
+    assert!(part.face_mass(1).is_none());
+    assert!(part.face_moments(1).is_none());
+    assert!(part.solid_mass(0).is_none());
+    assert!(part.solid_inertia(0).is_none());
+    assert!(part.volume_centroid().is_none());
+    assert!(part.into_recognition_part().face_mass(1).is_some());
 }
 
 #[test]
