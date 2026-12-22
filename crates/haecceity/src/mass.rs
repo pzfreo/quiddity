@@ -3386,10 +3386,16 @@ impl Part {
         // along it adds nothing (from elsewhere, that step carried the whole face, and left its
         // panels unresolved at round-off, 561f's face 5).
         let lines = pole_lines(surface);
-        let winding = |lp: &UvLoop, along_u: bool, span: f64, threshold: f64| {
+        let winding = |i: usize, along_u: bool, span: f64, threshold: f64| {
+            let lp = &uv[i];
             let pick = |p: &(f64, f64)| if along_u { p.0 } else { p.1 };
             if span.is_finite() {
-                if pole_to_pole(surface, spans, &lines, lp, along_u) {
+                // Without its neighbours' word for the loop's sense, no step along a pole is
+                // lifted the face's way ([`Self::pole_steps`]), and the walk would cross the
+                // pole on an arbitrary parameter.
+                if pole_to_pole(surface, spans, &lines, lp, along_u)
+                    && self.loop_corroborated(face, i)
+                {
                     return false;
                 }
                 let poles = if along_u { ends.1 } else { ends.0 };
@@ -3452,18 +3458,18 @@ impl Part {
                 .is_some_and(|(a, b)| (pick(b) - pick(a)).abs() > threshold)
         };
         let half = |range: (f64, f64)| 0.5 * (range.1 - range.0);
-        let along_v = uv.iter().any(|lp| {
+        let along_v = (0..uv.len()).any(|i| {
             if pu {
-                lp.winds_u
+                uv[i].winds_u
             } else {
-                winding(lp, true, spans.0, half(domain.u_range()))
+                winding(i, true, spans.0, half(domain.u_range()))
             }
         });
-        let winds_v = |lp: &UvLoop| {
-            lp.winds_v || (spans.1.is_finite() && winding(lp, false, spans.1, f64::INFINITY))
+        let winds_v = |i: usize| {
+            uv[i].winds_v || (spans.1.is_finite() && winding(i, false, spans.1, f64::INFINITY))
         };
         let far_v = if pv { 1.0 } else { half(domain.v_range()) };
-        if along_v && uv.iter().any(|lp| winding(lp, false, spans.1, far_v)) {
+        if along_v && (0..uv.len()).any(|i| winding(i, false, spans.1, far_v)) {
             return None;
         }
         // The cheaper form reads no loop that winds round a surface closed in u (its parameters
@@ -3599,11 +3605,11 @@ impl Part {
                         let wound = if pu {
                             lp.winds_u
                         } else {
-                            winding(lp, true, spans.0, half(domain.u_range()))
+                            winding(i, true, spans.0, half(domain.u_range()))
                         };
                         wound.then(|| (i, travel(lp, |p| p.0, spans.0)))
                     } else {
-                        winds_v(lp).then(|| (i, travel(lp, |p| p.1, spans.1)))
+                        winds_v(i).then(|| (i, travel(lp, |p| p.1, spans.1)))
                     }
                 })
                 .collect();
@@ -4114,7 +4120,7 @@ impl Part {
                 } else {
                     (panel.0, panel.3)
                 };
-                let winding = winding_u || winds_v(&uv[i]);
+                let winding = winding_u || winds_v(i);
                 let direction = direction(i, winding, swept)?;
                 net::record_direction(face, i, direction);
                 for k in 0..5 {
@@ -4177,7 +4183,7 @@ impl Part {
                 swept = refined.3;
             }
             // A loop that winds round either parameter has no signed area to read.
-            let winding = winding_u || winds_v(&uv[i]);
+            let winding = winding_u || winds_v(i);
             let direction = direction(i, winding, swept)?;
             net::record_direction(face, i, direction);
             for k in 0..N {

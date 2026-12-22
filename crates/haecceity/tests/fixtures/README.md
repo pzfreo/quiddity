@@ -630,6 +630,7 @@ The following STEP files are unchanged before compression.
 - `sr-lens.step.gz` — bmander/brep-bench 53325bee (MIT OR Apache-2.0), `nurbs/lens-of-two-nurbs-balls`, springrep 2.5.0.
 - `oc-meissner-corner.step.gz` — bmander/brep-bench 53325bee (MIT OR Apache-2.0), `boolean/meissner-body-round-a-corner`, written by Open CASCADE.
 - `oc-meissner-face.step.gz` — bmander/brep-bench 53325bee (MIT OR Apache-2.0), `boolean/meissner-body-round-a-face`, written by Open CASCADE.
+- `ke-ball-swung.step.gz` — bmander/brep-bench 53325bee (MIT OR Apache-2.0), `swept/ball-swung-across-its-own-center-line`, written by kentron.
 
 ## Lemon sectors with poles inside knot spans
 

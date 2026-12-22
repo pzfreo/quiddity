@@ -272,6 +272,15 @@ fn round_off_does_not_move_a_seam_or_relabel_its_face() {
     }
 }
 
+/// The text of a gzipped fixture beside these tests.
+fn gzipped(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name);
+    let bytes = haecceity::step::decode_step_file_bytes(&path, std::fs::read(&path).unwrap());
+    String::from_utf8(bytes.unwrap()).unwrap()
+}
+
 /// The STEP text with every EDGE_LOOP starting `start` edges later.
 fn loops_from(source: &str, start: usize) -> String {
     let mut parts = source.split("EDGE_LOOP('',(");
@@ -320,11 +329,61 @@ fn lemon_sectors_with_poles_inside_knot_spans_are_exact() {
     }
 }
 
+/// kentron's ball of radius 2 swung 120 degrees about an axis 1 from its centre (README):
+/// three of its faces revolve a circle that crosses the axis inside a knot span, and the
+/// volume came out 2.1e-5 too small. The exact volume integrates its slices across z.
+/// Starts 0 to 3 cover every start of its loops of three and four edges.
+#[test]
+fn a_ball_swung_across_its_axis_is_exact_from_any_loop_start() {
+    let source = gzipped("ke-ball-swung.step.gz");
+    for start in 0..4 {
+        let part = haecceity::read_step(loops_from(&source, start).as_bytes()).unwrap();
+        let (volume, area) = part.solid_mass(0).expect("the solid has a mass");
+        close(
+            &format!("start {start} volume"),
+            volume,
+            59.333_194_348_870_2,
+        );
+        close(&format!("start {start} area"), area, 75.532_870_452_060_8);
+    }
+}
+
+/// A sphere beside a Meissner strip whose sense is flipped in the file no longer corroborates the
+/// strip's loop, so the solid is refused, and within a bounded number of integrand
+/// evaluations (at most 373,633 a face). Read as a strip all the same, one ran for minutes,
+/// past 3,000,000.
+#[test]
+fn a_flipped_neighbour_of_a_revolved_strip_refuses_within_bounded_work() {
+    for (name, spheres) in [
+        ("oc-meissner-corner.step.gz", [1, 2, 3]),
+        ("oc-meissner-face.step.gz", [1, 3, 5]),
+    ] {
+        for sphere in spheres {
+            let source = gzipped(name);
+            let (at, _) = source.match_indices("ADVANCED_FACE(").nth(sphere).unwrap();
+            let (before, face) = source.split_at(at);
+            let text = format!("{before}{}", face.replacen(",.T.);", ",.F.);", 1));
+            let part = haecceity::read_step(text.as_bytes())
+                .unwrap()
+                .with_integration_budget(1_000_000);
+            assert!(part.faces[sphere].reversed);
+            let budget = part.integration_budget().unwrap();
+            let what = format!("{name}, face {sphere} flipped");
+            assert!(budget.refused.is_empty(), "{what}: work {:?}", budget.work);
+            assert!(part.solid_mass(0).is_none(), "{what}: measured");
+        }
+    }
+}
+
 /// brep-bench's two Meissner bodies of width s = 10, as Open CASCADE writes them (README).
 /// Each rounds three edges with a pole-to-pole strip of a circle of radius s revolved about
 /// a chord of length s. Closed forms: V = (2/3 - (√3/4) acos(1/3)) π s³ and
 /// A = (2 - (√3/2) acos(1/3)) π s². A strip turns through the tetrahedron's dihedral angle,
 /// acos(1/3), so its area is acos(1/3) s² (1 - √3 π/6). Four of the six strips refused.
+///
+/// A strip's own sense flipped is read as written, as elsewhere: the strip is then the rest
+/// of its lemon, facing inward. One flipped strip gives the body less the whole lemon,
+/// 389.1761591; all three give 327.8083852.
 #[test]
 fn meissner_bodies_measure_from_any_loop_start() {
     let fold = (1.0_f64 / 3.0).acos();
@@ -335,11 +394,7 @@ fn meissner_bodies_measure_from_any_loop_start() {
         ("oc-meissner-corner.step.gz", [4, 5, 6]),
         ("oc-meissner-face.step.gz", [2, 4, 6]),
     ] {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures")
-            .join(name);
-        let bytes = haecceity::step::decode_step_file_bytes(&path, std::fs::read(&path).unwrap());
-        let source = String::from_utf8(bytes.unwrap()).unwrap();
+        let source = gzipped(name);
         for start in 0..3 {
             let text = loops_from(&source, start);
             let part = haecceity::read_step(text.as_bytes()).unwrap();
