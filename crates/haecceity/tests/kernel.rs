@@ -284,7 +284,14 @@ fn a_fin_on_a_cylinder_seam_turns_one_way_whichever_edge_starts_the_loop() {
             ),
             Face::new(plane, vec![Loop::new(fin)]),
         ];
-        assert_arc_from_every_start(&haecceity::Part::new(faces, edges, vec![]), 0, &[1], arc);
+        let mut part = haecceity::Part::new(faces, edges, vec![]);
+        assert_arc_from_every_start(&part, 0, &[1], arc);
+        // Either sense flag flipped alone contradicts that face's own loop: no side is certain.
+        for face in [0, 1] {
+            part.faces[face].reversed = true;
+            assert_arc_from_every_start(&part, 0, &[1], Arc::Unknown);
+            part.faces[face].reversed = false;
+        }
     }
 }
 
