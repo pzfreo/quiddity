@@ -44,6 +44,9 @@ fn largest<'a>(groups: impl Iterator<Item = &'a PlaneGroup>, seats: bool) -> Vec
     let mut best: Option<(&PlaneGroup, f64)> = None;
     for g in groups {
         for (face, &area) in g.faces.iter().zip(&g.face_areas) {
+            if !area.is_finite() {
+                continue;
+            }
             if seats && (g.recess_faces.contains(face) || g.at_open_end.contains(face)) {
                 continue;
             }
