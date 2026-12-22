@@ -2429,6 +2429,40 @@ fn local_pcurves_choose_the_trimmed_sheet_of_a_folded_patch() {
     }
 }
 
+/// #790. The notched top again, selecting for one edge at a time the pcurve
+/// on the folded patch itself instead of its neighbour's.
+#[test]
+fn a_folded_patch_keeps_its_sheet_when_an_edge_is_selected_on_it() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/folded-patch-notched-at-its-rim.step.gz");
+    let bytes =
+        haecceity::step::decode_step_file_bytes(&path, std::fs::read(&path).unwrap()).unwrap();
+    let step = String::from_utf8(bytes).unwrap();
+    // The top is ∫∫ √(1.01 + 0.36x²) over 0.09 ≤ x ≤ 1, 0 ≤ y ≤ 1, less
+    // the notch over 0.09 ≤ x ≤ 0.5, 0 ≤ y ≤ 0.5.
+    let strip = |x: f64| {
+        0.5 * x * (1.01 + 0.36 * x * x).sqrt() + 1.01 / 1.2 * (0.6 * x / 1.01_f64.sqrt()).asinh()
+    };
+    let top = strip(1.) - strip(0.09) - 0.5 * (strip(0.5) - strip(0.09));
+    for (neighbour, own) in [
+        ("#295", "#302"),
+        ("#356", "#363"),
+        ("#402", "#409"),
+        ("#459", "#466"),
+        ("#507", "#516"),
+        ("#553", "#573"),
+    ] {
+        let written = format!("({neighbour},{own}),.PCURVE_S1.");
+        assert_eq!(step.matches(&written).count(), 1);
+        let text = step.replace(&written, &format!("({own},{neighbour}),.PCURVE_S1."));
+        let part = haecceity::read_step(text.as_bytes()).unwrap();
+        relative(part.face_mass(7).unwrap()[0], top, 1e-10);
+        let (v, a) = part.solid_mass(0).unwrap();
+        relative(v, 0.48658855, 1e-11);
+        relative(a, 4.126_738_556_694_416, 1e-10);
+    }
+}
+
 fn ruled_fold_triangle() -> haecceity::Part {
     let net = [0., 0., 0.25]
         .into_iter()
@@ -2981,6 +3015,51 @@ fn round_pipe_meridians_bound_one_quarter_of_the_sphere() {
     let (v, a) = part.solid_mass(0).unwrap();
     relative(v, 549. * PI - 36., 1e-12);
     relative(a, 387. * PI - 36., 1e-12);
+}
+
+/// The end wall is 60° of the zone |z| ≤ 1/2 of the sphere ρ² + z² = 121.25.
+/// The pin's rim splits it into two faces, each on a circle revolved about z:
+/// that circle covers the zone twice, with opposite normals. The rim leaves
+/// the start plane by φ(z) = atan(√(1/4 − z²)/11), and dA = R dφ dz.
+#[test]
+fn a_revolved_rim_keeps_its_sheet_of_the_sphere_from_every_loop_start() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/pin-swung-through-ring-sector.step.gz");
+    let bytes =
+        haecceity::step::decode_step_file_bytes(&path, std::fs::read(&path).unwrap()).unwrap();
+    let step = String::from_utf8(bytes).unwrap();
+    let r = 121.25_f64.sqrt();
+    let lune = 0.392_901_712_857_782_77;
+    let areas = [(7, lune), (10, r * std::f64::consts::FRAC_PI_3 - lune)];
+    let loops = [
+        vec!["#1032", "#1033"],
+        vec!["#1117", "#1118", "#1119", "#1120"],
+    ];
+    for start in 0..4 {
+        let mut text = step.clone();
+        for edges in &loops {
+            let mut turned = edges.clone();
+            turned.rotate_left(start % edges.len());
+            let written = format!("EDGE_LOOP('',({}))", edges.join(","));
+            assert_eq!(text.matches(&written).count(), 1);
+            text = text.replace(&written, &format!("EDGE_LOOP('',({}))", turned.join(",")));
+        }
+        let part = haecceity::read_step(text.as_bytes()).unwrap();
+        for (face, want) in areas {
+            let [area, flux] = part.face_mass(face).unwrap();
+            // Open CASCADE's fitted edges weave up to 6e-8 mm either side of
+            // the exact sections. The net area between them is 7.4e-11 mm² on
+            // the first face and 5.5e-11 mm² on the second.
+            relative(area, want, 1e-10 / want);
+            relative(flux, r * want, 1e-10 / want);
+            relative(part.face_moments(face).unwrap().area, area, 1e-12);
+        }
+        let (volume, area) = part.solid_mass(0).unwrap();
+        // Coordinates written to 1e-12 mm, and four faces on the fitted edges,
+        // move the volume by at most 1e-9 mm³ and the area by 1e-9 mm².
+        relative(volume, 53.843_407_424_025_07, 2e-11);
+        relative(area, 198.492_307_787_489_7, 1e-11);
+    }
 }
 
 fn changed_trim_refuses(name: &str, face: usize, from: &str, to: &str) {
