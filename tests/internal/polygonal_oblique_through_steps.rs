@@ -371,3 +371,197 @@ fn a_proved_corner_chamfer_preserves_the_seven_corner_step_floor() {
         assert!(all.defining["chamfers"].iter().any(|faces| faces == &[12]));
     }
 }
+
+/// A 3-4-5 slanted seam across a block. A second cut in the stock edge
+/// gives the floor six corners instead of four, with the same oblique wall.
+/// As in STEP the plane frames and edge coordinates are supplied separately.
+fn noisy_step(polygonal: bool, size: f64, tilt: f64, dx: f64, dy: f64) -> Part {
+    use quiddity::kernel::geom::{Surface, cross, unit};
+    let build = |x, y| step_prism(polygonal, size, x, y);
+    let mut planes = build(6., 3.).faces;
+    let Surface::Plane { frame } = &mut planes[4].surface else {
+        unreachable!()
+    };
+    frame.z = unit([-0.8, tilt, 0.6]).unwrap();
+    frame.x = unit(cross(frame.y, frame.z)).unwrap();
+    frame.y = cross(frame.z, frame.x);
+    // The seam is five units long. X projects onto the wall normal with factor 0.8.
+    let edges = build(6. + 5. * dx / 0.8, 3. + 5. * dy);
+    let part = Part::new(planes, edges.edges, edges.solids);
+    assert!(part.solid_is_geometrically_valid(0));
+    part
+}
+
+fn step_prism(polygonal: bool, size: f64, x: f64, y: f64) -> Part {
+    use quiddity::kernel::geom::scale;
+    let left = if polygonal { 1. } else { 0. };
+    let mut faces = vec![
+        vec![5, 4, 3, 2, 1, 0],
+        vec![6, 7, 8, 9, 10, 11],
+        vec![1, 2, 8, 7],
+        vec![2, 3, 9, 8],
+        vec![3, 4, 10, 9],
+    ];
+    if polygonal {
+        faces.extend([
+            vec![4, 5, 14, 13, 11, 10],
+            vec![0, 1, 7, 6, 12, 15],
+            vec![5, 0, 15, 14],
+            vec![13, 12, 6, 11],
+            vec![14, 15, 12, 13],
+        ]);
+    } else {
+        faces.extend([vec![4, 5, 11, 10], vec![0, 1, 7, 6], vec![5, 0, 6, 11]]);
+    }
+    let points = [
+        [left, 0., 0.],
+        [9., 0., 0.],
+        [9., 5., 0.],
+        [3., 5., 0.],
+        [3., 3., 0.],
+        [left, 3., 0.],
+        [0., 0., 4.],
+        [9., 0., 4.],
+        [9., 5., 4.],
+        [x, 5., 4.],
+        [x, y, 4.],
+        [0., 3., 4.],
+        [0., 0., 2.],
+        [0., 3., 2.],
+        [1., 3., 2.],
+        [1., 0., 2.],
+    ]
+    .map(|p| scale(p, size));
+    features::support_patches::polygon_part(&points, &faces, true).unwrap()
+}
+
+#[test]
+fn oblique_step_angular_limits() {
+    for polygonal in [false, true] {
+        // With the short seam even the outside angles displace a vertex
+        // by less than COORD_FLOOR. This isolates angle from distance.
+        for (size, error, count) in [
+            (1., 0., 1),
+            (1., 3e-9, 1),
+            (0.002, 3e-5, 1),
+            (0.002, 6e-5, 0),
+        ] {
+            for [tilt, dx, dy] in [[error, 0., 0.], [0., error, 0.], [0., 0., error]] {
+                let part = noisy_step(polygonal, size, tilt, dx, dy);
+                let ctx = Context::new(&part);
+                let found: Vec<_> = if polygonal {
+                    polygonal_oblique_through_steps::discover(&ctx)
+                        .into_iter()
+                        .map(|o| {
+                            let r = o.record;
+                            (r.length, r.depth, r.run, r.across_direction)
+                        })
+                        .collect()
+                } else {
+                    oblique_through_steps::discover(&ctx)
+                        .into_iter()
+                        .map(|o| {
+                            let r = o.record;
+                            (r.length, r.depth, r.run, r.across_direction)
+                        })
+                        .collect()
+                };
+                assert_eq!(
+                    found.len(),
+                    count,
+                    "polygonal={polygonal}, tilt={tilt}, dx={dx}, dy={dy}"
+                );
+                if count == 1 {
+                    let (length, depth, run, across) = found[0];
+                    assert_eq!((length, depth), (5. * size, 2. * size));
+                    assert_eq!(across[1], 0.);
+                    assert!(quiddity::kernel::geom::dot(run, across).abs() < 1e-6);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn oblique_step_angle_does_not_override_the_wall_distance_limit() {
+    // Even well inside the angular tolerance, 1.5e-6 mm of drift over
+    // a 5 mm seam puts the endpoint beyond the wall or off the floor.
+    for (dx, dy) in [(3e-7, 0.), (0., 3e-7)] {
+        let quad = noisy_step(false, 1., 0., dx, dy);
+        let polygon = noisy_step(true, 1., 0., dx, dy);
+        assert!(oblique_through_steps::discover(&Context::new(&quad)).is_empty());
+        assert!(polygonal_oblique_through_steps::discover(&Context::new(&polygon)).is_empty());
+    }
+}
+
+#[test]
+fn oblique_step_support_plane_limits() {
+    use quiddity::kernel::geom::{Surface, add, cross, scale, unit};
+
+    // Rectangular floor, then polygonal floor, opposite lip and both ends.
+    let supports = [(false, 5), (true, 5), (true, 3), (true, 0), (true, 1)];
+    for (size, tilt, expected) in [(1., 3e-9, 1), (0.002, 3e-5, 1), (0.002, 6e-5, 0)] {
+        let counts = supports.map(|(polygonal, face)| {
+            let part = noisy_step(polygonal, size, 0., 0., 0.);
+            let mut faces = part.faces;
+            let Surface::Plane { frame } = &mut faces[face].surface else {
+                unreachable!()
+            };
+            frame.z = unit(add(frame.z, [tilt, 0., 0.])).unwrap();
+            frame.y = unit(cross(frame.z, [1., 0., 0.])).unwrap();
+            frame.x = cross(frame.y, frame.z);
+            // A plane's origin may lie far beyond the trimmed face.
+            frame.origin = add(frame.origin, scale(frame.x, 1000.));
+            let part = Part::new(faces, part.edges, part.solids);
+            assert!(part.solid_is_geometrically_valid(0));
+            let ctx = Context::new(&part);
+            let dimensions: Vec<_> = if polygonal {
+                polygonal_oblique_through_steps::discover(&ctx)
+                    .into_iter()
+                    .map(|o| (o.record.length, o.record.depth))
+                    .collect()
+            } else {
+                oblique_through_steps::discover(&ctx)
+                    .into_iter()
+                    .map(|o| (o.record.length, o.record.depth))
+                    .collect()
+            };
+            for dims in &dimensions {
+                assert_eq!(*dims, (5. * size, 2. * size));
+            }
+            dimensions.len()
+        });
+        assert_eq!(counts, [expected; 5], "tilt={tilt}");
+    }
+}
+
+/// A plane that passes the strict test is read at its stored coordinate, as it always was,
+/// however far its origin lies from the face. Evaluated at the seam instead, a tilt of 9e-10
+/// over 2 m would move it by 1.8e-6 mm, past the distance limit, and lose the step.
+#[test]
+fn a_far_origin_on_a_strictly_principal_plane_keeps_the_oblique_step() {
+    use quiddity::kernel::geom::{Surface, cross, unit};
+    // Rectangular floor, polygonal floor, and one end face.
+    let steps =
+        [(false, 5, 2000.), (true, 5, 2000.), (true, 1, -2000.)].map(|(polygonal, face, shift)| {
+            let part = noisy_step(polygonal, 1., 0., 0., 0.);
+            let mut faces = part.faces;
+            let Surface::Plane { frame } = &mut faces[face].surface else {
+                unreachable!()
+            };
+            frame.z = unit([frame.z[0] + 9e-10, frame.z[1], frame.z[2]]).unwrap();
+            frame.y = unit(cross(frame.z, [1., 0., 0.])).unwrap();
+            frame.x = cross(frame.y, frame.z);
+            // Only the arbitrary origin moves, along the nominal plane.
+            frame.origin[0] += shift;
+            let part = Part::new(faces, part.edges, part.solids);
+            assert!(part.solid_is_geometrically_valid(0));
+            let ctx = Context::new(&part);
+            if polygonal {
+                polygonal_oblique_through_steps::discover(&ctx).len()
+            } else {
+                oblique_through_steps::discover(&ctx).len()
+            }
+        });
+    assert_eq!(steps, [1; 3]);
+}

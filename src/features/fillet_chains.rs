@@ -329,7 +329,7 @@ fn empty_group(chain: &FilletChain) -> FilletGroup {
 // about 45 microradians for a smooth join, independently of the length tolerance.
 fn normal_gap(part: &Part) -> f64 {
     part.file_angle_uncertainty().map_or_else(
-        || (2.0 * geom::SMOOTH_ARC_GAP).sqrt(),
+        super::policy::smooth_arc_chord,
         // Unit normals are at most pi radians apart. Convert angle to chord.
         |radians| 2.0 * (radians.min(std::f64::consts::PI) / 2.0).sin(),
     )
