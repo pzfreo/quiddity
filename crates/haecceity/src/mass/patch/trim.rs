@@ -228,8 +228,13 @@ fn short_run(start: f64, end: f64, next: f64) -> bool {
 
 // At a clamped end even a single span can carry an independent pole.
 // A terminal run shorter than the distance to the first Kronrod node
-// can disappear from both rules. An affine extension does not change
-// speed: compare all its extra poles against the continuing line.
+// can disappear from both rules. The run is harmless if its extra poles
+// continue the line of the next two (the speed does not change), or
+// continue the next span's own polynomial, however that curves: then its
+// knots could be removed without moving the surface.
+// The second does not hold on a carrier closed in this direction. There
+// the run is no end: the surface goes on across the seam, where the other
+// end follows a different polynomial.
 fn terminal_band(s: &NurbsSurface, along_u: bool) -> bool {
     let (k, p, across) = if along_u {
         (&s.knots_u, s.degree_u, s.control_points[0].len())
@@ -237,6 +242,17 @@ fn terminal_band(s: &NurbsSurface, along_u: bool) -> bool {
         (&s.knots_v, s.degree_v, s.control_points.len())
     };
     let n = k.len() - p - 1;
+    let (lo, hi) = s.control_bounds();
+    let size = geom::dist(lo, hi);
+    let tol = 128. * f64::EPSILON * size;
+    let closed = (0..across).all(|a| {
+        let (first, last) = if along_u {
+            (s.control_points[0][a], s.control_points[n - 1][a])
+        } else {
+            (s.control_points[a][0], s.control_points[a][n - 1])
+        };
+        geom::dist(first, last) <= 1e-9 * size
+    });
     for reverse in [false, true] {
         let knot = |i: usize| if reverse { -k[k.len() - 1 - i] } else { k[i] };
         let g = |i: usize| (1..=p).map(|l| knot(i + l) - knot(p)).sum::<f64>() / p as f64;
@@ -245,8 +261,6 @@ fn terminal_band(s: &NurbsSurface, along_u: bool) -> bool {
                 continue;
             }
             let h = j - p;
-            let (lo, hi) = s.control_bounds();
-            let tol = 128. * f64::EPSILON * geom::dist(lo, hi);
             for a in 0..across {
                 let at = |l: usize| {
                     let b = if reverse { n - 1 - l } else { l };
@@ -255,13 +269,40 @@ fn terminal_band(s: &NurbsSurface, along_u: bool) -> bool {
                 };
                 let (q, w) = at(h);
                 let (r, z) = at(h + 1);
-                for i in 0..h {
+                let line = |i: usize| {
                     let (point, weight) = at(i);
                     let t = (g(i) - g(h)) / (g(h + 1) - g(h));
                     let residual = geom::sub(geom::sub(point, q), geom::scale(geom::sub(r, q), t));
-                    if weight != w || w != z || geom::norm(residual) > tol {
-                        return true;
+                    weight == w && w == z && geom::norm(residual) <= tol
+                };
+                // The pole the next span's polynomial has at i is its blossom
+                // at knots i+1..=i+p, taken on (w (P-q), w). These knots all
+                // lie in the run, so every blend extrapolates by less than
+                // run/span < 0.0022: p steps lose about 2 (p + 1) ulps of the
+                // net's size, well inside tol at any practical degree. A
+                // weight error moves the surface by up to the net's size.
+                let polynomial = |i: usize| {
+                    let mut d: Vec<[f64; 4]> = (h..=j)
+                        .map(|l| {
+                            let (point, weight) = at(l);
+                            let [x, y, z] = geom::scale(geom::sub(point, q), weight);
+                            [x, y, z, weight]
+                        })
+                        .collect();
+                    for step in 1..=p {
+                        for l in (step..=p).rev() {
+                            let (from, to) = (knot(h + l), knot(j + l + 1 - step));
+                            let t = (knot(i + step) - from) / (to - from);
+                            d[l] = std::array::from_fn(|c| (1. - t) * d[l - 1][c] + t * d[l][c]);
+                        }
                     }
+                    let [x, y, z, blend] = d[p];
+                    let (point, weight) = at(i);
+                    let residual = geom::sub([x, y, z], geom::scale(geom::sub(point, q), weight));
+                    geom::norm(residual) + (blend - weight).abs() * size <= tol * weight
+                };
+                if !(0..h).all(line) && (closed || !(0..h).all(polynomial)) {
+                    return true;
                 }
             }
         }

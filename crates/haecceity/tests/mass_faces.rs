@@ -2429,6 +2429,40 @@ fn local_pcurves_choose_the_trimmed_sheet_of_a_folded_patch() {
     }
 }
 
+/// #790. The notched top again, selecting for one edge at a time the pcurve
+/// on the folded patch itself instead of its neighbour's.
+#[test]
+fn a_folded_patch_keeps_its_sheet_when_an_edge_is_selected_on_it() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/folded-patch-notched-at-its-rim.step.gz");
+    let bytes =
+        haecceity::step::decode_step_file_bytes(&path, std::fs::read(&path).unwrap()).unwrap();
+    let step = String::from_utf8(bytes).unwrap();
+    // The top is ∫∫ √(1.01 + 0.36x²) over 0.09 ≤ x ≤ 1, 0 ≤ y ≤ 1, less
+    // the notch over 0.09 ≤ x ≤ 0.5, 0 ≤ y ≤ 0.5.
+    let strip = |x: f64| {
+        0.5 * x * (1.01 + 0.36 * x * x).sqrt() + 1.01 / 1.2 * (0.6 * x / 1.01_f64.sqrt()).asinh()
+    };
+    let top = strip(1.) - strip(0.09) - 0.5 * (strip(0.5) - strip(0.09));
+    for (neighbour, own) in [
+        ("#295", "#302"),
+        ("#356", "#363"),
+        ("#402", "#409"),
+        ("#459", "#466"),
+        ("#507", "#516"),
+        ("#553", "#573"),
+    ] {
+        let written = format!("({neighbour},{own}),.PCURVE_S1.");
+        assert_eq!(step.matches(&written).count(), 1);
+        let text = step.replace(&written, &format!("({own},{neighbour}),.PCURVE_S1."));
+        let part = haecceity::read_step(text.as_bytes()).unwrap();
+        relative(part.face_mass(7).unwrap()[0], top, 1e-10);
+        let (v, a) = part.solid_mass(0).unwrap();
+        relative(v, 0.48658855, 1e-11);
+        relative(a, 4.126_738_556_694_416, 1e-10);
+    }
+}
+
 fn ruled_fold_triangle() -> haecceity::Part {
     let net = [0., 0., 0.25]
         .into_iter()
@@ -2983,6 +3017,51 @@ fn round_pipe_meridians_bound_one_quarter_of_the_sphere() {
     relative(a, 387. * PI - 36., 1e-12);
 }
 
+/// The end wall is 60° of the zone |z| ≤ 1/2 of the sphere ρ² + z² = 121.25.
+/// The pin's rim splits it into two faces, each on a circle revolved about z:
+/// that circle covers the zone twice, with opposite normals. The rim leaves
+/// the start plane by φ(z) = atan(√(1/4 − z²)/11), and dA = R dφ dz.
+#[test]
+fn a_revolved_rim_keeps_its_sheet_of_the_sphere_from_every_loop_start() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/pin-swung-through-ring-sector.step.gz");
+    let bytes =
+        haecceity::step::decode_step_file_bytes(&path, std::fs::read(&path).unwrap()).unwrap();
+    let step = String::from_utf8(bytes).unwrap();
+    let r = 121.25_f64.sqrt();
+    let lune = 0.392_901_712_857_782_77;
+    let areas = [(7, lune), (10, r * std::f64::consts::FRAC_PI_3 - lune)];
+    let loops = [
+        vec!["#1032", "#1033"],
+        vec!["#1117", "#1118", "#1119", "#1120"],
+    ];
+    for start in 0..4 {
+        let mut text = step.clone();
+        for edges in &loops {
+            let mut turned = edges.clone();
+            turned.rotate_left(start % edges.len());
+            let written = format!("EDGE_LOOP('',({}))", edges.join(","));
+            assert_eq!(text.matches(&written).count(), 1);
+            text = text.replace(&written, &format!("EDGE_LOOP('',({}))", turned.join(",")));
+        }
+        let part = haecceity::read_step(text.as_bytes()).unwrap();
+        for (face, want) in areas {
+            let [area, flux] = part.face_mass(face).unwrap();
+            // Open CASCADE's fitted edges weave up to 6e-8 mm either side of
+            // the exact sections. The net area between them is 7.4e-11 mm² on
+            // the first face and 5.5e-11 mm² on the second.
+            relative(area, want, 1e-10 / want);
+            relative(flux, r * want, 1e-10 / want);
+            relative(part.face_moments(face).unwrap().area, area, 1e-12);
+        }
+        let (volume, area) = part.solid_mass(0).unwrap();
+        // Coordinates written to 1e-12 mm, and four faces on the fitted edges,
+        // move the volume by at most 1e-9 mm³ and the area by 1e-9 mm².
+        relative(volume, 53.843_407_424_025_07, 2e-11);
+        relative(area, 198.492_307_787_489_7, 1e-11);
+    }
+}
+
 fn changed_trim_refuses(name: &str, face: usize, from: &str, to: &str) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join(format!("tests/fixtures/{name}.step.gz"));
@@ -3068,4 +3147,105 @@ fn spatial_lens_trim_is_separated_from_the_terminal_span() {
         "#53=CARTESIAN_POINT('',(-8.0,",
         "#53=CARTESIAN_POINT('',(0.0,",
     );
+}
+
+/// A profile sheet over y in [0, 1], as a spline of the given degree with
+/// `inner` knots inserted from the profile's homogeneous blossom, trimmed to
+/// `trim` by edges that keep the profile's own single span.
+fn profile_sheet(
+    blossom: impl Fn(&[f64]) -> [f64; 3],
+    degree: usize,
+    inner: &[f64],
+    trim: [f64; 2],
+    moved: Option<(usize, geom::V3)>,
+    start: usize,
+) -> haecceity::Part {
+    use haecceity::nurbs::{NurbsCurve, NurbsSurface};
+    let clamp =
+        |inner: &[f64], p: usize| [vec![0.; p + 1], inner.to_vec(), vec![1.; p + 1]].concat();
+    let poles = |knots: &[f64], y: f64| -> (Vec<geom::V3>, Vec<f64>) {
+        (0..knots.len() - degree - 1)
+            .map(|i| {
+                let [x, z, w] = blossom(&knots[i + 1..=i + degree]);
+                ([x / w, y, z / w], w)
+            })
+            .unzip()
+    };
+    let knots = clamp(inner, degree);
+    let columns = [0., 0.5, 1.].map(|y| poles(&knots, y));
+    let mut net: Vec<Vec<_>> = (0..columns[0].0.len())
+        .map(|i| columns.iter().map(|c| c.0[i]).collect())
+        .collect();
+    if let Some((row, by)) = moved {
+        net[row][1] = geom::add(net[row][1], by);
+    }
+    let weights = columns[0].1.iter().map(|&w| vec![w; 3]).collect();
+    let surface = NurbsSurface::new(degree, 2, net, weights, knots, clamp(&[], 2)).unwrap();
+    let side = |y: f64| {
+        let k = clamp(&[], degree);
+        let (points, weights) = poles(&k, y);
+        NurbsCurve::new(degree, points, weights, k).unwrap()
+    };
+    let [low, high] = trim.map(side);
+    let line = |t: f64, a: &NurbsCurve, b: &NurbsCurve| unit_line(a.value(t), b.value(t));
+    let mut edges = vec![line(1., &low, &high), line(0., &high, &low)];
+    edges.insert(0, (geom::Curve::Nurbs(low), true));
+    edges.insert(2, (geom::Curve::Nurbs(high), false));
+    edges.rotate_left(start);
+    spline_with_edges(surface, edges)
+}
+
+/// A narrow terminal knot span on a curved profile hides nothing when it
+/// continues the next span's polynomial. One profile is the cubic
+/// (u - 4u³/3, 2u²), of speed 1 + 4u² and so of length 7/3; the other is a
+/// rational unit arc of 120°. A pole of the run that leaves the polynomial
+/// is still refused, although every edge still lies on the surface.
+#[test]
+fn a_narrow_end_span_may_continue_a_curved_profile() {
+    let cubic = |t: &[f64]| {
+        let [a, b, c] = [t[0], t[1], t[2]];
+        [
+            (a + b + c) / 3. - 4. * a * b * c / 3.,
+            2. * (a * b + b * c + c * a) / 3.,
+            1.,
+        ]
+    };
+    let h = 3_f64.sqrt() / 2.;
+    let arc = move |t: &[f64]| {
+        let (a, b) = (t[0], t[1]);
+        let [p, q, r] = [(1. - a) * (1. - b), a + b - 2. * a * b, a * b];
+        [p + q / 2. - r / 2., h * (q + r), p + q / 2. + r]
+    };
+    let d = 1_f64 / 32768.;
+    let third = 2. * std::f64::consts::PI / 3.;
+    for start in 0..4 {
+        for trim in [[0., 1.], [0.25, 0.75]] {
+            let width = trim[1] - trim[0];
+            for (part, area, flux) in [
+                (
+                    profile_sheet(cubic, 3, &[1. - 2. * d, 1. - d], trim, None, start),
+                    7. / 3.,
+                    -6. / 5.,
+                ),
+                (
+                    profile_sheet(arc, 2, &[d], trim, None, start),
+                    third,
+                    -third,
+                ),
+            ] {
+                let [a, f] = part.face_mass(0).unwrap();
+                relative(a, area * width, 1e-12);
+                relative(f, flux * width, 1e-12);
+                relative(part.face_moments(0).unwrap().area, area * width, 1e-12);
+            }
+        }
+        // The next to last of the cubic's six rows is on no edge.
+        for by in [1e-3, 1e-6, 1e-11] {
+            let inner = [1. - 2. * d, 1. - d];
+            for by in [[by, 0., 0.], [0., by, 0.], [0., 0., by]] {
+                let part = profile_sheet(cubic, 3, &inner, [0., 1.], Some((4, by)), start);
+                assert!(part.face_mass(0).is_none(), "{by:?}");
+            }
+        }
+    }
 }
