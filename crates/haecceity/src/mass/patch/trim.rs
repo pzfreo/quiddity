@@ -779,7 +779,7 @@ impl Grid {
             vs,
             vertical,
             horizontal,
-            remaining: MAX_PANELS,
+            work: Work::NEW,
             error: 0.,
             swept_area: 0.,
             scale,
@@ -841,7 +841,7 @@ struct Strips<'a, const N: usize> {
     vs: Vec<Span>,
     vertical: Vec<Line>,
     horizontal: Vec<Line>,
-    remaining: usize,
+    work: Work,
     error: f64,
     swept_area: f64,
     scale: f64,
@@ -1001,7 +1001,7 @@ impl<const N: usize> Strips<'_, N> {
                 None,
                 n,
                 0,
-                &mut self.remaining,
+                &mut self.work,
                 scale * scale,
             )?;
             self.error += residual;

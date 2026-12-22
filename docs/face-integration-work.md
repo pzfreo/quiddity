@@ -46,12 +46,15 @@ first two moments of area in both parameters. Sum absolute discrepancies
 across cells so errors in separate spans cannot cancel. Exhaustion of the
 work or refinement limit refuses the cell integral.
 
-A fold between a side and its first node is invisible to both orders, which
-then agree on the signed area (#815). `mass/fold.rs` checks the Bernstein
-coefficients of the normal on each cell. A cell proven free of folds and
-narrow dips keeps its panels. Otherwise strips an eighth wide are set apart
-along the side with the fold, and the part of the normal that points away
-from what the nodes see is charged as error.
+A fold can be invisible to both orders, which then agree on an area that
+counts the layer beyond it the wrong way round (#815). `mass/fold.rs` checks
+the Bernstein coefficients of the normal N on each cell. A panel keeps its
+rules if every part of it, down to an eighth, is proven free of folds and
+faces one common direction d. Any other part is charged a bound on the
+integral of |N| - N . d, whatever the nodes saw. Strips an eighth wide are
+set apart along a side with the fold, and panels are split while that lowers
+the charge. It has a budget of 1e-9 of the area, and signed integrals such as
+the flux are not affected. Exceeding it, or 20,000 such splits, refuses.
 
 On a guarded patch a closed spline rim can match a whole side when its vertices, knots,
 degree, weights and controls match and the topological edge makes a

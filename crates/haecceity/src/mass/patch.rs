@@ -364,6 +364,28 @@ pub(super) fn local_cell(s: &NurbsSurface, i: usize, j: usize) -> Option<(V3, Nu
     Some((origin, cell))
 }
 
+/// What folds may have hidden may add up to this share of a face's area. It
+/// is a bound, not an estimate, and it applies to the area and the moments
+/// weighted by area only: signed integrals, as for the flux and the volume,
+/// don't see a fold. The discrepancies of the rules keep their own limit.
+const FOLD_BUDGET: f64 = 1e-9;
+
+/// The work left for a face, and what its folds may have hidden so far.
+struct Work {
+    panels: usize,
+    /// Panels that may still be split only to narrow down a fold's charge.
+    folded: usize,
+    charge: f64,
+}
+
+impl Work {
+    const NEW: Self = Self {
+        panels: MAX_PANELS,
+        folded: 20_000,
+        charge: 0.,
+    };
+}
+
 pub(super) fn integrate<const N: usize>(
     surface: &Surface,
     f: impl Fn(V3, V3, V3) -> [f64; N],
@@ -374,7 +396,7 @@ pub(super) fn integrate<const N: usize>(
     let (p, q) = (s.degree_u, s.degree_v);
     let mut total = [0.; N];
     let mut correction = [0.; N];
-    let mut remaining = MAX_PANELS;
+    let mut work = Work::NEW;
     let (min, max) = s.control_bounds();
     let scale = geom::dist(min, max).powi(2);
     let mut error = 0.;
@@ -425,7 +447,7 @@ pub(super) fn integrate<const N: usize>(
                         Some(&normals).filter(|n| !n.clear(panel)),
                         order,
                         0,
-                        &mut remaining,
+                        &mut work,
                         scale,
                     )?;
                     error += residual;
@@ -440,8 +462,11 @@ pub(super) fn integrate<const N: usize>(
             }
         }
     }
-    (area.is_finite() && error <= 1e-11 * area && total.iter().all(|v| v.is_finite()))
-        .then_some(total)
+    (area.is_finite()
+        && error <= 1e-11 * area
+        && work.charge <= FOLD_BUDGET * area
+        && total.iter().all(|v| v.is_finite()))
+    .then_some(total)
 }
 
 // A rational concentration at an endpoint can be invisible to both rules.
@@ -492,10 +517,10 @@ fn refine<const N: usize>(
     turning: Option<&Normals>,
     order: usize,
     depth: usize,
-    remaining: &mut usize,
+    work: &mut Work,
     scale: f64,
 ) -> Option<([f64; N], f64, f64)> {
-    *remaining = remaining.checked_sub(1)?;
+    work.panels = work.panels.checked_sub(1)?;
     // Two different orders on the cell and its four children. Also
     // compare the first two area moments in each local parameter:
     // errors at opposite ends can cancel in the integral alone (#769).
@@ -554,13 +579,20 @@ fn refine<const N: usize>(
         let relative = if x.abs() > area { area / x.abs() } else { 1. };
         error = error.max((x - y).abs() * relative);
     }
-    // Neither rule sees a fold between the side and its first node.
-    let blind = turning.map_or(0., |n| n.blind([u, v, width, height], nodes(order + 1)));
+    // Two rules can agree on the same wrong side of a fold, so that has a
+    // charge and a budget of its own.
+    let [fold, rough] = turning.map_or([0.; 2], |n| {
+        n.blind([u, v, width, height], nodes(order + 1))
+    });
     // Below roundoff at the control net scale, stop subdividing, but
     // still charge every absolute discrepancy against the face.
     let enough = (2e-12 * area).max(f64::EPSILON * scale);
-    if error + blind <= enough || depth >= MAX_DEPTH && error <= enough {
-        return Some((fine, error + blind, area));
+    if error <= enough && (fold <= FOLD_BUDGET / 1e-11 * enough || depth >= MAX_DEPTH) {
+        work.charge += fold + rough;
+        return Some((fine, error, area));
+    }
+    if turning.is_some() {
+        work.folded = work.folded.checked_sub(1)?;
     }
     if depth >= MAX_DEPTH {
         return None;
@@ -589,7 +621,7 @@ fn refine<const N: usize>(
     };
     for &sub in parts {
         let turning = turning.filter(|n| !n.clear(sub));
-        let part = refine(sample, sub, turning, order.max(10), depth, remaining, scale)?;
+        let part = refine(sample, sub, turning, order.max(10), depth, work, scale)?;
         for (x, y) in sum.iter_mut().zip(part.0) {
             *x += y;
         }
