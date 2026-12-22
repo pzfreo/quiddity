@@ -58,6 +58,7 @@ pub struct Context<'a> {
     threads: OnceLock<ThreadAnalysis>,
     chamfers: OnceLock<Vec<super::evidence::Occurrence<super::chamfers::Chamfer>>>,
     oriented_chamfers: OnceLock<Vec<super::evidence::Occurrence<super::oriented_chamfers::OrientedChamfer>>>,
+    through_steps: OnceLock<Vec<super::evidence::Occurrence<super::through_steps::ThroughStep>>>,
     fillets: OnceLock<Vec<super::evidence::Occurrence<super::fillets::Fillet>>>,
     bosses: OnceLock<super::bosses::Analysis>,
     edge_treatments: OnceLock<Vec<super::evidence::Occurrence<()>>>,
@@ -92,6 +93,7 @@ internal_entry! {
             threads: OnceLock::new(),
             chamfers: OnceLock::new(),
             oriented_chamfers: OnceLock::new(),
+            through_steps: OnceLock::new(),
             fillets: OnceLock::new(),
             bosses: OnceLock::new(),
             edge_treatments: OnceLock::new(),
@@ -132,6 +134,10 @@ internal_entry! {
         self.oriented_chamfers.get_or_init(|| {
             super::oriented_chamfers::discover_with_planar(self, &Default::default(), planar)
         })
+    }
+
+    pub(super) fn reported_through_steps(&self) -> &[super::evidence::Occurrence<super::through_steps::ThroughStep>] {
+        self.through_steps.get_or_init(|| super::through_steps::discover(self))
     }
 
     pub(crate) fn reported_fillets(&self) -> &[super::evidence::Occurrence<super::fillets::Fillet>] {

@@ -164,23 +164,64 @@ impl PrincipalPlane {
     pub(super) fn coordinate_at(&self, point: V3) -> f64 {
         point[self.axis] + dot(sub(self.origin, point), self.normal) / self.normal[self.axis]
     }
+
+    fn strict(&self) -> bool {
+        (0..3).all(|i| i == self.axis || self.normal[i].abs() <= SMOOTH_ARC_GAP)
+    }
+
+    fn tilt(&self) -> f64 {
+        let mut transverse = self.normal;
+        transverse[self.axis] = 0.;
+        norm(transverse)
+    }
+
+    // A noisy floor normal can sweep a sliver into the solid. Follow the
+    // rectangle's depth in the wall plane when the displacement agrees
+    // within the existing endpoint tolerance.
+    pub(super) fn sweep_direction(&self, run: V3, wall: V3, depth: f64) -> Option<V3> {
+        if self.strict() {
+            return Some(self.normal);
+        }
+        let mut direction = normalized(cross(run, wall))?;
+        if dot(direction, self.normal) < 0. {
+            direction = scale(direction, -1.);
+        }
+        Some(if depth * norm(sub(direction, self.normal)) <= END_EPS {
+            direction
+        } else {
+            self.normal
+        })
+    }
 }
 
-/// The shared coarse classifier admits shallow ramps. Only allow angular
-/// noise here, so a slanted wall remains eligible as the oblique side.
+/// The supporting floor and terminal planes allow angular noise.
 pub(super) fn principal_plane(part: &Part, face: usize) -> Option<PrincipalPlane> {
     let (axis, _) = axis_aligned_axis(part, face)?;
     let Surface::Plane { frame } = &part.faces[face].surface else {
         return None;
     };
-    let normal = unit_plane_normal(part, face)?;
-    let mut transverse = normal;
-    transverse[axis] = 0.;
-    (norm(transverse) <= smooth_arc_chord()).then_some(PrincipalPlane {
+    let plane = PrincipalPlane {
         axis,
-        normal,
+        normal: unit_plane_normal(part, face)?,
         origin: frame.origin,
-    })
+    };
+    (plane.tilt() <= smooth_arc_chord()).then_some(plane)
+}
+
+/// Only an axis-parallel wall is ineligible as the oblique side. Applying
+/// the floor tolerance here would discard genuine shallow ramps.
+pub(super) fn principal_wall(part: &Part, face: usize) -> bool {
+    principal_plane(part, face).is_some_and(|plane| plane.strict())
+}
+
+/// Close to an axis the same seam may already have a principal through step.
+/// Use the actual defining faces, since a principal-looking seam alone is insufficient.
+pub(super) fn principal_step(ctx: &Context<'_>, a: usize, b: usize) -> bool {
+    principal_plane(ctx.part, b).is_some()
+        && ctx
+            .reported_through_steps()
+            .iter()
+            .any(|o| o.defining.contains(&a) && o.defining.contains(&b))
 }
 
 /// The rectangular outer wall boundary is independent of holes drilled through the wall.
@@ -279,6 +320,11 @@ pub(super) fn seam_across(run: V3, floor: V3, wall: V3) -> Option<V3> {
     if dot(run, floor).abs() > smooth_arc_chord() || dot(run, wall).abs() > smooth_arc_chord() {
         return None;
     }
+    // Preserve the measured wall direction when it already forms a square
+    // basis. Projecting a tiny seam error can change the rounded direction.
+    if dot(run, wall).abs() <= SMOOTH_ARC_GAP && dot(floor, wall).abs() <= SMOOTH_ARC_GAP {
+        return Some(wall);
+    }
     let across = normalized(cross(run, floor))?;
     Some(if dot(across, wall) < 0. {
         scale(across, -1.)
@@ -303,7 +349,7 @@ fn one_pair(
     let floor = principal_plane(part, principal)?;
     let axis = floor.axis;
     if !matches!(part.faces[oblique].surface, Surface::Plane { .. })
-        || principal_plane(part, oblique).is_some()
+        || principal_wall(part, oblique)
     {
         return None;
     }
@@ -419,13 +465,14 @@ fn one_pair(
     // The wall swept through the depth, inset only along it so that boundary contact is not
     // counted as material.
     let inset = length_tol(depth, 1e-6).min(depth / 4.0);
+    let sweep = floor.sweep_direction(run, oblique_normal, depth)?;
     let volume = ctx.swept_face_volume(
         s,
         principal,
-        scale(principal_normal, inset),
-        scale(principal_normal, depth - 2.0 * inset),
+        scale(sweep, inset),
+        scale(sweep, depth - 2.0 * inset),
     )?;
-    if volume != 0.0 {
+    if volume != 0.0 || principal_step(ctx, principal, oblique) {
         return None;
     }
     Some(ObliqueThroughStep {
@@ -454,14 +501,25 @@ pub fn discover(ctx: &Context<'_>) -> Vec<Occurrence<ObliqueThroughStep>> {
         let mut faces = solid.faces.clone();
         faces.sort_unstable();
         for principal in faces {
-            if principal_plane(part, principal).is_none() {
+            let Some(floor) = principal_plane(part, principal) else {
                 continue;
-            }
+            };
             for oblique in part.neighbours(principal) {
                 if !solid.faces.contains(&oblique) {
                     continue;
                 }
                 if let Some(record) = one_pair(ctx, s, principal, oblique, &bounds, &solid.faces) {
+                    // When both normals carry noise either walk can prove the
+                    // same seam. Prefer the more nearly principal floor.
+                    if principal > oblique && !floor.strict()
+                        && let Some(wall) = principal_plane(part, oblique)
+                        && let Some(previous) = found.iter_mut().find(|(_, _, a, b)| *a == oblique && *b == principal)
+                    {
+                        if floor.tilt() < wall.tilt() {
+                            *previous = (s, record, principal, oblique);
+                        }
+                        continue;
+                    }
                     found.push((s, record, principal, oblique));
                 }
             }

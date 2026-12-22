@@ -7,7 +7,8 @@ use super::Context;
 use super::body::BodyKey;
 use super::evidence::{self, EvidenceError, Occurrence};
 use super::oblique_through_steps::{
-    linear_outer_quad, outer_vertices, principal_plane, seam_across, seam_endpoints,
+    linear_outer_quad, outer_vertices, principal_plane, principal_step, principal_wall,
+    seam_across, seam_endpoints,
 };
 use super::placed::{Grid, Placed};
 use super::planes::{coordinates, normalized, unit_plane_normal};
@@ -190,9 +191,7 @@ fn one_pair(
     solid: &[usize],
 ) -> Option<Occurrence<PolygonalObliqueThroughStep>> {
     let part = ctx.part;
-    if part.arc(principal, oblique) != Some(Arc::Concave)
-        || principal_plane(part, oblique).is_some()
-    {
+    if part.arc(principal, oblique) != Some(Arc::Concave) || principal_wall(part, oblique) {
         return None;
     }
     let floor = principal_plane(part, principal)?;
@@ -352,12 +351,14 @@ fn one_pair(
         return None;
     }
     let inset = length_tol(depth, 1e-6).min(depth / 4.0);
+    let sweep = floor.sweep_direction(run, wall_normal, depth)?;
     if ctx.swept_face_volume(
         s,
         principal,
-        scale(normal, inset),
-        scale(normal, depth - 2.0 * inset),
+        scale(sweep, inset),
+        scale(sweep, depth - 2.0 * inset),
     )? != 0.0
+        || principal_step(ctx, principal, oblique)
     {
         return None;
     }
