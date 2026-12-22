@@ -23,16 +23,24 @@ pub(crate) struct Recorded {
     geometric: bool,
     // The outer loop and only the loops actually subtracted by this integral.
     pub(super) holes: Option<Box<(usize, Vec<usize>)>>,
-    /// (loop, place in it, panels) of each edge walked, for the strip that closes it.
-    walks: Vec<(usize, usize, Vec<WalkPanel>)>,
+    /// Each edge walked, by its (loop, place in it), for the strip that closes it.
+    walks: Vec<((usize, usize), EdgeWalk)>,
 }
 
 impl Recorded {
     /// The walk of the edge at `place` (loop, place in it).
-    pub(super) fn walk(&self, place: (usize, usize)) -> Option<&[WalkPanel]> {
+    pub(super) fn walk(&self, place: (usize, usize)) -> Option<&EdgeWalk> {
         let mut walks = self.walks.iter();
-        Some(&walks.find(|w| (w.0, w.1) == place)?.2)
+        Some(&walks.find(|walk| walk.0 == place)?.1)
     }
+}
+
+/// How a face's integration walked an edge.
+#[derive(Debug, Clone)]
+pub(crate) struct EdgeWalk {
+    /// Whether the inner integral ran along v, and from where.
+    pub(super) inner: (bool, f64),
+    pub(super) panels: Vec<WalkPanel>,
 }
 
 /// A panel of an edge's walk.
@@ -47,13 +55,13 @@ pub(crate) struct WalkPanel {
 /// The panels an edge's integration accepted, in place of an earlier pass over it. A face's
 /// strips read the walk its published mass was measured on: a later pass, for moments, is not
 /// kept.
-pub(super) fn record_walk(face: usize, i: usize, k: usize, walk: Vec<WalkPanel>) {
+pub(super) fn record_walk(face: usize, place: (usize, usize), walk: EdgeWalk) {
     if !super::walk_counts_for_mass() {
         return;
     }
     with_top(face, |r| {
-        r.walks.retain(|w| (w.0, w.1) != (i, k));
-        r.walks.push((i, k, walk));
+        r.walks.retain(|walk| walk.0 != place);
+        r.walks.push((place, walk));
     });
 }
 

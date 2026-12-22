@@ -73,6 +73,11 @@ const LEFT_BY_STRIPS: f64 = 0.03;
 /// signs are left out: a blade loose at both ends has strips that nearly cancel, 8.9e-4 off. For
 /// applied strips that leave too much, what the opening can move is added.
 pub(super) const REJECTED_STRIPS: f64 = 1e-4;
+/// Rejected strips that are worth more by the feet the faces' walks found are excused where those
+/// from the nearest feet, with what the false ones cost the faces, are not, and where the volume
+/// lacks no more than this share of itself by them. Their signs count in that: edges that stray
+/// opposite ways at two ends move the centre, and not the volume. A clean thin fold needs 6e-6.
+const EXCUSED_STRIPS: f64 = 1e-5;
 /// Strips close tolerance gaps. Applied ones may have at most this share of a solid's area, for a
 /// wider opening is a surface that is missing or misplaced, and strips that close it entirely
 /// leave nothing for the other rules to see: blades whose mouth is a plane off its own edges.
@@ -88,7 +93,8 @@ pub(super) const WIDE_STRIPS_OF_A_SHELL: f64 = 1e-3;
 /// on its wrong side, which leaves nothing open: a thin blade with a corner 0.001 mm off its skin
 /// was 4.2% wrong with its strips, worth 4.6%, and 0.4% without. The value lies between those and
 /// what right parts need: in the test corpus 1.1e-4 at most, 1.4e-3 for a cavity by itself, and
-/// 1.1e-2 on blades of ordinary size with a loose corner.
+/// 1.1e-2 on blades of ordinary size with a loose corner. It limits what the strips change, not
+/// how wrong the volume is: thin blades 2.5% wrong are published at a worth of 1.5%.
 pub(super) const MOVED_BY_STRIPS: f64 = 0.02;
 
 /// One face's strips, per loop, per edge use in the loop's order; `None` where the copy the
@@ -302,6 +308,7 @@ impl Part {
                             let sides = self.cache[face].sides.get();
                             let walk = sides.filter(|_| trim.is_none());
                             let walk = walk.and_then(|s| s.walk((i, k)));
+                            let walk = walk.map(|walk| walk.panels.as_slice());
                             self.strip((face, i, k), trim, walk, false)
                         })
                         .collect()
@@ -602,51 +609,110 @@ impl Part {
         closings: &[Closing<'_>],
         faces: &[usize],
     ) -> bool {
-        let volume = || self.shell_gauge(faces).map_or(0.0, |(volume, _)| volume);
-        let matter = |nearest: bool| {
+        let doubts = |nearest: bool| {
             let shells = shells.iter().zip(closings);
-            let worth = shells.map(|(faces, shell)| self.doubt(faces.as_ref(), shell, nearest));
-            let worth: f64 = worth.sum();
-            worth > 0.0 && worth > REJECTED_STRIPS * volume().abs()
+            let each = shells.map(|(faces, shell)| self.doubt(faces.as_ref(), shell, nearest));
+            each.fold((0.0, 0.0), |sum, (worth, lack)| {
+                (sum.0 + worth, sum.1 + lack)
+            })
         };
+        let (worth, _) = doubts(false);
+        if worth == 0.0 {
+            return false;
+        }
+        let volume = self.shell_gauge(faces).map_or(0.0, |(volume, _)| volume);
+        let limit = REJECTED_STRIPS * volume.abs();
         // The nearest points take a search of the whole surface.
-        matter(false) && matter(true)
+        worth > limit && {
+            let (worth, lack) = doubts(true);
+            worth > limit || lack > EXCUSED_STRIPS * volume.abs()
+        }
     }
 
-    /// What the strips that did not close the shell of `faces` are worth of a volume, rejected
-    /// ones by the `nearest` points of their faces.
-    fn doubt(&self, faces: &[usize], shell: &Closing<'_>, nearest: bool) -> f64 {
+    /// What the strips that did not close the shell of `faces` are worth of a volume, all together
+    /// and with their signs. Rejected ones are taken by the `nearest` points of their faces, and
+    /// with what the walk's false ones cost the faces.
+    fn doubt(&self, faces: &[usize], shell: &Closing<'_>, nearest: bool) -> (f64, f64) {
         let extent: f64 = shell.strips.iter().map(|(_, s)| s.extent).sum();
         if shell.closes && shell.left <= LEFT_BY_STRIPS * extent {
-            return 0.0;
+            return (0.0, 0.0);
         }
         let centre = self.vertex_use_mean(faces);
-        let flux = |strip: &Strip| {
-            let near = (nearest && !shell.closes).then(|| self.nearest_strip(strip));
-            near.flatten().as_ref().unwrap_or(strip).flux(centre).abs()
-        };
-        let mut worth: f64 = shell.strips.iter().map(|(_, strip)| flux(strip)).sum();
+        let (mut worth, mut net, mut cost) = (0.0, 0.0, 0.0);
+        for &(sign, strip) in &shell.strips {
+            let near = (nearest && !shell.closes).then(|| self.nearest_flux(strip, centre));
+            let (flux, lost) = near.flatten().unwrap_or((strip.flux(centre), 0.0));
+            worth += flux.abs() / 3.0;
+            net += sign * flux / 3.0;
+            cost += lost.abs() / 3.0;
+        }
         if shell.closes {
             let loops = faces.iter().flat_map(|&f| &self.faces[f].loops);
             let edges = loops.flat_map(|lp| &lp.edges);
-            let far = edges.map(|&(e, _)| geom::dist(self.edges[e].start, centre));
-            worth += shell.left * far.fold(0.0, f64::max);
+            let points = edges.flat_map(|&(e, _)| &self.edges[e].samples);
+            let far = points.map(|&p| geom::dist(p, centre));
+            cost += shell.left * far.fold(0.0, f64::max) / 3.0;
         }
-        worth / 3.0
+        (worth + cost, net.abs() + cost)
     }
 
-    /// `strip` by the points of its face nearest the edge, where the face has no curve of its own
-    /// for it. The walk's feet may lie across a sharp edge or on another leg, which costs the
-    /// mass nothing where the edge runs along the surface's own lines; what it costs elsewhere
-    /// [`Self::witness`] has judged.
-    fn nearest_strip(&self, strip: &Strip) -> Option<Strip> {
+    /// The flux about `centre` of `strip` by the points of its face nearest the edge, and what the
+    /// face's own flux would change by with them; `None` where the face has a curve of its own for
+    /// the edge. The walk's feet may lie across a sharp edge or on another leg, which costs the
+    /// face nothing where the edge runs along the surface's own lines, and else can cost all of it.
+    fn nearest_flux(&self, strip: &Strip, centre: V3) -> Option<(f64, f64)> {
         let (face, i, k) = strip.place;
         let method = self.cache[face].mass.get()?.method;
-        let sides = self.cache[face].sides.get();
-        let walk = sides.and_then(|sides| sides.walk((i, k)));
-        (method == BoundaryMethod::Projected)
-            .then(|| self.strip(strip.place, None, walk, true))
-            .flatten()
+        if method != BoundaryMethod::Projected {
+            return None;
+        }
+        let walk = self.cache[face].sides.get()?.walk((i, k))?;
+        let near = self.strip(strip.place, None, Some(&walk.panels), true)?;
+        let surface = &self.faces[face].surface;
+        let curve = &self.edges[self.faces[face].loops[i].edges[k].0].curve;
+        let tolerance = stall_tolerance(surface.chart()?.control_bounds());
+        let spans = closed_spans(surface);
+        let (along_v, from) = walk.inner;
+        let span = if along_v { spans.1 } else { spans.0 };
+        // What the walk's integral adds at a foot that moves so.
+        let adds = |(u, v): (f64, f64), (du, dv): (f64, f64)| {
+            let (weight, end) = if along_v { (-du, v) } else { (dv, u) };
+            if weight == 0.0 {
+                return Some(0.0);
+            }
+            let line = surface_cuts(surface, span, along_v, from, end)?;
+            let [flux] = integrate(&line, |s| {
+                let at = if along_v { (u, s) } else { (s, v) };
+                let (u, v) = wrap_closed(surface, spans, at);
+                let (p, su, sv) = point_and_partials(surface, u, v);
+                Some([geom::dot(geom::sub(p, centre), geom::cross(su, sv))])
+            })?;
+            Some(weight * flux)
+        };
+        let beside = |x: f64, own: f64, span: f64| {
+            let turns = ((x - own) / span).round();
+            if span.is_finite() {
+                x - span * turns
+            } else {
+                x
+            }
+        };
+        let mut cost = 0.0;
+        for panel in &walk.panels {
+            let half = 0.5 * (panel.ends.1 - panel.ends.0);
+            let rule = kronrod_nodes().iter().filter(|node| node.2 != 0.0);
+            for (&(t, own, moves), &(_, _, weight)) in panel.nodes.iter().zip(rule) {
+                let p = curve.value(t);
+                let (u, v) = nearest_foot(surface, spans, p, own, tolerance);
+                if (u, v) == own {
+                    continue;
+                }
+                let turning = uv_velocity(surface, spans, u, v, p, curve.derivative(t));
+                let at = (beside(u, own.0, spans.0), beside(v, own.1, spans.1));
+                cost += weight * half * (adds(at, turning)? - adds(own, moves)?);
+            }
+        }
+        Some((near.flux(centre), cost))
     }
 
     /// The strips of the shell's edges, signed outward, whether or not they close it, and the

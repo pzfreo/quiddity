@@ -353,14 +353,22 @@ fn applied_strips_may_not_leave_the_shell_open() {
 fn worth(strips: f64, left: f64) -> f64 {
     let part = flared(1e-6, 1e-7);
     let centre = part.vertex_use_mean(&all(&part));
-    let far = [0., 10.].map(|z| geom::dist([5., 0., z], centre));
+    let [x, y, _] = centre;
+    let far = [0., 10.].map(|z| (5. + x.hypot(y)).hypot(z - centre[2]));
     strips * (centre[2] + left * far[0].max(far[1])) * AREA / (3. * VOLUME)
 }
 
 #[test]
 fn applied_strips_that_leave_too_much_may_not_be_worth_much() {
-    // Below one of the two limits, and above both.
-    for (left, share, refuse) in [(0.9, 1.5, false), (1.1, 0.9, false), (1.1, 1.1, true)] {
+    // Below one of the two limits, and above both. In the last two what the opening can move is a
+    // sixth of what they are worth: without it the last would be published.
+    for (left, share, refuse) in [
+        (0.9, 1.5, false),
+        (1.1, 0.9, false),
+        (1.1, 1.1, true),
+        (2.5, 0.9, false),
+        (2.5, 1.1, true),
+    ] {
         let left = left * LEFT_BY_STRIPS;
         let strips = share * REJECTED_STRIPS / worth(1., left);
         let part = flared(strips, left * strips);
@@ -781,6 +789,17 @@ fn applied_strips_may_not_move_the_volume_much() {
         assert_eq!(part.shell_mass(&inner).is_none(), refuse);
         answered(&part, 1e6 - 40. - 400. * thin, 1e-9);
     }
+}
+
+/// A fold 0.0124 thick with slanting ends, its edges 1.5e-7 off it, as far as its file may leave.
+/// By the nearest points its strips are worth 1e-5 of the volume, but the walk of the skin found
+/// the other leg, and the skin itself is wrong: 9.5e-4 of the volume was missing.
+#[test]
+fn a_thin_fold_with_slanting_ends_is_right_or_refused() {
+    let step = include_bytes!("../../../tests/fixtures/thin_fold_slanting_ends.step");
+    let part = crate::step::read_step(step).unwrap();
+    // The integral of the ends' distance over the fold's section.
+    right_or_refused(&part, 0.1942348699, None);
 }
 
 /// The swept faces cross their axis inside a knot span, and an edge beside it is projected

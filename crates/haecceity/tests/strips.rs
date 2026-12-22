@@ -502,14 +502,14 @@ fn a_loose_edge_beside_a_second_leg_moves_no_volume() {
 fn a_blade_loose_at_both_ends_is_published_while_that_moves_little() {
     let mut check = Check::default();
     for (l, g) in [(100.0, 0.055), (200.0, 0.1)] {
-        for gap in [1e-7, 1e-6, -1e-6, 1e-3] {
+        for gap in [1e-7, 1e-6, -1e-6, 5e-6, 1e-3] {
             let part = blade(l, g, 0, [gap; 2], 1e-7);
             let what = format!("blade {l} × {g} loose by {gap} at both ends");
             let (exact, bound) = (blade_volume(l, g).0, 0.27 * gap.abs() / g);
             let (volume, _) = part.solid_mass_open_ok(0).expect("a volume");
             check.relative(&what, volume, exact, bound);
             let published = part.solid_mass(0).map(|m| m.0);
-            if gap == 1e-3 {
+            if gap > 1e-6 {
                 assert_eq!(published, None, "{what}");
             } else {
                 check.relative(&what, published.unwrap_or(f64::NAN), exact, bound);
@@ -1185,7 +1185,7 @@ fn folds_whose_edges_stray_as_far_as_their_legs_are_right_or_refused() {
 
 /// The feet of these edges, a nanometre off a surface 0.03 mm from its other leg, are partly
 /// found on that leg. Their strips do not close the shell, and by those feet are worth a seventh
-/// of the volume, which is right all the same.
+/// of the volume, which is right all the same: at the two ends they stray opposite ways.
 #[test]
 fn a_thin_fold_with_true_edges_is_its_exact_volume() {
     let mut check = Check::default();
@@ -1218,7 +1218,7 @@ fn strips_that_close_a_blade_on_its_wrong_side_refuse_it() {
         let part = loosened(&profile, width, &[[0.0; 2]; 2], loose, 1e-3);
         let (open, _) = part.solid_mass_open_ok(0).expect("a volume");
         let off = open / (profile_area(&profile) * width) - 1.0;
-        println!("{l} × {g} loose by {loose:?}: {off:.3e} off");
+        assert!(off < -0.02, "{l} × {g} loose by {loose:?}: {off:.3e} off");
         assert!(part.solid_mass(0).is_none() && part.volume_centroid().is_none());
     }
 }

@@ -5895,7 +5895,8 @@ impl Part {
             }
             // (A strip follows a trimmed edge's own curve.)
             if trim.is_none() {
-                net::record_walk(face, i, k, panels);
+                let inner = (inner_v, inner_ref);
+                net::record_walk(face, (i, k), net::EdgeWalk { inner, panels });
             }
             mass_estimate.0 = mass_estimate.0.max(edge_mass.0);
             mass_estimate.1 += edge_mass.1;
