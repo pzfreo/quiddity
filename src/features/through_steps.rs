@@ -13,9 +13,10 @@ use super::body::BodyKey;
 use super::evidence::{self, EvidenceError, Occurrence};
 use super::placed::{Grid, Placed};
 use super::planes::axis_aligned_axis;
+use super::policy::smooth_arc_chord;
 use super::volume_probe::{Spans, prism_is_empty};
 use crate::kernel::brep::{Arc, Part};
-use crate::kernel::geom::{COORD_FLOOR, Curve, SMOOTH_ARC_GAP};
+use crate::kernel::geom::{COORD_FLOOR, Curve, norm};
 use crate::kernel::py;
 
 const SPAN_EPS: f64 = COORD_FLOOR;
@@ -207,10 +208,11 @@ pub(super) fn shared_run_is_complete(
     }
     let mut intervals = Vec::new();
     for edge in shared {
-        let Some((span, direction)) = line(part, edge) else {
+        let Some((span, mut across)) = line(part, edge) else {
             return false;
         };
-        if (0..3).any(|axis| axis != run && direction[axis].abs() > SMOOTH_ARC_GAP) {
+        across[run] = 0.;
+        if norm(across) > smooth_arc_chord() {
             return false;
         }
         intervals.push(span[run]);
@@ -501,4 +503,102 @@ pub fn discover(ctx: &Context<'_>) -> Vec<Occurrence<ThroughStep>> {
     out.sort_by(|a, b| a.record.order(&b.record));
     out
 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::features::support_patches::ruled_prism;
+    use crate::kernel::geom::{V3, scale, sub};
+
+    /// An L-section bar times *size* along z. The seam's far end moves by *shift* of its
+    /// length, or only its supplied line turns by that angle.
+    fn step(size: f64, shift: [f64; 2], line_only: bool, start: usize) -> Part {
+        let section = |z: f64| {
+            [
+                [0., 0.],
+                [30., 0.],
+                [30., 10.],
+                [12., 10.],
+                [12., 25.],
+                [0., 25.],
+            ]
+            .map(|[x, y]| [x * size, y * size, z * size])
+        };
+        let part = ruled_prism(&section(0.), &section(20.)).unwrap();
+        let mut faces = part.faces.clone();
+        let mut edges = part.edges.clone();
+        let from: V3 = section(20.)[3];
+        let to = [
+            from[0] + 20. * size * shift[0],
+            from[1] + 20. * size * shift[1],
+            from[2],
+        ];
+        for edge in &mut edges {
+            let seam = edge.start[..2] == from[..2] && edge.end[..2] == from[..2];
+            let (mut a, mut b) = (edge.start, edge.end);
+            for p in [&mut a, &mut b] {
+                if *p == from {
+                    *p = to;
+                }
+            }
+            if seam || !line_only {
+                edge.curve = Curve::Line {
+                    origin: a,
+                    dir: sub(b, a),
+                };
+            }
+            if !line_only {
+                (edge.start, edge.end) = (a, b);
+                edge.samples = vec![a, b];
+            }
+        }
+        for face in &mut faces {
+            let n = face.loops[0].edges.len();
+            face.loops[0].edges.rotate_left(start % n);
+        }
+        let part = Part::new(faces, edges, part.solids.clone());
+        assert!(part.solid_is_geometrically_valid(0));
+        part
+    }
+
+    #[test]
+    fn the_seam_allows_angular_noise_from_every_loop_start() {
+        // At the smallest size even the outside angles move nothing by a contact tolerance.
+        for (size, error, count) in [
+            (1., 0., 1),
+            (1., 3e-9, 1),
+            (1., -3e-9, 1),
+            (0.002, 3e-5, 1),
+            (0.002, 6e-5, 0),
+        ] {
+            for (shift, line_only) in [
+                ([error, 0.], false),
+                ([0., error], false),
+                ([error, 0.], true),
+                ([0., error], true),
+            ] {
+                for start in 0..6 {
+                    let part = step(size, shift, line_only, start);
+                    let found = discover(&Context::new(&part));
+                    let case =
+                        format!("size {size}, {shift:?}, line only {line_only}, start {start}");
+                    assert_eq!(found.len(), count, "{case}");
+                    let Some(o) = found.first() else { continue };
+                    assert_eq!(o.record.axis, 'z', "{case}");
+                    assert_eq!(o.record.length, py::round_to3(20. * size), "{case}");
+                    let corner = scale([12., 10., 0.], size);
+                    assert_eq!(*o.record.section[1], [corner[0], corner[1]], "{case}");
+                    let all = crate::features::recognise(&part);
+                    assert_eq!(all.through_steps.len(), 1, "{case}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_seam_leaving_its_corner_by_more_than_a_length_tolerance_is_no_step() {
+        // Well inside the angular tolerance, but 2e-6 mm over the 20 mm run.
+        assert!(discover(&Context::new(&step(1., [-1e-7, 0.], false, 0))).is_empty());
+    }
 }
