@@ -845,6 +845,7 @@ impl Part {
         let mut crossings = checked_boundary
             .and_then(|b| TrimCrossings::new(&f.surface, b, mesh.is_some(), sizes.iter().sum()));
         let inverse = crate::mass::SurfaceInversion::new(&f.surface, mesh.is_some());
+        let tolerance = self.file_uncertainty().unwrap_or(0.).max(0.) + geom::COORD_FLOOR;
         // A seed beside a closed spline's seam can clamp at the wrong end of
         // the chart. Check the opposite end for shared mesh points and for
         // loops beside a pole: a whole rim can otherwise slide up the seam
@@ -899,7 +900,7 @@ impl Part {
                 Some(q) if on_collapsed(q) => inverse.beside(p, collapsed),
                 _ if let Some(spans) = seam_spans => match mesh {
                     Some(_) => inverse.foot(spans, p, hint),
-                    None => inverse.past_seam(spans, p, hint),
+                    None => inverse.past_seam(spans, p, hint, tolerance),
                 },
                 _ => inverse.parameters(p, hint),
             };
@@ -1185,11 +1186,10 @@ impl Part {
                 sources,
             });
         }
-        if let (Some(check), Some(boundary)) = (crossings, checked_boundary) {
-            let tolerance = self.file_uncertainty().unwrap_or(0.).max(0.) + geom::COORD_FLOOR;
-            if check.crosses(boundary, self, &f.surface, tolerance, mesh) {
-                return None;
-            }
+        if let (Some(check), Some(boundary)) = (crossings, checked_boundary)
+            && check.crosses(boundary, self, &f.surface, tolerance, mesh)
+        {
+            return None;
         }
         Some(loops)
     }

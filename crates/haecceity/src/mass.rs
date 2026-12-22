@@ -1807,14 +1807,16 @@ impl<'a> SurfaceInversion<'a> {
 
     /// [`Self::parameters`], tried again from the other end of the seam (`spans`) when it stops
     /// there: the search clamps at the end of the chart, short of a point beyond it. The other
-    /// end is kept only when it is nearer by more than a converged foot's own error
-    /// (`stall_tolerance`). A point on the seam is as near from either end, and round-off must
-    /// not choose between them: that scattered a whole ellipsoid's seam over both (#830).
+    /// end is kept only when it is nearer by more than *tolerance*, the file's own. A point
+    /// that close to the seam is on it, as near from either end as the file can say, and
+    /// neither round-off nor a seam curve drawn within tolerance may choose between them:
+    /// that scattered a whole ellipsoid's seam over both ends (#830).
     pub(crate) fn past_seam(
         &self,
         spans: (f64, f64),
         p: V3,
         hint: Option<(f64, f64)>,
+        tolerance: f64,
     ) -> Option<(f64, f64)> {
         let q = self.parameters(p, hint)?;
         let Some(s) = self.surface.chart() else {
@@ -1824,7 +1826,7 @@ impl<'a> SurfaceInversion<'a> {
         Some(
             across_seam(s.domain(), spans, q)
                 .and_then(|other| self.parameters(p, Some(other)))
-                .filter(|&retry| gap(q) - gap(retry) > stall_tolerance(s.control_bounds()))
+                .filter(|&retry| gap(q) - gap(retry) > tolerance)
                 .unwrap_or(q),
         )
     }
