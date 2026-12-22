@@ -18,6 +18,7 @@ use super::channels::Channel;
 use super::evidence::{self, EvidenceStatus, Occurrence};
 use super::graph::normal;
 use super::plates::Plate;
+use super::policy::smooth_arc_chord;
 use super::regions::length_tolerance;
 use crate::kernel::brep::{Arc, Part};
 use crate::kernel::geom::{self, Curve, Surface, V3};
@@ -52,8 +53,8 @@ struct Slab<'a> {
     tol: f64,
 }
 
-/// The parallel-to-axis direction cosine tolerance (principal frame, as body evidence).
-const PERPENDICULAR: f64 = 1e-9;
+/// The gap (1 - cos) within which two directions are parallel.
+const PARALLEL: f64 = 1e-9;
 
 fn line(part: &Part, edge: usize) -> bool {
     matches!(part.edges[edge].curve, Curve::Line { .. })
@@ -107,7 +108,7 @@ impl Slab<'_> {
             return None;
         }
         let n = normal(part, face)?;
-        if n[self.axis].abs() > PERPENDICULAR {
+        if n[self.axis].abs() > smooth_arc_chord() {
             return None;
         }
         let edges = part.face_edges(face);
@@ -162,9 +163,7 @@ fn side(part: &Part, slab: &Slab<'_>, bottom: usize, opening: V3, edge: usize) -
                 || part.frame_points_outward(next) != Some(false)
                 || f.loops.len() != 1
                 || f.loops[0].edges.len() != 4
-                || (0..3)
-                    .filter(|&k| k != slab.axis)
-                    .any(|k| frame.z[k].abs() > PERPENDICULAR)
+                || frame.z[slab.axis].abs() < 1. - PARALLEL
             {
                 return None;
             }
@@ -189,7 +188,7 @@ fn side(part: &Part, slab: &Slab<'_>, bottom: usize, opening: V3, edge: usize) -
         return None;
     }
     let (n, axial, ends) = slab.wall(part, wall)?;
-    if geom::dot(n, opening).abs() > PERPENDICULAR {
+    if geom::dot(n, opening).abs() > smooth_arc_chord() {
         return None;
     }
     caps.extend(ends);
@@ -203,7 +202,7 @@ fn side(part: &Part, slab: &Slab<'_>, bottom: usize, opening: V3, edge: usize) -
     let mouth = across(part, mouth_edge, wall)?;
     if !matches!(part.faces[mouth].surface, Surface::Plane { .. })
         || part.arc(wall, mouth) != Some(Arc::Convex)
-        || geom::dot(normal(part, mouth)?, opening) < 1. - PERPENDICULAR
+        || geom::dot(normal(part, mouth)?, opening) < 1. - PARALLEL
     {
         return None;
     }
@@ -223,7 +222,9 @@ fn from_bottom(
     plate: usize,
     bottom: usize,
 ) -> Option<Occurrence<RectangularThroughNotch>> {
-    let (opening, axial, caps) = slab.wall(part, bottom)?;
+    let (opening, mut axial, caps) = slab.wall(part, bottom)?;
+    // Which side is the left one must not depend on where the bottom's loop starts.
+    axial.sort_unstable();
     let sides = [
         side(part, slab, bottom, opening, axial[0])?,
         side(part, slab, bottom, opening, axial[1])?,
@@ -235,7 +236,7 @@ fn from_bottom(
     // Parallel side walls facing each other across the notch.
     let at_wall = |s: &Side| part.edges[s.mouth_edge].start;
     let width = geom::dot(left.normal, geom::sub(at_wall(right), at_wall(left)));
-    if geom::dot(left.normal, right.normal) > -1. + PERPENDICULAR
+    if geom::dot(left.normal, right.normal) > -1. + PARALLEL
         || width <= slab.tol
         || geom::dot(right.normal, geom::sub(at_wall(left), at_wall(right))) <= slab.tol
     {
@@ -504,6 +505,161 @@ mod tests {
         if plates > 1 {
             let other = (plate + 1) % plates;
             assert_eq!(reject(other).rectangular_through_notches.len(), 2);
+        }
+    }
+    /// A 60 x 40 x 5 plate times *size* with a 20 x 15 notch in its +y edge, with R3 corners
+    /// if *rounded*. Faces: the caps, then the sides in order round the outline.
+    fn notched_plate(size: f64, rounded: bool) -> Part {
+        use crate::kernel::brep::{Edge, Face, Loop};
+        use crate::kernel::geom::Frame;
+        use crate::kernel::sampling::sample_edge;
+        let mut points = vec![[0., 0.], [60., 0.], [60., 40.], [40., 40.]];
+        let mut centres = vec![None; 4];
+        if rounded {
+            points.extend([[40., 28.], [37., 25.], [23., 25.], [20., 28.]]);
+            centres.extend([Some([37., 28.]), None, Some([23., 28.]), None]);
+        } else {
+            points.extend([[40., 25.], [20., 25.]]);
+            centres.extend([None; 2]);
+        }
+        points.extend([[20., 40.], [0., 40.]]);
+        centres.extend([None; 2]);
+        let at = |[x, y]: [f64; 2]| [x * size, y * size, 0.];
+        let frame = |origin| Frame::new(origin, [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
+        let edges = (0..points.len())
+            .map(|i| {
+                let j = (i + 1) % points.len();
+                let (start, end) = (at(points[i]), at(points[j]));
+                let (curve, same_sense) = match centres[i] {
+                    Some(c) => (
+                        Curve::Circle {
+                            frame: frame(at(c)),
+                            radius: 3. * size,
+                        },
+                        false,
+                    ),
+                    None => (
+                        Curve::Line {
+                            origin: start,
+                            dir: geom::sub(end, start),
+                        },
+                        true,
+                    ),
+                };
+                let samples = sample_edge(&curve, start, end, same_sense, false);
+                Edge::new(curve, start, end, (i, j), same_sense, samples)
+            })
+            .collect();
+        let sheet = Face::new(
+            Surface::Plane {
+                frame: frame([0.; 3]),
+            },
+            vec![Loop::new((0..points.len()).map(|e| (e, true)).collect())],
+        );
+        let sheet = Part::new(vec![sheet], edges, vec![]);
+        crate::kernel::sweep::extrude_face(&sheet, 0, [0.; 3], [0., 0., 5. * size]).unwrap()
+    }
+
+    #[test]
+    fn notch_walls_allow_angular_noise_from_every_loop_start() {
+        // At the smallest size even the outside angles move nothing by a contact tolerance.
+        for (size, error, count) in [
+            (1., 0., 1),
+            (1., 3e-9, 1),
+            (1., -3e-9, 1),
+            (0.001, 3e-5, 1),
+            (0.001, 6e-5, 0),
+        ] {
+            for rounded in [false, true] {
+                let clean = notched_plate(size, rounded);
+                let slab = |part: &Part, bottom: usize| {
+                    let caps = [0, 1];
+                    let slab = Slab {
+                        axis: 2,
+                        lo: 0.,
+                        hi: 5. * size,
+                        caps: &caps,
+                        tol: 1e-6,
+                    };
+                    from_bottom(part, &slab, 0, bottom)
+                };
+                let bottom = (2..clean.faces.len())
+                    .find(|&f| slab(&clean, f).is_some())
+                    .unwrap();
+                let nominal = slab(&clean, bottom).unwrap();
+                let rounds: Vec<_> = (2..clean.faces.len())
+                    .filter(|&f| matches!(clean.faces[f].surface, Surface::Cylinder { .. }))
+                    .collect();
+                assert_eq!(rounds.len(), 2 * usize::from(rounded));
+                for &face in nominal.defining.iter().chain(&rounds) {
+                    for lean in [[0., 0., error], [error, error, 0.]] {
+                        let mut faces = clean.faces.clone();
+                        let (Surface::Plane { frame } | Surface::Cylinder { frame, .. }) =
+                            &mut faces[face].surface
+                        else {
+                            unreachable!()
+                        };
+                        // Only leans across a direction turn it.
+                        let across =
+                            geom::sub(lean, geom::scale(frame.z, geom::dot(lean, frame.z)));
+                        if geom::norm(across) == 0. {
+                            continue;
+                        }
+                        frame.z = geom::unit(geom::add(frame.z, across)).unwrap();
+                        frame.y = geom::unit(geom::cross(frame.z, frame.x)).unwrap();
+                        frame.x = geom::cross(frame.y, frame.z);
+                        let case = format!("size {size}, {rounded}, face {face}, {lean:?}");
+                        let mut first = None;
+                        for start in 0..4 {
+                            faces[bottom].loops[0].edges.rotate_left(1);
+                            let part =
+                                Part::new(faces.clone(), clean.edges.clone(), clean.solids.clone());
+                            assert!(part.solid_is_geometrically_valid(0));
+                            let found = slab(&part, bottom);
+                            let found_count = usize::from(found.is_some());
+                            assert_eq!(found_count, count, "{case}, start {start}");
+                            let Some(o) = found else { continue };
+                            assert_eq!(o.defining, nominal.defining);
+                            assert!((o.record.width - 20. * size).abs() < 1e-6);
+                            assert!((o.record.depth - 15. * size).abs() < 1e-6);
+                            let r = first.get_or_insert_with(|| o.record.clone());
+                            assert_eq!(o.record, *r, "{case}, start {start}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Every wall and round of both notches in turn, through full recognition.
+    #[test]
+    fn a_plate_keeps_its_notches_despite_angular_noise() {
+        let part = fixture();
+        let clean = super::super::recognise(&part).defining;
+        for face in [11, 12, 14, 18, 20, 22, 23, 25] {
+            for by in [[3e-9, 3e-9, 0.], [0., 0., 3e-9], [0., 0., -3e-9]] {
+                let mut faces = part.faces.clone();
+                let middle = part.face_centre(face).unwrap();
+                match &mut faces[face].surface {
+                    Surface::Plane { frame } => {
+                        frame.origin = middle;
+                        frame.z = geom::unit(geom::add(frame.z, by)).unwrap();
+                        frame.y = geom::unit(geom::cross(frame.z, frame.x)).unwrap();
+                        frame.x = geom::cross(frame.y, frame.z);
+                    }
+                    Surface::Cylinder { frame, .. } => {
+                        // The slab's middle, on the axis.
+                        frame.origin[2] = 6.;
+                        frame.z = geom::unit(geom::add(frame.z, [by[0], by[2], 0.])).unwrap();
+                    }
+                    _ => unreachable!(),
+                }
+                let noisy = Part::new(faces, part.edges.clone(), part.solids.clone());
+                assert!(noisy.solid_is_geometrically_valid(0));
+                let found = super::super::recognise(&noisy).defining;
+                let family = "rectangular_through_notches";
+                assert_eq!(found[family], clean[family], "face {face}, {by:?}");
+            }
         }
     }
 }
