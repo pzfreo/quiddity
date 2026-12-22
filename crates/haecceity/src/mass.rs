@@ -2563,7 +2563,7 @@ impl Part {
     /// `None` when the solid is refused ([`Part::solid_volume_refused`]).
     pub fn solid_mass(&self, solid: usize) -> Option<(f64, f64)> {
         self.solid_mass_open_ok(solid)
-            .filter(|_| !self.solid_left_open(solid))
+            .filter(|_| self.solid_opening(solid).is_none())
     }
 
     /// [`Part::solid_mass`] even where the shell is left open, for probes and recognition. It can
@@ -2610,7 +2610,7 @@ impl Part {
     pub fn solid_volume_refused(&self, solid: usize) -> bool {
         let faces = &self.solids[solid].faces;
         match self.shell_mass_open_ok(faces) {
-            Some((v, a)) => self.volume_refused(solid, v, a) || self.solid_left_open(solid),
+            Some((v, a)) => self.volume_refused(solid, v, a) || self.solid_opening(solid).is_some(),
             None => self.offset_gap(faces),
         }
     }

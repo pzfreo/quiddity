@@ -917,3 +917,30 @@ fn a_blade_with_a_stray_edge_is_right_or_refused() {
         }
     }
 }
+
+#[test]
+fn a_refused_solid_says_why() {
+    let windows = &[(3., window(10. * OPEN_SHELL, AREA), 2)][..];
+    let plain = Fault::default();
+    let leaky = cylinder(1., Fault { windows, ..plain });
+    // 0.1 thick, its top off its edges by what moves 40 of volume by 4.6%.
+    let mut thin = cube(10.);
+    thin.iter_mut()
+        .flatten()
+        .for_each(|corner| corner[0] *= 0.005);
+    let plate = shifted(&thin, 0.046 * 0.1 / (2. / 3. - 0.046));
+    let sheet = include_bytes!("../../../tests/fixtures/thin_sheet_true_edges.step");
+    let sheet = crate::step::read_step(sheet).unwrap();
+    #[rustfmt::skip]
+    let cases = [
+        (leaky, "its faces don't close"),
+        (shifted_top(20., 1.25 * WIDE_STRIPS * 60.), "gaps too large, 1 in 400 of its surface"),
+        (plate, "closing the gaps changes the volume by 4.6%"),
+        (sheet, "its closing strips don't run to the nearest points of its faces"),
+    ];
+    for (part, why) in cases {
+        let line = format!("solid 0 has no volume: {why}");
+        assert_eq!(part.solid_refusal(0), Some(line));
+    }
+    assert_eq!(cylinder(1., plain).solid_refusal(0), None);
+}
