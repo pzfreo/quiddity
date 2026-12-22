@@ -100,39 +100,18 @@ fn chamfer(
     }
 }
 
-fn planar_record(
-    ctx: &Context<'_>,
-    face: usize,
-    tol: f64,
-    max_leg: f64,
-) -> Option<Occurrence<Chamfer>> {
-    planar(ctx, face, tol, max_leg).or_else(|| rolled_planar(ctx, face, tol, max_leg))
-}
-
 /// Axis-letter candidates before resolving overlap with the oriented detector.
 /// This proof must not call either of the two reported-chamfer caches.
-fn planar_records(ctx: &Context<'_>, tol: f64, max_leg: f64) -> Vec<Occurrence<Chamfer>> {
+pub(super) fn planar_records(ctx: &Context<'_>, opts: &ChamferOptions) -> Vec<Occurrence<Chamfer>> {
+    let tol = opts.tol.unwrap_or(0.);
+    let max_leg = opts.max_leg_frac * ctx.bounds().max_extent();
     let mut out: Vec<_> = (0..ctx.part.faces.len())
-        .filter_map(|f| planar_record(ctx, f, tol, max_leg))
+        .filter_map(|f| {
+            planar(ctx, f, tol, max_leg).or_else(|| rolled_planar(ctx, f, tol, max_leg))
+        })
         .collect();
     prune_polygon_sides(ctx.part, &mut out);
     out
-}
-
-/// A standalone oriented query only needs to test its tentative faces. A
-/// bevel that survives pruning alone also survives with neighbours. If it
-/// depends on another bevel, use the complete polygon-side proof.
-pub(super) fn has_planar_record(ctx: &Context<'_>, face: usize) -> bool {
-    let max_leg = ChamferOptions::default().max_leg_frac * ctx.bounds().max_extent();
-    let Some(candidate) = planar_record(ctx, face, 0., max_leg) else {
-        return false;
-    };
-    let mut single = vec![candidate];
-    prune_polygon_sides(ctx.part, &mut single);
-    !single.is_empty()
-        || planar_records(ctx, 0., max_leg)
-            .iter()
-            .any(|o| o.defining[0] == face)
 }
 
 internal_entry! {
@@ -142,7 +121,7 @@ pub fn discover(ctx: &Context<'_>, opts: &ChamferOptions) -> Vec<Occurrence<Cham
     let max_leg = opts.max_leg_frac * ctx.bounds().max_extent();
     let mut out = Vec::new();
     if opts.include_planar {
-        out = planar_records(ctx, tol, max_leg);
+        out = planar_records(ctx, opts);
         // Only the default reporting policy can populate the shared cache.
         let custom;
         let oriented = if *opts == ChamferOptions::default() {

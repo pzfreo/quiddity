@@ -3,6 +3,8 @@
 //! virtual edge; the legs are measured along the supports.
 
 use serde::{Deserialize, Serialize};
+use std::cell::LazyCell;
+use std::collections::BTreeSet;
 
 use super::Context;
 use super::body::BodyKey;
@@ -132,7 +134,7 @@ fn pair(
     quad: bool,
     mut supports: [(usize, V3); 2],
     has_letter: &dyn Fn(usize) -> bool,
-) -> Option<OrientedChamfer> {
+) -> Option<(OrientedChamfer, bool)> {
     // Sorting only fixes the rounding order of the projections and corner calculation.
     supports.sort_by(|a, b| py::tuple_order(&a.1, &b.1));
     let [(edge1, normal1), (edge2, normal2)] = supports;
@@ -165,22 +167,24 @@ fn pair(
         Some(([edge.start, edge.end], direction))
     };
     let ((ends1, dir1), (ends2, dir2)) = (ends(edge1)?, ends(edge2)?);
-    let prefer_letter = if principal_sine(run) <= smooth_arc_chord() {
-        // With no tilt in either edge or the plane intersection, only
-        // the letter detector can claim the bevel. Its exclusions keep
-        // rolled polygon flats from becoming one another's chamfers.
-        if principal_run(run) && principal_run(dir1) && principal_run(dir2) {
-            return None;
-        }
-        let agree = d.abs() <= SMOOTH_ARC_GAP
-            && [dir1, dir2].iter().all(|&dir| {
-                dot(normal1, dir).abs() <= SMOOTH_ARC_GAP
-                    && dot(normal2, dir).abs() <= SMOOTH_ARC_GAP
-            });
-        !agree || principal_run(run) || principal_run(dir1) || principal_run(dir2)
-    } else {
-        false
-    };
+    // Test both possible starting edges. Near an axis a missing letter can
+    // mean a deliberately excluded polygon flat, so at least one edge must
+    // independently prove a tilted run to the strict tolerance.
+    let square_and_parallel =
+        d.abs() <= SMOOTH_ARC_GAP && dot(dir1, dir2).abs() >= 1.0 - SMOOTH_ARC_GAP;
+    let [first, second] = [dir1, dir2].map(|dir| {
+        square_and_parallel
+            && !principal_run(dir)
+            && dot(normal1, dir).abs() <= SMOOTH_ARC_GAP
+            && dot(normal2, dir).abs() <= SMOOTH_ARC_GAP
+    });
+    let strict_any = first || second;
+    let strict_all = first && second;
+    if principal_sine(run) <= smooth_arc_chord()
+        && (!strict_any || (!strict_all && has_letter(bevel)))
+    {
+        return None;
+    }
     // The two support edges must be opposite, not two sides of one triangular end.
     let closest = ends1
         .iter()
@@ -277,18 +281,13 @@ fn pair(
     {
         return None;
     }
-    // A letter takes precedence only when actually proved. Rolled walls
-    // and fillet ends can leave only the vector available.
-    if prefer_letter && has_letter(bevel) {
-        return None;
-    }
     let mut legs = [
         (leg1, normalized(leg_vec1)?, first_span),
         (leg2, normalized(leg_vec2)?, second_span),
     ];
     legs.sort_by(leg_order);
     let span = |s: [f64; 2]| [py::round_to3(s[0] - station), py::round_to3(s[1] - station)];
-    Some(OrientedChamfer {
+    let record = OrientedChamfer {
         run: coordinates(run, 6),
         length: py::round_to3(run_length),
         at: Placed::new(at, Grid::CleanDecimals(3)),
@@ -300,7 +299,8 @@ fn pair(
         support_spans: [span(legs[0].2), span(legs[1].2)],
         angle: leg_angle(&legs[0], &legs[1]),
         body_key: None, // filled in by `discover`
-    })
+    };
+    Some((record, strict_any))
 }
 
 type Leg = (f64, V3, [f64; 2]);
@@ -341,15 +341,28 @@ pub(super) fn discover_with_planar(
     opts: &OrientedChamferOptions,
     planar: Option<&[Occurrence<super::chamfers::Chamfer>]>,
 ) -> Vec<Occurrence<OrientedChamfer>> {
-    // Resolve overlap before counting pairs, pruning strips and assigning keys.
-    let has_letter = |face| match planar {
-        Some(records) => records.iter().any(|o| o.defining[0] == face),
-        None => super::chamfers::has_planar_record(ctx, face),
+    // A standalone oriented query needs the pruned letter list only for
+    // mixed near-axis pairs or new readings beside possible bevel strips.
+    let fallback = LazyCell::new(|| super::chamfers::planar_records(ctx, &Default::default()));
+    let has_letter = |face| {
+        // planar_records walks face indices in order and pruning preserves that order.
+        planar
+            .unwrap_or_else(|| &fallback)
+            .binary_search_by_key(&face, |o| o.defining[0])
+            .is_ok()
     };
     assert!(
         0.0 < opts.max_leg_frac && opts.max_leg_frac < 1.0,
         "max_leg_frac must be between zero and one"
     );
+    struct Candidate {
+        solid: usize,
+        record: OrientedChamfer,
+        face: usize,
+        supports: [usize; 2],
+        quad: bool,
+        strict: bool,
+    }
     let part = ctx.part;
     let mut found = Vec::new();
     for (s, solid) in part.solids.iter().enumerate() {
@@ -403,32 +416,47 @@ pub(super) fn discover_with_planar(
                 .map(|&n| edge_info(part, bevel, n))
                 .collect();
             let n = neighbours.len();
-            let records: Vec<_> = (0..n)
+            let mut records = (0..n)
                 .flat_map(|i| (i + 1..n).map(move |j| (i, j)))
                 .filter_map(|(i, j)| {
                     let (Some(left), Some(right)) = (infos[i], infos[j]) else {
                         return None;
                     };
                     let supports = [neighbours[i], neighbours[j]];
-                    pair(part, &body, bevel, quad, [left, right], &has_letter)
-                        .map(|record| (record, supports))
-                })
-                .collect();
-            if let [(record, supports)] = &records[..] {
-                found.push((s, record.clone(), bevel, quad, *supports));
+                    pair(part, &body, bevel, quad, [left, right], &has_letter).map(
+                        |(record, strict)| Candidate {
+                            solid: s,
+                            record,
+                            face: bevel,
+                            supports,
+                            quad,
+                            strict,
+                        },
+                    )
+                });
+            if let Some(candidate) = records.next()
+                && records.next().is_none()
+            {
+                found.push(candidate);
             }
         }
     }
-    // A face between two chamfer strips (a narrow land bevelled on both sides) reads as a bevel
-    // of the strips; inside the part its virtual edge is no longer outside the box. A smaller
-    // strip is no support, so such a reading is dropped (#673; plain quadrilaterals are
-    // unchanged).
-    let bevels: Vec<usize> = found.iter().map(|f| f.2).collect();
+    // A land between two bevel strips can imitate a bevel of the strips.
+    // Decide from the complete set, before dropping any of its members.
+    // Keep the existing non-quad proof (#673) for strict readings. Only
+    // newly admitted readings also have to rule out equal polygon flats
+    // and lands between axis-letter chamfers, even for plain quads.
+    let bevels: BTreeSet<_> = found.iter().map(|c| c.face).collect();
     let area = |f: usize| part.face_mass(f).map_or(f64::NAN, |m| m[0]);
-    found.retain(|&(_, _, bevel, quad, supports)| {
-        quad || !supports
-            .iter()
-            .any(|&f| bevels.contains(&f) && area(f) < area(bevel))
+    found.retain(|c| {
+        !c.supports.iter().any(|&support| {
+            if c.strict {
+                !c.quad && bevels.contains(&support) && area(support) < area(c.face)
+            } else {
+                (bevels.contains(&support) || has_letter(support))
+                    && area(support) <= area(c.face) * (1. + 1e-3)
+            }
+        })
     });
     // Body keys need every solid's exact mass, so they are only computed for parts with records.
     let keys = if found.is_empty() {
@@ -438,12 +466,12 @@ pub(super) fn discover_with_planar(
     };
     let mut out: Vec<_> = found
         .into_iter()
-        .map(|(s, record, bevel, _, _)| Occurrence {
+        .map(|c| Occurrence {
             record: OrientedChamfer {
-                body_key: keys[s].clone(),
-                ..record
+                body_key: keys[c.solid].clone(),
+                ..c.record
             },
-            defining: vec![bevel],
+            defining: vec![c.face],
             context: vec![],
         })
         .collect();
