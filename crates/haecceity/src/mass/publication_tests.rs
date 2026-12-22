@@ -83,13 +83,17 @@ fn cases() -> Vec<Case> {
     ];
     let lost = lost_skins();
     cases.extend(lost.map(|(reason, part)| case(reason, part, &[0])));
-    // A face of several loops is not judged by its edges until it is asked for. Its surface is a
-    // micron off them all, so no point on an edge speaks before that.
+    // Two that the edges alone betray: their surface is a micron off them all, so no point on an
+    // edge speaks. A face of several loops is not judged by them until it is asked for.
     let (legs, gap) = ([100., 0.05], 0.05);
-    let mut part = windowed(finned(gap, legs[1], [0., 0., 1e-3]), legs, gap);
-    let base = 25. - 0.5 * gap + 1e-3;
-    part.faces[0].surface = skin(legs, gap, base, [20., 0.]);
-    let part = part.fresh_copy();
+    let raised = |mut part: Part| {
+        let base = 25. - 0.5 * gap + 1e-3;
+        part.faces[0].surface = skin(legs, gap, base, [20., 0.]);
+        part.fresh_copy()
+    };
+    let finned = || finned(gap, legs[1], [0., 0., 1e-3]);
+    cases.push(case("belied", raised(finned()), &[0]));
+    let part = raised(windowed(finned(), legs, gap));
     assert!(part.raw_face_terms(0).is_some());
     assert!(!part.cache[0].mass.get().unwrap().refused);
     cases.push(case("belied", part, &[0]));

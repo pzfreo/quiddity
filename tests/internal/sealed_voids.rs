@@ -419,3 +419,29 @@ fn a_cavity_is_found_where_a_shell_is_left_open() {
         );
     }
 }
+
+/// A cavity whose own skin is refused, shaped like the block with a fin: no record claims an
+/// unmeasured face (#303), and the evidence says the same.
+#[test]
+fn a_cavity_with_a_refused_skin_is_left_out_of_the_evidence_too() {
+    let path = common::fixtures().join("fin_shaped_cavity.step");
+    let part = quiddity::read_step_file(&path).unwrap();
+    let refused: Vec<_> = (0..part.faces.len())
+        .filter(|&f| part.face_mass(f).is_none())
+        .collect();
+    assert_eq!(refused, [6]);
+    // It is found, and has no volume.
+    let found = interior_voids::discover(&Context::new(&part));
+    assert_eq!(found.len(), 1);
+    assert!(found[0].defining.contains(&6) && found[0].record.estimated_volume.is_nan());
+    for framed in [true, false] {
+        let evidence = quiddity::evidence_with(&part, framed, &Default::default()).unwrap();
+        assert!(!evidence.features.is_empty());
+        assert!(
+            evidence
+                .features
+                .iter()
+                .all(|f| f.family != "interior_voids")
+        );
+    }
+}

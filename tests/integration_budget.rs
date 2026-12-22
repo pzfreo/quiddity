@@ -421,3 +421,25 @@ fn serve_manifest_and_json_fingerprints_honour_the_budget() {
         quiddity::serve::fingerprints_file_with(json.to_str().unwrap(), &options(None)).is_ok()
     );
 }
+
+/// The evidence keeps to the records of the recognition: a face refused alone takes the
+/// candidates that it defines with it, not the document. Each of these had none: the bosses, the
+/// angled steps, or the pockets or passages were counted again without that face's refusal.
+#[test]
+fn a_refused_face_leaves_the_evidence_of_the_others() {
+    for (file, budget) in [
+        ("taper_control_chamfer_narrow.step.gz", 100),
+        ("parts/passages/78cad3d7476afb70.step.gz", 100),
+        ("correspondence/flat_translated.old.step.gz", 100),
+    ] {
+        let part = read_step_file(&fixture(file)).unwrap();
+        let options = options(Some(budget));
+        let evidence = quiddity::evidence_with(&part, false, &options).unwrap();
+        let refused = &evidence.budget.as_ref().unwrap().refused_faces;
+        assert!(!refused.is_empty(), "{file}");
+        for feature in &evidence.features {
+            let own = &feature.defining_faces;
+            assert!(!own.iter().any(|f| refused.contains(f)), "{file}: {own:?}");
+        }
+    }
+}

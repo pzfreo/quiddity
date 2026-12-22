@@ -10,6 +10,7 @@
 //! copies' distance), and its flux no longer depends on the point.
 use super::net::LoopReading;
 use super::*;
+use std::collections::BTreeSet;
 
 /// Gauss–Legendre on [0, 1] across a strip: three nodes integrate every density used (at most
 /// quartic along a ruling) exactly.
@@ -483,19 +484,17 @@ impl Part {
     }
 
     /// Whether `faces` are too far from closed for their volume to be published: exactly a solid's
-    /// own, in any order, by its verdict; some of a solid's, as a shell of it, at their own scale.
+    /// own, in any order, by its verdict; others of one solid, as a shell of it, at their own scale.
+    /// Faces of several solids are measured together, and what two of those leave open can cancel.
     pub(super) fn left_open(&self, faces: &[usize]) -> bool {
-        let set = |faces: &[usize]| {
-            faces
-                .iter()
-                .copied()
-                .collect::<std::collections::HashSet<_>>()
+        let whole = |solid: usize| {
+            let own = &self.solids[solid].faces;
+            let set = |faces: &[usize]| faces.iter().copied().collect::<BTreeSet<_>>();
+            own.len() == faces.len() && set(own) == set(faces)
         };
-        let solid = faces.first().and_then(|&f| self.faces[f].solid);
-        let own = solid.map(|solid| set(&self.solids[solid].faces));
-        match (solid, own) {
-            (Some(solid), Some(own)) if own == set(faces) => self.solid_left_open(solid),
-            (_, Some(own)) if own.is_superset(&set(faces)) => {
+        match faces.first().and_then(|&f| self.faces[f].solid) {
+            Some(solid) if whole(solid) => self.solid_left_open(solid),
+            Some(solid) if faces.iter().all(|&f| self.faces[f].solid == Some(solid)) => {
                 self.shells_left_open(&[faces], WIDE_STRIPS_OF_A_SHELL)
             }
             _ => self.shells_left_open(&[faces], WIDE_STRIPS),

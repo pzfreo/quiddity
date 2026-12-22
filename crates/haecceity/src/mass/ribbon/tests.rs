@@ -673,6 +673,9 @@ fn faces_of_two_solids_are_judged_as_listed() {
     assert_eq!(published(&[0, 1, 2, 3, 4, 5, 6]), [false; 2]);
     assert_eq!(published(&[0, 1, 6, 7, 8, 9]), [false; 2]);
     assert_eq!(published(&[0, 0, 1, 2, 3, 4]), [false; 2]);
+    // Each of the closed one's, and one of them twice.
+    assert_eq!(published(&[0, 1, 2, 3, 4, 5, 5]), [false; 2]);
+    assert_eq!(published(&[0, 0, 1, 2, 3, 4, 5]), [false; 2]);
 }
 
 /// A cavity's own volume is held to its own area, and the solid's to the whole.

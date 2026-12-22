@@ -109,7 +109,16 @@ rad = add("( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) )")
 sr = add("( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() )")
 fuzz = add(f"UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-7),{mm},'distance_accuracy_value','')")
 context = add(f"( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT(({fuzz})) GLOBAL_UNIT_ASSIGNED_CONTEXT(({mm},{rad},{sr})) REPRESENTATION_CONTEXT('','3D') )")
-add(f"ADVANCED_BREP_SHAPE_REPRESENTATION('',({solid}),{context})")
+shape = add(f"ADVANCED_BREP_SHAPE_REPRESENTATION('',({solid}),{context})")
+design = add("APPLICATION_CONTEXT('automotive design')")
+add(f"APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,{design})")
+mechanical = add(f"PRODUCT_CONTEXT('',{design},'mechanical')")
+product = add(f"PRODUCT('ball_swung_across_axis','ball_swung_across_axis',$,({mechanical}))")
+formation = add(f"PRODUCT_DEFINITION_FORMATION('',$,{product})")
+part = add(f"PRODUCT_DEFINITION_CONTEXT('part definition',{design},'design')")
+definition = add(f"PRODUCT_DEFINITION('design',$,{formation},{part})")
+whole = add(f"PRODUCT_DEFINITION_SHAPE('',$,{definition})")
+add(f"SHAPE_DEFINITION_REPRESENTATION({whole},{shape})")
 
 print(f"""ISO-10303-21;
 HEADER;
