@@ -628,3 +628,13 @@ The following STEP files are unchanged before compression.
 - `nb-tee.step.gz` — bmander/brep-bench 53325bee (MIT OR Apache-2.0), `fillet/tee-of-two-cylinders`, next.BREP.
 - `oc-vane.step.gz` — bmander/brep-bench 53325bee (MIT OR Apache-2.0), `fillet/vane-on-a-spherical-crown`, Open CASCADE 8.0.
 - `sr-lens.step.gz` — bmander/brep-bench 53325bee (MIT OR Apache-2.0), `nurbs/lens-of-two-nurbs-balls`, springrep 2.5.0.
+- `oc-meissner-corner.step.gz` — bmander/brep-bench 53325bee (MIT OR Apache-2.0), `boolean/meissner-body-round-a-corner`, written by Open CASCADE.
+- `oc-meissner-face.step.gz` — bmander/brep-bench 53325bee (MIT OR Apache-2.0), `boolean/meissner-body-round-a-face`, written by Open CASCADE.
+
+## Lemon sectors with poles inside knot spans
+
+`lemon_sector_230.step` and `lemon_sector_230_cut.step` are original Quiddity fixtures under
+Apache-2.0, written from dimensions by a standard-library Python script. A whole CIRCLE of
+radius 5 with its centre 3 from the axis is revolved by SURFACE_OF_REVOLUTION; the face is its
+inner arc over 230 degrees, from z = -4 to the pole at z = 4 or to a plane at z = 2. The
+circle's reference direction is turned 200 degrees from the lower pole.
