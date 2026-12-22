@@ -272,6 +272,146 @@ fn round_off_does_not_move_a_seam_or_relabel_its_face() {
     }
 }
 
+/// The text of a gzipped fixture beside these tests.
+fn gzipped(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name);
+    let bytes = haecceity::step::decode_step_file_bytes(&path, std::fs::read(&path).unwrap());
+    String::from_utf8(bytes.unwrap()).unwrap()
+}
+
+/// The STEP text with every EDGE_LOOP starting `start` edges later.
+fn loops_from(source: &str, start: usize) -> String {
+    let mut parts = source.split("EDGE_LOOP('',(");
+    let mut text = parts.next().unwrap().to_string();
+    for part in parts {
+        let (list, rest) = part.split_once("))").unwrap();
+        let mut edges: Vec<_> = list.split(',').map(str::trim).collect();
+        let n = edges.len();
+        edges.rotate_left(start % n);
+        text.push_str(&format!("EDGE_LOOP('',({})){rest}", edges.join(",")));
+    }
+    text
+}
+
+/// A whole circle of radius 5, centre 3 from the axis, revolved 230 degrees between two
+/// planes: the lemon sector from pole to pole, and the same cut at z = 2 (README). The
+/// circle starts on the far side of the axis, so both poles are inside knot spans. The whole
+/// sector refused; the cut one was 8e-9 of its area out.
+#[test]
+fn lemon_sectors_with_poles_inside_knot_spans_are_exact() {
+    let turn = 230f64.to_radians();
+    // The integrals of r^2 dz and r ds for r = sqrt(25 - z^2) - 3, s the arc length.
+    let square = |z: f64| {
+        34.0 * z - z.powi(3) / 3.0 - 3.0 * (z * (25.0 - z * z).sqrt() + 25.0 * (z / 5.0).asin())
+    };
+    let skin = |z: f64| 5.0 * z - 15.0 * (z / 5.0).asin();
+    for (name, face, top) in [
+        ("lemon_sector_230.step", 0, 4.0),
+        ("lemon_sector_230_cut.step", 1, 2.0),
+    ] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name);
+        let source = std::fs::read_to_string(path).unwrap();
+        for start in 0..3 {
+            let part = haecceity::read_step(loops_from(&source, start).as_bytes()).unwrap();
+            let what = format!("{name} start {start}");
+            let [area, _] = part
+                .face_mass(face)
+                .unwrap_or_else(|| panic!("{what}: refused"));
+            close(&what, area, turn * (skin(top) - skin(-4.0)));
+            let (volume, _) = part.solid_mass(0).expect("the solid has a mass");
+            let want = turn / 2.0 * (square(top) - square(-4.0));
+            close(&format!("{what} volume"), volume, want);
+        }
+    }
+}
+
+/// kentron's ball of radius 2 swung 120 degrees about an axis 1 from its centre (README):
+/// three of its faces revolve a circle that crosses the axis inside a knot span, and the
+/// volume came out 2.1e-5 too small. The exact volume integrates its slices across z.
+/// Starts 0 to 3 cover every start of its loops of three and four edges.
+#[test]
+fn a_ball_swung_across_its_axis_is_exact_from_any_loop_start() {
+    let source = gzipped("ke-ball-swung.step.gz");
+    for start in 0..4 {
+        let part = haecceity::read_step(loops_from(&source, start).as_bytes()).unwrap();
+        let (volume, area) = part.solid_mass(0).expect("the solid has a mass");
+        close(
+            &format!("start {start} volume"),
+            volume,
+            59.333_194_348_870_2,
+        );
+        close(&format!("start {start} area"), area, 75.532_870_452_060_8);
+    }
+}
+
+/// A sphere beside a Meissner strip whose sense is flipped in the file no longer corroborates the
+/// strip's loop, so the solid is refused, and within a bounded number of integrand
+/// evaluations (at most 373,633 a face). Read as a strip all the same, one ran for minutes,
+/// past 3,000,000.
+#[test]
+fn a_flipped_neighbour_of_a_revolved_strip_refuses_within_bounded_work() {
+    for (name, spheres) in [
+        ("oc-meissner-corner.step.gz", [1, 2, 3]),
+        ("oc-meissner-face.step.gz", [1, 3, 5]),
+    ] {
+        for sphere in spheres {
+            let source = gzipped(name);
+            let (at, _) = source.match_indices("ADVANCED_FACE(").nth(sphere).unwrap();
+            let (before, face) = source.split_at(at);
+            let text = format!("{before}{}", face.replacen(",.T.);", ",.F.);", 1));
+            let part = haecceity::read_step(text.as_bytes())
+                .unwrap()
+                .with_integration_budget(1_000_000);
+            assert!(part.faces[sphere].reversed);
+            let budget = part.integration_budget().unwrap();
+            let what = format!("{name}, face {sphere} flipped");
+            assert!(budget.refused.is_empty(), "{what}: work {:?}", budget.work);
+            assert!(part.solid_mass(0).is_none(), "{what}: measured");
+        }
+    }
+}
+
+/// brep-bench's two Meissner bodies of width s = 10, as Open CASCADE writes them (README).
+/// Each rounds three edges with a pole-to-pole strip of a circle of radius s revolved about
+/// a chord of length s. Closed forms: V = (2/3 - (√3/4) acos(1/3)) π s³ and
+/// A = (2 - (√3/2) acos(1/3)) π s². A strip turns through the tetrahedron's dihedral angle,
+/// acos(1/3), so its area is acos(1/3) s² (1 - √3 π/6). Four of the six strips refused.
+///
+/// A strip's own sense flipped is read as written, as elsewhere: the strip is then the rest
+/// of its lemon, facing inward. One flipped strip gives the body less the whole lemon,
+/// 389.1761591; all three give 327.8083852.
+#[test]
+fn meissner_bodies_measure_from_any_loop_start() {
+    let fold = (1.0_f64 / 3.0).acos();
+    let volume = (2.0 / 3.0 - 3f64.sqrt() / 4.0 * fold) * PI * 1000.0;
+    let area = (2.0 - 3f64.sqrt() / 2.0 * fold) * PI * 100.0;
+    let strip = fold * 100.0 * (1.0 - 3f64.sqrt() * PI / 6.0);
+    for (name, strips) in [
+        ("oc-meissner-corner.step.gz", [4, 5, 6]),
+        ("oc-meissner-face.step.gz", [2, 4, 6]),
+    ] {
+        let source = gzipped(name);
+        for start in 0..3 {
+            let text = loops_from(&source, start);
+            let part = haecceity::read_step(text.as_bytes()).unwrap();
+            for face in strips {
+                let what = format!("{name} start {start} face {face}");
+                let [got, _] = part
+                    .face_mass(face)
+                    .unwrap_or_else(|| panic!("{what}: refused"));
+                close(&what, got, strip);
+            }
+            let (v, a) = part.solid_mass(0).expect("the solid has a mass");
+            close(&format!("{name} start {start} volume"), v, volume);
+            close(&format!("{name} start {start} area"), a, area);
+        }
+    }
+}
+
 #[test]
 fn revolution_shafts_and_cone_have_analytic_mass_and_moments() {
     for (name, volume, area, centroid) in [

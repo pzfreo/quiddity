@@ -119,8 +119,10 @@ the final integral, including roundoff from cancellation of swept areas.
 
 Without a verified projection, isolated interior bands that can contain
 a complete basis function (or a single velocity span in a linear
-direction) require parameter curves. Also guard non-affine terminal spans that fit before
-the first Kronrod node. A failed cell integration of the selected trim
+direction) require parameter curves. Also guard terminal spans that fit before
+the first Kronrod node, unless their extra poles continue the line of
+the next two or, on a surface not closed in that direction, the next
+span's own polynomial. A failed cell integration of the selected trim
 cannot be retried on a different loop of projected edges. Include the
 short UV connectors from the preferred walk. For gaps that exceed the
 parameter tolerance on multi-loop native trims, check their physical
