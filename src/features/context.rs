@@ -42,7 +42,11 @@ fn classify_shell_groups(solid: usize, groups: Vec<(Vec<usize>, f64)>) -> Vec<Se
     groups
         .into_iter()
         .filter(|(_, volume)| *volume < 0.0)
-        .map(|(faces, volume)| SealedVoidShell { solid, faces, volume: -volume })
+        .map(|(faces, volume)| SealedVoidShell {
+            solid,
+            faces,
+            volume: -volume,
+        })
         .collect()
 }
 
@@ -57,7 +61,8 @@ pub struct Context<'a> {
     sealed_void_shells: OnceLock<Vec<SealedVoidShell>>,
     threads: OnceLock<ThreadAnalysis>,
     chamfers: OnceLock<Vec<super::evidence::Occurrence<super::chamfers::Chamfer>>>,
-    oriented_chamfers: OnceLock<Vec<super::evidence::Occurrence<super::oriented_chamfers::OrientedChamfer>>>,
+    oriented_chamfers:
+        OnceLock<Vec<super::evidence::Occurrence<super::oriented_chamfers::OrientedChamfer>>>,
     fillets: OnceLock<Vec<super::evidence::Occurrence<super::fillets::Fillet>>>,
     bosses: OnceLock<super::bosses::Analysis>,
     edge_treatments: OnceLock<Vec<super::evidence::Occurrence<()>>>,
@@ -73,11 +78,11 @@ pub struct Context<'a> {
 }
 
 impl<'a> Context<'a> {
-internal_entry! {
-    pub fn new(part: &'a Part) -> Self {
-        Self::with_k_factor(part, KFactor::default())
+    internal_entry! {
+        pub fn new(part: &'a Part) -> Self {
+            Self::with_k_factor(part, KFactor::default())
+        }
     }
-}
 
     pub(super) fn with_k_factor(part: &'a Part, k_factor: KFactor) -> Self {
         Context {
@@ -117,16 +122,25 @@ internal_entry! {
             .get_or_init(|| super::edge_treatments::discover(self))
     }
 
-    pub(crate) fn reported_chamfers(&self) -> &[super::evidence::Occurrence<super::chamfers::Chamfer>] {
-        self.chamfers.get_or_init(|| super::chamfers::discover(self, &Default::default()))
+    pub(crate) fn reported_chamfers(
+        &self,
+    ) -> &[super::evidence::Occurrence<super::chamfers::Chamfer>] {
+        self.chamfers
+            .get_or_init(|| super::chamfers::discover(self, &Default::default()))
     }
 
-    pub(crate) fn reported_oriented_chamfers(&self) -> &[super::evidence::Occurrence<super::oriented_chamfers::OrientedChamfer>] {
-        self.oriented_chamfers.get_or_init(|| super::oriented_chamfers::discover(self, &Default::default()))
+    pub(crate) fn reported_oriented_chamfers(
+        &self,
+    ) -> &[super::evidence::Occurrence<super::oriented_chamfers::OrientedChamfer>] {
+        self.oriented_chamfers
+            .get_or_init(|| super::oriented_chamfers::discover(self, &Default::default()))
     }
 
-    pub(crate) fn reported_fillets(&self) -> &[super::evidence::Occurrence<super::fillets::Fillet>] {
-        self.fillets.get_or_init(|| super::fillets::discover(self, &Default::default()))
+    pub(crate) fn reported_fillets(
+        &self,
+    ) -> &[super::evidence::Occurrence<super::fillets::Fillet>] {
+        self.fillets
+            .get_or_init(|| super::fillets::discover(self, &Default::default()))
     }
 
     pub(super) fn boss_analysis(&self) -> &super::bosses::Analysis {
@@ -134,7 +148,9 @@ internal_entry! {
     }
 
     pub(super) fn skin(&self, face: usize) -> Option<&super::plates::Skin> {
-        self.skins[face].get_or_init(|| super::plates::measure_skin(self, face)).as_ref()
+        self.skins[face]
+            .get_or_init(|| super::plates::measure_skin(self, face))
+            .as_ref()
     }
 
     /// Shared by the boss's body-relative origin and constant-Jacobian skin strips.
@@ -142,7 +158,10 @@ internal_entry! {
         *self.surface_moments[face].get_or_init(|| self.part.face_moments(face))
     }
 
-    pub(crate) fn measured_surface_moments(&self, face: usize) -> Option<crate::kernel::mass::FaceMoments> {
+    pub(crate) fn measured_surface_moments(
+        &self,
+        face: usize,
+    ) -> Option<crate::kernel::mass::FaceMoments> {
         self.surface_moments[face].get().copied().flatten()
     }
 
@@ -206,9 +225,11 @@ internal_entry! {
                 }
                 // An unmeasured group could be the outer skin; it cannot be omitted from
                 // the orientation proof by considering only the groups whose mass resolved.
-                let Some(groups) = shells.into_iter().map(|faces| {
-                    part.shell_mass(&faces).map(|(volume, _)| (faces, volume))
-                }).collect::<Option<Vec<_>>>() else {
+                let Some(groups) = shells
+                    .into_iter()
+                    .map(|faces| part.shell_mass(&faces).map(|(volume, _)| (faces, volume)))
+                    .collect::<Option<Vec<_>>>()
+                else {
                     continue;
                 };
                 enclosed.extend(classify_shell_groups(solid, groups));
@@ -241,8 +262,14 @@ internal_entry! {
     ) -> &Result<Vec<SectionRecess>, SectionRecessError> {
         let mode = usize::from(super::evidence::local_degradation());
         self.native_section_recesses[mode].get_or_init(|| {
-            super::section_recess_discovery::discover_section_recesses(self, surfaces)
-                .map(|found| found.into_iter().map(|occurrence| occurrence.record).collect())
+            super::section_recess_discovery::discover_section_recesses(self, surfaces).map(
+                |found| {
+                    found
+                        .into_iter()
+                        .map(|occurrence| occurrence.record)
+                        .collect()
+                },
+            )
         })
     }
 
@@ -294,9 +321,10 @@ mod shell_group_tests {
             ] {
                 let sealed = classify_shell_groups(0, groups);
                 assert!(sealed.is_empty());
-                let kept: Vec<_> = [7, 8].into_iter().filter(|f|
-                    !sealed.iter().any(|shell| shell.faces.contains(f))
-                ).collect();
+                let kept: Vec<_> = [7, 8]
+                    .into_iter()
+                    .filter(|f| !sealed.iter().any(|shell| shell.faces.contains(f)))
+                    .collect();
                 assert_eq!(kept, [7, 8]);
             }
         }

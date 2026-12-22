@@ -23,8 +23,10 @@ mod isolation;
 pub use isolation::FamilyFailure;
 pub mod through_notches;
 pub mod v_channels;
-internal_entry! { pub mod context; }
+// Declared outside `internal_entry!`: `cargo fmt` does not follow a `mod` inside a macro call.
 pub mod annular_grooves;
+#[allow(dead_code, unused_imports)]
+pub(crate) mod context;
 pub mod countersinks;
 pub mod cylinders;
 pub mod cylindrical_channels;
