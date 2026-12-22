@@ -295,6 +295,83 @@ fn a_fin_on_a_cylinder_seam_turns_one_way_whichever_edge_starts_the_loop() {
     }
 }
 
+/// An open shell: a closed cubic wall that comes to a point along its own seam at x = 5, its halves
+/// leaving at +120 and -120 degrees, and a flat fin at 80 degrees on that seam. Between the fin and
+/// the upper half the void takes 40 degrees; between it and the lower half, 200. Which half counts
+/// is the side the fin's normal faces. The wall's surface runs on past both rims.
+#[test]
+fn a_creased_spline_seam_is_read_on_the_half_beside_the_fin() {
+    use haecceity::brep::{Arc, Edge, Face, Loop};
+    use haecceity::geom::{Curve, Frame, Surface};
+    use haecceity::nurbs::{NurbsCurve, NurbsSurface};
+    let y = 27f64.sqrt();
+    let outline = [
+        [5., 0.],
+        [2., y],
+        [-8., 6.],
+        [-8., 0.],
+        [-8., -6.],
+        [2., -y],
+        [5., 0.],
+    ];
+    let knots = vec![0., 0., 0., 0., 0.5, 0.5, 0.5, 1., 1., 1., 1.];
+    let (sin, cos) = 80f64.to_radians().sin_cos();
+    let tip = [5. + 6. * cos, 6. * sin];
+    let corners = [
+        [5., 0., 0.],
+        [5., 0., 10.],
+        [tip[0], tip[1], 10.],
+        [tip[0], tip[1], 0.],
+    ];
+    let line = |a: usize, b: usize| {
+        let (start, end) = (corners[a], corners[b]);
+        let dir = [0, 1, 2].map(|i| end[i] - start[i]);
+        let curve = Curve::Line { origin: start, dir };
+        Edge::new(curve, start, end, (a, b), true, vec![start, end])
+    };
+    let rim = |v: usize| {
+        let p = corners[v];
+        let points = outline.map(|[x, y]| [x, y, p[2]]).to_vec();
+        let curve = NurbsCurve::new(3, points, vec![1.; 7], knots.clone()).unwrap();
+        let curve = Curve::Nurbs(curve);
+        let samples = (0..=64).map(|k| curve.value(f64::from(k) / 64.)).collect();
+        Edge::new(curve, p, p, (v, v), true, samples)
+    };
+    let edges = vec![
+        line(0, 1),
+        rim(0),
+        rim(1),
+        line(1, 2),
+        line(2, 3),
+        line(3, 0),
+    ];
+    let net = outline
+        .map(|[x, y]| vec![[x, y, -5.], [x, y, 15.]])
+        .to_vec();
+    let ends = vec![-5., -5., 15., 15.];
+    let surface = NurbsSurface::new(3, 1, net, vec![vec![1.; 2]; 7], knots.clone(), ends).unwrap();
+    let wall = Surface::Freeform {
+        kind: "BSPLINE",
+        surface: Box::new(surface),
+    };
+    let plane = Surface::Plane {
+        frame: Frame::new(corners[0], [0., 0., 1.], [cos, sin, 0.], [-sin, cos, 0.]),
+    };
+    let fin = vec![(0, true), (3, true), (4, true), (5, true)];
+    for (reversed, arc) in [(false, Arc::Concave), (true, Arc::Convex)] {
+        let turned = fin.iter().rev().map(|&(e, _)| (e, false)).collect();
+        let around = vec![(1, true), (0, true), (2, false), (0, false)];
+        let mut fin = Face::new(
+            plane.clone(),
+            vec![Loop::new(if reversed { turned } else { fin.clone() })],
+        );
+        fin.reversed = reversed;
+        let faces = vec![Face::new(wall.clone(), vec![Loop::new(around)]), fin];
+        let part = haecceity::Part::new(faces, edges.clone(), vec![]);
+        assert_arc_from_every_start(&part, 0, &[1], arc);
+    }
+}
+
 #[test]
 fn areas_and_volumes_are_exact() {
     use std::f64::consts::PI;

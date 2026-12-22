@@ -1938,8 +1938,8 @@ impl Part {
     /// surface) points into *a*; which side of *b* that is decides convex or concave.
     ///
     /// A face that uses the edge both ways (its own seam) has no one direction there, and which
-    /// use stands first is only where its loop starts. The other face's walk decides there, where
-    /// [`Self::opposite_use_is_beside`] it.
+    /// use stands first is only where its loop starts. The other face's walk decides there, and
+    /// both faces are read from the feet [`Self::feet_at_seam`] finds.
     fn arc_at(&self, a: usize, b: usize, edge: usize) -> Arc {
         // Which way a face walks the edge; `None` for its own seam.
         let walks = |face: usize| {
@@ -1952,12 +1952,17 @@ impl Part {
                 (forward, _) => Some(forward),
             }
         };
-        let (a, b, forward) = match (walks(a), walks(b)) {
-            (Some(forward), Some(_)) => (a, b, forward),
-            (Some(forward), None) if self.opposite_use_is_beside(b, a, edge) => (a, b, forward),
-            (None, Some(forward)) if self.opposite_use_is_beside(a, b, edge) => (b, a, forward),
-            _ => return Arc::Unknown,
+        let (a, b, forward, feet) = match (walks(a), walks(b)) {
+            (Some(forward), Some(_)) => (a, b, forward, None),
+            (Some(forward), None) => (a, b, forward, self.feet_at_seam(b, a, edge, forward)),
+            (None, Some(forward)) => (b, a, forward, self.feet_at_seam(a, b, edge, forward)),
+            (None, None) => return Arc::Unknown,
         };
+        let seam = walks(b).is_none();
+        if seam && feet.is_none() {
+            return Arc::Unknown;
+        }
+        let foot = |face: usize| feet.map(|(at_a, at_b)| if face == a { at_a } else { at_b });
         let ed = &self.edges[edge];
         let (t0, t1) = edge_interval(&ed.curve, ed.start, ed.end, ed.same_sense, ed.is_closed());
         let middle = 0.5 * (t0 + t1);
@@ -1973,7 +1978,8 @@ impl Part {
             return Arc::Unknown;
         };
         let normal = |face: usize| {
-            let (u, v) = self.faces[face].surface.parameters(point, None)?;
+            let here = || self.faces[face].surface.parameters(point, None);
+            let (u, v) = foot(face).or_else(here)?;
             self.face_normal(face, u, v)
         };
         let (Some(na), Some(nb)) = (normal(a), normal(b)) else {
@@ -1985,7 +1991,7 @@ impl Part {
         // A closed edge's recorded direction is not evidence (see `solid_is_valid`): step to
         // its left in *a* and walk the other way if that leaves the face.
         let mut direction = direction;
-        if ed.is_closed() {
+        if ed.is_closed() && !seam {
             let step = 1e-4 * self.face_bounds(a).diagonal().max(1e-9);
             let surface = &self.faces[a].surface;
             let hint = surface.parameters(point, None);
@@ -2019,6 +2025,10 @@ impl Part {
         // zero-angle knife (convex).
         let step = 1e-4 * self.face_bounds(a).diagonal().max(1e-9);
         let lift = |face: usize, other: V3| {
+            if let Some(foot) = foot(face) {
+                let moved = self.step_on_face(face, foot, geom::scale(into_a, step))?;
+                return Some(geom::dot(moved, other));
+            }
             let surface = &self.faces[face].surface;
             let (u0, v0) = surface.parameters(point, None)?;
             let off = geom::add(point, geom::scale(into_a, step));
@@ -2043,13 +2053,23 @@ impl Part {
         }
     }
 
-    /// Whether the use of *seam*'s own seam *edge* that runs opposite to *other*'s is surely the
-    /// one beside it. Round an edge of a consistent solid or shell the uses alternate, so with up
-    /// to four of them opposite ones are neighbours. Not so where either face runs an edge the
-    /// same way as its neighbour, or contradicts itself: a loop wound against its own normal.
+    /// Where *other* and *seam* (whose own seam *edge* is) stand at the edge's middle, in their
+    /// (u, v): *seam* beside its use that runs opposite to *other*'s, which goes *forward*. `None`
+    /// where that use is not surely the one next to *other*. Round an edge of a consistent solid
+    /// or shell the uses alternate, so with up to four of them opposite ones are neighbours. Not
+    /// so where either face runs an edge the same way as its neighbour, or contradicts itself: a
+    /// loop wound against its own normal. That is read a small step (1e-4 of the face's size) to
+    /// each side of its edges, so a face narrower than the step gives `None` too, as does a closed
+    /// B-spline face whose seam is not at its surface's ends ([`Self::domain`] cannot place it).
     /// Not seen: a whole consistent piece of the solid, joined to the rest along this edge only,
     /// that is inside out; its turn is read from the senses as written, as at any other edge.
-    fn opposite_use_is_beside(&self, seam: usize, other: usize, edge: usize) -> bool {
+    fn feet_at_seam(
+        &self,
+        seam: usize,
+        other: usize,
+        edge: usize,
+        forward: bool,
+    ) -> Option<((f64, f64), (f64, f64))> {
         let solid = self.faces[other].solid;
         let ways = |face: usize, e: usize| {
             let uses = self.faces[face].loops.iter().flat_map(|l| &l.edges);
@@ -2064,36 +2084,91 @@ impl Part {
                 forward.abs_diff(all.len() - forward) <= 1 && (e != edge || all.len() <= 4)
             })
         };
-        // The face lies to the left of its use of an edge, and not to the right.
-        let wound = |face: usize, e: usize, forward: bool| -> Option<bool> {
-            let (ed, surface) = (&self.edges[e], &self.faces[face].surface);
-            let (t0, t1) =
-                edge_interval(&ed.curve, ed.start, ed.end, ed.same_sense, ed.is_closed());
-            let (t, h) = (0.5 * (t0 + t1), 1e-6 * (t1 - t0));
-            let along = geom::unit(geom::sub(ed.curve.value(t + h), ed.curve.value(t - h)))?;
-            let point = ed.curve.value(t);
-            let foot = surface.parameters(point, None)?;
-            let left = geom::cross(self.face_normal(face, foot.0, foot.1)?, along);
-            let step = 1e-4 * self.face_bounds(face).diagonal().max(1e-9);
-            let on_face = |side: f64| {
-                let off = geom::add(point, geom::scale(left, side * step));
-                let (u, v) = surface.parameters(off, Some(foot))?;
-                Some(self.domain(face)?.contains(u, v))
-            };
-            let side = if forward { 1.0 } else { -1.0 };
-            Some(on_face(side)? && !on_face(-side)?)
-        };
         // A seam's two uses fit either winding; the seam face's other edges tell.
-        let wound_right = |face: usize| {
+        let wound = |face: usize| {
             let uses = self.faces[face].loops.iter().flat_map(|l| &l.edges);
             uses.copied()
                 .filter(|&(e, way)| !ways(face, e).any(|w| w != way))
-                .all(|(e, way)| wound(face, e, way) == Some(true))
+                .all(|(e, way)| self.foot_beside(face, e, way, true).is_some())
         };
-        self.faces[seam].solid == solid
-            && [seam, other]
-                .into_iter()
-                .all(|f| consistent(f) && wound_right(f))
+        if self.faces[seam].solid != solid
+            || ![seam, other].into_iter().all(|f| consistent(f) && wound(f))
+        {
+            return None;
+        }
+        Some((
+            self.foot_beside(other, edge, forward, true)?,
+            self.foot_beside(seam, edge, !forward, false)?,
+        ))
+    }
+
+    /// The foot (u, v) of the middle of *edge* on *face*'s surface that has the face to the left
+    /// of the edge's use *forward* (and, with *one_way*, not to its right). The two ends of a
+    /// closed B-spline surface are two feet of one point, with different normals at a crease; one
+    /// has the left of each use. `None` unless exactly one foot fits.
+    fn foot_beside(
+        &self,
+        face: usize,
+        edge: usize,
+        forward: bool,
+        one_way: bool,
+    ) -> Option<(f64, f64)> {
+        let (ed, surface) = (&self.edges[edge], &self.faces[face].surface);
+        let (t0, t1) = edge_interval(&ed.curve, ed.start, ed.end, ed.same_sense, ed.is_closed());
+        let (t, h) = (0.5 * (t0 + t1), 1e-6 * (t1 - t0));
+        let along = geom::unit(geom::sub(ed.curve.value(t + h), ed.curve.value(t - h)))?;
+        let point = ed.curve.value(t);
+        let first = surface.parameters(point, None)?;
+        let mut feet = vec![first];
+        let (us, vs) = self.face_closed_spans(face);
+        if let Some(chart) = surface.chart() {
+            let (u0, u1, v0, v1) = chart.domain();
+            let ends_u = [(u0, first.1), (u1, first.1)].map(|end| (us.is_finite(), end));
+            let ends_v = [(first.0, v0), (first.0, v1)].map(|end| (vs.is_finite(), end));
+            for (_, end) in ends_u.into_iter().chain(ends_v).filter(|e| e.0) {
+                let foot = surface.parameters(point, Some(end))?;
+                let same = |f: &(f64, f64)| {
+                    (f.0 - foot.0).abs() < 0.5 * us && (f.1 - foot.1).abs() < 0.5 * vs
+                };
+                if !feet.iter().any(same) {
+                    feet.push(foot);
+                }
+            }
+        }
+        let step = 1e-4 * self.face_bounds(face).diagonal().max(1e-9);
+        let mut fits = feet.into_iter().filter(|&foot| {
+            let Some(normal) = self.face_normal(face, foot.0, foot.1) else {
+                return false;
+            };
+            let left = geom::scale(
+                geom::cross(normal, along),
+                if forward { step } else { -step },
+            );
+            self.step_on_face(face, foot, left).is_some()
+                && !(one_way
+                    && self
+                        .step_on_face(face, foot, geom::scale(left, -1.0))
+                        .is_some())
+        });
+        let foot = fits.next()?;
+        fits.next().is_none().then_some(foot)
+    }
+
+    /// How far the surface moves from *foot* to the point nearest a small *step* from it, if that
+    /// is on the face. On a B-spline surface the foot of a point past the surface's end is that
+    /// end, or the other end of a closed one: neither is a step on the face.
+    fn step_on_face(&self, face: usize, foot: (f64, f64), step: V3) -> Option<V3> {
+        let surface = &self.faces[face].surface;
+        let start = surface.value(foot.0, foot.1);
+        let off = geom::add(start, step);
+        let (u, v) = surface.parameters(off, Some(foot))?;
+        let reached = surface.value(u, v);
+        let (us, vs) = self.face_closed_spans(face);
+        let there = surface.chart().is_none()
+            || ((u - foot.0).abs() < 0.5 * us
+                && (v - foot.1).abs() < 0.5 * vs
+                && geom::dist(reached, off) < 0.5 * geom::norm(step));
+        (there && self.domain(face)?.contains(u, v)).then(|| geom::sub(reached, start))
     }
 
     /// The face's outward normal at (u, v): the surface normal, flipped for a reversed face.
