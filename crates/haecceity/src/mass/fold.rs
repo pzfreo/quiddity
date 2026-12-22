@@ -87,7 +87,7 @@ fn row_at(a: &Net<V3>, t: f64) -> Vec<V3> {
     row
 }
 
-fn transposed(a: &Net<V3>) -> Net<V3> {
+fn transposed<T: Copy>(a: &Net<T>) -> Net<T> {
     (0..a[0].len())
         .map(|j| a.iter().map(|r| r[j]).collect())
         .collect()
@@ -96,12 +96,13 @@ fn transposed(a: &Net<V3>) -> Net<V3> {
 /// What the coefficients of N say about a panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Fold {
-    /// No fold, and no dip too narrow for the nodes.
+    /// No fold, and no dip near a side too narrow for the nodes. With unequal
+    /// weights the caller must still grade its panels to their ratio.
     Proven,
     /// Subdivide, cut or refuse. There need not be a fold.
     Unproven,
-    /// Weights that are not positive and finite, or N lost in round-off, as
-    /// along a line on a collapsed side. Never proven.
+    /// Weights that are not positive and finite, N lost in round-off, as
+    /// along a line on a collapsed side, or a panel not inside the cell.
     Unknown,
 }
 
@@ -119,24 +120,30 @@ pub(super) enum Fold {
 ///    behind it: sum of C(n,i) R^i |c_i| <= 0.4 c_0 . d, for R = 0.02 up to
 ///    degree n = 10 and 0.2 / n above. Write N = (1-u)^n P(z) with
 ///    z = u / (1-u). The sum bounds |P - c_0| for every complex |z| <= R, so
-///    |P . P| >= (1 - 0.8 - 0.16) |c_0|^2 > 0. Its square root, the density,
-///    is therefore analytic that far around the side, and has no dip there
-///    narrower than R. Flat cells need no such condition: with N along d,
-///    the density is the polynomial N . d.
+///    |P . P| >= (1 - 0.8 - 0.16) |c_0|^2 > 0. Unequal weights have to pass
+///    the same condition, with the same R: then w isn't zero there either.
+///    The density |w^3 N| / w^3 is therefore analytic that far around the
+///    side, and has no dip there narrower than R. With equal weights a flat
+///    cell needs no such condition: with N along d, the density is the
+///    polynomial N . d.
 ///
 /// The first condition is a proof about folds, the second about the ends
 /// only. Neither proves that some quadrature rule resolves the panel, nor
-/// that nodes see a dip in the middle; there the cone only gives
-/// |N'| <= 2n |N| / min(u, 1-u). That the rules here do is evidence. Orders
-/// n + 1 and n + 2 (at least 10; the second on halves), with the moments,
-/// ran on random coefficients of degree up to 49 in one parameter and 21 by
-/// 21 in two. Where they agreed to 2e-12, the error was up to 4e-11 with the
-/// cone alone, and up to 1.4e-14 with both (about 45,000 cells).
+/// that nodes see a dip in the middle, of N or of w; there the cone only
+/// gives |c'| <= 2n |c| / min(u, 1-u) for c = w^3 N. That the rules here do
+/// is evidence. Orders n + 1 and n + 2 (at least 10; the second on halves),
+/// with the moments, ran on random coefficients of degree up to 49 in one
+/// parameter and 21 by 21 in two. Where they agreed to 2e-12, the error was
+/// up to 4e-11 with the cone alone, and up to 1.4e-14 with both (about
+/// 45,000 cells). With unequal weights, on surfaces of degree up to 8 and 3
+/// by 3, it was up to 5e-15 (about 9,000).
 ///
-/// A coefficient within round-off counts as zero, as on a side collapsed
-/// to a pole. Ignoring it hides at most a dip of that height, so this needs
-/// a round-off of at most 1e-11 of the largest; otherwise it is `Unknown`.
-/// Both conditions allow for the round-off of the other coefficients. A nearly
+/// Zero is a row on a side whose control points are all the same, as at a
+/// pole. With equal weights it is also a coefficient within round-off, if
+/// that is at most 1e-11 of the largest: ignoring it hides a dip of that
+/// height at most. With unequal ones a small coefficient of w^3 N can be a
+/// large N. Any other coefficient within round-off makes the panel `Unknown`,
+/// and both conditions allow for the round-off of the rest. A nearly
 /// collapsed side is far above round-off and stays unproven unless flat.
 /// A fold exactly along a side of the panel passes; it does no harm as long
 /// as no panel crosses that side.
@@ -146,6 +153,10 @@ pub(super) enum Fold {
 pub(super) struct Normals {
     net: Net<V3>,
     round_off: f64,
+    /// The weights, unless they are equal, and their round-off.
+    weights: Option<(Net<f64>, f64)>,
+    /// Whether the sides u = 0, u = 1, v = 0 and v = 1 are single points.
+    poles: [bool; 4],
     /// The smallest weight cubed: |Su x Sv| <= |w^3 N| / light.
     light: f64,
 }
@@ -164,6 +175,8 @@ impl Normals {
         Self::coefficients(cell).unwrap_or(Self {
             net: vec![vec![[f64::NAN; 3]]],
             round_off: f64::INFINITY,
+            weights: None,
+            poles: [false; 4],
             light: 0.,
         })
     }
@@ -218,8 +231,11 @@ impl Normals {
         // The size of each factor and its error. Every step of the extraction
         // is a blend with a few roundings, and a difference doubles the error.
         let (p, q) = (cell.degree_u as f64, cell.degree_v as f64);
+        // The operands of the blends are the cell's own points and weights.
+        // The Bezier points can be much smaller where those cancel.
         let step = 4. * (p + q + 2.) * f64::EPSILON;
-        let (size_a, size_w) = (largest(&a), heavy(&w));
+        let size_w = if rational { heavy(&cell.weights) } else { 1. };
+        let size_a = size_w * largest(&cell.control_points);
         let da = (largest(&au), 2. * p * step * size_a);
         let db = (largest(&av), 2. * q * step * size_a);
         let term = |x: (f64, f64), y: (f64, f64), z: (f64, f64)| {
@@ -243,11 +259,33 @@ impl Normals {
                 + term(da, pt, (heavy(&wv), 2. * q * step * size_w))
                 + term(pt, db, (heavy(&wu), 2. * p * step * size_w));
         }
+        // A side of the cell is the row of control points there if the knots
+        // are clamped. If that is one point, N is zero on it.
+        let clamped = |k: &[f64], p: usize| {
+            let n = k.len() - p - 1;
+            [
+                k[1..=p].iter().all(|&x| x == 0.),
+                k[n..n + p].iter().all(|&x| x == 1.),
+            ]
+        };
+        let point = |r: &[V3]| r.iter().all(|&x| x == r[0]);
+        let ends = |net: &Net<V3>| [point(&net[0]), point(&net[net.len() - 1])];
+        let at = |c: [bool; 2], e: [bool; 2]| [c[0] && e[0], c[1] && e[1]];
+        let [u0, u1] = at(
+            clamped(&cell.knots_u, cell.degree_u),
+            ends(&cell.control_points),
+        );
+        let [v0, v1] = at(
+            clamped(&cell.knots_v, cell.degree_v),
+            ends(&transposed(&cell.control_points)),
+        );
         let light = w.iter().flatten().copied().fold(f64::INFINITY, f64::min);
         Some(Self {
             net,
             round_off,
             light: light.powi(3),
+            weights: rational.then_some((w, step * size_w)),
+            poles: [u0, u1, v0, v1],
         })
     }
 
@@ -255,30 +293,39 @@ impl Normals {
     /// one size zero this is the line along the other: the cone is that of
     /// its own coefficients, and only its two ends count as sides.
     pub(super) fn check(&self, panel: [f64; 4]) -> Fold {
-        if panel[2] == 0. && panel[3] == 0. {
-            return Fold::Unknown;
-        }
-        self.judge(&self.on(panel))
+        self.on(panel).map_or(Fold::Unknown, |p| self.judge(&p))
     }
 
     /// An upper bound on |Su x Sv| over a panel or line, per unit of the
     /// cell's own [0, 1] x [0, 1]; divide by both knot spans' widths for the
-    /// surface's parameters. Infinite where N isn't known. Unequal weights
-    /// make it loose, by up to the cube of their ratio.
+    /// surface's parameters. Infinite where `check` says `Unknown`. Unequal
+    /// weights make it loose, by up to the cube of their ratio.
     pub(super) fn bound(&self, panel: [f64; 4]) -> f64 {
-        let net = self.on(panel);
-        let size = net.iter().flatten().map(|&n| geom::norm(n));
+        let Some(p) = self.on(panel).filter(|p| self.judge(p) != Fold::Unknown) else {
+            return f64::INFINITY;
+        };
+        let size = p.net.iter().flatten().map(|&n| geom::norm(n));
         let bound = (size.fold(0., f64::max) + self.round_off) / self.light;
-        // f64::max drops a NaN.
-        let known = net.iter().flatten().flatten().all(|x| x.is_finite());
-        if known && bound.is_finite() {
+        if bound.is_finite() {
             bound
         } else {
             f64::INFINITY
         }
     }
 
-    fn on(&self, [u, v, width, height]: [f64; 4]) -> Net<V3> {
+    fn on(&self, [u, v, width, height]: [f64; 4]) -> Option<Panel> {
+        // The ends may be a rounding past 1.
+        let inside = |start: f64, size: f64| {
+            start >= 0. && size >= 0. && start + size <= 1. + 4. * f64::EPSILON
+        };
+        if !(inside(u, width) && inside(v, height) && width.max(height) > 0.) {
+            return None;
+        }
+        let vector = |n: &Net<f64>| -> Net<V3> {
+            n.iter()
+                .map(|r| r.iter().map(|&w| [w, 0., 0.]).collect())
+                .collect()
+        };
         let part = |net: Net<V3>, start: f64, size: f64| {
             if size == 0. {
                 return vec![row_at(&net, start)];
@@ -291,81 +338,120 @@ impl Normals {
                 net
             }
         };
-        let net = part(self.net.clone(), u, width);
-        if v == 0. && height == 1. {
-            return net;
-        }
-        transposed(&part(transposed(&net), v, height))
+        let cut = |net: Net<V3>| {
+            let net = part(net, u, width);
+            if v == 0. && height == 1. {
+                return net;
+            }
+            transposed(&part(transposed(&net), v, height))
+        };
+        let [u0, u1, v0, v1] = self.poles;
+        Some(Panel {
+            net: cut(self.net.clone()),
+            weights: self.weights.as_ref().map(|(w, _)| cut(vector(w))),
+            poles: [
+                u0 && u == 0.,
+                u1 && u + width >= 1.,
+                v0 && v == 0.,
+                v1 && v + height >= 1.,
+            ],
+        })
     }
 
-    fn judge(&self, net: &Net<V3>) -> Fold {
-        let all = || net.iter().flatten();
-        let count = all().count() as f64;
-        let mean = geom::scale(all().fold([0.; 3], |s, &n| geom::add(s, n)), 1. / count);
+    fn judge(&self, p: &Panel) -> Fold {
+        let all = || p.net.iter().flatten();
         let largest = all().map(|&n| geom::norm(n)).fold(0., f64::max);
+        let mean = all().fold([0.; 3], |s, &n| geom::add(s, n));
         if !(mean.iter().all(|x| x.is_finite()) && self.round_off.is_finite()) {
             return Fold::Unknown;
         }
-        // Zero may stand for anything up to the round-off.
-        let zero = |n: V3| geom::norm(n) <= self.round_off;
-        if self.round_off > 1e-11 * largest && all().any(|&n| zero(n)) {
+        let axis = geom::unit(mean).unwrap_or([0.; 3]);
+        let negligible = p.weights.is_none() && self.round_off <= 1e-11 * largest;
+        let (last_u, last_v) = (p.net.len() - 1, p.net[0].len() - 1);
+        let [u0, u1, v0, v1] = p.poles;
+        // The most that round-off allows for the length of a coefficient,
+        // and the least for its part along the axis.
+        let mut size = vec![vec![0.; last_v + 1]; last_u + 1];
+        let mut along = size.clone();
+        let mut flat = p.weights.is_none();
+        for (i, row) in p.net.iter().enumerate() {
+            for (j, &n) in row.iter().enumerate() {
+                let pole = u0 && i == 0 || u1 && i == last_u || v0 && j == 0 || v1 && j == last_v;
+                let lost = geom::norm(n) <= self.round_off;
+                if pole || lost && negligible {
+                    continue;
+                }
+                if lost {
+                    return Fold::Unknown;
+                }
+                size[i][j] = geom::norm(n) + self.round_off;
+                along[i][j] = geom::dot(n, axis) - self.round_off;
+                // Across the axis by less than 1e-6: the density is N . d to
+                // 1e-12.
+                let across = geom::norm(geom::sub(n, geom::scale(axis, geom::dot(n, axis))));
+                flat &= across + self.round_off <= 1e-6 * along[i][j];
+            }
+        }
+        let pairs = || along.iter().flatten().zip(size.iter().flatten());
+        if pairs().all(|(_, &s)| s == 0.) {
             return Fold::Unknown;
         }
-        let Some(axis) = geom::unit(mean) else {
-            return Fold::Unproven;
-        };
-        // The most and the least that round-off allows.
-        let size = |n: V3| {
-            if zero(n) {
-                0.
-            } else {
-                geom::norm(n) + self.round_off
-            }
-        };
-        let along = |n: V3| {
-            if zero(n) {
-                0.
-            } else {
-                geom::dot(n, axis) - self.round_off
-            }
-        };
-        if !all().all(|&n| along(n) >= 0.5 * size(n)) {
+        if !pairs().all(|(&a, &s)| a >= 0.5 * s) {
             return Fold::Unproven;
         }
-        // Across the axis by less than 1e-6: the density is N . d to 1e-12.
-        let flat = all().all(|&n| {
-            let across = geom::norm(geom::sub(n, geom::scale(axis, geom::dot(n, axis))));
-            zero(n) || across + self.round_off <= 1e-6 * along(n)
+        let radius = [reach(last_u), reach(last_v)];
+        let sides = flat || dominated(&size, &along, radius);
+        let weights = p.weights.as_ref().zip(self.weights.as_ref());
+        let weights = weights.is_none_or(|(net, &(_, error))| {
+            let shifted = |by: f64| -> Net<f64> {
+                net.iter()
+                    .map(|r| r.iter().map(|w| w[0] + by).collect())
+                    .collect()
+            };
+            dominated(&shifted(error), &shifted(-error), radius)
         });
-        let dominates = |net: &mut dyn Iterator<Item = &Vec<V3>>| {
-            let rows: Vec<_> = net.collect();
-            let c = binomials(rows.len() - 1);
-            let first = rows.iter().position(|r| r.iter().any(|&n| size(n) > 0.));
-            first.is_some_and(|f| {
-                (0..rows[f].len()).all(|j| {
-                    let behind: f64 = (f + 1..rows.len())
-                        .map(|i| {
-                            c[i] / c[f]
-                                * reach(rows.len() - 1).powi((i - f) as i32)
-                                * size(rows[i][j])
-                        })
-                        .sum();
-                    behind <= 0.4 * along(rows[f][j])
-                })
-            })
-        };
-        let sideways = transposed(net);
-        if flat
-            || dominates(&mut net.iter())
-                && dominates(&mut net.iter().rev())
-                && dominates(&mut sideways.iter())
-                && dominates(&mut sideways.iter().rev())
-        {
+        if sides && weights {
             Fold::Proven
         } else {
             Fold::Unproven
         }
     }
+}
+
+/// The part of a cell on one panel.
+struct Panel {
+    net: Net<V3>,
+    /// In the first coordinate.
+    weights: Option<Net<V3>>,
+    poles: [bool; 4],
+}
+
+/// Whether the first row that isn't zero at each of the four sides dominates
+/// those behind it as far as the radius, which is that in u and in v.
+fn dominated(size: &Net<f64>, along: &Net<f64>, radius: [f64; 2]) -> bool {
+    let side = |size: &[&Vec<f64>], along: &[&Vec<f64>], radius: f64| {
+        let c = binomials(size.len() - 1);
+        let first = size.iter().position(|r| r.iter().any(|&s| s > 0.));
+        first.is_some_and(|f| {
+            (0..size[f].len()).all(|j| {
+                let behind: f64 = (f + 1..size.len())
+                    .map(|i| c[i] / c[f] * radius.powi((i - f) as i32) * size[i][j])
+                    .sum();
+                behind <= 0.4 * along[f][j]
+            })
+        })
+    };
+    let across = (transposed(size), transposed(along));
+    [(size, along, radius[0]), (&across.0, &across.1, radius[1])]
+        .into_iter()
+        .all(|(size, along, radius)| {
+            let (mut size, mut along): (Vec<_>, Vec<_>) =
+                (size.iter().collect(), along.iter().collect());
+            let start = side(&size, &along, radius);
+            size.reverse();
+            along.reverse();
+            start && side(&size, &along, radius)
+        })
 }
 
 #[cfg(test)]
@@ -600,11 +686,70 @@ mod tests {
             Normals::new(&octant(0.)).check([0.5, 0.5, 0., 0.]),
             Fold::Unknown
         );
+        for outside in [
+            [1.5, 0., 0., 1.],
+            [0.8, 0., 0., f64::NAN],
+            [-0.1, 0., 0.5, 1.],
+            [0.5, 0., 0.6, 1.],
+        ] {
+            assert_eq!(Normals::new(&octant(0.)).check(outside), Fold::Unknown);
+            assert_eq!(Normals::new(&octant(0.)).bound(outside), f64::INFINITY);
+        }
         let mut bad = octant(0.);
         bad.weights[1][1] = -0.5;
         let bad = Normals::new(&bad);
         assert_eq!(bad.check(WHOLE), Fold::Unknown);
         assert_eq!(bad.bound(WHOLE), f64::INFINITY);
+    }
+
+    /// A strip y = v over the points (x, w) of a rational curve in x.
+    fn weighted(x: &[(f64, f64)]) -> NurbsSurface {
+        let row = |&(x, w): &(f64, f64)| [0., 1.].map(|y| ([x, y, 0.], w)).to_vec();
+        cell(&x.iter().map(row).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn weights_can_hide_a_fold_or_a_dip() {
+        // It runs to x = 1 and back to 0.5, all in the first bit of u.
+        for e in [1e-6, 1e-13, 3e-15] {
+            let n = Normals::new(&weighted(&[(0., e), (1., 1.), (0.5, 1.)]));
+            assert_ne!(n.check(WHOLE), Fold::Proven, "{e}");
+        }
+        // The unit square, crossed almost at once. Graded panels are proven.
+        let n = Normals::new(&weighted(&[(0., 0.001), (1., 1.)]));
+        assert_eq!(n.check(WHOLE), Fold::Unproven);
+        assert_eq!(n.check([0., 0., 1. / 1024., 1.]), Fold::Proven);
+        for k in 1..=10 {
+            let d = 0.5_f64.powi(k);
+            assert_eq!(n.check([d, 0., d, 1.]), Fold::Proven, "{d}");
+        }
+        let h = 0.5_f64.sqrt();
+        let arc = [([1., 0.], 1.), ([1., 1.], h), ([0., 1.], 1.)];
+        let quarter = arc.map(|([x, z], w)| [0., 1.].map(|y| ([x, y, z], w)).to_vec());
+        assert_eq!(Normals::new(&cell(&quarter)).check(WHOLE), Fold::Proven);
+    }
+
+    /// Control points of 1e8 cancel to a curve of length 2 on the span between
+    /// them, so its coefficients are only good to about 1e-8.
+    #[test]
+    fn round_off_is_that_of_the_control_points() {
+        let k = [-1e8, -1e8, 0., 1., 1e8, 1e8];
+        // The blossom of x = u^2 + u.
+        let x = |i: usize| k[i + 1] * k[i + 2] + (k[i + 1] + k[i + 2]) / 2.;
+        let net = (0..3).map(|i| [0., 1.].map(|y| [x(i), y, 0.]).to_vec());
+        let s = NurbsSurface::new(
+            2,
+            1,
+            net.collect(),
+            vec![vec![1.; 2]; 3],
+            k.to_vec(),
+            vec![0., 0., 1., 1.],
+        )
+        .unwrap();
+        let n = Normals::new(&s);
+        // |Su x Sv| = 2 u + 1.
+        assert!(n.bound(WHOLE) >= 3. && n.bound(WHOLE) < 3. + 1e-4);
+        assert!(n.round_off >= f64::EPSILON * 1.5e8, "{}", n.round_off);
     }
 
     /// Spans of 4 by 8, so that a missing factor is wrong by 32. With unequal
