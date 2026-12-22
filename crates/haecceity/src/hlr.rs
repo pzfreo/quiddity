@@ -1239,18 +1239,23 @@ fn clear_of_own_faces(
     hidden_from(if other { start } else { clear })
 }
 
-/// `f` of each of *items* (a permutation of `0..items.len()`), on every core, each thread taking
-/// the next item left; the results in the items' order as numbers, not as listed.
-fn parallel<R: Send>(items: &[usize], f: impl Fn(usize) -> R + Sync) -> Vec<R> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    // HAECCEITY_THREADS caps the threads (benchmarks: 1 times HLR as wasm32 runs it).
+/// How many threads [`parallel`] uses for *items* items: 1 where none can be had (wasm32).
+/// HAECCEITY_THREADS caps them (benchmarks: 1 times the work as wasm32 runs it).
+pub(crate) fn threads_for(items: usize) -> usize {
     let cap = std::env::var("HAECCEITY_THREADS")
         .ok()
         .and_then(|v| v.parse().ok());
-    let threads = std::thread::available_parallelism()
+    std::thread::available_parallelism()
         .map_or(1, |n| n.get())
         .min(cap.unwrap_or(usize::MAX))
-        .min(items.len());
+        .min(items)
+}
+
+/// `f` of each of *items* (distinct numbers), on every core, each thread taking the next item
+/// left; the results in the items' order as numbers, not as listed.
+pub(crate) fn parallel<R: Send>(items: &[usize], f: impl Fn(usize) -> R + Sync) -> Vec<R> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let threads = threads_for(items.len());
     // One thread, or none to be had (wasm32-unknown-unknown spawns none): work here, in order.
     if threads <= 1 {
         let mut done: Vec<(usize, R)> = items.iter().map(|&i| (i, f(i))).collect();
