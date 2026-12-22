@@ -105,7 +105,7 @@ fn edge_info(part: &Part, bevel: usize, neighbour: usize) -> Option<(usize, V3)>
 
 /// Whether a unit run is parallel to a principal axis, to the 1e-6 (sine) `chamfers` uses for a
 /// parallel run.
-fn principal_run(run: V3) -> bool {
+pub(super) fn principal_run(run: V3) -> bool {
     (0..3).any(|i| {
         let mut axis = [0.0; 3];
         axis[i] = 1.0;

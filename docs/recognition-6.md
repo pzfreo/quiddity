@@ -1029,6 +1029,12 @@ non-perpendicular vertices are not recognised either. The oblique far plane coun
 face is not affected. Known ambiguity: a hexagon with two opposite chamfers is also an
 octagon with four equal bevels, and is read as the latter.
 
+The legs of a plain planar chamfer between axis-aligned walls are measured square to the axes,
+so on a drafted side they differ slightly from the length along the face; when the edge itself is
+a little off its axis, its length does not count towards them. Oriented chamfers measure along
+the faces. A shallow slot across a chamfer leaves a floor parallel to it: that floor can be
+reported as a chamfer of its own, with the larger legs it would have there.
+
 Planar chamfer and angled-step `corner` is optional/null when unproved. Retention
 requires consistency of the measured legs and angle with the corner/anchor points
 at their published precision (0.001 mm for points and legs, 0.01 degrees for angles).
