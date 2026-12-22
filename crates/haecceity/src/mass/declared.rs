@@ -1003,10 +1003,12 @@ impl Part {
     /// a unique local pcurve for every edge, with its lift following the
     /// STEP master at the same parameters within file uncertainty.
     ///
-    /// A revolved circle can cover a zone of a sphere twice, with opposite
-    /// normals. Its angles map exactly to the rational quadrants, so the
-    /// lift is smooth across them. Hold it to the coordinate floor, however
-    /// loose the file: the neighbours still integrate along the master.
+    /// Any revolved circle is admitted too, whatever surface it sweeps. The
+    /// case that needs it is a circle covering a zone of a sphere twice, with
+    /// opposite normals. A circle's angles map exactly to the rational
+    /// quadrants, so the lift is smooth across them. Hold it to the coordinate
+    /// floor, however loose the file: the neighbours still integrate along
+    /// the master.
     fn folded_boundary(
         &self,
         face: usize,

@@ -2429,6 +2429,40 @@ fn local_pcurves_choose_the_trimmed_sheet_of_a_folded_patch() {
     }
 }
 
+/// #790. The notched top again, selecting for one edge at a time the pcurve
+/// on the folded patch itself instead of its neighbour's.
+#[test]
+fn a_folded_patch_keeps_its_sheet_when_an_edge_is_selected_on_it() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/folded-patch-notched-at-its-rim.step.gz");
+    let bytes =
+        haecceity::step::decode_step_file_bytes(&path, std::fs::read(&path).unwrap()).unwrap();
+    let step = String::from_utf8(bytes).unwrap();
+    // The top is ∫∫ √(1.01 + 0.36x²) over 0.09 ≤ x ≤ 1, 0 ≤ y ≤ 1, less
+    // the notch over 0.09 ≤ x ≤ 0.5, 0 ≤ y ≤ 0.5.
+    let strip = |x: f64| {
+        0.5 * x * (1.01 + 0.36 * x * x).sqrt() + 1.01 / 1.2 * (0.6 * x / 1.01_f64.sqrt()).asinh()
+    };
+    let top = strip(1.) - strip(0.09) - 0.5 * (strip(0.5) - strip(0.09));
+    for (neighbour, own) in [
+        ("#295", "#302"),
+        ("#356", "#363"),
+        ("#402", "#409"),
+        ("#459", "#466"),
+        ("#507", "#516"),
+        ("#553", "#573"),
+    ] {
+        let written = format!("({neighbour},{own}),.PCURVE_S1.");
+        assert_eq!(step.matches(&written).count(), 1);
+        let text = step.replace(&written, &format!("({own},{neighbour}),.PCURVE_S1."));
+        let part = haecceity::read_step(text.as_bytes()).unwrap();
+        relative(part.face_mass(7).unwrap()[0], top, 1e-10);
+        let (v, a) = part.solid_mass(0).unwrap();
+        relative(v, 0.48658855, 1e-11);
+        relative(a, 4.126_738_556_694_416, 1e-10);
+    }
+}
+
 fn ruled_fold_triangle() -> haecceity::Part {
     let net = [0., 0., 0.25]
         .into_iter()
