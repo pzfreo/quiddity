@@ -190,6 +190,16 @@ fn every_corpus_face_moves_its_moments_rigidly() {
                     }
                     continue;
                 }
+                // So is a face whose holes overlap: 14052's face 1, where a bore crosses the rim.
+                if part.face_has_hole_overlap(f) {
+                    if !moved.face_has_hole_overlap(f)
+                        || first.is_some()
+                        || moved.face_moments(f).is_some()
+                    {
+                        errors.push(format!("{file} face {f}: refused (overlap) only unmoved"));
+                    }
+                    continue;
+                }
                 let (Some(a), Some(b)) = (first, moved.face_moments(f)) else {
                     errors.push(format!("{file} face {f}: missing moments"));
                     continue;
