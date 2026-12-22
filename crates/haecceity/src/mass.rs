@@ -1528,6 +1528,35 @@ pub(crate) fn on_edge(
     if near(&q) { q } else { sought().unwrap_or(q) }
 }
 
+/// The nearest foot of the edge's point `p`: the foot `q`, or a nearer one from any part of the
+/// surface that could hold it. Within `tolerance` one is as good as another.
+fn nearest_foot(
+    surface: &Surface,
+    spans: (f64, f64),
+    p: V3,
+    q: (f64, f64),
+    tolerance: f64,
+) -> (f64, f64) {
+    let off = |q| {
+        let (u, v) = wrap_closed(surface, spans, q);
+        geom::dist(surface.value(u, v), p)
+    };
+    let mut best = (off(q), q);
+    let starts = surface.chart().map(|chart| chart.starts(p, best.0));
+    let starts = starts.into_iter().flatten().map(Some);
+    for hint in std::iter::once(None).chain(starts) {
+        if best.0 <= tolerance {
+            break;
+        }
+        if let Some(q) = track_feet(|| foot(surface, spans, p, hint, None)).0
+            && off(q) < best.0
+        {
+            best = (off(q), q);
+        }
+    }
+    best.1
+}
+
 thread_local! {
     /// Whether the current face encountered an unresolved projection at a fold.
     static STALLED_FOOT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };

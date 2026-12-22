@@ -30,6 +30,8 @@ const ROUND_OFF: f64 = 8.0 * f64::EPSILON;
 /// any point exactly.
 #[derive(Debug)]
 pub(crate) struct Strip {
+    /// The face, its loop and the place in that of the edge.
+    place: (usize, usize, usize),
     /// The point the moments are taken about (the edge's start): the strip is the difference
     /// of two curves a tolerance apart, which world coordinates far out would round away.
     origin: V3,
@@ -163,6 +165,7 @@ impl Strip {
     /// The strip ruled from the copy B to the edge C, over the parameter cuts `ts` in the order
     /// the loop walks them; `at(t)` gives (B, B', C, C') about `origin`.
     fn ruled(
+        place: (usize, usize, usize),
         origin: V3,
         ts: &[f64],
         mut at: impl FnMut(f64) -> Option<(V3, V3, V3, V3)>,
@@ -213,6 +216,7 @@ impl Strip {
             .chain(&chord)
             .all(|x| x.is_finite());
         (finite && width.is_finite()).then_some(Strip {
+            place,
             origin,
             rim,
             chord,
@@ -286,13 +290,13 @@ impl Part {
                             if let Some(paths) = certified {
                                 // The certified patch walks its one loop's pcurves in order.
                                 let (pc, a, b) = paths.get(k).filter(|_| i == 0)?;
-                                return self.certified_strip(face, e, pc, (*a, *b));
+                                return self.certified_strip((face, i, k), e, pc, (*a, *b));
                             }
                             let trim = boundary.and_then(|b| b.edges.get(&e));
                             let sides = self.cache[face].sides.get();
                             let walk = sides.filter(|_| trim.is_none());
                             let walk = walk.and_then(|s| s.walk((i, k)));
-                            self.strip(face, e, forward, trim, walk)
+                            self.strip((face, i, k), trim, walk, false)
                         })
                         .collect()
                 })
@@ -300,16 +304,17 @@ impl Part {
         )
     }
 
-    /// The strip of edge `e`, walked `forward` by `face`, whose copy is `trim` lifted onto the
-    /// face's surface, or the edge's foot points on it: those of the face's own `walk`, if any.
+    /// The strip of the edge at `place`, whose copy is `trim` lifted onto the face's surface, or
+    /// the edge's foot points on it: those of the face's own `walk`, if any, or the `nearest`.
     fn strip(
         &self,
-        face: usize,
-        e: usize,
-        forward: bool,
+        place: (usize, usize, usize),
         trim: Option<&EdgeTrim>,
         walk: Option<&[net::WalkPanel]>,
+        nearest: bool,
     ) -> Option<Strip> {
+        let (face, i, k) = place;
+        let (e, forward) = self.faces[face].loops[i].edges[k];
         let ed = &self.edges[e];
         let (ea, eb) = edge_interval(&ed.curve, ed.start, ed.end, ed.same_sense, ed.is_closed());
         let (ta, tb) = trim.map_or((ea, eb), |c| c.interval);
@@ -357,7 +362,7 @@ impl Part {
             && let Some(([a, b], _)) = self.spline_cap(face)
         {
             if matches!(curve, Curve::Nurbs(_)) {
-                return Strip::ruled(origin, &ts, |t| {
+                return Strip::ruled(place, origin, &ts, |t| {
                     let (p, d) = (curve.value(t), curve.derivative(t));
                     Some((p, d, p, d))
                 });
@@ -372,7 +377,7 @@ impl Part {
             };
             hint = Some((u, nearest));
         }
-        Strip::ruled(origin, &ts, |t| {
+        Strip::ruled(place, origin, &ts, |t| {
             if let Some(trim) = trim {
                 let (p, d) = trim.checked_uv_and_derivative(world, t)?;
                 let (u, v) = wrap_closed(&surface, spans, (p[0], p[1]));
@@ -416,10 +421,15 @@ impl Part {
                 }
                 None => (foot(&surface, spans, c, hint, None)?, None),
             };
-            let (p, q) = (ed.curve.value(t), wrap_closed(world, spans, found));
-            let at = match world.chart() {
-                Some(s) if s.sole_foot(p, q, tolerance) => found,
-                _ => on_edge(world, spans, p, found, tolerance),
+            let p = ed.curve.value(t);
+            let at = if nearest {
+                nearest_foot(world, spans, p, found, tolerance)
+            } else {
+                let q = wrap_closed(world, spans, found);
+                match world.chart() {
+                    Some(s) if s.sole_foot(p, q, tolerance) => found,
+                    _ => on_edge(world, spans, p, found, tolerance),
+                }
             };
             let motion = motion.filter(|_| at == found);
             hint = Some(at);
@@ -443,16 +453,16 @@ impl Part {
     /// (its ends were matched to the edge's).
     fn certified_strip(
         &self,
-        face: usize,
+        place: (usize, usize, usize),
         e: usize,
         pc: &Curve,
         (a, b): (f64, f64),
     ) -> Option<Strip> {
         let origin = self.edges[e].start;
-        let surface = translated_surface(&self.faces[face].surface, origin)?;
+        let surface = translated_surface(&self.faces[place.0].surface, origin)?;
         let curve = translated_curve(&self.edges[e].curve, origin);
         let ts = curve_cuts(&surface, pc, a, b)?;
-        Strip::ruled(origin, &ts, |t| {
+        Strip::ruled(place, origin, &ts, |t| {
             let q = pc.value(t);
             let dq = pc.derivative(t);
             let (bp, su, sv) = point_and_partials(&surface, q[0], q[1]);
@@ -557,27 +567,51 @@ impl Part {
         closings: &[Closing<'_>],
         faces: &[usize],
     ) -> bool {
-        let mut worth = 0.0;
-        for (faces, shell) in shells.iter().zip(closings) {
-            let extent: f64 = shell.strips.iter().map(|(_, s)| s.extent).sum();
-            if shell.closes && shell.left <= LEFT_BY_STRIPS * extent {
-                continue;
-            }
-            let centre = self.vertex_use_mean(faces.as_ref());
-            let flux = |s: &Strip| s.flux(centre).abs();
-            worth += shell.strips.iter().map(|(_, s)| flux(s)).sum::<f64>() / 3.0;
-            if shell.closes {
-                let loops = faces.as_ref().iter().flat_map(|&f| &self.faces[f].loops);
-                let edges = loops.flat_map(|lp| &lp.edges);
-                let far = edges.map(|&(e, _)| geom::dist(self.edges[e].start, centre));
-                worth += shell.left * far.fold(0.0, f64::max) / 3.0;
-            }
-        }
-        let volume = || {
-            self.shell_gauge(faces)
-                .map_or(0.0, |(volume, _)| volume.abs())
+        let volume = || self.shell_gauge(faces).map_or(0.0, |(volume, _)| volume);
+        let matter = |nearest: bool| {
+            let shells = shells.iter().zip(closings);
+            let worth = shells.map(|(faces, shell)| self.doubt(faces.as_ref(), shell, nearest));
+            let worth: f64 = worth.sum();
+            worth > 0.0 && worth > REJECTED_STRIPS * volume().abs()
         };
-        worth > 0.0 && worth > REJECTED_STRIPS * volume()
+        // The nearest points take a search of the whole surface.
+        matter(false) && matter(true)
+    }
+
+    /// What the strips that did not close the shell of `faces` are worth of a volume, rejected
+    /// ones by the `nearest` points of their faces.
+    fn doubt(&self, faces: &[usize], shell: &Closing<'_>, nearest: bool) -> f64 {
+        let extent: f64 = shell.strips.iter().map(|(_, s)| s.extent).sum();
+        if shell.closes && shell.left <= LEFT_BY_STRIPS * extent {
+            return 0.0;
+        }
+        let centre = self.vertex_use_mean(faces);
+        let flux = |strip: &Strip| {
+            let near = (nearest && !shell.closes).then(|| self.nearest_strip(strip));
+            near.flatten().as_ref().unwrap_or(strip).flux(centre).abs()
+        };
+        let mut worth: f64 = shell.strips.iter().map(|(_, strip)| flux(strip)).sum();
+        if shell.closes {
+            let loops = faces.iter().flat_map(|&f| &self.faces[f].loops);
+            let edges = loops.flat_map(|lp| &lp.edges);
+            let far = edges.map(|&(e, _)| geom::dist(self.edges[e].start, centre));
+            worth += shell.left * far.fold(0.0, f64::max);
+        }
+        worth / 3.0
+    }
+
+    /// `strip` by the points of its face nearest the edge, where the face has no curve of its own
+    /// for it. The walk's feet may lie across a sharp edge or on another leg, which costs the
+    /// mass nothing where the edge runs along the surface's own lines; what it costs elsewhere
+    /// [`Self::witness`] has judged.
+    fn nearest_strip(&self, strip: &Strip) -> Option<Strip> {
+        let (face, i, k) = strip.place;
+        let method = self.cache[face].mass.get()?.method;
+        let sides = self.cache[face].sides.get();
+        let walk = sides.and_then(|sides| sides.walk((i, k)));
+        (method == BoundaryMethod::Projected)
+            .then(|| self.strip(strip.place, None, walk, true))
+            .flatten()
     }
 
     /// The strips of the shell's edges, signed outward, whether or not they close it, and the

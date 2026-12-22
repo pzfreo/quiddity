@@ -454,20 +454,26 @@ fn a_loose_edge_beside_a_second_leg_moves_no_volume() {
 /// Both caps' edges loose by the same. No point of the skin lies on them, so a strip may still run
 /// from the other leg, and then the strips do not close the shell and are left out; before, the
 /// two caps' were equal and opposite, passed for its closure, and took up to a quarter of the
-/// volume. Without strips the volume lacks a third of the width times the
-/// 4/15·gap·l by which a cap's edge strays: 4/15 of the gap over `g`, and no more. The strips left
-/// out are worth far more than that, and nothing but the exact volume tells which is right, so
-/// none is published.
+/// volume. Without strips the volume lacks a third of the width times the 4/15·gap·l by which a
+/// cap's edge strays: 4/15 of the gap over `g`, and no more. That is what the strips from the
+/// nearest points of the skin are worth, whatever those from the other leg are, so the volume is
+/// published while it is little.
 #[test]
-fn a_blade_loose_at_both_ends_is_refused() {
+fn a_blade_loose_at_both_ends_is_published_while_that_moves_little() {
     let mut check = Check::default();
     for (l, g) in [(100.0, 0.055), (200.0, 0.1)] {
-        for gap in [1e-7, 1e-6, -1e-6] {
+        for gap in [1e-7, 1e-6, -1e-6, 1e-3] {
             let part = blade(l, g, 0, [gap; 2], 1e-7);
             let what = format!("blade {l} × {g} loose by {gap} at both ends");
+            let (exact, bound) = (blade_volume(l, g).0, 0.27 * gap.abs() / g);
             let (volume, _) = part.solid_mass_open_ok(0).expect("a volume");
-            check.relative(&what, volume, blade_volume(l, g).0, 0.27 * gap.abs() / g);
-            assert_eq!(part.solid_mass(0), None, "{what}");
+            check.relative(&what, volume, exact, bound);
+            let published = part.solid_mass(0).map(|m| m.0);
+            if gap == 1e-3 {
+                assert_eq!(published, None, "{what}");
+            } else {
+                check.relative(&what, published.unwrap_or(f64::NAN), exact, bound);
+            }
         }
     }
 }
@@ -995,6 +1001,13 @@ fn profile_area(profile: &[Arc]) -> f64 {
     area
 }
 
+/// A sheet bent once, its legs `l` and `l - short` long and `g` apart at their ends.
+fn hairpin(l: f64, g: f64, short: f64, w: f64) -> Vec<Arc> {
+    let ends = [[0.0, 0.0], [short, g]];
+    let bend = arc(&[ends[0], [l, 0.5 * g], ends[1]], w);
+    vec![bend, arc(&[ends[1], ends[0]], 1.0)]
+}
+
 /// A sheet bent twice, its legs `l` long and about `g` apart.
 fn double_fold(l: f64, g: f64) -> Vec<Arc> {
     let tips = [[l, 1.4 * g], [l + 0.3 * g, 1.8 * g], [-0.5 * g, 0.35 * g]];
@@ -1022,11 +1035,6 @@ fn double_fold(l: f64, g: f64) -> Vec<Arc> {
 /// in that, and the volume is 0.8% off.
 #[test]
 fn folds_whose_edges_stray_as_far_as_their_legs_are_right_or_refused() {
-    let hairpin = |l: f64, g: f64, short: f64, w: f64| {
-        let ends = [[0.0, 0.0], [short, g]];
-        let bend = arc(&[ends[0], [l, 0.5 * g], ends[1]], w);
-        vec![bend, arc(&[ends[1], ends[0]], 1.0)]
-    };
     let double = double_fold(9.03, 0.0455);
     let still = [0.0; 2];
     for (name, profile, width, off, uncertainty) in [
@@ -1078,5 +1086,25 @@ fn folds_whose_edges_stray_as_far_as_their_legs_are_right_or_refused() {
         let sound = strayed(&profile, width, &vec![still; profile.len()], uncertainty);
         let (got, _) = sound.solid_mass(0).expect("a volume");
         check.relative(name, got, volume, 1e-6);
+    }
+}
+
+/// The feet of these edges, a nanometre off a surface 0.03 mm from its other leg, are partly
+/// found on that leg. Their strips do not close the shell, and by those feet are worth a seventh
+/// of the volume, which is right all the same.
+#[test]
+fn a_thin_fold_with_true_edges_is_its_exact_volume() {
+    let mut check = Check::default();
+    for (short, w) in [(0.5, 3.0), (0.5, 0.3), (4.0, 3.0)] {
+        for size in [1e-6, 1e-7] {
+            let profile = hairpin(10.0, 0.03, short, w);
+            let part = strayed(&profile, 20.0, &[[size, -size], [0.0; 2]], 1e-6);
+            let what = format!("{short} {w} {size}");
+            let volume = profile_area(&profile) * 20.0;
+            let mass = part.solid_mass(0).map_or(f64::NAN, |m| m.0);
+            check.relative(&what, mass, volume, 1e-8);
+            let centroid = part.volume_centroid().map_or(f64::NAN, |c| c.0);
+            check.relative(&what, centroid, volume, 1e-6);
+        }
     }
 }
