@@ -12,7 +12,7 @@ use haecceity::step::{IDENTITY, Placement, read_step_file_placed};
 const FLOOR: f64 = 1e-9;
 /// A placement must leave every area unchanged: each boundary panel is resolved to 1e-9 of its
 /// own terms, and all but one corpus face agree to 1e-12 moved (cgb203 face 51, 4.9e-12).
-/// Whether this threshold holds across platforms is open (docs/review-2026-10-08.md).
+/// Whether this threshold holds across platforms is open (docs/history/review-2026-10-08.md).
 const PLACED: f64 = 1e-9;
 
 /// A non-round translation and 37° about a direction off every axis and diagonal.
