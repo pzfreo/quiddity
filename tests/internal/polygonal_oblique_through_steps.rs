@@ -534,3 +534,34 @@ fn oblique_step_support_plane_limits() {
         assert_eq!(counts, [expected; 5], "tilt={tilt}");
     }
 }
+
+/// A plane that passes the strict test is read at its stored coordinate, as it always was,
+/// however far its origin lies from the face. Evaluated at the seam instead, a tilt of 9e-10
+/// over 2 m would move it by 1.8e-6 mm, past the distance limit, and lose the step.
+#[test]
+fn a_far_origin_on_a_strictly_principal_plane_keeps_the_oblique_step() {
+    use quiddity::kernel::geom::{Surface, cross, unit};
+    // Rectangular floor, polygonal floor, and one end face.
+    let steps =
+        [(false, 5, 2000.), (true, 5, 2000.), (true, 1, -2000.)].map(|(polygonal, face, shift)| {
+            let part = noisy_step(polygonal, 1., 0., 0., 0.);
+            let mut faces = part.faces;
+            let Surface::Plane { frame } = &mut faces[face].surface else {
+                unreachable!()
+            };
+            frame.z = unit([frame.z[0] + 9e-10, frame.z[1], frame.z[2]]).unwrap();
+            frame.y = unit(cross(frame.z, [1., 0., 0.])).unwrap();
+            frame.x = cross(frame.y, frame.z);
+            // Only the arbitrary origin moves, along the nominal plane.
+            frame.origin[0] += shift;
+            let part = Part::new(faces, part.edges, part.solids);
+            assert!(part.solid_is_geometrically_valid(0));
+            let ctx = Context::new(&part);
+            if polygonal {
+                polygonal_oblique_through_steps::discover(&ctx).len()
+            } else {
+                oblique_through_steps::discover(&ctx).len()
+            }
+        });
+    assert_eq!(steps, [1; 3]);
+}

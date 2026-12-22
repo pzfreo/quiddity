@@ -156,13 +156,18 @@ fn terminal(part: &Part, principal: usize, oblique: usize, endpoint: V3, solid: 
 pub(super) struct PrincipalPlane {
     pub(super) axis: usize,
     pub(super) normal: V3,
+    coordinate: f64,
     origin: V3,
 }
 
 impl PrincipalPlane {
-    // Evaluate at the seam. Even a tiny permitted tilt can move the plane's
-    // arbitrary origin more than END_EPS away in the principal direction.
+    // A strictly principal plane has one coordinate. A tilted one is evaluated at the seam:
+    // even a tiny permitted tilt can move the plane's arbitrary origin more than END_EPS away
+    // in the principal direction.
     pub(super) fn coordinate_at(&self, point: V3) -> f64 {
+        if self.strict() {
+            return self.coordinate;
+        }
         point[self.axis] + dot(sub(self.origin, point), self.normal) / self.normal[self.axis]
     }
 
@@ -197,13 +202,14 @@ impl PrincipalPlane {
 
 /// A plane facing along a principal axis, to within the wide angular tolerance.
 pub(super) fn principal_plane(part: &Part, face: usize) -> Option<PrincipalPlane> {
-    let (axis, _) = axis_aligned_axis(part, face)?;
+    let (axis, coordinate) = axis_aligned_axis(part, face)?;
     let Surface::Plane { frame } = &part.faces[face].surface else {
         return None;
     };
     let plane = PrincipalPlane {
         axis,
         normal: unit_plane_normal(part, face)?,
+        coordinate,
         origin: frame.origin,
     };
     (plane.tilt() <= smooth_arc_chord()).then_some(plane)
