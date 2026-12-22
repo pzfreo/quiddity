@@ -1430,8 +1430,9 @@ impl Part {
 
 /// Beside a pole Newton can settle on the opposite meridian (#791). A change
 /// of branch then looks like half a turn, with rounding deciding which way.
-/// Retry a clear miss half a turn away, keeping only a fit to the spatial
-/// sample. A real half turn still counts.
+/// Retry a clear miss half a turn away, keeping only a foot that is not itself
+/// a miss (a writer's fitted edge lies up to 1e-8 off the surface). A real half
+/// turn still counts.
 pub(super) fn revolution_sample(
     s: &crate::nurbs::NurbsSurface,
     p: V3,
@@ -1456,7 +1457,7 @@ pub(super) fn revolution_sample(
         let half = 0.5 * (hi - lo);
         let opposite = if u < lo + half { u + half } else { u - half };
         let (other, error) = sample(Some((opposite, v)));
-        if error <= 1e-12 * scale {
+        if error <= 1e-7 * scale {
             return other;
         }
     }

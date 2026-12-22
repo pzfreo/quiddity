@@ -907,6 +907,78 @@ pub(crate) fn collapsed_lines(surface: &Surface) -> Vec<(bool, f64)> {
     lines
 }
 
+/// [`collapsed_lines`], and every line of constant v inside a knot span where a revolved
+/// profile crosses its axis: a whole circle revolved about a chord has two such poles.
+/// Row 0 and the row half a turn from it mirror each other in the axis, so half their
+/// difference is the profile's signed distance from it.
+fn pole_lines(surface: &Surface) -> Vec<(bool, f64)> {
+    let mut lines = collapsed_lines(surface);
+    let Surface::Freeform {
+        kind: "REVOLUTION",
+        surface: s,
+    } = surface
+    else {
+        return lines;
+    };
+    let rows = &s.control_points;
+    if !closed_spans(surface).0.is_finite() || rows.len() < 3 || rows.len().is_multiple_of(2) {
+        return lines;
+    }
+    // The control polygon bounds the profile: with every point on one side, no crossing.
+    let across: Vec<V3> = rows[0]
+        .iter()
+        .zip(&rows[rows.len() / 2])
+        .map(|(&p, &q)| geom::sub(p, q))
+        .collect();
+    let Some(&widest) = across
+        .iter()
+        .max_by(|a, b| geom::norm(**a).total_cmp(&geom::norm(**b)))
+    else {
+        return lines;
+    };
+    let Some(e) = geom::unit(widest) else {
+        return lines;
+    };
+    if across.iter().all(|&d| geom::dot(d, e) >= 0.) {
+        return lines;
+    }
+    let (u0, u1, v0, v1) = s.domain();
+    let (lo, hi) = s.control_bounds();
+    let tiny = 1e-9 * geom::dist(lo, hi).max(1e-300);
+    let radius = |v: f64| geom::dot(geom::sub(s.value(u0, v), s.value(0.5 * (u0 + u1), v)), e);
+    const SAMPLES: usize = 16;
+    for span in breaks(&s.knots_v, s.degree_v).windows(2) {
+        let at = |k: usize| span[0] + (span[1] - span[0]) * k as f64 / SAMPLES as f64;
+        for k in 0..SAMPLES {
+            let (mut a, mut b) = (at(k), at(k + 1));
+            let (ra, rb) = (radius(a), radius(b));
+            if ra * rb > 0. || (ra == 0. && k == 0) || (rb == 0. && k + 1 == SAMPLES) {
+                continue;
+            }
+            for _ in 0..60 {
+                let mid = 0.5 * (a + b);
+                if (radius(mid) < 0.) == (ra < 0.) {
+                    a = mid;
+                } else {
+                    b = mid;
+                }
+            }
+            let v = 0.5 * (a + b);
+            let pole = s.value(u0, v);
+            let known = lines
+                .iter()
+                .any(|&(along_u, c)| along_u && (c - v).abs() <= 1e-9 * (v1 - v0));
+            if !known
+                && (1..=8)
+                    .all(|k| geom::dist(s.value(u0 + (u1 - u0) * k as f64 / 8., v), pole) <= tiny)
+            {
+                lines.push((true, v));
+            }
+        }
+    }
+    lines
+}
+
 /// The parameter spans across which a B-spline surface closes on itself (its sides of
 /// constant u, or of constant v, coincide), infinite where it does not.
 pub(crate) fn closed_spans(surface: &Surface) -> (f64, f64) {
@@ -951,6 +1023,72 @@ fn wrap_closed(surface: &Surface, spans: (f64, f64), (u, v): (f64, f64)) -> (f64
         }
     };
     (wrap(u, u0, u1, spans.0), wrap(v, v0, v1, spans.1))
+}
+
+/// Whether the loop goes out from one pole of the surface to another and back, on one side of
+/// the pair: it bounds a strip between them, not a turn about either. A pole's samples carry no
+/// parameter along its line, so adding up their steps can count a turn from round-off.
+/// `lines` are the surface's [`pole_lines`].
+fn pole_to_pole(
+    surface: &Surface,
+    spans: (f64, f64),
+    lines: &[(bool, f64)],
+    lp: &UvLoop,
+    along_u: bool,
+) -> bool {
+    let Some(s) = surface.chart() else {
+        return false;
+    };
+    let (u0, u1, v0, v1) = s.domain();
+    // The parameter across the lines, its two ends one line where the surface closes.
+    let (first, last, span) = if along_u {
+        (v0, v1, spans.1)
+    } else {
+        (u0, u1, spans.0)
+    };
+    let one_end = |y: f64| {
+        if span.is_finite() && (y - last).abs() <= 1e-9 {
+            first
+        } else {
+            y
+        }
+    };
+    let mut poles: Vec<f64> = lines
+        .iter()
+        .filter(|line| line.0 == along_u)
+        .map(|line| one_end(line.1))
+        .collect();
+    poles.dedup();
+    if poles.len() < 2 {
+        return false;
+    }
+    let ys: Vec<f64> = lp
+        .points
+        .iter()
+        .map(|p| one_end(if along_u { p.1 } else { p.0 }))
+        .collect();
+    // Round the loop: the pole it is at, or none.
+    let mut runs: Vec<Option<f64>> = ys
+        .iter()
+        .map(|y| poles.iter().copied().find(|c| (y - c).abs() <= 1e-9))
+        .collect();
+    runs.dedup();
+    if runs.len() > 1 && runs.first() == runs.last() {
+        runs.pop();
+    }
+    let visits: Vec<f64> = runs.iter().copied().flatten().collect();
+    let &[a, b] = visits.as_slice() else {
+        return false;
+    };
+    let mut between = ys
+        .iter()
+        .filter(|&&y| (y - a).abs() > 1e-9 && (y - b).abs() > 1e-9)
+        .map(|&y| (y > a) != (y > b));
+    a != b
+        && runs.len() == 4
+        && between
+            .next()
+            .is_some_and(|side| between.all(|other| other == side))
 }
 
 /// Whether a loop on a surface closed in u (across `span`) winds round it: its parameters, each
@@ -3285,9 +3423,24 @@ impl Part {
         // either way on round-off; along a loop's two pole lines they run opposite ways, so they
         // cancel, and the loop is counted without them. Any other loop is counted as it was.
         let ends = collapsed_ends(surface);
-        let winding = |lp: &UvLoop, along_u: bool, span: f64, threshold: f64| {
+        // A line inside the domain that collapses to a point where the face's domain ends there
+        // (a revolved profile touching its axis at a knot) serves as a side collapsed to a
+        // point does: the inner integral starting from it vanishes along it, so the loop's step
+        // along it adds nothing (from elsewhere, that step carried the whole face, and left its
+        // panels unresolved at round-off, 561f's face 5).
+        let lines = pole_lines(surface);
+        let winding = |i: usize, along_u: bool, span: f64, threshold: f64| {
+            let lp = &uv[i];
             let pick = |p: &(f64, f64)| if along_u { p.0 } else { p.1 };
             if span.is_finite() {
+                // Without its neighbours' word for the loop's sense, no step along a pole is
+                // lifted the face's way ([`Self::pole_steps`]), and the walk would cross the
+                // pole on an arbitrary parameter.
+                if pole_to_pole(surface, spans, &lines, lp, along_u)
+                    && self.loop_corroborated(face, i)
+                {
+                    return false;
+                }
                 let poles = if along_u { ends.1 } else { ends.0 };
                 let on_pole = |p: &(f64, f64)| {
                     let across = if along_u { p.1 } else { p.0 };
@@ -3348,18 +3501,18 @@ impl Part {
                 .is_some_and(|(a, b)| (pick(b) - pick(a)).abs() > threshold)
         };
         let half = |range: (f64, f64)| 0.5 * (range.1 - range.0);
-        let along_v = uv.iter().any(|lp| {
+        let along_v = (0..uv.len()).any(|i| {
             if pu {
-                lp.winds_u
+                uv[i].winds_u
             } else {
-                winding(lp, true, spans.0, half(domain.u_range()))
+                winding(i, true, spans.0, half(domain.u_range()))
             }
         });
-        let winds_v = |lp: &UvLoop| {
-            lp.winds_v || (spans.1.is_finite() && winding(lp, false, spans.1, f64::INFINITY))
+        let winds_v = |i: usize| {
+            uv[i].winds_v || (spans.1.is_finite() && winding(i, false, spans.1, f64::INFINITY))
         };
         let far_v = if pv { 1.0 } else { half(domain.v_range()) };
-        if along_v && uv.iter().any(|lp| winding(lp, false, spans.1, far_v)) {
+        if along_v && (0..uv.len()).any(|i| winding(i, false, spans.1, far_v)) {
             return None;
         }
         // The cheaper form reads no loop that winds round a surface closed in u (its parameters
@@ -3495,11 +3648,11 @@ impl Part {
                         let wound = if pu {
                             lp.winds_u
                         } else {
-                            winding(lp, true, spans.0, half(domain.u_range()))
+                            winding(i, true, spans.0, half(domain.u_range()))
                         };
                         wound.then(|| (i, travel(lp, |p| p.0, spans.0)))
                     } else {
-                        winds_v(lp).then(|| (i, travel(lp, |p| p.1, spans.1)))
+                        winds_v(i).then(|| (i, travel(lp, |p| p.1, spans.1)))
                     }
                 })
                 .collect();
@@ -3532,12 +3685,6 @@ impl Part {
             None
         };
         let (pole, round_loop) = (pole.map(|p| p.0), pole.map(|p| p.1));
-        // A line inside the domain that collapses to a point where the face's domain ends there
-        // (a revolved profile touching its axis at a knot) serves as a side collapsed to a
-        // point does: the inner integral starting from it vanishes along it, so the loop's step
-        // along it adds nothing (from elsewhere, that step carried the whole face, and left its
-        // panels unresolved at round-off, 561f's face 5).
-        let lines = collapsed_lines(surface);
         if swapped && !lines.is_empty() {
             return None;
         }
@@ -4036,7 +4183,7 @@ impl Part {
                 } else {
                     (panel.0, panel.3)
                 };
-                let winding = winding_u || winds_v(&uv[i]);
+                let winding = winding_u || winds_v(i);
                 let direction = direction(i, winding, swept)?;
                 record(i, direction, sum[area_index]);
                 for k in 0..5 {
@@ -4099,7 +4246,7 @@ impl Part {
                 swept = refined.3;
             }
             // A loop that winds round either parameter has no signed area to read.
-            let winding = winding_u || winds_v(&uv[i]);
+            let winding = winding_u || winds_v(i);
             let direction = direction(i, winding, swept)?;
             record(i, direction, sum[area_index]);
             for k in 0..N {
