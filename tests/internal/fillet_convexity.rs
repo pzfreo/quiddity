@@ -201,6 +201,7 @@ fn cgb202_guard(part: &Part, reading: &Recognition) {
             frame.z,
             frame.origin,
             radius,
+            quiddity::kernel::geom::SMOOTH_ARC_GAP,
         )
         .unwrap();
         let (u0, u1, _, _) = part.uv_bounds(face).unwrap();

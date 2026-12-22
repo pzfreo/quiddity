@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::Context;
-use super::policy::{AXIS_ALIGNED_COS, INTERIOR_PROBE_FRAC};
+use super::policy::{AXIS_ALIGNED_COS, INTERIOR_PROBE_FRAC, smooth_arc_chord};
 use crate::kernel::brep::Part;
 use crate::kernel::classify::material_at;
 use crate::kernel::geom::{Bounds, Surface, V3};
@@ -338,10 +338,17 @@ pub(crate) fn transverse_corner(
     centre: V3,
     run: V3,
 ) -> Option<TransverseCorner> {
+    use crate::kernel::geom::{SMOOTH_ARC_GAP, dot};
     let corner = transverse_wall_corner(part, face, centre, run)?;
-    (crate::kernel::geom::dot(corner.normals[0], corner.normals[1]).abs()
-        <= crate::kernel::geom::SMOOTH_ARC_GAP)
-        .then_some(corner)
+    let own = super::planes::unit_plane_normal(part, face)?;
+    // A neighbour in the face's own plane is another part of the same wall. Angular noise can
+    // set the two a contact tolerance apart, but the face does not bevel it.
+    (dot(corner.normals[0], corner.normals[1]).abs() <= smooth_arc_chord()
+        && corner
+            .normals
+            .iter()
+            .all(|&n| dot(n, own).abs() < 1. - SMOOTH_ARC_GAP))
+    .then_some(corner)
 }
 
 /// The same complete support discovery with an explicit feature angular/contact policy.
@@ -359,12 +366,19 @@ pub(crate) fn transverse_corner_with_tolerance(
         face,
         centre,
         run,
-        angular_tolerance,
+        (angular_tolerance, angular_tolerance),
         contact_tolerance,
         |_, _| true,
     )?;
     (crate::kernel::geom::dot(corner.normals[0], corner.normals[1]).abs() <= angular_tolerance)
         .then_some(corner)
+}
+
+/// How far a support may lean along the run (a sine). Supports square to the run stand on their
+/// own: only when they prove no corner are leaning ones let in, so a neighbour that leans
+/// within the angular tolerance can complete a corner but never compete with one.
+pub(crate) fn support_leans() -> [f64; 2] {
+    [crate::kernel::geom::SMOOTH_ARC_GAP, smooth_arc_chord()]
 }
 
 /// Two nonparallel transverse walls, at any angle. Callers prove the treatment's own
@@ -375,15 +389,17 @@ pub(crate) fn transverse_wall_corner(
     centre: V3,
     run: V3,
 ) -> Option<TransverseCorner> {
-    transverse_wall_corner_where(
-        part,
-        face,
-        centre,
-        run,
-        crate::kernel::geom::SMOOTH_ARC_GAP,
-        crate::kernel::geom::COORD_FLOOR,
-        |_, _| true,
-    )
+    support_leans().into_iter().find_map(|lean| {
+        transverse_wall_corner_where(
+            part,
+            face,
+            centre,
+            run,
+            (lean, crate::kernel::geom::SMOOTH_ARC_GAP),
+            crate::kernel::geom::COORD_FLOOR,
+            |_, _| true,
+        )
+    })
 }
 
 /// Contact cannot require more precision than the STEP input or kernel coordinates.
@@ -404,15 +420,18 @@ pub(crate) fn tangent_cylinder_corner(
     run: V3,
     origin: V3,
     radius: f64,
+    lean: f64,
 ) -> Option<TransverseCorner> {
     transverse_wall_corner_where(
         part,
         face,
         centre,
         run,
-        crate::kernel::geom::SMOOTH_ARC_GAP,
+        (lean, crate::kernel::geom::SMOOTH_ARC_GAP),
         crate::kernel::geom::COORD_FLOOR,
         |point, normal| {
+            // Beside the round: a tilted support leaves the cylinder's distant origin.
+            let origin = station_of(origin, centre, run);
             (crate::kernel::geom::dot(crate::kernel::geom::sub(origin, point), normal).abs()
                 - radius)
                 .abs()
@@ -421,42 +440,88 @@ pub(crate) fn tangent_cylinder_corner(
     )
 }
 
+/// The point of the line through *origin* along *run* beside *at*.
+pub(crate) fn station_of(origin: V3, at: V3, run: V3) -> V3 {
+    use crate::kernel::geom::{add, dot, scale, sub};
+    add(origin, scale(run, dot(sub(at, origin), run)))
+}
+
+/// A supporting plane: its outward normal, a point on it and its area.
+pub(crate) type Support = (V3, V3, f64);
+
+/// Merge the parts of split supporting planes, in the order their directions are first met.
+/// Which part starts the loop decides nothing else: each group of parallel parts must have one
+/// (the first by coordinates) coplanar with all the others, which then stands for the support.
+/// `None` when parallel supports compete.
+pub(crate) fn merge_supports(
+    mut parts: Vec<Support>,
+    at: V3,
+    run: V3,
+    parallel_gap: f64,
+    contact_tolerance: f64,
+) -> Option<Vec<Support>> {
+    use crate::kernel::{geom, py};
+    let parallel = |a: &Support, b: &Support| geom::dot(a.0, b.0).abs() >= 1. - parallel_gap;
+    let coplanar = |a: &Support, b: &Support| {
+        let apart = geom::sub(a.1, b.1);
+        // Planes square to the run may meet at either's origin. Slightly tilted ones are compared
+        // where the feature is: their origins can lie anywhere, and the tilt can move a plane
+        // by more than the contact tolerance on the way.
+        let square = |s: &Support| geom::dot(s.0, run).abs() <= parallel_gap;
+        let offset = |s: &Support| geom::dot(geom::sub(s.1, at), s.0);
+        let sign = geom::dot(a.0, b.0).signum();
+        (square(a)
+            && square(b)
+            && (geom::dot(apart, a.0).abs() <= contact_tolerance
+                || geom::dot(apart, b.0).abs() <= contact_tolerance))
+            || (geom::norm(geom::cross(a.0, b.0)) <= smooth_arc_chord()
+                && (offset(a) - sign * offset(b)).abs() <= contact_tolerance)
+    };
+    let mut out = Vec::with_capacity(2);
+    while !parts.is_empty() {
+        let mut group = vec![parts.remove(0)];
+        let mut next = 0;
+        while next < group.len() {
+            let (joined, rest) = parts.into_iter().partition(|p| parallel(&group[next], p));
+            group.extend::<Vec<_>>(joined);
+            parts = rest;
+            next += 1;
+        }
+        let area = group.iter().map(|s| s.2).sum();
+        let (normal, point, _) = group
+            .iter()
+            .filter(|a| group.iter().all(|b| parallel(a, b) && coplanar(a, b)))
+            .min_by(|a, b| py::tuple_order(&a.0, &b.0).then_with(|| py::tuple_order(&a.1, &b.1)))?;
+        out.push((*normal, *point, area));
+    }
+    Some(out)
+}
+
+/// The angular tolerances are for a support's lean along the run (a sine), then the gap
+/// (1 - cos) within which two supports are parallel.
 fn transverse_wall_corner_where(
     part: &Part,
     face: usize,
     centre: V3,
     run: V3,
-    angular_tolerance: f64,
+    (lean, parallel_gap): (f64, f64),
     contact_tolerance: f64,
     include: impl Fn(V3, V3) -> bool,
 ) -> Option<TransverseCorner> {
     use super::planes::unit_plane_normal;
     use crate::kernel::geom;
-    let mut supports: Vec<(V3, V3, f64)> = Vec::with_capacity(2);
+    let mut supports: Vec<Support> = Vec::with_capacity(2);
     for f in part.neighbours(face) {
         let Surface::Plane { frame } = part.faces[f].surface else {
             continue;
         };
         let normal = unit_plane_normal(part, f)?;
-        if geom::dot(normal, run).abs() > angular_tolerance || !include(frame.origin, normal) {
+        if geom::dot(normal, run).abs() > lean || !include(frame.origin, normal) {
             continue;
         }
-        let area = part.face_mass(f)?[0];
-        if let Some((_, origin, total)) = supports
-            .iter_mut()
-            .find(|(n, _, _)| geom::dot(*n, normal).abs() >= 1. - angular_tolerance)
-        {
-            if geom::dot(geom::sub(frame.origin, *origin), normal).abs() > contact_tolerance {
-                return None;
-            }
-            *total += area;
-            continue;
-        }
-        if supports.len() == 2 {
-            return None;
-        }
-        supports.push((normal, frame.origin, area));
+        supports.push((normal, frame.origin, part.face_mass(f)?[0]));
     }
+    let supports = merge_supports(supports, centre, run, parallel_gap, contact_tolerance)?;
     let [(a, pa, aa), (b, pb, ab)] = supports.as_slice() else {
         return None;
     };
@@ -540,7 +605,8 @@ mod tests {
         let run = [0., 0., 1.];
         let part = cylinder_supports(30., 10. - 0.164);
         assert!(transverse_wall_corner(&part, 0, origin, run).is_none());
-        let corner = tangent_cylinder_corner(&part, 0, origin, run, origin, 10.).unwrap();
+        let lean = geom::SMOOTH_ARC_GAP;
+        let corner = tangent_cylinder_corner(&part, 0, origin, run, origin, 10., lean).unwrap();
         assert!(
             (geom::dot(corner.normals[0], corner.normals[1]) - 82_f64.to_radians().cos()).abs()
                 < 1e-12
@@ -553,9 +619,116 @@ mod tests {
         for (degrees, accepted) in [(30., false), (180., false), (0., true)] {
             let part = cylinder_supports(degrees, 10.);
             assert_eq!(
-                tangent_cylinder_corner(&part, 0, origin, run, origin, 10.).is_some(),
+                tangent_cylinder_corner(&part, 0, origin, run, origin, 10., lean).is_some(),
                 accepted
             );
+        }
+    }
+    /// A 20 x 16 x 12 block times *size* with a 2 mm bevel along z between x=20 and y=16, whose
+    /// planes (faces 1 and 2) lean by *lean* about their middles. The whole is rolled 30
+    /// degrees about z, so neither support is a principal plane.
+    fn rolled_bevel(size: f64, lean: [V3; 2], start: usize) -> Part {
+        use crate::features::support_patches::polygon_part;
+        let section = [[20., 14.], [18., 16.], [0., 16.], [0., 0.], [20., 0.]];
+        let points: Vec<V3> = [0., 12.]
+            .iter()
+            .flat_map(|&z| section.map(|[x, y]| [x * size, y * size, z * size]))
+            .collect();
+        let faces = [
+            vec![0, 1, 6, 5],
+            vec![4, 0, 5, 9],
+            vec![1, 2, 7, 6],
+            vec![2, 3, 8, 7],
+            vec![3, 4, 9, 8],
+            vec![4, 3, 2, 1, 0],
+            vec![5, 6, 7, 8, 9],
+        ];
+        let part = polygon_part(&points, &faces, true).unwrap();
+        let mut faces = part.faces.clone();
+        for (i, lean) in lean.into_iter().enumerate() {
+            let middle = part.face_centre(i + 1).unwrap();
+            let Surface::Plane { frame } = &mut faces[i + 1].surface else {
+                unreachable!()
+            };
+            frame.z = geom::unit(geom::add(frame.z, lean)).unwrap();
+            frame.x = geom::unit(geom::cross([0., 0., 1.], frame.z)).unwrap();
+            frame.y = geom::cross(frame.z, frame.x);
+            // A plane's origin may lie far beyond its face.
+            frame.origin = geom::add(middle, geom::scale(frame.y, 500.));
+        }
+        faces[0].loops[0].edges.rotate_left(start);
+        let part = Part::new(faces, part.edges.clone(), part.solids.clone());
+        assert!(part.solid_is_geometrically_valid(0));
+        let (s, c) = 30_f64.to_radians().sin_cos();
+        part.transformed(&[[c, -s, 0., 0.], [s, c, 0., 0.], [0., 0., 1., 0.]])
+            .unwrap()
+    }
+
+    #[test]
+    fn rolled_bevel_supports_allow_angular_noise_from_every_loop_start() {
+        use crate::features::chamfers::recognise_chamfers;
+        // At the smallest size even the outside angles move nothing by a contact tolerance.
+        for (size, error, count) in [
+            (1., 0., 1),
+            (1., 3e-9, 1),
+            (1., -3e-9, 1),
+            (0.02, 3e-5, 1),
+            (0.02, 6e-5, 0),
+        ] {
+            let (along, none) = ([0., 0., error], [0.; 3]);
+            // Along the run, then away from a right angle between the two supports.
+            for lean in [
+                [along, none],
+                [none, along],
+                [[0., error, 0.], none],
+                [none, [error, 0., 0.]],
+            ] {
+                let found = [0, 1, 2, 3].map(|start| {
+                    recognise_chamfers(&rolled_bevel(size, lean, start), &Default::default())
+                });
+                let case = format!("size {size}, {lean:?}");
+                assert_eq!(found.each_ref().map(Vec::len), [count; 4], "{case}");
+                for records in found.iter().filter(|_| count == 1) {
+                    let r = serde_json::to_value(&records[0]).unwrap();
+                    assert_eq!((&r["axis"], &r["angle"]), (&"z".into(), &45_f64.into()));
+                    assert_eq!(records, &found[0], "{case}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn supports_merge_in_any_order_or_compete_in_any_order() {
+        let patch = |lean: f64, offset: f64| -> Support {
+            let normal = geom::unit([1., 0., lean]).unwrap();
+            (normal, [offset, 0., 0.], 1.)
+        };
+        let other: Support = ([0., 1., 0.], [0.; 3], 1.);
+        let gap = geom::SMOOTH_ARC_GAP;
+        for (parts, merges) in [
+            ([patch(0., 0.), patch(4e-5, 0.), patch(-4e-5, 0.)], true),
+            ([patch(0., 0.), patch(0., 9e-7), patch(0., -9e-7)], true),
+            ([patch(0., 0.), patch(0., 2e-6), patch(0., 0.)], false),
+            ([patch(0., 0.), patch(4e-5, 0.), patch(8e-5, 0.)], true),
+        ] {
+            let mut first = None;
+            for order in [
+                [0, 1, 2],
+                [0, 2, 1],
+                [1, 0, 2],
+                [1, 2, 0],
+                [2, 0, 1],
+                [2, 1, 0],
+            ] {
+                let mut all: Vec<_> = order.iter().map(|&i| parts[i]).collect();
+                all.push(other);
+                let merged = merge_supports(all, [0.; 3], [0., 0., 1.], gap, geom::COORD_FLOOR);
+                assert_eq!(merged.is_some(), merges, "{parts:?}, {order:?}");
+                let Some(merged) = merged else { continue };
+                assert_eq!(merged.len(), 2);
+                assert_eq!((merged[0].2, merged[1]), (3., other));
+                assert_eq!(merged[0], *first.get_or_insert(merged[0]), "{order:?}");
+            }
         }
     }
 }

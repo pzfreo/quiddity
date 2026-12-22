@@ -319,7 +319,9 @@ fn axis_majorities_and_intrinsic_frames_survive_sixty_and_one_degree_motions() {
     let mut cases = vec![
         (
             common::fixtures().join("nist_ctc_02_asme1_ap242-e2.stp.gz"),
-            106,
+            // For #829, six R25 rounds join 106. Each mirrors one already among them, but a
+            // direction in the file is 6.1e-9 off its axis.
+            112,
             0,
             0,
         ),

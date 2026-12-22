@@ -9,11 +9,13 @@ use std::f64::consts::PI;
 use serde::{Deserialize, Serialize};
 
 use super::Context;
-use super::bevel::{cylinder_support_tolerance, tangent_cylinder_corner};
+use super::bevel::{
+    cylinder_support_tolerance, merge_supports, station_of, support_leans, tangent_cylinder_corner,
+};
 use super::cylinders::CylinderEvidence;
 use super::evidence::{self, EvidenceError, Occurrence};
 use super::placed::{Grid, Placed};
-use super::policy::AXIS_ALIGNED_COS;
+use super::policy::{AXIS_ALIGNED_COS, smooth_arc_chord};
 use super::turned;
 use crate::kernel::brep::Part;
 use crate::kernel::classify::material_at;
@@ -293,15 +295,17 @@ pub(super) fn prismatic(
     // query axes. The corner probe alone cannot prove the surface's material side.
     let outward = part.frame_points_outward(face)?;
     let at = fillet_anchor(part, face)?;
-    let corner =
-        tangent_cylinder_corner(part, face, at, frame.z, frame.origin, radius).or_else(|| {
+    let corner = support_leans().into_iter().find_map(|lean| {
+        tangent_cylinder_corner(part, face, at, frame.z, frame.origin, radius, lean).or_else(|| {
             (!outward)
-                .then(|| curved_wall_corner(part, face, at, frame.z, frame.origin, radius))
+                .then(|| curved_wall_corner(part, face, at, frame.z, frame.origin, radius, lean))
                 .flatten()
-        })?;
+        })
+    })?;
     // The planes must be tangent to this cylinder, not unrelated nearby walls.
+    let centre = station_of(frame.origin, at, frame.z);
     if corner.normals.iter().any(|&n| {
-        (geom::dot(geom::sub(frame.origin, corner.point), n).abs() - radius).abs()
+        (geom::dot(geom::sub(centre, corner.point), n).abs() - radius).abs()
             > cylinder_support_tolerance(part)
     }) || !sweep_matches_walls(u1 - u0, corner.normals)
     {
@@ -341,9 +345,13 @@ pub(crate) fn curved_wall_corner(
     run: V3,
     origin: V3,
     radius: f64,
+    lean: f64,
 ) -> Option<super::bevel::TransverseCorner> {
     let tol = cylinder_support_tolerance(part);
-    let mut supports: Vec<(V3, V3)> = Vec::new();
+    let mut supports = Vec::new();
+    // Everything is measured beside the round. Slightly tilted axes and planes leave each
+    // other away from it, at the surfaces' own arbitrary origins.
+    let station = station_of(origin, at, run);
     let mut curved = false;
     let (mut curved_walls, mut small_walls) = (0, 0);
     for n in part.neighbours(face) {
@@ -353,18 +361,14 @@ pub(crate) fn curved_wall_corner(
                 frame,
                 radius: wall_radius,
             } => {
-                if geom::norm(geom::cross(frame.z, run)) > geom::SMOOTH_ARC_GAP
+                if geom::norm(geom::cross(frame.z, run)) > lean
                     || part.arc(face, n) != Some(crate::kernel::brep::Arc::Smooth)
                 {
                     continue;
                 }
-                let delta = geom::sub(frame.origin, origin);
+                let delta = geom::sub(station_of(frame.origin, at, frame.z), station);
                 let transverse = geom::sub(delta, geom::scale(run, geom::dot(delta, run)));
                 let direction = geom::unit(transverse)?;
-                let station = geom::add(
-                    origin,
-                    geom::scale(run, geom::dot(geom::sub(at, origin), run)),
-                );
                 let shared = part.shared_edges(face, n);
                 if shared.is_empty() {
                     return None;
@@ -382,9 +386,7 @@ pub(crate) fn curved_wall_corner(
                     let (u, v) = part.faces[n].surface.parameters(point, None)?;
                     let normal = part.face_normal(n, u, v)?;
                     let (u, v) = part.faces[face].surface.parameters(point, None)?;
-                    if geom::norm(geom::sub(normal, part.face_normal(face, u, v)?))
-                        > geom::SMOOTH_ARC_GAP
-                    {
+                    if geom::norm(geom::sub(normal, part.face_normal(face, u, v)?)) > lean {
                         continue;
                     }
                     // Native axes prove parallelism. STEP spring lines may be slightly
@@ -412,25 +414,17 @@ pub(crate) fn curved_wall_corner(
             }
             _ => continue,
         };
-        if geom::dot(normal, run).abs() > geom::SMOOTH_ARC_GAP
-            || (geom::dot(geom::sub(origin, point), normal).abs() - radius).abs() > tol
+        if geom::dot(normal, run).abs() > lean
+            || (geom::dot(geom::sub(station, point), normal).abs() - radius).abs() > tol
         {
             continue;
         }
-        if let Some((p, n)) = supports
-            .iter()
-            .find(|(_, n)| geom::dot(*n, normal).abs() >= 1. - geom::SMOOTH_ARC_GAP)
-        {
-            // Keep #120's ambiguity guard: model precision admits contact, not
-            // distinct competing parallel walls.
-            if geom::dot(geom::sub(*p, point), *n).abs() > geom::COORD_FLOOR {
-                return None;
-            }
-        } else {
-            supports.push((point, normal));
-        }
+        supports.push((normal, point, 0.));
     }
-    let [(pa, a), (pb, b)] = supports.as_slice() else {
+    // Keep #120's ambiguity guard: model precision admits contact, not distinct competing
+    // parallel walls.
+    let supports = merge_supports(supports, at, run, geom::SMOOTH_ARC_GAP, geom::COORD_FLOOR)?;
+    let [(a, pa, _), (b, pb, _)] = supports.as_slice() else {
         return None;
     };
     // A round beside walls that are themselves much tighter rounds is a wide wall between
@@ -574,7 +568,7 @@ fn spherical_corner(
         };
         if (r - radius).abs() > tol
             || geom::norm(geom::sub(arc.origin, frame.origin)) > tol
-            || geom::norm(geom::cross(arc.z, run)) > crate::kernel::geom::SMOOTH_ARC_GAP
+            || geom::norm(geom::cross(arc.z, run)) > smooth_arc_chord()
         {
             return None;
         }

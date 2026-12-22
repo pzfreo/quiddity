@@ -435,7 +435,18 @@ fn ctc05_inside_rounds_and_spherical_corners_are_claimed() {
         unreachable!()
     };
     let at = fillets::fillet_anchor(&competing, 11).unwrap();
-    assert!(fillets::curved_wall_corner(&competing, 11, at, run.z, run.origin, radius).is_some());
+    assert!(
+        fillets::curved_wall_corner(
+            &competing,
+            11,
+            at,
+            run.z,
+            run.origin,
+            radius,
+            geom::SMOOTH_ARC_GAP
+        )
+        .is_some()
+    );
     let mut wall = competing.faces[13].clone();
     let Surface::Plane { mut frame } = wall.surface else {
         unreachable!()
@@ -448,7 +459,18 @@ fn ctc05_inside_rounds_and_spherical_corners_are_claimed() {
     // so an intentionally inconsistent solid cannot make the negative test vacuous.
     competing.faces[17].surface = wall.surface;
     competing.faces[17].reversed = wall.reversed;
-    assert!(fillets::curved_wall_corner(&competing, 11, at, run.z, run.origin, radius).is_none());
+    assert!(
+        fillets::curved_wall_corner(
+            &competing,
+            11,
+            at,
+            run.z,
+            run.origin,
+            radius,
+            geom::SMOOTH_ARC_GAP
+        )
+        .is_none()
+    );
     // #205 adds closed bore floor 207 to the claim: it was unexplained only in the
     // framed reading. Prove it independently; retain every round/profile assertion.
     let Surface::Plane { frame: floor } = part.faces[207].surface else {
@@ -535,4 +557,333 @@ fn a_pocket_end_wall_between_two_tighter_corner_rounds_is_no_inside_round() {
             .iter()
             .all(|o| !o.defining.contains(&173) && !o.defining.contains(&185))
     );
+}
+
+/// *part* times *size*, with *noise* applied first and the edges of *face* starting anywhere.
+fn noisy(part: &Part, size: f64, face: usize, start: usize, noise: impl Fn(&mut Part)) -> Part {
+    let mut part = Part::new(part.faces.clone(), part.edges.clone(), part.solids.clone());
+    noise(&mut part);
+    let point = |p: &mut V3| *p = geom::scale(*p, size);
+    for face in &mut part.faces {
+        match &mut face.surface {
+            Surface::Plane { frame } => point(&mut frame.origin),
+            Surface::Cylinder { frame, radius } | Surface::Sphere { frame, radius } => {
+                point(&mut frame.origin);
+                *radius *= size;
+            }
+            _ => unreachable!(),
+        }
+    }
+    for edge in &mut part.edges {
+        point(&mut edge.start);
+        point(&mut edge.end);
+        edge.samples.iter_mut().for_each(point);
+        match &mut edge.curve {
+            Curve::Line { origin, dir } => {
+                point(origin);
+                point(dir);
+            }
+            Curve::Circle { frame, radius } => {
+                point(&mut frame.origin);
+                *radius *= size;
+            }
+            _ => unreachable!(),
+        }
+    }
+    part.faces[face].loops[0].edges.rotate_left(start);
+    let part = Part::new(part.faces, part.edges, part.solids);
+    assert!(part.solid_is_geometrically_valid(0));
+    part
+}
+
+/// Lean a frame's axis by *by* about *pivot*, its origin moved *away* along *along* within
+/// the leaned plane or on the leaned axis.
+fn lean(frame: &mut Frame, by: V3, pivot: V3, along: V3, away: f64) {
+    frame.z = geom::unit(geom::add(frame.z, by)).unwrap();
+    frame.y = geom::unit(geom::cross(frame.z, frame.x)).unwrap();
+    frame.x = geom::cross(frame.y, frame.z);
+    let across = geom::dot(along, frame.z);
+    let within = if across.abs() > 0.5 {
+        frame.z
+    } else {
+        geom::sub(along, geom::scale(frame.z, across))
+    };
+    frame.origin = geom::add(pivot, geom::scale(within, away));
+}
+
+fn plane_or_axis(part: &mut Part, face: usize) -> &mut Frame {
+    match &mut part.faces[face].surface {
+        Surface::Plane { frame } | Surface::Cylinder { frame, .. } => frame,
+        _ => unreachable!(),
+    }
+}
+
+/// The records and defining faces are alike from every start of the round's loop.
+fn round_from_every_start(
+    part: &Part,
+    size: f64,
+    round: usize,
+    noise: impl Fn(&mut Part),
+    case: &str,
+) -> bool {
+    let n = part.faces[round].loops[0].edges.len();
+    let found: Vec<_> = (0..n)
+        .map(|start| {
+            let part = noisy(part, size, round, start, &noise);
+            let mut found = fillets::discover(&Context::new(&part), &Default::default());
+            found.retain(|o| o.defining.contains(&round));
+            assert!(found.len() <= 1, "{case}, start {start}");
+            found.pop().map(|o| (o.defining, o.record))
+        })
+        .collect();
+    for (start, o) in found.iter().enumerate() {
+        assert_eq!(*o, found[0], "{case}, start {start}");
+    }
+    found[0].is_some()
+}
+
+/// At the smallest size even the outside angles move nothing by a contact tolerance.
+const ROUND_LIMITS: [(f64, f64, bool); 5] = [
+    (1., 0., true),
+    (1., 3e-9, true),
+    (1., -3e-9, true),
+    (0.002, 3e-5, true),
+    (0.002, 6e-5, false),
+];
+
+/// A 10 x 8 x 12 block with an R2 round along z between x=10 and y=8 (face 0), the wall x=10
+/// split at z=4 and z=9 (faces 1 to 3), the other wall whole (face 4).
+fn split_wall_round() -> Part {
+    let mut b = Builder::default();
+    let c = |z: f64| Some([8., 6., z]);
+    b.patch(
+        Surface::Cylinder {
+            frame: Frame::new([8., 6., 6.], XYZ[0], XYZ[1], XYZ[2]),
+            radius: 2.,
+        },
+        false,
+        0,
+        &[
+            [10., 6., 0.],
+            [10., 6., 4.],
+            [10., 6., 9.],
+            [10., 6., 12.],
+            [8., 8., 12.],
+            [8., 8., 0.],
+        ],
+        &[None, None, None, c(12.), None, c(0.)],
+    );
+    let mut plane = |points: &[V3], normal: V3, centres: &[Option<V3>]| {
+        let x = geom::unit(geom::sub(points[1], points[0])).unwrap();
+        let frame = Frame::new(points[0], x, geom::cross(normal, x), normal);
+        b.patch(Surface::Plane { frame }, false, 0, points, centres);
+    };
+    for (lo, hi) in [(0., 4.), (4., 9.), (9., 12.)] {
+        let points = [[10., 0., lo], [10., 6., lo], [10., 6., hi], [10., 0., hi]];
+        plane(&points, XYZ[0], &[None; 4]);
+    }
+    let points = [[8., 8., 0.], [0., 8., 0.], [0., 8., 12.], [8., 8., 12.]];
+    plane(&points, XYZ[1], &[None; 4]);
+    let points = [[0., 0., 0.], [0., 8., 0.], [0., 8., 12.], [0., 0., 12.]];
+    plane(&points, [-1., 0., 0.], &[None; 4]);
+    let points = [
+        [0., 0., 0.],
+        [10., 0., 0.],
+        [10., 0., 4.],
+        [10., 0., 9.],
+        [10., 0., 12.],
+        [0., 0., 12.],
+    ];
+    plane(&points, [0., -1., 0.], &[None; 6]);
+    for (z, normal) in [(0., [0., 0., -1.]), (12., XYZ[2])] {
+        let points = [
+            [0., 0., z],
+            [10., 0., z],
+            [10., 6., z],
+            [8., 8., z],
+            [0., 8., z],
+        ];
+        plane(&points, normal, &[None, None, c(z), None, None]);
+    }
+    let part = b.part();
+    assert!(part.solid_is_geometrically_valid(0));
+    part
+}
+
+#[test]
+fn a_round_between_planes_allows_angular_noise() {
+    let part = split_wall_round();
+    for (size, error, expected) in ROUND_LIMITS {
+        // Along the run: the whole wall, every part of the split wall, the round itself.
+        for faces in [&[4][..], &[1, 2, 3], &[0]] {
+            let noise = |part: &mut Part| {
+                for &face in faces {
+                    let pivot = [[8., 6., 6.], [10., 6., 6.], [8., 8., 6.]][match face {
+                        0 => 0,
+                        4 => 2,
+                        _ => 1,
+                    }];
+                    let by = if face == 0 {
+                        [error, error, 0.]
+                    } else {
+                        [0., 0., error]
+                    };
+                    lean(plane_or_axis(part, face), by, pivot, XYZ[2], 0.);
+                }
+            };
+            let case = format!("size {size}, faces {faces:?}, {error}");
+            assert_eq!(
+                round_from_every_start(&part, size, 0, noise, &case),
+                expected,
+                "{case}"
+            );
+        }
+    }
+}
+
+#[test]
+fn parts_of_a_split_wall_agree_whatever_their_origins() {
+    let part = split_wall_round();
+    // Lean along the run, then across it, with the origins far off in the same direction.
+    // Two planes 3e-9 rad apart are 1.5e-6 mm apart 500 mm away. With only one origin that far
+    // off, which part the round's loop met first once decided the answer.
+    for along in [XYZ[2], XYZ[1]] {
+        for away in [
+            [0.; 3],
+            [500., 0., 0.],
+            [0., 500., 0.],
+            [0., 0., -500.],
+            [500.; 3],
+            [-500.; 3],
+        ] {
+            for error in [3e-9, 5e-9] {
+                for errors in [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.], [1., 0., -1.]] {
+                    let noise = |part: &mut Part| {
+                        for (i, z) in [2., 6.5, 10.5].into_iter().enumerate() {
+                            let by = geom::scale(along, error * errors[i]);
+                            lean(plane_or_axis(part, 1 + i), by, [10., 6., z], along, away[i]);
+                        }
+                    };
+                    let case = format!("along {along:?}, away {away:?}, {error} x {errors:?}");
+                    assert!(round_from_every_start(&part, 1., 0, noise, &case), "{case}");
+                }
+            }
+        }
+    }
+}
+
+/// A 16 x 6 bar along z with a trough whose floor (y=0) meets an R5 wall about (0, 3) through
+/// an R1 inside round. Returns the round, the floor and the curved wall.
+fn curved_wall_round() -> (Part, [usize; 3]) {
+    let x = 12_f64.sqrt();
+    let points = [
+        [-8., -3., 0.],
+        [8., -3., 0.],
+        [8., 3., 0.],
+        [5., 3., 0.],
+        [1.25 * x, 0.5, 0.],
+        [x, 0., 0.],
+        [-5., 0., 0.],
+        [-5., 3., 0.],
+        [-8., 3., 0.],
+    ];
+    let mut centres = [None; 9];
+    centres[3] = Some([0., 3., 0.]);
+    centres[4] = Some([x, 1., 0.]);
+    let mut b = Builder::default();
+    let frame = Frame::new([0.; 3], XYZ[0], XYZ[1], XYZ[2]);
+    b.patch(Surface::Plane { frame }, false, 0, &points, &centres);
+    let part = quiddity::kernel::sweep::extrude_face(&b.part(), 0, [0.; 3], [0., 0., 6.]).unwrap();
+    assert!(part.solid_is_geometrically_valid(0));
+    let find = |test: &dyn Fn(&Surface) -> bool| {
+        (0..part.faces.len())
+            .find(|&f| test(&part.faces[f].surface))
+            .unwrap()
+    };
+    let faces = [
+        find(&|s| matches!(s, Surface::Cylinder { radius, .. } if *radius < 2.)),
+        find(
+            &|s| matches!(s, Surface::Plane { frame } if frame.z[1].abs() > 0.5 && frame.origin[1] == 0.),
+        ),
+        find(&|s| matches!(s, Surface::Cylinder { radius, .. } if *radius > 2.)),
+    ];
+    (part, faces)
+}
+
+#[test]
+fn a_round_beside_a_curved_wall_allows_angular_noise() {
+    let x = 12_f64.sqrt();
+    let (part, [round, floor, wall]) = curved_wall_round();
+    // The wall's axis leans towards the contact, then across it.
+    let towards = [0.5 * 3_f64.sqrt(), -0.5, 0.];
+    let across = [0.5, 0.5 * 3_f64.sqrt(), 0.];
+    for (size, error, expected) in ROUND_LIMITS {
+        for (face, by, pivot) in [
+            (floor, XYZ[2], [x, 0., 3.]),
+            (wall, towards, [0., 3., 3.]),
+            (wall, across, [0., 3., 3.]),
+        ] {
+            for away in [0., 500.] {
+                let noise = |part: &mut Part| {
+                    let by = geom::scale(by, error);
+                    lean(plane_or_axis(part, face), by, pivot, XYZ[2], away);
+                };
+                let case = format!("size {size}, face {face}, {by:?} x {error}, away {away}");
+                let found = round_from_every_start(&part, size, round, noise, &case);
+                assert_eq!(found, expected, "{case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_spherical_corner_allows_angular_noise_in_its_arcs() {
+    let mut b = Builder::default();
+    b.planes([0.; 3], 8., 0., false, 0);
+    b.rounded_box([0.; 3], true, 0);
+    let part = b.part();
+    let cap = (0..part.faces.len())
+        .find(|&f| matches!(part.faces[f].surface, Surface::Sphere { .. }))
+        .unwrap();
+    for (size, error, expected) in ROUND_LIMITS {
+        for arc in part.face_edges(cap) {
+            for turned in [false, true] {
+                let noise = |part: &mut Part| {
+                    let Curve::Circle { frame, .. } = &mut part.edges[arc].curve else {
+                        unreachable!()
+                    };
+                    let by = geom::scale(if turned { frame.x } else { frame.y }, error);
+                    lean(frame, by, frame.origin, XYZ[0], 0.);
+                };
+                let case = format!("size {size}, edge {arc}, turned {turned}, {error}");
+                let found = round_from_every_start(&part, size, cap, noise, &case);
+                assert_eq!(found, expected, "{case}");
+            }
+        }
+    }
+}
+
+/// The middle part's neighbours are the parts beside it, in its own plane, and one square wall.
+/// Rolled within the angular tolerance about their middles, the outer parts meet the square wall
+/// just over a contact tolerance from the middle one. That is no corner for it to bevel.
+#[test]
+fn part_of_a_split_wall_is_no_chamfer() {
+    use quiddity::features::chamfers::recognise_chamfers;
+    let part = split_wall_round();
+    for roll in [3e-9, -3e-9, 1e-6, -1e-6, 3e-5, -3e-5] {
+        for faces in [&[(1, 2.)][..], &[(3, 10.5)], &[(1, 2.), (3, 10.5)]] {
+            let part = noisy(&part, 1., 0, 0, |part| {
+                for &(face, z) in faces {
+                    let pivot = [10., 3., z];
+                    lean(plane_or_axis(part, face), [0., roll, 0.], pivot, XYZ[1], 0.);
+                }
+            });
+            let (s, c) = 30_f64.to_radians().sin_cos();
+            let rolled = part
+                .transformed(&[[c, -s, 0., 0.], [s, c, 0., 0.], [0., 0., 1., 0.]])
+                .unwrap();
+            let found = recognise_chamfers(&rolled, &Default::default());
+            assert!(found.is_empty(), "roll {roll} of {faces:?}: {found:?}");
+        }
+    }
 }
