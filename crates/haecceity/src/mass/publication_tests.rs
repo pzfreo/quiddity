@@ -195,6 +195,13 @@ fn a_refused_face_is_still_read_inside() {
         assert!(part.raw_solid_mass(0).is_some(), "{reason}");
         assert!(part.shell_mass_by_raw(faces).is_some(), "{reason}");
         assert_eq!(part.shell_gauge(faces).is_some(), reason != "side net");
+        // Recognition's: which way the solid looks.
+        let known = reason != "side net";
+        assert_eq!(part.shell_volume_unpublished(faces).is_some(), known);
+        assert_eq!(part.solid_looks_outward(0), known, "{reason}");
+        let mut inside_out = part.fresh_copy();
+        inside_out.reverse_faces(faces, true);
+        assert!(!inside_out.solid_looks_outward(0), "{reason}");
         // Recognition reads a face whose holes overlap, and no other.
         let overlap = reason == "overlap";
         let view = part.recognition_part();

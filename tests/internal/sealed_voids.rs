@@ -282,3 +282,31 @@ fn sealed_arrays_have_void_claims_in_every_consumer() {
         }
     }
 }
+
+/// A block with a round cavity and, on its front, a fin 0.05 thick whose skin's mass is refused.
+/// The cavity's own shell is sound. Written by `haecceity::brep_write` from a generated solid.
+fn fin_beside_cavity() -> quiddity::Part {
+    quiddity::read_step_file(&common::fixtures().join("fin_beside_cavity.step")).unwrap()
+}
+
+#[test]
+fn a_cavity_is_found_beside_a_refused_skin() {
+    let part = fin_beside_cavity();
+    let refused: Vec<_> = (0..part.faces.len())
+        .filter(|&f| part.face_mass(f).is_none())
+        .collect();
+    assert_eq!(refused, [0]);
+    assert_eq!(part.solid_mass(0), None);
+
+    let ctx = Context::new(&part);
+    let voids = interior_voids::discover_verified(&ctx).unwrap();
+    assert_eq!(voids.len(), 1);
+    let void = &voids[0].record;
+    assert_eq!(void.void_faces, [8, 9, 10]);
+    assert_eq!(void.volume_method, "closed_shell");
+    assert!((void.estimated_volume - 160. * std::f64::consts::PI).abs() < 1e-9);
+    let round = void.cylinder.unwrap();
+    assert!((round.diameter - 8.).abs() < 1e-12 && (round.length - 10.).abs() < 1e-12);
+    // Its wall is no bore.
+    assert!(holes::discover_verified(&ctx, &[]).unwrap().is_empty());
+}

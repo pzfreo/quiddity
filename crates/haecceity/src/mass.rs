@@ -2719,6 +2719,20 @@ impl Part {
         (!faces.iter().any(|&f| self.withheld(f))).then_some(mass)
     }
 
+    /// Whether the solid's faces look outwards, by the sign of a volume that may itself be refused.
+    #[doc(hidden)]
+    pub fn solid_looks_outward(&self, solid: usize) -> bool {
+        self.shell_gauge(&self.solids[solid].faces)
+            .is_some_and(|(v, a)| v > 0.0 && !self.volume_refused(solid, v, a))
+    }
+
+    /// A shell's signed volume to tell which way it looks and which shell is the largest. It can
+    /// be wrong where [`Part::shell_mass`] refuses: never publish it.
+    #[doc(hidden)]
+    pub fn shell_volume_unpublished(&self, faces: &[usize]) -> Option<f64> {
+        self.shell_gauge(faces).map(|(volume, _)| volume)
+    }
+
     /// [`Part::shell_mass`] whatever its faces' masses are refused for, but the side net: the
     /// repair of a void's orientation needs only the sign. A face whose walk is not believed
     /// keeps its raw terms here, and leaves the shell without strips.
