@@ -635,7 +635,7 @@ pub(crate) fn project<'p>(
                         let hi = offsets.iter().copied().fold(f64::NEG_INFINITY, f64::max);
                         if through { vec![lo, hi] } else { vec![lo] }
                     },
-                )?
+                )
             }
             "bosses" => {
                 let boss = &accepted.bosses[feature.index];
@@ -655,7 +655,7 @@ pub(crate) fn project<'p>(
                         }
                         vec![best]
                     },
-                )?
+                )
             }
             _ => Vec::new(),
         };
@@ -775,7 +775,7 @@ fn axial_hosts(
     axis: geom::V3,
     location: geom::V3,
     targets: impl Fn(&[f64]) -> Vec<f64>,
-) -> Result<Vec<usize>, EvidenceViewError> {
+) -> Vec<usize> {
     let inside: BTreeSet<usize> = constituent.iter().copied().collect();
     let boundary: BTreeSet<usize> = constituent
         .iter()
@@ -788,25 +788,30 @@ fn axial_hosts(
             continue;
         };
         if geom::dot(frame.z, axis).abs() >= 1.0 - 1e-6 {
-            let centroid = part
-                .face_moments(face)
-                .ok_or_else(|| EvidenceViewError(format!("face {face} has no centroid")))?
-                .centroid;
-            hosts.push((face, geom::dot(geom::sub(centroid, location), axis)));
+            // A face that is not measured still has its plane, which meets the axis in one place.
+            // Only the face's index is published.
+            let offset = part.face_moments(face).map_or_else(
+                || {
+                    let along = geom::dot(geom::sub(frame.origin, location), frame.z);
+                    along / geom::dot(axis, frame.z)
+                },
+                |m| geom::dot(geom::sub(m.centroid, location), axis),
+            );
+            hosts.push((face, offset));
         }
     }
     if hosts.is_empty() {
-        return Ok(Vec::new());
+        return Vec::new();
     }
     let offsets: Vec<f64> = hosts.iter().map(|(_, o)| *o).collect();
     let chosen = targets(&offsets);
     let scale = offsets.iter().fold(0.0_f64, |m, o| m.max(o.abs()));
     let tolerance = policy::length_tol(scale, 1e-9);
-    Ok(hosts
+    hosts
         .into_iter()
         .filter(|(_, o)| chosen.iter().any(|t| (o - t).abs() <= tolerance))
         .map(|(f, _)| f)
-        .collect())
+        .collect()
 }
 
 /// The evidence format with document-level freeform continuity groups.

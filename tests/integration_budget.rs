@@ -443,3 +443,25 @@ fn a_refused_face_leaves_the_evidence_of_the_others() {
         }
     }
 }
+
+/// The planes that a hole or boss runs between are its hosts, by index alone, measured or not.
+#[test]
+fn a_refused_plane_is_still_a_host() {
+    let part = read_step_file(&fixture("turned_body_disc.step")).unwrap();
+    let hosts = |budget: Option<u64>| {
+        let evidence = quiddity::evidence_with(&part, false, &options(budget)).unwrap();
+        let refused = evidence.budget.map(|b| b.refused_faces);
+        let features = evidence.features.into_iter();
+        let hosted = features.filter(|f| f.family == "holes" || f.family == "bosses");
+        let hosts = hosted.map(|f| (f.family, f.defining_faces, f.host_faces));
+        (hosts.collect::<Vec<_>>(), refused.unwrap_or_default())
+    };
+    let (measured, _) = hosts(None);
+    let (kept, refused) = hosts(Some(2500));
+    let on_refused = |f: &&(_, _, Vec<usize>)| f.2.iter().any(|h| refused.contains(h));
+    assert!(kept.iter().any(|f| on_refused(&f)), "{kept:?} {refused:?}");
+    assert!(
+        kept.iter().all(|f| measured.contains(f)),
+        "{kept:?} {measured:?}"
+    );
+}
