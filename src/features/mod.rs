@@ -1375,7 +1375,7 @@ fn inventory_in_with(
         through_steps: kept(
             &mut defining,
             "through_steps",
-            discover!("through_steps", ctx.reported_through_steps().to_vec()),
+            discover!("through_steps", through_steps::discover(ctx)),
         ),
         internal_bevels: {
             let found = discover!("internal_bevels", internal_bevels::discover(ctx));

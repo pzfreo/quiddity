@@ -218,8 +218,7 @@ pub(super) fn principal_wall(part: &Part, face: usize) -> bool {
 /// Use the actual defining faces, since a principal-looking seam alone is insufficient.
 pub(super) fn principal_step(ctx: &Context<'_>, a: usize, b: usize) -> bool {
     principal_plane(ctx.part, b).is_some()
-        && ctx
-            .reported_through_steps()
+        && super::through_steps::discover(ctx)
             .iter()
             .any(|o| o.defining.contains(&a) && o.defining.contains(&b))
 }
@@ -642,7 +641,7 @@ mod tests {
         let part = shallow_step(false, 4e-9, 3e-9);
         let ctx = Context::new(&part);
         let bounds = part.solid_bounds(0);
-        assert!(ctx.reported_through_steps().is_empty());
+        assert!(crate::features::through_steps::discover(&ctx).is_empty());
         for (floor, wall) in [(2, 3), (3, 2)] {
             assert!(
                 one_pair(&ctx, 0, floor, wall, &bounds, &part.solids[0].faces).is_some(),

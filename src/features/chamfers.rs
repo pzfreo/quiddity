@@ -34,7 +34,7 @@ pub struct Chamfer {
 }
 
 /// Options named as `recognise_chamfers`' keyword arguments.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 #[non_exhaustive]
 pub struct ChamferOptions {
@@ -100,8 +100,8 @@ fn chamfer(
     }
 }
 
-/// Axis-letter candidates before resolving overlap with the oriented detector.
-/// This proof must not call either of the two reported-chamfer caches.
+/// Pruned planar bevels, before resolving overlap with oriented chamfers.
+/// The land test needs these faces without entering either reporting cache.
 pub(super) fn planar_records(ctx: &Context<'_>, opts: &ChamferOptions) -> Vec<Occurrence<Chamfer>> {
     let tol = opts.tol.unwrap_or(0.);
     let max_leg = opts.max_leg_frac * ctx.bounds().max_extent();
@@ -122,16 +122,15 @@ pub fn discover(ctx: &Context<'_>, opts: &ChamferOptions) -> Vec<Occurrence<Cham
     let mut out = Vec::new();
     if opts.include_planar {
         out = planar_records(ctx, opts);
-        // Only the default reporting policy can populate the shared cache.
-        let custom;
-        let oriented = if *opts == ChamferOptions::default() {
-            ctx.oriented_with_planar(Some(&out))
-        } else {
-            custom = super::oriented_chamfers::discover_with_planar(ctx, &Default::default(), Some(&out));
-            &custom
-        };
-        out.retain(|o| !oriented.iter().any(|v| v.defining.contains(&o.defining[0])));
     }
+    // A bevel whose run is tilted off its axis letter is measured by `oriented_chamfers` on its
+    // actual supports; the box legs here would be wrong, and it would be reported twice (#664).
+    let oriented: Vec<usize> = ctx
+        .reported_oriented_chamfers()
+        .iter()
+        .flat_map(|o| o.defining.iter().copied())
+        .collect();
+    out.retain(|o| !oriented.contains(&o.defining[0]));
     let external = turned::external_cylinders(ctx);
     out.extend((0..part.faces.len()).filter_map(|f| turned(part, f, tol, max_leg, &external)));
     for o in &mut out {

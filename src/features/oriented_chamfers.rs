@@ -264,7 +264,6 @@ fn pair(
     bevel: usize,
     quad: bool,
     mut supports: [&Support; 2],
-    has_letter: &dyn Fn(usize) -> bool,
 ) -> Option<(OrientedChamfer, bool)> {
     // Sorting only fixes the rounding order of the projections and corner calculation.
     supports.sort_by(|a, b| py::tuple_order(&a.normal, &b.normal));
@@ -302,26 +301,19 @@ fn pair(
         Some((points, direction))
     };
     let ((ends1, dir1), (ends2, dir2)) = (ends(supports[0])?, ends(supports[1])?);
-    // Test both possible starting edges. Near an axis a missing letter can
-    // mean a deliberately excluded polygon flat, so at least one edge must
-    // independently prove a tilted run to the strict tolerance.
-    let square_and_parallel =
-        d.abs() <= SMOOTH_ARC_GAP && dot(dir1, dir2).abs() >= 1.0 - SMOOTH_ARC_GAP;
-    let [first, second] = [dir1, dir2].map(|dir| {
-        square_and_parallel
-            && !principal_run(dir)
-            && dot(normal1, dir).abs() <= SMOOTH_ARC_GAP
-            && dot(normal2, dir).abs() <= SMOOTH_ARC_GAP
-    });
-    // A split support has no single strict edge pair proving the whole
-    // span. It is a new reading, subject to the land test and excluded
-    // from the near-axis band.
+    // Near an axis require one edge to prove the tilt on both planes (#834).
+    // Widening that test can turn the walls of an upright post into bevels.
+    // A joined support has no single edge proving the whole span.
     let split = supports.iter().any(|s| s.split.is_some());
-    let strict_any = (first || second) && !split;
-    let strict_all = first && second;
-    if principal_sine(run) <= smooth_arc_chord()
-        && (!strict_any || (!strict_all && has_letter(bevel)))
-    {
+    let strict_any = !split
+        && d.abs() <= SMOOTH_ARC_GAP
+        && [dir1, dir2].iter().any(|&dir| {
+            !principal_run(dir)
+                && dot(normal1, dir).abs() <= SMOOTH_ARC_GAP
+                && dot(normal2, dir).abs() <= SMOOTH_ARC_GAP
+        });
+    let near_axis = principal_sine(run) <= smooth_arc_chord();
+    if near_axis && !strict_any {
         return None;
     }
     // The two support edges must be opposite, not two sides of one triangular end.
@@ -403,7 +395,8 @@ fn pair(
         return None;
     }
     // The support angle normally implies this. Guard against numerical error in the corner.
-    if dot(normalized(leg_vec1)?, normalized(leg_vec2)?).abs() > smooth_arc_chord() {
+    let leg_gap = dot(normalized(leg_vec1)?, normalized(leg_vec2)?).abs();
+    if leg_gap > smooth_arc_chord() || (near_axis && leg_gap > SMOOTH_ARC_GAP) {
         return None;
     }
     // The common midpoint can lie in a slot. Probe the longest intact
@@ -469,7 +462,7 @@ fn pair(
         angle: leg_angle(&legs[0], &legs[1]),
         body_key: None, // filled in by `discover`
     };
-    Some((record, strict_any))
+    Some((record, strict_any && leg_gap <= SMOOTH_ARC_GAP))
 }
 
 type Leg = (f64, V3, [f64; 2]);
@@ -477,6 +470,9 @@ type Leg = (f64, V3, [f64; 2]);
 /// Angle at the end of the first leg, measured on the actual supports.
 /// Even a small departure from square can change the rounded angle.
 fn leg_angle(a: &Leg, b: &Leg) -> f64 {
+    if dot(a.1, b.1).abs() <= SMOOTH_ARC_GAP {
+        return py::round_to(b.0.atan2(a.0).to_degrees(), 2);
+    }
     let opposite = b.0 * norm(cross(a.1, b.1));
     let adjacent = a.0 - b.0 * dot(a.1, b.1);
     py::round_to(opposite.atan2(adjacent).to_degrees(), 2)
@@ -495,43 +491,17 @@ fn leg_order(a: &Leg, b: &Leg) -> std::cmp::Ordering {
     py::tuple_order(&coordinates(a.1, 6), &coordinates(b.1, 6))
 }
 
-internal_entry! {
-/// Panics unless `0 < max_leg_frac < 1`.
-pub fn discover(
-    ctx: &Context<'_>,
-    opts: &OrientedChamferOptions,
-) -> Vec<Occurrence<OrientedChamfer>> {
-    discover_with_planar(ctx, opts, None)
-}
+struct Candidate {
+    solid: usize,
+    record: OrientedChamfer,
+    face: usize,
+    supports: [Vec<usize>; 2],
+    quad: bool,
+    strict: bool,
 }
 
-pub(super) fn discover_with_planar(
-    ctx: &Context<'_>,
-    opts: &OrientedChamferOptions,
-    planar: Option<&[Occurrence<super::chamfers::Chamfer>]>,
-) -> Vec<Occurrence<OrientedChamfer>> {
-    // A standalone oriented query needs the pruned letter list only for
-    // mixed near-axis pairs or new readings beside possible bevel strips.
-    let fallback = LazyCell::new(|| super::chamfers::planar_records(ctx, &Default::default()));
-    let has_letter = |face| {
-        // planar_records walks face indices in order and pruning preserves that order.
-        planar
-            .unwrap_or_else(|| &fallback)
-            .binary_search_by_key(&face, |o| o.defining[0])
-            .is_ok()
-    };
-    assert!(
-        0.0 < opts.max_leg_frac && opts.max_leg_frac < 1.0,
-        "max_leg_frac must be between zero and one"
-    );
-    struct Candidate {
-        solid: usize,
-        record: OrientedChamfer,
-        face: usize,
-        supports: [Vec<usize>; 2],
-        quad: bool,
-        strict: bool,
-    }
+/// Classify all unambiguous strips before any land can be discarded.
+fn candidates(ctx: &Context<'_>, opts: &OrientedChamferOptions) -> Vec<Candidate> {
     let part = ctx.part;
     let mut found = Vec::new();
     for (s, solid) in part.solids.iter().enumerate() {
@@ -592,15 +562,13 @@ pub(super) fn discover_with_planar(
                 .flat_map(|i| (i + 1..n).map(move |j| (i, j)))
                 .filter_map(|(i, j)| {
                     let supports = [&infos[i], &infos[j]];
-                    pair(part, &body, bevel, quad, supports, &has_letter).map(|(record, strict)| {
-                        Candidate {
-                            solid: s,
-                            record,
-                            face: bevel,
-                            supports: supports.map(|s| s.contacts().map(|(f, _)| f).collect()),
-                            quad,
-                            strict,
-                        }
+                    pair(part, &body, bevel, quad, supports).map(|(record, strict)| Candidate {
+                        solid: s,
+                        record,
+                        face: bevel,
+                        supports: supports.map(|s| s.contacts().map(|(f, _)| f).collect()),
+                        quad,
+                        strict,
                     })
                 });
             if let Some(candidate) = records.next()
@@ -610,6 +578,21 @@ pub(super) fn discover_with_planar(
             }
         }
     }
+    found
+}
+
+internal_entry! {
+/// Panics unless `0 < max_leg_frac < 1`.
+pub fn discover(
+    ctx: &Context<'_>,
+    opts: &OrientedChamferOptions,
+) -> Vec<Occurrence<OrientedChamfer>> {
+    assert!(
+        0.0 < opts.max_leg_frac && opts.max_leg_frac < 1.0,
+        "max_leg_frac must be between zero and one"
+    );
+    let part = ctx.part;
+    let mut found = candidates(ctx, opts);
     // Area alone cannot distinguish a real bevel beside a smaller one
     // from a post's side wall between two corner bevels (#672).
     // Decide from the complete set, before dropping any of its members.
@@ -617,6 +600,13 @@ pub(super) fn discover_with_planar(
     // newly admitted readings also have to rule out equal polygon flats
     // and lands between axis-letter chamfers, even for plain quads.
     let bevels: BTreeSet<_> = found.iter().map(|c| c.face).collect();
+    // An adjacent strip may be reported only by the axis-letter detector.
+    let planar = LazyCell::new(|| {
+        super::chamfers::planar_records(ctx, &Default::default())
+            .into_iter()
+            .map(|o| o.defining[0])
+            .collect::<BTreeSet<_>>()
+    });
     let area = |f: usize| part.face_mass(f).map_or(f64::NAN, |m| m[0]);
     found.retain(|c| {
         !c.supports.iter().any(|support| {
@@ -626,7 +616,7 @@ pub(super) fn discover_with_planar(
             } else {
                 support
                     .iter()
-                    .any(|&face| bevels.contains(&face) || has_letter(face))
+                    .any(|&face| bevels.contains(&face) || planar.contains(&face))
                     && support.iter().copied().map(area).sum::<f64>() <= area(c.face) * (1. + 1e-3)
             }
         })
@@ -650,6 +640,7 @@ pub(super) fn discover_with_planar(
         .collect();
     out.sort_by(|a, b| py::tuple_order(&a.record.sort_key(), &b.record.sort_key()));
     out
+}
 }
 
 #[cfg(test)]
@@ -725,6 +716,20 @@ mod loop_start_tests {
         }
     }
 
+    /// An edge 3e-5 rad off would show in the published direction if the edge supplied it.
+    #[test]
+    fn the_direction_comes_from_the_support_planes_not_from_an_edge() {
+        for leg in 0..2 {
+            for start in 0..4 {
+                for end in [-1.5, 1.5] {
+                    let found = chamfers(leg, 3e-5, start, end);
+                    assert_eq!(found.len(), 1, "leg {leg}, start {start}, end {end}");
+                    assert_eq!(found[0].run, [0., 0.6, 0.8], "leg {leg}, start {start}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn skew_support_refuses_the_tilted_chamfer_from_every_start() {
         for leg in 0..2 {
@@ -735,6 +740,135 @@ mod loop_start_tests {
                         "leg {leg}, start {start}, end {end}"
                     );
                 }
+            }
+        }
+    }
+
+    /// Both errors defeat the strict proof (#834). Away from the axes
+    /// the wider proof still recovers the whole strip (#829).
+    #[test]
+    fn two_noisy_support_edges_require_the_wider_chamfer_test_from_every_start() {
+        let section = |t: f64, slope: f64| {
+            [
+                (1. - t * slope, 0.),
+                (6., 0.),
+                (6., 6.),
+                (0., 6.),
+                (0., 1. - t * slope),
+            ]
+            .map(|(x, y)| [x, 0.8 * y + 0.6 * t, -0.6 * y + 0.8 * t])
+        };
+        let prism = |s| ruled_prism(&section(-1.5, s), &section(1.5, s)).unwrap();
+        for (slope, count) in [(0., 1), (3e-9, 0)] {
+            for start in 0..4 {
+                let noisy = prism(slope);
+                let mut faces = prism(0.).faces;
+                faces.last_mut().unwrap().loops[0].edges.rotate_left(start);
+                let part = Part::new(faces, noisy.edges, noisy.solids);
+                let opts = OrientedChamferOptions::default();
+                let strict = candidates(&Context::new(&part), &opts)
+                    .into_iter()
+                    .filter(|c| c.strict)
+                    .count();
+                assert_eq!(strict, count, "slope {slope}, start {start}");
+                let found = recognise_oriented_chamfers(&part, &opts);
+                assert_eq!(found.len(), 1, "slope {slope}, start {start}");
+                let record = &found[0];
+                assert_eq!(record.run, [0., 0.6, 0.8]);
+                assert_eq!(
+                    (record.length, record.leg1, record.leg2, record.angle),
+                    (3., 1., 1., 45.)
+                );
+                assert_eq!(record.support_spans, [[-1.5, 1.5]; 2]);
+            }
+        }
+    }
+
+    /// The run's sign must not hang on a first component that is only round-off.
+    #[test]
+    fn a_roundoff_component_does_not_choose_the_direction() {
+        for mirror in [1., -1.] {
+            let section = |t: f64, slope: f64| {
+                [(1., 0.), (6., 0.), (6., 6.), (0., 6.), (0., 1. - t * slope)]
+                    .map(|(x, y)| [x, 0.8 * y + 0.6 * t, mirror * (0.8 * t - 0.6 * y)])
+            };
+            let prism = |s| ruled_prism(&section(-1.5, s), &section(1.5, s)).unwrap();
+            let (exact, noisy) = (prism(0.), prism(3e-9));
+            for eps in [-1e-16, 0., 1e-16] {
+                for start in 0..4 {
+                    let mut faces = exact.faces.clone();
+                    // Tip the x = 0 plane so the run's first component is eps.
+                    let wall = faces
+                        .iter_mut()
+                        .find(
+                            |f| matches!(f.surface, Surface::Plane { frame } if frame.z[0] < -0.9),
+                        )
+                        .unwrap();
+                    let Surface::Plane { frame } = &mut wall.surface else {
+                        unreachable!()
+                    };
+                    frame.z = [-1., 0.6 * eps, mirror * 0.8 * eps];
+                    frame.y = cross(frame.z, frame.x);
+                    let bevel = faces
+                        .iter_mut()
+                        .find(|f| {
+                            matches!(f.surface, Surface::Plane { frame }
+                                if frame.z[0] < -0.5 && frame.z[0] > -0.9)
+                        })
+                        .unwrap();
+                    bevel.loops[0].edges.rotate_left(start);
+                    let part = Part::new(faces, noisy.edges.clone(), noisy.solids.clone());
+                    let found =
+                        recognise_oriented_chamfers(&part, &OrientedChamferOptions::default());
+                    assert_eq!(found.len(), 1, "mirror {mirror}, eps {eps}, start {start}");
+                    assert_eq!(found[0].run, [0., 0.6, mirror * 0.8], "eps {eps}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_bevel_with_a_split_support_has_its_full_length_from_every_start() {
+        use crate::features::support_patches::polygon_part;
+        let build = |slope: f64| {
+            let at = |x: f64, y: f64, t: f64| [x, 0.8 * y + 0.6 * t, 0.8 * t - 0.6 * y];
+            let mut points = Vec::new();
+            for t in [0., 4.] {
+                let y = 1. - t * slope;
+                points.extend(
+                    [(1., 0.), (6., 0.), (6., 6.), (0., 6.), (0., y)].map(|(x, y)| at(x, y, t)),
+                );
+            }
+            // The y = 0 support is split halfway along the run.
+            points.extend([at(1., 0., 2.), at(6., 0., 2.)]);
+            let faces = [
+                vec![4, 3, 2, 1, 0],
+                vec![5, 6, 7, 8, 9],
+                vec![0, 1, 11, 10],
+                vec![10, 11, 6, 5],
+                vec![1, 2, 7, 6, 11],
+                vec![2, 3, 8, 7],
+                vec![3, 4, 9, 8],
+                vec![4, 0, 10, 5, 9],
+            ];
+            polygon_part(&points, &faces, true).unwrap()
+        };
+        for slope in [0., 3e-9] {
+            let noisy = build(slope);
+            for start in 0..5 {
+                let mut faces = build(0.).faces;
+                faces.last_mut().unwrap().loops[0].edges.rotate_left(start);
+                let part = Part::new(faces, noisy.edges.clone(), noisy.solids.clone());
+                assert!(part.solid_is_valid(0));
+                let found = recognise_oriented_chamfers(&part, &OrientedChamferOptions::default());
+                assert_eq!(found.len(), 1, "slope {slope}, start {start}: {found:?}");
+                let record = &found[0];
+                assert_eq!(record.run, [0., 0.6, 0.8]);
+                assert_eq!(
+                    (record.length, record.leg1, record.leg2, record.angle),
+                    (4., 1., 1., 45.)
+                );
+                assert_eq!(record.support_spans, [[-2., 2.]; 2]);
             }
         }
     }
@@ -871,14 +1005,25 @@ mod loop_start_tests {
     }
 
     #[test]
-    fn one_noisy_edge_keeps_the_near_axis_chamfer_letter_from_every_start() {
+    fn one_edge_proves_the_near_axis_chamfer_vector_from_every_start() {
         for tilt in [3e-6, 3e-5] {
             for noise in [[3e-9, 0.], [0., 3e-9]] {
-                check_axis(&near_axis_bevel(tilt, noise), "z".into());
+                let axis = published_chamfers(&near_axis_bevel(tilt, [0.; 2]))[0]["axis"].clone();
+                assert!(axis.is_array());
+                check_axis(&near_axis_bevel(tilt, noise), axis);
             }
         }
         // The directions agree within 1e-9 but one edge is principal.
-        check_axis(&near_axis_bevel(1.0004e-6, [0., -8e-10]), "z".into());
+        let records = published_chamfers(&near_axis_bevel(1.0004e-6, [0., -8e-10]));
+        assert!(records[0]["axis"].is_array());
+        assert!(records.iter().all(|r| r == &records[0]));
+    }
+
+    #[test]
+    fn two_noisy_support_edges_still_refuse_the_near_axis_vector_from_every_start() {
+        for tilt in [3e-6, 3e-5] {
+            check_axis(&near_axis_bevel(tilt, [3e-9; 2]), "z".into());
+        }
     }
 
     #[test]
@@ -1075,7 +1220,7 @@ mod loop_start_tests {
     }
 
     #[test]
-    fn chamfer_letter_only_suppresses_its_own_bevel_and_solid() {
+    fn chamfer_evidence_distinguishes_two_bevels_on_one_or_two_solids() {
         use crate::features::chamfers;
         for separate in [false, true] {
             let (p, sides) = plated_bar(Bar::OneBreak, 20., 20., 3e-5, 3e-9, separate);
@@ -1254,12 +1399,6 @@ mod loop_start_tests {
                     check_bar(&p, sides, expected);
                     if tilt < 5e-5 {
                         let (p, sides) = plated_bar(shape, roll, 20., tilt, 3e-9, false);
-                        let expected = match shape {
-                            Bar::Regular(12) => "------------",
-                            Bar::Regular(8) if roll != 0. => "zVVVVVVV",
-                            Bar::FourBreaks(_) if roll == 0. => "zVVVVVVV",
-                            _ => "VVVVVVVV",
-                        };
                         check_bar(&p, sides, expected);
                     }
                 }
@@ -1275,30 +1414,6 @@ mod loop_start_tests {
             let leg = 16. / (2. + std::f64::consts::SQRT_2 * (1. + excess));
             let (p, sides) = plated_bar(Bar::FourBreaks(leg), 20., 20., 1e-3, 0., false);
             check_bar(&p, sides, expected);
-        }
-    }
-
-    #[test]
-    fn chamfer_cache_order_and_custom_options_cannot_change_ownership() {
-        use crate::features::chamfers::{self, ChamferOptions};
-        for (part, letter) in [
-            (near_axis_bevel(3e-5, [0., 3e-9]), true),
-            (rolled_tab(1., 3e-5, [0., 3e-9]), false),
-        ] {
-            for vector_first in [false, true] {
-                let ctx = Context::new(&part);
-                let custom = ChamferOptions {
-                    tol: Some(2.),
-                    ..Default::default()
-                };
-                assert!(chamfers::discover(&ctx, &custom).is_empty());
-                if vector_first {
-                    assert_eq!(ctx.reported_oriented_chamfers().len(), usize::from(!letter));
-                }
-                assert_eq!(ctx.reported_chamfers().len(), usize::from(letter));
-                assert_eq!(ctx.reported_oriented_chamfers().len(), usize::from(!letter));
-                assert_eq!(ctx.edge_treatments().len(), 1);
-            }
         }
     }
 
