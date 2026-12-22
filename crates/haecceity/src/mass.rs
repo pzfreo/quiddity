@@ -2624,10 +2624,15 @@ impl Part {
     /// edge's 3D curve where the shell can be closed ([`Part::shell_closure`], #670), so that
     /// the volume does not depend on that point.
     pub fn shell_mass(&self, faces: &[usize]) -> Option<(f64, f64)> {
+        let mass = self.shell_gauge(faces)?;
+        (!faces.iter().any(|&f| self.overlap_refused(f))).then_some(mass)
+    }
+
+    pub(crate) fn shell_gauge(&self, faces: &[usize]) -> Option<(f64, f64)> {
         if self.offset_gap(faces) {
             return None;
         }
-        let (volume, area) = self.shell_mass_by(faces, |face| self.face_terms(face))?;
+        let (volume, area) = self.shell_mass_by(faces, |face| self.net_face_terms(face))?;
         let Some(closure) = self.shell_closure(faces) else {
             return Some((volume, area));
         };
@@ -2695,12 +2700,50 @@ impl Part {
         self.face_terms(face).map(|m| [m[0], m[1]])
     }
 
+    /// Did a proven hole overlap withhold this face's public mass? A projected
+    /// candidate alone may be a material island. Consult the published attempt.
+    #[doc(hidden)]
+    pub fn face_has_hole_overlap(&self, face: usize) -> bool {
+        if self.boundary_policy == BoundaryPolicy::Recognition {
+            return self.overlap_refusals.binary_search(&face).is_ok();
+        }
+        let fc = &self.faces[face];
+        if fc.loops.len() < 2 || !matches!(fc.surface, Surface::Plane { .. }) {
+            return false;
+        }
+        let cache = &self.cache[face];
+        *cache.overlap.get_or_init(|| {
+            if self.raw_face_terms(face).is_none() {
+                return false;
+            }
+            let Some((outer, holes)) = cache.sides.get().and_then(|r| r.holes.as_deref()) else {
+                return false;
+            };
+            let boundary = self.measured_boundary(face);
+            let proof = if holes.len() + 1 == fc.loops.len() {
+                self.candidate_overlap(face, boundary)
+            } else {
+                self.planar_overlap(face, boundary, *outer, holes)
+            };
+            proof == Some(true)
+        })
+    }
+
+    fn overlap_refused(&self, face: usize) -> bool {
+        self.boundary_policy == BoundaryPolicy::Master && self.face_has_hole_overlap(face)
+    }
+
+    pub(crate) fn net_face_terms(&self, face: usize) -> Option<[f64; 5]> {
+        let terms = self.raw_face_terms(face)?;
+        (!self.net_refused(face)).then_some(terms)
+    }
+
     /// The face's area, the flux of the position vector through it and its area vector ∬ n dA,
     /// along the surface's natural normal; `None` where the side net refuses the face
     /// ([`Part::net_refusal`]).
     fn face_terms(&self, face: usize) -> Option<[f64; 5]> {
-        let terms = self.raw_face_terms(face)?;
-        (!self.net_refused(face)).then_some(terms)
+        let terms = self.net_face_terms(face)?;
+        (!self.overlap_refused(face)).then_some(terms)
     }
 
     /// [`Part::face_terms`] as integrated, before the side net: for the integrations and the
@@ -4086,8 +4129,28 @@ impl Part {
             } else if stepped[i] {
                 self.direction_on(face, boundary, i, Some(swept))
                     .filter(|&d| d == sense)
+            } else if plane && !winding {
+                // Reuse this placement instead of rebuilding all boxes for each bore.
+                Some(Self::swept_direction(i == outer, swept))
             } else {
                 self.direction_on(face, boundary, i, (!winding).then_some(swept))
+            }
+        };
+        // Record the reading. Raw integration, including import repair, never
+        // needs to decide whether the subtracted regions overlap.
+        let mut check = plane
+            && loops.len() > 1
+            && holes.is_none()
+            && self.boundary_policy == BoundaryPolicy::Master;
+        let mut subtracted = Vec::new();
+        let mut record = |i, dir, area| {
+            net::record_direction(face, i, dir);
+            if check && i != outer && dir * area < 0. {
+                subtracted.push(i);
+            }
+            if check && Some(&i) == loops.last() {
+                check = false;
+                net::record_holes(face, outer, std::mem::take(&mut subtracted));
             }
         };
         // Canonical mass validity uses its own errors, floor, refinement and loop sense,
@@ -4122,7 +4185,7 @@ impl Part {
                 };
                 let winding = winding_u || winds_v(i);
                 let direction = direction(i, winding, swept)?;
-                net::record_direction(face, i, direction);
+                record(i, direction, sum[area_index]);
                 for k in 0..5 {
                     mass[k] += direction * sum[indices[k]];
                 }
@@ -4185,7 +4248,7 @@ impl Part {
             // A loop that winds round either parameter has no signed area to read.
             let winding = winding_u || winds_v(i);
             let direction = direction(i, winding, swept)?;
-            net::record_direction(face, i, direction);
+            record(i, direction, sum[area_index]);
             for k in 0..N {
                 total[k] += direction * sum[k];
             }
@@ -5376,6 +5439,10 @@ impl Part {
         })
     }
 
+    fn swept_direction(outer: bool, swept: f64) -> f64 {
+        if outer == (swept > 0.) { 1. } else { -1. }
+    }
+
     fn direction_on(
         &self,
         face: usize,
@@ -5400,12 +5467,7 @@ impl Part {
     ) -> Option<f64> {
         if let Some(swept) = swept {
             let (outer, _) = self.place_loops(face, boundary)?;
-            let anticlockwise = if swept > 0.0 { 1.0 } else { -1.0 };
-            return Some(if i == outer {
-                anticlockwise
-            } else {
-                -anticlockwise
-            });
+            return Some(Self::swept_direction(i == outer, swept));
         }
         let fc = &self.faces[face];
         let surface = &fc.surface;
@@ -5571,7 +5633,7 @@ impl Part {
     /// folded projection cancel. Used to measure a skin's adjoining edge-treatment strips.
     pub fn face_projected_moments(&self, face: usize, direction: V3) -> Option<(f64, V3)> {
         let projected = self.ungated_projected_moments(face, direction)?;
-        (!self.net_refused(face)).then_some(projected)
+        (!self.net_refused(face) && !self.overlap_refused(face)).then_some(projected)
     }
 
     fn ungated_projected_moments(&self, face: usize, direction: V3) -> Option<(f64, V3)> {
@@ -5615,7 +5677,7 @@ impl Part {
     pub fn face_moments(&self, face: usize) -> Option<FaceMoments> {
         // Integrated first: the moments publish the face's mass, whose sides the net reads.
         let moments = self.ungated_face_moments(face)?;
-        (!self.net_refused(face)).then_some(moments)
+        (!self.net_refused(face) && !self.overlap_refused(face)).then_some(moments)
     }
 
     fn ungated_face_moments(&self, face: usize) -> Option<FaceMoments> {
@@ -5893,7 +5955,7 @@ impl Part {
             .solids
             .iter()
             .flat_map(|solid| &solid.faces)
-            .any(|&face| self.net_refused(face))
+            .any(|&face| self.net_refused(face) || self.overlap_refused(face))
             && !(0..self.solids.len()).any(|solid| self.solid_volume_refused(solid)))
         .then_some(centroid)
     }
@@ -7017,6 +7079,45 @@ mod tests {
     }
 
     #[test]
+    fn planar_loop_directions_distinguish_islands_from_holes() {
+        use std::f64::consts::PI;
+        for reverse_face in [false, true] {
+            let area = |mut part: Part| {
+                if reverse_face {
+                    part.reverse_faces(&[0], true);
+                }
+                part.face_mass(0).map(|m| m[0])
+            };
+            // Only the radius-3 rim changes direction. It bounds either a
+            // material island around the bore or another subtracted hole.
+            let island = planar_bands([0., 0.], false, false);
+            let hole = planar_bands([0., 0.], false, true);
+            assert!((area(island).unwrap() - (180. + 8. * PI)).abs() < 1e-11);
+            assert!(area(hole).is_none());
+
+            // Neighbouring walls let the side net read the reversed outer
+            // wire. The two caps have opposite face senses and wire directions.
+            let flip_outer = |profile: Part| {
+                let mut plate =
+                    crate::sweep::extrude_face(&profile, 0, [0.; 3], [0., 0., 1.]).unwrap();
+                let cap = usize::from(!reverse_face);
+                let outer = plate.outer_loop(cap).unwrap();
+                let edges = &mut plate.faces[cap].loops[outer].edges;
+                edges.reverse();
+                for (_, forward) in edges {
+                    *forward = !*forward;
+                }
+                plate.fresh_copy().face_mass(cap).unwrap()[0]
+            };
+            let plate = circular_plate(5., &[[0., 0.], [3., 0.]]);
+            assert!((flip_outer(plate) - 23. * PI).abs() < 1e-11);
+            for first in [false, true] {
+                assert!((flip_outer(review_square("corner", first)) - 288.).abs() < 1e-11);
+            }
+        }
+    }
+
+    #[test]
     fn planar_bands_use_nesting_parity() {
         let area = 18. * 18. - 12. * 12. + 8. * std::f64::consts::PI;
         for reverse in [false, true] {
@@ -7035,25 +7136,192 @@ mod tests {
 
     #[test]
     fn planar_bands_refuse_opposing_loop_senses_at_contact() {
-        // Each offset locates the unit circle's centre. Main's wrong areas below use rim_is_hole=true.
-        // Parity counts odd coverage. A cut subtracts the union of holes from the outer square.
-        for offset in [
-            // (2.5, 0) crossing circles — main 148.584073, parity 206.526852, cut 180.
-            [2.5, 0.],
-            // (1.2, 1.6) internally tangent circles — main 148.584073, parity 180 + 8π, cut 180.
-            [1.2, 1.6],
-            // (5, 0) circle tangent to square — main 148.584073, parity 180 + 10π, cut 180.
-            [5., 0.],
-            // (5.5, 0) circle crossing square — main 148.584073, parity 210.187557, cut 179.385815.
-            [5.5, 0.],
-        ] {
+        // The unit circle crosses or touches the rim or the inner square.
+        for offset in [[2.5, 0.], [1.2, 1.6], [5., 0.], [5.5, 0.]] {
             assert_eq!(
                 planar_bands(offset, false, false).face_mass(0),
                 None,
                 "{offset:?}"
             );
         }
-        // Concentric circles at (0, 0) — main 148.584073, parity 180 + 8π, cut 180.
+    }
+
+    #[test]
+    fn planar_bands_refuse_overlapping_holes() {
+        // With the rim subtracted too, even concentric circles double-count holes.
+        let offsets = [[2.5, 0.], [1.2, 1.6], [5., 0.], [5.5, 0.], [0., 0.]];
+        for reverse in [false, true] {
+            assert_eq!(
+                offsets.map(|offset| planar_bands(offset, reverse, true).face_mass(0)),
+                [None; 5]
+            );
+        }
+    }
+
+    fn circular_plate(radius: f64, bores: &[[f64; 2]]) -> Part {
+        let mut e = Entities::new();
+        let mut circle = |[x, y]: [f64; 2], r: f64, outer| {
+            let p = e.point([x, y, 5.]);
+            let frame = e.add(format!("AXIS2_PLACEMENT_3D('',#{p},$,$)"));
+            let c = e.add(format!("CIRCLE('',#{frame},{r:?})"));
+            let v = e.vertex([x + r, y, 5.]);
+            let edge = e.edge(v, v, c, outer);
+            e.add(format!("EDGE_LOOP('',(#{edge}))"))
+        };
+        let mut loops = vec![circle([0., 0.], radius, true)];
+        loops.extend(bores.iter().map(|&p| circle(p, 1., false)));
+        plane_face(e, &loops)
+    }
+
+    #[test]
+    fn planar_plate_keeps_tangent_holes() {
+        let measure = |x, uncertainty| {
+            let part = circular_plate(5., &[[0., 0.], [x, 0.]]).with_file_pcurves(
+                Default::default(),
+                Default::default(),
+                (1., 1.),
+                uncertainty,
+            );
+            let (mass, work) = count_integration_work(|| part.face_mass(0));
+            assert!((mass.unwrap()[0] - 23. * std::f64::consts::PI).abs() < 1e-11);
+            work
+        };
+        let separated = measure(3., None);
+        // External tangency, internal tangency to the rim, then penetration
+        // smaller than the declared uncertainty.
+        for (x, uncertainty) in [(2., None), (4., None), (1.9995, Some(0.001))] {
+            assert!(measure(x, uncertainty) <= separated + separated / 100);
+        }
+    }
+
+    #[test]
+    fn planar_overlap_only_separates_recognition_when_needed() {
+        let island = planar_bands([0., 0.], false, false);
+        assert_eq!(island.candidate_overlap(0, None), Some(true));
+        assert!(!island.face_has_hole_overlap(0));
+        assert!(!island.recognition_part().face_has_hole_overlap(0));
+        let clear = circular_plate(5., &[[0., 0.], [3., 0.]]);
+        assert!(std::ptr::eq(clear.recognition_part(), &clear));
+        let part = circular_plate(5., &[[0., 0.], [1.5, 0.]]);
+        assert!(part.measure_trims.is_empty());
+        assert!(part.recognition_part().face_has_hole_overlap(0));
+        assert!(part.face_has_hole_overlap(0));
+        assert!(part.face_mass(0).is_none());
+        let gauge = part.recognition_part().face_mass(0).unwrap()[0];
+        assert!((gauge - 23. * std::f64::consts::PI).abs() < 1e-11);
+        let owned = part.into_recognition_part();
+        assert!(owned.face_has_hole_overlap(0));
+        assert!(owned.face_mass(0).is_some());
+        let limited = circular_plate(5., &[[0., 0.], [1.5, 0.]]).with_integration_budget(1);
+        assert!(!limited.face_has_hole_overlap(0));
+        assert!(!limited.recognition_part().face_has_hole_overlap(0));
+    }
+
+    #[test]
+    fn planar_overlap_allowance_counts_spline_spans() {
+        // The same 37 spline edges on two concentric square loops, 1e-6 apart.
+        // The extra knots change only the work, not the shape.
+        for spans in [2, 64] {
+            let mut e = Entities::new();
+            let mut square = |r: f64, counts: [usize; 4]| {
+                let mut corners = [[-r, -r, 5.], [r, -r, 5.], [r, r, 5.], [-r, r, 5.]];
+                if r < 256. {
+                    corners.reverse();
+                }
+                let mut edges = Vec::new();
+                let start = e.vertex(corners[0]);
+                let mut from = start;
+                for (i, count) in counts.into_iter().enumerate() {
+                    let a = corners[i];
+                    let b = corners[(i + 1) % 4];
+                    let at = |k: usize| {
+                        geom::add(
+                            a,
+                            geom::scale(geom::sub(b, a), k as f64 / (count * spans) as f64),
+                        )
+                    };
+                    for j in 0..count {
+                        let to = if i == 3 && j + 1 == count {
+                            start
+                        } else {
+                            e.vertex(at((j + 1) * spans))
+                        };
+                        let poles: Vec<_> = (j * spans..=(j + 1) * spans)
+                            .map(|k| e.point(at(k)))
+                            .collect();
+                        let curve = e.polyline(&poles);
+                        edges.push(format!("#{}", e.edge(from, to, curve, true)));
+                        from = to;
+                    }
+                }
+                e.add(format!("EDGE_LOOP('',({}))", edges.join(",")))
+            };
+            let loops = [
+                square(256., [5, 5, 5, 4]),
+                square(256. - 1e-6, [5, 5, 4, 4]),
+            ];
+            let part = plane_face(e, &loops);
+            assert_eq!(
+                part.candidate_overlap(0, None),
+                (spans == 2).then_some(false)
+            );
+            assert!(!part.face_has_hole_overlap(0));
+            assert!(
+                part.face_mass(0).is_some(),
+                "{spans} {:?}",
+                part.net_refusal(0)
+            );
+        }
+    }
+
+    // Known misses, in mm. These are observations on 91117a10, not expected areas.
+    // * 64 splits per piece: cut a notch x=[.04,.06], y=[8,9] from the top
+    //   of [-9,9]². A rectangular hole [-8,8] × [7,9] shifted down 1e-6
+    //   crosses it. Near-contact along the top exhausts the splits before
+    //   a probe lands in the notch. Main gives 291.98.
+    // * Long coincident stretch: omit that shift. The shared edge hides the
+    //   same crossing between probes. Main again gives 291.98.
+    // * Overall allowance: concentric squares of sides 512 and 256, each
+    //   split into 256 lines per side, spend all 2^20 visits on two loops
+    //   alone (main 196608). Add [126,130] × [-2,2] last and its crossing
+    //   of the inner square goes unchecked. Main gives 196592.
+    //   Even 37 spline edges can run out: the close square loops above
+    //   have 19 and 18 edges with 64 straight spans each.
+    // * Thin coincidence: in [-9,9]² subtract two identical Ls along the
+    //   left and bottom of [-3,3]², each 3e-6 wide. The box centre and
+    //   offset probes miss their shared interior. Main gives 323.999928000018.
+    #[test]
+    fn planar_plate_refuses_narrow_crossing() {
+        // Two unit bores overlap by 0.01 at 11.25 degrees, between the
+        // quarter-arc samples. Main gives 23π (72.25663103256522).
+        let (s, c) = (std::f64::consts::PI / 16.).sin_cos();
+        let part = circular_plate(5., &[[0., 0.], [1.99 * c, 1.99 * s]]);
+        assert_eq!(part.face_mass(0), None);
+        for d in [2., 1.9995] {
+            let near = circular_plate(5., &[[0., 0.], [d * c, d * s]]).with_file_pcurves(
+                Default::default(),
+                Default::default(),
+                (1., 1.),
+                Some(0.001),
+            );
+            assert!((near.face_mass(0).unwrap()[0] - 23. * std::f64::consts::PI).abs() < 1e-11);
+        }
+    }
+
+    #[test]
+    fn planar_square_refuses_coincident_notches() {
+        // The centre of the two identical L-shaped holes' box is outside
+        // both. Main subtracts both areas and gives 324 - 2 × 20 = 284.
+        assert_eq!(review_square("double_l", false).face_mass(0), None);
+    }
+
+    #[test]
+    fn planar_plate_refuses_overlapping_holes() {
+        // The diagonal crossing misses all four quarter-arc endpoints.
+        for centre in [[1.5, 0.], [1.4, 1.4], [0., 0.]] {
+            assert_eq!(circular_plate(5., &[[0., 0.], centre]).face_mass(0), None);
+        }
+        assert_eq!(circular_plate(5., &[[7., 0.]]).face_mass(0), None);
     }
 
     #[test]
@@ -7119,6 +7387,18 @@ mod tests {
             e.add(format!("EDGE_LOOP('',({edges}))"))
         };
         let square = polygon(&[corner, [9., -9., 5.], [9., 9., 5.], [-9., 9., 5.]]);
+        if inner == "double_l" {
+            let outline = [
+                [-3., -3., 5.],
+                [-3., 3., 5.],
+                [-1., 3., 5.],
+                [-1., -1., 5.],
+                [3., -1., 5.],
+                [3., -3., 5.],
+            ];
+            let holes = [polygon(&outline), polygon(&outline)];
+            return plane_face(e, &[square, holes[0], holes[1]]);
+        }
         let other = match inner {
             "corner" => polygon(&[corner, [-6., 0., 5.], [0., -6., 5.]]),
             "cross" => polygon(&[corner, [-6., 0., 5.], [10., -6., 5.]]),
@@ -7174,9 +7454,8 @@ mod tests {
             assert!(
                 (review_square("overlap", first).face_mass(0).unwrap()[0] - 283.5).abs() < 1e-11
             );
+            assert_eq!(review_square("cross", first).face_mass(0), None);
         }
-        assert_eq!(review_square("cross", true).face_mass(0), None);
-        // Crossing triangle, square first — main 243, clipped cut 243 + 81/304, parity 243 + 81/152.
     }
 
     /// STEP text of one open face S(u, v) = (u, v, u²) on the unit square: `spans` quadratic

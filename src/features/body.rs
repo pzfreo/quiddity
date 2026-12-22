@@ -4,12 +4,17 @@
 use super::placed::{Grid, Placed};
 use crate::kernel::brep::Part;
 
+/// Identifier for matching bodies. Recognition can retain it when the public
+/// solid mass is refused. Its volume and area can then be wrong and must never
+/// be used as measurements. Use [`Part::solid_mass`] on the original part.
+///
 /// Box corners to six decimals, then volume and area to twelve significant figures
 /// ([`Grid::BodyKey`]).
 pub type BodyKey = Placed<Vec<f64>>;
 
 internal_entry! {
-/// `body_signature`: `None` when the solid's volume or area cannot be computed.
+/// Build a matching identifier from the supplied view. Recognition can supply
+/// a [`BodyKey`] even when the original part refuses the solid's mass.
 pub fn body_signature(part: &Part, solid: usize) -> Option<BodyKey> {
     let b = part.solid_bounds(solid);
     let (volume, area) = part.solid_mass(solid)?;

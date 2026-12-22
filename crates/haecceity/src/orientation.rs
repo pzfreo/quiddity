@@ -136,7 +136,7 @@ impl Part {
                 let origin = self.integral_origin.take();
                 self.reverse_faces(&faces, true);
                 if self
-                    .shell_mass(&faces)
+                    .shell_gauge(&faces)
                     .is_some_and(|(v, _)| v.is_finite() && v < 0.0)
                 {
                     self.record_input_repair(format!(

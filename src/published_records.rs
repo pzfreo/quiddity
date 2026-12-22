@@ -625,6 +625,10 @@ fn convert(record: &mut Value, paths: &[String], m: &Rigid, family: &str, reach:
                 .collect();
             let mut box_value = json!({"origin":m.translation,"axes":(0..3).map(|i| direction(m,i,reach).0).collect::<Vec<_>>(),"bounds":intervals});
             if key == "body_key" {
+                // These matching values may be wrong when public mass is refused.
+                // For measurements use Part::solid_mass on the original part,
+                // the CLI brep report's solid_volumes, or Python solid_inertia's
+                // volume when available. See docs/recognition-7.md.
                 box_value["volume"] = bounds[6].clone();
                 box_value["area"] = bounds[7].clone();
             }

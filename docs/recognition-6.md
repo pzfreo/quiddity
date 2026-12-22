@@ -91,6 +91,7 @@ unconverted: `height_axis` is a file letter and the spans follow the same cyclic
 
 A converted `body_key` becomes `{origin, axes, bounds, volume, area}`. `axes` is an ordered
 three-direction basis; `bounds` is three `[lo,hi]` distance intervals from this origin.
+See [recognition/7 on body keys](recognition-7.md#body-keys) before using these matching values.
 A converted turned-profile `body_bounds` uses `{origin, axes, bounds}`. These preserve the
 oriented box, not its larger file-aligned envelope. Unconverted box arrays retain their
 old layout. `profile.axis_origin` is a full file-coordinate point after conversion.

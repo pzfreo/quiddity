@@ -466,7 +466,7 @@ impl Part {
         }
         let mut way = None;
         for (&f, &rim) in &rims {
-            let [area, _, nx, ny, nz] = self.face_terms(f)?;
+            let [area, _, nx, ny, nz] = self.net_face_terms(f)?;
             let sense = if self.faces[f].reversed { -1.0 } else { 1.0 };
             let vector = geom::scale([nx, ny, nz], sense);
             let size = geom::norm(vector);
@@ -499,7 +499,7 @@ impl Part {
         // way they are not its closure.
         let (mut open, mut total) = ([0.0; 3], 0.0);
         for &f in faces {
-            let [area, _, nx, ny, nz] = self.face_terms(f)?;
+            let [area, _, nx, ny, nz] = self.net_face_terms(f)?;
             let sense = if self.faces[f].reversed { -1.0 } else { 1.0 };
             open = geom::add(open, geom::scale([nx, ny, nz], sense));
             total += area.abs();

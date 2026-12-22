@@ -256,7 +256,7 @@ internal_entry! {
         offset: V3,
         sweep: V3,
     ) -> Option<f64> {
-        let prism = extrude_face(self.part, face, offset, sweep)?;
+        let prism = extrude_face(self.part, face, offset, sweep)?.into_recognition_part();
         let probe = Probe::Solid(RayCaster::for_solid(&prism, 0));
         common_volume(self.solid_classifier(solid), &probe)
     }
@@ -272,7 +272,7 @@ internal_entry! {
         offset: V3,
         sweep: V3,
     ) -> Option<f64> {
-        let prism = extrude_face(self.part, face, offset, sweep)?;
+        let prism = extrude_face(self.part, face, offset, sweep)?.into_recognition_part();
         let probe = Probe::Solid(RayCaster::for_solid(&prism, 0));
         let whole = probe_volume(&probe).filter(|&w| w > 0.0)?;
         Some(common_volume(self.solid_classifier(solid), &probe)? / whole)

@@ -105,9 +105,18 @@ pub struct SheetFlange {
     pub mate_faces: Vec<usize>,
     pub origin: V3,
     pub normal: V3,
+    /// Reference skin area in mm².
+    /// NaN (null in JSON): not measured, because the face's holes overlap.
     pub area: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bounds: Option<SheetFlangeBounds>,
+}
+
+impl SheetFlange {
+    /// Whether all reference faces have measured areas.
+    pub fn area_is_measured(&self) -> bool {
+        self.area.is_finite()
+    }
 }
 
 /// A bounding rectangle of both flange skins, with their normal range.
@@ -227,6 +236,7 @@ pub struct SheetMetalBody {
     pub flanges: Vec<SheetFlange>,
     pub bends: Vec<SheetBend>,
     pub flat_pattern: Option<FlatPatternPlan>,
+    /// NaN (null in JSON): not measured, because the face's holes overlap.
     pub paired_area_fraction: f64,
     pub flat_pattern_status: &'static str,
     pub edge_treatments: Vec<SheetEdgeTreatment>,
@@ -333,6 +343,11 @@ pub(super) fn prismatic_face_sets(part: &Part, sheets: &[SheetMetalBody]) -> Vec
 }
 
 impl SheetMetalBody {
+    /// Whether the paired fraction has a measured total surface area.
+    pub fn paired_area_fraction_is_measured(&self) -> bool {
+        self.paired_area_fraction.is_finite()
+    }
+
     /// The flange and bend pairs also prove skin patches disconnected by a trim.
     pub(super) fn skin_faces<'a>(&'a self, part: &'a Part) -> impl Iterator<Item = usize> + 'a {
         self.first_side_faces
@@ -1966,6 +1981,16 @@ fn body(part: &Part, wall: &ThinWallBody, k_factor: f64) -> Option<SheetMetalBod
             .collect()
     };
     let bend_reliefs = bend_reliefs(part, wall.thickness, &cut, &flanges, &bends);
+    // The flat pattern has already selected its base by reference area.
+    for flange in &mut flanges {
+        if flange
+            .reference_faces
+            .iter()
+            .any(|&f| part.face_has_hole_overlap(f))
+        {
+            flange.area = f64::NAN;
+        }
+    }
     Some(SheetMetalBody {
         body_index: wall.body_index,
         body_key: wall.body_key.clone(),

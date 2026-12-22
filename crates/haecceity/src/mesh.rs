@@ -2401,8 +2401,8 @@ fn triangulate_face(
         // The exact area is integrated only for a face that did not converge (few do).
         if folded > FOLDED_SHARE * (kept + folded)
             || part
-                .face_mass(face)
-                .is_some_and(|[exact, _]| exact > 0.0 && kept > (1.0 + OVER_COVER) * exact)
+                .net_face_terms(face)
+                .is_some_and(|[exact, ..]| exact > 0.0 && kept > (1.0 + OVER_COVER) * exact)
         {
             return Err(FOLDS_OVER.into());
         }
