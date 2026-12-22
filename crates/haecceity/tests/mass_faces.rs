@@ -3488,3 +3488,161 @@ fn a_refused_face_in_a_cavity_does_not_stop_the_read() {
     assert_eq!(part.face_mass(1), None);
     assert_eq!(part.solid_mass(0), None);
 }
+
+/// What each query gives, asked in turn from `first` on: mass, moments, solid mass, centroid and
+/// inertia, as text.
+fn answers(part: &haecceity::Part, first: usize) -> [String; 5] {
+    let mut out = std::array::from_fn(|_| String::new());
+    let faces = 0..part.faces.len();
+    let solids = 0..part.solids.len();
+    for query in (0..5).map(|k| (first + k) % 5) {
+        out[query] = match query {
+            0 => format!(
+                "{:?}",
+                faces.clone().map(|f| part.face_mass(f)).collect::<Vec<_>>()
+            ),
+            1 => format!(
+                "{:?}",
+                faces
+                    .clone()
+                    .map(|f| part.face_moments(f))
+                    .collect::<Vec<_>>()
+            ),
+            2 => format!(
+                "{:?}",
+                solids
+                    .clone()
+                    .map(|s| part.solid_mass(s))
+                    .collect::<Vec<_>>()
+            ),
+            3 => format!("{:?}", part.volume_centroid()),
+            _ => format!(
+                "{:?}",
+                solids
+                    .clone()
+                    .map(|s| part.solid_inertia(s))
+                    .collect::<Vec<_>>()
+            ),
+        };
+    }
+    out
+}
+
+/// A thin fin on a trimmed skin, and a quarter turn of a thin fold, their bent edges off the
+/// nominal by 1e-3 and 1e-6 mm. With the moments asked first, the walk refined for them stood
+/// for the mass's, and the faces were refused; with the mass first they were not.
+#[test]
+fn a_verdict_does_not_depend_on_what_is_asked_first() {
+    for name in [
+        "thin_fin_moments_lose_a_strip.step.gz",
+        "thin_fold_quarter_turn.step.gz",
+        "tube_rims_miss_closing.step.gz",
+        "thin_hairpin_far_away.step.gz",
+    ] {
+        let want = answers(&synthetic(name), 0);
+        assert!(want[0].starts_with("[Some"), "{name}: {}", want[0]);
+        for first in 1..5 {
+            assert_eq!(
+                answers(&synthetic(name), first),
+                want,
+                "{name}, {first} first"
+            );
+        }
+        // Copies read their own faces, or carry them, whichever the source was asked for. (Turned
+        // in place: moved aside, the fin's walk for its mass loses the strip as well, by its
+        // coordinates' rounding, and is refused; main published 6000.0001.)
+        let turn = [[0., -1., 0., 0.], [1., 0., 0., 0.], [0., 0., 1., 0.]];
+        let some = |answers: [String; 5]| answers.map(|a| a.matches("None").count());
+        for first in 0..5 {
+            let source = synthetic(name);
+            let before = answers(&source.transformed(&turn).unwrap(), first);
+            let _ = answers(&source, first);
+            let after = answers(&source.transformed(&turn).unwrap(), 0);
+            assert_eq!(
+                some(before),
+                some(want.clone()),
+                "{name}, {first} first, moved"
+            );
+            assert_eq!(
+                some(after),
+                some(want.clone()),
+                "{name}, {first} first, carried"
+            );
+        }
+    }
+}
+
+/// The fin's own area is right, 0.075 mm² over the nominal 6000 for a bent edge 0.001 mm out.
+/// The walk refined for its moments loses that strip, and main published the moments without
+/// it. Area and volume stay as they were; what comes from that walk is withheld, whatever is
+/// asked first (above).
+#[test]
+fn moments_of_another_area_than_the_mass_are_withheld() {
+    let part = synthetic("thin_fin_moments_lose_a_strip.step.gz");
+    assert_eq!(part.face_moments(0), None);
+    assert_eq!(part.volume_centroid(), None);
+    assert_eq!(part.solid_inertia(0), None);
+    relative(part.face_mass(0).unwrap()[0], 6_000.075_088_895_85, 1e-12);
+    let faces: Vec<_> = (0..part.faces.len()).collect();
+    for (volume, area) in [part.solid_mass(0), part.shell_mass(&faces)].map(Option::unwrap) {
+        // The end face, 100 mm long; the skin's stray edge may leave 1e-5 of it.
+        relative(volume, 100. * part.face_mass(1).unwrap()[0], 2e-5);
+        relative(area, 6_004.799_239_410_089, 1e-12);
+    }
+    for face in 1..part.faces.len() {
+        assert!(part.face_moments(face).is_some(), "face {face}");
+    }
+}
+
+/// A plate folded to a hairpin 0.03 mm thick, its edges exact, 400 mm from the origin. With the
+/// mass known, main walked the skin on one leg for its moments: 77 mm² of 777, and half the
+/// volume with a centroid 3 mm away.
+#[test]
+fn a_hairpin_has_its_centroid_after_its_mass() {
+    let part = synthetic("thin_hairpin_far_away.step.gz");
+    let (volume, _) = part.solid_mass(0).unwrap();
+    relative(volume, 7.813_645_308_555_738, 1e-9);
+    relative(part.volume_centroid().unwrap().0, volume, 1e-9);
+    relative(part.solid_inertia(0).unwrap().volume, volume, 1e-9);
+    let skin = (0..part.faces.len()).map(|f| part.face_mass(f).unwrap()[0]);
+    let moments = (0..part.faces.len()).map(|f| part.face_moments(f).unwrap().area);
+    skin.zip(moments).for_each(|(a, b)| relative(b, a, 1e-9));
+}
+
+/// Rims whose curves miss closing on their one vertex by 1e-8 mm have no parameter interval of
+/// their own. Their wire lacks both discs, and says nothing of the tube.
+#[test]
+fn a_tube_whose_rims_just_miss_closing_keeps_its_area() {
+    let part = synthetic("tube_rims_miss_closing.step.gz");
+    relative(
+        part.face_mass(0).unwrap()[0],
+        400. * std::f64::consts::PI,
+        1e-9,
+    );
+}
+
+/// The walk for projected moments is not refined for the plain area, whose density has a root at
+/// the bend: it had 2.9e-3 too much of a fold like these. That speaks against no moment.
+#[test]
+fn a_bend_the_projected_walk_does_not_resolve_keeps_its_projected_moments() {
+    for gap in [1., 0.1] {
+        let (part, area) = hairpin(gap, 0);
+        // The mass first: a walk for both is refined for the area too.
+        relative(part.face_mass(0).unwrap()[0], area, 1e-9);
+        let (projected, _) = part.face_projected_moments(0, [1., 0., 0.]).unwrap();
+        relative(projected.abs(), 20. * gap, 1e-9);
+    }
+}
+
+/// A hairpin whose edges all lie 0.01 mm below it, the upper ones halfway between its legs: no
+/// node finds a point of the sheet on its edge, and only the edges' own area shows one leg
+/// walked twice. Main: 0.00002 mm² for 2000.
+#[test]
+fn a_hairpin_no_point_witnesses_against_is_refused_by_its_edges() {
+    let (part, _) = hairpin(0.02, 0);
+    let aside = [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., -0.01]];
+    let edges = part.transformed(&aside).unwrap().edges.clone();
+    let part = haecceity::Part::new(part.faces.clone(), edges, vec![]);
+    assert_eq!(part.face_mass(0), None);
+    assert_eq!(part.face_moments(0), None);
+}

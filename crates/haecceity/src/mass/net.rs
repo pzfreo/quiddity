@@ -25,8 +25,6 @@ pub(crate) struct Recorded {
     pub(super) holes: Option<Box<(usize, Vec<usize>)>>,
     /// (loop, place in it, panels) of each edge walked, for the strip that closes it.
     walks: Vec<(usize, usize, Vec<WalkPanel>)>,
-    /// The mass is settled, and `walks` are the walks it was measured on.
-    settled: bool,
 }
 
 impl Recorded {
@@ -50,7 +48,7 @@ pub(crate) struct WalkPanel {
 /// strips read the walk its published mass was measured on: a later pass, for moments, is not
 /// kept.
 pub(super) fn record_walk(face: usize, i: usize, k: usize, walk: Vec<WalkPanel>) {
-    if !walk_counts_for_mass() {
+    if !super::walk_counts_for_mass() {
         return;
     }
     with_top(face, |r| {
@@ -82,16 +80,6 @@ pub(super) fn record_direction(face: usize, i: usize, direction: f64) {
 
 pub(super) fn record_holes(face: usize, outer: usize, holes: Vec<usize>) {
     with_top(face, |r| r.holes = Some(Box::new((outer, holes))));
-}
-
-/// Whether a mass is being published on this thread and its present attempt has not settled it.
-pub(super) fn walk_counts_for_mass() -> bool {
-    RECORDING.with_borrow(|stack| stack.last().is_some_and(|(_, r)| !r.settled))
-}
-
-/// The mass of `face` is settled by the attempt in progress.
-pub(super) fn settle_walks(face: usize) {
-    with_top(face, |r| r.settled = true);
 }
 
 /// A new attempt at integrating `face` starts: an abandoned attempt's directions are not
@@ -391,7 +379,6 @@ impl Part {
             geometric: false,
             holes: None,
             walks: Vec::new(),
-            settled: false,
         };
         self.raw_face_terms(face)?;
         Some(self.cache[face].sides.get().unwrap_or(&NONE))
@@ -864,7 +851,6 @@ impl Part {
             geometric: false,
             holes: None,
             walks: Vec::new(),
-            settled: false,
         };
         Some(self.face_side(face, &recorded))
     }

@@ -645,3 +645,4 @@ Made for this repository, by the scripts of the review of #815:
 
 - `dome_hole_reversed.step.gz`, `vase_side_loop_reversed.step.gz` — build123d solids written by Open CASCADE 7.8, one face bound's flag turned.
 - `hairpin_fin_senses_turned.step.gz` — a 50 mm cube with a fin 0.02 mm thick, every face's sense turned.
+- `thin_fin_moments_lose_a_strip.step.gz`, `thin_fold_quarter_turn.step.gz`, `tube_rims_miss_closing.step.gz`, `thin_hairpin_far_away.step.gz` — a fin 0.02 mm thick on a trimmed skin, a quarter turn of a fold 0.01 mm wide, a tube whose surface misses closing by 1e-8 mm, and a hairpin 0.03 mm thick, 400 mm from the origin. Made for these tests.

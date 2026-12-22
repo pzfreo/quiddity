@@ -1586,19 +1586,49 @@ struct WireArea {
 }
 
 thread_local! {
-    /// While a spline face's mass is being published, what the walk of each (loop, edge) adds
-    /// by its feet and would add by others exactly on the edge, node by node: the differences'
-    /// sizes in area and in flux ([`Part::witness`]).
+    /// What the walk of the face whose mass is being published shows; `None` outside one.
     static WITNESS: RefCell<Option<Witness>> = const { RefCell::new(None) };
 }
 
-type Witness = HashMap<(usize, usize), [f64; 2]>;
+#[derive(Default)]
+struct Witness {
+    /// Whether to look, for a spline face.
+    on: bool,
+    /// The mass is known from the walk seen: what follows is refined for other components.
+    settled: bool,
+    /// An attempt in the cheaper inner form was rejected, for whichever component asked for.
+    rejected: bool,
+    /// What the walk of each (loop, edge) adds by its feet and would add by others exactly on
+    /// the edge, node by node: the differences' sizes in area and in flux ([`Part::witness`]).
+    seen: HashMap<(usize, usize), [f64; 2]>,
+}
+
+/// Whether the walk in progress is the one its face's mass is taken from. Only such a walk may
+/// leave notes with the mass: once the mass is known, other components may need the edges
+/// walked again, on other panels, and what was asked for first must not show in them.
+pub(super) fn walk_counts_for_mass() -> bool {
+    WITNESS.with_borrow(|now| now.as_ref().is_some_and(|now| !now.settled))
+}
+
+/// The face's mass is known from the walk just made.
+fn settle_walk() {
+    WITNESS.with_borrow_mut(|now| {
+        if let Some(now) = now {
+            now.settled = true;
+        }
+    });
+}
+
+/// Whether an attempt in the cheaper inner form was rejected in this publication.
+fn trial_rejected() -> bool {
+    WITNESS.with_borrow(|now| now.as_ref().is_some_and(|now| now.rejected))
+}
 
 /// A new attempt at a face's integral starts: what a rejected one's walk showed is not its.
-fn forget_witness() {
-    WITNESS.with_borrow_mut(|all| {
-        if let Some(all) = all {
-            all.clear();
+fn restart_walk() {
+    WITNESS.with_borrow_mut(|now| {
+        if let Some(now) = now {
+            (now.settled, now.seen) = (false, HashMap::new());
         }
     });
 }
@@ -1612,11 +1642,31 @@ fn witnessed<T>(on: bool, run: impl FnOnce() -> T) -> (T, [f64; 2]) {
             WITNESS.set(self.0.take());
         }
     }
-    let _restore = Restore(WITNESS.replace(on.then(HashMap::new)));
+    let new = Witness {
+        on,
+        ..Witness::default()
+    };
+    let _restore = Restore(WITNESS.replace(Some(new)));
     let out = run();
-    let seen = WITNESS.take().unwrap_or_default();
+    let seen = WITNESS.take().unwrap_or_default().seen;
     let sum = |k: usize| seen.values().map(|x| x[k]).sum();
     (out, [sum(0), sum(1)])
+}
+
+/// How much of a face's area a walk's nodes may add amiss, summed without signs, and of its area
+/// times its size, in flux, before it is not believed ([`Part::witness`]). Not a bound on the
+/// error, which was up to 1.3 times the sum where the sum was below 1e-5 (thin folds), and up
+/// to 67 times where a leg was half lost (#815); a budget of 1e-7 keeps even that within 1e-5.
+/// Between the folds whose loose edges cost them up to 6e-8 and the smallest stretch lost in
+/// earnest, 5e-6 of a thin torus, no face was found. The flux of a thin solid's faces weighs
+/// far more against its volume than their area: its sums were below 6e-11 on all of those.
+const STRAY_AREA: f64 = 1e-7;
+const STRAY_FLUX: f64 = 1e-9;
+
+/// The diagonal of a surface's control net.
+fn control_size(s: crate::nurbs::Chart) -> f64 {
+    let (lo, hi) = s.control_bounds();
+    geom::dist(lo, hi)
 }
 
 fn stall_tolerance((lo, hi): (V3, V3)) -> f64 {
@@ -2953,20 +3003,17 @@ impl Part {
             let spline = fc.surface.chart().is_some();
             let (mut mass, [area, flux]) = witnessed(spline, || watch_feet(integrate));
             mass.refused = mass.terms.is_some_and(|terms| {
-                // Within the face's error budget; the flux on the scale of its size.
-                let budget = 1e-9 * terms[0];
-                let strayed = || {
-                    let size = fc.surface.chart().map_or(0., |s| {
-                        let (lo, hi) = s.control_bounds();
-                        geom::dist(lo, hi)
-                    });
-                    !(area <= budget && flux <= budget * size)
-                };
-                spline
-                    && (strayed()
-                        || fc.loops.len() == 1
-                            && !self.measured_on_file_curves(face, mass.method)
-                            && self.belies_its_edges(face, terms, &[1.]))
+                let strayed = fc.surface.chart().is_some_and(|s| {
+                    let within = area <= STRAY_AREA * terms[0]
+                        && flux <= STRAY_FLUX * terms[0] * control_size(s);
+                    // (No number is no evidence for the walk.)
+                    !within
+                });
+                strayed
+                    || spline
+                        && fc.loops.len() == 1
+                        && !self.measured_on_file_curves(face, mass.method)
+                        && self.belies_its_edges(face, terms, &[1.])
             });
             // The whole patch (always of one loop) has no feet to doubt, but its edges judge it
             // too, even where the file gives every edge's curve.
@@ -3095,6 +3142,11 @@ impl Part {
                 let ed = &self.edges[e];
                 let (t0, t1) =
                     edge_interval(&ed.curve, ed.start, ed.end, ed.same_sense, ed.is_closed());
+                // A rim whose curve just misses closing on its one vertex has no interval of its
+                // own: the wire would lack all it bounds.
+                if t0 == t1 {
+                    return None;
+                }
                 let knots = match &ed.curve {
                     Curve::Nurbs(c) => knots_on_interval(c.breaks(), ed.curve.period(), t0, t1)?,
                     _ => Vec::new(),
@@ -3310,29 +3362,28 @@ impl Part {
                     &mut observed,
                     remember,
                 );
-                // Extra fields can fail before the projected canonical mass is known.
-                observed.unwrap_or_else(|| self.projected_face_mass(face))
+                // Extra fields can fail before the projected canonical mass is known, or have
+                // the cheaper form rejected where the mass alone would accept it: then the
+                // mass is measured alone, as when it is asked first.
+                observed
+                    .filter(|_| !trial_rejected())
+                    .unwrap_or_else(|| self.projected_face_mass(face))
             })
         });
-        choice.terms?;
+        let settled = choice.terms?;
+        let kept = |y: [f64; N]| {
+            (mass[0] >= M || self.keeps_to_mass(face, settled, mass.map(|k| y[k])))
+                .then(|| std::array::from_fn(|k| y[k]))
+        };
+        let components = Components::Prefix(M);
         if choice.method == BoundaryMethod::CertifiedPatch
-            && let Some(sum) = refuse_on_stall(|| {
-                self.integrate_preferred_face(
-                    face,
-                    |p, su, sv| {
-                        let y = f(p, su, sv);
-                        std::array::from_fn(|k| y[k])
-                    },
-                    Components::Prefix(M),
-                    false,
-                    None,
-                )
-            })
+            && let Some(sum) =
+                refuse_on_stall(|| self.integrate_preferred_face(face, &f, components, false, None))
         {
-            return Some(sum);
+            return kept(sum);
         }
         if attempted && !matches!(choice.method, BoundaryMethod::Rectangle(_)) {
-            return shared.map(|y| std::array::from_fn(|k| y[k]));
+            return shared.and_then(kept);
         }
         let boundary = if matches!(
             choice.method,
@@ -3342,21 +3393,39 @@ impl Part {
         } else {
             None
         };
-        self.integrate_boundary(
-            face,
-            boundary,
-            None,
-            |p, su, sv| {
-                let y = f(p, su, sv);
-                std::array::from_fn(|k| y[k])
-            },
-            IntegralRule {
-                components: Components::Prefix(M),
-                observe_mass: None,
-            },
-            &mut None,
-            remember,
-        )
+        let rule = IntegralRule {
+            components,
+            observe_mass: None,
+        };
+        // Over every component, the mass's too, as where the mass is not known yet: the cheaper
+        // inner form is taken or left by a check on all it integrates. Over the moments alone it
+        // was left where the mass had taken it, and a hairpin's leg was lost.
+        self.integrate_boundary(face, boundary, None, f, rule, &mut None, remember)
+            .and_then(kept)
+    }
+
+    /// Whether a moment integral's own walk of a spline face, refined for other components than
+    /// the mass's, found the same face (#815): its area and its area vector agree with the
+    /// mass's to [`STRAY_AREA`] of the area. It is walked again after the mass, unwatched, and
+    /// can lose a stretch the mass's walk did not: 1.2e-5 of a fin 0.02 mm thick, its moments
+    /// with it. Only what a walk is refined for is compared: one that is not has the area
+    /// wrong at a tight bend, 2.9e-3 of a sound fold, for the root in its density. Recognition's
+    /// view of a part does not ask: it reads whether a face has moments at all, not them.
+    fn keeps_to_mass(&self, face: usize, mass: [f64; 5], own: [f64; 5]) -> bool {
+        let vector = |[_, _, x, y, z]: [f64; 5]| [x, y, z];
+        self.keeps_area(face, Some(mass), own[0])
+            && self.keeps(face, mass[0], geom::dist(vector(own), vector(mass)))
+    }
+
+    fn keeps_area(&self, face: usize, mass: Option<[f64; 5]>, own: f64) -> bool {
+        let [area, ..] = mass.unwrap_or([f64::NAN; 5]);
+        self.keeps(face, area, own - area)
+    }
+
+    fn keeps(&self, face: usize, area: f64, stray: f64) -> bool {
+        self.faces[face].surface.chart().is_none()
+            || self.boundary_policy == BoundaryPolicy::Recognition
+            || stray.abs() <= STRAY_AREA * area
     }
 
     /// [`Self::integrate_boundary_in`] over the projected edges, first by the form of Green's theorem whose inner
@@ -3420,7 +3489,7 @@ impl Part {
         observed: &mut Option<FaceMass>,
         remember: bool,
     ) -> Option<[f64; N]> {
-        forget_witness();
+        restart_walk();
         // A moment query can arrive first, or request a translated carrier.
         // Reuse a proven point boundary or rectangle selected by canonical mass.
         if let Some(mass) = self.cache[face].mass.get() {
@@ -3496,6 +3565,11 @@ impl Part {
                     *observed = trial;
                     return swapped;
                 }
+                WITNESS.with_borrow_mut(|now| {
+                    if let Some(now) = now {
+                        now.rejected = true;
+                    }
+                });
                 // Only a panel the half-panel check found unresolved is worth cutting finer.
                 if !unresolved.get() {
                     break;
@@ -4437,7 +4511,7 @@ impl Part {
         let cut_cache = cut_cache.as_ref();
         // One rule per panel; then again, refining where needed, for a loop with a panel
         // unresolved at the scale of the whole face's terms.
-        forget_witness();
+        restart_walk();
         let mut passes = Vec::with_capacity(loops.len());
         for &i in &loops {
             if let Some((outer, dir, sum)) = exterior
@@ -4549,7 +4623,7 @@ impl Part {
             .then_some(mass);
             *observed = Some(FaceMass::legacy(mass));
             mass?;
-            net::settle_walks(face);
+            settle_walk();
         }
         let mut floor = 1e-11 * passes.iter().map(|p| p.0.2).sum::<f64>();
         if let Some(boundary) = boundary {
@@ -5370,7 +5444,9 @@ impl Part {
             // Nodes are visited in walking order, so periodic parameters unwrap node by node.
             let mut edge_mass: Estimate = (0.0, 0.0);
             // Each panel's ends and its middle node, where the witness looks.
-            let watched = trim.is_none() && WITNESS.with_borrow(Option::is_some);
+            let watched = trim.is_none()
+                && walk_counts_for_mass()
+                && WITNESS.with_borrow(|now| now.as_ref().is_some_and(|now| now.on));
             let middles = RefCell::new(Vec::new());
             let mut panels: Vec<net::WalkPanel> = Vec::new();
             let mut eval = |walk: Walk, a: f64, b: f64, locate_kinks: bool| {
@@ -5652,7 +5728,8 @@ impl Part {
                         seen[k] += if miss.is_nan() { f64::INFINITY } else { miss };
                     }
                 }
-                WITNESS.with_borrow_mut(|all| all.as_mut().map(|all| all.insert((i, k), seen)));
+                WITNESS
+                    .with_borrow_mut(|now| now.as_mut().map(|now| now.seen.insert((i, k), seen)));
             }
             // (A strip follows a trimmed edge's own curve.)
             if trim.is_none() {
@@ -6080,6 +6157,12 @@ impl Part {
                 n[2],
             ]
         })?;
+        // Of the mass, this walk is refined for the area vector's part along `direction` alone.
+        let mass = self.cache[face].mass.get()?.terms?;
+        let along = geom::dot(direction, [mass[2], mass[3], mass[4]]);
+        if !self.keeps(face, mass[0], area - along) {
+            return None;
+        }
         if !area.is_finite() || area.abs() <= f64::EPSILON {
             return None;
         }
@@ -6262,6 +6345,10 @@ impl Part {
             &mut None,
             false,
         )?;
+        let mass = self.cache[face].mass.get()?.terms;
+        if !self.keeps_area(face, mass, values[0]) {
+            return None;
+        }
         let mut out = [0.0; 26];
         out[..13].copy_from_slice(&values);
         Some(out)
@@ -6351,8 +6438,9 @@ impl Part {
     }
 
     /// The volume and centre of mass of all the part's solids together (`BRepGProp::
-    /// VolumeProperties` of the solids), or `None` where a face cannot be integrated or a solid
-    /// is refused ([`Part::solid_volume_refused`]); a void's
+    /// VolumeProperties` of the solids), or `None` as a whole where a face cannot be integrated,
+    /// or its moments are withheld though its mass is not, or a solid is refused
+    /// ([`Part::solid_volume_refused`]); a void's
     /// faces subtract, as in [`Part::solid_mass`]. Shallow spherical patches use the
     /// same local chart as [`Part::solid_inertia`] when accepted. If the chart declines,
     /// the volume and centroid fall back to the legacy integration.
@@ -6584,20 +6672,23 @@ impl Part {
         })
     }
 
+    /// `density` over the boundary the face's mass accepted; its first component is the area's,
+    /// which must be the mass's here too ([`Self::keeps_to_mass`]).
     fn accepted_face_integral<const N: usize>(
         &self,
         face: usize,
         local_surface: Option<&Surface>,
         density: impl Fn(V3, V3, V3) -> [f64; N],
     ) -> Option<[f64; N]> {
+        let mass = *self.cache[face].mass.get()?;
+        let kept = |sum: &[f64; N]| self.keeps_area(face, mass.terms, sum[0]);
         let components = Components::Prefix(N);
-        let method = self.cache[face].mass.get()?.method;
-        if method == BoundaryMethod::CertifiedPatch
+        if mass.method == BoundaryMethod::CertifiedPatch
             && let Some(sum) = refuse_on_stall(|| {
                 self.integrate_preferred_face(face, &density, components, false, local_surface)
             })
         {
-            return Some(sum);
+            return Some(sum).filter(kept);
         }
         self.integrate_boundary(
             face,
@@ -6611,6 +6702,7 @@ impl Part {
             &mut None,
             false,
         )
+        .filter(kept)
     }
 
     // Integrated about c0 for conditioning: with q = p − c0,
