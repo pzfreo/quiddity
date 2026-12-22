@@ -690,6 +690,75 @@ mod loop_start_tests {
         check_axis(&prism, "z".into());
     }
 
+    // The stock sides fix the frame. A 20 degree tab projects from its top
+    // edge, with a bevel between its right side and the tilted end wall.
+    fn rolled_tab(leg: f64, tilt: f64, noise: [f64; 2]) -> Part {
+        let (s, c) = 20_f64.to_radians().sin_cos();
+        let section = |z: f64, [dx, dy]: [f64; 2]| {
+            let end = 18. + tilt * z;
+            let p = |x: f64, y: f64| [c * x - s * y, s * x + c * y, z];
+            [
+                p(6. - leg + z * dx, end),
+                p(-6., end),
+                [-6. / c, 0., z],
+                [-25., 0., z],
+                [-25., 35., z],
+                [-40., 35., z],
+                [-40., -30., z],
+                [30., -30., z],
+                [30., 0., z],
+                [6. / c, 0., z],
+                p(6., end - leg + z * dy),
+            ]
+        };
+        let prism = |n| ruled_prism(&section(-10., n), &section(10., n)).unwrap();
+        let measured = prism(noise);
+        Part::new(prism([0.; 2]).faces, measured.edges, measured.solids)
+    }
+
+    #[test]
+    fn rolled_tab_keeps_one_vector_when_no_letter_can_describe_the_chamfer() {
+        for leg in [1., 3.] {
+            for tilt in [3e-6, 3e-5] {
+                for noise in [[0., 3e-9], [3e-9, 0.]] {
+                    let part = rolled_tab(leg, tilt, noise);
+                    let records = published_chamfers(&part);
+                    for r in &records {
+                        assert_eq!(r, &records[0]);
+                        assert!(r["axis"].is_array());
+                        assert_eq!(r["leg1"], leg);
+                        assert_eq!(r["leg2"], leg);
+                        assert_eq!(r["length"], 20.);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn chamfer_cache_order_and_custom_options_cannot_change_ownership() {
+        use crate::features::chamfers::{self, ChamferOptions};
+        for (part, letter) in [
+            (near_axis_bevel(3e-5, [0., 3e-9]), true),
+            (rolled_tab(1., 3e-5, [0., 3e-9]), false),
+        ] {
+            for vector_first in [false, true] {
+                let ctx = Context::new(&part);
+                let custom = ChamferOptions {
+                    tol: Some(2.),
+                    ..Default::default()
+                };
+                assert!(chamfers::discover(&ctx, &custom).is_empty());
+                if vector_first {
+                    assert_eq!(ctx.reported_oriented_chamfers().len(), usize::from(!letter));
+                }
+                assert_eq!(ctx.reported_chamfers().len(), usize::from(letter));
+                assert_eq!(ctx.reported_oriented_chamfers().len(), usize::from(!letter));
+                assert_eq!(ctx.edge_treatments().len(), 1);
+            }
+        }
+    }
+
     #[test]
     fn chamfer_run_and_unequal_spans_ignore_edge_noise_and_roundoff() {
         // The sloping end gives the 2 mm leg a longer support. Its end is

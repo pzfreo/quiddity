@@ -569,6 +569,159 @@ mod tests {
         ruled_prism(&section(0.0), &section(40.0)).expect("valid corner cut")
     }
 
+    // A second stock cut leaves a six-sided floor on the polygonal variant.
+    fn shallow_step(polygonal: bool, slope: f64, floor: f64) -> Part {
+        let mut part = if polygonal {
+            let points = [
+                [1., 0., 0.],
+                [20., 0., 0.],
+                [20., 30., 0.],
+                [5., 30., 0.],
+                [5., 10., 0.],
+                [1., 10., 0.],
+                [0., 0., 40.],
+                [20., 0., 40.],
+                [20., 30., 40.],
+                [5. + 40. * slope, 30., 40.],
+                [5. + 40. * slope, 10., 40.],
+                [0., 10., 40.],
+                [0., 0., 20.],
+                [0., 10., 20.],
+                [1., 10., 20.],
+                [1., 0., 20.],
+            ];
+            crate::features::support_patches::polygon_part(
+                &points,
+                &[
+                    vec![5, 4, 3, 2, 1, 0],
+                    vec![6, 7, 8, 9, 10, 11],
+                    vec![1, 2, 8, 7],
+                    vec![2, 3, 9, 8],
+                    vec![3, 4, 10, 9],
+                    vec![4, 5, 14, 13, 11, 10],
+                    vec![0, 1, 7, 6, 12, 15],
+                    vec![5, 0, 15, 14],
+                    vec![13, 12, 6, 11],
+                    vec![14, 15, 12, 13],
+                ],
+                true,
+            )
+            .unwrap()
+        } else {
+            slanted_corner(slope)
+        };
+        let index = if polygonal { 5 } else { 2 };
+        let Surface::Plane { frame } = &mut part.faces[index].surface else {
+            unreachable!()
+        };
+        frame.z = normalized([floor, 1., 0.]).unwrap();
+        frame.y = normalized(cross(frame.z, frame.x)).unwrap();
+        frame.x = cross(frame.y, frame.z);
+        Part::new(part.faces, part.edges, part.solids)
+    }
+
+    #[test]
+    fn oblique_seam_must_lie_in_the_floor_even_if_it_follows_the_wall() {
+        let floor = [0., 1., 0.];
+        let wall = [1., 0., 0.];
+        for (slope, accepted) in [(3e-5, true), (6e-5, false)] {
+            let run = normalized([0., slope, 1.]).unwrap();
+            assert_eq!(seam_across(run, floor, wall).is_some(), accepted);
+        }
+    }
+
+    #[test]
+    fn oblique_seam_roundoff_does_not_change_the_measured_wall_direction() {
+        let wall = normalized([1., 0., -0.001]).unwrap();
+        let run = normalized([0.001 + 8e-10, 0., 1.]).unwrap();
+        assert_eq!(seam_across(run, [0., 1., 0.], wall), Some(wall));
+    }
+
+    #[test]
+    fn oblique_step_with_two_noisy_planes_has_only_one_floor() {
+        let part = shallow_step(false, 4e-9, 3e-9);
+        let ctx = Context::new(&part);
+        let bounds = part.solid_bounds(0);
+        assert!(ctx.reported_through_steps().is_empty());
+        for (floor, wall) in [(2, 3), (3, 2)] {
+            assert!(
+                one_pair(&ctx, 0, floor, wall, &bounds, &part.solids[0].faces).is_some(),
+                "floor {floor}"
+            );
+        }
+        let steps = discover(&ctx);
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].defining, [2, 3]);
+    }
+
+    #[test]
+    fn shallow_wall_steps_are_published_once_from_either_floor_shape() {
+        for polygonal in [false, true] {
+            for floor in [0., 3e-9] {
+                for slope in [
+                    0., 3e-9, 5e-8, 1e-7, 1e-6, 1e-5, 3e-5, 4.4e-5, 4.6e-5, 6e-5, 1e-3,
+                ] {
+                    let part = shallow_step(polygonal, slope, floor);
+                    assert!(part.solid_is_valid(0));
+                    let families = crate::correspondence::recognise(&part).features.families();
+                    let steps: Vec<_> = families
+                        .iter()
+                        .filter(|(f, _)| {
+                            matches!(
+                                f.as_str(),
+                                "through_steps"
+                                    | "oblique_through_steps"
+                                    | "polygonal_oblique_through_steps"
+                            )
+                        })
+                        .flat_map(|(family, records)| {
+                            records.iter().map(move |r| (family.as_str(), r))
+                        })
+                        .collect();
+                    let expected = if polygonal && slope > 0. {
+                        "polygonal_oblique_through_steps"
+                    } else if slope <= 5e-8 {
+                        "through_steps"
+                    } else if slope >= 3e-5 {
+                        "oblique_through_steps"
+                    } else {
+                        // The inferred frame follows the wall. The opposite stock
+                        // face is now oblique and the step has only level records.
+                        assert!(steps.is_empty(), "{steps:?}");
+                        assert!(
+                            families
+                                .iter()
+                                .any(|(f, r)| f == "step_levels" && !r.is_empty())
+                        );
+                        continue;
+                    };
+                    assert_eq!(
+                        steps.len(),
+                        1,
+                        "polygonal={polygonal}, floor={floor}, slope={slope}: {steps:?}"
+                    );
+                    let (family, record) = steps[0];
+                    assert_eq!(
+                        family, expected,
+                        "polygonal={polygonal}, floor={floor}, slope={slope}"
+                    );
+                    assert_eq!(record["length"], 40.);
+                    if family != "through_steps" {
+                        assert_eq!(record["depth"], 20.);
+                        assert_eq!(
+                            record["at"],
+                            serde_json::json!([py::round_to3(5. + 20. * slope), 10., 20.])
+                        );
+                        assert_eq!(
+                            record["run"],
+                            serde_json::json!([-py::round_to(slope, 6), 0., -1.])
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn shallow_slanted_walls_are_not_principal_supports() {
         for slope in [6e-5, 0.001, 0.05, 0.2] {
