@@ -251,12 +251,62 @@ fn prune_polygon_sides(part: &Part, out: &mut Vec<Occurrence<Chamfer>>) {
     }
 }
 
+/// The box legs of a bevel whose run is a little off its axis, longer first, without the share of
+/// the run's own length that the box adds to them; `None` when the box is right already. As in the
+/// box, each leg is square to a principal axis, so the value does not jump as the tilt goes to zero.
+fn tilted_legs(part: &Part, face: usize, axis: usize, normal: V3) -> Option<[f64; 2]> {
+    let normal = geom::unit(normal)?;
+    let outer = part.outer_edges(face);
+    let mut run = [0.; 3];
+    for wall in part.neighbours(face) {
+        // A pocket or slot in the bevel is no wall of it.
+        if !part
+            .shared_edges(face, wall)
+            .iter()
+            .any(|e| outer.contains(e))
+        {
+            continue;
+        }
+        let Some(n) = super::planes::unit_plane_normal(part, wall)
+            .filter(|_| matches!(part.faces[wall].surface, Surface::Plane { .. }))
+        else {
+            continue;
+        };
+        let Some(along) = geom::unit(geom::cross(normal, n)) else {
+            continue;
+        };
+        // Two walls within `AXIS_ALIGNED_COS` of their axes cannot meet further off the run's axis
+        // than this; anything beyond is an end of the bevel.
+        if along[axis].abs() < (2. * AXIS_ALIGNED_COS * AXIS_ALIGNED_COS - 1.).sqrt() {
+            continue;
+        }
+        if super::oriented_chamfers::principal_run(along) {
+            return None;
+        }
+        run = geom::add(run, geom::scale(along, along[axis].signum()));
+    }
+    let run = geom::unit(run)?;
+    let across = geom::unit(geom::cross(run, normal))?;
+    let (lo, hi) = part.extent_along(&[face], across);
+    let mut legs = (0..3)
+        .filter(|&i| i != axis)
+        .map(|i| (hi - lo) * across[i].abs() / (1. - run[i] * run[i]).sqrt());
+    let (a, b) = (legs.next()?, legs.next()?);
+    Some([a.max(b), a.min(b)])
+}
+
 /// An oblique planar bevel on a convex edge between two axis-aligned walls.
 fn planar(ctx: &Context<'_>, face: usize, tol: f64, max_leg: f64) -> Option<Occurrence<Chamfer>> {
     let part = ctx.part;
-    let bevel = classify_bevel(part, face).ok()?;
+    let mut bevel = classify_bevel(part, face).ok()?;
     let centre = bevel.bounds.centre();
-    if below_minimum(bevel.leg_lo, tol) || bevel.leg_hi > max_leg {
+    if bevel.leg_hi > max_leg {
+        return None;
+    }
+    if let Some([hi, lo]) = tilted_legs(part, face, bevel.edge_axis, bevel.normal) {
+        (bevel.leg_hi, bevel.leg_lo) = (hi, lo);
+    }
+    if below_minimum(bevel.leg_lo, tol) {
         return None;
     }
     let planes = proved_bevel_planes(ctx, face, centre, bevel.edge_axis)?;

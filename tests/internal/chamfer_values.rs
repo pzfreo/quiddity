@@ -247,3 +247,87 @@ fn a_tilted_chamfer_ending_in_fillets_is_one_oriented_chamfer_with_its_own_legs(
         .collect();
     assert_eq!(found, [(3., 3., 45.)]);
 }
+
+/// A 100 x 80 block of the given height with one long edge bevelled by 2 mm, a 1 mm square pocket
+/// in the bevel (which leaves it to the axis-letter chamfers), one side drafted by `draft` and the
+/// whole tilted about x.
+fn pocketed_bevel(length: f64, tilt: f64, draft: f64) -> Part {
+    use quiddity::features::support_patches::polygon_part;
+    let section = [
+        [2., 0.],
+        [100., 0.],
+        [100., 80.],
+        [80. * draft.tan(), 80.],
+        [0., 2.],
+    ];
+    let mut points: Vec<[f64; 3]> = vec![];
+    for z in [0., length] {
+        points.extend(section.map(|[x, y]| [x, y, z]));
+    }
+    // Along the bevel from its first corner, and into the block.
+    let (u, inward) = ([-0.5_f64.sqrt(), 0.5_f64.sqrt()], 0.5_f64.sqrt());
+    for depth in [0., 1.] {
+        for [s, z] in [[1., 5.], [2., 5.], [2., 6.], [1., 6.]] {
+            points.push([2. + s * u[0] + depth * inward, s * u[1] + depth * inward, z]);
+        }
+    }
+    let (s, c) = tilt.sin_cos();
+    let points: Vec<_> = points
+        .into_iter()
+        .map(|[x, y, z]| [x, c * y + s * z, c * z - s * y])
+        .collect();
+    let mut faces: Vec<Vec<usize>> = (0..5)
+        .map(|i| vec![i, (i + 1) % 5, (i + 1) % 5 + 5, i + 5])
+        .collect();
+    faces.push((0..5).rev().collect());
+    faces.push((5..10).collect());
+    let (mouth, floor) = (10, 14);
+    // The section runs back up the bevel, so the pocket's mouth is clockwise seen from outside.
+    for i in 0..4 {
+        let j = (i + 1) % 4;
+        faces.push(vec![mouth + j, mouth + i, floor + i, floor + j]);
+    }
+    faces.push((floor..floor + 4).rev().collect());
+    faces.push((mouth..mouth + 4).collect());
+    let mut p = polygon_part(&points, &faces, true).unwrap();
+    let hole = p.faces.pop().unwrap();
+    p.faces[4].loops.extend(hole.loops);
+    p.solids[0].faces.pop();
+    let p = Part::new(p.faces, p.edges, p.solids);
+    assert!(p.solid_is_geometrically_valid(0));
+    p
+}
+
+/// The box round a tilted bevel also holds some of its run: a 2 mm leg on a 24 mm edge tilted by
+/// 0.01 rad read 2.24, and 4.4 on a 240 mm edge.
+#[test]
+fn a_tilted_edge_does_not_add_its_length_to_the_legs() {
+    let legs = |length, tilt, draft| {
+        let f = quiddity::features::recognise(&pocketed_bevel(length, tilt, draft));
+        assert!(f.oriented_chamfers.is_empty(), "{:?}", f.oriented_chamfers);
+        let [c] = &f.chamfers[..] else {
+            panic!("length {length}, tilt {tilt}: {:?}", f.chamfers)
+        };
+        (c.axis, c.leg1, c.leg2, c.angle)
+    };
+    for draft in [0., 0.02] {
+        let upright = legs(24., 0., draft);
+        if draft == 0. {
+            assert_eq!(upright, ('z', 2., 2., 45.));
+        }
+        for length in [24., 240.] {
+            // 1e-6 is where the tilt starts to count, and 0.05 where the axis letter ends.
+            for tilt in [0., 9e-7, 1.1e-6, 1e-4, -1e-4, 1e-2, -1e-2, 0.04] {
+                // Tilted far enough this way, the long bevel is not found at all.
+                if length == 240. && tilt < -1e-3 {
+                    continue;
+                }
+                assert_eq!(
+                    legs(length, tilt, draft),
+                    upright,
+                    "length {length}, tilt {tilt}, draft {draft}"
+                );
+            }
+        }
+    }
+}
