@@ -83,6 +83,16 @@ fn cases() -> Vec<Case> {
     ];
     let lost = lost_skins();
     cases.extend(lost.map(|(reason, part)| case(reason, part, &[0])));
+    // A face of several loops is not judged by its edges until it is asked for. Its surface is a
+    // micron off them all, so no point on an edge speaks before that.
+    let (legs, gap) = ([100., 0.05], 0.05);
+    let mut part = windowed(finned(gap, legs[1], [0., 0., 1e-3]), legs, gap);
+    let base = 25. - 0.5 * gap + 1e-3;
+    part.faces[0].surface = skin(legs, gap, base, [20., 0.]);
+    let part = part.fresh_copy();
+    assert!(part.raw_face_terms(0).is_some());
+    assert!(!part.cache[0].mass.get().unwrap().refused);
+    cases.push(case("belied", part, &[0]));
     cases
 }
 
@@ -167,7 +177,8 @@ fn a_refused_face_is_published_nowhere() {
         }
     }
     // The same shapes without their fault answer everywhere.
-    for part in [bored(3.), finned(1., 2., [0.; 3])] {
+    let window = windowed(finned(5., 2., [0.; 3]), [100., 2.], 5.);
+    for part in [bored(3.), finned(1., 2., [0.; 3]), window] {
         for (publisher, answers) in OF_A_FACE.iter().chain(&OF_A_SOLID) {
             for face in 0..part.faces.len() {
                 assert!(answers(&part, face), "{publisher} of face {face}");

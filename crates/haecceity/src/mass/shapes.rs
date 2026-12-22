@@ -180,7 +180,8 @@ pub(super) fn loose_rim(legs: [f64; 2], gap: f64, base: f64, stray: V3) -> Curve
 }
 
 /// A block 50 x 20 x 50 with a fin 50 long on its front, `gap` thick, whose skin is one folded
-/// face, face 0, one of its long edges [loose](loose_rim). Above the fin the front stands `short` forward, so that leg is shorter.
+/// face, face 0, one of its long edges [loose](loose_rim). Above the fin the front stands `short`
+/// forward, so that leg is shorter.
 pub(super) fn finned(gap: f64, short: f64, stray: V3) -> Part {
     let (legs, width, high) = ([100., short], 20., 50.);
     let base = 0.5 * (high - gap);
@@ -218,6 +219,45 @@ pub(super) fn finned(gap: f64, short: f64, stray: V3) -> Part {
     uses.push((far, false));
     uses.extend([(0, 1), (1, 2)].map(|(i, j)| s.line(b[i], b[j], 0.)));
     s.flat([b[2], b[3], b[1]], uses);
+    s.closed()
+}
+
+/// `part` with a window, 0.2 mm by 0.08, cut in the lower leg of its face 0, a [`skin`] of
+/// `legs` and `gap`, and filled again by a last face of the same surface: face 0 has two loops,
+/// the solid is the same.
+pub(super) fn windowed(part: Part, legs: [f64; 2], gap: f64) -> Part {
+    let Part {
+        mut faces, edges, ..
+    } = part;
+    let points = edges.iter().map(|e| e.vertices.0.max(e.vertices.1)).max();
+    let mut s = Shell {
+        points: vec![[f64::NAN; 3]; points.unwrap() + 1],
+        edges,
+        ..Default::default()
+    };
+    let base = 25. - 0.5 * gap;
+    let (from, to) = (0.3, 0.301);
+    let mut along = |y: f64| {
+        // The parabola between the two parameters: its poles are its blossom's values.
+        let q = fold(legs, gap, base, y);
+        let mix = |a: V3, b: V3, t: f64| geom::add(geom::scale(a, 1. - t), geom::scale(b, t));
+        let pole = |t: f64, u: f64| mix(mix(q[0], q[1], t), mix(q[1], q[2], t), u);
+        let poles = vec![pole(from, from), pole(from, to), pole(to, to)];
+        let ends = [poles[0], poles[2]];
+        (s.edge(spline(2, poles), 0., 1.), ends)
+    };
+    let ((near, a), (far, b)) = (along(8.), along(8.2));
+    let rim: Uses = vec![
+        s.line(a[0], b[0], 0.),
+        (far, true),
+        s.line(b[1], a[1], 0.),
+        (near, false),
+    ];
+    let hole = rim.iter().rev().map(|&(edge, way)| (edge, !way)).collect();
+    faces[0].loops.push(Loop::new(hole));
+    s.face(faces[0].surface.clone(), vec![rim]);
+    faces.append(&mut s.faces);
+    s.faces = faces;
     s.closed()
 }
 
