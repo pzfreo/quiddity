@@ -151,13 +151,16 @@ fn volume_ignores_placement_when_faces_do_not_close() {
 }
 
 /// A cylinder's top cap tilted off its rim circle, up to 0.1 mm at 0.01 rad. Strips close it, but
-/// at 0.01 rad they are 1/471 of its area, four times what they may be, and the volume is refused
-/// wherever the solid is placed; at 0.002 rad they are 1/2,356, and it is published.
+/// at 0.01 rad they are 1/471 of its area, just over the 1/500 they may be, and the volume is
+/// refused wherever the solid is placed, as at 0.02 rad, 1/236; at 0.009 and 0.002 rad they are
+/// 1/523 and 1/2,356, and it is published.
 #[test]
 fn a_tilted_cap_is_refused_alike_in_every_placement() {
     let text = std::fs::read_to_string(common::fixtures().join("rejected_cylinder.step")).unwrap();
     for (tilted, published) in [
+        ("#46 = DIRECTION('',(0.0199986667,0.,0.9998000067));", false),
         ("#46 = DIRECTION('',(0.0099998333,0.,0.99995));", false),
+        ("#46 = DIRECTION('',(0.0089998785,0.,0.9999595003));", true),
         ("#46 = DIRECTION('',(0.0019999987,0.,0.999998));", true),
     ] {
         let text = text.replace("#46 = DIRECTION('',(0.,0.,1.));", tilted);

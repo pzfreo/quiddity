@@ -82,13 +82,13 @@ const EXCUSED_STRIPS: f64 = 1e-5;
 /// wider opening is a surface that is missing or misplaced, and strips that close it entirely
 /// leave nothing for the other rules to see: blades whose mouth is a plane off its own edges.
 ///
-/// The value is the owner's: 1/2,000, or this where that costs a real part its answer, and it
-/// does. Thin sheets that cross themselves lean on it alone, for their strips move no volume: of 68
-/// made up, 12% to 60% wrong, 26 are published at 1/2,000, 42 at this and 52 at 1/500. Do not
-/// loosen it without measuring those again.
-pub(super) const WIDE_STRIPS: f64 = 1e-3;
-/// The same for one shell of a solid, of its own area: a cavity's volume is then open by up to
-/// 0.17%. A right part has a cavity of 27 mm³ at 6.7e-4.
+/// The value was chosen by the owner, on 22 December 2026: a stricter one costs sound real parts
+/// their answer. Thin sheets that cross themselves lean on it alone, for their strips move no
+/// volume: of 68 made up, 12% to 60% wrong, 26 are published at 1/2,000, 42 at 1/1,000 and 52 at
+/// this. Do not loosen it without asking the owner and measuring those again.
+pub(super) const WIDE_STRIPS: f64 = 2e-3;
+/// The same for one shell of a solid, of its own area, and stricter: a cavity's volume is then
+/// open by up to 0.17%. A right part has a cavity of 27 mm³ at 6.7e-4.
 pub(super) const WIDE_STRIPS_OF_A_SHELL: f64 = 1e-3;
 /// Nor may applied strips move the volume by more than this share of it. They can close a shell
 /// on its wrong side, which leaves nothing open: a thin blade with a corner 0.001 mm off its skin
