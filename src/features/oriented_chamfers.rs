@@ -166,16 +166,17 @@ fn pair(
     };
     let ((ends1, dir1), (ends2, dir2)) = (ends(edge1)?, ends(edge2)?);
     let prefer_letter = if principal_sine(run) <= smooth_arc_chord() {
+        // With no tilt in either edge or the plane intersection, only
+        // the letter detector can claim the bevel. Its exclusions keep
+        // rolled polygon flats from becoming one another's chamfers.
+        if principal_run(run) && principal_run(dir1) && principal_run(dir2) {
+            return None;
+        }
         let agree = d.abs() <= SMOOTH_ARC_GAP
             && [dir1, dir2].iter().all(|&dir| {
                 dot(normal1, dir).abs() <= SMOOTH_ARC_GAP
                     && dot(normal2, dir).abs() <= SMOOTH_ARC_GAP
             });
-        // Ordinary principal walls with no disputed tilt belong to the
-        // axis-letter detector, including its polygon-side exclusions.
-        if agree && principal_run(run) && principal_run(normal1) && principal_run(normal2) {
-            return None;
-        }
         !agree || principal_run(run) || principal_run(dir1) || principal_run(dir2)
     } else {
         false
