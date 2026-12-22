@@ -3361,6 +3361,61 @@ fn a_face_shrunk_to_a_point_has_no_area() {
     assert_eq!(part.face_mass(0).map(|m| m[0]), Some(0.));
 }
 
+/// The legs of a bent sheet of different length: the edges bound `short` × 20 mm² across the
+/// mouth, just what a walk out and back on one leg leaves. Main: 40 mm² for 1980 at 2 mm.
+/// Asked for the moments first or the mass first, the answer is one.
+#[test]
+fn these_uneven_hairpins_are_measured_whole_or_refused() {
+    use haecceity::nurbs::{NurbsCurve, NurbsSurface};
+    // By fine integration of the profile's length, times 20 mm.
+    for (gap, short, area) in [
+        (0.05, 10., 1_905.264_4),
+        (0.04, 2., 1_980.202_8),
+        (0.04, 0.5, 1_995.013_3),
+        (0.02, 20., 1_822.222_5),
+    ] {
+        let profile = [[0., 0.], [100., gap / 2.], [short, gap]];
+        let at = |i: usize, y: f64| [profile[i][0], y, profile[i][1]];
+        let knots = || vec![0., 0., 0., 1., 1., 1.];
+        let net = (0..3).map(|i| vec![at(i, 0.), at(i, 20.)]).collect();
+        let ones = vec![vec![1.; 2]; 3];
+        let skin = NurbsSurface::new(2, 1, net, ones, knots(), vec![0., 0., 1., 1.]).unwrap();
+        // `off`: the bend at y = 0 leaves the sheet, so that no whole patch stands in.
+        let sheet = |first: usize, off: f64| {
+            let bend = |y: f64, off: f64| {
+                let mut points: Vec<_> = (0..3).map(|i| at(i, y)).collect();
+                points[1][1] -= off;
+                geom::Curve::Nurbs(NurbsCurve::new(2, points, vec![1.; 3], knots()).unwrap())
+            };
+            let mut edges = vec![
+                (bend(0., off), true),
+                unit_line(at(2, 0.), at(2, 20.)),
+                (bend(20., 0.), false),
+                unit_line(at(0, 20.), at(0, 0.)),
+            ];
+            edges.rotate_left(first);
+            spline_with_edges(skin.clone(), edges)
+        };
+        for first in 0..4 {
+            let whole = sheet(first, 0.);
+            let got = whole.face_mass(0).unwrap()[0];
+            assert!(
+                (got / area - 1.).abs() < 1e-7,
+                "{gap} {short} {first}: {got}"
+            );
+            assert_eq!(whole.face_moments(0).unwrap().area, got);
+            for moments_first in [false, true] {
+                let part = sheet(first, 1e-3);
+                if moments_first {
+                    assert_eq!(part.face_moments(0), None, "{gap} {short} {first}");
+                }
+                assert_eq!(part.face_mass(0), None, "{gap} {short} {first}");
+                assert_eq!(part.face_moments(0), None, "{gap} {short} {first}");
+            }
+        }
+    }
+}
+
 fn synthetic(name: &str) -> haecceity::Part {
     let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     read_step_file(&fixtures.join(name)).unwrap()

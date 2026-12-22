@@ -1581,6 +1581,40 @@ struct WireArea {
     rounding: f64,
 }
 
+thread_local! {
+    /// While a spline face's mass is being published, what the walk of each (loop, edge) adds
+    /// by its feet and would add by others exactly on the edge, node by node: the differences'
+    /// sizes in area and in flux ([`Part::witness`]).
+    static WITNESS: RefCell<Option<Witness>> = const { RefCell::new(None) };
+}
+
+type Witness = HashMap<(usize, usize), [f64; 2]>;
+
+/// A new attempt at a face's integral starts: what a rejected one's walk showed is not its.
+fn forget_witness() {
+    WITNESS.with_borrow_mut(|all| {
+        if let Some(all) = all {
+            all.clear();
+        }
+    });
+}
+
+/// Run a publication of a face's mass, returning what its walk's witness saw. A face
+/// published meanwhile (a sphere reads a neighbour) has its own.
+fn witnessed<T>(on: bool, run: impl FnOnce() -> T) -> (T, [f64; 2]) {
+    struct Restore(Option<Witness>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            WITNESS.set(self.0.take());
+        }
+    }
+    let _restore = Restore(WITNESS.replace(on.then(HashMap::new)));
+    let out = run();
+    let seen = WITNESS.take().unwrap_or_default();
+    let sum = |k: usize| seen.values().map(|x| x[k]).sum();
+    (out, [sum(0), sum(1)])
+}
+
 fn stall_tolerance((lo, hi): (V3, V3)) -> f64 {
     // A converged foot can lose precision when the patch is far from the origin.
     let scale = lo
@@ -2855,12 +2889,22 @@ impl Part {
         // attempts here. Only a refusal can select the rectangle fallback.
         let (mass, recorded) = net::recording(face, || {
             let spline = fc.surface.chart().is_some();
-            let mut mass = watch_feet(integrate);
+            let (mut mass, [area, flux]) = witnessed(spline, || watch_feet(integrate));
             mass.refused = mass.terms.is_some_and(|terms| {
+                // Within the face's error budget; the flux on the scale of its size.
+                let budget = 1e-9 * terms[0];
+                let strayed = || {
+                    let size = fc.surface.chart().map_or(0., |s| {
+                        let (lo, hi) = s.control_bounds();
+                        geom::dist(lo, hi)
+                    });
+                    !(area <= budget && flux <= budget * size)
+                };
                 spline
-                    && fc.loops.len() == 1
-                    && !self.measured_on_file_curves(face, mass.method)
-                    && self.belies_its_edges(face, terms, &[1.])
+                    && (strayed()
+                        || fc.loops.len() == 1
+                            && !self.measured_on_file_curves(face, mass.method)
+                            && self.belies_its_edges(face, terms, &[1.]))
             });
             // The whole patch (always of one loop) has no feet to doubt, but its edges judge it
             // too, even where the file gives every edge's curve.
@@ -2952,7 +2996,8 @@ impl Part {
     /// that ran out and back on one leg of a sheet bent like a hairpin leaves next to no area,
     /// far less than its edges bound, where the legs are of one length. Edges may lie off their
     /// surface, and need not close the wire: a coarse test, on what the feet cannot show. Legs of
-    /// different lengths pass it: their edges bound no more than the walk measured. `sides` turns each loop; the whole wire is taken either
+    /// different lengths pass it: their edges bound no more than the walk measured
+    /// ([`Self::witness`] is for those). `sides` turns each loop; the whole wire is taken either
     /// way round, for a file may list a loop against its face.
     fn belies_its_edges(&self, face: usize, [area, _, x, y, z]: [f64; 5], sides: &[f64]) -> bool {
         if self.faces[face].surface.chart().is_none() {
@@ -3036,6 +3081,37 @@ impl Part {
             open,
             rounding: f64::EPSILON * reach.get() * length,
         })
+    }
+
+    /// Another foot of an edge's point (with the edge's velocity there), and how it moves, where
+    /// the walk's own foot `q` misses it (#815). A seeded search may settle up to 0.05 mm away,
+    /// on another leg of a sheet bent closer than that, while a point of the surface lies on
+    /// the edge ([`on_edge`]), or within the file's own uncertainty where the walk's does not.
+    /// It never enters an area: [`Self::boundary_integral`] sums, without signs, how much more
+    /// or less the walk's nodes would add by it, one node to a panel. A wrong stretch between
+    /// two such nodes is not seen.
+    fn witness(
+        &self,
+        surface: &Surface,
+        spans: (f64, f64),
+        precision: f64,
+        (point, tangent): (V3, V3),
+        q: (f64, f64),
+    ) -> Option<((f64, f64), (f64, f64))> {
+        let chart = surface.chart()?;
+        if geom::dist(chart.value(q.0, q.1), point) <= precision {
+            return None;
+        }
+        let on = |tolerance| on_edge(surface, spans, point, q, tolerance);
+        let mut other = on(stall_tolerance(chart.control_bounds()));
+        if other == q {
+            other = on(self.file_uncertainty().unwrap_or(1e-7));
+        }
+        if other == q {
+            return None;
+        }
+        let velocity = uv_velocity(surface, spans, other.0, other.1, point, tangent);
+        Some((other, velocity))
     }
 
     fn face_mass_origin(&self, face: usize) -> Option<V3> {
@@ -3282,6 +3358,7 @@ impl Part {
         observed: &mut Option<FaceMass>,
         remember: bool,
     ) -> Option<[f64; N]> {
+        forget_witness();
         // A moment query can arrive first, or request a translated carrier.
         // Reuse a proven point boundary or rectangle selected by canonical mass.
         if let Some(mass) = self.cache[face].mass.get() {
@@ -4298,6 +4375,7 @@ impl Part {
         let cut_cache = cut_cache.as_ref();
         // One rule per panel; then again, refining where needed, for a loop with a panel
         // unresolved at the scale of the whole face's terms.
+        forget_witness();
         let mut passes = Vec::with_capacity(loops.len());
         for &i in &loops {
             if let Some((outer, dir, sum)) = exterior
@@ -4313,7 +4391,7 @@ impl Part {
                 (&lines, &steps[i]),
                 &term,
                 (None, rule, cut_cache),
-                (u_ref, inner_v),
+                (u_ref, reference, inner_v),
             )?);
         }
         let stepped: Vec<bool> = steps
@@ -4386,7 +4464,7 @@ impl Part {
                             },
                             cut_cache,
                         ),
-                        (u_ref, inner_v),
+                        (u_ref, reference, inner_v),
                     )?;
                     if refined.1 > mass_floor {
                         *observed = Some(FaceMass::legacy(None));
@@ -4448,7 +4526,7 @@ impl Part {
                         },
                         cut_cache,
                     ),
-                    (u_ref, inner_v),
+                    (u_ref, reference, inner_v),
                 )?;
                 // A panel still unresolved at the floor after the deepest halving leaves the
                 // area unknown to that scale: refused rather than reported as if exact.
@@ -4728,7 +4806,8 @@ impl Part {
     /// swept parameter area is ∮ (u − `u_ref`) dv, measured from the inner integral's reference
     /// as the terms are: where the foot point jumps along a collapsed side u = `u_ref` (its v
     /// undetermined there), neither counts the jump.
-    /// `inner_v` says the inner integral runs along v, so that the terms vary piecewise with u.
+    /// `inner_v` says the inner integral runs along v, so that the terms vary piecewise with u;
+    /// it starts at `inner_ref`.
     fn boundary_integral<const N: usize>(
         &self,
         (face, boundary, recentre): (usize, Option<&DeclaredBoundary>, Option<V3>),
@@ -4736,7 +4815,7 @@ impl Part {
         (lines, steps): (&[(bool, f64)], &[Option<PoleStep>]),
         term: &dyn Fn(f64, f64, f64, f64, f64) -> Option<[f64; N]>,
         (floor, rule, cut_cache): (Option<f64>, IntegralRule, Option<&RefCell<CutCache>>),
-        (u_ref, inner_v): (f64, bool),
+        (u_ref, inner_ref, inner_v): (f64, f64, bool),
     ) -> Option<(Panel<f64, N>, Estimate)> {
         debug_assert!(rule.observe_mass.is_none() || floor.is_none());
         let mut mass_estimate: Estimate = (0.0, 0.0);
@@ -5227,6 +5306,9 @@ impl Part {
             };
             // Nodes are visited in walking order, so periodic parameters unwrap node by node.
             let mut edge_mass: Estimate = (0.0, 0.0);
+            // Each panel's ends and its middle node, where the witness looks.
+            let watched = trim.is_none() && WITNESS.with_borrow(Option::is_some);
+            let middles = RefCell::new(Vec::new());
             let mut eval = |walk: Walk, a: f64, b: f64, locate_kinks: bool| {
                 let mut met: Vec<(f64, (f64, f64))> =
                     Vec::with_capacity(if locate_kinks { 21 } else { 0 });
@@ -5234,8 +5316,11 @@ impl Part {
                     walk,
                     a,
                     b,
-                    |walk, t, _, weight| {
+                    |walk, t, x, weight| {
                         let ((u, v), (du, dv)) = node(walk, t)?;
+                        if watched && x == 0. {
+                            middles.borrow_mut().push(((a, b), t, (u, v), (du, dv)));
+                        }
                         walk.swept += weight * (u - u_ref) * dv;
                         if locate_kinks {
                             met.push((t, (u, v)));
@@ -5451,6 +5536,51 @@ impl Part {
                 }
             }
             let (sum, excess, size, walk) = adaptive(&cuts, walk, floor, true, &mut eval)?;
+            if watched {
+                let origin = self.face_mass_origin(face)?;
+                let origin = recentre.map_or(origin, |centre| geom::sub(origin, centre));
+                let adds = |(u, v): (f64, f64), (du, dv): (f64, f64)| {
+                    let (weight, span, end) = if inner_v {
+                        (-du, spans.1, v)
+                    } else {
+                        (dv, spans.0, u)
+                    };
+                    if weight == 0. {
+                        return Some([0.; 2]);
+                    }
+                    let line = surface_cuts(surface, span, inner_v, inner_ref, end)?;
+                    let sum = integrate(&line, |s| {
+                        let (u, v) = wrap(if inner_v { (u, s) } else { (s, v) });
+                        let (p, su, sv) = point_and_partials(surface, u, v);
+                        let n = geom::cross(su, sv);
+                        Some([geom::norm(n), geom::dot(geom::sub(p, origin), n)])
+                    })?;
+                    Some(sum.map(|y| weight * y))
+                };
+                let middles = middles.borrow();
+                let mut seen = [0.; 2];
+                for (j, &((a, b), t, q, velocity)) in middles.iter().enumerate() {
+                    // A panel halved afterwards is followed by its first piece, as
+                    // [`adaptive`] visits them. In another order it would count as well, and
+                    // refuse more.
+                    if middles.get(j + 1).is_some_and(|next| next.0.0 == a) {
+                        continue;
+                    }
+                    let point = (curve.value(t), curve.derivative(t));
+                    let found = self.witness(surface, spans, precision, point, wrap(q));
+                    let Some((other, moves)) = found else {
+                        continue;
+                    };
+                    let both = adds(q, velocity).zip(adds(unwrap(other, q), moves));
+                    for k in 0..2 {
+                        let miss = both.map_or(f64::INFINITY, |(own, other)| {
+                            ((other[k] - own[k]) * (b - a)).abs()
+                        });
+                        seen[k] += if miss.is_nan() { f64::INFINITY } else { miss };
+                    }
+                }
+                WITNESS.with_borrow_mut(|all| all.as_mut().map(|all| all.insert((i, k), seen)));
+            }
             mass_estimate.0 = mass_estimate.0.max(edge_mass.0);
             mass_estimate.1 += edge_mass.1;
             add((sum, excess, size, walk.swept));
