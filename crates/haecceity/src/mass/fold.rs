@@ -6,16 +6,25 @@
 //! between the side of a panel and the first quadrature node, two rules can
 //! agree on the same wrong area.
 use super::*;
-use crate::nurbs::{NurbsCurve, NurbsSurface};
+use crate::nurbs::{MAX_DEGREE, NurbsCurve, NurbsSurface};
+use std::borrow::Cow;
 
 type Net<T> = Vec<Vec<T>>;
 
-fn binomials(n: usize) -> Vec<f64> {
-    let mut row = vec![1.];
-    for k in 0..n {
-        row.push(row[k] * (n - k) as f64 / (k + 1) as f64);
-    }
-    row
+/// Row n of Pascal's triangle, up to the degree of a rational cell's normal.
+fn binomials(n: usize) -> &'static [f64] {
+    static ROWS: OnceLock<Vec<Vec<f64>>> = OnceLock::new();
+    let rows = ROWS.get_or_init(|| {
+        let row = |n: usize| {
+            let mut row = vec![1.];
+            for k in 0..n {
+                row.push(row[k] * (n - k) as f64 / (k + 1) as f64);
+            }
+            row
+        };
+        (0..=3 * MAX_DEGREE).map(row).collect()
+    });
+    &rows[n]
 }
 
 /// The Bernstein coefficients of a product of two tensor polynomials.
@@ -153,15 +162,13 @@ pub(super) enum Fold {
 /// N is per unit of the cell's own [0, 1] x [0, 1]. In the parameters of a
 /// surface whose knot spans there are a and b wide, Su x Sv is N / (a b).
 pub(super) struct Normals {
-    net: Net<V3>,
+    whole: Panel,
     round_off: f64,
-    /// The weights, unless they are equal, and their round-off.
-    weights: Option<(Net<f64>, f64)>,
-    /// Whether the sides u = 0, u = 1, v = 0 and v = 1 are single points.
-    poles: [bool; 4],
+    /// The round-off of the weights.
+    weight_error: f64,
     /// Twice a bound on the area of the whole cell, from [`thin`].
     thin: f64,
-    /// The panel of the cell that `net` covers.
+    /// The panel of the cell that `whole` covers.
     frame: [f64; 4],
     /// The smallest weight cubed: |Su x Sv| <= |w^3 N| / light.
     light: f64,
@@ -183,10 +190,13 @@ impl Normals {
     /// `patch::local_cell` makes it, whatever its spans were in the surface.
     pub(super) fn new(cell: &NurbsSurface) -> Self {
         Self::coefficients(cell, [0.; 2]).unwrap_or(Self {
-            net: vec![vec![[f64::NAN; 3]]],
+            whole: Panel {
+                net: vec![vec![[f64::NAN; 3]]],
+                weights: None,
+                poles: [false; 4],
+            },
             round_off: f64::INFINITY,
-            weights: None,
-            poles: [false; 4],
+            weight_error: 0.,
             thin: f64::INFINITY,
             frame: [0., 0., 1., 1.],
             light: 0.,
@@ -210,28 +220,40 @@ impl Normals {
                     .collect::<Vec<_>>(),
             )
         };
-        let rows = cell
-            .control_points
-            .iter()
-            .zip(&cell.weights)
-            .map(|(r, w)| {
-                let w = if rational {
-                    w.clone()
-                } else {
-                    vec![1.; w.len()]
-                };
-                bezier(cell.degree_v, r.clone(), w, &cell.knots_v)
-            })
-            .collect::<Option<Vec<_>>>()?;
-        let mut a: Net<V3> = vec![vec![[0.; 3]; rows[0].len()]; rows.len()];
-        let mut w = vec![vec![1.; rows[0].len()]; rows.len()];
-        for j in 0..rows[0].len() {
-            let (points, weights) = rows.iter().map(|r| r[j]).unzip();
-            let column = bezier(cell.degree_u, points, weights, &cell.knots_u)?;
-            for (i, (p, z)) in column.into_iter().enumerate() {
-                (a[i][j], w[i][j]) = (geom::scale(p, z), z);
+        let is_bezier = |k: &[f64], p: usize| {
+            k[..=p].iter().all(|&x| x == 0.) && k[p + 1..].iter().all(|&x| x == 1.)
+        };
+        let ready = !rational
+            && is_bezier(&cell.knots_u, cell.degree_u)
+            && is_bezier(&cell.knots_v, cell.degree_v);
+        let (a, w) = if ready {
+            let ones = vec![vec![1.; cell.degree_v + 1]; cell.degree_u + 1];
+            (cell.control_points.clone(), ones)
+        } else {
+            let rows = cell
+                .control_points
+                .iter()
+                .zip(&cell.weights)
+                .map(|(r, w)| {
+                    let w = if rational {
+                        w.clone()
+                    } else {
+                        vec![1.; w.len()]
+                    };
+                    bezier(cell.degree_v, r.clone(), w, &cell.knots_v)
+                })
+                .collect::<Option<Vec<_>>>()?;
+            let mut a: Net<V3> = vec![vec![[0.; 3]; rows[0].len()]; rows.len()];
+            let mut w = vec![vec![1.; rows[0].len()]; rows.len()];
+            for j in 0..rows[0].len() {
+                let (points, weights) = rows.iter().map(|r| r[j]).unzip();
+                let column = bezier(cell.degree_u, points, weights, &cell.knots_u)?;
+                for (i, (p, z)) in column.into_iter().enumerate() {
+                    (a[i][j], w[i][j]) = (geom::scale(p, z), z);
+                }
             }
-        }
+            (a, w)
+        };
         let largest = |n: &Net<V3>| {
             n.iter()
                 .flatten()
@@ -298,12 +320,16 @@ impl Normals {
             ends(&transposed(&cell.control_points)),
         );
         let light = w.iter().flatten().copied().fold(f64::INFINITY, f64::min);
+        let vectors = |r: &Vec<f64>| r.iter().map(|&w| [w, 0., 0.]).collect();
         Some(Self {
-            net,
+            whole: Panel {
+                net,
+                weights: rational.then(|| w.iter().map(vectors).collect()),
+                poles: [u0, u1, v0, v1],
+            },
             round_off,
+            weight_error: error_w,
             light: light.powi(3),
-            weights: rational.then_some((w, error_w)),
-            poles: [u0, u1, v0, v1],
             thin: thin(cell),
             frame: [0., 0., 1., 1.],
         })
@@ -398,7 +424,11 @@ impl Normals {
         }
     }
 
-    fn on(&self, [u, v, width, height]: [f64; 4]) -> Option<Panel> {
+    fn on(&self, panel: [f64; 4]) -> Option<Cow<'_, Panel>> {
+        if panel == self.frame {
+            return Some(Cow::Borrowed(&self.whole));
+        }
+        let [u, v, width, height] = panel;
         let [u0, v0, w, h] = self.frame;
         let [u, v, width, height] = [(u - u0) / w, (v - v0) / h, width / w, height / h];
         // The ends may be a rounding past 1.
@@ -408,11 +438,6 @@ impl Normals {
         if !(inside(u, width) && inside(v, height) && width.max(height) > 0.) {
             return None;
         }
-        let vector = |n: &Net<f64>| -> Net<V3> {
-            n.iter()
-                .map(|r| r.iter().map(|&w| [w, 0., 0.]).collect())
-                .collect()
-        };
         let part = |net: Net<V3>, start: f64, size: f64| {
             if size == 0. {
                 return vec![row_at(&net, start)];
@@ -432,17 +457,17 @@ impl Normals {
             }
             transposed(&part(transposed(&net), v, height))
         };
-        let [u0, u1, v0, v1] = self.poles;
-        Some(Panel {
-            net: cut(self.net.clone()),
-            weights: self.weights.as_ref().map(|(w, _)| cut(vector(w))),
+        let [u0, u1, v0, v1] = self.whole.poles;
+        Some(Cow::Owned(Panel {
+            net: cut(self.whole.net.clone()),
+            weights: self.whole.weights.clone().map(cut),
             poles: [
                 u0 && u == 0.,
                 u1 && u + width >= 1.,
                 v0 && v == 0.,
                 v1 && v + height >= 1.,
             ],
-        })
+        }))
     }
 
     /// Whether each part of the panel is free, down to eighths of it.
@@ -562,7 +587,8 @@ impl Normals {
         let [u0, u1, v0, v1] = p.poles;
         // The most that round-off allows for the length of a coefficient,
         // and the least for its part along the axis.
-        let mut size = vec![vec![0.; last_v + 1]; last_u + 1];
+        let columns = last_v + 1;
+        let mut size = vec![0.; (last_u + 1) * columns];
         let mut along = size.clone();
         let mut flat = p.weights.is_none();
         for (i, row) in p.net.iter().enumerate() {
@@ -575,15 +601,16 @@ impl Normals {
                 if lost {
                     return Fold::Unknown;
                 }
-                size[i][j] = geom::norm(n) + self.round_off;
-                along[i][j] = geom::dot(n, axis) - self.round_off;
+                let at = i * columns + j;
+                size[at] = geom::norm(n) + self.round_off;
+                along[at] = geom::dot(n, axis) - self.round_off;
                 // Across the axis by less than 1e-6: the density is N . d to
                 // 1e-12.
                 let across = geom::norm(geom::sub(n, geom::scale(axis, geom::dot(n, axis))));
-                flat &= across + self.round_off <= 1e-6 * along[i][j];
+                flat &= across + self.round_off <= 1e-6 * along[at];
             }
         }
-        let pairs = || along.iter().flatten().zip(size.iter().flatten());
+        let pairs = || along.iter().zip(&size);
         if pairs().all(|(_, &s)| s == 0.) {
             return Fold::Unknown;
         }
@@ -591,15 +618,17 @@ impl Normals {
             return Fold::Unproven;
         }
         let radius = [reach(last_u), reach(last_v)];
-        let sides = flat || dominated(&size, &along, radius);
-        let weights = p.weights.as_ref().zip(self.weights.as_ref());
-        let weights = weights.is_none_or(|(net, &(_, error))| {
-            let shifted = |by: f64| -> Net<f64> {
-                net.iter()
-                    .map(|r| r.iter().map(|w| w[0] + by).collect())
-                    .collect()
-            };
-            dominated(&shifted(error), &shifted(-error), radius)
+        let shape = [last_u, last_v];
+        let at = |i, j| i * columns + j;
+        let sides = flat || dominated(shape, |i, j| (size[at(i, j)], along[at(i, j)]), radius);
+        let weights = p.weights.as_ref().is_none_or(|w| {
+            let error = self.weight_error;
+            let shape = [w.len() - 1, w[0].len() - 1];
+            dominated(
+                shape,
+                |i, j| (w[i][j][0] + error, w[i][j][0] - error),
+                radius,
+            )
         });
         if sides && weights {
             Fold::Proven
@@ -656,6 +685,7 @@ fn thin(cell: &NurbsSurface) -> f64 {
 }
 
 /// The part of a cell on one panel.
+#[derive(Clone)]
 struct Panel {
     net: Net<V3>,
     /// In the first coordinate.
@@ -694,31 +724,30 @@ impl Panel {
 }
 
 /// Whether the first row that isn't zero at each of the four sides dominates
-/// those behind it as far as the radius, which is that in u and in v.
-fn dominated(size: &Net<f64>, along: &Net<f64>, radius: [f64; 2]) -> bool {
-    let side = |size: &[&Vec<f64>], along: &[&Vec<f64>], radius: f64| {
-        let c = binomials(size.len() - 1);
-        let first = size.iter().position(|r| r.iter().any(|&s| s > 0.));
-        first.is_some_and(|f| {
-            (0..size[f].len()).all(|j| {
-                let behind: f64 = (f + 1..size.len())
-                    .map(|i| c[i] / c[f] * radius.powi((i - f) as i32) * size[i][j])
-                    .sum();
-                behind <= 0.4 * along[f][j]
+/// those behind it as far as the radius, which is that in u and in v. `at`
+/// gives a coefficient's size and its part along the axis.
+fn dominated(
+    [last_u, last_v]: [usize; 2],
+    at: impl Fn(usize, usize) -> (f64, f64),
+    radius: [f64; 2],
+) -> bool {
+    let side =
+        |last: usize, across: usize, radius: f64, at: &dyn Fn(usize, usize) -> (f64, f64)| {
+            let c = binomials(last);
+            let first = (0..=last).find(|&i| (0..=across).any(|j| at(i, j).0 > 0.));
+            first.is_some_and(|f| {
+                (0..=across).all(|j| {
+                    let behind: f64 = (f + 1..=last)
+                        .map(|i| c[i] / c[f] * radius.powi((i - f) as i32) * at(i, j).0)
+                        .sum();
+                    behind <= 0.4 * at(f, j).1
+                })
             })
-        })
-    };
-    let across = (transposed(size), transposed(along));
-    [(size, along, radius[0]), (&across.0, &across.1, radius[1])]
-        .into_iter()
-        .all(|(size, along, radius)| {
-            let (mut size, mut along): (Vec<_>, Vec<_>) =
-                (size.iter().collect(), along.iter().collect());
-            let start = side(&size, &along, radius);
-            size.reverse();
-            along.reverse();
-            start && side(&size, &along, radius)
-        })
+        };
+    side(last_u, last_v, radius[0], &|i, j| at(i, j))
+        && side(last_u, last_v, radius[0], &|i, j| at(last_u - i, j))
+        && side(last_v, last_u, radius[1], &|i, j| at(j, i))
+        && side(last_v, last_u, radius[1], &|i, j| at(j, last_v - i))
 }
 
 #[cfg(test)]
