@@ -737,6 +737,213 @@ mod loop_start_tests {
     }
 
     #[test]
+    fn one_nonprincipal_edge_allows_a_rolled_chamfer_without_a_letter() {
+        // Only the second edge crosses the principal limit. Its noise
+        // exceeds the strict agreement test, so the missing letter matters.
+        let part = rolled_tab(2., 9.99e-7, [0., 3e-9]);
+        let records = published_chamfers(&part);
+        assert!(records[0]["axis"].is_array());
+        assert!(records.iter().all(|r| r == &records[0]));
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Bar {
+        Regular(usize),
+        FourBreaks,
+        OneBreak,
+    }
+
+    // The wider plate fixes the principal frame. The bar either stands on the
+    // plate or sits 2 mm above it as a second solid. Only the one-break test
+    // also clips a corner of the plate, giving it a separate axis-letter claim.
+    fn plated_bar(
+        shape: Bar,
+        tilt: f64,
+        noise: f64,
+        separate: bool,
+    ) -> (Part, std::ops::Range<usize>) {
+        use crate::features::support_patches::polygon_part;
+        use crate::kernel::brep::Solid;
+        let mut plate = vec![[-40., -30.], [40., -30.], [40., 30.], [-40., 30.]];
+        let section = match shape {
+            Bar::OneBreak => {
+                plate[0] = [-38., -30.];
+                plate.push([-40., -28.]);
+                // The opposite shoulder keeps the virtual corner inside
+                // the bar's own bounds even when it is a separate solid.
+                vec![
+                    [8., 6.],
+                    [6., 8.],
+                    [-4., 8.],
+                    [-4., 14.],
+                    [-8., 14.],
+                    [-8., -8.],
+                    [8., -8.],
+                ]
+            }
+            Bar::FourBreaks => vec![
+                [8., 4.],
+                [4., 8.],
+                [-4., 8.],
+                [-8., 4.],
+                [-8., -4.],
+                [-4., -8.],
+                [4., -8.],
+                [8., -4.],
+            ],
+            Bar::Regular(n) => (0..n)
+                .map(|i| {
+                    let (y, x) = (std::f64::consts::TAU * i as f64 / n as f64).sin_cos();
+                    [8. * x, 8. * y]
+                })
+                .collect(),
+        };
+        let (s, c) = 20_f64.to_radians().sin_cos();
+        let mut points = Vec::new();
+        for z in [-12., 0.] {
+            points.extend(plate.iter().map(|&[x, y]| [x, y, z]));
+        }
+        let base = points.len();
+        let bottom = if separate { 2. } else { 0. };
+        for z in [bottom, bottom + 20.] {
+            points.extend(
+                section
+                    .iter()
+                    .map(|[x, y]| [c * x - s * y + tilt * z, s * x + c * y, z]),
+            );
+        }
+        let (m, n) = (plate.len(), section.len());
+        let mut faces = vec![(0..m).rev().collect(), (m..2 * m).collect()];
+        for (start, count) in [(0, m), (base, n)] {
+            for i in 0..count {
+                let (a, b) = (start + i, start + (i + 1) % count);
+                faces.push(vec![a, b, b + count, a + count]);
+            }
+        }
+        let sides = 2 + m..faces.len();
+        faces.push((base + n..base + 2 * n).collect());
+        faces.push((base..base + n).rev().collect());
+        let mut part = polygon_part(&points, &faces, true).unwrap();
+        if separate {
+            let second = part.solids[0].faces.split_off(sides.start);
+            for &f in &second {
+                part.faces[f].solid = Some(1);
+            }
+            part.solids.push(Solid::new(second));
+        } else {
+            // The bottom loop of the bar is the inner loop of the plate's top face.
+            let cap = part.faces.pop().unwrap();
+            part.faces[1].loops.extend(cap.loops);
+            part.solids[0].faces.pop();
+        }
+        // Perturb the high end of one longitudinal edge, keeping the planes.
+        points[base + n][1] += 20. * noise;
+        for edge in &mut part.edges {
+            edge.start = points[edge.vertices.0];
+            edge.end = points[edge.vertices.1];
+            edge.samples = vec![edge.start, edge.end];
+            edge.curve = Curve::Line {
+                origin: edge.start,
+                dir: sub(edge.end, edge.start),
+            };
+        }
+        (Part::new(part.faces, part.edges, part.solids), sides)
+    }
+
+    #[test]
+    fn chamfer_letter_only_suppresses_its_own_bevel_and_solid() {
+        use crate::features::chamfers;
+        for separate in [false, true] {
+            let (p, sides) = plated_bar(Bar::OneBreak, 3e-5, 3e-9, separate);
+            let (letter, vector) = (sides.start - 1, sides.start);
+            for a in 0..4 {
+                for b in 0..4 {
+                    let mut faces = p.faces.clone();
+                    faces[letter].loops[0].edges.rotate_left(a);
+                    faces[vector].loops[0].edges.rotate_left(b);
+                    let part = Part::new(faces, p.edges.clone(), p.solids.clone());
+                    let ctx = Context::new(&part);
+                    assert_eq!(evidence::common_valid_solid(&part, &[letter]), Some(0));
+                    assert_eq!(
+                        evidence::common_valid_solid(&part, &[vector]),
+                        Some(usize::from(separate))
+                    );
+                    let letters = chamfers::discover_verified(&ctx, &Default::default()).unwrap();
+                    let vectors = discover_verified(&ctx, &Default::default()).unwrap();
+                    assert_eq!(letters.len(), 1);
+                    assert_eq!(letters[0].defining, [letter]);
+                    assert_eq!(vectors.len(), 1, "separate={separate} starts={a},{b}");
+                    assert_eq!(vectors[0].defining, [vector]);
+                    let joint = crate::correspondence::recognise_with_evidence(&part);
+                    let (_, records) = joint
+                        .recognition
+                        .features
+                        .families()
+                        .into_iter()
+                        .find(|(name, _)| name == "chamfers")
+                        .unwrap();
+                    assert_eq!(records.len(), 2);
+                    assert_eq!(records.iter().filter(|r| r["axis"] == "z").count(), 1);
+                    assert_eq!(records.iter().filter(|r| r["axis"].is_array()).count(), 1);
+                    let doc = joint.evidence.unwrap();
+                    for (name, face) in [("chamfers", letter), ("oriented_chamfers", vector)] {
+                        let claims: Vec<_> = doc
+                            .features
+                            .iter()
+                            .filter(|r| r.family == name)
+                            .map(|r| r.defining_faces.as_slice())
+                            .collect();
+                        assert_eq!(claims, [&[face][..]]);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn principal_polygon_flats_cannot_become_vector_chamfers() {
+        for shape in [Bar::Regular(8), Bar::Regular(12), Bar::FourBreaks] {
+            for tilt in [0., 3e-6, 3e-5] {
+                for noise in [0., 3e-9] {
+                    let (p, sides) = plated_bar(shape, tilt, noise, false);
+                    let mut first = None;
+                    for start in 0..4 {
+                        let mut faces = p.faces.clone();
+                        for f in &mut faces[sides.clone()] {
+                            f.loops[0].edges.rotate_left(start);
+                        }
+                        let part = Part::new(faces, p.edges.clone(), p.solids.clone());
+                        assert!(part.solid_is_valid(0));
+                        let (_, records) = crate::correspondence::recognise(&part)
+                            .features
+                            .families()
+                            .into_iter()
+                            .find(|(name, _)| name == "chamfers")
+                            .unwrap();
+                        let letters = records.iter().filter(|r| r["axis"] == "z").count();
+                        let vectors = records.iter().filter(|r| r["axis"].is_array()).count();
+                        // Each alternate flat of the octagon also has square
+                        // neighbours. A dodecagon has no such pair.
+                        let expected = match shape {
+                            Bar::Regular(12) => (0, 0),
+                            _ if tilt == 0. => (4, 0),
+                            Bar::Regular(8) if noise > 0. => (1, 7),
+                            _ => (0, 8),
+                        };
+                        assert_eq!(
+                            (letters, vectors),
+                            expected,
+                            "{shape:?} {tilt} {noise} {start}"
+                        );
+                        assert_eq!(records.len(), letters + vectors);
+                        assert_eq!(&records, first.get_or_insert_with(|| records.clone()));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn chamfer_cache_order_and_custom_options_cannot_change_ownership() {
         use crate::features::chamfers::{self, ChamferOptions};
         for (part, letter) in [
