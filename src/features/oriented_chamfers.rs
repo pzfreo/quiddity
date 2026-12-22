@@ -484,6 +484,20 @@ mod loop_start_tests {
         }
     }
 
+    /// An edge 3e-5 rad off would show in the published direction if the edge supplied it.
+    #[test]
+    fn the_direction_comes_from_the_support_planes_not_from_an_edge() {
+        for leg in 0..2 {
+            for start in 0..4 {
+                for end in [-1.5, 1.5] {
+                    let found = chamfers(leg, 3e-5, start, end);
+                    assert_eq!(found.len(), 1, "leg {leg}, start {start}, end {end}");
+                    assert_eq!(found[0].run, [0., 0.6, 0.8], "leg {leg}, start {start}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn skew_support_refuses_the_tilted_chamfer_from_every_start() {
         for leg in 0..2 {
