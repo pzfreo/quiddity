@@ -53,8 +53,9 @@ rules if every part of it, down to an eighth, is proven free of folds and
 faces one common direction d. Any other part is charged a bound on the
 integral of |N| - N . d, whatever the nodes saw. Strips an eighth wide are
 set apart along a side with the fold, and panels are split while that lowers
-the charge. It has a budget of 1e-9 of the area, and signed integrals such as
-the flux are not affected. Exceeding it, or 20,000 such splits, refuses.
+the charge. Its budget is 5e-10 of the area, as up to about twice the charge
+can be missed on a curved sheet. Signed integrals such as the flux are not
+affected. Exceeding it, or 5,000 such splits, refuses.
 
 On a guarded patch a closed spline rim can match a whole side when its vertices, knots,
 degree, weights and controls match and the topological edge makes a

@@ -364,11 +364,12 @@ pub(super) fn local_cell(s: &NurbsSurface, i: usize, j: usize) -> Option<(V3, Nu
     Some((origin, cell))
 }
 
-/// What folds may have hidden may add up to this share of a face's area. It
-/// is a bound, not an estimate, and it applies to the area and the moments
+/// The charge for what folds may have hidden may add up to this share of a
+/// face's area. What is hidden can be up to about twice the charge on curved
+/// sheets, so it stays within 1e-9. It applies to the area and the moments
 /// weighted by area only: signed integrals, as for the flux and the volume,
 /// don't see a fold. The discrepancies of the rules keep their own limit.
-const FOLD_BUDGET: f64 = 1e-9;
+const FOLD_BUDGET: f64 = 5e-10;
 
 /// The work left for a face, and what its folds may have hidden so far.
 struct Work {
@@ -381,7 +382,7 @@ struct Work {
 impl Work {
     const NEW: Self = Self {
         panels: MAX_PANELS,
-        folded: 20_000,
+        folded: 5_000,
         charge: 0.,
     };
 }

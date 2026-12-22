@@ -492,12 +492,14 @@ impl Normals {
         found: &mut dyn FnMut(&Panel, [f64; 3]) -> bool,
     ) -> bool {
         let along = |&n: &V3| geom::dot(n, axis);
+        // Without a direction no part faces it, and each is charged.
         let faces = |back: f64| {
             let round_off = self.round_off;
-            p.net
-                .iter()
-                .flatten()
-                .all(|n| back * along(n) >= -round_off)
+            axis != [0.; 3]
+                && p.net
+                    .iter()
+                    .flatten()
+                    .all(|n| back * along(n) >= -round_off)
         };
         if faces(1.) && self.judge(p) == Fold::Proven {
             return true;
@@ -526,6 +528,10 @@ impl Normals {
     /// (1 / cos t - 1) of a part that turns by t. The rule's own value of g
     /// is added from the nodes in these parts. Unequal weights divide both by
     /// w^3, and there N . d / w^3 is smooth, not a polynomial.
+    ///
+    /// The free parts of a curved panel have some g too, which isn't charged.
+    /// By estimate that can be about as much again as the charge, so
+    /// `FOLD_BUDGET` keeps twice the charge within 1e-9 of the area.
     ///
     /// Signed integrals, as for a volume, have no g and no such error.
     ///
