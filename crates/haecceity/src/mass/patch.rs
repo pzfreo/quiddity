@@ -336,7 +336,7 @@ fn local_knots(k: &[f64], p: usize, start: usize) -> Vec<f64> {
         .collect()
 }
 
-fn local_cell(s: &NurbsSurface, i: usize, j: usize) -> Option<(V3, NurbsSurface)> {
+pub(super) fn local_cell(s: &NurbsSurface, i: usize, j: usize) -> Option<(V3, NurbsSurface)> {
     let (p, q) = (s.degree_u, s.degree_v);
     let origin = s.control_points[i][j];
     let points = s.control_points[i..=i + p]

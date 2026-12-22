@@ -19,6 +19,9 @@
 
 mod closed;
 mod declared;
+// Only its tests call this so far.
+#[cfg(test)]
+mod fold;
 mod inertia;
 mod net;
 mod patch;
