@@ -3148,3 +3148,104 @@ fn spatial_lens_trim_is_separated_from_the_terminal_span() {
         "#53=CARTESIAN_POINT('',(0.0,",
     );
 }
+
+/// A profile sheet over y in [0, 1], as a spline of the given degree with
+/// `inner` knots inserted from the profile's homogeneous blossom, trimmed to
+/// `trim` by edges that keep the profile's own single span.
+fn profile_sheet(
+    blossom: impl Fn(&[f64]) -> [f64; 3],
+    degree: usize,
+    inner: &[f64],
+    trim: [f64; 2],
+    moved: Option<(usize, geom::V3)>,
+    start: usize,
+) -> haecceity::Part {
+    use haecceity::nurbs::{NurbsCurve, NurbsSurface};
+    let clamp =
+        |inner: &[f64], p: usize| [vec![0.; p + 1], inner.to_vec(), vec![1.; p + 1]].concat();
+    let poles = |knots: &[f64], y: f64| -> (Vec<geom::V3>, Vec<f64>) {
+        (0..knots.len() - degree - 1)
+            .map(|i| {
+                let [x, z, w] = blossom(&knots[i + 1..=i + degree]);
+                ([x / w, y, z / w], w)
+            })
+            .unzip()
+    };
+    let knots = clamp(inner, degree);
+    let columns = [0., 0.5, 1.].map(|y| poles(&knots, y));
+    let mut net: Vec<Vec<_>> = (0..columns[0].0.len())
+        .map(|i| columns.iter().map(|c| c.0[i]).collect())
+        .collect();
+    if let Some((row, by)) = moved {
+        net[row][1] = geom::add(net[row][1], by);
+    }
+    let weights = columns[0].1.iter().map(|&w| vec![w; 3]).collect();
+    let surface = NurbsSurface::new(degree, 2, net, weights, knots, clamp(&[], 2)).unwrap();
+    let side = |y: f64| {
+        let k = clamp(&[], degree);
+        let (points, weights) = poles(&k, y);
+        NurbsCurve::new(degree, points, weights, k).unwrap()
+    };
+    let [low, high] = trim.map(side);
+    let line = |t: f64, a: &NurbsCurve, b: &NurbsCurve| unit_line(a.value(t), b.value(t));
+    let mut edges = vec![line(1., &low, &high), line(0., &high, &low)];
+    edges.insert(0, (geom::Curve::Nurbs(low), true));
+    edges.insert(2, (geom::Curve::Nurbs(high), false));
+    edges.rotate_left(start);
+    spline_with_edges(surface, edges)
+}
+
+/// A narrow terminal knot span on a curved profile hides nothing when it
+/// continues the next span's polynomial. One profile is the cubic
+/// (u - 4u³/3, 2u²), of speed 1 + 4u² and so of length 7/3; the other is a
+/// rational unit arc of 120°. A pole of the run that leaves the polynomial
+/// is still refused, although every edge still lies on the surface.
+#[test]
+fn a_narrow_end_span_may_continue_a_curved_profile() {
+    let cubic = |t: &[f64]| {
+        let [a, b, c] = [t[0], t[1], t[2]];
+        [
+            (a + b + c) / 3. - 4. * a * b * c / 3.,
+            2. * (a * b + b * c + c * a) / 3.,
+            1.,
+        ]
+    };
+    let h = 3_f64.sqrt() / 2.;
+    let arc = move |t: &[f64]| {
+        let (a, b) = (t[0], t[1]);
+        let [p, q, r] = [(1. - a) * (1. - b), a + b - 2. * a * b, a * b];
+        [p + q / 2. - r / 2., h * (q + r), p + q / 2. + r]
+    };
+    let d = 1_f64 / 32768.;
+    let third = 2. * std::f64::consts::PI / 3.;
+    for start in 0..4 {
+        for trim in [[0., 1.], [0.25, 0.75]] {
+            let width = trim[1] - trim[0];
+            for (part, area, flux) in [
+                (
+                    profile_sheet(cubic, 3, &[1. - 2. * d, 1. - d], trim, None, start),
+                    7. / 3.,
+                    -6. / 5.,
+                ),
+                (
+                    profile_sheet(arc, 2, &[d], trim, None, start),
+                    third,
+                    -third,
+                ),
+            ] {
+                let [a, f] = part.face_mass(0).unwrap();
+                relative(a, area * width, 1e-12);
+                relative(f, flux * width, 1e-12);
+                relative(part.face_moments(0).unwrap().area, area * width, 1e-12);
+            }
+        }
+        // The next to last of the cubic's six rows is on no edge.
+        for by in [1e-3, 1e-6, 1e-11] {
+            let inner = [1. - 2. * d, 1. - d];
+            for by in [[by, 0., 0.], [0., by, 0.], [0., 0., by]] {
+                let part = profile_sheet(cubic, 3, &inner, [0., 1.], Some((4, by)), start);
+                assert!(part.face_mass(0).is_none(), "{by:?}");
+            }
+        }
+    }
+}
