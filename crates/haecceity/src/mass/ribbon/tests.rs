@@ -1,6 +1,6 @@
 use super::super::shapes::*;
 use super::*;
-use crate::brep::{RawCurve2d, TrimCarrier};
+use crate::brep::{RawCurve2d, Solid, TrimCarrier};
 use crate::geom::Frame;
 use crate::nurbs::{NurbsCurve, NurbsSurface};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
@@ -645,6 +645,34 @@ fn what_a_solids_shells_leave_open_does_not_cancel() {
         assert_eq!(part.solid_mass(0).is_some(), !refuse);
         assert_eq!(part.volume_centroid().is_some(), !refuse);
     }
+}
+
+/// Only exactly a solid's faces get its verdict, in whatever order they are listed.
+#[test]
+fn faces_of_two_solids_are_judged_as_listed() {
+    let (closed, open) = (
+        polyhedron(&cube(10.), 0.),
+        open_tetrahedron(1000. * OPEN_SHELL),
+    );
+    let mut both = with_void(closed, open);
+    both.faces[6..].iter_mut().for_each(|f| f.solid = Some(1));
+    let solids = vec![Solid::new((0..6).collect()), Solid::new((6..10).collect())];
+    let part = Part::new(both.faces, both.edges, solids);
+    assert!(part.solid_mass(0).is_some());
+    assert_eq!(part.solid_mass(1), None);
+    let reversed = |faces: &[usize]| faces.iter().rev().copied().collect::<Vec<_>>();
+    let published = |faces: &[usize]| {
+        assert!(part.shell_mass_open_ok(faces).is_some());
+        [faces.to_vec(), reversed(faces)].map(|faces| part.shell_mass(&faces).is_some())
+    };
+    assert_eq!(published(&[0, 1, 2, 3, 4, 5]), [true; 2]);
+    assert_eq!(published(&[6, 7, 8, 9]), [false; 2]);
+    // All of both; a face more than either; as many as the closed one, but not its own.
+    assert_eq!(published(&(0..10).collect::<Vec<_>>()), [false; 2]);
+    assert_eq!(published(&[0, 6, 7, 8, 9]), [false; 2]);
+    assert_eq!(published(&[0, 1, 2, 3, 4, 5, 6]), [false; 2]);
+    assert_eq!(published(&[0, 1, 6, 7, 8, 9]), [false; 2]);
+    assert_eq!(published(&[0, 0, 1, 2, 3, 4]), [false; 2]);
 }
 
 /// A cavity's own volume is held to its own area, and the solid's to the whole.

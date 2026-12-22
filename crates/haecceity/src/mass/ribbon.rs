@@ -482,20 +482,28 @@ impl Part {
         closing.closes.then_some(closing.strips)
     }
 
-    /// Whether `faces` are too far from closed for their volume to be published: a solid's own by
-    /// its verdict, a single shell of it at its own scale.
+    /// Whether `faces` are too far from closed for their volume to be published: exactly a solid's
+    /// own, in any order, by its verdict; some of a solid's, as a shell of it, at their own scale.
     pub(super) fn left_open(&self, faces: &[usize]) -> bool {
-        match faces.first().and_then(|&f| self.faces[f].solid) {
-            Some(solid) if self.solids[solid].faces.len() <= faces.len() => {
-                self.solid_left_open(solid)
+        let set = |faces: &[usize]| {
+            faces
+                .iter()
+                .copied()
+                .collect::<std::collections::HashSet<_>>()
+        };
+        let solid = faces.first().and_then(|&f| self.faces[f].solid);
+        let own = solid.map(|solid| set(&self.solids[solid].faces));
+        match (solid, own) {
+            (Some(solid), Some(own)) if own == set(faces) => self.solid_left_open(solid),
+            (_, Some(own)) if own.is_superset(&set(faces)) => {
+                self.shells_left_open(&[faces], WIDE_STRIPS_OF_A_SHELL)
             }
-            Some(_) => self.shells_left_open(&[faces], WIDE_STRIPS_OF_A_SHELL),
-            None => self.shells_left_open(&[faces], WIDE_STRIPS),
+            _ => self.shells_left_open(&[faces], WIDE_STRIPS),
         }
     }
 
     /// The solid is measured as one shell, and what its declared shells leave open must not
-    /// cancel in that.
+    /// cancel in that. Shells it does not declare are not told apart, and can.
     pub(super) fn solid_left_open(&self, solid: usize) -> bool {
         self.shells_left_open(&[&self.solids[solid].faces], WIDE_STRIPS)
             || self.declared_void_shells(solid) != 0

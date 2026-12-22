@@ -395,6 +395,9 @@ pub fn fills_at_most(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> b
 }
 
 /// The probe's own volume; `None` for a solid probe whose mass cannot be integrated.
+///
+/// A solid's is its flux even where its shell is left open ([`Part::solid_mass_open_ok`]): it can be
+/// wrong, so never publish it.
 pub fn probe_volume(probe: &Probe<'_>) -> Option<f64> {
     match probe {
         Probe::Box(b) => {
