@@ -10414,7 +10414,8 @@ mod tests {
                 .map(|&[x, z]| vec![[x, 0., z], [x, 5., z]])
                 .collect()
         };
-        let mut shapes: Vec<(&str, Vec<Vec<V3>>, Vec<f64>, usize, Vec<f64>)> = Vec::new();
+        type Sheet = (&'static str, Vec<Vec<V3>>, Vec<f64>, usize, Vec<f64>);
+        let mut shapes: Vec<Sheet> = Vec::new();
         for pitch in [0.004, 0.04] {
             // Five turns of a winding ramp, eight spans to a turn; and wound inside few spans.
             for (step, count, degree) in [(8., 42, 2), (3., 16, 2), (3., 16, 5), (2.5, 13, 12)] {
