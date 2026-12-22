@@ -189,6 +189,105 @@ fn arcs_where_surfaces_kiss_read_the_second_order() {
     }
 }
 
+/// Every rotation of face *seamed*'s loop gives *arc* with each of *others*, in both orders.
+fn assert_arc_from_every_start(
+    part: &haecceity::Part,
+    seamed: usize,
+    others: &[usize],
+    arc: haecceity::brep::Arc,
+) {
+    for start in 0..part.faces[seamed].loops[0].edges.len() {
+        let mut faces = part.faces.clone();
+        faces[seamed].loops[0].edges.rotate_left(start);
+        let turned = haecceity::Part::new(faces, part.edges.clone(), part.solids.clone());
+        for &other in others {
+            assert_eq!(turned.arc(seamed, other), Some(arc), "{start}: {other}");
+            assert_eq!(
+                turned.arc(other, seamed),
+                Some(arc),
+                "{start}: {other} first"
+            );
+        }
+    }
+}
+
+/// The bore of radius 4 about x = 21 touches the side x = 25 along its own seam, #971, where the
+/// planes above and below meet it: each leaves a wedge of material that thins to nothing there.
+#[test]
+fn a_bore_touching_a_side_along_its_seam_is_convex_whichever_edge_starts_its_loop() {
+    let part = fixture("parts/349d4f2a44971104.step.gz");
+    let face = |entity| {
+        (0..part.faces.len())
+            .find(|&f| part.face_source(f).unwrap().entity == entity)
+            .unwrap()
+    };
+    let planes = [face(940), face(991)];
+    assert_arc_from_every_start(&part, face(998), &planes, haecceity::brep::Arc::Convex);
+}
+
+/// An open shell: a cylinder of radius 5 with its normal outward, and a flat fin with normal +y
+/// standing on its seam at x = 5. Material lies behind both normals: three quarters of a turn at
+/// the seam for a fin outside the cylinder, one quarter for a fin inside it.
+#[test]
+fn a_fin_on_a_cylinder_seam_turns_one_way_whichever_edge_starts_the_loop() {
+    use haecceity::brep::{Arc, Edge, Face, Loop};
+    use haecceity::geom::{Curve, Frame, Surface};
+    let (x, y, z) = ([1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
+    for (tip, arc) in [(10., Arc::Concave), (1., Arc::Convex)] {
+        let corners = [[5., 0., 0.], [5., 0., 10.], [tip, 0., 10.], [tip, 0., 0.]];
+        let line = |a: usize, b: usize| {
+            let (start, end) = (corners[a], corners[b]);
+            let dir = [0, 1, 2].map(|i| end[i] - start[i]);
+            let curve = Curve::Line { origin: start, dir };
+            Edge::new(curve, start, end, (a, b), true, vec![start, end])
+        };
+        let rim = |v: usize| {
+            let p = corners[v];
+            let curve = Curve::Circle {
+                frame: Frame::new([0., 0., p[2]], x, y, z),
+                radius: 5.,
+            };
+            let samples = (0..=64)
+                .map(|k| curve.value(std::f64::consts::TAU * f64::from(k) / 64.))
+                .collect();
+            Edge::new(curve, p, p, (v, v), true, samples)
+        };
+        let edges = vec![
+            line(0, 1),
+            rim(0),
+            rim(1),
+            line(1, 2),
+            line(2, 3),
+            line(3, 0),
+        ];
+        let wall = Surface::Cylinder {
+            frame: Frame::new([0.; 3], x, y, z),
+            radius: 5.,
+        };
+        let plane = Surface::Plane {
+            frame: Frame::new([0.; 3], z, x, y),
+        };
+        // Left of each loop's walk, seen from outside, is the face.
+        let mut fin = vec![(0, true), (3, true), (4, true), (5, true)];
+        if tip < 5. {
+            fin = fin.into_iter().rev().map(|(e, _)| (e, false)).collect();
+        }
+        let faces = vec![
+            Face::new(
+                wall,
+                vec![Loop::new(vec![
+                    (1, true),
+                    (0, true),
+                    (2, false),
+                    (0, false),
+                ])],
+            ),
+            Face::new(plane, vec![Loop::new(fin)]),
+        ];
+        assert_arc_from_every_start(&haecceity::Part::new(faces, edges, vec![]), 0, &[1], arc);
+    }
+}
+
 #[test]
 fn areas_and_volumes_are_exact() {
     use std::f64::consts::PI;

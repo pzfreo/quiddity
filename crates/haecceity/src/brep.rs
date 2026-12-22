@@ -1937,27 +1937,29 @@ impl Part {
     /// The turn at one shared edge: walking the edge in *a*'s boundary direction, left (in *a*'s
     /// surface) points into *a*; which side of *b* that is decides convex or concave.
     fn arc_at(&self, a: usize, b: usize, edge: usize) -> Arc {
-        let Some(forward) = self.faces[a]
-            .loops
-            .iter()
-            .flat_map(|l| &l.edges)
-            .find(|e| e.0 == edge)
-            .map(|e| e.1)
-        else {
-            return Arc::Unknown;
+        // Which way a face walks the edge; `None` for a seam, which it walks both ways.
+        let walks = |face: usize| {
+            let uses = |way| {
+                let mut edges = self.faces[face].loops.iter().flat_map(|l| &l.edges);
+                edges.any(|&e| e == (edge, way))
+            };
+            match (uses(true), uses(false)) {
+                (true, true) => None,
+                (forward, _) => Some(forward),
+            }
         };
+        // Which use of a seam stands first is only where its loop starts. The one next to *b*
+        // runs opposite to *b*'s, as neighbours on a shell do, so *b*'s own walk decides.
+        let forward = walks(a);
+        if forward.is_none() && walks(b).is_some() {
+            return self.arc_at(b, a, edge);
+        }
         let ed = &self.edges[edge];
         let (t0, t1) = edge_interval(&ed.curve, ed.start, ed.end, ed.same_sense, ed.is_closed());
         let middle = 0.5 * (t0 + t1);
         let h = 1e-6 * (t1 - t0).abs().max(1e-12);
         let tangent = geom::sub(ed.curve.value(middle + h), ed.curve.value(middle - h));
-        // The interval already runs start → end; the loop may use the edge the other way.
-        let walk = if (t1 >= t0) == forward {
-            tangent
-        } else {
-            geom::scale(tangent, -1.0)
-        };
-        let (Some(direction), point) = (geom::unit(walk), ed.curve.value(middle)) else {
+        let (Some(direction), point) = (geom::unit(tangent), ed.curve.value(middle)) else {
             return Arc::Unknown;
         };
         let normal = |face: usize| {
@@ -1970,9 +1972,18 @@ impl Part {
         if 1.0 - geom::dot(na, nb) <= geom::SMOOTH_ARC_GAP {
             return Arc::Smooth;
         }
+        // A seam of both faces: nothing says which uses are neighbours.
+        let Some(forward) = forward else {
+            return Arc::Unknown;
+        };
+        // The interval already runs start → end; the loop may use the edge the other way.
+        let mut direction = if (t1 >= t0) == forward {
+            direction
+        } else {
+            geom::scale(direction, -1.0)
+        };
         // A closed edge's recorded direction is not evidence (see `solid_is_valid`): step to
         // its left in *a* and walk the other way if that leaves the face.
-        let mut direction = direction;
         if ed.is_closed() {
             let step = 1e-4 * self.face_bounds(a).diagonal().max(1e-9);
             let surface = &self.faces[a].surface;
