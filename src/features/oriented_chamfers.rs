@@ -308,7 +308,8 @@ type Found = (usize, OrientedChamfer, usize, bool, [usize; 2]);
 /// plate's axis, which is for `chamfers`, and between the two edge breaks across it. Those breaks
 /// are chamfers of the cut itself and square to each other, so they read as its supports, with
 /// legs of the cut's height instead of its width. Where `chamfers` has the reading the other way,
-/// that one stands.
+/// between walls on principal planes, that one stands. Off those planes its box legs are wrong
+/// too, and nothing changes.
 fn drop_readings_across_cut_corners(ctx: &Context<'_>, found: &mut Vec<Found>) {
     let part = ctx.part;
     // The face's width across the reading's run.
@@ -336,7 +337,7 @@ fn drop_readings_across_cut_corners(ctx: &Context<'_>, found: &mut Vec<Found>) {
     if !across.contains(&true) {
         return;
     }
-    let plain = super::chamfers::planar_runs(ctx);
+    let plain = super::chamfers::exact_planar_runs(ctx);
     let mut across = across.into_iter();
     found.retain(|(_, record, bevel, ..)| {
         // The two runs are square to each other, to the angle an axis letter allows.

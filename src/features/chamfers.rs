@@ -112,8 +112,11 @@ fn planar_bevels(ctx: &Context<'_>, tol: f64, max_leg: f64) -> Vec<Occurrence<Ch
     out
 }
 
-/// The faces read as planar bevels between axis-aligned walls, with the axis each runs along.
-pub(super) fn planar_runs(ctx: &Context<'_>) -> Vec<(usize, usize)> {
+/// The faces read as planar bevels whose box legs are exact, with the axis each runs along: both
+/// walls lie on principal planes to `SMOOTH_ARC_GAP`. The bevels themselves allow walls up to
+/// about 8 degrees off, where the box is no longer the size (#676).
+pub(super) fn exact_planar_runs(ctx: &Context<'_>) -> Vec<(usize, usize)> {
+    let part = ctx.part;
     let max_leg = ChamferOptions::default().max_leg_frac * ctx.bounds().max_extent();
     planar_bevels(ctx, 0., max_leg)
         .iter()
@@ -124,6 +127,18 @@ pub(super) fn planar_runs(ctx: &Context<'_>) -> Vec<(usize, usize)> {
                 _ => 2,
             };
             (o.defining[0], axis)
+        })
+        .filter(|&(face, axis)| {
+            let mut run = [0.; 3];
+            run[axis] = 1.;
+            let sides: Option<Vec<usize>> = lateral_planes(part, face, run)
+                .into_iter()
+                .map(|wall| {
+                    let normal = super::planes::unit_plane_normal(part, wall)?;
+                    (0..3).find(|&i| normal[i].abs() >= 1. - geom::SMOOTH_ARC_GAP)
+                })
+                .collect();
+            matches!(sides.as_deref(), Some(&[a, b]) if a != b)
         })
         .collect()
 }
