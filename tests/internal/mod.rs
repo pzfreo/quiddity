@@ -6,6 +6,8 @@ mod common;
 mod slices;
 #[path = "bores_into_tunnel.rs"]
 mod bores_into_tunnel;
+#[path = "chamfer_supports.rs"]
+mod chamfer_supports;
 #[path = "chamfer_values.rs"]
 mod chamfer_values;
 #[path = "corpus.rs"]
