@@ -97,7 +97,7 @@ pub fn tolerance(part: &Part, face: usize) -> Option<f64> {
 /// `recovery_nominal`: the face's controlling length, min(√area, 2·area / perimeter), the
 /// perimeter excluding seams.
 fn nominal(part: &Part, face: usize) -> Option<f64> {
-    let area = part.face_mass(face)?[0];
+    let area = part.net_face_terms(face)?[0];
     if !(area.is_finite() && area > 0.0) {
         return None;
     }

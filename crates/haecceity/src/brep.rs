@@ -397,8 +397,9 @@ pub(super) struct FaceCache {
     pub(super) closed_domain: OnceLock<Option<Box<FaceDomain>>>,
     pub(super) bounds: OnceLock<Bounds>,
     pub(super) mass: OnceLock<super::mass::FaceMass>,
-    // Projected loops, treating every non-outer loop as a potential hole.
-    pub(super) projected_overlap: OnceLock<Option<bool>>,
+    // All potential holes, separately for projected and STEP boundaries.
+    pub(super) candidate_overlap: [OnceLock<Option<bool>>; 2],
+    pub(super) overlap: OnceLock<bool>,
     pub(super) offset_gap: OnceLock<bool>,
     /// The loop directions the integration publishing `mass` applied (#591).
     pub(super) sides: OnceLock<super::mass::Recorded>,
@@ -735,9 +736,10 @@ impl Part {
     fn public_overlaps(&self) -> Vec<usize> {
         (0..self.faces.len())
             .filter(|&i| {
-                // A clear projected face with no STEP trim needs no integration here.
-                self.cache[i].projected_overlap.get() != Some(&Some(false))
-                    || !self.measure_trims.is_empty()
+                let face = &self.faces[i];
+                matches!(face.surface, Surface::Plane { .. })
+                    && face.loops.len() > 1
+                    && self.candidate_overlap(i, self.declared_boundary(i)) != Some(false)
             })
             .filter(|&i| self.face_has_hole_overlap(i))
             .collect()
@@ -749,7 +751,7 @@ impl Part {
                 || self.faces.iter().enumerate().any(|(i, face)| {
                     matches!(face.surface, Surface::Plane { .. })
                         && face.loops.len() > 1
-                        && self.projected_overlap(i) != Some(false)
+                        && self.candidate_overlap(i, None) != Some(false)
                 }))
     }
 

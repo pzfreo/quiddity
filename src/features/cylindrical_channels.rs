@@ -411,14 +411,14 @@ fn along_run(part: &Part, face: usize, run: V3) -> Option<Part> {
 
 /// A part's volume (`Shape.volume`); `None` where the kernel cannot integrate it.
 pub(crate) fn volume(part: &Part) -> Option<f64> {
-    part.solid_mass(0).map(|m| m.0)
+    part.recognition_part().solid_mass(0).map(|m| m.0)
 }
 
 /// The material *owner* holds inside *probe* (`probe_volume`).
 pub(crate) fn material(ctx: &Context<'_>, owner: usize, probe: &Part) -> Option<f64> {
     common_volume(
         ctx.solid_classifier(owner),
-        &Probe::Solid(RayCaster::for_solid(probe, 0)),
+        &Probe::Solid(RayCaster::for_solid(probe.recognition_part(), 0)),
     )
 }
 

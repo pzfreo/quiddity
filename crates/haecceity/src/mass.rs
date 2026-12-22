@@ -2486,10 +2486,15 @@ impl Part {
     /// edge's 3D curve where the shell can be closed ([`Part::shell_closure`], #670), so that
     /// the volume does not depend on that point.
     pub fn shell_mass(&self, faces: &[usize]) -> Option<(f64, f64)> {
+        let mass = self.shell_gauge(faces)?;
+        (!faces.iter().any(|&f| self.overlap_refused(f))).then_some(mass)
+    }
+
+    pub(crate) fn shell_gauge(&self, faces: &[usize]) -> Option<(f64, f64)> {
         if self.offset_gap(faces) {
             return None;
         }
-        let (volume, area) = self.shell_mass_by(faces, |face| self.face_terms(face))?;
+        let (volume, area) = self.shell_mass_by(faces, |face| self.net_face_terms(face))?;
         let Some(closure) = self.shell_closure(faces) else {
             return Some((volume, area));
         };
@@ -2565,18 +2570,42 @@ impl Part {
             return self.overlap_refusals.binary_search(&face).is_ok();
         }
         let fc = &self.faces[face];
-        matches!(fc.surface, Surface::Plane { .. })
-            && fc.loops.len() > 1
-            && self.raw_face_terms(face).is_none()
-            && self.cache[face].sides.get().is_some_and(|r| r.overlap)
+        if fc.loops.len() < 2 || !matches!(fc.surface, Surface::Plane { .. }) {
+            return false;
+        }
+        let cache = &self.cache[face];
+        *cache.overlap.get_or_init(|| {
+            if self.raw_face_terms(face).is_none() {
+                return false;
+            }
+            let Some((outer, holes)) = cache.sides.get().and_then(|r| r.holes.as_deref()) else {
+                return false;
+            };
+            let boundary = self.measured_boundary(face);
+            let proof = if holes.len() + 1 == fc.loops.len() {
+                self.candidate_overlap(face, boundary)
+            } else {
+                self.planar_overlap(face, boundary, *outer, holes)
+            };
+            proof == Some(true)
+        })
+    }
+
+    fn overlap_refused(&self, face: usize) -> bool {
+        self.boundary_policy == BoundaryPolicy::Master && self.face_has_hole_overlap(face)
+    }
+
+    pub(crate) fn net_face_terms(&self, face: usize) -> Option<[f64; 5]> {
+        let terms = self.raw_face_terms(face)?;
+        (!self.net_refused(face)).then_some(terms)
     }
 
     /// The face's area, the flux of the position vector through it and its area vector ∬ n dA,
     /// along the surface's natural normal; `None` where the side net refuses the face
     /// ([`Part::net_refusal`]).
     fn face_terms(&self, face: usize) -> Option<[f64; 5]> {
-        let terms = self.raw_face_terms(face)?;
-        (!self.net_refused(face)).then_some(terms)
+        let terms = self.net_face_terms(face)?;
+        (!self.overlap_refused(face)).then_some(terms)
     }
 
     /// [`Part::face_terms`] as integrated, before the side net: for the integrations and the
@@ -3960,7 +3989,8 @@ impl Part {
                 self.direction_on(face, boundary, i, (!winding).then_some(swept))
             }
         };
-        // Recognition uses the algebraic integral as an internal gauge.
+        // Record the reading. Raw integration, including import repair, never
+        // needs to decide whether the subtracted regions overlap.
         let mut check = plane
             && loops.len() > 1
             && holes.is_none()
@@ -3971,20 +4001,10 @@ impl Part {
             if check && i != outer && dir * area < 0. {
                 subtracted.push(i);
             }
-            // Check once, before publishing either observed or standalone mass.
             if check && Some(&i) == loops.last() {
                 check = false;
-                let overlap = if boundary.is_none() && subtracted.len() + 1 == fc.loops.len() {
-                    self.projected_overlap(face)
-                } else {
-                    self.planar_overlap(face, boundary, outer, &subtracted)
-                };
-                if overlap == Some(true) {
-                    net::record_overlap(face);
-                    return None;
-                }
+                net::record_holes(face, outer, std::mem::take(&mut subtracted));
             }
-            Some(())
         };
         // Canonical mass validity uses its own errors, floor, refinement and loop sense,
         // irrespective of which additional components this caller needs.
@@ -4018,7 +4038,7 @@ impl Part {
                 };
                 let winding = winding_u || winds_v(&uv[i]);
                 let direction = direction(i, winding, swept)?;
-                record(i, direction, sum[area_index])?;
+                record(i, direction, sum[area_index]);
                 for k in 0..5 {
                     mass[k] += direction * sum[indices[k]];
                 }
@@ -4081,7 +4101,7 @@ impl Part {
             // A loop that winds round either parameter has no signed area to read.
             let winding = winding_u || winds_v(&uv[i]);
             let direction = direction(i, winding, swept)?;
-            record(i, direction, sum[area_index])?;
+            record(i, direction, sum[area_index]);
             for k in 0..N {
                 total[k] += direction * sum[k];
             }
@@ -5466,7 +5486,7 @@ impl Part {
     /// folded projection cancel. Used to measure a skin's adjoining edge-treatment strips.
     pub fn face_projected_moments(&self, face: usize, direction: V3) -> Option<(f64, V3)> {
         let projected = self.ungated_projected_moments(face, direction)?;
-        (!self.net_refused(face)).then_some(projected)
+        (!self.net_refused(face) && !self.overlap_refused(face)).then_some(projected)
     }
 
     fn ungated_projected_moments(&self, face: usize, direction: V3) -> Option<(f64, V3)> {
@@ -5510,7 +5530,7 @@ impl Part {
     pub fn face_moments(&self, face: usize) -> Option<FaceMoments> {
         // Integrated first: the moments publish the face's mass, whose sides the net reads.
         let moments = self.ungated_face_moments(face)?;
-        (!self.net_refused(face)).then_some(moments)
+        (!self.net_refused(face) && !self.overlap_refused(face)).then_some(moments)
     }
 
     fn ungated_face_moments(&self, face: usize) -> Option<FaceMoments> {
@@ -5788,7 +5808,7 @@ impl Part {
             .solids
             .iter()
             .flat_map(|solid| &solid.faces)
-            .any(|&face| self.net_refused(face))
+            .any(|&face| self.net_refused(face) || self.overlap_refused(face))
             && !(0..self.solids.len()).any(|solid| self.solid_volume_refused(solid)))
         .then_some(centroid)
     }
@@ -7030,7 +7050,7 @@ mod tests {
     #[test]
     fn planar_overlap_only_separates_recognition_when_needed() {
         let island = planar_bands([0., 0.], false, false);
-        assert_eq!(island.projected_overlap(0), Some(true));
+        assert_eq!(island.candidate_overlap(0, None), Some(true));
         assert!(!island.face_has_hole_overlap(0));
         assert!(!island.recognition_part().face_has_hole_overlap(0));
         let clear = circular_plate(5., &[[0., 0.], [3., 0.]]);

@@ -551,13 +551,17 @@ impl Part {
 
     // A possible island or an inconclusive check may require a separate
     // recognition view. Only the actual subtraction can refuse public mass.
-    pub(crate) fn projected_overlap(&self, face: usize) -> Option<bool> {
-        *self.cache[face].projected_overlap.get_or_init(|| {
-            let outer = self.outer_loop(face)?;
+    pub(crate) fn candidate_overlap(
+        &self,
+        face: usize,
+        boundary: Option<&DeclaredBoundary>,
+    ) -> Option<bool> {
+        *self.cache[face].candidate_overlap[usize::from(boundary.is_some())].get_or_init(|| {
+            let outer = self.place_loops(face, boundary)?.0;
             let holes: Vec<_> = (0..self.faces[face].loops.len())
                 .filter(|&i| i != outer)
                 .collect();
-            self.planar_overlap(face, None, outer, &holes)
+            self.planar_overlap(face, boundary, outer, &holes)
         })
     }
 
