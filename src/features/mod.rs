@@ -1698,13 +1698,15 @@ fn kept<R>(kept: &mut Kept<'_>, family: &'static str, found: Vec<Occurrence<R>>)
 
 /// The faces of *part* whose geometry resolved but whose area and centroid `haecceity` cannot
 /// integrate (`Part::face_moments`), for example a cylinder bounded by one closed circle,
-/// whose extent along its axis is undefined. They are left out of recognition and published
+/// whose extent along its axis is undefined. (Moments that are only withheld, for their area
+/// is not the face's, leave it measured.) They are left out of recognition and published
 /// as `unmeasured_face_refusals`; faces of unresolved geometry are reported by the warnings
 /// and have their own handling.
 pub(super) fn unmeasured_faces(part: &Part) -> Vec<usize> {
     (0..part.faces.len())
         .filter(|&f| {
-            part.unresolved_faces().binary_search(&f).is_err() && part.face_moments(f).is_none()
+            part.unresolved_faces().binary_search(&f).is_err()
+                && part.face_moments_unpublished(f).is_none()
         })
         .collect()
 }

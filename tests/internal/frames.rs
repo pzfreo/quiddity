@@ -686,3 +686,32 @@ fn tightest_roll_keeps_plates_and_sheets_on_their_outline() {
         assert_eq!(frame.gauge, moved_frame.gauge, "{path:?}");
     }
 }
+
+/// A thin fin whose skin loses a strip on the walk for its moments. They are withheld in public,
+/// and its area is not: the frame and the skin's record are as they were before moments were
+/// withheld, and the fingerprints' scale is the part's, not that of the faces round the skin.
+#[test]
+fn a_face_with_an_area_but_no_public_moments_keeps_its_frame_and_scale() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("crates/haecceity/tests/fixtures/thin_fin_moments_lose_a_strip.step.gz");
+    let part = quiddity::read_step_file(&path).unwrap();
+    assert!(part.face_moments(0).is_none() && part.face_mass(0).is_some());
+    let frame = infer_part_frame(&part).unwrap();
+    let axes = [[0., -1., 0.], [-1., 0., 0.], [0., 0., -1.]];
+    for (got, want) in [frame.x, frame.y, frame.z].into_iter().zip(axes) {
+        assert!(largest_difference(got, want) < 1e-9, "{frame:?}");
+    }
+    // The fin's centre, but for the walk that loses the strip: 3e-4 mm.
+    assert!(largest_difference(frame.origin, [60., 11., 0.009_617]) < 1e-3);
+    let options = quiddity::RecognitionOptions::default();
+    let found = quiddity::serve::recognise_file_with(path.to_str().unwrap(), &options);
+    let found = found.unwrap().0;
+    let families = found.document.records.iter().map(|r| r.family.as_str());
+    assert_eq!(families.collect::<Vec<_>>(), ["freeform_surfaces"]);
+    let fingerprints = &found.recognition.fingerprints;
+    // √(6000.075 + 4.724) mm.
+    assert!((fingerprints.scale - 77.4906).abs() < 1e-3);
+    let skin = &fingerprints.faces[0];
+    assert!((skin.area.unwrap() - 6000.075).abs() < 1e-3);
+    assert_eq!(skin.normal, None);
+}
