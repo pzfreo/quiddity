@@ -131,23 +131,20 @@ fn pair(
     bevel: usize,
     quad: bool,
     mut supports: [(usize, V3); 2],
+    has_letter: &dyn Fn(usize) -> bool,
 ) -> Option<OrientedChamfer> {
     // Sorting only fixes the rounding order of the projections and corner calculation.
     supports.sort_by(|a, b| py::tuple_order(&a.1, &b.1));
     let [(edge1, normal1), (edge2, normal2)] = supports;
     let d = dot(normal1, normal2);
+    // The leg-square check below also implies this angle: each leg is
+    // perpendicular to its support normal in the same cross section.
+    // Reject here first so a degenerate pair never defines a run.
     if d.abs() > smooth_arc_chord() {
         return None;
     }
     // The planes define the run. Either edge can carry endpoint noise (#829).
     let mut run = normalized(cross(normal1, normal2))?;
-    // The axis-letter detector already reports near-principal bevels. Require
-    // strict agreement on the tilt from both supports and both edges before
-    // a vector record can take its place, regardless of loop start.
-    let near_axis = principal_sine(run) <= smooth_arc_chord();
-    if principal_run(run) || (near_axis && d.abs() > SMOOTH_ARC_GAP) {
-        return None;
-    }
     if run
         .iter()
         .find(|c| c.abs() > COORD_FLOOR)
@@ -165,16 +162,24 @@ fn pair(
         if dot(run, direction).abs() < 1.0 - SMOOTH_ARC_GAP {
             return None;
         }
-        if near_axis
-            && (principal_run(direction)
-                || dot(normal1, direction).abs() > SMOOTH_ARC_GAP
-                || dot(normal2, direction).abs() > SMOOTH_ARC_GAP)
-        {
+        Some(([edge.start, edge.end], direction))
+    };
+    let ((ends1, dir1), (ends2, dir2)) = (ends(edge1)?, ends(edge2)?);
+    let prefer_letter = if principal_sine(run) <= smooth_arc_chord() {
+        let agree = d.abs() <= SMOOTH_ARC_GAP
+            && [dir1, dir2].iter().all(|&dir| {
+                dot(normal1, dir).abs() <= SMOOTH_ARC_GAP
+                    && dot(normal2, dir).abs() <= SMOOTH_ARC_GAP
+            });
+        // Ordinary principal walls with no disputed tilt belong to the
+        // axis-letter detector, including its polygon-side exclusions.
+        if agree && principal_run(run) && principal_run(normal1) && principal_run(normal2) {
             return None;
         }
-        Some([edge.start, edge.end])
+        !agree || principal_run(run) || principal_run(dir1) || principal_run(dir2)
+    } else {
+        false
     };
-    let (ends1, ends2) = (ends(edge1)?, ends(edge2)?);
     // The two support edges must be opposite, not two sides of one triangular end.
     let closest = ends1
         .iter()
@@ -271,6 +276,11 @@ fn pair(
     {
         return None;
     }
+    // A letter takes precedence only when actually proved. Rolled walls
+    // and fillet ends can leave only the vector available.
+    if prefer_letter && has_letter(bevel) {
+        return None;
+    }
     let mut legs = [
         (leg1, normalized(leg_vec1)?, first_span),
         (leg2, normalized(leg_vec2)?, second_span),
@@ -321,6 +331,20 @@ pub fn discover(
     ctx: &Context<'_>,
     opts: &OrientedChamferOptions,
 ) -> Vec<Occurrence<OrientedChamfer>> {
+    discover_with_planar(ctx, opts, None)
+}
+}
+
+pub(super) fn discover_with_planar(
+    ctx: &Context<'_>,
+    opts: &OrientedChamferOptions,
+    planar: Option<&[Occurrence<super::chamfers::Chamfer>]>,
+) -> Vec<Occurrence<OrientedChamfer>> {
+    // Resolve overlap before counting pairs, pruning strips and assigning keys.
+    let has_letter = |face| match planar {
+        Some(records) => records.iter().any(|o| o.defining[0] == face),
+        None => super::chamfers::has_planar_record(ctx, face),
+    };
     assert!(
         0.0 < opts.max_leg_frac && opts.max_leg_frac < 1.0,
         "max_leg_frac must be between zero and one"
@@ -385,7 +409,8 @@ pub fn discover(
                         return None;
                     };
                     let supports = [neighbours[i], neighbours[j]];
-                    pair(part, &body, bevel, quad, [left, right]).map(|record| (record, supports))
+                    pair(part, &body, bevel, quad, [left, right], &has_letter)
+                        .map(|record| (record, supports))
                 })
                 .collect();
             if let [(record, supports)] = &records[..] {
@@ -423,7 +448,6 @@ pub fn discover(
         .collect();
     out.sort_by(|a, b| py::tuple_order(&a.record.sort_key(), &b.record.sort_key()));
     out
-}
 }
 
 #[cfg(test)]

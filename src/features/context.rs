@@ -122,7 +122,16 @@ internal_entry! {
     }
 
     pub(crate) fn reported_oriented_chamfers(&self) -> &[super::evidence::Occurrence<super::oriented_chamfers::OrientedChamfer>] {
-        self.oriented_chamfers.get_or_init(|| super::oriented_chamfers::discover(self, &Default::default()))
+        self.oriented_with_planar(None)
+    }
+
+    pub(super) fn oriented_with_planar(
+        &self,
+        planar: Option<&[super::evidence::Occurrence<super::chamfers::Chamfer>]>,
+    ) -> &[super::evidence::Occurrence<super::oriented_chamfers::OrientedChamfer>] {
+        self.oriented_chamfers.get_or_init(|| {
+            super::oriented_chamfers::discover_with_planar(self, &Default::default(), planar)
+        })
     }
 
     pub(crate) fn reported_fillets(&self) -> &[super::evidence::Occurrence<super::fillets::Fillet>] {

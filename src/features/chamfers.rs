@@ -34,7 +34,7 @@ pub struct Chamfer {
 }
 
 /// Options named as `recognise_chamfers`' keyword arguments.
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 #[non_exhaustive]
 pub struct ChamferOptions {
@@ -100,6 +100,41 @@ fn chamfer(
     }
 }
 
+fn planar_record(
+    ctx: &Context<'_>,
+    face: usize,
+    tol: f64,
+    max_leg: f64,
+) -> Option<Occurrence<Chamfer>> {
+    planar(ctx, face, tol, max_leg).or_else(|| rolled_planar(ctx, face, tol, max_leg))
+}
+
+/// Axis-letter candidates before resolving overlap with the oriented detector.
+/// This proof must not call either of the two reported-chamfer caches.
+fn planar_records(ctx: &Context<'_>, tol: f64, max_leg: f64) -> Vec<Occurrence<Chamfer>> {
+    let mut out: Vec<_> = (0..ctx.part.faces.len())
+        .filter_map(|f| planar_record(ctx, f, tol, max_leg))
+        .collect();
+    prune_polygon_sides(ctx.part, &mut out);
+    out
+}
+
+/// A standalone oriented query only needs to test its tentative faces. A
+/// bevel that survives pruning alone also survives with neighbours. If it
+/// depends on another bevel, use the complete polygon-side proof.
+pub(super) fn has_planar_record(ctx: &Context<'_>, face: usize) -> bool {
+    let max_leg = ChamferOptions::default().max_leg_frac * ctx.bounds().max_extent();
+    let Some(candidate) = planar_record(ctx, face, 0., max_leg) else {
+        return false;
+    };
+    let mut single = vec![candidate];
+    prune_polygon_sides(ctx.part, &mut single);
+    !single.is_empty()
+        || planar_records(ctx, 0., max_leg)
+            .iter()
+            .any(|o| o.defining[0] == face)
+}
+
 internal_entry! {
 pub fn discover(ctx: &Context<'_>, opts: &ChamferOptions) -> Vec<Occurrence<Chamfer>> {
     let part = ctx.part;
@@ -107,19 +142,17 @@ pub fn discover(ctx: &Context<'_>, opts: &ChamferOptions) -> Vec<Occurrence<Cham
     let max_leg = opts.max_leg_frac * ctx.bounds().max_extent();
     let mut out = Vec::new();
     if opts.include_planar {
-        out.extend((0..part.faces.len()).filter_map(|f| {
-            planar(ctx, f, tol, max_leg).or_else(|| rolled_planar(ctx, f, tol, max_leg))
-        }));
+        out = planar_records(ctx, tol, max_leg);
+        // Only the default reporting policy can populate the shared cache.
+        let custom;
+        let oriented = if *opts == ChamferOptions::default() {
+            ctx.oriented_with_planar(Some(&out))
+        } else {
+            custom = super::oriented_chamfers::discover_with_planar(ctx, &Default::default(), Some(&out));
+            &custom
+        };
+        out.retain(|o| !oriented.iter().any(|v| v.defining.contains(&o.defining[0])));
     }
-    prune_polygon_sides(part, &mut out);
-    // A bevel whose run is tilted off its axis letter is measured by `oriented_chamfers` on its
-    // actual supports; the box legs here would be wrong, and it would be reported twice (#664).
-    let oriented: Vec<usize> = ctx
-        .reported_oriented_chamfers()
-        .iter()
-        .flat_map(|o| o.defining.iter().copied())
-        .collect();
-    out.retain(|o| !oriented.contains(&o.defining[0]));
     let external = turned::external_cylinders(ctx);
     out.extend((0..part.faces.len()).filter_map(|f| turned(part, f, tol, max_leg, &external)));
     for o in &mut out {
