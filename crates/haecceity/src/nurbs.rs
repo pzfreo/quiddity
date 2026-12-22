@@ -1231,6 +1231,35 @@ impl Chart<'_> {
         ((g.us[best.1], g.vs[best.2]), measured)
     }
 
+    /// Where to seek a point of the surface within `tolerance` of *p*: the corners of every grid
+    /// cell that can hold one, nearest first. A sheet bent back on itself has such cells on
+    /// either leg. A cell can hold only what lies within its pad of its two triangles, as for
+    /// the rays ([`seed_pad`]).
+    pub(crate) fn starts(&self, p: V3, tolerance: f64) -> Vec<(f64, f64)> {
+        let g = self.grid();
+        // (Written so that a box, or a cell, of no finite points is not passed over.)
+        let boxed = |[lo, hi]: [V3; 2]| {
+            let off = [0, 1, 2].map(|k| (lo[k] - p[k]).max(p[k] - hi[k]).max(0.0));
+            let off = geom::norm(off);
+            off.is_nan() || off <= tolerance
+        };
+        let mut starts = Vec::new();
+        for &(i0, i1, j0, j1, _) in g.blocks.iter().filter(|block| boxed(block.4)) {
+            for (i, j) in (i0..i1).flat_map(|i| (j0..j1).map(move |j| (i, j))) {
+                let corners = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
+                let [a, b, c, d] = corners.map(|(i, j)| g.points[i][j]);
+                let off = crate::mesh::triangle_distance(p, a, b, c)
+                    .min(crate::mesh::triangle_distance(p, a, c, d));
+                if off.is_nan() || off <= seed_pad(g.deviation[i][j]) + tolerance {
+                    starts.extend(corners.map(|(i, j)| (geom::dist(g.points[i][j], p), i, j)));
+                }
+            }
+        }
+        starts.sort_by(|a, b| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))));
+        starts.dedup();
+        starts.iter().map(|&(_, i, j)| (g.us[i], g.vs[j])).collect()
+    }
+
     /// The parameters of the grid point nearest *p* that lies on no collapsed line: one whose
     /// neighbours along u, and along v, are not all the very same point (a pole's row).
     fn nearest_uncollapsed_grid(&self, p: V3) -> Option<(f64, f64)> {

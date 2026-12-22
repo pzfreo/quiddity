@@ -1489,6 +1489,41 @@ pub(super) fn foot(
     )
 }
 
+/// The foot `q` of the edge's point `p`, or where it lies farther than `tolerance` from it and a
+/// search finds a point of the surface within that, that point: a hinted search, and the face's
+/// walk, can settle on the other leg of a sheet bent back on itself. Of several such points it is
+/// the first found, which need not be the nearest.
+pub(crate) fn on_edge(
+    surface: &Surface,
+    spans: (f64, f64),
+    p: V3,
+    q: (f64, f64),
+    tolerance: f64,
+) -> (f64, f64) {
+    let Some(chart) = surface.chart() else {
+        return q;
+    };
+    let near = |q: &(f64, f64)| {
+        let (u, v) = wrap_closed(surface, spans, *q);
+        geom::dist(surface.value(u, v), p) <= tolerance
+    };
+    // (A search that stalls at a fold is not kept, and must not refuse what is.)
+    let search = |hint| {
+        track_feet(|| foot(surface, spans, p, hint, None))
+            .0
+            .filter(near)
+    };
+    let sought = || {
+        search(None).or_else(|| {
+            chart
+                .starts(p, tolerance)
+                .into_iter()
+                .find_map(|q| search(Some(q)))
+        })
+    };
+    if near(&q) { q } else { sought().unwrap_or(q) }
+}
+
 thread_local! {
     /// Whether the current face encountered an unresolved projection at a fold.
     static STALLED_FOOT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -9301,5 +9336,42 @@ mod tests {
             moments.is_some_and(|a| (a - exact).abs() < 1e-12 * exact),
             "{moments:?} vs {exact}"
         );
+    }
+    /// A sheet bent back on itself, its legs up to 0.1 mm apart and mostly of unequal length: a
+    /// search from the nearest grid point can end on the other leg, and [`on_edge`] must not.
+    #[test]
+    fn an_edges_point_is_sought_on_every_leg() {
+        let mut missed = 0;
+        for (gap, short) in [0.02, 0.06, 0.1]
+            .into_iter()
+            .flat_map(|gap| [0., 0.02, 0.5, 2., 10.].map(|short| (gap, short)))
+        {
+            // (Weights 1, w, w^2 are the same sheet at another speed.)
+            for w in [0.3_f64, 1., 10.] {
+                let bend = [[0., 0.], [40., gap / 2.], [short, gap]];
+                let rows = bend.map(|[x, z]| vec![[x, 0., z], [x, 20., z]]).to_vec();
+                let weights = [1., w, w * w].map(|w| vec![w; 2]).to_vec();
+                let (ku, kv) = (vec![0., 0., 0., 1., 1., 1.], vec![0., 0., 1., 1.]);
+                let sheet = crate::nurbs::NurbsSurface::new(2, 1, rows, weights, ku, kv).unwrap();
+                let surface = Surface::Freeform {
+                    surface: Box::new(sheet),
+                    kind: "BSPLINE",
+                };
+                let spans = closed_spans(&surface);
+                for i in 0..100 {
+                    let p = surface.value((f64::from(i) + 0.5) / 100., 0.);
+                    let off = |q: (f64, f64)| geom::dist(surface.value(q.0, q.1), p);
+                    let q = foot(&surface, spans, p, None, None).unwrap();
+                    missed += u32::from(off(q) > 1e-9);
+                    let found = off(on_edge(&surface, spans, p, q, 1e-9));
+                    assert!(found <= 1e-9, "gap {gap} short {short} w {w} {i}: {found}");
+                }
+                // An edge that lies off the sheet keeps the foot it had.
+                let p = geom::add(surface.value(0.2, 0.), [0., 0., -gap / 3.]);
+                let q = foot(&surface, spans, p, None, None).unwrap();
+                assert_eq!(on_edge(&surface, spans, p, q, 1e-9), q);
+            }
+        }
+        assert!(missed > 100, "{missed}");
     }
 }
