@@ -3225,8 +3225,7 @@ impl Part {
     /// their feet: at most the feet's misses along the edges, summed here by one node to a panel
     /// and so allowed twice. No foot may miss by more than the file states, nor be in doubt: on a
     /// leg walked by mistake the right one is nearer, or about as near where the edges are loose
-    /// themselves. In doubt the edges decide. (The same question as where a strip's edge is
-    /// followed along its own leg.)
+    /// themselves. In doubt the edges decide.
     fn is_loosely_edged(&self, face: usize, off: f64, loose: &[LooseFoot]) -> bool {
         let surface = &self.faces[face].surface;
         let allowed = self.file_uncertainty().unwrap_or(1e-7);
@@ -3485,20 +3484,17 @@ impl Part {
                 }
             })
         });
-        let settled = choice.terms?;
-        let kept = |y: [f64; N]| {
-            (mass[0] >= M || self.keeps_to_mass(face, settled, mass.map(|k| y[k])))
-                .then(|| std::array::from_fn(|k| y[k]))
-        };
+        choice.terms?;
+        let asked = |y: [f64; N]| std::array::from_fn(|k| y[k]);
         let components = Components::Prefix(M);
         if choice.method == BoundaryMethod::CertifiedPatch
             && let Some(sum) =
                 refuse_on_stall(|| self.integrate_preferred_face(face, &f, components, false, None))
         {
-            return kept(sum);
+            return Some(asked(sum));
         }
         if attempted && !matches!(choice.method, BoundaryMethod::Rectangle(_)) {
-            return shared.and_then(kept);
+            return shared.map(asked);
         }
         let boundary = if matches!(
             choice.method,
@@ -3516,20 +3512,45 @@ impl Part {
         // inner form is taken or left by a check on all it integrates. Over the moments alone it
         // was left where the mass had taken it, and a hairpin's leg was lost.
         self.integrate_boundary(face, boundary, None, f, rule, &mut None, remember)
-            .and_then(kept)
+            .map(asked)
     }
 
-    /// Whether a moment integral's own walk of a spline face, refined for other components than
-    /// the mass's, found the same face (#815): its area and its area vector agree with the
-    /// mass's to [`STRAY_AREA`] of the area. It is walked again after the mass, unwatched, and
-    /// can lose a stretch the mass's walk did not: 1.2e-5 of a fin 0.02 mm thick, its moments
-    /// with it. Only what a walk is refined for is compared: one that is not has the area
-    /// wrong at a tight bend, 2.9e-3 of a sound fold, for the root in its density. Recognition's
-    /// view of a part does not ask: it reads whether a face has moments at all, not them.
-    fn keeps_to_mass(&self, face: usize, mass: [f64; 5], own: [f64; 5]) -> bool {
-        let vector = |[_, _, x, y, z]: [f64; 5]| [x, y, z];
-        self.keeps_area(face, Some(mass), own[0])
-            && self.keeps(face, mass[0], geom::dist(vector(own), vector(mass)))
+    /// Whether a face's moments are of the area its mass is (#815). A moment integral's own walk
+    /// of a spline face is refined for other components than the mass's. It is walked again after
+    /// the mass, unwatched, and can lose a stretch the mass's walk did not: 1.2e-5 of a fin 0.02 mm
+    /// thick, its moments with it. Its area and area vector, a group's first components, must be
+    /// the mass's to [`STRAY_AREA`] of the area; a group carried to a moved copy brings them along.
+    /// Only what a walk is refined for is compared: one that is not has the area wrong at a tight
+    /// bend, 2.9e-3 of a sound fold, for the root in its density. Moments that fail are published
+    /// nowhere, but are measured. Recognition's view of a part does not ask: it reads whether a
+    /// face has moments at all, not them.
+    fn fits_mass(&self, face: usize, group: &[f64; 26]) -> bool {
+        let Some([area, _, x, y, z]) = self.cache[face].mass.get().and_then(|mass| mass.terms)
+        else {
+            // (Only a face without a walk of its own.)
+            return true;
+        };
+        self.keeps(face, area, group[0] - area)
+            && self.keeps(
+                face,
+                area,
+                geom::dist([group[1], group[2], group[3]], [x, y, z]),
+            )
+    }
+
+    /// The face's moments for the volume's, where they are of the area its mass is.
+    fn sound_centre(&self, face: usize) -> Option<[f64; 26]> {
+        let centre = self.face_raw_moments(face).centre?;
+        self.fits_mass(face, &centre).then_some(centre)
+    }
+
+    /// Whether the face's moments for the volume's are there, but of another area than its mass.
+    fn centre_in_doubt(&self, face: usize) -> bool {
+        self.faces[face].surface.chart().is_some()
+            && self
+                .face_raw_moments(face)
+                .centre
+                .is_some_and(|centre| !self.fits_mass(face, &centre))
     }
 
     fn keeps_area(&self, face: usize, mass: Option<[f64; 5]>, own: f64) -> bool {
@@ -3703,6 +3724,12 @@ impl Part {
             observed,
             None,
         );
+        // A mass that is none is not found, asked for alone as with others.
+        let stock = stock.filter(|y| {
+            N != 5
+                || rule.observe_mass.is_some()
+                || valid_mass(std::array::from_fn(|k| y[k])).is_some()
+        });
         if stock.is_some() || boundary.is_some() || local_surface.is_some() {
             return stock;
         }
@@ -4792,7 +4819,11 @@ impl Part {
             // A loop that winds round either parameter has no signed area to read.
             let winding = winding_u || winds_v(i);
             let direction = direction(i, winding, swept)?;
-            record(i, direction, sum[area_index]);
+            // (Of a mass known by now the direction is recorded, and this walk may be on another
+            // leg.)
+            if rule.observe_mass.is_none() {
+                record(i, direction, sum[area_index]);
+            }
             for k in 0..N {
                 total[k] += direction * sum[k];
             }
@@ -6261,7 +6292,14 @@ impl Part {
     /// folded projection cancel. Used to measure a skin's adjoining edge-treatment strips.
     pub fn face_projected_moments(&self, face: usize, direction: V3) -> Option<(f64, V3)> {
         let projected = self.ungated_projected_moments(face, direction)?;
-        (!self.withheld(face)).then_some(projected)
+        // Of the mass, this walk is refined for the area vector's part along `direction` alone.
+        let fits = self.cache[face].mass.get().is_none_or(|mass| {
+            mass.terms.is_none_or(|[area, _, x, y, z]| {
+                let along = geom::dot(direction, [x, y, z]).abs();
+                self.keeps(face, area, projected.0.abs() - along)
+            })
+        });
+        (fits && !self.withheld(face)).then_some(projected)
     }
 
     fn ungated_projected_moments(&self, face: usize, direction: V3) -> Option<(f64, V3)> {
@@ -6288,12 +6326,6 @@ impl Part {
                 n[2],
             ]
         })?;
-        // Of the mass, this walk is refined for the area vector's part along `direction` alone.
-        let mass = self.cache[face].mass.get()?.terms?;
-        let along = geom::dot(direction, [mass[2], mass[3], mass[4]]);
-        if !self.keeps(face, mass[0], area - along) {
-            return None;
-        }
         if !area.is_finite() || area.abs() <= f64::EPSILON {
             return None;
         }
@@ -6306,9 +6338,20 @@ impl Part {
 
     /// The face's area, centroid, outward area vector and central second moments,
     /// by the same boundary quadrature as
-    /// [`Part::face_mass`]; `None` where that cannot integrate the face.
+    /// [`Part::face_mass`]; `None` where that cannot integrate the face, or finds them of
+    /// another area than the face's mass.
     /// Cached, including `None`, for this immutable part's geometry and placement.
     pub fn face_moments(&self, face: usize) -> Option<FaceMoments> {
+        let moments = self.face_moments_unpublished(face)?;
+        let local = self.face_raw_moments(face).local?;
+        self.fits_mass(face, &local).then_some(moments)
+    }
+
+    /// [`Part::face_moments`] also where they are of another area than the face's mass, which
+    /// stands: for asking whether a face is measured and for a frame's origin, not for
+    /// publication. `None` where the face has no mass, or a refused one.
+    #[doc(hidden)]
+    pub fn face_moments_unpublished(&self, face: usize) -> Option<FaceMoments> {
         // Integrated first: the moments publish the face's mass, whose sides the net reads.
         let moments = self.ungated_face_moments(face)?;
         (!self.withheld(face)).then_some(moments)
@@ -6416,17 +6459,22 @@ impl Part {
                     }),
             };
         }
-        if let joint @ Some(_) = self.raw_group_integral(face, true, true) {
-            return RawMoments {
-                local: joint,
-                centre: joint,
-            };
-        }
+        // Each group is integrated alone where the joint integral is refused, or is of another
+        // area than the mass; where none is of the mass's, the first there was stays.
+        let fits = |group: &[f64; 26]| self.fits_mass(face, group);
+        let or_alone = |first: Option<[f64; 26]>, alone: &dyn Fn() -> Option<[f64; 26]>| {
+            first.filter(fits).or_else(|| {
+                let alone = alone();
+                alone.filter(fits).or(first).or(alone)
+            })
+        };
+        let joint = self.raw_group_integral(face, true, true);
         RawMoments {
-            local: self
-                .raw_group_integral(face, true, false)
-                .or_else(|| self.local_spline_group(face)),
-            centre: self.raw_group_integral(face, false, true),
+            local: or_alone(joint, &|| {
+                let alone = self.raw_group_integral(face, true, false);
+                or_alone(alone, &|| self.local_spline_group(face))
+            }),
+            centre: or_alone(joint, &|| self.raw_group_integral(face, false, true)),
         }
     }
 
@@ -6476,10 +6524,6 @@ impl Part {
             &mut None,
             false,
         )?;
-        let mass = self.cache[face].mass.get()?.terms;
-        if !self.keeps_area(face, mass, values[0]) {
-            return None;
-        }
         let mut out = [0.0; 26];
         out[..13].copy_from_slice(&values);
         Some(out)
@@ -6591,7 +6635,7 @@ impl Part {
             .solids
             .iter()
             .flat_map(|solid| &solid.faces)
-            .any(|&face| self.withheld(face))
+            .any(|&face| self.withheld(face) || self.centre_in_doubt(face))
             && !(0..self.solids.len()).any(|solid| self.solid_left_open(solid)))
         .then_some(centroid)
     }
@@ -6771,7 +6815,7 @@ impl Part {
             if self.shallow_sphere(face, faces) {
                 self.raw_face_terms(face)?;
             } else {
-                self.face_raw_moments(face).centre?;
+                self.sound_centre(face)?;
             }
         }
         Some(())
@@ -6788,7 +6832,7 @@ impl Part {
             if self.shallow_sphere(face, faces) {
                 return self.shallow_sphere_centroid(face, (origin, length));
             }
-            let raw = self.face_raw_moments(face).centre?;
+            let raw = self.sound_centre(face)?;
             if only_solid && !remote {
                 return Some(raw);
             }
@@ -6804,7 +6848,7 @@ impl Part {
     }
 
     /// `density` over the boundary the face's mass accepted; its first component is the area's,
-    /// which must be the mass's here too ([`Self::keeps_to_mass`]).
+    /// which must be the mass's here too ([`Self::fits_mass`]).
     fn accepted_face_integral<const N: usize>(
         &self,
         face: usize,
@@ -9396,7 +9440,7 @@ mod tests {
 
     /// A part of one face whose four edges, each through a middle pole, run round it: the last two
     /// against its loop.
-    fn sliver(surface: &Surface, poles: [[V3; 3]; 4], uncertainty: f64) -> Part {
+    fn sliver(surface: &Surface, poles: [[V3; 3]; 4], first: usize, uncertainty: f64) -> Part {
         let knots = || vec![0., 0., 0., 1., 1., 1.];
         let ends = [(0, 1), (1, 2), (3, 2), (0, 3)];
         let edges = poles.into_iter().zip(ends).map(|(poles, vertices)| {
@@ -9406,7 +9450,7 @@ mod tests {
             crate::brep::Edge::new(curve, samples[0], samples[16], vertices, true, samples)
         });
         let sheet = (surface.clone(), edges.collect());
-        sheet_with_curves(sheet, 0, uncertainty, [None; 4])
+        sheet_with_curves(sheet, first, uncertainty, [None; 4])
     }
 
     /// A sliver 25 mm long and 0.01 wide of a sheet of 60 by 40 mm that sags by 4 and 2, one long
@@ -9447,7 +9491,7 @@ mod tests {
                 bend([x0, y1], [x1, y1], geom::scale(normal, off)),
                 bend([x0, y0], [x0, y1], [0.; 3]),
             ];
-            let part = sliver(&sheet, edges, uncertainty);
+            let part = sliver(&sheet, edges, 0, uncertainty);
             assert_eq!(part.face_moments(0).is_some(), part.face_mass(0).is_some());
             part.face_mass(0).map(|m| m[0])
         };
@@ -9455,6 +9499,80 @@ mod tests {
         let loose = area(0.006, 0.02).unwrap();
         assert!((loose / exact - 1.).abs() < 1e-3, "{loose} for {exact}");
         assert_eq!(area(0.006, 1e-3), None);
+    }
+
+    /// Two bent sheets with loose edges whose mass hung on being asked first. The moments' second
+    /// walk of the one took another leg, and left its loop's direction with the mass, which the
+    /// side net then refused. The mass of the other comes out as none on the first try: asked for
+    /// with the moments it was tried again about the face's own corner, asked for alone it was not.
+    #[test]
+    fn a_mass_is_the_same_alone_and_with_the_moments() {
+        // The bent profile at y = `y`; the face's sides in u; how far each edge bows out at its
+        // middle; the edge its loop starts at.
+        let wide =
+            |y: [f64; 2]| [[0., 0.], [120., 0.025], [0.6, 0.05]].map(|[x, z]| y.map(|y| [x, y, z]));
+        let narrow = |y: [f64; 2]| {
+            [[0., 0.], [2., 0.001], [0.001, 0.002]].map(|[x, z]| y.map(|y| [x, y, z]))
+        };
+        let up = |z: f64| [0., 0., z];
+        for (net, y, [ua, ub], bows, first, area) in [
+            (
+                wide([-20., 40.]),
+                [-20., 40.],
+                [0.254, 0.746],
+                [up(0.012), up(1e-6), [0., 0.03, 0.], up(0.)],
+                0,
+                580.,
+            ),
+            (
+                narrow([0., 0.01]),
+                [0., 0.01],
+                [0., 1.],
+                [up(1e-6), up(1e-6), [0.0006, 0., 0.0008], up(0.05)],
+                2,
+                0.02,
+            ),
+        ] {
+            let net = net.map(Vec::from).to_vec();
+            let knots = vec![0., 0., 0., 1., 1., 1.];
+            let sheet = crate::nurbs::NurbsSurface::new(
+                2,
+                1,
+                net,
+                vec![vec![1.; 2]; 3],
+                knots,
+                vec![0., 0., 1., 1.],
+            );
+            let sheet = Surface::Freeform {
+                kind: "BSPLINE",
+                surface: Box::new(sheet.unwrap()),
+            };
+            let width = if first == 0 { 20. } else { 0.01 };
+            let [va, vb] = [0., width].map(|at| (at - y[0]) / (y[1] - y[0]));
+            let bend = |a: [f64; 2], b: [f64; 2], bow: V3| {
+                let [from, mid, to] = [0., 0.5, 1.]
+                    .map(|t| sheet.value(a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])));
+                [
+                    from,
+                    [0, 1, 2].map(|k| 2. * (mid[k] + bow[k]) - 0.5 * (from[k] + to[k])),
+                    to,
+                ]
+            };
+            let edges = [
+                bend([ua, va], [ub, va], bows[0]),
+                bend([ub, va], [ub, vb], bows[1]),
+                bend([ua, vb], [ub, vb], bows[2]),
+                bend([ua, va], [ua, vb], bows[3]),
+            ];
+            let part = sliver(&sheet, edges, first, 0.01);
+            let alone = part.fresh_copy().face_mass(0);
+            assert!(
+                alone.is_some_and(|m| (m[0] / area - 1.).abs() < 5e-3),
+                "{alone:?} for {area}"
+            );
+            let _ = part.face_moments(0);
+            assert_eq!(part.face_mass(0), alone);
+        }
     }
 
     /// Such a sliver of one leg of a bent sheet, 5 mm from the bend, its edge along the leg as loose
@@ -9482,7 +9600,7 @@ mod tests {
                 line((far, 1.), (near, 1.), 0.),
                 line((far, 0.), (far, 1.), 0.01),
             ];
-            sliver(&sheet, edges, 0.02).face_mass(0).map(|m| m[0])
+            sliver(&sheet, edges, 0, 0.02).face_mass(0).map(|m| m[0])
         };
         assert_eq!(area(0.03, false), None);
         assert_eq!(area(0.03, true), None);

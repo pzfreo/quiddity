@@ -3575,7 +3575,8 @@ fn a_verdict_does_not_depend_on_what_is_asked_first() {
 /// The fin's own area is right, 0.075 mm² over the nominal 6000 for a bent edge 0.001 mm out.
 /// The walk refined for its moments loses that strip, and main published the moments without
 /// it. Area and volume stay as they were; what comes from that walk is withheld, whatever is
-/// asked first (above).
+/// asked first (above), and from a moved copy too. Asked for unpublished, it is there; not so
+/// where the face's mass is refused.
 #[test]
 fn moments_of_another_area_than_the_mass_are_withheld() {
     let part = synthetic("thin_fin_moments_lose_a_strip.step.gz");
@@ -3590,8 +3591,21 @@ fn moments_of_another_area_than_the_mass_are_withheld() {
         relative(area, 6_004.799_239_410_089, 1e-12);
     }
     for face in 1..part.faces.len() {
-        assert!(part.face_moments(face).is_some(), "face {face}");
+        let moments = part.face_moments(face);
+        assert!(moments.is_some(), "face {face}");
+        assert_eq!(part.face_moments_unpublished(face), moments, "face {face}");
     }
+    // Main's, short of the strip.
+    let area = |part: &haecceity::Part| part.face_moments_unpublished(0).unwrap().area;
+    relative(area(&part), 6_000.000_088_893_93, 1e-12);
+    let turn = [[0., -1., 0., 0.], [1., 0., 0., 0.], [0., 0., 1., 0.]];
+    let turned = part.transformed(&turn).unwrap();
+    assert_eq!(turned.face_moments(0), None);
+    relative(area(&turned), area(&part), 1e-12);
+
+    let lost = synthetic("hairpin_fin_senses_turned.step.gz");
+    assert_eq!(lost.face_mass(0), None);
+    assert_eq!(lost.face_moments_unpublished(0), None);
 }
 
 /// A plate folded to a hairpin 0.03 mm thick, its edges exact, 400 mm from the origin. With the
