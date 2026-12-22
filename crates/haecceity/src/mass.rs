@@ -1528,6 +1528,12 @@ pub(crate) fn on_edge(
     if near(&q) { q } else { sought().unwrap_or(q) }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How often a nearest foot was sought.
+    static NEAREST_FEET: Cell<usize> = const { Cell::new(0) };
+}
+
 /// The nearest foot of the edge's point `p`: the foot `q`, or a nearer one from any part of the
 /// surface that could hold it. Within `tolerance` one is as good as another.
 fn nearest_foot(
@@ -1537,6 +1543,8 @@ fn nearest_foot(
     q: (f64, f64),
     tolerance: f64,
 ) -> (f64, f64) {
+    #[cfg(test)]
+    NEAREST_FEET.with(|sought| sought.set(sought.get() + 1));
     let off = |q| {
         let (u, v) = wrap_closed(surface, spans, q);
         geom::dist(surface.value(u, v), p)

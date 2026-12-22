@@ -182,6 +182,8 @@ pub(crate) struct NetCache {
     /// Possible votes only, never counted as published sides.
     polygon_sides: OnceLock<Vec<OnceLock<Option<FaceSide>>>>,
     sliver_budgets: OnceLock<Vec<OnceLock<Option<SliverBudget>>>>,
+    /// Whether each solid is left too far open ([`Part::solid_left_open`]).
+    pub(super) openings: OnceLock<Vec<OnceLock<bool>>>,
 }
 
 #[derive(Debug)]

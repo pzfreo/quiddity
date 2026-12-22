@@ -551,8 +551,17 @@ impl Part {
     }
 
     /// The solid is measured as one shell, and what its declared shells leave open must not
-    /// cancel in that. Shells it does not declare are not told apart, and can.
+    /// cancel in that. Shells it does not declare are not told apart, and can. The verdict is kept,
+    /// for it may take a search of the solid's surfaces.
     pub(super) fn solid_left_open(&self, solid: usize) -> bool {
+        let openings = self.net.openings.get_or_init(|| {
+            let each = self.solids.iter().map(|_| OnceLock::new());
+            each.collect()
+        });
+        *openings[solid].get_or_init(|| self.compute_solid_left_open(solid))
+    }
+
+    fn compute_solid_left_open(&self, solid: usize) -> bool {
         let whole = &self.solids[solid].faces;
         self.shells_left_open(&[whole], whole, WIDE_STRIPS)
             || self.declared_void_shells(solid) != 0

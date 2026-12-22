@@ -822,6 +822,30 @@ fn thin_sheets_closed_from_the_other_leg_are_right_or_refused() {
     }
 }
 
+#[test]
+fn a_solids_verdict_is_worked_out_once() {
+    let step = include_bytes!("../../../tests/fixtures/thin_sheet_true_edges.step");
+    let sought = |ask: &dyn Fn()| {
+        let before = NEAREST_FEET.get();
+        ask();
+        NEAREST_FEET.get() - before
+    };
+    // Whichever is asked first.
+    for first in 0..3 {
+        let part = crate::step::read_step(step).unwrap();
+        let asks: [&dyn Fn(); 3] = [
+            &|| assert_eq!(part.solid_mass(0), None),
+            &|| assert_eq!(part.volume_centroid(), None),
+            &|| assert!(part.solid_inertia(0).is_none()),
+        ];
+        assert!(sought(asks[first]) > 0);
+        assert_eq!(asks.map(sought), [0; 3]);
+        // Another part is judged for itself.
+        let copy = part.fresh_copy();
+        assert!(sought(&|| assert_eq!(copy.solid_mass(0), None)) > 0);
+    }
+}
+
 /// The swept faces cross their axis inside a knot span, and an edge beside it is projected
 /// onto the wrong sheet: the volume was 3.7e-5 too small, with every strip negligible.
 #[test]
