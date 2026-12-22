@@ -128,39 +128,45 @@ fn pair(
     body: &Body<'_, '_>,
     bevel: usize,
     quad: bool,
-    (edge1, normal1): (usize, V3),
-    (edge2, normal2): (usize, V3),
+    mut supports: [(usize, V3); 2],
 ) -> Option<OrientedChamfer> {
+    // Keep the projection origin and the order of the corner calculation fixed too.
+    supports.sort_by(|a, b| py::tuple_order(&a.1, &b.1));
+    let [(edge1, normal1), (edge2, normal2)] = supports;
     if dot(normal1, normal2).abs() > SMOOTH_ARC_GAP {
         return None;
     }
+    // The planes define the run. Either edge can carry endpoint noise (#829).
+    let mut run = normalized(cross(normal1, normal2))?;
+    if run
+        .iter()
+        .find(|c| c.abs() > COORD_FLOOR)
+        .is_some_and(|&c| c < 0.)
+    {
+        run = scale(run, -1.);
+    }
     let ends = |e: usize| {
-        let mut p = part.edges[e].vertex_points();
-        p.sort_by(|a, b| py::tuple_order(a, b));
-        p
+        let edge = &part.edges[e];
+        let span = sub(edge.end, edge.start);
+        if edge.is_closed()
+            || norm(span) <= COORD_FLOOR
+            || dot(run, normalized(span)?).abs() < 1.0 - SMOOTH_ARC_GAP
+        {
+            return None;
+        }
+        Some(([edge.start, edge.end], normalized(span)?))
     };
-    let (ends1, ends2) = (ends(edge1), ends(edge2));
-    if ends1.len() != 2 || ends2.len() != 2 {
-        return None;
-    }
-    let (span1, span2) = (sub(ends1[1], ends1[0]), sub(ends2[1], ends2[0]));
-    if norm(span1).min(norm(span2)) <= COORD_FLOOR {
-        return None;
-    }
-    let run = normalized(span1)?;
-    let parallel = dot(run, normalized(span2)?);
-    // Lexicographic sorts can oppose parallel runs after round-off under a rigid motion.
-    // All endpoint uses below are order-symmetric, so only the direction line matters.
-    if parallel.abs() < 1.0 - SMOOTH_ARC_GAP {
-        return None;
-    }
-    // Only a principal run is left to the axis-letter `chamfers` records: their box legs are
-    // right for no other, and their bevel test gives out near 4 degrees, so the former
-    // 8-degree gate here left tilts between unfound (#664).
-    if principal_run(run) {
-        return None;
-    }
-    if dot(normal1, run).abs() > SMOOTH_ARC_GAP || dot(normal2, run).abs() > SMOOTH_ARC_GAP {
+    let ((ends1, dir1), (ends2, dir2)) = (ends(edge1)?, ends(edge2)?);
+    // One support edge along both planes is enough: the other may carry endpoint noise, and
+    // which of them the loop reaches first must not matter (#829). Only a principal run is left
+    // to the axis-letter `chamfers` records: their box legs are right for no other, and their
+    // bevel test gives out near 4 degrees, so the former 8-degree gate here left tilts between
+    // unfound (#664).
+    if ![dir1, dir2].iter().any(|&d| {
+        !principal_run(d)
+            && dot(normal1, d).abs() <= SMOOTH_ARC_GAP
+            && dot(normal2, d).abs() <= SMOOTH_ARC_GAP
+    }) {
         return None;
     }
     // The two support edges must be opposite, not two sides of one triangular end.
@@ -172,12 +178,12 @@ fn pair(
         return None;
     }
     let origin = ends1[0];
-    let first_span = [0.0, norm(span1)];
-    let mut second_span = [
-        dot(sub(ends2[0], origin), run),
-        dot(sub(ends2[1], origin), run),
-    ];
-    second_span.sort_by(|a, b| py::order(*a, *b));
+    let project = |ends: [V3; 2]| {
+        let mut span = ends.map(|p| dot(sub(p, origin), run));
+        span.sort_by(|a, b| py::order(*a, *b));
+        span
+    };
+    let (first_span, second_span) = (project(ends1), project(ends2));
     let (common_start, common_end) = (
         first_span[0].max(second_span[0]),
         first_span[1].min(second_span[1]),
@@ -364,7 +370,7 @@ pub fn discover(
                         return None;
                     };
                     let supports = [neighbours[i], neighbours[j]];
-                    pair(part, &body, bevel, quad, left, right).map(|record| (record, supports))
+                    pair(part, &body, bevel, quad, [left, right]).map(|record| (record, supports))
                 })
                 .collect();
             if let [(record, supports)] = &records[..] {
@@ -425,6 +431,96 @@ mod leg_tie_tests {
             legs.reverse();
             legs.sort_by(leg_order);
             assert_eq!(legs[0].0, 0.7475002);
+        }
+    }
+}
+
+#[cfg(test)]
+mod loop_start_tests {
+    use super::*;
+    use crate::features::support_patches::ruled_prism;
+
+    // Extrude a square with a 1 mm corner clipped off along (0, 0.6, 0.8).
+    // Move one spring edge's ends oppositely within its support plane. On the
+    // x leg this also makes lexicographic endpoint order oppose the run.
+    fn chamfers(leg: usize, slope: f64, start: usize, end: f64) -> Vec<OrientedChamfer> {
+        let section = |t: f64, slope: f64| {
+            let mut legs = [1., 1.];
+            legs[leg] -= t * slope;
+            [(legs[0], 0.), (6., 0.), (6., 6.), (0., 6.), (0., legs[1])]
+                .map(|(x, y)| [x, 0.8 * y + 0.6 * t, -0.6 * y + 0.8 * t])
+        };
+        // STEP supplies the planes separately. Keep the exact 45° plane instead
+        // of fitting a different bevel to each set of noisy vertices.
+        let prism = |s| ruled_prism(&section(-end, s), &section(end, s)).unwrap();
+        let mut faces = prism(0.).faces;
+        let noisy = prism(slope);
+        // The last side joins the last and first vertices of the section.
+        faces.last_mut().unwrap().loops[0].edges.rotate_left(start);
+        let part = Part::new(faces, noisy.edges, noisy.solids);
+        assert!(part.solid_is_valid(0));
+        recognise_oriented_chamfers(&part, &OrientedChamferOptions::default())
+    }
+
+    #[test]
+    fn noisy_support_keeps_the_same_tilted_chamfer_from_every_start() {
+        let mut expected = None;
+        for leg in 0..2 {
+            for start in 0..4 {
+                for end in [-1.5, 1.5] {
+                    let found = chamfers(leg, 3e-9, start, end);
+                    assert_eq!(found.len(), 1, "leg {leg}, start {start}, end {end}");
+                    let record = &found[0];
+                    assert_eq!(record.run, [0., 0.6, 0.8]);
+                    assert_eq!((record.length, record.angle), (3., 45.));
+                    assert_eq!(record.support_spans, [[-1.5, 1.5]; 2]);
+                    assert_eq!(
+                        record,
+                        expected.get_or_insert_with(|| record.clone()),
+                        "leg {leg}, start {start}, end {end}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn skew_support_refuses_the_tilted_chamfer_from_every_start() {
+        for leg in 0..2 {
+            for start in 0..4 {
+                for end in [-1.5, 1.5] {
+                    assert!(
+                        chamfers(leg, 1e-3, start, end).is_empty(),
+                        "leg {leg}, start {start}, end {end}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Either edge may prove the run; with both off by more than main ever allowed, nothing does.
+    #[test]
+    fn two_noisy_support_edges_still_refuse_the_chamfer_from_every_start() {
+        let section = |t: f64, slope: f64| {
+            [
+                (1. - t * slope, 0.),
+                (6., 0.),
+                (6., 6.),
+                (0., 6.),
+                (0., 1. - t * slope),
+            ]
+            .map(|(x, y)| [x, 0.8 * y + 0.6 * t, -0.6 * y + 0.8 * t])
+        };
+        let prism = |s| ruled_prism(&section(-1.5, s), &section(1.5, s)).unwrap();
+        for (slope, count) in [(0., 1), (3e-9, 0)] {
+            for start in 0..4 {
+                let noisy = prism(slope);
+                let mut faces = prism(0.).faces;
+                faces.last_mut().unwrap().loops[0].edges.rotate_left(start);
+                let part = Part::new(faces, noisy.edges, noisy.solids);
+                let found = recognise_oriented_chamfers(&part, &OrientedChamferOptions::default());
+                assert_eq!(found.len(), count, "slope {slope}, start {start}");
+            }
         }
     }
 }
