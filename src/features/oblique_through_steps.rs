@@ -654,6 +654,45 @@ mod tests {
         assert_eq!(steps[0].defining, [2, 3]);
     }
 
+    /// Both walls are principal to within noise, so either could be the floor. The tilted one
+    /// (y = 10) is not strictly principal and the exact one (x = 5) is: the exact plane is the
+    /// floor, so the depth is 5 from every loop start, never 20.
+    #[test]
+    fn a_step_with_a_noisy_seam_uses_its_exact_wall_as_the_floor_from_every_start() {
+        let nominal = shallow_step(false, 0., 3e-9);
+        let [seam] = nominal.shared_edges(2, 3)[..] else {
+            panic!("one seam");
+        };
+        for noise in [[3e-9, 0.], [0., 3e-9], [3e-9, 3e-9]] {
+            let mut edges = nominal.edges.clone();
+            let edge = &mut edges[seam];
+            let end = add(edge.end, [40. * noise[0], 40. * noise[1], 0.]);
+            edge.end = end;
+            edge.samples = vec![edge.start, end];
+            edge.curve = Curve::Line {
+                origin: edge.start,
+                dir: sub(end, edge.start),
+            };
+            for a in 0..4 {
+                for b in 0..4 {
+                    let mut faces = nominal.faces.clone();
+                    faces[2].loops[0].edges.rotate_left(a);
+                    faces[3].loops[0].edges.rotate_left(b);
+                    let part = Part::new(faces, edges.clone(), nominal.solids.clone());
+                    let families = crate::correspondence::recognise(&part).features.families();
+                    let steps: Vec<_> = families
+                        .iter()
+                        .filter(|(f, _)| f.ends_with("through_steps"))
+                        .flat_map(|(f, r)| r.iter().map(move |r| (f.as_str(), r)))
+                        .collect();
+                    assert_eq!(steps.len(), 1, "noise {noise:?} starts {a},{b}: {steps:?}");
+                    assert_eq!(steps[0].0, "oblique_through_steps");
+                    assert_eq!(steps[0].1["depth"], 5., "noise {noise:?} starts {a},{b}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn shallow_wall_steps_are_published_once_from_either_floor_shape() {
         for polygonal in [false, true] {
