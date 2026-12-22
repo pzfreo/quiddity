@@ -23,7 +23,11 @@ mod inertia;
 mod net;
 mod patch;
 mod preferred;
+#[cfg(test)]
+mod publication_tests;
 mod ribbon;
+#[cfg(test)]
+mod shapes;
 mod sphere;
 pub(crate) use declared::{BoundaryPolicy, EdgeDeviations};
 pub(super) use declared::{
@@ -2712,14 +2716,20 @@ impl Part {
     /// the volume does not depend on that point.
     pub fn shell_mass(&self, faces: &[usize]) -> Option<(f64, f64)> {
         let mass = self.shell_gauge(faces)?;
-        (!faces.iter().any(|&f| self.overlap_refused(f))).then_some(mass)
+        (!faces.iter().any(|&f| self.withheld(f))).then_some(mass)
     }
 
+    /// [`Part::shell_mass`] whatever its faces' masses are refused for, but the side net: the
+    /// repair of a void's orientation needs only the sign. A face whose walk is not believed
+    /// keeps its raw terms here, and leaves the shell without strips.
     pub(crate) fn shell_gauge(&self, faces: &[usize]) -> Option<(f64, f64)> {
         if self.offset_gap(faces) {
             return None;
         }
-        let (volume, area) = self.shell_mass_by(faces, |face| self.net_face_terms(face))?;
+        let (volume, area) = self.shell_mass_by(faces, |face| {
+            let terms = self.raw_face_terms(face)?;
+            (!self.net_refused(face)).then_some(terms)
+        })?;
         let Some(closure) = self.shell_closure(faces) else {
             return Some((volume, area));
         };
@@ -2827,11 +2837,19 @@ impl Part {
     }
 
     /// The face's area, the flux of the position vector through it and its area vector ∬ n dA,
-    /// along the surface's natural normal; `None` where the face is refused
-    /// ([`Part::mass_refused`]) or its holes overlap ([`Part::face_has_hole_overlap`]).
+    /// along the surface's natural normal; `None` where they are [`Part::withheld`].
     fn face_terms(&self, face: usize) -> Option<[f64; 5]> {
-        let terms = self.net_face_terms(face)?;
-        (!self.overlap_refused(face)).then_some(terms)
+        let terms = self.raw_face_terms(face)?;
+        (!self.withheld(face)).then_some(terms)
+    }
+
+    /// Whether nothing measured on the face is to be published: the one gate for every public
+    /// mass, moment, centroid and inertia. What is read inside goes through
+    /// [`Part::net_face_terms`], which a hole overlap does not stop, or for the orientation
+    /// repairs through the raw terms and [`Part::shell_gauge`]. Asked, like
+    /// [`Part::mass_refused`], only once the face's mass is published.
+    fn withheld(&self, face: usize) -> bool {
+        self.mass_refused(face) || self.overlap_refused(face)
     }
 
     /// [`Part::face_terms`] as integrated, before the side net: for the integrations and the
@@ -5976,7 +5994,7 @@ impl Part {
     /// folded projection cancel. Used to measure a skin's adjoining edge-treatment strips.
     pub fn face_projected_moments(&self, face: usize, direction: V3) -> Option<(f64, V3)> {
         let projected = self.ungated_projected_moments(face, direction)?;
-        (!self.mass_refused(face) && !self.overlap_refused(face)).then_some(projected)
+        (!self.withheld(face)).then_some(projected)
     }
 
     fn ungated_projected_moments(&self, face: usize, direction: V3) -> Option<(f64, V3)> {
@@ -6020,7 +6038,7 @@ impl Part {
     pub fn face_moments(&self, face: usize) -> Option<FaceMoments> {
         // Integrated first: the moments publish the face's mass, whose sides the net reads.
         let moments = self.ungated_face_moments(face)?;
-        (!self.mass_refused(face) && !self.overlap_refused(face)).then_some(moments)
+        (!self.withheld(face)).then_some(moments)
     }
 
     fn ungated_face_moments(&self, face: usize) -> Option<FaceMoments> {
@@ -6298,7 +6316,7 @@ impl Part {
             .solids
             .iter()
             .flat_map(|solid| &solid.faces)
-            .any(|&face| self.mass_refused(face) || self.overlap_refused(face))
+            .any(|&face| self.withheld(face))
             && !(0..self.solids.len()).any(|solid| self.solid_volume_refused(solid)))
         .then_some(centroid)
     }

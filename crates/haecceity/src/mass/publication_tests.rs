@@ -1,0 +1,237 @@
+//! What is published of a face whose mass is refused, whichever check refuses it and whichever
+//! way it is asked, and what the inside still reads.
+use super::shapes::*;
+use super::*;
+use crate::geom::Frame;
+use crate::step::Placement;
+use std::f64::consts::{PI, TAU};
+
+/// A closed solid, some of its faces refused by one check and the others sound.
+struct Case {
+    reason: &'static str,
+    part: Part,
+    refused: Vec<usize>,
+}
+
+/// A quarter of a ring, its torus face's sense turned: it says the other three quarters.
+fn turned_ring() -> Part {
+    let mut s = Shell::default();
+    let across = |a: f64| {
+        let (sin, cos) = a.sin_cos();
+        let origin = [3. * cos, 3. * sin, 0.];
+        Frame::new(origin, [cos, sin, 0.], [0., 0., 1.], [sin, -cos, 0.])
+    };
+    let rims = [0., 0.5 * PI].map(|a| {
+        let frame = across(a);
+        s.edge(Curve::Circle { frame, radius: 1. }, 0., TAU)
+    });
+    let ring = Surface::Torus {
+        frame: upright([0.; 3]),
+        major: 3.,
+        minor: 1.,
+    };
+    s.face(ring, vec![vec![(rims[0], false), (rims[1], true)]]);
+    s.faces[0].reversed = true;
+    let start = across(0.);
+    s.face(Surface::Plane { frame: start }, vec![vec![(rims[0], true)]]);
+    let end = across(0.5 * PI);
+    let out = Frame::new(end.origin, end.y, end.x, geom::scale(end.z, -1.));
+    s.face(Surface::Plane { frame: out }, vec![vec![(rims[1], false)]]);
+    s.build()
+}
+
+/// A disk with two bores that overlap, or do not, given a height.
+fn bored(apart: f64) -> Part {
+    let mut s = Shell::default();
+    let mut circle = |x: f64, radius: f64| {
+        let frame = upright([x, 0., 0.]);
+        s.edge(Curve::Circle { frame, radius }, 0., TAU)
+    };
+    let (rim, bores) = (circle(0., 5.), [circle(0., 1.), circle(apart, 1.)]);
+    let loops = vec![
+        vec![(rim, true)],
+        vec![(bores[0], false)],
+        vec![(bores[1], false)],
+    ];
+    s.face(
+        Surface::Plane {
+            frame: upright([0.; 3]),
+        },
+        loops,
+    );
+    crate::sweep::extrude_face(&s.build(), 0, [0.; 3], [0., 0., 4.]).unwrap()
+}
+
+/// Two blocks with a fin whose skin the walk loses: one of even legs, whose edges bound far more
+/// than is left, and one of uneven legs, whose edges bound just that.
+fn lost_skins() -> [(&'static str, Part); 2] {
+    [
+        ("belied", finned(0.05, 0., [0., 0., 1e-3])),
+        ("witness", finned(0.04, 2., [0., -1e-3, 0.])),
+    ]
+}
+
+fn cases() -> Vec<Case> {
+    let case = |reason, part, refused: &[usize]| Case {
+        reason,
+        part,
+        refused: refused.to_vec(),
+    };
+    let mut cases = vec![
+        case("side net", turned_ring(), &[0]),
+        case("overlap", bored(1.5), &[0, 1]),
+    ];
+    let lost = lost_skins();
+    cases.extend(lost.map(|(reason, part)| case(reason, part, &[0])));
+    cases
+}
+
+/// The one check that refuses the face.
+fn reason(part: &Part, face: usize) -> &'static str {
+    let terms = part.raw_face_terms(face).unwrap();
+    let mut found = Vec::new();
+    if part.net_refused(face) {
+        found.push("side net");
+    }
+    if part.overlap_refused(face) {
+        found.push("overlap");
+    }
+    if part.belies_its_edges(face, terms, &vec![1.; part.faces[face].loops.len()]) {
+        found.push("belied");
+    } else if part.cache[face].mass.get().unwrap().refused {
+        found.push("witness");
+    }
+    assert_eq!(found.len(), 1, "face {face}: {found:?}");
+    found[0]
+}
+
+type Publisher = (&'static str, fn(&Part, usize) -> bool);
+
+const OF_A_FACE: [Publisher; 4] = [
+    ("face mass", |p, f| p.face_mass(f).is_some()),
+    ("face moments", |p, f| p.face_moments(f).is_some()),
+    ("projected moments", |p, f| {
+        let along = geom::unit([1., 2., 3.]).unwrap();
+        p.face_projected_moments(f, along).is_some()
+    }),
+    ("shell mass", |p, f| p.shell_mass(&[f]).is_some()),
+];
+
+const OF_A_SOLID: [Publisher; 4] = [
+    ("shell mass", |p, _| {
+        p.shell_mass(&p.solids[0].faces).is_some()
+    }),
+    ("solid mass", |p, _| p.solid_mass(0).is_some()),
+    ("volume centroid", |p, _| p.volume_centroid().is_some()),
+    ("inertia", |p, _| p.solid_inertia(0).is_some()),
+];
+
+#[test]
+fn a_refused_face_is_published_nowhere() {
+    let (s, c) = 0.7f64.sin_cos();
+    let at: Placement = [[c, -s, 0., 40.], [0., 0., -1., -70.], [s, c, 0., 20.]];
+    for Case {
+        reason: why,
+        part,
+        refused,
+    } in cases()
+    {
+        for &face in &refused {
+            assert_eq!(reason(&part.fresh_copy(), face), why);
+        }
+        let moved = part.transformed(&at).unwrap();
+        let carried = part.transformed_carrying_integrals(&at).unwrap();
+        for (place, part) in [
+            ("as built", &part),
+            ("moved", &moved),
+            ("carried", &carried),
+        ] {
+            // Whichever is asked first, on a part that has measured nothing yet or has all.
+            for (first, ask) in OF_A_FACE.iter().chain(&OF_A_SOLID) {
+                let part = part.fresh_copy();
+                ask(&part, refused[0]);
+                for face in 0..part.faces.len() {
+                    for (publisher, answers) in OF_A_FACE {
+                        assert_eq!(
+                            answers(&part, face),
+                            !refused.contains(&face),
+                            "{why}, {place}, {first} first: {publisher} of face {face}"
+                        );
+                    }
+                }
+                for (publisher, answers) in OF_A_SOLID {
+                    let asked = format!("{why}, {place}, {first} first: {publisher}");
+                    assert!(!answers(&part, 0), "{asked}");
+                }
+            }
+        }
+    }
+    // The same shapes without their fault answer everywhere.
+    for part in [bored(3.), finned(1., 2., [0.; 3])] {
+        for (publisher, answers) in OF_A_FACE.iter().chain(&OF_A_SOLID) {
+            for face in 0..part.faces.len() {
+                assert!(answers(&part, face), "{publisher} of face {face}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_refused_face_is_still_read_inside() {
+    for Case { reason, part, .. } in cases() {
+        let faces = &part.solids[0].faces;
+        // The repairs' signed volumes. A void's gauge asks the side net, and no other check.
+        assert!(part.raw_solid_mass(0).is_some(), "{reason}");
+        assert!(part.shell_mass_by_raw(faces).is_some(), "{reason}");
+        assert_eq!(part.shell_gauge(faces).is_some(), reason != "side net");
+        // Recognition reads a face whose holes overlap, and no other.
+        let overlap = reason == "overlap";
+        let view = part.recognition_part();
+        assert_eq!(part.net_face_terms(0).is_some(), overlap, "{reason}");
+        assert_eq!(view.face_mass(0).is_some(), overlap, "{reason}");
+        assert_eq!(view.solid_mass(0).is_some(), overlap, "{reason}");
+    }
+}
+
+/// A repair reads the sign of a volume. A skin that is refused must not stop it, or the solid's
+/// other faces, which are right, stay the wrong way out. No publisher shows that.
+///
+/// A skin the witness refuses has no row: the repair also asks of every face which side of it is
+/// material, by points on it, and where the feet have lost one leg of uneven ones it finds none
+/// on the skin. Such a solid is left as written whatever is refused.
+#[test]
+fn a_lost_skin_does_not_stop_a_repair() {
+    let outward = |part: &Part, face: usize| {
+        let [_, _, x, y, z] = part.raw_face_terms(face).unwrap();
+        let sense = if part.faces[face].reversed { -1. } else { 1. };
+        [x, y, z].map(|c| sense * c)
+    };
+    let [(_, sound), _] = lost_skins();
+    assert_eq!(reason(&sound, 0), "belied");
+    let faces = sound.solids[0].faces.clone();
+    for wires in [true, false] {
+        let mut part = sound.fresh_copy();
+        part.reverse_faces(&faces, wires);
+        let part = part.repair_inverted_shells();
+        let repaired = ["solid 0: inverted closed shell repaired"];
+        assert_eq!(part.input_repairs(), repaired, "wires {wires}");
+        for &face in &faces[1..] {
+            let off = geom::dist(outward(&part, face), outward(&sound, face));
+            assert!(off < 1e-9, "wires {wires}, face {face}");
+        }
+        assert_eq!(part.face_mass(0), None);
+        assert_eq!(part.solid_mass(0), None);
+    }
+    // As a void, a shell that faces outwards adds volume, and is turned.
+    let block = polyhedron(&cube(100.), 0.);
+    let walls = block.faces.len();
+    let part = with_void(block, sound.fresh_copy()).repair_inverted_shells();
+    let repaired = ["solid 0: wrongly oriented void shell reversed"];
+    assert_eq!(part.input_repairs(), repaired);
+    for &face in &faces[1..] {
+        let turned = geom::add(outward(&part, walls + face), outward(&sound, face));
+        assert!(geom::norm(turned) < 1e-9, "void face {face}");
+    }
+    assert_eq!(part.face_mass(walls), None);
+    assert_eq!(part.solid_mass(0), None);
+}
