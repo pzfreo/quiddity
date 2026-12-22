@@ -355,9 +355,13 @@ fn a_refused_skin_costs_neither_the_frame_nor_the_body_keys() {
 }
 
 /// The same with a fin 1 thick, whose skin is sound, and one plane moved off its edges: the
-/// solid's bottom, or an end of the cavity.
+/// solid's bottom, or an end of the cavity. With the end 0.5 away the strips take 1.1e-3 of the
+/// solid's area, less than the 1/500 it may be, and the solid is published, 8π or 0.05% smaller:
+/// the file gives the cavity two ends, and that is its volume up to the plane. The cavity's own
+/// volume is withheld all the same.
 #[test]
 fn a_cavity_is_found_where_a_shell_is_left_open() {
+    const SOUND: f64 = 50164.01184209;
     let path = common::fixtures().join("fin_beside_cavity.step");
     let text = std::fs::read_to_string(path).unwrap();
     // The fin lies within 0.025 of z = 25, and nothing else near it.
@@ -372,21 +376,30 @@ fn a_cavity_is_found_where_a_shell_is_left_open() {
         .map(|line| thicker(line).unwrap_or(line.to_owned()));
     let sound = lines.collect::<Vec<_>>().join("\n");
     let cases = [
-        ("neither", "", "", true),
+        ("neither", "", "", true, Some(SOUND)),
         (
             "bottom",
             "#114 = CARTESIAN_POINT('',(0.,0.,0.));",
             "#114 = CARTESIAN_POINT('',(0.,0.,-1.));",
             true,
+            None,
         ),
         (
             "cavity",
             "#261 = CARTESIAN_POINT('',(-25.,10.,30.));",
             "#261 = CARTESIAN_POINT('',(-25.,10.,30.5));",
             false,
+            Some(SOUND - 8. * std::f64::consts::PI),
+        ),
+        (
+            "cavity farther",
+            "#261 = CARTESIAN_POINT('',(-25.,10.,30.));",
+            "#261 = CARTESIAN_POINT('',(-25.,10.,31.5));",
+            false,
+            None,
         ),
     ];
-    for (moved, from, to, measured) in cases {
+    for (moved, from, to, measured, solid) in cases {
         let text = sound.replace(from, to);
         assert_eq!(text != sound, moved != "neither");
         let part = quiddity::kernel::step::read_step(text.as_bytes()).unwrap();
@@ -394,7 +407,13 @@ fn a_cavity_is_found_where_a_shell_is_left_open() {
             (0..part.faces.len()).all(|f| part.face_mass(f).is_some()),
             "{moved}"
         );
-        assert_eq!(part.solid_mass(0).is_some(), moved == "neither", "{moved}");
+        let mass = part.solid_mass(0).map(|m| m.0);
+        assert_eq!(mass.is_some(), solid.is_some(), "{moved}");
+        assert!(
+            mass.zip(solid)
+                .is_none_or(|(got, volume)| (got - volume).abs() < 1e-5),
+            "{moved}: {mass:?}"
+        );
         let document = recognition::document(
             &quiddity::correspondence::recognise(&part),
             part.faces.len(),
