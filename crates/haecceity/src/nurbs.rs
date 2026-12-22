@@ -1260,9 +1260,11 @@ impl Chart<'_> {
         starts.iter().map(|&(_, i, j)| (g.us[i], g.vs[j])).collect()
     }
 
-    /// Whether *p*, off the surface at its foot *q*, lies on it nowhere: every grid cell that can
-    /// hold it is beside *q*'s, its normals within 60 degrees of *q*'s. That piece is a graph over
-    /// the plane across *q*'s normal, on which *p* lies, and meets that line at *q* only.
+    /// Whether *p*, off the surface at its foot *q*, seems to lie on it nowhere: every grid cell
+    /// that can hold it ([`Self::starts`]) is beside *q*'s, its normals within 60 degrees of
+    /// *q*'s. That piece is a graph over the plane across *q*'s normal, on which *p* lies, and
+    /// meets that line at *q* only. No proof: a cell's pad is an estimate, and on wavy sheets
+    /// with legs a few thousandths of a millimetre apart the cell that holds *p* can be missed.
     pub(crate) fn sole_foot(&self, p: V3, (u, v): (f64, f64), tolerance: f64) -> bool {
         let (at, su, sv) = self.value_and_partials(u, v);
         let (n, off, g) = (geom::cross(su, sv), geom::sub(p, at), self.grid());
