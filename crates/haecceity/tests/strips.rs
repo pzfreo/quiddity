@@ -198,6 +198,25 @@ impl Check {
         }
     }
 
+    /// [`Self::solid`] where it is not `refused`; where it is, the volume it would have.
+    fn solid_or_refused(
+        &mut self,
+        what: &str,
+        part: &Part,
+        volume: f64,
+        centre: P,
+        tolerance: (f64, f64),
+        refused: bool,
+    ) {
+        let (open, _) = part.solid_mass_open_ok(0).expect("a volume");
+        self.relative(&format!("{what}: inside"), open, volume, tolerance.0);
+        if !refused {
+            self.solid(what, part, volume, centre, tolerance);
+        } else if part.solid_mass(0).is_some() || part.volume_centroid().is_some() {
+            self.0.push(format!("{what}: published"));
+        }
+    }
+
     /// The solid's volume, by both routes, and its centre of gravity (to `reach` mm).
     fn solid(&mut self, what: &str, part: &Part, volume: f64, centre: P, tolerance: (f64, f64)) {
         let Some((v, _)) = part.solid_mass(0) else {
@@ -418,35 +437,42 @@ fn a_blade_with_unequal_legs_is_its_exact_volume_or_refused() {
 /// A real gap of 0.03 mm between an edge and the leg it bounds. Halfway along the leg, where the
 /// gap is widest, the legs are g/2 apart and the edge lies between them: the second leg is
 /// nearer to it than its own (g = 0.08), as near (0.12) and further (0.4). The strip closes the
-/// gap back to the edge's own leg each time, whatever tolerance the file states.
+/// gap back to the edge's own leg each time, whatever tolerance the file states. It is worth 2/15 of
+/// the gap over `g`: only the third is little enough to be published.
 #[test]
 fn a_real_gap_is_closed_on_its_own_leg() {
     let gap = 0.03;
     let mut check = Check::default();
-    for (g, second) in [(0.08, "nearer"), (0.12, "as near"), (0.4, "further")] {
+    for (g, second, refused) in [
+        (0.08, "nearer", true),
+        (0.12, "as near", true),
+        (0.4, "further", false),
+    ] {
         for uncertainty in [1e-7, 0.02, 0.05] {
             for start in 0..4 {
                 let part = blade(10.0, g, start, [gap, 0.0], uncertainty);
                 let what = format!("second leg {second}, tolerance {uncertainty}, start {start}");
                 let (volume, centre) = blade_volume(10.0, g);
-                check.solid(&what, &part, volume, centre, (1e-8, 1e-7));
+                check.solid_or_refused(&what, &part, volume, centre, (1e-8, 1e-7), refused);
             }
         }
     }
 }
 
 /// Legs 0.02 mm apart at the mouth, one curved edge loose by just under and just over the
-/// tolerance the file states. The answer may not step where it passes the tolerance.
+/// tolerance the file states. The answer may not step where it passes the tolerance. Looser, the
+/// solid is refused for what its strips are worth, 2/15 of the gap over 0.02 and at most 1/50, and
+/// not for the tolerance. (Three times the tolerance is just that much, and is not asked for.)
 #[test]
 fn a_loose_edge_beside_a_second_leg_moves_no_volume() {
     let tolerance = 1e-3;
     let mut check = Check::default();
-    for share in [0.9, 1.1, 3.0] {
+    for (share, refused) in [(0.9, false), (1.1, false), (2.5, false), (3.5, true)] {
         for start in 0..4 {
             let part = blade(10.0, 0.02, start, [share * tolerance, 0.0], tolerance);
             let what = format!("loose by {share} of the tolerance, start {start}");
             let (volume, centre) = blade_volume(10.0, 0.02);
-            check.solid(&what, &part, volume, centre, (1e-6, 1e-5));
+            check.solid_or_refused(&what, &part, volume, centre, (1e-6, 1e-5), refused);
         }
     }
 }
@@ -916,6 +942,18 @@ fn stray(arc: &Arc, cuts: &[f64], off: f64) -> (Vec<[f64; 2]>, Vec<f64>) {
 /// arc `i` stray from the swept faces by `off[i]` in the caps' planes, so that the volume of the
 /// solid is its profile's times `width` all the same.
 fn strayed(profile: &[Arc], width: f64, off: &[[f64; 2]], uncertainty: f64) -> Part {
+    loosened(profile, width, off, [[0.0; 2]; 2], uncertainty)
+}
+
+/// The same with the edges' first corner `loose` by so much in x and z, at either end: the first
+/// arc's edges run from there, and its surface from where the profile starts.
+fn loosened(
+    profile: &[Arc],
+    width: f64,
+    off: &[[f64; 2]],
+    loose: [[f64; 2]; 2],
+    uncertainty: f64,
+) -> Part {
     const CUTS: [f64; 4] = [0.2, 0.4, 0.6, 0.8];
     let mut s = Step::default();
     let n = profile.len();
@@ -924,10 +962,23 @@ fn strayed(profile: &[Arc], width: f64, off: &[[f64; 2]], uncertainty: f64) -> P
         let [x, z, w] = profile[i % n][0];
         [x / w, y, z / w]
     };
-    let vertices = sides.map(|y| (0..n).map(|i| s.vertex(corner(i, y))).collect::<Vec<_>>());
+    let vertex = |i: usize, side: usize| {
+        let [x, y, z] = corner(i, sides[side]);
+        let [dx, dz] = if i.is_multiple_of(n) {
+            loose[side]
+        } else {
+            [0.0; 2]
+        };
+        [x + dx, y, z + dz]
+    };
+    let vertices = [0, 1].map(|side| {
+        (0..n)
+            .map(|i| s.vertex(vertex(i, side)))
+            .collect::<Vec<_>>()
+    });
     let rails: Vec<_> = (0..n)
         .map(|i| {
-            let line = s.line(corner(i, 0.0), corner(i, width));
+            let line = s.line(vertex(i, 0), vertex(i, 1));
             s.edge(&vertices[0][i], &vertices[1][i], &line)
         })
         .collect();
@@ -937,9 +988,12 @@ fn strayed(profile: &[Arc], width: f64, off: &[[f64; 2]], uncertainty: f64) -> P
         let (degree, j) = (arc.len() - 1, (i + 1) % n);
         for (side, y) in sides.into_iter().enumerate() {
             let curve = if degree == 1 {
-                s.line(corner(i, y), corner(j, y))
+                s.line(vertex(i, side), vertex(j, side))
             } else {
-                let (points, weights) = stray(arc, &CUTS, off[i][side]);
+                let mut arc = arc.clone();
+                let [x, _, z] = vertex(i, side);
+                (arc[0][0], arc[0][1]) = (x * arc[0][2], z * arc[0][2]);
+                let (points, weights) = stray(&arc, &CUTS, off[i][side]);
                 let points: Vec<_> = points.into_iter().map(|[x, z]| [x, y, z]).collect();
                 let mut knots = vec![(degree + 2, 0.0)];
                 knots.extend(CUTS.map(|t| (1, t)));
@@ -948,8 +1002,9 @@ fn strayed(profile: &[Arc], width: f64, off: &[[f64; 2]], uncertainty: f64) -> P
             };
             caps[side].push(s.edge(&vertices[side][i], &vertices[side][j], &curve));
         }
-        let (a, b) = (corner(i, 0.0), corner(j, 0.0));
         let surface = if degree == 1 {
+            // Through the edges' own corners, between those of the two ends.
+            let [a, b] = [i, j].map(|i| mix(vertex(i, 0), vertex(i, 1), 0.5));
             let out = [b[2] - a[2], 0.0, a[0] - b[0]];
             s.plane(a, out, [0.0, 1.0, 0.0])
         } else {
@@ -1106,5 +1161,44 @@ fn a_thin_fold_with_true_edges_is_its_exact_volume() {
             let centroid = part.volume_centroid().map_or(f64::NAN, |c| c.0);
             check.relative(&what, centroid, volume, 1e-6);
         }
+    }
+}
+
+/// The edges' corner lies off the skin's: 0.001 mm at both ends, and 0.007 mm, on one side at one
+/// end and on the other at the other. The strips close the shell, and leave next to nothing open,
+/// but on its wrong side: they take 3 to 6% of the volume.
+#[test]
+fn strips_that_close_a_blade_on_its_wrong_side_refuse_it() {
+    let twisted = |z: f64| (100.0, 0.1, 200.0, [[0.0, -z], [0.0, z]]);
+    for (l, g, width, loose) in [
+        (140.0, 0.12, 20.0, [[0.0, -0.001]; 2]),
+        twisted(0.007),
+        twisted(-0.007),
+    ] {
+        let profile = hairpin(l, g, 10.0, 1.0);
+        let part = loosened(&profile, width, &[[0.0; 2]; 2], loose, 1e-3);
+        let (open, _) = part.solid_mass_open_ok(0).expect("a volume");
+        let off = open / (profile_area(&profile) * width) - 1.0;
+        println!("{l} × {g} loose by {loose:?}: {off:.3e} off");
+        assert!(part.solid_mass(0).is_none() && part.volume_centroid().is_none());
+    }
+}
+
+/// A thin foil whose edges leave its skin at one corner, 0.01 mm to the side, and the mouth's
+/// plane with them: its strips are worth 1.1% of the volume, and right.
+#[test]
+fn a_foil_with_a_loose_corner_is_published() {
+    let mut check = Check::default();
+    let end = [-1.0, 0.075];
+    let skin = arc(&[[0.0, 0.0], [40.0, -0.3], [40.0, 0.375], end], 1.0);
+    let foil = [skin, arc(&[end, [0.0; 2]], 1.0)];
+    for z in [0.01, -0.01] {
+        let part = loosened(&foil, 200.0, &[[0.0; 2]; 2], [[0.0, z]; 2], 1e-7);
+        // The plane cuts a triangle off the profile, or adds one.
+        let area = profile_area(&foil) - 0.5 * z;
+        let volume = part.solid_mass(0).map_or(f64::NAN, |m| m.0);
+        check.relative(&format!("{z}"), volume, area * 200.0, 1e-6);
+        let volume = part.volume_centroid().map_or(f64::NAN, |c| c.0);
+        check.relative(&format!("{z}, centroid"), volume, area * 200.0, 1e-6);
     }
 }

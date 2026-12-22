@@ -743,6 +743,46 @@ fn a_cavitys_wide_strips_withhold_its_volume_and_not_the_solids() {
     }
 }
 
+/// The strips of a face `off` beyond its rim are worth two thirds of what is between the two, and
+/// take next to none of the area: of a plate 0.1 thick, of the wall between a box and the void in
+/// it, and of a void as thin by itself, while the solid it is in keeps its volume.
+#[test]
+fn applied_strips_may_not_move_the_volume_much() {
+    let mut faces = cube(10.);
+    let corners = faces.iter_mut().flatten();
+    corners.for_each(|corner| corner[0] *= 0.005);
+    for (share, refuse) in [(0.9, false), (1.1, true)] {
+        // That of `area` over `volume` when it moves the whole by `share`.
+        let off = |volume: f64, area: f64| {
+            let share = share * MOVED_BY_STRIPS;
+            share * volume / (area * (2. / 3. - share))
+        };
+        let thin = off(40., 400.);
+        let plate = shifted(&faces, thin);
+        let (left, strips) = shares(&plate);
+        assert!(left < 1e-12 && strips.unwrap() < WIDE_STRIPS);
+        let wall = 8000. * (1. - 0.99f64.powi(3));
+        let wide = off(wall, 400.);
+        let mut void = polyhedron(&cube(9.9), 0.);
+        void.reverse_faces(&all(&void), true);
+        let hollow = with_void(shifted_top(10., wide), void);
+        for (part, volume) in [(&plate, 40. + 400. * thin), (&hollow, wall + 400. * wide)] {
+            if refuse {
+                refused(part);
+            } else {
+                answered(part, volume, 1e-9);
+            }
+        }
+
+        let mut void = shifted(&faces, thin);
+        void.reverse_faces(&all(&void), true);
+        let part = with_void(polyhedron(&cube(50.), 0.), void);
+        let inner: Vec<_> = (6..12).collect();
+        assert_eq!(part.shell_mass(&inner).is_none(), refuse);
+        answered(&part, 1e6 - 40. - 400. * thin, 1e-9);
+    }
+}
+
 /// The swept faces cross their axis inside a knot span, and an edge beside it is projected
 /// onto the wrong sheet: the volume was 3.7e-5 too small, with every strip negligible.
 #[test]

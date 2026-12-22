@@ -137,7 +137,11 @@ pub(super) fn cube(c: f64) -> Vec<Vec<V3>> {
 
 /// [`cube`] whose first face's plane is `off` beyond the edges it is bounded by.
 pub(super) fn shifted_top(c: f64, off: f64) -> Part {
-    let mut part = polyhedron(&cube(c), 0.);
+    shifted(&cube(c), off)
+}
+
+pub(super) fn shifted(faces: &[Vec<V3>], off: f64) -> Part {
+    let mut part = polyhedron(faces, 0.);
     if let Surface::Plane { frame } = &mut part.faces[0].surface {
         frame.origin = geom::add(frame.origin, geom::scale(frame.z, off));
     }

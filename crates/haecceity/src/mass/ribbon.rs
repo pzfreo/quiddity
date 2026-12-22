@@ -84,6 +84,12 @@ pub(super) const WIDE_STRIPS: f64 = 5e-4;
 /// The same for one shell of a solid, of its own area: a cavity's volume is then open by up to
 /// 0.17%. A right part has a cavity of 27 mm³ at 6.7e-4.
 pub(super) const WIDE_STRIPS_OF_A_SHELL: f64 = 1e-3;
+/// Nor may applied strips move the volume by more than this share of it. They can close a shell
+/// on its wrong side, which leaves nothing open: a thin blade with a corner 0.001 mm off its skin
+/// was 4.2% wrong with its strips, worth 4.6%, and 0.4% without. The value lies between those and
+/// what right parts need: in the test corpus 1.1e-4 at most, 1.4e-3 for a cavity by itself, and
+/// 1.1e-2 on blades of ordinary size with a loose corner.
+pub(super) const MOVED_BY_STRIPS: f64 = 0.02;
 
 /// One face's strips, per loop, per edge use in the loop's order; `None` where the copy the
 /// face integrated cannot be rebuilt.
@@ -555,7 +561,36 @@ impl Part {
         let left: f64 = closings.iter().map(|shell| shell.left).sum();
         left > OPEN_SHELL * area
             || applied_share(&closings) > wide
+            || self.moved_by_strips(shells, &closings, faces) > MOVED_BY_STRIPS
             || self.doubtful_strips_matter(shells, &closings, faces)
+    }
+
+    /// By what share of the volume of `faces`, as published, the strips applied to `shells` move it,
+    /// each shell's about the mean of its vertices' uses, where its faces are measured from.
+    /// Infinite where nothing is left of that volume.
+    fn moved_by_strips<S: AsRef<[usize]>>(
+        &self,
+        shells: &[S],
+        closings: &[Closing<'_>],
+        faces: &[usize],
+    ) -> f64 {
+        let applied = shells
+            .iter()
+            .zip(closings)
+            .filter(|(_, shell)| shell.closes);
+        let moved = applied.map(|(faces, shell)| {
+            let centre = self.vertex_use_mean(faces.as_ref());
+            let fluxes = shell.strips.iter().map(|(sign, s)| sign * s.flux(centre));
+            fluxes.sum::<f64>().abs() / 3.0
+        });
+        let moved: f64 = moved.sum();
+        if moved == 0.0 {
+            return 0.0;
+        }
+        moved
+            / self
+                .shell_gauge(faces)
+                .map_or(0.0, |(volume, _)| volume.abs())
     }
 
     /// Whether the strips that did not close their shell, applied or not, may have cost the volume
