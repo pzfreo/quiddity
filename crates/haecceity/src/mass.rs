@@ -35,7 +35,7 @@ pub(super) use preferred::PreferredPaths;
 pub(super) use ribbon::FaceStrips;
 pub(super) use sphere::SpherePatch;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -1566,6 +1566,21 @@ fn refuse_on_stall<T>(integrate: impl FnOnce() -> Option<T>) -> Option<T> {
     if STALLED_FOOT.get() { None } else { result }
 }
 
+/// How much of a face's area its area vector may miss that of its edges by. Edges lie off their
+/// surfaces: on right spline faces of real parts it misses by up to 0.027 of the area (cgb202
+/// f1429; 0.1 on the fixture `late_turn.step`), and by more only on a sliver, below the floor in
+/// [`Part::belies_its_edges`]. On a face lost by walking one leg of a bent sheet twice it
+/// misses by hundreds of times the area.
+const BELIED: f64 = 0.2;
+
+/// The area vector of a face's edges, the longest step between one and the next, and an estimate
+/// (not a bound) of what the rounding of their coordinates leaves in the vector.
+struct WireArea {
+    vector: V3,
+    open: f64,
+    rounding: f64,
+}
+
 fn stall_tolerance((lo, hi): (V3, V3)) -> f64 {
     // A converged foot can lose precision when the patch is far from the origin.
     let scale = lo
@@ -2221,6 +2236,8 @@ fn valid_mass(m: [f64; 5]) -> Option<[f64; 5]> {
 pub(super) struct FaceMass {
     terms: Option<[f64; 5]>,
     method: BoundaryMethod,
+    /// The terms are kept for the orientation repairs only ([`Part::mass_refused`]).
+    refused: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2262,6 +2279,7 @@ impl FaceMass {
         Self {
             terms,
             method: BoundaryMethod::Projected,
+            refused: false,
         }
     }
 }
@@ -2768,14 +2786,15 @@ impl Part {
         self.boundary_policy == BoundaryPolicy::Master && self.face_has_hole_overlap(face)
     }
 
+    /// [`Part::face_terms`] but for a hole overlap, which withholds only what is published.
     pub(crate) fn net_face_terms(&self, face: usize) -> Option<[f64; 5]> {
         let terms = self.raw_face_terms(face)?;
-        (!self.net_refused(face)).then_some(terms)
+        (!self.mass_refused(face)).then_some(terms)
     }
 
     /// The face's area, the flux of the position vector through it and its area vector ∬ n dA,
-    /// along the surface's natural normal; `None` where the side net refuses the face
-    /// ([`Part::net_refusal`]).
+    /// along the surface's natural normal; `None` where the face is refused
+    /// ([`Part::mass_refused`]) or its holes overlap ([`Part::face_has_hole_overlap`]).
     fn face_terms(&self, face: usize) -> Option<[f64; 5]> {
         let terms = self.net_face_terms(face)?;
         (!self.overlap_refused(face)).then_some(terms)
@@ -2835,8 +2854,17 @@ impl Part {
         // Both standalone and shared moment queries finish all ordinary mass
         // attempts here. Only a refusal can select the rectangle fallback.
         let (mass, recorded) = net::recording(face, || {
-            let mass = watch_feet(integrate);
-            if mass.terms.is_none()
+            let spline = fc.surface.chart().is_some();
+            let mut mass = watch_feet(integrate);
+            mass.refused = mass.terms.is_some_and(|terms| {
+                spline
+                    && fc.loops.len() == 1
+                    && !self.measured_on_file_curves(face, mass.method)
+                    && self.belies_its_edges(face, terms, &[1.])
+            });
+            // The whole patch (always of one loop) has no feet to doubt, but its edges judge it
+            // too, even where the file gives every edge's curve.
+            if (mass.terms.is_none() || mass.refused)
                 && !work_exhausted()
                 && let Some((region, dir)) = self
                     .fallback_patch_direction(face)
@@ -2849,17 +2877,165 @@ impl Part {
                     .integrate(&self.faces[face].surface, mass_density)
                     .and_then(valid_mass)
             {
-                net::restart_directions(face);
-                net::record_direction(face, 0, dir);
-                return FaceMass {
-                    terms: Some(terms),
-                    method: BoundaryMethod::Rectangle(region),
-                };
+                let refused = self.belies_its_edges(face, terms, &[1.]);
+                if mass.terms.is_none() || !refused {
+                    net::restart_directions(face);
+                    net::record_direction(face, 0, dir);
+                    return FaceMass {
+                        terms: Some(terms),
+                        method: BoundaryMethod::Rectangle(region),
+                        refused,
+                    };
+                }
             }
             mass
         });
         let _ = self.cache[face].sides.set(recorded);
         mass
+    }
+
+    /// Whether a face was measured on curves the file gives in its own surface, for every edge.
+    /// No foot was searched for there, and they may bound a sliver far narrower than the edges
+    /// lie off the surface. A curve given in a neighbour's surface needs feet on this one.
+    fn measured_on_file_curves(&self, face: usize, method: BoundaryMethod) -> bool {
+        matches!(
+            method,
+            BoundaryMethod::Declared | BoundaryMethod::CertifiedPatch
+        ) && self.declared_boundary(face).is_some_and(|boundary| {
+            let mut edges = self.faces[face].loops.iter().flat_map(|lp| &lp.edges);
+            edges.all(|(e, _)| boundary.edges.get(e).is_some_and(|t| !t.is_transferred()))
+        })
+    }
+
+    /// Whether the face's integral, though finite, is published nowhere: the side net refuses
+    /// it, or its walk is not believed (#815). The raw terms stay, for the orientation repairs
+    /// need a signed volume. Never to be asked, nor [`Part::net_refused`], from inside a face's
+    /// integration: the loops' readings integrate other faces, and would wait on this one.
+    pub(super) fn mass_refused(&self, face: usize) -> bool {
+        self.net_refused(face)
+            || *self.cache[face].belied.get_or_init(|| {
+                let Some(terms) = self.raw_face_terms(face) else {
+                    return false;
+                };
+                let Some(mass) = self.cache[face].mass.get() else {
+                    return false;
+                };
+                // One loop is judged as it is published ([`Self::publish_face_mass`]).
+                if mass.refused || self.faces[face].loops.len() < 2 {
+                    return mass.refused;
+                }
+                // A hole's bound may be written the wrong way round and its area still be
+                // right: each loop is turned as the shell reads it, from the edges it shares,
+                // not from the feet under test. (But a set of loops with a seamed closed face
+                // among them is turned as a whole by that face's own walk: of no matter
+                // within the set, as the whole wire is taken either way round.) Where the
+                // shell cannot say, as of two loops sharing one rim, one of them reversed, the
+                // edges do not judge the face.
+                let sides: Option<Vec<f64>> = self.loop_readings()[face]
+                    .iter()
+                    .map(|reading| match reading {
+                        net::LoopReading::AsWritten => Some(1.),
+                        net::LoopReading::Reversed => Some(-1.),
+                        net::LoopReading::Ambiguous => None,
+                    })
+                    .collect();
+                sides.is_some_and(|sides| {
+                    !self.measured_on_file_curves(face, mass.method)
+                        && self.belies_its_edges(face, terms, &sides)
+                })
+            })
+    }
+
+    /// Whether a spline face's integral cannot be of the surface its edges bound (#815). By
+    /// Stokes' theorem its area vector ∬ n dA is ½∮ C × dC over the edges themselves, whatever
+    /// part of the surface their feet were found on; and it is no longer than the area. A walk
+    /// that ran out and back on one leg of a sheet bent like a hairpin leaves next to no area,
+    /// far less than its edges bound, where the legs are of one length. Edges may lie off their
+    /// surface, and need not close the wire: a coarse test, on what the feet cannot show. Legs of
+    /// different lengths pass it: their edges bound no more than the walk measured. `sides` turns each loop; the whole wire is taken either
+    /// way round, for a file may list a loop against its face.
+    fn belies_its_edges(&self, face: usize, [area, _, x, y, z]: [f64; 5], sides: &[f64]) -> bool {
+        if self.faces[face].surface.chart().is_none() {
+            return false;
+        }
+        // 1e-7 mm where the file states none.
+        let precision = self.file_uncertainty().unwrap_or(1e-7);
+        // On a sliver as narrow as the edges are loose the vector says nothing: a square of
+        // that size, however loosely the file states it.
+        let limit = (BELIED * area).max((precision * precision).min(1e-6));
+        let Some(wire) = self.edge_area_vector(face, sides, 0.1 * limit) else {
+            return false;
+        };
+        // A wire with a gap in it bounds no one area.
+        if wire.open > precision {
+            return false;
+        }
+        let vector = [x, y, z];
+        let off = geom::dist(vector, wire.vector).min(geom::norm(geom::add(vector, wire.vector)));
+        // A wire that is no number (NaN) says nothing either: false.
+        off > limit.max(wire.rounding)
+    }
+
+    /// ½∮ C × dC over a face's edges, each loop turned by its `sides` and closed straight across
+    /// from edge to edge; `None` where a panel's error stays above `floor` (mm²).
+    fn edge_area_vector(&self, face: usize, sides: &[f64], floor: f64) -> Option<WireArea> {
+        let origin = self.face_mass_origin(face)?;
+        let (mut vector, mut open, mut length) = ([0.0; 3], 0.0f64, 0.0);
+        let reach = Cell::new(0.0f64);
+        for (lp, &side) in self.faces[face].loops.iter().zip(sides) {
+            let mut ends = Vec::with_capacity(lp.edges.len());
+            for &(e, forward) in &lp.edges {
+                let ed = &self.edges[e];
+                let (t0, t1) =
+                    edge_interval(&ed.curve, ed.start, ed.end, ed.same_sense, ed.is_closed());
+                let knots = match &ed.curve {
+                    Curve::Nurbs(c) => knots_on_interval(c.breaks(), ed.curve.period(), t0, t1)?,
+                    _ => Vec::new(),
+                };
+                let at = |t: f64| {
+                    let p = ed.curve.value(t);
+                    reach.set(p.into_iter().map(f64::abs).fold(reach.get(), f64::max));
+                    geom::sub(p, origin)
+                };
+                let mut panel = |(): (), a: f64, b: f64, _: bool| {
+                    let (half, centre) = (0.5 * (b - a), 0.5 * (b + a));
+                    let (mut sum, mut gauss) = ([0.0; 4], [0.0; 4]);
+                    for &(x, wk, wg) in kronrod_nodes() {
+                        let t = centre + half * x;
+                        let d = ed.curve.derivative(t);
+                        let [x, y, z] = geom::cross(at(t), d).map(|c| 0.5 * c);
+                        for (k, y) in [x, y, z, geom::norm(d)].into_iter().enumerate() {
+                            sum[k] += wk * half * y;
+                            gauss[k] += wg * half * y;
+                        }
+                    }
+                    let error = (0..3)
+                        .map(|k| (sum[k] - gauss[k]).abs())
+                        .fold(0.0, f64::max);
+                    Some(((sum, error, 0.0, ()), None))
+                };
+                let ([x, y, z, run], excess, ..) =
+                    adaptive(&cuts(t0, t1, 1, &knots)?, (), Some(floor), true, &mut panel)?;
+                if excess > floor {
+                    return None;
+                }
+                let turned = if forward { side } else { -side };
+                vector = geom::add(vector, geom::scale([x, y, z], turned));
+                length += run.abs();
+                let (a, b) = (at(t0), at(t1));
+                ends.push(if forward { (a, b) } else { (b, a) });
+            }
+            for (k, &(_, from)) in ends.iter().enumerate() {
+                let to = ends[(k + 1) % ends.len()].0;
+                open = open.max(geom::dist(from, to));
+                vector = geom::add(vector, geom::scale(geom::cross(from, to), 0.5 * side));
+            }
+        }
+        Some(WireArea {
+            vector,
+            open,
+            rounding: f64::EPSILON * reach.get() * length,
+        })
     }
 
     fn face_mass_origin(&self, face: usize) -> Option<V3> {
@@ -2880,6 +3056,7 @@ impl Part {
             return Some(FaceMass {
                 terms: Some(terms),
                 method: BoundaryMethod::CertifiedPatch,
+                refused: false,
             });
         }
         // Translating the part adds a constant multiple of its area vector to
@@ -2911,6 +3088,7 @@ impl Part {
         Some(FaceMass {
             terms,
             method: BoundaryMethod::Declared,
+            refused: false,
         })
     }
 
@@ -5668,7 +5846,7 @@ impl Part {
     /// folded projection cancel. Used to measure a skin's adjoining edge-treatment strips.
     pub fn face_projected_moments(&self, face: usize, direction: V3) -> Option<(f64, V3)> {
         let projected = self.ungated_projected_moments(face, direction)?;
-        (!self.net_refused(face) && !self.overlap_refused(face)).then_some(projected)
+        (!self.mass_refused(face) && !self.overlap_refused(face)).then_some(projected)
     }
 
     fn ungated_projected_moments(&self, face: usize, direction: V3) -> Option<(f64, V3)> {
@@ -5712,7 +5890,7 @@ impl Part {
     pub fn face_moments(&self, face: usize) -> Option<FaceMoments> {
         // Integrated first: the moments publish the face's mass, whose sides the net reads.
         let moments = self.ungated_face_moments(face)?;
-        (!self.net_refused(face) && !self.overlap_refused(face)).then_some(moments)
+        (!self.mass_refused(face) && !self.overlap_refused(face)).then_some(moments)
     }
 
     fn ungated_face_moments(&self, face: usize) -> Option<FaceMoments> {
@@ -5990,7 +6168,7 @@ impl Part {
             .solids
             .iter()
             .flat_map(|solid| &solid.faces)
-            .any(|&face| self.net_refused(face) || self.overlap_refused(face))
+            .any(|&face| self.mass_refused(face) || self.overlap_refused(face))
             && !(0..self.solids.len()).any(|solid| self.solid_volume_refused(solid)))
         .then_some(centroid)
     }
@@ -6516,6 +6694,7 @@ impl Part {
                 let _ = to.mass.set(FaceMass {
                     terms,
                     method: mass.method,
+                    refused: mass.refused,
                 });
             }
             if let Some(&round_off) = from.recentred.get() {
@@ -8258,6 +8437,7 @@ mod tests {
                 let _ = cache.mass.set(FaceMass {
                     terms: mass.terms,
                     method: mass.method,
+                    refused: mass.refused,
                 });
             }
             if let Some(sides) = full.cache[f].sides.get() {
@@ -8513,6 +8693,276 @@ mod tests {
                 }
                 assert_eq!(p.face_mass(0), None);
             }
+        }
+    }
+
+    /// A sheet 20 mm wide bent back on itself 50 mm out, `gap` apart at the mouth, and its
+    /// edges: v = 0, u = 1, v = 1 and u = 0, the last two directions against its loop.
+    fn bent_sheet(gap: f64) -> (Surface, Vec<crate::brep::Edge>) {
+        strip([[0., 0.], [100., gap / 2.], [0., gap]], 20., 0.)
+    }
+
+    /// A quadratic profile in x and z along y, 0 to `width`, and its edges, the first bowed out
+    /// of the strip by `bow` at its middle.
+    fn strip(profile: [[f64; 2]; 3], width: f64, bow: f64) -> (Surface, Vec<crate::brep::Edge>) {
+        let at = |i: usize, y: f64| [profile[i][0], y, profile[i][1]];
+        let knots = || vec![0., 0., 0., 1., 1., 1.];
+        let net = (0..3).map(|i| vec![at(i, 0.), at(i, width)]).collect();
+        let ones = vec![vec![1.; 2]; 3];
+        let skin = crate::nurbs::NurbsSurface::new(2, 1, net, ones, knots(), vec![0., 0., 1., 1.]);
+        let bend = |y: f64, bow: f64| {
+            let mut points: Vec<_> = (0..3).map(|i| at(i, y)).collect();
+            points[1][1] -= 2. * bow;
+            Curve::Nurbs(crate::nurbs::NurbsCurve::new(2, points, vec![1.; 3], knots()).unwrap())
+        };
+        let across = |i: usize| Curve::Line {
+            origin: at(i, 0.),
+            dir: [0., width, 0.],
+        };
+        let edges = vec![
+            (bend(0., bow), (0, 1)),
+            (across(2), (1, 2)),
+            (bend(width, 0.), (3, 2)),
+            (across(0), (0, 3)),
+        ]
+        .into_iter()
+        .map(|(curve, vertices)| {
+            let samples: Vec<_> = (0..=16).map(|j| curve.value(j as f64 / 16.)).collect();
+            crate::brep::Edge::new(curve, samples[0], samples[16], vertices, true, samples)
+        })
+        .collect();
+        let surface = Surface::Freeform {
+            kind: "BSPLINE",
+            surface: Box::new(skin.unwrap()),
+        };
+        (surface, edges)
+    }
+
+    /// The sheet with the file's curves for its edges, its loop starting at edge `first`.
+    fn sheet_with_curves(
+        (surface, edges): (Surface, Vec<crate::brep::Edge>),
+        first: usize,
+        uncertainty: f64,
+        curves: [Option<&[[f64; 2]]>; 4],
+    ) -> Part {
+        use crate::brep::{Face, Loop, RawCurve2d, TrimCarrier};
+        let mut lp = vec![(0, true), (1, true), (2, false), (3, false)];
+        lp.rotate_left(first);
+        let given: Vec<_> = curves
+            .into_iter()
+            .enumerate()
+            .filter_map(|(edge, points)| {
+                let points = points?.to_vec();
+                let spans = points.len() - 1;
+                let mut multiplicities = vec![1; spans + 1];
+                (multiplicities[0], multiplicities[spans]) = (2, 2);
+                let raw = RawCurve2d::BSpline {
+                    degree: 1,
+                    points,
+                    multiplicities,
+                    knots: (0..=spans).map(|k| k as f64 / spans as f64).collect(),
+                    weights: None,
+                };
+                Some((edge, raw))
+            })
+            .collect();
+        let trims = given
+            .iter()
+            .map(|(e, raw)| (*e, Some((TrimCarrier::Faces(vec![0]), raw.clone()))))
+            .collect();
+        let slots = (0..given.len()).collect();
+        let mut part = Part::new(vec![Face::new(surface, vec![Loop::new(lp)])], edges, vec![])
+            .with_file_pcurves(
+                std::collections::BTreeMap::from([(0, given)]),
+                std::collections::BTreeMap::from([(0, slots)]),
+                (1., 1.),
+                Some(uncertainty),
+            );
+        part.measure_trims = trims;
+        part
+    }
+
+    /// The bent sheet's sides in its own parameters, in the order of its edges.
+    const SIDES: [&[[f64; 2]]; 4] = [
+        &[[0., 0.], [1., 0.]],
+        &[[1., 0.], [1., 1.]],
+        &[[0., 1.], [1., 1.]],
+        &[[0., 0.], [0., 1.]],
+    ];
+
+    /// Its area, by length of the parabola.
+    fn bent_area(gap: f64) -> f64 {
+        20. * (0.5 * 200f64.hypot(gap) + gap * gap / 400. * (200. / gap).asinh())
+    }
+
+    /// Curves the file gives in the sheet's own parameters need no feet, and are not judged by
+    /// the 3D edges; one missing, one rejected for lying off its edge, or one given in a
+    /// neighbour's surface does need them, and then the edges judge the walk (#815).
+    #[test]
+    fn a_hairpin_is_judged_unless_measured_on_its_own_curves() {
+        use crate::brep::{RawCurve2d, TrimCarrier};
+        let measured = |part: &Part, gap: f64, own: bool, case: &str| {
+            let area = part.face_mass(0).map(|m| m[0]);
+            assert!(
+                area.is_some_and(|a| (a - bent_area(gap)).abs() <= 1e-9 * a),
+                "{case}, gap {gap}: {area:?}"
+            );
+            let method = part.cache[0].mass.get().unwrap().method;
+            assert_eq!(
+                part.measured_on_file_curves(0, method),
+                own,
+                "{case}, gap {gap}"
+            );
+        };
+        for gap in [0.05, 0.01] {
+            for first in 0..4 {
+                let sheet = |curves| sheet_with_curves(bent_sheet(gap), first, 1e-7, curves);
+                measured(&sheet(SIDES.map(Some)), gap, true, "all given");
+                for missing in 0..4 {
+                    let mut curves = SIDES.map(Some);
+                    curves[missing] = None;
+                    measured(&sheet(curves), gap, false, "one missing");
+                }
+                // Drawn down the middle of the sheet, 10 mm from its edge.
+                let mut curves = SIDES.map(Some);
+                curves[0] = Some(&[[0., 0.5], [1., 0.5]]);
+                measured(&sheet(curves), gap, false, "one rejected");
+                // The same bend, given in the plane it lies in.
+                let mut carried = sheet(SIDES.map(Some));
+                let plane = Surface::Plane {
+                    frame: geom::Frame::new([0.; 3], [1., 0., 0.], [0., 0., 1.], [0., -1., 0.]),
+                };
+                let bend = RawCurve2d::BSpline {
+                    degree: 2,
+                    points: vec![[0., 0.], [100., gap / 2.], [0., gap]],
+                    multiplicities: vec![3, 3],
+                    knots: vec![0., 1.],
+                    weights: None,
+                };
+                carried
+                    .measure_trims
+                    .insert(0, Some((TrimCarrier::Detached(Box::new(plane)), bend)));
+                measured(&carried, gap, false, "one carried over");
+                assert!(
+                    carried
+                        .declared_boundary(0)
+                        .is_some_and(|b| b.edges[&0].is_transferred())
+                );
+            }
+        }
+    }
+
+    /// A curve drawn out and back on the wrong leg is the file's own error. The file's 0.1 mm
+    /// allows it, 0.05 mm from its edge, and the edges do not judge given curves; its end is a
+    /// sheet away from the next one's, and the face has no area. This covers the curve drawn
+    /// here and no other error a file may hold.
+    #[test]
+    fn a_curve_drawn_on_the_wrong_leg_is_not_measured() {
+        let mut curves = SIDES.map(Some);
+        curves[0] = Some(&[[0., 0.], [0.5, 0.], [0., 0.]]);
+        for first in 0..4 {
+            let part = sheet_with_curves(bent_sheet(0.05), first, 0.1, curves);
+            assert_eq!(part.declared_boundary(0).map(|b| b.edges.len()), Some(4));
+            assert_eq!(part.face_mass(0), None);
+        }
+    }
+
+    /// The edges of the bent sheet bound 2 mm² across a mouth of 0.1 mm, whichever way they are
+    /// listed. Any part of one leg left out of its integral leaves the other's area vector
+    /// open: a quarter of a leg, 0.14 of what is left, which real files' loose edges reach;
+    /// half a leg, 0.33.
+    #[test]
+    fn an_integral_short_of_half_a_leg_belies_its_edges() {
+        use crate::brep::{Face, Loop};
+        let (surface, edges) = bent_sheet(0.1);
+        for turned in [false, true] {
+            let mut loops = vec![(0, true), (1, true), (2, false), (3, false)];
+            if turned {
+                loops = loops.into_iter().rev().map(|(e, f)| (e, !f)).collect();
+            }
+            let face = Face::new(surface.clone(), vec![Loop::new(loops)]);
+            let part = Part::new(vec![face], edges.clone(), vec![]);
+            let whole = part.raw_face_terms(0).unwrap();
+            assert!((whole[0] - 2000.).abs() < 0.01, "{whole:?}");
+            assert!(!part.belies_its_edges(0, whole, &[1.]));
+            // The lower leg faces +z, to 1 part in 1000.
+            let without = |area: f64| {
+                let mut terms = whole;
+                terms[0] -= area;
+                terms[4] -= area;
+                terms
+            };
+            assert!(!part.belies_its_edges(0, without(250.), &[1.]));
+            assert!(part.belies_its_edges(0, without(500.), &[1.]));
+            // All but nothing left, as walked out and back on one leg.
+            assert!(part.belies_its_edges(0, [2.5e-4, 0., 0., 0., 0.], &[1.]));
+            assert!(part.belies_its_edges(0, [0.; 5], &[1.]));
+            // An edge stopping 0.001 mm short leaves the wire open: nothing is said of it.
+            let mut short = part.edges.clone();
+            short[1].curve = Curve::Line {
+                origin: [0., 0., 0.1],
+                dir: [0., 19.999, 0.],
+            };
+            short[1].end = [0., 19.999, 0.1];
+            let open = Part::new(part.faces.clone(), short, vec![]);
+            assert!(!open.belies_its_edges(0, [2.5e-4, 0., 0., 0., 0.], &[1.]));
+        }
+    }
+
+    /// Weights of 1000 inside an edge crowd a third of its length into each thousandth of its
+    /// parameter at its ends: the wire's integral is refined there, or says nothing.
+    #[test]
+    fn a_heavily_weighted_edge_is_integrated_to_its_end() {
+        use crate::brep::{Face, Loop};
+        let (surface, mut edges) = bent_sheet(1.);
+        let area = |edges: &[crate::brep::Edge], floor: f64| {
+            let lp = vec![(0, true), (1, true), (2, false), (3, false)];
+            let face = Face::new(surface.clone(), vec![Loop::new(lp)]);
+            let part = Part::new(vec![face], edges.to_vec(), vec![]);
+            part.edge_area_vector(0, &[1.], floor).map(|w| w.vector)
+        };
+        let plain = area(&edges, 1e-9).unwrap();
+        let Curve::Line { origin, dir } = edges[1].curve else {
+            unreachable!()
+        };
+        let points = (0..4).map(|i| geom::add(origin, geom::scale(dir, i as f64 / 3.)));
+        let weights = vec![1., 1e3, 1e3, 1.];
+        let knots = vec![0., 0., 0., 0., 1., 1., 1., 1.];
+        let crowded = crate::nurbs::NurbsCurve::new(3, points.collect(), weights, knots);
+        edges[1].curve = Curve::Nurbs(crowded.unwrap());
+        assert!(geom::dist(area(&edges, 1e-9).unwrap(), plain) < 1e-8);
+        assert!(area(&edges, 0.).is_none());
+    }
+
+    /// A known limit: a strip 0.02 mm wide, one long edge 0.009 mm off it, within the file's
+    /// 0.01 mm. The edges bound a third more than the strip holds, and neither the walk's area
+    /// nor the whole patch's, both right, is believed. The raw terms stay.
+    #[test]
+    fn a_strip_as_narrow_as_its_edges_are_loose_is_refused_both_ways() {
+        let profile = [[0., 0.], [50., 20.], [100., 0.]];
+        let mut curves = SIDES.map(Some);
+        curves[2] = None;
+        let part = sheet_with_curves(strip(profile, 0.02, 0.009), 0, 0.01, curves);
+        assert!(part.fallback_patch_direction(0).is_some());
+        let patch = Rectangle::FullPatch.integrate(&part.faces[0].surface, mass_density);
+        let area = patch.unwrap()[0];
+        assert!(part.belies_its_edges(0, patch.unwrap(), &[1.]));
+        let raw = part.raw_face_terms(0).unwrap()[0];
+        assert!((raw / area - 1.).abs() < 1e-9, "{raw} for {area}");
+        assert_eq!(part.face_mass(0), None);
+        assert_eq!(part.face_moments(0), None);
+    }
+
+    /// Legs closer than the rounding of their coordinates bound no area to miss: 100 mm along
+    /// 240 mm of edge leaves 5.3e-12 mm², and 1e-13 mm across a mouth of 20 mm is 2e-12.
+    #[test]
+    fn edges_say_nothing_below_their_rounding() {
+        use crate::brep::{Face, Loop};
+        for (gap, belied) in [(1e-13, false), (1e-12, true)] {
+            let (surface, edges) = bent_sheet(gap);
+            let lp = vec![(0, true), (1, true), (2, false), (3, false)];
+            let part = Part::new(vec![Face::new(surface, vec![Loop::new(lp)])], edges, vec![]);
+            assert_eq!(part.belies_its_edges(0, [0.; 5], &[1.]), belied, "{gap}");
         }
     }
 

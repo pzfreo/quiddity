@@ -405,6 +405,8 @@ pub(super) struct FaceCache {
     pub(super) sides: OnceLock<super::mass::Recorded>,
     /// The side net's verdict on the published mass ([`Part::net_refusal`]).
     pub(super) net: OnceLock<Option<&'static str>>,
+    /// Whether the published mass's walk is not believed ([`Part::mass_refused`]).
+    pub(super) belied: OnceLock<bool>,
     pub(super) sphere_patch: OnceLock<Option<Box<super::mass::SpherePatch>>>,
     /// The strips closing the face's copies of its edges onto their 3D curves (#670).
     pub(super) strips: OnceLock<Box<super::mass::FaceStrips>>,

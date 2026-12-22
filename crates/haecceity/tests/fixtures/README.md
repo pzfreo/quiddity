@@ -640,3 +640,8 @@ Apache-2.0, written from dimensions by a standard-library Python script. A whole
 radius 5 with its centre 3 from the axis is revolved by SURFACE_OF_REVOLUTION; the face is its
 inner arc over 230 degrees, from z = -4 to the pole at z = 4 or to a plane at z = 2. The
 circle's reference direction is turned 200 degrees from the lower pole.
+
+Made for this repository, by the scripts of the review of #815:
+
+- `dome_hole_reversed.step.gz`, `vase_side_loop_reversed.step.gz` — build123d solids written by Open CASCADE 7.8, one face bound's flag turned.
+- `hairpin_fin_senses_turned.step.gz` — a 50 mm cube with a fin 0.02 mm thick, every face's sense turned.
