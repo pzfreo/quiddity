@@ -765,10 +765,28 @@ mod loop_start_tests {
     }
 
     #[test]
-    fn one_nonprincipal_edge_allows_a_rolled_chamfer_without_a_letter() {
-        // Only the second edge crosses the principal limit. Its noise
-        // exceeds the strict agreement test, so the missing letter matters.
+    fn near_axis_chamfer_needs_one_edge_that_is_both_tilted_and_square() {
+        // The first edge is principal. The other crosses the principal
+        // limit but misses the normal test, so neither proves a vector.
         let part = rolled_tab(2., 9.99e-7, [0., 3e-9]);
+        for start in 0..4 {
+            let mut faces = part.faces.clone();
+            faces.last_mut().unwrap().loops[0].edges.rotate_left(start);
+            let p = Part::new(faces, part.edges.clone(), part.solids.clone());
+            assert!(p.solid_is_valid(0));
+            let families = crate::correspondence::recognise(&p).features.families();
+            assert!(
+                families
+                    .iter()
+                    .find(|(name, _)| name == "chamfers")
+                    .unwrap()
+                    .1
+                    .is_empty()
+            );
+        }
+        // A smaller error on a slightly steeper tab still crosses the
+        // principal limit and now satisfies both normal tests.
+        let part = rolled_tab(2., 9.996e-7, [0., 8e-10]);
         let records = published_chamfers(&part);
         assert!(records[0]["axis"].is_array());
         assert!(records.iter().all(|r| r == &records[0]));
@@ -777,7 +795,7 @@ mod loop_start_tests {
     #[derive(Clone, Copy, Debug)]
     enum Bar {
         Regular(usize),
-        FourBreaks,
+        FourBreaks(f64),
         OneBreak,
     }
 
@@ -786,17 +804,19 @@ mod loop_start_tests {
     // also clips a corner of the plate, giving it a separate axis-letter claim.
     fn plated_bar(
         shape: Bar,
+        roll: f64,
+        height: f64,
         tilt: f64,
         noise: f64,
         separate: bool,
     ) -> (Part, std::ops::Range<usize>) {
         use crate::features::support_patches::polygon_part;
         use crate::kernel::brep::Solid;
-        let mut plate = vec![[-40., -30.], [40., -30.], [40., 30.], [-40., 30.]];
+        let mut plate = vec![[-60., -50.], [60., -50.], [60., 50.], [-60., 50.]];
         let section = match shape {
             Bar::OneBreak => {
-                plate[0] = [-38., -30.];
-                plate.push([-40., -28.]);
+                plate[0] = [-58., -50.];
+                plate.push([-60., -48.]);
                 // The opposite shoulder keeps the virtual corner inside
                 // the bar's own bounds even when it is a separate solid.
                 vec![
@@ -809,16 +829,19 @@ mod loop_start_tests {
                     [8., -8.],
                 ]
             }
-            Bar::FourBreaks => vec![
-                [8., 4.],
-                [4., 8.],
-                [-4., 8.],
-                [-8., 4.],
-                [-8., -4.],
-                [-4., -8.],
-                [4., -8.],
-                [8., -4.],
-            ],
+            Bar::FourBreaks(leg) => {
+                let a = 8. - leg;
+                vec![
+                    [8., a],
+                    [a, 8.],
+                    [-a, 8.],
+                    [-8., a],
+                    [-8., -a],
+                    [-a, -8.],
+                    [a, -8.],
+                    [8., -a],
+                ]
+            }
             Bar::Regular(n) => (0..n)
                 .map(|i| {
                     let (y, x) = (std::f64::consts::TAU * i as f64 / n as f64).sin_cos();
@@ -826,14 +849,14 @@ mod loop_start_tests {
                 })
                 .collect(),
         };
-        let (s, c) = 20_f64.to_radians().sin_cos();
+        let (s, c) = roll.to_radians().sin_cos();
         let mut points = Vec::new();
         for z in [-12., 0.] {
             points.extend(plate.iter().map(|&[x, y]| [x, y, z]));
         }
         let base = points.len();
         let bottom = if separate { 2. } else { 0. };
-        for z in [bottom, bottom + 20.] {
+        for z in [bottom, bottom + height] {
             points.extend(
                 section
                     .iter()
@@ -865,7 +888,7 @@ mod loop_start_tests {
             part.solids[0].faces.pop();
         }
         // Perturb the high end of one longitudinal edge, keeping the planes.
-        points[base + n][1] += 20. * noise;
+        points[base + n][1] += height * noise;
         for edge in &mut part.edges {
             edge.start = points[edge.vertices.0];
             edge.end = points[edge.vertices.1];
@@ -882,7 +905,7 @@ mod loop_start_tests {
     fn chamfer_letter_only_suppresses_its_own_bevel_and_solid() {
         use crate::features::chamfers;
         for separate in [false, true] {
-            let (p, sides) = plated_bar(Bar::OneBreak, 3e-5, 3e-9, separate);
+            let (p, sides) = plated_bar(Bar::OneBreak, 20., 20., 3e-5, 3e-9, separate);
             let (letter, vector) = (sides.start - 1, sides.start);
             for a in 0..4 {
                 for b in 0..4 {
@@ -928,46 +951,157 @@ mod loop_start_tests {
         }
     }
 
+    // Each character identifies the reading on the corresponding side in the
+    // constructed ring. A dash means absent, z a letter and V a vector.
+    fn check_bar(p: &Part, sides: std::ops::Range<usize>, expected: &str) {
+        let mut first = None;
+        for start in 0..4 {
+            let mut faces = p.faces.clone();
+            for f in &mut faces[sides.clone()] {
+                f.loops[0].edges.rotate_left(start);
+            }
+            let part = Part::new(faces, p.edges.clone(), p.solids.clone());
+            assert!(part.solid_is_valid(0));
+            let joint = crate::correspondence::recognise_with_evidence(&part);
+            let (_, records) = joint
+                .recognition
+                .features
+                .families()
+                .into_iter()
+                .find(|(name, _)| name == "chamfers")
+                .unwrap();
+            let mut readings = vec!['-'; sides.len()];
+            for claim in joint.evidence.unwrap().features {
+                let code = match claim.family {
+                    "chamfers" => 'z',
+                    "oriented_chamfers" => 'V',
+                    _ => continue,
+                };
+                let [face] = claim.defining_faces[..] else {
+                    panic!("one face per bevel")
+                };
+                assert!(sides.contains(&face));
+                let slot = &mut readings[face - sides.start];
+                assert_eq!(*slot, '-', "duplicate claim on face {face}");
+                *slot = code;
+            }
+            assert_eq!(
+                readings.into_iter().collect::<String>(),
+                expected,
+                "start {start}"
+            );
+            assert_eq!(
+                records.iter().filter(|r| r["axis"] == "z").count(),
+                expected.matches('z').count()
+            );
+            assert_eq!(
+                records.iter().filter(|r| r["axis"].is_array()).count(),
+                expected.matches('V').count()
+            );
+            assert_eq!(
+                records.len(),
+                expected.chars().filter(|&c| c != '-').count()
+            );
+            assert_eq!(&records, first.get_or_insert_with(|| records.clone()));
+        }
+    }
+
     #[test]
-    fn principal_polygon_flats_cannot_become_vector_chamfers() {
-        for shape in [Bar::Regular(8), Bar::Regular(12), Bar::FourBreaks] {
-            for tilt in [0., 3e-6, 3e-5] {
-                for noise in [0., 3e-9] {
-                    let (p, sides) = plated_bar(shape, tilt, noise, false);
-                    let mut first = None;
-                    for start in 0..4 {
-                        let mut faces = p.faces.clone();
-                        for f in &mut faces[sides.clone()] {
-                            f.loops[0].edges.rotate_left(start);
-                        }
-                        let part = Part::new(faces, p.edges.clone(), p.solids.clone());
-                        assert!(part.solid_is_valid(0));
-                        let (_, records) = crate::correspondence::recognise(&part)
-                            .features
-                            .families()
-                            .into_iter()
-                            .find(|(name, _)| name == "chamfers")
-                            .unwrap();
-                        let letters = records.iter().filter(|r| r["axis"] == "z").count();
-                        let vectors = records.iter().filter(|r| r["axis"].is_array()).count();
-                        // Each alternate flat of the octagon also has square
-                        // neighbours. A dodecagon has no such pair.
+    fn upright_posts_keep_only_the_existing_chamfers_with_edge_or_plane_error() {
+        for shape in [
+            Bar::FourBreaks(1.),
+            Bar::FourBreaks(4.),
+            Bar::Regular(8),
+            Bar::Regular(12),
+        ] {
+            for roll in [0., 20.] {
+                for height in [2., 20., 200.] {
+                    for error in [0., 8e-10, 3e-9, 9e-7, 1.1e-6, 3e-6, 4e-5] {
+                        let (p, sides) = plated_bar(shape, roll, height, 0., error, false);
                         let expected = match shape {
-                            Bar::Regular(12) => (0, 0),
-                            _ if tilt == 0. => (4, 0),
-                            Bar::Regular(8) if noise > 0. => (1, 7),
-                            _ => (0, 8),
+                            Bar::Regular(12) => "------------",
+                            Bar::Regular(8) if roll == 0. && error > 1e-6 => "z-------",
+                            Bar::Regular(8) if roll == 0. => "--------",
+                            _ => "z-z-z-z-",
                         };
-                        assert_eq!(
-                            (letters, vectors),
-                            expected,
-                            "{shape:?} {tilt} {noise} {start}"
-                        );
-                        assert_eq!(records.len(), letters + vectors);
-                        assert_eq!(&records, first.get_or_insert_with(|| records.clone()));
+                        check_bar(&p, sides.clone(), expected);
+                        if error == 0. {
+                            continue;
+                        }
+                        // Tilt a corner plane and a wall in turn. The measured
+                        // vertices stay fixed, independent of the plane frames.
+                        for side in [0, 1] {
+                            let (mut p, sides) = plated_bar(shape, roll, height, 0., 0., false);
+                            let Surface::Plane { frame } = &mut p.faces[sides.start + side].surface
+                            else {
+                                unreachable!()
+                            };
+                            frame.z = normalized(add(frame.z, [0., 0., error])).unwrap();
+                            frame.y = normalized(cross(frame.z, frame.x)).unwrap();
+                            frame.x = cross(frame.y, frame.z);
+                            let p = Part::new(p.faces, p.edges, p.solids);
+                            let rolled_wall = roll != 0. && side == 1 && error > SMOOTH_ARC_GAP;
+                            let expected = match shape {
+                                Bar::Regular(12) => "------------",
+                                Bar::Regular(8) if roll == 0. => "--------",
+                                Bar::FourBreaks(1.) if rolled_wall => "----z-z-",
+                                Bar::FourBreaks(_) if rolled_wall => "--------",
+                                _ => "z-z-z-z-",
+                            };
+                            check_bar(&p, sides, expected);
+                        }
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn tilted_bars_keep_strict_readings_but_new_lands_are_not_chamfers() {
+        // Compatibility counts, not ground truth. Main calls all eight
+        // near-axis flats bevels, including the square post's four walls.
+        // The regular octagon has no real breaks at any tilt, even where
+        // main already publishes alternating flats as letters or vectors.
+        for shape in [
+            Bar::Regular(8),
+            Bar::Regular(12),
+            Bar::FourBreaks(1.),
+            Bar::FourBreaks(4.),
+        ] {
+            for roll in [0., 20.] {
+                for tilt in [3e-6, 3e-5, 6e-5, 1e-3, 5e-3] {
+                    let (p, sides) = plated_bar(shape, roll, 20., tilt, 0., false);
+                    let expected = match shape {
+                        Bar::Regular(12) => "------------",
+                        _ if tilt < 5e-5 => "VVVVVVVV",
+                        Bar::Regular(8) if roll == 0. => "--------",
+                        Bar::Regular(8) if tilt >= 1e-3 => "z-z-z-z-",
+                        _ => "V-V-V-V-",
+                    };
+                    check_bar(&p, sides, expected);
+                    if tilt < 5e-5 {
+                        let (p, sides) = plated_bar(shape, roll, 20., tilt, 3e-9, false);
+                        let expected = match shape {
+                            Bar::Regular(12) => "------------",
+                            Bar::Regular(8) if roll != 0. => "zVVVVVVV",
+                            Bar::FourBreaks(_) if roll == 0. => "zVVVVVVV",
+                            _ => "VVVVVVVV",
+                        };
+                        check_bar(&p, sides, expected);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn new_chamfer_supports_must_exceed_the_relative_area_tie() {
+        // A wall is 16 - 2*leg wide. Make it just longer than the bevel
+        // strip (sqrt(2)*leg) on either side of the relative tie.
+        for (excess, expected) in [(0.0005, "--------"), (0.002, "V-V-V-V-")] {
+            let leg = 16. / (2. + std::f64::consts::SQRT_2 * (1. + excess));
+            let (p, sides) = plated_bar(Bar::FourBreaks(leg), 20., 20., 1e-3, 0., false);
+            check_bar(&p, sides, expected);
         }
     }
 
