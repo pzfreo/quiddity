@@ -1705,6 +1705,10 @@ fn kept<R>(kept: &mut Kept<'_>, family: &'static str, found: Vec<Occurrence<R>>)
 pub(super) fn unmeasured_faces(part: &Part) -> Vec<usize> {
     (0..part.faces.len())
         .filter(|&f| {
+            #[cfg(test)]
+            if isolation::UNMEASURED.get() == Some(f) {
+                return true;
+            }
             part.unresolved_faces().binary_search(&f).is_err()
                 && part.face_moments_unpublished(f).is_none()
         })
