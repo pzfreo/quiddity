@@ -498,7 +498,7 @@ mod loop_start_tests {
         }
     }
 
-    /// Either edge may prove the run; with both off by more than main ever allowed, nothing does.
+    /// Either edge may prove the run; with both off by more than the limit, nothing does.
     #[test]
     fn two_noisy_support_edges_still_refuse_the_chamfer_from_every_start() {
         let section = |t: f64, slope: f64| {
@@ -520,6 +520,90 @@ mod loop_start_tests {
                 let part = Part::new(faces, noisy.edges, noisy.solids);
                 let found = recognise_oriented_chamfers(&part, &OrientedChamferOptions::default());
                 assert_eq!(found.len(), count, "slope {slope}, start {start}");
+            }
+        }
+    }
+
+    /// The run's sign must not hang on a first component that is only round-off.
+    #[test]
+    fn a_roundoff_component_does_not_choose_the_direction() {
+        for mirror in [1., -1.] {
+            let section = |t: f64, slope: f64| {
+                [(1., 0.), (6., 0.), (6., 6.), (0., 6.), (0., 1. - t * slope)]
+                    .map(|(x, y)| [x, 0.8 * y + 0.6 * t, mirror * (0.8 * t - 0.6 * y)])
+            };
+            let prism = |s| ruled_prism(&section(-1.5, s), &section(1.5, s)).unwrap();
+            let (exact, noisy) = (prism(0.), prism(3e-9));
+            for eps in [-1e-16, 0., 1e-16] {
+                for start in 0..4 {
+                    let mut faces = exact.faces.clone();
+                    // Tip the x = 0 plane so the run's first component is eps.
+                    let wall = faces
+                        .iter_mut()
+                        .find(
+                            |f| matches!(f.surface, Surface::Plane { frame } if frame.z[0] < -0.9),
+                        )
+                        .unwrap();
+                    let Surface::Plane { frame } = &mut wall.surface else {
+                        unreachable!()
+                    };
+                    frame.z = [-1., 0.6 * eps, mirror * 0.8 * eps];
+                    frame.y = cross(frame.z, frame.x);
+                    let bevel = faces
+                        .iter_mut()
+                        .find(|f| {
+                            matches!(f.surface, Surface::Plane { frame }
+                                if frame.z[0] < -0.5 && frame.z[0] > -0.9)
+                        })
+                        .unwrap();
+                    bevel.loops[0].edges.rotate_left(start);
+                    let part = Part::new(faces, noisy.edges.clone(), noisy.solids.clone());
+                    let found =
+                        recognise_oriented_chamfers(&part, &OrientedChamferOptions::default());
+                    assert_eq!(found.len(), 1, "mirror {mirror}, eps {eps}, start {start}");
+                    assert_eq!(found[0].run, [0., 0.6, mirror * 0.8], "eps {eps}");
+                }
+            }
+        }
+    }
+
+    /// One support split into two coplanar faces gives the bevel two support pairs. That is
+    /// refused without noise, so noise on an edge must not let some starts report it.
+    #[test]
+    fn a_bevel_with_a_split_support_is_refused_from_every_start() {
+        use crate::features::support_patches::polygon_part;
+        let build = |slope: f64| {
+            let at = |x: f64, y: f64, t: f64| [x, 0.8 * y + 0.6 * t, 0.8 * t - 0.6 * y];
+            let mut points = Vec::new();
+            for t in [0., 4.] {
+                let y = 1. - t * slope;
+                points.extend(
+                    [(1., 0.), (6., 0.), (6., 6.), (0., 6.), (0., y)].map(|(x, y)| at(x, y, t)),
+                );
+            }
+            // The y = 0 support is split halfway along the run.
+            points.extend([at(1., 0., 2.), at(6., 0., 2.)]);
+            let faces = [
+                vec![4, 3, 2, 1, 0],
+                vec![5, 6, 7, 8, 9],
+                vec![0, 1, 11, 10],
+                vec![10, 11, 6, 5],
+                vec![1, 2, 7, 6, 11],
+                vec![2, 3, 8, 7],
+                vec![3, 4, 9, 8],
+                vec![4, 0, 10, 5, 9],
+            ];
+            polygon_part(&points, &faces, true).unwrap()
+        };
+        for slope in [0., 3e-9] {
+            let noisy = build(slope);
+            for start in 0..5 {
+                let mut faces = build(0.).faces;
+                faces.last_mut().unwrap().loops[0].edges.rotate_left(start);
+                let part = Part::new(faces, noisy.edges.clone(), noisy.solids.clone());
+                assert!(part.solid_is_valid(0));
+                let found = recognise_oriented_chamfers(&part, &OrientedChamferOptions::default());
+                assert!(found.is_empty(), "slope {slope}, start {start}: {found:?}");
             }
         }
     }
