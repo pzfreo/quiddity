@@ -4,6 +4,7 @@
 use super::Context;
 use super::evidence::{self, EvidenceStatus, Occurrence};
 use super::graph::normal;
+use super::policy::smooth_arc_chord;
 use super::regions::{edge_length, length_tolerance};
 use super::v_channels::{exterior, wall};
 use crate::kernel::brep::{Arc, Part};
@@ -117,9 +118,11 @@ fn from_floor(part: &Part, floor: usize) -> Option<Occurrence<SemicircularBlindS
     if geom::dist(walls[0].offset, walls[1].offset) > tolerance {
         return None;
     }
-    let straight_height = geom::norm(walls[0].offset);
-    let opening = geom::unit(walls[0].offset)?;
-    if straight_height <= tolerance || geom::dot(opening, axis).abs() > 1e-9 {
+    // Neither wall is preferred: which comes first depends on the floor's loop start.
+    let offset = geom::scale(geom::add(walls[0].offset, walls[1].offset), 0.5);
+    let straight_height = geom::norm(offset);
+    let opening = geom::unit(offset)?;
+    if straight_height <= tolerance || geom::dot(opening, axis).abs() > smooth_arc_chord() {
         return None;
     }
     for &(rim, center) in &rims {
@@ -345,6 +348,78 @@ mod tests {
                 _ => part.faces[6].solid = None,
             }
             assert!(discover(&Context::new(&part)).is_empty(), "fault {fault}");
+        }
+    }
+
+    /// The stock times *size*, each wall's lip moved along the run by *shift* times the
+    /// straight height.
+    fn skewed_walls(size: f64, shift: [f64; 2], start: usize) -> Part {
+        let base = stock();
+        let mut edges = base.edges.clone();
+        let place = |p: V3| {
+            let mut p = p;
+            if p[1] == 20. && (p[0] == 10. || p[0] == 20.) {
+                p[2] += 5. * shift[usize::from(p[0] == 20.)];
+            }
+            geom::scale(p, size)
+        };
+        for edge in &mut edges {
+            (edge.start, edge.end) = (place(edge.start), place(edge.end));
+            match &mut edge.curve {
+                Curve::Line { origin, dir } => {
+                    (*origin, *dir) = (edge.start, geom::sub(edge.end, edge.start));
+                }
+                Curve::Circle { frame, radius } => {
+                    frame.origin = geom::scale(frame.origin, size);
+                    *radius *= size;
+                }
+                _ => unreachable!(),
+            }
+            edge.samples = sample_edge(&edge.curve, edge.start, edge.end, edge.same_sense, false);
+        }
+        let mut faces = base.faces.clone();
+        for face in &mut faces {
+            match &mut face.surface {
+                Surface::Plane { frame } => frame.origin = geom::scale(frame.origin, size),
+                Surface::Cylinder { frame, radius } => {
+                    frame.origin = geom::scale(frame.origin, size);
+                    *radius *= size;
+                }
+                _ => unreachable!(),
+            }
+        }
+        faces[7].loops[0].edges.rotate_left(start);
+        let part = Part::new(faces, edges, base.solids.clone());
+        assert!(part.solid_is_geometrically_valid(0));
+        part
+    }
+
+    #[test]
+    fn straight_walls_allow_angular_noise_from_every_loop_start() {
+        // At the smallest size even the outside angles move nothing by a contact tolerance.
+        for (size, shift, count) in [
+            (1., [3e-9, 0.], 1),
+            (1., [0., 3e-9], 1),
+            (1., [-3e-9, 0.], 1),
+            (1., [3e-9; 2], 1),
+            (0.002, [3e-5; 2], 1),
+            (0.002, [6e-5; 2], 0),
+        ] {
+            let found = [0, 1, 2, 3]
+                .map(|start| discover(&Context::new(&skewed_walls(size, shift, start))));
+            for (start, found) in found.iter().enumerate() {
+                assert_eq!(
+                    found.len(),
+                    count,
+                    "size {size}, shift {shift:?}, start {start}"
+                );
+            }
+            if count == 1 {
+                let r = &found[0][0].record;
+                assert!((r.straight_height - 5. * size).abs() < 1e-9);
+                assert!((r.length - 12. * size).abs() < 1e-9);
+                assert!(found.iter().all(|f| f[0].record == *r));
+            }
         }
     }
 }
