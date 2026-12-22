@@ -292,6 +292,8 @@ impl Normals {
     /// Check the panel `[u, v, width, height]`, in units of the cell. With
     /// one size zero this is the line along the other: the cone is that of
     /// its own coefficients, and only its two ends count as sides.
+    /// With unequal weights, `Proven` holds only for quadrature on panels
+    /// graded to their ratio, as by `patch::graded`.
     pub(super) fn check(&self, panel: [f64; 4]) -> Fold {
         self.on(panel).map_or(Fold::Unknown, |p| self.judge(&p))
     }
