@@ -1596,12 +1596,32 @@ struct Witness {
     on: bool,
     /// The mass is known from the walk seen: what follows is refined for other components.
     settled: bool,
+    /// Whether a foot had stalled by then.
+    stalled: bool,
     /// An attempt in the cheaper inner form was rejected, for whichever component asked for.
     rejected: bool,
     /// What the walk of each (loop, edge) adds by its feet and would add by others exactly on
     /// the edge, node by node: the differences' sizes in area and in flux ([`Part::witness`]).
     seen: HashMap<(usize, usize), [f64; 2]>,
+    /// The feet it found off each (loop, edge), one to a panel.
+    loose: HashMap<(usize, usize), Vec<LooseFoot>>,
 }
+
+/// A foot that misses its edge's point by more than [`LEAST_MISS`].
+struct LooseFoot {
+    point: V3,
+    foot: (f64, f64),
+    miss: f64,
+    /// The length of edge its panel covers.
+    run: f64,
+}
+
+/// A foot no farther from its edge than this, in mm, is on it.
+const LEAST_MISS: f64 = 1e-7;
+
+/// Another part of a surface is about as near to an edge's point as the foot found for it where it
+/// lies within this many times the foot's miss. (On lost skins it was within 3.4 times.)
+const ABOUT_AS_NEAR: f64 = 20.;
 
 /// Whether the walk in progress is the one its face's mass is taken from. Only such a walk may
 /// leave notes with the mass: once the mass is known, other components may need the edges
@@ -1614,9 +1634,14 @@ pub(super) fn walk_counts_for_mass() -> bool {
 fn settle_walk() {
     WITNESS.with_borrow_mut(|now| {
         if let Some(now) = now {
-            now.settled = true;
+            (now.settled, now.stalled) = (true, STALLED_FOOT.get());
         }
     });
+}
+
+/// Whether the walk the mass was taken from stalled, not one made for other components since.
+fn stalled_for_mass() -> bool {
+    WITNESS.with_borrow(|now| now.as_ref().is_some_and(|now| now.stalled))
 }
 
 /// Whether an attempt in the cheaper inner form was rejected in this publication.
@@ -1624,18 +1649,45 @@ fn trial_rejected() -> bool {
     WITNESS.with_borrow(|now| now.as_ref().is_some_and(|now| now.rejected))
 }
 
+/// Whether the surface has another place about as near to an edge's point as the foot found: not
+/// the same one across a smooth seam, or at a pole, but the other side of a sharp seam.
+fn has_another_foot(surface: &Surface, at: &LooseFoot) -> bool {
+    let Some(chart) = surface.chart() else {
+        return false;
+    };
+    let spans = closed_spans(surface);
+    let reach = ABOUT_AS_NEAR * at.miss;
+    let place = |q| {
+        let (u, v) = wrap_closed(surface, spans, q);
+        let (x, su, sv) = point_and_partials(surface, u, v);
+        (x, geom::unit(geom::cross(su, sv)))
+    };
+    let (own, normal) = place(at.foot);
+    let same = stall_tolerance(chart.control_bounds());
+    chart.starts(at.point, reach).into_iter().any(|start| {
+        let (found, _) = track_feet(|| foot(surface, spans, at.point, Some(start), None));
+        found.map(place).is_some_and(|(x, turned)| {
+            let smooth = normal
+                .zip(turned)
+                .is_none_or(|(a, b)| geom::dot(a, b) > 1. - 1e-6);
+            geom::dist(x, at.point) <= reach && !(geom::dist(x, own) <= same && smooth)
+        })
+    })
+}
+
 /// A new attempt at a face's integral starts: what a rejected one's walk showed is not its.
 fn restart_walk() {
     WITNESS.with_borrow_mut(|now| {
         if let Some(now) = now {
-            (now.settled, now.seen) = (false, HashMap::new());
+            now.settled = false;
+            (now.seen, now.loose) = Default::default();
         }
     });
 }
 
 /// Run a publication of a face's mass, returning what its walk's witness saw. A face
 /// published meanwhile (a sphere reads a neighbour) has its own.
-fn witnessed<T>(on: bool, run: impl FnOnce() -> T) -> (T, [f64; 2]) {
+fn witnessed<T>(on: bool, run: impl FnOnce() -> T) -> (T, [f64; 2], Vec<LooseFoot>) {
     struct Restore(Option<Witness>);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -1648,9 +1700,10 @@ fn witnessed<T>(on: bool, run: impl FnOnce() -> T) -> (T, [f64; 2]) {
     };
     let _restore = Restore(WITNESS.replace(Some(new)));
     let out = run();
-    let seen = WITNESS.take().unwrap_or_default().seen;
+    let Witness { seen, loose, .. } = WITNESS.take().unwrap_or_default();
     let sum = |k: usize| seen.values().map(|x| x[k]).sum();
-    (out, [sum(0), sum(1)])
+    let loose = loose.into_values().flatten().collect();
+    (out, [sum(0), sum(1)], loose)
 }
 
 /// How much of a face's area a walk's nodes may add amiss, summed without signs, and of its area
@@ -3001,7 +3054,7 @@ impl Part {
         // attempts here. Only a refusal can select the rectangle fallback.
         let (mass, recorded) = net::recording(face, || {
             let spline = fc.surface.chart().is_some();
-            let (mut mass, [area, flux]) = witnessed(spline, || watch_feet(integrate));
+            let (mut mass, [area, flux], loose) = witnessed(spline, || watch_feet(integrate));
             mass.refused = mass.terms.is_some_and(|terms| {
                 let strayed = fc.surface.chart().is_some_and(|s| {
                     let within = area <= STRAY_AREA * terms[0]
@@ -3013,7 +3066,9 @@ impl Part {
                     || spline
                         && fc.loops.len() == 1
                         && !self.measured_on_file_curves(face, mass.method)
-                        && self.belies_its_edges(face, terms, &[1.])
+                        && self
+                            .strays_from_its_edges(face, terms, &[1.])
+                            .is_some_and(|off| !self.is_loosely_edged(face, off, &loose))
             });
             // The whole patch (always of one loop) has no feet to doubt, but its edges judge it
             // too, even where the file gives every edge's curve.
@@ -3108,26 +3163,48 @@ impl Part {
     /// different lengths pass it: their edges bound no more than the walk measured
     /// ([`Self::witness`] is for those). `sides` turns each loop; the whole wire is taken either
     /// way round, for a file may list a loop against its face.
-    fn belies_its_edges(&self, face: usize, [area, _, x, y, z]: [f64; 5], sides: &[f64]) -> bool {
-        if self.faces[face].surface.chart().is_none() {
-            return false;
-        }
+    fn belies_its_edges(&self, face: usize, terms: [f64; 5], sides: &[f64]) -> bool {
+        self.strays_from_its_edges(face, terms, sides).is_some()
+    }
+
+    /// How far (mm²) the area vector is off its edges', where that is too far.
+    fn strays_from_its_edges(
+        &self,
+        face: usize,
+        [area, _, x, y, z]: [f64; 5],
+        sides: &[f64],
+    ) -> Option<f64> {
+        self.faces[face].surface.chart()?;
         // 1e-7 mm where the file states none.
         let precision = self.file_uncertainty().unwrap_or(1e-7);
         // On a sliver as narrow as the edges are loose the vector says nothing: a square of
         // that size, however loosely the file states it.
         let limit = (BELIED * area).max((precision * precision).min(1e-6));
-        let Some(wire) = self.edge_area_vector(face, sides, 0.1 * limit) else {
-            return false;
-        };
+        let wire = self.edge_area_vector(face, sides, 0.1 * limit)?;
         // A wire with a gap in it bounds no one area.
         if wire.open > precision {
-            return false;
+            return None;
         }
         let vector = [x, y, z];
         let off = geom::dist(vector, wire.vector).min(geom::norm(geom::add(vector, wire.vector)));
-        // A wire that is no number (NaN) says nothing either: false.
-        off > limit.max(wire.rounding)
+        // A wire that is no number (NaN) says nothing either.
+        (off > limit.max(wire.rounding)).then_some(off)
+    }
+
+    /// Whether an area vector `off` its edges' is that of a strip as narrow as its edges are loose
+    /// (#815), and not of a leg walked twice. The two differ by what lies between the edges and
+    /// their feet: at most the feet's misses along the edges, summed here by one node to a panel
+    /// and so allowed twice. No foot may miss by more than the file states, nor be in doubt: on a
+    /// leg walked by mistake the right one is nearer, or about as near where the edges are loose
+    /// themselves. In doubt the edges decide. (The same question as where a strip's edge is
+    /// followed along its own leg.)
+    fn is_loosely_edged(&self, face: usize, off: f64, loose: &[LooseFoot]) -> bool {
+        let surface = &self.faces[face].surface;
+        let allowed = self.file_uncertainty().unwrap_or(1e-7);
+        let between: f64 = loose.iter().map(|at| at.miss * at.run).sum();
+        off <= 2. * between
+            && loose.iter().all(|at| at.miss <= allowed)
+            && !loose.iter().any(|at| has_another_foot(surface, at))
     }
 
     /// ½∮ C × dC over a face's edges, each loop turned by its `sides` and closed straight across
@@ -3210,10 +3287,10 @@ impl Part {
         spans: (f64, f64),
         precision: f64,
         (point, tangent): (V3, V3),
-        q: (f64, f64),
+        (q, miss): ((f64, f64), f64),
     ) -> Option<((f64, f64), (f64, f64))> {
         let chart = surface.chart()?;
-        if geom::dist(chart.value(q.0, q.1), point) <= precision {
+        if miss <= precision {
             return None;
         }
         let on = |tolerance| on_edge(surface, spans, point, q, tolerance);
@@ -3352,6 +3429,7 @@ impl Part {
                 }
                 attempted = true;
                 let mut observed = None;
+                let stalled = STALLED_FOOT.get();
                 shared = self.integrate_face_legacy(
                     face,
                     &f,
@@ -3365,9 +3443,17 @@ impl Part {
                 // Extra fields can fail before the projected canonical mass is known, or have
                 // the cheaper form rejected where the mass alone would accept it: then the
                 // mass is measured alone, as when it is asked first.
-                observed
-                    .filter(|_| !trial_rejected())
-                    .unwrap_or_else(|| self.projected_face_mass(face))
+                // Nor does a foot that stalled for the extra fields tell on it.
+                match observed.filter(|_| !trial_rejected()) {
+                    Some(mass) => {
+                        STALLED_FOOT.set(stalled || stalled_for_mass());
+                        mass
+                    }
+                    None => {
+                        STALLED_FOOT.set(stalled);
+                        self.projected_face_mass(face)
+                    }
+                }
             })
         });
         let settled = choice.terms?;
@@ -4512,6 +4598,7 @@ impl Part {
         // One rule per panel; then again, refining where needed, for a loop with a panel
         // unresolved at the scale of the whole face's terms.
         restart_walk();
+        debug_assert!(WITNESS.with_borrow(|now| now.is_none()) || walk_counts_for_mass());
         let mut passes = Vec::with_capacity(loops.len());
         for &i in &loops {
             if let Some((outer, dir, sum)) = exterior
@@ -5708,6 +5795,7 @@ impl Part {
                 };
                 let middles = middles.borrow();
                 let mut seen = [0.; 2];
+                let mut loose = Vec::new();
                 for (j, &((a, b), t, q, velocity)) in middles.iter().enumerate() {
                     // A panel halved afterwards is followed by its first piece, as
                     // [`adaptive`] visits them. In another order it would count as well, and
@@ -5716,7 +5804,17 @@ impl Part {
                         continue;
                     }
                     let point = (curve.value(t), curve.derivative(t));
-                    let found = self.witness(surface, spans, precision, point, wrap(q));
+                    let (u, v) = wrap(q);
+                    let miss = geom::dist(surface.value(u, v), point.0);
+                    if miss > LEAST_MISS {
+                        loose.push(LooseFoot {
+                            point: recentre.map_or(point.0, |by| geom::add(point.0, by)),
+                            foot: (u, v),
+                            miss,
+                            run: geom::norm(point.1) * (b - a).abs(),
+                        });
+                    }
+                    let found = self.witness(surface, spans, precision, point, ((u, v), miss));
                     let Some((other, moves)) = found else {
                         continue;
                     };
@@ -5728,8 +5826,12 @@ impl Part {
                         seen[k] += if miss.is_nan() { f64::INFINITY } else { miss };
                     }
                 }
-                WITNESS
-                    .with_borrow_mut(|now| now.as_mut().map(|now| now.seen.insert((i, k), seen)));
+                WITNESS.with_borrow_mut(|now| {
+                    if let Some(now) = now {
+                        now.seen.insert((i, k), seen);
+                        now.loose.insert((i, k), loose);
+                    }
+                });
             }
             // (A strip follows a trimmed edge's own curve.)
             if trim.is_none() {
@@ -9245,7 +9347,8 @@ mod tests {
 
     /// A known limit: a strip 0.02 mm wide, one long edge 0.009 mm off it, within the file's
     /// 0.01 mm. The edges bound a third more than the strip holds, and neither the walk's area
-    /// nor the whole patch's, both right, is believed. The raw terms stay.
+    /// nor the whole patch's, both right, is believed: the loose edge is walked on the file's own
+    /// curve, and there are no feet to ask ([`Part::is_loosely_edged`]). The raw terms stay.
     #[test]
     fn a_strip_as_narrow_as_its_edges_are_loose_is_refused_both_ways() {
         let profile = [[0., 0.], [50., 20.], [100., 0.]];
@@ -9260,6 +9363,102 @@ mod tests {
         assert!((raw / area - 1.).abs() < 1e-9, "{raw} for {area}");
         assert_eq!(part.face_mass(0), None);
         assert_eq!(part.face_moments(0), None);
+    }
+
+    /// A part of one face whose four edges, each through a middle pole, run round it: the last two
+    /// against its loop.
+    fn sliver(surface: &Surface, poles: [[V3; 3]; 4], uncertainty: f64) -> Part {
+        let knots = || vec![0., 0., 0., 1., 1., 1.];
+        let ends = [(0, 1), (1, 2), (3, 2), (0, 3)];
+        let edges = poles.into_iter().zip(ends).map(|(poles, vertices)| {
+            let curve = crate::nurbs::NurbsCurve::new(2, poles.to_vec(), vec![1.; 3], knots());
+            let curve = Curve::Nurbs(curve.unwrap());
+            let samples: Vec<_> = (0..=16).map(|j| curve.value(j as f64 / 16.)).collect();
+            crate::brep::Edge::new(curve, samples[0], samples[16], vertices, true, samples)
+        });
+        let sheet = (surface.clone(), edges.collect());
+        sheet_with_curves(sheet, 0, uncertainty, [None; 4])
+    }
+
+    /// A sliver 25 mm long and 0.01 wide of a sheet of 60 by 40 mm that sags by 4 and 2, one long
+    /// edge bowed 0.006 mm off it. Nothing else of the sheet is near, and its area is no less sure
+    /// than with exact edges; but where the file claims edges truer than that, it is refused.
+    #[test]
+    fn a_sliver_with_a_loose_edge_keeps_its_area() {
+        let knots = || vec![0., 0., 0., 1., 1., 1.];
+        let (sag_x, sag_y) = ([0., 8., 0.], [0., 4., 0.]);
+        let net = |i: usize, j: usize| [30. * i as f64, 20. * j as f64, sag_x[i] + sag_y[j]];
+        let net = (0..3)
+            .map(|i| (0..3).map(|j| net(i, j)).collect())
+            .collect();
+        let ones = vec![vec![1.; 3]; 3];
+        let sheet = crate::nurbs::NurbsSurface::new(2, 2, net, ones, knots(), knots());
+        let sheet = Surface::Freeform {
+            kind: "BSPLINE",
+            surface: Box::new(sheet.unwrap()),
+        };
+        // The sheet's parabola between two points on a line of it, its middle lifted.
+        let bend = |a: [f64; 2], b: [f64; 2], lift: V3| {
+            let [from, mid, to] = [0., 0.5, 1.].map(|t| {
+                sheet.value(
+                    (a[0] + t * (b[0] - a[0])) / 60.,
+                    (a[1] + t * (b[1] - a[1])) / 40.,
+                )
+            });
+            let pole = [0, 1, 2].map(|k| 2. * (mid[k] + lift[k]) - 0.5 * (from[k] + to[k]));
+            [from, pole, to]
+        };
+        let ([x0, x1], [y0, y1]) = ([20., 45.], [15., 15.01]);
+        let (_, su, sv) = point_and_partials(&sheet, 32.5 / 60., y1 / 40.);
+        let normal = geom::unit(geom::cross(su, sv)).unwrap();
+        let area = |off: f64, uncertainty: f64| {
+            let edges = [
+                bend([x0, y0], [x1, y0], [0.; 3]),
+                bend([x1, y0], [x1, y1], [0.; 3]),
+                bend([x0, y1], [x1, y1], geom::scale(normal, off)),
+                bend([x0, y0], [x0, y1], [0.; 3]),
+            ];
+            let part = sliver(&sheet, edges, uncertainty);
+            assert_eq!(part.face_moments(0).is_some(), part.face_mass(0).is_some());
+            part.face_mass(0).map(|m| m[0])
+        };
+        let exact = area(0., 0.02).unwrap();
+        let loose = area(0.006, 0.02).unwrap();
+        assert!((loose / exact - 1.).abs() < 1e-3, "{loose} for {exact}");
+        assert_eq!(area(0.006, 1e-3), None);
+    }
+
+    /// Such a sliver of one leg of a bent sheet, 5 mm from the bend, its edge along the leg as loose
+    /// as it is wide. With the legs 0.009 mm apart there the edge may as well be of the other: main
+    /// gave the same 0.2 mm² to the sheet between the two, round the bend, of 200. No edge tells
+    /// them apart, and both are refused. With the legs 0.06 apart the sliver stands.
+    #[test]
+    fn a_sliver_beside_another_leg_is_refused() {
+        let area = |gap: f64, round_the_bend: bool| {
+            let (sheet, _) = bent_sheet(gap);
+            let leg = |far: f64| 0.5 - (far / 200.).sqrt();
+            let (near, mut far) = (leg(5.), leg(5.01));
+            if round_the_bend {
+                far = 1. - far;
+            }
+            let line = |a: (f64, f64), b: (f64, f64), off: f64| {
+                let (from, to) = (sheet.value(a.0, a.1), sheet.value(b.0, b.1));
+                let mut pole = geom::scale(geom::add(from, to), 0.5);
+                pole[2] += 2. * off;
+                [from, pole, to]
+            };
+            let edges = [
+                line((far, 0.), (near, 0.), 0.),
+                line((near, 0.), (near, 1.), 0.),
+                line((far, 1.), (near, 1.), 0.),
+                line((far, 0.), (far, 1.), 0.01),
+            ];
+            sliver(&sheet, edges, 0.02).face_mass(0).map(|m| m[0])
+        };
+        assert_eq!(area(0.03, false), None);
+        assert_eq!(area(0.03, true), None);
+        let stands = area(0.2, false).unwrap();
+        assert!((stands / 0.2 - 1.).abs() < 5e-3, "{stands}");
     }
 
     /// Legs closer than the rounding of their coordinates bound no area to miss: 100 mm along
@@ -9305,6 +9504,36 @@ mod tests {
         });
         assert_eq!(outer, None);
         STALLED_FOOT.set(false);
+    }
+
+    /// A foot that stalls once the mass is known costs the moments asked for, not the mass: asked
+    /// first, the mass would not have met it. One that stalls before costs both.
+    #[test]
+    fn a_stall_after_the_mass_is_known_refuses_the_moments_alone() {
+        // (Bowed, so that no whole patch stands in for the walk.)
+        let sheet = strip([[0., 0.], [100., 2.5], [0., 5.]], 20., 1e-3);
+        let part = sheet_with_curves(sheet, 0, 0.01, [None; 4]);
+        assert!(part.fallback_patch_direction(0).is_none());
+        let alone = part.fresh_copy().face_mass(0);
+        assert!(alone.is_some());
+        for (when_settled, want) in [(true, alone), (false, None)] {
+            let part = part.fresh_copy();
+            let met = std::cell::Cell::new(false);
+            let moments = part.moment_integral::<6, 2>(0, [0, 2, 3, 4, 5], false, |p, su, sv| {
+                if walk_counts_for_mass() != when_settled {
+                    met.set(true);
+                    STALLED_FOOT.set(true);
+                }
+                let n = geom::cross(su, sv);
+                let w = geom::norm(n);
+                // The second oscillates along the straight edges: they are walked again for it.
+                [w, (9. * p[1]).sin() * w, geom::dot(p, n), n[0], n[1], n[2]]
+            });
+            assert!(met.get());
+            assert_eq!(moments, None);
+            assert_eq!(part.face_mass(0), want);
+            assert!(!STALLED_FOOT.get());
+        }
     }
 
     /// Face moments and the solid's centroid read one integration per face: whichever is

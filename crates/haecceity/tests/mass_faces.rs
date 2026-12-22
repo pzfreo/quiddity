@@ -3646,3 +3646,38 @@ fn a_hairpin_no_point_witnesses_against_is_refused_by_its_edges() {
     assert_eq!(part.face_mass(0), None);
     assert_eq!(part.face_moments(0), None);
 }
+
+/// What a walk's nodes may add amiss before it is not believed: 1e-7 of the area. A sheet bent
+/// back 0.05 mm away, one bent edge bowed 1e-6 mm outwards along it: the walk loses the bow, for
+/// some of its nodes are on the other leg. That is 8e-8 of a sheet 8 mm wide, which stands, and
+/// 2.2e-7 of one 3 mm wide, which does not.
+#[test]
+fn a_walk_is_believed_up_to_a_ten_millionth_of_the_area() {
+    use haecceity::nurbs::{NurbsCurve, NurbsSurface};
+    let knots = || vec![0., 0., 0., 1., 1., 1.];
+    let at = |i: usize, y: f64| [[0., 100., 0.1][i], y, [0., 0.025, 0.05][i]];
+    let area = |width: f64| {
+        let net = (0..3)
+            .map(|i| vec![at(i, -1.), at(i, width + 1.)])
+            .collect();
+        let ones = vec![vec![1.; 2]; 3];
+        let sheet = NurbsSurface::new(2, 1, net, ones, knots(), vec![0., 0., 1., 1.]);
+        let bend = |y: f64, bow: f64| {
+            let poles = vec![at(0, y), at(1, y - 2. * bow), at(2, y)];
+            geom::Curve::Nurbs(NurbsCurve::new(2, poles, vec![1.; 3], knots()).unwrap())
+        };
+        let edges = vec![
+            unit_line(at(0, 0.), at(0, width)),
+            (bend(width, 0.), true),
+            (unit_line(at(2, 0.), at(2, width)).0, false),
+            (bend(0., 1e-6), false),
+        ];
+        let part = spline_with_edges(sheet.unwrap(), edges);
+        assert_eq!(part.face_moments(0).is_some(), part.face_mass(0).is_some());
+        part.face_mass(0).map(|m| m[0])
+    };
+    // Out to the bend, at x = 100^2 / 199.9, and back to 0.1 mm.
+    let length = 2. * 1e4 / 199.9 - 0.1;
+    relative(area(8.).unwrap(), 8. * length, 1e-6);
+    assert_eq!(area(3.), None);
+}
