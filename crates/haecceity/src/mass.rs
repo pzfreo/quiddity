@@ -2475,6 +2475,20 @@ impl Part {
         self.face_terms(face).map(|m| [m[0], m[1]])
     }
 
+    /// Did a proven hole overlap withhold this face's public mass? A projected
+    /// candidate alone may be a material island. Consult the published attempt.
+    #[doc(hidden)]
+    pub fn face_has_hole_overlap(&self, face: usize) -> bool {
+        if self.boundary_policy == BoundaryPolicy::Recognition {
+            return self.overlap_refusals.binary_search(&face).is_ok();
+        }
+        let fc = &self.faces[face];
+        matches!(fc.surface, Surface::Plane { .. })
+            && fc.loops.len() > 1
+            && self.raw_face_terms(face).is_none()
+            && self.cache[face].sides.get().is_some_and(|r| r.overlap)
+    }
+
     /// The face's area, the flux of the position vector through it and its area vector ∬ n dA,
     /// along the surface's natural normal; `None` where the side net refuses the face
     /// ([`Part::net_refusal`]).
@@ -3884,6 +3898,7 @@ impl Part {
                     self.planar_overlap(face, boundary, outer, &subtracted)
                 };
                 if overlap == Some(true) {
+                    net::record_overlap(face);
                     return None;
                 }
             }
@@ -6926,14 +6941,25 @@ mod tests {
 
     #[test]
     fn planar_overlap_only_separates_recognition_when_needed() {
+        let island = planar_bands([0., 0.], false, false);
+        assert_eq!(island.projected_overlap(0), Some(true));
+        assert!(!island.face_has_hole_overlap(0));
+        assert!(!island.recognition_part().face_has_hole_overlap(0));
         let clear = circular_plate(5., &[[0., 0.], [3., 0.]]);
         assert!(std::ptr::eq(clear.recognition_part(), &clear));
         let part = circular_plate(5., &[[0., 0.], [1.5, 0.]]);
         assert!(part.measure_trims.is_empty());
+        assert!(part.recognition_part().face_has_hole_overlap(0));
+        assert!(part.face_has_hole_overlap(0));
         assert!(part.face_mass(0).is_none());
         let gauge = part.recognition_part().face_mass(0).unwrap()[0];
         assert!((gauge - 23. * std::f64::consts::PI).abs() < 1e-11);
-        assert!(part.into_recognition_part().face_mass(0).is_some());
+        let owned = part.into_recognition_part();
+        assert!(owned.face_has_hole_overlap(0));
+        assert!(owned.face_mass(0).is_some());
+        let limited = circular_plate(5., &[[0., 0.], [1.5, 0.]]).with_integration_budget(1);
+        assert!(!limited.face_has_hole_overlap(0));
+        assert!(!limited.recognition_part().face_has_hole_overlap(0));
     }
 
     // Known misses, in mm. These are observations on 91117a10, not expected areas.

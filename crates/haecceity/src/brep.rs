@@ -583,6 +583,8 @@ pub struct Part {
     pub(super) measure_trims: std::collections::BTreeMap<usize, Option<(TrimCarrier, RawCurve2d)>>,
     pub(super) measure_uncertainty: std::collections::BTreeMap<usize, f64>,
     pub(super) boundary_policy: super::mass::BoundaryPolicy,
+    // Sorted public refusals carried into the recognition view.
+    pub(super) overlap_refusals: Vec<usize>,
     pub(super) master_deviations: OnceLock<super::mass::EdgeDeviations>,
     recognition_view: OnceLock<std::sync::Arc<Part>>,
     pub(super) outer_bounds: std::collections::BTreeMap<usize, usize>,
@@ -659,6 +661,7 @@ impl Part {
             measure_trims: Default::default(),
             measure_uncertainty: Default::default(),
             boundary_policy: Default::default(),
+            overlap_refusals: Vec::new(),
             master_deviations: OnceLock::new(),
             recognition_view: OnceLock::new(),
             outer_bounds: Default::default(),
@@ -708,6 +711,11 @@ impl Part {
         part.native_faces = self.native_faces.clone();
         part.native_edges = self.native_edges.clone();
         part.boundary_policy = policy;
+        part.overlap_refusals = if policy == self.boundary_policy {
+            self.overlap_refusals.clone()
+        } else {
+            self.public_overlaps()
+        };
         if policy == self.boundary_policy {
             part.integration_budget = self.integration_budget.clone();
             part.integral_origin = self.integral_origin.clone();
@@ -722,6 +730,17 @@ impl Part {
                 .map(super::mass::IntegralOrigin::for_recognition);
         }
         part
+    }
+
+    fn public_overlaps(&self) -> Vec<usize> {
+        (0..self.faces.len())
+            .filter(|&i| {
+                // A clear projected face with no STEP trim needs no integration here.
+                self.cache[i].projected_overlap.get() != Some(&Some(false))
+                    || !self.measure_trims.is_empty()
+            })
+            .filter(|&i| self.face_has_hole_overlap(i))
+            .collect()
     }
 
     fn needs_recognition_view(&self) -> bool {
@@ -764,6 +783,7 @@ impl Part {
         if !self.needs_recognition_view() {
             return self;
         }
+        self.overlap_refusals = self.public_overlaps();
         self.cache = self.faces.iter().map(|_| FaceCache::default()).collect();
         self.net = Default::default();
         self.boundary_policy = super::mass::BoundaryPolicy::Recognition;
@@ -808,6 +828,10 @@ impl Part {
         let mut part = self.fresh_copy();
         let remap = |old: usize| index[old];
         part.faces = reorder(&self.faces, order);
+        part.overlap_refusals
+            .iter_mut()
+            .for_each(|i| *i = remap(*i));
+        part.overlap_refusals.sort_unstable();
         part.cache = order.iter().map(|_| FaceCache::default()).collect();
         for (new, &old) in order.iter().enumerate() {
             self.carry_declared_boundary(old, &part.cache[new], &super::step::IDENTITY);
@@ -1106,6 +1130,7 @@ impl Part {
         part.native_faces = native_faces;
         part.native_edges = native_edges;
         part.boundary_policy = self.boundary_policy;
+        part.overlap_refusals = self.overlap_refusals.clone();
         part.master_deviations = self.master_deviations.clone();
         part.integration_budget = self.integration_budget.clone();
         Ok(part)

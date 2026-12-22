@@ -21,6 +21,7 @@ pub(crate) struct Recorded {
     /// The integration chose its side from the face's geometry, not from a loop sign (a
     /// spindle-torus cap, a closed spline without a boundary).
     geometric: bool,
+    pub(super) overlap: bool,
 }
 
 thread_local! {
@@ -44,6 +45,10 @@ pub(super) fn record_direction(face: usize, i: usize, direction: f64) {
     with_top(face, |r| r.directions.push((i, direction)));
 }
 
+pub(super) fn record_overlap(face: usize) {
+    with_top(face, |r| r.overlap = true);
+}
+
 /// A new attempt at integrating `face` starts: an abandoned attempt's directions are not
 /// the published one's.
 pub(super) fn restart_directions(face: usize) {
@@ -56,6 +61,7 @@ pub(super) fn record_geometric(face: usize) {
         *r = Recorded {
             directions: Vec::new(),
             geometric: true,
+            overlap: false,
         }
     });
 }
@@ -339,6 +345,7 @@ impl Part {
         static NONE: Recorded = Recorded {
             directions: Vec::new(),
             geometric: false,
+            overlap: false,
         };
         self.raw_face_terms(face)?;
         Some(self.cache[face].sides.get().unwrap_or(&NONE))
@@ -809,6 +816,7 @@ impl Part {
         let recorded = Recorded {
             directions: vec![(0, swept.signum())],
             geometric: false,
+            overlap: false,
         };
         Some(self.face_side(face, &recorded))
     }
