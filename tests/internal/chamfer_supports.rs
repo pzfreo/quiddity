@@ -206,3 +206,101 @@ fn new_chamfers_survive_beside_larger_bevels_in_every_face_order() {
         }
     }
 }
+
+// The corner is clipped at x+y=2. Moving a support inwards cuts a slot
+// across that wall and notches one side of the otherwise continuous bevel.
+fn slotted(x_slots: &[(f64, f64)], y_slots: &[(f64, f64)]) -> Part {
+    let mut points = vec![];
+    let mut faces = vec![];
+    let mut path: [Vec<usize>; 5] = Default::default();
+    // At a slot shoulder we need both the rim and the floor at station t.
+    for (i, j, slots) in [(0, 1, y_slots), (3, 4, x_slots)] {
+        let mut section = vec![(0., 0.)];
+        let mut depth = 0.;
+        for &(t, next) in slots {
+            section.extend([(t, depth), (t, next)]);
+            depth = next;
+        }
+        section.push((20., depth));
+        for (t, d) in section {
+            let side = if i == 0 {
+                [[2. - d, d], [12., d]]
+            } else {
+                [[d, 12.], [d, 2. - d]]
+            };
+            for (k, [u, v]) in [i, j].into_iter().zip(side) {
+                path[k].push(points.len());
+                points.push(tilted(u, v, if t == 0. { 0.75 * v } else { t }));
+            }
+        }
+        for (a, b) in path[i].windows(2).zip(path[j].windows(2)) {
+            faces.push(vec![a[0], b[0], b[1], a[1]]);
+        }
+    }
+    for t in [9., 20.] {
+        path[2].push(points.len());
+        points.push(tilted(12., 12., t));
+    }
+    for (i, j) in [(1, 2), (2, 3), (4, 0)] {
+        faces.push(path[i].iter().rev().chain(&path[j]).copied().collect());
+    }
+    faces.push(path.iter().map(|p| *p.last().unwrap()).collect());
+    on_plate(points, faces, path.iter().map(|p| p[0]).collect())
+}
+
+#[test]
+fn slotted_chamfer_uses_the_full_supports_in_every_face_order() {
+    let one = [(10., 0.4), (12., 0.)];
+    let two = [(10., 0.4), (11., 0.), (14., 0.4), (15., 0.)];
+    let later = [(14., 0.4), (15., 0.)];
+    // The nominal midpoint of the chamfer lies in the removed volume.
+    let deep = [(10., 1.4), (12., 0.)];
+    for (x, y) in [
+        (&[][..], &one[..]),
+        (&one, &[]),
+        (&one, &one),
+        (&one, &later),
+        (&deep, &[]),
+        (&two, &[]),
+        (&[], &two),
+    ] {
+        let p = slotted(x, y);
+        let bevel = p.faces.len() - 8;
+        let records = all_orders(&p, &[bevel], &[bevel]);
+        let c = &records[0];
+        // The mitre starts one support 1.5 mm later than the other.
+        assert_eq!(c["leg1"], 2.);
+        assert_eq!(c["leg2"], 2.);
+        assert_eq!(c["angle"], 45.);
+        assert_eq!(c["length"], 18.5);
+        assert_eq!(c["corner"], serde_json::json!([0., 6.45, 8.6]));
+        assert_eq!(
+            c["support_spans"],
+            serde_json::json!([[-9.25, 10.75], [-9.25, 9.25]])
+        );
+    }
+}
+
+#[test]
+fn chamfer_with_two_distinct_support_pairs_is_ambiguous() {
+    // A shoulder to the end never returns to the original plane. Both
+    // sections have plausible, different legs. Neither is a whole bevel.
+    let p = slotted(&[], &[(10., 0.4)]);
+    all_orders(&p, &[p.faces.len() - 8], &[]);
+}
+
+#[test]
+fn chamfer_contact_line_alone_does_not_prove_a_common_plane() {
+    // Keep every endpoint on the same line. The two supplied planes
+    // straddle the coordinate tolerance, independently of those endpoints.
+    for (offset, joined) in [(0.5e-6, true), (2e-6, false)] {
+        let mut p = slotted(&[], &[(10., 0.4), (12., 0.)]);
+        let Surface::Plane { frame } = &mut p.faces[4].surface else {
+            unreachable!()
+        };
+        frame.origin = add(frame.origin, scale(frame.z, offset));
+        let p = Part::new(p.faces, p.edges, p.solids);
+        let bevel = [p.faces.len() - 8];
+        all_orders(&p, &bevel, if joined { &bevel } else { &[] });
+    }
+}

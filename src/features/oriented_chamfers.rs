@@ -89,9 +89,135 @@ pub fn discover_verified(
 }
 }
 
+/// One support can meet a bevel in several straight pieces separated by slots.
+struct Support {
+    face: usize,
+    edge: usize,
+    normal: V3,
+    split: Option<Box<Split>>,
+}
+
+struct Split {
+    ends: [V3; 2],
+    // The boundary from the first contact to the last, including the slot walls.
+    boundary: Vec<usize>,
+    pieces: Vec<(usize, usize)>,
+}
+
+impl Support {
+    fn covers(&self, edge: usize) -> bool {
+        self.edge == edge
+            || self
+                .split
+                .as_ref()
+                .is_some_and(|s| s.boundary.contains(&edge))
+    }
+
+    fn contacts(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        std::iter::once((self.face, self.edge))
+            .chain(self.split.iter().flat_map(|s| s.pieces.iter().copied()))
+    }
+}
+
+/// Walk in the bevel's boundary direction. A slot departs into the stock,
+/// then returns to the very same support plane and contact line. Only the
+/// path *between* proved contacts can be exempt from the strip test (#673).
+fn interrupted_side(
+    part: &Part,
+    bevel: usize,
+    first: &Support,
+    supports: &[Support],
+) -> Option<Split> {
+    let wire = &part.faces[bevel].loops[0].edges;
+    let start = wire.iter().position(|&(e, _)| e == first.edge)?;
+    let walk = |(e, forward): (usize, bool)| {
+        let edge = &part.edges[e];
+        if forward {
+            [edge.start, edge.end]
+        } else {
+            [edge.end, edge.start]
+        }
+    };
+    let [origin, end] = walk(wire[start]);
+    if norm(sub(end, origin)) <= COORD_FLOOR {
+        return None;
+    }
+    let axis = normalized(sub(end, origin))?;
+    let Surface::Plane { frame } = &part.faces[first.face].surface else {
+        return None;
+    };
+    let mut last = 0;
+    let mut pieces = vec![];
+    for step in 1..wire.len() {
+        let entry = wire[(start + step) % wire.len()];
+        let [a, b] = walk(entry);
+        let edge = &part.edges[entry.0];
+        // Do not walk round the end, bridge a protrusion, or swallow a
+        // second strip whose boundary turns back along the run.
+        let along = dot(sub(b, a), axis);
+        if along < -COORD_FLOOR
+            || [a, b].iter().chain(&edge.samples).any(|&p| {
+                dot(sub(p, origin), first.normal) > COORD_FLOOR
+                    || dot(sub(p, a), axis) < -COORD_FLOOR
+                    || dot(sub(p, b), axis) > COORD_FLOOR
+            })
+        {
+            break;
+        }
+        if [a, b]
+            .iter()
+            .any(|&p| norm(cross(sub(p, origin), axis)) > COORD_FLOOR)
+        {
+            continue;
+        }
+        let Some(next) = supports.iter().find(|s| s.edge == entry.0) else {
+            break;
+        };
+        let Surface::Plane { frame: other } = &part.faces[next.face].surface else {
+            break;
+        };
+        let delta = sub(other.origin, frame.origin);
+        if along <= COORD_FLOOR
+            || dot(axis, normalized(sub(b, a))?) < 1. - SMOOTH_ARC_GAP
+            || dot(first.normal, next.normal) < 1. - SMOOTH_ARC_GAP
+            || dot(delta, first.normal)
+                .abs()
+                .max(dot(delta, next.normal).abs())
+                > COORD_FLOOR
+        {
+            break;
+        }
+        pieces.push((next.face, next.edge));
+        last = step;
+    }
+    if last == 0 {
+        return None;
+    }
+    Some(Split {
+        ends: [origin, walk(wire[(start + last) % wire.len()])[1]],
+        boundary: (0..=last)
+            .map(|i| wire[(start + i) % wire.len()].0)
+            .collect(),
+        pieces,
+    })
+}
+
+fn join_supports(part: &Part, bevel: usize, supports: &mut Vec<Support>) {
+    // Build all spans before removing their interiors, including any
+    // shorter readings on the slot floors. The loop start cannot choose a span.
+    let mut covered = BTreeSet::new();
+    for i in 0..supports.len() {
+        if let Some(split) = interrupted_side(part, bevel, &supports[i], supports) {
+            covered.extend(split.boundary[1..].iter().copied());
+            supports[i].split = Some(Box::new(split));
+        }
+    }
+    supports.retain(|s| !covered.contains(&s.edge));
+}
+
 /// The one straight edge a convex planar neighbour shares with the bevel, and the neighbour's
 /// normal (`_edge_info`).
-fn edge_info(part: &Part, bevel: usize, neighbour: usize) -> Option<(usize, V3)> {
+fn edge_info(part: &Part, bevel: usize, neighbour: usize) -> Option<Support> {
     if part.arc(bevel, neighbour) != Some(Arc::Convex) {
         return None;
     }
@@ -103,7 +229,12 @@ fn edge_info(part: &Part, bevel: usize, neighbour: usize) -> Option<(usize, V3)>
     let Curve::Line { .. } = part.edges[edge].curve else {
         return None;
     };
-    Some((edge, unit_plane_normal(part, neighbour)?))
+    Some(Support {
+        face: neighbour,
+        edge,
+        normal: unit_plane_normal(part, neighbour)?,
+        split: None,
+    })
 }
 
 /// Sine of the angle between a unit run and the closest principal axis.
@@ -132,12 +263,12 @@ fn pair(
     body: &Body<'_, '_>,
     bevel: usize,
     quad: bool,
-    mut supports: [(usize, V3); 2],
+    mut supports: [&Support; 2],
     has_letter: &dyn Fn(usize) -> bool,
 ) -> Option<(OrientedChamfer, bool)> {
     // Sorting only fixes the rounding order of the projections and corner calculation.
-    supports.sort_by(|a, b| py::tuple_order(&a.1, &b.1));
-    let [(edge1, normal1), (edge2, normal2)] = supports;
+    supports.sort_by(|a, b| py::tuple_order(&a.normal, &b.normal));
+    let [normal1, normal2] = supports.map(|s| s.normal);
     let d = dot(normal1, normal2);
     // The leg-square check below also implies this angle: each leg is
     // perpendicular to its support normal in the same cross section.
@@ -154,9 +285,13 @@ fn pair(
     {
         run = scale(run, -1.);
     }
-    let ends = |e: usize| {
-        let edge = &part.edges[e];
-        let span = sub(edge.end, edge.start);
+    let ends = |support: &Support| {
+        let edge = &part.edges[support.edge];
+        let points = support
+            .split
+            .as_ref()
+            .map_or([edge.start, edge.end], |s| s.ends);
+        let span = sub(points[1], points[0]);
         if edge.is_closed() || norm(span) <= COORD_FLOOR {
             return None;
         }
@@ -164,9 +299,9 @@ fn pair(
         if dot(run, direction).abs() < 1.0 - SMOOTH_ARC_GAP {
             return None;
         }
-        Some(([edge.start, edge.end], direction))
+        Some((points, direction))
     };
-    let ((ends1, dir1), (ends2, dir2)) = (ends(edge1)?, ends(edge2)?);
+    let ((ends1, dir1), (ends2, dir2)) = (ends(supports[0])?, ends(supports[1])?);
     // Test both possible starting edges. Near an axis a missing letter can
     // mean a deliberately excluded polygon flat, so at least one edge must
     // independently prove a tilted run to the strict tolerance.
@@ -178,7 +313,11 @@ fn pair(
             && dot(normal1, dir).abs() <= SMOOTH_ARC_GAP
             && dot(normal2, dir).abs() <= SMOOTH_ARC_GAP
     });
-    let strict_any = first || second;
+    // A split support has no single strict edge pair proving the whole
+    // span. It is a new reading, subject to the land test and excluded
+    // from the near-axis band.
+    let split = supports.iter().any(|s| s.split.is_some());
+    let strict_any = (first || second) && !split;
     let strict_all = first && second;
     if principal_sine(run) <= smooth_arc_chord()
         && (!strict_any || (!strict_all && has_letter(bevel)))
@@ -219,7 +358,7 @@ fn pair(
         if part
             .face_edges(bevel)
             .into_iter()
-            .filter(|&e| e != edge1 && e != edge2)
+            .filter(|&e| !supports.iter().any(|s| s.covers(e)))
             .any(|e| {
                 let edge = &part.edges[e];
                 within(&edge.start) || within(&edge.end) || edge.samples.iter().any(within)
@@ -267,17 +406,47 @@ fn pair(
     if dot(normalized(leg_vec1)?, normalized(leg_vec2)?).abs() > smooth_arc_chord() {
         return None;
     }
+    // The common midpoint can lie in a slot. Probe the longest intact
+    // section, but publish the corner and spans at the whole strip's midpoint.
+    let (probe_corner, probe) = if split {
+        let spans = supports.map(|s| {
+            s.contacts()
+                .map(|(_, e)| {
+                    let edge = &part.edges[e];
+                    project([edge.start, edge.end])
+                })
+                .collect::<Vec<_>>()
+        });
+        let (mut length, mut centre) = (0., 0.);
+        for a in &spans[0] {
+            for b in &spans[1] {
+                let lo = a[0].max(b[0]);
+                let hi = a[1].min(b[1]);
+                if hi - lo > length {
+                    length = hi - lo;
+                    centre = (lo + hi) * 0.5;
+                }
+            }
+        }
+        if length <= COORD_FLOOR {
+            return None;
+        }
+        let shift = scale(run, centre - station);
+        (add(corner, shift), add(scale(add(mid1, mid2), 0.5), shift))
+    } else {
+        (corner, cross)
+    };
     // The corner-to-face side is removed material, and so must the far side of the virtual
     // edge be (a concave gusset or web fails); just inside the bevel is material, just
     // outside is not.
     let material = |p: V3| material_at(body.classifier, p);
-    let toward = scale(sub(cross, corner), INTERIOR_PROBE_FRAC);
-    if material(add(corner, toward)) || material(sub(corner, toward)) {
+    let toward = scale(sub(probe, probe_corner), INTERIOR_PROBE_FRAC);
+    if material(add(probe_corner, toward)) || material(sub(probe_corner, toward)) {
         return None;
     }
     let offset = leg1.min(leg2) * INTERIOR_PROBE_FRAC;
-    if !material(sub(cross, scale(surface_normal, offset)))
-        || material(add(cross, scale(surface_normal, offset)))
+    if !material(sub(probe, scale(surface_normal, offset)))
+        || material(add(probe, scale(surface_normal, offset)))
     {
         return None;
     }
@@ -359,7 +528,7 @@ pub(super) fn discover_with_planar(
         solid: usize,
         record: OrientedChamfer,
         face: usize,
-        supports: [usize; 2],
+        supports: [Vec<usize>; 2],
         quad: bool,
         strict: bool,
     }
@@ -411,28 +580,28 @@ pub(super) fn discover_with_planar(
                 continue;
             }
             // Once per neighbour, not per pair: a many-sided end face has N(N-1)/2 pairs (#706).
-            let infos: Vec<_> = neighbours
+            let mut infos: Vec<_> = neighbours
                 .iter()
-                .map(|&n| edge_info(part, bevel, n))
+                .filter_map(|&n| edge_info(part, bevel, n))
                 .collect();
-            let n = neighbours.len();
+            if !quad {
+                join_supports(part, bevel, &mut infos);
+            }
+            let n = infos.len();
             let mut records = (0..n)
                 .flat_map(|i| (i + 1..n).map(move |j| (i, j)))
                 .filter_map(|(i, j)| {
-                    let (Some(left), Some(right)) = (infos[i], infos[j]) else {
-                        return None;
-                    };
-                    let supports = [neighbours[i], neighbours[j]];
-                    pair(part, &body, bevel, quad, [left, right], &has_letter).map(
-                        |(record, strict)| Candidate {
+                    let supports = [&infos[i], &infos[j]];
+                    pair(part, &body, bevel, quad, supports, &has_letter).map(|(record, strict)| {
+                        Candidate {
                             solid: s,
                             record,
                             face: bevel,
-                            supports,
+                            supports: supports.map(|s| s.contacts().map(|(f, _)| f).collect()),
                             quad,
                             strict,
-                        },
-                    )
+                        }
+                    })
                 });
             if let Some(candidate) = records.next()
                 && records.next().is_none()
@@ -449,12 +618,15 @@ pub(super) fn discover_with_planar(
     let bevels: BTreeSet<_> = found.iter().map(|c| c.face).collect();
     let area = |f: usize| part.face_mass(f).map_or(f64::NAN, |m| m[0]);
     found.retain(|c| {
-        !c.supports.iter().any(|&support| {
+        !c.supports.iter().any(|support| {
             if c.strict {
+                let support = support[0];
                 !c.quad && bevels.contains(&support) && area(support) < area(c.face)
             } else {
-                (bevels.contains(&support) || has_letter(support))
-                    && area(support) <= area(c.face) * (1. + 1e-3)
+                support
+                    .iter()
+                    .any(|&face| bevels.contains(&face) || has_letter(face))
+                    && support.iter().copied().map(area).sum::<f64>() <= area(c.face) * (1. + 1e-3)
             }
         })
     });
