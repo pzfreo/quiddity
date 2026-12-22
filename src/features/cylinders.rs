@@ -251,18 +251,20 @@ impl Coaxial for Segment {
 }
 
 internal_entry! {
-/// `_line_key`: solid, axis letter, full direction and the axis point projected onto the plane
-/// through the origin perpendicular to the axis, rounded to 3 decimals. Compared with `==`, so
-/// -0.0 and 0.0 are one key.
+/// `_line_key`: solid, axis letter, the direction rounded to 6 decimals and the axis point
+/// projected onto the plane through the origin perpendicular to the axis, rounded to 3. The
+/// unrounded direction would part coaxial patches whose axes differ by a few 1e-9 rad in the
+/// file. Compared with `==`, so -0.0 and 0.0 are one key.
 pub fn line_key(c: &impl Coaxial) -> Vec<f64> {
     let (p, d) = (c.axis_point(), c.direction());
     let t = geom::dot(p, d);
+    let line = canonical_axis_direction(c.axis(), d);
     vec![
         c.solid() as f64,
         c.axis() as f64,
-        d[0],
-        d[1],
-        d[2],
+        line[0],
+        line[1],
+        line[2],
         py::round_to(p[0] - t * d[0], 3),
         py::round_to(p[1] - t * d[1], 3),
         py::round_to(p[2] - t * d[2], 3),
@@ -395,4 +397,106 @@ pub fn axis_line_coordinates(axis: usize, point: V3, d: V3) -> Placed<(f64, f64)
     let keep: Vec<usize> = (0..3).filter(|&i| i != axis).collect();
     Placed::new((foot[keep[0]], foot[keep[1]]), Grid::CleanDecimals(3))
 }
+}
+
+#[cfg(test)]
+mod coaxial_noise_tests {
+    use super::*;
+    use crate::kernel::brep::{Edge, Face, Loop, Solid};
+    use crate::kernel::geom::Curve;
+
+    /// An R10 x 10 shaft with an R7 x 15 journal on it along z, each cylinder's supplied axis
+    /// leaning by its *lean* about its own middle, the whole turned about y by *turn* degrees.
+    fn stepped_shaft(lean: [V3; 2], turn: f64) -> Part {
+        let frame =
+            |z: f64, up: f64| Frame::new([0., 0., z], [1., 0., 0.], [0., up, 0.], [0., 0., up]);
+        let edges = [(10., 0.), (10., 10.), (7., 10.), (7., 25.)]
+            .into_iter()
+            .enumerate()
+            .map(|(i, (radius, z))| {
+                let curve = Curve::Circle {
+                    frame: frame(z, 1.),
+                    radius,
+                };
+                let samples: Vec<_> = (0..=64)
+                    .map(|k| curve.value(TAU * k as f64 / 64.))
+                    .collect();
+                Edge::new(curve, samples[0], samples[0], (i, i), true, samples)
+            })
+            .collect();
+        let round = |edge, forward| Loop::new(vec![(edge, forward)]);
+        let mut faces = vec![
+            Face::new(
+                Surface::Plane {
+                    frame: frame(0., -1.),
+                },
+                vec![round(0, false)],
+            ),
+            Face::new(
+                Surface::Plane {
+                    frame: frame(10., 1.),
+                },
+                vec![round(1, true), round(2, false)],
+            ),
+            Face::new(
+                Surface::Plane {
+                    frame: frame(25., 1.),
+                },
+                vec![round(3, true)],
+            ),
+        ];
+        for (i, (radius, middle)) in [(10., 5.), (7., 17.5)].into_iter().enumerate() {
+            let mut f = frame(middle, 1.);
+            f.z = geom::unit(geom::add(f.z, lean[i])).unwrap();
+            f.y = geom::unit(geom::cross(f.z, f.x)).unwrap();
+            f.x = geom::cross(f.y, f.z);
+            faces.push(Face::new(
+                Surface::Cylinder { frame: f, radius },
+                vec![round(2 * i, true), round(2 * i + 1, false)],
+            ));
+        }
+        for face in &mut faces {
+            face.solid = Some(0);
+        }
+        let part = Part::new(faces, edges, vec![Solid::new((0..5).collect())]);
+        assert!(part.solid_is_geometrically_valid(0));
+        let (s, c) = turn.to_radians().sin_cos();
+        part.transformed(&[[c, 0., s, 0.], [0., 1., 0., 0.], [-s, 0., c, 0.]])
+            .unwrap()
+    }
+
+    #[test]
+    fn coaxial_cylinders_share_a_line_despite_angular_noise() {
+        for turn in [0., 90., 30.] {
+            // The key holds six decimals of the direction: half a unit is the limit.
+            for (error, lines) in [(0., 1), (3e-9, 1), (-5e-9, 1), (3e-7, 1), (3e-6, 2)] {
+                for lean in [
+                    [[error, 0., 0.], [0.; 3]],
+                    [[0., error, 0.], [0.; 3]],
+                    [[0.; 3], [error, 0., 0.]],
+                ] {
+                    let part = stepped_shaft(lean, turn);
+                    let mut keys: Vec<_> = analyse_cylinders(&part).iter().map(line_key).collect();
+                    assert_eq!(keys.len(), 2);
+                    keys.dedup();
+                    assert_eq!(keys.len(), lines, "turn {turn}, {lean:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_stepped_shaft_keeps_its_turned_steps_despite_angular_noise() {
+        for turn in [0., 90.] {
+            let clean = crate::features::recognise(&stepped_shaft([[0.; 3]; 2], turn));
+            assert_eq!(clean.turned_steps.len(), 2);
+            for error in [3e-9, -5e-9] {
+                for lean in [[[error, 0., 0.], [0.; 3]], [[0.; 3], [0., error, 0.]]] {
+                    let found = crate::features::recognise(&stepped_shaft(lean, turn));
+                    assert_eq!(found.turned_steps, clean.turned_steps, "{turn}, {lean:?}");
+                    assert_eq!(found.bosses.len(), clean.bosses.len(), "{turn}, {lean:?}");
+                }
+            }
+        }
+    }
 }
