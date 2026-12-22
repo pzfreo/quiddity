@@ -1,14 +1,19 @@
 //! The strips that close a shell (#670) on surfaces with a second sheet beside the first: each
 //! must run from the sheet its face was integrated on. Every part is written here from its closed
 //! form.
-use haecceity::{Part, geom, read_step};
+use haecceity::{Part, geom, read_step, step::Placement};
 
 type P = [f64; 3];
 
 /// STEP text, one entity a line, each edge's uses by the faces, and where the part's origin lies,
-/// if it is moved; then it is also [`turned`].
+/// if it is moved; then it is also [`turned`]. Or any placement of all of it.
 #[derive(Default)]
-struct Step(Vec<String>, Vec<(String, bool)>, Option<P>);
+struct Step(
+    Vec<String>,
+    Vec<(String, bool)>,
+    Option<P>,
+    Option<Placement>,
+);
 
 impl Step {
     fn add(&mut self, entity: String) -> String {
@@ -16,8 +21,16 @@ impl Step {
         format!("#{}", self.0.len())
     }
 
+    /// `d` turned as its placement says.
+    fn placed(&self, d: P) -> P {
+        self.3
+            .map_or(d, |rows| rows.map(|[a, b, c, _]| geom::dot([a, b, c], d)))
+    }
+
     fn point(&mut self, p: P) -> String {
         let p = self.2.map_or(p, |origin| geom::add(turned(p), origin));
+        let shift = self.3.map_or([0.0; 3], |rows| rows.map(|row| row[3]));
+        let p = geom::add(self.placed(p), shift);
         self.add(format!("CARTESIAN_POINT('',{})", list(&p)))
     }
 
@@ -28,6 +41,7 @@ impl Step {
 
     fn direction(&mut self, d: P) -> String {
         let d = self.2.map_or(d, |_| turned(d));
+        let d = self.placed(d);
         self.add(format!("DIRECTION('',{})", list(&d)))
     }
 
@@ -509,7 +523,7 @@ fn a_blade_loose_at_both_ends_is_published_while_that_moves_little() {
 /// to `gap`. With weights 1, `w`, `w`², ... the surfaces are the same at another speed where a
 /// spline is a single cubic.
 fn prism([out, back]: [&[[f64; 2]]; 2], w: f64, width: f64, gap: f64, place: P) -> Part {
-    let mut s = Step(Vec::new(), Vec::new(), Some(place));
+    let mut s = Step(Vec::new(), Vec::new(), Some(place), None);
     let at = |[x, z]: [f64; 2], y: f64| [x, y, z];
     let corners = [out[0], *out.last().unwrap(), back[0], *back.last().unwrap()];
     let knots = |points: &[[f64; 2]]| {
@@ -907,8 +921,8 @@ fn mix(a: P, b: P, t: f64) -> P {
 }
 
 /// The same curve one degree higher and with a knot at each of `cuts`, its inner poles `off` to
-/// the left of the way it runs.
-fn stray(arc: &Arc, cuts: &[f64], off: f64) -> (Vec<[f64; 2]>, Vec<f64>) {
+/// the left of the way it runs, times each of `wave` in turn.
+fn stray(arc: &Arc, cuts: &[f64], off: f64, wave: &[f64]) -> (Vec<[f64; 2]>, Vec<f64>) {
     let n = arc.len();
     let mut poles = vec![arc[0]];
     poles.extend((1..n).map(|i| mix(arc[i], arc[i - 1], i as f64 / n as f64)));
@@ -932,6 +946,7 @@ fn stray(arc: &Arc, cuts: &[f64], off: f64) -> (Vec<[f64; 2]>, Vec<f64>) {
         let (a, b) = (points[k - 1], points[k + 1]);
         let (x, z) = (b[0] - a[0], b[1] - a[1]);
         let length = x.hypot(z);
+        let off = off * wave[(k - 1) % wave.len()];
         points[k][0] -= z / length * off;
         points[k][1] += x / length * off;
     }
@@ -954,8 +969,32 @@ fn loosened(
     loose: [[f64; 2]; 2],
     uncertainty: f64,
 ) -> Part {
+    built(profile, width, off, loose, &[1.0], None, uncertainty)
+}
+
+/// [`strayed`] with its edges in waves, and put `at` another place.
+fn waved(
+    profile: &[Arc],
+    width: f64,
+    off: &[[f64; 2]],
+    wave: &[f64],
+    at: Option<Placement>,
+    uncertainty: f64,
+) -> Part {
+    built(profile, width, off, [[0.0; 2]; 2], wave, at, uncertainty)
+}
+
+fn built(
+    profile: &[Arc],
+    width: f64,
+    off: &[[f64; 2]],
+    loose: [[f64; 2]; 2],
+    wave: &[f64],
+    at: Option<Placement>,
+    uncertainty: f64,
+) -> Part {
     const CUTS: [f64; 4] = [0.2, 0.4, 0.6, 0.8];
-    let mut s = Step::default();
+    let mut s = Step(Vec::new(), Vec::new(), None, at);
     let n = profile.len();
     let sides = [0.0, width];
     let corner = |i: usize, y: f64| {
@@ -993,7 +1032,7 @@ fn loosened(
                 let mut arc = arc.clone();
                 let [x, _, z] = vertex(i, side);
                 (arc[0][0], arc[0][1]) = (x * arc[0][2], z * arc[0][2]);
-                let (points, weights) = stray(&arc, &CUTS, off[i][side]);
+                let (points, weights) = stray(&arc, &CUTS, off[i][side], wave);
                 let points: Vec<_> = points.into_iter().map(|[x, z]| [x, y, z]).collect();
                 let mut knots = vec![(degree + 2, 0.0)];
                 knots.extend(CUTS.map(|t| (1, t)));
@@ -1200,5 +1239,235 @@ fn a_foil_with_a_loose_corner_is_published() {
         check.relative(&format!("{z}"), volume, area * 200.0, 1e-6);
         let volume = part.volume_centroid().map_or(f64::NAN, |c| c.0);
         check.relative(&format!("{z}, centroid"), volume, area * 200.0, 1e-6);
+    }
+}
+
+/// A blade closed over its edges, not its skin's sides: the skin, 300 by 0.02, runs a millimetre
+/// past both caps, and one of its edges sags by up to 0.4 µm in the skin.
+fn overhung_blade() -> Part {
+    let mut s = Step::default();
+    let (g, w) = (0.021_473_411_428_357_778, 0.4);
+    let profile = [
+        [0.0; 3],
+        [300.0, 0.0, 0.005_136_901_291_835_974],
+        [0.0, 0.0, g],
+    ];
+    // The same conic with a knot at 0.3.
+    let weights = [1.0, w, w * w];
+    let weighed: Vec<_> = (0..3)
+        .map(|i| geom::scale(profile[i], weights[i]))
+        .collect();
+    let cut = |i: usize, t: f64| {
+        let w = (1.0 - t) * weights[i] + t * weights[i + 1];
+        (geom::scale(mix(weighed[i], weighed[i + 1], t), 1.0 / w), w)
+    };
+    let ((a, wa), (b, wb)) = (cut(0, 0.3), cut(1, 0.3));
+    let skin = s.swept(
+        2,
+        &[profile[0], a, b, profile[2]],
+        &[1.0, wa, wb, w * w],
+        &[(3, 0.0), (1, 0.3), (3, 1.0)],
+        [0.0, 22.0, 0.0],
+    );
+    let sides = [1.0, 21.0];
+    let corners = sides.map(|y| [[0.0, y, 0.0], [0.0, y, g]]);
+    let vertices = corners.map(|c| c.map(|p| s.vertex(p)));
+    let rims: Vec<_> = (0..2)
+        .map(|side| {
+            let sag = [0.001, 0.0][side];
+            let bend = [300.0, sides[side] - sag, profile[1][2]];
+            let points = [corners[side][0], bend, corners[side][1]];
+            let curve = s.spline(2, &points, &weights, &[(3, 0.0), (3, 1.0)]);
+            s.edge(&vertices[side][0], &vertices[side][1], &curve)
+        })
+        .collect();
+    let mut straight = |(i, j): (usize, usize), (k, l): (usize, usize)| {
+        let line = s.line(corners[i][j], corners[k][l]);
+        s.edge(&vertices[i][j], &vertices[k][l], &line)
+    };
+    let along = [0, 1].map(|j| straight((0, j), (1, j)));
+    let up = [0, 1].map(|i| straight((i, 0), (i, 1)));
+    let (x, y) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+    let planes = [
+        s.plane(corners[0][0], [-1.0, 0.0, 0.0], y),
+        s.plane(corners[0][0], [0.0, -1.0, 0.0], x),
+        s.plane(corners[1][0], y, x),
+    ];
+    let faces = [
+        s.face(
+            &skin,
+            &[&[
+                (&along[0], true),
+                (&rims[1], true),
+                (&along[1], false),
+                (&rims[0], false),
+            ]],
+            false,
+        ),
+        s.face(
+            &planes[0],
+            &[&[
+                (&along[0], false),
+                (&up[0], true),
+                (&along[1], true),
+                (&up[1], false),
+            ]],
+            true,
+        ),
+        s.face(&planes[1], &[&[(&rims[0], true), (&up[0], false)]], true),
+        s.face(&planes[2], &[&[(&rims[1], false), (&up[1], true)]], true),
+    ];
+    s.solid(&faces, 1e-7)
+}
+
+type Question = (&'static str, fn(&Part) -> Vec<Option<Vec<f64>>>);
+
+/// What a part is asked, each answer `None` where it is refused.
+const QUESTIONS: [Question; 8] = [
+    ("face mass", |p| {
+        let faces = 0..p.faces.len();
+        faces.map(|f| p.face_mass(f).map(|m| m.to_vec())).collect()
+    }),
+    ("face moments", |p| {
+        let of = |f| {
+            let m = p.face_moments(f)?;
+            Some([&[m.area][..], &m.centroid, &m.area_vector].concat())
+        };
+        (0..p.faces.len()).map(of).collect()
+    }),
+    ("projected moments", |p| {
+        let of = |f| {
+            let (area, centre) = p.face_projected_moments(f, [0.6, 0.0, 0.8])?;
+            Some([&[area][..], &centre].concat())
+        };
+        (0..p.faces.len()).map(of).collect()
+    }),
+    ("shell mass", |p| {
+        vec![p.shell_mass(&p.solids[0].faces).map(|(v, a)| vec![v, a])]
+    }),
+    ("solid mass", |p| {
+        vec![p.solid_mass(0).map(|(v, a)| vec![v, a])]
+    }),
+    ("volume centroid", |p| {
+        let centre = p.volume_centroid();
+        vec![centre.map(|(v, c)| [&[v][..], &c].concat())]
+    }),
+    ("inertia", |p| {
+        let inertia = p.solid_inertia(0);
+        vec![inertia.map(|i| [&[i.volume][..], &i.centroid].concat())]
+    }),
+    ("which way out", |p| {
+        vec![Some(vec![f64::from(p.solid_looks_outward(0))])]
+    }),
+];
+
+/// Moments walk a face's edges again, on other panels, and on a thin fold may find other feet. No
+/// answer may depend on what was asked before it, and none may be wrong. The thin sheets are
+/// answered in full.
+#[test]
+fn no_answer_depends_on_what_was_asked_first() {
+    let mut check = Check::default();
+    let still = [0.0; 2];
+    let fold = double_fold(38.7, 0.418);
+    let volume = profile_area(&fold) * 0.253;
+    let far = [
+        [1.0, 0.0, 0.0, 6780.0],
+        [0.0, 1.0, 0.0, 7232.0],
+        [0.0, 0.0, 1.0, 5424.0],
+    ];
+    let waves = |wave: &[f64]| {
+        let off = [[0.02, 0.0], still, still, still];
+        waved(&fold, 0.253, &off, wave, Some(far), 1e-7)
+    };
+    // Exact edges, 0.03 apart and a metre from the origin: another file's x00671. The centroid,
+    // asked after the volume, came with half the volume, its centre 3 mm off.
+    let sheet = hairpin(60.0, 0.03, 5.0, 1.0 / 3.0);
+    let thin = profile_area(&sheet) * 20.0;
+    let turned = |tilt: f64| {
+        let ((s, c), (t, d)) = (0.5f64.sin_cos(), tilt.sin_cos());
+        let at = [
+            [c, -s * d, s * t, 1000.0],
+            [s, c * d, -c * t, 500.0],
+            [0.0, t, d, -700.0],
+        ];
+        waved(&sheet, 20.0, &[still; 2], &[1.0], Some(at), 1e-6)
+    };
+    for (name, build, volume) in [
+        (
+            "long waves",
+            &(|| waves(&[1.0, 1.0, -1.0, -1.0])) as &dyn Fn() -> Part,
+            Some(volume),
+        ),
+        (
+            "uneven waves",
+            &|| waves(&[0.6, -1.0, 0.3, 0.9, -0.5]),
+            Some(volume),
+        ),
+        ("overhung blade", &overhung_blade, None),
+        ("thin sheet", &|| turned(0.9), Some(thin)),
+        ("thin sheet tilted", &|| turned(1.9), Some(thin)),
+    ] {
+        let alike = |a: &Option<Vec<f64>>, b: &Option<Vec<f64>>| match (a, b) {
+            (Some(a), Some(b)) => {
+                let near = |(a, b): (&f64, &f64)| (a - b).abs() <= 1e-9 * a.abs().max(1.0);
+                a.iter().zip(b).all(near)
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        let alone = QUESTIONS.map(|(_, ask)| ask(&build()));
+        for (first, ask) in QUESTIONS {
+            let part = build();
+            ask(&part);
+            for round in ["once", "again"] {
+                for ((question, ask), want) in QUESTIONS.iter().zip(&alone) {
+                    let got = ask(&part);
+                    if !got.iter().zip(want).all(|(a, b)| alike(a, b)) {
+                        check.0.push(format!(
+                            "{name}: {question} {round} after {first}: {got:?}, not {want:?}"
+                        ));
+                    }
+                }
+            }
+        }
+        for (k, (question, _)) in QUESTIONS.iter().enumerate().skip(3).take(4) {
+            if let (Some(volume), Some(got)) = (volume, &alone[k][0]) {
+                check.relative(&format!("{name}: {question}"), got[0], volume, 1e-6);
+            }
+            if name.starts_with("thin") {
+                assert!(alone[k][0].is_some(), "{name}: {question}");
+            }
+        }
+    }
+}
+
+/// A second walk that does not find what the mass was measured on takes the moments with it, and
+/// what is made of them, but neither the area nor the volume. The projected moments are compared
+/// by their area alone: they may be withheld too, or are exact.
+///
+/// Only as it is written: this skin's own area depends on where it stands, 6000.0751 here and
+/// 6000.0001 moved by (3, −2, 5), and so does what is refused.
+#[test]
+fn moments_alone_may_be_withheld() {
+    // Along (0.6, 0, 0.8) the legs' projections cancel but for the mouth's. Over the profile
+    // ∫ x dz = 100g, ∫ z dx = −100g and ∫ x dx = 0, so the centre lies far beside the blade.
+    let g = 0.021_473_411_428_357_778;
+    let area = 20.0 * 0.6 * g;
+    let centre = [100.0, 11.0, 400.0 / 3.0 + 0.5 * g];
+    for (first, ask) in QUESTIONS {
+        let part = overhung_blade();
+        ask(&part);
+        assert!(part.face_mass(0).is_some(), "{first}");
+        assert!(part.shell_mass(&part.solids[0].faces).is_some(), "{first}");
+        assert!(part.solid_mass(0).is_some(), "{first}");
+        assert!(part.solid_looks_outward(0), "{first}");
+        assert!(part.face_moments(0).is_none(), "{first}");
+        assert_eq!(part.volume_centroid(), None, "{first}");
+        assert!(part.solid_inertia(0).is_none(), "{first}");
+        if let Some((got, at)) = part.face_projected_moments(0, [0.6, 0.0, 0.8]) {
+            // One edge sags by up to 0.4 µm.
+            assert!((got - area).abs() <= 1e-6 * area, "{first}: {got}");
+            assert!(geom::dist(at, centre) <= 1e-4, "{first}: {at:?}");
+        }
     }
 }
