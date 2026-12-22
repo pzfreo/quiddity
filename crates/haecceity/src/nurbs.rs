@@ -1260,6 +1260,26 @@ impl Chart<'_> {
         starts.iter().map(|&(_, i, j)| (g.us[i], g.vs[j])).collect()
     }
 
+    /// Whether *p*, off the surface at its foot *q*, lies on it nowhere: every grid cell that can
+    /// hold it is beside *q*'s, its normals within 60 degrees of *q*'s. That piece is a graph over
+    /// the plane across *q*'s normal, on which *p* lies, and meets that line at *q* only.
+    pub(crate) fn sole_foot(&self, p: V3, (u, v): (f64, f64), tolerance: f64) -> bool {
+        let (at, su, sv) = self.value_and_partials(u, v);
+        let (n, off, g) = (geom::cross(su, sv), geom::sub(p, at), self.grid());
+        let cos = |a: V3| geom::dot(a, n) / (geom::norm(a) * geom::norm(n));
+        let beside = |xs: &[f64], a: f64, b: f64| {
+            let cell = |x: f64| xs.partition_point(|&y| y < x);
+            cell(a).abs_diff(cell(b)) <= 2
+        };
+        // (A foot is within 0.01 degrees of the normal, a point held at a side or a corner not.)
+        geom::norm(off) > tolerance
+            && cos(off).abs() > 0.9998
+            && self.starts(p, tolerance).iter().all(|&(a, b)| {
+                let (_, su, sv) = self.value_and_partials(a, b);
+                beside(&g.us, u, a) && beside(&g.vs, v, b) && cos(geom::cross(su, sv)) > 0.5
+            })
+    }
+
     /// The parameters of the grid point nearest *p* that lies on no collapsed line: one whose
     /// neighbours along u, and along v, are not all the very same point (a pole's row).
     fn nearest_uncollapsed_grid(&self, p: V3) -> Option<(f64, f64)> {

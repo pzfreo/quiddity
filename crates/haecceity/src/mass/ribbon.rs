@@ -415,7 +415,11 @@ impl Part {
                 }
                 None => (foot(&surface, spans, c, hint, None)?, None),
             };
-            let at = on_edge(world, spans, ed.curve.value(t), found, tolerance);
+            let (p, q) = (ed.curve.value(t), wrap_closed(world, spans, found));
+            let at = match world.chart() {
+                Some(s) if s.sole_foot(p, q, tolerance) => found,
+                _ => on_edge(world, spans, p, found, tolerance),
+            };
             let motion = motion.filter(|_| at == found);
             hint = Some(at);
             let (u, v) = wrap_closed(&surface, spans, at);

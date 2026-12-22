@@ -10041,4 +10041,114 @@ mod tests {
         }
         assert!(missed > 100, "{missed}");
     }
+
+    /// A point of the surface itself, and any foot of it on another part: `sole_foot` must not
+    /// say that the point is nowhere on the surface.
+    #[test]
+    fn no_other_part_of_a_surface_is_taken_for_nothing() {
+        let bezier = |n: usize| [vec![0.; n + 1], vec![1.; n + 1]].concat();
+        let clamped = |points: usize, degree: usize| -> Vec<f64> {
+            let inner = points - degree;
+            let ends = |x: f64| vec![x; degree];
+            let middle = (0..=inner).map(|k| k as f64 / inner as f64);
+            [ends(0.), middle.collect(), ends(1.)].concat()
+        };
+        // Rulings from r = 0.5 to 3 at the angles and heights given.
+        let ramp = |turns: &[(f64, f64)]| -> Vec<Vec<V3>> {
+            let at = |r: f64, (a, z): (f64, f64)| [r * a.cos(), r * a.sin(), z];
+            turns.iter().map(|&t| vec![at(0.5, t), at(3., t)]).collect()
+        };
+        let sweep = |points: &[[f64; 2]]| -> Vec<Vec<V3>> {
+            points
+                .iter()
+                .map(|&[x, z]| vec![[x, 0., z], [x, 5., z]])
+                .collect()
+        };
+        let mut shapes: Vec<(&str, Vec<Vec<V3>>, Vec<f64>, usize, Vec<f64>)> = Vec::new();
+        for pitch in [0.004, 0.04] {
+            // Five turns of a winding ramp, eight spans to a turn; and wound inside few spans.
+            for (step, count, degree) in [(8., 42, 2), (3., 16, 2), (3., 16, 5), (2.5, 13, 12)] {
+                let turn = std::f64::consts::TAU / step;
+                let turns: Vec<_> = (0..count)
+                    .map(|k| (f64::from(k) * turn, pitch * f64::from(k) / step))
+                    .collect();
+                let points = turns.len();
+                shapes.push((
+                    "ramp",
+                    ramp(&turns),
+                    vec![1.; points],
+                    degree,
+                    clamped(points, degree),
+                ));
+            }
+        }
+        for w in [1e-3_f64, 0.1, 1., 10., 1e3] {
+            let bend = sweep(&[[0., 0.], [40., 0.03], [2., 0.06]]);
+            shapes.push(("hairpin", bend, vec![1., w, w * w], 2, bezier(2)));
+            let mut hook = vec![1.; 7];
+            hook[3] = w;
+            let points = [
+                [0., 0.],
+                [8., 0.],
+                [8.02, 0.02],
+                [7.9, 0.04],
+                [8.02, 0.06],
+                [8., 0.08],
+                [16., 0.08],
+            ];
+            shapes.push(("hook in one cell", sweep(&points), hook, 6, bezier(6)));
+        }
+        // A patch whose side v = 1 is a point, folded over itself; a tube closed along u.
+        let folded: Vec<Vec<V3>> = [[0., 0.], [40., 0.03], [2., 0.06]]
+            .iter()
+            .map(|&[x, z]| vec![[x, 0., z], [1., 5., 0.03]])
+            .collect();
+        shapes.push(("pinched", folded, vec![1.; 3], 2, bezier(2)));
+        let flat = [
+            [0., 0.],
+            [5., -0.03],
+            [10., 0.],
+            [10., 0.05],
+            [5., 0.08],
+            [0., 0.05],
+            [0., 0.],
+        ];
+        shapes.push(("flat tube", sweep(&flat), vec![1.; 7], 2, clamped(7, 2)));
+
+        let (mut asked, mut said) = (0, 0);
+        for (name, points, weights, degree, knots) in shapes {
+            let weights = weights.iter().map(|&w| vec![w; 2]).collect();
+            let sheet =
+                crate::nurbs::NurbsSurface::new(degree, 1, points, weights, knots, bezier(1))
+                    .unwrap();
+            let surface = Surface::Freeform {
+                surface: Box::new(sheet),
+                kind: "BSPLINE",
+            };
+            let (spans, chart) = (closed_spans(&surface), surface.chart().unwrap());
+            for i in 0..60 {
+                let (u, v) = (
+                    (f64::from(i) + 0.5) / 60.,
+                    0.1 + 0.8 * (f64::from(i) * 0.618).fract(),
+                );
+                let p = surface.value(u, v);
+                for hint in 0..40 {
+                    let q =
+                        foot(&surface, spans, p, Some((f64::from(hint) / 39., v)), None).unwrap();
+                    let q = wrap_closed(&surface, spans, q);
+                    if geom::dist(surface.value(q.0, q.1), p) > 1e-9 {
+                        asked += 1;
+                        assert!(!chart.sole_foot(p, q, 1e-9), "{name}: {p:?} from {q:?}");
+                    }
+                }
+                // Off the surface by a little, along its normal, it mostly is nowhere on it.
+                let (at, su, sv) = chart.value_and_partials(u, v);
+                if let Some(n) = geom::unit(geom::cross(su, sv)) {
+                    let p = geom::add(at, geom::scale(n, 1e-4));
+                    said += usize::from(chart.sole_foot(p, (u, v), 1e-9));
+                }
+            }
+        }
+        assert!(asked > 1000 && said > 100, "{asked} {said}");
+    }
 }
