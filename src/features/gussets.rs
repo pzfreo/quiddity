@@ -33,7 +33,8 @@ pub struct GussetRib {
     pub supports: ((char, Placed<f64>), (char, Placed<f64>)),
     pub legs: (f64, f64),
     pub directions: (i32, i32),
-    /// Equal signatures on separate solids are ambiguous, and give `None`.
+    /// Matching identifier only. Recognition can retain it when public mass
+    /// is refused. Equal signatures on separate solids are ambiguous and give `None`.
     pub body_key: Option<BodyKey>,
 }
 
