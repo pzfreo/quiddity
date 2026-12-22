@@ -174,7 +174,7 @@ impl Normals {
     /// `cell` is a single knot cell on the domain [0, 1] x [0, 1], as
     /// `patch::local_cell` makes it, whatever its spans were in the surface.
     pub(super) fn new(cell: &NurbsSurface) -> Self {
-        Self::coefficients(cell).unwrap_or(Self {
+        Self::coefficients(cell, [0.; 2]).unwrap_or(Self {
             net: vec![vec![[f64::NAN; 3]]],
             round_off: f64::INFINITY,
             weights: None,
@@ -184,7 +184,9 @@ impl Normals {
         })
     }
 
-    fn coefficients(cell: &NurbsSurface) -> Option<Self> {
+    /// `inherited` is the error that the points times weights, and the
+    /// weights, already have.
+    fn coefficients(cell: &NurbsSurface, inherited: [f64; 2]) -> Option<Self> {
         let weights = || cell.weights.iter().flatten();
         if !weights().all(|&w| w > 0. && w.is_finite()) {
             return None;
@@ -239,8 +241,12 @@ impl Normals {
         let step = 4. * (p + q + 2.) * f64::EPSILON;
         let size_w = if rational { heavy(&cell.weights) } else { 1. };
         let size_a = size_w * largest(&cell.control_points);
-        let da = (largest(&au), 2. * p * step * size_a);
-        let db = (largest(&av), 2. * q * step * size_a);
+        // Equal weights are taken as 1.
+        let unit = if rational { 1. } else { cell.weights[0][0] };
+        let error_a = step * size_a + inherited[0] / unit;
+        let error_w = step * size_w + inherited[1];
+        let da = (largest(&au), 2. * p * error_a);
+        let db = (largest(&av), 2. * q * error_a);
         let term = |x: (f64, f64), y: (f64, f64), z: (f64, f64)| {
             x.1 * y.0 * z.0 + x.0 * y.1 * z.0 + x.0 * y.0 * z.1 + 2. * step * x.0 * y.0 * z.0
         };
@@ -257,10 +263,10 @@ impl Normals {
             for (n, (x, y)) in net.iter_mut().flatten().zip(last) {
                 *n = geom::sub(geom::sub(*n, *x), *y);
             }
-            let (pt, wt) = ((size_a, step * size_a), (size_w, step * size_w));
+            let (pt, wt) = ((size_a, error_a), (size_w, error_w));
             round_off = term(da, db, wt)
-                + term(da, pt, (heavy(&wv), 2. * q * step * size_w))
-                + term(pt, db, (heavy(&wu), 2. * p * step * size_w));
+                + term(da, pt, (heavy(&wv), 2. * q * error_w))
+                + term(pt, db, (heavy(&wu), 2. * p * error_w));
         }
         // A side of the cell is the row of control points there if the knots
         // are clamped. If that is one point, N is zero on it.
@@ -287,7 +293,7 @@ impl Normals {
             net,
             round_off,
             light: light.powi(3),
-            weights: rational.then_some((w, step * size_w)),
+            weights: rational.then_some((w, error_w)),
             poles: [u0, u1, v0, v1],
             frame: [0., 0., 1., 1.],
         })
@@ -333,14 +339,14 @@ impl Normals {
                 .unzip();
             let knots = |p| [vec![0.; p + 1], vec![1.; p + 1]].concat();
             let (p, q) = (cell.degree_u, cell.degree_v);
-            Self::new(&NurbsSurface::new(
-                p,
-                q,
-                points,
-                weights,
-                knots(p),
-                knots(q),
-            )?)
+            // The panel's points and weights are blends of the cell's, which
+            // can be much larger. Shifting the origin costs as much again.
+            let step = 8. * (p + q + 2) as f64 * f64::EPSILON;
+            let size = |x: &mut dyn Iterator<Item = f64>| x.fold(0., f64::max);
+            let heavy = size(&mut cell.weights.iter().flatten().copied());
+            let far = size(&mut cell.control_points.iter().flatten().map(|&x| geom::norm(x)));
+            let sub = NurbsSurface::new(p, q, points, weights, knots(p), knots(q))?;
+            Self::coefficients(&sub, [step * heavy * far, step * heavy])?
         };
         normals.round_off.is_finite().then_some(Self {
             frame: panel,
@@ -434,10 +440,20 @@ impl Normals {
     }
 
     /// The area error that two rules on the panel may share, the finer one
-    /// with these nodes on each quarter. In a part of it that isn't proven the
-    /// nodes either see the normal turn, and then the rules differ, or all
-    /// lie on one side of the turn. Then charge twice the coefficients that
-    /// point away from what the nodes see.
+    /// with these nodes on each quarter. In an eighth of the panel that isn't
+    /// proven the nodes either see the normal turn, and then the rules differ,
+    /// or they all see one direction. Any smaller part with a coefficient that
+    /// points away from that direction is charged whole, even if the part
+    /// alone would be proven: it can lie wholly beyond the fold.
+    ///
+    /// The charge is twice the part's area, or more. With N = sum of c_i B_i
+    /// and B_i of mean 1 / count, the integral of |N| is at most the mean of
+    /// |c_i|, on flat and curved sheets alike. The rules can have taken any
+    /// value between minus and plus the area for the part.
+    ///
+    /// Not proved is that the rules resolve the parts whose coefficients all
+    /// stay in the cone. In the trials above they shared at most 4e-11 of the
+    /// panel there, and 1e-10 is charged.
     pub(super) fn blind(&self, panel: [f64; 4], nodes: &[(f64, f64)]) -> f64 {
         let area = panel[2] * panel[3] / (self.frame[2] * self.frame[3]);
         self.on(panel).map_or(f64::INFINITY, |p| {
@@ -452,7 +468,8 @@ impl Normals {
         axis: Option<V3>,
         nodes: &[(f64, f64)],
     ) -> f64 {
-        if self.judge(p) == Fold::Proven {
+        let proven = || self.judge(p) == Fold::Proven;
+        if axis.is_none() && proven() {
             return 0.;
         }
         let split_up = |axis| {
@@ -468,19 +485,14 @@ impl Normals {
             return split_up(None);
         }
         let mean = |n: &mut dyn Iterator<Item = V3>| geom::unit(n.fold([0.; 3], geom::add));
-        let within = |n: V3, axis: V3| {
-            geom::dot(n, axis) >= 0.5 * geom::norm(n) || geom::norm(n) <= self.round_off
-        };
+        let lost = |n: V3| geom::norm(n) <= self.round_off;
+        let within = |n: V3, axis: V3| geom::dot(n, axis) >= 0.5 * geom::norm(n) || lost(n);
         let all = || p.net.iter().flatten().copied();
-        let largest = || all().map(geom::norm).fold(0., f64::max);
-        let lightest = p.weights.iter().flatten().flatten().map(|w| w[0]);
-        let light = lightest.fold(1., f64::min).powi(3);
-        // Inside the cone the rules shared at most 4e-11 of the panel.
-        let shared = || (1e-10 * largest() + self.round_off) / light * size * size;
-        if mean(&mut all()).is_some_and(|a| all().all(|n| within(n, a))) {
-            return shared();
-        }
         let axis = axis.or_else(|| {
+            let own = mean(&mut all()).filter(|&a| all().all(|n| within(n, a)));
+            if own.is_some() {
+                return own;
+            }
             let inside = |from: f64| {
                 let both = nodes.iter().flat_map(|n| [n.0 - 1., n.0 + 1.]);
                 both.map(move |x| (0.25 * x + 0.5 - from) / size)
@@ -503,14 +515,24 @@ impl Normals {
         let Some(axis) = axis else {
             return 0.;
         };
-        let away = all()
-            .filter(|&n| !within(n, axis))
-            .map(geom::norm)
-            .fold(0., f64::max);
-        if away > 0. && size > 1. / 256. {
+        let count = all().count() as f64;
+        let area = all().map(|n| geom::norm(n) + self.round_off).sum::<f64>() / count;
+        let away = |n: V3| !within(n, axis);
+        let charge = if !all().any(away) {
+            if !all().any(lost) && proven() {
+                return 0.;
+            }
+            // A lost coefficient moves N by the round-off at most.
+            1e-10 * area + 2. * self.round_off
+        } else if size > 1. / 256. && !all().all(|n| away(n) || lost(n)) {
+            // Splitting only helps where the fold runs through the part.
             return split_up(Some(axis));
-        }
-        2. * away / light * size * size + shared()
+        } else {
+            2. * area
+        };
+        let lightest = p.weights.iter().flatten().flatten().map(|w| w[0]);
+        let light = lightest.fold(1., f64::min).powi(3);
+        charge / light * size * size
     }
 
     fn judge(&self, p: &Panel) -> Fold {

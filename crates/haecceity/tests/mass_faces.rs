@@ -3254,6 +3254,45 @@ fn a_fold_close_to_a_side_is_measured() {
     }
 }
 
+/// #815. A straight fold on a dyadic line, where it also bounds the parts
+/// that a panel is checked in. No node lies beyond it, and each part has
+/// normals of a single direction. The quadratic is (u + v, u²/2 - au, 1),
+/// of area (a² + (1 - a)²) / 2; the bilinear bow-tie is (u, v (1 - u/a), 1),
+/// of area a/2 + (1 - a)² / 2a.
+#[test]
+fn a_fold_on_a_dyadic_line_is_measured() {
+    use haecceity::nurbs::NurbsSurface;
+    let knots_v = [0., 0., 0.25, 1., 1.];
+    let sheet = |degree: usize, at: &dyn Fn(usize, f64) -> geom::V3| {
+        let net = (0..=degree).map(|i| [0., 0.25, 1.].map(|v| at(i, v)).to_vec());
+        let knots_u = [vec![0.; degree + 1], vec![1.; degree + 1]].concat();
+        let weights = vec![vec![1.; 3]; degree + 1];
+        whole_patch(
+            NurbsSurface::new(degree, 1, net.collect(), weights, knots_u, knots_v.to_vec())
+                .unwrap(),
+        )
+    };
+    for a in [32., 64., 128., 256., 2048.].map(|x: f64| x.recip()) {
+        let quadratic = sheet(2, &|i, v| {
+            let y = [0., -a / 2., 0.5 - a][i];
+            [i as f64 / 2. + v, y, 1.]
+        });
+        let bow_tie = sheet(1, &|i, v| [i as f64, v * (1. - i as f64 / a), 1.]);
+        for (part, area, flux) in [
+            (quadratic, (a * a + (1. - a) * (1. - a)) / 2., a - 0.5),
+            (
+                bow_tie,
+                a / 2. + (1. - a) * (1. - a) / (2. * a),
+                1. - 1. / (2. * a),
+            ),
+        ] {
+            let [got, signed] = part.face_mass(0).unwrap();
+            relative(got, area, 1e-12);
+            relative(signed, flux, 1e-12);
+        }
+    }
+}
+
 /// The nose's surface runs back over itself by about 1e-10 mm along two
 /// sides, where its normal swings round without passing through zero. The
 /// kink's error, spread over thousands of panels, used to refuse it.
