@@ -7,7 +7,7 @@ use serde::Serialize;
 use super::Context;
 use super::evidence::{self, EvidenceError, Occurrence};
 use super::placed::{Grid, Placed};
-use super::policy::{self, AXIS_ALIGNED_COS};
+use super::policy::{self, AXIS_ALIGNED_COS, smooth_arc_chord};
 use crate::kernel::brep::{Arc, Part};
 use crate::kernel::geom::{Curve, SMOOTH_ARC_GAP, Surface, V3};
 use crate::kernel::py;
@@ -59,9 +59,14 @@ fn read_ramp(part: &Part, face: usize) -> Option<Ramp> {
         return None;
     };
     let normal = part.face_normal(face, 0.0, 0.0)?;
-    let run: Vec<usize> = (0..3)
-        .filter(|&i| normal[i].abs() <= SMOOTH_ARC_GAP)
-        .collect();
+    let across =
+        |limit: f64| -> Vec<usize> { (0..3).filter(|&i| normal[i].abs() <= limit).collect() };
+    // A shallow ramp's own slope is not angular noise: only a plane along no axis at all is
+    // read again with the tolerance.
+    let mut run = across(SMOOTH_ARC_GAP);
+    if run.is_empty() {
+        run = across(smooth_arc_chord());
+    }
     let [axis] = run[..] else { return None };
     let b = part.face_bounds(face);
     Some(Ramp {
@@ -198,7 +203,7 @@ fn candidate(
     };
     if cross
         .iter()
-        .any(|&i| (l.normal[i].abs() - r.normal[i].abs()).abs() > SMOOTH_ARC_GAP)
+        .any(|&i| (l.normal[i].abs() - r.normal[i].abs()).abs() > smooth_arc_chord())
     {
         return None;
     }
@@ -333,16 +338,20 @@ mod tests {
 
     /// A V cut open at y=0 and closed at y=5, in stock whose length along y varies.
     fn valley(stock_length: f64) -> Part {
+        valley_of_depth(stock_length, 20.0)
+    }
+
+    fn valley_of_depth(stock_length: f64, depth: f64) -> Part {
         let points = [
             [0.0, 0.0, 0.0],
             [20.0, 0.0, 0.0],
             [20.0, 0.0, 40.0],
-            [10.0, 0.0, 20.0],
+            [10.0, 0.0, 40.0 - depth],
             [0.0, 0.0, 40.0],
             [0.0, 5.0, 0.0],
             [20.0, 5.0, 0.0],
             [20.0, 5.0, 40.0],
-            [10.0, 5.0, 20.0],
+            [10.0, 5.0, 40.0 - depth],
             [0.0, 5.0, 40.0],
             [0.0, stock_length, 0.0],
             [20.0, stock_length, 0.0],
@@ -397,5 +406,91 @@ mod tests {
         assert_eq!(short.length, 5.0);
         assert_eq!(short.half_width, 10.0);
         assert_eq!(short.opening_direction, [0.0, -1.0, 0.0]);
+    }
+    /// The valley times *size*, one ramp's supplied plane turned by *angle* about its middle.
+    fn turned_ramp(size: f64, face: usize, about: V3, angle: f64, start: usize) -> Part {
+        use crate::kernel::geom::{add, cross, scale, sub, unit};
+        let part = valley(10.);
+        let middle = part.face_centre(face).unwrap();
+        let (mut faces, mut edges) = (part.faces.clone(), part.edges.clone());
+        for (i, f) in faces.iter_mut().enumerate() {
+            let Surface::Plane { frame } = &mut f.surface else {
+                unreachable!()
+            };
+            if i == face {
+                let turn = |p: V3| add(p, scale(cross(about, p), angle));
+                frame.z = unit(turn(frame.z)).unwrap();
+                frame.y = unit(cross(frame.z, frame.x)).unwrap();
+                frame.x = cross(frame.y, frame.z);
+                frame.origin = add(middle, turn(sub(frame.origin, middle)));
+            }
+            frame.origin = scale(frame.origin, size);
+            let n = f.loops[0].edges.len();
+            f.loops[0].edges.rotate_left(start % n);
+        }
+        for edge in &mut edges {
+            (edge.start, edge.end) = (scale(edge.start, size), scale(edge.end, size));
+            edge.samples = vec![edge.start, edge.end];
+            edge.curve = Curve::Line {
+                origin: edge.start,
+                dir: sub(edge.end, edge.start),
+            };
+        }
+        let part = Part::new(faces, edges, part.solids.clone());
+        assert!(part.solid_is_geometrically_valid(0));
+        part
+    }
+
+    #[test]
+    fn ramp_planes_allow_angular_noise_from_every_loop_start() {
+        let run = [0., 1., 0.];
+        for face in [1, 2] {
+            // Lean the ramp along the run, then turn it about the run. That changes its
+            // normal's components by at most 0.894 times the angle.
+            let across =
+                crate::kernel::geom::cross(valley(10.).face_normal(face, 0., 0.).unwrap(), run);
+            for (about, largest) in [(across, 1.), (run, 0.8_f64.sqrt())] {
+                // At the smallest size even the outside angles move nothing by a length
+                // tolerance.
+                for (size, error, count) in [
+                    (1., 3e-9, 1),
+                    (1., -3e-9, 1),
+                    (0.0005, 3e-5, 1),
+                    (0.0005, 6e-5, 0),
+                ] {
+                    let clean = discover(&Context::new(&turned_ramp(size, face, run, 0., 0)));
+                    for start in 0..4 {
+                        let part = turned_ramp(size, face, about, error / largest, start);
+                        let found = discover(&Context::new(&part));
+                        let case = format!("{size}, {face}, {about:?}, {error}, start {start}");
+                        assert_eq!(found.len(), count, "{case}");
+                        if count == 1 {
+                            // Up to 0.0034 degrees of the turn may show in the ramp angle.
+                            let mut record = found[0].record.clone();
+                            assert!((record.angle - clean[0].record.angle).abs() < 0.011);
+                            record.angle = clean[0].record.angle;
+                            assert_eq!(record, clean[0].record, "{case}");
+                            assert_eq!(found[0].defining, clean[0].defining, "{case}");
+                        }
+                        if size == 1. {
+                            let all = crate::features::recognise(&part);
+                            assert_eq!(all.paired_ramp_steps.len(), 1, "{case}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A ramp's own shallow slope is within the angular tolerance here, but it is no noise.
+    #[test]
+    fn shallow_ramps_are_not_read_as_flat() {
+        for slope in [3e-5, 4.4e-5, 4.6e-5, 6e-5, 1e-3] {
+            let part = valley_of_depth(10.0, 10.0 * slope);
+            assert!(part.solid_is_geometrically_valid(0));
+            let found = discover(&Context::new(&part));
+            assert_eq!(found.len(), 1, "slope {slope}");
+            assert_eq!(found[0].defining, vec![1, 2, 3]);
+        }
     }
 }
