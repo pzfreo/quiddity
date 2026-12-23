@@ -508,6 +508,32 @@ impl EdgeTrim {
             .then(|| bounds.into_iter().fold(1_f64, f64::max))
     }
 
+    /// A straight pcurve has no end of its own, so an angle that rounds to
+    /// just under a turn at its start puts a whole rim one turn past the
+    /// carrier's domain. Move such a line back by whole turns.
+    fn into_domain(&mut self, surface: &Surface) {
+        let (Some(Curve::Line { origin, dir }), Some(s)) = (self.native_curve(), surface.chart())
+        else {
+            return;
+        };
+        let (u0, u1, v0, v1) = s.domain();
+        let middle = self.curve.value(self.interval.0.midpoint(self.interval.1));
+        let mut moved = *origin;
+        for (k, lo, hi, span) in [(0, u0, u1, self.spans.0), (1, v0, v1, self.spans.1)] {
+            let beyond = (middle[k] - middle[k].clamp(lo, hi)) / span;
+            // A line along the seam can lie a rounding error outside.
+            if beyond.abs() > 1e-9 {
+                moved[k] -= span * beyond.signum() * beyond.abs().ceil();
+            }
+        }
+        if moved != *origin {
+            self.curve.source = Arc::new(Curve::Line {
+                origin: moved,
+                dir: *dir,
+            });
+        }
+    }
+
     pub(crate) fn is_transferred(&self) -> bool {
         self.curve.transfer.is_some()
     }
@@ -1414,6 +1440,9 @@ impl Part {
                 trim.uniform_mesh_stations = incident.iter().any(freeform)
                     && (!matches!(carrier, Surface::Freeform { .. })
                         || incident.iter().all(freeform));
+            }
+            if !mesh {
+                trim.into_domain(surface);
             }
             result.edges.insert(e, trim);
         }

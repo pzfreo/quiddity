@@ -2167,6 +2167,39 @@ fn a_spline_seam_follows_its_own_pcurve_each_way() {
     assert_eq!(mass(&loose(&same)), None);
 }
 
+/// The same face, turned and moved by a metre in the file. The angle at
+/// which its rims start can then round to just under a whole turn.
+#[test]
+fn a_spline_seam_is_read_the_same_far_from_the_origin() {
+    let file = include_str!("fixtures/offset/flat-elliptic-cylinder-grown.step");
+    let n = geom::unit([1., 2., 3.]).unwrap();
+    let (sin, cos) = 37.13_f64.to_radians().sin_cos();
+    let turn = |p: [f64; 3]| {
+        let along = geom::scale(n, geom::dot(n, p) * (1. - cos));
+        let across = geom::scale(geom::cross(n, p), sin);
+        geom::add(geom::add(geom::scale(p, cos), across), along)
+    };
+    let mut moved = String::new();
+    for line in file.lines() {
+        let put = |name: &str, shift: [f64; 3]| {
+            let (head, rest) = line.split_once(&format!("{name}('',("))?;
+            let p: Vec<f64> = rest
+                .strip_suffix("));")?
+                .split(',')
+                .map(|x| x.parse().unwrap())
+                .collect();
+            let [x, y, z] = geom::add(turn(p.try_into().ok()?), shift);
+            Some(format!("{head}{name}('',({x:?},{y:?},{z:?}));"))
+        };
+        let put =
+            put("CARTESIAN_POINT", [700.3, -611.7, 371.9]).or_else(|| put("DIRECTION", [0.; 3]));
+        moved += put.as_deref().unwrap_or(line);
+        moved.push('\n');
+    }
+    let part = haecceity::read_step(moved.as_bytes()).unwrap();
+    relative(part.face_mass(0).unwrap()[0], 72.288_343_595_896, 1e-10);
+}
+
 /// Equal control points with different weights bound a lens. Both ends
 /// collapse and the chord between the two rows is zero everywhere.
 #[test]
