@@ -411,7 +411,7 @@ fn along_run(part: &Part, face: usize, run: V3) -> Option<Part> {
 
 /// A part's volume (`Shape.volume`); `None` where the kernel cannot integrate it.
 pub(crate) fn volume(part: &Part) -> Option<f64> {
-    part.recognition_part().solid_mass(0).map(|m| m.0)
+    part.recognition_part().solid_mass_open_ok(0).map(|m| m.0)
 }
 
 /// The material *owner* holds inside *probe* (`probe_volume`).

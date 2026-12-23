@@ -485,26 +485,30 @@ fn brep_writes_the_part_and_reports() {
     assert!(report.get("solid_inertias").is_none());
     assert!(report.get("solid_inertia_volumes").is_none());
 
-    // This tolerated shell gap makes the two flux-reference volumes measurably different.
-    let gappy =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/parts/cd34a5e4c9ce13b2.step.gz");
-    let out = quiddity(&[
-        "brep",
-        gappy.to_str().unwrap(),
-        "--inertia",
-        "-o",
-        out_path.to_str().unwrap(),
-    ]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    // Its edges stop short of their vertices, so the shell is a little open, and the volumes
+    // about its two reference points differ.
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let inertia_report = |input: &Path| -> serde_json::Value {
+        let out = quiddity(&[
+            "brep",
+            input.to_str().unwrap(),
+            "--inertia",
+            "-o",
+            out_path.to_str().unwrap(),
+        ]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let gappy = fixtures.join("quarter_cylinder_short_edges.step");
+    let report = inertia_report(&gappy);
     let gappy = quiddity::read_step_file(&gappy).unwrap();
     let mass = gappy.solid_mass(0).unwrap().0;
     let inertia = gappy.solid_inertia(0).unwrap();
-    assert!((mass - inertia.volume).abs() > 600.0);
+    assert!((mass - inertia.volume).abs() > 1e-8);
     assert_eq!(report["solid_volumes"], serde_json::json!([mass]));
     assert_eq!(
         report["solid_inertia_volumes"],
@@ -514,6 +518,18 @@ fn brep_writes_the_part_and_reports() {
         report["solid_inertias"],
         serde_json::json!([inertia.tensor])
     );
+
+    // The first file leaves out its block's whole 30 x 40 base, the second a slot's back wall:
+    // missing faces, not gaps.
+    for open in [
+        "parts/cd34a5e4c9ce13b2.step.gz",
+        "slot_without_back_wall.step",
+    ] {
+        let report = inertia_report(&fixtures.join(open));
+        for key in ["solid_volumes", "solid_inertia_volumes", "solid_inertias"] {
+            assert_eq!(report[key], serde_json::json!([null]), "{open} {key}");
+        }
+    }
     std::fs::remove_dir_all(&dir).ok();
 }
 

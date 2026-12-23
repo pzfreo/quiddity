@@ -3,6 +3,7 @@
 //! In particular, four corner vertices or samples on four sides aren't enough.
 mod trim;
 
+use super::fold::Normals;
 use super::*;
 use crate::brep::Edge;
 use crate::nurbs::{NurbsSurface, SurfaceEvaluation};
@@ -336,7 +337,7 @@ fn local_knots(k: &[f64], p: usize, start: usize) -> Vec<f64> {
         .collect()
 }
 
-fn local_cell(s: &NurbsSurface, i: usize, j: usize) -> Option<(V3, NurbsSurface)> {
+pub(super) fn local_cell(s: &NurbsSurface, i: usize, j: usize) -> Option<(V3, NurbsSurface)> {
     let (p, q) = (s.degree_u, s.degree_v);
     let origin = s.control_points[i][j];
     let points = s.control_points[i..=i + p]
@@ -363,6 +364,29 @@ fn local_cell(s: &NurbsSurface, i: usize, j: usize) -> Option<(V3, NurbsSurface)
     Some((origin, cell))
 }
 
+/// The charge for what folds may have hidden may add up to this share of a
+/// face's area. What is hidden can be up to about twice the charge on curved
+/// sheets, so it stays within 1e-9. It applies to the area and the moments
+/// weighted by area only: signed integrals, as for the flux and the volume,
+/// don't see a fold. The discrepancies of the rules keep their own limit.
+const FOLD_BUDGET: f64 = 5e-10;
+
+/// The work left for a face, and what its folds may have hidden so far.
+struct Work {
+    panels: usize,
+    /// Panels that may still be split only to narrow down a fold's charge.
+    folded: usize,
+    charge: f64,
+}
+
+impl Work {
+    const NEW: Self = Self {
+        panels: MAX_PANELS,
+        folded: 5_000,
+        charge: 0.,
+    };
+}
+
 pub(super) fn integrate<const N: usize>(
     surface: &Surface,
     f: impl Fn(V3, V3, V3) -> [f64; N],
@@ -373,7 +397,7 @@ pub(super) fn integrate<const N: usize>(
     let (p, q) = (s.degree_u, s.degree_v);
     let mut total = [0.; N];
     let mut correction = [0.; N];
-    let mut remaining = MAX_PANELS;
+    let mut work = Work::NEW;
     let (min, max) = s.control_bounds();
     let scale = geom::dist(min, max).powi(2);
     let mut error = 0.;
@@ -414,12 +438,17 @@ pub(super) fn integrate<const N: usize>(
             let v = graded(&cell.weights, false)?;
             for us in u.windows(2) {
                 for vs in v.windows(2) {
+                    let panel = [us[0], vs[0], us[1] - us[0], vs[1] - vs[0]];
+                    // On a graded panel the weights are nearly even, so its own
+                    // coefficients survive round-off.
+                    let normals = Normals::on_panel(&cell, panel)?;
                     let (value, residual, size) = refine(
                         &mut sample,
-                        [us[0], vs[0], us[1] - us[0], vs[1] - vs[0]],
+                        panel,
+                        Some(&normals).filter(|n| !n.clear(panel)),
                         order,
                         0,
-                        &mut remaining,
+                        &mut work,
                         scale,
                     )?;
                     error += residual;
@@ -434,8 +463,11 @@ pub(super) fn integrate<const N: usize>(
             }
         }
     }
-    (area.is_finite() && error <= 1e-11 * area && total.iter().all(|v| v.is_finite()))
-        .then_some(total)
+    (area.is_finite()
+        && error <= 1e-11 * area
+        && work.charge <= FOLD_BUDGET * area
+        && total.iter().all(|v| v.is_finite()))
+    .then_some(total)
 }
 
 // A rational concentration at an endpoint can be invisible to both rules.
@@ -483,12 +515,13 @@ fn nodes(order: usize) -> &'static [(f64, f64)] {
 fn refine<const N: usize>(
     sample: &mut impl FnMut(f64, f64) -> Option<([f64; N], f64)>,
     [u, v, width, height]: [f64; 4],
+    turning: Option<&Normals>,
     order: usize,
     depth: usize,
-    remaining: &mut usize,
+    work: &mut Work,
     scale: f64,
 ) -> Option<([f64; N], f64, f64)> {
-    *remaining = remaining.checked_sub(1)?;
+    work.panels = work.panels.checked_sub(1)?;
     // Two different orders on the cell and its four children. Also
     // compare the first two area moments in each local parameter:
     // errors at opposite ends can cancel in the integral alone (#769).
@@ -547,10 +580,20 @@ fn refine<const N: usize>(
         let relative = if x.abs() > area { area / x.abs() } else { 1. };
         error = error.max((x - y).abs() * relative);
     }
+    // Two rules can agree on the same wrong side of a fold, so that has a
+    // charge and a budget of its own.
+    let [fold, rough] = turning.map_or([0.; 2], |n| {
+        n.blind([u, v, width, height], nodes(order + 1))
+    });
     // Below roundoff at the control net scale, stop subdividing, but
     // still charge every absolute discrepancy against the face.
-    if error <= (2e-12 * area).max(f64::EPSILON * scale) {
+    let enough = (2e-12 * area).max(f64::EPSILON * scale);
+    if error <= enough && (fold <= FOLD_BUDGET / 1e-11 * enough || depth >= MAX_DEPTH) {
+        work.charge += fold + rough;
         return Some((fine, error, area));
+    }
+    if turning.is_some() {
+        work.folded = work.folded.checked_sub(1)?;
     }
     if depth >= MAX_DEPTH {
         return None;
@@ -560,8 +603,26 @@ fn refine<const N: usize>(
     // Order three suffices on a flat bilinear element. A nearly
     // reversing normal needs a higher order even on the children,
     // otherwise splitting in both directions exhausts the panel limit.
-    for sub in quarters {
-        let part = refine(sample, sub, order.max(10), depth + 1, remaining, scale)?;
+    // Set a fold along one side apart in a strip. Quarters would need a row
+    // of panels as small as its distance from the side.
+    let strip = turning.and_then(|n| {
+        let (a, b) = (0.125 * width, 0.125 * height);
+        [
+            [[u + a, v, width - a, height], [u, v, a, height]],
+            [[u, v, width - a, height], [u + width - a, v, a, height]],
+            [[u, v + b, width, height - b], [u, v, width, b]],
+            [[u, v, width, height - b], [u, v + height - b, width, b]],
+        ]
+        .into_iter()
+        .find(|&[rest, _]| n.clear(rest))
+    });
+    let (parts, depth) = match &strip {
+        Some(parts) => (&parts[..], depth),
+        None => (&quarters[..], depth + 1),
+    };
+    for &sub in parts {
+        let turning = turning.filter(|n| !n.clear(sub));
+        let part = refine(sample, sub, turning, order.max(10), depth, work, scale)?;
         for (x, y) in sum.iter_mut().zip(part.0) {
             *x += y;
         }

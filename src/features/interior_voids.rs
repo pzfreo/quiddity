@@ -34,6 +34,7 @@ pub struct InteriorVoid {
     pub body_key: Option<BodyKey>,
     pub void_faces: Vec<usize>,
     pub openings: Vec<Vec<usize>>,
+    /// NaN (null in JSON): not measured, because the mass of the void's shell is refused.
     pub estimated_volume: f64,
     pub volume_method: &'static str,
     pub grid_pitch: f64,
