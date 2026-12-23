@@ -30,6 +30,7 @@ pub struct FaceDomain {
     /// The whole surface (a whole sphere's band between its poles): every parameter pair on it
     /// is contained, without a ray.
     whole: bool,
+    lifted: bool,
 }
 
 fn range<'a>(
@@ -52,11 +53,27 @@ impl FaceDomain {
     fn scaled(loops: &[UvLoop], periodic: (bool, bool), scale: [(f64, f64); 2]) -> Self {
         let all = || loops.iter().flat_map(|l| l.points.iter());
         let (u_range, v_range) = (range(all(), |p| p.0), range(all(), |p| p.1));
+        // A trimmed torus can span both periods without covering the whole
+        // surface. For closed, unwrapped polygons use the planar index and
+        // test every periodic copy of the query inside their combined bounds.
+        let lifted = periodic == (true, true)
+            && u_range.1 - u_range.0 >= TAU - 1e-9
+            && v_range.1 - v_range.0 >= TAU - 1e-9
+            && u_range.1 - u_range.0 <= 16. * TAU
+            && v_range.1 - v_range.0 <= 16. * TAU
+            && loops.iter().all(|l| {
+                !l.winds_u
+                    && !l.winds_v
+                    && l.points
+                        .first()
+                        .zip(l.points.last())
+                        .is_some_and(|(a, b)| (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9)
+            });
         let loops: Vec<Vec<(f64, f64)>> = loops.iter().map(|l| l.points.clone()).collect();
         // The ray runs in +u (swapped) on a face closed in v but open in u, else in +v.
         let swap = periodic.1 && v_range.1 - v_range.0 >= TAU - 1e-9;
         let periodic_a = if swap { true } else { periodic.0 };
-        let index = SegmentIndex::new(&loops, swap, periodic_a);
+        let index = SegmentIndex::new(&loops, swap, periodic_a && !lifted);
         FaceDomain {
             periodic,
             u_range,
@@ -64,6 +81,7 @@ impl FaceDomain {
             index,
             scale,
             whole: false,
+            lifted,
         }
     }
 
@@ -87,7 +105,7 @@ impl FaceDomain {
     ///
     /// The ray runs in +v. A periodic v needs a finite end outside the face's v range; a
     /// periodic u wraps every segment next to the point. A face closed in v but open in u
-    /// casts in +u instead, and a face closed in both is the whole surface.
+    /// casts in +u instead, and closed polygons spanning both periods use planar lifts.
     pub fn contains(&self, u: f64, v: f64) -> bool {
         if self.whole {
             return true;
@@ -97,6 +115,29 @@ impl FaceDomain {
         let (pu, pv) = self.periodic;
         let (vmin, vmax) = self.v_range;
         let (umin, umax) = self.u_range;
+        if self.lifted {
+            // The index is swapped here. A point in an outer loop and a
+            // hole can be on different turns of the same chart.
+            let mut inside = false;
+            let first_x = umin + (u - umin).rem_euclid(TAU);
+            let first_y = vmin + (v - vmin).rem_euclid(TAU);
+            // Index by turn to avoid stalling when adding one period
+            // would round back to the same coordinate.
+            for i in 0..=((umax - umin) / TAU) as usize {
+                let x = first_x + i as f64 * TAU;
+                if x > umax {
+                    break;
+                }
+                for j in 0..=((vmax - vmin) / TAU) as usize {
+                    let y = first_y + j as f64 * TAU;
+                    if y > vmax {
+                        break;
+                    }
+                    inside ^= self.crossing_parity(y, x, f64::INFINITY);
+                }
+            }
+            return inside;
+        }
         if pv && vmax - vmin >= TAU - 1e-9 {
             if !pu || umax - umin >= TAU - 1e-9 {
                 return true;
@@ -2272,6 +2313,14 @@ mod tests {
 
     fn square(lo: f64, hi: f64) -> Vec<(f64, f64)> {
         vec![(lo, lo), (hi, lo), (hi, hi), (lo, hi), (lo, lo)]
+    }
+
+    #[test]
+    fn doubly_periodic_trim_keeps_its_hole() {
+        let d = domain(vec![square(0., TAU), square(-2., -1.)], (true, true));
+        assert!(!d.contains(TAU - 1.5, TAU - 1.5));
+        assert!(d.contains(1.5, -1.5));
+        assert!(d.contains(0., 0.));
     }
 
     #[test]
