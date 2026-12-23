@@ -126,6 +126,13 @@ const PARTS_OF_A_SOLID: usize = 1_400;
 /// The share of a strip that the part its foot stops in is cut down to.
 const SHORTEST_PART: f64 = 1e-6;
 
+/// Whether two feet of an edge's point are one but for round-off, as [`foot`] takes it beside a side.
+/// By their parameters, not their distance: near a pole or a sharp edge two feet can be 1e-10 mm
+/// apart and a tenth of the surface.
+fn same_foot((u0, u1, v0, v1): (f64, f64, f64, f64), a: (f64, f64), b: (f64, f64)) -> bool {
+    (a.0 - b.0).abs() <= 1e-12 * (u1 - u0) && (a.1 - b.1).abs() <= 1e-12 * (v1 - v0)
+}
+
 /// What a strip is summed to: ½∫ B × dB and ∫ dB along the copy and its length, and over the strip
 /// its moments and true area, as in [`Strip`].
 #[derive(Clone, Copy, Default)]
@@ -173,6 +180,12 @@ pub(crate) struct ExactStrips {
 struct Exact<'a> {
     still: f64,
     left: &'a std::cell::Cell<usize>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How often a nearest foot was another than the walk's, and what each adds was integrated.
+    static MOVED_FEET: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The nearest feet a strip was built from, node by node: each with what it was sought for, the
@@ -921,7 +934,8 @@ impl Part {
         let mut feet = feet.into_inner().into_iter();
         let surface = &self.faces[face].surface;
         let curve = &self.edges[self.faces[face].loops[i].edges[k].0].curve;
-        let tolerance = stall_tolerance(surface.chart()?.control_bounds());
+        let chart = surface.chart()?;
+        let tolerance = stall_tolerance(chart.control_bounds());
         let spans = closed_spans(surface);
         let (along_v, from) = walk.inner;
         let span = if along_v { spans.1 } else { spans.0 };
@@ -959,11 +973,15 @@ impl Part {
                     || nearest_foot(surface, spans, p, own, tolerance),
                     |(_, foot)| foot,
                 );
-                if (u, v) == own {
+                let at = (beside(u, own.0, spans.0), beside(v, own.1, spans.1));
+                // A search from elsewhere ends at the same foot but for round-off, and the walk's
+                // integral then adds the same.
+                if same_foot(chart.domain(), at, own) {
                     continue;
                 }
+                #[cfg(test)]
+                MOVED_FEET.with(|n| n.set(n.get() + 1));
                 let turning = uv_velocity(surface, spans, u, v, p, curve.derivative(t));
-                let at = (beside(u, own.0, spans.0), beside(v, own.1, spans.1));
                 cost += weight * half * (adds(at, turning)? - adds(own, moves)?);
             }
         }

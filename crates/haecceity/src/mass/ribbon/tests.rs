@@ -880,6 +880,83 @@ fn a_nearest_foot_is_sought_once() {
     assert!(searched > 0);
 }
 
+/// Every `step`th point of a solid's edges whose nearest foot is another than the walk's own, on a
+/// surface that does not close: whether [`same_foot`] takes the two for one, and how far apart they
+/// are in mm.
+fn moved_feet(part: &Part, step: usize) -> Vec<(bool, f64)> {
+    let mut moved = Vec::new();
+    for (face, fc) in part.faces.iter().enumerate() {
+        let surface = &fc.surface;
+        let (Some(chart), Some(_)) = (surface.chart(), part.raw_face_terms(face)) else {
+            continue;
+        };
+        let (domain, spans) = (chart.domain(), closed_spans(surface));
+        let tolerance = stall_tolerance(chart.control_bounds());
+        let edges = |i: usize| (0..fc.loops[i].edges.len()).map(move |k| (i, k));
+        let sides = part.cache[face].sides.get().unwrap();
+        for (i, k) in (0..fc.loops.len()).flat_map(edges) {
+            let curve = &part.edges[fc.loops[i].edges[k].0].curve;
+            let panels = sides.walk((i, k)).map_or(&[][..], |walk| &walk.panels);
+            let nodes = panels.iter().flat_map(|panel| &panel.nodes);
+            for &(t, own, _) in nodes.step_by(step) {
+                let foot = nearest_foot(surface, spans, curve.value(t), own, tolerance);
+                // (Whole turns apart is the same place.)
+                let turns = |x: f64, own: f64, span: f64| {
+                    let turns = ((x - own) / span).round();
+                    x - if span.is_finite() { span * turns } else { 0.0 }
+                };
+                let at = (turns(foot.0, own.0, spans.0), turns(foot.1, own.1, spans.1));
+                if at != own {
+                    let place = |(u, v)| {
+                        let (u, v) = wrap_closed(surface, spans, (u, v));
+                        surface.value(u, v)
+                    };
+                    moved.push((
+                        same_foot(domain, at, own),
+                        geom::dist(place(at), place(own)),
+                    ));
+                }
+            }
+        }
+    }
+    moved
+}
+
+/// Sought from elsewhere the same foot is found but for round-off. What the face adds there, two
+/// integrals across it for each, is not summed again.
+#[test]
+fn a_foot_moved_by_round_off_has_not_moved() {
+    let step = include_bytes!("../../../tests/fixtures/thin_sheet_true_edges.step");
+    let part = crate::step::read_step(step).unwrap();
+    let faces = &part.solids[0].faces;
+    let centre = part.vertex_use_mean(faces);
+    let strips = faces.iter().flat_map(|&f| &part.face_strips(f).0);
+    let before = MOVED_FEET.get();
+    for strip in strips.flatten().flatten() {
+        part.nearest_flux(strip, centre);
+    }
+    let anew = MOVED_FEET.get() - before;
+    let moved = moved_feet(&part, 1);
+    let round_off = moved.iter().filter(|(same, _)| *same).count();
+    assert!(anew > 0 && round_off > 0);
+    assert_eq!(anew, moved.len() - round_off);
+}
+
+/// A made-up sliver between two round edges. The nearest feet of hundreds of its edges' points are
+/// 1e-9 mm or less from the walk's and up to a tenth of the surface's domain: they are not the same.
+#[test]
+fn a_foot_can_move_across_the_surface_and_not_in_space() {
+    let step = include_bytes!("../../../tests/fixtures/thin_moon_near_feet.step");
+    let moved = moved_feet(&crate::step::read_step(step).unwrap(), 20);
+    let near = |&&(same, apart): &&(bool, f64)| !same && apart < 1e-9;
+    let near = moved.iter().filter(near).count();
+    assert!(
+        near > 10 && 2 * near > moved.len(),
+        "{near} of {}",
+        moved.len()
+    );
+}
+
 /// The swept faces cross their axis inside a knot span, and an edge beside it is projected
 /// onto the wrong sheet: the volume was 3.7e-5 too small, with every strip negligible.
 #[test]
