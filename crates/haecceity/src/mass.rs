@@ -6638,14 +6638,20 @@ impl Part {
     /// about it. The centroid then moves with the part: over the corpus and the fixtures, to 1e-9
     /// of the part's size under a generic rotation (`tests/frames.rs`), where measured about a
     /// fixed point it moved by up to 0.08 mm on parts with such cracks.
+    ///
+    /// On a solid left slightly open this volume can differ from [`Part::solid_mass`]'s, by up to
+    /// 1.35e-4 of it on made-up thin sheets (measured on 23 December 2026).
     pub fn volume_centroid(&self) -> Option<(f64, V3)> {
+        // The solids first: where one is refused there is nothing to integrate the moments for.
+        if (0..self.solids.len()).any(|solid| self.solid_mass(solid).is_none()) {
+            return None;
+        }
         let centroid = self.volume_centroid_for_frame()?;
         (!self
             .solids
             .iter()
             .flat_map(|solid| &solid.faces)
-            .any(|&face| self.withheld(face) || self.centre_in_doubt(face))
-            && !(0..self.solids.len()).any(|solid| self.solid_left_open(solid)))
+            .any(|&face| self.withheld(face) || self.centre_in_doubt(face)))
         .then_some(centroid)
     }
 
