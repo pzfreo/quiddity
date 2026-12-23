@@ -688,7 +688,9 @@ fn riser_proposals(
         let Some([area, _]) = part.face_mass(f) else {
             continue;
         };
-        if cross <= 0.0 || area < area_floor {
+        // Below the floor by more than round-off: a riser exactly on it is one wherever the part
+        // sits.
+        if cross <= 0.0 || clears_threshold(area_floor, area) {
             continue;
         }
         let at_envelope = |z: f64| (z - bb.min[h]).abs() < tol || (z - bb.max[h]).abs() < tol;

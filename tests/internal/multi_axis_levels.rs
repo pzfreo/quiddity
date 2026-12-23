@@ -229,3 +229,36 @@ fn evidence_step_levels_and_risers_match_the_documents() {
         parts.len()
     );
 }
+
+/// Faces 7 and 10 of this part cover exactly the 15% of the cross-section a full-width riser
+/// needs, in the part's own frame. Rounding must not decide: they are risers wherever it sits.
+#[test]
+fn a_riser_exactly_on_its_area_floor_is_one_in_every_position() {
+    let p = part("parts/passages/bda5cdaafd5da2cf.step.gz");
+    let frame = quiddity::frames::infer_part_frame(&p).unwrap();
+    let p = p.transformed(&frame.normalisation()).unwrap();
+    let risers = |p: &quiddity::Part| -> BTreeSet<Vec<usize>> {
+        let found = quiddity::features::recognise(p);
+        found.defining["risers"].iter().cloned().collect()
+    };
+    let expected = risers(&p);
+    for face in [7, 10] {
+        assert!(expected.contains(&vec![face]), "{expected:?}");
+    }
+    let mut seed = 0.417_f64;
+    let mut random = || {
+        seed = (seed * 997.13 + 0.317).fract();
+        2. * seed - 1.
+    };
+    for size in [1e-9, 1e-7, 1e-3, 1., 1_000.] {
+        for _ in 0..8 {
+            let to = [random(), random(), random()].map(|r| size * r);
+            let moved = p.transformed(&[
+                [1., 0., 0., to[0]],
+                [0., 1., 0., to[1]],
+                [0., 0., 1., to[2]],
+            ]);
+            assert_eq!(risers(&moved.unwrap()), expected, "{to:?}");
+        }
+    }
+}
