@@ -295,6 +295,7 @@ impl Part {
             |patch| FaceMass {
                 terms: patch.mass(),
                 method: patch.method,
+                refused: false,
             },
         )
     }

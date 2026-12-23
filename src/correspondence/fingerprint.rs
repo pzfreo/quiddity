@@ -2319,6 +2319,12 @@ fn face(part: &Part, i: usize, measured: Option<FaceMeasure>) -> FaceFingerprint
             })
         })
         .filter(|m| m.area > 1e-9);
+    // Moments may be withheld where the area is not, which the scale needs. The centroid and
+    // normal stay unknown: fingerprints are stored.
+    let area = moments.map(|m| m.area).or_else(|| {
+        let mass = part.face_mass(i)?;
+        (mass[0] > 1e-9).then_some(mass[0])
+    });
     let centroid = moments.map(|m| m.centroid).unwrap_or_else(|| {
         let (mut sum, mut n) = ([0.0; 3], 0usize);
         for e in part.face_edges(i) {
@@ -2398,7 +2404,7 @@ fn face(part: &Part, i: usize, measured: Option<FaceMeasure>) -> FaceFingerprint
         parameters,
         axis,
         support,
-        area: moments.map(|m| m.area),
+        area,
         centroid,
         normal,
         neighbours,

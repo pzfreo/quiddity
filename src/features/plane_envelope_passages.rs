@@ -124,7 +124,7 @@ fn convex_cell(planes: &[HalfSpace]) -> Option<(Part, Vec<V3>)> {
 
 /// The cell's volume (`cell.volume`).
 fn volume(cell: &Part) -> Option<f64> {
-    cell.solid_mass(0).map(|m| m.0)
+    cell.solid_mass_open_ok(0).map(|m| m.0)
 }
 
 /// The material *owner* holds inside *probe* (`probe_volume`).
