@@ -789,7 +789,8 @@ impl Grid {
                 }
                 let native = |q: V3| [u0 + (u1 - u0) * q[0], v0 + (v1 - v0) * q[1], 0.];
                 let from = native(start);
-                part.check_trim_gap(s, from, geom::sub(native(end), from))?;
+                let spans = part.face_closed_spans(face);
+                part.check_trim_gap(s, spans, from, geom::sub(native(end), from))?;
             }
             d.is_finite().then(|| Piece::line(start, end))
         };

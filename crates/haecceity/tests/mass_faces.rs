@@ -2149,6 +2149,22 @@ fn a_spline_seam_follows_its_own_pcurve_each_way() {
     );
     assert_eq!(mass(&same), None);
     assert_eq!(mass(&above), None);
+    // An uncertainty longer than the rim does not excuse a missing rim: this
+    // order was given an area of 2e-30 mm², the walk returning on itself.
+    let loose = |file: &str| {
+        edit(
+            &edit(file, "(#20,#442,#465,#492)", "(#442,#465,#492,#20)"),
+            "LENGTH_MEASURE(2.E-05)",
+            "LENGTH_MEASURE(100.)",
+        )
+    };
+    let swapped = edit(file, pair, "(#458,#451),.PCURVE_S1.");
+    relative(
+        mass(&loose(&swapped)).unwrap()[0],
+        72.288_343_595_896,
+        1e-12,
+    );
+    assert_eq!(mass(&loose(&same)), None);
 }
 
 /// Equal control points with different weights bound a lens. Both ends

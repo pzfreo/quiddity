@@ -1210,7 +1210,10 @@ impl Part {
                 (0..lp.edges.len()).all(|i| {
                     let from = ends(&lp.edges[i]).1;
                     let to = ends(&lp.edges[(i + 1) % lp.edges.len()]).0;
-                    from == to || self.check_trim_gap(s, from, geom::sub(to, from)).is_some()
+                    from == to
+                        || self
+                            .check_trim_gap(s, spans, from, geom::sub(to, from))
+                            .is_some()
                 })
             })
         };
