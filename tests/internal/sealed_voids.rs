@@ -3,7 +3,8 @@ use std::collections::BTreeSet;
 
 use super::common;
 use quiddity::features::{Context, hole_patterns, holes, interior_voids};
-use quiddity::kernel::geom::Surface;
+use quiddity::frames::RecordFrame;
+use quiddity::kernel::geom::{self, Surface};
 use quiddity::kernel::step::IDENTITY;
 use quiddity::recognition::{self, FaceAccounting};
 
@@ -280,5 +281,186 @@ fn sealed_arrays_have_void_claims_in_every_consumer() {
                 );
             }
         }
+    }
+}
+
+/// A block with a round cavity and, on its front, a fin 0.05 thick whose skin's mass is refused.
+/// The cavity's own shell is sound. Written by `haecceity::brep_write` from a generated solid.
+fn fin_beside_cavity() -> quiddity::Part {
+    quiddity::read_step_file(&common::fixtures().join("fin_beside_cavity.step")).unwrap()
+}
+
+#[test]
+fn a_cavity_is_found_beside_a_refused_skin() {
+    let part = fin_beside_cavity();
+    let refused: Vec<_> = (0..part.faces.len())
+        .filter(|&f| part.face_mass(f).is_none())
+        .collect();
+    assert_eq!(refused, [0]);
+    assert_eq!(part.solid_mass(0), None);
+
+    let ctx = Context::new(&part);
+    let voids = interior_voids::discover_verified(&ctx).unwrap();
+    assert_eq!(voids.len(), 1);
+    let void = &voids[0].record;
+    assert_eq!(void.void_faces, [8, 9, 10]);
+    assert_eq!(void.volume_method, "closed_shell");
+    assert!((void.estimated_volume - 160. * std::f64::consts::PI).abs() < 1e-9);
+    let round = void.cylinder.unwrap();
+    assert!((round.diameter - 8.).abs() < 1e-12 && (round.length - 10.).abs() < 1e-12);
+    // Its wall is no bore.
+    assert!(holes::discover_verified(&ctx, &[]).unwrap().is_empty());
+}
+
+/// The part keeps its own frame and its bodies their keys, so its features do not depend on how
+/// it is placed, nor on a refused skin elsewhere.
+#[test]
+fn a_refused_skin_costs_neither_the_frame_nor_the_body_keys() {
+    let part = fin_beside_cavity();
+    let (s, c) = 0.7_f64.sin_cos();
+    let (t, d) = 0.4_f64.sin_cos();
+    let turn = [
+        [c, -s * d, s * t, 40.],
+        [s, c * d, -c * t, -70.],
+        [0., t, d, 20.],
+    ];
+    let found = |part: &quiddity::Part| {
+        let recognised = quiddity::correspondence::recognise(part);
+        let document = recognition::document(&recognised, part.faces.len());
+        let RecordFrame::Inferred(frame) = document.frame else {
+            panic!("{:?}", document.frame);
+        };
+        let records: Vec<_> = document
+            .records
+            .iter()
+            .map(|r| (r.family.to_string(), r.faces.clone()))
+            .collect();
+        let records_of = |r: &&recognition::Record| r.family != "unmeasured_face_refusals";
+        let mut features = document.records.iter().filter(records_of);
+        assert!(features.clone().count() > 1);
+        assert!(features.all(|r| !r.parameters["body_key"].is_null()));
+        (frame, records)
+    };
+    let (frame, records) = found(&part);
+    // Before the skin was refused; the middle of the block, but for the fin.
+    let origin = [-24.995580198109618, 10., 25.];
+    assert!(
+        geom::dist(frame.origin, origin) < 1e-6,
+        "{:?}",
+        frame.origin
+    );
+    assert_eq!(part.volume_centroid(), None);
+    assert!(records.iter().any(|r| r.0 == "step_levels"), "{records:?}");
+    assert_eq!(found(&part.transformed(&turn).unwrap()).1, records);
+}
+
+/// The same with a fin 1 thick, whose skin is sound, and one plane moved off its edges: the
+/// solid's bottom, or an end of the cavity. With the end 0.5 away the strips take 1.1e-3 of the
+/// solid's area, less than the 1/500 it may be, and the solid is published, 8π or 0.05% smaller:
+/// the file gives the cavity two ends, and that is its volume up to the plane. The cavity's own
+/// volume is withheld all the same.
+#[test]
+fn a_cavity_is_found_where_a_shell_is_left_open() {
+    const SOUND: f64 = 50164.01184209;
+    let path = common::fixtures().join("fin_beside_cavity.step");
+    let text = std::fs::read_to_string(path).unwrap();
+    // The fin lies within 0.025 of z = 25, and nothing else near it.
+    let thicker = |line: &str| {
+        let (start, z) = line.strip_suffix("));")?.rsplit_once(',')?;
+        let z: f64 = z.parse().ok()?;
+        let near = start.contains("CARTESIAN_POINT") && (z - 25.).abs() < 0.03;
+        near.then(|| format!("{start},{:?}));", 25. + 20. * (z - 25.)))
+    };
+    let lines = text
+        .lines()
+        .map(|line| thicker(line).unwrap_or(line.to_owned()));
+    let sound = lines.collect::<Vec<_>>().join("\n");
+    let cases = [
+        ("neither", "", "", true, Some(SOUND)),
+        (
+            "bottom",
+            "#114 = CARTESIAN_POINT('',(0.,0.,0.));",
+            "#114 = CARTESIAN_POINT('',(0.,0.,-1.));",
+            true,
+            None,
+        ),
+        (
+            "cavity",
+            "#261 = CARTESIAN_POINT('',(-25.,10.,30.));",
+            "#261 = CARTESIAN_POINT('',(-25.,10.,30.5));",
+            false,
+            Some(SOUND - 8. * std::f64::consts::PI),
+        ),
+        (
+            "cavity farther",
+            "#261 = CARTESIAN_POINT('',(-25.,10.,30.));",
+            "#261 = CARTESIAN_POINT('',(-25.,10.,31.5));",
+            false,
+            None,
+        ),
+    ];
+    for (moved, from, to, measured, solid) in cases {
+        let text = sound.replace(from, to);
+        assert_eq!(text != sound, moved != "neither");
+        let part = quiddity::kernel::step::read_step(text.as_bytes()).unwrap();
+        assert!(
+            (0..part.faces.len()).all(|f| part.face_mass(f).is_some()),
+            "{moved}"
+        );
+        let mass = part.solid_mass(0).map(|m| m.0);
+        assert_eq!(mass.is_some(), solid.is_some(), "{moved}");
+        assert!(
+            mass.zip(solid)
+                .is_none_or(|(got, volume)| (got - volume).abs() < 1e-5),
+            "{moved}: {mass:?}"
+        );
+        let document = recognition::document(
+            &quiddity::correspondence::recognise(&part),
+            part.faces.len(),
+        );
+        let voids: Vec<_> = document
+            .records
+            .iter()
+            .filter(|r| r.family == "interior_voids")
+            .collect();
+        assert_eq!(voids.len(), 1, "{moved}");
+        assert_eq!(voids[0].faces, [8, 9, 10], "{moved}");
+        assert_eq!(
+            voids[0].parameters["volume_method"], "closed_shell",
+            "{moved}"
+        );
+        // A number that cannot be trusted is not given.
+        let volume = voids[0].parameters["estimated_volume"].as_f64();
+        assert_eq!(volume.is_some(), measured, "{moved}");
+        assert!(
+            volume.is_none_or(|v| (v - 160. * std::f64::consts::PI).abs() < 1e-9),
+            "{moved}"
+        );
+    }
+}
+
+/// A cavity whose own skin is refused, shaped like the block with a fin: no record claims an
+/// unmeasured face (#303), and the evidence says the same.
+#[test]
+fn a_cavity_with_a_refused_skin_is_left_out_of_the_evidence_too() {
+    let path = common::fixtures().join("fin_shaped_cavity.step");
+    let part = quiddity::read_step_file(&path).unwrap();
+    let refused: Vec<_> = (0..part.faces.len())
+        .filter(|&f| part.face_mass(f).is_none())
+        .collect();
+    assert_eq!(refused, [6]);
+    // It is found, and has no volume.
+    let found = interior_voids::discover(&Context::new(&part));
+    assert_eq!(found.len(), 1);
+    assert!(found[0].defining.contains(&6) && found[0].record.estimated_volume.is_nan());
+    for framed in [true, false] {
+        let evidence = quiddity::evidence_with(&part, framed, &Default::default()).unwrap();
+        assert!(!evidence.features.is_empty());
+        assert!(
+            evidence
+                .features
+                .iter()
+                .all(|f| f.family != "interior_voids")
+        );
     }
 }
