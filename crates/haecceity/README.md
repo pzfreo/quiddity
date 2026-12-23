@@ -20,7 +20,7 @@ recognises manufacturing features. Use haecceity directly when you need the geom
 
 ```toml
 [dependencies]
-haecceity = "0.5"
+haecceity = "0.7"
 ```
 
 ## Scope

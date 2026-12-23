@@ -56,11 +56,18 @@ fn corpus_and_named_parts_have_no_inverted_shell_repairs() {
                         .any(|&f| part.face_has_hole_overlap(f))
                 })
                 .collect();
+            // A shell left open has a flux, but no volume.
+            let open: Vec<_> = (0..part.solids.len())
+                .filter(|&s| part.solid_mass(s).is_none() && part.solid_mass_open_ok(s).is_some())
+                .collect();
             let nonpositive: Vec<_> = (0..part.solids.len())
                 .filter_map(|s| {
                     let volume = part.solid_mass(s).map(|m| m.0);
                     if overlaps.contains(&s) {
                         assert!(volume.is_none(), "{} solid {s}", path.display());
+                        return None;
+                    }
+                    if open.contains(&s) {
                         return None;
                     }
                     (!refused(s) && !volume.is_some_and(|v| v.is_finite() && v > 0.0))
@@ -74,6 +81,7 @@ fn corpus_and_named_parts_have_no_inverted_shell_repairs() {
                 nonpositive,
                 net,
                 overlaps,
+                open,
             )
         });
         let solids: usize = found.iter().map(|r| r.0).sum();
@@ -118,6 +126,17 @@ fn corpus_and_named_parts_have_no_inverted_shell_repairs() {
             .into_iter()
             .collect();
         assert_eq!(overlaps, expected, "{name}: solids refused for overlap");
+        let open: Vec<_> = paths
+            .iter()
+            .zip(&found)
+            .flat_map(|(p, r)| r.5.iter().map(move |&s| (p.to_owned(), s)))
+            .collect();
+        // This file leaves out the solid's whole base.
+        let expected: Vec<_> = (name == "parts")
+            .then(|| (common::fixtures().join("parts/cd34a5e4c9ce13b2.step.gz"), 0))
+            .into_iter()
+            .collect();
+        assert_eq!(open, expected, "{name}: solids refused as open");
         assert!(repairs.is_empty(), "{name}: {repairs:?}");
         assert!(nonpositive.is_empty(), "{name}: {nonpositive:?}");
     }

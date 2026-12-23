@@ -46,7 +46,10 @@ Use `body_key` only as an identifier for matching bodies. Recognition can
 keep the key even when the kernel refuses to measure the solid. In a framed
 key `{origin, axes, bounds, volume, area}`, **`volume` and `area` are matching
 values**. They can be wrong when mass is refused. The same applies to the
-last two entries of an unconverted key. Never use them as measurements.
+last two entries of an unconverted key. Never use them as measurements. This
+holds whatever the mass is refused for: overlapping holes, or a face or shell
+whose measurement is not believed. A better measurement changes a key, so keys
+match only within one version of quiddity.
 
 For solid index `i` (starting at zero), use the public measurement for your
 interface. Volume is in mm³ and surface area is in mm².

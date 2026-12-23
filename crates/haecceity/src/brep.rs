@@ -407,9 +407,13 @@ pub(super) struct FaceCache {
     pub(super) sides: OnceLock<super::mass::Recorded>,
     /// The side net's verdict on the published mass ([`Part::net_refusal`]).
     pub(super) net: OnceLock<Option<&'static str>>,
+    /// Whether the published mass's walk is not believed ([`Part::mass_refused`]).
+    pub(super) belied: OnceLock<bool>,
     pub(super) sphere_patch: OnceLock<Option<Box<super::mass::SpherePatch>>>,
     /// The strips closing the face's copies of its edges onto their 3D curves (#670).
     pub(super) strips: OnceLock<Box<super::mass::FaceStrips>>,
+    /// The same, summed exactly: only where those do not close a shell.
+    pub(super) exact_strips: OnceLock<Box<super::mass::ExactStrips>>,
     pub(super) moments: OnceLock<Option<super::mass::FaceMoments>>,
     pub(super) raw_moments: OnceLock<super::mass::RawMoments>,
     pub(super) file_integrals_carried: OnceLock<()>,
@@ -1938,15 +1942,27 @@ impl Part {
 
     /// The turn at one shared edge: walking the edge in *a*'s boundary direction, left (in *a*'s
     /// surface) points into *a*; which side of *b* that is decides convex or concave.
+    ///
+    /// A face that uses the edge both ways (its own seam) has no one direction there, and which
+    /// use stands first is only where its loop starts. The other face's walk decides there, where
+    /// [`Self::opposite_use_is_beside`] it.
     fn arc_at(&self, a: usize, b: usize, edge: usize) -> Arc {
-        let Some(forward) = self.faces[a]
-            .loops
-            .iter()
-            .flat_map(|l| &l.edges)
-            .find(|e| e.0 == edge)
-            .map(|e| e.1)
-        else {
-            return Arc::Unknown;
+        // Which way a face walks the edge; `None` for its own seam.
+        let walks = |face: usize| {
+            let uses = |way| {
+                let mut edges = self.faces[face].loops.iter().flat_map(|l| &l.edges);
+                edges.any(|&e| e == (edge, way))
+            };
+            match (uses(true), uses(false)) {
+                (true, true) => None,
+                (forward, _) => Some(forward),
+            }
+        };
+        let (a, b, forward) = match (walks(a), walks(b)) {
+            (Some(forward), Some(_)) => (a, b, forward),
+            (Some(forward), None) if self.opposite_use_is_beside(b, a, edge) => (a, b, forward),
+            (None, Some(forward)) if self.opposite_use_is_beside(a, b, edge) => (b, a, forward),
+            _ => return Arc::Unknown,
         };
         let ed = &self.edges[edge];
         let (t0, t1) = edge_interval(&ed.curve, ed.start, ed.end, ed.same_sense, ed.is_closed());
@@ -2031,6 +2047,62 @@ impl Part {
         } else {
             Arc::Concave
         }
+    }
+
+    /// Whether the use of *seam*'s own seam *edge* that runs opposite to *other*'s is surely the
+    /// one beside it. Round an edge of a consistent solid or shell the uses alternate, so with up
+    /// to four of them opposite ones are neighbours. Not so where either face runs an edge the
+    /// same way as its neighbour, or contradicts itself: a loop wound against its own normal. That
+    /// is read a step of 1e-4 of the face's size to each side of its edges, so a narrower face is
+    /// refused too. So is a B-spline or offset surface on either side (swept ones are held as
+    /// B-splines): one seam point may lie at both its ends, where the normals can differ.
+    /// Not seen: a whole consistent piece of the solid, joined to the rest along this edge only,
+    /// that is inside out; its turn is read from the senses as written, as at any other edge.
+    fn opposite_use_is_beside(&self, seam: usize, other: usize, edge: usize) -> bool {
+        let solid = self.faces[other].solid;
+        let ways = |face: usize, e: usize| {
+            let uses = self.faces[face].loops.iter().flat_map(|l| &l.edges);
+            uses.filter(move |u| u.0 == e).map(|u| u.1)
+        };
+        let consistent = |face: usize| {
+            self.face_edges(face).into_iter().all(|e| {
+                let faces = self.edge_faces()[e].iter();
+                let mine = faces.filter(|&&f| self.faces[f].solid == solid);
+                let all: Vec<bool> = mine.flat_map(|&f| ways(f, e)).collect();
+                let forward = all.iter().filter(|&&w| w).count();
+                forward.abs_diff(all.len() - forward) <= 1 && (e != edge || all.len() <= 4)
+            })
+        };
+        // The face lies to the left of its use of an edge, and not to the right.
+        let wound = |face: usize, e: usize, forward: bool| -> Option<bool> {
+            let (ed, surface) = (&self.edges[e], &self.faces[face].surface);
+            let (t0, t1) =
+                edge_interval(&ed.curve, ed.start, ed.end, ed.same_sense, ed.is_closed());
+            let (t, h) = (0.5 * (t0 + t1), 1e-6 * (t1 - t0));
+            let along = geom::unit(geom::sub(ed.curve.value(t + h), ed.curve.value(t - h)))?;
+            let point = ed.curve.value(t);
+            let foot = surface.parameters(point, None)?;
+            let left = geom::cross(self.face_normal(face, foot.0, foot.1)?, along);
+            let step = 1e-4 * self.face_bounds(face).diagonal().max(1e-9);
+            let on_face = |side: f64| {
+                let off = geom::add(point, geom::scale(left, side * step));
+                let (u, v) = surface.parameters(off, Some(foot))?;
+                Some(self.domain(face)?.contains(u, v))
+            };
+            let side = if forward { 1.0 } else { -1.0 };
+            Some(on_face(side)? && !on_face(-side)?)
+        };
+        // A seam's two uses fit either winding; the seam face's other edges tell.
+        let wound_right = |face: usize| {
+            let uses = self.faces[face].loops.iter().flat_map(|l| &l.edges);
+            uses.copied()
+                .filter(|&(e, way)| !ways(face, e).any(|w| w != way))
+                .all(|(e, way)| wound(face, e, way) == Some(true))
+        };
+        self.faces[seam].solid == solid
+            && [seam, other]
+                .into_iter()
+                .all(|f| self.faces[f].surface.chart().is_none() && consistent(f) && wound_right(f))
     }
 
     /// The face's outward normal at (u, v): the surface normal, flipped for a reversed face.

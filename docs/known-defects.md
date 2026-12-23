@@ -1,8 +1,10 @@
 # Known defects
 
-All 50 archived `rust-wrong` verdicts below remain **open**. Snapshots pin the current
-output so changes are reviewed; they do not make these defects accepted behaviour. Each
-link gives the original verdict, scope, evidence and source commit. Related manifestations
+These are the 50 `rust-wrong` verdicts from the comparison with Python quiddity. There is no
+record of a recheck since that comparison ended, so some may be fixed. The `tests/fixtures/`
+ledgers they name have been removed; the paths identify the original entries only. Defects
+found since are in the [issues](https://github.com/pzfreo/quiddity/issues). Each link
+gives the original verdict, scope, evidence and source commit. Related manifestations
 remain separate so none of the archived findings is lost.
 
 | Open defect | Scope | Evidence |
