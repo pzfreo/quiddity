@@ -8,7 +8,7 @@
 
 use super::brep::Part;
 use super::geom::{self, Bounds, Curve, Surface, V3};
-use super::nurbs;
+use super::nurbs::{self, Bezier};
 use super::sampling::rational_pieces;
 
 /// The angle between neighbouring samples' directions, as `tessellate`'s angular tolerance.
@@ -77,17 +77,14 @@ impl Part {
     }
 }
 
-/// Distances to one face: to its surface by Newton steps from the nearest of its grid
-/// samples (each with its surface parameters), and to its edges, starting with the one whose
-/// sample is nearest.
+/// Distances to one face: to its surface by Newton steps from the nearest of its grid samples
+/// (each with its surface parameters), and to its edges, from the nearest of their samples.
 pub struct FaceProbe<'a> {
     part: &'a Part,
     face: usize,
     edge_tree: KdTree,
-    /// Each edge sample's place in `edges` and its curve parameter.
-    edge_at: Vec<(usize, f64)>,
-    /// Each edge, where its curve starts and a box that holds it.
-    edges: Vec<(usize, f64, Bounds)>,
+    /// Each edge's curve in pieces, each with a box that holds it.
+    edges: Vec<(usize, Vec<(Bounds, Bezier)>)>,
     grid_tree: KdTree,
     grid_at: Vec<(f64, f64)>,
 }
@@ -95,31 +92,16 @@ pub struct FaceProbe<'a> {
 impl<'a> FaceProbe<'a> {
     pub fn new(part: &'a Part, face: usize) -> Self {
         const PER_EDGE: usize = 64;
-        let (mut points, mut edge_at) = (Vec::new(), Vec::new());
+        let mut points = Vec::new();
         let mut edges = Vec::new();
         for e in part.face_edges(face) {
             let curve = &part.edges[e].curve;
             let (t0, t1) = part.edge_interval(e);
             for k in 0..=PER_EDGE {
-                let t = t0 + (t1 - t0) * k as f64 / PER_EDGE as f64;
-                points.push(curve.value(t));
-                edge_at.push((edges.len(), t));
+                points.push(curve.value(t0 + (t1 - t0) * k as f64 / PER_EDGE as f64));
             }
-            // With positive weights a piece lies in the hull of its control points; otherwise
-            // nothing bounds it, and `edge_distance` is asked every time.
-            let mut bounds = Bounds::empty();
-            for h in rational_pieces(curve, (t0, t1))
-                .iter()
-                .flat_map(|b| b.iter())
-            {
-                if h[3] > 0.0 {
-                    bounds.add([h[0] / h[3], h[1] / h[3], h[2] / h[3]]);
-                } else {
-                    bounds.add([f64::NEG_INFINITY; 3]);
-                    bounds.add([f64::INFINITY; 3]);
-                }
-            }
-            edges.push((e, t0, bounds));
+            let pieces = rational_pieces(curve, (t0, t1));
+            edges.push((e, pieces.into_iter().map(|b| (hull(&b), b)).collect()));
         }
         let edge_tree = KdTree::new(&points);
         let (mut points, mut grid_at) = (Vec::new(), Vec::new());
@@ -141,7 +123,6 @@ impl<'a> FaceProbe<'a> {
             part,
             face,
             edge_tree,
-            edge_at,
             edges,
             grid_tree: KdTree::new(&points),
             grid_at,
@@ -162,22 +143,35 @@ impl<'a> FaceProbe<'a> {
                 .contains(u, v)
                 .then(|| geom::dist(q, surface.value(u, v)))
         });
-        let mut best = on_surface.unwrap_or(f64::INFINITY);
         if self.edges.is_empty() {
-            return best;
+            return on_surface.unwrap_or(f64::INFINITY);
         }
         // The nearest sample can lie on another edge than the nearest point: two edges share
-        // their corner's sample, and a long edge's samples are far apart. So it only says where
-        // to start, and every edge whose box is nearer than the best so far is measured.
-        let (first, t) = self.edge_at[self.edge_tree.nearest(q).0];
-        let others = (0..self.edges.len()).filter(|&i| i != first);
-        for (i, t) in std::iter::once((first, t)).chain(others.map(|i| (i, self.edges[i].1))) {
-            let (e, _, bounds) = &self.edges[i];
-            if geom::dist(q, clamped(q, bounds)) < best {
-                let d = self.part.edge_distance(*e, q, t);
-                if d.is_nan() || d < best {
-                    best = d;
+        // their corner's sample, and a long edge's samples are far apart. So its distance is only
+        // a start, and every piece whose box is nearer than the best so far is measured.
+        let mut best = self.edge_tree.nearest(q).1;
+        if best == f64::INFINITY {
+            return f64::NAN; // the point or the edges aren't finite
+        }
+        if let Some(d) = on_surface
+            && d < best
+        {
+            best = d;
+        }
+        for (e, pieces) in &self.edges {
+            let mut near = pieces
+                .iter()
+                .filter(|(b, _)| gap(q, b) < best)
+                .map(|(_, b)| b);
+            if matches!(
+                self.part.edges[*e].curve,
+                Curve::Line { .. } | Curve::Circle { .. }
+            ) {
+                if near.next().is_some() {
+                    best = best.min(self.part.edge_distance(*e, q, 0.0));
                 }
+            } else {
+                best = nurbs::nearest_of(near, q, best);
             }
         }
         best
@@ -209,14 +203,33 @@ impl Part {
                     to(lo).min(to(hi))
                 }
             }
-            _ => nurbs::nearest_of(&rational_pieces(curve, (lo, hi)), q, to(t.clamp(lo, hi))),
+            _ => {
+                let pieces = rational_pieces(curve, (lo, hi));
+                nurbs::nearest_of(pieces.iter(), q, to(t.clamp(lo, hi)))
+            }
         }
     }
 }
 
-/// The point of the box nearest *q*.
-fn clamped(q: V3, b: &Bounds) -> V3 {
-    std::array::from_fn(|k| q[k].max(b.min[k]).min(b.max[k]))
+/// The distance from *q* to the box, 0 inside it.
+fn gap(q: V3, b: &Bounds) -> f64 {
+    let nearest = std::array::from_fn(|k| q[k].max(b.min[k]).min(b.max[k]));
+    geom::dist(q, nearest)
+}
+
+/// A box that holds the piece: its control points', as it lies in their hull if every weight is
+/// positive. All of space otherwise, so that the piece is never passed over.
+fn hull(piece: &Bezier) -> Bounds {
+    let mut bounds = Bounds::empty();
+    for h in piece.iter() {
+        if h[3] > 0.0 {
+            bounds.add([h[0] / h[3], h[1] / h[3], h[2] / h[3]]);
+        } else {
+            bounds.add([f64::NEG_INFINITY; 3]);
+            bounds.add([f64::INFINITY; 3]);
+        }
+    }
+    bounds
 }
 
 /// The angle between the directions a→m and m→b (zero if either is degenerate: shorter than
@@ -437,6 +450,36 @@ mod tests {
             assert_eq!(tree.nearest(q), brute);
         }
         assert_eq!(fit_distance(&points, &points), Some(0.0));
+    }
+
+    /// A quarter circle of radius 5 about the origin, seen from 3 and 9 mm out: with weights
+    /// whose products vanish, and with one that isn't positive, which bounds nothing.
+    #[test]
+    fn a_piece_with_tiny_or_bad_weights_is_not_passed_over() {
+        let w = 0.5f64.sqrt();
+        let arc = |s: f64, w: f64| {
+            let ctrl = [
+                [5.0, 0.0, 0.0, 1.0],
+                [5.0, 5.0, 0.0, 1.0],
+                [0.0, 5.0, 0.0, 1.0],
+            ];
+            let weigh = |h: [f64; 4], w: f64| h.map(|x| x * w);
+            Bezier::quadratic([weigh(ctrl[0], s), weigh(ctrl[1], s * w), weigh(ctrl[2], s)])
+        };
+        for k in [3.0, 9.0] {
+            let q = [k * w, k * w, 0.0];
+            let end = geom::dist(q, [5.0, 0.0, 0.0]);
+            for s in [1.0, 1e-170] {
+                let d = nurbs::nearest_of([arc(s, w)].iter(), q, end);
+                assert!(
+                    (d - (k - 5.0).abs()).abs() < 1e-10,
+                    "{d} from {k}, weights {s}"
+                );
+            }
+            let bad = arc(1.0, -w);
+            assert_eq!(gap([k, 1e3, -1e3], &hull(&bad)), 0.0);
+            assert!(nurbs::nearest_of([bad].iter(), q, end).is_nan());
+        }
     }
 
     /// An arc's samples, symmetric so that its two middle samples are equally far from the

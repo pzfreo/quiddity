@@ -190,13 +190,14 @@ impl Bezier {
         Bezier { points, len: 3 }
     }
 
-    /// The piece seen from *q*, which becomes the origin.
+    /// The piece seen from *q*, which becomes the origin, its largest weight 1: products of two
+    /// tiny weights would vanish.
     fn seen_from(&self, q: V3) -> Bezier {
+        let heaviest = self.iter().map(|h| h[3]).fold(0.0, f64::max);
         let mut out = *self;
         for h in &mut out.points[..self.len] {
-            for k in 0..3 {
-                h[k] -= q[k] * h[3];
-            }
+            let w = h[3] / heaviest;
+            *h = std::array::from_fn(|k| h[k] / heaviest - q.get(k).map_or(0.0, |x| x * w));
         }
         out
     }
@@ -240,20 +241,27 @@ impl Bezier {
     }
 }
 
-/// The least distance from *q* to a curve given in rational Bézier pieces of positive weights,
-/// where *best* is the distance to one of its points. Every piece is halved until it holds a
+/// The least distance from *q* to rational Bézier pieces of positive weights, or *best* if none
+/// is nearer. Every piece is halved until it holds a
 /// nearer point, or is proven to hold none nearer by more than 1e-12 of the distance from *q* to
 /// the farthest control point, so no minimum can be missed. NaN if a piece can't be settled, or has
 /// a weight that isn't positive, whose control points bound nothing.
-pub(crate) fn nearest_of(pieces: &[Bezier], q: V3, mut best: f64) -> f64 {
+pub(crate) fn nearest_of<'a>(
+    pieces: impl Iterator<Item = &'a Bezier>,
+    q: V3,
+    mut best: f64,
+) -> f64 {
     // A halving also halves the control polygon, once the weights are even: about 45 reach the
     // tolerance, and the rest are for strongly weighted pieces.
     const MAX_HALVINGS: usize = 200;
-    if !pieces.iter().all(|b| b.iter().all(|h| h[3] > 0.0)) {
-        return f64::NAN;
-    }
     let off = |h: &[f64; 4]| geom::norm([h[0], h[1], h[2]]) / h[3];
-    let mut open: Vec<(Bezier, usize)> = pieces.iter().map(|b| (b.seen_from(q), 0)).collect();
+    let mut open: Vec<(Bezier, usize)> = Vec::new();
+    for piece in pieces {
+        if !piece.iter().all(|h| h[3] > 0.0) {
+            return f64::NAN;
+        }
+        open.push((piece.seen_from(q), 0));
+    }
     let far = open
         .iter()
         .flat_map(|(b, _)| b.iter().map(off))

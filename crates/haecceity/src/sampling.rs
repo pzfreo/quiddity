@@ -157,7 +157,8 @@ fn bezier_pieces<'a>(
     })
 }
 
-/// The curve over `interval` as rational Bézier pieces of positive weights.
+/// The curve over `interval` as rational Bézier pieces, at least one, of positive weights unless
+/// they underflow.
 pub(crate) fn rational_pieces(curve: &Curve, (a, b): (f64, f64)) -> Vec<Bezier> {
     let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
     let centre = match curve {
@@ -169,7 +170,15 @@ pub(crate) fn rational_pieces(curve: &Curve, (a, b): (f64, f64)) -> Vec<Bezier> 
             )];
         }
         Curve::Circle { frame, .. } | Curve::Ellipse { frame, .. } => frame.origin,
-        Curve::Nurbs(n) => return bezier_pieces(n, &n.breaks(), (lo, hi)).collect(),
+        Curve::Nurbs(n) => {
+            let breaks = n.breaks();
+            let pieces: Vec<Bezier> = bezier_pieces(n, &breaks, (lo, hi)).collect();
+            if pieces.is_empty() {
+                // Shorter than the parameter resolves: a point.
+                return bezier_pieces(n, &breaks, (lo, lo)).collect();
+            }
+            return pieces;
+        }
     };
     // Arcs of a quarter turn at most. The middle pole is where the end tangents meet, weighted by
     // the cosine of half the turn; an ellipse is a circle under an affine map, which keeps both.
