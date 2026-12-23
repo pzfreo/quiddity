@@ -640,3 +640,13 @@ Apache-2.0, written from dimensions by a standard-library Python script. A whole
 radius 5 with its centre 3 from the axis is revolved by SURFACE_OF_REVOLUTION; the face is its
 inner arc over 230 degrees, from z = -4 to the pole at z = 4 or to a plane at z = 2. The
 circle's reference direction is turned 200 degrees from the lower pole.
+
+## Spline sides closed in v, and in u
+
+`elliptic_bar_closed_v.step` and `bored_dome_closed_v.step`, with their `_u` controls (the same
+surface with u and v exchanged), are original Quiddity fixtures under Apache-2.0, written from
+dimensions by a standard-library Python script. The bar has semi-axes 20 and 12 and height 40;
+its side is one rational B-spline surface that runs 10 mm past both ends, has its seam edge a
+quarter turn from the surface's own seam, and is cut by a pocket x > 8, |y| < 3, 15 < z < 25.
+The dome is z = 30 (1 - (x² + y²)/225) above z = 0, with a round bore of radius 4 at x = 6
+right through it; its side runs past the rim, has no seam edge, and closes to a point at the top.

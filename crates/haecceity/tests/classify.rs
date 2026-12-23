@@ -5,6 +5,8 @@
 mod common;
 
 use haecceity::classify::{Classifier, State};
+use haecceity::cloud::FaceProbe;
+use haecceity::rays::RayCaster;
 use haecceity::read_step_file;
 use haecceity::step::read_step_file_placed;
 
@@ -188,4 +190,81 @@ fn a_surface_model_beside_the_solid_bounds_no_material() {
     assert_eq!(part.faces.len(), 2);
     assert_eq!(part.faces.iter().filter(|f| f.solid.is_none()).count(), 1);
     assert_eq!(Classifier::new(&part).classify([0.0, 0.0, 0.0]), State::In);
+}
+
+/// A spline side closed in v is trimmed across u (#858 B): material past the face's ends, or in
+/// a hole through it, is not on the face. Each solid is checked against its formula, as is its
+/// control with u and v exchanged.
+#[test]
+fn spline_side_closed_in_v_ends_at_its_edges() {
+    type Inside = fn([f64; 3]) -> bool;
+    let bar: Inside = |[x, y, z]| {
+        let pocket = x > 8.0 && y.abs() < 3.0 && z > 15.0 && z < 25.0;
+        (x / 20.0).powi(2) + (y / 12.0).powi(2) < 1.0 && z > 0.0 && z < 40.0 && !pocket
+    };
+    let dome: Inside = |[x, y, z]| {
+        z > 0.0 && z < 30.0 * (1.0 - (x * x + y * y) / 225.0) && (x - 6.0).hypot(y) > 4.0
+    };
+    // Each solid's box, and points off its side with their distances from it: the pocket's side
+    // edges x = 20 sqrt(1 - 9/144) are 3 to each side of the mouth's middle.
+    let gap = 20.0 * (1.0 - (1.0_f64 - 0.0625).sqrt());
+    let bar_far = [
+        ([20.0, 0.0, 45.0], 5.0),
+        ([20.0, 0.0, -7.0], 7.0),
+        ([20.0, 0.0, 20.0], gap.hypot(3.0)),
+    ];
+    let dome_far = [([0.0, 15.0, -4.0], 4.0)];
+    for (name, inside, lo, hi, far) in [
+        (
+            "elliptic_bar",
+            bar,
+            [-20.0, -12.0, 0.0],
+            [20.0, 12.0, 40.0],
+            &bar_far[..],
+        ),
+        (
+            "bored_dome",
+            dome,
+            [-15.0, -15.0, 0.0],
+            [15.0, 15.0, 30.0],
+            &dome_far[..],
+        ),
+    ] {
+        for closed in ["v", "u"] {
+            let file = format!("tests/fixtures/{name}_closed_{closed}.step");
+            let part = read_step_file(std::path::Path::new(&file)).unwrap();
+            let b = part.bounds();
+            for k in 0..3 {
+                assert!(
+                    (b.min[k] - lo[k]).abs() < 1e-6 && (b.max[k] - hi[k]).abs() < 1e-6,
+                    "{file}: {b:?}"
+                );
+            }
+            let probe = FaceProbe::new(&part, 0);
+            for &(p, d) in far {
+                let found = probe.distance(p);
+                assert!(
+                    (found - d).abs() < 1e-6,
+                    "{file}: {found} from {p:?}, not {d}"
+                );
+            }
+            let classifier = Classifier::for_solid(&part, 0);
+            let rays = RayCaster::for_solid(&part, 0);
+            let along = haecceity::geom::unit([0.6, -0.5, 0.62]).unwrap();
+            let around = haecceity::geom::Bounds {
+                min: [lo[0] - 5.0, lo[1] - 5.0, -12.0],
+                max: [hi[0] + 5.0, hi[1] + 5.0, hi[2] + 12.0],
+            };
+            for p in common::sample_points(&around, 400, 858) {
+                let state = classifier.classify(p);
+                let wrong = if inside(p) { State::Out } else { State::In };
+                assert!(state != wrong, "{file}: {p:?} is {state:?}");
+                let crossings = rays.crossing_count(p, along, 200.0);
+                assert!(
+                    crossings.is_none_or(|n| (n % 2 == 1) == inside(p)),
+                    "{file}: {crossings:?} crossings from {p:?}"
+                );
+            }
+        }
+    }
 }

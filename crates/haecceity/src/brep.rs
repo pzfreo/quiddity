@@ -1783,6 +1783,26 @@ impl Part {
                 let (u0, u1, v0, v1) = surface.domain();
                 let n = 12;
                 let h = (1e-6 * (u1 - u0), 1e-6 * (v1 - v0));
+                // A side that collapses to a point lies on the domain's boundary, which `holds`
+                // leaves to the edges; a cap closed by no edge there reaches it all the same.
+                let (ends_u, ends_v) = crate::mass::collapsed_ends(&f.surface);
+                let reached = |at: &dyn Fn(f64) -> (f64, f64)| {
+                    (0..64).any(|k| {
+                        let (u, v) = at((k as f64 + 0.5) / 64.0);
+                        domain.contains(u, v)
+                    })
+                };
+                let beside = |c: f64, lo: f64, hi: f64| c + 1e-4 * (lo + hi - 2.0 * c);
+                for u in ends_u.into_iter().flatten() {
+                    if reached(&|t| (beside(u, u0, u1), v0 + (v1 - v0) * t)) {
+                        out.push(f.surface.value(u, v0));
+                    }
+                }
+                for v in ends_v.into_iter().flatten() {
+                    if reached(&|t| (u0 + (u1 - u0) * t, beside(v, v0, v1))) {
+                        out.push(f.surface.value(u0, v));
+                    }
+                }
                 let mut held = Vec::new();
                 for i in 0..=n {
                     for j in 0..=n {

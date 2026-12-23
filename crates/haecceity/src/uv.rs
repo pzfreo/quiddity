@@ -98,7 +98,10 @@ impl FaceDomain {
         let (vmin, vmax) = self.v_range;
         let (umin, umax) = self.u_range;
         if pv && vmax - vmin >= TAU - 1e-9 {
-            if !pu || umax - umin >= TAU - 1e-9 {
+            if !pu {
+                return self.crossing_parity(v.rem_euclid(TAU), u, f64::INFINITY);
+            }
+            if umax - umin >= TAU - 1e-9 {
                 return true;
             }
             let u = umin + (u - umin).rem_euclid(TAU);
@@ -1999,13 +2002,14 @@ fn close_through_pole(surface: &Surface, pts: &mut Vec<(f64, f64)>, reversed: bo
     pts.push(first);
 }
 
-/// A B-spline face closed in u but not in v (a spline sphere), bounded by a single loop running
-/// once round u and nothing else, is the region on one side of that loop: close it along the
-/// side of constant v on the face's side of it, as [`close_through_pole`] does on a sphere (the
-/// left of a loop running +u on a forward face is +v), when that side collapses to a point.
-/// Otherwise the ray in +v would read the face as the region below the loop whichever side it
-/// lies on (#609: a spline cap above its rim was read as the rest of the sphere). *loops* are in
-/// the domain's scaled parameters, u turning once round 2π.
+/// A B-spline face closed in u but not in v (a spline sphere), or in v but not in u, with a
+/// single loop running once round that parameter (any others are holes), is the region on one
+/// side of that loop: close it along the side of the surface on the face's side of it, as
+/// [`close_through_pole`] does on a sphere (the left of a loop running +u on a forward face is
+/// +v, of one running +v is −u), when that side collapses to a point. Otherwise the ray across
+/// would read the face as the region below the loop whichever side it lies on (#609: a spline
+/// cap above its rim was read as the rest of the sphere). *loops* are in the domain's scaled
+/// parameters, the closed one turning once round 2π.
 fn close_through_collapsed_side(
     surface: &Surface,
     closed: (bool, bool),
@@ -2015,25 +2019,35 @@ fn close_through_collapsed_side(
     let Some(nurbs) = surface.chart() else {
         return;
     };
-    if !closed.0 || closed.1 {
+    if closed.0 == closed.1 {
         return;
     }
-    let [lp] = loops else { return };
-    let (Some(&first), Some(&last)) = (lp.points.first(), lp.points.last()) else {
+    // (Along the closed parameter, across it), whichever of u and v is closed.
+    let turned = |p: (f64, f64)| if closed.0 { p } else { (p.1, p.0) };
+    let ends = |lp: &UvLoop| Some((*lp.points.last()?, *lp.points.first()?));
+    let mut round = loops.iter_mut().filter_map(|lp| {
+        let (last, first) = ends(lp)?;
+        let (from, to) = (turned(last).0, turned(first).0);
+        ((from - to).abs() >= PI).then_some((lp, from, to, first))
+    });
+    let (Some((lp, from, to, first)), None) = (round.next(), round.next()) else {
         return;
     };
-    if (last.0 - first.0).abs() < PI {
+    let (u0, u1, v0, v1) = nurbs.domain();
+    let (across_u, across_v) = crate::mass::collapsed_ends(surface);
+    let (collapsed, range) = if closed.0 {
+        (across_v, [v0, v1])
+    } else {
+        (across_u, [u0, u1])
+    };
+    // The left of a loop running +v is −u.
+    let top = usize::from(((from > to) != reversed) == closed.0);
+    // A face cannot run to an open side, whatever its loop's written direction.
+    let Some(end) = [top, 1 - top].into_iter().find(|&k| collapsed[k].is_some()) else {
         return;
-    }
-    let (_, _, v0, v1) = nurbs.domain();
-    let top = (last.0 > first.0) != reversed;
-    let (_, ends) = crate::mass::collapsed_ends(surface);
-    let side = if top { ends[1] } else { ends[0] };
-    if side.is_none() {
-        return;
-    }
-    let v = if top { v1 } else { v0 };
-    lp.points.extend(periodic_line(last.0, first.0, v));
+    };
+    let side = periodic_line(from, to, range[end]);
+    lp.points.extend(side.into_iter().map(turned));
     lp.points.push(first);
 }
 
@@ -2289,6 +2303,32 @@ mod tests {
         let d = domain(vec![ring(0.0), ring(5.0)], (true, false));
         assert!(d.contains(1.0, 2.0) && d.contains(6.0, 2.0) && d.contains(-1.0, 2.0));
         assert!(!d.contains(1.0, -1.0) && !d.contains(1.0, 6.0));
+    }
+
+    #[test]
+    fn strip_closed_in_v_with_a_hole() {
+        // The strip u in [0, 1] round a full turn of v with a hole across the turn, and the same
+        // with u and v exchanged (#858 B).
+        let mut strip = periodic_line(0.0, TAU, 1.0);
+        strip.extend(periodic_line(TAU, 0.0, 0.0));
+        strip.push((0.0, 1.0));
+        let hole = [(6.1, 0.4), (6.5, 0.4), (6.5, 0.6), (6.1, 0.6), (6.1, 0.4)];
+        let flip = |l: &[(f64, f64)]| l.iter().map(|&(a, b)| (b, a)).collect::<Vec<_>>();
+        let closed_u = domain(vec![strip.clone(), hole.to_vec()], (true, false));
+        let closed_v = domain(vec![flip(&strip), flip(&hole)], (false, true));
+        for (u, v, on) in [
+            (0.5, 3.0, true),
+            (0.5, 0.0, false),
+            (0.5, 6.4, false),
+            (0.5, 6.4 - TAU, false),
+            (0.3, 0.0, true),
+            (0.7, 6.4, true),
+            (1.5, 3.0, false),
+            (-0.5, 3.0, false),
+        ] {
+            assert_eq!(closed_v.contains(u, v), on, "({u}, {v})");
+            assert_eq!(closed_u.contains(v, u), on, "({v}, {u})");
+        }
     }
 
     #[test]
