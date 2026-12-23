@@ -615,7 +615,11 @@ impl Part {
                         before.max_by(|a, b| a.0.total_cmp(&b.0)),
                         after.min_by(|a, b| a.0.total_cmp(&b.0)),
                     ];
-                    let from = |n: &Met| foot(&surface, spans, c, Some(n.1), None);
+                    // (The walk counts on past a seam.)
+                    let from = |n: &Met| {
+                        let within = wrap_closed(&surface, spans, n.1);
+                        foot(&surface, spans, c, Some(within), None)
+                    };
                     let off = |&(u, v): &(f64, f64)| {
                         let (u, v) = wrap_closed(&surface, spans, (u, v));
                         geom::dist(surface.value(u, v), c)

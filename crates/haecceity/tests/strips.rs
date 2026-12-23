@@ -1299,6 +1299,82 @@ fn a_lens_whose_feet_stop_beside_a_cut_is_published() {
     assert!(geom::dist(centre, [2.5, 150.0, 0.0]) < 1e-3, "{centre:?}");
 }
 
+/// The foil with a round edge turned about z almost all the way round, 6 mm from the axis, its skins'
+/// seam opposite the slit. The edges' corner is 0.005 mm off the skins' alike at both sides of the slit,
+/// so what is open cancels. At the far side the walk has counted the angle on past the seam: a foot
+/// sought from there, and not from the same place within the surface's range, was found on the other
+/// leg, and the ring was refused.
+#[test]
+fn a_slit_ring_with_its_seam_across_is_published() {
+    let mut check = Check::default();
+    let (r, k) = (6.0, 0.2 / 1.5 / 1f64.hypot(0.2));
+    let (a, b) = ([r, 0.0], [r - 1.0, 0.2]);
+    let skin = vec![a, [r + 40.0, -1.2], [r + 40.0, 1.4], b];
+    let back = vec![b, [b[0] - 0.2 * k, b[1] - k], [r - 0.2 * k, -k], a];
+    let round = std::f64::consts::TAU - 2e-7;
+    let turned = |[x, z]: [f64; 2], u: f64| [x * u.cos(), x * u.sin(), z];
+    let mut s = Step::default();
+    let knots = [(4, 0.0), (4, 1.0)];
+    let curve = |s: &mut Step, poles: &[[f64; 2]], u: f64| {
+        let poles: Vec<_> = poles.iter().map(|&p| turned(p, u)).collect();
+        s.spline(3, &poles, &[1.0; 4], &knots)
+    };
+    let corners = [[r, 0.005], b];
+    let ends = [0.0, round].map(|u| {
+        let [p, q] = corners.map(|c| s.vertex(turned(c, u)));
+        let mut lifted = [skin.clone(), back.clone()];
+        (lifted[0][0], lifted[1][3]) = (corners[0], corners[0]);
+        let [out, home] = lifted.map(|poles| curve(&mut s, &poles, u));
+        let edges = [s.edge(&p, &q, &out), s.edge(&q, &p, &home)];
+        ([p, q], edges)
+    });
+    let rails = [0, 1].map(|i| {
+        let [x, z] = corners[i];
+        let frame = s.frame([0.0, 0.0, z], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+        let circle = s.add(format!("CIRCLE('',{frame},{x:?})"));
+        s.edge(&ends[0].0[i], &ends[1].0[i], &circle)
+    });
+    let (origin, axis) = (s.point([0.0; 3]), s.direction([0.0, 0.0, 1.0]));
+    let axis = s.add(format!("AXIS1_PLACEMENT('',{origin},{axis})"));
+    let mut faces: Vec<_> = [&skin, &back]
+        .into_iter()
+        .enumerate()
+        .map(|(i, poles)| {
+            let swept = curve(&mut s, poles, 0.5 * round);
+            let skin = s.add(format!("SURFACE_OF_REVOLUTION('',{swept},{axis})"));
+            let uses = [
+                (rails[i].as_str(), true),
+                (ends[1].1[i].as_str(), true),
+                (rails[1 - i].as_str(), false),
+                (ends[0].1[i].as_str(), false),
+            ];
+            s.face(&skin, &[&uses], true)
+        })
+        .collect();
+    let [near, far] = [&ends[0].1, &ends[1].1];
+    let plane = s.plane([0.0; 3], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]);
+    faces.push(s.face(&plane, &[&[(&near[0], true), (&near[1], true)]], true));
+    let (sin, cos) = round.sin_cos();
+    let plane = s.plane([0.0; 3], [-sin, cos, 0.0], [cos, sin, 0.0]);
+    faces.push(s.face(&plane, &[&[(&far[1], false), (&far[0], false)]], true));
+    let part = s.solid(&faces, 1e-5);
+    // Pappus: ½∮ x² dz over the profile, times the angle.
+    let half = |poles: &[[f64; 2]]| {
+        let at = |t: f64| {
+            let [a, b, c, d] = [0, 1, 2, 3].map(|i| [poles[i][0], poles[i][1], 0.0]);
+            let (p, q, r) = (mix(a, b, t), mix(b, c, t), mix(c, d, t));
+            mix(mix(p, q, t), mix(q, r, t), t)
+        };
+        let step = |i: usize| (at(i as f64 / 2e4), at((i + 1) as f64 / 2e4));
+        let squares = |a: P, b: P| (a[0] * a[0] + a[0] * b[0] + b[0] * b[0]) / 3.0;
+        let ring = |(a, b): (P, P)| 0.5 * squares(a, b) * (b[1] - a[1]);
+        (0..20_000).map(|i| ring(step(i))).sum::<f64>()
+    };
+    let exact = round * (half(&skin) + half(&back));
+    let volume = part.solid_mass(0).map_or(f64::NAN, |m| m.0);
+    check.relative("slit ring", volume, exact, 1e-6);
+}
+
 /// A foil that only the exact sums close, turned and up to 10 m away: the same volume and centre in the
 /// part, to what the first sums are right to. They can close it elsewhere, for the walk is cut otherwise.
 #[test]
