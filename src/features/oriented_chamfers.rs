@@ -9,7 +9,7 @@ use super::body::BodyKey;
 use super::evidence::{self, EvidenceError, Occurrence};
 use super::placed::{Grid, Placed};
 use super::planes::{coordinates, linear_quad, normalized, unit_plane_normal};
-use super::policy::INTERIOR_PROBE_FRAC;
+use super::policy::{AXIS_ALIGNED_COS, INTERIOR_PROBE_FRAC};
 use crate::kernel::brep::{Arc, Part};
 use crate::kernel::classify::{Classifier, material_at};
 use crate::kernel::geom::{
@@ -300,6 +300,55 @@ fn leg_order(a: &(f64, V3, [f64; 2]), b: &(f64, V3, [f64; 2])) -> std::cmp::Orde
     py::tuple_order(&coordinates(a.1, 6), &coordinates(b.1, 6))
 }
 
+/// A reading before its body key is known: solid, record, bevel, whether that is a plain
+/// quadrilateral, and its two supports.
+type Found = (usize, OrientedChamfer, usize, bool, [usize; 2]);
+
+/// The cut corner of a plate whose rims are broken lies between its two side walls along the
+/// plate's axis, which is for `chamfers`, and between the two edge breaks across it. Those breaks
+/// are chamfers of the cut itself and square to each other, so they read as its supports, with
+/// legs of the cut's height instead of its width. Where `chamfers` has the reading the other way,
+/// between walls on principal planes, that one stands. Off those planes its box legs are wrong
+/// too, and nothing changes.
+fn drop_readings_across_cut_corners(ctx: &Context<'_>, found: &mut Vec<Found>) {
+    let part = ctx.part;
+    // The face's width across the reading's run.
+    let widths: Vec<f64> = found
+        .iter()
+        .map(|(_, record, bevel, ..)| {
+            unit_plane_normal(part, *bevel).map_or(f64::NAN, |normal| {
+                let (lo, hi) = part.extent_along(&[*bevel], cross(record.run, normal));
+                hi - lo
+            })
+        })
+        .collect();
+    // A support that is a narrower chamfer resting on this very face.
+    let edge_break = |support: usize, bevel: usize, width: f64| {
+        found
+            .iter()
+            .zip(&widths)
+            .any(|(f, &w)| f.2 == support && f.4.contains(&bevel) && w < width - COORD_FLOOR)
+    };
+    let across: Vec<bool> = found
+        .iter()
+        .zip(&widths)
+        .map(|(f, &width)| f.4.iter().all(|&s| edge_break(s, f.2, width)))
+        .collect();
+    if !across.contains(&true) {
+        return;
+    }
+    let plain = super::chamfers::exact_planar_runs(ctx);
+    let mut across = across.into_iter();
+    found.retain(|(_, record, bevel, ..)| {
+        // The two runs are square to each other, to the angle an axis letter allows.
+        let square = (1. - AXIS_ALIGNED_COS * AXIS_ALIGNED_COS).sqrt();
+        !(across.next() == Some(true)
+            && plain
+                .iter()
+                .any(|&(face, axis)| face == *bevel && record.run[axis].abs() <= square))
+    });
+}
+
 internal_entry! {
 /// Panics unless `0 < max_leg_frac < 1`.
 pub fn discover(
@@ -389,6 +438,7 @@ pub fn discover(
             .iter()
             .any(|&f| bevels.contains(&f) && area(f) < area(bevel))
     });
+    drop_readings_across_cut_corners(ctx, &mut found);
     // Body keys need every solid's exact mass, so they are only computed for parts with records.
     let keys = if found.is_empty() {
         vec![]
