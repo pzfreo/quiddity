@@ -3861,13 +3861,23 @@ fn dedup_consecutive(polygon: &mut Vec<BNode>, along: &dyn Fn(&BNode, &BNode) ->
 
 /// Twice the signed area of a closed polygon.
 fn signed_area(polygon: &[BNode]) -> f64 {
-    let n = polygon.len();
-    (0..n)
-        .map(|i| {
-            let (a, b) = (polygon[i].uv, polygon[(i + 1) % n].uv);
-            a.0 * b.1 - b.0 * a.1
-        })
-        .sum()
+    let Some((anchor, tail)) = polygon.split_first() else {
+        return 0.;
+    };
+    let (u0, v0) = anchor.uv;
+    let Some((first, rest)) = tail.split_first() else {
+        return 0.;
+    };
+    // A fan about the first vertex: the closing term and first term are
+    // zero. Translate and reuse each point, without a modulo per edge.
+    let (mut x, mut y) = (first.uv.0 - u0, first.uv.1 - v0);
+    let mut twice = 0.;
+    for node in rest {
+        let (u, v) = (node.uv.0 - u0, node.uv.1 - v0);
+        twice += x * v - u * y;
+        (x, y) = (u, v);
+    }
+    twice
 }
 
 /// Whether `p` lies inside the closed polygon, by crossing parity.
@@ -3897,9 +3907,14 @@ fn outer_and_holes(
     }
     // The largest by area in parameter space; the first of equals.
     let mut outer = 0;
-    for (i, lp) in closed.iter().enumerate() {
-        if signed_area(lp).abs() > signed_area(&closed[outer]).abs() {
-            outer = i;
+    if closed.len() > 1 {
+        let mut largest = signed_area(&closed[0]).abs();
+        for (i, lp) in closed.iter().enumerate().skip(1) {
+            let area = signed_area(lp).abs();
+            if area > largest {
+                largest = area;
+                outer = i;
+            }
         }
     }
     let outer_loop = closed.remove(outer);
