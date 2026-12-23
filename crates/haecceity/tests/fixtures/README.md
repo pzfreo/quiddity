@@ -640,3 +640,14 @@ Apache-2.0, written from dimensions by a standard-library Python script. A whole
 radius 5 with its centre 3 from the axis is revolved by SURFACE_OF_REVOLUTION; the face is its
 inner arc over 230 degrees, from z = -4 to the pole at z = 4 or to a plane at z = 2. The
 circle's reference direction is turned 200 degrees from the lower pole.
+
+## Probes beside curved faces whose turning points are not known
+
+`spline_dome_block.step`, `spline_round_bar.step`, `hexagon_socket_straight.step` and
+`hexagon_socket_turned.step` are original Quiddity fixtures under Apache-2.0, written from
+dimensions by a standard-library Python script. The dome is a 40 x 20 mm block under one
+biquadratic B-spline face, z = 10 + 1e-4 x (40 - x) y (20 - y). The bar has radius 15 and height
+40; its round side is one rational B-spline surface, closed in u. The socket parts have a collar of
+radius 12 with a 2 mm rounded rim, and on it a chamfered head of radius 6 with a hexagon socket, 6 mm
+across corners and 8 mm deep: in line with the collar, or turned 7 degrees from it, that part then
+turned and moved about 2 m from the origin.

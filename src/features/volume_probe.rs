@@ -191,6 +191,21 @@ mod tests {
     }
 
     #[test]
+    fn a_hexagon_socket_is_found_whichever_way_its_head_stands() {
+        // A chamfered head with a blind socket stands on a round-rimmed collar, first in line
+        // with it, then 7 degrees off (and the whole part turned and moved 2 m). There the
+        // chamfer's cone and the rim's torus have different axes, and both reach the socket.
+        for name in ["hexagon_socket_straight.step", "hexagon_socket_turned.step"] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("crates/haecceity/tests/fixtures")
+                .join(name);
+            let part = crate::read_step_file(&path).unwrap();
+            let features = crate::features::recognise(&part);
+            assert_eq!(features.section_recesses.len(), 1, "{name}");
+        }
+    }
+
+    #[test]
     fn repeated_prism_questions_are_measured_once_with_the_same_features() {
         for (name, uncached, cached) in [
             ("golden_blind_pockets_and_pocket_patterns.step", 12, 6),
