@@ -651,3 +651,11 @@ biquadratic B-spline face, z = 10 + 1e-4 x (40 - x) y (20 - y). The bar has radi
 radius 12 with a 2 mm rounded rim, and on it a chamfered head of radius 6 with a hexagon socket, 6 mm
 across corners and 8 mm deep: in line with the collar, or turned 7 degrees from it, that part then
 turned and moved about 2 m from the origin.
+
+`spline_spike_block.step`, `two_humps_one_cut_open.step`, `dome_with_opening.step`,
+`arch_with_pocket.step` and `leaning_lead_in_socket.step` come from the same script and licence.
+They are 40 x 20 mm blocks under one B-spline face: with a spike 0.6 mm wide; with two equal humps,
+the first cut open by a 7 x 8 mm opening right through; under the same dome with a 14 x 5 mm opening
+through it; and under z = 10 + 0.01 x (40 - x) with a 12 x 6 mm pocket down to z = 5. The last is a
+head of radius 10 with a hexagon socket, 8 mm across corners, whose conical lead-in leans by one
+degree.

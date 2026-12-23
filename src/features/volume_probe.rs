@@ -206,6 +206,30 @@ mod tests {
     }
 
     #[test]
+    fn an_opening_cut_through_a_curved_face_is_found() {
+        // The probe fills the opening, whose rim lies on the probe's own walls: the surface runs
+        // through it, but the face has its hole there. The lead-in leans by one degree.
+        for (name, cuts, recesses) in [
+            ("dome_with_opening.step", 1, 0),
+            ("arch_with_pocket.step", 0, 1),
+            ("leaning_lead_in_socket.step", 0, 1),
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("crates/haecceity/tests/fixtures")
+                .join(name);
+            let features = crate::features::recognise(&crate::read_step_file(&path).unwrap());
+            assert_eq!(
+                (
+                    features.prismatic_through_cuts.len(),
+                    features.section_recesses.len()
+                ),
+                (cuts, recesses),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn repeated_prism_questions_are_measured_once_with_the_same_features() {
         for (name, uncached, cached) in [
             ("golden_blind_pockets_and_pocket_patterns.step", 12, 6),

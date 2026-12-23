@@ -8,8 +8,11 @@ use geom::{add, cross, dot, norm, scale, sub, unit};
 
 /// Patches one question may look at.
 const MAX_PATCHES: usize = 4096;
+/// Sides of a prism to test against, each on its own.
+const MAX_SIDES: usize = 64;
 
 /// The probe's hull as its points and the ranges they span along its own face normals.
+#[derive(Clone)]
 pub(super) struct Hull {
     points: Vec<V3>,
     slabs: Vec<Slab>,
@@ -26,17 +29,31 @@ impl Hull {
         let mut slabs: Vec<Slab> = Vec::new();
         let points = match probe {
             Probe::Box(b) => corners(b),
-            Probe::Prism(p) => p
-                .segments()
-                .flat_map(|(a, _)| {
-                    let (u, v) = p.across();
-                    [p.lo, p.hi].map(|h| {
-                        let mut q = [h; 3];
-                        (q[u], q[v]) = (a[0], a[1]);
-                        q
+            Probe::Prism(p) => {
+                let (u, v) = p.across();
+                let points: Vec<V3> = p
+                    .segments()
+                    .flat_map(|(a, _)| {
+                        [p.lo, p.hi].map(|h| {
+                            let mut q = [h; 3];
+                            (q[u], q[v]) = (a[0], a[1]);
+                            q
+                        })
                     })
-                })
-                .collect(),
+                    .collect();
+                // Its own sides, unless they are the many chords of a curve.
+                if points.len() <= 2 * MAX_SIDES {
+                    for (a, b) in p.segments() {
+                        let mut n = [0.; 3];
+                        (n[u], n[v]) = (b[1] - a[1], a[0] - b[0]);
+                        if let Some(n) = unit(n) {
+                            let (lo, hi) = extent(&points, n);
+                            slabs.push((n, lo, hi));
+                        }
+                    }
+                }
+                points
+            }
             Probe::Solid(rays) => match planar_slabs(rays) {
                 Some(planes) => {
                     slabs = planes;
@@ -60,7 +77,12 @@ impl Hull {
                             slabs.push((frame.z, lo, hi));
                         }
                     }
-                    corners(&own_box(probe))
+                    // Extremes of a spline face are searched for, so may fall short.
+                    corners(&if exact {
+                        own_box(probe)
+                    } else {
+                        probe.bounds()
+                    })
                 }
             },
         };
@@ -83,15 +105,60 @@ impl Hull {
 }
 
 impl Hull {
+    /// Directions, each with the range of the probe's points along it.
+    pub(super) fn slabs(&self) -> &[Slab] {
+        &self.slabs
+    }
+
+    /// Each slab's two walls (its high one or its low one), those of the narrowest first.
+    pub(super) fn walls_by_width(&self) -> Vec<(usize, bool)> {
+        let width = |&i: &usize| self.slabs[i].2 - self.slabs[i].1;
+        let mut order: Vec<usize> = (0..self.slabs.len()).collect();
+        order.sort_by(|a, b| width(a).total_cmp(&width(b)));
+        order
+            .into_iter()
+            .flat_map(|i| [(i, false), (i, true)])
+            .collect()
+    }
+
+    /// Moves a wall out of the way, and gives the slab it was in. Its points then no longer
+    /// bound the hull: only its slabs do.
+    pub(super) fn open(&mut self, at: usize, high: bool) -> Slab {
+        let kept = self.slabs[at];
+        if high {
+            self.slabs[at].2 = f64::INFINITY;
+        } else {
+            self.slabs[at].1 = f64::NEG_INFINITY;
+        }
+        kept
+    }
+
+    pub(super) fn restore(&mut self, at: usize, slab: Slab) {
+        self.slabs[at] = slab;
+    }
+
     /// Whether a convex shape, by its range along a direction, lies outside the drawn-in hull:
     /// apart from it along one of the hull's own directions or along *n*.
-    fn misses(&self, range: &dyn Fn(V3) -> (f64, f64), n: Option<V3>, inset: f64) -> bool {
+    pub(super) fn misses(
+        &self,
+        range: &dyn Fn(V3) -> (f64, f64),
+        n: Option<V3>,
+        inset: f64,
+    ) -> bool {
         let apart = |n: V3, (lo, hi): (f64, f64)| {
             let (a, b) = range(n);
             b <= lo + inset || a >= hi - inset
         };
         self.slabs.iter().any(|&(d, lo, hi)| apart(d, (lo, hi)))
             || n.is_some_and(|n| apart(n, extent(&self.points, n)))
+    }
+
+    /// Whether a point lies inside every drawn-in wall.
+    pub(super) fn holds(&self, p: V3, inset: f64) -> bool {
+        self.slabs.iter().all(|&(n, lo, hi)| {
+            let d = dot(p, n);
+            lo + inset < d && d < hi - inset
+        })
     }
 
     /// How deep a shape reaches past the drawn-in hull's nearer side along *n*.
@@ -140,7 +207,7 @@ struct Patch {
     trim: Vec<u32>,
 }
 
-type Net = Vec<Vec<[f64; 4]>>;
+pub(super) type Net = Vec<Vec<[f64; 4]>>;
 
 /// The spline's Bézier pieces whose hulls come into the drawn-in probe, with their parameters.
 pub(super) fn pieces(
@@ -356,13 +423,7 @@ pub(super) fn reach(
         if trim.is_empty() && !on {
             continue;
         }
-        if spare == 0.
-            && on
-            && hull.slabs.iter().all(|&(n, lo, hi)| {
-                let d = dot(centre, n);
-                lo + inset < d && d < hi - inset
-            })
-        {
+        if spare == 0. && on && hull.holds(centre, inset) {
             return None;
         }
         held.merge(&within);
@@ -420,7 +481,7 @@ pub(super) fn volume(b: &Bounds) -> f64 {
     (0..3).map(|k| (b.max[k] - b.min[k]).max(0.)).product()
 }
 
-fn transpose<T: Copy>(rows: &[Vec<T>]) -> Vec<Vec<T>> {
+pub(super) fn transpose<T: Copy>(rows: &[Vec<T>]) -> Vec<Vec<T>> {
     (0..rows[0].len())
         .map(|j| rows.iter().map(|r| r[j]).collect())
         .collect()
@@ -454,7 +515,7 @@ fn bezier(ctrl: &[[f64; 4]], knots: &[f64]) -> Vec<[f64; 4]> {
 }
 
 /// One half of a Bézier row, by de Casteljau.
-fn half(row: &[[f64; 4]], side: usize) -> Vec<[f64; 4]> {
+pub(super) fn half(row: &[[f64; 4]], side: usize) -> Vec<[f64; 4]> {
     let mut d = row.to_vec();
     let n = d.len();
     let mut out = Vec::with_capacity(n);
@@ -474,7 +535,7 @@ fn half(row: &[[f64; 4]], side: usize) -> Vec<[f64; 4]> {
 }
 
 /// Whether a boundary segment comes into the rectangle, on any turn of a periodic parameter.
-fn meets([a, b]: Segment, (u, v): (Span, Span), periodic: (bool, bool)) -> bool {
+pub(super) fn meets([a, b]: Segment, (u, v): (Span, Span), periodic: (bool, bool)) -> bool {
     let turns = |p: bool| if p { -2..=2 } else { 0..=0 };
     turns(periodic.0).any(|i| {
         turns(periodic.1).any(|j| {

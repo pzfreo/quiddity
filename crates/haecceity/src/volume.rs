@@ -14,6 +14,7 @@
 //! can also use [`plate_panels`].
 
 mod curved;
+mod hollow;
 mod reach;
 
 use std::cell::Cell;
@@ -1108,6 +1109,9 @@ fn plate_panels(
 struct Free<'a> {
     /// Faces proved clear of the probe, left out altogether.
     clear: &'a [usize],
+    /// Whether the pass is one of two to be compared. Otherwise every face left, the probe's own
+    /// too, must have its turning heights known.
+    compared: bool,
     /// Which of the three ways round to lay the slices and the lines.
     turn: u8,
     /// The Bézier points of each spline piece near the probe. Both passes break at every
@@ -1157,7 +1161,11 @@ fn past_curved(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> Option<
     let hull = reach::Hull::of(probe);
     let inset = hull.inset(sb.diagonal());
     let proved = |f: &usize| matches!(reach::reach(rays.part, *f, &hull, inset, 0.), Some(None));
-    let clear: Vec<usize> = doubtful.iter().copied().filter(proved).collect();
+    let clear: Vec<usize> = doubtful
+        .iter()
+        .copied()
+        .filter(|f| proved(f) || hollow::hollow(rays.part, *f, &hull, inset))
+        .collect();
     let mut pieces: Vec<Vec<V3>> = Vec::new();
     for f in doubtful.iter().filter(|f| !clear.contains(f)) {
         if let Surface::Freeform { surface, .. } = &rays.part.faces[*f].surface {
@@ -1176,6 +1184,7 @@ fn past_curved(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> Option<
     let pass = |inset: f64, turn: u8| {
         let free = Free {
             clear: &clear,
+            compared: clear.len() < doubtful.len(),
             turn,
             pieces: &pieces,
         };
@@ -1207,7 +1216,15 @@ fn past_curved(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> Option<
             _ => Some(pass(0., turn)?[0]),
         });
     }
-    if limit == 0. {
+    // Both passes could miss the same turn of a face of the probe's own.
+    let turns = |r: &RayCaster<'_>| {
+        r.faces.iter().any(|&f| match &r.part.faces[f].surface {
+            Surface::Freeform { surface, .. } => !curved::planar(surface),
+            Surface::Plane { .. } | Surface::Cylinder { .. } | Surface::Sphere { .. } => false,
+            _ => true,
+        })
+    };
+    if limit == 0. || matches!(probe, Probe::Solid(p) if turns(p)) {
         return None;
     }
     // Whether the faces only cut a nick from a box: away from it the box is one piece without
@@ -1671,7 +1688,7 @@ fn measured_in_frame(
     };
     if members.is_empty() && !mine.curved_faces.is_empty() && !theirs.curved_faces.is_empty() {
         let known = curved::contacts(&mine, &theirs, frame, &mut hs, &mut widths);
-        if free.is_none() {
+        if !free.is_some_and(|f| f.compared) {
             known?;
         }
     }
@@ -1690,7 +1707,7 @@ fn measured_in_frame(
     let supported = !curved || !members.is_empty() || {
         let known = curved::heights(&mine, &theirs, frame.z, &mut hs)
             & curved::heights(&theirs, &mine, frame.z, &mut hs);
-        known || free.is_some()
+        known || free.is_some_and(|f| f.compared)
     };
     // Each spline piece's range of heights, and across the slices.
     let pieces: Vec<(Span, Span)> = free
@@ -3638,6 +3655,62 @@ pub(crate) mod tests {
                 assert!((v / expected - 1.).abs() < 1e-7, "{v} for {expected}");
             }
         }
+    }
+
+    /// A block as a probe, top down over the middle of the round bar's end at z = 40, its tip
+    /// *deep* below it.
+    fn upside_down(name: &str, tip: V3, deep: f64) -> crate::Part {
+        let turned = [
+            [1., 0., 0., -tip[0]],
+            [0., -1., 0., tip[1]],
+            [0., 0., -1., 40. - deep + tip[2]],
+        ];
+        fixture(name).transformed(&turned).unwrap()
+    }
+
+    #[test]
+    fn a_probe_with_a_spline_dome_of_its_own_is_not_read_as_empty() {
+        // The probe's dome dips into the bar's flat end; the bar's spline side is near, but
+        // clear. The first tip is flat enough for lines to pass beside it; the second is a spike
+        // 0.6 mm wide that a search for the probe's extremes can miss.
+        let part = fixture("spline_round_bar.step");
+        let body = Classifier::for_solid(&part, 0);
+        for (name, tip, deep) in [
+            ("spline_dome_block.step", [20., 10., 14.], 0.5),
+            ("spline_dome_block.step", [20., 10., 14.], 0.1),
+            ("spline_spike_block.step", [17.5, 8.5, 12.25], 1.),
+        ] {
+            let tool = upside_down(name, tip, deep);
+            let probe = Probe::Solid(RayCaster::for_solid(&tool, 0));
+            assert!(
+                common_volume(&body, &probe).is_none_or(|v| v > 0.),
+                "{name} {deep}"
+            );
+            assert!(!fills_at_most(&body, &probe, 0.), "{name} {deep}");
+        }
+    }
+
+    #[test]
+    fn a_hump_on_the_face_is_told_from_one_cut_away() {
+        // Two equal humps on one spline face, 11.875 high; an opening right through, with its
+        // rim on the walls of the first box, takes the top of the first. Above z = 11.6 the
+        // surface is in two pieces: one off the face, one on it.
+        let part = fixture("two_humps_one_cut_open.step");
+        let body = Classifier::for_solid(&part, 0);
+        let boxed = |x1, z0| {
+            Probe::Box(Bounds {
+                min: [8.5, 6., z0],
+                max: [x1, 14., 16.],
+            })
+        };
+        for z0 in [11.6, 5.] {
+            let opening = boxed(15.5, z0);
+            assert_eq!(common_volume(&body, &opening), Some(0.), "{z0}");
+            assert!(fills_at_most(&body, &opening, 0.), "{z0}");
+        }
+        let both = boxed(38., 11.6);
+        assert!(common_volume(&body, &both).is_none_or(|v| v > 1.));
+        assert!(!fills_at_most(&body, &both, 0.));
     }
 
     #[test]
