@@ -310,7 +310,14 @@ fn material_origin(part: &Part) -> Result<V3, FrameRefusal> {
     if !mass.is_finite() {
         return Err(FrameRefusal::NonfiniteGeometry);
     }
-    if mass <= COMPONENT_EPS {
+    // The centre's own volume means nothing for an open shell: it, and even its sign, turn with
+    // the part. The solids' volumes are measured from their vertices, which move with it. Where
+    // one is refused, nothing says that there is no material.
+    let volumes = (0..part.solids.len()).map(|solid| part.solid_mass(solid).map(|m| m.0));
+    if volumes
+        .sum::<Option<f64>>()
+        .is_some_and(|v| v <= COMPONENT_EPS)
+    {
         return Err(FrameRefusal::NoMaterial);
     }
     if !centre.iter().all(|c| c.is_finite()) {
