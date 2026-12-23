@@ -1,7 +1,7 @@
 # Turned outlines whose faces are level with a cylinder's end
 
 Original synthetic Apache-2.0 fixture for quiddity#880. No customer geometry is used.
-Nine turned bodies 150 mm apart. In each, flat faces lie level with the end of a wider cylinder,
+Ten turned bodies 150 mm apart. In each, flat faces lie level with the end of a wider cylinder,
 or an edge break away from it, so rounding used to decide whether they start a step:
 
 1. to 3. a 95 mm rim with a 1 mm chamfer round a recess 1, 0.5 and 2 mm deep: one 5 mm step;
@@ -10,7 +10,8 @@ or an edge break away from it, so rounding used to decide whether they start a s
 6. a hub 0.5 mm proud of the rim round it: a step of its own;
 7. a hub level with the sharp edge of the rim round it, where a 40 mm shaft starts;
 8. three blind holes whose floors are level with the start of a 5 mm end chamfer: no step there;
-9. the dished flange again, at the very end of the body.
+9. the dished flange again, at the very end of the body;
+10. a sunk hub that ends where the flange's 10 mm end chamfer starts: the flange is one 20 mm step.
 
 Made with build123d 0.11.0, then compressed with gzip:
 
@@ -35,6 +36,8 @@ parts = [
     turned((0, 0), (50, 0), (50, 10), (30, 10), (30, 43), (25, 48), (0, 48)) - [Rot(0, 0, a) * Pos(12, 0, 45.5) * Cylinder(3, 5) for a in (0, 120, 240)],
     # a dished flange with a sharp edge at the very end, level with the hub inside it
     turned((0, 0), (10, 0), (10, 24), (40, 24), (40, 30), (25, 27), (15, 27), (15, 30), (0, 30)),
+    # a 100 mm flange with a 10 mm end chamfer, and a hub in it that ends where the chamfer starts
+    turned((0, 0), (20, 0), (20, 30), (50, 30), (50, 40), (40, 50), (25, 50), (25, 35), (15, 35), (15, 40), (0, 40)),
 ]
 export_step(Compound(children=[Pos(150 * i, 0, 0) * p for i, p in enumerate(parts)]), "turned_outlines.step")
 ```

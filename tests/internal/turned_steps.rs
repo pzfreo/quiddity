@@ -70,6 +70,7 @@ fn faces_level_with_a_cylinders_end_read_the_same_in_every_position() {
         vec![(100., 10.), (40., 40.)],
         vec![(100., 10.), (60., 38.)],
         vec![(20., 24.), (80., 6.)],
+        vec![(40., 30.), (100., 20.)],
     ];
     expected.sort_by(|a, b| a.partial_cmp(b).unwrap());
     for f in readings(&part) {
