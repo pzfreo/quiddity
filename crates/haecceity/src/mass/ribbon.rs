@@ -516,9 +516,13 @@ impl Part {
             joined && ends.is_some_and(|(a, b)| near(a.ends.0, t0) && near(b.ends.1, t1))
         });
         let ts = match trim {
-            _ if let Some(walk) = walk => std::iter::once(walk.first()?.ends.0)
-                .chain(walk.iter().map(|p| p.ends.1))
-                .collect(),
+            // (An exact sum halves for itself. Far from the origin the walk is cut into hundreds of
+            // panels by its feet's round-off, and starting from them used up the solid's parts.)
+            _ if let Some(walk) = walk.filter(|_| exact.is_none()) => {
+                std::iter::once(walk.first()?.ends.0)
+                    .chain(walk.iter().map(|p| p.ends.1))
+                    .collect()
+            }
             Some(trim) => {
                 let mut ts = trim.nodes()?.to_vec();
                 if !forward {

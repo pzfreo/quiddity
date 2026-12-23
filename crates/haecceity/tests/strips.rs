@@ -99,6 +99,26 @@ impl Step {
         ))
     }
 
+    /// The Bézier arc through `points` swept `by`, its first parameter along the sweep.
+    fn swept_first(&mut self, points: &[P], by: P) -> String {
+        let rows = [[0.0; 3], by].map(|by| {
+            let row: Vec<_> = points
+                .iter()
+                .map(|&p| self.point(geom::add(p, by)))
+                .collect();
+            format!("({})", row.join(","))
+        });
+        let (degree, ones) = (points.len() - 1, list(&vec![1.0; points.len()]));
+        let ends = degree + 1;
+        self.add(format!(
+            "(BOUNDED_SURFACE() B_SPLINE_SURFACE(1,{degree},({}),.UNSPECIFIED.,.F.,.F.,.F.) \
+             B_SPLINE_SURFACE_WITH_KNOTS((2,2),({ends},{ends}),(0.0,1.0),(0.0,1.0),.UNSPECIFIED.) \
+             GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_SURFACE(({ones},{ones})) \
+             REPRESENTATION_ITEM('') SURFACE())",
+            rows.join(","),
+        ))
+    }
+
     fn edge(&mut self, a: &str, b: &str, curve: &str) -> String {
         self.add(format!("EDGE_CURVE('',{a},{b},{curve},.T.)"))
     }
@@ -984,7 +1004,9 @@ fn waved(
     built(profile, width, off, [[0.0; 2]; 2], wave, at, uncertainty)
 }
 
-/// Without a `wave` the edges are the profile's arcs as they are, moved to the loose corner.
+/// Without a `wave` the edges are the profile's arcs, moved to the loose corner, and `off[i]` moves
+/// the inner poles of the arc `i`'s in x and z, alike in both caps. Such an arc has
+/// no weights, and its face runs along y first.
 fn built(
     profile: &[Arc],
     width: f64,
@@ -1036,8 +1058,11 @@ fn built(
                     (arc[pole][0], arc[pole][1]) = (x * w, z * w);
                 }
                 if wave.is_empty() {
-                    let points: Vec<_> =
+                    let mut points: Vec<_> =
                         arc.iter().map(|p| [p[0] / p[2], y, p[1] / p[2]]).collect();
+                    for p in &mut points[1..degree] {
+                        *p = geom::add(*p, [off[i][0], 0.0, off[i][1]]);
+                    }
                     let weights: Vec<_> = arc.iter().map(|p| p[2]).collect();
                     let knots = [(degree + 1, 0.0), (degree + 1, 1.0)];
                     let curve = s.spline(degree, &points, &weights, &knots);
@@ -1053,11 +1078,15 @@ fn built(
             };
             caps[side].push(s.edge(&vertices[side][i], &vertices[side][j], &curve));
         }
+        let y_first = wave.is_empty() && off[i] != [0.0; 2];
         let surface = if degree == 1 {
             // Through the edges' own corners, between those of the two ends.
             let [a, b] = [i, j].map(|i| mix(vertex(i, 0), vertex(i, 1), 0.5));
             let out = [b[2] - a[2], 0.0, a[0] - b[0]];
             s.plane(a, out, [0.0, 1.0, 0.0])
+        } else if y_first {
+            let points: Vec<_> = arc.iter().map(|p| [p[0], 0.0, p[1]]).collect();
+            s.swept_first(&points, [0.0, width, 0.0])
         } else {
             let points: Vec<_> = arc
                 .iter()
@@ -1074,7 +1103,7 @@ fn built(
             (caps[0][i].as_str(), false),
         ];
         // Along the arc and then along y is into the solid.
-        faces.push(s.face(&surface, &[&round], degree == 1));
+        faces.push(s.face(&surface, &[&round], degree == 1 || y_first));
     }
     for (side, y) in sides.into_iter().enumerate() {
         let out = [0.0, 2.0 * side as f64 - 1.0, 0.0];
@@ -1671,5 +1700,33 @@ fn a_blade_whose_face_alone_is_wrong_is_right_or_refused() {
     let centroid = part.volume_centroid().map(|c| c.0);
     for published in [mass, centroid].into_iter().flatten() {
         check.relative("small blade", published, volume, 1e-4);
+    }
+}
+
+/// A bent sheet 0.02 mm thick, 1.6 m from the origin, one end's edges 0.009 mm off its face. There the
+/// walk of that end is cut into hundreds of panels by its feet's round-off: started from them, the
+/// exact sum ran out of parts, and the volume was 7e-5 off.
+#[test]
+fn exact_strips_do_not_start_from_the_panels_of_the_walk() {
+    let mut check = Check::default();
+    let (length, thick) = (20.0, 0.02);
+    let skin = |z: f64, x: [f64; 2]| arc(&[[x[0], z], [0.5 * length, z + 2.0], [x[1], z]], 1.0);
+    let end = |x: f64, z: [f64; 2]| arc(&[[x, z[0]], [x, 0.5 * thick], [x, z[1]]], 1.0);
+    let bow = [
+        skin(0.0, [0.0, length]),
+        end(length, [0.0, thick]),
+        skin(thick, [length, 0.0]),
+        end(0.0, [thick, 0.0]),
+    ];
+    let off = [[0.0; 2], [0.0; 2], [0.0; 2], [0.0127; 2]];
+    for far in [0.0, 1.0] {
+        let place: Placement = [
+            [1.0, 0.0, 0.0, 1300.0 * far],
+            [0.0, 1.0, 0.0, -910.0 * far],
+            [0.0, 0.0, 1.0, 390.0 * far],
+        ];
+        let part = built(&bow, 5.0, &off, [[0.0; 2]; 2], &[], Some(place), 1e-7);
+        let volume = part.solid_mass(0).map_or(f64::NAN, |m| m.0);
+        check.relative(&format!("{far}"), volume, 2.0, 1e-7);
     }
 }
