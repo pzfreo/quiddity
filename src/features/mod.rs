@@ -299,7 +299,7 @@ pub(crate) type Constituents = BTreeMap<&'static str, Vec<(Vec<usize>, Vec<usize
 
 /// The families whose constituent faces include the faces their proof consulted, as the
 /// evidence view publishes them ([`crate::evidence_view`]); pockets' come from reconciliation.
-const CONSULTING_FAMILIES: [&str; 8] = [
+pub(crate) const CONSULTING_FAMILIES: [&str; 8] = [
     "holes",
     "bosses",
     "angled_steps",
@@ -396,7 +396,7 @@ pub(crate) type RecessProjection = Option<
 
 /// `recognise` over one completed run.
 pub(crate) fn recognise_in(ctx: &Context<'_>, mut inventory: Inventory) -> Features {
-    let projection = project_recesses(ctx, &mut inventory);
+    let projection = published_recesses(ctx, &mut inventory);
     recognise_projected(ctx, inventory, projection)
 }
 
@@ -423,28 +423,6 @@ pub(crate) fn recognise_projected(
         Some(Ok(p)) => (p.section_recesses, p.refusals, p.patterns, None),
         Some(Err(e)) => (Vec::new(), Vec::new(), Vec::new(), Some(e)),
         None => (Vec::new(), Vec::new(), Vec::new(), None),
-    };
-    let unmeasured: BTreeSet<usize> = unmeasured_faces(ctx.part).into_iter().collect();
-    let (section_recesses, patterns) = if unmeasured.is_empty()
-        || !section_recesses.iter().any(|r| {
-            r.evidence()
-                .defining_faces()
-                .iter()
-                .any(|f| unmeasured.contains(f))
-        }) {
-        (section_recesses, patterns)
-    } else {
-        // Patterns name recesses by index; with a recess dropped they are dropped too.
-        let kept: Vec<_> = section_recesses
-            .into_iter()
-            .filter(|r| {
-                !r.evidence()
-                    .defining_faces()
-                    .iter()
-                    .any(|f| unmeasured.contains(f))
-            })
-            .collect();
-        (kept, Vec::new())
     };
     let defining = section_recesses
         .iter()
@@ -802,6 +780,25 @@ pub(crate) fn project_recesses(ctx: &Context<'_>, inventory: &mut Inventory) -> 
         _ => {}
     }
     inventory.physical.failures = failures;
+    projection
+}
+
+/// The projected section recesses to publish, in the recognition and in the evidence: those with
+/// every defining face measured.
+pub(crate) fn published_recesses(ctx: &Context<'_>, inventory: &mut Inventory) -> RecessProjection {
+    let mut projection = project_recesses(ctx, inventory);
+    if let Some(Ok(p)) = &mut projection {
+        let unmeasured: BTreeSet<usize> = unmeasured_faces(ctx.part).into_iter().collect();
+        let found = p.section_recesses.len();
+        p.section_recesses.retain(|r| {
+            let mut faces = r.evidence().defining_faces().iter();
+            !faces.any(|f| unmeasured.contains(f))
+        });
+        if p.section_recesses.len() < found {
+            // Patterns name recesses by index; with a recess dropped they are dropped too.
+            p.patterns.clear();
+        }
+    }
     projection
 }
 
@@ -1179,6 +1176,14 @@ fn inventory_in_with(
             })())
         })
         .unwrap_or(Ok(Default::default()))?;
+    // Reconciliation reads the evidence of the records that are kept, and of no others.
+    let pocket_occurrences = without_spring_claims(&defining, "pockets", pocket_occurrences);
+    let compatibility = passages
+        .iter()
+        .zip(compatibility)
+        .filter(|(passage, _)| keeps(&defining, "section_passages", passage))
+        .map(|(_, view)| view)
+        .collect();
     let evidence = reconcile::Evidence::with_passage_views(ctx, &pocket_occurrences, compatibility);
     let pockets = kept(&mut defining, "pockets", pocket_occurrences);
     let oriented_slots = kept(
@@ -1693,13 +1698,19 @@ fn kept<R>(kept: &mut Kept<'_>, family: &'static str, found: Vec<Occurrence<R>>)
 
 /// The faces of *part* whose geometry resolved but whose area and centroid `haecceity` cannot
 /// integrate (`Part::face_moments`), for example a cylinder bounded by one closed circle,
-/// whose extent along its axis is undefined. They are left out of recognition and published
+/// whose extent along its axis is undefined. (Moments that are only withheld, for their area
+/// is not the face's, leave it measured.) They are left out of recognition and published
 /// as `unmeasured_face_refusals`; faces of unresolved geometry are reported by the warnings
 /// and have their own handling.
 pub(super) fn unmeasured_faces(part: &Part) -> Vec<usize> {
     (0..part.faces.len())
         .filter(|&f| {
-            part.unresolved_faces().binary_search(&f).is_err() && part.face_moments(f).is_none()
+            #[cfg(test)]
+            if isolation::UNMEASURED.get() == Some(f) {
+                return true;
+            }
+            part.unresolved_faces().binary_search(&f).is_err()
+                && part.face_moments_unpublished(f).is_none()
         })
         .collect()
 }
@@ -1717,37 +1728,27 @@ const MOMENT_CONTEXT_FAMILIES: &[&str] = &["blends", "helical_springs"];
 fn without_spring_claims<R>(
     kept: &Kept<'_>,
     family: &str,
-    found: Vec<Occurrence<R>>,
+    mut found: Vec<Occurrence<R>>,
 ) -> Vec<Occurrence<R>> {
-    let found = if kept.unmeasured.is_empty() {
-        found
-    } else {
-        // Defining an unmeasured face always drops the occurrence. Consulting one drops it only
-        // where the family reads that face's area where a missing one does not already end
-        // the candidate (`blend_view::face_area` gives NaN, and `f64::min` ignores NaN).
-        let reads_context = MOMENT_CONTEXT_FAMILIES.contains(&family);
-        found
-            .into_iter()
-            .filter(|o| {
-                let hit = |f: &usize| kept.unmeasured.contains(f);
-                !(o.defining.iter().any(hit) || (reads_context && o.context.iter().any(hit)))
-            })
-            .collect()
-    };
-    if family == "helical_springs" {
-        return found;
-    }
-    let Some(springs) = kept.defining.get("helical_springs") else {
-        return found;
-    };
+    found.retain(|o| keeps(kept, family, o));
     found
-        .into_iter()
-        .filter(|o| {
-            !springs
-                .iter()
-                .any(|faces| o.defining.iter().any(|f| faces.binary_search(f).is_ok()))
-        })
-        .collect()
+}
+
+/// Whether [`without_spring_claims`] keeps an occurrence: whatever is stored beside the records
+/// must be of the same ones.
+fn keeps<R>(kept: &Kept<'_>, family: &str, o: &Occurrence<R>) -> bool {
+    // Defining an unmeasured face always drops the occurrence. Consulting one drops it only
+    // where the family reads that face's area where a missing one does not already end
+    // the candidate (`blend_view::face_area` gives NaN, and `f64::min` ignores NaN).
+    let reads_context = MOMENT_CONTEXT_FAMILIES.contains(&family);
+    let hit = |f: &usize| kept.unmeasured.contains(f);
+    let unmeasured = o.defining.iter().any(hit) || (reads_context && o.context.iter().any(hit));
+    let springs = match family {
+        "helical_springs" => None,
+        _ => kept.defining.get("helical_springs"),
+    };
+    let claimed = |faces: &Vec<usize>| o.defining.iter().any(|f| faces.binary_search(f).is_ok());
+    !unmeasured && !springs.is_some_and(|springs| springs.iter().any(claimed))
 }
 
 /// Whole-body classifications and generic surface fallbacks retain evidence without

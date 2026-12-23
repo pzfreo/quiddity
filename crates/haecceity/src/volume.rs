@@ -395,6 +395,9 @@ pub fn fills_at_most(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> b
 }
 
 /// The probe's own volume; `None` for a solid probe whose mass cannot be integrated.
+///
+/// A solid's is its flux even where its shell is left open ([`Part::solid_mass_open_ok`]): it can be
+/// wrong, so never publish it.
 pub fn probe_volume(probe: &Probe<'_>) -> Option<f64> {
     match probe {
         Probe::Box(b) => {
@@ -414,7 +417,7 @@ pub fn probe_volume(probe: &Probe<'_>) -> Option<f64> {
             } else {
                 0
             };
-            part.solid_mass(id).map(|m| m.0)
+            part.solid_mass_open_ok(id).map(|m| m.0)
         }
         Probe::Prism(prism) => Some(prism.area() * (prism.hi - prism.lo)),
     }
@@ -2196,7 +2199,7 @@ fn separated_volume(s: &Classifier<'_>, probe: &Probe<'_>) -> Option<f64> {
             {
                 return None;
             }
-            sum += part.solid_mass(id).filter(|&(v, _)| v > 0.)?.0;
+            sum += part.solid_mass_open_ok(id).filter(|&(v, _)| v > 0.)?.0;
         }
     }
     (sum.is_finite() && sum >= 0. && sum <= probe_volume(probe)?).then_some(sum)
