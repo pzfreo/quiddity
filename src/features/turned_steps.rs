@@ -250,6 +250,7 @@ fn proposals_coaxial<'c>(
                 .copied()
                 .filter(|c| {
                     let pad = OD_SPAN_PAD.min((c.s_hi - c.s_lo) / 2.0);
+                    let pad = pad + COORD_FLOOR;
                     c.s_lo - pad <= pos && pos <= c.s_hi + pad
                 })
                 .collect();
@@ -268,20 +269,20 @@ fn proposals_coaxial<'c>(
             (lo, hi, c.diameter / 2.0)
         })
         .collect();
-    // The widest radius at *pos*; where no band is, that of the band an edge break away, the
-    // nearest if there are several.
-    let local_od = |pos: f64| {
-        let gap = |&(lo, hi, _): &(f64, f64, f64)| (lo - pos).max(pos - hi).max(0.0);
-        let nearest = spans
-            .iter()
-            .filter(|s| gap(s) <= OD_SPAN_PAD.min((s.1 - s.0) / 2.0))
-            .map(gap)
-            .fold(f64::INFINITY, f64::min);
-        spans
-            .iter()
-            .filter(|s| gap(s) <= nearest + COORD_FLOOR)
-            .map(|s| s.2)
-            .fold(0.0, f64::max)
+    // The radius a plane at *pos* facing *side* must reach. Level with a band's end, rounding
+    // would decide whether that band holds it (#880), so ask what is just beyond the plane: a
+    // rim's own edge break still hides a recess, and a rim that ends there does not.
+    let local_od = |pos: f64, side: f64| {
+        let level = |end: f64| (end - pos).abs() <= COORD_FLOOR;
+        if bands.iter().any(|c| level(c.s_lo) || level(c.s_hi)) {
+            let beyond = pos + side * 2.0 * COORD_FLOOR;
+            return spans
+                .iter()
+                .filter(|&&(lo, hi, _)| lo <= beyond && beyond <= hi)
+                .map(|s| s.2)
+                .fold(0.0, f64::max);
+        }
+        bands_over(pos).first().map_or(0.0, |c| c.diameter / 2.0)
     };
 
     let planes = shoulder_stations(part, &scope.faces, axis, &profile, local_od);
@@ -384,16 +385,14 @@ fn shoulder_allowance(radius: f64) -> f64 {
 }
 
 /// `_shoulder_stations`: the axial positions (to 3 dp, ascending, distinct) of the body's planes
-/// square to the axis whose outer radius about the profile's axis reaches the local radius just
-/// beyond them, on the side they face: a rim round a recess hides its floor, and one that ends at
-/// a plane's own level does not. Looking beyond the plane also keeps equal levels from being
-/// compared, which rounding would decide (#880).
+/// square to the axis whose outer radius about the profile's axis reaches the local radius, which
+/// *local_od* gives for a plane's level and the side it faces.
 fn shoulder_stations(
     part: &Part,
     faces: &[usize],
     axis: usize,
     profile: &TurnedProfileKey,
-    local_od: impl Fn(f64) -> f64,
+    local_od: impl Fn(f64, f64) -> f64,
 ) -> Vec<Placed<f64>> {
     let origin = profile.axis_origin;
     let mut shoulders: Vec<Placed<f64>> = Vec::new();
@@ -421,7 +420,7 @@ fn shoulder_stations(
         else {
             continue;
         };
-        let od = local_od(pos + side * 2.0 * COORD_FLOOR);
+        let od = local_od(pos, side);
         if outer >= od - shoulder_allowance(od) {
             let station = Placed::new(pos, Grid::Decimals(3));
             // Equal published stations are one shoulder; it keeps the least unrounded value,

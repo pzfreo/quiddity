@@ -1,5 +1,5 @@
-//! #880: whether a flat face starts a step is judged just beyond it, on the side it faces, so the
-//! last digits of its level and of a cylinder's end do not decide.
+//! #880: whether a flat face level with a cylinder's end starts a step is judged just beyond it, on
+//! the side it faces, so the last digits of the two levels do not decide.
 use super::common;
 use quiddity::features::{self, Features};
 use quiddity::kernel::brep::Part;
