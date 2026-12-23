@@ -109,3 +109,35 @@ fn void_shells_are_the_declared_ones_not_disjoint_lumps() {
         "one solid, no declared void shell: nothing to state"
     );
 }
+
+/// A shell whose face senses are all wrong while its loops are right is repaired, a torus fillet
+/// included: its volume and box are the shape's, and the fillet is recognised.
+#[test]
+fn a_shell_with_every_sense_reversed_keeps_its_torus_fillet() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("crates/haecceity/tests/fixtures/quarter_disc_senses_reversed.step");
+    let part = quiddity::kernel::step::read_step_file(&path).unwrap();
+    let (volume, _) = part.solid_mass(0).expect("the repaired solid is measured");
+    let pi = std::f64::consts::PI;
+    // Per radian: the disc of radius 13 to height 5, the disc of radius 10 above it to 8, and
+    // the quarter circle of radius 3 round it.
+    let want =
+        pi / 2.0 * (13.0f64.powi(2) / 2.0 * 5.0 + 50.0 * 3.0 + 10.0 * pi * 9.0 / 4.0 + 27.0 / 3.0);
+    assert!((volume - want).abs() < 1e-9 * want, "{volume}, not {want}");
+    let b = part.bounds();
+    for (k, hi) in [13.0, 13.0, 8.0].into_iter().enumerate() {
+        assert!(
+            b.min[k].abs() < 1e-9 && (b.max[k] - hi).abs() < 1e-9,
+            "{b:?}"
+        );
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_quiddity"))
+        .arg(&path)
+        .output()
+        .expect("quiddity runs");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("inverted closed shell repaired"));
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let fillets = json["fillets"].as_array().unwrap();
+    assert_eq!(fillets.len(), 1, "{fillets:?}");
+    assert_eq!(fillets[0]["radius"], 3.0);
+}

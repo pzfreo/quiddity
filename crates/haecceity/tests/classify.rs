@@ -268,3 +268,51 @@ fn spline_side_closed_in_v_ends_at_its_edges() {
         }
     }
 }
+
+/// A torus face cut along its two seams spans a whole turn both ways, and a pocket in it is a
+/// hole (#858).
+#[test]
+fn torus_with_two_seams_and_a_pocket() {
+    let around = haecceity::geom::Bounds {
+        min: [-42.0, -42.0, -12.0],
+        max: [42.0, 42.0, 12.0],
+    };
+    let mut points = common::sample_points(&around, 400, 858);
+    let at = |u: f64, v: f64, r: f64| {
+        let l = 30.0 + r * v.cos();
+        [l * u.cos(), l * u.sin(), r * v.sin()]
+    };
+    for k in 0..200 {
+        let t = (f64::from(k) + 0.5) / 200.0;
+        points.push(at(1.0 + 0.7 * t, 0.65 + 0.8 * (7.3 * t).fract(), 9.0));
+        points.push(at(6.2 * t, 6.2 * (7.3 * t).fract(), 9.0));
+    }
+    let inside = |[x, y, z]: [f64; 3]| {
+        let (u, l) = (y.atan2(x), x.hypot(y) - 30.0);
+        let (v, r) = (z.atan2(l), l.hypot(z));
+        r < 10.0 && !(r > 6.0 && u > 1.0 && u < 1.7 && v > 0.6 && v < 1.5)
+    };
+    let part = read_step_file(std::path::Path::new(
+        "tests/fixtures/torus_pocket_seams.step",
+    ))
+    .unwrap();
+    let classifier = Classifier::for_solid(&part, 0);
+    let along = haecceity::geom::unit([0.6, -0.5, 0.62]).unwrap();
+    for &p in &points {
+        let right = if inside(p) { State::In } else { State::Out };
+        assert_eq!(classifier.classify(p), right, "{p:?}");
+        let crossings = classifier.rays().crossing_count(p, along, 200.0);
+        assert!(
+            crossings.is_none_or(|n| (n % 2 == 1) == inside(p)),
+            "{crossings:?} crossings from {p:?}"
+        );
+    }
+    // Over the skin (face 0), and over the middle of the pocket's mouth: the nearest point of the
+    // mouth there is on its edges at v = 0.6 and 1.5, 0.45 rad away on a circle of radius 10.
+    let probe = FaceProbe::new(&part, 0);
+    let over = probe.distance(at(4.0, 4.0, 12.0));
+    assert!((over - 2.0).abs() < 1e-9, "{over}");
+    let mouth = probe.distance(at(1.35, 1.05, 10.0));
+    let want = 20.0 * 0.225f64.sin();
+    assert!((mouth - want).abs() < 1e-6, "{mouth}, not {want}");
+}

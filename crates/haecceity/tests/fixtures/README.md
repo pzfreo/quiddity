@@ -650,3 +650,11 @@ its side is one rational B-spline surface that runs 10 mm past both ends, has it
 quarter turn from the surface's own seam, and is cut by a pocket x > 8, |y| < 3, 15 < z < 25.
 The dome is z = 30 (1 - (x² + y²)/225) above z = 0, with a round bore of radius 4 at x = 6
 right through it; its side runs past the rim, has no seam edge, and closes to a point at the top.
+
+`torus_pocket_seams.step`, from the bar's script, is a torus (radii 30 and 10) with its two seam
+edges and a pocket from u = 1 to 1.7 and v = 0.6 to 1.5 down to tube radius 6.
+
+`quarter_disc_senses_reversed.step` is an original Quiddity fixture under Apache-2.0, written from
+dimensions by a standard-library Python script: a quarter disc of radius 13 and height 8 whose
+top edge carries a fillet of radius 3, a torus face. Every loop is right and every face's
+`same_sense` is wrong, so the import has to repair the shell.
