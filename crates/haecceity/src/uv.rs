@@ -30,6 +30,8 @@ pub struct FaceDomain {
     /// The whole surface (a whole sphere's band between its poles): every parameter pair on it
     /// is contained, without a ray.
     whole: bool,
+    /// Whether a loop ends a turn from where it began.
+    winds: bool,
 }
 
 fn range<'a>(
@@ -57,6 +59,10 @@ impl FaceDomain {
         let swap = periodic.1 && v_range.1 - v_range.0 >= TAU - 1e-9;
         let periodic_a = if swap { true } else { periodic.0 };
         let index = SegmentIndex::new(&loops, swap, periodic_a);
+        let winds = loops.iter().any(|l| match (l.first(), l.last()) {
+            (Some(a), Some(b)) => (a.0 - b.0).abs().max((a.1 - b.1).abs()) > PI,
+            _ => false,
+        });
         FaceDomain {
             periodic,
             u_range,
@@ -64,6 +70,7 @@ impl FaceDomain {
             index,
             scale,
             whole: false,
+            winds,
         }
     }
 
@@ -87,7 +94,7 @@ impl FaceDomain {
     ///
     /// The ray runs in +v. A periodic v needs a finite end outside the face's v range; a
     /// periodic u wraps every segment next to the point. A face closed in v but open in u
-    /// casts in +u instead, and a face closed in both is the whole surface.
+    /// casts in +u instead, as does one that spans both turns ([`Self::closed_both_ways`]).
     pub fn contains(&self, u: f64, v: f64) -> bool {
         if self.whole {
             return true;
@@ -102,7 +109,7 @@ impl FaceDomain {
                 return self.crossing_parity(v.rem_euclid(TAU), u, f64::INFINITY);
             }
             if umax - umin >= TAU - 1e-9 {
-                return true;
+                return self.winds || self.closed_both_ways(v, u);
             }
             let u = umin + (u - umin).rem_euclid(TAU);
             if u > umax {
@@ -127,8 +134,37 @@ impl FaceDomain {
     /// where `a` is each loop point's first coordinate (its second when the index is swapped).
     /// A periodic `a` wraps each segment next to `a`.
     fn crossing_parity(&self, a: f64, b: f64, b_end: f64) -> bool {
-        let periodic = self.index.periodic;
         let mut count = 0usize;
+        self.crossings(a, b, |bc| count += usize::from(bc > b && bc < b_end));
+        count % 2 == 1
+    }
+
+    /// Containment on a face that spans the whole turn both ways (a torus cut along its two
+    /// seams): there is no outside to cast to, but every loop closes, so it holds a point an odd
+    /// number of times, over all the turns it may be placed on, or an even number. A crossing at
+    /// `bc` lies above `b` on ⌊(bc − b)/2π⌋ turns more than one just above it; a closed loop
+    /// crosses the line an even number of times, so the parity of their sum is that number's.
+    fn closed_both_ways(&self, a: f64, b: f64) -> bool {
+        let (mut count, mut turns) = (0usize, 0.0);
+        self.crossings(a, f64::NEG_INFINITY, |bc| {
+            let t = (bc - b) / TAU;
+            // The two sides of a seam are one line whatever the rounding of the turn.
+            let near = t.round();
+            turns += if (t - near).abs() < 1e-12 {
+                near
+            } else {
+                t.floor()
+            };
+            count += 1;
+        });
+        // (An odd count is a ray slipping between two segments' ends: not to be read.)
+        count % 2 == 1 || turns.rem_euclid(2.0) == 1.0
+    }
+
+    /// Calls `hit` with the second coordinate of every crossing of the line at `a` with the
+    /// loops, leaving out segments wholly below `b`.
+    fn crossings(&self, a: f64, b: f64, mut hit: impl FnMut(f64)) {
+        let periodic = self.index.periodic;
         for &s in self.index.candidates(a) {
             // The bin runs from the highest segment down: one wholly below the ray's start
             // cannot cross it above, nor can any after it (the margin far exceeds the rounding
@@ -156,12 +192,8 @@ impl FaceDomain {
             if (a0 > a) == (a1 > a) {
                 continue;
             }
-            let bc = b0 + (a - a0) / (a1 - a0) * (b1 - b0);
-            if bc > b && bc < b_end {
-                count += 1;
-            }
+            hit(b0 + (a - a0) / (a1 - a0) * (b1 - b0));
         }
-        count % 2 == 1
     }
 }
 
@@ -2328,6 +2360,43 @@ mod tests {
         ] {
             assert_eq!(closed_v.contains(u, v), on, "({u}, {v})");
             assert_eq!(closed_u.contains(v, u), on, "({v}, {u})");
+        }
+    }
+
+    #[test]
+    fn torus_with_seams_and_a_window() {
+        let side = |v: f64| periodic_line(0.0, TAU, v);
+        let mut seams = side(0.0);
+        seams.extend(
+            periodic_line(0.0, TAU, TAU)
+                .into_iter()
+                .map(|(b, a)| (a, b)),
+        );
+        seams.extend(side(TAU).into_iter().rev());
+        seams.extend(
+            periodic_line(TAU, 0.0, 0.0)
+                .into_iter()
+                .map(|(b, a)| (a, b)),
+        );
+        // The window clear of the seams, across both, and placed a turn away.
+        for (u, v) in [(1.0, 2.0), (-0.3, -0.4), (1.0 + TAU, 2.0 - TAU)] {
+            let window = vec![
+                (u, v),
+                (u + 1.0, v),
+                (u + 1.0, v + 0.8),
+                (u, v + 0.8),
+                (u, v),
+            ];
+            let d = domain(vec![seams.clone(), window], (true, true));
+            for turn in [0.0, TAU, -TAU] {
+                assert!(
+                    !d.contains(u + 0.5 + turn, v + 0.4) && !d.contains(u + 0.9, v + 0.1 + turn)
+                );
+                assert!(d.contains(u - 0.2 + turn, v + 0.4) && d.contains(u + 0.5, v + 1.0 + turn));
+            }
+            for (a, b) in [(0.0, 3.0), (TAU, 3.0), (4.0, 0.0), (4.0, TAU)] {
+                assert!(d.contains(a, b), "({a}, {b}) on a seam");
+            }
         }
     }
 
