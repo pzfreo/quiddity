@@ -2356,7 +2356,7 @@ impl Part {
     ///
     /// Any solid is refused when a face measured re-centred on one of its vertices (far from
     /// the origin, #616) leaves its coordinates' round-off times the solid's area above 1e-9
-    /// of its volume.
+    /// of its volume, or when what its faces leave out at open tips may be more than 1e-6 of it.
     ///
     /// None of these is ever a correct answer. A built solid without declared voids, or one
     /// whose senses were changed after import, keeps its signed volume, negative for an
@@ -2410,6 +2410,14 @@ impl Part {
             .filter_map(|&face| self.cache[face].recentred.get().copied())
             .fold(0.0, f64::max);
         if round_off > 0.0 && round_off * area > 1e-9 * volume.abs() {
+            return true;
+        }
+        // A tip that a face leaves open within the file's uncertainty hides
+        // little of the face (`check_trim_gap`), but more of a thin wall.
+        let faces = &self.solids[solid].faces;
+        let centre = self.vertex_use_mean(faces);
+        let open: f64 = faces.iter().map(|&f| self.flux_at_tips(f, centre)).sum();
+        if open / 3. > 1e-6 * volume.abs() {
             return true;
         }
         if self.declared_void_shells(solid) == 0 {

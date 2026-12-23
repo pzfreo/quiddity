@@ -2166,15 +2166,71 @@ fn a_spline_seam_follows_its_own_pcurve_each_way() {
     );
     assert_eq!(mass(&loose(&same)), None);
 
+    // The curve at v = 0 moved off, or bent in the middle with its ends kept.
+    // The strip between the two was once left out. v is about 11 mm a radian.
+    let line = "#460 = LINE('',#461,#462);";
+    for (order, off) in [pair, "(#458,#451),.PCURVE_S1."]
+        .into_iter()
+        .flat_map(|order| [1e-6, -1e-6, 1e-4, -1e-4, 1e-2, -1e-2].map(|off| (order, off)))
+    {
+        let file = edit(file, pair, order);
+        let moved = format!("#461 = CARTESIAN_POINT('',(0.,{off:?}));");
+        let bent = format!(
+            "#460 = B_SPLINE_CURVE_WITH_KNOTS('',2,(#99001,#99002,#99003),.UNSPECIFIED.,\
+             .F.,.F.,(3,3),(0.,1.),.UNSPECIFIED.);\n\
+             #99001 = CARTESIAN_POINT('',(0.,0.));\n\
+             #99002 = CARTESIAN_POINT('',(0.5,{:?}));\n\
+             #99003 = CARTESIAN_POINT('',(1.,0.));",
+            2. * off
+        );
+        for file in [edit(&file, start, &moved), edit(&file, line, &bent)] {
+            // Its own uncertainty is 2e-5 mm. A looser one allows 0.01 mm.
+            for (file, limit) in [(loose(&file), 1e-3), (file, 1e-5)] {
+                match mass(&file) {
+                    Some([area, _]) if off.abs() < limit => {
+                        relative(area, 72.288_343_595_896, 1e-12);
+                    }
+                    None if off.abs() >= limit => {}
+                    got => panic!("{off} off gives {got:?}"),
+                }
+            }
+        }
+    }
+
     // Both rims start at a tip, so the wrong pairing leaves no gap either:
     // it was given 1.987 mm². Each wall is integrated between the two rims.
     let lemon = include_str!("fixtures/lemon-rims-from-tips.step");
     relative(mass(lemon).unwrap()[0], 9.326_235_699_410, 1e-12);
     let same = edit(lemon, "(#122,#128),.PCURVE_S1.", "(#122,#122),.PCURVE_S1.");
     assert_eq!(mass(&same), None);
+    // A seam is known by its use, even where its master is 1e-7 off the side.
+    let mut off = lemon.to_owned();
+    for (id, u) in [(117, "0."), (118, "0.1"), (119, "2.")] {
+        let point = |v: &str| format!("#{id}=CARTESIAN_POINT('',({u},{v}));");
+        off = edit(&off, &point("0."), &point("1.E-07"));
+    }
+    relative(mass(&off).unwrap()[0], 9.326_235_699_410, 1e-12);
 }
 
-/// The same face, turned and moved by a metre in the file. The angle at
+/// A tip left open within the file's uncertainty hides little of a face, but
+/// 1e-5 of the volume of this thin wall. Each face is measured, the solid is not.
+/// Guards against 7d4bc880, which published it. Passes on 5cb9a34f too, where
+/// the outer face itself was refused.
+#[test]
+fn an_open_tip_refuses_a_thin_walled_solid() {
+    let file = include_str!("fixtures/hollow-spike-with-an-open-tip.step");
+    let part = haecceity::read_step(file.as_bytes()).unwrap();
+    // Four trapezoids, from half-width 3 to 0.0012.
+    let (wide, tip) = (3_f64, 0.0012_f64);
+    let height = 60. * (1. - tip / wide);
+    let outer = 4. * (wide + tip) * height.hypot(wide - tip);
+    relative(part.face_mass(0).unwrap()[0], outer, 1e-12);
+    assert!((0..part.faces.len()).all(|face| part.face_mass(face).is_some()));
+    assert!(part.solid_volume_refused(0));
+    assert_eq!(part.solid_mass(0), None);
+}
+
+/// The elliptic rounding above, turned and moved by a metre in the file. The angle at
 /// which its rims start can then round to just under a whole turn.
 #[test]
 fn a_spline_seam_is_read_the_same_far_from_the_origin() {

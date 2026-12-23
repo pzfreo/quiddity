@@ -462,9 +462,6 @@ impl Part {
             ((u0, u1), &surface.knots_u, &surface.knots_v)
         };
         let side = |a: f64, b: f64| -> Option<f64> {
-            if b - a <= 1e-9 * (hi - lo) {
-                return Some(0.);
-            }
             let (x, y) = (from[axis], from[axis] + delta[axis]);
             let turn = cuts(x.min(y), x.max(y), 1, along)?;
             let rows = integrate(&cuts(a, b, 1, across)?, |s| {
@@ -478,7 +475,11 @@ impl Part {
             Some(rows[0])
         };
         let c = from[1 - axis];
-        let beyond = side(lo, c)?.min(side(c, hi)?);
+        let beyond = if (c - lo).min(hi - c) <= 1e-9 * (hi - lo) {
+            0.
+        } else {
+            side(lo, c)?.min(side(c, hi)?)
+        };
         Some(hole + beyond.min(length * size))
     }
 

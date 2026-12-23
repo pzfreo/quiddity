@@ -647,3 +647,8 @@ dimensions by a standard-library Python script. A square sheet runs from a tip o
 1e-10 to half-width 1 and back over a height of 2, on one degree-1 spline patch closed in v.
 Both rims start at a tip and swing out over the walls; the seam between them is one edge with
 two parameter curves.
+
+`hollow-spike-with-an-open-tip.step` is an original synthetic fixture under Apache-2.0, written
+from dimensions by a Python script. A square spike of half-width 3 and height 60 has a wall 0.01
+thick. Its outer face stops at a half-width of 0.0012, so its tip is open by 0.0096 mm around,
+within the file's uncertainty; the inner face ends in an exact apex.
